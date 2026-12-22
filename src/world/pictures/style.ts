@@ -48,6 +48,8 @@ interface Work {
   url: string;
   post: string;
   at: Ms;
+  /** The first frame of a film: a title card at best. */
+  film?: boolean;
 }
 
 /** What real accounts posted, by handle. When X does not answer, their design team still has a face. */
@@ -114,7 +116,7 @@ const sized = (url: string, size: 'small' | 'medium'): string =>
   url.replace(/^(https:\/\/pbs\.twimg\.com\/media\/.*[?&]name=)\w+/, `$1${size}`);
 
 /** The pictures a real organisation posted lately, newest first. */
-async function worksOf(actor: Actor, handle: string): Promise<Work[]> {
+async function worksOf(actor: Actor, handle: string, patient = true): Promise<Work[]> {
   const key = handle.toLowerCase();
   const known = houses.get().byHandle[key];
   if (known && known.works.length > 5 && clock.now() - known.at < 8 * HOUR) return known.works;
@@ -138,13 +140,28 @@ async function worksOf(actor: Actor, handle: string): Promise<Work[]> {
     // The first frame of a film is mostly its title card.
     const still = kind === 'image' ? url : posterUrl;
     return still
-      ? [{ url: still, post: oneLine(post.text || post.card?.title || '', 140), at: post.createdAt }]
+      ? [
+          {
+            url: still,
+            post: oneLine(post.text || post.card?.title || '', 140),
+            at: post.createdAt,
+            ...(kind !== 'image' && { film: true })
+          }
+        ]
       : [];
   });
-  const works = [...new Map([...(known?.works ?? []), ...found].map((work) => [work.url, work])).values()]
-    .sort((a, b) => b.at - a.at)
-    .slice(0, MOST);
+  const all = [...new Map([...(known?.works ?? []), ...found].map((work) => [work.url, work])).values()].sort(
+    (a, b) => b.at - a.at
+  );
+  // Films are cut from other material than pictures are made of. They only count where there is little else.
+  const pictures = all.filter(({ film }) => !film);
+  const works = (pictures.length > 5 ? pictures : all).slice(0, MOST);
   if (found.length) houses.set((s) => void (s.byHandle[key] = { works, at: clock.now() }));
+  // The sources have a busy moment now and then, and without their pictures nobody can draw like them.
+  if (!works.length && !profile && patient) {
+    await new Promise((done) => setTimeout(done, 8000));
+    return worksOf(actor, handle, false);
+  }
   return works;
 }
 

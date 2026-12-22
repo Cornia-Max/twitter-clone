@@ -283,12 +283,15 @@ its votes. They test what is new, often come to other numbers than the lab, publ
 player opens `artificialanalysis.ai` in Chrome and finds the real page with the real models, and the new one of this world
 in its charts, its leaderboard and its changelog, marked as simulated.
 
-**Pictures** (`src/world/pictures.ts`). Claude draws them in code. `draw({ brief, by })` first looks at what the real account
-posts and makes something that could stand between those pictures; `draw({ brief, from })` copies a picture and changes it or
-puts something new in. Whoever would post a picture, posts one: charts, product shots, memes, screenshots, sketches,
-logos on slides, posters, plans of a building. Put every fact and number it may show into the brief. And before anybody
-reacts to a picture, `await look(media)`, then write `shown(item)` into the prompt, so they react to what is in it. Real
-people are never drawn or changed. A drawing costs up to half a cent: only for what somebody will see.
+**Pictures** (`src/world/pictures`). Claude draws them in code. `draw({ brief, by })` first looks at what the real account
+posts, picks the pictures of the same kind, plans one that could stand between them, sets it in the real typeface, takes
+engravings and photographs from open archives when that is what the house uses, looks at its own result and corrects it.
+`draw({ brief, from })` copies a picture and changes it or puts something new in. Whoever would post a picture, posts one:
+charts, product shots, memes, screenshots, sketches, logos on slides, posters, plans of a building. Put every fact and
+number it may show into the brief. And before anybody reacts to a picture, `await look(media)`, then write `shown(item)`
+into the prompt, so they react to what is in it. Real people are never drawn or changed. A picture in full care costs
+about one cent and two minutes (`care: 'full'`, for announcements that many will see), a quick one about a fifth of that:
+draw only what somebody will see.
 
 **Everybody sees what happens around them.** Companies read the news, watch rivals and know what is public about the player:
 `recall({ actorId, about })` and `headlines` belong in every prompt that lets an organisation decide or bargain. A rival

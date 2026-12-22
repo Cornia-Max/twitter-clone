@@ -34,7 +34,11 @@ const remote = (url: string): MediaItem => ({ id: url, kind: 'image', url, prove
 async function work({ handle, person, from, key, ...request }: Job): Promise<MediaItem | null> {
   if (key) secrets.set((s) => void (s.anthropicKey = key));
   const org = handle ? findOrg(handle) : undefined;
-  const profile = handle && !org ? await mirror.xProfile(handle) : null;
+  let profile = handle && !org ? await mirror.xProfile(handle) : null;
+  for (let more = 5; handle && !org && !profile && more; more--) {
+    await new Promise((done) => setTimeout(done, 10_000));
+    profile = await mirror.xProfile(handle);
+  }
   const by = org
     ? orgActor(org)
     : profile

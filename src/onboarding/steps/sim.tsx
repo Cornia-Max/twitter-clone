@@ -8,7 +8,10 @@ import { setup } from '../state';
 import type { StepProps } from '../frame';
 
 const assign = (): void =>
-  setup.set((s) => void (s.phone = simulatedPhoneNumber(`${s.firstName}${s.lastName}${s.phone}`)));
+  setup.set(
+    (s) =>
+      void (s.phone = simulatedPhoneNumber(`${s.firstName}${s.lastName}${s.phone}`, s.place ?? undefined))
+  );
 
 export function Sim({ next, back }: StepProps): React.JSX.Element {
   const { phone, carrier, name } = setup.use((s) => ({
