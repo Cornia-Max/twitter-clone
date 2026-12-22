@@ -1,0 +1,37 @@
+.root {
+  --page: #fbfaf8;
+  --side: #f5f4f0;
+  --line: #e4e2dc;
+  --ink: #1a1a18;
+  --soft: #63625c;
+  --faint: #8b8a83;
+  --hover: #edebe5;
+  --select: #e6e3db;
+  --box: #ffffff;
+  --card: #f5f4f0;
+  --button: #1a1a18;
+  --button-ink: #ffffff;
+  --link: #2c5fc4;
+  --win: #1f8a4c;
+  --danger: #b3261e;
+  color: var(--ink);
+  background: var(--page);
+  font-family: 'Inter Variable', system-ui, sans-serif;
+}
+.dark {
+  --page: #151514;
+  --side: #1c1c1a;
+  --line: #32312e;
+  --ink: #eeede8;
+  --soft: #a9a79f;
+  --faint: #807e77;
+  --hover: #282725;
+  --select: #32302d;
+  --box: #1f1f1d;
+  --card: #1f1f1d;
+  --button: #eeede8;
+  --button-ink: #151514;
+  --link: #8db2f5;
+  --win: #58c98a;
+  --danger: #f2857c;
+}

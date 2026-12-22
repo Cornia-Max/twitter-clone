@@ -1,0 +1,5 @@
+Source Serif 4: Copyright 2014 - 2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+Hanken Grotesk: Copyright 2021 The Hanken Grotesk Project Authors (https://github.com/marcologous/hanken-grotesk).
+
+Both are licensed under the SIL Open Font License, Version 1.1 (http://scripts.sil.org/OFL): free to use, study, modify,
+bundle and redistribute with any software, but not to be sold by themselves.

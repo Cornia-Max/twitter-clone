@@ -55,6 +55,4 @@ export interface RaceService {
   leaderboard(
     category?: 'overall' | 'coding' | 'math' | 'writing'
   ): { model: LabModel; elo: number; votes: number; rank: number }[];
-  /** Best score a serious buyer could get elsewhere at or below this price; decides demand for the player's API. */
-  bestAt(maxOutputPerMUsd: number): LabModel | undefined;
 }

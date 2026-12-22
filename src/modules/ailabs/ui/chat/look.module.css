@@ -1,0 +1,314 @@
+@font-face {
+  font-family: 'ai-serif';
+  src: url('../fonts/source-serif.woff2') format('woff2');
+  font-weight: 300 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ai-serif';
+  src: url('../fonts/source-serif-italic.woff2') format('woff2');
+  font-style: italic;
+  font-weight: 300 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ai-grotesk';
+  src: url('../fonts/hanken-grotesk.woff2') format('woff2');
+  font-weight: 300 700;
+  font-display: swap;
+}
+
+/* What the four apps have in common is drawn with these; each app gives them its own values. */
+.claude {
+  --serif: 'ai-serif', 'Tiempos Text', Georgia, 'Times New Roman', serif;
+  --sans: 'ai-grotesk', 'Inter Variable', system-ui, sans-serif;
+  --answer: var(--serif);
+  --page: #fdfdfc;
+  --side: #fafafa;
+  --line: #e5e5e5;
+  --ink: #0b0b0b;
+  --soft: #6b6b6b;
+  --faint: #8c8c89;
+  --hover: #efefee;
+  --select: #e4e4e2;
+  --bubble: #f3f3f3;
+  --bubble-ink: #0b0b0b;
+  --box: #ffffff;
+  --box-line: #cfcfcc;
+  --accent: #d97757;
+  --accent-ink: #ffffff;
+  --button: #141413;
+  --button-ink: #ffffff;
+  --link: #2a78d6;
+  --menu: #ffffff;
+  --card: #f7f7f6;
+  --danger: #b3261e;
+  --radius: 12px;
+}
+.claudeDark {
+  --page: #1f1e1d;
+  --side: #191918;
+  --line: #373634;
+  --ink: #faf9f5;
+  --soft: #b0aea5;
+  --faint: #87867f;
+  --hover: #2a2927;
+  --select: #343331;
+  --bubble: #141413;
+  --bubble-ink: #faf9f5;
+  --box: #30302e;
+  --box-line: #4a4946;
+  --button: #faf9f5;
+  --button-ink: #141413;
+  --link: #6aa9ee;
+  --menu: #30302e;
+  --card: #292826;
+  --danger: #f2857c;
+}
+@container app (width < 48rem) {
+  .claude:not(.claudeDark) {
+    --page: #faf9f5;
+    --side: #faf9f5;
+    --bubble: #f0eee6;
+  }
+}
+
+.chatgpt {
+  --sans: 'Inter Variable', system-ui, sans-serif;
+  --answer: var(--sans);
+  --page: #ffffff;
+  --side: #fafafa;
+  --line: #ededed;
+  --ink: #0d0d0d;
+  --soft: #5d5d5d;
+  --faint: #8f8f8f;
+  --hover: #f0f0f0;
+  --select: #ebebeb;
+  --bubble: #e9f3fd;
+  --bubble-ink: #1f5f9f;
+  --box: #ffffff;
+  --box-line: #e4e4e4;
+  --accent: #1f5fd0;
+  --accent-ink: #ffffff;
+  --button: #0d0d0d;
+  --button-ink: #ffffff;
+  --link: #1f5fd0;
+  --menu: #ffffff;
+  --card: #f7f7f7;
+  --danger: #d1242f;
+  --radius: 20px;
+}
+.chatgptDark {
+  --page: #212121;
+  --side: #181818;
+  --line: #383838;
+  --ink: #ececec;
+  --soft: #b4b4b4;
+  --faint: #8f8f8f;
+  --hover: #2a2a2a;
+  --select: #303030;
+  --bubble: #1c3350;
+  --bubble-ink: #cfe5fb;
+  --box: #303030;
+  --box-line: #3f3f3f;
+  --accent: #3b82f6;
+  --button: #ffffff;
+  --button-ink: #0d0d0d;
+  --link: #7ab7ff;
+  --menu: #353535;
+  --card: #2a2a2a;
+  --danger: #ff8583;
+}
+
+.gemini {
+  --sans: 'Google Sans Flex Variable', 'Roboto Flex Variable', Roboto, sans-serif;
+  --answer: var(--sans);
+  --page: #faf9f9;
+  --side: #ffffff;
+  --line: #e6e4e4;
+  --ink: #000000;
+  --soft: rgb(0 0 0 / 0.62);
+  --faint: rgb(0 0 0 / 0.55);
+  --hover: #f5f3f3;
+  --select: #f2f0f0;
+  --bubble: #e8f3fd;
+  --bubble-ink: #000000;
+  --box: #ffffff;
+  --box-line: transparent;
+  --accent: #9dd2ff;
+  --accent-ink: #000000;
+  --button: #9dd2ff;
+  --button-ink: #000000;
+  --link: #0b57d0;
+  --menu: #ffffff;
+  --card: #f2f0f0;
+  --danger: #b3261e;
+  --radius: 24px;
+  --glow: #9dd2ff;
+}
+.geminiDark {
+  --page: #0f0f0f;
+  --side: #1f1f1f;
+  --line: #353638;
+  --ink: #e6e6e6;
+  --soft: #c4c7c5;
+  --faint: #9a9d9b;
+  --hover: #2a2b2c;
+  --select: #333537;
+  --bubble: #1f1f1f;
+  --bubble-ink: #e6e6e6;
+  --box: #1e1f20;
+  --accent: #1f3b9b;
+  --accent-ink: #e6e6e6;
+  --button: #1f3b9b;
+  --button-ink: #ffffff;
+  --link: #a8c7fa;
+  --menu: #28292a;
+  --card: #1f1f1f;
+  --danger: #f2b8b5;
+  --glow: #14245e;
+}
+
+.grok {
+  --sans: 'TwitterChirp', 'Inter Variable', system-ui, sans-serif;
+  --answer: var(--sans);
+  --page: #f9f8f7;
+  --side: #f4f3f1;
+  --line: #e6e5e3;
+  --ink: #2c2c2b;
+  --soft: rgb(44 44 43 / 0.66);
+  --faint: rgb(44 44 43 / 0.58);
+  --hover: #eeedea;
+  --select: #e8e6e3;
+  --bubble: #efedea;
+  --bubble-ink: #2c2c2b;
+  --box: #fefefc;
+  --box-line: #e6e5e3;
+  --accent: #2c2c2b;
+  --accent-ink: #ffffff;
+  --button: #2c2c2b;
+  --button-ink: #ffffff;
+  --link: #1d6fb8;
+  --menu: #fefefc;
+  --card: #f1efec;
+  --danger: #c0352b;
+  --radius: 20px;
+}
+.grokDark {
+  --page: #1e1d1d;
+  --side: #191919;
+  --line: #393836;
+  --ink: #e6e5e3;
+  --soft: rgb(230 229 227 / 0.68);
+  --faint: rgb(230 229 227 / 0.54);
+  --hover: #282727;
+  --select: #323130;
+  --bubble: transparent;
+  --bubble-ink: #e6e5e3;
+  --box: #191919;
+  --box-line: #393836;
+  --accent: #e6e5e3;
+  --accent-ink: #1e1d1d;
+  --button: #e6e5e3;
+  --button-ink: #1e1d1d;
+  --link: #6db6f2;
+  --menu: #262525;
+  --card: #272626;
+  --danger: #f08a80;
+}
+
+.root {
+  color: var(--ink);
+  background: var(--page);
+  font-family: var(--sans);
+  --fg: var(--ink);
+}
+.root ::selection {
+  background: color-mix(in srgb, var(--link) 26%, transparent);
+}
+
+.answer {
+  font-family: var(--answer);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.answer a {
+  color: var(--link);
+}
+.answer h1,
+.answer h2,
+.answer h3 {
+  font-family: var(--answer);
+  border: 0;
+}
+
+.answer pre {
+  background: var(--card) !important;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.spin {
+  animation: turn 2.4s ease-in-out infinite;
+}
+.pulse {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.shimmer {
+  background: linear-gradient(90deg, var(--faint) 30%, var(--ink) 50%, var(--faint) 70%);
+  background-size: 260% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 1.9s linear infinite;
+}
+@keyframes turn {
+  0% {
+    transform: rotate(0) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(0.82);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.78);
+  }
+}
+@keyframes shimmer {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -130% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin,
+  .pulse,
+  .shimmer {
+    animation: none;
+  }
+  .shimmer {
+    color: var(--soft);
+  }
+}
+
+.glow {
+  background:
+    radial-gradient(46% 40% at 54% 66%, color-mix(in srgb, var(--glow) 70%, transparent), transparent 75%),
+    radial-gradient(38% 34% at 84% 36%, color-mix(in srgb, var(--glow) 42%, transparent), transparent 75%),
+    radial-gradient(46% 30% at 14% 44%, color-mix(in srgb, var(--glow) 22%, transparent), transparent 75%);
+}
+
+.spark {
+  background:
+    radial-gradient(circle at 50% 4%, #ff4641 12%, transparent 42%),
+    radial-gradient(circle at 4% 50%, #fbbc04 12%, transparent 46%),
+    radial-gradient(circle at 46% 98%, #0fbc5f 14%, transparent 46%), linear-gradient(90deg, #5a8bf0, #3186ff);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 24A14.3 14.3 0 0 0 0 12 14.3 14.3 0 0 0 12 0a14.3 14.3 0 0 0 12 12 14.3 14.3 0 0 0-12 12'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
