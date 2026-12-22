@@ -61,15 +61,48 @@ const PARAGRAPH =
 let seed = 7;
 const rand = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 const pick = (items) => items[Math.floor(rand() * items.length)];
+const fullName = () => `${pick(NAMES).split(' ')[0]} ${pick(NAMES).split(' ')[1]}`;
 const int = (min, max) => Math.floor(rand() * (max - min + 1)) + min;
 
 function stringFor(key, hint, prompt) {
   const k = key.toLowerCase();
   const range = /(\d+)\s*(?:to|-)\s*(\d+)/.exec(hint);
   if (/emoji|reaction/.test(k)) return pick(['👍', '😂', '🔥', '👀', '❤️']);
-  if (/handle|username/.test(k)) return pick(NAMES).toLowerCase().replace(/ /g, '_') + int(1, 99);
-  if (/email/.test(k)) return `${pick(NAMES).toLowerCase().replace(/ /g, '.')}@example.com`;
-  if (/(^|_|full|first|last|person|author|display)name|^name$|author/.test(k)) return pick(NAMES);
+  if (/handle|username/.test(k))
+    return fullName().toLowerCase().replace(/ /g, '_').slice(0, 12) + int(1, 999);
+  if (/email/.test(k)) return `${fullName().toLowerCase().replace(/ /g, '.')}@example.com`;
+  if (/(^|_|full|first|last|person|author|display)name|^name$|author/.test(k)) return fullName();
+  if (/occupation|job|role/.test(k))
+    return pick([
+      'nurse on nights',
+      'runs a phone repair stall',
+      'second-year law student',
+      'backend developer',
+      'retired welder',
+      'between jobs',
+      'drives a delivery van',
+      'teaches chemistry'
+    ]);
+  if (/interest|topic|hobb/.test(k))
+    return pick([
+      'football',
+      'local AI models',
+      'sourdough',
+      'old synthesizers',
+      'chess openings',
+      'bus routes',
+      'GPU prices',
+      'gardening',
+      'crime podcasts',
+      'trail running'
+    ]);
+  if (/voice|style|tone/.test(k))
+    return pick([
+      'short, lower case, no full stops',
+      'complete sentences, dry',
+      'asks more than it says',
+      'many commas and a joke at the end'
+    ]);
   if (/url|link|website/.test(k)) return 'https://example.com/story';
   if (/date|time/.test(k)) return new Date().toISOString();
   if (/color|colour/.test(k)) return pick(['#1d9bf0', '#635bff', '#00a86b', '#e4572e']);
@@ -113,18 +146,16 @@ function numberFor(key, hint, integer) {
     : Number(value.toFixed(3));
 }
 
-function fake(schema, key, prompt, root, used) {
-  if (schema.$ref)
-    return fake(
-      schema.$ref
+const resolve = (schema, root) =>
+  schema?.$ref
+    ? schema.$ref
         .split('/')
         .slice(1)
-        .reduce((node, part) => node[part], root),
-      key,
-      prompt,
-      root,
-      used
-    );
+        .reduce((node, part) => node[part], root)
+    : schema;
+
+function fake(schema, key, prompt, root, used) {
+  if (schema.$ref) return fake(resolve(schema, root), key, prompt, root, used);
   if ('const' in schema) return schema.const;
   if (schema.enum) {
     // Spread references over the offered ids instead of repeating one.
@@ -157,11 +188,17 @@ function fake(schema, key, prompt, root, used) {
     );
   if (type === 'array') {
     const range = /(\d+)\s*(?:to|-)\s*(\d+)/.exec(hint);
+    const item = resolve(schema.items, root);
     const ids =
-      schema.items?.enum ??
-      Object.values(schema.items?.properties ?? {}).find((p) => p.enum && p.enum.length > 6)?.enum;
+      item?.enum ??
+      Object.values(item?.properties ?? {})
+        .map((p) => resolve(p, root))
+        .find((p) => p.enum && p.enum.length > 6)?.enum;
     let count = range ? int(Math.max(1, Number(range[1])), Math.min(Number(range[2]), 14)) : int(2, 5);
-    if (ids) count = Math.min(count, ids.length);
+    if (ids)
+      count = /\b(everybody|everyone|each|every|all)\b/i.test(hint)
+        ? ids.length
+        : Math.min(count, ids.length);
     return Array.from({ length: count }, () =>
       fake(schema.items ?? {}, key.replace(/s$/, ''), prompt, root, used)
     );

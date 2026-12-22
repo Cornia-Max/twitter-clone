@@ -1,4 +1,7 @@
-/** Raw material for fictional people. Broad on purpose: the world is not one country. */
+/**
+ * Sketches of fictional people, for a world without a key and for the first second of somebody's existence. Who they really
+ * are is written by Claude (casting.ts). Broad on purpose: the world is not one country.
+ */
 export const FIRST_NAMES =
   'Aaliyah Aaron Abel Ada Adaeze Adrian Agnieszka Ahmed Aiko Aisha Alan Alejandra Alessio Alex Alice Alina Amara Amir Amit Ana Anders Andre Andrea Aniket Anna Anton Arjun Asha Astrid Ayesha Beatriz Ben Bianca Bilal Brandon Brianna Bruno Caleb Camila Carla Carlos Carmen Cedric Chloe Chris Claire Connor Daisuke Dana Daniel Daniela Darius Darnell David Deepak Denise Derek Diego Dina Dmitri Dylan Elena Eli Elif Emeka Emily Emma Enrique Erik Esther Ethan Eva Fatima Felix Femi Filip Finn Francesca Gabriel Gaurav George Giulia Grace Greta Hana Hannah Haruto Hassan Heather Hiro Hugo Ian Ibrahim Imani Ines Ingrid Irina Isaac Isabel Ivan Jack Jada Jamal James Jana Jasmine Javier Jenna Jesse Jin Joanna Joao Joel Jonas Jordan Jose Julia Julian Kai Karan Karim Karolina Kate Kavya Keisha Kenji Kevin Khalid Kim Kofi Krzysztof Kwame Lakshmi Lars Laura Layla Leah Leila Leon Liam Lila Lin Linh Lisa Logan Luca Lucia Luis Lukas Maja Malik Manuel Marcus Margot Maria Marta Mateo Matt Maya Mei Mia Michael Miguel Mila Min-jun Mohammed Molly Monica Nadia Naomi Natalia Nate Nia Nikhil Nikolai Nina Noah Nora Oksana Oliver Olivia Omar Oscar Owen Pablo Paige Patrick Pavel Pedro Petra Phoebe Priya Quinn Rachel Rafael Rahul Rania Rasheed Ravi Rebecca Renata Ricardo Robert Rohan Rosa Ruth Ryan Sadia Sam Samira Sandra Santiago Sara Sasha Sean Sergei Shanice Shreya Simon Sofia Soren Stella Stephen Suki Sunita Tamara Tariq Tatiana Theo Thomas Tiago Tim Tomas Tyler Uma Valentina Vanessa Victor Vikram Wei Wendy Will Xavier Yara Yasmin Yuki Yusuf Zach Zainab Zoe'.split(
     ' '
@@ -11,6 +14,54 @@ export const PLACES =
   'Austin, TX|Lagos, Nigeria|São Paulo|Berlin|Toronto|Bengaluru|London|Brooklyn, NY|Manila|Mexico City|Warsaw|Nairobi|Seoul|Tokyo|Lisbon|Chicago|Atlanta, GA|Jakarta|Karachi|Melbourne|Dublin|Phoenix, AZ|Cairo|Istanbul|Paris|Vancouver|Pune|Ohio|Leeds|Accra|Buenos Aires|Stockholm|Denver, CO|Dhaka|Madrid|Houston|Kyiv|Singapore|Montreal|Raleigh, NC|Bogotá|Oslo|Hanoi|Detroit|Cape Town|SF|Los Angeles|Milan|Tampa, FL|somewhere in the midwest'.split(
     '|'
   );
+/**
+ * Where the people one runs into online live: roughly the audience of the large platforms, shifted towards those who
+ * write English.
+ */
+export const COUNTRIES = Object.entries({
+  'the United States': 34,
+  'the United Kingdom': 8,
+  India: 7,
+  Canada: 5,
+  Nigeria: 4,
+  Brazil: 3.5,
+  Germany: 3.5,
+  Australia: 3,
+  Philippines: 3,
+  Indonesia: 3,
+  Japan: 3,
+  France: 2.5,
+  Mexico: 2.5,
+  Spain: 2,
+  'South Africa': 2,
+  Turkey: 2,
+  Pakistan: 1.5,
+  Kenya: 1.5,
+  'the Netherlands': 1.5,
+  Italy: 1.5,
+  Ireland: 1.2,
+  Poland: 1.2,
+  'Saudi Arabia': 1,
+  Egypt: 1,
+  Argentina: 1,
+  Colombia: 1,
+  'South Korea': 1,
+  Vietnam: 1,
+  Bangladesh: 1,
+  Ghana: 1,
+  Sweden: 0.8,
+  Ukraine: 0.8,
+  Portugal: 0.7,
+  Romania: 0.6,
+  Singapore: 0.6,
+  Morocco: 0.6,
+  Greece: 0.5,
+  Malaysia: 0.8,
+  Thailand: 0.8,
+  'New Zealand': 0.6,
+  'Trinidad and Tobago': 0.3,
+  Jamaica: 0.5
+}).map(([item, weight]) => ({ item, weight }));
 /** occupation | interests (comma separated) */
 export const LIVES = `backend engineer|databases,rust,climbing
 ML engineer|llms,gpus,papers

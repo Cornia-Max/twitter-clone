@@ -10,6 +10,7 @@ import { startDms } from './dms';
 import { refillFeed } from './feed';
 import { startModeration } from './moderation';
 import { startNotes } from './notes';
+import { castRegulars } from './population';
 import { startPublishing } from './publish';
 import { startReactions } from './react';
 import { xBrief } from './reputation';
@@ -46,7 +47,7 @@ export const xTicks: NonNullable<ModuleDef['ticks']> = [
   {
     everyMs: 20 * SECOND,
     run: (now) => {
-      quietly(ambient(now));
+      quietly(castRegulars().then(() => ambient(now)));
       quietly(
         rotate(now).then((found) => {
           if (found && xInFront()) refillFeed('foryou');

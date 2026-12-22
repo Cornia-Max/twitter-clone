@@ -34,6 +34,11 @@ export const devHandle = {
   fastForward
 };
 
+/** `__bench.show({ app: 'gmail', path: '/' })` or `({ url })`: the screen as if it had just been opened. */
+interface BenchHandle {
+  show: (target: { app?: string; path?: string; url?: string }) => void;
+}
+
 /**
  * Development only: one module (plus whatever it needs) on a bare screen with a ready-made player, so it can be built
  * and tested alone.
@@ -44,7 +49,8 @@ export const devHandle = {
 export function Bench({ modules, seed }: BenchProps): React.JSX.Element | null {
   const [ready, setReady] = useState(false);
   const [web, setWeb] = useState<string[]>([]);
-  const front = osApi.os.use((s) => s.front);
+  const [visit, setVisit] = useState(0);
+  const { front, tasks } = osApi.os.use((s) => ({ front: s.front, tasks: s.tasks }));
   const [query, setQuery] = useState<URLSearchParams>();
 
   useEffect(() => {
@@ -56,13 +62,22 @@ export function Bench({ modules, seed }: BenchProps): React.JSX.Element | null {
       await seedDemoWorld();
       await seed?.();
       osApi.os.set((s) => void (s.theme = params.get('theme') === 'light' ? 'light' : 'dark'));
-      Object.assign(window, { __world: devHandle });
-      const url = params.get('url');
-      if (url) setWeb([url]);
-      else {
-        const app = params.get('app') ?? osApi.allApps()[0]?.id;
-        if (app) osApi.openApp(app, params.get('path') ?? undefined);
-      }
+      const show: BenchHandle['show'] = ({ app = osApi.allApps()[0]?.id, path, url }) => {
+        for (const sheet of osApi.osUi.get().sheets) osApi.closeSheet(sheet.id);
+        osApi.osUi.set((s) => void (s.toasts = []));
+        setWeb(url ? [url] : []);
+        if (!url && app) {
+          osApi.closeTask(app);
+          osApi.openApp(app, path);
+        }
+        setVisit((n) => n + 1);
+      };
+      Object.assign(window, { __world: devHandle, __bench: { show } satisfies BenchHandle });
+      show({
+        app: params.get('app') ?? undefined,
+        path: params.get('path') ?? undefined,
+        url: params.get('url') ?? undefined
+      });
       setQuery(params);
       setReady(true);
     })();
@@ -79,10 +94,13 @@ export function Bench({ modules, seed }: BenchProps): React.JSX.Element | null {
     <div
       className={cn('relative overflow-hidden bg-black', theme)}
       style={{ width: Number(query.get('w') ?? 412), height: Number(query.get('h') ?? 915) }}
-      data-bench
+      data-bench={
+        address ?? (front && `app:${front}${tasks.find((t) => t.appId === front)?.stack.at(-1) ?? ''}`) ?? ''
+      }
     >
       {url && site ? (
         <SiteSurface
+          key={visit}
           site={site}
           host={url.host}
           path={url.pathname + url.search}
@@ -92,7 +110,7 @@ export function Bench({ modules, seed }: BenchProps): React.JSX.Element | null {
           back={() => setWeb((stack) => (stack.length > 1 ? stack.slice(0, -1) : stack))}
         />
       ) : front ? (
-        <AppSurface appId={front} />
+        <AppSurface key={visit} appId={front} />
       ) : (
         <p className='p-6 text-white'>{url ? `No site registered for ${url.host}` : 'Launcher'}</p>
       )}

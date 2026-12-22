@@ -1,12 +1,41 @@
 import { clamp, hash, rng } from '@/kernel/rng';
+import { createSlice } from '@/kernel/slice';
 import { FIRST_NAMES, LAST_NAMES, LIVES, PLACES, VOICES } from './names';
 import type { Actor, Traits } from '@/contracts/actors';
+import type { Id } from '@/contracts/common';
 import type { Rng } from '@/kernel/rng';
 
+/** Who somebody of this world is, in Claude's words. */
+export interface Life {
+  name: string;
+  handle: string;
+  city: string;
+  occupation: string;
+  interests: string[];
+  voice: string;
+  bio: string;
+  picture: Picture;
+}
+export type Picture = 'man' | 'woman' | 'something else' | 'none';
+
+/** The invented people of this world: every world has its own (casting.ts). */
+export const crowd = createSlice('crowd', () => ({ lives: {} as Record<Id, Life> }));
+
+export const personaId = (seed: string): Id => `p_${hash(seed).toString(36)}`;
+
 /** Profile pictures: a believable mix of photos, drawings and defaults. None is a claim about a real person. */
-export function personaAvatar(seed: string): string {
+export function personaAvatar(seed: string, picture?: Picture): string {
   const r = rng(`avatar:${seed}`);
   const key = encodeURIComponent(seed);
+  if (picture === 'none') return '';
+  if (picture === 'man' || picture === 'woman')
+    return `https://randomuser.me/api/portraits/${picture === 'man' ? 'men' : 'women'}/${r.int(0, 98)}.jpg`;
+  if (picture)
+    return r.weighted([
+      { weight: 60, item: `https://picsum.photos/seed/${key}/200` },
+      { weight: 22, item: `https://api.dicebear.com/9.x/notionists/svg?seed=${key}&backgroundColor=b6e3f4` },
+      { weight: 18, item: `https://api.dicebear.com/9.x/pixel-art/svg?seed=${key}` }
+    ]);
   return r.weighted([
     { weight: 34, item: `https://picsum.photos/seed/${key}/200` },
     {
@@ -46,8 +75,37 @@ function handleFor(r: Rng, first: string, last: string, interest: string): strin
     .slice(0, 15);
 }
 
-/** The same seed always yields the same fictional person. */
+/**
+ * The same seed always yields the same fictional person: a sketch at first, and whoever Claude made of them once
+ * castPeople has been through.
+ */
 export function persona(seed: string): Actor {
+  const drawn = sketch(seed);
+  const life = crowd.get().lives[drawn.id];
+  if (!life) return drawn;
+  const { name, handle, city, picture, ...rest } = life;
+  return {
+    ...drawn,
+    ...rest,
+    name,
+    handles: handlesOf(handle, name),
+    avatarUrl: personaAvatar(seed, picture),
+    location: city || undefined
+  };
+}
+
+const handlesOf = (handle: string, name: string): Actor['handles'] => ({
+  x: handle,
+  email: `${handle.replace(/_+/g, '.').replace(/^\.|\.$/g, '')}@gmail.com`,
+  discord: handle.toLowerCase(),
+  linkedin: name
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^a-z]+/g, '-')
+    .replace(/^-|-$/g, '')
+});
+
+function sketch(seed: string): Actor {
   const r = rng(`persona:${seed}`);
   const first = r.pick(FIRST_NAMES);
   const last = r.pick(LAST_NAMES);
@@ -66,19 +124,14 @@ export function persona(seed: string): Actor {
     activity: trait(0.4)
   };
   return {
-    id: `p_${hash(seed).toString(36)}`,
+    id: personaId(seed),
     kind: 'persona',
     name: r.chance(0.7)
       ? `${first} ${last}`
       : r.pick([first, first.toLowerCase(), `${first} ${last[0]}.`, handle]),
     real: false,
     simulatable: true,
-    handles: {
-      x: handle,
-      email: `${handle.replace(/_/g, '.')}@gmail.com`,
-      discord: handle.toLowerCase(),
-      linkedin: `${first}-${last}`.toLowerCase()
-    },
+    handles: handlesOf(handle, `${first} ${last}`),
     avatarUrl: personaAvatar(seed),
     bio: '',
     location: r.chance(0.6) ? r.pick(PLACES) : undefined,

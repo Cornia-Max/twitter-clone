@@ -1,0 +1,83 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { actors, rememberActor } from './actors';
+import { castPeople } from './casting';
+import { crowd, persona, personaId } from './personas';
+
+const json = vi.hoisted(() => vi.fn());
+vi.mock('@/brain', () => ({ brain: { json } }));
+
+const life = (ref: string, handle: string) => ({
+  ref,
+  name: `Person ${ref}`,
+  handle,
+  city: 'Mandeville',
+  occupation: 'drives the night bus between two parishes',
+  interests: ['dominoes', 'the 1998 squad'],
+  voice: 'all lower case, never a question mark',
+  bio: '',
+  picture: 'none'
+});
+const refsIn = (prompt: string): string[] => [...prompt.matchAll(/<(p\d+)>/g)].map(([, ref]) => ref);
+
+beforeEach(() => {
+  json.mockReset();
+  json.mockImplementation(({ prompt }: { prompt: string }) =>
+    Promise.resolve({
+      people: refsIn(prompt).map((ref, i) => life(ref, `rider_${refsIn(prompt).length}_${i}`))
+    })
+  );
+  crowd.set((s) => void (s.lives = {}));
+  actors.set((s) => void (s.byId = {}));
+});
+
+const seeds = (count: number): string[] => Array.from({ length: count }, (_, i) => `w:${i}`);
+
+describe('castPeople', () => {
+  it('turns sketches into the people Claude made of them', async () => {
+    const before = persona('w:0');
+    await castPeople(seeds(3));
+    const after = persona('w:0');
+    expect(after).toMatchObject({
+      id: before.id,
+      age: before.age,
+      traits: before.traits,
+      name: 'Person p1',
+      occupation: 'drives the night bus between two parishes',
+      avatarUrl: '',
+      handles: { x: 'rider_3_0', email: 'rider.3.0@gmail.com' }
+    });
+  });
+
+  it('asks for twenty at a time and only once for each', async () => {
+    await castPeople(seeds(45));
+    expect(json.mock.calls.map(([request]) => refsIn((request as { prompt: string }).prompt).length)).toEqual(
+      [20, 20, 5]
+    );
+    await castPeople(seeds(45));
+    expect(json).toHaveBeenCalledTimes(3);
+  });
+
+  it('never changes somebody who has been met', async () => {
+    const met = rememberActor(persona('w:1'));
+    await castPeople(seeds(3));
+    expect(persona('w:1').name).toBe(met.name);
+    expect(crowd.get().lives[met.id]).toBeUndefined();
+  });
+
+  it('keeps handles valid and unique', async () => {
+    json.mockResolvedValue({
+      people: [life('p1', 'same_one'), life('p2', 'Same_One'), life('p3', 'much too long for a handle')]
+    });
+    const [, second, third] = seeds(3).map((seed) => persona(seed).handles.x);
+    await castPeople(seeds(3));
+    expect(seeds(3).map((seed) => persona(seed).handles.x)).toEqual(['same_one', second, third]);
+  });
+
+  it('leaves out answers that say nothing', async () => {
+    json.mockResolvedValue({
+      people: [{ ...life('p1', 'nobody_1'), occupation: '  ' }, life('p2', 'somebody')]
+    });
+    await castPeople(seeds(2));
+    expect(Object.keys(crowd.get().lives)).toEqual([personaId('w:1')]);
+  });
+});

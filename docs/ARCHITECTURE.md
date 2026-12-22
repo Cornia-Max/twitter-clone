@@ -227,6 +227,23 @@ all day, whether or not the player does anything: Anthropic updates its app, Dee
 rules, a stranger writes after a post went round. When something in your module concerns somebody, do not decide for them:
 `tryService('agency')?.stir({ actorIds, about })` and they make up their own mind.
 
+**No rails, no fakes.** The player: "True open world, no rails. No fakes, really and actually true." Ask of every feature:
+
+- Could something happen here that no line of code names? If all that can come out is one of a few cases you wrote, it is a
+  rail: hand the decision to a mind, with the facts and its powers.
+- Is what the screen says true in this world? "Delivered", "3 people are viewing this", "trending", "signed" are only shown
+  when state says so. Nothing is claimed to have happened that did not.
+- Does the world answer to what the player really does, including the things you did not think of (a contract written by
+  hand, a bribe, a joke, silence)? Free text reaches a mind and gets a decision, never "option not available".
+- What is fixed in code are the laws of nature and commerce: time, prices, physics, failure rates, fees, rules of a
+  platform, the way a protocol works. Who somebody is, what they want, say, invent, launch or call their things never is.
+
+**The crowd.** `persona(seed)` gives a fictional person at once; `castPeople(seeds)` (`src/world/casting.ts`) has Claude
+work out who they really are, twenty a call, before anybody meets them: call it for the members of a server, the staff of a
+shop, the neighbours, as soon as you know their seeds. Whoever has been met keeps their name for good. When a single
+stranger steps out of the crowd, let the same call that writes their words also say who they are, and keep the answer with
+`rememberActor`.
+
 **Memory** (`src/world/journal.ts`). `record({ text, who, public, weight })` for everything the player does and everything
 that happens to them, in one factual sentence with names and numbers; events of `src/contracts/events.ts` are recorded by
 `agency`, everything else by the module where it happens. `recall({ actorId, about })` gives what somebody can know:

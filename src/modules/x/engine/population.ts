@@ -1,7 +1,9 @@
+import { brainAvailable, BrainError } from '@/brain';
 import { clamp } from '@/kernel/rng';
 import { actors, getActor } from '@/world/actors';
-import { persona } from '@/world/personas';
-import { worldSeed } from './state';
+import { castPeople } from '@/world/casting';
+import { crowd, persona, personaId } from '@/world/personas';
+import { accounts, worldSeed } from './state';
 import { topicOf, topicScores } from './topics';
 import type { Actor } from '@/contracts/actors';
 import type { Id } from '@/contracts/common';
@@ -11,22 +13,38 @@ import type { Topic } from './types';
 /** Regulars of this world's X. Small enough that the player starts recognising people. */
 const SIZE = 360;
 
-let cast: { seed: string; people: Actor[]; byId: Map<Id, Actor>; topics: Map<Id, Topic[]> } | undefined;
+/** From here on nobody has to appear before Claude has worked out who they are. */
+const ENOUGH = 40;
+const seedsOf = (world: string): string[] => Array.from({ length: SIZE }, (_, i) => `${world}:${i}`);
+
+let cast:
+  | {
+      seed: string;
+      lives: unknown;
+      people: Actor[];
+      byId: Map<Id, Actor>;
+      topics: Map<Id, Topic[]>;
+    }
+  | undefined;
 
 function regulars(): NonNullable<typeof cast> {
   const seed = worldSeed();
-  if (cast?.seed === seed) return cast;
+  const { lives } = crowd.get();
+  if (cast?.seed === seed && cast.lives === lives) return cast;
   const byHandle = new Map<string, Actor>();
-  for (let i = 0; i < SIZE; i++) {
-    const actor = persona(`${seed}:${i}`);
+  for (const one of seedsOf(seed)) {
+    const actor = persona(one);
     const handle = actor.handles.x?.toLowerCase();
     if (handle && !byHandle.has(handle)) byHandle.set(handle, actor);
   }
-  const people = [...byHandle.values()];
+  const everybody = [...byHandle.values()];
+  const known = everybody.filter(({ id }) => lives[id] || accounts.get().byId[id]);
+  const people = known.length >= ENOUGH ? known : everybody;
   cast = {
     seed,
+    lives,
     people,
-    byId: new Map(people.map((p) => [p.id, p])),
+    byId: new Map(everybody.map((p) => [p.id, p])),
     topics: new Map(
       people.map((p) => [
         p.id,
@@ -35,6 +53,30 @@ function regulars(): NonNullable<typeof cast> {
     )
   };
   return cast;
+}
+
+const asked = new Map<string, number>();
+let casting = false;
+
+/** Has Claude invent the regulars, sixty at a time. Whoever has posted already stays who they are. */
+export async function castRegulars(): Promise<void> {
+  if (casting || !brainAvailable('ambient')) return;
+  const { lives } = crowd.get();
+  const open = seedsOf(worldSeed()).filter((seed) => {
+    const id = personaId(seed);
+    return !lives[id] && !accounts.get().byId[id] && !getActor(id) && (asked.get(seed) ?? 0) < 2;
+  });
+  if (!open.length) return;
+  casting = true;
+  const next = open.slice(0, 60);
+  for (const seed of next) asked.set(seed, (asked.get(seed) ?? 0) + 1);
+  try {
+    await castPeople(next);
+  } catch (error) {
+    if (!(error instanceof BrainError)) throw error;
+  } finally {
+    casting = false;
+  }
 }
 
 /** The person behind an account, with everything they remember about the player when they have met. */
