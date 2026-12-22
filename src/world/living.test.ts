@@ -103,6 +103,16 @@ describe('powers', () => {
     expect(ids('alone')).toContain('plot');
     expect(ids('alone')).toContain('own_idea');
   });
+
+  it('never lets one module crowd out the others, nor anybody their own ideas', () => {
+    const many = (prefix: string) => () =>
+      Array.from({ length: 30 }, (_, rank) => ({ id: `${prefix}${rank}`, what: '', run: () => '' }));
+    stops.push(grantPowers('loud', many('loud')), grantPowers('quiet', many('quiet')));
+    const ids = powersOf(ann, 'alone').map(({ id }) => id);
+    expect(ids).toHaveLength(16);
+    expect(ids).toEqual(expect.arrayContaining(['loud0', 'quiet0', 'own_idea']));
+    expect(powersOf(ann).length).toBeGreaterThan(60);
+  });
 });
 
 describe('own ideas', () => {

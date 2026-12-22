@@ -9,9 +9,14 @@ import type { Unsubscribe } from '@/contracts/common';
 export interface Power extends Ability {
   /** 'talk': only makes sense while dealing with the player. 'alone': only on their own initiative. Default: both. */
   when?: 'talk' | 'alone';
+  /** Never crowded out by other powers. For the few without which somebody would be on rails. */
+  always?: boolean;
 }
 
-/** The powers this actor has right now, in this state of the world. Called often: cheap and without side effects. */
+/**
+ * The powers this actor has right now, in this state of the world, the most fitting first. Called often: cheap and
+ * without side effects.
+ */
 export type PowerSource = (actor: Actor) => Power[];
 
 const sources = new Map<string, PowerSource>();
@@ -25,13 +30,24 @@ export function grantPowers(id: string, source: PowerSource): Unsubscribe {
 }
 
 export function powersOf(actor: Actor, when?: 'talk' | 'alone'): Power[] {
-  const found = new Map<string, Power>();
+  const offers: Power[][] = [];
+  const seen = new Set<string>();
   for (const [id, source] of sources)
     try {
-      for (const power of source(actor))
-        if ((!when || !power.when || power.when === when) && !found.has(power.id)) found.set(power.id, power);
+      offers.push(
+        source(actor).filter((power) => {
+          if ((when && power.when && power.when !== when) || seen.has(power.id)) return false;
+          return seen.add(power.id);
+        })
+      );
     } catch (error) {
       console.error(`[powers] ${id}`, error);
     }
-  return when ? [...found.values()].slice(0, MOST) : [...found.values()];
+  // Every module's best idea before anybody's second one, so that nobody is crowded out by who registered first.
+  const powers: Power[] = [];
+  for (let rank = 0; powers.length < seen.size; rank++)
+    for (const offer of offers) if (offer[rank]) powers.push(offer[rank]);
+  if (!when || powers.length <= MOST) return powers;
+  const always = powers.filter((power) => power.always);
+  return [...powers.filter((power) => !power.always).slice(0, MOST - always.length), ...always];
 }

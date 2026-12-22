@@ -144,6 +144,7 @@ export function startDeeds(): Unsubscribe[] {
     grantPowers('deeds', (actor) => [
       {
         id: OWN_IDEA,
+        always: true,
         what: 'anything else they would really do that is not on this list, in your own words. text: exactly what they do, to or with whom, how and why. Prefer this to squeezing an idea into something listed that does not fit.',
         allow: ({ text }) => ((text?.trim().length ?? 0) > 8 ? true : 'say what exactly they do'),
         run: async ({ text = '' }) => {
