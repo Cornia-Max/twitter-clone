@@ -166,6 +166,7 @@ export function settleFacts(firm: Firm, facts: Facts, sources: Source[], at: Ms)
 const CAST = `You staff an existing company that has somebody new at its top: an owner who bought it, or a chief its board appointed. Invent the people who matter in it: whoever leads each department, and a few further down whom somebody at the top would run into, for better or worse.
 They are invented. Never use the name, or a name close to it, of anybody who really works there or founded it.
 They fit the place: country, trade, pay, age, how long they have been there. Each is one particular person with a history in this company, not a type.
+city: near the office where they work. Where the new head lives has nothing to do with it.
 voice: how they write in the company's chat: length, habits, language.
 stance: what they honestly think of this change at the top, in their own interest. Few are glad. Some fear for their job, some see a chance, some have an offer elsewhere, some were loyal to whoever was there before, some wanted the job themselves.
 secret: something only they know that would matter to the new boss: a problem they hide, an offer they have, a friend at a newspaper, what they really think of a colleague. Null when there is none.

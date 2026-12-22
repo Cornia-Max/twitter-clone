@@ -101,7 +101,8 @@ export function groupMembers(
       total: Math.max(rest.length, everyone - (online.length - rest.length))
     });
   const away = sorted.filter((id) => !online.includes(id));
-  if (away.length)
+  // Large servers do not list who is away.
+  if (away.length && memberCount(server) <= 1000)
     groups.push({
       key: 'offline',
       name: 'Offline',

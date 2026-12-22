@@ -13,7 +13,7 @@ import {
   freeBoosts,
   PLANS
 } from '../engine/nitro';
-import { boostLevel } from '../engine/servers';
+import { boostCount, boostLevel } from '../engine/servers';
 import { useMe, useServer } from '../engine/state';
 import { BoostIcon, NitroIcon } from './icons';
 import { Button, Choices, IconButton, Modal, ModalFooter, ModalHeader, SCROLL, useShell } from './kit';
@@ -274,7 +274,7 @@ export function BoostModal({
         <BoostIcon size={44} className='mx-auto' />
         <h2 className='mt-2 text-[24px] font-extrabold'>{server.name}</h2>
         <p className='mt-1 text-[15px]'>
-          {server.boosts.length} Boost{server.boosts.length === 1 ? '' : 's'} · Level {level}
+          {boostCount(server)} Boost{boostCount(server) === 1 ? '' : 's'} · Level {level}
           {given > 0 && ` · ${given} from you`}
         </p>
       </div>

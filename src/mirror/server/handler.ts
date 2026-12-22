@@ -131,7 +131,7 @@ export async function handler(req: NextApiRequest, res: NextApiResponse): Promis
         const provisional = data instanceof Provisional;
         const body = JSON.stringify((provisional ? data.data : data) ?? null);
         const answer = { body, provisional };
-        const keepMs = provisional ? PROVISIONAL_MS : route.ttl * 1000;
+        const keepMs = provisional ? (data.keepMs ?? PROVISIONAL_MS) : route.ttl * 1000;
         if (!route.uncached) cache.set(key, answer, keepMs, body.length);
         return answer;
       });

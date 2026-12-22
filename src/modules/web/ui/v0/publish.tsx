@@ -4,7 +4,7 @@ import { openUrl } from '@/os/api';
 import { needsOf } from '@/world/connect';
 import { Spinner } from '@/ui/spinner';
 import { timeAgo } from '@/ui/format';
-import { publish } from '../../engine/v0/project';
+import { publish } from '../../engine/v0/work';
 import { Button, TextLink } from '../vercel/kit/controls';
 import { Modal } from '../vercel/kit/surface';
 import { publicHost } from '../vercel/nav';
@@ -25,6 +25,8 @@ export function Publish({
   disabled: boolean;
 }): React.JSX.Element {
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const newest = project?.deployments.find(({ target }) => target !== 'preview');
   const running = newest?.status === 'queued' || newest?.status === 'building';
   const online = !!project?.productionId;
@@ -46,8 +48,14 @@ export function Publish({
           onClose={() => setOpen(false)}
           title={online ? 'Publish changes' : 'Publish your site'}
           action={online ? 'Publish changes' : 'Publish to production'}
-          busy={running}
-          onAction={() => void publish(chat.id)}
+          busy={running || busy}
+          onAction={() => {
+            setBusy(true);
+            setProblem(null);
+            void publish(chat.id)
+              .then((wrong) => setProblem(wrong?.split('\n')[0] ?? null))
+              .finally(() => setBusy(false));
+          }}
         >
           <div className='grid gap-4 text-sm'>
             <div className='flex items-start gap-3 rounded-lg bg-(--hover) p-3.5'>
@@ -72,6 +80,7 @@ export function Publish({
                 </p>
               </div>
             </div>
+            {problem && !running && <p className='leading-5 wrap-break-word text-(--red-ink)'>{problem}</p>}
             {!!missing.length && (
               <p className='flex gap-2 leading-5 text-(--amber-ink)'>
                 <TriangleAlert size={16} className='mt-0.5 shrink-0' />

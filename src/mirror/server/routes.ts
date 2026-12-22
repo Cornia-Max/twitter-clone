@@ -9,9 +9,15 @@ const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+const CODE = /^[\p{L}\p{N}_-]{2,100}$/u;
+
 /** What `run` returns when a source was missing: good enough to show, to be asked for again soon. */
 export class Provisional {
-  constructor(readonly data: unknown) {}
+  constructor(
+    readonly data: unknown,
+    /** How soon. The handler's default when left out. */
+    readonly keepMs?: number
+  ) {}
 }
 
 export type Query = Record<string, string>;
@@ -196,6 +202,16 @@ export const ROUTES: Record<string, Route> = {
     uncached: true,
     key: (q) => (q.url ? { url: q.url.slice(0, 4000), base64: q.base64 === '1' ? '1' : '' } : null),
     run: async (q) => (await import('./raw')).raw(q.url, !!q.base64)
+  },
+  'discord/invite': {
+    ttl: DAY,
+    swr: 7 * DAY,
+    key: (q) => (CODE.test(q.code ?? '') ? { code: q.code } : null),
+    run: async (q) => {
+      const server = await (await import('./discord')).discordInvite(q.code);
+      // Somebody may create that invite tomorrow; until then nobody asks more than once an hour.
+      return server ?? new Provisional({ missing: true }, 60 * 60_000);
+    }
   },
   'wiki/search': {
     ttl: DAY,

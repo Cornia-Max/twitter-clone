@@ -3,6 +3,7 @@ import cn from 'clsx';
 import { ArrowRight, Gauge, Globe, GitBranch } from 'lucide-react';
 import { openUrl } from '@/os/api';
 import { useProject } from '../../../engine';
+import { letAgent } from '../agent';
 import { vercel } from '../engine/state';
 import { Button, ring } from '../kit/controls';
 import { BuildLog } from '../kit/build-log';
@@ -167,6 +168,18 @@ export function Success({ id }: { id: string }): React.JSX.Element {
               ? 'The deployment was canceled.'
               : 'Your deployment had errors. The log shows what stopped the build.'}
         </p>
+        {status === 'Error' && (
+          <Button
+            size='large'
+            className='mt-5 w-full @md:w-auto'
+            onClick={() => {
+              letAgent(project.id, 'The build fails. Fix it and put it online.');
+              go(page(project), { replace: true });
+            }}
+          >
+            Fix with v0
+          </Button>
+        )}
         <div className='mt-6'>
           {deployment ? <BuildLog deployment={deployment} /> : <Skeleton className='h-64 rounded-xl' />}
         </div>
@@ -183,7 +196,9 @@ export function Success({ id }: { id: string }): React.JSX.Element {
           ) : (
             deployment && (
               <>
-                <Button onClick={() => setAsk('redeploy')}>Redeploy</Button>
+                <Button look='secondary' onClick={() => setAsk('redeploy')}>
+                  Redeploy
+                </Button>
                 <Button look='secondary' onClick={() => go(page(project))}>
                   Go to Project
                 </Button>

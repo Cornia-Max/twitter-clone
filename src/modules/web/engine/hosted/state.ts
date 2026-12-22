@@ -177,7 +177,7 @@ const zoneChanges = (domain: string): { zone: Ms[]; stale: Ms[] } => {
 };
 
 /** The free certificate that is ordered by itself once a name leads to the server. */
-export const autoSslDelay = (host: string): Ms => rng(`autossl:${host}`).int(25, 80) * SECOND;
+export const autoSslDelay = (host: string): Ms => rng(`autossl:${host}`).int(3, 6) * SECOND;
 
 export type CertificateState =
   | { kind: 'valid'; certificate: Certificate }

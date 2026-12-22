@@ -1,142 +1,164 @@
-import { useEffect, useState } from 'react';
-import { z } from 'zod';
-import { mirror } from '@/mirror';
+import { useEffect, useRef, useState } from 'react';
+import { MINUTE, useNow } from '@/kernel/clock';
 import { count } from '@/ui/format';
+import { SimMark } from '@/ui/sim-mark';
 import { Spinner } from '@/ui/spinner';
-import { membersNow, onlineCount, publicServers, joinPublic, serverIcon } from '../engine/catalogue';
-import { firstChannel, joinServer, memberCount, serverByInvite } from '../engine/servers';
+import { membersNow, onlineCount, onlineNow, serverIcon } from '../engine/catalogue';
+import { memberCount } from '../engine/servers';
 import { isAround } from '../engine/people';
-import { myId, serverOf } from '../engine/state';
 import { Backdrop, Card } from './auth';
+import { acceptInvite, REFUSALS, useInvite } from './invites';
 import { Button } from './kit';
-import { ServerIcon } from './user-bits';
+import { ServerBadge, ServerIcon } from './user-bits';
+import type { Refusal } from './invites';
 
-/** A server outside this world, looked up in Discord's public invite preview. */
-const RealInvite = z.object({
-  guild: z.object({ id: z.string(), name: z.string(), icon: z.string().nullish() }),
-  approximate_member_count: z.number().optional(),
-  approximate_presence_count: z.number().optional()
-});
-type Real = z.infer<typeof RealInvite>;
-
-/** discord.com/invite/<code>: a server of this world, or an honest answer about one that is not. */
+/** discord.com/invite/<code>: any server there is, of this world or of the real Discord. */
 export function InvitePage({
   code,
+  accepted,
   signedIn,
-  go
+  go,
+  enter: leaveFor
 }: {
   code: string;
+  /** They tapped Accept before they had an account: with one they go straight in. */
+  accepted?: boolean;
   signedIn: boolean;
-  go: (path: string) => void;
+  go: (path: string, options?: { replace?: boolean }) => void;
+  /** Into the server: the invite is done with. */
+  enter: (path: string) => void;
 }): React.JSX.Element {
-  const own = serverByInvite(code);
-  const entry = own
-    ? undefined
-    : publicServers().find(({ vanity }) => vanity.toLowerCase() === code.toLowerCase());
-  const [real, setReal] = useState<Real | 'none' | null>(null);
-  const known = !!own || !!entry;
-  useEffect(() => {
-    if (known) return;
-    let alive = true;
-    mirror
-      .raw(`https://discord.com/api/v10/invites/${encodeURIComponent(code)}?with_counts=true`)
-      .then((answer) => {
-        const parsed = RealInvite.safeParse(JSON.parse(answer?.body ?? 'null'));
-        if (alive) setReal(parsed.success ? parsed.data : 'none');
-      })
-      .catch(() => alive && setReal('none'));
-    return () => {
-      alive = false;
-    };
-  }, [code, known]);
+  const now = useNow(MINUTE);
+  const [refused, setRefused] = useState<Refusal | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const invited = useInvite(code, { soon: true, attempt });
+  const { server, entry, real } = invited;
+  const state = refused ?? invited.state;
 
-  const enter = (): void => {
-    if (!signedIn) return go(`/register?next=${encodeURIComponent(`/invite/${code}`)}`);
-    if (own) joinServer(own.id);
-    const server = own ? serverOf(own.id) : entry && joinPublic(entry.id);
-    if (server) go(`/channels/${server.id}/${firstChannel(server)?.id ?? ''}`);
+  const enter = async (): Promise<void> => {
+    if (!signedIn) return go(`/register?next=${encodeURIComponent(`/invite/${code}?accept=1`)}`);
+    setBusy(true);
+    const result = await acceptInvite(code);
+    setBusy(false);
+    if (result.ok) leaveFor(result.path);
+    else setRefused(result.why);
   };
-  if (own || entry) {
-    const name = own?.name ?? entry?.name ?? '';
-    const members = own ? memberCount(own) : entry ? membersNow(entry) : 0;
-    const online = own
-      ? onlineCount(own, Object.keys(own.members).filter((id) => isAround(id)).length)
-      : undefined;
-    const banned = own?.bans.some(({ userId }) => userId === myId());
+  const entered = useRef(false);
+  useEffect(() => {
+    if (!accepted || !signedIn || entered.current) return;
+    entered.current = true;
+    void enter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as soon as there is an account
+  }, [accepted, signedIn]);
+
+  const name = real?.name ?? server?.name ?? entry?.name;
+  if (state === 'loading' || !name)
     return (
       <Backdrop>
         <Card className='text-center @min-[34rem]:max-w-[440px]'>
-          <ServerIcon
-            server={own ?? { name, iconUrl: entry && serverIcon(entry.icon) }}
-            size={64}
-            className='mx-auto rounded-2xl'
-          />
-          <p className='mt-4 text-(--d-subtle)'>You&apos;ve been invited to join</p>
-          <h1 className='mt-1 text-[24px] leading-[30px] font-bold text-(--d-strong)'>{name}</h1>
-          {(own?.description ?? entry?.description) && (
-            <p className='mt-2 text-[14px] text-(--d-subtle)'>{own?.description ?? entry?.description}</p>
-          )}
-          <Numbers online={online} members={members} />
-          {banned ? (
-            <p role='alert' className='mt-6 text-(--d-critical)'>
-              You are banned from this server.
-            </p>
+          {state === 'loading' || state === 'ready' ? (
+            <div
+              className='grid h-40 place-items-center text-(--d-muted)'
+              role='status'
+              aria-label='Resolving invite'
+            >
+              <Spinner size={30} />
+            </div>
           ) : (
-            <Button size='lg' className='mt-6 w-full' onClick={enter}>
-              Accept Invite
-            </Button>
+            <Closed
+              why={state}
+              onRetry={() => (setRefused(null), setAttempt(attempt + 1))}
+              onLeave={() => go(signedIn ? '/channels/@me' : '/login')}
+            />
           )}
         </Card>
       </Backdrop>
     );
-  }
+  const description = real?.description ?? server?.description ?? entry?.description;
+  const members = real?.members ?? (server ? memberCount(server) : entry ? membersNow(entry, now) : 0);
+  const online =
+    real?.online ??
+    (server
+      ? onlineCount(server, Object.keys(server.members).filter((id) => isAround(id, now)).length, now)
+      : entry && onlineNow(entry, now));
   return (
-    <Backdrop>
+    <Backdrop art={real?.splash?.replace(/size=\d+/, 'size=2048')}>
       <Card className='text-center @min-[34rem]:max-w-[440px]'>
-        {real === null ? (
-          <div
-            className='grid h-40 place-items-center text-(--d-muted)'
-            role='status'
-            aria-label='Resolving invite'
-          >
-            <Spinner size={30} />
-          </div>
-        ) : real === 'none' ? (
-          <>
-            <h1 className='text-[24px] font-bold text-(--d-strong)'>Invite Invalid</h1>
-            <p className='mt-2 text-(--d-subtle)'>
-              This invite may be expired, or you might not have permission to join.
-            </p>
-            <Button
-              size='lg'
-              className='mt-6 w-full'
-              onClick={() => go(signedIn ? '/channels/@me' : '/login')}
-            >
-              Continue to Discord
-            </Button>
-          </>
+        <ServerIcon
+          server={{ name, iconUrl: real?.icon ?? server?.iconUrl ?? (entry && serverIcon(entry)) }}
+          size={64}
+          className='mx-auto rounded-2xl'
+        />
+        <p className='mt-4 text-(--d-subtle)'>You&apos;ve been invited to join</p>
+        <h1 className='mt-1 flex items-center justify-center gap-2 text-[24px] leading-[30px] font-bold text-(--d-strong)'>
+          <ServerBadge of={real} size={22} />
+          <span className='min-w-0 break-words'>{name}</span>
+        </h1>
+        {description && <p className='mt-2 text-[14px] text-(--d-subtle)'>{description}</p>}
+        <Numbers online={online} members={members} />
+        {state === 'ready' ? (
+          <Button size='lg' className='mt-6 w-full' busy={busy} onClick={() => void enter()}>
+            Accept Invite
+          </Button>
         ) : (
-          <>
-            <img
-              src={`https://cdn.discordapp.com/icons/${real.guild.id}/${real.guild.icon ?? ''}.png?size=128`}
-              alt=''
-              className='mx-auto size-16 rounded-2xl'
-              onError={(event) => (event.currentTarget.style.display = 'none')}
-            />
-            <h1 className='mt-4 text-[24px] font-bold text-(--d-strong)'>{real.guild.name}</h1>
-            <Numbers online={real.approximate_presence_count} members={real.approximate_member_count ?? 0} />
-            <p className='mt-4 text-[14px] text-(--d-subtle)'>
-              This is a real server with real people. Nobody can enter it from inside this world.
-            </p>
-            <Button size='lg' className='mt-6 w-full' onClick={() => go(signedIn ? '/discover' : '/login')}>
-              Find a community here
-            </Button>
-          </>
+          <p role='alert' className='mt-6 text-(--d-critical)'>
+            {REFUSALS[state]}
+          </p>
+        )}
+        {real && (
+          <p className='mt-4 text-[12px] leading-4 text-(--d-muted)'>
+            <SimMark provenance='simulated' className='mr-1.5' />
+            Name, picture and numbers are Discord&apos;s. Everybody you meet inside is played by AI.
+          </p>
         )}
       </Card>
     </Backdrop>
   );
 }
+
+function Closed({
+  why,
+  onRetry,
+  onLeave
+}: {
+  why: Refusal;
+  onRetry: () => void;
+  onLeave: () => void;
+}): React.JSX.Element {
+  const title = {
+    invalid: 'Invite Invalid',
+    adult: 'Age-Restricted Server',
+    offline: 'No Connection',
+    banned: 'Unable to Accept Invite'
+  }[why];
+  const text = {
+    invalid: 'This invite may be expired, or you might not have permission to join.',
+    adult: REFUSALS.adult,
+    offline: REFUSALS.offline,
+    banned: REFUSALS.banned
+  }[why];
+  return (
+    <>
+      <h1 className='text-[24px] font-bold text-(--d-strong)'>{title}</h1>
+      <p className='mt-2 text-(--d-subtle)'>{text}</p>
+      {why === 'offline' && (
+        <Button size='lg' className='mt-6 w-full' onClick={onRetry}>
+          Try Again
+        </Button>
+      )}
+      <Button
+        size='lg'
+        look={why === 'offline' ? 'plain' : undefined}
+        className='mt-3 w-full'
+        onClick={onLeave}
+      >
+        Continue to Discord
+      </Button>
+    </>
+  );
+}
+
 const Numbers = ({ online, members }: { online?: number; members: number }): React.JSX.Element => (
   <p className='mt-3 flex items-center justify-center gap-4 text-[14px] text-(--d-subtle)'>
     {online !== undefined && (

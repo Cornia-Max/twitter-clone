@@ -26,6 +26,7 @@ import { dismissNotifications, notifications } from '@/world/comms';
 import { Dialog } from '@/ui/dialog';
 import { timeAgo } from '@/ui/format';
 import { useProjects } from '../../engine';
+import { Agent, AgentButton } from './agent';
 import { SERVICE, vercel } from './engine/state';
 import { usePlan } from './engine/plan';
 import { Dropdown, IconButton, Input, ring } from './kit/controls';
@@ -308,7 +309,8 @@ export function Shell({
   crumbs,
   tabs,
   children,
-  wide
+  wide,
+  asking
 }: {
   project?: HostingProject;
   active: string;
@@ -318,6 +320,8 @@ export function Shell({
   children: ReactNode;
   /** Uses the whole width, for logs. */
   wide?: boolean;
+  /** The page itself is the conversation with v0, so nothing else opens it. */
+  asking?: boolean;
 }): React.JSX.Element {
   const theme = useTheme();
   const { go, project: page, team } = useNav();
@@ -328,7 +332,7 @@ export function Shell({
   return (
     <div
       data-page-title={`${title} – Vercel`}
-      className={cn(theme, '@container flex h-full overflow-hidden bg-(--page) text-sm')}
+      className={cn(theme, '@container relative flex h-full overflow-hidden bg-(--page) text-sm')}
     >
       <div className='hidden shrink-0 border-r border-(--edge) @4xl:block'>
         <Sidebar project={project} active={active} />
@@ -381,6 +385,7 @@ export function Shell({
               <span className='truncate px-1.5 font-medium'>{title}</span>
             )}
             <div className='ml-auto flex min-w-0 items-center gap-2'>{crumbs}</div>
+            {!asking && <AgentButton place='header' project={project} />}
           </div>
           {tabs && <div className='px-3 pb-2 @4xl:px-4'>{tabs}</div>}
         </header>
@@ -390,8 +395,12 @@ export function Shell({
           >
             {children}
           </main>
+          {/* The last line of a page is not covered by the button. */}
+          {!wide && !asking && <div aria-hidden className='h-16 @4xl:hidden' />}
         </div>
       </div>
+      {!asking && <AgentButton place='corner' project={project} />}
+      <Agent project={project} where={`${title}, page "${active}" of Vercel`} />
     </div>
   );
 }

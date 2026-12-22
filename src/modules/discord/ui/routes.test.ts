@@ -14,6 +14,8 @@ describe('routeOf', () => {
     expect(routeOf('/channels/@me/friends/pending')).toEqual({ at: 'friends', tab: 'pending' });
     expect(routeOf('/invite/abc?x=1')).toEqual({ at: 'invite', code: 'abc' });
     expect(routeOf('/abc', 'discord.gg')).toEqual({ at: 'invite', code: 'abc' });
+    expect(routeOf('/channels/s1/c1', 'discord.gg')).toMatchObject({ at: 'server', serverId: 's1' });
+    expect(routeOf('/invite/abc?accept=1', 'discord.gg')).toEqual({ at: 'invite', code: 'abc' });
   });
   it('survives nonsense', () => {
     expect(routeOf('/%E0%A4%A')).toEqual({ at: 'home' });

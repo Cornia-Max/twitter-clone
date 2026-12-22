@@ -152,6 +152,8 @@ export interface Deployment {
   /** Its own permanent address: 'my-site-k3x9dq2f1-alex.vercel.app'. */
   host?: string;
   branch?: string;
+  /** Who made it, when that was not the player. */
+  by?: string;
   /** vfs volume with the source exactly as it was uploaded. */
   sourceVolume?: string;
   /** What was built: number of files and total size, function routes. */
@@ -276,7 +278,14 @@ export interface WebService {
   deploy(
     projectId: Id,
     message: string,
-    opts?: { target?: 'production' | 'preview'; commit?: string; branch?: string; redeployOf?: Id }
+    opts?: {
+      target?: 'production' | 'preview';
+      commit?: string;
+      branch?: string;
+      redeployOf?: Id;
+      /** Who did it, when it was not the player. */
+      by?: string;
+    }
   ): Promise<Deployment>;
   cancelDeployment(projectId: Id, deploymentId: Id): void;
   /** Instant rollback, or promoting a preview: points production at an existing ready deployment. */

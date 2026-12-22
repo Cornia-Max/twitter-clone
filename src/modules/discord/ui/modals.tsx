@@ -11,7 +11,6 @@ import { addToGroup, createGroup, dmName, dmWith, openDms, othersIn } from '../e
 import { nameIn, useUser, userOf } from '../engine/people';
 import { permissionsIn } from '../engine/permissions';
 import {
-  acceptRules,
   channelsOf,
   createChannel,
   createInvite,
@@ -22,7 +21,6 @@ import {
   usableInvite,
   leaveServer,
   moderate,
-  serverByInvite,
   setNick
 } from '../engine/servers';
 import {
@@ -36,7 +34,7 @@ import {
   useMyServers,
   useServer
 } from '../engine/state';
-import { publicServers } from '../engine/catalogue';
+import { codeOf } from '../engine/real';
 import { resolveText } from '../engine/resolve-text';
 import { BLANK, TEMPLATES } from '../engine/templates';
 import { preview } from '../engine/notify';
@@ -56,7 +54,9 @@ import {
   Toggle,
   useShell
 } from './kit';
+import { acceptInvite, goInside, REFUSALS } from './invites';
 import { AnyEmoji } from './markup';
+import { AboutServer, RulesModal } from './place';
 import { CreatePoll } from './poll';
 import { ProfileModal } from './profile';
 import { FOREVER, muteServer, setChannelNotify, setServerNotify } from './server-actions';
@@ -106,6 +106,8 @@ export function ModalHost({
       return <Leave {...modal} onClose={onClose} />;
     case 'rules':
       return <RulesModal {...modal} onClose={onClose} />;
+    case 'about':
+      return <AboutServer {...modal} onClose={onClose} />;
     case 'status':
       return <StatusModal onClose={onClose} />;
     case 'switcher':
@@ -211,15 +213,17 @@ function CreateServer({ onClose }: { onClose: () => void }): React.JSX.Element {
     const server = guilds.get().servers[serverId];
     if (server) shell.go(`/channels/${serverId}/${firstChannel(server)?.id ?? ''}`);
   };
-  const join = (): void => {
-    const code = link.trim().replace(/\/+$/, '').split('/').at(-1) ?? '';
-    const known =
-      serverByInvite(code) ??
-      publicServers().find(({ vanity }) => vanity.toLowerCase() === code.toLowerCase());
-    if (!code) return setError('Please enter a valid invite link or invite code.');
-    if (!known && !/discord/.test(link)) return setError('The invite is invalid or has expired.');
+  const [joining, setJoining] = useState(false);
+  const join = async (): Promise<void> => {
+    const code = codeOf(link);
+    if (!link.trim()) return setError('Please enter a valid invite link or invite code.');
+    if (!code) return setError(REFUSALS.invalid);
+    setJoining(true);
+    const result = await acceptInvite(code);
+    setJoining(false);
+    if (!result.ok) return setError(REFUSALS[result.why]);
     onClose();
-    shell.go(`/invite/${code}`);
+    goInside(shell, result.path);
   };
   return (
     <Modal open onClose={onClose} label='Create a server' className='w-[460px]' fullScreenOnNarrow>
@@ -311,7 +315,7 @@ function CreateServer({ onClose }: { onClose: () => void }): React.JSX.Element {
             className='px-2'
             onSubmit={(event) => {
               event.preventDefault();
-              join();
+              if (!joining) void join();
             }}
           >
             <Field
@@ -366,7 +370,7 @@ function CreateServer({ onClose }: { onClose: () => void }): React.JSX.Element {
             </Button>
           )}
           {step === 'join' && (
-            <Button type='submit' form='join-server'>
+            <Button type='submit' form='join-server' busy={joining}>
               Join Server
             </Button>
           )}
@@ -867,62 +871,6 @@ function Leave({ serverId, onClose }: Of<'leave'>): React.JSX.Element | null {
         >
           Leave Server
         </Button>
-      </ModalFooter>
-    </Modal>
-  );
-}
-
-function RulesModal({ serverId, onClose }: Of<'rules'>): React.JSX.Element | null {
-  const server = useServer(serverId);
-  const [agreed, setAgreed] = useState(false);
-  if (!server) return null;
-  const pending = server.members[myId()]?.pending;
-  return (
-    <Modal open onClose={onClose} label='Server rules' className='w-[520px]' fullScreenOnNarrow>
-      <div className='px-6 pt-8 pb-4 text-center'>
-        <ServerIcon server={server} size={64} className='mx-auto rounded-2xl' />
-        <h2 className='mt-3 text-[20px] font-bold text-(--d-strong)'>
-          Before you can chat in {server.name}…
-        </h2>
-        <p className='mt-1 text-[14px] text-(--d-subtle)'>
-          These are some rules set by the server moderators.
-        </p>
-      </div>
-      <ol className={cn('flex-1 px-6', SCROLL)}>
-        {(server.rules ?? []).map((rule, i) => (
-          <li key={i} className='flex gap-3 border-t border-(--d-line) py-3 text-[15px]'>
-            <span className='w-5 shrink-0 text-right font-semibold text-(--d-strong)'>{i + 1}.</span>
-            {rule}
-          </li>
-        ))}
-      </ol>
-      {pending && (
-        <label className='mx-6 mt-3 flex cursor-pointer items-center gap-3 rounded-lg bg-(--d-hover) p-3'>
-          <input
-            type='checkbox'
-            checked={agreed}
-            onChange={() => setAgreed(!agreed)}
-            className='size-5 accent-[#5865f2]'
-          />
-          I have read and agree to the rules
-        </label>
-      )}
-      <ModalFooter>
-        <Button look='plain' onClick={onClose}>
-          Close
-        </Button>
-        {pending && (
-          <Button
-            look='green'
-            disabled={!agreed}
-            onClick={() => {
-              acceptRules(serverId);
-              onClose();
-            }}
-          >
-            Submit
-          </Button>
-        )}
       </ModalFooter>
     </Modal>
   );

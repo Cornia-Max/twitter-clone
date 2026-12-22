@@ -6,6 +6,7 @@ import { headlines } from '@/world/headlines';
 import { getPlayer } from '@/world/player';
 import { publicServer } from './catalogue';
 import { employeeOf, userOf } from './people';
+import { briefOf, reputationIn } from './place';
 import { guilds, serverOf, setServer } from './state';
 import type { Embed, Server } from './types';
 import type { Id, Ms } from '@/contracts/common';
@@ -102,6 +103,17 @@ export function factsFor(server: Server | undefined, now: Ms = clock.now()): str
       .slice(0, 4);
     for (const { title, at } of big) lines.push(`- ${title} (${when(at, now)})`);
     lines.push('</world>');
+    const entry = publicServer(server?.catalogueId);
+    const known = briefOf(entry);
+    if (known)
+      lines.push(
+        `<the_organisation behind this server, as the public knows it>\n${known}\n</the_organisation>`
+      );
+    const past = reputationIn(entry);
+    if (past.length)
+      lines.push(
+        `<the_player_and_the_organisation: its staff know this, others what was public>\n${past.map((line) => `- ${line}`).join('\n')}\n</the_player_and_the_organisation>`
+      );
   } else lines.push(worldBrief());
 
   if (server) {

@@ -9,10 +9,21 @@ import type { Id } from '@/contracts/common';
 import type { HostingProject } from '@/contracts/web';
 import type { Chat } from '../../engine/v0/state';
 
-export const useChat = (id: Id): Chat | undefined => v0.use((s) => ({ chat: s.chats[id] })).chat;
+/** A conversation, or the one of a project it went on in. */
+export const useChat = (id: Id): Chat | undefined =>
+  v0.use((s) => ({ chat: s.chats[s.chats[id]?.movedTo ?? id] })).chat;
+/** The one conversation of a project. */
+export const useChatOf = (projectId: Id | undefined): Chat | undefined =>
+  v0.use((s) => ({
+    chat: projectId ? Object.values(s.chats).find((one) => one.projectId === projectId) : undefined
+  })).chat;
 export const useChats = (accountId: Id | undefined): Chat[] =>
   v0
-    .use((s) => Object.values(s.chats).filter((chat) => chat.accountId === accountId))
+    .use((s) =>
+      Object.values(s.chats).filter(
+        (chat) => chat.accountId === accountId && !chat.movedTo && (chat.messages.length || !chat.foreign)
+      )
+    )
     .sort((a, b) => b.at - a.at);
 
 /** The project the way connectors see it, renewed when its code, environment or address changes. */

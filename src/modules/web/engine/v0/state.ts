@@ -2,12 +2,62 @@ import { createSlice } from '@/kernel/slice';
 import type { Id, Ms } from '@/contracts/common';
 import type { Kit, Look, SiteInfo } from './kit';
 
+export type StepKind =
+  | 'think'
+  | 'file'
+  | 'connect'
+  | 'build'
+  | 'look'
+  | 'repair'
+  | 'publish'
+  | 'domain'
+  | 'setting'
+  | 'log'
+  | 'pay'
+  | 'mail'
+  | 'code';
+
+/** How one step is taken back. */
+export type Undo = { projectId: Id } & (
+  | { do: 'promote'; deploymentId: Id }
+  | { do: 'domain'; names: string[] }
+  | { do: 'env'; name: string; value?: string }
+  | { do: 'project'; patch: { framework?: string; root?: string } }
+  | { do: 'service'; service: string }
+);
+
 export interface Step {
   id: Id;
-  kind: 'think' | 'file' | 'connect' | 'build' | 'look' | 'repair';
+  kind: StepKind;
   label: string;
   path?: string;
   state: 'run' | 'done' | 'fail';
+  undo?: Undo;
+  undone?: boolean;
+}
+
+/** Something v0 would do, but does not decide alone: one tap does it. */
+export interface Offer {
+  id: Id;
+  action: string;
+  args: Record<string, string>;
+  /** On the button: 'Buy tidewell.com for $11.25'. */
+  label: string;
+  note?: string;
+  state: 'open' | 'done' | 'gone';
+}
+
+/** One thing that was tried with a real request, and what came back. */
+export interface Checked {
+  what: 'site' | 'domain' | 'certificate' | 'sign-up' | 'payments' | 'mail' | 'database';
+  name: string;
+  ok: boolean;
+  text: string;
+}
+export interface Outcome {
+  /** 'tidewell.com' */
+  host: string;
+  items: Checked[];
 }
 
 export type Trouble =
@@ -26,6 +76,9 @@ export interface Message {
   version?: number;
   /** The card with the services belongs below this answer. */
   connect?: boolean;
+  offers?: Offer[];
+  /** What is there now, as tested at the end. */
+  outcome?: Outcome;
   /** How long it took and what Claude cost. */
   ms?: Ms;
   usd?: number;
@@ -62,6 +115,16 @@ export interface Chat {
   starred?: boolean;
   /** Copied from here, not written by v0. */
   from?: string;
+  /** The project came from somewhere else: a template, an upload, a repository. Its code keeps its own way. */
+  foreign?: boolean;
+  /** A repository's files that were changed here and are not pushed yet. */
+  touched?: string[];
+  /** The version visitors see. */
+  published?: number;
+  /** Stripe has been asked for live payments, or the person knows what it still wants. */
+  applied?: boolean;
+  /** The conversation went on in the one of a project. */
+  movedTo?: Id;
 }
 
 export const v0 = createSlice('v0', () => ({
@@ -72,6 +135,13 @@ export const v0 = createSlice('v0', () => ({
 export const live = createSlice(
   'v0live',
   () => ({ byChat: {} as Record<Id, { words: string; path?: string; code?: string }> }),
+  { persist: false }
+);
+
+/** The chat that is open over a page of Vercel. */
+export const panel = createSlice(
+  'v0panel',
+  () => ({ open: false, chatId: undefined as Id | undefined, start: '' }),
   { persist: false }
 );
 
@@ -87,4 +157,6 @@ export const patchMessage = (chatId: Id, id: Id, recipe: (message: Message) => v
   });
 
 export const codeOf = (chatId: Id): string => `v0_${chatId}`;
+/** Where v0 works on the code of a repository until it is pushed. */
+export const workingCopyOf = (chatId: Id): string => `v0w_${chatId}`;
 export const historyOf = (chatId: Id): string => `v0h_${chatId}`;

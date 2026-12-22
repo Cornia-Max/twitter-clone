@@ -148,6 +148,7 @@ export function useOnDeployed(projectId: Id, then: () => void): void {
 }
 
 export { DeploymentView } from './view';
+export { connectDomain, pointHere } from './point';
 export { net } from './net';
 export { TLDS, cleanDomain, domainProblem, priceOf, relatedNames } from './tlds';
 export { detectFramework } from './builder/frameworks';

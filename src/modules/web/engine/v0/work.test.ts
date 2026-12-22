@@ -1,0 +1,180 @@
+import 'fake-indexeddb/auto';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BrainError } from '@/brain';
+import { clock } from '@/kernel/clock';
+import { provide } from '@/kernel/services';
+import { vfs } from '@/kernel/vfs';
+import { createAccount } from '@/world/accounts';
+import { setAuto, wiring } from '@/world/connect';
+import { setEsbuild } from '../builder/esbuild';
+import { fakeEsbuild } from '../builder/fake-esbuild';
+import { createProject } from '../deploy';
+import { registerDomain, setDns } from '../domains';
+import { webService } from '../index';
+import { domainConfig } from '../resolve';
+import { web } from '../state';
+import { mayPay } from './actions/domains';
+import { chatForProject } from './project';
+import { chatOf, v0 } from './state';
+import { ask, newChat, setDoAll, stop, take, undo } from './work';
+import type { Message } from './state';
+
+/** What Claude says next, one answer per question. The questions are kept. */
+const answers: (string | (() => string))[] = [];
+const questions: string[] = [];
+vi.mock('@/brain', async (original) => {
+  const real = await original<{ brain: object }>();
+  return {
+    ...real,
+    brain: {
+      ...real.brain,
+      text: ({ prompt, signal }: { prompt: string; signal?: AbortSignal }) => {
+        questions.push(prompt);
+        const next = answers.shift();
+        if (signal?.aborted) return Promise.reject(new BrainError('aborted', 'Canceled'));
+        if (next === undefined) return Promise.reject(new BrainError('budget', 'Used up'));
+        try {
+          return Promise.resolve(typeof next === 'string' ? next : next());
+        } catch (error) {
+          return Promise.reject(error as Error);
+        }
+      }
+    }
+  };
+});
+vi.mock('@/mirror', () => ({
+  mirror: { domain: (name: string) => Promise.resolve({ registered: name === 'taken.com' }) }
+}));
+vi.mock('../probe', async (original) => ({
+  ...(await original<object>()),
+  peek: () =>
+    Promise.resolve({
+      page: { title: 'Site', text: 'A page with enough words on it to count as a real one.', images: 0 },
+      errors: [],
+      requests: []
+    })
+}));
+
+beforeAll(async () => {
+  setEsbuild(fakeEsbuild);
+  provide('web', webService);
+  const real = globalThis.setTimeout;
+  vi.stubGlobal('setTimeout', (run: () => void, ms = 0, ...args: []) => {
+    if (ms > 20 && ms < 20_000) clock.advance(ms);
+    return real(run, ms < 20_000 ? 0 : ms, ...args);
+  });
+  await createAccount({ service: 'vercel', displayName: 'Ada', email: 'ada@example.com' });
+});
+beforeEach(() => {
+  web.set((s) => Object.assign(s, { domains: {}, stale: {}, projects: {}, deployedEnv: {} }));
+  v0.set((s) => void (s.chats = {}));
+  wiring.set((s) => Object.assign(s, { byProject: {}, auto: true }));
+  answers.length = 0;
+  questions.length = 0;
+});
+
+let count = 0;
+async function site(): Promise<string> {
+  const volume = `v0test_${++count}`;
+  await vfs.write(volume, '/index.html', '<h1>Hello</h1>');
+  return createProject({ name: `shop ${count}`, volume }).id;
+}
+const own = async (name: string): Promise<string> =>
+  (await registerDomain(name, { registrar: 'Namecheap', years: 1, autoRenew: false, privacy: true })).id;
+const last = (chatId: string): Message => chatOf(chatId)!.messages.at(-1)!;
+
+describe('v0 at work', () => {
+  it('repairs a domain with a mess in its records, publishes, and says only what was tested', async () => {
+    const projectId = await site();
+    const domain = await own('tidemill.com');
+    setDns(domain, { type: 'NS', name: 'ns1.vercel-dns.com', value: 'ns1.vercel-dns.com', ttl: 300 });
+    webService.addDomain(projectId, 'tidemill.com');
+    const chatId = chatForProject(projectId)!;
+    answers.push(
+      'I’ll put it right.<do action="connect-domain" domain="tidemill.com"/>',
+      '<do action="publish" message="First version"/>',
+      'tidemill.com shows your site.'
+    );
+    await ask(chatId, 'my domain doesn’t work, fix it');
+    const said = last(chatId);
+    expect(said).toMatchObject({ state: 'done', text: 'tidemill.com shows your site.' });
+    expect(domainConfig(web.get().projects[projectId], 'tidemill.com').status).toBe('valid');
+    expect(said.outcome?.items.every(({ ok }) => ok)).toBe(true);
+    expect(web.get().domains[domain].dns.some(({ type }) => type === 'NS')).toBe(false);
+    expect(questions[0]).toContain('tidemill.com does NOT work');
+  });
+
+  it('asks with a button when the switch is off, and does it when it is turned on', async () => {
+    const projectId = await site();
+    setAuto(projectId, false);
+    const chatId = chatForProject(projectId)!;
+    answers.push('I would put it online now.<do action="publish"/>');
+    await ask(chatId, 'publish it');
+    expect(web.get().projects[projectId].productionId).toBeUndefined();
+    expect(last(chatId).offers).toMatchObject([{ action: 'publish', label: 'Publish', state: 'open' }]);
+    answers.push('It is online.');
+    await take(chatId, last(chatId).id, last(chatId).offers![0].id);
+    expect(web.get().projects[projectId].productionId).toBeDefined();
+    answers.push('Next.<do action="set-value" name="NEXT_PUBLIC_NAME" value="Ada"/>');
+    await ask(chatId, 'set the name');
+    expect(web.get().projects[projectId].env).toEqual({});
+    answers.push('Set.');
+    setDoAll(chatId, true);
+    await vi.waitFor(() => expect(last(chatId)).toMatchObject({ state: 'done', text: 'Set.' }));
+    expect(web.get().projects[projectId].env).toEqual({ NEXT_PUBLIC_NAME: 'Ada' });
+    const step = last(chatId).steps!.find(({ undo: back }) => back)!;
+    await undo(chatId, last(chatId).id, step.id);
+    expect(web.get().projects[projectId].env).toEqual({});
+  });
+
+  it('goes on in the conversation of the project the wish is about', async () => {
+    const projectId = await site();
+    const project = web.get().projects[projectId];
+    const existing = chatForProject(projectId)!;
+    const loose = newChat()!.id;
+    answers.push(`<do action="work-on" project="${project.name}"/>`, 'This is your shop.');
+    await ask(loose, 'what is my shop about?');
+    expect(chatOf(loose)).toMatchObject({ movedTo: existing, messages: [] });
+    expect(last(existing)).toMatchObject({ state: 'done', text: 'This is your shop.' });
+    expect(questions[1]).toContain('<h1>Hello</h1>');
+  });
+
+  it('finds the project by its domain when nobody said which one', async () => {
+    const projectId = await site();
+    await site();
+    await own('gullpoint.com');
+    webService.addDomain(projectId, 'gullpoint.com');
+    answers.push('<do action="connect-domain" domain="gullpoint.com"/>', 'It works.');
+    await ask(newChat()!.id, 'my domain is broken');
+    expect(last(chatForProject(projectId)!).steps?.every(({ state }) => state === 'done')).toBe(true);
+    expect(last(chatForProject(projectId)!)).toMatchObject({ state: 'done', text: 'It works.' });
+  });
+
+  it('keeps what is done when it is stopped or Claude is not there, and money needs their words', async () => {
+    const projectId = await site();
+    const chatId = chatForProject(projectId)!;
+    answers.push(() => {
+      stop(chatId);
+      return '<do action="publish"/>';
+    });
+    await ask(chatId, 'publish');
+    expect(last(chatId).trouble?.kind).toBe('stopped');
+    await ask(chatId, 'publish');
+    expect(last(chatId).trouble?.kind).toBe('budget');
+    answers.push('Here is one.<do action="buy-domain" domain="wickmoor.studio"/>', 'Tap to buy it.');
+    await ask(chatId, 'which name would be nice?');
+    expect(last(chatId).offers?.[0].label).toMatch(/^Buy wickmoor\.studio for \$/);
+    expect(Object.keys(web.get().domains)).toHaveLength(0);
+  });
+});
+
+describe('what may be paid', () => {
+  it('follows the words of the person and never passes a price they named', () => {
+    const asked = 'Get me a good domain under $15 and put it there.';
+    expect(mayPay(asked, 'Get me a good domain under $15', 1198)).toBe(true);
+    expect(mayPay(asked, 'Get me a good domain under $15', 1600)).toBe(false);
+    expect(mayPay(asked, 'get me a good domain', 1600)).toBe(false);
+    expect(mayPay(asked, 'buy every domain', 1198)).toBe(false);
+    expect(mayPay('make a site', undefined, 100)).toBe(false);
+  });
+});

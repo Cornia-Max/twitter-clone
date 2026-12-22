@@ -7,10 +7,11 @@ import { useProjects } from '../../../engine';
 import { usePeriodUsage, usePlan } from '../engine/plan';
 import { METERS } from '../engine/usage';
 import { vercel } from '../engine/state';
-import { Button, Dropdown, IconButton, Input, ring } from '../kit/controls';
+import { Button, Dropdown, IconButton, Input, ring, TextLink } from '../kit/controls';
 import { GitHubMark, ProjectIcon } from '../kit/marks';
 import { shortId, Status } from '../kit/status';
 import { Card, Empty, Note } from '../kit/surface';
+import { AgentStart, openAgent } from '../agent';
 import { publicHost, useNav } from '../nav';
 import { Shell } from '../shell';
 import type { HostingProject } from '@/contracts/web';
@@ -223,6 +224,19 @@ export function Overview(): React.JSX.Element {
     .sort(
       (a, b) => (b.deployments[0]?.createdAt ?? b.createdAt) - (a.deployments[0]?.createdAt ?? a.createdAt)
     );
+  // Nothing is here yet: the page is the question what it should become.
+  if (!projects.length)
+    return (
+      <Shell active='overview' title='Overview' asking>
+        <div className='text-sm @3xl:pt-12'>
+          <AgentStart where='Overview, no project yet' onBegin={() => openAgent()} />
+          <p className='mt-2 text-center text-(--muted)'>
+            You have the code already?{' '}
+            <TextLink onClick={() => go('/new')}>Import a repository or a folder</TextLink>
+          </p>
+        </div>
+      </Shell>
+    );
   return (
     <Shell active='overview' title='Overview'>
       <div className='flex items-center gap-2'>
@@ -302,15 +316,7 @@ export function Overview(): React.JSX.Element {
         </div>
         <section className='order-1 min-w-0 @4xl:order-2'>
           <h2 className='mb-3 font-medium'>Projects</h2>
-          {!projects.length ? (
-            <Empty
-              icon={<LayoutGrid size={24} />}
-              title='Deploy your first project'
-              action={<Button onClick={() => go('/new')}>Import Project</Button>}
-            >
-              Start from a Git repository, a folder on your phone, or one of our templates.
-            </Empty>
-          ) : !found.length ? (
+          {!found.length ? (
             <Empty
               icon={<Search size={24} />}
               title='No Results Found'

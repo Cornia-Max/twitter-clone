@@ -16,9 +16,11 @@ import { asTab, Friends } from './friends';
 import { BellIcon, CompassIcon, HomeIcon, InboxIcon } from './icons';
 import { Inbox } from './inbox';
 import { InvitePage } from './invite-page';
+import { homeOf } from './invites';
 import { Button, Empty, IconButton, Pop, ShellContext, Skin, useShell } from './kit';
 import { Landing } from './landing';
 import { ModalHost } from './modals';
+import { ChannelsAndRoles } from './place';
 import { ProfilePop, UserMenu } from './profile';
 import { Badge, Rail } from './rail';
 import { nextOf, routeOf } from './routes';
@@ -97,7 +99,19 @@ export default function Discord({ path, host, surface, navigate, back }: Surface
   const restriction = restrictionOf(SERVICE);
   const page = (): React.JSX.Element | null => {
     if (route.at === 'invite' && restriction?.kind !== 'suspended' && restriction?.kind !== 'banned')
-      return <InvitePage key={route.code} code={route.code} signedIn={inside} go={go} />;
+      return (
+        <InvitePage
+          key={route.code}
+          code={route.code}
+          accepted={/[?&]accept=1/.test(path)}
+          signedIn={inside}
+          go={go}
+          enter={(to) => {
+            go(narrow ? homeOf(to) : to, { replace: true });
+            if (narrow) go(to);
+          }}
+        />
+      );
     if (!login) {
       if (route.at === 'home' && surface === 'web') return <Landing go={go} />;
       const suffix = nextOf(path)
@@ -295,6 +309,8 @@ function Desktop({ route }: { route: Route }): React.JSX.Element {
         <main className='flex min-w-0 flex-1 border-t border-l border-(--d-line-muted) bg-(--d-lower)'>
           {lost ? (
             <Lost />
+          ) : server && channelId === 'customize' ? (
+            <ChannelsAndRoles server={server} />
           ) : channelId ? (
             <Chat channelId={channelId} messageId={messageId} />
           ) : route.at === 'store' ? (
@@ -412,7 +428,11 @@ function Phone({ route }: { route: Route }): React.JSX.Element {
       </nav>
       {inChat && channelId && (
         <div className={slide}>
-          <Chat channelId={channelId} messageId={messageId} onBack={leave} />
+          {server && channelId === 'customize' ? (
+            <ChannelsAndRoles server={server} onBack={leave} />
+          ) : (
+            <Chat channelId={channelId} messageId={messageId} onBack={leave} />
+          )}
         </div>
       )}
       {route.at === 'friends' && (

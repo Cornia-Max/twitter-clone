@@ -174,6 +174,7 @@ export async function deploy(
     status: 'queued',
     commit: opts.commit ?? again?.commit,
     branch: opts.branch ?? again?.branch,
+    ...(opts.by && { by: opts.by }),
     message,
     log: [],
     volume: `dep_${id}`,
@@ -241,6 +242,7 @@ async function runDeployment(projectId: Id, id: Id): Promise<Deployment> {
   const env = web.get().deployedEnv[id] ?? {};
   push(0, 'Running build in Washington, D.C., USA (East) – iad1');
   push(20, 'Build machine configuration: 2 cores, 8 GB');
+  if (deployment.by) push(10, `Deployment created by ${deployment.by}`);
   if (deployment.commit)
     push(300, `Cloning ${deployment.branch ?? 'main'} (Commit: ${deployment.commit.slice(0, 7)})`);
   else {

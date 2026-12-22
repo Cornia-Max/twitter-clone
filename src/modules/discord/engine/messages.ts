@@ -5,6 +5,7 @@ import { onTask, schedule } from '@/kernel/scheduler';
 import { embedsFor } from './embeds';
 import { linksIn } from './markdown';
 import { maybeNotify } from './notify';
+import { userOf } from './people';
 import { permissionsIn } from './permissions';
 import {
   account,
@@ -24,9 +25,9 @@ import type { Id, MediaItem, Ms } from '@/contracts/common';
 
 export const lengthLimit = (): number => (me().nitro.tier === 'nitro' ? 4000 : 2000);
 /** Upload limit per file: free, Nitro Basic, Nitro. Boosted servers lift it for everyone. */
-export function uploadLimit(server?: Pick<Server, 'boosts'>): number {
+export function uploadLimit(server?: Pick<Server, 'boosts' | 'extraBoosts'>): number {
   const own = { none: 10, basic: 50, nitro: 500 }[me().nitro.tier];
-  const boosts = server?.boosts.length ?? 0;
+  const boosts = server ? server.boosts.length + (server.extraBoosts ?? 0) : 0;
   return Math.max(own, boosts >= 14 ? 100 : boosts >= 7 ? 50 : 10) * 1024 * 1024;
 }
 
@@ -42,7 +43,14 @@ export function insertMessages(channelId: Id, added: Message[]): void {
   messages.set((s) => {
     const list = (s.byChannel[channelId] ??= []);
     const inOrder = !list.length || added.every(({ at }) => at >= list[list.length - 1].at);
-    list.push(...added);
+    list.push(
+      ...added.map((message) =>
+        // Invented staff of a real organisation speak for it.
+        message.provenance === 'fictional' && userOf(message.authorId).provenance === 'simulated'
+          ? { ...message, provenance: 'simulated' as const }
+          : message
+      )
+    );
     if (!inOrder) list.sort((a, b) => a.at - b.at);
   });
 }

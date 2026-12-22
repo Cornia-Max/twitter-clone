@@ -19,7 +19,13 @@ export interface Life {
 export type Picture = 'man' | 'woman' | 'something else' | 'none';
 
 /** The invented people of this world: every world has its own (casting.ts). */
-export const crowd = createSlice('crowd', () => ({ lives: {} as Record<Id, Life> }));
+export const crowd = createSlice('crowd', () => ({
+  lives: {} as Record<Id, Life>,
+  /** The regulars come from all over the world. False in a world from before, until it has been put right. */
+  mixed: false,
+  /** Met while too many of them came from the player's own country. They stay who they are and turn up less often. */
+  nearby: [] as Id[]
+}));
 
 export const personaId = (seed: string): Id => `p_${hash(seed).toString(36)}`;
 

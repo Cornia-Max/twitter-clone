@@ -5,7 +5,7 @@ import { getActor } from '@/world/actors';
 import { activeEmployees } from '@/world/company';
 import { letGo } from './crew';
 import { isTooClose, join } from './opening';
-import { approve, drop, insideOf, orderFor, personLine, propose, shiftMood } from './talk';
+import { approve, companyActorId, drop, insideOf, orderFor, personLine, propose, shiftMood } from './talk';
 import { appPath, consoleUrl, getFirm, personOf, runs, talks } from './state';
 import type { FirmRequest, HqService } from '@/contracts/hq';
 import type { Thread } from './state';
@@ -34,6 +34,7 @@ const requestOf = (t: Thread): FirmRequest[] => {
 
 export const insideService: Pick<
   HqService,
+  | 'mind'
   | 'inside'
   | 'facts'
   | 'insider'
@@ -45,6 +46,10 @@ export const insideService: Pick<
   | 'dismiss'
   | 'moveMood'
 > = {
+  mind: (id) => {
+    const firm = getFirm(id);
+    return firm && runs(id) ? companyActorId(firm) : null;
+  },
   inside: (id) => {
     const firm = getFirm(id);
     if (!firm || !runs(id)) return null;

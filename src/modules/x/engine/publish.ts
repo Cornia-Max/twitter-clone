@@ -166,10 +166,10 @@ export function createPost(input: NewXPost, accountId = myId(), at = clock.now()
 }
 
 /** A thread: every post answers the one before. */
-export function createThread(inputs: NewXPost[]): XPost[] {
+export function createThread(inputs: NewXPost[], accountId = myId()): XPost[] {
   const out: XPost[] = [];
   for (const input of inputs)
-    out.push(createPost({ ...input, replyToId: out.at(-1)?.id ?? input.replyToId }));
+    out.push(createPost({ ...input, replyToId: out.at(-1)?.id ?? input.replyToId }, accountId));
   return out;
 }
 
@@ -206,8 +206,9 @@ export function deletePost(id: Id): void {
 
 /* ------------------------------------------------------- toggles -------------------------------------------------- */
 
-const requireMe = (): Id => {
-  const id = myId();
+/** `accountId`: somebody else of the player's accounts acts, for example the one of a company its staff looks after. */
+const requireMe = (accountId?: Id): Id => {
+  const id = accountId ?? myId();
   if (!id) throw new XError('Log in to X first.');
   const block = postingBlock(id);
   if (block) throw new XError(block.message);
@@ -215,8 +216,8 @@ const requireMe = (): Id => {
 };
 
 /** Returns whether the action is now on. */
-function toggle(kind: keyof Actions, postId: Id): boolean {
-  const accountId = requireMe();
+function toggle(kind: keyof Actions, postId: Id, as?: Id): boolean {
+  const accountId = requireMe(as);
   let on = false;
   actions.set((s) => {
     const mine = (s.byAccount[accountId] ??= emptyActions());
@@ -237,12 +238,12 @@ function touchAuthor(post: StoredPost | undefined, sentiment: number, familiarit
   if (!actor.real) maybeFollowBack(account.id, 0.03);
 }
 
-export function like(id: Id): void {
+export function like(id: Id, as?: Id): void {
   const post = storedPost(id);
-  if (toggle('liked', id)) {
-    learnTaste(post, 1);
+  if (toggle('liked', id, as)) {
+    learnTaste(post, 1, as);
     touchAuthor(post, 0.6, 0.5);
-  } else learnTaste(post, -0.8);
+  } else learnTaste(post, -0.8, as);
 }
 
 /** The small "not for me" arrow on replies: private, but it sinks the reply and sours the mood a little. */
@@ -263,12 +264,12 @@ export function hidePost(id: Id): void {
   if (toggle('hidden', id)) learnTaste(storedPost(id), -2);
 }
 
-export function repost(id: Id): void {
-  const accountId = requireMe();
+export function repost(id: Id, as?: Id): void {
+  const accountId = requireMe(as);
   const post = storedPost(id);
   if (!post) return;
   const entry = `rt_${accountId}_${id}`;
-  if (toggle('reposted', id)) {
+  if (toggle('reposted', id, accountId)) {
     putPosts([
       {
         id: entry,
@@ -285,7 +286,7 @@ export function repost(id: Id): void {
         status: 'live'
       }
     ]);
-    learnTaste(post, 2);
+    learnTaste(post, 2, accountId);
     touchAuthor(post, 1.5, 1.5);
     // The player's followers see it: people of this world gain a little reach from that.
     if (post.provenance === 'fictional' || post.provenance === 'simulated') {
@@ -306,8 +307,8 @@ export function vote(postId: Id, option: number): void {
   });
 }
 
-export function pinPost(id: Id | null): void {
-  const accountId = requireMe();
+export function pinPost(id: Id | null, as?: Id): void {
+  const accountId = requireMe(as);
   patchAccount(accountId, (a) => {
     if (id && a.pinnedPostId !== id) a.pinnedPostId = id;
     else delete a.pinnedPostId;
@@ -316,8 +317,8 @@ export function pinPost(id: Id | null): void {
 
 /* ------------------------------------------------------- people --------------------------------------------------- */
 
-function toggleRelation(kind: Exclude<keyof Relations, 'requests'>, targetId: Id): boolean {
-  const accountId = requireMe();
+function toggleRelation(kind: Exclude<keyof Relations, 'requests'>, targetId: Id, as?: Id): boolean {
+  const accountId = requireMe(as);
   if (targetId === accountId) return false;
   let on = false;
   relations.set((s) => {
@@ -330,8 +331,7 @@ function toggleRelation(kind: Exclude<keyof Relations, 'requests'>, targetId: Id
 }
 
 /** Following back is something small accounts do for people they recognise, not a reward for following. */
-function maybeFollowBack(targetId: Id, base: number): void {
-  const accountId = myId();
+function maybeFollowBack(targetId: Id, base: number, accountId = myId()): void {
   const account = accountById(targetId);
   const actor = actorOfAccount(account);
   if (!accountId || !account || !actor || actor.real || relationsOf(accountId).followers[targetId]) return;
@@ -345,25 +345,25 @@ function maybeFollowBack(targetId: Id, base: number): void {
     );
 }
 
-export function follow(targetId: Id): void {
+export function follow(targetId: Id, as?: Id): void {
   const account = accountById(targetId);
   if (actorOfAccount(account)?.relation.blockedPlayer)
     throw new XError('You have been blocked from following this account at their request.');
-  if (!toggleRelation('following', targetId)) return;
-  learnTaste(postsBy(targetId)[0], 2);
+  if (!toggleRelation('following', targetId, as)) return;
+  learnTaste(postsBy(targetId)[0], 2, as);
   if (account) {
     const actor = actorOfAccount(account);
     if (actor && !actor.real) {
       const known = meet(account);
       if (known) noteAbout(known.id, 'the player followed them on X', 1, 2);
-      maybeFollowBack(targetId, 0.09);
+      maybeFollowBack(targetId, 0.09, as);
     }
   }
 }
 
-export function block(targetId: Id): void {
-  const accountId = requireMe();
-  if (!toggleRelation('blocked', targetId)) return;
+export function block(targetId: Id, as?: Id): void {
+  const accountId = requireMe(as);
+  if (!toggleRelation('blocked', targetId, accountId)) return;
   setFollower(accountId, targetId, null);
   relations.set((s) => void delete s.byAccount[accountId]?.following[targetId]);
   const account = accountById(targetId);

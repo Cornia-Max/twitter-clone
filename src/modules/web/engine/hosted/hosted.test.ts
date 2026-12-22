@@ -145,14 +145,10 @@ it('refuses files others may not read, and never shows .htaccess', async () => {
   expect((await get('https://corxlabs.ai/about.html')).status).toBe(403);
 });
 
-it('answers with the records of its own zone', () => {
+it('answers with the records of its own zone the moment they are saved', () => {
   saveRecord(host.id, { zone: 'corxlabs.ai', type: 'TXT', name: '_acme', value: 'proof', ttl: 300 });
-  expect(dig('_acme.corxlabs.ai', 'TXT')).toEqual([]);
-  clock.advance(2 * MINUTE);
   expect(dig('_acme.corxlabs.ai', 'TXT')[0].value).toBe('proof');
   deleteRecord(host.id, account().zone.find(({ name }) => name === '_acme')!.id);
-  expect(dig('_acme.corxlabs.ai', 'TXT')).toHaveLength(1);
-  clock.advance(20 * MINUTE);
   expect(dig('_acme.corxlabs.ai', 'TXT')).toEqual([]);
 });
 

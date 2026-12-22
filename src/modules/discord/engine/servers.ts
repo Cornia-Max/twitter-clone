@@ -51,7 +51,7 @@ export function audit(
 
 /* ----------------------------------------------------- creating --------------------------------------------------- */
 
-function channelsFrom(server: Pick<Server, 'id'>, groups: Template['groups'], at: Ms): Channel[] {
+export function channelsFrom(server: Pick<Server, 'id'>, groups: Template['groups'], at: Ms): Channel[] {
   const out: Channel[] = [];
   const add = (input: TemplateChannel & { kind?: Channel['kind'] }, parentId?: Id): Channel => {
     const overwrites: Overwrite[] = input.readOnly ? [{ id: server.id, allow: [], deny: ['send'] }] : [];
@@ -64,7 +64,8 @@ function channelsFrom(server: Pick<Server, 'id'>, groups: Template['groups'], at
       parentId,
       position: out.length,
       overwrites,
-      slowmodeSec: 0,
+      slowmodeSec: input.slowmodeSec ?? 0,
+      ...(input.tags && { tags: input.tags.map((name) => ({ id: newId('tag'), name })) }),
       createdAt: at
     };
     out.push(channel);
@@ -223,7 +224,13 @@ export function joinServer(id: Id): void {
   if (!server || !user || server.bans.some((ban) => ban.userId === user)) return;
   const now = clock.now();
   setServer(id, (s) => {
-    s.members[user] ??= { roleIds: [], joinedAt: now, pending: !!s.rules?.length || undefined };
+    const timeoutUntil = s.timeouts?.[user];
+    s.members[user] ??= {
+      roleIds: [],
+      joinedAt: now,
+      pending: !!s.rules?.length || undefined,
+      ...(timeoutUntil && timeoutUntil > now && { timeoutUntil })
+    };
   });
   setMe((m) => {
     if (!m.servers.includes(id)) m.servers = [id, ...m.servers];
@@ -235,9 +242,15 @@ export function joinServer(id: Id): void {
 export function leaveServer(id: Id): void {
   const server = serverOf(id);
   if (!server || server.ownerId === myId()) return;
-  if (server.kind === 'public') deleteServer(id);
+  // Whoever leaves to escape a timeout still has it when they come back.
+  const until = server.members[myId()]?.timeoutUntil ?? 0;
+  const punished = until > clock.now();
+  if (server.kind === 'public' && !punished) deleteServer(id);
   else {
-    setServer(id, (s) => void delete s.members[myId()]);
+    setServer(id, (s) => {
+      if (punished) s.timeouts = { ...s.timeouts, [myId()]: until };
+      delete s.members[myId()];
+    });
     setMe((m) => void (m.servers = m.servers.filter((other) => other !== id)));
   }
 }
@@ -720,11 +733,13 @@ export const serverByInvite = (wanted: string): Server | undefined =>
 
 /* ------------------------------------------------------ boosts ---------------------------------------------------- */
 
-export const boostLevel = (server: Pick<Server, 'boosts'>): 0 | 1 | 2 | 3 => {
-  const n = server.boosts.length;
+type Boosted = Pick<Server, 'boosts' | 'extraBoosts'>;
+export const boostCount = (server: Boosted): number => server.boosts.length + (server.extraBoosts ?? 0);
+export const boostLevel = (server: Boosted): 0 | 1 | 2 | 3 => {
+  const n = boostCount(server);
   return n >= 14 ? 3 : n >= 7 ? 2 : n >= 2 ? 1 : 0;
 };
-export const emojiSlots = (server: Pick<Server, 'boosts'>): number => [50, 100, 150, 250][boostLevel(server)];
+export const emojiSlots = (server: Boosted): number => [50, 100, 150, 250][boostLevel(server)];
 
 /* --------------------------------------------------- emoji and apps ----------------------------------------------- */
 

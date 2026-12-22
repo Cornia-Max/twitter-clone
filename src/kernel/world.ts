@@ -1,7 +1,7 @@
 import { bus } from './bus';
 import { clock, DAY, MINUTE, SECOND } from './clock';
 import { bringFilesBack, clearBroken, startKeeping } from './keep';
-import { runDueTasks } from './scheduler';
+import { runDueTasks, spareRunning } from './scheduler';
 import { createSlice, slices } from './slice';
 import { followSpeed, runTime, skipping, startTime, stopTime } from './time';
 import { vfs } from './vfs';
@@ -170,8 +170,15 @@ export const flush = async (): Promise<void> => void (await Promise.all([slices.
 const onVisibility = (): void => {
   // Whoever looks away has not waited: the clock runs fast only for who watches it.
   followSpeed();
-  if (document.visibilityState === 'hidden') void flush();
-  else beat();
+  if (document.visibilityState === 'hidden') onLeave();
+  else {
+    spareRunning(false);
+    beat();
+  }
+};
+const onLeave = (): void => {
+  spareRunning(true);
+  void flush();
 };
 
 /**
@@ -203,7 +210,7 @@ export async function bootWorld(
   stops.push(startKeeping(build));
   startTime(world.get().lastTickAt);
   document.addEventListener('visibilitychange', onVisibility);
-  window.addEventListener('pagehide', flush);
+  window.addEventListener('pagehide', onLeave);
   listenForHandover();
   runtimeState.set((s) => void (s.phase = 'waking'));
   /** Another tab may take the world over while this one is still waking up. */
@@ -253,7 +260,7 @@ export function stopWorld(): Promise<void> {
   for (const stop of stops) stop();
   stops = [];
   document.removeEventListener('visibilitychange', onVisibility);
-  window.removeEventListener('pagehide', flush);
+  window.removeEventListener('pagehide', onLeave);
   runtimeState.set((s) => void (s.phase = 'cold'));
   return flush();
 }

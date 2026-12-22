@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import cn from 'clsx';
 import { X } from 'lucide-react';
 import { openUrl } from '@/os/api';
@@ -6,19 +7,13 @@ import { useMediaUrl } from '@/ui/media-url';
 import { MINUTE, useNow } from '@/kernel/clock';
 import { presenceOf } from '../engine/people';
 
-import {
-  onlineCount,
-  publicServers,
-  joinPublic,
-  serverIcon,
-  membersNow,
-  onlineNow
-} from '../engine/catalogue';
-import { guilds, useMe } from '../engine/state';
-import { firstChannel, joinServer, memberCount, serverByInvite } from '../engine/servers';
+import { onlineCount, serverIcon, membersNow, onlineNow } from '../engine/catalogue';
+import { useMe } from '../engine/state';
+import { memberCount } from '../engine/servers';
+import { acceptInvite, goInside, REFUSALS, useInvite } from './invites';
 import { Button, IconButton, useShell } from './kit';
 import { Markup } from './markup';
-import { ServerIcon } from './user-bits';
+import { ServerBadge, ServerIcon } from './user-bits';
 import type { Embed, Server } from '../engine/types';
 
 function EmbedImage({
@@ -154,15 +149,25 @@ export function EmbedCard({
 
 /** The card under a discord.gg link. */
 export function InviteCard({ code, sentByMe }: { code: string; sentByMe: boolean }): React.JSX.Element {
-  const { go } = useShell();
+  const shell = useShell();
   const { servers } = useMe();
-  guilds.use((s) => s.servers);
   const now = useNow(MINUTE);
-  const server = serverByInvite(code);
-  const entry = server ? undefined : publicServers().find(({ vanity }) => vanity === code.toLowerCase());
-  if (!server && !entry)
+  const [busy, setBusy] = useState(false);
+  const { state, server, entry, real } = useInvite(code);
+  const box = 'w-full max-w-[432px] rounded-lg border border-(--d-line-muted) bg-(--d-high) p-4';
+  if (state === 'loading')
     return (
-      <div className='w-full max-w-[432px] rounded-lg border border-(--d-line-muted) bg-(--d-high) p-4'>
+      <div className={cn(box, 'flex items-center gap-4')} role='status' aria-label='Resolving invite'>
+        <div className='size-[50px] animate-pulse rounded-2xl bg-(--d-selected)' />
+        <div className='flex-1 space-y-2'>
+          <div className='h-3.5 w-1/2 animate-pulse rounded-full bg-(--d-selected)' />
+          <div className='h-3 w-2/3 animate-pulse rounded-full bg-(--d-active)' />
+        </div>
+      </div>
+    );
+  if (state === 'invalid' || state === 'adult' || state === 'offline')
+    return (
+      <div className={box}>
         <h3 className='mb-3 text-[12px] font-bold text-(--d-muted)'>
           {sentByMe ? 'You sent an invite, but…' : 'You received an invite, but…'}
         </h3>
@@ -171,48 +176,57 @@ export function InviteCard({ code, sentByMe }: { code: string; sentByMe: boolean
             <X size={26} />
           </div>
           <div className='min-w-0'>
-            <div className='font-semibold text-(--d-critical)'>Invalid Invite</div>
+            <div className='font-semibold text-(--d-critical)'>
+              {{ invalid: 'Invalid Invite', adult: 'Age-Restricted Server', offline: 'No Connection' }[state]}
+            </div>
             <div className='text-[14px] text-(--d-subtle)'>
-              {sentByMe ? 'Try sending a new invite!' : 'Ask for a new invite!'}
+              {state !== 'invalid'
+                ? REFUSALS[state]
+                : sentByMe
+                  ? 'Try sending a new invite!'
+                  : 'Ask for a new invite!'}
             </div>
           </div>
         </div>
       </div>
     );
-  const joined = server && servers.includes(server.id);
+  const joined = !!server && servers.includes(server.id);
   const online = server
     ? onlineCount(
         server,
         Object.keys(server.members).filter((id) => presenceOf(id, now) !== 'offline').length,
         now
       )
-    : entry
-      ? onlineNow(entry, now)
-      : 0;
-  const members = server ? memberCount(server) : entry ? membersNow(entry, now) : 0;
-  const enter = (): void => {
-    const target = server ?? (entry && joinPublic(entry.id));
-    if (!target) return;
-    if (server && !joined) joinServer(server.id);
-    go(`/channels/${target.id}/${firstChannel(target)?.id ?? ''}`);
+    : (real?.online ?? (entry ? onlineNow(entry, now) : 0));
+  const members = server ? memberCount(server) : (real?.members ?? (entry ? membersNow(entry, now) : 0));
+  const name = server?.name ?? real?.name ?? entry?.name ?? '';
+  const enter = async (): Promise<void> => {
+    setBusy(true);
+    const result = await acceptInvite(code);
+    setBusy(false);
+    if (result.ok) goInside(shell, result.path);
+    else shell.toast(REFUSALS[result.why]);
   };
   return (
-    <div className='w-full max-w-[432px] rounded-lg border border-(--d-line-muted) bg-(--d-high) p-4'>
+    <div className={box}>
       <h3 className='mb-3 text-[14px] text-(--d-subtle)'>
         {sentByMe ? 'You sent an invite to join a server' : "You've been invited to join a server"}
       </h3>
       <div className='flex flex-wrap items-center gap-4'>
         <div className='overflow-hidden rounded-2xl'>
           <ServerIcon
-            server={server ?? { name: entry?.name ?? '', iconUrl: entry && serverIcon(entry.icon) }}
+            server={{ name, iconUrl: server?.iconUrl ?? real?.icon ?? (entry && serverIcon(entry)) }}
             size={50}
           />
         </div>
         <div className='min-w-[120px] flex-1'>
-          <div className='truncate font-semibold text-(--d-strong)'>{server?.name ?? entry?.name}</div>
+          <div className='flex items-center gap-1 font-semibold text-(--d-strong)'>
+            <ServerBadge of={real} />
+            <span className='truncate'>{name}</span>
+          </div>
           <Counts online={online} members={members} />
         </div>
-        <Button look='green' onClick={enter}>
+        <Button look='green' busy={busy} onClick={() => void enter()}>
           {joined ? 'Joined' : 'Join'}
         </Button>
       </div>

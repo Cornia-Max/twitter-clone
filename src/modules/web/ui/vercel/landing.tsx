@@ -1,6 +1,7 @@
 import cn from 'clsx';
 import { ChartNoAxesColumn, Globe, RotateCcw } from 'lucide-react';
 import { openUrl } from '@/os/api';
+import { openAgent } from './agent';
 import { Button } from './kit/controls';
 import { Triangle } from './kit/marks';
 import { useTheme } from './kit/theme';
@@ -98,6 +99,16 @@ export function Landing({
               className='h-11 rounded-full bg-white px-5 font-medium text-black outline-none hover:bg-white/90 focus-visible:ring-2 focus-visible:ring-[#52a8ff]'
             >
               Deploy now
+            </button>
+            <button
+              type='button'
+              onClick={() => {
+                openAgent();
+                go('/dashboard');
+              }}
+              className='h-11 rounded-full px-5 font-medium outline-none ring-1 ring-white/25 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-[#52a8ff]'
+            >
+              Ask v0 to build it
             </button>
             <button
               type='button'

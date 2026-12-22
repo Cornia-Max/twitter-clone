@@ -29,6 +29,16 @@ export interface Meeting {
   homeOf?: (seed: string) => string | undefined;
 }
 
+/** Who somebody meets online is hardly ever from their own country, unless that is a large one. */
+const NEARBY = 0.03;
+/** Until 22 December it was this many, and every comment section sounded like the player's own town. */
+const ONCE_NEARBY = 0.18;
+/** Was given the player's country only because there were too many of them. */
+export const wasOnceNearby = (seed: string): boolean => {
+  const draw = rng(`facts:${seed}`).next();
+  return draw >= NEARBY && draw < ONCE_NEARBY;
+};
+
 const PER_CALL = 20;
 const HANDLE = /^[A-Za-z0-9_]{4,15}$/;
 
@@ -38,10 +48,9 @@ function facts(seed: string, meeting?: Meeting): string {
   const r = rng(`facts:${seed}`);
   const { age, traits: t } = persona(seed);
   const home = meeting?.country ?? getPlayer()?.home.country;
-  // Neighbours turn up more often than strangers from the other side of the world.
   const country =
     meeting?.homeOf?.(seed) ??
-    (home && r.chance(meeting?.country ? 0.9 : 0.18) ? home : r.weighted(COUNTRIES));
+    (home && r.chance(meeting?.country ? 0.9 : NEARBY) ? home : r.weighted(COUNTRIES));
   // Without a nudge every language model calls everybody the same dozen names.
   const letter = (): string => r.pick([...'AABBCCDDEEFFGGHHIIJJKKLLMMNNOOPPRRSSTTUVVWWXYYZZ']);
   return `${age}, ${country}, ${letter()}. ${letter()}.; warm ${share(t.warmth)}, distrustful ${share(t.skepticism)}, funny ${share(t.humor)}, generous ${share(t.generosity)}, hot-headed ${share(t.temper)}, good with tech ${share(t.techSavvy)}, always online ${share(t.activity)}`;

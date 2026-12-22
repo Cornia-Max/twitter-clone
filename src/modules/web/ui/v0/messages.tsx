@@ -3,37 +3,67 @@ import cn from 'clsx';
 import {
   Check,
   ChevronDown,
+  CreditCard,
   Eye,
   FileCode2,
+  FolderGit2,
+  Globe,
   Hammer,
   History,
   Lightbulb,
+  Mail,
   Plug,
+  Rocket,
+  ScrollText,
+  Settings2,
   Wrench,
   X
 } from 'lucide-react';
-import { openApp } from '@/os/api';
+import { openApp, openUrl } from '@/os/api';
 import { Markdown } from '@/ui/markdown';
 import { Spinner } from '@/ui/spinner';
 import { live } from '../../engine/v0/state';
-import { readPicture } from '../../engine/v0/work';
+import { readPicture, take, undo } from '../../engine/v0/work';
 import { Button } from '../vercel/kit/controls';
-import type { Chat, Message, Step } from '../../engine/v0/state';
+import { Offers, OutcomeCard } from './outcome';
+import type { LucideIcon } from 'lucide-react';
+import type { Chat, Message, Offer, Step, StepKind } from '../../engine/v0/state';
 
-const ICON = { think: Lightbulb, file: FileCode2, connect: Plug, build: Hammer, look: Eye, repair: Wrench };
+const ICON: Record<StepKind, LucideIcon> = {
+  think: Lightbulb,
+  file: FileCode2,
+  connect: Plug,
+  build: Hammer,
+  look: Eye,
+  repair: Wrench,
+  publish: Rocket,
+  domain: Globe,
+  setting: Settings2,
+  log: ScrollText,
+  pay: CreditCard,
+  mail: Mail,
+  code: FolderGit2
+};
 
 function Steps({
   steps,
   working,
-  code
+  code,
+  onUndo
 }: {
   steps: Step[];
   working: boolean;
   code?: string;
+  onUndo: (step: Step) => void;
 }): React.JSX.Element {
   const [open, setOpen] = useState(false);
   const shown = working || open;
-  const files = steps.filter(({ kind, state }) => kind === 'file' && state === 'done').length;
+  const done = steps.filter(({ state }) => state === 'done');
+  const files = done.filter(({ kind }) => kind === 'file').length;
+  // What visitors or accounts notice says more than how many files there were.
+  const main = done.findLast(
+    ({ kind }) => !['file', 'build', 'look', 'think', 'repair', 'log'].includes(kind)
+  );
   return (
     <div className='rounded-xl text-sm shadow-[0_0_0_1px_var(--edge)]'>
       <button
@@ -44,8 +74,13 @@ function Steps({
         onClick={() => setOpen(!open)}
       >
         {working ? <Spinner size={15} /> : <Check size={15} className='text-(--good)' />}
-        <span className='flex-1 font-medium'>
-          {working ? 'Working' : `${files} ${files === 1 ? 'file' : 'files'} written, ${steps.length} steps`}
+        <span className='min-w-0 flex-1 truncate font-medium'>
+          {working
+            ? 'Working'
+            : (main?.label ??
+              (files
+                ? `${files} ${files === 1 ? 'file' : 'files'} written`
+                : `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`))}
         </span>
         {!working && (
           <ChevronDown size={16} className={cn('text-(--faint) transition', open && 'rotate-180')} />
@@ -53,12 +88,27 @@ function Steps({
       </button>
       {shown && (
         <ol className='grid gap-2 border-t border-(--line) px-3.5 py-3'>
-          {steps.map(({ id, kind, label, state }) => {
+          {steps.map((one) => {
+            const { id, kind, label, state, undo: back, undone } = one;
             const Icon = ICON[kind];
             return (
               <li key={id} className='flex items-start gap-2 leading-5'>
                 <Icon size={15} className='mt-0.5 shrink-0 text-(--faint)' />
-                <span className='min-w-0 flex-1 wrap-break-word text-(--soft)'>{label}</span>
+                <span
+                  className={cn('min-w-0 flex-1 wrap-break-word text-(--soft)', undone && 'line-through')}
+                >
+                  {label}
+                </span>
+                {back && !undone && !working && (
+                  <button
+                    type='button'
+                    aria-label={`Undo: ${label}`}
+                    className='-my-2 min-h-9 shrink-0 px-1 text-[13px] text-(--blue-ink)'
+                    onClick={() => onUndo(one)}
+                  >
+                    Undo
+                  </button>
+                )}
                 {state === 'run' ? (
                   <Spinner size={14} className='mt-0.75' />
                 ) : state === 'done' ? (
@@ -119,15 +169,25 @@ function Answer({
 }): React.JSX.Element {
   const writing = live.use((s) => (s.byChat[chat.id] ? { ...s.byChat[chat.id] } : null));
   const working = message.state === 'working';
-  const text = message.text || (working ? writing?.words : '');
-  const { trouble, version, steps, ms } = message;
+  const text = (working && writing?.words) || message.text;
+  const { trouble, version, steps, ms, outcome, offers } = message;
+  const busy = chat.messages.at(-1)?.state === 'working';
+  const tap = (one: Offer): void => {
+    if (one.action === 'open') openUrl(one.args.url, { preferApp: true });
+    else void take(chat.id, message.id, one.id);
+  };
   const before = chat.messages
     .slice(0, chat.messages.indexOf(message))
     .findLast(({ by }) => by === 'you')?.text;
   return (
     <div className='grid min-w-0 gap-3'>
       {!!steps?.length && (
-        <Steps steps={steps} working={working} code={working ? writing?.code : undefined} />
+        <Steps
+          steps={steps}
+          working={working}
+          code={working ? writing?.code : undefined}
+          onUndo={({ id }) => void undo(chat.id, message.id, id)}
+        />
       )}
       {text && <Markdown text={text} className='text-[15px] leading-6 wrap-break-word' />}
       {trouble && (
@@ -166,6 +226,10 @@ function Answer({
             </div>
           )}
         </div>
+      )}
+      {!working && outcome && <OutcomeCard outcome={outcome} />}
+      {!working && !!offers?.some(({ state }) => state !== 'gone') && (
+        <Offers offers={offers.filter(({ state }) => state !== 'gone')} disabled={busy} onTake={tap} />
       )}
       {children}
       {!working && (version || ms) && (

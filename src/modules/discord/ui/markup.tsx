@@ -52,7 +52,7 @@ const STYLES: Record<string, Intl.DateTimeFormatOptions> = {
 const shorten = (nodes: Inline[]): Inline[] =>
   nodes.map((node) =>
     node.t === 'text' && node.v.length > 100 && /^https?:/.test(node.v)
-      ? { t: 'text', v: `${node.v.slice(0, 60)}…` }
+      ? { t: 'text', v: `${/^https?:\/\/[^/]+\//.exec(node.v)?.[0] ?? node.v.slice(0, 60)}…` }
       : node
   );
 

@@ -95,6 +95,7 @@ const hq = {
   firms: () =>
     runs ? [{ id: FIRM, name: 'Acme', own: false, since: NOON, url: 'https://admin.acme.test' }] : [],
   staff: (id: string) => (runs && id === FIRM ? staff : []),
+  mind: (id: string) => (runs && id === FIRM ? FIRM : null),
   inside: (id: string) => (runs && id === FIRM ? inside : null),
   facts: () => 'Acme makes anvils.',
   insider: (id: string) => `insider ${id}`,

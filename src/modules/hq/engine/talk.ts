@@ -54,7 +54,13 @@ declare module '@/kernel/scheduler' {
     /** The work on an order is over. */
     'hq.finish': { threadId: Id };
     /** What a finished order changes in the world outside. */
-    'hq.deed': { firmId: Id; threadId: Id; deed: string };
+    'hq.deed': {
+      firmId: Id;
+      threadId: Id;
+      deed: string;
+      /** What whoever did it tells the boss once it is really done. */
+      report?: string;
+    };
   }
 }
 
@@ -506,6 +512,8 @@ async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
 /** Less than a day of work is hours at a desk; more than that has nights and weekends in it. */
 const workingTime = (days: number): Ms =>
   days < 1 ? Math.max(3 * MINUTE, days * 8 * HOUR) : days * 1.4 * DAY;
+/** What the boss orders and nobody has to think about, a post, a text, a price, is done while they look. */
+const atDesk = (days: number): Ms => clamp(days * 48 * MINUTE, 25 * SECOND, 4 * MINUTE);
 export const daysOf = (days: number): string => {
   const minutes = days * 8 * 60;
   return days >= 1
@@ -535,7 +543,7 @@ export function approve(
       ok: false,
       message: `${firm.name} has ${usd(cashOf(firm) ?? 0)}. That does not cover ${usd(plan.cents)}.`
     };
-  const dueAt = now + workingTime(plan.days);
+  const dueAt = now + (itself ? atDesk(plan.days) : workingTime(plan.days));
   editThread(
     threadId,
     (t) => void Object.assign(t.order!, { stage: 'running', startedAt: now, dueAt, paidCents: plan.cents })
@@ -655,7 +663,7 @@ const OUTCOME = `A piece of work in a company is over. You decide how it turned 
 What was ordered and approved is really carried out: at the end the thing itself is there, never a draft that waits for somebody's signature. If a colleague was against it, it happened all the same and the report says so.
 result: what exists now that did not before, in one or two factual sentences with names, places and numbers of the work itself.
 report: what the person responsible writes to the boss in the company's chat: short, in their voice, including what went wrong or is still open. People play down their mistakes.
-deed: what the company thereby does in the outside world, as one instruction to it with every name, number and page that belongs to it: change a price, a limit or a banner in its app, put something on its website or a new logo in it (say what it looks like), open or close an incident on its status page, launch, publish, open, sponsor, hire a firm, stop selling. The words the boss ordered, exactly. It only comes true through this line: whenever result says that something outsiders can see is different now, deed says it too. Null when nobody outside would notice.
+deed: what the company thereby does in the outside world, as one instruction to it with every name, number and page that belongs to it: post on its X account, delete, pin or edit a post there, answer or follow somebody, change its profile, change a price, a limit or a banner in its app, put something on its website or a new logo in it (say what it looks like), open or close an incident on its status page, launch, publish, open, sponsor, hire a firm, stop selling. The words the boss ordered, exactly. It only comes true through this line: whenever result says that something outsiders can see is different now, deed says it too. Null when nobody outside would notice.
 extraCostUsd: what it cost beyond the plan, negative when money was left.
 staff: people it added to or removed from the payroll, usually 0.`;
 
@@ -733,8 +741,6 @@ async function finish(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
   });
   const result = outcome.result.trim();
   editThread(threadId, (t) => void Object.assign(t.order!, { stage: 'done', result }));
-  put(threadId, thread.withId, outcome.report.trim(), at);
-  announceMessage(firm, thread, outcome.report, at);
   const most = Math.max(order.plan!.cents, 100_000);
   const extra = Math.round(clamp(outcome.extraCostUsd * 100, -order.plan!.cents * 0.6, most));
   if (extra) book(firm.id, { cents: -extra, what: `${thread.title}: final bill`, kind: 'project', at }, true);
@@ -765,11 +771,24 @@ async function finish(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
   );
   if (outcome.renamedTo?.trim()) rename(firm, outcome.renamedTo.trim().slice(0, 60));
   // From here on it is the company that acts. A task of its own, so that a closed phone cannot swallow it.
-  if (deed) schedule('hq.deed', { firmId: firm.id, threadId, deed }, { at, key: `hq.deed:${threadId}` });
+  const words = outcome.report.trim();
+  if (deed)
+    schedule(
+      'hq.deed',
+      { firmId: firm.id, threadId, deed, report: words },
+      { at, key: `hq.deed:${threadId}` }
+    );
+  else report(firm, thread, words, at);
 }
 
-/** An order becomes true outside, with everything a company in this world can do. */
-async function carryOut(firmId: Id, threadId: Id, deed: string, at: Ms): Promise<void> {
+function report(firm: Firm, thread: Thread, text: string, at: Ms): void {
+  if (!text) return;
+  put(thread.id, thread.withId, text, at);
+  announceMessage(firm, thread, text, at);
+}
+
+/** An order becomes true outside, with everything a company in this world can do. Only then somebody says that it is done. */
+async function carryOut(firmId: Id, threadId: Id, deed: string, words: string, at: Ms): Promise<void> {
   const firm = getFirm(firmId);
   const thread = getThread(threadId);
   if (!firm || !thread?.order) return;
@@ -779,6 +798,43 @@ async function carryOut(firmId: Id, threadId: Id, deed: string, at: Ms): Promise
     at
   });
   if (!done && thread.order.result) noteWork(firm, thread.order.result, [thread.withId], 0.3, at);
+  // What is really different now, whatever was reported before: the boss sees it here first.
+  for (const what of done?.did ?? []) put(threadId, 'note', oneLine(what).slice(0, 300), at);
+  const failed = done && !done.happened ? [done.text] : (done?.failed ?? []);
+  for (const why of failed) put(threadId, 'note', `Not done: ${oneLine(why).slice(0, 260)}`, at);
+  if (!failed.length) report(firm, thread, words, at);
+  else await ownUp(firm, thread, { did: done?.did ?? [], failed }, at);
+}
+
+const SETBACK = `Somebody in a company carried out what the boss ordered, and not everything came about. Write what they now tell the boss in the company's chat: one or two short messages in their own way of writing, saying what is done, what did not work and why, and what they do or need instead. What stands under done is done, what stands under failed is not: nothing beyond that. No excuses by the book.`;
+
+async function ownUp(
+  firm: Firm,
+  thread: Thread,
+  { did, failed }: Record<'did' | 'failed', string[]>,
+  at: Ms
+): Promise<void> {
+  const person = peopleOf(firm).find(({ id }) => id === thread.withId);
+  const actor = getActor(thread.withId);
+  if (!person || !actor || person.status === 'left' || !brainAvailable('react')) return;
+  const { messages } = await brain.json({
+    task: 'hq.setback',
+    lane: 'react',
+    system: SETBACK,
+    prompt: [
+      worldBrief({ news: 2 }),
+      `<who>\n${personLine(person)}\n${actorCard(actor)}\n</who>`,
+      `<order>\n${oneLine(thread.order?.text ?? '')}\n</order>`,
+      `<done>\n${did.map(oneLine).join('\n') || 'nothing'}\n</done>`,
+      `<failed>\n${failed.map(oneLine).join('\n')}\n</failed>`
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    schema: z.object({ messages: z.array(z.string()).describe('1 or 2') })
+  });
+  const said = messages.map((text) => text.trim()).filter(Boolean);
+  if (said[0]) report(firm, thread, said[0], at);
+  if (said[1]) put(thread.id, thread.withId, said[1], at + SECOND);
 }
 
 /** The mind behind the company. The player's own one gets an entry the first time it acts. */
@@ -927,8 +983,8 @@ export const startTalk = (): Unsubscribe[] => [
   onTask('hq.finish', ({ threadId }, task) =>
     finish(threadId, task.at).catch((error) => later(error) ?? { retryIn: 6 * HOUR })
   ),
-  onTask('hq.deed', ({ firmId, threadId, deed }, task) =>
-    carryOut(firmId, threadId, deed, task.at).catch((error) => later(error))
+  onTask('hq.deed', ({ firmId, threadId, deed, report: words = '' }, task) =>
+    carryOut(firmId, threadId, deed, words, task.at).catch((error) => later(error))
   ),
   onTask('hq.move', async ({ actorId, firmId, what }, task) => {
     const firm = getFirm(firmId);

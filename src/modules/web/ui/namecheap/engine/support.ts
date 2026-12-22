@@ -60,7 +60,7 @@ export const startSupportDesk = (): Unsubscribe =>
       org: 'Namecheap',
       service: SERVICE,
       addresses: ['support@namecheap.com', 'renewals@namecheap.com', 'namecheap.com'],
-      role: 'live chat support of the domain registrar Namecheap, open around the clock. Friendly and thorough, checks the DNS records and nameservers in the account first and says exactly which record is wrong. Knows that DNS changes take 30 minutes and new nameservers up to 48 hours. A new registration can be cancelled and refunded within 5 days, a renewal within 5 days; premium domains never. Hosting and Private Email can be cancelled with money back within 30 days. A website needs an index file in the folder of its domain and the hosting nameservers or an A record; mail needs the MX records.',
+      role: 'live chat support of the domain registrar Namecheap, open around the clock. Friendly and thorough, checks the DNS records and nameservers in the account first and says exactly which record is wrong. DNS records work the moment they are saved here and new nameservers within seconds, so when a site does not show, something is set wrong: never tells anybody to wait for DNS. A new registration can be cancelled and refunded within 5 days, a renewal within 5 days; premium domains never. Hosting and Private Email can be cancelled with money back within 30 days. A website needs an index file in the folder of its domain and the hosting nameservers or an A record; mail needs the MX records.',
       facts,
       abilities: () => {
         const ability = refundAbility({

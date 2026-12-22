@@ -12,7 +12,8 @@ export type Piece =
   | { kind: 'look'; body?: string; display?: string; tokens: Record<string, string> }
   | { kind: 'file'; path: string; text: string; done: boolean }
   | { kind: 'edit'; path: string; changes: { from: string; to: string }[]; done: boolean }
-  | { kind: 'delete'; path: string };
+  | { kind: 'delete'; path: string }
+  | { kind: 'do'; action: string; args: Record<string, string> };
 
 export interface Reply {
   /** Everything outside the tags: what v0 says. */
@@ -32,7 +33,7 @@ const unfenced = (text: string): string =>
     .replace(/\n```\s*$/, '\n')
     .replace(/^\n+/, '');
 
-const TAG = /<(title|site|use|look|file|edit|delete)\b([^>]*?)(\/?)>/;
+const TAG = /<(title|site|use|look|file|edit|delete|do)\b([^>]*?)(\/?)>/;
 
 export function readReply(text: string): Reply {
   const pieces: Piece[] = [];
@@ -70,7 +71,10 @@ export function readReply(text: string): Reply {
       pieces.push({ kind: 'site', name: given.name ?? '', tagline: given.tagline ?? '' });
     else if (name === 'use')
       pieces.push({ kind: 'use', kits: (given.kits ?? inner).split(/[\s,]+/).filter(Boolean) });
-    else if (name === 'delete') pieces.push({ kind: 'delete', path: pathOf(given.path ?? inner.trim()) });
+    else if (name === 'do') {
+      const { action = '', ...args } = given;
+      if (action) pieces.push({ kind: 'do', action, args });
+    } else if (name === 'delete') pieces.push({ kind: 'delete', path: pathOf(given.path ?? inner.trim()) });
     else
       pieces.push({
         kind: 'look',

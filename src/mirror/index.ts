@@ -62,6 +62,7 @@ export const mirror: MirrorApi = {
   news: ({ query, topic, countryCode, lang, limit }) =>
     ask('news', 'news', { query, topic, country: countryCode, lang, limit }, []),
   hackerNews: (kind, limit) => ask('hackerNews', 'hackernews', { kind, limit }, []),
+  discordInvite: (code) => ask('discord', 'discord/invite', { code }, null),
   webSearch: async (query, page) =>
     query.trim() ? ask('search', 'search', { q: query.trim(), page }, []) : [],
   suggest: async (query) =>

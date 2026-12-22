@@ -1,48 +1,107 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
-import { ArrowLeft, Search } from 'lucide-react';
+import { ArrowLeft, Search, X } from 'lucide-react';
 import { openApp } from '@/os/api';
 import { useNow, MINUTE } from '@/kernel/clock';
 import { count } from '@/ui/format';
-import { found, joinPublic, membersNow, onlineNow, serverIcon } from '../engine/catalogue';
+import { SimMark } from '@/ui/sim-mark';
+import { Spinner } from '@/ui/spinner';
+import { CATEGORIES, found, membersNow, onlineNow, serverArt, serverIcon } from '../engine/catalogue';
 import { discover, searchPublic } from '../engine/discover';
-import { readServers, realServers, searchReal } from '../engine/real';
-import { firstChannel } from '../engine/servers';
+import { findReal, knownReal } from '../engine/find';
+import { LISTED } from '../engine/listed';
+import { codeOf, realServers, wantCards } from '../engine/real';
 import { useMyServers } from '../engine/state';
-import { CheckBadgeIcon, CompassIcon } from './icons';
+import { acceptInvite, enterEntry, goInside, REFUSALS } from './invites';
+import { CompassIcon } from './icons';
 import { Button, Empty, IconButton, SCROLL, useShell } from './kit';
 import { troubleText } from './trouble';
-import type { PublicServer } from '../engine/catalogue';
+import { ServerBadge, ServerIcon } from './user-bits';
+import type { Category, PublicServer } from '../engine/catalogue';
+import type { Step } from '../engine/find';
 import type { RealServer } from '../engine/real';
 
-const CATEGORIES = ['Science & Tech', 'Education', 'Entertainment', 'Gaming', 'Local'] as const;
+/** One card: a server of the real Discord, by its code, or an invented community. Both look and work the same. */
+interface Shown {
+  key: string;
+  name: string;
+  code?: string;
+  entry?: PublicServer;
+}
+const PAGE = 24;
+
+/** The first of every category, then the second of every category …, so that the front page has something of everything. */
+const FRONT = (() => {
+  const shelves = CATEGORIES.map((name) => LISTED.filter(({ category }) => category === name));
+  const longest = Math.max(...shelves.map(({ length }) => length));
+  return Array.from({ length: longest }, (_, i) => shelves.flatMap((shelf) => shelf[i] ?? [])).flat();
+})();
 
 export function Discover({ onBack }: { onBack?: () => void }): React.JSX.Element {
   const shell = useShell();
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<string>();
-  const [state, setState] = useState<'idle' | 'busy' | string>('idle');
+  const [category, setCategory] = useState<Category>();
   const now = useNow(MINUTE);
   const joined = useMyServers();
-  found.use((s) => s);
-  useEffect(() => void readServers(), []);
-  const real = searchReal(
-    realServers.use((s) => s.byCode),
-    query,
-    category
-  );
-  const list = searchPublic(query, category).sort((a, b) => membersNow(b, now) - membersNow(a, now));
-  const look = async (): Promise<void> => {
-    if (!query.trim() || state === 'busy') return;
-    setState('busy');
-    const result = await discover(query.trim());
-    setState(result.ok ? 'idle' : result.problem);
+  const [shownCount, setShownCount] = useState(PAGE);
+  const [joining, setJoining] = useState<string | null>(null);
+  const { servers } = found.use((s) => ({ servers: s.servers }));
+  const { byCode } = realServers.use((s) => ({ byCode: s.byCode }));
+  const words = query.trim();
+  const search = useSearch(words);
+
+  const list = useMemo((): Shown[] => {
+    const invented = searchPublic(words, category)
+      .filter(({ real }) => !real)
+      .sort((a, b) => membersNow(b) - membersNow(a))
+      .map((entry) => ({ key: entry.id, name: entry.name, entry }));
+    if (words) {
+      const known = knownReal(words)
+        .filter(
+          ({ code }) => !category || !LISTED.some((one) => one.code === code && one.category !== category)
+        )
+        .map(({ code, server }) => {
+          const listed = LISTED.find((one) => one.code === code);
+          return {
+            key: server?.id ?? listed?.guildId ?? code,
+            name: server?.name ?? listed?.name ?? code,
+            code
+          };
+        });
+      // What the search came up with may be called differently from what was typed: 'Zed Industries' for 'zed editor'.
+      const extra = search.found
+        .filter(({ id }) => !known.some(({ key }) => key === id))
+        .map(({ id, name, code }) => ({ key: id, name, code }));
+      return [...extra, ...known, ...invented];
+    }
+    const listed = (category ? LISTED.filter((one) => one.category === category) : FRONT).map(
+      ({ guildId, name, code }) => ({ key: guildId, name, code })
+    );
+    const known = new Set(LISTED.map(({ guildId }) => guildId));
+    // What the player found or entered before is in the list from then on.
+    const own = servers
+      .filter(({ real, category: its }) => real && !known.has(real.id) && (!category || its === category))
+      .map(({ real, name }) => ({ key: real!.id, name, code: real!.code }));
+    const all: Shown[] = [...listed, ...own];
+    // Invented communities stand between the others.
+    invented.forEach((entry, i) => all.splice(Math.min(all.length, 7 + i * 5), 0, entry));
+    return all;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `byCode` and `servers` are read through the engine
+  }, [words, category, servers, byCode, search.found]);
+
+  const enter = async (item: Shown): Promise<void> => {
+    if (joining) return;
+    setJoining(item.key);
+    const result = item.entry ? enterEntry(item.entry) : await acceptInvite(item.code ?? '');
+    setJoining(null);
+    if (result.ok) goInside(shell, result.path);
+    else shell.toast(REFUSALS[result.why]);
   };
-  const trouble = state !== 'idle' && state !== 'busy' ? troubleText(state) : null;
-  const enter = (entry: PublicServer): void => {
-    const server = joinPublic(entry.id);
-    if (server) shell.go(`/channels/${server.id}/${firstChannel(server)?.id ?? ''}`);
-  };
+  const isIn = (item: Shown): boolean =>
+    joined.some(({ catalogueId }) => catalogueId === (item.entry?.id ?? `real-${item.key}`));
+  const visible = list.slice(0, shownCount);
+  const invite = /discord(?:app)?\.(?:gg|com)\//i.test(words) ? codeOf(words) : null;
+  const trouble = search.trouble ? troubleText(search.trouble) : null;
   return (
     <section aria-label='Discover' className='flex min-h-0 min-w-0 flex-1 flex-col'>
       <header
@@ -56,7 +115,7 @@ export function Discover({ onBack }: { onBack?: () => void }): React.JSX.Element
             <ArrowLeft />
           </IconButton>
         )}
-        <CompassIcon className='mx-1 text-(--d-muted)' />
+        <CompassIcon className='mx-1 shrink-0 text-(--d-muted)' />
         <div className='flex gap-1 overflow-x-auto [scrollbar-width:none]'>
           {[undefined, ...CATEGORIES].map((name) => (
             <button
@@ -69,7 +128,7 @@ export function Discover({ onBack }: { onBack?: () => void }): React.JSX.Element
                   ? 'bg-(--d-selected) text-(--d-strong)'
                   : 'text-(--d-subtle) hover:bg-(--d-hover)'
               )}
-              onClick={() => setCategory(name)}
+              onClick={() => (setCategory(name), setQuery(''), setShownCount(PAGE))}
             >
               {name ?? 'Home'}
             </button>
@@ -88,191 +147,325 @@ export function Discover({ onBack }: { onBack?: () => void }): React.JSX.Element
             className='mt-5 flex h-11 max-w-[540px] items-center rounded-lg bg-white pr-1 pl-3 text-[#28282d]'
             onSubmit={(event) => {
               event.preventDefault();
-              if (!list.length) void look();
+              if (invite) shell.go(`/invite/${encodeURIComponent(invite)}`);
+              else search.start(list.some(({ code }) => code));
             }}
           >
             <Search size={18} className='text-[#6f707a]' />
             <input
               aria-label='Explore communities'
-              placeholder='Explore communities'
+              placeholder='Any name, or an invite link'
+              enterKeyHint='search'
               value={query}
-              maxLength={80}
-              onChange={(event) => (setQuery(event.target.value), setState('idle'))}
+              maxLength={120}
+              onChange={(event) => (setQuery(event.target.value), setShownCount(PAGE))}
               className='h-full min-w-0 flex-1 bg-transparent px-2 text-[16px] outline-none'
             />
+            {query && (
+              <button
+                type='button'
+                aria-label='Clear search'
+                className='grid size-9 place-items-center text-[#6f707a]'
+                onClick={() => setQuery('')}
+              >
+                <X size={18} />
+              </button>
+            )}
           </form>
         </div>
-        {real.length > 0 && (
-          <section aria-label='Servers of the real Discord'>
-            <h2 className='mt-6 text-[20px] font-bold text-(--d-strong)'>On the real Discord</h2>
-            <p className='mt-1 mb-4 text-[14px] text-(--d-subtle)'>
-              Real servers and how many are in them now. Nobody can enter them from inside this world.
-            </p>
-            <div className='-mx-5 flex gap-4 overflow-x-auto px-5 pb-1 [scrollbar-width:none] @max-[44rem]:-mx-3 @max-[44rem]:px-3'>
-              {real.map((server) => (
-                <RealCard
-                  key={server.code}
-                  server={server}
-                  onClick={() => shell.go(`/invite/${server.code}`)}
+        {invite ? (
+          <div className='mt-8 flex justify-center'>
+            <Button size='lg' onClick={() => shell.go(`/invite/${encodeURIComponent(invite)}`)}>
+              Open Invite
+            </Button>
+          </div>
+        ) : (
+          <>
+            <h2 className='mt-6 mb-4 text-[20px] font-bold text-(--d-strong)'>
+              {words
+                ? `${list.length} ${list.length === 1 ? 'community' : 'communities'} for "${words}"`
+                : category
+                  ? `Popular in ${category}`
+                  : 'Featured Servers'}
+            </h2>
+            {search.none && (
+              <p role='status' className='mb-4 text-[14px] text-(--d-subtle)'>
+                {search.none}
+              </p>
+            )}
+            {search.step && (
+              <p role='status' className='mb-4 flex items-center gap-2.5 text-[14px] text-(--d-subtle)'>
+                <Spinner size={18} /> {search.step}
+              </p>
+            )}
+            <div className='grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-4'>
+              {visible.map((item) => (
+                <Card
+                  key={item.key}
+                  item={item}
+                  real={item.code ? byCode[item.code.toLowerCase()] : undefined}
+                  now={now}
+                  inside={isIn(item)}
+                  busy={joining === item.key}
+                  onClick={() => void enter(item)}
                 />
               ))}
             </div>
-          </section>
-        )}
-        <h2 className='mt-6 mb-4 text-[20px] font-bold text-(--d-strong)'>
-          {query
-            ? `${list.length} ${list.length === 1 ? 'community' : 'communities'} for "${query}"`
-            : 'Featured Communities'}
-        </h2>
-        <div className='grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-4'>
-          {list.map((entry) => (
-            <Card
-              key={entry.id}
-              entry={entry}
-              now={now}
-              inside={joined.some(({ catalogueId }) => catalogueId === entry.id)}
-              onClick={() => enter(entry)}
-            />
-          ))}
-        </div>
-        {query.trim() && (
-          <div className='mt-8 flex flex-col items-center gap-3 text-center'>
-            {!list.length && !trouble && (
-              <Empty
-                title='No results'
-                text='No listed community matches. More of them exist than are featured here.'
-              />
+            {list.length > visible.length && (
+              <More key={visible.length} onSeen={() => setShownCount(shownCount + PAGE)} />
             )}
-            {trouble && (
-              <p role='alert' className='max-w-[420px] text-[14px] text-(--d-critical)'>
-                {trouble.text}
-              </p>
+            {words && !search.step && (
+              <div className='mt-8 flex flex-col items-center gap-3 text-center'>
+                {!list.length && !search.none && !trouble && (
+                  <Empty title='No results yet' text='Not on this page. Search all of Discord for it.' />
+                )}
+                {trouble && (
+                  <p role='alert' className='max-w-[420px] text-[14px] text-(--d-critical)'>
+                    {trouble.text}
+                  </p>
+                )}
+                <div className='flex flex-wrap justify-center gap-2'>
+                  {trouble?.settings && (
+                    <Button onClick={() => openApp('settings', '/claude')}>Open Settings</Button>
+                  )}
+                  {!search.searched && (
+                    <Button onClick={() => search.start(false)}>Search all of Discord</Button>
+                  )}
+                  <Button look='plain' busy={search.inventing} onClick={() => void search.invent()}>
+                    {trouble ? 'Try Again' : 'Look for smaller communities'}
+                  </Button>
+                </div>
+              </div>
             )}
-            <div className='flex gap-2'>
-              {trouble?.settings && (
-                <Button onClick={() => openApp('settings', '/claude')}>Open Settings</Button>
-              )}
-              <Button look='plain' busy={state === 'busy'} onClick={() => void look()}>
-                {trouble ? 'Try Again' : 'Look for more communities'}
-              </Button>
-            </div>
-          </div>
+            <p className='mt-10 text-center text-[12px] text-(--d-muted)'>
+              <SimMark provenance='simulated' className='mr-1.5' />
+              Names, pictures and numbers are Discord&apos;s. Everybody you meet inside is played by AI.
+            </p>
+          </>
         )}
       </div>
     </section>
   );
 }
 
-function RealCard({ server, onClick }: { server: RealServer; onClick: () => void }): React.JSX.Element {
+const NOTHING: RealServer[] = [];
+const SAYS: Record<Step, (detail?: string) => string> = {
+  codes: () => 'Asking Discord for a server of that name …',
+  site: (detail) => `Looking for an invite on ${detail ?? 'their website'} …`,
+  web: () => 'Searching the web for an invite …',
+  claude: () => 'Asking around for an invite …'
+};
+
+/** A search beyond the list. Typing on ends it. */
+function useSearch(words: string): {
+  step: string | null;
+  none: string | null;
+  /** Real servers the search led to. */
+  found: RealServer[];
+  searched: boolean;
+  inventing: boolean;
+  trouble: string | null;
+  start: (enough: boolean) => void;
+  invent: () => Promise<void>;
+} {
+  const [state, setState] = useState<{
+    words: string;
+    step?: string;
+    none?: string;
+    found?: RealServer[];
+    searched?: boolean;
+    inventing?: boolean;
+    trouble?: string;
+  }>({ words: '' });
+  const latest = useRef(words);
+  useEffect(() => {
+    latest.current = words;
+  }, [words]);
+  useEffect(
+    () => () => {
+      latest.current = '';
+    },
+    []
+  );
+  const mine = state.words === words ? state : { words };
+  const put = (patch: Omit<typeof state, 'words'>): void =>
+    setState((old) =>
+      latest.current === words ? { ...(old.words === words ? old : {}), words, ...patch } : old
+    );
+  const invent = async (): Promise<void> => {
+    put({ inventing: true, trouble: undefined });
+    const result = await discover(words);
+    put({ inventing: false, trouble: result.ok ? undefined : result.problem });
+  };
+  const start = (enough: boolean): void => {
+    if (!words || mine.step || enough || mine.searched) return;
+    put({ step: SAYS.codes(), none: undefined });
+    void findReal(words, {
+      onStep: (step, detail) => put({ step: SAYS[step](detail) }),
+      alive: () => latest.current === words
+    })
+      .then((result) => {
+        const none =
+          'why' in result
+            ? result.why === 'offline'
+              ? REFUSALS.offline
+              : `${result.org ?? `"${words}"`} has no public Discord server that anybody links to.`
+            : undefined;
+        put({
+          step: undefined,
+          none,
+          found: result.found,
+          searched: !('why' in result) || result.why === 'none'
+        });
+        // Without a server of its own there are still people who talk about it.
+        if (
+          'why' in result &&
+          result.why === 'none' &&
+          latest.current === words &&
+          !searchPublic(words).length
+        )
+          void invent();
+      })
+      .catch(() => put({ step: undefined, none: REFUSALS.offline }));
+  };
+  return {
+    step: mine.step ?? (mine.inventing ? 'Looking for communities about it …' : null),
+    none: mine.none ?? null,
+    found: mine.found ?? NOTHING,
+    searched: !!mine.searched,
+    inventing: !!mine.inventing,
+    trouble: mine.trouble ?? null,
+    start,
+    invent
+  };
+}
+
+/** Comes into view: the next cards are drawn. */
+function More({ onSeen }: { onSeen: () => void }): React.JSX.Element {
+  const ref = useRef<HTMLDivElement>(null);
+  const seen = useRef(onSeen);
+  useEffect(() => {
+    seen.current = onSeen;
+  });
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && seen.current(), {
+      rootMargin: '400px'
+    });
+    if (ref.current) observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  return <div ref={ref} className='h-10' />;
+}
+
+function Card({
+  item,
+  real,
+  now,
+  inside,
+  busy,
+  onClick
+}: {
+  item: Shown;
+  real?: RealServer;
+  now: number;
+  inside: boolean;
+  busy: boolean;
+  onClick: () => void;
+}): React.JSX.Element {
+  const { entry, code } = item;
+  const ref = useRef<HTMLButtonElement>(null);
+  // Cards ask for their numbers when somebody sees them.
+  useEffect(() => {
+    if (!code || !ref.current) return;
+    const observer = new IntersectionObserver(([seen]) => {
+      if (seen.isIntersecting) wantCards([code.toLowerCase()]);
+    });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [code]);
+  const name = real?.name ?? item.name;
+  const description = real?.description ?? entry?.description;
+  const picture = real?.splash ?? real?.banner;
   return (
     <button
+      ref={ref}
       type='button'
-      className='flex w-[248px] shrink-0 flex-col overflow-hidden rounded-lg border border-(--d-line-muted) bg-(--d-high) text-left hover:shadow-[0_8px_16px_rgb(0_0_0/.24)]'
+      aria-busy={busy}
+      className='relative flex flex-col overflow-hidden rounded-lg border border-(--d-line-muted) bg-(--d-high) text-left transition-[transform,box-shadow] hover:-translate-y-px hover:shadow-[0_8px_16px_rgb(0_0_0/.24)]'
       onClick={onClick}
     >
-      <span className='block h-[110px] w-full overflow-hidden bg-(--d-selected)'>
-        {server.splash && (
+      <span
+        className={cn(
+          'relative block h-[143px] w-full overflow-hidden bg-(--d-selected)',
+          code && !real && 'animate-pulse'
+        )}
+        style={
+          entry && {
+            background: `linear-gradient(135deg, ${entry.icon[0]}, color-mix(in oklab, ${entry.icon[0]} 45%, #000))`
+          }
+        }
+      >
+        {entry ? (
           <img
-            src={server.splash}
+            src={serverArt(entry)}
+            alt=''
+            className='absolute -right-6 -bottom-10 size-[190px] rotate-[-8deg] opacity-25'
+          />
+        ) : picture ? (
+          <img
+            src={picture}
             alt=''
             loading='lazy'
             referrerPolicy='no-referrer'
             className='size-full object-cover'
             onError={(event) => (event.currentTarget.style.display = 'none')}
           />
+        ) : (
+          // Without a picture of its own Discord shows the icon, large and out of focus.
+          real?.icon && (
+            <img
+              src={real.icon}
+              alt=''
+              loading='lazy'
+              referrerPolicy='no-referrer'
+              className='size-full scale-150 object-cover blur-xl'
+            />
+          )
+        )}
+        {busy && (
+          <span className='absolute inset-0 grid place-items-center bg-black/50 text-white'>
+            <Spinner size={28} />
+          </span>
         )}
       </span>
       <span className='relative flex w-full flex-1 flex-col px-4 pt-8 pb-4'>
-        {server.icon && (
-          <img
-            src={server.icon}
-            alt=''
-            loading='lazy'
-            referrerPolicy='no-referrer'
-            className='absolute -top-6 left-3 size-12 rounded-[14px] border-4 border-(--d-high) bg-(--d-high)'
-          />
-        )}
-        <span className='truncate text-[16px] font-semibold text-(--d-strong)'>{server.name}</span>
-        <span className='mt-1 line-clamp-2 flex-1 text-[14px] leading-[18px] text-(--d-subtle)'>
-          {server.description}
-        </span>
-        <Counts online={server.online} members={server.members} className='mt-3' />
-      </span>
-    </button>
-  );
-}
-
-function Counts({
-  online,
-  members,
-  className,
-  children
-}: {
-  online: number;
-  members: number;
-  className?: string;
-  children?: React.ReactNode;
-}): React.JSX.Element {
-  return (
-    <span className={cn('flex items-center gap-3 text-[12px] text-(--d-muted)', className)}>
-      <span className='flex items-center gap-1'>
-        <span className='size-2 rounded-full bg-(--d-online)' /> {count(online)} Online
-      </span>
-      <span className='flex items-center gap-1'>
-        <span className='size-2 rounded-full bg-(--d-muted)' /> {count(members)} Members
-      </span>
-      {children}
-    </span>
-  );
-}
-
-function Card({
-  entry,
-  now,
-  inside,
-  onClick
-}: {
-  entry: PublicServer;
-  now: number;
-  inside: boolean;
-  onClick: () => void;
-}): React.JSX.Element {
-  const icon = serverIcon(entry.icon);
-  const art = serverIcon(['none', entry.icon[1]]);
-  return (
-    <button
-      type='button'
-      className='flex flex-col overflow-hidden rounded-lg border border-(--d-line-muted) bg-(--d-high) text-left transition-[transform,box-shadow] hover:-translate-y-px hover:shadow-[0_8px_16px_rgb(0_0_0/.24)]'
-      onClick={onClick}
-    >
-      <span
-        className='relative block h-[143px] w-full overflow-hidden'
-        style={{
-          background: `linear-gradient(135deg, ${entry.icon[0]}, color-mix(in oklab, ${entry.icon[0]} 45%, #000))`
-        }}
-      >
-        <img
-          src={art}
-          alt=''
-          className='absolute -right-6 -bottom-10 size-[190px] rotate-[-8deg] opacity-25'
+        <ServerIcon
+          server={{ name, iconUrl: real?.icon ?? (entry && serverIcon(entry)) }}
+          size={48}
+          className='absolute -top-6 left-3 rounded-[14px] border-4 border-(--d-high) bg-(--d-high)'
         />
-      </span>
-      <span className='relative flex flex-1 flex-col px-4 pt-8 pb-4'>
-        <img
-          src={icon}
-          alt=''
-          className='absolute -top-6 left-3 size-12 rounded-[14px] border-4 border-(--d-high)'
-        />
-        <span className='flex items-center gap-1 text-[16px] font-semibold text-(--d-strong)'>
-          <CheckBadgeIcon size={16} className='shrink-0 text-(--d-positive)' />
-          <span className='truncate'>{entry.name}</span>
+        <span className='flex w-full items-center gap-1 text-[16px] font-semibold text-(--d-strong)'>
+          <ServerBadge of={real ?? (entry && { community: true })} />
+          <span className='truncate'>{name}</span>
         </span>
-        <span className='mt-1 line-clamp-4 flex-1 text-[14px] leading-[18px] text-(--d-subtle)'>
-          {entry.description}
+        <span className='mt-1 line-clamp-4 min-h-9 flex-1 text-[14px] leading-[18px] text-(--d-subtle)'>
+          {description}
         </span>
-        <Counts online={onlineNow(entry, now)} members={membersNow(entry, now)} className='mt-4'>
+        <span className='mt-4 flex h-4 items-center gap-3 text-[12px] text-(--d-muted)'>
+          {(real || entry) && (
+            <>
+              <span className='flex items-center gap-1'>
+                <span className='size-2 rounded-full bg-(--d-online)' />
+                {count(real?.online ?? (entry ? onlineNow(entry, now) : 0))} Online
+              </span>
+              <span className='flex items-center gap-1'>
+                <span className='size-2 rounded-full bg-(--d-muted)' />
+                {count(real?.members ?? (entry ? membersNow(entry, now) : 0))} Members
+              </span>
+            </>
+          )}
           {inside && <span className='ml-auto font-semibold text-(--d-positive)'>Joined</span>}
-        </Counts>
+        </span>
       </span>
     </button>
   );

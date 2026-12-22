@@ -15,10 +15,15 @@ export type Route =
   | { at: 'dm'; channelId: Id; messageId?: Id }
   | { at: 'server'; serverId: Id; channelId?: Id; messageId?: Id };
 
+/** Where an accepted invite leads. */
+const INSIDE = /^\/(channels\/|(login|register)(\?|$)|invite\/)/;
+
 /** Every address of discord.com and discord.gg that works here. */
 export function routeOf(path: string, host = 'discord.com'): Route {
   const parts = path.split(/[?#]/)[0].split('/').filter(Boolean).map(decode);
-  if (host === 'discord.gg') return parts[0] ? { at: 'invite', code: parts[0] } : { at: 'home' };
+  // discord.gg/<code> and nothing else. Once inside, the page goes on under the same host.
+  if (host === 'discord.gg' && !INSIDE.test(path))
+    return parts[0] ? { at: 'invite', code: parts[0] } : { at: 'home' };
   const [a, b, c, d] = parts;
   switch (a) {
     case 'login':

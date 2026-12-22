@@ -3,6 +3,7 @@ import { bus } from '@/kernel/bus';
 import { HOUR, MINUTE } from '@/kernel/clock';
 import { contributeBrief } from '@/world/brief';
 import { refreshPublic } from './catalogue';
+import { startPlaces } from './place';
 import { settleSources, startCommunity } from './community';
 import { bringEveryoneIn, startCompany } from './company';
 import { startDms } from './dm';
@@ -34,6 +35,7 @@ export function startDiscord(): Unsubscribe[] {
     ...startCompany(),
     ...startCommunity(),
     ...startNitro(),
+    ...startPlaces(),
     ...startVoice(),
     ...startGrants(),
     ...startHandsRoom(),

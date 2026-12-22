@@ -365,7 +365,7 @@ export async function ask(channelId: Id, { thread, cause, about, lane }: Ask): P
                 })
               )
               .describe(
-                `empty unless the boss wants something done that one person can do in one sitting. Somebody who now goes to ${WHAT_HANDS_DO}. They can also change the company's website and post on its X account.`
+                `empty unless the boss wants something done that one person can do in one sitting. Somebody who now goes to ${WHAT_HANDS_DO}. They can also change the company's website, and do everything on its accounts there: on X post, delete, pin, edit, answer, repost, follow and change the profile.`
               )
           : z.array(z.object({ by: z.string(), what: z.string(), minutes: z.number() })).describe('empty'),
         plans: z

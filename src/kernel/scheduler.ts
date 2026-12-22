@@ -179,6 +179,7 @@ async function run(task: Task): Promise<void> {
     if (starts < MAX_STARTS) again = MINUTE * 5 ** (starts - 1);
   }
   running.delete(task.id);
+  spared.delete(task.id);
   const now = clock.now();
   // Three weeks of the player's life: a month skipped in ten seconds has not given anybody a fair chance.
   const triedAt = task.triedAt ?? Date.now();
@@ -199,6 +200,28 @@ async function run(task: Task): Promise<void> {
   });
 }
 
+/** What was in the middle of its work when the player put the phone away. */
+const spared = new Set<Id>();
+/**
+ * The page goes into the background and may be closed there without another word. That is nobody's fault: these starts do
+ * not count, or whoever looks in for a moment several times a day would lose what people were working on for them. A start
+ * that ends with the page dying in front of the player keeps counting.
+ */
+export function spareRunning(hidden: boolean): void {
+  const ids = hidden ? [...running].filter((id) => !spared.has(id)) : [...spared];
+  if (!hidden) spared.clear();
+  const { tasks } = slice.get();
+  const open = ids.filter((id) => tasks[id] && running.has(id));
+  if (!open.length) return;
+  if (hidden) for (const id of open) spared.add(id);
+  slice.set((draft) => {
+    for (const id of open) {
+      const task = draft.tasks[id];
+      task.starts = Math.max(0, (task.starts ?? 0) + (hidden ? -1 : 1));
+    }
+  });
+}
+
 /** Called by the world loop. Runs due tasks oldest first; a burst after a long absence is spread over several beats. */
 export function runDueTasks(now: Ms, limit = 40): number {
   const due = Object.values(slice.get().tasks)
@@ -208,9 +231,11 @@ export function runDueTasks(now: Ms, limit = 40): number {
   if (!due.length) return 0;
 
   const started: Task[] = [];
+  const away = document.visibilityState === 'hidden';
   slice.set((draft) => {
     for (const task of due) {
-      const starts = (task.starts ?? 0) + 1;
+      if (away) spared.add(task.id);
+      const starts = (task.starts ?? 0) + (away ? 0 : 1);
       if (starts > MAX_STARTS) {
         console.error(`[scheduler] gave up on ${task.type}, it never finished`);
         delete draft.tasks[task.id];

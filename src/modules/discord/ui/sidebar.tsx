@@ -3,21 +3,32 @@ import cn from 'clsx';
 import { ChevronDown, Plus, X } from 'lucide-react';
 import { MINUTE, useNow } from '@/kernel/clock';
 import { useLongPress } from '@/ui/gestures';
+import { count } from '@/ui/format';
 import { useMediaUrl } from '@/ui/media-url';
+import { SimMark } from '@/ui/sim-mark';
 import { copyText } from '@/ui/code-block';
 import { closeDm, dmName, openDms, othersIn } from '../engine/dms';
 import { markRead } from '../engine/messages';
 import { nameIn } from '../engine/people';
 import { permissionsIn } from '../engine/permissions';
 import { publicServer } from '../engine/catalogue';
-import { boostLevel, canSee, channelsOf, deleteChannel, moveChannel, threadsOf } from '../engine/servers';
+import {
+  boostCount,
+  boostLevel,
+  canSee,
+  channelsOf,
+  deleteChannel,
+  memberCount,
+  moveChannel,
+  threadsOf
+} from '../engine/servers';
 import { channelOf, guilds, live, messages, myId, setMe, useMe } from '../engine/state';
 import { hangUp, joinVoice, toggleDeafen, toggleMute, voiceMap } from '../engine/voice';
 import {
   AddUserIcon,
   BoostIcon,
   ChannelIcon,
-  CheckBadgeIcon,
+  ChannelsRolesIcon,
   FriendsIcon,
   GearIcon,
   HangUpIcon,
@@ -31,7 +42,7 @@ import { DropMenu, IconButton, PointMenu, SCROLL, Tip, useShell } from './kit';
 import { AnyEmoji } from './markup';
 import { Badge } from './rail';
 import { FOREVER, setChannelNotify } from './server-actions';
-import { UserAvatar, UserName, UserTag } from './user-bits';
+import { ServerBadge, UserAvatar, UserName, UserTag } from './user-bits';
 import type { MenuEntry } from '@/ui/menu';
 import type { Badges } from './use-badges';
 import type { Channel, Server } from '../engine/types';
@@ -48,6 +59,10 @@ export function serverMenu(server: Server, shell: ReturnType<typeof useShell>): 
       onSelect: () => shell.open({ kind: 'boost', serverId: server.id })
     },
     'divider',
+    server.kind === 'public' && {
+      label: 'About This Server',
+      onSelect: () => shell.open({ kind: 'about', serverId: server.id })
+    },
     mine.has('create_invite') && {
       label: 'Invite to Server',
       icon: <AddUserIcon size={18} />,
@@ -113,10 +128,16 @@ export function ServerSidebar({
   // Text first, voice below, inside every group.
   const inside = (parentId?: Id): Channel[] =>
     visible
-      .filter((channel) => channel.kind !== 'category' && channel.parentId === parentId)
+      .filter(
+        (channel) =>
+          channel.kind !== 'category' &&
+          channel.parentId === parentId &&
+          (!mine.hidden?.includes(channel.id) || channel.id === currentId)
+      )
       .sort((a, b) => Number(a.kind === 'voice') - Number(b.kind === 'voice'));
   const manage = permissionsIn(server, myId()).has('manage_channels');
   const level = boostLevel(server);
+  const entry = publicServer(server.catalogueId);
   const row = (channel: Channel): React.JSX.Element => (
     <ChannelRow
       key={channel.id}
@@ -138,11 +159,15 @@ export function ServerSidebar({
         )}
       >
         {banner && (
-          <img
-            src={banner}
-            alt=''
-            className='absolute inset-0 size-full object-cover [mask-image:linear-gradient(#000_60%,rgb(0_0_0/.4))]'
-          />
+          <>
+            <img
+              src={banner}
+              alt=''
+              referrerPolicy='no-referrer'
+              className='absolute inset-0 size-full object-cover'
+            />
+            <div className='absolute inset-0 bg-linear-to-b from-black/60 via-black/30 to-black/5' />
+          </>
         )}
         <div className={cn('relative flex items-center gap-2', narrow ? 'px-4 pt-4 pb-2' : 'h-12 px-2')}>
           <DropMenu
@@ -154,15 +179,14 @@ export function ServerSidebar({
               <button
                 type='button'
                 className={cn(
-                  'flex min-w-0 items-center gap-1 rounded-lg px-2 py-1 text-left font-semibold text-(--d-strong)',
+                  'flex min-w-0 items-center gap-1 rounded-lg px-2 py-1 text-left font-semibold',
+                  banner ? 'text-white' : 'text-(--d-strong)',
                   narrow
                     ? '-ml-2 text-[20px] leading-6 font-bold'
                     : 'text-[16px] leading-5 hover:bg-(--d-hover)'
                 )}
               >
-                {(server.community || publicServer(server.catalogueId)) && (
-                  <CheckBadgeIcon size={16} className='text-(--d-positive)' />
-                )}
+                <ServerBadge of={entry?.real ?? { community: server.community || !!entry }} />
                 {level > 0 && (
                   <Tip text={`Level ${level}`} side='bottom'>
                     <span>
@@ -187,9 +211,29 @@ export function ServerSidebar({
             </IconButton>
           )}
         </div>
+        {(narrow || entry?.real) && server.kind === 'public' && (
+          <button
+            type='button'
+            className={cn(
+              'relative flex max-w-full items-center gap-1.5 text-left text-[13px]',
+              banner && narrow ? 'text-white/90' : 'text-(--d-subtle)',
+              narrow
+                ? 'px-4 pb-3'
+                : banner
+                  ? 'absolute! bottom-2 left-2 rounded-lg bg-(--d-lowest)/85 px-2 py-0.5'
+                  : 'px-4 pb-2'
+            )}
+            onClick={() => shell.open({ kind: 'about', serverId: server.id })}
+          >
+            <span className='truncate'>
+              {count(memberCount(server))} Members{server.community ? ' · Community' : ''}
+            </span>
+            {entry?.real && <SimMark provenance='simulated' />}
+          </button>
+        )}
       </header>
       <div className={cn('flex-1 pt-3 pb-24', SCROLL)}>
-        {server.boosts.length > 0 && level < 3 && (
+        {boostCount(server) > 0 && level < 3 && (
           <button
             type='button'
             className='mx-2 mb-2 block w-[calc(100%-16px)] rounded-lg px-2 py-1.5 text-left text-[14px] text-(--d-channel) hover:bg-(--d-hover)'
@@ -198,16 +242,34 @@ export function ServerSidebar({
             <span className='flex justify-between'>
               <span className='font-medium'>Boost Goal</span>
               <span>
-                {server.boosts.length}/{[2, 7, 14][level]} Boosts
+                {boostCount(server)}/{[2, 7, 14][level]} Boosts
               </span>
             </span>
             <span className='mt-1.5 block h-2 overflow-hidden rounded-full bg-(--d-selected)'>
               <span
                 className='block h-full rounded-full bg-gradient-to-r from-[#8547c6] to-[#ff73fa]'
-                style={{ width: `${(server.boosts.length / [2, 7, 14][level]) * 100}%` }}
+                style={{ width: `${(boostCount(server) / [2, 7, 14][level]) * 100}%` }}
               />
             </span>
           </button>
+        )}
+        {entry?.real && (
+          <>
+            <button
+              type='button'
+              aria-current={currentId === 'customize' ? 'page' : undefined}
+              className={cn(
+                'mx-2 mb-0.5 flex h-8 w-[calc(100%-16px)] items-center gap-1.5 rounded-lg px-2 text-left text-[16px] font-medium @max-[44rem]:h-10',
+                currentId === 'customize'
+                  ? 'bg-(--d-selected) text-(--d-strong)'
+                  : 'text-(--d-channel) hover:bg-(--d-hover) hover:text-(--d-strong)'
+              )}
+              onClick={() => shell.go(`/channels/${server.id}/customize`)}
+            >
+              <ChannelsRolesIcon size={20} className='shrink-0' /> Channels &amp; Roles
+            </button>
+            <div className='mx-4 my-2 h-px bg-(--d-line-muted)' />
+          </>
         )}
         {inside(undefined).map(row)}
         {visible

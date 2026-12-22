@@ -12,7 +12,7 @@ import {
   GRACE,
   PARKING_CNAME,
   PARKING_IP,
-  propagationDelay,
+  registryDelay,
   recordsFor,
   REDEMPTION,
   stageAt,
@@ -202,7 +202,7 @@ const NAMESERVERS: [RegExp, (seed: number) => string[]][] = [
 function firstZone(registrar: string, now: Ms): DnsRecord[] {
   // Cloudflare and Vercel start with an empty zone; the others park the name on their own page.
   if (/cloudflare|vercel/i.test(registrar)) return [];
-  const base = { ttl: 1800, liveAt: now + propagationDelay('new', `park:${now}`) };
+  const base = { ttl: 1800, liveAt: now };
   return [
     { ...base, id: newId('dns'), type: 'A', name: '@', value: PARKING_IP },
     { ...base, id: newId('dns'), type: 'CNAME', name: 'www', value: `${PARKING_CNAME}.` }
@@ -260,7 +260,7 @@ Auto-renew: ${autoRenew ? `on, ${usd(quote.renewalCents)} per year` : 'off'}
 WHOIS privacy: ${opts.privacy ? 'on' : 'off'}
 Nameservers: ${domain.nameservers.join(', ')}
 
-New domains and DNS changes can take a while to be visible everywhere.`,
+It works right away. Connect it to a site, or change its records, whenever you like.`,
     category: 'updates'
   });
   bus.emit('domain.registered', web.get().domains[id]);
@@ -475,7 +475,7 @@ export function setDns(domainId: Id, input: Omit<DnsRecord, 'id' | 'liveAt'> & {
       value: input.value.trim(),
       ttl: Math.max(60, input.ttl || 300),
       id,
-      liveAt: now + propagationDelay(visible ? 'changed' : 'new', `${id}:${now}`, previous?.ttl)
+      liveAt: now
     };
     if (visible) (s.stale[domainId] ??= []).push({ record: { ...previous }, until: record.liveAt });
     if (previous) domain.dns = domain.dns.map((r) => (r.id === id ? record : r));
@@ -491,11 +491,7 @@ export function removeDns(domainId: Id, recordId: Id): void {
     const record = domain?.dns.find(({ id }) => id === recordId);
     if (!domain || !record) return;
     domain.dns = domain.dns.filter(({ id }) => id !== recordId);
-    if (record.liveAt <= now)
-      (s.stale[domainId] ??= []).push({
-        record: { ...record },
-        until: now + propagationDelay('changed', `${recordId}:${now}`, record.ttl)
-      });
+    if (record.liveAt <= now) (s.stale[domainId] ??= []).push({ record: { ...record }, until: now });
   });
 }
 
@@ -509,13 +505,26 @@ export function setNameservers(domainId: Id, nameservers: string[]): void {
     const settled = domain.nameserversLiveAt === undefined || domain.nameserversLiveAt <= now;
     if (settled) domain.previousNameservers = domain.nameservers;
     domain.nameservers = next;
-    domain.nameserversLiveAt = now + propagationDelay('nameservers', `${domainId}:${now}`);
+    domain.nameserversLiveAt = now + registryDelay(`${domainId}:${now}`);
   });
 }
 
 /* ------------------------------------------------------- upkeep --------------------------------------------------- */
 
+/** Worlds from the time when a change took as long as in reality do not wait any longer. */
+function settleWaiting(): void {
+  const now = clock.now();
+  web.set((s) => {
+    for (const domain of Object.values(s.domains)) {
+      if (domain.nameserversLiveAt && domain.nameserversLiveAt > now) domain.nameserversLiveAt = now;
+      for (const record of domain.dns) if (record.liveAt > now) record.liveAt = now;
+    }
+    for (const old of Object.values(s.stale).flat()) if (old.until > now) old.until = now;
+  });
+}
+
 export function startDomains(): Unsubscribe[] {
+  settleWaiting();
   return [
     bus.on('money.subscription', ({ subscription, event }) => {
       const domain = Object.values(web.get().domains).find((d) => d.subscriptionId === subscription.id);

@@ -2,10 +2,8 @@ import { z } from 'zod';
 import { brain, BrainError } from '@/brain';
 import { hash } from '@/kernel/rng';
 import { worldBrief } from '@/world/brief';
-import { found, publicServers } from './catalogue';
+import { CATEGORIES, keepFound, publicServers } from './catalogue';
 import type { PublicServer } from './catalogue';
-
-const CATEGORIES = ['Science & Tech', 'Entertainment', 'Education', 'Gaming', 'Local'] as const;
 
 const SYSTEM = `You invent public Discord communities that somebody searching Server Discovery would find. They are fictional, but exactly the kind that exists: specific names people would really pick, an honest size, their own culture and channel structure.
 Never use the name of a real server, company, product or person as the name of a community, and never claim to be official.
@@ -121,7 +119,7 @@ export async function discover(query: string): Promise<{ ok: true } | { ok: fals
         };
       });
     if (!fresh.length) return { ok: false, problem: 'empty' };
-    found.set((s) => void (s.servers = [...s.servers, ...fresh].slice(-60)));
+    keepFound(fresh);
     return { ok: true };
   } catch (error) {
     return { ok: false, problem: error instanceof BrainError ? error.problem : 'error' };

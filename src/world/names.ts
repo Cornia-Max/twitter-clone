@@ -11,15 +11,15 @@ export const LAST_NAMES =
     ' '
   );
 export const PLACES =
-  'Austin, TX|Lagos, Nigeria|São Paulo|Berlin|Toronto|Bengaluru|London|Brooklyn, NY|Manila|Mexico City|Warsaw|Nairobi|Seoul|Tokyo|Lisbon|Chicago|Atlanta, GA|Jakarta|Karachi|Melbourne|Dublin|Phoenix, AZ|Cairo|Istanbul|Paris|Vancouver|Pune|Ohio|Leeds|Accra|Buenos Aires|Stockholm|Denver, CO|Dhaka|Madrid|Houston|Kyiv|Singapore|Montreal|Raleigh, NC|Bogotá|Oslo|Hanoi|Detroit|Cape Town|SF|Los Angeles|Milan|Tampa, FL|somewhere in the midwest'.split(
+  'Austin, TX|Lagos, Nigeria|São Paulo|Berlin|Toronto|Bengaluru|London|Brooklyn, NY|Manila|Mexico City|Warsaw|Nairobi|Seoul|Tokyo|Lisbon|Chicago|Atlanta, GA|Jakarta|Karachi|Melbourne|Dublin|Phoenix, AZ|Cairo|Istanbul|Paris|Vancouver|Pune|Ohio|Leeds|Accra|Buenos Aires|Stockholm|Denver, CO|Dhaka|Madrid|Houston|Kyiv|Singapore|Montreal|Raleigh, NC|Bogotá|Oslo|Hanoi|Detroit|Cape Town|SF|Los Angeles|Milan|Tampa, FL|somewhere in the midwest|New York|Seattle|Portland, OR|San Diego, CA|Nashville, TN|Columbus, OH|Boston|Philadelphia|Minneapolis|Kansas City, MO|Charlotte, NC|Las Vegas|Dallas, TX|San Antonio, TX|Pittsburgh|Salt Lake City|St. Louis, MO|Milwaukee|Sacramento, CA|Tulsa, OK|Buffalo, NY|Boise, ID'.split(
     '|'
   );
 /**
- * Where the people one runs into online live: roughly the audience of the large platforms, shifted towards those who
- * write English.
+ * Where the people one runs into online live: the audience of the large platforms as an English timeline shows it, a good
+ * half of them in the United States.
  */
 export const COUNTRIES = Object.entries({
-  'the United States': 34,
+  'the United States': 92,
   'the United Kingdom': 8,
   India: 7,
   Canada: 5,

@@ -1,5 +1,5 @@
 import { findRepo, fullNameOf } from './state';
-import { onPushed } from './commits';
+import { commitFiles, onPushed } from './commits';
 import { myRepos } from './repos';
 import { verifyToken } from './tokens';
 import type { GitHubService } from '@/contracts/runtime';
@@ -23,5 +23,11 @@ export const githubService: GitHubService = {
     myRepos()
       .filter(({ removal }) => !removal)
       .map((repo) => ({ ...facts(repo), pushedAt: repo.pushedAt })),
+  commit: async ({ fullName, ...input }) => {
+    const repo = findRepo(fullName);
+    return repo && !repo.removal
+      ? commitFiles(repo.key, input)
+      : { ok: false, error: `${fullName} is not one of your repositories.` };
+  },
   pushed: (push) => void onPushed(push)
 };

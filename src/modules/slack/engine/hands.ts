@@ -4,8 +4,11 @@ import { clock, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
+import { getActor } from '@/world/actors';
+import { perform } from '@/world/deeds';
 import { handOver, isPlan, jobsOf, keysIn, nudge, offerTools, openRoom } from '@/world/hands';
 import { noticeWallets } from '@/world/pay';
+import { powersOf } from '@/world/powers';
 import { parseVfsUrl, vfsUrl } from '@/ui/media-url';
 import { fromMarkdown, resolve } from './markup';
 import { post, showTyping } from './messages';
@@ -16,7 +19,8 @@ import { textOf } from './prompt';
 import { channelOf, messagesIn, slack, open, wsOf } from './state';
 import { ME } from './types';
 import type { Id, MediaItem, Unsubscribe } from '@/contracts/common';
-import type { DeskFile, Job, Room, Tool, Worker } from '@/contracts/hands';
+import type { AbilityArgs } from '@/contracts/actors';
+import type { DeskFile, Job, Room, Tool, ToolResult, Worker } from '@/contracts/hands';
 import type { Message, UserId } from './types';
 
 /* People come back here with what they did, and have the tools of somebody who works for the company. */
@@ -205,29 +209,39 @@ function toolsOf({ actor }: Worker): Tool[] {
         }
       }
     );
-  const social = tryService('social');
-  const account = social?.companyAccount(firm);
-  if (social && account)
+  const mind = tryService('hq')?.mind(firm);
+  const company = getActor(mind ?? '');
+  const account = tryService('social')?.companyAccount(firm);
+  /** They do it as the company, with the same means its head can order it with in the console. */
+  const as = async (action: string, args: AbilityArgs, minutes: number): Promise<ToolResult> => {
+    const result = await perform(company!.id, action, args, clock.now(), true);
+    if ('refused' in result) return no(result.refused);
+    const text = result.done || 'Done.';
+    return { text, did: text, minutes };
+  };
+  if (company && account)
     tools.push({
       name: 'post_as_company',
-      what: `Posts on X from the company's account @${account.handle}. Everybody sees it at once. Only what the boss or your job allows you to say in the name of the company.`,
+      what: `Posts on X from the company's account @${account.handle}. Everybody sees it at once. Only what the boss or your job allows you to say in the name of the company. Several posts in a row become a thread: put a line with --- between them.`,
       input: z.object({
         text: z.string(),
         picture: z.string().nullable().describe('what a picture with it shows, or null')
       }),
-      run: ({ text, picture }: { text: string; picture: string | null }) => {
-        const made = social.postAs({ actorId: firm, text, importance: 0.5, picture: picture ?? undefined });
-        const url = made && `https://x.com/${account.handle}/status/${made.id}`;
-        return Promise.resolve(
-          made
-            ? {
-                text: `Posted: ${url}`,
-                did: `posted on X as @${account.handle}: "${text.slice(0, 160)}" (${url})`,
-                minutes: 6
-              }
-            : no('X did not take the post.')
-        );
-      }
+      run: ({ text, picture }: { text: string; picture: string | null }) =>
+        as('post_on_x', { text: picture ? `${text}\npicture: ${picture}` : text }, 6)
+    });
+  const orders = company ? powersOf(company).filter(({ when }) => when === 'ordered') : [];
+  if (orders.length)
+    tools.push({
+      name: 'as_company',
+      what: `Does one of the following as ${inside.name}, in its own accounts, pages and products. It is live for everybody at once. Only what the boss wants or your job allows.\n${orders.map(({ id, what }) => `  ${id}: ${what}`).join('\n')}`,
+      input: z.object({
+        action: z.enum(orders.map(({ id }) => id) as [string, ...string[]]),
+        text: z.string().describe('what the action needs as text, or ""'),
+        amount: z.number().describe('what the action needs as amount, or 0')
+      }),
+      run: ({ action, text, amount }: { action: string; text: string; amount: number }) =>
+        as(action, { ...(text.trim() && { text: text.trim() }), amount }, 3)
     });
   return tools;
 }

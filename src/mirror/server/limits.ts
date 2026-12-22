@@ -29,7 +29,9 @@ const RATES: Record<string, { burst: number; perSecond: number }> = {
   'api.openverse.org': { burst: 5, perSecond: 0.0002 },
   // Its list of models, and the hosts of one model for each page somebody opens there.
   'openrouter.ai': { burst: 8, perSecond: 0.5 },
-  'api.runpod.io': { burst: 2, perSecond: 0.1 }
+  'api.runpod.io': { burst: 2, perSecond: 0.1 },
+  // Invite cards. They turn away whoever asks faster.
+  'discord.com': { burst: 6, perSecond: 1.5 }
 };
 const DEFAULT_RATE = { burst: 12, perSecond: 4 };
 /** For all names below one domain together, so that nobody is flooded through made-up subdomains. */

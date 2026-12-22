@@ -1,7 +1,7 @@
 import { brainAvailable, BrainError } from '@/brain';
 import { clamp } from '@/kernel/rng';
 import { actors, getActor } from '@/world/actors';
-import { castPeople } from '@/world/casting';
+import { castPeople, wasOnceNearby } from '@/world/casting';
 import { crowd, persona, personaId } from '@/world/personas';
 import { accounts, isSilenced, worldSeed } from './state';
 import { topicOf, topicScores } from './topics';
@@ -55,6 +55,25 @@ function regulars(): NonNullable<typeof cast> {
   return cast;
 }
 
+/**
+ * A world from before 22 December had far too many regulars from the player's own country. Whoever has not been met yet
+ * becomes somebody else; the others stay and make room.
+ */
+function mixOnce(): void {
+  const { lives, mixed } = crowd.get();
+  if (mixed) return;
+  const near = seedsOf(worldSeed())
+    .filter(wasOnceNearby)
+    .map(personaId)
+    .filter((id) => lives[id]);
+  const met = near.filter((id) => accounts.get().byId[id] || getActor(id));
+  crowd.set((s) => {
+    for (const id of near) if (!met.includes(id)) delete s.lives[id];
+    s.nearby = met;
+    s.mixed = true;
+  });
+}
+
 const asked = new Map<string, number>();
 let casting: Promise<void> | undefined;
 
@@ -63,6 +82,7 @@ export const castRegulars = (): Promise<void> =>
   (casting ??= castNext().finally(() => (casting = undefined)));
 
 async function castNext(): Promise<void> {
+  mixOnce();
   if (!brainAvailable('ambient')) return;
   const { lives } = crowd.get();
   const open = seedsOf(worldSeed()).filter((seed) => {
@@ -80,6 +100,7 @@ async function castNext(): Promise<void> {
 
 /** Nobody speaks before it is known who they are: the first ones of a new world are worked out first. */
 export async function peopleKnown(): Promise<void> {
+  mixOnce();
   const { lives } = crowd.get();
   if (seedsOf(worldSeed()).filter((seed) => lives[personaId(seed)]).length < ENOUGH) await castRegulars();
 }
@@ -127,6 +148,7 @@ export function pickCast(options: {
     .filter((p): p is Actor => !!p?.simulatable && !p.relation.blockedPlayer && mayAct(p));
   for (const { id } of included) excluded.add(id);
 
+  const nearby = new Set(crowd.get().nearby);
   const known = options.preferFamiliar
     ? Object.values(actors.get().byId).filter((a) => a.kind === 'persona' && a.relation.familiarity > 2)
     : [];
@@ -141,7 +163,8 @@ export function pickCast(options: {
       const overlap = theirs.reduce((sum, t) => sum + Math.min(2, subject[t] ?? 0), 0);
       const main = first && theirs.includes(first) ? 1.5 : 0;
       const familiar = options.preferFamiliar ? clamp(p.relation.familiarity / 15, 0, 3) : 0;
-      return { p, score: overlap + main + familiar + p.traits.activity + random.next() * 2.2 };
+      const room = nearby.has(p.id) && familiar < 1 ? -3 : 0;
+      return { p, score: overlap + main + familiar + room + p.traits.activity + random.next() * 2.2 };
     })
     .sort((a, b) => b.score - a.score)
     .map(({ p }) => p);

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { runDueTasks } from '@/kernel/scheduler';
 import { bus } from '@/kernel/bus';
 import { vfs } from '@/kernel/vfs';
@@ -11,7 +11,6 @@ import { money, openAccount } from '@/world/money';
 import { setEsbuild } from './builder/esbuild';
 import { fakeEsbuild } from './builder/fake-esbuild';
 import { addDomain, cancelDeployment, createProject, deploy, promote } from './deploy';
-import { propagationDelay } from './dns';
 import {
   acceptsMail,
   checkDomain,
@@ -86,18 +85,25 @@ describe('domains', () => {
     await expect(buy('kittenwheels.ai')).rejects.toThrow();
   });
 
-  it('shows new records only after they have propagated, and old ones until then', async () => {
-    const domain = await buy('slowdns.dev');
+  it('answers with a record the moment it is saved, changed or removed', async () => {
+    const domain = await buy('quickdns.dev');
+    const texts = (): string[] => dig('quickdns.dev', 'TXT').map(({ value }) => value);
     setDns(domain.id, { type: 'TXT', name: '@', value: 'first', ttl: 300 });
-    expect(dig('slowdns.dev', 'TXT')).toHaveLength(0);
-    clock.advance(2 * HOUR);
-    expect(dig('slowdns.dev', 'TXT')[0].value).toBe('first');
+    expect(texts()).toEqual(['first']);
     const { id } = web.get().domains[domain.id].dns.find(({ value }) => value === 'first')!;
     setDns(domain.id, { id, type: 'TXT', name: '@', value: 'second', ttl: 300 });
-    expect(dig('slowdns.dev', 'TXT').map(({ value }) => value)).toEqual(['first']);
-    clock.advance(2 * HOUR);
-    expect(dig('slowdns.dev', 'TXT').map(({ value }) => value)).toEqual(['second']);
-    expect(propagationDelay('nameservers', 'x')).toBeGreaterThan(propagationDelay('new', 'x'));
+    expect(texts()).toEqual(['second']);
+    removeDns(domain.id, id);
+    expect(texts()).toEqual([]);
+  });
+
+  it('lets new nameservers answer within seconds', async () => {
+    const domain = await buy('newservers.dev');
+    setNameservers(domain.id, ['ns1.vercel-dns.com', 'ns2.vercel-dns.com']);
+    const servers = (): string[] => dig('newservers.dev', 'NS').map(({ value }) => value);
+    expect(servers()).toContain('dns1.registrar-servers.com');
+    clock.advance(5 * SECOND);
+    expect(servers()).toEqual(['ns1.vercel-dns.com', 'ns2.vercel-dns.com']);
   });
 
   it('takes mail only with an MX record', async () => {
@@ -205,7 +211,7 @@ describe('certificates', () => {
     expect(status()).toBe('valid');
   });
 
-  it('are issued once the old records have gone from the caches', async () => {
+  it('are issued within seconds once the domain leads here', async () => {
     const { id } = await buy('latecomer.dev');
     const project = await site();
     await deploy(project.id, 'first');
@@ -214,11 +220,8 @@ describe('certificates', () => {
     const parked = web.get().domains[id].dns.find(({ name }) => name === 'www')!;
     setDns(id, { ...parked, value: 'cname.vercel-dns.com.' });
     const config = (): ReturnType<typeof domainConfig> => domainConfig(now(project.id), 'www.latecomer.dev');
-    const { liveAt } = config();
-    expect(liveAt).toBeGreaterThan(clock.now());
-    clock.advance(liveAt! - clock.now() + 1000);
     expect(config().status).toBe('issuing_certificate');
-    clock.advance(2 * MINUTE);
+    clock.advance(5 * SECOND);
     expect(config().status).toBe('valid');
   });
 });

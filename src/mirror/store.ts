@@ -31,7 +31,8 @@ export type Kind =
   | 'github'
   | 'weather'
   | 'geo'
-  | 'domain';
+  | 'domain'
+  | 'discord';
 
 /** `keep`: how many answers of this kind survive a reload. */
 const POLICY: Record<Kind, { ttl: number; keep?: number }> = {
@@ -55,7 +56,8 @@ const POLICY: Record<Kind, { ttl: number; keep?: number }> = {
   github: { ttl: HOUR },
   weather: { ttl: 10 * MINUTE, keep: 6 },
   geo: { ttl: 30 * DAY, keep: 10 },
-  domain: { ttl: 10 * MINUTE }
+  domain: { ttl: 10 * MINUTE },
+  discord: { ttl: DAY }
 };
 /** Up to this many lifetimes an old answer is handed out at once while a new one is on its way. */
 const GRACE = 6;

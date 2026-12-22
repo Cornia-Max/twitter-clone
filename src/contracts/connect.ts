@@ -78,7 +78,13 @@ export interface Connector {
   problem(name: string, value: string): string | null;
   account(site: Site): Pick | null;
   /** What the player does when there is no account. One tap; the player's decision, never taken for them. */
-  open: { text: string; label: string; run(): Promise<void> | void };
+  open: {
+    text: string;
+    label: string;
+    run(): Promise<void> | void;
+    /** Opens one on the spot with what is known about the player, when they said that v0 does everything. */
+    make?(): Promise<void>;
+  };
   /** Makes what is missing at the service and returns the values. Doing it twice gives the same things, not two of them. */
   attach(
     site: Site,
@@ -88,6 +94,11 @@ export interface Connector {
   stale?(site: Site, attachment: Attachment): boolean;
   /** One real request with the values in the environment. Resolves with what to add to the line, rejects with why not. */
   check(site: Site): Promise<string>;
+  /**
+   * What is still missing before the service works for real visitors too, sent in with what the company has on file.
+   * `open` is where the player adds what nobody else can know.
+   */
+  activate?(site: Site): Promise<{ ok: boolean; text: string; open?: string }>;
   /** Takes the key back at the service. What visitors wrote into it stays. */
   detach(attachment: Attachment, site: Site): Promise<void> | void;
 }

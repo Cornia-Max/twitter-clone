@@ -4,7 +4,11 @@ import { openUrl } from '@/os/api';
 import { offerConnection } from '@/world/connect';
 import { plansWords, PLANS_FILE, priceVariable, readPlans } from '@/world/connect/plans';
 import { openDoor } from '@/world/hands';
+import { signUp } from './account';
+import { sendWhatIsOnFile } from './on-file';
 import { createEndpoint } from './api/account-api';
+import { currentCompany } from '@/world/company';
+import { playerEmail } from '@/world/comms';
 import { callAsMerchant } from './api/server';
 import { createPrice, createProduct, updatePrice, updateProduct } from './catalog';
 import { createKey, expireKey, findKey } from './keys';
@@ -195,8 +199,14 @@ const connector: Connector = {
   open: {
     text: 'You have no Stripe account yet.',
     label: 'Open a Stripe account',
-    run: () => openUrl('https://dashboard.stripe.com/register', { preferApp: true })
+    run: () => openUrl('https://dashboard.stripe.com/register', { preferApp: true }),
+    async make() {
+      const mine = playerEmail();
+      if (!mine) throw new Error('You need an email address first.');
+      await signUp({ email: mine.email, name: currentCompany()?.name ?? mine.name });
+    }
   },
+  activate: (site) => Promise.resolve(sendWhatIsOnFile(site)),
   async attach(site, earlier) {
     const live = isLive();
     const plans = readPlans(site.file(PLANS_FILE));

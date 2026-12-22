@@ -5,7 +5,8 @@ import { wiring } from '@/world/connect';
 import { currentCompany } from '@/world/company';
 import { patchChat } from '../../engine/v0/state';
 import { removeChat } from '../../engine/v0/project';
-import { ask, keepPicture, newChat } from '../../engine/v0/work';
+import { newChat } from '../../engine/v0/work';
+import { sendTo } from './talk';
 import { Button, Dropdown, IconButton, Input } from '../vercel/kit/controls';
 import { V0Mark } from '../vercel/kit/marks';
 import { Modal } from '../vercel/kit/surface';
@@ -18,11 +19,10 @@ import type { Sent } from './composer';
 export type Go = (to: string, options?: { replace?: boolean }) => void;
 
 /** A new chat with its first message. */
-export async function begin({ text, pictures }: Sent, go: Go): Promise<void> {
+export async function begin(sent: Sent, go: Go): Promise<void> {
   const chat = newChat();
   if (!chat) return;
-  const kept = await Promise.all(pictures.map(({ name, data }) => keepPicture(chat.id, name, data)));
-  void ask(chat.id, text, kept);
+  await sendTo(chat.id, sent);
   go(`/chat/${chat.id}`);
 }
 

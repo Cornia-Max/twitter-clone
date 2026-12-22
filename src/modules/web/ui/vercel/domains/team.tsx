@@ -144,7 +144,6 @@ const EXAMPLE: Record<DnsRecord['type'], string> = {
 };
 
 function Zone({ domain }: { domain: DomainRecord }): React.JSX.Element {
-  const now = useNow(5000);
   const [type, setType] = useState<DnsRecord['type']>('A');
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
@@ -250,7 +249,7 @@ function Zone({ domain }: { domain: DomainRecord }): React.JSX.Element {
                 </td>
                 <td>{record.ttl}</td>
                 <td className='whitespace-nowrap text-(--muted)'>
-                  {record.liveAt > now ? 'Propagating' : <RelativeTime at={record.liveAt} />}
+                  <RelativeTime at={record.liveAt} />
                 </td>
                 <td>
                   <span className='flex justify-end'>

@@ -212,12 +212,22 @@ export function placeText(channel: Channel, server: Server | undefined): string 
   const home = channel.kind === 'thread' ? channelOf(channel.parentId) : undefined;
   const entry = publicServer(server.catalogueId);
   const owner = server.ownerId === myId() ? 'The player owns it.' : '';
+  const real = entry?.real;
   const role = server.members[myId()]?.roleIds
     .map((id) => server.roles.find((r) => r.id === id)?.name)
     .filter(Boolean);
   const joined = server.members[myId()]?.joinedAt;
   return [
     `Server: "${server.name}" (kind: ${kind}). ${owner} ${entry?.vibe ?? server.description ?? ''}`.trim(),
+    real
+      ? `It is a copy of the Discord server of that name with its ${real.members} members, ${real.online} online: strangers who mostly do not know each other. Everybody here is invented; nobody is, quotes or claims to be a real employee, founder or creator. Staff know what is public about their organisation and speak only as far as staff on Discord would: careful with plans, dates and other people's accounts, "can't share anything on that" when it is so, a link to support where that is what they would do. Members answer questions about the product as well as they know it.`
+      : '',
+    kind === 'public' && server.rules?.length
+      ? `Rules here: ${server.rules
+          .slice(0, 9)
+          .map((rule, i) => `${i + 1}. ${rule.slice(0, 110)}`)
+          .join(' ')}`
+      : '',
     home
       ? `Channel: ${home.kind === 'forum' ? 'the post' : 'the thread'} "${channel.name}" in #${home.name}${home.topic ? ` (${home.topic})` : ''}`
       : `Channel: #${channel.name}${channel.topic ? ` (${channel.topic})` : ''}`,

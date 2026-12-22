@@ -19,6 +19,7 @@ import {
 } from '../../shared/transfer';
 import { REGISTRAR, SERVICE } from '../engine/state';
 import { Button, focus, Input, Modal, Notice, Select, SHOP, Switch, Tag } from '../kit';
+import { ConnectSite } from './connect-site';
 import { Renew, shortDay } from './pages';
 import { RedirectDomain } from './tools';
 import type { ReactNode } from 'react';
@@ -44,7 +45,7 @@ const Section = ({
 );
 
 function Nameservers({ domain }: { domain: DomainRecord }): React.JSX.Element {
-  const now = useNow(5000);
+  const now = useNow(1000);
   const basic = domain.nameservers.every((ns) => /registrar-servers\.com$/.test(ns));
   const [mode, setMode] = useState<'basic' | 'hosting' | 'custom'>(
     basic ? 'basic' : domain.nameservers.every(isHostingNs) ? 'hosting' : 'custom'
@@ -66,7 +67,7 @@ function Nameservers({ domain }: { domain: DomainRecord }): React.JSX.Element {
     if (wrong) return setError(`“${wrong}” is not a valid nameserver.`);
     service('web').setNameservers(domain.id, wanted);
     setError(null);
-    toast('DNS server update may take up to 48 hours to take effect.');
+    toast('Success: the nameservers were saved. They work in a few seconds.');
   };
   return (
     <Section tag='Nameservers' help={`${HELP}article.aspx/767/10/how-to-change-dns-for-a-domain/`}>
@@ -270,7 +271,6 @@ interface Draft {
 }
 
 function AdvancedDns({ domain, onOther }: { domain: DomainRecord; onOther: () => void }): React.JSX.Element {
-  const now = useNow(5000);
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -298,7 +298,7 @@ function AdvancedDns({ domain, onOther }: { domain: DomainRecord; onOther: () =>
     if (problem) return;
     service('web').setDns(domain.id, { ...draft, name: draft.name.trim() || '@' });
     setDraft(null);
-    toast('Success: the record was saved. It may take up to 30 minutes to take effect.');
+    toast('Success: the record was saved. It works already.');
   };
   const remove = (ids: string[]): void => {
     for (const id of ids) service('web').removeDns(domain.id, id);
@@ -455,9 +455,7 @@ function AdvancedDns({ domain, onOther }: { domain: DomainRecord; onOther: () =>
                 <span className='block truncate @3xl:inline' title={r.value}>
                   {r.value}
                 </span>
-                <span className='text-[13px] @3xl:text-sm'>
-                  {r.liveAt > now ? 'Propagating' : ttlName(r.ttl)}
-                </span>
+                <span className='text-[13px] @3xl:text-sm'>{ttlName(r.ttl)}</span>
               </button>
               <button
                 type='button'
@@ -629,6 +627,11 @@ export function ControlPanel({ name, tab, go }: { name: string; tab: string; go:
           </button>
         ))}
       </div>
+      {(active === 'domain' || active === 'advancedns') && (
+        <div className='pt-5 empty:hidden'>
+          <ConnectSite domain={domain} />
+        </div>
+      )}
       {active === 'domain' && <DomainTab domain={domain} go={go} />}
       {active === 'products' && (
         <Section tag='Products'>

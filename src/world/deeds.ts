@@ -12,7 +12,7 @@ import { publishHeadline } from './headlines';
 import { overlap, recall, record } from './journal';
 import { controls, standing } from './holdings';
 import { findOrg, orgActor, ORGS } from './orgs';
-import { grantPowers, powersOf } from './powers';
+import { grantPowers, NOT_DONE, powersOf } from './powers';
 import { getPlayer, playerName } from './player';
 import type { AbilityArgs, Actor } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -89,6 +89,10 @@ export interface Outcome {
   text: string;
   public?: boolean;
   importance?: number;
+  /** What the powers it amounted to really did, in their words. */
+  did?: string[];
+  /** What was tried and did not come about, with the reason. */
+  failed?: string[];
 }
 
 /** Whoever the player means or a text names: a known actor, or an organisation of the directory. */
@@ -137,6 +141,7 @@ export async function perform(
   const allowed = power.allow?.(args) ?? true;
   if (allowed !== true) return { refused: allowed };
   const done = await power.run(args, { at });
+  if (done.startsWith(NOT_DONE)) return { refused: done.slice(NOT_DONE.length) };
   if (done)
     record({ text: done, who: [actorId], public: power.public ?? false, weight: power.weight ?? 0.3, at });
   return { done, public: power.public ?? false, announces: power.announces ?? false };
@@ -214,7 +219,7 @@ export async function enact(
       because && `<because>\n${because}\n</because>`,
       // Its staff report the work as finished before anything has changed. Taken at its word, nothing ever would.
       options.ordered &&
-        '<ordered>\nThe company does this on the order of its head, and this is the moment it takes effect: a page, a price, an app or a status page of the company changes through the listed power and through nothing else. The power that fits belongs among effects, with the words and numbers of the order. If something like it was done before, or people already call it finished, the head wants it all the same.\n</ordered>',
+        '<ordered>\nThe company does this on the order of its head, and this is the moment it takes effect: a post, an account, a page, a price, an app or a status page of the company changes through the listed power and through nothing else. The power that fits belongs among effects, with the words and numbers of the order. If something like it was done before, or people already call it finished, the head wants it all the same.\n</ordered>',
       `<deed>\n${deed.slice(0, 1200)}\n</deed>`
     ]
       .filter(Boolean)
@@ -244,9 +249,11 @@ export async function enact(
   noteAbout(actorId, null, clamp(ruling.towardsPlayer, -20, 20), 1, at);
   if (!ruling.possible) return { happened: false, text, public: ruling.public, importance };
 
-  for (const { id, amount, text: argument } of ruling.effects.slice(0, 4))
-    if (id !== 'none')
-      await perform(
+  const did: string[] = [];
+  const failed: string[] = [];
+  for (const { id, amount, text: argument } of ruling.effects.slice(0, options.ordered ? 6 : 4))
+    if (id !== 'none') {
+      const result = await perform(
         actorId,
         id,
         {
@@ -256,6 +263,9 @@ export async function enact(
         at,
         options.ordered
       );
+      if ('refused' in result) failed.push(result.refused);
+      else if (result.done) did.push(result.done);
+    }
   if (ruling.public && importance >= 0.15)
     publishHeadline({
       title: ruling.headline?.trim() || text,
@@ -286,7 +296,7 @@ export async function enact(
           },
           { at: at + clamp(hours, 0.2, 24 * 120) * HOUR }
         );
-  return { happened: true, text, public: ruling.public, importance };
+  return { happened: true, text, public: ruling.public, importance, did, failed };
 }
 
 /** Everybody has this one. */

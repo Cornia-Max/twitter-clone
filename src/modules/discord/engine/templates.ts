@@ -7,6 +7,9 @@ export interface TemplateChannel {
   topic?: string;
   /** Only staff can write. */
   readOnly?: boolean;
+  slowmodeSec?: number;
+  /** Forums. */
+  tags?: string[];
 }
 export interface Template {
   id: string;

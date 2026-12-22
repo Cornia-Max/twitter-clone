@@ -7,6 +7,7 @@ import { CodeBlock } from '@/ui/code-block';
 import { toLanguage } from '@/ui/code-language';
 import { bytes, RelativeTime } from '@/ui/format';
 import { SourceTree } from '../../../engine';
+import { letAgent } from '../agent';
 import { BuildLog } from '../kit/build-log';
 import { Button, Input, ring } from '../kit/controls';
 import { DeploymentMenu, Origin } from '../kit/deployment-row';
@@ -120,7 +121,21 @@ function Details({
           </dl>
         </div>
       </Card>
-      {deployment.error && status === 'Error' && <Note kind='error'>{deployment.error}</Note>}
+      {deployment.error && status === 'Error' && (
+        <Note
+          kind='error'
+          action={
+            <Button
+              size='small'
+              onClick={() => letAgent(project.id, 'The build fails. Fix it and put it online.')}
+            >
+              Fix with v0
+            </Button>
+          }
+        >
+          {deployment.error}
+        </Note>
+      )}
       <BuildLog key={deployment.id} deployment={deployment} open={status !== 'Ready'} />
     </div>
   );

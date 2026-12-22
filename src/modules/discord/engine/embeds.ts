@@ -115,8 +115,8 @@ export async function embedsFor(text: string): Promise<Embed[]> {
 
 /** 'https://discord.gg/abc123' or 'discord.com/invite/abc123' to 'abc123'. */
 export function inviteCodesIn(text: string): string[] {
-  const codes = [...text.matchAll(/(?:discord\.gg|discord(?:app)?\.com\/invite)\/([\w-]{2,32})/gi)].map(
-    ([, code]) => code
-  );
+  const codes = [
+    ...text.matchAll(/(?:discord\.gg|discord(?:app)?\.com\/invite)\/([\p{L}\p{N}_-]{2,100})/giu)
+  ].map(([, code]) => code);
   return [...new Set(codes)];
 }

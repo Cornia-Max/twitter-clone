@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, MINUTE } from './clock';
-import { cancelTask, hurry, onTask, pendingTasks, runDueTasks, schedule, waitedFor } from './scheduler';
+import {
+  cancelTask,
+  hurry,
+  onTask,
+  pendingTasks,
+  runDueTasks,
+  schedule,
+  spareRunning,
+  waitedFor
+} from './scheduler';
 import { slices } from './slice';
 import type * as SchedulerModule from './scheduler';
 
@@ -139,6 +148,21 @@ describe('tasks', () => {
     runDueTasks(clock.now());
     expect(handler).not.toHaveBeenCalled();
     expect(saved()).toHaveLength(0);
+  });
+
+  it('are not given up because the player puts the phone away while somebody is still thinking', () => {
+    const starts = (): number | undefined => (saved()[0] as { starts?: number }).starts;
+    onTask('test.answer', () => new Promise<void>(() => undefined));
+    schedule('test.answer', { mailId: 'a' }, { in: 0 });
+    runDueTasks(clock.now());
+    expect(starts()).toBe(1);
+    // Into the background, and closed there: told twice, counted once.
+    spareRunning(true);
+    spareRunning(true);
+    expect(starts()).toBe(0);
+    // Back again and still at it: from here on a page that dies counts.
+    spareRunning(false);
+    expect(starts()).toBe(1);
   });
 
   it('come sooner in the same order when they are hurried, and those that are near stay where they are', () => {

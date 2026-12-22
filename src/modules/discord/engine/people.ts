@@ -44,6 +44,16 @@ export function castMember(seed: string): Actor {
   if (!cast.has(actor.id)) cast.set(actor.id, actor);
   return actor;
 }
+/** Invented people who speak as staff of a real organisation: their words carry the mark of simulated ones. */
+const spokespeople = new Set<Id>();
+/** Somebody made for one server: `known` overrides what their seed says. */
+export function castAs(seed: string, known: Partial<Actor>, speaksForOrg = false): Actor {
+  const drawn = persona(seed);
+  const actor = { ...drawn, ...known, handles: { ...drawn.handles, ...known.handles } };
+  if (speaksForOrg) spokespeople.add(actor.id);
+  if (!cast.has(actor.id)) cast.set(actor.id, actor);
+  return actor;
+}
 export const actorOf = (id: UserId): Actor | undefined => getActor(id) ?? cast.get(id);
 /** Someone the player deals with is remembered by the world from then on. */
 export function keepActor(id: UserId): Actor | undefined {
@@ -104,7 +114,7 @@ export function userOf(id: UserId): User {
     accent: accentOf(id),
     isPlayer: false,
     isApp: false,
-    provenance: actor.real ? 'simulated' : 'fictional',
+    provenance: actor.real || spokespeople.has(id) ? 'simulated' : 'fictional',
     actor
   };
 }

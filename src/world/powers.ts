@@ -36,6 +36,12 @@ export interface Power extends Ability {
   run: (args: AbilityArgs, moment?: Moment) => string | Promise<string>;
 }
 
+/**
+ * In front of what `run` returns when the thing was tried and did not come about, with the reason. It is told to whoever
+ * tried it and is no news: nobody outside hears of it.
+ */
+export const NOT_DONE = 'Not done: ';
+
 /** The powers this actor has right now, in this state of the world. Called often: cheap and without side effects. */
 export type PowerSource = (actor: Actor) => Power[];
 

@@ -24,7 +24,7 @@ function registrarPage(site: Site): string | null {
 }
 
 export function Activation({ site, go }: { site: Site; go: Go }): React.JSX.Element {
-  const now = useNow(5000);
+  const now = useNow(1000);
   const domain = ownDomain(site.name);
   const page = registrarPage(site);
   const changed = domain && site.nameservers.every((ns) => domain.nameservers.includes(ns));
@@ -67,7 +67,7 @@ export function Activation({ site, go }: { site: Site; go: Go }): React.JSX.Elem
               ))}
             </span>
           </li>
-          <li>Save your changes. Registrars can take up to 24 hours to process nameserver updates.</li>
+          <li>Save your changes. We notice them within a few seconds.</li>
         </ol>
       )}
       <div className='mt-5 flex flex-wrap gap-2'>

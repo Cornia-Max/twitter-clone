@@ -2,9 +2,9 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { AlertTriangle, CircleCheck, LoaderCircle } from 'lucide-react';
 import { useNow } from '@/kernel/clock';
-import { openUrl } from '@/os/api';
-import { duration } from '@/ui/format';
-import { useDomain } from '../../../engine';
+import { openUrl, toast } from '@/os/api';
+import { pointHere, useDomain } from '../../../engine';
+import { registrableDomain } from '../../../engine/tlds';
 import { Button, ring, TextLink } from '../kit/controls';
 import { CopyIcon, Pill } from '../kit/surface';
 import type { DomainConfig, DomainRecord } from '@/contracts/web';
@@ -74,12 +74,27 @@ export function RecordTable({
 export function DnsHelp({ config }: { config: DomainConfig }): React.JSX.Element {
   const [tab, setTab] = useState<'records' | 'nameservers'>('records');
   const now = useNow(1000);
-  const apex = config.name.split('.').slice(-2).join('.');
+  const apex = registrableDomain(config.name);
   const owned = useDomain(apex) ?? undefined;
-  const wait = config.liveAt && config.liveAt > now ? config.liveAt - now : 0;
-  if (config.status === 'valid') return <></>;
+  const onTheWay = !!config.liveAt && config.liveAt > now;
+  if (config.status !== 'invalid') return <></>;
   return (
     <div className='mt-4 border-t border-(--edge) pt-4'>
+      {owned && (
+        <div className='mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-(--edge) p-3.5'>
+          <p className='min-w-0 flex-1 basis-56 leading-6'>
+            {apex} is yours. Vercel can set the right records for you, also when others are in the way.
+          </p>
+          <Button
+            onClick={() => {
+              const { ok, text } = pointHere(config.name);
+              toast(ok ? `${config.name} is connected` : (text ?? 'The records could not be set.'));
+            }}
+          >
+            Connect automatically
+          </Button>
+        </div>
+      )}
       <div role='tablist' aria-label='How to connect' className='flex gap-5 border-b border-(--edge)'>
         {(
           [
@@ -115,7 +130,7 @@ export function DnsHelp({ config }: { config: DomainConfig }): React.JSX.Element
             : VERCEL_NS.map((value, i) => ({ type: `NS ${i + 1}`, name: apex, value }))
         }
       />
-      {tab === 'records' && config.found.length > 0 && config.status === 'invalid' && (
+      {tab === 'records' && config.found.length > 0 && (
         <p className='mt-3 text-[13px] leading-5 text-(--muted)'>
           Right now it answers with{' '}
           {config.found.map(({ type, value }) => (
@@ -127,11 +142,9 @@ export function DnsHelp({ config }: { config: DomainConfig }): React.JSX.Element
       )}
       <div className='mt-4 flex flex-wrap items-center gap-3 text-[13px] leading-5 text-(--muted)'>
         <p className='min-w-0 flex-1 basis-60'>
-          {wait > 0
-            ? config.status === 'invalid'
-              ? `We found the right record. It reaches all resolvers in about ${duration(wait)}.`
-              : 'The records are correct. The certificate is ready in a moment.'
-            : 'Depending on your provider, it might take some time for the DNS records to apply.'}{' '}
+          {onTheWay
+            ? 'We found the change. It works in a few seconds.'
+            : 'We notice a change at your provider within seconds.'}{' '}
           <TextLink
             onClick={() => openUrl('https://vercel.com/docs/domains/working-with-domains/add-a-domain')}
           >

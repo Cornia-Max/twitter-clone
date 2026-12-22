@@ -20,7 +20,14 @@ import type { SimAccount } from '@/contracts/identity';
 const NOTE = "Simulated sign-in. Don't use a real password.";
 
 /** Night sky with soft hills, like the login page. */
-export function Backdrop({ children }: { children: React.ReactNode }): React.JSX.Element {
+export function Backdrop({
+  children,
+  art
+}: {
+  children: React.ReactNode;
+  /** The picture a server shows to those it invites. */
+  art?: string;
+}): React.JSX.Element {
   return (
     <div className='@container relative flex h-full flex-col overflow-y-auto bg-[#0b0d3a] @min-[34rem]:items-center'>
       <svg
@@ -57,6 +64,17 @@ export function Backdrop({ children }: { children: React.ReactNode }): React.JSX
           />
         ))}
       </svg>
+      {art && (
+        <img
+          src={art}
+          alt=''
+          referrerPolicy='no-referrer'
+          className='absolute inset-0 size-full object-cover'
+          onError={(event) => (event.currentTarget.style.display = 'none')}
+        />
+      )}
+      {/* Some of these pictures are nearly white. */}
+      {art && <div className='absolute inset-x-0 top-0 h-28 bg-linear-to-b from-black/55 to-transparent' />}
       <span className='relative flex items-center gap-2 p-6 text-white @min-[34rem]:self-start'>
         <BrandLogo brand='discord' mono size={30} />
         <b className='text-[22px] font-extrabold tracking-[-.03em]'>Discord</b>

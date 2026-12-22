@@ -173,11 +173,23 @@ export interface GitHubService {
   ): { fullName: string; volume: string; defaultBranch: string; private: boolean } | null;
   /** Repositories of the signed-in player, the most recently pushed first. */
   mine(): { fullName: string; volume: string; defaultBranch: string; private: boolean; pushedAt: Ms }[];
+  /** A commit of the signed-in player, as github.com makes it. Without data the file is deleted. */
+  commit?(input: {
+    fullName: string;
+    branch: string;
+    message: string;
+    files: { path: string; data: Uint8Array | string | null }[];
+  }): Promise<{ ok: true; sha: string } | { ok: false; error: string }>;
+  /** What an account may do in a repository of this world: read it, or push to it as well. Null: it does not see it. */
+  mayUse?(login: string, fullName: string): 'read' | 'write' | null;
   /** After a successful push; /.git and the files of the default branch are already up to date. */
   pushed?(push: {
     fullName: string;
     branch: string;
     commits: { sha: string; message: string; author: string; at: Ms }[];
+    /** Whose token it was, and the disk it came from. */
+    by?: string;
+    from?: string;
   }): void;
 }
 

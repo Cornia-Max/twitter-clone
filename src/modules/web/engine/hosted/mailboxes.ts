@@ -251,7 +251,7 @@ export function openMail(input: {
 Your Private Email plan ${mailPlan(input.plan).name} for ${input.domain} is active${input.trial ? `. The free trial ends on ${long(service.expiresAt)}` : ''}.
 
 1. Create your mailbox: https://ap.www.namecheap.com/ProductList/PrivateEmail
-2. ${written ? `The DNS records of ${input.domain} are set. They work within 30 minutes.` : `Add the DNS records you find on that page where the DNS of ${input.domain} is kept. Without them no mail arrives.`}
+2. ${written ? `The DNS records of ${input.domain} are set and work already.` : `Add the DNS records you find on that page where the DNS of ${input.domain} is kept. Without them no mail arrives.`}
 3. Read your mail at https://privateemail.com or add the address to the Gmail app on your phone.
 
 SETTINGS FOR OTHER MAIL APPS

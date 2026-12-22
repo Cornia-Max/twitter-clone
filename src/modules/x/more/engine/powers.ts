@@ -3,7 +3,7 @@ import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { chaos } from '@/kernel/rng';
 import { schedule } from '@/kernel/scheduler';
 import { noteAbout, rememberActor } from '@/world/actors';
-import { grantPowers } from '@/world/powers';
+import { grantPowers, NOT_DONE } from '@/world/powers';
 import {
   accountById,
   accountOfActor,
@@ -21,6 +21,7 @@ import { REPORT_REASONS } from '../../engine/moderation-rules';
 import { splitPicture } from '../../engine/pictures';
 import { dms, isSilenced, relationsOf, xSettings } from '../../engine/state';
 import { communities } from './communities';
+import { housePowers, numberOf, sayAs } from './house';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Moment, Power } from '@/world/powers';
@@ -32,9 +33,6 @@ const words =
   ({ text }: { text?: string }): true | string =>
     (text?.trim().length ?? 0) >= min ? true : 'say it in words';
 const line = (post: StoredPost): string => postLine(post, { limit: 160 }).replace(/\s+/g, ' ');
-
-/** Deeds are often done hours after they were decided on, so a post keeps its number whatever is posted meanwhile. */
-const numberOf = ({ id }: StoredPost): number => Number(id.slice(-4)) || 10_000;
 
 /** The player account people mean: the one in use, else the first. */
 const target = (): Id | undefined => myId() ?? playerAccounts()[0]?.id;
@@ -67,7 +65,14 @@ export function xPowers(actor: Actor): Power[] {
       announces: true,
       weight: 0.2,
       allow: words(3),
-      run: ({ text = '' }, moment) => {
+      run: async ({ text = '' }, moment) => {
+        // From an account of the player's the post is met like one of theirs.
+        if (account.isPlayer && account.companyId) {
+          const done = await sayAs(actor.id, splitPicture(text));
+          return 'refused' in done
+            ? `${NOT_DONE}${done.refused}`
+            : `${actor.name} posted on X as @${account.handle}: "${done.text.slice(0, 200)}" ${done.url}`;
+        }
         const post = postAs({
           actorId: rememberActor(actor).id,
           ...splitPicture(text),
@@ -236,4 +241,7 @@ export function xPowers(actor: Actor): Power[] {
   return powers;
 }
 
-export const startPowers = (): Unsubscribe[] => [grantPowers('x', xPowers)];
+export const startPowers = (): Unsubscribe[] => [
+  grantPowers('x', xPowers),
+  grantPowers('x.house', housePowers)
+];

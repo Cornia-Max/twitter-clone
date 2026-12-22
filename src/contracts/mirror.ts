@@ -127,6 +127,36 @@ export interface MirrorXPost {
   sourceUrl: string;
 }
 
+/** A real Discord server as its public invite shows it to somebody who has not joined. */
+export interface MirrorDiscordServer {
+  /** Of the server itself: two invites with the same id lead to the same place. */
+  id: string;
+  /** Its own short address when it has one, else the code that was asked for. */
+  code: string;
+  name: string;
+  description: string;
+  icon?: string;
+  banner?: string;
+  splash?: string;
+  members: number;
+  online: number;
+  boosts: number;
+  verified: boolean;
+  partnered: boolean;
+  community: boolean;
+  onboarding: boolean;
+  guide: boolean;
+  /** New members agree to rules before they can write. */
+  screening: boolean;
+  /** 0 none .. 4 highest. */
+  verification: number;
+  adult: boolean;
+  /** The few letters members can wear beside their name. */
+  tag?: string;
+  /** Where the invite leads. `type` is Discord's number: 0 text, 5 announcements, 15 forum. */
+  channel?: { name: string; type: number };
+}
+
 export interface NewsItem {
   id: string;
   title: string;
@@ -543,6 +573,8 @@ export interface MirrorApi {
   ): Promise<
     { id: string; title: string; url: string; points: number; author: string; comments: number; at: Ms }[]
   >;
+  /** What a Discord invite leads to. `missing`: no such invite. Null: nobody could be asked right now. */
+  discordInvite(code: string): Promise<MirrorDiscordServer | { missing: true } | null>;
   /** Real web results for the simulated Google. */
   webSearch(
     query: string,

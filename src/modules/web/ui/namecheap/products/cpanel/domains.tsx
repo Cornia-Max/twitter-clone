@@ -264,7 +264,7 @@ export default function Domains({ account, open }: PageProps): React.JSX.Element
                           className='min-h-9'
                           onClick={() => {
                             pointAtHosting(mine.name);
-                            toast('Nameservers changed. This can take up to an hour.');
+                            toast('Nameservers changed. It works in a few seconds.');
                           }}
                         >
                           Use these nameservers

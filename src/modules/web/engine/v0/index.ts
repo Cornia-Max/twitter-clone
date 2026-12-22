@@ -5,7 +5,8 @@ import { findPreview } from './project';
 import { answerTurso } from './turso';
 import { startTursoConnect } from './turso-connect';
 import { startResend } from './resend';
-import { settleInterrupted } from './work';
+import { goLive, settleInterrupted } from './work';
+import type {} from '@/contracts/events';
 import type { Unsubscribe } from '@/contracts/common';
 
 export function startV0(): Unsubscribe[] {
@@ -21,6 +22,7 @@ export function startV0(): Unsubscribe[] {
     ...startTursoConnect(),
     ...startResend(),
     bus.on('world.booted', serve),
+    bus.on('billing.ready', () => void goLive()),
     () => stops.forEach((stop) => stop())
   ];
 }

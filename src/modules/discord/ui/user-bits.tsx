@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import cn from 'clsx';
 import { clock, MINUTE, useNow } from '@/kernel/clock';
 import { useMediaUrl } from '@/ui/media-url';
@@ -6,6 +6,7 @@ import { SimMark } from '@/ui/sim-mark';
 import { BrandLogo } from '@/ui/brand-logo';
 import { colorIn, nameIn, presenceOf, useUser } from '../engine/people';
 import { me, myId } from '../engine/state';
+import { CheckBadgeIcon } from './icons';
 import type { Server, Status, UserId } from '../engine/types';
 
 /** The player's own status, or where that person is in their day. */
@@ -145,9 +146,18 @@ export function UserName({
 }
 
 /** APP tag, or the mark that Claude is speaking for a real organisation or public figure. */
-export function UserTag({ id, className }: { id: UserId; className?: string }): React.JSX.Element | null {
+export function UserTag({
+  id,
+  mirrored,
+  className
+}: {
+  id: UserId;
+  /** What stands here was really published by them: it comes in by itself, like from any feed. */
+  mirrored?: boolean;
+  className?: string;
+}): React.JSX.Element | null {
   const user = useUser(id);
-  if (user.isApp)
+  if (user.isApp || mirrored)
     return (
       <span
         className={cn(
@@ -180,11 +190,14 @@ export function ServerIcon({
   className?: string;
 }): React.JSX.Element {
   const url = useMediaUrl(server.iconUrl);
-  return url ? (
+  const [broken, setBroken] = useState<string | null>(null);
+  return url && url !== broken ? (
     <img
       src={url}
       alt=''
       draggable={false}
+      referrerPolicy='no-referrer'
+      onError={() => setBroken(url)}
       className={cn('object-cover', className)}
       style={{ width: size, height: size }}
     />
@@ -204,3 +217,58 @@ export function ServerIcon({
     </span>
   );
 }
+
+/** What Discord puts beside a server's name: verified, partner, or an ordinary community. */
+export function ServerBadge({
+  of,
+  size = 16,
+  className
+}: {
+  of?: { verified?: boolean; partnered?: boolean; community?: boolean };
+  size?: number;
+  className?: string;
+}): React.JSX.Element | null {
+  const [label, color] = of?.verified
+    ? ['Verified', '#23a55a']
+    : of?.partnered
+      ? ['Discord Partner', '#5865f2']
+      : of?.community
+        ? ['Community Server', '#82838b']
+        : [];
+  if (!label) return null;
+  return (
+    <span
+      title={label}
+      role='img'
+      aria-label={label}
+      className={cn('relative inline-grid shrink-0 place-items-center', className)}
+      style={{ color, width: size, height: size }}
+    >
+      {of?.verified ? (
+        <>
+          {/* The check is cut out of the badge; white shows through it on any banner. */}
+          <span className='absolute inset-[24%] rounded-full bg-white' />
+          <CheckBadgeIcon size={size} className='relative' />
+        </>
+      ) : (
+        <BadgeShape size={size} partner={!!of?.partnered} />
+      )}
+    </span>
+  );
+}
+const BadgeShape = ({ size, partner }: { size: number; partner: boolean }): React.JSX.Element => (
+  <svg viewBox='0 0 24 24' width={size} height={size} aria-hidden>
+    <path
+      fill='currentColor'
+      d='m12 1.500 2.700 2 3.300-.200 1 3.200 2.800 1.800-1.100 3.200 1.100 3.200-2.800 1.800-1 3.200-3.300-.200-2.700 2-2.700-2-3.300.200-1-3.200-2.800-1.800 1.100-3.200-1.100-3.200L5 6.500l1-3.200 3.300.200 2.700-2z'
+    />
+    {partner ? (
+      <path
+        fill='#fff'
+        d='M7.300 11.700a3 3 0 0 1 3-3h1.200a3 3 0 0 1 2.300 1.100l-1.500 0a1.400 1.400 0 0 0-1 .400H10.300a1.500 1.500 0 1 0 0 3h1.200c.300 0 .500-.100.700-.200h1.900a3 3 0 0 1-2.600 1.700h-1.200a3 3 0 0 1-3-3zm9.400 0a3 3 0 0 1-3 3h-1a3 3 0 0 0 1.500-1.600 1.500 1.500 0 0 0 0-2.800 3 3 0 0 0-1.600-1.600h1.100a3 3 0 0 1 3 3z'
+      />
+    ) : (
+      <path fill='#fff' d='m12 7 5 4.300h-1.300V16h-2.600v-3h-2.200v3H8.300v-4.700H7z' />
+    )}
+  </svg>
+);

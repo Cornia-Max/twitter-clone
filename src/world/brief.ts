@@ -35,7 +35,9 @@ export function worldBrief(
     `Now: ${inHomeTime(now, { dateStyle: 'full', timeStyle: 'short' })} (${me?.home.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone}).`
   ];
   if (me)
-    lines.push(`Player: ${playerName()}, based in ${me.home.city || me.home.region}, ${me.home.country}.`);
+    lines.push(
+      `Player: ${playerName()}, lives in ${me.home.city || me.home.region}, ${me.home.country}. Only the player does: everybody else is from where their own life is, and that is rarely there.`
+    );
   if (company)
     lines.push(
       `Player's company: ${company.name} (${company.type}, ${company.state}, ${company.status}), ${company.sector}. ${company.description}`.trim()

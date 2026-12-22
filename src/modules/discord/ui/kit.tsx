@@ -33,6 +33,7 @@ export type ModalState =
   | { kind: 'moderate'; serverId: Id; userId: Id; action: 'kick' | 'ban' | 'timeout' }
   | { kind: 'leave'; serverId: Id }
   | { kind: 'rules'; serverId: Id }
+  | { kind: 'about'; serverId: Id }
   | { kind: 'status' }
   | { kind: 'switcher' }
   | { kind: 'boost'; serverId: Id }

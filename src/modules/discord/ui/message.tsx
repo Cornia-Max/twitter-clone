@@ -404,7 +404,11 @@ function Plain({
           >
             <UserName id={message.authorId} server={server} />
           </button>
-          <UserTag id={message.authorId} className='self-center' />
+          <UserTag
+            id={message.authorId}
+            mirrored={message.provenance === 'mirrored'}
+            className='self-center'
+          />
           <Tip text={fullStamp(message.at)}>
             <time
               className='ml-1 shrink-0 text-[12px] font-normal text-(--d-muted)'

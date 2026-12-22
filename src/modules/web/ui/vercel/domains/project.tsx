@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { CornerDownRight, Globe } from 'lucide-react';
 import { service } from '@/kernel/services';
 import { openUrl, toast } from '@/os/api';
-import { cleanDomain, useDomainConfigs, useDomains } from '../../../engine';
+import { cleanDomain, pointHere, useDomainConfigs, useDomains } from '../../../engine';
+import { ownedDomain } from '../../../engine/domains';
 import { registrableDomain } from '../../../engine/tlds';
 import { Button, Dropdown, Field, Input, Select, TextLink } from '../kit/controls';
 import { Card, Modal, Note, PageTitle, Pill } from '../kit/surface';
@@ -46,7 +47,8 @@ function AddDomain({
       return setError('Addresses on vercel.app are given to projects automatically.');
     try {
       const www = `www.${name}`;
-      if (!apex || way === 'only') web.addDomain(project.id, name);
+      const hosts = !apex || way === 'only' ? [name] : [name, www];
+      if (hosts.length === 1) web.addDomain(project.id, name);
       else if (way === 'both') {
         web.addDomain(project.id, name);
         web.addDomain(project.id, www, name);
@@ -54,7 +56,10 @@ function AddDomain({
         web.addDomain(project.id, www);
         web.addDomain(project.id, name, www);
       }
-      toast(`${name} was added`);
+      // A domain of one's own gets its records right away. Nobody copies them from one page to another.
+      const set = ownedDomain(name) && hosts.map(pointHere);
+      const trouble = set?.find(({ ok }) => !ok);
+      toast(trouble?.text ?? (set ? `${name} is connected` : `${name} was added`));
       onClose();
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : 'The domain could not be added.');
@@ -65,7 +70,7 @@ function AddDomain({
       open={open}
       onClose={onClose}
       title='Add Domain'
-      text={`Connect a domain to ${project.name}. You can change its DNS records afterwards.`}
+      text={`Connect a domain to ${project.name}. If it is yours, its DNS records are set automatically.`}
       action='Add'
       disabled={!text.trim()}
       onAction={add}

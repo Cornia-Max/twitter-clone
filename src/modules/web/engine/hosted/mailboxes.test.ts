@@ -1,11 +1,11 @@
 import 'fake-indexeddb/auto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { clock, DAY, MINUTE } from '@/kernel/clock';
+import { clock, DAY } from '@/kernel/clock';
 import { registerModules } from '@/os/api';
 import { accountsState, createAccount, switchAccount, updateAccount } from '@/world/accounts';
 import { deliverEmail, mail, playerEmail, sendEmail } from '@/world/comms';
 import { openAccount } from '@/world/money';
-import { dig, registerDomain, startDomains } from '../domains';
+import { dig, ownedDomain, registerDomain, removeDns, setDns, startDomains } from '../domains';
 import {
   addAlias,
   boxTrouble,
@@ -81,13 +81,16 @@ it('creates a mailbox that is not on the phone yet and leaves the one in use alo
   });
 });
 
-it('gets mail only once the records are visible', () => {
+it('gets mail only while its records are there', () => {
+  const domain = ownedDomain('corxlabs.ai')!;
+  const records = domain.dns.filter(({ type }) => type === 'MX');
+  for (const record of records) removeDns(domain.id, record.id);
   expect(boxTrouble(box())).toContain('MX records');
   expect(write('ceo@corxlabs.ai')).toBeNull();
   switchAccount(id);
   // What the world sends without an address goes to a mailbox that works.
   expect(playerEmail()?.email).toBe('alex@gmail.com');
-  clock.advance(60 * MINUTE);
+  for (const { type, name, value, ttl } of records) setDns(domain.id, { type, name, value, ttl });
   expect(dig('corxlabs.ai', 'MX')).toHaveLength(2);
   expect(isTrusted('corxlabs.ai')).toBe(true);
   expect(boxTrouble(box())).toBeNull();

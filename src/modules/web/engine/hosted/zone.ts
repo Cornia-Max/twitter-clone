@@ -1,7 +1,7 @@
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { hash, rng } from '@/kernel/rng';
-import { ownerName, propagationDelay } from '../dns';
+import { ownerName } from '../dns';
 import { accounts, editAccount } from './state';
 import type { Answer } from '../dns';
 import type { HostingAccount, ZoneRecord } from './state';
@@ -69,7 +69,7 @@ export function zoneRecords(domain: string, nameservers: string[], at: Ms): Answ
   ].map(answer);
 }
 
-/** Adds or changes a record. Resolvers keep the old answer until its time to live is over. */
+/** Adds or changes a record. */
 export function saveRecord(accountId: Id, input: Omit<ZoneRecord, 'id' | 'liveAt'> & { id?: Id }): void {
   const now = clock.now();
   editAccount(accountId, (account) => {
@@ -81,8 +81,7 @@ export function saveRecord(accountId: Id, input: Omit<ZoneRecord, 'id' | 'liveAt
       id,
       name: input.name.trim().replace(/\.$/, '') || '@',
       value: input.value.trim(),
-      liveAt:
-        now + propagationDelay(seen ? 'changed' : 'new', `${id}:${now}`, Math.min(before?.ttl ?? 300, 900))
+      liveAt: now
     };
     if (seen) account.staleZone.push({ record: { ...before }, until: record.liveAt });
     account.zone = before ? account.zone.map((r) => (r.id === id ? record : r)) : [...account.zone, record];
@@ -96,21 +95,14 @@ export function deleteRecord(accountId: Id, recordId: Id): void {
     const record = account.zone.find(({ id }) => id === recordId);
     if (!record) return;
     account.zone = account.zone.filter(({ id }) => id !== recordId);
-    if (record.liveAt <= now)
-      account.staleZone.push({
-        record: { ...record },
-        until: now + propagationDelay('changed', `${recordId}:${now}`, Math.min(record.ttl, 900))
-      });
+    if (record.liveAt <= now) account.staleZone.push({ record: { ...record }, until: now });
   });
 }
 
 /** "Reset Zone": everything as on the first day. */
 export function resetZone(account: HostingAccount, domain: string): void {
   editAccount(account.id, (a) => {
-    a.zone = [
-      ...a.zone.filter((r) => r.zone !== domain),
-      ...defaultZone(domain, account.ip, clock.now() + 20_000)
-    ];
+    a.zone = [...a.zone.filter((r) => r.zone !== domain), ...defaultZone(domain, account.ip, clock.now())];
   });
 }
 

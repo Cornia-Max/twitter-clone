@@ -1,4 +1,4 @@
-import { DAY, MINUTE, SECOND } from '@/kernel/clock';
+import { DAY, SECOND } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import type { DnsRecord, DomainRecord, DomainStage } from '@/contracts/web';
 import type { Ms } from '@/contracts/common';
@@ -126,19 +126,14 @@ export const isVercelTarget = (target: {
 export const isParkingTarget = (target: { addresses: string[]; canonical: string }): boolean =>
   target.addresses.includes(PARKING_IP) || target.canonical === PARKING_CNAME;
 
-/* ---------------------------------------------------- propagation -------------------------------------------------- */
+/* ------------------------------------------------------ waiting ---------------------------------------------------- */
 
 /**
- * How long until the world sees a change. A new name shows up as soon as the provider publishes it; a changed one hides
- * behind caches for up to its old TTL; a delegation waits for the registry's next zone push and long-lived NS caches.
+ * In reality old answers live on in caches for minutes or hours, and new nameservers wait for the registry for a day.
+ * Nobody plays in order to wait for that: a record counts the moment it is saved, new nameservers as soon as the registry
+ * has written them down.
  */
-export function propagationDelay(kind: 'new' | 'changed' | 'nameservers', seed: string, oldTtl = 300): Ms {
-  const r = rng(`propagation:${seed}`);
-  if (kind === 'new') return r.int(12, 95) * SECOND;
-  if (kind === 'nameservers') return r.int(6 * 60, 38 * 60) * SECOND;
-  return Math.round(r.float(0.3, 1) * Math.min(Math.max(oldTtl, 60), 3600)) * SECOND + r.int(5, 40) * SECOND;
-}
+export const registryDelay = (seed: string): Ms => rng(`registry:${seed}`).int(2, 4) * SECOND;
 
-/** Let's Encrypt answers within a minute or so once the domain points at the host. */
-export const certificateDelay = (host: string): Ms =>
-  rng(`cert:${host}`).int(18, 75) * SECOND + (host.split('.').length > 2 ? 0 : MINUTE / 6);
+/** The certificate is ordered as soon as the domain points at the host. */
+export const certificateDelay = (host: string): Ms => rng(`cert:${host}`).int(2, 4) * SECOND;

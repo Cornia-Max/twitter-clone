@@ -1,5 +1,6 @@
 import { lazy } from 'react';
 import { MINUTE, SECOND } from '@/kernel/clock';
+import { connectWaiting } from './engine/point';
 import { refreshDomains, startWeb } from './engine/start';
 import { tickHosting } from './engine/hosted/watch';
 import { settleTraffic } from './engine/visitors';
@@ -97,12 +98,17 @@ const definition: ModuleDef = {
   ],
   ticks: [
     {
-      everyMs: 10 * SECOND,
+      // Domains work within seconds, so whoever waits for that has to notice it within seconds.
+      everyMs: 3 * SECOND,
       run(now) {
+        connectWaiting();
         refreshDomains();
         settleZones(now);
-        tickHosting();
       }
+    },
+    {
+      everyMs: 10 * SECOND,
+      run: () => tickHosting()
     },
     {
       everyMs: MINUTE,

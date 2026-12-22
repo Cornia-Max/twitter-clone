@@ -1,4 +1,4 @@
-import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
+import { clock, DAY, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { hash, rng } from '@/kernel/rng';
 import { service } from '@/kernel/services';
@@ -142,7 +142,7 @@ ${site.name} is almost ready. Sign in to your registrar and replace the nameserv
 
 ${site.nameservers.join('\n')}
 
-Registrars can take up to 24 hours to process the change. We send you another email when ${site.name} is active.`,
+We notice the change within a few seconds and send you another email when ${site.name} is active.`,
     category: 'updates'
   });
 }
@@ -291,7 +291,7 @@ export function saveRecord(siteId: Id, input: RecordInput): string | null {
   });
   const domain = site.status === 'active' ? ownDomain(site.name) : undefined;
   if (domain) {
-    const dns = toDns(record, now + rng(record.id).int(3, 12) * SECOND);
+    const dns = toDns(record, now);
     if (domain.dns.some(({ id }) => id === record.id)) service('web').setDns(domain.id, dns);
     else web.set((s) => void s.domains[domain.id].dns.push(dns));
   }
@@ -335,9 +335,9 @@ export function purgeCache(siteId: Id): void {
   writeAudit(site.owner, 'Cache purged', site.name, now);
 }
 
-/** The certificate for the edge is issued a few minutes after activation. */
+/** The certificate for the edge is issued right after activation. */
 export const certificateAt = (site: Site): Ms | null =>
-  site.activatedAt === undefined ? null : site.activatedAt + rng(`edge:${site.name}`).int(4, 14) * MINUTE;
+  site.activatedAt === undefined ? null : site.activatedAt + rng(`edge:${site.name}`).int(3, 6) * SECOND;
 export const CERTIFICATE_LIFE = 90 * DAY;
 
 export function upgradeSite(siteId: Id, source: PaySource): string | null {

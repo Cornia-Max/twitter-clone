@@ -5,10 +5,11 @@ import { currentAccount } from '@/world/accounts';
 import { usd } from '@/world/money';
 import { web } from '../../../engine';
 import { nameserversAt } from '../../../engine/dns';
+import { addZoneKeeper } from '../../../engine/point';
 import { refundAbility } from '../../shared/refunds';
 import { startHelp } from '../../shared/support';
-import { cloudflare, REGISTRAR, SERVICE } from './state';
-import { ownDomain, settleZones } from './zones';
+import { AUTO, cloudflare, REGISTRAR, SERVICE } from './state';
+import { ownDomain, removeRecords, saveRecord, settleZones } from './zones';
 import type { Unsubscribe } from '@/contracts/common';
 
 export const SUPPORT = 'cloudflare.support';
@@ -65,8 +66,34 @@ const desk = (): Unsubscribe =>
     delay: () => (mySites().some((s) => s.plan === 'pro') ? [20 * MINUTE, 6 * HOUR] : [6 * HOUR, 3 * DAY])
   });
 
+const active = (name: string): ReturnType<typeof mySites>[number] | undefined =>
+  Object.values(cloudflare.get().sites).find((s) => s.name === name && s.status === 'active');
+
 export const startCloudflare = (): Unsubscribe[] => [
   desk(),
+  addZoneKeeper({
+    name: 'Cloudflare',
+    keeps: ({ name }) => !!active(name),
+    rows: ({ name }) =>
+      (active(name)?.records ?? []).map((r) => ({ id: r.id, type: r.type, name: r.name, value: r.content })),
+    remove({ name }, ids) {
+      const site = active(name);
+      if (site) removeRecords(site.id, ids);
+    },
+    add({ name }, row) {
+      const site = active(name);
+      if (site)
+        saveRecord(site.id, {
+          type: row.type,
+          name: row.name,
+          content: row.value.replace(/\.$/, ''),
+          // The host sees the visitors itself, as it asks for.
+          proxied: false,
+          ttl: AUTO,
+          comment: 'Set by Vercel'
+        });
+    }
+  }),
   bus.on('account.signedIn', ({ service: id }) => {
     if (id === SERVICE) settleZones(clock.now());
   })

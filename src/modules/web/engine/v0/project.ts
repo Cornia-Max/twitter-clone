@@ -1,6 +1,7 @@
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { service, tryService } from '@/kernel/services';
+import { currentAccount } from '@/world/accounts';
 import { vfs } from '@/kernel/vfs';
 import { needsOf, setAuto, siteOf } from '@/world/connect';
 import { runBuild } from '../builder/build';
@@ -11,7 +12,8 @@ import { peek } from '../probe';
 import { forgetManifest } from '../routes';
 import { web } from '../state';
 import { PREVIEW_HOSTS } from './hook';
-import { chatOf, codeOf, historyOf, patchChat, v0 } from './state';
+import { vercel } from '../../ui/vercel/engine/state';
+import { chatOf, codeOf, historyOf, patchChat, v0, workingCopyOf } from './state';
 import type { Need, Site } from '@/contracts/connect';
 import type { Deployment, HostingProject } from '@/contracts/web';
 import type { Id } from '@/contracts/common';
@@ -35,6 +37,85 @@ export const projectOf = (chatId: Id): HostingProject | undefined => {
   return id ? web.get().projects[id] : undefined;
 };
 
+/**
+ * Where the code of a chat is. A project that is built from a repository has a copy to work on: what GitHub has only
+ * changes with a commit.
+ */
+export function placeOf(chatId: Id): { volume: string; root: string } {
+  const project = projectOf(chatId);
+  if (!project) return { volume: codeOf(chatId), root: '/' };
+  if (vercel.get().repos[project.id]?.volume === project.volume)
+    return { volume: workingCopyOf(chatId), root: '/' };
+  return { volume: project.volume, root: project.root };
+}
+const within = (root: string, path: string): string => (root === '/' ? path : root + path);
+export const fileAt = (chatId: Id, path: string): { volume: string; path: string } => {
+  const { volume, root } = placeOf(chatId);
+  return { volume, path: within(root, path) };
+};
+export const filesOf = (chatId: Id): Promise<Map<string, string>> => {
+  const { volume, root } = placeOf(chatId);
+  return textsOf(volume, root);
+};
+/** What was written here and is not in the repository yet. */
+export const touch = (chatId: Id, path: string): void => {
+  const project = projectOf(chatId);
+  if (!project || !vercel.get().repos[project.id]) return;
+  patchChat(chatId, (chat) => {
+    if (!chat.touched?.includes(path)) (chat.touched ??= []).push(path);
+  });
+};
+
+/** Brings the working copy to what the repository has now. What was changed here and not pushed yet stays. */
+export async function followRepo(chatId: Id): Promise<void> {
+  const project = projectOf(chatId);
+  const { volume } = placeOf(chatId);
+  if (!project || volume !== workingCopyOf(chatId)) return;
+  const [theirs, mine] = await Promise.all([
+    SourceTree.load(project.volume, project.root),
+    SourceTree.load(volume)
+  ]);
+  const touched = new Set(chatOf(chatId)?.touched);
+  for (const [path, data] of theirs.files)
+    if (!touched.has(path) && !(mine.has(path) && same(mine.files.get(path)!, data)))
+      await vfs.write(volume, path, data);
+  for (const path of mine.paths()) if (!touched.has(path) && !theirs.has(path)) await vfs.rm(volume, path);
+}
+const same = (a: string | Uint8Array, b: string | Uint8Array): boolean =>
+  typeof a === 'string' && typeof b === 'string'
+    ? a === b
+    : a.length === b.length &&
+      typeof a !== 'string' &&
+      typeof b !== 'string' &&
+      a.every((x, i) => x === b[i]);
+
+/** The conversation of a project. There is one, wherever it is opened. */
+export function chatForProject(projectId: Id): Id | null {
+  const project = web.get().projects[projectId];
+  const account = currentAccount('vercel');
+  if (!project || !account) return null;
+  const known = Object.values(v0.get().chats).find((chat) => chat.projectId === projectId);
+  if (known) return known.id;
+  const now = clock.now();
+  const id = newId('chat');
+  v0.set(
+    (s) =>
+      void (s.chats[id] = {
+        id,
+        accountId: account.id,
+        title: project.name,
+        createdAt: now,
+        at: now,
+        messages: [],
+        versions: [],
+        kits: [],
+        projectId,
+        foreign: true
+      })
+  );
+  return id;
+}
+
 /** The project on Vercel is there from the first file on: accounts are connected to it and it has its address. */
 export function ensureProject(chatId: Id): HostingProject {
   const known = projectOf(chatId);
@@ -54,7 +135,7 @@ export async function siteOfChat(chatId: Id): Promise<Site | null> {
   const chat = chatOf(chatId);
   const project = projectOf(chatId);
   if (!chat || !project) return null;
-  return siteOf(project.id, chat.site?.name || chat.title, await textsOf(project.volume, project.root));
+  return siteOf(project.id, chat.site?.name || chat.title, await filesOf(chatId));
 }
 export async function needsOfChat(chatId: Id): Promise<Need[]> {
   const site = await siteOfChat(chatId);
@@ -63,12 +144,15 @@ export async function needsOfChat(chatId: Id): Promise<Need[]> {
 
 /* ------------------------------------------------------- versions ------------------------------------------------- */
 
-export async function saveVersion(chatId: Id, title: string): Promise<number> {
-  const project = projectOf(chatId);
-  const tree = await SourceTree.load(project?.volume ?? codeOf(chatId), project?.root);
-  const n = (chatOf(chatId)?.versions.at(-1)?.n ?? 0) + 1;
+/** `again`: the same version once more, because the work on it went on. */
+export async function saveVersion(chatId: Id, title: string, again?: number): Promise<number> {
+  const { volume, root } = placeOf(chatId);
+  const tree = await SourceTree.load(volume, root);
+  const n = again ?? (chatOf(chatId)?.versions.at(-1)?.n ?? 0) + 1;
+  if (again) await vfs.removeVolume(`${historyOf(chatId)}_${n}`);
   await tree.save(`${historyOf(chatId)}_${n}`);
   patchChat(chatId, (chat) => {
+    chat.versions = chat.versions.filter((one) => one.n !== n);
     chat.versions.push({ n, at: clock.now(), title, files: tree.files.size });
     chat.current = n;
   });
@@ -76,13 +160,20 @@ export async function saveVersion(chatId: Id, title: string): Promise<number> {
 }
 
 export async function restoreVersion(chatId: Id, n: number): Promise<void> {
-  const project = projectOf(chatId);
-  if (!project) return;
+  if (!projectOf(chatId)) return;
+  const { volume, root } = placeOf(chatId);
   const wanted = await SourceTree.load(`${historyOf(chatId)}_${n}`);
-  const now = await SourceTree.load(project.volume, project.root);
-  const at = (path: string): string => (project.root === '/' ? path : project.root + path);
-  for (const path of now.paths()) if (!wanted.has(path)) await vfs.rm(project.volume, at(path));
-  for (const [path, data] of wanted.files) await vfs.write(project.volume, at(path), data);
+  const now = await SourceTree.load(volume, root);
+  for (const path of now.paths())
+    if (!wanted.has(path)) {
+      await vfs.rm(volume, within(root, path));
+      touch(chatId, path);
+    }
+  for (const [path, data] of wanted.files)
+    if (!(now.has(path) && same(now.files.get(path)!, data))) {
+      await vfs.write(volume, within(root, path), data);
+      touch(chatId, path);
+    }
   patchChat(chatId, (chat) => void (chat.current = n));
   await buildPreview(chatId);
 }
@@ -127,7 +218,8 @@ async function compile(chatId: Id): Promise<string[] | null> {
   const id = newId('pre');
   const volume = `dep_${id}`;
   try {
-    const tree = await SourceTree.load(project.volume, project.root);
+    const place = placeOf(chatId);
+    const tree = await SourceTree.load(place.volume, place.root);
     const { files } = await runBuild(
       { tree, framework: project.framework, env: project.env, seed: id },
       new BuildLog()
@@ -181,14 +273,7 @@ export async function lookAt(chatId: Id, paths: string[]): Promise<string[]> {
   return wrong.slice(0, 8);
 }
 
-/* -------------------------------------------------------- publish ------------------------------------------------- */
-
-export function publish(chatId: Id): Promise<Deployment> | null {
-  const project = projectOf(chatId);
-  const chat = chatOf(chatId);
-  if (!project || !chat) return null;
-  return service('web').deploy(project.id, chat.versions.at(-1)?.title ?? 'Published from v0');
-}
+/* --------------------------------------------------------- the end ------------------------------------------------ */
 
 export async function removeChat(chatId: Id): Promise<void> {
   const chat = chatOf(chatId);
@@ -199,9 +284,11 @@ export async function removeChat(chatId: Id): Promise<void> {
   }
   for (const { n } of chat.versions) await vfs.removeVolume(`${historyOf(chatId)}_${n}`);
   // A site that visitors use stays on Vercel; it is deleted there.
-  if (chat.projectId && !projectOf(chatId)?.productionId)
-    await tryService('web')?.removeProject(chat.projectId);
+  const project = projectOf(chatId);
+  if (project && project.volume === codeOf(chatId) && !project.productionId)
+    await tryService('web')?.removeProject(project.id);
   v0.set((s) => void delete s.chats[chatId]);
+  await vfs.removeVolume(workingCopyOf(chatId));
   if (!Object.values(web.get().projects).some(({ volume }) => volume === codeOf(chatId)))
     await vfs.removeVolume(codeOf(chatId));
 }

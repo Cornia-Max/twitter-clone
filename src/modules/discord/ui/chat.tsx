@@ -12,7 +12,7 @@ import { isEmployee } from '../engine/people';
 import { permissionsIn } from '../engine/permissions';
 import { clearNotifications, pathOf } from '../engine/notify';
 import { channelOf, live, messagesIn, myId, setMe, useChannel, useMe, useServer } from '../engine/state';
-import { visit } from '../engine/talk';
+import { openChannel } from '../engine/open';
 import { call } from '../engine/voice';
 import { Composer } from './composer';
 import { Forum } from './forum';
@@ -49,14 +49,17 @@ export function Chat({
     if (!channelId) return;
     // Counts as being read only while Discord is what the player looks at.
     if (front && front !== 'discord' && front !== 'chrome') return;
-    visit(channelId);
+    const closed = openChannel(channelId);
     clearNotifications(channelId);
     const known = channelOf(channelId);
     if (known?.serverId) {
       const serverId = known.serverId;
       setMe((m) => void (m.lastChannel[serverId] = channelId));
     }
-    return () => live.set((s) => void (s.openId === channelId && (s.openId = null)));
+    return () => {
+      closed();
+      live.set((s) => void (s.openId === channelId && (s.openId = null)));
+    };
   }, [channelId, front]);
 
   if (!channel || (server && !server.members[myId()]))

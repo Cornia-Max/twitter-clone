@@ -134,6 +134,8 @@ export type SeatResult = { ok: true } | { ok: false; message: string };
 export interface HqService {
   /** Companies the player decides over right now: bought ones and their own. */
   firms(): { id: Id; name: string; own: boolean; since: Ms; url: string }[];
+  /** The actor who acts as the company itself. Null for one the player does not run. */
+  mind(companyId: Id): Id | null;
   /** Actors who work there. Empty for a company the player does not run. */
   staff(companyId: Id): { actorId: Id; title: string; department: string; lead: boolean }[];
   /** Money that is there today, or null when nobody knows. */

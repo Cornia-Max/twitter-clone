@@ -382,7 +382,7 @@ function Plan({ service }: { service: MailService }): React.JSX.Element {
             onClick={() =>
               toast(
                 writeRecords(service.domain)
-                  ? 'Records written. They work within 30 minutes.'
+                  ? 'Records written. They work already.'
                   : 'The DNS of this domain is kept elsewhere. Add the records there.'
               )
             }

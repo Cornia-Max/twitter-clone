@@ -49,18 +49,11 @@ export function newPassword(length = 14): string {
   );
 }
 
-/** Points a domain at the hosting nameservers, at once when it was registered in the same order. */
-export function pointAtHosting(name: string, fresh = false): void {
+/** Points a domain at the hosting nameservers. */
+export function pointAtHosting(name: string): void {
   const domain = ownedDomain(name);
   if (!domain || domain.nameservers.join() === HOSTING_NS.join()) return;
-  void import('../domains').then(({ setNameservers }) => {
-    setNameservers(domain.id, HOSTING_NS);
-    if (!fresh) return;
-    // Nobody has asked for the name yet, so no resolver holds an old answer.
-    void import('../state').then(({ web }) =>
-      web.set((s) => void (s.domains[domain.id].nameserversLiveAt = clock.now() + 20 * SECOND))
-    );
-  });
+  void import('../domains').then(({ setNameservers }) => setNameservers(domain.id, HOSTING_NS));
 }
 
 /** A paid order becomes an account. The server needs a moment to set it up; then the welcome mail is sent. */
@@ -117,7 +110,7 @@ export async function openHosting(input: {
   schedule('hosted.ready', { accountId: id, password }, { at: readyAt, key: `hosted.ready:${id}` });
   scheduleNotices(account);
   const domain = ownedDomain(input.domain);
-  if (input.fresh && domain) pointAtHosting(input.domain, true);
+  if (input.fresh && domain) pointAtHosting(input.domain);
   return hosted.get().accounts[id];
 }
 
@@ -143,7 +136,7 @@ ${HOSTING_NS.join('\n')}
 ${
   points
     ? `${account.domain} uses them already.`
-    : `Set them for ${account.domain} where the domain is registered. The site works a while after that.`
+    : `Set them for ${account.domain} where the domain is registered. The site works right after that.`
 }
 
 SERVER

@@ -2,21 +2,54 @@ import { clock, DAY } from '@/kernel/clock';
 import { hash, rng } from '@/kernel/rng';
 import { createSlice } from '@/kernel/slice';
 import { getPlayer } from '@/world/player';
-import { persona } from '@/world/personas';
-import { castMember } from './people';
+import { persona, personaAvatar, personaId } from '@/world/personas';
+import { castAs, castMember } from './people';
 import { adminRole, createServer, joinServer, moderatorRole } from './servers';
 import { guilds, serverOf, setChannel, setServer } from './state';
+import type { RealServer } from './real';
 import type { Template } from './templates';
 import type { Member, Server, UserId } from './types';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms } from '@/contracts/common';
+import type { Picture } from '@/world/personas';
 
-/** Communities that exist whether or not the player ever joins. All of them are fictional. */
+export const CATEGORIES = [
+  'Gaming',
+  'Music',
+  'Entertainment',
+  'Science & Tech',
+  'Education',
+  'Local'
+] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+/** Somebody Claude thought up for one particular server. Everything else about them comes from their seed. */
+export interface Known {
+  name: string;
+  handle: string;
+  who: 'staff' | 'moderator' | 'regular';
+  /** 'Community team at OpenAI', 'renders album covers for friends' */
+  about: string;
+  voice: string;
+  /** What they show of themselves. */
+  picture?: Picture;
+  role?: string;
+}
+/** Asked of newcomers before they enter; every answer is a role. */
+export interface Question {
+  ask: string;
+  options: string[];
+}
+
+/**
+ * Communities that exist whether or not the player ever joins: invented ones, and those of the real Discord (`real`),
+ * whose name, picture and numbers are Discord's. Whoever is in them is invented in both.
+ */
 export interface PublicServer {
   id: string;
   name: string;
   description: string;
-  category: 'Science & Tech' | 'Entertainment' | 'Education' | 'Gaming' | 'Local';
+  category: Category;
   tags: string[];
   /** Vanity invite: discord.gg/<vanity>. */
   vanity: string;
@@ -32,6 +65,16 @@ export interface PublicServer {
   news: { hackerNews?: boolean; query?: string };
   rules: string[];
   groups: Template['groups'];
+  real?: RealServer;
+  /** Domain of the organisation it belongs to. */
+  org?: string;
+  people?: Known[];
+  roles?: { name: string; color: string; who: Known['who'] }[];
+  questions?: Question[];
+  /** What the team wrote into the channel newcomers land in. */
+  welcome?: string;
+  /** Claude has said what this place is like. Until then it has the rooms any such server has. */
+  written?: boolean;
 }
 
 const RULES = [
@@ -349,40 +392,73 @@ function localServer(): PublicServer {
   };
 }
 
-/** Communities the player came across by searching. */
+/** Communities the player came across: found by searching, or entered with an invite. */
 export const found = createSlice('discord_found', () => ({ servers: [] as PublicServer[] }));
+const LOOSE = 60;
+
+/** Adds or replaces entries. What nobody joined is forgotten one day, a server somebody is in never is. */
+export function keepFound(fresh: PublicServer[]): void {
+  const ids = new Set(fresh.map(({ id }) => id));
+  const inUse = new Set(Object.values(guilds.get().servers).map(({ catalogueId }) => catalogueId));
+  found.set((s) => {
+    const all = [...s.servers.filter(({ id }) => !ids.has(id)), ...fresh];
+    const loose = all.filter(({ id }) => !inUse.has(id));
+    const gone = new Set(loose.slice(0, Math.max(0, loose.length - LOOSE)).map(({ id }) => id));
+    s.servers = all.filter(({ id }) => !gone.has(id));
+  });
+}
 
 export const publicServers = (): PublicServer[] => [...base, localServer(), ...found.get().servers];
 export const publicServer = (id: string | undefined): PublicServer | undefined =>
-  publicServers().find((entry) => entry.id === id);
+  id
+    ? (found.get().servers.find((entry) => entry.id === id) ??
+      base.find((entry) => entry.id === id) ??
+      (id.startsWith('local-') ? [localServer()].find((entry) => entry.id === id) : undefined))
+    : undefined;
 
-export const serverIcon = ([background, art]: PublicServer['icon']): string =>
+const drawn = ([background, art]: PublicServer['icon']): string =>
   `data:image/svg+xml,${encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="${background}"/><g fill="none" stroke="#fff" stroke-width="4.500" stroke-linecap="round" stroke-linejoin="round">${art}</g></svg>`
   )}`;
+/** A real server without a picture has none here either: its initials stand in. */
+export const serverIcon = (entry: Pick<PublicServer, 'icon' | 'real'>): string | undefined =>
+  entry.real ? entry.real.icon : drawn(entry.icon);
+export const serverArt = (entry: PublicServer): string => drawn(['none', entry.icon[1]]);
 
 const SINCE = Date.UTC(2026, 0, 1);
-export const membersNow = (entry: PublicServer, now: Ms = clock.now()): number =>
-  Math.round(entry.base * (1 + entry.growth) ** ((now - SINCE) / (365 * DAY)));
+const TEN_MINUTES = 600_000;
+/** Between two readings the numbers breathe a little, as they do on a page somebody leaves open. */
+const breath = (id: string, now: Ms): number =>
+  (hash(`${id}:${Math.floor(now / TEN_MINUTES)}`) % 201) / 100 - 1;
+
+export function membersNow(entry: PublicServer, now: Ms = clock.now()): number {
+  if (entry.real) return Math.round(entry.real.members * (1 + breath(entry.id, now) * 0.0001));
+  return Math.round(entry.base * (1 + entry.growth) ** ((now - SINCE) / (365 * DAY)));
+}
 /** More people are on in the evening than at four in the morning. */
 export function onlineNow(entry: PublicServer, now: Ms = clock.now()): number {
+  if (entry.real) return Math.round(entry.real.online * (1 + breath(entry.id, now) * 0.012));
   const hour = (now / 3_600_000) % 24;
   const share =
     0.075 +
     0.03 * Math.sin(((hour - 14) / 24) * 2 * Math.PI) +
-    (hash(`${entry.id}:${Math.floor(now / 600_000)}`) % 100) / 20_000;
+    (hash(`${entry.id}:${Math.floor(now / TEN_MINUTES)}`) % 100) / 20_000;
   return Math.round(membersNow(entry, now) * share);
 }
 
 const casts = new Map<string, Actor[]>();
+const seedOf = (entry: Pick<PublicServer, 'id'>, n: number | string): string => `discord:${entry.id}:${n}`;
+
 /** The regulars, always the same ones: the first is the owner, the next three moderate. */
 export function regularsOf(entry: PublicServer): Actor[] {
   const known = casts.get(entry.id);
   if (known) return known;
   const regulars: Actor[] = [];
   const wanted = new RegExp(entry.regulars, 'i');
-  for (let n = 0; regulars.length < 64 && n < 900; n++) {
-    const seed = `discord:${entry.id}:${n}`;
+  // Real servers bring people of their own, and there may be a hundred of them.
+  const enough = entry.real ? 32 : 64;
+  for (let n = 0; regulars.length < enough && n < 900; n++) {
+    const seed = seedOf(entry, n);
     const actor = persona(seed);
     const fits = wanted.test(`${actor.occupation} ${actor.interests.join(' ')}`);
     if (!fits && rng(seed).chance(0.85)) continue;
@@ -391,6 +467,22 @@ export function regularsOf(entry: PublicServer): Actor[] {
   casts.set(entry.id, regulars);
   return regulars;
 }
+
+/** Those who were thought up for this server, in the order of `entry.people`. */
+export const knownOf = (entry: PublicServer): Actor[] =>
+  (entry.people ?? []).map(({ name, handle, who, about, voice, picture }, i) =>
+    castAs(
+      seedOf(entry, `known${i}`),
+      {
+        ...(picture && { avatarUrl: personaAvatar(seedOf(entry, `known${i}`), picture) }),
+        name,
+        occupation: about,
+        voice,
+        handles: { discord: handle, x: handle.replace(/\W+/g, '_').slice(0, 15) }
+      },
+      who === 'staff'
+    )
+  );
 
 /** Joins a public server, creating the player's copy of it first. */
 export function joinPublic(catalogueId: string): Server | undefined {
@@ -403,55 +495,97 @@ export function joinPublic(catalogueId: string): Server | undefined {
   }
   const regulars = regularsOf(entry);
   const now = clock.now();
-  const createdAt = SINCE - (200 + (hash(entry.id) % 900)) * DAY;
+  const { real } = entry;
+  const createdAt = real ? foundedAt(real.id) : SINCE - (200 + (hash(entry.id) % 900)) * DAY;
   const server = createServer({
     name: entry.name,
     kind: 'public',
     catalogueId,
     template: { id: entry.id, title: entry.name, emoji: '', groups: entry.groups },
-    iconUrl: serverIcon(entry.icon),
+    iconUrl: serverIcon(entry),
     ownerId: regulars[0].id,
     description: entry.description,
     rules: entry.rules,
-    community: true,
+    community: real?.community ?? true,
     createdAt,
     vanity: entry.vanity,
     roles: [
       adminRole(),
       moderatorRole(),
-      { name: 'Regular', color: '#1abc9c', permissions: [], hoist: true, mentionable: false }
+      { name: 'Regular', color: '#1abc9c', permissions: [], hoist: !real, mentionable: false }
     ],
     notifyDefault: 'mentions'
   });
   const [admin, moderator, regular] = server.roles;
   const members: Record<UserId, Member> = {};
   regulars.forEach((actor, i) => {
-    const r = rng(`joined:${actor.id}`);
     members[actor.id] = {
       roleIds: i === 0 ? [admin.id] : i < 4 ? [moderator.id] : i < 16 ? [regular.id] : [],
-      joinedAt: Math.round(createdAt + r.next() * (now - createdAt) * 0.95)
+      joinedAt: joinedAt(actor.id, createdAt, now)
     };
   });
   setServer(server.id, (s) => {
     s.members = members;
     s.extraMembers = Math.max(0, membersNow(entry, now) - regulars.length);
-    s.boosts = Array.from({ length: hash(entry.id) % 17 }, (_, i) => ({
-      byId: regulars[i % 20].id,
-      at: now - i * DAY
-    }));
+    if (real) {
+      s.bannerUrl = real.banner ?? real.splash;
+      s.extraBoosts = real.boosts;
+      // Where thousands arrive every day nobody announces them.
+      if (real.members > 3000) delete s.systemChannelId;
+    } else
+      s.boosts = Array.from({ length: hash(entry.id) % 17 }, (_, i) => ({
+        byId: regulars[i % 20].id,
+        at: now - i * DAY
+      }));
   });
   joinServer(server.id);
   return serverOf(server.id);
+}
+/** Discord writes the moment of creation into every id. */
+export const foundedAt = (guildId: string): Ms => Number(BigInt(guildId) >> 22n) + 1_420_070_400_000;
+export const joinedAt = (actorId: Id, from: Ms, to: Ms): Ms =>
+  Math.round(from + rng(`joined:${actorId}`).next() * (to - from) * 0.95);
+
+/**
+ * A server whose entry was lost, as could happen until entries of joined servers were kept: its people come from seeds,
+ * so they can be found again.
+ */
+function restored(server: Server): PublicServer {
+  const id = server.catalogueId ?? '';
+  for (let n = 0; n < 900; n++) {
+    const seed = seedOf({ id }, n);
+    if (server.members[personaId(seed)]) castMember(seed);
+  }
+  return {
+    id,
+    name: server.name,
+    description: server.description ?? '',
+    category: 'Entertainment',
+    tags: [server.name.toLowerCase()],
+    vanity: server.vanity ?? '',
+    base: Object.keys(server.members).length + server.extraMembers,
+    growth: 0,
+    icon: ['#4f5d75', ''],
+    vibe: server.description ?? '',
+    regulars: '.',
+    news: { query: server.name },
+    rules: server.rules ?? [],
+    groups: [{ name: 'Text Channels', channels: [{ name: 'general' }] }]
+  };
 }
 
 /** Members come and go; and the regulars have to exist again after a reload. */
 export function refreshPublic(now: Ms = clock.now()): void {
   for (const server of Object.values(guilds.get().servers)) {
-    const entry = publicServer(server.catalogueId);
+    if (server.kind !== 'public' || !server.catalogueId) continue;
+    let entry = publicServer(server.catalogueId);
+    if (!entry && !server.catalogueId.startsWith('local-')) keepFound([(entry = restored(server))]);
     if (!entry) continue;
     regularsOf(entry);
+    knownOf(entry);
     const extra = Math.max(0, membersNow(entry, now) - Object.keys(server.members).length);
-    if (Math.abs(extra - server.extraMembers) > 3) setServer(server.id, (s) => void (s.extraMembers = extra));
+    if (Math.abs(extra - server.extraMembers) > Math.max(3, extra / 5000))
+      setServer(server.id, (s) => void (s.extraMembers = extra));
   }
 }
 

@@ -209,9 +209,11 @@ export function accountOfActor(actor: Actor): StoredAccount {
   return account;
 }
 
+/** The mind of a company the player founded is its id with 'co:' in front: one company, one account. */
+const firm = (companyId: Id | undefined): Id | undefined => companyId?.replace(/^co:/, '');
 /** The account that speaks for a company the player runs. */
 export const accountOfCompany = (companyId: Id): StoredAccount | undefined =>
-  playerAccounts().find((account) => account.companyId === companyId);
+  playerAccounts().find((account) => account.companyId && firm(account.companyId) === firm(companyId));
 
 /** Who is behind an account. */
 export const actorOfAccount = (account: XAccount | undefined): Actor | undefined =>

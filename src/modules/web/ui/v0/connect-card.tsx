@@ -23,18 +23,18 @@ export function AutoConnect({
     <div className='flex items-center gap-3'>
       <Sparkles size={16} className={auto ? 'text-(--blue)' : 'text-(--faint)'} />
       <div className='min-w-0 flex-1'>
-        <p className='font-medium'>Auto-connect</p>
+        <p className='font-medium'>Do everything for me</p>
         {!quiet && (
           <p className='text-[13px] leading-5 text-(--muted)'>
             {auto
-              ? 'Connects your accounts by itself, sets them up and tests them.'
-              : 'Off. Nothing is connected until you do it here.'}
+              ? 'v0 connects your accounts, publishes and repairs by itself.'
+              : 'Off. Nothing is connected or published until you say so.'}
           </p>
         )}
       </div>
       <Switch
         on={auto}
-        label='Auto-connect'
+        label='Do everything for me'
         onChange={(on) => {
           setAuto(projectId, on);
           onChange?.(on);

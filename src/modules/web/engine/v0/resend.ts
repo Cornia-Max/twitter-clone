@@ -123,7 +123,11 @@ const connector: Connector = {
   open: {
     text: 'You have no Resend account yet.',
     label: 'Open a free Resend account',
-    run: openResend
+    run: openResend,
+    async make() {
+      if (!playerEmail()) throw new Error('You need an email address first.');
+      await openResend();
+    }
   },
   async attach(site, earlier) {
     const known = earlier && resend.get().keys[earlier.refs.key];

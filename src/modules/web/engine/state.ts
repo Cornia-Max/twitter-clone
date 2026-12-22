@@ -16,7 +16,9 @@ export const web = createSlice(
     stale: {} as Record<Id, StaleRecord[]>,
     projects: {} as Record<Id, HostingProject>,
     /** Environment as it was when a deployment was built. Changing a variable needs a new deployment. */
-    deployedEnv: {} as Record<Id, Record<string, string>>
+    deployedEnv: {} as Record<Id, Record<string, string>>,
+    /** Domains that waited for their records have got them (`connectWaiting`). */
+    connected: false
   }),
   {
     compact: (s) => ({

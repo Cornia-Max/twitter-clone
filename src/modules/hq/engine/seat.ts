@@ -113,7 +113,7 @@ export function takeSeat(companyId: Id): Done {
 }
 
 const APPOINT = `The board of an organisation that really exists has just put a new person at its top, in a simulation. You write what belongs to that.
-members: five people who sit on this board. They are invented: never the name, or a name close to it, of a real person. They fit the organisation: who really has a say in one like this (founders' camp, investors, a parent company, a foundation, the staff, members of a club, the state), its country, its trade. Each has an own interest that will collide with the others' and one day with the new head's.
+members: five people who sit on this board. They are invented: never the name, or a name close to it, of a real person. They fit the organisation: who really has a say in one like this (founders' camp, investors, a parent company, a foundation, the staff, members of a club, the state), its country, its trade. Each has an own interest that will collide with the others' and one day with the new head's. city: where such a person lives, mostly near the offices of the organisation; where the new head lives has nothing to do with it.
 trust: 0 to 100, how far each backs this appointment today. Not everybody voted for it.
 view: what each honestly thinks of the choice, in their own words, one sentence.
 title: what the top job is called at this organisation.

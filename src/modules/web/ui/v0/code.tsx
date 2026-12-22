@@ -6,22 +6,15 @@ import { CodeEditor, languageOf } from '@/ui/code-editor';
 import { useTheme } from '../vercel/kit/theme';
 import { Button, IconButton, Input } from '../vercel/kit/controls';
 import { Modal } from '../vercel/kit/surface';
-import { buildPreview, saveVersion, textsOf } from '../../engine/v0/project';
+import { buildPreview, placeOf, saveVersion, textsOf, touch } from '../../engine/v0/project';
 import { useVolume } from './use';
 import type { Chat } from '../../engine/v0/state';
-import type { HostingProject } from '@/contracts/web';
 
 /** Every file of the project, to read and to change by hand. */
-export function Code({
-  chat,
-  project,
-  working
-}: {
-  chat: Chat;
-  project: HostingProject;
-  working: boolean;
-}): React.JSX.Element {
-  const turn = useVolume(project.volume);
+export function Code({ chat, working }: { chat: Chat; working: boolean }): React.JSX.Element {
+  // A repository is not written to before it is published: the changes wait in a copy.
+  const { volume, root } = placeOf(chat.id);
+  const turn = useVolume(volume);
   const [files, setFiles] = useState<Map<string, string>>();
   const [path, setPath] = useState<string>();
   const [draft, setDraft] = useState<string>();
@@ -31,11 +24,11 @@ export function Code({
   const dark = useTheme().includes('dark');
   useEffect(() => {
     let alive = true;
-    void textsOf(project.volume, project.root).then((next) => alive && setFiles(next));
+    void textsOf(volume, root).then((next) => alive && setFiles(next));
     return () => {
       alive = false;
     };
-  }, [project.volume, project.root, turn]);
+  }, [volume, root, turn]);
   const folders = useMemo(() => {
     const out = new Map<string, string[]>();
     for (const one of [...(files?.keys() ?? [])].sort()) {
@@ -45,7 +38,7 @@ export function Code({
     return [...out].sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)));
   }, [files]);
   const text = path ? files?.get(path) : undefined;
-  const at = (one: string): string => (project.root === '/' ? one : project.root + one);
+  const at = (one: string): string => (root === '/' ? one : root + one);
   const changed = draft !== undefined && draft !== text;
 
   const after = async (title: string): Promise<void> => {
@@ -55,7 +48,8 @@ export function Code({
   const save = async (value = draft): Promise<void> => {
     if (!path || value === undefined || value === text) return;
     setSaving(true);
-    await vfs.write(project.volume, at(path), value);
+    await vfs.write(volume, at(path), value);
+    touch(chat.id, path);
     await after(`Edited ${path.slice(1)}`);
     setDraft(undefined);
     setSaving(false);
@@ -142,7 +136,8 @@ export function Code({
         }
         onAction={() => {
           const made = `/${name.trim()}`;
-          void vfs.write(project.volume, at(made), '').then(() => {
+          void vfs.write(volume, at(made), '').then(() => {
+            touch(chat.id, made);
             setPath(made);
             setDraft(undefined);
           });
@@ -170,7 +165,10 @@ export function Code({
           const gone = path!;
           setAsking(null);
           setPath(undefined);
-          void vfs.rm(project.volume, at(gone)).then(() => after(`Deleted ${gone.slice(1)}`));
+          void vfs.rm(volume, at(gone)).then(() => {
+            touch(chat.id, gone);
+            return after(`Deleted ${gone.slice(1)}`);
+          });
         }}
       />
     </div>

@@ -137,6 +137,10 @@ export interface Server {
   bans: { userId: UserId; reason: string; at: Ms }[];
   audit: AuditEntry[];
   boosts: { byId: UserId; at: Ms }[];
+  /** Boosts of a real server beyond those known by name. */
+  extraBoosts?: number;
+  /** Timeouts of those who left: coming back does not end them. */
+  timeouts?: Record<UserId, Ms>;
   /** Has the Community features: rules screening, announcements, discovery. */
   community: boolean;
   rules?: string[];
@@ -239,6 +243,8 @@ export interface Me {
   servers: Id[];
   lastChannel: Record<Id, Id>;
   collapsed: Id[];
+  /** Channels the player took off their list in 'Channels & Roles'. */
+  hidden?: Id[];
   nitro: { tier: NitroTier; subscriptionId?: Id; since?: Ms };
   boosts: { id: Id; subscriptionId?: Id; serverId?: Id; since: Ms }[];
   allowDms: boolean;

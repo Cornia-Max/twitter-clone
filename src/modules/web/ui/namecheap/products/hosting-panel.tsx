@@ -189,7 +189,7 @@ function Account({ account, go }: { account: HostingAccount; go: Go }): React.JS
               <Button
                 onClick={() => {
                   pointAtHosting(account.domain);
-                  toast('Nameservers changed. This can take up to an hour.');
+                  toast('Nameservers changed. It works in a few seconds.');
                 }}
               >
                 Point it here

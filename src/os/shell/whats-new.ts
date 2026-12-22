@@ -11,7 +11,8 @@ import {
   PhoneCall,
   RefreshCw,
   Siren,
-  Sparkles
+  Sparkles,
+  Users
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Seen } from './updates';
@@ -37,6 +38,54 @@ export interface WhatsNew {
 }
 
 export const WHATS_NEW: WhatsNew[] = [
+  {
+    id: 'staff-run-accounts',
+    at: '2026-12-22T21:20Z',
+    title: 'Your staff run the company’s X account',
+    text: 'Tell anybody at a company you lead to post, delete, pin, answer or change the profile on X. They do it, and you see what was really done.',
+    app: 'x',
+    open: { label: 'Open Company', app: 'company', path: '/run' }
+  },
+  {
+    id: 'replies-you-can-read',
+    at: '2026-12-22T21:20Z',
+    title: 'Every reply on your posts is one you can read',
+    text: 'The number under your posts on X now only counts replies that are really there. Open the post and read each of them.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x' }
+  },
+  {
+    id: 'domains-at-once',
+    at: '2026-12-22T21:20Z',
+    title: 'Domains work at once',
+    text: 'No more waiting for records. Add a domain of yours to a site on Vercel, or tap Connect on Namecheap, and every record is set for you.',
+    icon: Globe,
+    open: { label: 'Open Vercel', url: 'https://vercel.com/dashboard' }
+  },
+  {
+    id: 'vercel-ask-v0',
+    at: '2026-12-22T21:20Z',
+    title: 'Ask v0 to set everything up',
+    text: 'On every page of Vercel you can write what you want in a chat. It writes the code, repairs domains, connects payments and sign-up, publishes and tests it.',
+    icon: Sparkles,
+    open: { label: 'Open Vercel', url: 'https://vercel.com/dashboard' }
+  },
+  {
+    id: 'discord-any-server',
+    at: '2026-12-22T21:20Z',
+    title: 'Join any Discord server',
+    text: 'OpenAI, Midjourney, Anthropic or a small one: pick it in Discover, search its name or paste an invite link.',
+    app: 'discord',
+    open: { label: 'Open Discord', app: 'discord' }
+  },
+  {
+    id: 'people-from-everywhere',
+    at: '2026-12-22T21:20Z',
+    title: 'People come from everywhere',
+    text: 'Most people you meet online now live in the United States, the rest all over the world. Your neighbours stay your neighbours.',
+    icon: Users,
+    open: { label: 'Open X', app: 'x' }
+  },
   {
     id: 'second-copy',
     at: '2026-12-22T20:25Z',

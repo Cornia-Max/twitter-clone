@@ -27,6 +27,8 @@ export function recordProblem(
     return `${type === 'CNAME' ? 'A CNAME' : 'An NS'} record needs a host name, like cname.example.com.`;
   if (type === 'MX' && !/^(\d+\s+)?([\w-]+\.)+[a-z]{2,}\.?$/i.test(text))
     return 'An MX record needs a mail server, like 10 mail.example.com.';
+  if (type === 'NS' && /vercel|registrar-servers|ns\.cloudflare/i.test(`${name} ${text}`))
+    return 'Nameservers do not go into this list. They are set under “Nameservers”. With an A and a CNAME record in here they can stay as they are.';
   const host = label(name, zone.name);
   if (host !== '@' && !/^(\*|[\w-]+|\*(\.[\w-]+)+)(\.[\w-]+)*$/.test(host))
     return 'This host name is not valid.';
