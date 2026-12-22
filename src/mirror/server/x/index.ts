@@ -4,6 +4,7 @@ import { linkMetas } from '../meta';
 import { getJson, request, requestOk } from '../http';
 import { Provisional } from '../routes';
 import {
+  answeredIn,
   fillParts,
   mergeProfiles,
   missingParts,
@@ -16,7 +17,7 @@ import {
 } from './embed';
 import { officialPost, officialProfile, officialSearch } from './official';
 import type { FxStatus, FxUser, VxUser } from './embed';
-import type { MirrorXPost, MirrorXProfile } from '@/contracts/mirror';
+import type { MirrorXPage, MirrorXPost, MirrorXProfile } from '@/contracts/mirror';
 
 const VX = 'https://api.vxtwitter.com';
 const FX = 'https://api.fxtwitter.com/2';
@@ -38,19 +39,31 @@ async function fxProfile(handle: string): Promise<MirrorXProfile | null> {
   return profileFromFx(response.json<{ user?: FxUser }>().user ?? {});
 }
 
-export interface XPage {
-  posts: MirrorXPost[];
-  /** Asks for the page after this one. */
-  cursor?: string;
+/** When it is busy, this source says that somebody's posts do not exist. Often they do again a moment later. */
+async function again<T>(run: () => Promise<T>): Promise<T> {
+  for (const pause of [1500, 4000])
+    try {
+      return await run();
+    } catch (error) {
+      if (!(error instanceof MirrorError) || !error.status || error.status === 429) throw error;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
+  return run();
 }
 
 /** Marks a cursor that belongs to the timeline with replies. */
 const WITH_REPLIES = 'r:';
 
+/** Our cursors also say how old the last post was: X's own do not, and a repost has no time of its own. */
+function readCursor(cursor: string): { replies: boolean; before?: number; from: string } {
+  const [, replies, before, from] = /^(r:)?(?:(\d{13})\.)?(.*)$/.exec(cursor) ?? [];
+  return { replies: !!replies, before: before ? Number(before) : undefined, from: from ?? '' };
+}
+
 /** A page of an account's timeline: posts and reposts, everything with its replies, or only posts with pictures. */
-export async function xPosts(handle: string, kind = 'posts', cursor = ''): Promise<XPage> {
-  const load = async (replies: boolean): Promise<XPage> => {
-    const from = cursor.replace(WITH_REPLIES, '');
+export async function xPosts(handle: string, kind = 'posts', cursor = ''): Promise<MirrorXPage> {
+  const { replies: onReplies, before, from } = readCursor(cursor);
+  const load = async (replies: boolean): Promise<MirrorXPage> => {
     const query = new URLSearchParams({
       count: '20',
       ...(from && { cursor: from }),
@@ -61,24 +74,25 @@ export async function xPosts(handle: string, kind = 'posts', cursor = ''): Promi
       results?: FxStatus[];
       cursor?: { bottom?: string | null } | null;
     }>(`${FX}/profile/${handle}/${path}?${query}`, { redirects: 0 });
-    const posts = timelineFromFx(results, handle);
+    const posts = timelineFromFx(results, handle, before);
     // The last page names itself as the next one.
     const next = results.length && more?.bottom && more.bottom !== from ? more.bottom : undefined;
+    const last = posts.at(-1)?.createdAt ?? before;
+    const parents = kind === 'replies' ? answeredIn(results, handle) : [];
     return {
       posts:
         kind === 'replies' || !replies
           ? posts
           : posts.filter((post) => (post.replyToHandle ?? handle).toLowerCase() === handle.toLowerCase()),
-      cursor: next && replies ? WITH_REPLIES + next : next
+      ...(parents.length && { parents }),
+      cursor: next && `${replies ? WITH_REPLIES : ''}${last ? `${last}.` : ''}${next}`
     };
   };
-  if (kind === 'media') return load(false);
-  if (kind === 'replies' || cursor.startsWith(WITH_REPLIES)) return load(true);
+  const withReplies = kind === 'replies' || onReplies;
+  // Whoever scrolls down has something to read while they wait.
+  if (cursor || kind !== 'posts') return again(() => load(kind !== 'media' && withReplies));
   // The two timelines come from different places there, and one of them has a bad hour now and then.
-  return load(false).catch((error: unknown) => {
-    if (cursor) throw error;
-    return load(true);
-  });
+  return load(false).catch(() => load(true));
 }
 
 /** The second source answers 404 for a missing account, and with a web page instead of data for a missing post. */
@@ -187,7 +201,13 @@ async function embedProfile(handle: string): Promise<MirrorXProfile | Provisiona
       ? { ...post, card: { ...post.card, ...metas.get(post.card.url), imageUrl: post.card.imageUrl } }
       : post
   );
-  const whole = { ...profile, bio, latest: fillParts(latest, new Map(parts)) };
+  const than = posts.at(-1)?.createdAt;
+  const whole: MirrorXProfile = {
+    ...profile,
+    bio,
+    latest: fillParts(latest, new Map(parts)),
+    ...(than && page.value?.cursor && { older: { cursor: page.value.cursor, than } })
+  };
   // Somebody who has posts, and none of them came: good for a moment only.
   return whole.latest.length || !whole.posts || whole.protected ? whole : new Provisional(whole);
 }

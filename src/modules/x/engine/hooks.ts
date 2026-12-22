@@ -21,6 +21,8 @@ import {
   life,
   moderation,
   posts,
+  reach,
+  reachKey,
   relations,
   searches,
   session,
@@ -32,6 +34,7 @@ import {
 } from './state';
 import { fillFeed } from './sync';
 import { enliven } from './threads';
+import { openTimeline, partOf, readOn } from './timeline';
 import { mixTrends, refreshTrends, worldTrends } from './trends';
 import type { Id, MediaItem } from '@/contracts/common';
 import type { XNotification, XPost, XTrend } from '@/contracts/social';
@@ -162,6 +165,7 @@ export function useProfile(handle: string): ProfileView {
 export function useProfilePosts(handle: string, tab: XProfileTab = 'posts'): { ids: Id[]; pinnedId?: Id } {
   const now = useNow(10 * SECOND);
   const account = useXAccount(cleanHandle(handle));
+  reach.use((s) => s.by);
   const ids = posts.use(() => (account ? profilePosts(account.id, tab, now) : []));
   const liked = actions.use((s) => (tab === 'likes' && account ? s.byAccount[account.id]?.liked : undefined));
   return useMemo(() => {
@@ -173,6 +177,25 @@ export function useProfilePosts(handle: string, tab: XProfileTab = 'posts'): { i
     return { ids: pinnedId ? list.filter((id) => id !== pinnedId) : list, pinnedId };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids, liked, tab, account?.id, account?.pinnedPostId]);
+}
+
+export interface OlderPosts {
+  loading: boolean;
+  /** X did not answer; `more` tries again. */
+  trouble?: string;
+  /** Nothing older exists, or this account has no real timeline to read on in. */
+  end: boolean;
+  more: () => void;
+}
+/** Scrolling back through the real timeline behind a profile. */
+export function useOlderPosts(accountId: Id, tab: XProfileTab): OlderPosts {
+  const part = partOf(accountId, tab);
+  const key = part ? reachKey(accountId, part) : '';
+  const { busy, trouble } = useBusy(key);
+  const end = reach.use((s) => s.by[key]?.end ?? false) || !part;
+  useEffect(() => openTimeline(accountId, tab), [accountId, tab]);
+  const more = useCallback(() => void readOn(accountId, tab), [accountId, tab]);
+  return { loading: busy, trouble, end, more };
 }
 
 /** Known followers or followees of one of the player's accounts, newest first. */

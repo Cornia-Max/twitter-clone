@@ -1,14 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { clock } from '@/kernel/clock';
 import { share } from '@/os/api';
-import { compact, count, duration, plural, timeAgo } from '@/ui/format';
+import { compact, count, duration, timeAgo } from '@/ui/format';
 import { useMediaUrl } from '@/ui/media';
 import {
   block,
   mute,
   myId,
   toggleAlerts,
+  useOlderPosts,
   useProfile,
   useProfilePosts,
   useXAccount,
@@ -33,7 +34,7 @@ import { useCopyLink } from '../post/share';
 import type { Id } from '@/contracts/common';
 import type { XAccount } from '../../engine';
 import type { XProfileTab } from '../../engine/types';
-import type { ProfileView } from '../../engine';
+import type { OlderPosts, ProfileView } from '../../engine';
 
 const joined = (at: number): string =>
   new Date(at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
@@ -276,6 +277,28 @@ function MediaCell({ id }: { id: Id }): React.JSX.Element | null {
   );
 }
 
+/** What stands below the last post that is there. */
+function Below({ older }: { older: OlderPosts }): React.JSX.Element {
+  if (older.trouble) return <Trouble text={older.trouble} retry={older.more} />;
+  return older.end ? <div className='h-40' /> : <Loading />;
+}
+
+/** Tells when the end of a grid comes near. */
+function EndMark({ onNear }: { onNear: () => void }): React.JSX.Element {
+  const mark = useRef<HTMLDivElement>(null);
+  const { scroller } = useNav();
+  useEffect(() => {
+    if (!mark.current) return;
+    const watcher = new IntersectionObserver(([entry]) => entry.isIntersecting && onNear(), {
+      root: scroller,
+      rootMargin: '1200px'
+    });
+    watcher.observe(mark.current);
+    return () => watcher.disconnect();
+  }, [onNear, scroller]);
+  return <div ref={mark} />;
+}
+
 function ProfilePosts({
   account,
   tab,
@@ -287,15 +310,21 @@ function ProfilePosts({
 }): React.JSX.Element {
   const mine = myId() === account.id;
   const { ids, pinnedId } = useProfilePosts(account.handle, tab);
+  const older = useOlderPosts(account.id, tab);
   if (!mine && tab === 'likes') return <Nothing tab='likes' mine={false} handle={account.handle} />;
   if (ids.length || pinnedId) {
     if (tab === 'media')
       return (
-        <div className='grid grid-cols-3 gap-1 pb-24'>
-          {ids.map((id) => (
-            <MediaCell key={id} id={id} />
-          ))}
-        </div>
+        <>
+          <div className='grid grid-cols-3 gap-1'>
+            {ids.map((id) => (
+              <MediaCell key={id} id={id} />
+            ))}
+          </div>
+          {/* A new mark after every page: the old one may not have left the screen. */}
+          <EndMark key={ids.length} onNear={older.more} />
+          <Below older={older} />
+        </>
       );
     return (
       <PostList
@@ -303,42 +332,22 @@ function ProfilePosts({
         ids={ids}
         pinnedId={pinnedId}
         parents={tab === 'replies'}
-        footer={
-          account.provenance === 'mirrored' ? (
-            <p className='px-8 py-8 text-center text-(--x-dim)'>
-              That’s what X shows to visitors.{' '}
-              <button
-                type='button'
-                className='text-(--x-accent) hover:underline'
-                onClick={() => viewOriginal(account.sourceUrl ?? `https://x.com/${account.handle}`)}
-              >
-                View original on X
-              </button>
-            </p>
-          ) : (
-            <div className='h-40' />
-          )
-        }
+        onEnd={older.more}
+        footer={<Below older={older} />}
       />
     );
   }
-  if (view.loading) return <Loading />;
+  if (view.loading || older.loading) return <Loading />;
   if (view.trouble) return <Trouble text={view.trouble} />;
-  if (account.provenance === 'mirrored' && account.posts > 0)
-    return (
-      <Empty title='Nothing to show here'>
-        X shows visitors only a few of @{account.handle}’s {plural(account.posts, 'post')}, and right now none
-        that belong here.{' '}
-        <button
-          type='button'
-          className='text-(--x-accent) hover:underline'
-          onClick={() => viewOriginal(account.sourceUrl ?? `https://x.com/${account.handle}`)}
-        >
-          View original on X
-        </button>
-      </Empty>
-    );
+  if (older.trouble) return <Trouble text={older.trouble} retry={older.more} />;
+  if (!older.end && account.posts > 0) return <FirstPage more={older.more} />;
   return <Nothing tab={tab} mine={mine} handle={account.handle} />;
+}
+
+/** The profile came without posts: ask for them. */
+function FirstPage({ more }: { more: () => void }): React.JSX.Element {
+  useEffect(more, [more]);
+  return <Loading />;
 }
 
 function Nothing({

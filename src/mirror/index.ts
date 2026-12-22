@@ -33,7 +33,7 @@ export const mirror: MirrorApi = {
           'x.post',
           'x/posts',
           { handle: cleanHandle(handle), kind: kind === 'posts' ? undefined : kind, cursor },
-          { posts: [] }
+          { posts: [], failed: true }
         )
       : { posts: [] },
   xPost: async (id, handle) =>

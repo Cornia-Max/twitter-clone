@@ -71,7 +71,7 @@ export const ROUTES: Record<string, Route> = {
     ttl: 5 * MINUTE,
     swr: HOUR,
     key: (q) =>
-      HANDLE.test(q.handle ?? '') && /^(r:)?[\w+/=-]{0,300}$/.test(q.cursor ?? '')
+      HANDLE.test(q.handle ?? '') && /^(r:)?(\d{13}\.)?[\w+/=-]{0,300}$/.test(q.cursor ?? '')
         ? {
             handle: q.handle.toLowerCase(),
             kind: /^(replies|media)$/.test(q.kind ?? '') ? q.kind : 'posts',

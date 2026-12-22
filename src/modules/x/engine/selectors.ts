@@ -4,7 +4,18 @@ import { unreadIn } from './dms';
 import { metricsAt } from './metrics';
 import { ancestorsOf, postsBy, repliesTo } from './posts';
 import { rankReplies } from './ranking';
-import { accounts, actionsOf, dms, isOut, myId, posts, relationsOf, xNotifications } from './state';
+import {
+  accounts,
+  actionsOf,
+  dms,
+  isOut,
+  myId,
+  posts,
+  reach,
+  reachKey,
+  relationsOf,
+  xNotifications
+} from './state';
 import type { Id, Ms } from '@/contracts/common';
 import type { XConversation, XMessage, XNotification } from '@/contracts/social';
 import type { StoredAccount, StoredPost, XNotificationTab, XProfileTab } from './types';
@@ -57,6 +68,18 @@ export function threadOf(post: StoredPost, now = clock.now()): ThreadView {
   };
 }
 
+/** Posts of a real account below what has been read of its timeline would leave out what lies between them. */
+function withoutHoles(accountId: Id, tab: XProfileTab, list: StoredPost[]): StoredPost[] {
+  const { by } = reach.get();
+  const own =
+    tab === 'posts' || tab === 'replies' || tab === 'media'
+      ? (by[reachKey(accountId, tab)] ?? by[reachKey(accountId, 'posts')])
+      : undefined;
+  return own && !own.end
+    ? list.filter(({ createdAt, provenance }) => provenance !== 'mirrored' || createdAt >= own.since)
+    : list;
+}
+
 export function profilePosts(accountId: Id, tab: XProfileTab, now = clock.now()): Id[] {
   if (tab === 'likes') {
     const { liked } = actionsOf(accountId);
@@ -65,7 +88,7 @@ export function profilePosts(accountId: Id, tab: XProfileTab, now = clock.now())
       .map(([id]) => id)
       .filter((id) => isOut(posts.get().byId[id], now));
   }
-  const all = postsBy(accountId, now);
+  const all = withoutHoles(accountId, tab, postsBy(accountId, now));
   const pick = (keep: (p: StoredPost) => boolean): Id[] => all.filter(keep).map(({ id }) => id);
   switch (tab) {
     case 'replies':

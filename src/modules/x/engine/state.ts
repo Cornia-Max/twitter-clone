@@ -114,6 +114,21 @@ export const session = createSlice(
   { persist: false }
 );
 
+export type TimelinePart = 'posts' | 'replies' | 'media';
+/** How far down somebody's real timeline has been read. */
+export interface Reach {
+  accountId: Id;
+  /** Of X, for the next page. Theirs do not keep, so none of this is saved. */
+  cursor?: string;
+  /** Everything they posted after this is here. */
+  since: Ms;
+  end: boolean;
+  /** When its first page was read. */
+  at: Ms;
+}
+export const reach = createSlice('x.reach', () => ({ by: {} as Record<string, Reach> }), { persist: false });
+export const reachKey = (accountId: Id, part: TimelinePart): string => `older:${part}:${accountId}`;
+
 export const emptyRelations = (): Relations => ({
   following: {},
   followers: {},
@@ -230,10 +245,17 @@ function conversationsOf(list: StoredPost[], byId: Record<Id, StoredPost>): Stor
   });
 }
 
-/** The part of the timelines the player is most likely looking at. */
-function onScreen(): Set<Id> {
+/** The part of the timelines the player is most likely looking at, and the profiles they scroll through. */
+function onScreen(all: StoredPost[]): Set<Id> {
   const lists = Object.values(feeds.get().byAccount).flatMap((mine) => Object.values(mine));
-  return new Set(lists.flatMap(({ ids, pending }) => [...ids.slice(0, 100), ...pending]));
+  const since = new Map<Id, Ms>();
+  for (const { accountId, since: from } of Object.values(reach.get().by))
+    since.set(accountId, Math.min(from, since.get(accountId) ?? Infinity));
+  const read = all.filter(({ authorId, createdAt }) => createdAt >= (since.get(authorId) ?? Infinity));
+  return new Set([
+    ...lists.flatMap(({ ids, pending }) => [...ids.slice(0, 100), ...pending]),
+    ...read.map(({ id }) => id)
+  ]);
 }
 
 /** Somebody's older posts can have been written a minute ago, because the player opened their profile. */
@@ -248,7 +270,7 @@ export function prunePosts(byId: Record<Id, StoredPost>, max = MAX_POSTS): Recor
   const keep = touchedPosts(byId);
   // Leave some room, so this does not run again for every new post.
   const room = Math.floor(max * 0.9);
-  const shown = onScreen();
+  const shown = onScreen(all);
   const newest = all
     .filter(({ id }) => !keep.has(id))
     .sort((a, b) => Number(shown.has(b.id)) - Number(shown.has(a.id)) || freshness(b) - freshness(a));

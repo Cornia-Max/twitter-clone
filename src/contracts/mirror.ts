@@ -29,6 +29,19 @@ export interface MirrorXProfile {
   latest: MirrorXPost[];
   /** Older posts the platform itself puts forward as this account's best. Not every account has them. */
   highlights?: MirrorXPost[];
+  /** Where `latest` ends. `xPosts` with this cursor gives what was posted before `than`. */
+  older?: { cursor: string; than: Ms };
+}
+
+/** One page of an account's real timeline. */
+export interface MirrorXPage {
+  posts: MirrorXPost[];
+  /** What the replies among them answer, as far as X shows it with them. */
+  parents?: MirrorXPost[];
+  /** Asks for the page after this one; absent when there is nothing older. */
+  cursor?: string;
+  /** X could not be reached: this page says nothing about what is there. */
+  failed?: true;
 }
 
 export interface MirrorXPost {
@@ -449,13 +462,12 @@ export interface MirrorApi {
   xProfile(handle: string): Promise<MirrorXProfile | null>;
   /**
    * What an account really posted, newest first, about twenty entries at a time: posts and reposts, the same with its
-   * replies to others, or only posts with pictures and films. Pass `cursor` back for the older ones; no cursor in the
-   * answer means that there is nothing older. `[]` with a cursor of undefined also when X cannot be reached.
+   * replies to others, or only posts with pictures and films. Pass `cursor` back for the older ones.
    */
   xPosts(
     handle: string,
     options?: { kind?: 'posts' | 'replies' | 'media'; cursor?: string }
-  ): Promise<{ posts: MirrorXPost[]; cursor?: string }>;
+  ): Promise<MirrorXPage>;
   xPost(id: string, handle?: string): Promise<MirrorXPost | null>;
   /** Real replies under a post, best first. */
   xReplies(postId: string): Promise<MirrorXPost[]>;

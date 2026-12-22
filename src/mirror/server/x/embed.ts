@@ -601,6 +601,13 @@ export function mergeProfiles(sources: {
   };
 }
 
+/** Posts of others in a timeline with replies that something in it answers. */
+export function answeredIn(results: FxStatus[], handle: string): MirrorXPost[] {
+  const all = results.flatMap((entry) => (entry.reposted_by ? [] : (postFromFx(entry) ?? [])));
+  const answered = new Set(all.map(({ replyToId }) => replyToId));
+  return all.filter((post) => answered.has(post.id) && post.handle.toLowerCase() !== handle.toLowerCase());
+}
+
 /** Ids of quoted and reposted posts nobody has supplied yet. */
 export const missingParts = (posts: MirrorXPost[]): string[] => [
   ...new Set(

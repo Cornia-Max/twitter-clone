@@ -4,8 +4,9 @@ import { mirror } from '@/mirror';
 import { freshnessOf } from '@/mirror/store';
 import { cleanHandle, findAccount, localAccount, realAccountId, saveProfile } from './accounts';
 import { CATALOGUE, listed } from './catalogue';
-import { importPosts } from './posts';
+import { importPosts, postsBy } from './posts';
 import { accounts, life, myId, posts, relationsOf, setBusy, setTrouble, xInFront } from './state';
+import { startTimeline } from './timeline';
 import type { Ms } from '@/contracts/common';
 import type { StoredAccount, StoredPost, Topic } from './types';
 
@@ -62,7 +63,9 @@ async function fetchProfile(handle: string): Promise<StoredAccount | null> {
   setTrouble('feed');
   const account = saveProfile(profile);
   if (life.get().missing[handle]) life.set((s) => void delete s.missing[handle]);
+  const newest = postsBy(account.id).find(({ provenance }) => provenance === 'mirrored')?.createdAt ?? 0;
   importPosts([...(profile.highlights ?? []), ...profile.latest]);
+  startTimeline(account.id, profile.older, newest);
   return account;
 }
 

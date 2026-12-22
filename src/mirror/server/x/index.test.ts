@@ -65,7 +65,7 @@ it('places reposts between the posts around them and never before the original',
     cursor: { bottom: 'more' }
   });
   const { posts, cursor } = await xPosts('daily');
-  expect(cursor).toBe('more');
+  expect(cursor).toMatch(/\.more$/);
   expect(posts.map((post) => post.repostOfId ?? post.id)).toEqual(['9', '5', '6', '4']);
   const times = posts.map((post) => post.createdAt / 3_600_000);
   expect(times).toEqual([...times].sort((a, b) => b - a));
@@ -88,5 +88,53 @@ it('takes the timeline with replies when the plain one is out of order, without 
   });
   const { posts, cursor } = await xPosts('daily');
   expect(posts.map((post) => post.id)).toEqual(['2', '1']);
-  expect(cursor).toBe('r:abc');
+  expect(cursor).toBe('r:36000000.abc');
+});
+
+it('goes on below the last page: a repost on top of the next one is not newer than what came before', async () => {
+  const now = 1_790_000_000;
+  const at = (id: string, seconds: number, extra: object = {}) =>
+    status(id, 0, { created_timestamp: now - seconds, ...extra });
+  const pages = [
+    { results: [at('9', 100), at('8', 5000)], cursor: { bottom: 'two' } },
+    {
+      results: [
+        at('5', 9000, { author: { screen_name: 'ann' }, reposted_by: { screen_name: 'daily' } }),
+        at('4', 90_000)
+      ],
+      cursor: { bottom: 'two' }
+    }
+  ];
+  vi.mocked(getJson).mockImplementation(async (url) => pages[url.includes('cursor=two') ? 1 : 0]);
+  const first = await xPosts('daily');
+  expect(first.cursor).toBe(`${(now - 5000) * 1000}.two`);
+  const second = await xPosts('daily', 'posts', first.cursor);
+  expect(second.posts.map((post) => post.repostOfId ?? post.id)).toEqual(['5', '4']);
+  expect(second.posts[0].createdAt).toBeLessThan((now - 5000) * 1000);
+  expect(second.cursor).toBeUndefined();
+});
+
+it('hands over what the replies answer, and nothing else of other people', async () => {
+  vi.mocked(getJson).mockResolvedValue({
+    results: [
+      status('1', 10, { author: { screen_name: 'ann' } }),
+      status('3', 30, { replying_to: { screen_name: 'ann', status: '1' } }),
+      status('2', 20, { author: { screen_name: 'bob' } })
+    ],
+    cursor: { bottom: 'more' }
+  });
+  const { posts, parents } = await xPosts('daily', 'replies');
+  expect(posts.map((post) => post.id)).toEqual(['3']);
+  expect(parents?.map((post) => post.id)).toEqual(['1']);
+});
+
+it('asks again for an older page when the source is busy', async () => {
+  vi.useFakeTimers();
+  vi.mocked(getJson)
+    .mockRejectedValueOnce(new MirrorError('status', 'answered 404', 404))
+    .mockResolvedValue({ results: [status('1', 10)], cursor: null });
+  const page = xPosts('daily', 'posts', '1797378194000.two');
+  await vi.runAllTimersAsync();
+  expect((await page).posts).toHaveLength(1);
+  vi.useRealTimers();
 });
