@@ -6,12 +6,14 @@ const LABEL: Partial<Record<Provenance, { short: string; long: string }>> = {
     short: 'SIM',
     long: 'Simulated by Claude. This real person or organisation did not write it.'
   },
-  mirrored: { short: 'REAL', long: 'Mirrored unaltered from the real platform.' }
+  mirrored: { short: 'REAL', long: 'Mirrored unaltered from the real platform.' },
+  fictional: { short: 'INVENTED', long: 'Invented person. Exists only in this world.' }
 };
 
 /**
  * Marks words attributed to real identities. Required next to every author name whose content is `simulated`; the only
- * thing standing between a game and a fake quote when somebody screenshots it.
+ * thing standing between a game and a fake quote when somebody screenshots it. `verbose` spells it out, on profiles and
+ * detail pages, and there it also tells mirrored and invented people apart.
  */
 export function SimMark({
   provenance,
@@ -23,7 +25,7 @@ export function SimMark({
   className?: string;
 }): React.JSX.Element | null {
   const label = LABEL[provenance];
-  if (!label || (provenance === 'mirrored' && !verbose)) return null;
+  if (!label || (provenance !== 'simulated' && !verbose)) return null;
   return (
     <span
       title={label.long}

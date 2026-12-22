@@ -68,6 +68,25 @@ const recall = (source: string, handle: string, profile: MirrorXProfile | null |
   return profile ?? heard.get(key);
 };
 
+const expanded = new Lru<string>(1000);
+
+/** X shows where a t.co link leads, not the t.co link. Only some sources say it, so ask for the ones left in a bio. */
+export async function expandLinks(text: string): Promise<string> {
+  const links = [...new Set(text.match(/https?:\/\/t\.co\/\w+/g))].slice(0, 4);
+  const targets = await Promise.all(
+    links.map(async (link) => {
+      const known = expanded.get(link);
+      if (known) return [link, known] as const;
+      const answer = await within(settled(request(link, { redirects: 0, timeoutMs: 3000 })), 1500);
+      const target = answer?.value?.headers.location;
+      if (!target || !/^https?:\/\//.test(target)) return [link, link] as const;
+      expanded.set(link, target, 7 * 86_400_000);
+      return [link, target] as const;
+    })
+  );
+  return targets.reduce((out, [link, target]) => out.replaceAll(link, () => target), text);
+}
+
 async function embedProfile(handle: string): Promise<MirrorXProfile | null> {
   const fx = settled(fxProfile(handle));
   const vx = settled(
@@ -92,11 +111,12 @@ async function embedProfile(handle: string): Promise<MirrorXProfile | null> {
     throw fromFx.error ?? fromVx.error ?? new MirrorError('unreachable', 'No profile source answered');
   // Quoted and reposted posts make a timeline readable: get the newest few, but never make the player wait for them.
   const parts = new Map<string, MirrorXPost>();
-  const [metas] = await Promise.all([
+  const [metas, bio] = await Promise.all([
     linkMetas(
       profile.latest.flatMap((post) => (post.card && !post.card.title ? post.card.url : [])).slice(0, 10),
       2000
     ),
+    expandLinks(profile.bio),
     within(
       Promise.all(
         missingParts(profile.latest)
@@ -114,7 +134,7 @@ async function embedProfile(handle: string): Promise<MirrorXProfile | null> {
       ? { ...post, card: { ...post.card, ...metas.get(post.card.url), imageUrl: post.card.imageUrl } }
       : post
   );
-  return { ...profile, latest: fillParts(latest, new Map(parts)) };
+  return { ...profile, bio, latest: fillParts(latest, new Map(parts)) };
 }
 
 /** Official API first when the player has a token; the public embed sources otherwise and as a fallback. */
