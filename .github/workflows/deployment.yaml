@@ -1,4 +1,4 @@
-name: Deploy 🚀
+name: Checks 🚀
 
 on:
   push:
@@ -7,42 +7,35 @@ on:
     branches: ['main']
 
 jobs:
-  prettier:
-    name: 🧪 Prettier
+  checks:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 🧪 Prettier
+            run: npm run format
+          - name: ✅ ESLint
+            run: npm run lint
+          - name: 🔷 Types
+            run: npm run typecheck
+          - name: 🔬 Tests
+            run: npm test
+          - name: 📦 Build
+            run: npm run build
     steps:
       - name: ⬇️ Checkout repo
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
+
+      - name: 🟢 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
 
       - name: 📥 Download deps
         run: npm ci
 
-      - name: 🔍 Format
-        run: npm run format
-
-  eslint:
-    name: ✅ ESLint
-    runs-on: ubuntu-latest
-    steps:
-      - name: ⬇️ Checkout repo
-        uses: actions/checkout@v3
-
-      - name: 📥 Download deps
-        run: npm ci
-
-      - name: 🪄 Lint
-        run: npm run lint
-
-  jest:
-    name: 🃏 Jest
-    runs-on: ubuntu-latest
-    steps:
-      - name: ⬇️ Checkout repo
-        uses: actions/checkout@v3
-
-      - name: 📥 Download deps
-        run: npm ci
-
-      # ! uncomment this after you add test
-      # - name: 🔬 Test
-      # run: npm run test:ci
+      - name: 🏃 Run
+        run: ${{ matrix.run }}

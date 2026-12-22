@@ -14,7 +14,9 @@ import people from './people/module';
 import runtime from './runtime/module';
 import settings from './settings/module';
 import shopping from './shopping/module';
+import spheron from './spheron/module';
 import stripe from './stripe/module';
+import termux from './termux/module';
 import web from './web/module';
 import x from './x/module';
 import type { ModuleDef } from '@/contracts/module';
@@ -29,6 +31,8 @@ export const MODULES: ModuleDef[] = [
   google,
   chrome,
   discord,
+  spheron,
+  termux,
   huggingface,
   notebooks,
   code,

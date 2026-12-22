@@ -21,6 +21,34 @@ called straight from the browser; the key never reaches our server.
    the code by SMS. No "tap to train" shortcuts, no game UI, no coins, no level-ups.
 5. **Always distinguishable.** Provenance is tracked and shown (see "Honesty").
 
+## The journey that matters most
+
+In the player's words: open Spheron or some other application, rent a GPU, go to Termux, connect to it, train, and have
+it take as long as it really takes, with real code. Every part of this path has to hold. Where a brief says something
+else, this section wins.
+
+1. **Spheron** (`src/modules/spheron`; RunPod and Vast.ai work the same way): sign up, add credits by card, add an SSH key
+   in the settings, pick one of the live offers, region, operating system and key, deploy, wait for the machine, copy the
+   `ssh` command.
+2. **Termux** (`src/modules/termux`, app id `terminal`) is the terminal of the phone, and the only terminal app. It opens
+   a local shell: `pkg install openssh`, `ssh-keygen -t ed25519`, `cat ~/.ssh/id_ed25519.pub`, `ssh user@ip`. A machine
+   accepts only the keys it was deployed with; anyone else gets `Permission denied (publickey).`
+3. **On the machine** the player's own files run, unmodified, in a real Python interpreter: `git clone`, `nano train.py`,
+   `python train.py`. Change a line and the outcome changes. Never a canned log, never a button that writes the code.
+4. **Time is the GPU's time.** An iteration takes what this model, batch size and precision take on the rented GPU. It is
+   never sped up for convenience. Where a model is too big for a browser to
+   really compute, the README says so; it is never passed off as computed.
+5. **Billing runs by the second** the whole time. Running out of credits, a reclaimed spot instance or a machine in a
+   storm ends the session the way it does in reality.
+
+VS Code and other tools that need a terminal use the shared pane `src/ui/terminal.tsx` (built with Termux).
+
+### Not available: the `ml` and `inference` services
+
+Nothing provides them. Their builder was stopped by an automatic safety check and the decision about it is open. Until
+then use `tryService()`, tell the player honestly in the interface what cannot be done, and do not write a replacement for
+them (background training jobs, model scores, API demand and revenue) inside another module.
+
 ## Map
 
 | Path                | What                                                                                                                                                                                           |
@@ -202,11 +230,12 @@ Other modules rely on these routes; keep them stable. `openApp(id, path)` or `op
 | `discord`                                              | `discord.com`                                                                 | `/channels/<serverId>/<channelId>`, `/channels/@me/<dmId>`, `/channels/@me/actor/<actorId>`, `/invite/<code>`                                                                                                            |
 | `linkedin`                                             | `linkedin.com`                                                                | `/feed`, `/in/<slug>`, `/company/<slug>`, `/jobs`, `/messaging/<threadId>`                                                                                                                                               |
 | `huggingface`                                          | `huggingface.co`                                                              | `/<owner>/<repo>`, `/datasets/<id>`, `/spaces/<id>`, `/new`, `/settings/tokens`, `/models?…`                                                                                                                             |
+| `spheron`                                              | `spheron.network`, `app.spheron.ai`                                           | `/`, `/deploy`, `/instances`, `/instances/<machineId>`, `/billing`, `/settings/ssh-keys`                                                                                                                                 |
 | `runpod`                                               | `runpod.io`, `console.runpod.io`                                              | `/`, `/deploy`, `/pods`, `/pods/<machineId>`, `/serverless`, `/serverless/<endpointId>`, `/billing`                                                                                                                      |
 | `datacenter`                                           | none                                                                          | `/`, `/site/<id>`, `/machine/<id>`                                                                                                                                                                                       |
 | `colab`                                                | `colab.research.google.com`                                                   | `/`, `/notebook/<vfs path>`, `/new`                                                                                                                                                                                      |
 | `wandb`                                                | `wandb.ai`                                                                    | `/`, `/runs/<jobId>`                                                                                                                                                                                                     |
-| `terminal`                                             | none                                                                          | `/?machine=<machineId>`                                                                                                                                                                                                  |
+| `terminal` (Termux)                                    | none                                                                          | `/` (the phone), `/?machine=<machineId>`                                                                                                                                                                                 |
 | `vscode`                                               | `vscode.dev`                                                                  | `/?volume=<vfs volume>&open=<path>&machine=<machineId>`                                                                                                                                                                  |
 | `github`                                               | `github.com`                                                                  | `/<owner>/<repo>`, `/new`                                                                                                                                                                                                |
 | `vercel`                                               | `vercel.com`, `*.vercel.app` (deployments)                                    | `/`, `/new?volume=`, `/project/<id>`, `/project/<id>/domains`                                                                                                                                                            |
