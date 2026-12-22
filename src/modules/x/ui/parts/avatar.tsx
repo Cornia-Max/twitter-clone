@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type SyntheticEvent } from 'react';
 import cn from 'clsx';
 import { useMediaUrl } from '@/ui/media';
 import { SimMark } from '@/ui/sim-mark';
@@ -156,17 +156,22 @@ function AffiliationBadge({
       style={{ width: size, height: size }}
     />
   );
+  const open = (event: SyntheticEvent): void => {
+    event.stopPropagation();
+    event.preventDefault();
+    if (handle) navigate(to.profile(handle));
+  };
+  // Names are often buttons themselves, and a button cannot hold another one.
   return handle ? (
-    <button
-      type='button'
-      className='shrink-0'
-      onClick={(event) => {
-        event.stopPropagation();
-        navigate(to.profile(handle));
-      }}
+    <span
+      role='link'
+      tabIndex={0}
+      className='shrink-0 cursor-pointer'
+      onClick={open}
+      onKeyDown={(event) => event.key === 'Enter' && open(event)}
     >
       {image}
-    </button>
+    </span>
   ) : (
     <span className='shrink-0'>{image}</span>
   );

@@ -19,7 +19,13 @@ export interface Standing {
   verified: boolean;
   /** 0..1, how much people talk about the player already. */
   buzz: number;
+  /** What a subscription does for reach; without it the checkmark alone counts. */
+  boost?: number;
+  /** Protected posts: only followers ever see them. */
+  closed?: boolean;
 }
+
+const liftOf = ({ boost, verified }: Standing): number => boost ?? (verified ? 1.6 : 1);
 
 /** Where a reply is read: under somebody else's post. */
 export interface Stage {
@@ -63,11 +69,15 @@ export function impactOf(input: {
   const appeal = clamp(0.45 * j.quality + 0.55 * j.hook, 0, 1) * honest;
 
   const followers = standing.followers * r.float(0.06, 0.16) * (0.4 + 0.6 * appeal);
-  const strangers = stage
-    ? Math.min(stage.parentViews * 0.0012, 6000) * (0.2 + 2 * appeal) + 6
-    : 14 + 30 * appeal;
-  const boost = (standing.verified ? 1.6 : 1) * (1 + standing.buzz);
-  const escape = 1 + 13 * appeal ** 4 * (1 + 1.2 * j.controversy) * luck ** 1.12 * (stage ? 0.35 : 1);
+  const strangers = standing.closed
+    ? 0
+    : stage
+      ? Math.min(stage.parentViews * 0.0012, 6000) * (0.2 + 2 * appeal) + 6
+      : 14 + 30 * appeal;
+  const boost = liftOf(standing) * (1 + standing.buzz);
+  const escape = standing.closed
+    ? 1
+    : 1 + 13 * appeal ** 4 * (1 + 1.2 * j.controversy) * luck ** 1.12 * (stage ? 0.35 : 1);
   const views = Math.min(
     9e7,
     Math.round((followers * (stage ? 0.35 : 1) + strangers * boost * Math.sqrt(luck)) * escape)
@@ -108,7 +118,7 @@ export function plainViews(seed: string, standing: Standing, stage?: Stage): num
   const r = rng(`plain:${seed}`);
   return Math.round(
     standing.followers * r.float(0.03, 0.07) +
-      (stage ? r.float(2, 9) : r.float(4, 16)) * (standing.verified ? 1.6 : 1)
+      (standing.closed ? 0 : (stage ? r.float(2, 9) : r.float(4, 16)) * liftOf(standing))
   );
 }
 

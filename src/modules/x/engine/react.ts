@@ -25,6 +25,7 @@ import {
   storedPost,
   writtenPost
 } from './posts';
+import { circleOf } from './circles';
 import { addPulse, pulseWeight, standingOf } from './reputation';
 import { isMine, relationsOf } from './state';
 import type { Actor, TranscriptLine } from '@/contracts/actors';
@@ -55,7 +56,11 @@ export function readersOf(post: StoredPost): number {
 }
 function stageOf(post: StoredPost): Stage | undefined {
   const parent = storedPost(post.replyToId);
-  if (!post.replyToId) return undefined;
+  // A community reads its own posts far more closely than strangers read replies.
+  if (!post.replyToId) {
+    const circle = circleOf(post.communityId);
+    return circle && { parentViews: circle.size * 40 };
+  }
   const root = storedPost(post.rootId);
   return {
     parentViews: Math.max(
@@ -138,14 +143,23 @@ async function judge(postId: Id, at: Ms): Promise<void> {
     if (post.whoCanReply === 'verified') return account.verified !== 'none';
     return mentionsIn(post.text).includes(account.handle.toLowerCase());
   };
-  const cast = pickCast({
-    text: [quoted?.text, ...above.slice(-2).map((p) => p.text), post.text, post.article?.title].join(' '),
-    count: 20,
-    include: [...addressed, ...inThread, ...fans].filter(invented),
-    exclude: Object.keys(own.blocked),
-    preferFamiliar: true,
-    random: chaos
-  }).slice(0, 22);
+  // What is protected or said in a community is only read there.
+  const circle = author.protected ? Object.keys(own.followers) : circleOf(post.communityId)?.ids;
+  const cast = (
+    circle
+      ? circle.map(personOf).filter((a): a is Actor => !!a?.simulatable)
+      : pickCast({
+          text: [quoted?.text, ...above.slice(-2).map((p) => p.text), post.text, post.article?.title].join(
+            ' '
+          ),
+          count: 20,
+          include: [...addressed, ...inThread, ...fans].filter(invented),
+          exclude: Object.keys(own.blocked),
+          preferFamiliar: true,
+          random: chaos
+        })
+  ).slice(0, 22);
+  if (!cast.length) return patchPost(post.id, (p) => void (p.judgedAt = at));
   const people = new Map(cast.map((actor) => [accountOfActor(actor).handle, actor]));
   const handles = [...people.keys()] as [string, ...string[]];
   const who = z.enum(handles);
@@ -188,7 +202,7 @@ async function judge(postId: Id, at: Ms): Promise<void> {
     .filter((p) => p.id !== post.id && !p.repostOfId)
     .slice(0, 5)
     .map((p) => `- ${postLine(p, { numbers: true, limit: 160 })}`);
-  const situation = stage
+  const situation = post.replyToId
     ? `It is a reply. The conversation above it:\n${above.map((p, i) => `${i + 1}. ${postLine(p, { limit: 400, numbers: i === 0 })}`).join('\n')}`
     : 'It is a post of its own.';
   const prompt = `${worldBrief()}

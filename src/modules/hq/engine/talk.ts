@@ -1,0 +1,833 @@
+import { z } from 'zod';
+import { brain, brainAvailable, BrainError } from '@/brain';
+import { oneLine } from '@/brain/quote';
+import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
+import { newId } from '@/kernel/ids';
+import { clamp } from '@/kernel/rng';
+import { onTask, schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
+import { actorCard, converse, getActor, noteAbout, rememberActor } from '@/world/actors';
+import { worldBrief } from '@/world/brief';
+import { currentCompany } from '@/world/company';
+import { enact } from '@/world/deeds';
+import { publishHeadline } from '@/world/headlines';
+import { recall, record } from '@/world/journal';
+import { setHolding } from '@/world/holdings';
+import { usd } from '@/world/money';
+import { playerName } from '@/world/player';
+import { affect, book, cashOf, changeHeads, numbersLine } from './books';
+import { leaves } from './opening';
+import { tell } from './tell';
+import {
+  holdingFor,
+  activePeople,
+  boss,
+  daysAgo,
+  edit,
+  editThread,
+  employeeOf,
+  getFirm,
+  getThread,
+  nameOf,
+  openThread,
+  peopleOf,
+  personThread,
+  put,
+  runs,
+  staff,
+  talks
+} from './state';
+import type { Ability, PlannedAction } from '@/contracts/actors';
+import type { Effect } from '@/contracts/hq';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Firm, Person, Thread } from './state';
+
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    /** Somebody reads what the owner wrote. */
+    'hq.read': { threadId: Id };
+    /** Their answer arrives, and what they decided takes effect. */
+    'hq.answer': { threadId: Id; from: Id; messages: string[]; actions: PlannedAction[] };
+    /** A new order looks for whoever is responsible. */
+    'hq.assign': { threadId: Id };
+    /** The work on an order is over. */
+    'hq.finish': { threadId: Id };
+  }
+}
+
+/* ------------------------------------------------------ prompts --------------------------------------------------- */
+
+/** The company from the inside, for its own people. */
+export function insideOf(firm: Firm): string {
+  const running = Object.values(talks.get().byId)
+    .filter((t) => t.firmId === firm.id && t.order?.stage === 'running')
+    .map((t) => `${t.title} (${nameOf(t.withId)})`)
+    .slice(0, 6);
+  const lately = firm.log
+    .filter(({ sensitive }) => !sensitive)
+    .slice(0, 6)
+    .map((l) => `${daysAgo(l.at)}: ${l.what}`);
+  return [
+    `${firm.name}${firm.domain ? ` (${firm.domain})` : ''}: ${firm.about.description}`,
+    firm.kind === 'held' &&
+      `${playerName()} took the company over ${daysAgo(firm.since)} and decides there now. Everybody knows that.`,
+    `Known inside: ${numbersLine(firm)}`,
+    firm.budgets.length > 0 &&
+      `Budgets a month: ${firm.budgets.map((b) => `${b.name} ${usd(b.cents)}`).join(', ')}.`,
+    running.length > 0 && `Being worked on: ${running.join('; ')}.`,
+    lately.length > 0 && `Lately: ${lately.join(' / ')}`
+  ]
+    .filter(Boolean)
+    .map((line) => oneLine(line as string))
+    .join('\n');
+}
+
+export function personLine(p: Person): string {
+  return oneLine(
+    [
+      `${nameOf(p.id)}, ${p.title}, ${p.department}, here since ${new Date(p.since).getFullYear()}`,
+      p.salaryCents > 0 && `${usd(p.salaryCents, { compact: true })} a year`,
+      p.managerId && `reports to ${nameOf(p.managerId)}`,
+      p.stance && `about the owner: ${p.stance}`
+    ]
+      .filter(Boolean)
+      .join('; ')
+  );
+}
+
+function situation(firm: Firm, person: Person | undefined, thread: Thread): string {
+  const { order } = thread;
+  return [
+    'This is the internal chat of the company. Messages are short. People here are paid to answer, but they answer like colleagues with a job of their own, not like assistants: late at night they may be asleep, they ask back when an order is vague, they say what it costs and takes, they object when they think it is wrong, and they can refuse.',
+    `<company>\n${insideOf(firm)}\n</company>`,
+    person && `You are ${personLine(person)}.`,
+    person?.secret &&
+      `What only you know: ${person.secret} You do not bring it up unless you have a reason to.`,
+    order &&
+      `The owner's order: "${oneLine(order.text)}". You are responsible for it.${
+        order.plan
+          ? ` Your plan on the table: ${order.plan.text} (${usd(order.plan.cents)}, ${order.plan.days} days). Only the owner can approve it, with the button under it.`
+          : ''
+      }${order.stage === 'running' ? ` Work on it is going on and will be done around ${new Date(order.dueAt ?? 0).toDateString()}.` : ''}${order.result ? ` It is finished: ${order.result}` : ''}`
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/* ------------------------------------------------------ abilities -------------------------------------------------- */
+
+const readPlan = (text = ''): { days: number; text: string } | null => {
+  const match = /^\s*(\d+(?:\.\d+)?)\s*days?\s*[:.,-]\s*([\s\S]{8,})$/i.exec(text);
+  return match ? { days: clamp(Number(match[1]), 0.1, 540), text: match[2].trim() } : null;
+};
+
+/** What somebody who works there can do while the owner talks to them. */
+export function workAbilities(firm: Firm, thread: Thread, at?: Ms): Ability[] {
+  const person = activePeople(firm).find(({ id }) => id === thread.withId);
+  if (!person || !runs(firm.id)) return [];
+  const { order } = thread;
+  const mayPlan = !order || order.stage === 'talking' || order.stage === 'proposed';
+  const plan: Ability = {
+    id: 'propose_plan',
+    what: `put work the owner wants on the table with a price and a date, once it is clear what is wanted. text has to start with the working days it takes: "12 days: what exactly will be done, by whom, and what could go wrong". amount: everything it costs in dollars, honestly, 0 when it is only their own time. ${
+      cashOf(firm) !== null ? `The company has ${usd(cashOf(firm) ?? 0, { compact: true })}.` : ''
+    } The owner then approves it or not.`,
+    allow: ({ text, amount }) =>
+      !readPlan(text)
+        ? 'text has to start with the days it takes: "5 days: ..."'
+        : (amount ?? 0) < 0
+          ? 'a cost cannot be negative'
+          : true,
+    run: ({ text, amount }) => {
+      const parsed = readPlan(text)!;
+      const target = order ? thread : orderFrom(firm, person, thread, parsed.text, at);
+      propose(target.id, { ...parsed, cents: Math.round((amount ?? 0) * 100) }, at);
+      return `${nameOf(person.id)} put a plan on the table: ${parsed.text}`;
+    }
+  };
+  const refuse: Ability = {
+    id: 'refuse_order',
+    what: 'refuse to do it for good and say so. For what is illegal, against their conscience or plain harmful to the company, not for work they would rather not do. text: the reason in one sentence',
+    allow: ({ text }) => (text ? true : 'a refusal needs a reason'),
+    run: ({ text = '' }) => {
+      refused(thread.id, text);
+      noteWork(
+        firm,
+        `${nameOf(person.id)} refused an order of the owner ("${order?.text.slice(0, 80)}"): ${text}`,
+        [person.id]
+      );
+      return `${nameOf(person.id)} refused: ${text}`;
+    }
+  };
+  return [...(mayPlan ? [plan] : []), ...(order && mayPlan ? [refuse] : [])];
+}
+
+function noteWork(firm: Firm, text: string, who: Id[] = [], weight = 0.25, at?: Ms): void {
+  record({ text: `${firm.name}: ${text}`, who: [firm.id, ...who], weight, mine: true, at });
+}
+
+/** Work agreed on in a chat gets a page of its own. */
+function orderFrom(firm: Firm, person: Person, chat: Thread, text: string, at?: Ms): Thread {
+  const wanted = chat.messages.findLast(({ from }) => from === 'player')?.text ?? text;
+  const thread = openThread({
+    firmId: firm.id,
+    kind: 'order',
+    withId: person.id,
+    title: titleOf(wanted),
+    at,
+    order: { text: wanted, stage: 'talking' }
+  });
+  put(chat.id, 'note', `${nameOf(person.id)} opened a request: ${thread.title}`, at);
+  put(thread.id, 'player', wanted, at);
+  return thread;
+}
+
+export const titleOf = (text: string): string => {
+  const first = text
+    .trim()
+    .split(/(?<=[.!?])\s|\n/)[0]
+    .replace(/[.!]$/, '');
+  return first.length > 72 ? `${first.slice(0, 70).trimEnd()}…` : first;
+};
+
+function propose(
+  threadId: Id,
+  plan: { days: number; text: string; cents: number },
+  at: Ms = clock.now()
+): void {
+  const t = editThread(threadId, (d) => {
+    if (d.order) Object.assign(d.order, { stage: 'proposed', plan: { ...plan, at } });
+  });
+  const firm = t && getFirm(t.firmId);
+  if (firm)
+    tell(firm, {
+      title: nameOf(t.withId),
+      body: `Plan for "${t.title}": ${usd(plan.cents)}, ${plan.days} days. Waiting for your approval.`,
+      path: `/requests/${t.id}`,
+      at
+    });
+}
+
+/* ------------------------------------------------------ chatting --------------------------------------------------- */
+
+/** The owner writes. The answer comes when the other side gets to it. */
+export function say(threadId: Id, text: string): void {
+  const thread = getThread(threadId);
+  const words = text.trim();
+  if (!thread || !words || !runs(thread.firmId)) return;
+  put(threadId, 'player', words);
+  schedule('hq.read', { threadId }, { in: 1.5 * SECOND, key: `hq.read:${threadId}` });
+}
+
+/** For chats from outside: who they are and what they want. Filled in by whoever opened the thread. */
+type Outside = (thread: Thread) => { situation: string; channel: 'x_dm' | 'email'; abilities?: Ability[] };
+const outside = new Map<Thread['kind'], Outside>();
+export const answersFor = (kind: Thread['kind'], how: Outside): void => void outside.set(kind, how);
+
+async function read(threadId: Id): Promise<void | { retryIn: Ms }> {
+  const thread = getThread(threadId);
+  const firm = thread && getFirm(thread.firmId);
+  const last = thread?.messages.findLast(({ from }) => from !== 'note');
+  if (!thread || !firm || last?.from !== 'player' || !runs(firm.id)) return;
+  const person = peopleOf(firm).find(({ id }) => id === thread.withId);
+  if (person?.status === 'left') {
+    editThread(threadId, (t) => void delete t.typingUntil);
+    return;
+  }
+  if (!brainAvailable('react')) {
+    editThread(threadId, (t) => void (t.waiting = 'Nobody can answer without Claude. The message is kept.'));
+    return { retryIn: 10 * MINUTE };
+  }
+  const there = outside.get(thread.kind)?.(thread);
+  editThread(threadId, (t) => {
+    delete t.waiting;
+    t.typingUntil = clock.now() + MINUTE;
+  });
+  try {
+    const answer = await converse({
+      actorId: thread.withId,
+      channel: there?.channel ?? 'sms',
+      transcript: thread.messages
+        .filter(({ from }) => from !== 'note')
+        .map((m) => ({
+          from: m.from === 'player' ? 'player' : m.from === thread.withId ? 'actor' : 'other',
+          name: there && m.from === 'player' ? `${firm.name} (written by ${playerName()})` : undefined,
+          text: m.text,
+          at: m.at
+        })),
+      situation: there?.situation ?? situation(firm, person, thread),
+      abilities: there ? there.abilities : workAbilities(firm, thread)
+    });
+    editThread(threadId, (t) => void delete t.typingUntil);
+    if (!answer.messages.length && !answer.actions?.length) return;
+    schedule(
+      'hq.answer',
+      { threadId, from: thread.withId, messages: answer.messages, actions: answer.actions ?? [] },
+      // Colleagues at their desks answer within minutes, whatever they would do with a stranger's mail.
+      { in: there ? answer.delayMs : Math.min(answer.delayMs, 25 * MINUTE), key: `hq.answer:${threadId}` }
+    );
+  } catch (error) {
+    const kind = error instanceof BrainError ? error.problem : 'bad_output';
+    editThread(threadId, (t) => {
+      delete t.typingUntil;
+      if (kind !== 'bad_output' && kind !== 'refused') t.waiting = 'Not delivered yet. Trying again.';
+    });
+    if (kind !== 'bad_output' && kind !== 'refused') return { retryIn: 5 * MINUTE };
+  }
+}
+
+async function deliver(
+  threadId: Id,
+  from: Id,
+  messages: string[],
+  actions: PlannedAction[],
+  at: Ms
+): Promise<void> {
+  for (const [i, text] of messages.entries()) put(threadId, from, text, at + i * SECOND);
+  const thread = getThread(threadId);
+  const firm = thread && getFirm(thread.firmId);
+  if (!thread || !firm) return;
+  const abilities = outside.get(thread.kind)?.(thread).abilities ?? workAbilities(firm, thread, at);
+  for (const { abilityId, args } of actions) {
+    const ability = abilities.find(({ id }) => id === abilityId);
+    if (ability && (ability.allow?.(args) ?? true) === true) await ability.run(args);
+  }
+  if (messages.length) announceMessage(firm, getThread(threadId) ?? thread, messages[0], at);
+}
+
+export const threadPath = (t: Thread): string =>
+  t.kind === 'order'
+    ? `/requests/${t.id}`
+    : t.kind === 'person'
+      ? `/people/${t.withId}`
+      : t.kind === 'contact'
+        ? `/social/messages/${t.id}`
+        : `/accounts/${t.accountId}`;
+
+export const announceMessage = (firm: Firm, thread: Thread, text: string, at?: Ms): void =>
+  tell(firm, { title: nameOf(thread.withId), body: text, path: threadPath(thread), at });
+
+/** Somebody inside writes to the owner by themselves. */
+export function writeToOwner(firm: Firm, actorId: Id, text: string, at: Ms = clock.now()): void {
+  const thread = personThread(firm, actorId);
+  put(thread.id, actorId, text, at);
+  announceMessage(firm, thread, text, at);
+}
+
+/* ------------------------------------------------------- orders ---------------------------------------------------- */
+
+/** The owner wants something done. Whoever is responsible answers for it. */
+export function giveOrder(
+  firmId: Id,
+  text: string,
+  options: { to?: Id; roadmapId?: Id; forCompanyId?: Id; title?: string } = {}
+): Thread | null {
+  const firm = getFirm(firmId);
+  const words = text.trim();
+  if (!firm || words.length < 4 || !runs(firmId)) return null;
+  const thread = openThread({
+    firmId,
+    kind: 'order',
+    withId: options.to ?? '',
+    title: options.title ?? titleOf(words),
+    order: {
+      text: words,
+      stage: 'talking',
+      ...(options.roadmapId && { roadmapId: options.roadmapId }),
+      ...(options.forCompanyId && { forCompanyId: options.forCompanyId })
+    }
+  });
+  put(thread.id, 'player', words);
+  edit(firmId, (f) => {
+    f.log.unshift({
+      id: newId('log'),
+      at: clock.now(),
+      by: playerName(),
+      what: `Asked for: ${thread.title}`
+    });
+    const item = f.roadmap.find(({ id }) => id === options.roadmapId);
+    if (item) Object.assign(item, { stage: 'planned', threadId: thread.id });
+  });
+  schedule('hq.assign', { threadId: thread.id }, { in: 2 * SECOND, key: `hq.assign:${thread.id}` });
+  return getThread(thread.id) ?? thread;
+}
+
+/** Nobody answered: asks the house once more. */
+export const askAgain = (threadId: Id): void => {
+  editThread(threadId, (t) => void delete t.waiting);
+  schedule('hq.assign', { threadId }, { in: SECOND, key: `hq.assign:${threadId}` });
+};
+
+const ASSIGN = `The owner of a company wrote what they want done. You decide whose job that is among the people listed, and write what that person answers in the company's chat.
+Pick by who would really be responsible, not by who sounds nicest. If it is several people's job, the one who would have to answer for it.
+The answer is theirs: one to three short messages in their own way of writing. They judge the order like somebody who has to carry it out and live with it. Vague orders get a question back. Bad ideas get an objection. Good ones may still be too expensive, too early or not their priority. They never simply cheer.
+plan: only when it is clear enough to say what will be done, what it costs and how long it takes. costUsd is everything the company pays for it at real prices for a company of this size; 0 when it is only the time of people who are paid anyway. days are working days in reality: a changed text takes a day, a campaign two or three weeks, a new product months. Small things that need no money and no decision can be planned at 0 and one day.
+refuses: true only when they would really not do it: illegal, against their conscience, or clearly ruinous. Then the messages say so.`;
+
+async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
+  const thread = getThread(threadId);
+  const firm = thread && getFirm(thread.firmId);
+  if (!thread?.order || !firm || !runs(firm.id)) return;
+  const team = activePeople(firm);
+  if (!team.length) {
+    editThread(
+      threadId,
+      (t) => void (t.waiting = 'Nobody works here who could do this. Hire somebody first.')
+    );
+    return;
+  }
+  // A direct order goes to its addressee like any other message.
+  if (thread.withId) return read(threadId);
+  if (!brainAvailable('react')) {
+    editThread(threadId, (t) => void (t.waiting = 'Nobody can answer without Claude. The request is kept.'));
+    return { retryIn: 10 * MINUTE };
+  }
+  editThread(threadId, (t) => void delete t.waiting);
+  const refs = team.map((_, i) => `s${i + 1}`);
+  const answer = await brain.json({
+    task: 'hq.assign',
+    lane: 'react',
+    system: ASSIGN,
+    prompt: [
+      worldBrief({ news: 3 }),
+      `<company>\n${insideOf(firm)}\n</company>`,
+      `<staff>\n${team
+        .map((p, i) => {
+          const actor = getActor(p.id);
+          return `${refs[i]}: ${personLine(p)}; mood ${Math.round(p.mood * 100)}/100; writes: ${oneLine(actor?.voice ?? '')}`;
+        })
+        .join('\n')}\n</staff>`,
+      thread.order.forCompanyId &&
+        `What they do is for another company of the owner: ${currentCompany()?.name ?? 'their start-up'}.`,
+      `<order from="${playerName()}">\n${oneLine(thread.order.text).slice(0, 2000)}\n</order>`
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    schema: z.object({
+      who: z.enum(refs as [string, ...string[]]),
+      messages: z.array(z.string()).describe('1 to 3'),
+      refuses: z.boolean(),
+      plan: z
+        .object({
+          what: z
+            .string()
+            .describe('what exactly will be done and by whom, and what could go wrong; under 60 words'),
+          costUsd: z.number(),
+          days: z.number()
+        })
+        .nullable()
+    })
+  });
+  const person = team[refs.indexOf(answer.who)];
+  if (!person) return { retryIn: MINUTE };
+  editThread(threadId, (t) => void (t.withId = person.id));
+  for (const [i, text] of answer.messages.slice(0, 3).entries())
+    if (text.trim()) put(threadId, person.id, text.trim(), at + i * SECOND);
+  if (answer.refuses) refused(threadId, answer.messages[0]);
+  else if (answer.plan)
+    propose(threadId, {
+      text: answer.plan.what.trim(),
+      cents: Math.round(Math.max(0, answer.plan.costUsd) * 100),
+      days: clamp(answer.plan.days, 0.1, 540)
+    });
+  if (!answer.plan && answer.messages[0]) announceMessage(firm, getThread(threadId)!, answer.messages[0]);
+}
+
+/** The owner agrees to a plan. The money is set aside at once, and the work takes the time it takes. */
+export function approve(threadId: Id): { ok: true } | { ok: false; message: string } {
+  const thread = getThread(threadId);
+  const firm = thread && getFirm(thread.firmId);
+  const plan = thread?.order?.plan;
+  if (!thread?.order || !firm || !plan || thread.order.stage !== 'proposed' || !runs(firm.id))
+    return { ok: false, message: 'There is no plan to approve.' };
+  const now = clock.now();
+  if (firm.kind === 'own') {
+    const employee = employeeOf(thread.withId);
+    if (employee) tryService('workforce')?.assign(employee.id, { title: thread.title, detail: plan.text });
+  } else if (plan.cents && !book(firm.id, { cents: -plan.cents, what: thread.title, kind: 'project' }))
+    return {
+      ok: false,
+      message: `${firm.name} has ${usd(cashOf(firm) ?? 0)}. That does not cover ${usd(plan.cents)}.`
+    };
+  const dueAt = now + plan.days * 1.4 * DAY;
+  editThread(
+    threadId,
+    (t) => void Object.assign(t.order!, { stage: 'running', startedAt: now, dueAt, paidCents: plan.cents })
+  );
+  put(threadId, 'note', `${playerName()} approved ${usd(plan.cents)} and ${plan.days} days`, now);
+  noteWork(firm, `${playerName()} approved "${thread.title}" (${usd(plan.cents)}, ${plan.days} days).`, [
+    thread.withId
+  ]);
+  edit(firm.id, (f) => {
+    f.log.unshift({ id: newId('log'), at: now, by: playerName(), what: `Approved: ${thread.title}` });
+    const item = f.roadmap.find(({ id }) => id === thread.order!.roadmapId);
+    if (item) item.stage = 'building';
+    else
+      f.roadmap.unshift({
+        id: newId('item'),
+        title: thread.title,
+        detail: plan.text,
+        from: playerName(),
+        at: now,
+        stage: 'building',
+        threadId
+      });
+  });
+  schedule('hq.finish', { threadId }, { at: dueAt, key: `hq.finish:${threadId}` });
+  return { ok: true };
+}
+
+/** What nobody wants to build goes back to the wishes, where it can be asked for again. */
+function refused(threadId: Id, why: string): void {
+  editThread(threadId, (t) => {
+    if (t.order) Object.assign(t.order, { stage: 'refused', result: why });
+  });
+  edit(getThread(threadId)!.firmId, (f) => {
+    const item = f.roadmap.find((i) => i.threadId === threadId);
+    if (!item) return;
+    item.stage = 'requested';
+    delete item.threadId;
+  });
+}
+
+export function drop(threadId: Id): void {
+  const thread = getThread(threadId);
+  const firm = thread && getFirm(thread.firmId);
+  if (!thread?.order || !firm || !runs(firm.id)) return;
+  const { order } = thread;
+  const now = clock.now();
+  if (order.stage === 'running' && order.paidCents && order.startedAt && order.dueAt) {
+    // What was not spent yet comes back; what was, is gone.
+    const left = clamp((order.dueAt - now) / (order.dueAt - order.startedAt), 0, 1) * 0.8;
+    book(firm.id, {
+      cents: Math.round(order.paidCents * left),
+      what: `Stopped: ${thread.title}`,
+      kind: 'project'
+    });
+    noteAbout(thread.withId, `The owner stopped "${thread.title}" while we were working on it.`, -4);
+  }
+  editThread(threadId, (t) => void (t.order!.stage = 'dropped'));
+  put(threadId, 'note', `${playerName()} stopped this`, now);
+  edit(firm.id, (f) => {
+    const item = f.roadmap.find((i) => i.threadId === threadId);
+    if (item) item.stage = 'dropped';
+  });
+}
+
+/* ---------------------------------------------------- how it turned out ------------------------------------------- */
+
+export const EFFECTS = z
+  .array(
+    z.object({
+      on: z.enum(['revenue', 'customers', 'costs', 'growth', 'reputation', 'mood']),
+      percent: z
+        .number()
+        .describe(
+          'signed. revenue, customers, costs: change in percent. growth: points per month. reputation, mood: points of 100'
+        ),
+      days: z.number().describe('until fully felt'),
+      lasts: z.number().nullable().describe('days until half of it is gone; null when it stays'),
+      why: z.string().describe('under 14 words')
+    })
+  )
+  .describe('0 to 3, only what this really moves; most things move little');
+
+export function applyEffects(
+  firmId: Id,
+  effects: z.infer<typeof EFFECTS>,
+  at?: Ms
+): Omit<Effect, 'id' | 'at'>[] {
+  return effects.slice(0, 3).flatMap(({ on, percent, days, lasts, why }) => {
+    if (!Number.isFinite(percent) || !percent || !why.trim()) return [];
+    const effect = {
+      on,
+      by: percent / 100,
+      rampDays: clamp(days, 0, 120),
+      ...(lasts !== null && lasts > 0 && { fadeDays: clamp(lasts, 1, 720) }),
+      why
+    };
+    affect(firmId, { ...effect, at });
+    return [effect];
+  });
+}
+
+const OUTCOME = `A piece of work in a company is over. You decide how it turned out, honestly, from who did it, what it cost, how long they had, the state of the company, and plain luck. You have no interest in pleasing the owner. Much work ends up fine and unremarkable, some late, some different from what was asked, some badly, a little of it very well.
+result: what exists now that did not before, in one or two factual sentences with names, places and numbers of the work itself.
+report: what the person responsible writes to the owner in the company's chat: short, in their voice, including what went wrong or is still open. People play down their mistakes.
+deed: what the company thereby does in the outside world, as one instruction to it with every name, number and page that belongs to it: change a price, put something on its website, launch, publish, open, sponsor, hire a firm, stop selling. Null when nobody outside would notice.
+extraCostUsd: what it cost beyond the plan, negative when money was left.
+staff: people it added to or removed from the payroll, usually 0.`;
+
+/** A company under a new name is the same company everywhere. The player's own one is renamed with the state. */
+function rename(firm: Firm, name: string): void {
+  const holding = holdingFor(firm);
+  const actor = getActor(firm.id);
+  if (firm.kind === 'own' || !holding || name === firm.name) return;
+  setHolding({ ...holding, name });
+  if (actor) rememberActor({ ...actor, name });
+  edit(firm.id, (f) => void (f.name = name));
+  record({
+    text: `${firm.name} is called ${name} now.`,
+    who: [firm.id],
+    weight: 0.5,
+    public: true,
+    mine: true
+  });
+  publishHeadline({
+    title: `${firm.name} renames itself ${name}`,
+    facts: `${firm.name}, which ${playerName()} controls, goes by the name ${name} from today.`,
+    kind: 'other',
+    about: 'player',
+    actorId: firm.id,
+    importance: firm.real ? 0.5 : 0.1,
+    tags: [firm.name, name]
+  });
+}
+
+async function finish(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
+  const thread = getThread(threadId);
+  const firm = thread && getFirm(thread.firmId);
+  if (!thread?.order?.plan || thread.order.stage !== 'running' || !firm) return;
+  if (!runs(firm.id)) return;
+  if (!brainAvailable('react')) return { retryIn: 20 * MINUTE };
+  const { order } = thread;
+  const person = peopleOf(firm).find(({ id }) => id === thread.withId);
+  const actor = getActor(thread.withId);
+  const talk = thread.messages
+    .filter(({ from }) => from !== 'note')
+    .slice(-10)
+    .map((m) => `${m.from === 'player' ? playerName() : nameOf(m.from)}: ${oneLine(m.text)}`);
+  const outcome = await brain.json({
+    task: 'hq.outcome',
+    lane: 'react',
+    system: OUTCOME,
+    prompt: [
+      worldBrief({ news: 4 }),
+      `<company>\n${insideOf(firm)}\n</company>`,
+      person &&
+        actor &&
+        `<responsible>\n${personLine(person)}\nMood ${Math.round(person.mood * 100)}/100\n${actorCard(actor)}\n</responsible>`,
+      person?.status === 'left' && 'They left before it was finished; somebody else took over.',
+      `<order>\n${oneLine(order.text)}\n</order>`,
+      `<plan>\n${order.plan!.text}\nBudget ${usd(order.plan!.cents)}, ${order.plan!.days} working days, over since ${new Date(at).toDateString()}\n</plan>`,
+      `<talk>\n${talk.join('\n')}\n</talk>`,
+      order.forCompanyId && `The work was for the owner's other company, ${currentCompany()?.name}.`
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    schema: z.object({
+      result: z.string(),
+      report: z.string(),
+      deed: z.string().nullable(),
+      extraCostUsd: z.number(),
+      staff: z.number(),
+      renamedTo: z.string().nullable().describe('only when the company itself has a new name now, else null'),
+      effects: EFFECTS
+    })
+  });
+  const result = outcome.result.trim();
+  editThread(threadId, (t) => void Object.assign(t.order!, { stage: 'done', result }));
+  put(threadId, thread.withId, outcome.report.trim(), at);
+  announceMessage(firm, thread, outcome.report, at);
+  const most = Math.max(order.plan!.cents, 100_000);
+  const extra = Math.round(clamp(outcome.extraCostUsd * 100, -order.plan!.cents * 0.6, most));
+  if (extra) book(firm.id, { cents: -extra, what: `${thread.title}: final bill`, kind: 'project', at }, true);
+  if (outcome.staff) {
+    const heads = firm.business?.headcount ?? 0;
+    changeHeads(firm.id, Math.round(clamp(outcome.staff, -heads * 0.5, heads * 0.5 + 5)), thread.title, at);
+  }
+  applyEffects(firm.id, outcome.effects, at);
+  edit(firm.id, (f) => {
+    const item = f.roadmap.find((i) => i.threadId === threadId);
+    if (item) Object.assign(item, { stage: 'shipped', shippedAt: at, detail: result });
+    f.log.unshift({ id: newId('log'), at, by: nameOf(thread.withId), what: `Finished: ${thread.title}` });
+  });
+  noteWork(firm, result, [thread.withId], 0.3, at);
+  if (outcome.renamedTo?.trim()) rename(firm, outcome.renamedTo.trim().slice(0, 60));
+  // From here on it is the company that acts, with everything a company in this world can do.
+  if (outcome.deed?.trim() && getActor(companyActorId(firm)))
+    await enact(companyActorId(firm), outcome.deed.trim(), {
+      because: `${playerName()}, who owns ${firm.name}, ordered: "${oneLine(order.text).slice(0, 300)}". It is done now: ${result}`,
+      at
+    });
+}
+
+/** The mind behind the company. The player's own one gets an entry the first time it acts. */
+export const mindOf = (firm: Firm): Id => (firm.kind === 'held' ? firm.id : `co:${firm.id}`);
+export function companyActorId(firm: Firm): Id {
+  const id = mindOf(firm);
+  if (firm.kind === 'held') return id;
+  if (!getActor(id))
+    rememberActor({
+      id,
+      kind: 'org',
+      name: firm.name,
+      real: false,
+      simulatable: true,
+      handles: firm.domain ? { email: firm.domain } : {},
+      website: firm.domain && `https://${firm.domain}`,
+      bio: firm.about.description,
+      interests: [],
+      voice: 'a young company, plain and direct',
+      traits: {
+        warmth: 0.5,
+        skepticism: 0.5,
+        humor: 0.3,
+        generosity: 0.4,
+        techSavvy: 0.9,
+        temper: 0.3,
+        activity: 0.7
+      },
+      reach: 500,
+      relation: { sentiment: 80, familiarity: 90, notes: [] }
+    });
+  return id;
+}
+
+/* ------------------------------------------------------ all hands -------------------------------------------------- */
+
+const ALL_HANDS = `The owner speaks to everybody in the company. You decide how the people listed take it, each from their own interest, history and mood, and what they write in the channel afterwards.
+Most of the staff says nothing. Some thank politely and mean nothing by it, somebody asks the question everybody has, somebody makes a joke, somebody is angry. Only those who would really write something are in the answer.
+mood is how far the speech moves that person, -20 to 20 points.
+does: what somebody does because of it outside this channel, in one sentence, when they really would: hand in notice, forward it to a reporter, start organising the others, work through the night on it. Nearly always null.
+house is what it does to the mood of everybody else, -15 to 15 points. A speech without news moves nothing.`;
+
+export async function allHands(firmId: Id, text: string): Promise<{ by: Id; text: string }[]> {
+  const firm = getFirm(firmId);
+  const words = text.trim();
+  if (!firm || !words || !runs(firmId)) return [];
+  const team = activePeople(firm);
+  if (!team.length) return [];
+  const refs = team.map((_, i) => `s${i + 1}`);
+  const { reactions, house } = await brain.json({
+    task: 'hq.allhands',
+    lane: 'live',
+    system: ALL_HANDS,
+    prompt: [
+      worldBrief({ news: 3 }),
+      `<company>\n${insideOf(firm)}\n</company>`,
+      `<staff>\n${team
+        .map(
+          (p, i) =>
+            `${refs[i]}: ${personLine(p)}; mood ${Math.round(p.mood * 100)}/100; writes: ${oneLine(getActor(p.id)?.voice ?? '')}`
+        )
+        .join('\n')}\n</staff>`,
+      `<remembered>\n${recall({ actorId: firm.id, about: words, limit: 6 }).join('\n')}\n</remembered>`,
+      `<speech by="${playerName()}, owner">\n${oneLine(words).slice(0, 3000)}\n</speech>`
+    ].join('\n'),
+    schema: z.object({
+      reactions: z
+        .array(
+          z.object({
+            by: z.enum(refs as [string, ...string[]]),
+            says: z.string().nullable(),
+            mood: z.number(),
+            does: z.string().nullable()
+          })
+        )
+        .describe('3 to 8'),
+      house: z.number()
+    })
+  });
+  const now = clock.now();
+  const said: { by: Id; text: string }[] = [];
+  for (const { by, says, mood, does } of reactions.slice(0, 10)) {
+    const person = team[refs.indexOf(by)];
+    if (!person) continue;
+    shiftMood(person.id, clamp(mood, -20, 20) / 100);
+    noteAbout(person.id, `The owner told everybody: "${titleOf(words)}"`, clamp(mood, -20, 20) / 2, 1);
+    if (says?.trim()) said.push({ by: person.id, text: says.trim() });
+    if (does?.trim())
+      schedule(
+        'hq.move',
+        { actorId: person.id, firmId, what: does.trim() },
+        { in: (2 + said.length * 5) * HOUR }
+      );
+  }
+  affect(firmId, {
+    on: 'mood',
+    by: clamp(house, -15, 15) / 100,
+    rampDays: 1,
+    fadeDays: 45,
+    why: 'What the owner told everybody'
+  });
+  edit(
+    firmId,
+    (f) =>
+      void f.log.unshift({
+        id: newId('log'),
+        at: now,
+        by: playerName(),
+        what: `Wrote to everybody: ${titleOf(words)}`
+      })
+  );
+  noteWork(
+    firm,
+    `${playerName()} told the whole staff: "${oneLine(words).slice(0, 220)}"`,
+    team.map(({ id }) => id)
+  );
+  return said;
+}
+
+export function shiftMood(actorId: Id, by: number): void {
+  staff.set((s) => {
+    const p = s.byId[actorId];
+    if (p) p.mood = clamp(p.mood + by, 0, 1);
+  });
+}
+
+/* -------------------------------------------------------- start ---------------------------------------------------- */
+
+export const startTalk = (): Unsubscribe[] => [
+  onTask('hq.read', ({ threadId }) => read(threadId)),
+  onTask('hq.answer', ({ threadId, from, messages, actions }, task) =>
+    deliver(threadId, from, messages, actions, task.at)
+  ),
+  onTask('hq.assign', async ({ threadId }, task) => {
+    try {
+      return await assign(threadId, Math.max(task.at, clock.now() - MINUTE));
+    } catch (error) {
+      const again = later(error);
+      editThread(
+        threadId,
+        (t) => void (t.waiting = again ? 'Not delivered yet. Trying again.' : 'No answer came.')
+      );
+      return again;
+    }
+  }),
+  onTask('hq.finish', ({ threadId }, task) =>
+    finish(threadId, task.at).catch((error) => later(error) ?? { retryIn: 6 * HOUR })
+  ),
+  onTask('hq.move', async ({ actorId, firmId, what }, task) => {
+    const firm = getFirm(firmId);
+    const person = staff.get().byId[actorId];
+    if (!firm || !runs(firmId) || person?.status !== 'active') return;
+    if (!brainAvailable('ambient')) return { retryIn: 30 * MINUTE };
+    try {
+      await enact(actorId, what, {
+        lane: 'ambient',
+        at: task.at,
+        because: `They work at ${firm.name} as ${person.title}. ${playerName()} took the company over ${daysAgo(firm.since)}. ${person.stance}`
+      });
+    } catch (error) {
+      return later(error);
+    }
+  }),
+  onTask('hq.handover', ({ firmId, actorId }, task) => {
+    const firm = getFirm(firmId);
+    if (!firm || staff.get().byId[actorId]?.status !== 'active') return;
+    staff.set(
+      (s) =>
+        void Object.assign(s.byId[actorId], { status: 'left', leftAt: task.at, leftWhy: 'Handover done' })
+    );
+  })
+];
+
+/** Claude is away: try again. What it refuses or garbles twice is given up. */
+export function later(error: unknown): { retryIn: Ms } | void {
+  if (error instanceof BrainError && !/^(refused|bad_output)$/.test(error.problem))
+    return { retryIn: 15 * MINUTE };
+  if (!(error instanceof BrainError)) throw error;
+}
+
+export { boss, leaves };

@@ -5,7 +5,6 @@ import { secrets } from '@/world/settings';
 import { useMe, usePostingBlock } from '../../engine';
 import { Icon } from '../core/icons';
 import { useNav } from '../core/nav';
-import { to } from '../core/routes';
 import { IconButton } from '../parts/button';
 import { sendTime } from '../compose/send-time';
 
@@ -57,7 +56,7 @@ export function AccountNotice(): React.JSX.Element | null {
       <button
         type='button'
         className='mt-1 text-(--x-accent) hover:underline'
-        onClick={() => navigate(to.notifications)}
+        onClick={() => navigate('/account/access')}
       >
         See the decision and appeal
       </button>

@@ -1,4 +1,4 @@
-import { best, lookOf, subjectOf } from '../archive';
+import { american, best, grim, lookOf, subjectOf, tagsFor } from '../archive';
 import { getJson, requestOk } from './http';
 import { clip, httpsUrl, num, plain } from './text';
 import type { ArchivePicture, Typeface } from '@/contracts/mirror';
@@ -109,10 +109,51 @@ export const archiveFromNasa = (answer: {
       : [];
   });
 
-/**
- * Photographs the American government had taken from 1935 to 1944, all of them free: mills, tools, fields, streets,
- * machines, close up.
- */
+interface FlickrFeed {
+  items?: { title?: string; link?: string; media?: { m?: string }; tags?: string; description?: string }[];
+}
+interface House {
+  id: string;
+  /** What all of its pictures are. */
+  what: string;
+  credit: string;
+}
+/** Insects, wings, flowers and feathers so close that every hair shows, on black. */
+const BEE_LAB: House = {
+  id: '54563451@N08',
+  what: 'close-up photograph',
+  credit: 'photograph, public domain, USGS Native Bee Inventory and Monitoring Lab'
+};
+/** The plates of three centuries of books about animals and plants. */
+const HERITAGE: House = {
+  id: '61021753@N02',
+  what: 'plate from an old book',
+  credit: 'Biodiversity Heritage Library'
+};
+
+/** What a public institution shows on Flickr under one of these tags. The titles there are mostly numbers. */
+export const archiveFromFlickr = (answer: FlickrFeed, wanted: string[], house: House): ArchivePicture[] =>
+  (answer.items ?? []).flatMap(({ title = '', link, media, tags = '', description = '' }) => {
+    const [, file] =
+      /^(https:\/\/live\.staticflickr\.com\/\d+\/\d+_[\da-f]+)_m\.jpg$/.exec(media?.m ?? '') ?? [];
+    const named = tags.split(' ').filter((tag) => wanted.includes(tag));
+    if (!file || !named.length || grim(tags)) return [];
+    const [, width, height] = /width="(\d+)" height="(\d+)"/.exec(description) ?? [];
+    const own = /^n?\d+(?:_w\d+)?$/.test(title.trim()) ? '' : title.replace(/_(?:19|20)\d\d.*$/, '');
+    return [
+      {
+        url: `${file}_b.jpg`,
+        thumbUrl: `${file}_z.jpg`,
+        title: clip([`${named.join(', ')} (${house.what})`, plain(own)].filter(Boolean).join(': '), 120),
+        width: Math.round((num(width) * 1024) / 240),
+        height: Math.round((num(height) * 1024) / 240),
+        credit: house.credit,
+        sourceUrl: httpsUrl(link) ?? `${file}_b.jpg`
+      }
+    ];
+  });
+
+/** Photographs of the Library of Congress: titles that name the thing, and scans of any size. */
 export const archiveFromCongress = (answer: {
   results?: { title?: string; image_url?: string[]; url?: string }[];
 }): ArchivePicture[] =>
@@ -189,18 +230,30 @@ export async function archive(query: string, limit: number): Promise<ArchivePict
   const subject = subjectOf(query);
   if (!subject.length) return [];
   const about = encodeURIComponent(subject.join(' '));
+  const look = lookOf(query);
+  const tags = tagsFor(subject);
+  const flickr = (house: House): Promise<ArchivePicture[]> =>
+    getJson<FlickrFeed>(
+      `https://www.flickr.com/services/feeds/photos_public.gne?id=${encodeURIComponent(house.id)}&tags=${encodeURIComponent(tags.join(','))}&tagmode=any&format=json&nojsoncallback=1`
+    ).then((answer) => archiveFromFlickr(answer, tags, house));
+  // Takes its time, and is worth it for photographs only.
+  const congress = (collection: string): Promise<ArchivePicture[]> | [] =>
+    look === 'photograph'
+      ? getJson<Parameters<typeof archiveFromCongress>[0]>(
+          `https://www.loc.gov/collections/${collection}/?q=${encodeURIComponent(subject.map(american).join(' '))}&fo=json&c=25&at=results`,
+          { timeoutMs: 12_000 }
+        ).then(archiveFromCongress)
+      : [];
   const results = await Promise.allSettled([
+    look === 'engraving' ? [] : flickr(BEE_LAB),
+    look === 'photograph' ? [] : flickr(HERITAGE),
     getJson<Parameters<typeof archiveFromWellcome>[0]>(
       `https://api.wellcomecollection.org/catalogue/v2/images?query=${about}&locations.license=pdm,cc-0&pageSize=40`
     ).then(archiveFromWellcome),
     met(about),
-    // Takes its time, and is worth it for photographs only.
-    lookOf(query) === 'photograph'
-      ? getJson<Parameters<typeof archiveFromCongress>[0]>(
-          `https://www.loc.gov/collections/fsa-owi-black-and-white-negatives/?q=${about}&fo=json&c=25&at=results`,
-          { timeoutMs: 12_000 }
-        ).then(archiveFromCongress)
-      : [],
+    // Mills, tools, fields and streets from 1935 to 1944; towns, harbours, ships and trains from 1890 to 1920.
+    congress('fsa-owi-black-and-white-negatives'),
+    congress('detroit-publishing-company'),
     getJson<Parameters<typeof archiveFromChicago>[0]>(
       `https://api.artic.edu/api/v1/artworks/search?q=${about}&query[term][is_public_domain]=true&limit=30&fields=id,title,image_id,artist_title,thumbnail`
     ).then(archiveFromChicago),

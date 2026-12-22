@@ -5,6 +5,7 @@ import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp, rng } from '@/kernel/rng';
 import { schedule } from '@/kernel/scheduler';
+import { accountsState } from '@/world/accounts-state';
 import { deliverEmail } from '@/world/comms';
 import { publishHeadline } from '@/world/headlines';
 import { accountById, patchAccount } from './accounts';
@@ -349,6 +350,10 @@ export const casesAgainst = (accountId = myId()): ModerationCase[] =>
 export function postingBlock(accountId = myId()): { message: string; until?: Ms; permanent: boolean } | null {
   const account = accountById(accountId);
   if (account?.suspended) return { message: account.suspended.reason, permanent: true };
+  if (account?.deactivatedAt)
+    return { message: 'This account is deactivated. Log in again to reactivate it.', permanent: false };
+  const login = accountsState.get().accounts[accountId ?? '']?.restriction;
+  if (login) return { message: login.reason, until: login.until, permanent: login.kind === 'banned' };
   if (account?.locked && account.locked.until > clock.now())
     return { message: account.locked.reason, until: account.locked.until, permanent: false };
   return null;

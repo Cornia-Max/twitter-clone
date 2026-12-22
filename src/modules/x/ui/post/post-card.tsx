@@ -1,7 +1,7 @@
 import { memo, useState } from 'react';
 import cn from 'clsx';
 import { fullDate, plural, RelativeTime, shortDate, timeOfDay } from '@/ui/format';
-import { useMyId, usePost, useXAccount } from '../../engine';
+import { storedPost, useMyId, usePost, useXAccount } from '../../engine';
 import { cutText, dropLastLink, splitReplyNames } from '../core/entities';
 import { GrokIcon, Icon } from '../core/icons';
 import { useNav } from '../core/nav';
@@ -93,7 +93,7 @@ export function PostContent({
       )}
       {post.article && (
         <div className='mt-3'>
-          <ArticleCard article={post.article} path={to.post(author.handle, post.id)} />
+          <ArticleCard article={post.article} path={`/${author.handle}/article/${post.id}`} />
         </div>
       )}
       {card && (
@@ -107,6 +107,11 @@ export function PostContent({
         </div>
       )}
       <PostNotice post={post} />
+      {storedPost(post.id)?.paidBy && (
+        <p className='mt-2 text-[13px] leading-4 text-(--x-dim)'>
+          Paid partnership with {storedPost(post.id)?.paidBy}
+        </p>
+      )}
       {post.communityNote && (
         <div className='mt-3 empty:hidden'>
           <CommunityNote post={post} />

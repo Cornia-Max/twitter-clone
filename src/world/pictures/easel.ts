@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify';
 import { contrast, hex, parseColour } from './colour';
 import { canvasOf, imageOf } from './files';
 import { logoSvg } from './marks';
-import { coverage, cutOut, cutSides, isPrint, print, snap, surface, SURFACES } from './prints';
+import { coverage, cutOut, cutSides, isPrint, print, snap, softness, surface, SURFACES } from './prints';
 import { dress } from './typefaces';
 import type { Rgb } from './colour';
 import type { Loaded } from './files';
@@ -26,6 +26,8 @@ export interface Easel {
   title: string;
   /** What is wrong with it, as far as that can be measured. */
   flaws(): Promise<string[]>;
+  /** The same page with every picture that stops in the middle of its panel let out to the panel's edges, if any does. */
+  mended(): string | null;
   /** The picture with its longer side in pixels. */
   paint(side: number): Promise<HTMLCanvasElement>;
   close(): void;
@@ -242,34 +244,46 @@ async function cutPictures(page: Document, flaws: Set<string>): Promise<void> {
   }
 }
 
+/** Things photographed in a studio have 0.57 and more of this, engravings 0.35 and less, lithographs lie between. */
+const SOFT = 0.55;
+
 /** "30%" of the room that is left over, or "12px", as CSS means it. */
 const shift = (value = '50%', room: number, fine: number): number =>
   value.endsWith('%') ? (parseFloat(value) / 100) * room : (parseFloat(value) || 0) * fine;
 
+/** The picture as it stands in its box: its size, its crop, its place. `fine` pixels for one of the layout. */
+function inItsBox(
+  image: HTMLImageElement,
+  fine: number
+): { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D } {
+  const { canvas, context } = canvasOf(image.clientWidth * fine, image.clientHeight * fine);
+  const style = image.ownerDocument.defaultView?.getComputedStyle(image);
+  const [across, down] = [canvas.width / image.naturalWidth, canvas.height / image.naturalHeight];
+  const scale = style?.objectFit === 'contain' ? Math.min(across, down) : Math.max(across, down);
+  const [w, h] = [image.naturalWidth * scale, image.naturalHeight * scale];
+  const [atX, atY] = style?.objectPosition.split(' ') ?? [];
+  context.drawImage(image, shift(atX, canvas.width - w, fine), shift(atY, canvas.height - h, fine), w, h);
+  return { canvas, context };
+}
+
 /** Prints pictures the way `data-print` asks for, at the size and crop they have in the layout. */
-async function printPictures(page: Document): Promise<void> {
+async function printPictures(page: Document, flaws: Set<string>): Promise<void> {
   for (const image of page.querySelectorAll<HTMLImageElement>('img[data-print]')) {
     const how = image.getAttribute('data-print');
     const [w, h] = [image.clientWidth, image.clientHeight];
     if (!isPrint(how) || !w || !h || !image.naturalWidth) continue;
     const fine = Math.min(2, 1800 / Math.max(w, h));
-    const { canvas, context } = canvasOf(w * fine, h * fine);
-    const style = page.defaultView?.getComputedStyle(image);
-    const [across, down] = [canvas.width / image.naturalWidth, canvas.height / image.naturalHeight];
-    const scale = style?.objectFit === 'contain' ? Math.min(across, down) : Math.max(across, down);
-    const [iw, ih] = [image.naturalWidth * scale, image.naturalHeight * scale];
-    const [atX, atY] = style?.objectPosition.split(' ') ?? [];
+    const { canvas, context } = inItsBox(image, fine);
     if (!('cut' in image.dataset)) {
+      context.globalCompositeOperation = 'destination-over';
       context.fillStyle = '#fff';
       context.fillRect(0, 0, canvas.width, canvas.height);
+      context.globalCompositeOperation = 'source-over';
     }
-    context.drawImage(
-      image,
-      shift(atX, canvas.width - iw, fine),
-      shift(atY, canvas.height - ih, fine),
-      iw,
-      ih
-    );
+    if (how === 'ink' && softness(canvas) > SOFT)
+      flaws.add(
+        `${image.dataset.ref} is a photograph, and in data-print="ink" it breaks up into blots. Ink is for engravings and drawings. Lay the thing itself on the ground with data-cut, print it in halftone or duotone, or take a find that is made of lines.`
+      );
     const printed = print(canvas, how, {
       ink: image.getAttribute('data-ink') ?? undefined,
       paper: image.getAttribute('data-paper') ?? undefined,
@@ -340,11 +354,17 @@ function hides(element: Element, view: Window & typeof globalThis): boolean {
 
 const brightness = ([r, g, b]: Rgb): number => 0.299 * r + 0.587 * g + 0.114 * b;
 
+/** A picture that ends in a straight line in the middle of `ground`. */
+interface Strip {
+  image: HTMLImageElement;
+  ground: Element;
+}
+
 /**
  * Pictures that stop in the middle of nowhere: a printed or cut-out thing that ends in a straight line although the
  * same ground goes on, and a photograph whose paper nearly has the colour of the ground around it.
  */
-function brokenOff(page: Document, { width, height }: Size): string[] {
+function brokenOff(page: Document, { width, height }: Size, strips: Strip[] = []): string[] {
   const view = page.defaultView as Window & typeof globalThis;
   const groundAt = (x: number, y: number, self: Element): { ground: Element; hidden: boolean } => {
     const stack = page.elementsFromPoint(x, y);
@@ -384,6 +404,7 @@ function brokenOff(page: Document, { width, height }: Size): string[] {
       ];
     if (image.dataset.ends !== undefined) {
       const ends = open.filter((side) => image.dataset.ends!.split(' ').includes(side));
+      if (ends.length) strips.push({ image, ground: groundAt(cx, cy, image).ground });
       return ends.length
         ? [
             `${name} is cut off in a straight line at the ${ends.join(' and ')}, in the middle of its ground. Take a larger part of it so that the whole thing shows, or let that side run off the edge of the panel.`
@@ -403,6 +424,99 @@ function brokenOff(page: Document, { width, height }: Size): string[] {
       Math.max(...paper.rgb.map((c, i) => Math.abs(c - behind.rgb[i]))) < 34
       ? [
           `${name} ends at the ${open.join(' and ')} in a seam: its paper nearly has the colour of the ground. Let it fill its panel to all four edges, or print it in ink so that only the drawing remains.`
+        ]
+      : [];
+  });
+}
+
+/**
+ * What a layouter does with a strip when nothing better is at hand: it fills the panel it lies in. Null when no strip can
+ * be helped that way, because its ground is the whole picture or something else lies there too.
+ */
+function letOut(answer: string, page: Document, size: Size): string | null {
+  const strips: Strip[] = [];
+  brokenOff(page, size, strips);
+  const again = strips.length ? readDraft(answer) : null;
+  if (!again) return null;
+  const view = page.defaultView as Window & typeof globalThis;
+  const here = [...page.body.querySelectorAll('*')];
+  const there = [...again.body.querySelectorAll<HTMLElement>('*')];
+  const others = [
+    ...linesOf(page).map(({ box }) => box),
+    ...[...page.images]
+      .filter((image) => !strips.some((strip) => strip.image === image))
+      .map((image) => image.getBoundingClientRect())
+  ];
+  const done = new Set<Element>();
+  for (const { image, ground } of strips) {
+    const [picture, panel] = [there[here.indexOf(image)], there[here.indexOf(ground)]];
+    const box = ground.getBoundingClientRect();
+    if (!picture || !panel || !(ground instanceof view.HTMLElement) || /^(?:IMG|TABLE)$/.test(ground.tagName))
+      continue;
+    if (done.has(ground) || box.width * box.height > size.width * size.height * 0.8) continue;
+    if (box.width < 60 || box.height < 60 || others.some((other) => share(overlap(other, box), box) > 0.004))
+      continue;
+    done.add(ground);
+
+    const [w, h] = numbers(image.getAttribute('data-seen'));
+    if (!w || !h) continue;
+    const [x = 0, y = 0, wide = w, high = h] = numbers(image.dataset.crop ?? '');
+    // The largest part of the sheet that has the shape of the panel, around what was meant.
+    const rim = Math.min(w, h) * 0.015;
+    const scale = Math.min((w - 2 * rim) / box.width, (h - 2 * rim) / box.height);
+    const [partW, partH] = [box.width * scale, box.height * scale];
+    const within = (middle: number, part: number, whole: number): number =>
+      Math.min(Math.max(rim, middle - part / 2), whole - rim - part);
+    picture.setAttribute(
+      'data-crop',
+      [within(x + wide / 2, partW, w), within(y + high / 2, partH, h), partW, partH].map(Math.round).join(' ')
+    );
+    for (const name of ['data-cut', 'width', 'height']) picture.removeAttribute(name);
+    picture.setAttribute(
+      'style',
+      `${picture.getAttribute('style') ?? ''};position:absolute!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;margin:0!important;transform:none!important;object-fit:cover!important`
+    );
+    panel.style.overflow = 'hidden';
+    if (view.getComputedStyle(ground).position === 'static') panel.style.position = 'relative';
+    panel.prepend(picture);
+  }
+  return done.size
+    ? `<title>${xml(again.title)}</title><style>${again.css}</style>${again.body.outerHTML}`
+    : null;
+}
+
+/** Cut-out and printed things have holes, so it takes their pixels to see whether they touch the letters. */
+function collisions(page: Document, lines: Line[]): string[] {
+  const images = [...page.querySelectorAll<HTMLImageElement>('img[data-ref]')].filter(
+    ({ dataset, naturalWidth }) =>
+      naturalWidth && ('cut' in dataset || /^(ink|photocopy|halftone)$/.test(dataset.print ?? ''))
+  );
+  return images.flatMap((image) => {
+    const box = image.getBoundingClientRect();
+    // Turned ones are left to the eye.
+    if (Math.abs(box.width - image.clientWidth) > 3 || Math.abs(box.height - image.clientHeight) > 3)
+      return [];
+    const near = lines.filter((line) => overlap(line.box, box) && !line.element.closest('[data-bleed]'));
+    if (!near.length) return [];
+    const { canvas, context } = inItsBox(image, 0.5);
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    const touched = near.find(({ box: line, size }) => {
+      // The letters themselves, without the air above and below them.
+      const middle = (line.top + line.bottom) / 2;
+      const [top, bottom] = [middle - size * 0.36, middle + size * 0.36];
+      let [covered, all] = [0, 0];
+      for (let y = top; y < bottom; y += 2)
+        for (let x = line.left; x < line.right; x += 2) {
+          all++;
+          const [px, py] = [Math.floor((x - box.left) / 2), Math.floor((y - box.top) / 2)];
+          if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) continue;
+          if (data[(py * canvas.width + px) * 4 + 3] > 110) covered++;
+        }
+      return covered > all * 0.004;
+    });
+    return touched
+      ? [
+          `${image.dataset.ref} (${place(box)}) runs into the letters of "${touched.text}" (${place(touched.box)}). Leave air between them: move one of them or show the picture smaller.`
         ]
       : [];
   });
@@ -482,7 +596,7 @@ function measure(page: Document, { width, height }: Size): { flaws: string[]; li
       break;
     }
   }
-  return { flaws: [...brokenOff(page, { width, height }), ...flaws], lines };
+  return { flaws: [...brokenOff(page, { width, height }), ...collisions(page, lines), ...flaws], lines };
 }
 
 /** Lines that hardly differ from the ground behind them, read from the picture itself. */
@@ -580,7 +694,7 @@ export async function setUp(answer: string, material: Material[], size: Size): P
     for (const family of unknown) wrong.add(`Nobody has the typeface "${family}". Inter stood in for it.`);
     await Promise.all([...page.images].map((image) => image.decode().catch(() => undefined)));
     await cutPictures(page, wrong);
-    await printPictures(page);
+    await printPictures(page, wrong);
   } catch (error) {
     frame.remove();
     throw error;
@@ -594,6 +708,7 @@ export async function setUp(answer: string, material: Material[], size: Size): P
       const flat = !lines.length && new Set(signature(ground).match(/\d+,\d+,\d+,\d+/g)).size < 3;
       return [...(flat ? ['The picture is empty.'] : []), ...wrong, ...flaws, ...dull].slice(0, 9);
     },
+    mended: () => letOut(answer, page, size),
     paint: (side) => paintPage(page, size, side),
     close: () => frame.remove()
   };

@@ -58,7 +58,15 @@ export function UserCell({
               {followedBy && <FollowsYou />}
             </p>
           </div>
-          {action === undefined ? <FollowButton account={account} /> : action}
+          {action === undefined ? (
+            <FollowButton account={account} />
+          ) : (
+            action && (
+              <span className='shrink-0' onClick={(event) => event.stopPropagation()}>
+                {action}
+              </span>
+            )
+          )}
         </div>
         {bio && account.bio && (
           <p className='mt-1 whitespace-pre-line'>

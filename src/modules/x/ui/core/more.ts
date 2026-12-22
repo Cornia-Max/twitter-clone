@@ -18,6 +18,8 @@ export interface MoreRoute {
   layout?: 'column' | 'wide' | 'bare' | 'modal';
   /** Hides the bottom tabs on phones (an open conversation). */
   hideTabs?: (path: string) => boolean;
+  /** Paths with the same key are one screen that stays mounted (the chats next to the open one). Default: the path. */
+  keyOf?: (path: string) => string;
   /** Works without an account; others show the login page. */
   guests?: boolean;
 }

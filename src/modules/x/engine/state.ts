@@ -4,7 +4,7 @@ import { createSlice } from '@/kernel/slice';
 import { currentAccount } from '@/world/accounts';
 import { accountsState } from '@/world/accounts-state';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
-import type { XConversation, XMessage, XNotification, XTrend } from '@/contracts/social';
+import type { XConversation, XNotification, XTrend } from '@/contracts/social';
 import type {
   Actions,
   Feed,
@@ -12,6 +12,7 @@ import type {
   ModerationCase,
   Relations,
   StoredAccount,
+  StoredMessage,
   StoredPost,
   XDraft,
   XSettings
@@ -36,7 +37,7 @@ export const xNotifications = createSlice('x.notifications', () => ({ items: [] 
 });
 export const dms = createSlice(
   'x.dms',
-  () => ({ conversations: {} as Record<Id, XConversation>, messages: [] as XMessage[] }),
+  () => ({ conversations: {} as Record<Id, XConversation>, messages: [] as StoredMessage[] }),
   { compact: (s) => ({ ...s, messages: s.messages.slice(-5000) }) }
 );
 export const drafts = createSlice('x.drafts', () => ({ drafts: [] as XDraft[], scheduled: [] as XDraft[] }));

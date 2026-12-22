@@ -1,4 +1,4 @@
-import { clock, HOUR } from '@/kernel/clock';
+import { clock, DAY, HOUR } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { dismissNotifications, notify } from '@/world/comms';
 import { accounts, myId, posts, relationsOf, xNotifications, xSettings } from './state';
@@ -78,11 +78,29 @@ const TITLES: Partial<Record<XNotificationKind, (who: string) => string>> = {
   follow: (who) => `${who} followed you`
 };
 
+/** The filters of Settings > Notifications. Followed accounts always come through. */
+function isQuiet(actorId: Id, { accountId, at }: NewNotification): boolean {
+  const { quiet } = xSettings.get();
+  const { following, followers } = relationsOf(accountId);
+  if (!quiet || following[actorId]) return false;
+  const actor = accounts.get().byId[actorId];
+  return !!(
+    quiet.notFollowing ||
+    (quiet.notFollowers && !followers[actorId]) ||
+    (quiet.noPhoto && actor && !actor.avatarUrl) ||
+    (quiet.newAccounts && actor && at - actor.joinedAt < 30 * DAY)
+  );
+}
+
 /** Adds to the notifications tab and, for what X would buzz the phone for, to Android's shade. */
 export function tellPlayer(input: NewNotification): void {
   const actor = input.actorIds[0];
   const own = relationsOf(input.accountId);
   if (actor && (own.blocked[actor] || own.muted[actor])) return;
+  const said = input.postId && !input.text ? posts.get().byId[input.postId]?.text.toLowerCase() : undefined;
+  const talk = ['reply', 'quote', 'mention'].includes(input.kind);
+  if (talk && said && xSettings.get().mutedWords.some((word) => said.includes(word.toLowerCase()))) return;
+  if (actor && input.kind !== 'dm_request' && isQuiet(actor, input)) return;
   xNotifications.set((s) => ({ items: mergeNotification(s.items, input) }));
 
   const { push } = xSettings.get();

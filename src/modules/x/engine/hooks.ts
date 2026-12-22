@@ -34,13 +34,14 @@ import { fillFeed } from './sync';
 import { enliven } from './threads';
 import { mixTrends, refreshTrends, worldTrends } from './trends';
 import type { Id, MediaItem } from '@/contracts/common';
-import type { XMessage, XNotification, XPost, XTrend } from '@/contracts/social';
+import type { XNotification, XPost, XTrend } from '@/contracts/social';
 import type { ConversationView, ThreadView } from './selectors';
 import type {
   ActResult,
   FeedKind,
   ModerationCase,
   StoredAccount,
+  StoredMessage,
   XDraft,
   XNotificationTab,
   XProfileTab,
@@ -396,12 +397,12 @@ export function useConversations(): { inbox: ConversationView[]; requests: Conve
 
 export interface ConversationState {
   view?: ConversationView;
-  messages: XMessage[];
+  messages: StoredMessage[];
   /** Who is typing right now. */
   typing?: StoredAccount;
   /** Whether the player may write here, or X's reason why not. */
   can: ActResult;
-  send: (text: string, extra?: { media?: MediaItem[]; sharedPostId?: Id }) => Promise<void>;
+  send: (text: string, extra?: { media?: MediaItem[]; sharedPostId?: Id; replyToId?: Id }) => Promise<void>;
   markRead: () => void;
 }
 export function useConversation(id: Id): ConversationState {

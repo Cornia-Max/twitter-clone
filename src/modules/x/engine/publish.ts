@@ -1,5 +1,5 @@
 import { bus } from '@/kernel/bus';
-import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { chaos, clamp } from '@/kernel/rng';
 import { onTask, schedule, cancelTask } from '@/kernel/scheduler';
@@ -63,8 +63,14 @@ export function postLength(text: string): number {
     return sum + (light && !/\p{Extended_Pictographic}/u.test(segment) ? [...segment].length : 2);
   }, 0);
 }
-export const lengthLimit = (accountId = myId()): number =>
-  (accountById(accountId)?.verified ?? 'none') === 'none' ? 280 : 25_000;
+/** Subscribers and verified organisations write and edit more freely. */
+export const isSubscriber = (accountId = myId()): boolean => {
+  const account = accountById(accountId);
+  return !!account && (!!account.plan || account.verified !== 'none');
+};
+export const lengthLimit = (accountId = myId()): number => (isSubscriber(accountId) ? 25_000 : 280);
+/** 2 minutes 20 seconds, or three hours for subscribers. */
+export const videoLimit = (accountId = myId()): Ms => (isSubscriber(accountId) ? 3 * HOUR : 140 * SECOND);
 
 /** Everything X checks before it accepts a post. */
 export function checkPost(input: NewXPost, accountId = myId(), now = clock.now()): ActResult {
@@ -77,6 +83,12 @@ export function checkPost(input: NewXPost, accountId = myId(), now = clock.now()
   if (postLength(input.text) > lengthLimit(accountId))
     return refuse('Your post is over the character limit. You’ll need to shorten it.');
   if ((input.media?.length ?? 0) > MAX_MEDIA) return refuse('Please choose either 1 GIF or up to 4 photos.');
+  if (input.media?.some(({ durationMs }) => (durationMs ?? 0) > videoLimit(accountId)))
+    return refuse(
+      isSubscriber(accountId)
+        ? 'Videos can be up to 3 hours long.'
+        : 'Your video is longer than 2 minutes and 20 seconds. Subscribe to Premium to post longer videos.'
+    );
   if (input.poll && input.poll.options.filter((o) => o.trim()).length < 2)
     return refuse('A poll needs at least two choices.');
   const parent = storedPost(input.replyToId);
@@ -163,8 +175,7 @@ export function createThread(inputs: NewXPost[]): XPost[] {
 export function editPost(id: Id, text: string): ActResult {
   const post = storedPost(id);
   if (!post || !isMine(post.authorId)) return { ok: false, message: 'You can only edit your own posts.' };
-  if (accountById(post.authorId)?.verified === 'none')
-    return { ok: false, message: 'Subscribe to Premium to edit posts.' };
+  if (!isSubscriber(post.authorId)) return { ok: false, message: 'Subscribe to Premium to edit posts.' };
   if (clock.now() - post.createdAt > HOUR)
     return { ok: false, message: 'Posts can only be edited within an hour of posting.' };
   if (!text.trim() || postLength(text) > lengthLimit(post.authorId))
@@ -301,7 +312,7 @@ export function pinPost(id: Id | null): void {
 
 /* ------------------------------------------------------- people --------------------------------------------------- */
 
-function toggleRelation(kind: keyof Relations, targetId: Id): boolean {
+function toggleRelation(kind: Exclude<keyof Relations, 'requests'>, targetId: Id): boolean {
   const accountId = requireMe();
   if (targetId === accountId) return false;
   let on = false;

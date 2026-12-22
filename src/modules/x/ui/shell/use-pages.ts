@@ -21,7 +21,7 @@ const isOver = ({ route, more }: Page): boolean => (more ? more.layout === 'moda
 
 /** Screens that differ only by their tab stay mounted when the tab changes. */
 export function pageKey({ path, route, more }: Page): string {
-  if (more) return path;
+  if (more) return more.keyOf?.(path) ?? path;
   switch (route.screen) {
     case 'profile':
       return `profile:${route.handle.toLowerCase()}`;
@@ -127,7 +127,12 @@ export function usePages(props: SurfaceProps): {
         ? (os.get().tasks.find(({ appId }) => appId === 'x')?.stack.length ?? 1)
         : trail.current.length;
     if (steps > 1) latest.current.back();
-    else navigate(to.home, { replace: true });
+    else {
+      // Opened from outside: chats and settings pages have a list above them.
+      const [section, inner] = place.current.path.split('?')[0].split('/').slice(1);
+      const list = inner && (section === 'messages' || section === 'settings');
+      navigate(list ? `/${section}` : to.home, { replace: true });
+    }
   }, [navigate]);
 
   const memory = useMemo<ScreenMemory>(

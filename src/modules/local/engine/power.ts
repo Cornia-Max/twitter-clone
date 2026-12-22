@@ -1,0 +1,242 @@
+import { bus } from '@/kernel/bus';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { newId } from '@/kernel/ids';
+import { rng } from '@/kernel/rng';
+import { onTask, schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
+import { mirror } from '@/mirror';
+import { record } from '@/world/journal';
+import { playerName } from '@/world/player';
+import { cutKinds, editAccount } from './billing';
+import { dayKey, meanC } from './home';
+import { refreshRates } from './money';
+import * as notices from './notices';
+import { dateAt, homeAccount, local } from './state';
+import { appetite, household, readServers } from './usage';
+import type { Bill, PowerOutage } from '@/contracts/bills';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { HazardItem } from '@/contracts/mirror';
+
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    'local.outage': { cause: string; hours: number };
+    'local.powerBack': { outageId: Id };
+  }
+}
+
+export const outage = (): PowerOutage | undefined => local.get().outages.findLast(({ endedAt }) => !endedAt);
+
+export function cutOff(): Bill['kind'][] {
+  const kinds = new Set(cutKinds());
+  if (outage()) kinds.add('electricity');
+  // The router hangs on the same socket as everything else.
+  if (kinds.has('electricity')) kinds.add('internet');
+  return [...kinds];
+}
+
+/* ------------------------------------------------------ servers -------------------------------------------------- */
+
+/** Without power the player's own machines at home are dark, and come back with it. */
+export function followPower(): void {
+  const center = tryService('datacenter');
+  if (!center) return;
+  const hours = outage() ? (clock.now() - (outage()?.startedAt ?? 0)) / HOUR : Infinity;
+  const dead = cutOff().includes('electricity');
+  const { dark } = local.get();
+  for (const site of center.sites().filter(({ kind }) => kind === 'home')) {
+    const nodes = center.nodes(site.id);
+    // Batteries and a generator carry a house through an outage, not through an unpaid bill with a sealed meter.
+    const carried = !cutKinds().includes('electricity') && hours < site.generatorHours + site.upsMinutes / 60;
+    if (dead && !carried) {
+      const running = nodes.filter(
+        ({ id, status }) => status !== 'stopped' && status !== 'terminated' && !dark.includes(id)
+      );
+      for (const { id } of running) center.power(id, 'off');
+      // Somebody pressed the button although nothing comes out of the wall.
+      for (const { id, status } of nodes)
+        if (dark.includes(id) && status !== 'stopped') center.power(id, 'off');
+      if (running.length) local.set((s) => void s.dark.push(...running.map(({ id }) => id)));
+    } else if (!dead && dark.length) {
+      for (const { id, status } of nodes)
+        if (dark.includes(id) && status === 'stopped') center.power(id, 'on');
+      local.set((s) => void (s.dark = s.dark.filter((id) => !nodes.some((node) => node.id === id))));
+    }
+  }
+}
+
+/* ------------------------------------------------------ outages -------------------------------------------------- */
+
+/** Unplanned interruptions a home sees in a year, storms not counted. */
+const A_YEAR: Record<string, number> = {
+  US: 1.1,
+  CA: 1.3,
+  GB: 0.5,
+  JM: 9,
+  TT: 5,
+  BB: 4,
+  NG: 160,
+  KE: 30,
+  GH: 40,
+  ZA: 26,
+  IN: 34,
+  MX: 4,
+  BR: 6,
+  DE: 0.2,
+  JP: 0.1,
+  SG: 0.02
+};
+const CAUSES = [
+  'a faulty transformer',
+  'a tree on the line',
+  'damaged underground cable',
+  'a vehicle that hit a pole',
+  'a failed switch at the substation'
+];
+
+onTask('local.outage', ({ cause, hours }, { at }) => {
+  const account = homeAccount('electricity');
+  if (!account || outage()) return;
+  const r = rng(`outage:${at}`);
+  const entry: PowerOutage = {
+    id: newId('outage'),
+    startedAt: at,
+    // Companies are wrong about this as often as not.
+    expectedAt: Math.ceil((at + hours * r.float(0.6, 1.25) * HOUR) / (15 * MINUTE)) * 15 * MINUTE,
+    cause
+  };
+  local.set((s) => void s.outages.push(entry));
+  schedule('local.powerBack', { outageId: entry.id }, { at: at + hours * HOUR });
+  if (account.status === 'active') notices.outage(account, cause, entry.expectedAt, at + 9 * MINUTE);
+  record({
+    text: `The power went out in ${playerName()}'s street: ${cause}.`,
+    public: true,
+    weight: 0.12,
+    at,
+    key: entry.id
+  });
+  bus.emit('local.supply', { at });
+});
+
+onTask('local.powerBack', ({ outageId }, { at }) => {
+  const entry = local.get().outages.find(({ id }) => id === outageId);
+  if (!entry || entry.endedAt) return;
+  local.set((s) => {
+    const mine = s.outages.find(({ id }) => id === outageId);
+    if (mine) mine.endedAt = at;
+  });
+  const account = homeAccount('electricity');
+  if (account?.status === 'active') notices.outageOver(account, at);
+  bus.emit('local.supply', { at });
+});
+
+/** Rolls the ordinary trouble of a day in advance, so an absence sees as much of it as a day at the screen. */
+function planDay(day: Ms): void {
+  const { dwelling, warned } = local.get();
+  const key = `day:${dayKey(day)}`;
+  if (!dwelling || warned.includes(key)) return;
+  local.set((s) => void s.warned.push(key));
+  const r = rng(`${dwelling.id}:${key}`);
+  if (!r.chance(Math.min(0.9, (A_YEAR[dwelling.place.countryCode.toUpperCase()] ?? 3) / 365))) return;
+  schedule(
+    'local.outage',
+    { cause: r.pick(CAUSES), hours: Math.min(14, r.pareto(0.6, 1.3)) },
+    { at: day + r.float(0, 24) * HOUR }
+  );
+}
+
+const STRENGTH: Record<HazardItem['severity'], number> = {
+  minor: 0.02,
+  moderate: 0.08,
+  severe: 0.32,
+  extreme: 0.7
+};
+const CUTS_POWER =
+  /wind|storm|hurricane|tornado|cyclone|ice|blizzard|snow|flood|thunder|fire|quake|earthquake/i;
+
+/** Real weather warnings for the place where the player lives, thought about once each. */
+async function watchSky(at: Ms): Promise<void> {
+  const { dwelling } = local.get();
+  const account = homeAccount('electricity');
+  if (!dwelling) return;
+  const { lat, lon } = dwelling.place;
+  const [sky, hazards] = await Promise.all([mirror.weather(lat, lon), mirror.hazards(lat, lon)]);
+  if (sky?.daily.length)
+    local.set((s) => {
+      for (const { at: day, minC, maxC } of sky.daily)
+        if (day <= at + DAY / 2) s.weather[dayKey(day + 12 * HOUR)] = Math.round((minC + maxC) * 5) / 10;
+    });
+  for (const hazard of hazards) {
+    const near =
+      hazard.lat === undefined ||
+      hazard.lon === undefined ||
+      Math.hypot(hazard.lat - lat, (hazard.lon - lon) * Math.cos((lat * Math.PI) / 180)) <
+        (hazard.kind === 'quake' ? 1 : 2.5);
+    if (!near || !CUTS_POWER.test(`${hazard.kind} ${hazard.title}`) || local.get().warned.includes(hazard.id))
+      continue;
+    if ((hazard.endsAt ?? Infinity) < at) continue;
+    local.set((s) => void s.warned.push(hazard.id));
+    const r = rng(`${dwelling.id}:${hazard.id}`);
+    if (account?.status === 'active' && (hazard.severity === 'severe' || hazard.severity === 'extreme'))
+      notices.stormAhead(account, hazard.title, at);
+    if (!r.chance(STRENGTH[hazard.severity])) continue;
+    const from = Math.max(at + 10 * MINUTE, hazard.startsAt);
+    const until = Math.max(from + HOUR, Math.min(hazard.endsAt ?? Infinity, from + DAY));
+    schedule(
+      'local.outage',
+      { cause: hazard.title.toLowerCase(), hours: r.float(1.5, 7) * (hazard.severity === 'extreme' ? 6 : 1) },
+      { at: from + r.next() * (until - from), key: `local:storm:${hazard.id}` }
+    );
+  }
+}
+
+/* -------------------------------------------------- strange consumption ------------------------------------------ */
+
+const ASK_AGAIN = 60 * DAY;
+
+/** A house that suddenly uses as much as a shop: the company wants to know. */
+function noticeUsage(at: Ms): void {
+  const account = homeAccount('electricity');
+  if (account?.status !== 'active' || at - (account.askedAt ?? 0) < ASK_AGAIN) return;
+  const { usual, lately } = appetite(at);
+  if (lately < usual * 1.9 || lately - usual < 14) return;
+  editAccount(account.id, (draft) => void (draft.askedAt = at));
+  const { hour, weekday } = dateAt(at);
+  const calls = tryService('calls');
+  if (calls && account.issuerId && weekday % 6 && hour >= 9 && hour < 18 && clock.now() - at < HOUR)
+    calls.ring({
+      actorId: account.issuerId,
+      situation: `You are in customer operations at ${account.issuer}. The meter at ${local.get().dwelling?.address} counted about ${lately.toFixed(0)} kWh a day over the last week; that home normally uses about ${usual.toFixed(0)}. You call the customer to find out why: a fault, a leak to earth, or equipment such as servers. If it is equipment, their connection may need an upgrade and an electrical permit from the city, and a different rate may fit better. You are friendly and matter-of-fact, and you do not accuse anybody.`
+    });
+  notices.strangeUsage(account, usual, lately, at);
+}
+
+/* ------------------------------------------------------- rounds -------------------------------------------------- */
+
+const LOOK_EVERY = 25 * MINUTE;
+let lookedAt = 0;
+
+/** Every minute while somebody is there. */
+export function lookAround(at: Ms): void {
+  if (!local.get().dwelling) return;
+  readServers(at);
+  planDay(Math.floor(at / DAY) * DAY + DAY);
+  followPower();
+  if (at - lookedAt < LOOK_EVERY) return;
+  lookedAt = at;
+  noticeUsage(at);
+  void watchSky(at);
+  void refreshRates(at);
+}
+
+export function catchUpPower(from: Ms, to: Ms): void {
+  readServers(to);
+  for (let day = Math.floor(from / DAY) * DAY + DAY; day <= to + DAY; day += DAY) planDay(day);
+}
+
+export const followSupply = (): Unsubscribe => bus.on('local.supply', followPower);
+
+/** Mean outside temperature today, for the portal. */
+export const todayC = (at: Ms): number | undefined => {
+  const home = household();
+  return home && meanC(home, at);
+};

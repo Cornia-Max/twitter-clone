@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import cn from 'clsx';
 import { Spinner } from '@/ui/spinner';
 import { Icon } from '../core/icons';
@@ -62,8 +63,17 @@ export function XTabs<T extends string>({
   onChange: (id: T) => void;
   label: string;
 }): React.JSX.Element {
+  const row = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const strip = row.current;
+    const chosen = strip?.querySelector<HTMLElement>('[aria-selected=true]');
+    if (strip && chosen && strip.scrollWidth > strip.clientWidth)
+      strip.scrollTo({
+        left: chosen.offsetLeft - strip.offsetLeft - (strip.clientWidth - chosen.offsetWidth) / 2
+      });
+  }, [value]);
   return (
-    <div role='tablist' aria-label={label} className='no-scrollbar flex overflow-x-auto'>
+    <div ref={row} role='tablist' aria-label={label} className='no-scrollbar flex overflow-x-auto'>
       {tabs.map(({ id, label: text }) => (
         <button
           key={id}
@@ -72,7 +82,7 @@ export function XTabs<T extends string>({
           aria-selected={id === value}
           onClick={() => onChange(id)}
           className={cn(
-            'group flex h-[53px] min-w-14 flex-1 shrink-0 justify-center px-4 transition-colors duration-200 hover:bg-(--x-press) focus-visible:-outline-offset-2',
+            'group flex h-[53px] min-w-fit flex-1 shrink-0 justify-center px-4 transition-colors duration-200 hover:bg-(--x-press) focus-visible:-outline-offset-2',
             id === value ? 'font-bold' : 'font-medium text-(--x-dim)'
           )}
         >

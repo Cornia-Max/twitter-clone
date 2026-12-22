@@ -181,7 +181,8 @@ export function moveFollowers(
 
 /** People the player will never know by name. */
 export function addFollowers(accountId: Id, amount: number, at: Ms, tau: Ms, postId?: Id): void {
-  if (amount)
+  // Nobody follows a protected account without being let in.
+  if (amount && !(amount > 0 && accountById(accountId)?.protected))
     patchAccount(accountId, (account) => {
       const settled = settleFollowers(account.followers, account.growth ?? [], clock.now());
       account.followers = settled.followers;
@@ -271,6 +272,14 @@ export const startConsequences = (): Unsubscribe[] => [
     const account = accountById(byId);
     if (!account || isSilenced(account) || own.followers[byId] || own.blocked[byId]) return;
     if (isGone(postId)) return;
+    if (accountById(accountId)?.protected) {
+      if (own.requests?.[byId]) return;
+      relations.set(
+        (s) => void (((s.byAccount[accountId] ??= emptyRelations()).requests ??= {})[byId] = task.at)
+      );
+      tellPlayer({ accountId, kind: 'follow', actorIds: [byId], text: 'wants to follow you', at: task.at });
+      return;
+    }
     setFollower(accountId, byId, task.at);
     const actor = meet(account);
     if (actor) noteAbout(actor.id, 'followed the player on X', 1, 3);

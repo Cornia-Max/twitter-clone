@@ -112,6 +112,14 @@ export function SideNav({ path, wide }: { path: string; wide: boolean }): React.
               }
               items={[
                 { label: 'Lists', icon: <Icon name='list' />, onSelect: () => navigate(to.lists(me.handle)) },
+                { label: 'Spaces', icon: <Icon name='mic' />, onSelect: () => navigate(to.spaces) },
+                { label: 'Articles', icon: <Icon name='article' />, onSelect: () => navigate(to.articles) },
+                {
+                  label: 'Community Notes',
+                  icon: <Icon name='people' />,
+                  onSelect: () => navigate(to.notes)
+                },
+                { label: 'Jobs', icon: <Icon name='work' />, onSelect: () => navigate(to.jobs) },
                 {
                   label: 'Monetization',
                   icon: <Icon name='money' />,

@@ -21,10 +21,10 @@ const RATES: Record<string, { burst: number; perSecond: number }> = {
   // One search is fifteen questions here; they ask for less than 80 a second.
   'collectionapi.metmuseum.org': { burst: 60, perSecond: 30 },
   'en.wikipedia.org': { burst: 6, perSecond: 2 },
-  'api.openverse.org': { burst: 2, perSecond: 0.3 },
   'api.open-meteo.com': { burst: 5, perSecond: 1 },
   // Its robots.txt asks for five seconds between two requests.
-  'www.loc.gov': { burst: 3, perSecond: 0.2 },
+  'www.loc.gov': { burst: 4, perSecond: 0.2 },
+  'www.flickr.com': { burst: 8, perSecond: 2 },
   'openrouter.ai': { burst: 2, perSecond: 0.1 },
   'api.runpod.io': { burst: 2, perSecond: 0.1 }
 };

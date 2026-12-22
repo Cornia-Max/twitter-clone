@@ -1,5 +1,5 @@
 import type { Id, MediaItem, Ms } from '@/contracts/common';
-import type { NewXPost, ReportReason, XAccount, XPost } from '@/contracts/social';
+import type { NewXPost, ReportReason, XAccount, XMessage, XPost } from '@/contracts/social';
 
 export type {
   NewXPost,
@@ -62,6 +62,8 @@ export interface StoredPost extends XPost {
   topic?: Topic;
   /** When somebody of this world wrote it down, which can be long after the moment it is dated to. */
   writtenAt?: Ms;
+  /** Somebody paid the author for it, and the post says so: the brand's name. */
+  paidBy?: string;
   /** The judge has decided how the world reacts to this post of the player's. */
   judgedAt?: Ms;
   /** Real posts: when their numbers were last read. */
@@ -71,6 +73,10 @@ export interface StoredPost extends XPost {
 export interface StoredAccount extends XAccount {
   growth?: FollowerWave[];
   topic?: Topic;
+  /** What the player pays X for. It opens longer posts and editing; the checkmark comes later, after a review. */
+  plan?: 'basic' | 'premium' | 'plus' | 'org';
+  /** The owner closed it; it is deleted for good thirty days later. */
+  deactivatedAt?: Ms;
   /** Fictional people: their bio and older posts have been written. */
   fleshedOut?: boolean;
 }
@@ -81,6 +87,8 @@ export interface Relations {
   followers: Record<Id, Ms>;
   blocked: Record<Id, Ms>;
   muted: Record<Id, Ms>;
+  /** People who asked to follow a protected account. */
+  requests?: Record<Id, Ms>;
   /** Bell icon: tell me about every post. */
   alerts: Record<Id, Ms>;
 }
@@ -124,6 +132,10 @@ export interface XSettings {
   /** Android notifications by kind. */
   push: { likes: boolean; reposts: boolean; replies: boolean; follows: boolean; messages: boolean };
   mutedWords: string[];
+  /** What the player speaks, best first. Default: English. */
+  languages?: string[];
+  /** "Mute notifications from people", by what they are to the player. */
+  quiet?: { notFollowing?: boolean; notFollowers?: boolean; newAccounts?: boolean; noPhoto?: boolean };
 }
 
 export type RuleId =
@@ -167,4 +179,10 @@ export interface OutgoingMessage {
   text: string;
   media?: MediaItem[];
   sharedPostId?: Id;
+  /** The message it answers. */
+  replyToId?: Id;
+}
+
+export interface StoredMessage extends XMessage {
+  replyToId?: Id;
 }

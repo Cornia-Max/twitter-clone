@@ -8,10 +8,29 @@
   background-color: var(--x-bg);
   color: var(--x-text);
   font-family: var(--font-chirp);
-  font-size: 15px;
-  line-height: 20px;
+  font-size: calc(15px * var(--x-size, 1));
+  line-height: calc(20px * var(--x-size, 1));
   text-size-adjust: none;
   overflow-wrap: anywhere;
+}
+
+.text-xs {
+  --x-size: 0.87;
+}
+.text-s {
+  --x-size: 0.94;
+}
+.text-l {
+  --x-size: 1.13;
+}
+.text-xl {
+  --x-size: 1.27;
+}
+.still,
+.still :global(*) {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
 }
 
 .default {

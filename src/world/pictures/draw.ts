@@ -7,6 +7,7 @@ import { mirror } from '@/mirror';
 import { parseVfsUrl, vfsUrl } from '@/ui/media-url';
 import { dataUrlOf, load, SIDE, sightOf } from './files';
 import { setUp } from './easel';
+import { standsFree } from './prints';
 import { logosIn, LOGOS } from './marks';
 import { CRITIC_SYSTEM, DRAW_SYSTEM, PLAN_SYSTEM, redrawPrompt } from './prompts';
 import { describeTones, examplesOf, rememberWork } from './style';
@@ -83,12 +84,19 @@ const artistOf = (by: Actor | undefined): string =>
     : 'whoever would make this';
 
 /** What the archives have under these names, seen small by Claude and fetched large when it is used. */
-async function find(names: string[], use: string, count: number, have: Given[] = []): Promise<Given[]> {
+async function find(
+  names: string[],
+  use: string,
+  count: number,
+  { look, have = [] }: { look?: 'photograph' | 'engraving' | 'object'; have?: Given[] } = {}
+): Promise<Given[]> {
   const answers = await Promise.all(
-    names.filter((name) => name.trim()).map((name) => mirror.archive(name.trim(), 10))
+    names
+      .filter((name) => name.trim())
+      .map((name) => mirror.archive(look ? `${name.trim()} ${look}` : name.trim(), 12))
   );
   // In turns, so that a name with many weak finds does not push out one with few good ones.
-  const results = Array.from({ length: 10 }, (_, i) => answers.flatMap((list) => list[i] ?? [])).flat();
+  const results = Array.from({ length: 12 }, (_, i) => answers.flatMap((list) => list[i] ?? [])).flat();
   const known = new Set(have.map(({ source }) => source));
   const fresh = results.filter(({ url, width, height }) => {
     if (known.has(url) || (width && (width < 500 || height < 300))) return false;
@@ -96,37 +104,35 @@ async function find(names: string[], use: string, count: number, have: Given[] =
     return true;
   });
   const pictures = await Promise.all(
-    fresh.slice(0, count + 2).map(async (result) => ({
+    fresh.slice(0, count + 5).map(async (result) => ({
       result,
       picture: await load({ kind: 'image', url: result.thumbUrl }, FIND_SIDE)
     }))
   );
-  return pictures
-    .flatMap(({ result, picture }) =>
-      picture
-        ? [
-            {
-              picture,
-              source: result.url,
-              full: () => dataUrlOf(result.url),
-              what: `for "${use}": ${result.title} (${result.credit})`
-            }
-          ]
-        : []
-    )
-    .slice(0, count);
+  const finds = pictures.flatMap(({ result, picture }) => {
+    if (!picture) return [];
+    const free = standsFree(picture.canvas);
+    return [
+      {
+        free,
+        given: {
+          picture,
+          source: result.url,
+          full: () => dataUrlOf(result.url),
+          what: `for "${use}": ${result.title} (${result.credit}). ${free ? 'Stands free on a plain ground' : 'Full to its edges: only to fill a whole panel, or a part of it'}.`
+        }
+      }
+    ];
+  });
+  // Whoever wants a thing to cut out or to print has no use for scenes, as long as there is anything else.
+  if (look && look !== 'photograph') finds.sort((a, b) => Number(b.free) - Number(a.free));
+  return finds.slice(0, count).map(({ given }) => given);
 }
 
 const searchArchives = async ({ archive }: Plan): Promise<Given[]> =>
   (
     await Promise.all(
-      archive.slice(0, 3).map(({ search, instead, look, use }) =>
-        find(
-          [search, instead].filter((name) => name.trim()).map((name) => `${name} ${look}`),
-          use,
-          5
-        )
-      )
+      archive.slice(0, 3).map(({ search, instead, look, use }) => find([search, instead], use, 5, { look }))
     )
   ).flat();
 
@@ -164,7 +170,7 @@ export async function draw(request: DrawRequest): Promise<MediaItem | null> {
   const care = request.care ?? (by && (by.kind === 'org' || by.kind === 'service') ? 'full' : 'quick');
   if (!brainAvailable(lane)) return null;
   const [examples, loaded, sources] = await Promise.all([
-    examplesOf(by),
+    examplesOf(by, from.length ? undefined : { brief, task, lane, signal }),
     Promise.all(from.map(({ item }) => load(item, 1500))),
     Promise.all(from.map(({ item }) => sourceOf(item)))
   ]);
@@ -180,7 +186,7 @@ export async function draw(request: DrawRequest): Promise<MediaItem | null> {
     ...picture.sight
   }));
   const about = `<artist>${artistOf(by)}</artist>
-${examples.length ? `<examples>\n${examples.map(({ picture, tones }, i) => `Example ${i + 1} (${picture.width}x${picture.height}): ${describeTones(tones)}`).join('\n')}\n</examples>\n` : ''}<brief>
+${examples.length ? `<examples>\n${examples.map(({ picture, tones, post }, i) => `Example ${i + 1} (${picture.width}x${picture.height}${post ? `, posted with "${post}"` : ''}): ${describeTones(tones)}`).join('\n')}\n</examples>\n` : ''}<brief>
 ${brief}
 </brief>`;
   const thinking = care === 'full' ? 'medium' : 'low';
@@ -267,7 +273,9 @@ ${logos.length ? `<logos>${logos.map((key) => `logo:${key}`).join(', ')}</logos>
         const heard = verdict && !verdict.passes ? verdict.tells.slice(0, 4) : [];
         if (!flaws.length && !heard.length) break;
         if (heard.length && verdict?.find.trim() && material.length < 16)
-          material.push(...(await find([verdict.find], 'the art director asked for this', 4, material)));
+          material.push(
+            ...(await find([verdict.find], 'the art director asked for this', 4, { have: material }))
+          );
         const again = await brain.text({
           ...call,
           history: [
@@ -286,6 +294,14 @@ ${logos.length ? `<logos>${logos.map((key) => `logo:${key}`).join(', ')}</logos>
       }
     }
     if (!easel) return null;
+    const mended = easel.mended();
+    const better = mended && (await setUp(mended, material, size));
+    if (mended && better) {
+      if ((await better.flaws()).length < worst) {
+        easel.close();
+        [easel, page] = [better, mended];
+      } else better.close();
+    }
     const picture = await blobOf(await easel.paint(Math.min(2000, Math.max(width, height) * 1.5)));
     if (!picture) return null;
     const path = await keep(picture, page);

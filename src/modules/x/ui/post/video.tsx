@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { duration } from '@/ui/format';
 import { useMediaUrl } from '@/ui/media';
+import { display } from '../core/theme';
 import { Icon } from '../core/icons';
 import { sizedImage } from './media-grid';
 import type { MediaItem } from '@/contracts/common';
@@ -50,7 +51,7 @@ export function PostVideo({
       ([entry]) => {
         if (entry.intersectionRatio < 0.5) return element.pause();
         setNear(true);
-        if (byHand.current) return;
+        if (byHand.current || (!gif && !display.get().autoplay)) return;
         if (!gif && playing && playing !== element) playing.pause();
         if (!gif) playing = element;
         void element.play().catch(() => {

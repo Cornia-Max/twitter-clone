@@ -33,7 +33,10 @@ export function Drawer({ open, onClose }: { open: boolean; onClose: () => void }
     ['people', 'Communities', to.communities(me.handle)],
     ['bookmark', 'Bookmarks', to.bookmarks],
     ['list', 'Lists', to.lists(me.handle)],
+    ['mic', 'Spaces', to.spaces],
+    ['article', 'Articles', to.articles],
     ['money', 'Monetization', to.monetization],
+    ['work', 'Jobs', to.jobs],
     ['edit', 'Drafts', to.drafts]
   ];
   return (

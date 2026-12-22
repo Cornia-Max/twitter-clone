@@ -51,11 +51,16 @@ export function addPulse(pulse: Pulse): void {
 export const buzz = (): number => buzzOf(life.get().pulses, clock.now());
 export const sentiment = (): number => sentimentOf(life.get().pulses, clock.now());
 
+/** How much further X carries what subscribers write. */
+const REACH = { basic: 1.2, premium: 1.6, plus: 2.2, org: 1.9 } as const;
+
 export function standingOf(accountId: Id): Standing {
   const account = accountById(accountId);
   return {
     followers: account?.followers ?? 0,
     verified: !!account && account.verified !== 'none',
+    boost: account?.plan && REACH[account.plan],
+    closed: account?.protected,
     buzz: buzz()
   };
 }

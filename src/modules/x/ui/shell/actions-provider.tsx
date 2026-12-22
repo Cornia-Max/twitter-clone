@@ -63,7 +63,12 @@ export function ActionsProvider({
           return false;
         }
         try {
-          run();
+          const result = run();
+          // Some commands answer with X's refusal instead of throwing it.
+          if (result && typeof result === 'object' && 'ok' in result && result.ok === false) {
+            toast('message' in result ? String(result.message) : 'That didn’t work. Try again.');
+            return false;
+          }
           return true;
         } catch (error) {
           if (!(error instanceof XError)) throw error;

@@ -18,7 +18,7 @@ import { IconButton, XButton } from '../parts/button';
 import { Field } from '../parts/field';
 import type { FormEvent, ReactNode } from 'react';
 
-const FAKE = 'Simulated sign-in. Don’t use a real password.';
+export const FAKE_PASSWORD = 'Simulated sign-in. Don’t use a real password.';
 const YEAR = 365.25 * 86_400_000;
 
 /** Signs in with the phone's Google account: straight in when there is an X account for it, else a new one. */
@@ -32,20 +32,21 @@ function useGoogle(): () => void {
       if (known) {
         switchAccount(known.id);
         toast(`Welcome back, @${known.username}`);
-      } else
-        await createAccount({
-          service: 'x',
-          displayName: person.name,
-          username: suggestHandles(person.name, 1)[0],
-          email: person.email,
-          avatarUrl: person.avatarUrl,
-          via: 'google'
-        });
-      navigate(to.home, { replace: true });
+        return navigate(to.home, { replace: true });
+      }
+      await createAccount({
+        service: 'x',
+        displayName: person.name,
+        username: suggestHandles(person.name, 1)[0],
+        email: person.email,
+        avatarUrl: person.avatarUrl,
+        via: 'google'
+      });
+      navigate(`${to.signup}?step=photo`, { replace: true });
     });
 }
 
-const Or = (): React.JSX.Element => (
+export const Or = (): React.JSX.Element => (
   <div className='flex items-center gap-2 text-[15px]'>
     <span className='h-px flex-1 bg-(--x-line)' /> or <span className='h-px flex-1 bg-(--x-line)' />
   </div>
@@ -137,7 +138,7 @@ export function Landing(): React.JSX.Element {
   );
 }
 
-function Frame({
+export function Frame({
   onBack,
   back,
   children,
@@ -173,13 +174,20 @@ function Frame({
           <span />
         </header>
         <div className={cn('flex-1 py-5', layout === 'narrow' ? 'px-8' : 'px-20')}>{children}</div>
-        <footer className={cn('pb-8', layout === 'narrow' ? 'px-8' : 'px-20')}>{footer}</footer>
+        <footer
+          className={cn(
+            'sticky bottom-0 rounded-b-2xl bg-(--x-bg) pt-3 pb-8',
+            layout === 'narrow' ? 'px-8' : 'px-20'
+          )}
+        >
+          {footer}
+        </footer>
       </form>
     </div>
   );
 }
 
-const Title = ({ children, text }: { children: ReactNode; text?: ReactNode }): React.JSX.Element => (
+export const Title = ({ children, text }: { children: ReactNode; text?: ReactNode }): React.JSX.Element => (
   <>
     <h1 className='text-[31px] leading-9 font-extrabold'>{children}</h1>
     {text && <p className='mt-2 text-(--x-dim)'>{text}</p>}
@@ -330,7 +338,9 @@ export function Signup(): React.JSX.Element {
             error={error}
             className='mt-8'
           />
-          <p className='mt-3 rounded-lg bg-(--x-card) px-3 py-2 text-[13px] text-(--x-dim)'>{FAKE}</p>
+          <p className='mt-3 rounded-lg bg-(--x-card) px-3 py-2 text-[13px] text-(--x-dim)'>
+            {FAKE_PASSWORD}
+          </p>
         </>
       )}
       {step === 2 && (
@@ -453,7 +463,9 @@ export function Login(): React.JSX.Element {
             className='mt-4'
             data-autofocus
           />
-          <p className='mt-3 rounded-lg bg-(--x-card) px-3 py-2 text-[13px] text-(--x-dim)'>{FAKE}</p>
+          <p className='mt-3 rounded-lg bg-(--x-card) px-3 py-2 text-[13px] text-(--x-dim)'>
+            {FAKE_PASSWORD}
+          </p>
         </>
       ) : (
         <>

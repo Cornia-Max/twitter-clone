@@ -5,6 +5,7 @@ import { clock, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { chaos, clamp } from '@/kernel/rng';
 import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { converse, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { dismissNotifications, notify } from '@/world/comms';
@@ -15,11 +16,11 @@ import { postLine, postsBy, storedPost } from './posts';
 import { chanceOfRead } from './dm-rules';
 import { buzz } from './reputation';
 import { dms, isMine, isSilenced, relationsOf, xSettings } from './state';
-import type { TranscriptLine } from '@/contracts/actors';
+import type { Ability, PlannedAction, TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
-import type { XConversation, XMessage } from '@/contracts/social';
+import type { XConversation } from '@/contracts/social';
 import type { Task, TaskMap } from '@/kernel/scheduler';
-import type { ActResult, OutgoingMessage } from './types';
+import type { ActResult, OutgoingMessage, StoredMessage } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -27,12 +28,14 @@ declare module '@/kernel/scheduler' {
     'x.dm.seen': { conversationId: Id };
     'x.dm.typing': { conversationId: Id; byId: Id };
     'x.dm.deliver': { conversationId: Id; fromId: Id; text: string; reactTo?: Id; emoji?: string };
+    'x.dm.act': { conversationId: Id; actorId: Id; action: PlannedAction };
   }
 }
 
 export const conversationId = (accountId: Id, otherId: Id): Id => `dm_${accountId}_${otherId}`;
 export const conversationOf = (id: Id): XConversation | undefined => dms.get().conversations[id];
-export const messagesOf = (id: Id): XMessage[] => dms.get().messages.filter((m) => m.conversationId === id);
+export const messagesOf = (id: Id): StoredMessage[] =>
+  dms.get().messages.filter((m) => m.conversationId === id);
 
 const others = (conversation: XConversation): Id[] =>
   conversation.memberIds.filter((id) => id !== conversation.accountId);
@@ -52,7 +55,12 @@ export function canMessage(accountId: Id, toId: Id): ActResult {
   } as const;
   const actor = actorOfAccount(to);
   if (to.suspended || actor?.relation.blockedPlayer) return refused;
-  if (!to.isPlayer && !actor?.simulatable) return { ok: false, message: `@${to.handle} can’t be messaged.` };
+  if (!to.isPlayer && actor?.simulatable === false)
+    return {
+      ok: false,
+      message: `@${to.handle} is a real private person. This world only mirrors them, so nobody could answer in their name.`
+    };
+  if (!to.isPlayer && !actor) return { ok: false, message: `@${to.handle} can’t be messaged.` };
   // Whoever wrote first, or follows you, can always be answered.
   if (
     own.followers[toId] ||
@@ -101,8 +109,8 @@ export function startGroup(accountId: Id, memberIds: Id[], name?: string): XConv
   return conversation;
 }
 
-function addMessage(input: Omit<XMessage, 'id' | 'reactions'>): XMessage {
-  const message: XMessage = { ...input, id: newId('xm'), reactions: [] };
+function addMessage(input: Omit<StoredMessage, 'id' | 'reactions'>): StoredMessage {
+  const message: StoredMessage = { ...input, id: newId('xm'), reactions: [] };
   dms.set((s) => {
     // Late deliveries slot in where they belong.
     const index = s.messages.findLastIndex(({ at }) => at <= message.at);
@@ -134,6 +142,7 @@ export async function sendMessage(input: OutgoingMessage): Promise<void> {
     text,
     media: input.media,
     sharedPostId: input.sharedPostId,
+    replyToId: input.replyToId,
     at: now
   });
   dms.set((s) => {
@@ -148,9 +157,17 @@ export async function sendMessage(input: OutgoingMessage): Promise<void> {
   );
 }
 
-const lineOf = (message: XMessage, conversation: XConversation): TranscriptLine => {
+/** Business in a chat can end in a contract the other side really sends. */
+const dealIn = (actorId: Id, transcript: TranscriptLine[]): Ability[] => {
+  const deals = tryService('deals');
+  return deals ? [deals.contractAbility({ actorId, transcript })] : [];
+};
+
+const lineOf = (message: StoredMessage, conversation: XConversation): TranscriptLine => {
   const shared = storedPost(message.sharedPostId);
+  const answered = message.replyToId && dms.get().messages.find(({ id }) => id === message.replyToId);
   const extras = [
+    answered && `[answering "${answered.text.slice(0, 80)}"]`,
     ...(message.media ?? []).map(({ kind, alt }) => `[${kind}${alt ? `: ${alt}` : ''}]`),
     shared && `[shared post: ${postLine(shared, { limit: 240 })}]`
   ].filter(Boolean);
@@ -227,12 +244,14 @@ async function decideAnswer(id: Id, at: Ms): Promise<void> {
     ? ` You were about to send this and have not yet: ${unsent.map(({ payload }) => `"${payload.text}"`).join(' / ')}. What you answer now is sent in its place.`
     : '';
   const { firstAt, putBack } = holdBack(id, unsent);
+  const transcript = history.map((m) => lineOf(m, conversation));
   let reply: Awaited<ReturnType<typeof converse>>;
   try {
     reply = await converse({
       actorId: actor.id,
       channel: 'x_dm',
-      transcript: history.map((m) => lineOf(m, conversation)),
+      transcript,
+      abilities: dealIn(actor.id, transcript),
       situation: `${accepted ? 'You two have written before.' : 'This is a message request from someone you have never written with.'} Their X profile: ${playerLine(author)}.${recent.length ? ` Their latest posts: ${recent.map((p) => `"${p.text.replace(/\s+/g, ' ').slice(0, 120)}"`).join(' / ')}` : ''}${draft}`
     });
   } catch (error) {
@@ -250,6 +269,12 @@ async function decideAnswer(id: Id, at: Ms): Promise<void> {
       { at: now + delay * 0.85 }
     );
   deliver(id, account.id, reply.messages, now + delay);
+  for (const action of reply.actions ?? [])
+    schedule(
+      'x.dm.act',
+      { conversationId: id, actorId: actor.id, action },
+      { at: now + delay + 20 * SECOND }
+    );
 }
 
 /** Types, sends, types again: every message takes as long as a thumb needs. */
@@ -267,7 +292,7 @@ function deliver(id: Id, fromId: Id, messages: string[], start: Ms): void {
 const GROUP_SYSTEM = `You write what the members of a group chat on X answer to the latest messages. Everyone is themselves. Often one or two people answer, sometimes nobody; they talk to each other too. Short, casual, chat rhythm.
 seconds: 5 to 3600, how long after the last message each one is sent, increasing.`;
 
-async function answerInGroup(conversation: XConversation, history: XMessage[], at: Ms): Promise<void> {
+async function answerInGroup(conversation: XConversation, history: StoredMessage[], at: Ms): Promise<void> {
   const people = new Map(
     others(conversation).flatMap((id) => {
       const account = accountById(id);
@@ -406,6 +431,12 @@ function announce(conversation: XConversation, fromId: Id, body: string, at: Ms)
 export const startDms = (): Unsubscribe[] => [
   bus.on('x.stranger', ({ accountId, actorId, text, at }) => writeToPlayer(accountId, actorId, text, at)),
   onClaudeTask('x.dm.answer', ({ conversationId: id }, at) => answer(id, at)),
+  onTask('x.dm.act', async ({ conversationId: id, actorId, action }) => {
+    const conversation = conversationOf(id);
+    const transcript = conversation ? messagesOf(id).map((m) => lineOf(m, conversation)) : [];
+    const ability = dealIn(actorId, transcript).find((a) => a.id === action.abilityId);
+    if (ability && (ability.allow?.(action.args) ?? true) === true) await ability.run(action.args);
+  }),
   onTask('x.dm.seen', ({ conversationId: id }, task) =>
     dms.set((s) => {
       for (const m of s.messages)

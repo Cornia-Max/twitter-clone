@@ -29,6 +29,7 @@ import { SideNav } from './shell/side-nav';
 import { useShortcuts } from './shell/shortcuts';
 import { pageKey, usePages } from './shell/use-pages';
 import { openUrl } from '@/os/api';
+import { SpaceDock } from '../more/ui/spaces/dock';
 import type { SurfaceProps } from '@/contracts/module';
 import type { XLayout, XNav } from './core/nav';
 import type { Page } from './shell/use-pages';
@@ -263,6 +264,7 @@ export default function XApp(props: SurfaceProps): React.JSX.Element {
                 <Icon name='compose' size={24} />
               </XLink>
             )}
+            {me && <SpaceDock path={page.path} />}
             {tabs && <BottomTabs path={page.path} faded={reading} onAgain={toTop} />}
             {!me && !bare && <GuestBar />}
             {over && !(!me && !PUBLIC.includes(over.route.screen) && !over.more) && (

@@ -11,6 +11,7 @@ import { findOrg, orgActor } from '@/world/orgs';
 import { draw, look, shown } from '@/world/pictures';
 import { setUp } from '@/world/pictures/easel';
 import { dataUrlOf, load } from '@/world/pictures/files';
+import { softness } from '@/world/pictures/prints';
 import { secrets } from '@/world/settings';
 import type { Actor } from '@/contracts/actors';
 import type { MediaItem } from '@/contracts/common';
@@ -81,6 +82,15 @@ async function paint(
   }
 }
 
+/** For scripts: is it a photograph or a drawing? */
+const soft = async (urls: string[]): Promise<(number | null)[]> =>
+  Promise.all(
+    urls.map(async (url) => {
+      const picture = await load(remote(url), 900);
+      return picture && softness(picture.canvas);
+    })
+  );
+
 /** Development: what Claude sees in a picture, and what it draws for whom. */
 function Studio(): React.JSX.Element {
   const [handle, setHandle] = useState('AnthropicAI');
@@ -91,7 +101,7 @@ function Studio(): React.JSX.Element {
   const [result, setResult] = useState<MediaItem | null>();
   const [sight, setSight] = useState('');
   const problem = brainState.use((s) => s.problem);
-  useEffect(() => void Object.assign(window, { __studio: deliver, __paint: paint }), []);
+  useEffect(() => void Object.assign(window, { __studio: deliver, __paint: paint, __soft: soft }), []);
 
   const run = async (): Promise<void> => {
     setResult(undefined);

@@ -4,7 +4,16 @@ export { GrokIcon, Icon, VerifiedBadge } from './core/icons';
 export { useNav } from './core/nav';
 export { viewOriginal } from './core/original';
 export { internalPath, profilePath, to } from './core/routes';
-export { display, motion, useBackground, useXClass } from './core/theme';
+export {
+  ACCENT_HEX,
+  ACCENTS,
+  BACKGROUNDS,
+  display,
+  motion,
+  TEXT_SIZES,
+  useBackground,
+  useXClass
+} from './core/theme';
 export { AvatarImage, NameBadges, XAvatar } from './parts/avatar';
 export { IconButton, XButton } from './parts/button';
 export { ConfirmDialog, DialogHeader, XDialog } from './parts/dialog';
@@ -16,6 +25,9 @@ export { XMenu } from './parts/menu';
 export { Empty, Loading, PageHeader, Trouble, XTabs } from './parts/page';
 export { PostText } from './parts/post-text';
 export { UserCell } from './parts/user';
+export { FAKE_PASSWORD, Frame, GoogleButton, Or, Title } from './screens/auth';
+export { useLogOut } from './shell/use-log-out';
+export { ArticleCard } from './post/attachments';
 export { ComposerForm } from './compose/composer';
 export { LabelledSelect, MediaTray, numbers, PollEditor } from './compose/attached';
 export { ACCEPT, fromDevice, fromUrls, toMedia } from './compose/files';

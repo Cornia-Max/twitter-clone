@@ -428,6 +428,37 @@ export function print(
   return canvas;
 }
 
+/**
+ * How much of what is not paper has soft shades, 0 to 1. A photograph is made of them, an engraving of lines: there a
+ * middle tone only lies between a line and the paper beside it.
+ */
+export function softness(source: HTMLCanvasElement): number {
+  const scale = Math.min(1, 900 / Math.max(source.width, source.height));
+  const { canvas, context } = canvasOf(source.width * scale, source.height * scale);
+  const { width, height } = canvas;
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, width, height);
+  context.drawImage(source, 0, 0, width, height);
+  const light = tones(context.getImageData(0, 0, width, height).data);
+  let [soft, dark] = [0, 0];
+  for (let y = 2; y < height - 2; y += 2)
+    for (let x = 2; x < width - 2; x += 2) {
+      const i = y * width + x;
+      const v = light[i];
+      if (v > 0.8) continue;
+      dark++;
+      if (v < 0.12) continue;
+      const step = Math.max(
+        Math.abs(light[i - 2] - v),
+        Math.abs(light[i + 2] - v),
+        Math.abs(light[i - 2 * width] - v),
+        Math.abs(light[i + 2 * width] - v)
+      );
+      if (step < 0.09) soft++;
+    }
+  return dark ? soft / dark : 0;
+}
+
 /** How much of the box around what is printed is solid: line drawings about a fifth, shaded pictures half and more. */
 export function coverage(canvas: HTMLCanvasElement): number {
   const { width, height } = canvas;
@@ -444,6 +475,16 @@ export function coverage(canvas: HTMLCanvasElement): number {
       if (y > y1) y1 = y;
     }
   return sum ? (sum * 4) / ((x1 - x0 + 2) * (y1 - y0 + 2)) : 0;
+}
+
+/** One thing on plain paper or a plain ground, and not a scene or a page that is full to its edges. */
+export function standsFree(source: HTMLCanvasElement): boolean {
+  const scale = Math.min(1, 420 / Math.max(source.width, source.height));
+  const { canvas, context } = canvasOf(source.width * scale, source.height * scale);
+  context.drawImage(source, 0, 0, canvas.width, canvas.height);
+  const thing = cutOut(canvas);
+  // A framed scene in the middle of a page is cut out as a rectangle.
+  return !!thing && coverage(thing) < 0.84;
 }
 
 /** The sides at which something in a transparent picture is cut off in a straight line. */

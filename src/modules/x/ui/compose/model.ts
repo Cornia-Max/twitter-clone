@@ -69,6 +69,8 @@ export interface ComposerOptions {
   draft?: { id: Id; input: NewXPost };
   text?: string;
   media?: MediaItem[];
+  /** Posts into this Community. */
+  communityId?: Id;
 }
 
 export interface Composer {
@@ -128,7 +130,8 @@ export function useComposer(options: ComposerOptions = {}): Composer {
       .filter((segment, i) => !isEmpty(segment) || (i === 0 && quote))
       .map((segment, i) => ({
         ...toInput(segment),
-        ...(i === 0 && { replyToId: replyTo, quoteId: quote, whoCanReply: replyTo ? undefined : audience })
+        ...(i === 0 && { replyToId: replyTo, quoteId: quote, whoCanReply: replyTo ? undefined : audience }),
+        communityId: options.communityId
       }));
 
   return {

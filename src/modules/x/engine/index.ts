@@ -14,7 +14,8 @@ export {
   playerAccounts,
   setHandle,
   suggestHandles,
-  updateProfile
+  updateProfile,
+  viewAccount
 } from './accounts';
 export {
   block,
@@ -29,6 +30,7 @@ export {
   editPost,
   follow,
   hidePost,
+  isSubscriber,
   lengthLimit,
   like,
   mute,
@@ -40,6 +42,7 @@ export {
   saveDraft,
   toggleAlerts,
   unschedule,
+  videoLimit,
   vote,
   XError
 } from './publish';
@@ -83,3 +86,6 @@ export {
   writtenPost
 } from './posts';
 export { isMine, myId, session, setBusy, setTrouble, useMyId, worldSeed, xInFront } from './state';
+export { setCircles } from './circles';
+export { openProfile } from './profiles';
+export { mentionsIn } from './posts';

@@ -1,0 +1,205 @@
+import { bus } from '@/kernel/bus';
+import { clock, MINUTE, SECOND } from '@/kernel/clock';
+import { pendingTasks, onTask, schedule } from '@/kernel/scheduler';
+import { provide } from '@/kernel/services';
+import { brainAvailable } from '@/brain';
+import { getActor } from '@/world/actors';
+import { contributeBrief } from '@/world/brief';
+import { companies } from '@/world/company';
+import { holdings } from '@/world/holdings';
+import { grantPowers } from '@/world/powers';
+import { affect, book, cashOf } from './books';
+import { startCrew } from './crew';
+import { endFirm, onHolding, startExit } from './exit';
+import { lookAround, ownerBrief, settleFirms, startLife, startMonths } from './life';
+import { openFirm } from './opening';
+import { insidePowers } from './powers';
+import { giveOrder, later, startTalk } from './talk';
+import { startTrust } from './trust';
+import { startVoice } from './voice';
+import { activePeople, consoleUrl, edit, getFirm, hq, mayRun, runs } from './state';
+import type { Company } from '@/contracts/company';
+import type { Holding } from '@/contracts/holdings';
+import type { Ms, Unsubscribe } from '@/contracts/common';
+import type { Firm } from './state';
+
+/** Hosts of the consoles. The operating system reads this list each time it looks for a site. */
+export const HOSTS: string[] = ['admin.internal'];
+
+const blank = (input: Pick<Firm, 'id' | 'kind' | 'name' | 'domain' | 'real' | 'since' | 'stage'>): Firm => ({
+  ...input,
+  tool: 'Admin',
+  accent: '#3b5bdb',
+  tagline: '',
+  about: { description: '', sector: '', offices: [], investors: [], products: [], unit: 'customers' },
+  figures: [],
+  business: null,
+  effects: [],
+  ledger: [],
+  months: [],
+  departments: [],
+  platform: null,
+  policy: [],
+  budgets: [],
+  roadmap: [],
+  posts: [],
+  incidents: [],
+  perks: [],
+  bids: [],
+  openings: [],
+  log: [],
+  avoid: []
+});
+
+const PALETTE = ['#3b5bdb', '#0b7285', '#2b8a3e', '#9c36b5', '#c2410c', '#1864ab'];
+
+function admit(holding: Holding): void {
+  const known = getFirm(holding.companyId);
+  if (known && !known.endedAt) {
+    if (known.name !== holding.name) edit(known.id, (f) => void (f.name = holding.name));
+    return;
+  }
+  const actor = getActor(holding.companyId);
+  const firm = blank({
+    id: holding.companyId,
+    kind: 'held',
+    name: holding.name,
+    domain: holding.domain,
+    real: actor?.real ?? !holding.business,
+    since: clock.now(),
+    stage: 'opening'
+  });
+  // Bought back: its people remember, its books start again.
+  hq.set((s) => void (s.firms[firm.id] = { ...firm, logoUrl: actor?.avatarUrl }));
+  schedule('hq.open', { firmId: firm.id }, { in: 3 * SECOND, key: `hq.open:${firm.id}` });
+}
+
+function follow(company: Company): void {
+  const known = getFirm(company.id);
+  const alive = mayRun(company.id, 'own') && !!company.incorporatedAt;
+  if (!alive) {
+    if (known && !known.endedAt && company.incorporatedAt)
+      endFirm(company.id, company.status === 'dissolved' ? 'Dissolved' : 'You no longer hold a majority');
+    return;
+  }
+  const facts = {
+    name: company.name,
+    domain: company.domain,
+    logoUrl: company.logoUrl,
+    about: {
+      description: company.description,
+      sector: company.sector,
+      founded: String(new Date(company.incorporatedAt!).getFullYear()),
+      offices: company.address ? [company.address] : [],
+      investors: company.holders.filter((h) => h.investedCents).map((h) => h.name),
+      products: known?.about.products ?? [],
+      unit: 'customers'
+    }
+  };
+  if (known) {
+    edit(company.id, (f) => {
+      Object.assign(f, facts);
+      delete f.endedAt;
+      delete f.endReason;
+    });
+    return;
+  }
+  const firm: Firm = {
+    ...blank({
+      id: company.id,
+      kind: 'own',
+      name: company.name,
+      real: false,
+      since: company.incorporatedAt!,
+      stage: 'ready'
+    }),
+    ...facts,
+    accent: PALETTE[company.name.length % PALETTE.length]
+  };
+  hq.set((s) => void (s.firms[firm.id] = firm));
+  startMonths(firm);
+}
+
+/** Companies that changed hands while this module was not looking, and hosts of all consoles. */
+function sync(): void {
+  for (const holding of Object.values(holdings.get().items)) if (holding.control) admit(holding);
+  for (const company of Object.values(companies.get().items)) follow(company);
+  for (const firm of Object.values(hq.get().firms)) {
+    if (!firm.endedAt && !mayRun(firm.id, firm.kind)) endFirm(firm.id, 'You no longer control the company');
+    else if (firm.stage === 'opening' && !firm.endedAt) retry(firm.id);
+  }
+  syncHosts();
+}
+function syncHosts(): void {
+  for (const firm of Object.values(hq.get().firms)) {
+    const host = firm.domain && `admin.${firm.domain}`;
+    if (host && !HOSTS.includes(host)) HOSTS.push(host);
+  }
+}
+export function retry(firmId: string): void {
+  if (!pendingTasks('hq.open').some((t) => t.payload.firmId === firmId))
+    schedule('hq.open', { firmId }, { in: SECOND, key: `hq.open:${firmId}` });
+}
+
+export function startHq(): Unsubscribe[] {
+  sync();
+  provide('hq', {
+    firms: () =>
+      Object.values(hq.get().firms)
+        .filter(({ id }) => runs(id))
+        .map((f) => ({ id: f.id, name: f.name, own: f.kind === 'own', since: f.since, url: consoleUrl(f) })),
+    staff: (id) => {
+      const firm = getFirm(id);
+      return firm && runs(id)
+        ? activePeople(firm).map((p) => ({
+            actorId: p.id,
+            title: p.title,
+            department: p.department,
+            lead: !p.managerId
+          }))
+        : [];
+    },
+    cash: (id) => {
+      const firm = getFirm(id);
+      return firm ? cashOf(firm) : null;
+    },
+    book: ({ companyId, ...entry }) => book(companyId, entry),
+    affect: (id, effect) => affect(id, effect),
+    order: (id, text) => giveOrder(id, text)?.id ?? null
+  });
+  contributeBrief('hq', ownerBrief);
+  return [
+    grantPowers('hq', insidePowers),
+    bus.on('holding.changed', ({ holding }) => {
+      if (holding.control && holding.share > 0) admit(holding);
+      else onHolding(holding);
+      syncHosts();
+    }),
+    bus.on('company.changed', ({ company }) => {
+      follow(company);
+      syncHosts();
+    }),
+    onTask('hq.open', async ({ firmId }, task) => {
+      if (!runs(firmId)) return;
+      if (!brainAvailable('react')) return { retryIn: 10 * MINUTE };
+      try {
+        await openFirm(firmId, Math.max(task.at, clock.now()));
+      } catch (error) {
+        return later(error) ?? { retryIn: 20 * MINUTE };
+      }
+      const firm = getFirm(firmId);
+      if (firm?.stage !== 'ready') return;
+      startMonths(firm);
+      schedule('hq.week', { firmId }, { in: 2 * MINUTE, key: `hq.week:${firmId}` });
+    }),
+    ...startTalk(),
+    ...startTrust(),
+    ...startVoice(),
+    ...startCrew(),
+    ...startExit(),
+    ...startLife()
+  ];
+}
+
+export const hqTicks = [{ everyMs: 20 * MINUTE, run: lookAround }];
+export const hqCatchUp = (from: Ms, to: Ms): void => settleFirms(from, to);

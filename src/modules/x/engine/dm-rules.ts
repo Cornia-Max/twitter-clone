@@ -19,7 +19,12 @@ export function chanceOfRead(input: {
   buzz: number;
 }): number {
   const { reach, familiarity } = input;
-  if (input.accepted) return clamp(0.8 + familiarity / 200 + (input.sentiment < -40 ? -0.5 : 0), 0.15, 1);
+  if (input.accepted)
+    return clamp(
+      (input.kind === 'org' ? 0.95 : 0.8) + familiarity / 200 + (input.sentiment < -40 ? -0.5 : 0),
+      0.15,
+      1
+    );
   const crowded = clamp(1.05 - Math.log10(reach + 10) * 0.155, 0.03, 0.9);
   const known =
     familiarity * 0.012 +

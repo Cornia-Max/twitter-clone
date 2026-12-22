@@ -51,6 +51,8 @@ function eligible(kind: FeedKind, now: Ms): StoredPost[] {
     for (const author of [post.authorId, shown.authorId])
       if (own.blocked[author] || own.muted[author]) return false;
     if (hidden[shown.id] || disliked[shown.id]) return false;
+    // Communities are read where they are.
+    if (shown.communityId && shown.authorId !== myId()) return false;
     if (muted.length && muted.some((word) => shown.text.toLowerCase().includes(word))) return false;
     if (kind === 'following')
       return (
