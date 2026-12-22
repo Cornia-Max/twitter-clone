@@ -1,0 +1,134 @@
+import { clock, DAY } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
+import { agreements } from '@/world/agreements';
+import { activeEmployees, currentCompany } from '@/world/company';
+import { headlines } from '@/world/headlines';
+import { money } from '@/world/money';
+import { playerName } from '@/world/player';
+import { compact, plural } from '@/ui/format';
+import { funding, hiring } from './state';
+import { loadedCost } from './pay';
+import { usd } from './words';
+import type { Cents, Ms } from '@/contracts/common';
+
+/** Money of the business that can be spent today. */
+export const businessCash = (): Cents =>
+  Object.values(money.get().accounts)
+    .filter(
+      ({ owner, kind, status }) =>
+        owner === 'business' && status === 'active' && ['checking', 'savings', 'merchant'].includes(kind)
+    )
+    .reduce((sum, { balanceCents }) => sum + balanceCents, 0);
+
+const SALES = new Set(['sales', 'payout', 'income']);
+
+export interface Traction {
+  cashCents: Cents;
+  /** Paid by customers in the last 30 days, and in the 30 before. */
+  revenueCents: Cents;
+  revenueBeforeCents: Cents;
+  /** Everything that went out in 30 days, without transfers. */
+  spentCents: Cents;
+  burnCents: Cents;
+  runwayMonths: number;
+  headcount: number;
+}
+
+/** The books of the business, from its real transactions. */
+export function traction(now: Ms = clock.now()): Traction {
+  const { accounts, txns } = money.get();
+  const merchant = Object.values(accounts).some((a) => a.kind === 'merchant' && a.owner === 'business');
+  let [revenue, before, spent] = [0, 0, 0];
+  for (const t of txns) {
+    const age = now - t.at;
+    if (age > 60 * DAY) break;
+    const account = accounts[t.accountId];
+    if (t.status === 'declined' || account?.owner !== 'business') continue;
+    // A payout is the same money as the sale, once it reaches the bank.
+    if (t.amountCents > 0 && SALES.has(t.category) && !(merchant && t.category === 'payout')) {
+      if (age <= 30 * DAY) revenue += t.amountCents;
+      else before += t.amountCents;
+    } else if (
+      t.amountCents < 0 &&
+      age <= 30 * DAY &&
+      !['transfer', 'investment', 'loan', 'payout'].includes(t.category)
+    )
+      spent -= t.amountCents;
+  }
+  const people = activeEmployees();
+  // Whoever has just started costs from now on, whatever the last 30 days say.
+  const wages = people.reduce((sum, e) => sum + loadedCost(e.salaryCents), 0) / 12;
+  const burn = Math.max(0, Math.max(spent, wages) - revenue);
+  const cash = businessCash();
+  return {
+    cashCents: cash,
+    revenueCents: revenue,
+    revenueBeforeCents: before,
+    spentCents: spent,
+    burnCents: burn,
+    runwayMonths: burn > 0 ? Math.max(0, cash) / burn : Infinity,
+    headcount: people.length
+  };
+}
+
+export const runwayText = (months: number): string =>
+  months === Infinity
+    ? 'not burning money'
+    : months < 1
+      ? 'less than a month'
+      : plural(Math.floor(months), 'month');
+
+/** What somebody doing their homework finds out about the company without being told. */
+export function publicFacts(): string {
+  const company = currentCompany();
+  if (!company) return `${playerName()} has no registered company.`;
+  const social = tryService('social');
+  const me = social?.me();
+  const repos = tryService('hub')?.repos({ mine: true }) ?? [];
+  const sites = (tryService('web')?.projects() ?? []).length;
+  const mine = headlines
+    .get()
+    .items.filter(({ about, at }) => about === 'player' && clock.now() - at < 60 * DAY)
+    .slice(0, 5);
+  const open = Object.values(hiring.get().jobs).filter(({ status }) => status === 'open');
+  const raised = funding.get().deals.filter(({ status }) => status === 'closed');
+  return [
+    `${company.name} (${company.type}, ${company.status}${company.incorporatedAt ? `, incorporated ${new Date(company.incorporatedAt).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}` : ''}): ${company.description || company.sector}`,
+    `Founder: ${playerName()}. ${plural(activeEmployees().length, 'employee')}.`,
+    me && `X: @${me.handle}, ${compact(me.followers)} followers.`,
+    company.domain && `Website: ${company.domain}.`,
+    !company.domain && sites > 0 && `${plural(sites, 'deployed website')}.`,
+    repos.length > 0 &&
+      `On Hugging Face: ${repos
+        .slice(0, 3)
+        .map((r) => r.id)
+        .join(', ')}.`,
+    raised.length > 0 &&
+      `Raised so far: ${usd(
+        raised.reduce((s, d) => s + d.investCents, 0),
+        { compact: true }
+      )}.`,
+    open.length > 0 && `Hiring: ${open.map(({ title }) => title).join(', ')}.`,
+    mine.length > 0 && `In the news: ${mine.map(({ title }) => title).join('; ')}.`,
+    !mine.length && 'No press about it.'
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** What the books really say. For investors in talks, staff and whoever else gets to see them. */
+export function trueNumbers(): string {
+  const t = traction();
+  const company = currentCompany();
+  const debts = Object.values(agreements.get().items).filter(
+    ({ claim }) => claim && (claim.status === 'open' || claim.status === 'sued')
+  );
+  return [
+    `Cash ${usd(t.cashCents)}; paid by customers in the last 30 days ${usd(t.revenueCents)} (30 days before: ${usd(t.revenueBeforeCents)}); spent in 30 days ${usd(t.spentCents)}; burn ${usd(t.burnCents)} a month; runway ${runwayText(t.runwayMonths)}; ${plural(t.headcount, 'employee')}.`,
+    company?.valuationCents && `Last valuation ${usd(company.valuationCents, { compact: true })}.`,
+    debts.length > 0 &&
+      `Open claims against them: ${debts.map((a) => `${a.counterpartyName} ${usd(a.claim!.amountCents)}`).join(', ')}.`
+  ]
+    .filter(Boolean)
+    .join(' ');
+}

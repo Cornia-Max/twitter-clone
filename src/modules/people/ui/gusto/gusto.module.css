@@ -1,0 +1,24 @@
+@font-face {
+  font-family: 'people-figtree';
+  src: url('../fonts/figtree.woff2') format('woff2');
+  font-weight: 300 900;
+  font-display: swap;
+}
+.root {
+  --g-teal: #0a8080;
+  --g-deep: #003837;
+  --g-coral: #f45d48;
+  --g-text: #1c1c1c;
+  --g-soft: #5f6061;
+  --g-line: #dcdcdc;
+  --g-edge: #8b8b8b;
+  --g-box: #fafafa;
+  --g-tint: #eef8f7;
+  --g-red: #b3281a;
+  --g-warm: #fdf2ef;
+  font-family: 'people-figtree', 'Outfit', sans-serif;
+  color: var(--g-text);
+  color-scheme: light;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+}

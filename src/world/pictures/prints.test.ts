@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { outlineOf } from './prints';
+import { onlyTheThing, outlineOf, rulesIn } from './prints';
+import { roomAround } from './easel';
 
 type Paint = (x: number, y: number) => [number, number, number];
 
@@ -60,5 +61,70 @@ describe('the outline of an object', () => {
         100
       )
     ).toBeNull();
+  });
+});
+
+describe('the line around an old plate', () => {
+  const [columns, rows] = [300, 500];
+  const sheet = (draw: (put: (x: number, y: number) => void) => void): Float32Array => {
+    const ink = new Float32Array(columns * rows);
+    draw((x, y) => void (ink[Math.round(y) * columns + Math.round(x)] = 1));
+    return ink;
+  };
+
+  it('is found although it leans a little and leaves touch it', () => {
+    const ink = sheet((put) => {
+      for (let y = 0; y < rows; y++) put(240 + (y / rows) * 3, y);
+      for (let y = 100; y < 160; y++) for (let x = 180; x < 240; x++) put(x, y);
+    });
+    const rules = rulesIn(ink, columns, rows)!;
+    expect(rules[20 * columns + 240]).toBe(1);
+    expect(rules[130 * columns + 200]).toBe(0);
+  });
+
+  it('is not the stem of a plant or the edge of a wall', () => {
+    const stem = sheet((put) => {
+      for (let y = 0; y < rows; y++) for (let x = 0; x < 3; x++) put(150 + x + Math.sin(y / 40) * 9, y);
+    });
+    const wall = sheet((put) => {
+      for (let y = 0; y < rows; y++) for (let x = 100; x < 200; x++) put(x, y);
+    });
+    expect(rulesIn(stem, columns, rows)).toBeNull();
+    expect(rulesIn(wall, columns, rows)).toBeNull();
+  });
+
+  it('goes from the print, and the plant stays', () => {
+    const alpha = new Uint8ClampedArray(columns * rows * 4);
+    for (let y = 0; y < rows; y++) {
+      alpha[(y * columns + 260) * 4 + 3] = 255;
+      for (let x = 0; x < 40; x++)
+        alpha[(y * columns + 120 + Math.round(Math.sin(y / 30) * 20) + x) * 4 + 3] = 255;
+    }
+    onlyTheThing(alpha, columns, rows);
+    expect(alpha[(250 * columns + 260) * 4 + 3]).toBe(0);
+    expect(alpha[(0 * columns + 130) * 4 + 3]).toBe(255);
+  });
+});
+
+describe('the free place on a page', () => {
+  const page = { width: 1080, height: 1350 };
+  const top = { left: 0, right: 1080, top: 0, bottom: 189 };
+  const bottom = { left: 0, right: 1080, top: 1053, bottom: 1350 };
+  it('lies between the bands', () => {
+    expect(roomAround({ x: 540, y: 600 }, [top, bottom], page)).toEqual({
+      left: 0,
+      top: 189,
+      width: 1080,
+      height: 864
+    });
+  });
+  it('goes around a line beside the picture', () => {
+    const line = { left: 700, right: 1000, top: 590, bottom: 620 };
+    expect(roomAround({ x: 540, y: 600 }, [top, bottom, line], page)).toEqual({
+      left: 0,
+      top: 189,
+      width: 700,
+      height: 864
+    });
   });
 });

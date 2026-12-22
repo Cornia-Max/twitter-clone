@@ -236,7 +236,7 @@ async function cutPictures(page: Document, flaws: Set<string>): Promise<void> {
     const zoom = w / seen;
     const [x = 0, y = 0, wide = w, high = h] = numbers(image.dataset.crop ?? '').map((n) => n * zoom);
     // One thing is meant when it is cut out or printed in ink. The edges of old sheets are dirty.
-    const alone = 'cut' in image.dataset || image.dataset.print === 'ink';
+    const alone = !('whole' in image.dataset) && ('cut' in image.dataset || image.dataset.print === 'ink');
     const rim = alone ? Math.min(w, h) * 0.012 : 0;
     const left = Math.min(Math.max(rim, x), w - rim - 8);
     const top = Math.min(Math.max(rim, y), h - rim - 8);
@@ -318,7 +318,8 @@ async function printPictures(page: Document, flaws: Set<string>): Promise<void> 
     const printed = print(canvas, how, {
       ink: image.getAttribute('data-ink') ?? undefined,
       paper: image.getAttribute('data-paper') ?? undefined,
-      dot: (Number(image.getAttribute('data-dot')) || 7) * fine
+      dot: (Number(image.getAttribute('data-dot')) || 7) * fine,
+      whole: 'whole' in image.dataset
     });
     if ((how === 'ink' || how === 'photocopy') && !('cut' in image.dataset)) endsOf(image, printed);
     if (how === 'ink') image.dataset.solid = String(coverage(printed));
@@ -527,7 +528,40 @@ function moveToRim(answer: string, page: Document, strips: Strip[]): string | nu
   return moved ? copy.written() : null;
 }
 
-/** The picture fills the panel it lies in. Not possible when that is the whole format or something else lies there too. */
+interface Room {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** The largest empty place around a point, between everything that is `taken`. */
+export function roomAround(
+  { x, y }: { x: number; y: number },
+  taken: { left: number; right: number; top: number; bottom: number }[],
+  { width, height }: Size
+): Room | null {
+  // What lies over or under the point itself is not in its way.
+  const others = taken.filter((r) => r.left > x || r.right < x || r.top > y || r.bottom < y);
+  const lefts = [0, ...others.map((r) => r.right).filter((at) => at > 0 && at <= x)];
+  const rights = [width, ...others.map((r) => r.left).filter((at) => at < width && at >= x)];
+  let best: Room | null = null;
+  for (const left of new Set(lefts))
+    for (const right of new Set(rights)) {
+      const column = others.filter((r) => r.right > left + 1 && r.left < right - 1);
+      if (column.some((r) => r.top < y && r.bottom > y)) continue;
+      const top = Math.max(0, ...column.filter((r) => r.bottom <= y).map((r) => r.bottom));
+      const bottom = Math.min(height, ...column.filter((r) => r.top >= y).map((r) => r.top));
+      const room = { left, top, width: right - left, height: bottom - top };
+      if (!best || room.width * room.height > best.width * best.height) best = room;
+    }
+  return best;
+}
+
+/**
+ * The picture fills the panel it lies in, or the free place between the other parts of the page when it already takes up
+ * most of its height or width. Not possible when something else lies there too.
+ */
 function fillPanel(answer: string, page: Document, strips: Strip[], size: Size): string | null {
   const copy = again(answer, page);
   if (!copy) return null;
@@ -540,13 +574,35 @@ function fillPanel(answer: string, page: Document, strips: Strip[], size: Size):
   ];
   const done = new Set<Element>();
   for (const { image, ground } of strips) {
-    const [picture, panel] = [copy.twin(image), copy.twin(ground)];
-    const box = ground.getBoundingClientRect();
-    if (!picture || !panel || !(ground instanceof view.HTMLElement) || /^(?:IMG|TABLE)$/.test(ground.tagName))
-      continue;
-    if (done.has(ground) || box.width * box.height > size.width * size.height * 0.8) continue;
-    if (box.width < 60 || box.height < 60 || others.some((other) => share(overlap(other, box), box) > 0.004))
-      continue;
+    const picture = copy.twin(image);
+    let panel = ground === page.body ? undefined : copy.twin(ground);
+    let box: Room = ground.getBoundingClientRect();
+    if (!picture || !(ground instanceof view.HTMLElement) || /^(?:IMG|TABLE)$/.test(ground.tagName)) continue;
+    if (done.has(ground)) continue;
+    if (!panel || box.width * box.height > size.width * size.height * 0.8) {
+      const now = image.getBoundingClientRect();
+      const parts = [...page.body.querySelectorAll('*')].filter(
+        (part) => !(part instanceof view.HTMLImageElement) && !part.contains(image) && hides(part, view)
+      );
+      const room = roomAround(
+        { x: now.left + now.width / 2, y: now.top + now.height / 2 },
+        [...others, ...parts.map((part) => part.getBoundingClientRect())],
+        size
+      );
+      if (!room || (now.width < room.width * 0.6 && now.height < room.height * 0.6)) continue;
+      box = room;
+      const from = image.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
+      panel = picture.ownerDocument.createElement('div');
+      panel.setAttribute(
+        'style',
+        `position:absolute;left:${room.left - from.left}px;top:${room.top - from.top}px;width:${room.width}px;height:${room.height}px;overflow:hidden`
+      );
+      picture.replaceWith(panel);
+    } else {
+      const whole = ground.getBoundingClientRect();
+      if (others.some((other) => share(overlap(other, whole), whole) > 0.004)) continue;
+    }
+    if (box.width < 60 || box.height < 60) continue;
     const [w, h] = numbers(image.getAttribute('data-seen'));
     if (!w || !h) continue;
     done.add(ground);
@@ -562,12 +618,14 @@ function fillPanel(answer: string, page: Document, strips: Strip[], size: Size):
       [within(x + wide / 2, partW, w), within(y + high / 2, partH, h), partW, partH].map(Math.round).join(' ')
     );
     for (const name of ['data-cut', 'width', 'height']) picture.removeAttribute(name);
+    picture.setAttribute('data-whole', '');
     pin(
       picture,
       'left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100%!important;height:100%!important;object-fit:cover!important'
     );
     panel.style.overflow = 'hidden';
-    if (view.getComputedStyle(ground).position === 'static') panel.style.position = 'relative';
+    if (!panel.style.position && view.getComputedStyle(ground).position === 'static')
+      panel.style.position = 'relative';
     panel.prepend(picture);
   }
   return done.size ? copy.written() : null;

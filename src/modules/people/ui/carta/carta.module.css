@@ -1,0 +1,13 @@
+/* On top of `.root` of Gusto, whose pieces Carta borrows. */
+.root {
+  --g-teal: #1f5fd0;
+  --g-deep: #12397f;
+  --g-text: #1d1d1d;
+  --g-soft: #62666c;
+  --g-line: #e0e2e5;
+  --g-edge: #9298a0;
+  --g-box: #f6f7f8;
+  --g-tint: #eef3fd;
+  font-family: Inter, 'Helvetica Neue', Arial, sans-serif;
+  letter-spacing: 0;
+}

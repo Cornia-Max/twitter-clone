@@ -1,0 +1,78 @@
+/* LinkedIn's colours as measured on its public pages; the dark ones are those of its dark mode. */
+.root {
+  --li-page: #f4f2ee;
+  --li-card: #ffffff;
+  --li-text: rgb(0 0 0 / 0.9);
+  --li-soft: rgb(0 0 0 / 0.6);
+  --li-button: rgb(0 0 0 / 0.75);
+  --li-line: rgb(0 0 0 / 0.08);
+  --li-rule: rgb(0 0 0 / 0.15);
+  --li-edge: rgb(0 0 0 / 0.6);
+  --li-blue: #0a66c2;
+  --li-blue-strong: #004182;
+  --li-on-blue: #ffffff;
+  --li-blue-wash: rgb(112 181 249 / 0.2);
+  --li-field: #edf3f8;
+  --li-hover: rgb(0 0 0 / 0.06);
+  --li-green: #057642;
+  --li-red: #cb112d;
+  --li-box: #f3f2f0;
+  --li-new: #e2f0fe;
+  --li-gold: #915907;
+  --li-mark: #c37d16;
+  --li-bar: #ffffff;
+  --li-page-app: #e9e5df;
+  color: var(--li-text);
+  font-family:
+    -apple-system, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', 'Fira Sans', Ubuntu, Oxygen,
+    'Oxygen Sans', Cantarell, 'Droid Sans', 'Lucida Grande', Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.dark {
+  --li-page: #000000;
+  --li-card: #1b1f23;
+  --li-text: rgb(255 255 255 / 0.9);
+  --li-soft: rgb(255 255 255 / 0.6);
+  --li-button: rgb(255 255 255 / 0.75);
+  --li-line: rgb(140 140 140 / 0.2);
+  --li-rule: rgb(255 255 255 / 0.16);
+  --li-edge: rgb(255 255 255 / 0.6);
+  --li-blue: #71b7fb;
+  --li-blue-strong: #a8d4ff;
+  --li-on-blue: #1b1f23;
+  --li-blue-wash: rgb(112 181 249 / 0.16);
+  --li-field: #38434f;
+  --li-hover: rgb(255 255 255 / 0.08);
+  --li-green: #7fc15e;
+  --li-red: #fc9590;
+  --li-box: #293138;
+  --li-new: #1d2f41;
+  --li-gold: #e7a33e;
+  --li-mark: #e7a33e;
+  --li-bar: #1b1f23;
+  --li-page-app: #000000;
+}
+.wrap {
+  overflow-wrap: anywhere;
+}
+.hideBar {
+  scrollbar-width: none;
+}
+.hideBar::-webkit-scrollbar {
+  display: none;
+}
+.shine {
+  background: linear-gradient(90deg, var(--li-hover) 25%, var(--li-line) 50%, var(--li-hover) 75%);
+  background-size: 200% 100%;
+  animation: shine 1.4s linear infinite;
+}
+@keyframes shine {
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shine {
+    animation: none;
+  }
+}

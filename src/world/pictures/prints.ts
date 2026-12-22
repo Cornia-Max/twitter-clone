@@ -250,6 +250,48 @@ interface Sorted {
   /** Which thing a cell belongs to, or -1. */
   owner: Int32Array;
   things: Thing[];
+  /** Cells of the line that frames the plate. They belong to nothing. */
+  rules: Uint8Array | null;
+}
+
+/**
+ * Plates have a line around them. In a crop one side of it is left standing like a scratch: straight, thin, from end to
+ * end, and nearly upright or level. Null when there is none.
+ */
+export function rulesIn(ink: Float32Array, columns: number, rows: number): Uint8Array | null {
+  const found = new Uint8Array(columns * rows);
+  let any = false;
+  const search = (across: number, along: number, cell: (x: number, y: number) => number): void => {
+    const drawn = (x: number, y: number): boolean => x >= 0 && x < across && ink[cell(x, y)] >= INKED;
+    const lean = Math.ceil(along * 0.012);
+    for (let slant = -lean; slant <= lean; slant++) {
+      const at = (x: number, y: number): number => Math.round(x + (slant * y) / along);
+      for (let x = 0; x < across; x++) {
+        // Every seventh spot tells whether it is worth a closer look.
+        let hits = 0;
+        for (let y = 0; y < along; y += 7) if (drawn(at(x, y), y)) hits++;
+        if (hits * 7 < along * 0.8) continue;
+        let [on, beside] = [0, 0];
+        for (let y = 0; y < along; y++) {
+          if (drawn(at(x, y), y)) on++;
+          if (drawn(at(x, y) - 4, y)) beside++;
+          if (drawn(at(x, y) + 4, y)) beside++;
+        }
+        if (on < along * 0.86 || beside > along * 0.7) continue;
+        any = true;
+        for (let y = 0; y < along; y++)
+          // Where a branch crosses the line it stays.
+          if (!drawn(at(x, y) - 4, y) || !drawn(at(x, y) + 4, y))
+            for (let side = -1; side <= 1; side++) {
+              const here = at(x, y) + side;
+              if (here >= 0 && here < across) found[cell(here, y)] = 1;
+            }
+      }
+    }
+  };
+  search(columns, rows, (x, y) => y * columns + x);
+  search(rows, columns, (y, x) => y * columns + x);
+  return any ? found : null;
 }
 
 /** What is not paper falls into things. Lines that lie close together belong together. */
@@ -261,6 +303,8 @@ function sortInk(strength: (i: number) => number, width: number, height: number)
     for (let x = 0; x < width; x++)
       ink[((y / step) | 0) * columns + ((x / step) | 0)] += strength(y * width + x) / (step * step);
 
+  const rules = rulesIn(ink, columns, rows);
+  rules?.forEach((rule, i) => void (rule && (ink[i] = 0)));
   const reach = Math.max(1, Math.round(Math.max(columns, rows) * 0.006));
   const near = new Uint8Array(columns * rows);
   for (let i = 0; i < ink.length; i++) {
@@ -305,7 +349,7 @@ function sortInk(strength: (i: number) => number, width: number, height: number)
     }
     things.push(thing);
   }
-  return { step, columns, rows, ink, owner, things };
+  return { step, columns, rows, ink, owner, things, rules };
 }
 /** A cell with this much of it covered counts as drawn on. */
 const INKED = 0.22;
@@ -313,10 +357,15 @@ const INKED = 0.22;
 /**
  * Plates show several things, with captions, borders and dust. When one thing holds most of the ink, whatever the crop
  * cut off next to it goes, and so do specks; what stands around it, such as the letters of its parts, stays. A scene
- * that fills the whole picture is left alone.
+ * that fills the whole picture is left alone, and so is everything when `whole`, except for the line around the plate.
  */
-export function onlyTheThing(alpha: Uint8ClampedArray, width: number, height: number): void {
-  const { step, columns, owner, things } = sortInk((i) => alpha[i * 4 + 3] / 255, width, height);
+export function onlyTheThing(alpha: Uint8ClampedArray, width: number, height: number, whole = false): void {
+  const { step, columns, owner, things, rules } = sortInk((i) => alpha[i * 4 + 3] / 255, width, height);
+  if (rules)
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++)
+        if (rules[((y / step) | 0) * columns + ((x / step) | 0)]) alpha[(y * width + x) * 4 + 3] = 0;
+  if (whole) return;
   const most = Math.max(0, ...things.map((thing) => thing.ink));
   if (most < things.reduce((sum, { ink }) => sum + ink, 0) * 0.5) return;
   const gone = things.map((thing) => thing.ink < most * 0.0015 || (thing.cut && thing.ink < most * 0.45));
@@ -398,7 +447,18 @@ export function snap(
 export function print(
   source: HTMLCanvasElement,
   how: Print,
-  { ink = '#141413', paper = '#F4F1EA', dot = 7 }: { ink?: string; paper?: string; dot?: number }
+  {
+    ink = '#141413',
+    paper = '#F4F1EA',
+    dot = 7,
+    whole = false
+  }: {
+    ink?: string;
+    paper?: string;
+    dot?: number;
+    /** It fills its panel from edge to edge: nothing in it is there by accident. */
+    whole?: boolean;
+  }
 ): HTMLCanvasElement {
   const { width, height } = source;
   const context = source.getContext('2d', { willReadFrequently: true })!;
@@ -459,7 +519,7 @@ export function print(
     pixels[i * 4 + 2] = b;
     pixels[i * 4 + 3] = alpha * 255;
   }
-  if (how === 'ink') onlyTheThing(pixels, width, height);
+  if (how === 'ink') onlyTheThing(pixels, width, height, whole);
   out.putImageData(result, 0, 0);
   return canvas;
 }

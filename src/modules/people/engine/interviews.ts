@@ -1,0 +1,252 @@
+import { bus } from '@/kernel/bus';
+import { clock, HOUR, MINUTE } from '@/kernel/clock';
+import { newId } from '@/kernel/ids';
+import { rng } from '@/kernel/rng';
+import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
+import { converse, noteAbout } from '@/world/actors';
+import { notify } from '@/world/comms';
+import { currentCompany } from '@/world/company';
+import { record } from '@/world/journal';
+import { playerName } from '@/world/player';
+import { logOn, moveTo } from './candidates';
+import { candidateText, whenText } from './situation';
+import { candidateOf, editCandidate, hiring, jobOf, nameOf } from './state';
+import { askToRead, send } from './threads';
+import { dayAt, homeZone, momentOf, workdayFrom, addDays } from './worktime';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Candidate, Interview } from './types';
+
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    'people.interviewSoon': { candidateId: Id; interviewId: Id };
+    'people.interviewMissed': { candidateId: Id; interviewId: Id };
+  }
+}
+declare module '@/kernel/bus' {
+  interface WorldEvents {
+    'people.interviewed': { candidateId: Id };
+  }
+}
+
+/** Google Meet's room codes. */
+function roomCode(seed: string): string {
+  const r = rng(seed);
+  const part = (n: number): string =>
+    Array.from({ length: n }, () => r.pick([...'abcdefghijkmnopqrstuvwxyz'])).join('');
+  return `${part(3)}-${part(4)}-${part(3)}`;
+}
+export const meetUrl = ({ code }: Pick<Interview, 'code'>): string => `https://meet.google.com/${code}`;
+
+export function interviewByCode(code: string): { candidate: Candidate; interview: Interview } | null {
+  for (const candidate of Object.values(hiring.get().candidates))
+    for (const interview of candidate.interviews)
+      if (interview.code === code) return { candidate, interview };
+  return null;
+}
+const edit = (candidateId: Id, interviewId: Id, recipe: (i: Interview, c: Candidate) => void): void =>
+  void editCandidate(candidateId, (c) => {
+    const interview = c.interviews.find(({ id }) => id === interviewId);
+    if (interview) recipe(interview, c);
+  });
+
+/** Three sensible times to offer: mornings and afternoons of the next working days. */
+export function suggestedTimes(now: Ms = clock.now()): Ms[] {
+  const zone = homeZone();
+  let day = workdayFrom(addDays(dayAt(now, zone), 1));
+  const out: Ms[] = [];
+  for (const hour of [10, 14, 11]) {
+    out.push(momentOf(day, hour, zone));
+    day = workdayFrom(addDays(day, 1));
+  }
+  return out;
+}
+
+export function proposeInterview(candidateId: Id, at: Ms, minutes: number, note: string): void {
+  const c = candidateOf(candidateId);
+  const job = c && jobOf(c.jobId);
+  if (!c || !job) return;
+  const id = newId('int');
+  for (const old of c.interviews)
+    if (old.status === 'proposed' || old.status === 'confirmed' || old.status === 'countered')
+      cancelInterview(candidateId, old.id, true);
+  editCandidate(candidateId, (d) => {
+    d.interviews.push({ id, at, minutes, code: roomCode(id), status: 'proposed', transcript: [] });
+  });
+  moveTo(candidateId, 'interview', 'Invited to an interview');
+  send(
+    c.actorId,
+    `${note.trim() ? `${note.trim()}\n\n` : ''}Interview for ${job.title}\n${whenText(at)} (${minutes} minutes)\nGoogle Meet: meet.google.com/${roomCode(id)}`,
+    {
+      cue: `The player proposes this time for a video interview. Decide with accept_interview, or with propose_time when it does not suit them (work, family, a time zone, too short notice), or withdraw_application when they are no longer interested. Say in the message what you decided.`
+    }
+  );
+}
+
+export function confirmInterview(candidateId: Id, at: Ms = clock.now()): string {
+  const c = candidateOf(candidateId);
+  const interview = c?.interviews.findLast(({ status }) => status === 'proposed' || status === 'countered');
+  if (!c || !interview) return '';
+  const start = interview.status === 'countered' ? (interview.counterAt ?? interview.at) : interview.at;
+  const name = nameOf(c.actorId);
+  const event = tryService('calendar')?.add({
+    title: `Interview: ${name} (${jobOf(c.jobId)?.title ?? 'candidate'})`,
+    startsAt: start,
+    endsAt: start + interview.minutes * MINUTE,
+    location: 'Google Meet',
+    link: meetUrl(interview),
+    remindBefore: 10,
+    source: 'invite'
+  });
+  edit(candidateId, interview.id, (i) => {
+    i.at = start;
+    i.status = 'confirmed';
+    delete i.counterAt;
+    if (event) i.calendarId = event.id;
+  });
+  logOn(candidateId, `Interview confirmed for ${whenText(start)}`, at);
+  const payload = { candidateId, interviewId: interview.id };
+  // The calendar reminds by itself where it is installed.
+  if (!event && start - 10 * MINUTE > clock.now())
+    schedule('people.interviewSoon', payload, { at: start - 10 * MINUTE, key: `soon:${interview.id}` });
+  schedule('people.interviewMissed', payload, { at: start + 15 * MINUTE, key: `missed:${interview.id}` });
+  return `${name} will be interviewed on ${whenText(start)}.`;
+}
+
+/** They would rather have another time. `hours` counts from the one the player proposed. */
+export function counterInterview(candidateId: Id, hours: number): string {
+  const c = candidateOf(candidateId);
+  const interview = c?.interviews.findLast(({ status }) => status === 'proposed');
+  if (!c || !interview) return '';
+  let at = interview.at + Math.round(hours * 2) * 30 * MINUTE;
+  if (at < clock.now() + 2 * HOUR) at = momentOf(workdayFrom(addDays(dayAt(clock.now()), 1)), 11);
+  edit(candidateId, interview.id, (i) => {
+    i.status = 'countered';
+    i.counterAt = at;
+  });
+  logOn(candidateId, `Suggested ${whenText(at)} instead`);
+  return `${nameOf(c.actorId)} suggested ${whenText(at)} for the interview instead.`;
+}
+
+export function cancelInterview(candidateId: Id, interviewId: Id, quiet = false): void {
+  const c = candidateOf(candidateId);
+  const interview = c?.interviews.find(({ id }) => id === interviewId);
+  if (!c || !interview || interview.status === 'done' || interview.status === 'cancelled') return;
+  cancelTask(`missed:${interviewId}`);
+  cancelTask(`soon:${interviewId}`);
+  if (interview.calendarId) tryService('calendar')?.remove(interview.calendarId);
+  edit(candidateId, interviewId, (i) => void (i.status = 'cancelled'));
+  if (quiet) return;
+  logOn(candidateId, 'Interview cancelled');
+  send(c.actorId, `We have to cancel the interview on ${whenText(interview.at)}.`);
+  noteAbout(c.actorId, `${playerName()} cancelled our interview.`, -4);
+}
+
+/* ------------------------------------------------------ on the call ----------------------------------------------- */
+
+const ON_CALL = `This is a live video interview. They speak, they do not write: short spoken turns of one to four sentences, sometimes a pause, an example, a question back. They present themselves as well as they can and as they really are: the truth about them shows when somebody asks precisely, not by itself. They notice when the interviewer is unprepared, rude, evasive about money or asks what one may not ask. They want to find out whether this is a good place. When the time is up or everything is said they say goodbye.`;
+
+export function joinInterview(candidateId: Id, interviewId: Id): void {
+  cancelTask(`missed:${interviewId}`);
+  cancelTask(`soon:${interviewId}`);
+  edit(candidateId, interviewId, (i) => {
+    if (i.status === 'done') return;
+    i.status = 'live';
+    i.startedAt ??= clock.now();
+  });
+}
+
+/** The next turn of the candidate. Empty at first: then they greet. */
+export async function hearCandidate(candidateId: Id, interviewId: Id): Promise<string[]> {
+  const c = candidateOf(candidateId);
+  const interview = c?.interviews.find(({ id }) => id === interviewId);
+  if (!c || interview?.status !== 'live') return [];
+  const late = Math.round(((interview.startedAt ?? interview.at) - interview.at) / MINUTE);
+  const running = Math.round((clock.now() - (interview.startedAt ?? clock.now())) / MINUTE);
+  const { messages } = await converse(
+    {
+      actorId: c.actorId,
+      channel: 'interview',
+      mustReply: true,
+      transcript: interview.transcript,
+      situation: [
+        ON_CALL,
+        candidateText(c),
+        interview.transcript.length
+          ? `The call has been running for ${running} of ${interview.minutes} minutes.`
+          : `The call has just started and nobody has said anything yet${late > 4 ? `; the player is ${late} minutes late` : ''}. They say hello.`
+      ].join('\n')
+    },
+    'live'
+  );
+  const at = clock.now();
+  edit(candidateId, interviewId, (i) => {
+    for (const text of messages) i.transcript.push({ from: 'actor', text, at });
+  });
+  return messages;
+}
+export function speak(candidateId: Id, interviewId: Id, text: string): void {
+  const words = text.trim();
+  if (words)
+    edit(
+      candidateId,
+      interviewId,
+      (i) => void i.transcript.push({ from: 'player', text: words, at: clock.now() })
+    );
+}
+
+export function endInterview(candidateId: Id, interviewId: Id): void {
+  const c = candidateOf(candidateId);
+  const interview = c?.interviews.find(({ id }) => id === interviewId);
+  if (!c || interview?.status !== 'live') return;
+  const now = clock.now();
+  const spoke = interview.transcript.some(({ from }) => from === 'player');
+  edit(candidateId, interviewId, (i) => {
+    i.status = spoke ? 'done' : 'confirmed';
+    i.endedAt = now;
+  });
+  if (!spoke) {
+    schedule(
+      'people.interviewMissed',
+      { candidateId, interviewId },
+      { at: Math.max(now, interview.at) + 15 * MINUTE, key: `missed:${interviewId}` }
+    );
+    return;
+  }
+  const minutes = Math.max(1, Math.round((now - (interview.startedAt ?? now)) / MINUTE));
+  logOn(candidateId, `Interviewed for ${minutes} minutes`);
+  noteAbout(c.actorId, `I had a ${minutes}-minute interview with ${playerName()}.`, 0, 8);
+  record({
+    text: `${playerName()} interviewed ${nameOf(c.actorId)} for ${jobOf(c.jobId)?.title ?? 'a job'} at ${currentCompany()?.name ?? 'the company'}.`,
+    who: [c.actorId],
+    weight: 0.2,
+    mine: true
+  });
+  bus.emit('people.interviewed', { candidateId });
+}
+
+export const startInterviews = (): Unsubscribe[] => [
+  onTask('people.interviewSoon', ({ candidateId, interviewId }) => {
+    const c = candidateOf(candidateId);
+    const interview = c?.interviews.find(({ id }) => id === interviewId);
+    if (!c || interview?.status !== 'confirmed') return;
+    notify({
+      appId: 'gusto',
+      title: `Interview with ${nameOf(c.actorId)} in 10 minutes`,
+      body: jobOf(c.jobId)?.title ?? '',
+      url: meetUrl(interview)
+    });
+  }),
+  onTask('people.interviewMissed', ({ candidateId, interviewId }, task) => {
+    const c = candidateOf(candidateId);
+    const interview = c?.interviews.find(({ id }) => id === interviewId);
+    if (!c || interview?.status !== 'confirmed') return;
+    edit(candidateId, interviewId, (i) => void (i.status = 'missed'));
+    logOn(candidateId, 'You did not show up for the interview', task.at);
+    noteAbout(c.actorId, `I waited in the interview room and ${playerName()} never showed up.`, -16);
+    askToRead(
+      c.actorId,
+      'They sat alone in the video call for a quarter of an hour, the player did not come and said nothing. They write about it, or give up on this company.'
+    );
+  })
+];
