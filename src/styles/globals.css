@@ -1,0 +1,121 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/google-sans-flex';
+@import '@fontsource-variable/roboto-flex';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/source-sans-3';
+@import '@fontsource-variable/jetbrains-mono';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/600.css';
+
+/* `dark:` follows the nearest `.dark` ancestor (each app window sets its own), and `.light` opts back out. */
+@custom-variant dark (&:where(.dark, .dark *):not(:where(.light, .light *)));
+
+/* X's own typeface, shipped with the original clone. */
+@font-face {
+  font-family: 'TwitterChirp';
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/chirp-regular-web.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'TwitterChirp';
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/chirp-medium-web.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'TwitterChirp';
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/chirp-bold-web.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'TwitterChirp';
+  font-weight: 800;
+  font-display: swap;
+  src: url('/fonts/chirp-heavy-web.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'TwitterChirpExtendedHeavy';
+  font-weight: 800;
+  font-display: swap;
+  src: url('/fonts/chirp-extended-heavy-web.woff2') format('woff2');
+}
+
+@theme {
+  --font-sans: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
+  --font-google: 'Google Sans Flex Variable', 'Roboto Flex Variable', Roboto, system-ui, sans-serif;
+  --font-roboto: 'Roboto Flex Variable', Roboto, system-ui, sans-serif;
+  --font-source: 'Source Sans 3 Variable', 'Source Sans Pro', system-ui, sans-serif;
+  --font-plex-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --font-chirp: 'TwitterChirp', -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-chirp-extended: 'TwitterChirpExtendedHeavy', 'TwitterChirp', sans-serif;
+
+  /* X palette (from the original clone, updated to X's current values) */
+  --color-x-blue: #1d9bf0;
+  --color-x-red: #f4212e;
+  --color-x-pink: #f91880;
+  --color-x-green: #00ba7c;
+  --color-x-yellow: #ffd400;
+  --color-x-purple: #7856ff;
+  --color-x-orange: #ff7a00;
+  --color-x-dark-primary: #e7e9ea;
+  --color-x-dark-secondary: #71767b;
+  --color-x-light-primary: #0f1419;
+  --color-x-light-secondary: #536471;
+  --color-x-dark-border: #2f3336;
+  --color-x-light-border: #eff3f4;
+  --color-x-dark-search: #202327;
+  --color-x-light-search: #eff3f4;
+}
+
+@layer base {
+  html,
+  body,
+  #__next {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: #05060a;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-gray-200, currentColor);
+  }
+  a,
+  input,
+  button,
+  textarea,
+  select {
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .thin-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(128 128 128 / 0.45) transparent;
+  }
+  .trim-lines {
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: var(--lines, 2);
+    line-clamp: var(--lines, 2);
+  }
+}

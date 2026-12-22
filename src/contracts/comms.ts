@@ -1,0 +1,72 @@
+import type { Id, Ms, Provenance } from './common';
+
+export interface OsNotification {
+  id: Id;
+  appId: string;
+  title: string;
+  body: string;
+  at: Ms;
+  /** Route opened in the app when tapped. */
+  path?: string;
+  /** Or a URL opened in Chrome. */
+  url?: string;
+  avatarUrl?: string;
+  imageUrl?: string;
+  /** Notifications with the same group collapse together. */
+  group?: string;
+  silent?: boolean;
+  read: boolean;
+}
+
+export interface SmsMessage {
+  id: Id;
+  /** Conversation key: short code ('22395'), phone number or service name. */
+  thread: string;
+  threadName: string;
+  direction: 'in' | 'out';
+  body: string;
+  at: Ms;
+  read: boolean;
+  actorId?: Id;
+}
+
+export type EmailFolder = 'inbox' | 'sent' | 'drafts' | 'spam' | 'trash' | 'archive' | 'scheduled';
+export type EmailCategory = 'primary' | 'promotions' | 'social' | 'updates' | 'forums';
+
+export interface EmailAddress {
+  name: string;
+  email: string;
+}
+
+export interface EmailAttachment {
+  id: Id;
+  name: string;
+  mime: string;
+  sizeBytes: number;
+  /** data: URL or vfs:<volume>:<path> */
+  url: string;
+}
+
+export interface Email {
+  id: Id;
+  threadId: Id;
+  from: EmailAddress;
+  to: EmailAddress[];
+  cc?: EmailAddress[];
+  subject: string;
+  /** Plain text is mandatory; html is optional, sanitised on render and shown in a sandbox. */
+  text: string;
+  html?: string;
+  at: Ms;
+  folder: EmailFolder;
+  category: EmailCategory;
+  read: boolean;
+  starred: boolean;
+  important?: boolean;
+  labels: string[];
+  attachments?: EmailAttachment[];
+  actorId?: Id;
+  /** Gmail-style brand avatar, key into the brand registry. */
+  brand?: string;
+  provenance: Provenance;
+}

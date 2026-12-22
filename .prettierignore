@@ -1,17 +1,7 @@
-# testing
-/coverage
-
-# next.js
-/.next/
-/.vercel/
-/out/
-
-# production
-/build
-
-# compiled js functions
-/functions/lib/
-
-# python
-*.py
-.mypy_cache/
+.next
+.next-*
+node_modules
+public
+coverage
+package-lock.json
+next-env.d.ts

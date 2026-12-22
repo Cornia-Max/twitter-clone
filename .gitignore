@@ -37,4 +37,9 @@ next-env.d.ts
 
 # python
 /.mypy_cache
-*.py
+
+# simulator
+/.next-*/
+/test-results/
+/.claude/
+/.dev/

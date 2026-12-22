@@ -1,0 +1,104 @@
+/**
+ * Every brand that appears in the world, in one place. Icons come from simple-icons (`icon` is its slug; run
+ * `node scripts/brand-icons.mjs` after adding one), otherwise the brand's own favicon is mirrored at runtime from
+ * `domain`. Trademarks belong to their owners; this is a private, unaffiliated simulation. To publish a public build,
+ * rebrand it here.
+ */
+export interface Brand {
+  name: string;
+  domain: string;
+  /** Primary brand colour. */
+  color: string;
+  /** Launcher tile background; defaults to white. */
+  tile?: string;
+  /** Icon colour on the tile; defaults to `color`. */
+  glyph?: string;
+  icon?: string;
+}
+
+const b = (name: string, domain: string, color: string, extra: Partial<Brand> = {}): Brand => ({
+  name,
+  domain,
+  color,
+  ...extra
+});
+
+export const BRANDS = {
+  x: b('X', 'x.com', '#000000', { icon: 'x', tile: '#000000', glyph: '#ffffff' }),
+  google: b('Google', 'google.com', '#4285F4', { icon: 'google' }),
+  chrome: b('Chrome', 'google.com/chrome', '#4285F4', { icon: 'googlechrome' }),
+  gmail: b('Gmail', 'mail.google.com', '#EA4335', { icon: 'gmail' }),
+  play: b('Play Store', 'play.google.com', '#01875F', { icon: 'googleplay' }),
+  colab: b('Colab', 'colab.research.google.com', '#F9AB00', { icon: 'googlecolab' }),
+  gemini: b('Gemini', 'gemini.google.com', '#8E75B2', { icon: 'googlegemini' }),
+  calendar: b('Calendar', 'calendar.google.com', '#4285F4', { icon: 'googlecalendar' }),
+  photos: b('Photos', 'photos.google.com', '#4285F4', { icon: 'googlephotos' }),
+  news: b('Google News', 'news.google.com', '#174EA6', { icon: 'googlenews' }),
+  messages: b('Messages', 'messages.google.com', '#1A73E8', { icon: 'googlemessages' }),
+  wallet: b('Google Wallet', 'pay.google.com', '#4285F4', { icon: 'googlepay' }),
+  discord: b('Discord', 'discord.com', '#5865F2', { icon: 'discord', tile: '#5865F2', glyph: '#ffffff' }),
+  huggingface: b('Hugging Face', 'huggingface.co', '#FFD21E', {
+    icon: 'huggingface',
+    tile: '#ffffff',
+    glyph: '#FF9D00'
+  }),
+  github: b('GitHub', 'github.com', '#181717', { icon: 'github', tile: '#0d1117', glyph: '#ffffff' }),
+  vscode: b('VS Code', 'code.visualstudio.com', '#0078d4', { tile: '#1f1f1f' }),
+  terminal: b('Terminal', 'terminal', '#22c55e', { tile: '#0b0f14', glyph: '#e6edf3' }),
+  runpod: b('RunPod', 'runpod.io', '#673AB7', { tile: '#0b0b12' }),
+  lambda: b('Lambda', 'lambda.ai', '#4027FF', { tile: '#ffffff' }),
+  vast: b('Vast.ai', 'vast.ai', '#0B5FFF', { tile: '#ffffff' }),
+  coreweave: b('CoreWeave', 'coreweave.com', '#2741E7', { tile: '#ffffff' }),
+  nvidia: b('NVIDIA', 'nvidia.com', '#76B900', { icon: 'nvidia', tile: '#000000' }),
+  wandb: b('Weights & Biases', 'wandb.ai', '#FFBE00', {
+    icon: 'weightsandbiases',
+    tile: '#1a1c1f',
+    glyph: '#FFBE00'
+  }),
+  pytorch: b('PyTorch', 'pytorch.org', '#EE4C2C', { icon: 'pytorch' }),
+  python: b('Python', 'python.org', '#3776AB', { icon: 'python' }),
+  openrouter: b('OpenRouter', 'openrouter.ai', '#6566F1', { icon: 'openrouter' }),
+  anthropic: b('Anthropic', 'anthropic.com', '#191919', {
+    icon: 'anthropic',
+    tile: '#f0eee6',
+    glyph: '#191919'
+  }),
+  claude: b('Claude', 'claude.ai', '#D97757', { icon: 'claude', tile: '#f0eee6', glyph: '#D97757' }),
+  openai: b('OpenAI', 'openai.com', '#000000', { tile: '#ffffff' }),
+  chatgpt: b('ChatGPT', 'chatgpt.com', '#000000', { tile: '#ffffff' }),
+  grok: b('Grok', 'grok.com', '#000000', { tile: '#000000' }),
+  meta: b('Meta', 'meta.com', '#0467DF', { icon: 'meta' }),
+  mistral: b('Mistral AI', 'mistral.ai', '#FA520F', { icon: 'mistralai' }),
+  deepseek: b('DeepSeek', 'deepseek.com', '#5786FE', { icon: 'deepseek' }),
+  perplexity: b('Perplexity', 'perplexity.ai', '#1FB8CD', { icon: 'perplexity' }),
+  lmarena: b('LMArena', 'lmarena.ai', '#111111', { tile: '#ffffff' }),
+  vercel: b('Vercel', 'vercel.com', '#000000', { icon: 'vercel', tile: '#000000', glyph: '#ffffff' }),
+  cloudflare: b('Cloudflare', 'cloudflare.com', '#F38020', { icon: 'cloudflare' }),
+  namecheap: b('Namecheap', 'namecheap.com', '#DE3723', { icon: 'namecheap' }),
+  stripe: b('Stripe', 'stripe.com', '#635BFF', { icon: 'stripe', tile: '#635BFF', glyph: '#ffffff' }),
+  paypal: b('PayPal', 'paypal.com', '#003087', { icon: 'paypal' }),
+  chase: b('Chase', 'chase.com', '#117ACA', { icon: 'chase' }),
+  mercury: b('Mercury', 'mercury.com', '#1c1c2b', { tile: '#ffffff' }),
+  amazon: b('Amazon', 'amazon.com', '#FF9900', { tile: '#ffffff' }),
+  gofundme: b('GoFundMe', 'gofundme.com', '#02A95C', { icon: 'gofundme' }),
+  linkedin: b('LinkedIn', 'linkedin.com', '#0A66C2', { tile: '#ffffff' }),
+  indeed: b('Indeed', 'indeed.com', '#003A9B', { icon: 'indeed' }),
+  wikipedia: b('Wikipedia', 'wikipedia.org', '#000000', { icon: 'wikipedia' }),
+  techcrunch: b('TechCrunch', 'techcrunch.com', '#029E74', { icon: 'techcrunch' }),
+  crunchbase: b('Crunchbase', 'crunchbase.com', '#0288D1', { icon: 'crunchbase' }),
+  hackernews: b('Hacker News', 'news.ycombinator.com', '#F0652F', {
+    icon: 'ycombinator',
+    tile: '#F0652F',
+    glyph: '#ffffff'
+  }),
+  producthunt: b('Product Hunt', 'producthunt.com', '#DA552F', { icon: 'producthunt' }),
+  youtube: b('YouTube', 'youtube.com', '#FF0000', { icon: 'youtube' }),
+  visa: b('Visa', 'visa.com', '#1A1F71', { icon: 'visa' }),
+  mastercard: b('Mastercard', 'mastercard.com', '#EB001B', { icon: 'mastercard' }),
+  amex: b('American Express', 'americanexpress.com', '#2E77BC', { icon: 'americanexpress' })
+} satisfies Record<string, Brand>;
+
+export type BrandKey = keyof typeof BRANDS;
+
+export const getBrand = (key: string | undefined): Brand | undefined =>
+  key ? (BRANDS as Record<string, Brand>)[key] : undefined;

@@ -1,0 +1,55 @@
+/**
+ * Events that cross module borders. Declared here, in one place, so both sides agree before either exists.
+ * Emit them from the owning module only (named in the comment). Module-private events are declared inside the module.
+ */
+import type { Cents, Id, Ms } from './common';
+import type { Company, Employee } from './company';
+import type { Hazard, Machine, MachineStatus } from './compute';
+import type { HubRepo } from './hub';
+import type { Endpoint, ModelArtifact, TrainJob } from './ml';
+import type { SimArticle } from './press';
+import type { LabModel } from './race';
+import type { XPost } from './social';
+import type { Deployment, DomainRecord, HostingProject } from './web';
+import type { WorkItem } from './workforce';
+
+declare module '@/kernel/bus' {
+  interface WorldEvents {
+    /* compute */
+    'machine.status': { machine: Machine; previous: MachineStatus | null; reason?: string };
+    'hazard.started': Hazard;
+    'hazard.ended': Hazard;
+    /* ml */
+    'job.status': { job: TrainJob };
+    'artifact.created': ModelArtifact;
+    'endpoint.status': { endpoint: Endpoint; previous: Endpoint['status'] | null };
+    /** Settled every few minutes of world time while an endpoint has traffic. */
+    'endpoint.settled': { endpoint: Endpoint; from: Ms; to: Ms; requests: number; revenueCents: Cents };
+    /* web */
+    'domain.registered': DomainRecord;
+    'site.deployed': { project: HostingProject; deployment: Deployment };
+    /** Simulated people who signed up or tried to buy on the player's site. */
+    'site.signups': { project: HostingProject; count: number; at: Ms };
+    /* huggingface */
+    'hub.repo': { repo: HubRepo; event: 'created' | 'uploaded' | 'deleted' };
+    /* x: something the PLAYER published */
+    'x.posted': XPost;
+    /* billing */
+    'billing.ready': { accountId: Id };
+    'billing.collected': { amountCents: Cents; payments: number; description: string; ref: string; at: Ms };
+    /* company */
+    'company.changed': {
+      company: Company;
+      event: 'filed' | 'incorporated' | 'updated' | 'bankruptcy' | 'dissolved';
+    };
+    'employee.joined': Employee;
+    'employee.left': { employee: Employee; reason: 'resigned' | 'fired'; note?: string };
+    'work.done': WorkItem;
+    /* ai labs */
+    'race.release': LabModel;
+    /* press */
+    'press.published': SimArticle;
+  }
+}
+
+export {};
