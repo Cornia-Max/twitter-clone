@@ -19,7 +19,7 @@ export interface Loaded {
 export const SIDE = 1024;
 
 /** Hosts that do not let pages of other sites read their pictures: our own server asks them instead. */
-const closed = new Set<string>();
+const closed = new Set(['www.artic.edu', 'openaccess-cdn.clevelandart.org']);
 
 async function bytesOf(url: string): Promise<Blob | null> {
   const file = parseVfsUrl(url);

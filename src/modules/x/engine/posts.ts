@@ -2,6 +2,7 @@ import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { mirror } from '@/mirror';
 import { freshnessOf } from '@/mirror/store';
+import { shown } from '@/world/pictures/look';
 import { cleanHandle, makeWay, realAccountId } from './accounts';
 import { finalMetrics, metricsAt, noMetrics, progress } from './metrics';
 import { accounts, actionsOf, isOut, myId, postIndex, posts, session, setTrouble, statusId } from './state';
@@ -369,7 +370,12 @@ export const authorOf = (post: XPost | undefined): StoredAccount | undefined =>
 export function postLine(post: XPost, options: { numbers?: boolean; limit?: number } = {}): string {
   const author = authorOf(post);
   const media = post.media.length
-    ? ` [${post.media.map(({ kind, alt }) => (alt ? `${kind}: ${alt}` : kind)).join('; ')}]`
+    ? ` [${post.media
+        .map((item) => {
+          const what = shown(item);
+          return what ? `${item.kind}: ${what}` : item.kind;
+        })
+        .join('; ')}]`
     : '';
   const link = post.card ? ` [link: ${post.card.title} (${post.card.domain})]` : '';
   const article = post.article

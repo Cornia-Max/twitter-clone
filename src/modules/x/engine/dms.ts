@@ -9,8 +9,10 @@ import { tryService } from '@/kernel/services';
 import { converse, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { dismissNotifications, notify } from '@/world/comms';
+import { look, shown } from '@/world/pictures';
 import { accountById, accountOfActor, actorOfAccount, meet, playerLine } from './accounts';
 import { onClaudeTask } from './claude-task';
+import { seePictures } from './pictures';
 import { castLine, personOf } from './population';
 import { postLine, postsBy, storedPost } from './posts';
 import { chanceOfRead } from './dm-rules';
@@ -163,12 +165,24 @@ const dealIn = (actorId: Id, transcript: TranscriptLine[]): Ability[] => {
   return deals ? [deals.contractAbility({ actorId, transcript })] : [];
 };
 
+/** The latest pictures of a chat, its own and those of shared posts, are looked at before anybody answers them. */
+const seeChat = (history: StoredMessage[]): Promise<void> => {
+  const latest = history.slice(-4);
+  return Promise.all([
+    look(latest.flatMap(({ media }) => media ?? [])),
+    seePictures(latest.map(({ sharedPostId }) => storedPost(sharedPostId)))
+  ]).then(() => undefined);
+};
+
 const lineOf = (message: StoredMessage, conversation: XConversation): TranscriptLine => {
   const shared = storedPost(message.sharedPostId);
   const answered = message.replyToId && dms.get().messages.find(({ id }) => id === message.replyToId);
   const extras = [
     answered && `[answering "${answered.text.slice(0, 80)}"]`,
-    ...(message.media ?? []).map(({ kind, alt }) => `[${kind}${alt ? `: ${alt}` : ''}]`),
+    ...(message.media ?? []).map((item) => {
+      const what = shown(item);
+      return `[${item.kind}${what ? `: ${what}` : ''}]`;
+    }),
     shared && `[shared post: ${postLine(shared, { limit: 240 })}]`
   ].filter(Boolean);
   return {
@@ -243,6 +257,7 @@ async function decideAnswer(id: Id, at: Ms): Promise<void> {
   const draft = unsent.length
     ? ` You were about to send this and have not yet: ${unsent.map(({ payload }) => `"${payload.text}"`).join(' / ')}. What you answer now is sent in its place.`
     : '';
+  await seeChat(history);
   const { firstAt, putBack } = holdBack(id, unsent);
   const transcript = history.map((m) => lineOf(m, conversation));
   let reply: Awaited<ReturnType<typeof converse>>;
@@ -312,6 +327,7 @@ async function answerInGroup(conversation: XConversation, history: StoredMessage
       )
       .describe('0 to 4 messages')
   });
+  await seeChat(history);
   const unsent = unsentIn(conversation.id);
   const { putBack } = holdBack(conversation.id, unsent);
   let reply: z.infer<typeof Chat>;

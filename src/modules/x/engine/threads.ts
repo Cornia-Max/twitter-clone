@@ -9,6 +9,7 @@ import { secrets } from '@/world/settings';
 import { accountById, accountOfActor, actorOfAccount } from './accounts';
 import { troubleText } from './brain-trouble';
 import { finalMetrics } from './metrics';
+import { Attached, ATTACHING, findGifs, illustrate, seePictures, sketcherOf } from './pictures';
 import { castLine, pickCast } from './population';
 import {
   ancestorsOf,
@@ -25,7 +26,7 @@ import { readersOf } from './react';
 import { isMine, life, setBusy, setTrouble } from './state';
 import { topicOf } from './topics';
 import type { Actor } from '@/contracts/actors';
-import type { Id, Ms } from '@/contracts/common';
+import type { Id, MediaItem, Ms } from '@/contracts/common';
 import type { StoredPost } from './types';
 
 const THREAD_SYSTEM = `You write the replies under one post on X the way they would really look.
@@ -34,6 +35,7 @@ You get the post, what was already said, and a cast. Everyone writes as themselv
 - to: 0 answers the post, any other number answers the reply with that number. About a third should answer another reply, and the person who was answered often answers back.
 - Entries marked REAL are official accounts or public figures. Use one only if it would plausibly take part in exactly this thread, at most once; usually leave them out.
 - appeal: how much readers like it. Few are above 6.
+- ${ATTACHING}
 - Do not invent facts, numbers, leaks or news about real people or companies; people can be wrong only in harmless ways and can always ask.`;
 
 /** Real people or organisations of this subject who could plausibly join in. Offered rarely, used even more rarely. */
@@ -122,11 +124,13 @@ async function writeReplies(post: StoredPost, wanted: number, round: number): Pr
           by: z.enum([...people.keys()] as [string, ...string[]]),
           to: z.number().describe('0 for the post, or the number of an earlier reply'),
           text: z.string(),
-          appeal: z.number().describe('0 to 10')
+          appeal: z.number().describe('0 to 10'),
+          ...Attached
         })
       )
       .describe(`${wanted} to ${wanted + 2} replies`)
   });
+  await seePictures([post, above.at(-1), storedPost(post.quoteId)], 'live');
   const { replies } = await brain.json({
     task: 'x.thread',
     lane: 'live',
@@ -147,14 +151,34 @@ ${[...people].map(([handle, actor]) => castLine(actor, handle)).join('\n')}
 Write ${wanted} new replies. Your first one has number ${existing.length + 1}.`,
     schema: Replies
   });
-  putPosts(arrange(post, existing, replies.slice(0, 20), people, round));
+  const kept = replies.slice(0, 20);
+  const gifs = await findGifs(kept);
+  const written = arrange(
+    post,
+    existing,
+    kept.map((reply, i) => ({ ...reply, media: gifs[i] })),
+    people,
+    round
+  );
+  putPosts(written);
+  const sketch = sketcherOf(kept);
+  const canvas =
+    sketch &&
+    written.find(
+      ({ id, text, authorId }) =>
+        text === sketch.text.trim() &&
+        accountById(authorId)?.handle === sketch.by &&
+        !written.some(({ replyToId }) => replyToId === id)
+    );
+  // It appears while the thread is being read, not in the middle of what was said hours ago.
+  if (canvas && clock.now() - post.createdAt < 3 * DAY) illustrate(canvas.id, sketch.picture);
 }
 
 /** Gives the replies times and numbers: most happened since the post went up, the last few arrive while one reads. */
 export function arrange(
   post: StoredPost,
   existing: StoredPost[],
-  replies: { by: string; to: number; text: string; appeal: number }[],
+  replies: { by: string; to: number; text: string; appeal: number; media?: MediaItem }[],
   people: Map<string, Actor>,
   round: number
 ): StoredPost[] {
@@ -166,7 +190,7 @@ export function arrange(
   const written: StoredPost[] = [];
   for (const [i, entry] of replies.entries()) {
     const actor = people.get(entry.by);
-    if (!actor || !entry.text.trim()) {
+    if (!actor || !(entry.text.trim() || entry.media)) {
       known.push(undefined);
       continue;
     }
@@ -183,7 +207,8 @@ export function arrange(
       author: accountOfActor(actor),
       text: entry.text,
       at: createdAt,
-      replyTo: parent
+      replyTo: parent,
+      ...(entry.media && { media: [entry.media] })
     });
     reply.waves = [
       bystanderWave({

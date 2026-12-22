@@ -218,5 +218,10 @@ export interface SocialService {
     at?: Ms;
     /** 0..1, how much attention it deserves next to what this author usually gets. Default 0.3. */
     importance?: number;
+    /**
+     * What a picture with it shows, if it needs one that does not exist yet. It is drawn in the style of the account's own
+     * pictures, and the post goes out when it is ready, a few minutes later at most.
+     */
+    picture?: string;
   }): XPost | undefined;
 }

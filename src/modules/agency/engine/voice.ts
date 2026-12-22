@@ -56,6 +56,7 @@ const hostOf = (actor: Actor): string | undefined =>
 
 const SYSTEM = `Several people and organisations just did something that others can see. For each, write what they themselves say about it in public, if they say anything.
 post: one post on X in their own voice, copying the length, tone, capitals and habits of their real posts where examples are given; null when they would rather not draw attention to it, when it is routine, or when they do not speak on X. Bad news is worded the way they would word it: short, late, vague or defiant. No hashtags unless their examples have them, no links, no "excited to announce".
+picture: for an organisation that posts and usually shows a picture with news like this: what that picture shows, in one or two sentences, without inventing facts; otherwise null.
 page: for an organisation, when this deserves an entry in its news room: what the page has to say, as notes for their web team, two or three sentences; otherwise null. Most things deserve no page.
 Say only what the line about the deed says was done. Add no numbers, names, dates, quotes or promises that are not given.`;
 
@@ -94,13 +95,14 @@ async function speak(items: Said[]): Promise<void> {
         z.object({
           who: z.enum(refs as [string, ...string[]]),
           post: z.string().nullable(),
+          picture: z.string().nullable(),
           page: z.string().nullable()
         })
       )
     })
   });
   const heard = new Set<string>();
-  for (const { who, post, page } of words) {
+  for (const { who, post, picture, page } of words) {
     const speaker = speakers[refs.indexOf(who)];
     if (!speaker || heard.has(who)) continue;
     heard.add(who);
@@ -118,6 +120,8 @@ async function speak(items: Said[]): Promise<void> {
         actorId: actor.id,
         text: post.trim().slice(0, 1200),
         url,
+        // A link brings its own picture.
+        picture: url || actor.kind !== 'org' ? undefined : (picture ?? undefined),
         importance: item.importance,
         at: Math.min(clock.now(), item.at + chaos.float(1, 12) * MINUTE)
       });

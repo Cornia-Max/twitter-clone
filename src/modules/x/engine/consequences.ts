@@ -10,7 +10,7 @@ import { personOf, pickCast } from './population';
 import { bystanderWave, mentionsIn, putPosts, storedPost, writtenPost } from './posts';
 import { emptyRelations, isOut, isSilenced, postIndex, posts, relations, relationsOf } from './state';
 import type { Actor } from '@/contracts/actors';
-import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Id, MediaItem, Ms, Unsubscribe } from '@/contracts/common';
 import type { Impact } from './impact';
 import type { StoredPost } from './types';
 
@@ -32,6 +32,7 @@ export interface WrittenReply {
   appeal: number;
   minutes: number;
   feeling: number;
+  media?: MediaItem;
 }
 
 /** People answering the player: written now, visible when their moment comes. */
@@ -47,7 +48,7 @@ export function addReplies(input: {
   const written: (StoredPost | undefined)[] = [];
   for (const [i, entry] of input.replies.entries()) {
     const actor = people.get(entry.by);
-    if (!actor || !entry.text.trim()) {
+    if (!actor || !(entry.text.trim() || entry.media)) {
       written.push(undefined);
       continue;
     }
@@ -64,6 +65,7 @@ export function addReplies(input: {
       author: accountOfActor(known),
       text: entry.text,
       at,
+      ...(entry.media && { media: [entry.media] }),
       ...(quote ? { quoteId: post.id } : { replyTo: parent ?? post })
     });
     reply.waves = [

@@ -10,6 +10,7 @@ import { startDms } from './dms';
 import { refillFeed } from './feed';
 import { startModeration } from './moderation';
 import { startNotes } from './notes';
+import { startPictures } from './pictures';
 import { castRegulars } from './population';
 import { startPublishing } from './publish';
 import { startReactions } from './react';
@@ -36,7 +37,8 @@ export function startX(): Unsubscribe[] {
     ...startNotes(),
     ...startDms(),
     ...startPublishing(),
-    ...startAmbient()
+    ...startAmbient(),
+    ...startPictures()
   ];
 }
 

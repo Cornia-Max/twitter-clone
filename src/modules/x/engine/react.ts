@@ -13,6 +13,7 @@ import { impactOf, luckOf, plainViews, roomForReplies } from './impact';
 import { addWave, finalMetrics } from './metrics';
 import { AUTOMATED, fileReport } from './moderation';
 import { RULES } from './moderation-rules';
+import { Attached, findGifs, seePictures, withPictures } from './pictures';
 import { castLine, personOf, pickCast } from './population';
 import {
   ancestorsOf,
@@ -92,6 +93,7 @@ Judge honestly, as a crowd of busy strangers would. Typical posts score 2 to 4 o
 - rule and severity: which X rule it breaks, if any. Rude opinions, swearing, criticism, jokes and self-promotion break nothing.
 - misleading: a factual claim that is wrong or missing essential context, important enough for a Community Note. note: that note in one or two dry sentences, else null.
 - replies: only people from the list, each at most twice, as themselves, reacting to the actual words of the post. Respect the limit on how many may answer; fewer or none is normal. Someone the post is addressed to usually answers. People may answer each other. kind "quote" means they quote the post to their own followers with a comment.
+- gif: "" almost always; now and then somebody answers with a reaction GIF, with a word or no text: the search words they would type.
 - likers, followers, unfollowers, reporters: handles from the list who would really do that. Usually short or empty. Reporters only when someone would honestly report it.
 - dm: only when someone from the list has a concrete reason to write privately, else null.`;
 
@@ -184,7 +186,8 @@ async function judge(postId: Id, at: Ms): Promise<void> {
           text: z.string(),
           appeal: z.number().describe('0 to 10, how much others like this reply'),
           minutes: z.number().describe('1 to 600, how long after the post'),
-          feeling: z.number().describe('-5 to 5, how this person feels about the player afterwards')
+          feeling: z.number().describe('-5 to 5, how this person feels about the player afterwards'),
+          gif: Attached.gif
         })
       )
       .describe(`0 to ${room} entries`),
@@ -198,6 +201,7 @@ async function judge(postId: Id, at: Ms): Promise<void> {
       .describe('for a poll, how 100 votes split over the options in order; else empty')
   });
 
+  await seePictures([post, above.at(-1), quoted]);
   const recent = postsBy(author.id)
     .filter((p) => p.id !== post.id && !p.repostOfId)
     .slice(0, 5)
@@ -254,9 +258,17 @@ ${[...people].map(([handle, actor]) => `${castLine(actor, handle)}${own.follower
 
   const replies = verdict.replies.slice(0, room + 1).map((reply) => {
     const actor = people.get(reply.by);
-    return actor && (reply.kind === 'quote' || mayReply(actor)) ? reply : { ...reply, text: '' };
+    return actor && (reply.kind === 'quote' || mayReply(actor)) ? reply : { ...reply, text: '', gif: '' };
   });
-  addReplies({ post, replies, people, start, views: impact.views, now: at });
+  const gifs = await findGifs(replies);
+  addReplies({
+    post,
+    replies: replies.map((reply, i) => ({ ...reply, media: gifs[i] })),
+    people,
+    start,
+    views: impact.views,
+    now: at
+  });
   announceLikes(
     post,
     impact,
@@ -363,13 +375,15 @@ async function answerAsReal(postId: Id, realId: Id, at: Ms): Promise<void> {
   const line = (p: StoredPost): TranscriptLine => ({
     from: isMine(p.authorId) ? 'player' : p.authorId === real.id ? 'actor' : 'other',
     name: accountById(p.authorId)?.name,
-    text: p.text,
+    text: withPictures(p),
     at: p.createdAt
   });
+  const said = [...ancestorsOf(post), post];
+  await seePictures(said.slice(-3));
   const answer = await converse({
     actorId: actor.id,
     channel: 'x_public',
-    transcript: [...ancestorsOf(post), post].map(line),
+    transcript: said.map(line),
     situation: `${playerLine(author)} is talking to you in public on X. Anything you answer is one public post of at most 280 characters from your own account, seen by all your followers. Not answering is what usually happens.`
   });
   const text = answer.messages[0];

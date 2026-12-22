@@ -18,6 +18,7 @@ import {
 import { setFollower } from '../../engine/consequences';
 import { fileReport } from '../../engine/moderation';
 import { REPORT_REASONS } from '../../engine/moderation-rules';
+import { splitPicture } from '../../engine/pictures';
 import { dms, isSilenced, relationsOf, xSettings } from '../../engine/state';
 import { communities } from './communities';
 import type { Actor } from '@/contracts/actors';
@@ -56,13 +57,18 @@ export function xPowers(actor: Actor): Power[] {
   const powers: Power[] = [
     {
       id: 'post_on_x',
-      what: 'say something in public on X, to all your followers. text: the post, at most 280 characters, in your own words.',
+      what: `say something in public on X, to all your followers. text: the post, at most 280 characters, in your own words.${actor.kind === 'org' ? ' If it needs a picture, end with a new line "picture:" and what it shows; it is made in your usual style.' : ''}`,
       public: true,
       announces: true,
       weight: 0.2,
       allow: words(3),
       run: ({ text = '' }, moment) => {
-        const post = postAs({ actorId: rememberActor(actor).id, text, at: when(moment), importance: 0.4 });
+        const post = postAs({
+          actorId: rememberActor(actor).id,
+          ...splitPicture(text),
+          at: when(moment),
+          importance: 0.4
+        });
         return post ? `${actor.name} posted on X: "${post.text.slice(0, 200)}"` : '';
       }
     }

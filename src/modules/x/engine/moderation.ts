@@ -22,6 +22,7 @@ import {
   sanctionFor
 } from './moderation-rules';
 import { systemNote } from './notify';
+import { seePictures } from './pictures';
 import { ancestorsOf, patchPost, postLine, storedPost } from './posts';
 import { isMine, moderation, myId } from './state';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -124,6 +125,7 @@ async function review(caseId: Id, alone: boolean, at: Ms): Promise<void> {
   if (!judged.length) return;
   for (const { id } of judged) underReview.add(id);
 
+  await seePictures(judged.slice(0, 4).map(({ postId }) => storedPost(postId)));
   const refs = judged.map((_, i) => `case_${i + 1}`) as [string, ...string[]];
   const Verdicts = z.object({
     verdicts: z

@@ -3,7 +3,7 @@ import { brain, brainAvailable, BrainError } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { findActor, getActor } from '@/world/actors';
@@ -13,7 +13,8 @@ import { accountById, accountOfActor, actorOfAccount } from './accounts';
 import { onClaudeTask } from './claude-task';
 import { refillFeed } from './feed';
 import { castLine, pickCast } from './population';
-import { bystanderWave, patchPost, postLine, putPosts, storedPost, writtenPost } from './posts';
+import { Attached, ATTACHING, findGifs, illustrate, seePictures, sketcherOf } from './pictures';
+import { bystanderWave, postLine, putPosts, storedPost, writtenPost } from './posts';
 import { readersOf } from './react';
 import { addPulse } from './reputation';
 import { isMine, isOut, isSilenced, life, myId, posts, relationsOf, trendState, xInFront } from './state';
@@ -23,12 +24,12 @@ import type { Actor } from '@/contracts/actors';
 import type { Id, MediaItem, Ms, Unsubscribe } from '@/contracts/common';
 import type { LabModel } from '@/contracts/race';
 import type { Headline } from '@/world/headlines';
+import type { Attaching } from './pictures';
 import type { StoredPost } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     'x.story': { story: Story };
-    'x.art': { postId: Id; brief: string };
   }
 }
 
@@ -53,6 +54,7 @@ interface Story {
 const POST_RULES = `Everyone writes like themselves on X: short, specific, about their own day, work, taste or the subject at hand. Vary form and length wildly: half-sentences, questions, a rant, a small observation, a bad joke. No hashtags, no newsreader tone, no summaries of the news, no two posts about the same thing from the same angle.
 kind "post" stands alone. "reply" and "quote" need target, the number of an entry from <timeline>.
 appeal: 0 to 10, how much readers like it; most are 2 to 4.
+${ATTACHING}
 Do not invent facts, numbers, quotes or events about real people and companies: use only what the news lines say, and let people joke, ask, doubt or complain about it.`;
 
 const AMBIENT_SYSTEM = `You write what a handful of regular people post on X in the next few minutes.
@@ -73,12 +75,13 @@ const Post = (handles: [string, ...string[]], range: string): z.ZodType<{ posts:
           kind: z.enum(['post', 'reply', 'quote']),
           target: z.number().describe('0 for a post of its own, else the number of a timeline entry'),
           text: z.string(),
-          appeal: z.number().describe('0 to 10')
+          appeal: z.number().describe('0 to 10'),
+          ...Attached
         })
       )
       .describe(range)
   });
-interface Written {
+interface Written extends Attaching {
   by: string;
   kind: 'post' | 'reply' | 'quote';
   target: number;
@@ -180,6 +183,7 @@ async function write(options: {
   const { cast, count, timeline } = options;
   const people = new Map(cast.map((actor) => [accountOfActor(actor).handle, actor]));
   if (!people.size || count < 1) return [];
+  if (xInFront()) await seePictures(timeline.slice(-4), options.lane ?? 'ambient');
   const answer = await brain.json({
     task: options.task,
     lane: options.lane ?? 'ambient',
@@ -196,10 +200,14 @@ Write ${count} posts by different people from the cast.`,
     schema: Post([...people.keys()] as [string, ...string[]], `${count} to ${count + 1} posts`)
   });
   const list = answer.posts.slice(0, count + 2);
+  const gifs = await findGifs(list);
   const out: StoredPost[] = [];
+  const sketcher = sketcherOf(list);
+  let canvas: Id | undefined;
   for (const [i, entry] of list.entries()) {
     const actor = people.get(entry.by);
-    if (!actor || !entry.text.trim()) continue;
+    const gif = gifs[i];
+    if (!actor || !(entry.text.trim() || gif)) continue;
     const target = entry.kind === 'post' ? undefined : timeline[Math.round(entry.target) - 1];
     const at = Math.max(options.times(i, list.length), target ? target.createdAt + 30 * SECOND : 0);
     const appeal = clamp(entry.appeal / 10, 0, 1);
@@ -207,8 +215,10 @@ Write ${count} posts by different people from the cast.`,
       author: accountOfActor(actor),
       text: entry.text,
       at,
+      ...(gif && { media: [gif] }),
       ...(target && (entry.kind === 'reply' ? { replyTo: target } : { quoteId: target.id }))
     });
+    if (entry === sketcher) canvas = post.id;
     const wave = bystanderWave({
       actor,
       appeal,
@@ -224,6 +234,7 @@ Write ${count} posts by different people from the cast.`,
     out.push(post);
   }
   putPosts(out);
+  if (canvas && xInFront()) illustrate(canvas, sketcher?.picture);
   return out;
 }
 
@@ -330,12 +341,8 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
   });
   const account = main && accountOfActor(main);
   const announcement = announces && written.find((p) => p.authorId === account?.id);
-  if (announcement && story.importance >= 0.5 && brainAvailable('ambient'))
-    schedule(
-      'x.art',
-      { postId: announcement.id, brief: `${main?.name}: ${story.title}. ${story.facts}`.slice(0, 500) },
-      { in: SECOND, key: `x.art:${announcement.id}` }
-    );
+  if (announcement && story.importance >= 0.3)
+    illustrate(announcement.id, `The picture for this announcement: ${story.title}. ${story.facts}`);
   if (story.about === 'player')
     addPulse({ at: now, weight: story.importance, mood: story.importance > 0.5 ? 0.1 : 0 });
   if (story.importance >= 0.35 && story.wave < 2)
@@ -358,37 +365,6 @@ function concerned(story: Story, main: Actor | undefined): Actor[] {
     )
     .map(({ xHandle }) => findActor('x', xHandle as string))
     .filter((a): a is Actor => !!a?.simulatable && !isSilenced(accountOfActor(a)));
-}
-
-const ART_SYSTEM = `You draw the illustration attached to a company's announcement on X, as one self-contained SVG, viewBox 0 0 1200 675.
-Modern editorial announcement art: a strong flat or softly graded background, one clear visual idea in simple geometric shapes, and at most the product name in large clean type (font-family sans-serif). No charts or numbers unless given, no logos, no faces, no small text, no external images, no scripts, no filters heavier than a gradient. Under 5,000 characters. Answer with the SVG only.`;
-
-async function draw(postId: Id, brief: string): Promise<void> {
-  const post = storedPost(postId);
-  if (!post || post.media.length) return;
-  try {
-    const answer = await brain.text({
-      task: 'x.art',
-      lane: 'ambient',
-      system: ART_SYSTEM,
-      prompt: `<announcement>\n${brief}\n</announcement>`,
-      maxTokens: 5000
-    });
-    const svg = /<svg[\s\S]*<\/svg>/i.exec(answer)?.[0];
-    if (!svg || svg.length > 30_000) return;
-    const art: MediaItem = {
-      id: `${postId}_art`,
-      kind: 'svg',
-      url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
-      width: 1200,
-      height: 675,
-      alt: 'Announcement artwork',
-      provenance: 'simulated'
-    };
-    patchPost(postId, (p) => void (p.media = [art]));
-  } catch (error) {
-    if (!(error instanceof BrainError)) throw error;
-  }
 }
 
 /** A headline of this world becomes a conversation in proportion to its importance. */
@@ -438,8 +414,7 @@ export const startAmbient = (): Unsubscribe[] => [
     setTimeout(() => onHeadline(headline), 1500);
   }),
   bus.on('race.release', (model) => void onRelease(model)),
-  onClaudeTask('x.story', ({ story }) => runStory(story)),
-  onTask('x.art', ({ postId, brief }) => draw(postId, brief))
+  onClaudeTask('x.story', ({ story }) => runStory(story))
 ];
 
 /** Another module lets one of its actors say something on X. */
@@ -453,6 +428,7 @@ export function postAs(input: {
   quoteId?: Id;
   at?: Ms;
   importance?: number;
+  picture?: string;
 }): StoredPost | undefined {
   const actor = getActor(input.actorId);
   if (!actor?.simulatable) return undefined;
@@ -479,6 +455,7 @@ export function postAs(input: {
     })
   ];
   putPosts([post]);
+  illustrate(post.id, input.picture);
   refillFeed('foryou');
-  return post;
+  return storedPost(post.id);
 }
