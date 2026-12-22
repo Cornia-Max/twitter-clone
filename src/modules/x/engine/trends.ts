@@ -7,24 +7,33 @@ import { isOut, life, posts, setBusy, trendState } from './state';
 import type { Ms } from '@/contracts/common';
 import type { XTrend } from '@/contracts/social';
 
+type Story = ReturnType<typeof life.get>['stories'][number];
+
 /** Subjects of this world that are being talked about, with a count that follows the interest they get. */
 export function worldTrends(now: Ms): XTrend[] {
-  return life
-    .get()
-    .stories.filter(({ at, importance }) => importance >= 0.12 && now - at < 30 * HOUR && at <= now)
-    .map((story) => {
-      const r = rng(`trend:${story.phrase}`);
-      const peak = 250_000 * story.importance ** 2.2 * r.float(0.6, 1.5);
+  const subjects = new Map<string, Story[]>();
+  for (const story of life.get().stories) {
+    if (story.importance < 0.12 || now - story.at >= 30 * HOUR || story.at > now) continue;
+    const key = story.phrase.toLowerCase();
+    subjects.set(key, [...(subjects.get(key) ?? []), story]);
+  }
+  return [...subjects]
+    .map(([key, stories]) => {
       const written = Object.values(posts.get().byId).filter(
-        (p) => isOut(p, now) && p.text.toLowerCase().includes(story.phrase.toLowerCase())
+        (p) => isOut(p, now) && p.text.toLowerCase().includes(key)
       ).length;
-      const count = Math.round(peak * progress(story.at, 5 * HOUR, now)) + written;
+      const count = stories.reduce((sum, { at, phrase, importance }) => {
+        const peak = 250_000 * importance ** 2.2 * rng(`trend:${phrase}`).float(0.6, 1.5);
+        return sum + Math.round(peak * progress(at, 5 * HOUR, now));
+      }, written);
+      const main = stories.reduce((a, b) => (b.importance >= a.importance ? b : a));
       return {
-        id: `trend_${hash(story.phrase).toString(36)}`,
-        title: story.phrase,
+        // The real trends can have the same subject: the two are listed next to each other.
+        id: `trend_world_${hash(key).toString(36)}`,
+        title: main.phrase,
         category: 'Trending',
         posts: count,
-        summary: story.title,
+        summary: main.title,
         provenance: 'fictional' as const
       };
     })

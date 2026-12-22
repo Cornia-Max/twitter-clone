@@ -1,8 +1,9 @@
 import { useRef, useSyncExternalStore } from 'react';
-import { createStore, get as idbGet, set as idbSet, clear as idbClear } from 'idb-keyval';
+import { clear as idbClear, entries as idbEntries, keys as idbKeys, set as idbSet } from 'idb-keyval';
 import { produce, setAutoFreeze } from 'immer';
-import type { UseStore } from 'idb-keyval';
-import type { Unsubscribe } from '@/contracts/common';
+import { clock, SECOND } from './clock';
+import { DISKS_KEY, stateStore } from './db';
+import type { Ms, Unsubscribe } from '@/contracts/common';
 
 setAutoFreeze(false);
 
@@ -32,19 +33,79 @@ export interface Slice<T> {
   reset(): void;
 }
 
+/** What is on disk for a slice. */
+interface Saved {
+  version: number;
+  state: unknown;
+  secret?: boolean;
+}
+
 interface Registered {
   name: string;
   secret: boolean;
-  hydrate: () => Promise<void>;
+  persist: boolean;
+  adopt: (disk: Map<string, Saved>) => void;
   flush: () => Promise<void>;
   dump: () => unknown;
   load: (data: unknown) => void;
+  /** `data` the way it is written to disk; without it, the state a new world starts with. */
+  record: (data?: unknown) => Saved;
 }
 
-let db: UseStore | undefined;
-const store = (): UseStore => (db ??= createStore('mirrorworld', 'slices'));
 const registry = new Map<string, Registered>();
-let writesEnabled = true;
+
+/* ----------------------------------------------------- reading ---------------------------------------------------- */
+
+let reading: Promise<Map<string, Saved>> | undefined;
+/** What was on disk at boot and no slice has taken yet: slices of screens that are loaded later find it here. */
+let waiting: Map<string, Saved> | undefined;
+/** Off from the first look at the disk until it was read: what could not be read must not be replaced by less. */
+let known = true;
+let released = false;
+const writable = (): boolean => known && !released;
+
+const READ_AGAIN: Ms[] = [0.2 * SECOND, SECOND, 2.5 * SECOND];
+
+async function readDisk(): Promise<Map<string, Saved>> {
+  if (typeof indexedDB === 'undefined') return new Map();
+  for (let attempt = 0; ; attempt++)
+    try {
+      const all = await idbEntries<string, Saved>(stateStore);
+      return new Map(all.filter(([name]) => name !== DISKS_KEY));
+    } catch (error) {
+      if (attempt >= READ_AGAIN.length) throw error;
+      await new Promise((resolve) => setTimeout(resolve, READ_AGAIN[attempt]));
+    }
+}
+
+/** Gives every slice what was saved. Rejects when the disk cannot be read; nothing is written from then on. */
+async function hydrateAll(): Promise<void> {
+  if (!reading) {
+    known = false;
+    reading = readDisk();
+    reading.catch(() => (reading = undefined));
+  }
+  const disk = await reading;
+  for (const slice of registry.values()) slice.adopt(disk);
+  waiting = disk;
+  known = true;
+}
+
+/* ----------------------------------------------------- saving ----------------------------------------------------- */
+
+const SAVE_AGAIN: Ms = 5 * SECOND;
+const unsaved = new Set<string>();
+
+/** Something could not be written. Whoever reports it keeps trying and says when it worked. */
+export function saveFailed(what: string, error: unknown): void {
+  if (!unsaved.has(what)) console.error(`[storage] could not save ${what}`, error);
+  unsaved.add(what);
+  const full = (error as Error | null)?.name === 'QuotaExceededError';
+  saving.set((s) => void (s.problem = { since: s.problem?.since ?? clock.now(), full }));
+}
+export function saveWorked(what: string): void {
+  if (unsaved.delete(what) && !unsaved.size) saving.set((s) => void (s.problem = null));
+}
 
 export function shallowEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
@@ -67,17 +128,30 @@ export function createSlice<T extends object>(
   const listeners = new Set<(state: T, previous: T) => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let dirty = false;
+  let writing: Promise<unknown> = Promise.resolve();
 
+  const dump = (): T => (compact ? compact(state) : state);
+  const asSaved = (data: unknown): Saved => ({ version, state: data, ...(secret && { secret }) });
+
+  const save = async (): Promise<void> => {
+    try {
+      await idbSet(name, asSaved(dump()), stateStore);
+      saveWorked(name);
+    } catch (error) {
+      if (released) return;
+      dirty = true;
+      timer ??= setTimeout(() => void flush(), SAVE_AGAIN);
+      saveFailed(name, error);
+    }
+  };
   const flush = async (): Promise<void> => {
     clearTimeout(timer);
     timer = undefined;
-    if (!dirty || !persist || !writesEnabled) return;
-    dirty = false;
-    try {
-      await idbSet(name, { version, state: compact ? compact(state) : state }, store());
-    } catch (error) {
-      console.error(`[slice] could not save "${name}"`, error);
+    if (dirty && persist && writable()) {
+      dirty = false;
+      writing = Promise.all([writing, save()]);
     }
+    await writing;
   };
 
   const replace = (next: T): void => {
@@ -91,17 +165,19 @@ export function createSlice<T extends object>(
     for (const listener of [...listeners]) listener(state, previous);
   };
 
-  let hydrated: Promise<void> | undefined;
-  const hydrate = (): Promise<void> =>
-    (hydrated ??= (async () => {
-      if (!persist || typeof indexedDB === 'undefined') return;
-      const saved = await idbGet<{ version: number; state: T }>(name, store()).catch(() => undefined);
-      if (!saved) return;
-      const loaded = saved.version === version ? saved.state : migrate?.(saved.state, saved.version);
+  let adopted = false;
+  const adopt = (disk: Map<string, Saved>): void => {
+    if (adopted || !persist) return;
+    const saved = disk.get(name);
+    if (saved) {
+      const loaded = saved.version === version ? (saved.state as T) : migrate?.(saved.state, saved.version);
       // Spread over the initial state so keys added in later releases always exist.
       if (loaded) state = { ...initial(), ...loaded };
+      disk.delete(name);
       for (const listener of [...listeners]) listener(state, state);
-    })());
+    }
+    adopted = true;
+  };
 
   const slice: Slice<T> = {
     name,
@@ -122,7 +198,7 @@ export function createSlice<T extends object>(
       return () => void listeners.delete(listener);
     },
     get ready() {
-      return hydrate();
+      return persist && !adopted ? hydrateAll() : Promise.resolve();
     },
     reset: () => replace(initial())
   };
@@ -130,32 +206,81 @@ export function createSlice<T extends object>(
   registry.set(name, {
     name,
     secret,
-    hydrate,
+    persist,
+    adopt,
     flush,
-    dump: () => (compact ? compact(state) : state),
-    load: (data) => replace({ ...initial(), ...(data as T) })
+    dump,
+    load: (data) => replace({ ...initial(), ...(data as T) }),
+    record: (data) => asSaved({ ...initial(), ...(data as T) })
   });
+  if (waiting) adopt(waiting);
 
   return slice;
 }
 
+/** Whether what happens is being saved. `full`: the browser has no room left. */
+export const saving = createSlice(
+  'saving',
+  () => ({ problem: null as { since: Ms; full: boolean } | null }),
+  { persist: false }
+);
+
 export const slices = {
-  hydrateAll: async (): Promise<void> =>
-    void (await Promise.all([...registry.values()].map((s) => s.hydrate()))),
+  hydrateAll,
+  isSecret: (name: string): boolean => registry.get(name)?.secret ?? false,
   flushAll: async (): Promise<void> => void (await Promise.all([...registry.values()].map((s) => s.flush()))),
   /** Everything except secrets, for backups. */
-  exportAll: (): Record<string, unknown> =>
-    Object.fromEntries([...registry.values()].filter((s) => !s.secret).map((s) => [s.name, s.dump()])),
+  exportAll: (): Record<string, unknown> => ({
+    ...Object.fromEntries(
+      [...(waiting ?? [])].filter(([, s]) => !s.secret).map(([name, s]) => [name, s.state])
+    ),
+    ...Object.fromEntries(
+      [...registry.values()].filter((s) => s.persist && !s.secret).map((s) => [s.name, s.dump()])
+    )
+  }),
   importAll(data: Record<string, unknown>): void {
-    for (const [name, value] of Object.entries(data)) registry.get(name)?.load(value);
+    for (const slice of registry.values())
+      if (slice.name in data && !slice.secret) slice.load(data[slice.name]);
+  },
+  /**
+   * Replaces the whole saved world, and which `disks` belong to it, in one transaction: if it fails, nothing changed.
+   * What `data` does not mention starts over. Secrets stay as they are.
+   */
+  async replaceAll(data: Record<string, unknown>, disks: string): Promise<void> {
+    const mine = [...registry.values()].filter((s) => s.persist && !s.secret);
+    const secrets = [...registry.values(), ...[...(waiting ?? [])].map(([name, s]) => ({ ...s, name }))];
+    const kept = new Set(secrets.filter((s) => s.secret).map((s) => s.name));
+    const next = new Map<string, unknown>([[DISKS_KEY, disks]]);
+    for (const [name, state] of Object.entries(data))
+      if (!registry.has(name) && !kept.has(name)) next.set(name, { version: 1, state } satisfies Saved);
+    for (const slice of mine) next.set(slice.name, slice.record(data[slice.name]));
+    const old = (await idbKeys<string>(stateStore)).filter((name) => !kept.has(name) && !next.has(name));
+    await stateStore(
+      'readwrite',
+      (table) =>
+        new Promise<void>((resolve, reject) => {
+          const { transaction } = table;
+          transaction.oncomplete = () => resolve();
+          transaction.onabort = () => reject(transaction.error ?? new Error('The world could not be saved.'));
+          try {
+            for (const name of old) table.delete(name);
+            for (const [name, value] of next) table.put(value, name);
+          } catch (error) {
+            transaction.abort();
+            reject(error);
+          }
+        })
+    );
+    for (const name of waiting?.keys() ?? []) if (!kept.has(name)) waiting?.delete(name);
+    for (const slice of mine) slice.load(data[slice.name]);
   },
   /** Another tab runs the world now: nothing in this one may write any more. */
   release(): void {
-    writesEnabled = false;
+    released = true;
   },
   /** Wipes persisted state. Reload the page afterwards. */
   async eraseAll(): Promise<void> {
-    writesEnabled = false;
-    await idbClear(store());
+    released = true;
+    await idbClear(stateStore);
   }
 };

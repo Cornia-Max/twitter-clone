@@ -1,8 +1,9 @@
+import { clock } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
 import { contributeBrief } from '@/world/brief';
 import { startContactForms } from './contact';
 import { resumeBuilds } from './deploy';
-import { startDomains } from './domains';
+import { renewalDue, startDomains } from './domains';
 import { webService } from './index';
 import { net } from './net';
 import { domainConfig } from './resolve';
@@ -24,6 +25,7 @@ export function startWeb(): Unsubscribe[] {
 export function refreshDomains(): void {
   for (const project of Object.values(web.get().projects))
     for (const { name, verified } of project.domains) {
+      if (renewalDue(name, clock.now())) continue;
       const valid = domainConfig(project, name).status === 'valid';
       if (valid !== verified)
         web.set((s) => {

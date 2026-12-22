@@ -1,0 +1,101 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { clock, DAY, MINUTE } from './clock';
+import { cancelTask, onTask, pendingTasks, runDueTasks, schedule } from './scheduler';
+import { slices } from './slice';
+import type * as SchedulerModule from './scheduler';
+
+declare module './scheduler' {
+  interface TaskMap {
+    'test.answer': { mailId: string };
+  }
+}
+
+const saved = (): { type: string }[] =>
+  Object.values((slices.exportAll().scheduler as { tasks: Record<string, { type: string }> }).tasks);
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+/** What the next page finds: the saved tasks, and no handler still at work. */
+async function reload(): Promise<typeof SchedulerModule> {
+  const tasks = structuredClone(slices.exportAll().scheduler);
+  vi.resetModules();
+  const [scheduler, fresh] = await Promise.all([import('./scheduler'), import('./slice')]);
+  fresh.slices.importAll({ scheduler: tasks });
+  return scheduler;
+}
+
+beforeEach(() => {
+  slices.importAll({ scheduler: { tasks: {} } });
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+
+describe('tasks', () => {
+  it('stay saved while their handler works, and start again after a reload', async () => {
+    let finish = (): void => undefined;
+    onTask('test.answer', () => new Promise<void>((resolve) => (finish = resolve)));
+    schedule('test.answer', { mailId: 'a' }, { in: 0 });
+    expect(runDueTasks(clock.now())).toBe(1);
+    expect(saved()).toHaveLength(1);
+    expect(pendingTasks('test.answer')).toHaveLength(0);
+    expect(runDueTasks(clock.now())).toBe(0);
+
+    const next = await reload();
+    const answered = vi.fn();
+    next.onTask('test.answer', answered);
+    expect(next.runDueTasks(clock.now())).toBe(1);
+    expect(answered).toHaveBeenCalledWith({ mailId: 'a' }, expect.anything());
+
+    finish();
+    await settle();
+    expect(saved()).toHaveLength(0);
+  });
+
+  it('do not replace the one that is running when it plans its successor', async () => {
+    onTask('test.answer', async ({ mailId }) => {
+      if (mailId !== 'first') return;
+      schedule('test.answer', { mailId: 'second' }, { in: DAY, key: 'k' });
+      expect(saved()).toHaveLength(2);
+      return { retryIn: MINUTE };
+    });
+    schedule('test.answer', { mailId: 'first' }, { in: 0, key: 'k' });
+    runDueTasks(clock.now());
+    await settle();
+    expect(pendingTasks('test.answer').map(({ payload }) => payload.mailId)).toEqual(['first', 'second']);
+  });
+
+  it('are not brought back by a handler when they were cancelled meanwhile', async () => {
+    onTask('test.answer', async () => {
+      await Promise.resolve();
+      cancelTask('k');
+      return { retryIn: MINUTE };
+    });
+    schedule('test.answer', { mailId: 'a' }, { in: 0, key: 'k' });
+    runDueTasks(clock.now());
+    await settle();
+    expect(saved()).toHaveLength(0);
+  });
+
+  it('are tried again after an error, but not for ever', async () => {
+    const handler = vi.fn().mockRejectedValue(new Error('network'));
+    onTask('test.answer', handler);
+    schedule('test.answer', { mailId: 'a' }, { in: 0 });
+    for (let i = 0; i < 10; i++) {
+      runDueTasks(clock.now());
+      await settle();
+      clock.advance(DAY);
+    }
+    expect(handler).toHaveBeenCalledTimes(4);
+    expect(saved()).toHaveLength(0);
+  });
+
+  it('are given up when they never come to an end, however often the page starts', async () => {
+    onTask('test.answer', () => new Promise<void>(() => undefined));
+    schedule('test.answer', { mailId: 'a' }, { in: 0 });
+    runDueTasks(clock.now());
+    const [task] = saved();
+    slices.importAll({ scheduler: { tasks: { x: { ...task, id: 'x', starts: 4 } } } });
+    const handler = vi.fn();
+    onTask('test.answer', handler);
+    runDueTasks(clock.now());
+    expect(handler).not.toHaveBeenCalled();
+    expect(saved()).toHaveLength(0);
+  });
+});

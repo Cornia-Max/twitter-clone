@@ -2,31 +2,58 @@ import { bus } from '@/kernel/bus';
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { createSlice } from '@/kernel/slice';
+import { actors, getActor } from './actors';
+import { companies } from './company';
+import { controls } from './holdings';
+import { findOrg, orgOf } from './orgs';
 import type {} from '@/contracts/events';
+import type { Actor } from '@/contracts/actors';
 import type { Id, Ms } from '@/contracts/common';
-import type { SiteChange, SitePage } from '@/contracts/sites';
+import type { InventedSite, PageEdit, SiteChange, SitePage } from '@/contracts/sites';
 
 /** What organisations changed on their websites in this world, and the pages they added. */
 export const sites = createSlice(
   'sites',
-  () => ({ changes: [] as SiteChange[], pages: {} as Record<string, SitePage> }),
+  () => ({
+    /** Newest first. Ended ones stay as history. */
+    changes: [] as SiteChange[],
+    pages: {} as Record<string, SitePage>,
+    /** Where a site really lives when its address forwards to another host: { 'spacexsi.com': 'x.ai' }. */
+    moved: {} as Record<string, string>
+  }),
   {
-    compact: (s) => ({
-      changes: s.changes.slice(0, 200),
-      pages: Object.fromEntries(
-        Object.entries(s.pages)
-          .sort(([, a], [, b]) => b.publishedAt - a.publishedAt)
-          .slice(0, 300)
-      )
-    })
+    compact: (s) => {
+      const running = s.changes.filter(({ endedAt }) => !endedAt).slice(0, 200);
+      const ended = s.changes.filter(({ endedAt }) => endedAt).slice(0, 80);
+      return {
+        ...s,
+        changes: s.changes.filter((change) => running.includes(change) || ended.includes(change)),
+        pages: Object.fromEntries(
+          Object.entries(s.pages)
+            .sort(([, a], [, b]) => b.publishedAt - a.publishedAt)
+            .slice(0, 300)
+        )
+      };
+    }
   }
 );
 
-/** 'https://www.DeepSeek.com/news/?utm=1#top' → { host: 'deepseek.com', path: '/news' } */
+/* ---------------------------------------------------- addresses --------------------------------------------------- */
+
+const bareHost = (host: string): string => host.toLowerCase().replace(/^www\./, '');
+
+/**
+ * 'https://www.DeepSeek.com/news/?utm=1#top' → { host: 'deepseek.com', path: '/news' }. The English edition of a site is
+ * the site: '/en' and '/en-us/' are its home page.
+ */
 export function placeOf(url: string): { host: string; path: string } {
   try {
     const { hostname, pathname } = new URL(/^[a-z]+:\/\//i.test(url) ? url : `https://${url}`);
-    return { host: hostname.toLowerCase().replace(/^www\./, ''), path: pathname.replace(/\/+$/, '') || '/' };
+    const host = bareHost(hostname);
+    const path = pathname
+      .replace(/^\/en(?:[-_](?:us|gb))?(?=\/|$)/i, '')
+      .replace(/\/(?:index\.html?)?\/*$/i, '');
+    return { host: sites.get().moved[host] ?? host, path: path || '/' };
   } catch {
     return { host: '', path: '/' };
   }
@@ -37,41 +64,228 @@ const keyOf = (url: string): string => {
   return `${host}${path}`;
 };
 
-export function saveSiteChange(input: Omit<SiteChange, 'id' | 'at'> & { at?: Ms }): SiteChange {
-  const change: SiteChange = { ...input, id: newId('site'), at: input.at ?? clock.now() };
-  sites.set((s) => void s.changes.unshift(change));
+/** Remembers that `from` (an organisation's address) forwards to the host of `to`. */
+export function noteForward(from: string, to: string): void {
+  const landed = bareHost(new URL(to).hostname);
+  const { host } = placeOf(from);
+  if (!host || landed === host || landed.endsWith(`.${host}`) || host.endsWith(`.${landed}`)) return;
+  if (sites.get().moved[landed] !== host) sites.set((s) => void (s.moved[landed] = host));
+}
+
+/* ------------------------------------------------- who may change what -------------------------------------------- */
+
+/** Information people rely on: never altered, by nobody. */
+const AUTHORITY =
+  /(^|\.)(gov|mil|int|gouv|gob|govt|go|gc)(\.[a-z]{2})?$|(^|\.)(europa\.eu|un\.org|bund\.de|admin\.ch|canada\.ca|bundesregierung\.de|elysee\.fr|uscourts\.gov|who\.int|redcross\.org)$/i;
+const REFERENCE =
+  /(^|\.)(wikipedia|wikimedia|wikidata|wiktionary|wikinews|britannica|merriam-webster|dictionary|archive|snopes|factcheck|politifact|webmd|mayoclinic|medlineplus|arxiv|nature|science|pubmed|scholar\.google)\.[a-z.]{2,6}$/i;
+const PRESS =
+  /(^|\.)(bbc|cnn|nytimes|washingtonpost|wsj|ft|economist|reuters|apnews|bloomberg|theguardian|guardian|independent|telegraph|times|thetimes|dailymail|mirror|npr|pbs|abcnews|cbsnews|nbcnews|foxnews|msnbc|cnbc|usatoday|latimes|politico|axios|theatlantic|newyorker|time|newsweek|forbes|fortune|businessinsider|techcrunch|theverge|wired|arstechnica|engadget|zdnet|cnet|404media|theinformation|semafor|lemonde|lefigaro|liberation|spiegel|zeit|faz|sueddeutsche|welt|bild|tagesschau|heise|golem|elpais|elmundo|corriere|repubblica|nzz|derstandard|aljazeera|scmp|nikkei|asahi|jamaica-gleaner|jamaicaobserver)\.[a-z.]{2,6}$/i;
+const PRESS_WORDS = /\b(newspaper|magazine|news (?:site|agency|outlet|channel)|broadcaster|encyclop\w+)\b/i;
+
+/** Sites that mostly consist of what other people put there. Their owner may change the front and the brochure only. */
+const PLATFORM =
+  /(^|\.)(github\.com|gitlab\.com|huggingface\.co|x\.com|twitter\.com|reddit\.com|youtube\.com|tiktok\.com|instagram\.com|facebook\.com|linkedin\.com|medium\.com|substack\.com|gofundme\.com|amazon\.com|ebay\.com|etsy\.com|ycombinator\.com|producthunt\.com|stackoverflow\.com|spotify\.com|pinterest\.com|tumblr\.com|twitch\.tv|patreon\.com|kickstarter\.com)$/i;
+const BROCHURE =
+  /^\/(about|pricing|prices|enterprise|features?|products?|solutions|company|newsroom|news|blog|careers|jobs|press|security|customers|business|premium|mobile|download|partners|sponsors|compute|inference-endpoints|learn|contact)(\/|$)/i;
+const ARTICLE =
+  /^\/(?:[\w-]+\/)?(news|blog|newsroom|press|press-releases?|stories|articles?|posts?|announcements?|research|engineering|index)\/[^/]+/i;
+
+/** Somebody's own words, with their name on it, are not a company's to rewrite. */
+export const isArticlePath = (path: string): boolean => ARTICLE.test(path);
+
+/** The organisation or invented person a host belongs to, as far as this world knows them. */
+export function ownerOf(host: string): Actor | undefined {
+  const wanted = placeOf(host).host;
+  const org = findOrg(wanted);
+  const all = Object.values(actors.get().byId);
+  if (org) return all.find((actor) => isInstitution(actor) && orgOf(actor)?.domain === org.domain);
+  const owns = (actor: Actor): boolean => {
+    const site = actor.website && placeOf(actor.website).host;
+    return !!site && (wanted === site || wanted.endsWith(`.${site}`));
+  };
+  return all.find((actor) => isInstitution(actor) && owns(actor)) ?? all.find((a) => !a.real && owns(a));
+}
+
+const isInstitution = ({ kind }: Actor): boolean => kind === 'org' || kind === 'service';
+
+/**
+ * Only whoever owns a site may change it, and only what is theirs to change. `true`, or the reason why not.
+ * `byId` is the organisation's actor, or 'player' (or one of their companies) for a company the player controls.
+ */
+export function mayChange(byId: Id, host: string, path = '/'): true | string {
+  const place = placeOf(host);
+  if (!place.host.includes('.')) return 'that is not a website';
+  const org = findOrg(place.host);
+  if (AUTHORITY.test(place.host) || org?.sector === 'government' || org?.sector === 'regulator')
+    return 'official information of an authority stays as it is';
+  if (REFERENCE.test(place.host)) return 'a work of reference stays as it is';
+  if (org?.sector === 'media' || PRESS.test(place.host)) return 'a newspaper stays as it is';
+
+  const owner = ownerOf(place.host);
+  if (owner?.real && PRESS_WORDS.test(`${owner.bio ?? ''} ${owner.headline ?? ''}`))
+    return 'a newspaper stays as it is';
+  const by = getActor(byId);
+  if (by?.real && !isInstitution(by)) return 'the page of a private person stays as it is';
+  const own =
+    byId === `org:${place.host}` || (!!org && byId === `org:${org.domain}`) || (!!owner && owner.id === byId);
+  const byPlayer = byId === 'player' || byId in companies.get().items;
+  const bought = byPlayer && ((!!owner && controls(owner.id)) || (!!org && controls(`org:${org.domain}`)));
+  if (!own && !bought) return `${place.host} belongs to somebody else`;
+
+  if (owner && !owner.real) return true;
+  if (PLATFORM.test(place.host) && path !== '/' && !BROCHURE.test(path))
+    return 'what other people published there is not theirs to change';
+  if (path !== '*' && isArticlePath(path) && !sites.get().pages[`${place.host}${path}`])
+    return 'a published article stays as it was written';
+  return true;
+}
+
+/* ------------------------------------------------------ changes --------------------------------------------------- */
+
+/** Throws when `byId` may not change this page (see `mayChange`). */
+export function saveSiteChange(input: Omit<SiteChange, 'id' | 'at'> & { id?: Id; at?: Ms }): SiteChange {
+  const allowed = mayChange(input.byId, input.host, input.path);
+  if (allowed !== true) throw new Error(`${input.byId} cannot change ${input.host}${input.path}: ${allowed}`);
+  const change: SiteChange = {
+    ...input,
+    host: placeOf(input.host).host,
+    id: input.id ?? newId('site'),
+    at: input.at ?? clock.now()
+  };
+  sites.set((s) => void (s.changes = [change, ...s.changes.filter(({ id }) => id !== change.id)]));
   bus.emit('site.changed', { host: change.host, change });
   return change;
 }
 
+/** Takes a change down again. It stays in the site's history. */
 export function undoSiteChange(id: Id): void {
-  const change = sites.get().changes.find((c) => c.id === id);
+  const change = sites.get().changes.find((c) => c.id === id && !c.endedAt);
   if (!change) return;
-  sites.set((s) => void (s.changes = s.changes.filter((c) => c.id !== id)));
+  sites.set((s) => {
+    const item = s.changes.find((c) => c.id === id);
+    if (item) item.endedAt = clock.now();
+  });
   bus.emit('site.changed', { host: change.host });
+}
+
+/** Takes down everything a contract had put up, there and nowhere else. */
+export function undoForAgreement(agreementId: Id): SiteChange[] {
+  const affected = sites.get().changes.filter((c) => c.agreementId === agreementId && !c.endedAt);
+  for (const { id } of affected) undoSiteChange(id);
+  return affected;
 }
 
 export function publishPage(input: Omit<SitePage, 'publishedAt'> & { publishedAt?: Ms }): SitePage {
   const page: SitePage = { ...input, publishedAt: input.publishedAt ?? clock.now() };
+  const { host, path } = placeOf(page.url);
+  // A page of their own does not exist yet, so the rule about finished articles does not apply to it.
+  const allowed = mayChange(page.byId, host, isArticlePath(path) ? '/' : path);
+  if (allowed !== true) throw new Error(`${page.byId} cannot publish on ${host}: ${allowed}`);
   sites.set((s) => void (s.pages[keyOf(page.url)] = page));
-  bus.emit('site.changed', { host: placeOf(page.url).host, page });
+  bus.emit('site.changed', { host, page });
   return page;
 }
 
 export const pageAt = (url: string): SitePage | undefined => sites.get().pages[keyOf(url)];
-
-const applies = (change: SiteChange, host: string, path: string, now: Ms): boolean =>
-  change.host === host &&
-  (change.path === '*' || change.path === path) &&
-  (!change.until || change.until > now);
-
-/** Oldest first: later changes build on earlier ones. */
-export function changesOn(url: string, all: SiteChange[] = sites.get().changes): SiteChange[] {
-  const { host, path } = placeOf(url);
-  return all.filter((change) => applies(change, host, path, clock.now())).reverse();
+/** Pages an organisation added, its news and documentation hosts included. Newest first. */
+export function pagesOn(host: string): SitePage[] {
+  const wanted = placeOf(host).host;
+  return Object.values(sites.get().pages)
+    .filter(({ url }) => {
+      const there = placeOf(url).host;
+      return there === wanted || there.endsWith(`.${wanted}`);
+    })
+    .sort((a, b) => b.publishedAt - a.publishedAt);
 }
+
+const live = (change: SiteChange, at: Ms): boolean =>
+  change.at <= at && (!change.until || change.until > at) && (!change.endedAt || change.endedAt > at);
+
+/** Oldest first: later changes build on earlier ones. `at` looks at an earlier version of the page. */
+export function changesOn(url: string, all: SiteChange[] = sites.get().changes, at?: Ms): SiteChange[] {
+  const { host, path } = placeOf(url);
+  const when = at ?? clock.now();
+  return all
+    .filter(
+      (change) => change.host === host && (change.path === '*' || change.path === path) && live(change, when)
+    )
+    .reverse();
+}
+
+/** Everything that ever changed on a site in this world, newest first, with whether it is still up. */
+export function versionsOf(host: string): { change: SiteChange; live: boolean }[] {
+  const wanted = placeOf(host).host;
+  const now = clock.now();
+  return sites
+    .get()
+    .changes.filter((change) => change.host === wanted)
+    .map((change) => ({ change, live: live(change, now) }));
+}
+
+/** The edits of some changes as one list for the page, each marked with the change it belongs to. */
+export const editsOf = (changes: SiteChange[]): PageEdit[] =>
+  changes.flatMap(({ id, edits }) => edits.map((edit) => ({ ...edit, group: id })));
 
 export function useSite(url: string): { changes: SiteChange[]; page?: SitePage } {
   const { all, page } = sites.use((s) => ({ all: s.changes, page: s.pages[keyOf(url)] }));
   return { changes: changesOn(url, all), page };
 }
+
+/* -------------------------------------------------- the invented web --------------------------------------------- */
+
+/** Websites of people and companies that exist only here. Their pages are files in the volume 'invented_web'. */
+export const inventedWeb = createSlice('inventedWeb', () => ({ items: {} as Record<string, InventedSite> }), {
+  compact: (s) => ({
+    items: Object.fromEntries(
+      Object.entries(s.items)
+        .sort(([, a], [, b]) => b.createdAt - a.createdAt)
+        .slice(0, 250)
+    )
+  })
+});
+
+const FREEMAIL =
+  /^(gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|mac|aol|proton|protonmail|pm|gmx|web|zoho|fastmail|tutanota|mail|hey|qq|163|naver)\.[a-z.]{2,6}$/i;
+
+const mailHost = (actor: Actor): string => actor.handles.email?.toLowerCase().split('@').pop() ?? '';
+
+/**
+ * The invented organisation or person whose site a host is: by their website, or by the mail address of somebody who
+ * works there. Undefined for every real organisation, whoever claims to write from it.
+ */
+export function inventedOwner(host: string): Actor | undefined {
+  const wanted = placeOf(host).host;
+  if (!wanted.includes('.') || FREEMAIL.test(wanted) || findOrg(wanted)) return undefined;
+  const known = inventedWeb.get().items[wanted];
+  const all = Object.values(actors.get().byId);
+  const byId = known && getActor(known.ownerId);
+  if (byId) return byId;
+  const at = (actor: Actor): boolean =>
+    (!!actor.website && placeOf(actor.website).host === wanted) || mailHost(actor) === wanted;
+  const there = all.filter(at);
+  if (there.some(({ real }) => real)) return undefined;
+  return (
+    there.find((actor) => isInstitution(actor)) ??
+    there.find(({ website }) => website && placeOf(website).host === wanted) ??
+    there[0]
+  );
+}
+
+export const inventedSite = (host: string): InventedSite | undefined =>
+  inventedWeb.get().items[placeOf(host).host];
+
+/** Host of somebody's website, real or invented. For invented ones without any use `service('sites').openSite(id)`. */
+export function siteOf(actorId: Id): string | undefined {
+  const actor = getActor(actorId);
+  if (!actor) return undefined;
+  if (actor.website) return placeOf(actor.website).host || undefined;
+  const host = mailHost(actor);
+  return host && !FREEMAIL.test(host) && (actor.real || inventedOwner(host)) ? host : undefined;
+}
+
+/**
+ * Does this address lead somewhere that only exists in this world? Ask before a host is declared dead: name servers,
+ * `curl`, link previews and search results. <LivePage> already knows.
+ */
+export const existsHere = (url: string): boolean => !!pageAt(url) || !!inventedOwner(placeOf(url).host);

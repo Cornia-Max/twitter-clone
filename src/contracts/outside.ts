@@ -24,6 +24,8 @@ export interface Place extends GeoPlace {
   name: string;
   kind: PlaceKind;
   address?: string;
+  /** What it is, in plain words: 'Coffee shop', 'Library', 'Park'. */
+  category?: string;
 }
 
 /** A reason to be somewhere in person: signing at a notary, a court hearing, dinner with an investor, a server to repair. */
@@ -42,6 +44,8 @@ export interface Visit {
   /** What everybody there knows, and what has to be settled. */
   situation: string;
   ref?: Id;
+  /** The other side is fine with a video call: the player can join from wherever they are. */
+  byVideo?: boolean;
   status: 'open' | 'here' | 'done' | 'missed' | 'cancelled';
 }
 
@@ -52,6 +56,8 @@ export interface OutsideService {
   visits(): Visit[];
   /** While travelling, `place` is where they left from. */
   whereabouts(): { place: Place; since: Ms; travellingTo?: Place; arrivesAt?: Ms };
+  /** Door to door from where the player is now, by the quickest sensible way. For "you would have to leave by". */
+  travelTime(place: GeoPlace): Ms;
   /** The nearest real place of that kind (courthouse, bank branch, café), to arrange something there. */
   nearest(kind: PlaceKind, near?: GeoPlace): Promise<Place>;
   /** What people in a visit of this kind can really do. Register in `start()`. */

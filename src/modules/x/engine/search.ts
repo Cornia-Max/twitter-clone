@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { brain } from '@/brain';
+import { brain, BrainError } from '@/brain';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
 import { mirror } from '@/mirror';
@@ -131,6 +131,11 @@ export async function runSearch(query: string): Promise<void> {
       cached?.written ? Promise.resolve(cached.postIds) : writeResults(query, q)
     ]);
     const [people, real, written] = outcome;
+    // The same question would be refused, and paid for, again.
+    const refused =
+      written.status === 'rejected' &&
+      written.reason instanceof BrainError &&
+      written.reason.problem === 'refused';
     searches.set((s) => {
       s.cache[key] = {
         at: now,
@@ -142,7 +147,7 @@ export async function runSearch(query: string): Promise<void> {
             ...(written.status === 'fulfilled' ? written.value : [])
           ])
         ],
-        written: written.status === 'fulfilled'
+        written: written.status === 'fulfilled' || refused
       };
     });
     if (written.status === 'rejected') setTrouble(busy, troubleText(written.reason));

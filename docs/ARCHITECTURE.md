@@ -62,22 +62,25 @@ part or under another name. Where your brief sends work to `service('ml')` or `s
 build everything else, and list it under `gaps`. Code that really computes in Python is not affected: a training loop,
 `Trainer` or an evaluation script that runs step by step on the `torch` package is just a program.
 
+The player has asked for it since (an API of their own model, used and paid for by crowds of people). That does not lift the
+stop: only their explicit decision about it would.
+
 Benchmarks are run, not made up. A score exists only when evaluation code really ran on a model that really computes, which
 means a small one. For everything else there is no score, and the interface says so.
 
 ## Map
 
-| Path                | What                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/contracts/`    | Types and service interfaces shared between modules. `events.ts` lists every cross-module event.                                                                                                                                                                                                                                                                                                                                          |
-| `src/kernel/`       | `clock`, `bus` (events), `slice` (persistent reactive state), `scheduler` (things due later), `vfs` (real files), `services`, `rng`, `world` (boot, loop, catch-up).                                                                                                                                                                                                                                                                      |
-| `src/brain/`        | The only door to Claude: `brain.json`, `brain.text`, `brain.research`, budget, lanes.                                                                                                                                                                                                                                                                                                                                                     |
-| `src/world/`        | Facts shared by everyone: `player`, `accounts` (logins), `money`, `comms` (notifications, SMS, mail), `actors` (people + `converse`), `desks` (companies that can act), `agreements` (contracts), `personas`, `company`, `headlines`, `brief`, `settings`, `powers` (what anyone can do), `journal` (memory of everything), `orgs` (directory of real organisations), `sites` (changed websites), `holdings` (companies the player owns). |
-| `src/mirror/`       | Client for real-world data (`mirror: MirrorApi`), served by `src/pages/api/mirror/*`.                                                                                                                                                                                                                                                                                                                                                     |
-| `src/os/`           | The phone: `api.ts` (open apps, URLs, toasts, sheets), `surface.tsx` (app window, `<Overlay>`), shell, onboarding.                                                                                                                                                                                                                                                                                                                        |
-| `src/ui/`           | Shared building blocks: brand logos, avatars, `<SimMark>`, payment form, editor, charts, markdown, file picker.                                                                                                                                                                                                                                                                                                                           |
-| `src/modules/<id>/` | One folder per product or engine. `module.tsx` default-exports a `ModuleDef`.                                                                                                                                                                                                                                                                                                                                                             |
-| `src/pages/bench/`  | Development workbenches, one page per module.                                                                                                                                                                                                                                                                                                                                                                                             |
+| Path                | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/contracts/`    | Types and service interfaces shared between modules. `events.ts` lists every cross-module event.                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `src/kernel/`       | `clock`, `bus` (events), `slice` (persistent reactive state), `scheduler` (things due later), `vfs` (real files), `services`, `rng`, `world` (boot, loop, catch-up).                                                                                                                                                                                                                                                                                                                                                   |
+| `src/brain/`        | The only door to Claude: `brain.json`, `brain.text`, `brain.research`, budget, lanes.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `src/world/`        | Facts shared by everyone: `player`, `accounts` (logins), `money`, `comms` (notifications, SMS, mail), `actors` (people + `converse`), `desks` (companies that can act), `agreements` (contracts), `personas`, `company`, `headlines`, `brief`, `settings`, `powers` (what anyone can do), `journal` (memory of everything), `orgs` (directory of real organisations), `sites` (changed websites), `holdings` (companies the player owns), `pictures` (Claude sees and draws), `published` (what can be taken offline). |
+| `src/mirror/`       | Client for real-world data (`mirror: MirrorApi`), served by `src/pages/api/mirror/*`.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `src/os/`           | The phone: `api.ts` (open apps, URLs, toasts, sheets), `surface.tsx` (app window, `<Overlay>`), shell, onboarding.                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `src/ui/`           | Shared building blocks: brand logos, avatars, `<SimMark>`, payment form, editor, charts, markdown, file picker.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `src/modules/<id>/` | One folder per product or engine. `module.tsx` default-exports a `ModuleDef`.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `src/pages/bench/`  | Development workbenches, one page per module.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 ## Modules
 
@@ -207,23 +210,25 @@ facts and its powers, and let it come up with the rest: what people want, what a
 angry about, what the next possible steps in a scene are. The same holds for looks: logos, pictures, pages and documents
 of invented people and companies are designed by the model (SVG, HTML), not picked from a set.
 
-| Module           | Powers it grants (at least)                                                                                                                                                   |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agency`         | contact the player by mail, text or call; tell somebody else; warn others; tip off the press                                                                                  |
-| `x` (`x-more`)   | post, reply, quote, follow, unfollow, block, report a post or account, propose a community note, ask to join, message (`message_on_x`: strangers reach the player through it) |
-| `ailabs`         | release, rename, retire or reprice a model; change the product; publish a benchmark or an incident report; answer a rival; restrict an account                                |
-| `chrome` (press) | ask the player for comment, publish a story, correct it, follow up                                                                                                            |
-| `sites`          | change their own website, publish an announcement                                                                                                                             |
-| `market`         | offer to buy the player's company or a stake, bid against the player, sell shares, refuse for good                                                                            |
-| `law`            | send a legal letter, sue, settle, appeal, complain to an authority; authorities: open an inquiry, demand documents, fine                                                      |
-| `people`         | apply, ask for a raise, slack off, resign, recommend a friend, join a competitor, review the company; investors: ask for numbers, invest, block a sale                        |
-| `discord`        | join, leave, stir up a channel, help others, report the server                                                                                                                |
-| `huggingface`    | like, download, open a discussion or pull request, build on a model, call out a problem, ask for a takedown                                                                   |
-| `bank`, `stripe` | dispute a payment, freeze, ask for documents, change a limit or a rate, call in a loan                                                                                        |
-| `shopping`       | donate or ask for the money back, review, report a campaign                                                                                                                   |
-| `web`, `compute` | complain about abuse, change prices, end a service, offer a deal                                                                                                              |
-| `local`          | send bills, cut off a service, invite, ask for sponsorship, complain about noise or heat                                                                                      |
-| `threats`        | only invented attackers: whatever the player's real setup leaves open                                                                                                         |
+| Module           | Powers it grants (at least)                                                                                                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agency`         | contact the player by mail, text or call; tell somebody else; warn others; tip off the press                                                                                                                        |
+| `x` (`x-more`)   | post, reply, quote, follow, unfollow, block, report a post or account, propose a community note, ask to join, message (`message_on_x`: strangers reach the player through it)                                       |
+| `ailabs`         | release, rename, retire or reprice a model; change the product; publish a benchmark or an incident report; answer a rival; restrict an account; anyone: try a model, show what they built with it, call out a claim |
+| `chrome` (press) | ask the player for comment, publish a story, correct it, follow up                                                                                                                                                  |
+| `sites`          | change their own website, publish an announcement                                                                                                                                                                   |
+| `market`         | offer to buy the player's company or a stake, bid against the player, sell shares, refuse for good                                                                                                                  |
+| `law`            | send a legal letter, sue, settle, appeal, complain to an authority; authorities: open an inquiry, demand documents, fine                                                                                            |
+| `people`         | apply, ask for a raise, slack off, resign, recommend a friend, join a competitor, review the company; investors: ask for numbers, invest, block a sale                                                              |
+| `discord`        | join, leave, stir up a channel, help others, report the server                                                                                                                                                      |
+| `huggingface`    | like, download, open a discussion or pull request, build on a model, call out a problem, ask for a takedown                                                                                                         |
+| `bank`, `stripe` | dispute a payment, freeze, ask for documents, change a limit or a rate, call in a loan                                                                                                                              |
+| `shopping`       | donate or ask for the money back, review, report a campaign                                                                                                                                                         |
+| `web`, `compute` | complain about abuse, change prices, end a service, offer a deal                                                                                                                                                    |
+| `local`          | send bills, cut off a service, invite, ask for sponsorship, complain about noise or heat                                                                                                                            |
+| `threats`        | only invented attackers: whatever the player's real setup leaves open                                                                                                                                               |
+| `takedowns`      | send a copyright or trademark notice for their own work, answer one, withdraw it, go to court over it                                                                                                               |
+| `property`       | offer a building, bid for one, raise the rent, refuse the power, order the player to use less, object to the building works, stop them                                                                              |
 
 **Free will** (`service('agency')`). Organisations of the directory (`src/world/orgs.ts`: labs, chip makers, clouds,
 platforms, banks, investors, governments, regulators, newsrooms), people the player knows and strangers act by themselves,
@@ -263,12 +268,86 @@ has, ask for proof of funds, or string them along to get a better offer. `holdin
 player owns. Whoever `controls(companyId)` gets what an owner gets: check it wherever your product has an inside (post as
 that company, see its numbers, its staff, its moderation queue).
 
+**AI is real here.** Everything said about a model that exists comes from the mirrors, never from Claude's memory or yours:
+`mirror.aiModels()` (prices, context), `mirror.aiBenchmarks()` (some 300 models, 40 tests, new every day),
+`mirror.arena(board, category)` (votes of real people). Show their `credit` line on every screen that shows their numbers.
+How good a model is follows from these results, not from a guess. When a lab ships something in this world, it is
+everywhere it would be: a post with a drawn chart, an announcement with a benchmark table, docs and prices on its own site
+(`service('sites')`), the model menu of its chat app, the leaderboards. Its results are plausible next to the real ones and
+marked as simulated in every table. Then people get hold of it: they chat with it, try it on their own pet questions, build
+small things with it that really run when somebody opens them, compare, post screenshots, complain about limits and
+prices, go back to the old one. Claims get checked, opinions differ, and the other labs answer or keep quiet.
+
+**Pictures** (`src/world/pictures.ts`). Claude draws them in code. `draw({ brief, by })` first looks at what the real account
+posts and makes something that could stand between those pictures; `draw({ brief, from })` copies a picture and changes it or
+puts something new in. Whoever would post a picture, posts one: charts, product shots, memes, screenshots, sketches,
+logos on slides, posters, plans of a building. Put every fact and number it may show into the brief. And before anybody
+reacts to a picture, `await look(media)`, then write `shown(item)` into the prompt, so they react to what is in it. Real
+people are never drawn or changed. A drawing costs up to half a cent: only for what somebody will see.
+
+**Everybody sees what happens around them.** Companies read the news, watch rivals and know what is public about the player:
+`recall({ actorId, about })` and `headlines` belong in every prompt that lets an organisation decide or bargain. A rival
+answers a launch, a supplier has heard about the unpaid bill elsewhere, an investor brings up last month's outage, a bank
+notices a sudden inflow. They know no secrets, except those somebody leaked to them.
+
+**Customers are people, and staff look after them.** Code on the player's own site can sell things: one-time payments and
+subscriptions through Stripe (Checkout, payment links, the API with the player's key). Who buys, stays or leaves follows
+from what the site really is, shows and costs. Payments, renewals, failed cards, refunds and disputes go through `stripe`
+and arrive in the bank. Buyers have names, needs and patience: they ask, complain, want their money back, recommend it.
+They write where the site tells them to, by mail or on Discord. Employees whose job it is (`workforce`) answer by
+themselves, as well as they can, within what the player lets them decide, and bring the rest to the player.
+
+**What the player ships comes back.** A careless product gets found out: somebody posts what it did, a journalist asks, a
+customer leaves, an authority writes, somebody abuses it and the player gets the blame and the bill. That happens at the
+level of facts (what kind of problem, who noticed, what it costs), in one general sentence. Nobody writes out a harmful
+request, a method or its result, and nothing in here is a tool for finding them.
+
+**Takedowns.** Who hosts content says so with `hostContent({ id, name, copyrightMail, mine, find, takeDown, putBack })`
+(`src/world/published.ts`) in `start()`: X, Hugging Face, GitHub, the web hosts. Rights holders can then have the player's
+things taken down, the player can do the same to whoever copied theirs, and the platform shows exactly what the real one
+shows in its place. Copyright notices, counter-notices, the ten to fourteen business days and the rule about repeat
+infringers are built by `takedowns`; courts use the same registry.
+
+**Buildings, power, heat.** Servers stand somewhere. The player can rent or buy a warehouse, have it built out, and apply to
+the utility for the power. What runs there draws real watts from a local grid with limits, turns every one of them into
+heat, and makes noise; too much of it means a tripped breaker, throttled and slower cards, a brownout in the street, a
+letter from the utility, neighbours at the door. `property` builds this on top of `datacenter` and `local`.
+
 **Attackers use what is really open.** `threats` looks at the real state: a key pasted into a public repo, an endpoint
 without authentication, a password login on a server, an invoice nobody checked. If your module holds something worth
 stealing, make its state readable and its defences real (rotate a key, turn on 2FA, close a port, lock a card).
 
 **Money and scale stay honest.** Bargaining positions, budgets and prices come from public facts, not from what the player
 can afford.
+
+### What the player asked for, and who builds it
+
+Every line has to be true in the end, without a script and without the player having to ask for it again. The module in
+bold leads, the others do their part. Read the lines with your name on them before you report.
+
+- Ordinary people, celebrities and companies on X have real profiles and posts, and like, repost, answer, follow, report,
+  block or ignore because they want to. Posts get removed, accounts suspended. Feeds go on without the player. **x**
+- The player answers for a company: register it, hire, chat with staff on Discord, pay wages, raise money, go bankrupt.
+  Staff do their work, look after customers and marketing, have moods and may leave. **people**, discord, bank, local
+- Rent a GPU, connect from the terminal, run own scripts in real time, publish the model. **spheron**, termux, compute,
+  runtime, huggingface
+- Buy a domain, host own code, take payments and subscriptions through it, and get the money. **web**, stripe, bank, code
+- Own servers at home, in a rented cage or in an own building; storms, outages, repairs, power, heat, neighbours.
+  **compute**, property, local, shopping
+- Write a mail to anybody, any company, any address, and get what that person would answer: help, a price, a no, silence,
+  a warning, a block. **google**, everybody's desk
+- Go somewhere and act it out: meetings, inspections, courts, sites. **outside**
+- Partnerships and contracts that both sides have to keep, down to a partner's page changing for it. **deals**, sites, law
+- Shares, stakes and whole companies, with a no as a possible answer; an owner gets the inside: numbers, staff, accounts,
+  moderation, what goes on in the product. **market**, hq
+- Lawsuits, authorities, fines, settlements, copyright notices, in both directions. **law**, takedowns
+- Newspapers write about it, ask for comment, get things wrong and correct them. **chrome** (press)
+- Labs, chip makers, clouds and countries act on their own: models, prices, sites, posts, rules. Real results where real
+  models are shown. People try the new things and argue about them. **ailabs**, agency, sites, x
+- The bills and the people of the place where the player lives. **local**
+- Strangers and companies reach out first, for good and bad reasons; attackers use what is open. **agency**, threats
+- Shopping, deliveries, campaigns that people may or may not give to. **shopping**
+- Everybody remembers, for months. All of them.
 
 ## People, companies and consequences
 
@@ -389,6 +468,13 @@ while loading; the wording of every label. Everything the real app offers on tha
 the settings pages people actually use. Test pages, buttons with bare words, placeholder boxes and half-styled lists never
 reach the player.
 
+### Always polish
+
+The player: "It doesn't look good, it needs more polishing. Always polish." The first version is never the one you report.
+Look at your screen at full size next to the real one, ask what a designer of that company would send back, fix it, and
+look again, at least twice. This also goes for what Claude makes: pictures, logos, pages and documents are judged by the
+question whether that company would have published them.
+
 ### Real, not a template
 
 The player: "Real screens should be real, not just templates, and it should be real and logical while also being
@@ -430,6 +516,7 @@ questions:
 | `format`                                                                                             | `timeAgo(ms)`, `compact(1234) → 1.2K`, `bytes(n)`, `duration(ms)`, `plural(n, word)`; `<RelativeTime at />`. Money: `usd()` from `@/world/money`.        |
 | `gestures`                                                                                           | `useLongPress`, `useSwipe`, `useSize(ref)`.                                                                                                              |
 | `spinner` `<Spinner size color />`                                                                   | Indeterminate progress.                                                                                                                                  |
+| `@/world/pictures` `draw({ brief, by?, from? })`, `look(media)`, `shown(item)`                       | Claude draws a picture (a `MediaItem`), looks at pictures, and tells what is in them.                                                                    |
 | `live-page` `<LivePage url theme? original? onMessage? className ref />`                             | A real page in its sandbox, with what its owner changed in this world, or a page that exists only here. The only way to show a website.                  |
 | `map` `<MapView center zoom pitch? theme? markers route? onClick? className />`                      | Real streets and 3D buildings (OpenFreeMap vector tiles, attribution included). Built with the Outside module.                                           |
 | `terminal` `<TerminalPane session theme? fontSize? onLink? className />`                             | xterm.js on a `TerminalSession`. Built with Termux.                                                                                                      |

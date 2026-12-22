@@ -57,16 +57,26 @@ const pointsHere = (host: string, at: Ms): boolean => {
   return !!target && isVercelTarget(target);
 };
 
-/** When the certificate of a custom domain is ready: some seconds after the domain first points at the host. */
+/** Every moment at which resolvers start to answer something else for a domain of the player, in order. */
+function dnsChanges(host: string): Ms[] {
+  const owned = ownedDomain(host);
+  if (!owned) return [];
+  return [
+    ...owned.dns.map(({ liveAt }) => liveAt),
+    ...(web.get().stale[owned.id] ?? []).map(({ until }) => until),
+    owned.nameserversLiveAt ?? 0
+  ].sort((a, b) => a - b);
+}
+
+/** When the certificate of a custom domain is ready: some seconds after the domain began to point at the host. */
 export function certificateReadyAt(project: HostingProject, host: string): Ms {
   const domain = project.domains.find(({ name }) => name === host);
   if (!domain) return 0;
-  const owned = ownedDomain(host);
-  const live = [
-    ...(owned?.dns ?? []).filter(({ type }) => type === 'A' || type === 'CNAME').map(({ liveAt }) => liveAt),
-    owned?.nameserversLiveAt ?? 0
-  ].filter((at) => at <= clock.now());
-  return Math.max(domain.addedAt, ...live) + certificateDelay(host);
+  const now = clock.now();
+  const since = dnsChanges(host).findLast(
+    (at) => at <= now && pointsHere(host, at) && !pointsHere(host, at - 1)
+  );
+  return Math.max(domain.addedAt, since ?? 0) + certificateDelay(host);
 }
 
 export function domainConfig(project: HostingProject, host: string): DomainConfig {
@@ -90,8 +100,7 @@ export function domainConfig(project: HostingProject, host: string): DomainConfi
       status: now >= certificateReadyAt(project, host) ? 'valid' : 'issuing_certificate',
       ...(now < certificateReadyAt(project, host) && { liveAt: certificateReadyAt(project, host) })
     };
-  const changes = [...(owned?.dns.map(({ liveAt }) => liveAt) ?? []), owned?.nameserversLiveAt ?? 0];
-  const liveAt = changes.filter((at) => at > now).find((at) => pointsHere(host, at + 1));
+  const liveAt = dnsChanges(host).find((at) => at > now && pointsHere(host, at));
   return { ...base, status: 'invalid', ...(liveAt && { liveAt }) };
 }
 

@@ -25,9 +25,11 @@ import type { DnsRecord, DomainQuote, DomainRecord } from '@/contracts/web';
 import type { PaySource } from '@/contracts/money';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 
+type Notice = 'month' | 'week' | 'expired' | 'redemption';
+
 declare module '@/kernel/scheduler' {
   interface TaskMap {
-    'web.domain.notice': { domainId: Id; notice: 'month' | 'week' | 'expired' | 'redemption' };
+    'web.domain.notice': { domainId: Id; notice: Notice };
   }
 }
 
@@ -189,6 +191,7 @@ export async function registerDomain(
   input: string,
   opts: { registrar: string; years: number; autoRenew: boolean; privacy: boolean; source?: PaySource }
 ): Promise<DomainRecord> {
+  const autoRenew = opts.autoRenew && !!opts.source;
   const quote = await checkDomain(input, opts.registrar);
   if (!quote.available) throw new Error(quote.reason ?? `${quote.name} is not available.`);
   const years = Math.min(10, Math.max(quote.minYears, Math.round(opts.years)));
@@ -211,7 +214,7 @@ export async function registerDomain(
     registrar: opts.registrar,
     registeredAt: now,
     expiresAt: now + years * YEAR,
-    autoRenew: opts.autoRenew,
+    autoRenew,
     privacy: opts.privacy,
     nameservers: NAMESERVERS.find(([match]) => match.test(opts.registrar))![1](hash(quote.name)),
     dns: firstZone(opts.registrar, now),
@@ -219,7 +222,7 @@ export async function registerDomain(
     locked: true
   };
   web.set((s) => void (s.domains[id] = domain));
-  if (opts.autoRenew && opts.source) startRenewals(id, opts.source);
+  if (autoRenew && opts.source) startRenewals(id, opts.source);
   scheduleNotices(domain);
   deliverEmail({
     from: { name: opts.registrar, email: `support@${registrarHost(opts.registrar)}` },
@@ -231,7 +234,7 @@ ${quote.name} is now registered in your name.
 
 Registered: ${date(now)}
 Expires: ${date(domain.expiresAt)}
-Auto-renew: ${opts.autoRenew ? `on, ${usd(quote.renewalCents)} per year` : 'off'}
+Auto-renew: ${autoRenew ? `on, ${usd(quote.renewalCents)} per year` : 'off'}
 WHOIS privacy: ${opts.privacy ? 'on' : 'off'}
 Nameservers: ${domain.nameservers.join(', ')}
 
@@ -280,21 +283,27 @@ function extend(domainId: Id, years: number): void {
   if (domain) scheduleNotices(domain);
 }
 
+/** A renewal that came due while the app was closed: the scheduler charges it a moment later. */
+export function renewalDue(host: string, now: Ms): DomainRecord | undefined {
+  const name = registrableDomain(host);
+  return Object.values(web.get().domains).find(({ name: own, releasedAt, autoRenew, subscriptionId }) => {
+    const renewal = subscriptionId && money.get().subscriptions[subscriptionId];
+    return own === name && !releasedAt && autoRenew && renewal && renewal.nextAt <= now;
+  });
+}
+
+const noticeTimes = ({ expiresAt }: DomainRecord): Record<Notice, Ms> => ({
+  month: expiresAt - 30 * DAY,
+  week: expiresAt - 7 * DAY,
+  expired: expiresAt,
+  redemption: expiresAt + GRACE
+});
+
 function scheduleNotices(domain: DomainRecord): void {
-  const plan = {
-    month: domain.expiresAt - 30 * DAY,
-    week: domain.expiresAt - 7 * DAY,
-    expired: domain.expiresAt,
-    redemption: domain.expiresAt + GRACE
-  };
-  for (const [notice, at] of Object.entries(plan)) {
+  for (const [notice, at] of Object.entries(noticeTimes(domain))) {
     const key = `web.domain:${domain.id}:${notice}`;
     if (at > clock.now())
-      schedule(
-        'web.domain.notice',
-        { domainId: domain.id, notice: notice as keyof typeof plan },
-        { at, key }
-      );
+      schedule('web.domain.notice', { domainId: domain.id, notice: notice as Notice }, { at, key });
     else cancelTask(key);
   }
 }
@@ -325,29 +334,36 @@ export function renewDomain(
   return { ok: true };
 }
 
+/** What the renewals were last paid with, also when they are off now. */
+const lastSource = (domainId: Id): PaySource | undefined =>
+  Object.values(money.get().subscriptions)
+    .filter(({ ref }) => ref === `domain:${domainId}`)
+    .sort((a, b) => b.startedAt - a.startedAt)[0]?.source;
+
 export function updateDomain(
   domainId: Id,
   patch: Partial<Pick<DomainRecord, 'autoRenew' | 'privacy' | 'locked'>>,
   source?: PaySource
-): void {
+): { ok: boolean; message?: string } {
   const domain = web.get().domains[domainId];
-  if (!domain) return;
+  if (!domain) return { ok: false, message: 'Domain not found.' };
   const { autoRenew, ...rest } = patch;
   web.set((s) => void Object.assign(s.domains[domainId], rest));
-  if (autoRenew === undefined || autoRenew === domain.autoRenew) return;
+  if (autoRenew === undefined || autoRenew === domain.autoRenew) return { ok: true };
   if (autoRenew) {
-    const previous = domain.subscriptionId && money.get().subscriptions[domain.subscriptionId]?.source;
-    if (source || previous) startRenewals(domainId, source ?? (previous as PaySource));
-    else web.set((s) => void (s.domains[domainId].autoRenew = true));
+    const payer = source ?? lastSource(domainId);
+    if (!payer) return { ok: false, message: 'Add a payment method to turn on auto-renew.' };
+    startRenewals(domainId, payer);
   } else {
     if (domain.subscriptionId) cancelSubscription(domain.subscriptionId);
     web.set((s) => {
       s.domains[domainId].autoRenew = false;
     });
   }
+  return { ok: true };
 }
 
-const NOTICES: Record<string, { subject: (d: DomainRecord) => string; body: (d: DomainRecord) => string }> = {
+const NOTICES: Record<Notice, { subject: (d: DomainRecord) => string; body: (d: DomainRecord) => string }> = {
   month: {
     subject: (d) => `${d.name} expires in 30 days`,
     body: (d) =>
@@ -453,6 +469,10 @@ Your payment method was declined when we tried to renew ${domain.name} for ${usd
     onTask('web.domain.notice', ({ domainId, notice }, task) => {
       const domain = web.get().domains[domainId];
       if (!domain || domain.releasedAt) return;
+      // Renewed in the meantime: this one was about the old date.
+      const at = noticeTimes(domain)[notice];
+      if (task.at < at) return;
+      if (notice !== 'month' && renewalDue(domain.name, clock.now())) return { retryIn: MINUTE };
       const text = NOTICES[notice];
       deliverEmail({
         from: { name: domain.registrar, email: `renewals@${registrarHost(domain.registrar)}` },
@@ -461,7 +481,7 @@ Your payment method was declined when we tried to renew ${domain.name} for ${usd
         text: `${greeting()}\n\n${text.body(domain)}`,
         category: 'updates',
         important: notice !== 'month',
-        at: task.at
+        at
       });
     })
   ];

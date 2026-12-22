@@ -21,7 +21,11 @@ export const world = createSlice('world', () => ({
   chapters: [] as { at: Ms; title: string }[]
 }));
 
-type Phase = 'cold' | 'booting' | 'running' | 'elsewhere';
+/**
+ * - `elsewhere`   another tab runs the world
+ * - `unreadable`  the browser did not hand over the saved world. It was left untouched; reloading tries again.
+ */
+type Phase = 'cold' | 'booting' | 'running' | 'elsewhere' | 'unreadable';
 export const runtimeState = createSlice('runtimeState', () => ({ phase: 'cold' as Phase }), {
   persist: false
 });
@@ -117,11 +121,18 @@ async function settle(from: Ms, to: Ms): Promise<void> {
   bus.emit('world.caughtUp', { from, to });
 }
 
+/** The computer's clock was put back: what counts as done "later than now" would hold everything up until then. */
+function rewind(now: Ms): void {
+  world.set((s) => void (s.lastTickAt = now));
+  for (const [key, at] of lastRun) if (at > now) lastRun.set(key, now);
+}
+
 function beat(): void {
   if (settling) return;
   const now = clock.now();
   const { lastTickAt } = world.get();
   const gap = now - lastTickAt;
+  if (gap < 0) rewind(now);
   if (gap > SECOND * 5) world.set((s) => void (s.lastTickAt = now));
 
   // Laptop lid closed, tab frozen, or test clock moved: settle continuous systems before anything else runs.
@@ -159,7 +170,16 @@ export async function bootWorld(defs: ModuleDef[], { steal = false } = {}): Prom
   }
 
   modules = defs;
-  await slices.hydrateAll();
+  try {
+    await slices.hydrateAll();
+  } catch (error) {
+    console.error('[world] the saved world could not be read', error);
+    slices.release();
+    vfs.release();
+    runtimeState.set((s) => void (s.phase = 'unreadable'));
+    return;
+  }
+  void vfs.sweep().catch((error: unknown) => console.error('[world] old files stay for now', error));
   for (const module of modules)
     try {
       const stop = module.start?.();

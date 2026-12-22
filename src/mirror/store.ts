@@ -47,7 +47,7 @@ const POLICY: Record<Kind, { ttl: number; keep?: number }> = {
   'hf.list': { ttl: 10 * MINUTE, keep: 14 },
   'hf.repo': { ttl: 10 * MINUTE },
   'hf.rows': { ttl: DAY },
-  aiModels: { ttl: 6 * HOUR, keep: 1 },
+  aiModels: { ttl: 6 * HOUR, keep: 3 },
   gpuPrices: { ttl: 6 * HOUR, keep: 1 },
   github: { ttl: HOUR },
   weather: { ttl: 10 * MINUTE, keep: 6 },

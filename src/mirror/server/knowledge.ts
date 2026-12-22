@@ -270,14 +270,18 @@ interface RouterModel {
   hugging_face_id?: string | null;
   is_open_weight?: boolean;
   architecture?: { input_modalities?: string[]; output_modalities?: string[] };
-  pricing?: { prompt?: string; completion?: string };
+  pricing?: { prompt?: string; completion?: string; request?: string; image?: string };
 }
+/** Nothing per token, but something per song or picture, which AiModelItem cannot say. */
+const paidByPiece = ({ prompt, completion, request, image }: NonNullable<RouterModel['pricing']>): boolean =>
+  !num(prompt) && !num(completion) && (num(request) > 0 || num(image) > 0);
 const perMillion = (price: string | undefined): number => Math.round(num(price) * 1e6 * 10_000) / 10_000;
 
 export const modelsFromOpenRouter = (answer: { data?: RouterModel[] }): Result<'aiModels'> =>
   (answer.data ?? []).flatMap((model, _, all) => {
     // Routers ("auto") have a price of -1, "~vendor/latest" is an alias, and ":batch" or ":free" repeats a listed model.
     if (!model.id || num(model.pricing?.prompt) < 0 || /^openrouter\/|^~/.test(model.id)) return [];
+    if (!model.pricing?.prompt || !model.pricing.completion || paidByPiece(model.pricing)) return [];
     const [base, variant] = model.id.split(':');
     if (variant && all.some((other) => other.id === base)) return [];
     const [, vendor, name] = /^([^:]+):\s*(.+)$/.exec(model.name ?? '') ?? [];
@@ -289,8 +293,8 @@ export const modelsFromOpenRouter = (answer: { data?: RouterModel[] }): Result<'
         vendor: vendor ?? model.id.split('/')[0],
         createdAt: num(model.created) * 1000,
         contextLength: num(model.context_length),
-        inputPerMUsd: perMillion(model.pricing?.prompt),
-        outputPerMUsd: perMillion(model.pricing?.completion),
+        inputPerMUsd: perMillion(model.pricing.prompt),
+        outputPerMUsd: perMillion(model.pricing.completion),
         description: clip(plain((model.description ?? '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')), 240),
         modalities: [...new Set([...(model.architecture?.input_modalities ?? ['text']), ...outputs])],
         openWeights: model.is_open_weight ?? !!model.hugging_face_id,

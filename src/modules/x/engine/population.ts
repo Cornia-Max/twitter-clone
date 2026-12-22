@@ -3,7 +3,7 @@ import { clamp } from '@/kernel/rng';
 import { actors, getActor } from '@/world/actors';
 import { castPeople } from '@/world/casting';
 import { crowd, persona, personaId } from '@/world/personas';
-import { accounts, worldSeed } from './state';
+import { accounts, isSilenced, worldSeed } from './state';
 import { topicOf, topicScores } from './topics';
 import type { Actor } from '@/contracts/actors';
 import type { Id } from '@/contracts/common';
@@ -88,6 +88,12 @@ export const personByHandle = (handle: string): Actor | undefined => {
   return regulars().people.find((p) => p.handles.x?.toLowerCase() === wanted);
 };
 
+/** Whether X lets them post, like and follow at the moment. */
+const mayAct = (actor: Actor): boolean => {
+  const { byId } = accounts.get();
+  return !isSilenced(byId[actor.id] ?? byId[`x_${actor.handles.x?.toLowerCase()}`]);
+};
+
 export const allPeople = (): Actor[] => regulars().people;
 
 /**
@@ -112,7 +118,7 @@ export function pickCast(options: {
   const included = [...new Set(options.include ?? [])]
     .filter((id) => !excluded.has(id))
     .map(personOf)
-    .filter((p): p is Actor => !!p?.simulatable && !p.relation.blockedPlayer);
+    .filter((p): p is Actor => !!p?.simulatable && !p.relation.blockedPlayer && mayAct(p));
   for (const { id } of included) excluded.add(id);
 
   const known = options.preferFamiliar
@@ -122,7 +128,7 @@ export function pickCast(options: {
     [...people, ...known.filter((a) => a.handles.x)].map((p) => [p.id, getActor(p.id) ?? p])
   );
   const ranked = [...pool.values()]
-    .filter((p) => !excluded.has(p.id) && !(options.preferFamiliar && p.relation.blockedPlayer))
+    .filter((p) => !excluded.has(p.id) && !(options.preferFamiliar && p.relation.blockedPlayer) && mayAct(p))
     .map((p) => {
       const theirs =
         topics.get(p.id) ?? (Object.keys(topicScores(`${p.occupation} ${p.interests.join(' ')}`)) as Topic[]);

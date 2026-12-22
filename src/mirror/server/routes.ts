@@ -1,4 +1,5 @@
 import { MirrorError } from './guard';
+import type { QuoteRange } from '@/contracts/mirror';
 import type { NextApiRequest } from 'next';
 
 /* Every JSON endpoint in one table: what it needs, how long its answer stays good, and who produces it. The producers
@@ -7,6 +8,11 @@ import type { NextApiRequest } from 'next';
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+
+/** What `run` returns when a source was missing: good enough to show, to be asked for again soon. */
+export class Provisional {
+  constructor(readonly data: unknown) {}
+}
 
 export type Query = Record<string, string>;
 
@@ -48,6 +54,9 @@ const hub = (query: Query): Query | null =>
 const github = (query: Query): Query | null =>
   /^[\w.-]+\/[\w.-]+$/.test(query.repo ?? '') && !query.repo.includes('..') ? { repo: query.repo } : null;
 const link = (query: Query): Query | null => (query.url ? { url: query.url.slice(0, 4000) } : null);
+const ARENA =
+  /^(text|webdev|vision|document|search|agent|text_to_image|image_edit|text_to_video|image_to_video)$/;
+const SYMBOL = /^[A-Z0-9^][A-Z0-9.=^-]{0,14}$/;
 type HubKind = 'models' | 'datasets' | 'spaces';
 
 export const ROUTES: Record<string, Route> = {
@@ -214,6 +223,21 @@ export const ROUTES: Record<string, Route> = {
     key: () => ({}),
     run: async () => (await import('./knowledge')).aiModels()
   },
+  'models/benchmarks': {
+    ttl: 12 * HOUR,
+    swr: 14 * DAY,
+    key: () => ({}),
+    run: async () => (await import('./benchmarks')).aiBenchmarks()
+  },
+  'models/arena': {
+    ttl: 12 * HOUR,
+    swr: 14 * DAY,
+    key: (q) =>
+      ARENA.test(q.board ?? '') && /^[\w-]{1,80}$/.test(q.category ?? '')
+        ? { board: q.board, category: q.category }
+        : null,
+    run: async (q) => (await import('./benchmarks')).arena(q.board, q.category)
+  },
   gpus: {
     ttl: 6 * HOUR,
     swr: 7 * DAY,
@@ -265,6 +289,42 @@ export const ROUTES: Record<string, Route> = {
     swr: DAY,
     key: (q) => (q.name ? { name: q.name.trim().toLowerCase().slice(0, 253) } : null),
     run: async (q) => (await import('./domains')).domain(q.name)
+  },
+  quotes: {
+    ttl: 15,
+    swr: MINUTE,
+    key: (q) => {
+      const symbols = (q.symbols ?? '')
+        .toUpperCase()
+        .split(',')
+        .filter((s) => SYMBOL.test(s));
+      return symbols.length ? { symbols: [...new Set(symbols)].slice(0, 25).join(',') } : null;
+    },
+    run: async (q) => (await import('./quotes')).quotes(q.symbols.split(','))
+  },
+  'quotes/history': {
+    ttl: MINUTE,
+    swr: HOUR,
+    key: (q) =>
+      SYMBOL.test(q.symbol ?? '') && /^(1D|1W|1M|3M|YTD|1Y|5Y|ALL)$/.test(q.range ?? '')
+        ? { symbol: q.symbol, range: q.range }
+        : null,
+    run: async (q) => (await import('./quotes')).priceHistory(q.symbol, q.range as QuoteRange)
+  },
+  'quotes/search': {
+    ttl: DAY,
+    swr: 7 * DAY,
+    key: (q) => (words(q.q) ? { q: words(q.q).toLowerCase() } : null),
+    run: async (q) => (await import('./quotes')).tickers(q.q)
+  },
+  'quotes/company': {
+    ttl: DAY,
+    swr: 7 * DAY,
+    key: (q) => (SYMBOL.test(q.symbol ?? '') ? { symbol: q.symbol, name: words(q.name) } : null),
+    run: async (q) => {
+      const { company, complete } = await (await import('./quotes')).listedCompany(q.symbol, q.name);
+      return complete ? company : new Provisional(company);
+    }
   }
 };
 

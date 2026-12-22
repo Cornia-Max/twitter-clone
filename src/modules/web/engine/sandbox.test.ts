@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { WORKER } from './sandbox';
 
 /** Runs the worker's source against a stand-in for the worker scope, with functions given as module text. */
@@ -8,6 +8,8 @@ function worker(code: string): {
     params?: Record<string, string>
   ) => Promise<Record<string, unknown>>;
   logs: string[];
+  /** Text of a streamed answer; 'end' closes it. */
+  chunks: string[];
   answer: (fetched: Record<string, unknown>) => void;
 } {
   const source = WORKER.replace(
@@ -16,6 +18,7 @@ function worker(code: string): {
   );
   expect(source).toContain('__load(code)');
   const logs: string[] = [];
+  const chunks: string[] = [];
   let answer: Record<string, unknown> = {};
   let settle: (message: Record<string, unknown>) => void = () => undefined;
   const scope: Record<string, unknown> & { onmessage?: (event: { data: unknown }) => Promise<void> } = {
@@ -24,18 +27,22 @@ function worker(code: string): {
       if (message.type === 'log') logs.push(String(message.text));
       else if (message.type === 'fetch')
         void scope.onmessage?.({ data: { type: 'fetched', id: message.id, response: answer } });
+      else if (message.type === 'chunk') chunks.push(String(message.text));
+      else if (message.type === 'end') chunks.push('end');
       else settle(message);
     }
   };
   const load = (text: string): Promise<unknown> =>
     import(
-      /* @vite-ignore */ `data:text/javascript,${encodeURIComponent(`const fetch = globalThis.__siteFetch;\n${text}`)}`
+      /* @vite-ignore */ `data:text/javascript,${encodeURIComponent(`const { fetch, console } = globalThis.__site;\n${text}`)}`
     );
-  new Function('self', '__load', 'console', source)(scope, load, {});
-  Object.assign(globalThis, { __siteFetch: scope.fetch });
+  const siteConsole = {};
+  new Function('self', '__load', 'console', source)(scope, load, siteConsole);
+  Object.assign(globalThis, { __site: { fetch: scope.fetch, console: siteConsole } });
   void scope.onmessage?.({ data: { type: 'load', code, env: {} } });
   return {
     logs,
+    chunks,
     answer: (fetched) => void (answer = fetched),
     invoke: (request, params = {}) =>
       new Promise((resolve) => {
@@ -116,5 +123,34 @@ describe('function runtime', () => {
     });
     const answer = response(await run.invoke({}));
     expect([answer.status, answer.body]).toEqual([402, 'declined']);
+  });
+
+  it('passes on only so many log lines per request, and none of endless length', async () => {
+    const { invoke, logs } = worker(`export default (req, res) => {
+      for (let i = 0; i < 5000; i++) console.log('line ' + i);
+      console.error('x'.repeat(100_000));
+      res.end();
+    }`);
+    await invoke({});
+    expect(logs).toHaveLength(257);
+    expect(logs[255]).toBe('line 255');
+    expect(logs[256]).toMatch(/limit/i);
+    await invoke({});
+    expect(logs).toHaveLength(514);
+    const long = worker(`export default (req, res) => { console.log('x'.repeat(100_000)); res.end(); }`);
+    await long.invoke({});
+    expect(long.logs[0].length).toBeLessThan(5000);
+  });
+
+  it('sends a stream in pieces a page can keep up with', async () => {
+    const { invoke, chunks } = worker(`export default (req, res) => {
+      res.setHeader('content-type', 'text/event-stream');
+      for (let i = 0; i < 5000; i++) res.write(i + ' ');
+      res.end();
+    }`);
+    await invoke({});
+    await vi.waitFor(() => expect(chunks.at(-1)).toBe('end'));
+    expect(chunks.length).toBeLessThan(200);
+    expect(chunks.slice(0, -1).join('').split(' ')).toHaveLength(5001);
   });
 });

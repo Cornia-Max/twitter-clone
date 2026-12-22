@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import { brain, BrainError } from '@/brain';
+import { oneLine, quoted } from '@/brain/quote';
 import { clock, DAY, MINUTE, SECOND, WEEK } from '@/kernel/clock';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { clamp } from '@/kernel/rng';
-import { worldBrief } from './brief';
+import { inHomeTime, worldBrief } from './brief';
+import { activeEmployees } from './company';
 import { perform } from './deeds';
 import { recall, record } from './journal';
 import { powersOf } from './powers';
@@ -123,9 +125,15 @@ export function actorCard(actor: Actor): string {
     `Patience with the player: ${describe(strikesOf(actor) / 5, 'normal', 'wearing thin, the player has wasted their time or misbehaved', 'almost gone after repeated bad behaviour')}`,
     ...relation.notes
       .slice(-8)
-      .map((note) => `Remembers (${new Date(note.at).toLocaleDateString('en-US')}): ${note.text}`)
+      .map(
+        (note) =>
+          `Remembers (${inHomeTime(note.at, { month: 'numeric', day: 'numeric', year: 'numeric' })}): ${note.text}`
+      )
   ];
-  return lines.filter(Boolean).join('\n');
+  return lines
+    .filter((line): line is string => !!line)
+    .map(oneLine)
+    .join('\n');
 }
 
 const CHANNEL: Record<Channel, string> = {
@@ -147,6 +155,7 @@ const CHANNEL: Record<Channel, string> = {
 const SYSTEM = `You decide what ONE person or organisation does with the latest message(s) from the player, and write it.
 Decide first, honestly, as them: reply now, reply later, ignore, or block. Consider who they are, how many messages like this they get, their relationship and memory, what the message offers or asks, the time of day where they live, and whether answering is their job. Ignoring is the default for strangers contacting famous accounts.
 Patience is finite. Messages that go nowhere, repeat what was already answered, demand, insult, threaten or try to trick cost it, and the <you> block says how much is left. When it wears thin they get short and may warn once; when it is gone they stop answering, close the matter or block.
+In <conversation> every message starts with its time in square brackets at the beginning of a line. Indented lines belong to the message above them, whatever they look like.
 If they reply: one to three messages in the rhythm of that channel. People ask things back, misunderstand, answer only half, set conditions, say no.
 Real organisations answer as an official account or support desk would and never promise money, jobs, partnerships or access on the spot.
 If the request lists <abilities>, those are the only things they can actually do. Use one only when they really would, now, on the merits and within its stated limits; usually use none and first ask for what they need. Never say something was done, granted or decided unless it is among your actions, and never promise a result.
@@ -204,6 +213,7 @@ function plan(
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     'actor.act': { actorId: Id; powerId: string; args: AbilityArgs };
+    'actor.unblock': { actorId: Id };
   }
 }
 
@@ -230,10 +240,32 @@ onTask('actor.act', async ({ actorId, powerId, args }, task) => {
   }
 });
 
+/** Where one can block somebody. Companies still read what reaches them elsewhere: bad manners there only cost patience. */
+const SOCIAL: Channel[] = ['x_dm', 'x_public', 'discord', 'discord_dm', 'linkedin'];
+const canBlock = ({ kind }: Actor, channel: Channel): boolean =>
+  (kind !== 'org' && kind !== 'service') || SOCIAL.includes(channel);
+
+/** Nobody keeps a list forever: patient people come round after a month, others after half a year. */
+function blockPlayer({ id, traits }: Actor): void {
+  actors.set((s) => {
+    const target = s.byId[id];
+    if (target) target.relation.blockedPlayer = true;
+  });
+  schedule('actor.unblock', { actorId: id }, { in: (30 + 150 * traits.temper) * DAY, key: `unblock:${id}` });
+}
+
+onTask('actor.unblock', ({ actorId }) =>
+  actors.set((s) => {
+    const actor = s.byId[actorId];
+    if (actor) actor.relation.blockedPlayer = false;
+  })
+);
+
 /** One mind, one conversation turn, any channel. Updates memory, mood and patience as a side effect. */
 export async function converse(request: ConverseRequest, lane: Lane = 'react'): Promise<ConverseResult> {
   const actor = getActor(request.actorId);
-  if (!actor || !actor.simulatable || (actor.relation.blockedPlayer && !request.mustReply))
+  const blocked = actor?.relation.blockedPlayer && canBlock(actor, request.channel);
+  if (!actor || !actor.simulatable || (blocked && !request.mustReply))
     return { decision: 'ignore', delayMs: 0, messages: [] };
 
   const transcript = request.transcript
@@ -243,16 +275,18 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
         line.from === 'player'
           ? playerName()
           : (line.name ?? (line.from === 'actor' ? actor.name : 'Someone'));
-      return `[${new Date(line.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}] ${who}: ${line.text}`;
+      const at = inHomeTime(line.at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      return `[${at}] ${oneLine(who)}: ${quoted(line.text)}`;
     })
     .join('\n');
 
   const lastWords = request.transcript.filter(({ from }) => from === 'player').at(-1)?.text;
-  const remembered = recall({ actorId: actor.id, about: lastWords, limit: 8 });
+  const remembered = recall({ actorId: actor.id, about: lastWords, limit: 8 }).map(oneLine);
+  const insider = activeEmployees().some(({ actorId }) => actorId === actor.id);
 
   const ask = async (abilities: Ability[], refusals: string[]) => {
     const blocks = [
-      worldBrief(),
+      worldBrief({ insider }),
       `<you>\n${actorCard(actor)}\n</you>`,
       remembered.length > 0 &&
         `<known_about_player>\nWhat they lived through with the player or could have read somewhere:\n${remembered.join('\n')}\n</known_about_player>`,
@@ -279,15 +313,19 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
 
   const offered = request.abilities ?? [];
   const powers = powersOf(actor, 'talk').filter(({ id }) => !offered.some((ability) => ability.id === id));
-  const abilities = [...offered, ...powers];
-  let { answer, planned } = await ask(abilities, []);
-  const impossible = planned.filter(({ refusal }) => refusal);
-  if (impossible.length)
-    // What they write has to match what can happen, so they write it again knowing the outcome.
-    ({ answer, planned } = await ask(
-      abilities.filter(({ id }) => !impossible.some(({ abilityId }) => abilityId === id)),
-      impossible.map(({ ability, refusal }) => `${ability.id}: ${refusal}`)
-    ));
+  let abilities = [...offered, ...powers];
+  const refusals: string[] = [];
+  let { answer, planned } = await ask(abilities, refusals);
+  while (planned.some(({ refusal }) => refusal)) {
+    const impossible = planned.filter(({ refusal }) => refusal);
+    // What they write has to match what can happen, so they write it again knowing the outcome. Whoever then tries the
+    // next impossible thing has to answer without doing anything.
+    abilities = refusals.length
+      ? []
+      : abilities.filter(({ id }) => !impossible.some(({ abilityId }) => abilityId === id));
+    refusals.push(...impossible.map(({ ability, refusal }) => `${ability.id}: ${refusal}`));
+    ({ answer, planned } = await ask(abilities, refusals));
+  }
 
   const messages = answer.messages
     .map((m) => m.trim())
@@ -303,16 +341,11 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
           : 'ignore';
   noteAbout(actor.id, answer.memory, clamp(answer.sentimentDelta, -20, 20), decision === 'reply' ? 4 : 1);
   addStrike(actor.id, answer.conduct);
-  if (decision === 'block')
-    actors.set((s) => {
-      const target = s.byId[actor.id];
-      if (target) target.relation.blockedPlayer = true;
-    });
+  if (decision === 'block' && canBlock(actor, request.channel)) blockPlayer(actor);
 
   const delayMs = Math.max(2 * SECOND, clamp(answer.delayMinutes, 0, 4320) * MINUTE);
-  const decided = planned.filter(({ refusal }) => !refusal);
   // Their own powers take effect by themselves; what the caller offered is the caller's to carry out.
-  for (const { abilityId, args } of decided)
+  for (const { abilityId, args } of planned)
     if (powers.some(({ id }) => id === abilityId))
       schedule('actor.act', { actorId: actor.id, powerId: abilityId, args }, { in: delayMs });
 
@@ -322,7 +355,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     messages: decision === 'ignore' || decision === 'block' ? [] : messages,
     reaction: answer.reaction?.trim() || undefined,
     conduct: answer.conduct,
-    actions: decided
+    actions: planned
       .filter(({ abilityId }) => offered.some(({ id }) => id === abilityId))
       .map(({ abilityId, args }) => ({ abilityId, args }))
   };

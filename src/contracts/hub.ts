@@ -36,12 +36,56 @@ export interface HubRepo {
   likedByPlayer?: boolean;
 }
 
+/** One comment of a thread in a Community tab, oldest first. */
+export interface HubComment {
+  author: string;
+  provenance: Provenance;
+  text: string;
+  at: Ms;
+}
+
+/** A discussion or pull request that exists in this world (the real ones are only shown, never listed here). */
+export interface HubDiscussion {
+  repoId: string;
+  type: RepoType;
+  num: number;
+  title: string;
+  author: string;
+  provenance: Provenance;
+  isPullRequest: boolean;
+  status: 'open' | 'closed' | 'merged';
+  createdAt: Ms;
+  comments: HubComment[];
+  /** Deep link inside huggingface.co. */
+  path: string;
+}
+
+/** A secret the player committed to a public repository. */
+export interface HubExposure {
+  repoId: string;
+  type: RepoType;
+  file: string;
+  /** 'Hugging Face', 'OpenAI', 'AWS'... */
+  issuer: string;
+  /** Exactly what was in the file. */
+  secret: string;
+  at: Ms;
+}
+
 export interface HubService {
   /** Signed-in Hub user, or null. */
   whoami(): { username: string; orgs: string[] } | null;
   /** Access tokens created in Settings > Access Tokens; what `huggingface-cli login` checks. */
   verifyToken(token: string): { username: string; role: 'read' | 'write' | 'fine-grained' } | null;
+  /** Repos of this world first, then the real Hub. Null when there is none, or when a private one is not the player's. */
   repo(id: string, type: RepoType): Promise<HubRepo | null>;
+  /** Every repo that exists only in this world, newest first. `mine` limits it to the player's and their orgs'. */
+  repos(filter?: { owner?: string; type?: RepoType; mine?: boolean }): HubRepo[];
+  /** May this account download the files? Public repos: 'granted'. Gated ones go through the form on the page. */
+  access(id: string, type: RepoType): 'granted' | 'pending' | 'rejected' | 'required';
+  discussions(id: string, type: RepoType): HubDiscussion[];
+  /** Secrets that were readable by everyone, newest first. */
+  exposures(): HubExposure[];
   createRepo(input: {
     id: string;
     type: RepoType;
@@ -56,5 +100,7 @@ export interface HubService {
     dir: string;
     message: string;
     artifactId?: Id;
+    /** Real sizes of files whose bytes are not kept ('model.safetensors': 4_976_698_672), by path below `dir`. */
+    sizes?: Record<string, number>;
   }): Promise<{ ok: true; commit: string } | { ok: false; error: string }>;
 }

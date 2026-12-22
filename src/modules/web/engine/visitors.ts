@@ -8,7 +8,7 @@ import { rememberActor } from '@/world/actors';
 import { deliverEmail, playerEmail } from '@/world/comms';
 import { persona } from '@/world/personas';
 import { getPlayer } from '@/world/player';
-import { acceptsMail } from './domains';
+import { acceptsMail, renewalDue } from './domains';
 import { complaint, judge } from './judge';
 import { fillInForm, inspect, siteUrl } from './probe';
 import { hostingFor, productionOf } from './resolve';
@@ -284,8 +284,12 @@ function mergeCohorts(cohorts: PayingCohort[]): PayingCohort[] {
   return [...out.values()];
 }
 
+/** Whether a domain is still online after its last day is only known once its renewal was charged. */
+const knownUntil = (project: HostingProject, now: Ms): Ms =>
+  Math.min(now, ...project.domains.map(({ name }) => renewalDue(name, now)?.expiresAt ?? now));
+
 export function settleTraffic(now: Ms): void {
-  for (const project of Object.values(web.get().projects)) settleSite(project, now);
+  for (const project of Object.values(web.get().projects)) settleSite(project, knownUntil(project, now));
 }
 
 /* ------------------------------------------------- people who do something ------------------------------------------- */

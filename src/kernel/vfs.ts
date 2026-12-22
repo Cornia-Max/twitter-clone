@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import {
-  createStore,
   clear as idbClear,
   del as idbDel,
+  delMany as idbDelMany,
   get as idbGet,
   keys as idbKeys,
   set as idbSet
 } from 'idb-keyval';
-import { clock } from './clock';
+import { clock, SECOND } from './clock';
+import { DISKS_KEY, fileStore, stateStore } from './db';
+import { newId } from './ids';
+import { saveFailed, saveWorked } from './slice';
 import type { UseStore } from 'idb-keyval';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 
@@ -26,8 +29,6 @@ export interface VStat {
 type Meta = { t: 'f' | 'd'; s: number; m: Ms };
 type Index = Map<string, Meta>;
 
-let db: UseStore | undefined;
-const store = (): UseStore => (db ??= createStore('mirrorworld-fs', 'files'));
 const indexes = new Map<string, Promise<Index>>();
 const watchers = new Map<string, Set<(paths: string[]) => void>>();
 const encoder = new TextEncoder();
@@ -38,11 +39,23 @@ let released = false;
 /** Every change goes through here: a tab that gave the world away must not touch the disks of the one running it. */
 const writable = (): UseStore => {
   if (released) throw new Error('EROFS: read-only file system, the world runs in another tab');
-  return store();
+  return fileStore;
 };
 
-const contentKey = (volume: string, path: string): string => `f:${volume}:${path}`;
-const indexKey = (volume: string): string => `i:${volume}`;
+/** Which set of disks is in use, as the start of its keys. An import fills another set and then switches to it. */
+let disks = '';
+let located: Promise<void> | undefined;
+const setOf = (id: string): string => (id ? `${id}/` : '');
+function locate(): Promise<void> {
+  if (!located) {
+    located = idbGet<string>(DISKS_KEY, stateStore).then((id) => void (disks = setOf(id ?? '')));
+    located.catch(() => (located = undefined));
+  }
+  return located;
+}
+
+const contentKey = (volume: string, path: string, set = disks): string => `${set}f:${volume}:${path}`;
+const indexKey = (volume: string, set = disks): string => `${set}i:${volume}`;
 
 export function normalizePath(path: string, cwd = '/'): string {
   const parts: string[] = [];
@@ -57,12 +70,15 @@ export const basename = (path: string): string => path.slice(path.lastIndexOf('/
 function index(volume: string): Promise<Index> {
   let loaded = indexes.get(volume);
   if (!loaded) {
-    loaded = idbGet<[string, Meta][]>(indexKey(volume), store()).then((entries) => {
-      const map: Index = new Map(entries ?? []);
-      map.set('/', map.get('/') ?? { t: 'd', s: 0, m: clock.now() });
-      return map;
-    });
+    loaded = locate()
+      .then(() => idbGet<[string, Meta][]>(indexKey(volume), fileStore))
+      .then((entries) => {
+        const map: Index = new Map(entries ?? []);
+        map.set('/', map.get('/') ?? { t: 'd', s: 0, m: clock.now() });
+        return map;
+      });
     indexes.set(volume, loaded);
+    loaded.catch(() => indexes.delete(volume));
   }
   return loaded;
 }
@@ -70,7 +86,19 @@ function index(volume: string): Promise<Index> {
 async function saveIndex(volume: string): Promise<void> {
   clearTimeout(pendingIndexWrites.get(volume));
   pendingIndexWrites.delete(volume);
-  if (!released) await idbSet(indexKey(volume), [...(await index(volume))], store());
+  const entries = [...(await index(volume))];
+  if (released) return;
+  try {
+    await idbSet(indexKey(volume), entries, fileStore);
+    saveWorked(`disk "${volume}"`);
+  } catch (error) {
+    if (!pendingIndexWrites.has(volume))
+      pendingIndexWrites.set(
+        volume,
+        setTimeout(() => void saveIndex(volume), 5 * SECOND)
+      );
+    saveFailed(`disk "${volume}"`, error);
+  }
 }
 
 function touched(volume: string, paths: string[]): void {
@@ -101,7 +129,7 @@ export const vfs = {
     const meta = (await index(volume)).get(full);
     if (!meta) throw enoent(full);
     if (meta.t === 'd') throw new Error(`EISDIR: illegal operation on a directory, read '${full}'`);
-    const data = await idbGet<string | Uint8Array>(contentKey(volume, full), store());
+    const data = await idbGet<string | Uint8Array>(contentKey(volume, full), fileStore);
     return typeof data === 'string' ? encoder.encode(data) : (data ?? new Uint8Array());
   },
   async readText(volume: string, path: string): Promise<string> {
@@ -109,7 +137,7 @@ export const vfs = {
     const meta = (await index(volume)).get(full);
     if (!meta) throw enoent(full);
     if (meta.t === 'd') throw new Error(`EISDIR: illegal operation on a directory, read '${full}'`);
-    const data = await idbGet<string | Uint8Array>(contentKey(volume, full), store());
+    const data = await idbGet<string | Uint8Array>(contentKey(volume, full), fileStore);
     return typeof data === 'string' ? data : decoder.decode(data);
   },
   async write(volume: string, path: string, data: string | Uint8Array): Promise<void> {
@@ -215,7 +243,8 @@ export const vfs = {
   /** Stored representation (string or bytes), without transcoding. */
   async raw(volume: string, path: string): Promise<string | Uint8Array> {
     const full = normalizePath(path);
-    const data = await idbGet<string | Uint8Array>(contentKey(volume, full), store());
+    await locate();
+    const data = await idbGet<string | Uint8Array>(contentKey(volume, full), fileStore);
     if (data === undefined) throw enoent(full);
     return data;
   },
@@ -231,11 +260,16 @@ export const vfs = {
     pendingIndexWrites.delete(volume);
     await idbDel(indexKey(volume), writable());
     indexes.delete(volume);
+    saveWorked(`disk "${volume}"`);
   },
   /** Names of every disk in the world. */
   async volumes(): Promise<string[]> {
-    const stored = (await idbKeys<string>(store())).filter((key) => key.startsWith('i:'));
-    return [...new Set([...stored.map((key) => key.slice(2)), ...pendingIndexWrites.keys()])].sort();
+    await locate();
+    const start = indexKey('');
+    const stored = (await idbKeys<string>(fileStore)).filter((key) => key.startsWith(start));
+    return [
+      ...new Set([...stored.map((key) => key.slice(start.length)), ...pendingIndexWrites.keys()])
+    ].sort();
   },
   watch(volume: string, listener: (paths: string[]) => void): Unsubscribe {
     const set = watchers.get(volume) ?? new Set();
@@ -248,11 +282,67 @@ export const vfs = {
   release(): void {
     released = true;
   },
+  /**
+   * Writes a complete second set of disks beside the current one and returns its id. Nothing uses it before
+   * `slices.replaceAll(state, id)` has saved whose files they are and `adopt(id)` has switched to them.
+   */
+  async prepare(
+    content: {
+      folders: Record<string, string[]>;
+      files: { volume: string; path: string; data: Uint8Array }[];
+    },
+    onProgress?: (done: number) => void
+  ): Promise<string> {
+    const id = newId('disks');
+    const maps = new Map<string, Index>();
+    const mapOf = (volume: string): Index => {
+      const map = maps.get(volume) ?? new Map([['/', { t: 'd' as const, s: 0, m: clock.now() }]]);
+      maps.set(volume, map);
+      return map;
+    };
+    try {
+      for (const [volume, paths] of Object.entries(content.folders)) {
+        const map = mapOf(volume);
+        for (const path of paths.map((p) => normalizePath(p))) {
+          ensureDirs(map, path);
+          map.set(path, { t: 'd', s: 0, m: clock.now() });
+        }
+      }
+      for (const [i, { volume, path, data }] of content.files.entries()) {
+        onProgress?.(i);
+        const full = normalizePath(path);
+        await idbSet(contentKey(volume, full, setOf(id)), data, writable());
+        const map = mapOf(volume);
+        ensureDirs(map, full);
+        map.set(full, { t: 'f', s: data.length, m: clock.now() });
+      }
+      for (const [volume, map] of maps) await idbSet(indexKey(volume, setOf(id)), [...map], writable());
+    } catch (error) {
+      await vfs.sweep().catch(() => undefined);
+      throw error;
+    }
+    return id;
+  },
+  /** From now on the disks are the ones `prepare` wrote. */
+  adopt(id: string): void {
+    for (const timer of pendingIndexWrites.values()) clearTimeout(timer);
+    pendingIndexWrites.clear();
+    indexes.clear();
+    disks = setOf(id);
+    located = Promise.resolve();
+  },
+  /** Deletes the disks nobody uses: of the world before an import, or of an import that was cut off. */
+  async sweep(): Promise<void> {
+    await locate();
+    const start = [contentKey('', '').slice(0, -1), indexKey('')];
+    const stale = (await idbKeys<string>(fileStore)).filter((key) => !start.some((s) => key.startsWith(s)));
+    if (stale.length) await idbDelMany(stale, writable());
+  },
   eraseAll: async (): Promise<void> => {
     for (const timer of pendingIndexWrites.values()) clearTimeout(timer);
     pendingIndexWrites.clear();
     indexes.clear();
-    await idbClear(store());
+    await idbClear(fileStore);
   }
 };
 

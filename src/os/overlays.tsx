@@ -1,6 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { animate, AnimatePresence, motion, useMotionValue, useTransform } from 'framer-motion';
-import { closeSheet, os, osUi } from './api';
+import { TriangleAlert } from 'lucide-react';
+import { saving, slices } from '@/kernel/slice';
+import { vfs } from '@/kernel/vfs';
+import { usePlayer } from '@/world/player';
+import { closeSheet, openApp, os, osUi } from './api';
 import { trapTab, useFocusReturn } from '@/ui/focus';
 import { OverlayHost } from './surface';
 import { usePan } from './shell/pan';
@@ -81,6 +85,43 @@ function Sheet({ sheet }: { sheet: SheetEntry }): React.JSX.Element {
   );
 }
 
+/** The one thing the phone cannot keep to itself: from here on, closing the tab loses what happened since. */
+function NotSaving(): React.JSX.Element | null {
+  const problem = saving.use((s) => s.problem);
+  const ready = usePlayer()?.setupComplete;
+  const [seen, setSeen] = useState(0);
+  if (!problem || problem.since === seen) return null;
+  const since = new Date(problem.since).toLocaleTimeString('en-US', { timeStyle: 'short' });
+  const button = 'rounded-full px-3 py-1.5 font-medium text-[#8c1d18] hover:bg-black/8 dark:text-[#f9dedc]';
+  return (
+    <div
+      role='alert'
+      className='absolute inset-x-3 top-10 z-[80] mx-auto max-w-[480px] rounded-[24px] bg-[#f9dedc] p-4 pb-2 font-google text-[14px] leading-5 text-[#410e0b] shadow-[0_4px_16px_rgb(0_0_0/.3)] dark:bg-[#8c1d18] dark:text-[#f9dedc]'
+    >
+      <p className='flex items-center gap-2.5 text-[15px] font-medium'>
+        <TriangleAlert size={20} aria-hidden className='shrink-0' />
+        {problem.full ? 'Your browser has no space left' : 'Your world is not being saved'}
+      </p>
+      <p className='mt-1.5'>
+        {`What happened since ${since} exists only in this tab. Keep it open${problem.full ? ' and free up space on your device' : ''}. Saving is tried again every few seconds.`}
+      </p>
+      <div className='mt-1 flex flex-wrap justify-end gap-1'>
+        <button className={button} onClick={() => setSeen(problem.since)}>
+          Hide
+        </button>
+        {ready && (
+          <button className={button} onClick={() => openApp('settings', '/data')}>
+            Back up
+          </button>
+        )}
+        <button className={button} onClick={() => void Promise.all([slices.flushAll(), vfs.flush()])}>
+          Try again
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** System toasts and sheets, above whatever app is in front. */
 export function SystemOverlays(): React.JSX.Element {
   const { toasts, sheets } = osUi.use((s) => ({ toasts: s.toasts, sheets: s.sheets }));
@@ -90,6 +131,7 @@ export function SystemOverlays(): React.JSX.Element {
       {sheets.map((sheet) => (
         <Sheet key={sheet.id} sheet={sheet} />
       ))}
+      <NotSaving />
       <div
         aria-live='polite'
         className='pointer-events-none absolute inset-x-0 bottom-20 z-[80] flex flex-col items-center gap-2 px-6'

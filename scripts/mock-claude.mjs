@@ -216,13 +216,38 @@ const promptText = (body) =>
     )
     .join('\n');
 
+/** A plain but valid picture: ground, one shape, the given material and the first words of the brief. */
+function drawing(prompt) {
+  if (/This is your picture as others see it/.test(prompt)) return 'OK';
+  const [w, h] = /viewBox="0 0 (\d+) (\d+)"/.exec(prompt)?.slice(1).map(Number) ?? [1200, 675];
+  const brief = /<(?:brief|announcement)>\s*([^\n<]+)/.exec(prompt)?.[1] ?? 'Mock illustration';
+  const material = [...prompt.matchAll(/^ref:(\d+) \((\d+)x(\d+)\)/gm)];
+  const words = brief.replace(/[<&>]/g, '').split(' ').slice(0, 7).join(' ');
+  const [ground, shape] = pick([
+    ['#F0EEE6', '#D97757'],
+    ['#101828', '#4D6BFE'],
+    ['#0B3D2E', '#F2C14E']
+  ]);
+  const placed = material
+    .map(
+      ([, n], i) =>
+        `<image href="ref:${n}" x="${w * 0.55 + i * 40}" y="${h * 0.2 + i * 40}" width="${w * 0.35}" height="${h * 0.6}" preserveAspectRatio="xMidYMid meet"/>`
+    )
+    .join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}"><title>Mock picture: ${words}</title><rect width="${w}" height="${h}" fill="${ground}"/><circle cx="${w * 0.28}" cy="${h * 0.42}" r="${h * 0.24}" fill="${shape}"/>${placed}<text x="${w * 0.06}" y="${h * 0.86}" font-size="${h * 0.07}" font-family="serif" fill="${ground === '#F0EEE6' ? '#141413' : '#fff'}">${words}</text></svg>`;
+}
+
 function answer(body) {
   const prompt = promptText(body);
   seed = [...prompt.slice(-400)].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, 7) & 0x7fffffff;
   const schema = body.output_config?.format?.schema;
+  const system = Array.isArray(body.system) ? body.system.map((s) => s.text).join('') : (body.system ?? '');
+  const newest = body.messages?.at(-1)?.content;
   const text = schema
     ? JSON.stringify(fake(schema, 'root', prompt, schema, new Set()))
-    : `${pick(LINES)}. ${PARAGRAPH}`;
+    : /Answer with the SVG/.test(system)
+      ? drawing(typeof newest === 'string' ? newest : (newest ?? []).map((c) => c.text ?? '').join('\n'))
+      : `${pick(LINES)}. ${PARAGRAPH}`;
   const content = [];
   const searching = (body.tools ?? []).some((t) => String(t.type).startsWith('web_search'));
   if (searching)
@@ -243,7 +268,7 @@ function answer(body) {
       }
     );
   content.push({ type: 'text', text, citations: null });
-  const system = Array.isArray(body.system) ? body.system.map((s) => s.text).join('') : (body.system ?? '');
+  const pictures = Array.isArray(newest) ? newest.filter((c) => c.type === 'image').length : 0;
   return {
     id: `msg_mock_${Date.now()}`,
     type: 'message',
@@ -254,7 +279,7 @@ function answer(body) {
     stop_sequence: null,
     stop_details: null,
     usage: {
-      input_tokens: Math.ceil(prompt.length / 4),
+      input_tokens: Math.ceil(prompt.length / 4) + pictures * 1200,
       cache_creation_input_tokens: 0,
       cache_read_input_tokens: Math.ceil(system.length / 4),
       output_tokens: Math.ceil(text.length / 4),
@@ -322,13 +347,20 @@ createServer(async (req, res) => {
   event('message_start', {
     message: { ...message, content: [], stop_reason: null, usage: { ...message.usage, output_tokens: 0 } }
   });
-  const text = message.content.at(-1).text;
-  event('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
-  for (const piece of text.match(/\S+\s*/g) ?? []) {
-    event('content_block_delta', { index: 0, delta: { type: 'text_delta', text: piece } });
-    await sleep(12);
+  // Only prose is watched while it is being written; structured answers need not take their time.
+  const prose = !body.output_config?.format;
+  for (const [index, block] of message.content.entries()) {
+    const { type, text } = block;
+    event('content_block_start', {
+      index,
+      content_block: type === 'text' ? { ...block, text: '' } : block
+    });
+    for (const piece of text?.match(prose ? /\S+\s*/g : /[^]{1,400}/g) ?? []) {
+      event('content_block_delta', { index, delta: { type: 'text_delta', text: piece } });
+      if (prose) await sleep(12);
+    }
+    event('content_block_stop', { index });
   }
-  event('content_block_stop', { index: 0 });
   event('message_delta', {
     delta: { stop_reason: 'end_turn', stop_sequence: null },
     usage: { output_tokens: message.usage.output_tokens }

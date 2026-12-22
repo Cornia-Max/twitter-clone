@@ -1,7 +1,6 @@
 import { useState } from 'react';
-import { Activity, Archive, Globe, KeyRound, RefreshCw, Trash2 } from 'lucide-react';
+import { Activity, Archive, KeyRound, RefreshCw, Trash2 } from 'lucide-react';
 import { brainState, usage } from '@/brain';
-import { WEB_SEARCH_USD } from '@/brain/models';
 import { MINUTE, useNow } from '@/kernel/clock';
 import { toast } from '@/os/api';
 import { secrets, settings } from '@/world/settings';
@@ -321,11 +320,7 @@ const LEVELS: { id: Level; title: string; detail: string }[] = [
 ];
 
 function LifeSection(): React.JSX.Element {
-  const { level, price, search } = settings.use((s) => ({
-    level: s.activity,
-    price: s.model?.price,
-    search: s.allowWebSearch
-  }));
+  const { level, price } = settings.use((s) => ({ level: s.activity, price: s.model?.price }));
   const days = usage.use((s) => s.days);
   const perCall = price ? ambientCallUsd(days, price) : null;
   return (
@@ -348,13 +343,6 @@ function LifeSection(): React.JSX.Element {
         ))}
       </Group>
       <Group title='Outside world'>
-        <SwitchRow
-          icon={<Line>{<Globe />}</Line>}
-          title='Let Claude search the web'
-          detail={`Only when free sources have no answer. Anthropic charges ${money(WEB_SEARCH_USD)} per search; it counts towards your budget.`}
-          on={search}
-          onChange={(on) => settings.set((s) => void (s.allowWebSearch = on))}
-        />
         <TokenRow />
       </Group>
     </>

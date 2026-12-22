@@ -50,12 +50,18 @@ export interface FollowerWave {
   at: Ms;
   tau: Ms;
   amount: number;
+  /** The post that won them. */
+  postId?: Id;
 }
 
 export interface StoredPost extends XPost {
   /** What the numbers grow towards. `metrics` holds the settled part. */
   waves?: Wave[];
+  /** What the poll's votes grow towards, option by option. */
+  pollWaves?: { at: Ms; tau: Ms; votes: number[] }[];
   topic?: Topic;
+  /** When somebody of this world wrote it down, which can be long after the moment it is dated to. */
+  writtenAt?: Ms;
   /** The judge has decided how the world reacts to this post of the player's. */
   judgedAt?: Ms;
   /** Real posts: when their numbers were last read. */

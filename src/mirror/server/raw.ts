@@ -1,5 +1,7 @@
+import { MirrorError } from './guard';
 import { request, requestPage, USER_AGENT } from './http';
 import { Lru } from './limits';
+import type { Upstream } from './http';
 import type { RawResponse } from '@/contracts/mirror';
 
 /* Plain GETs for curl and requests in the simulated terminal. Code can loop, so unlike a page the player opens this
@@ -57,7 +59,13 @@ export function robotsAllow(rules: Rules, path: string): boolean {
   return best?.allow ?? true;
 }
 
-async function allowed(url: URL): Promise<boolean> {
+class Disallowed extends MirrorError {
+  constructor(readonly url: URL) {
+    super('status', `Disallowed by https://${url.host}/robots.txt`, 403);
+  }
+}
+
+async function permit(url: URL): Promise<void> {
   let rules = robots.get(url.host);
   if (!rules) {
     const file = await request(`https://${url.host}/robots.txt`, {
@@ -65,9 +73,9 @@ async function allowed(url: URL): Promise<boolean> {
       maxBytes: 200_000
     }).catch(() => null);
     rules = file?.status === 200 && !/html/.test(file.contentType) ? parseRobots(file.text()) : [];
-    robots.set(url.host, rules, 86_400_000);
+    robots.set(url.host, rules, file ? 86_400_000 : 600_000);
   }
-  return robotsAllow(rules, url.pathname + url.search);
+  if (!robotsAllow(rules, url.pathname + url.search)) throw new Disallowed(url);
 }
 
 const HEADERS = [
@@ -91,17 +99,20 @@ const TEXTUAL =
   /^(text\/|application\/(json|.*\+json|xml|.*\+xml|javascript|x-javascript|x-ndjson|yaml|x-yaml|toml|sql|x-sh))|charset=/i;
 
 export async function raw(input: string, base64: boolean): Promise<RawResponse> {
-  const url = new URL(input);
-  if (!(await allowed(url)))
+  // Hosted functions may not answer with more than 4.5 MB.
+  const maxBytes = process.env.VERCEL ? 3_000_000 : 5_000_000;
+  let response: Upstream;
+  try {
+    response = await requestPage(input, { maxBytes, timeoutMs: 15_000, permit });
+  } catch (error) {
+    if (!(error instanceof Disallowed)) throw error;
     return {
       status: 403,
       contentType: 'text/plain; charset=utf-8',
-      body: `Disallowed by https://${url.host}/robots.txt\n`,
-      url: url.href
+      body: `${error.message}\n`,
+      url: error.url.href
     };
-  // Hosted functions may not answer with more than 4.5 MB.
-  const maxBytes = process.env.VERCEL ? 3_000_000 : 5_000_000;
-  const response = await requestPage(input, { maxBytes, timeoutMs: 15_000 });
+  }
   const text =
     !base64 && (TEXTUAL.test(response.contentType) || !response.body.subarray(0, 4096).includes(0));
   return {

@@ -10,12 +10,13 @@ import { findActor, getActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { settings } from '@/world/settings';
 import { accountById, accountOfActor, actorOfAccount } from './accounts';
+import { onClaudeTask } from './claude-task';
 import { refillFeed } from './feed';
 import { castLine, pickCast } from './population';
 import { bystanderWave, patchPost, postLine, putPosts, storedPost, writtenPost } from './posts';
 import { readersOf } from './react';
 import { addPulse } from './reputation';
-import { isMine, isOut, life, myId, posts, relationsOf, trendState, xInFront } from './state';
+import { isMine, isOut, isSilenced, life, myId, posts, relationsOf, trendState, xInFront } from './state';
 import { lookup } from './sync';
 import type {} from '@/contracts/events';
 import type { Actor } from '@/contracts/actors';
@@ -45,6 +46,8 @@ interface Story {
   announce: boolean;
   url?: string;
   wave: number;
+  /** When it was news. Trying again later does not make it any newer. */
+  since?: Ms;
 }
 
 const POST_RULES = `Everyone writes like themselves on X: short, specific, about their own day, work, taste or the subject at hand. Vary form and length wildly: half-sentences, questions, a rant, a small observation, a bad joke. No hashtags, no newsreader tone, no summaries of the news, no two posts about the same thing from the same angle.
@@ -243,16 +246,43 @@ export function phraseOf(title: string): string {
 
 const storySize = (importance: number): number => clamp(Math.round(1 + importance * 13), 1, 13);
 
-/** The same event often reaches X twice (a release and its headline); it is one conversation. */
-function known(story: Pick<Story, 'phrase' | 'title'>, now: Ms): boolean {
-  const same = (text: string): boolean => {
-    const [a, b] = [text.toLowerCase(), story.phrase.toLowerCase()];
-    return a.includes(b) || b.includes(a);
-  };
-  return life.get().stories.some((s) => now - s.at < 6 * HOUR && same(s.phrase));
+type Told = Pick<Story, 'phrase' | 'title' | 'importance'>;
+
+/** What a title says besides whom or what it is about; word endings do not matter. */
+const gistOf = ({ title, phrase }: Told): string[] => {
+  const subject = new Set(phrase.toLowerCase().split(/\s+/));
+  const words = title.toLowerCase().match(/[\p{L}\p{N}$][\p{L}\p{N}./,%-]*/gu) ?? [];
+  return [
+    ...new Set(words.map((w) => w.replace(/[.,]+$/, '')).filter((w) => !STOP.test(w) && !subject.has(w)))
+  ];
+};
+const figures = (gist: string[]): string[] => gist.filter((word) => /[\d/]/.test(word));
+const stem = (word: string): string => word.slice(0, 5);
+
+/** Whether two titles tell the same thing. That they share a name does not make them one event. */
+export function sameEvent(a: Told, b: Told, apart: Ms): boolean {
+  const [one, other] = [a.phrase.toLowerCase(), b.phrase.toLowerCase()];
+  if (!one.includes(other) && !other.includes(one)) return false;
+  // A product and its version, twice in a few minutes: the release and the headline about it.
+  if (apart < 5 * MINUTE && /\d/.test(one) && /\d/.test(other)) return true;
+  const [x, y] = [gistOf(a), gistOf(b)];
+  if (!x.length || !y.length) return true;
+  const [n, m] = [figures(x), figures(y)];
+  if (n.length && m.length && !n.some((word) => m.includes(word))) return false;
+  const stems = new Set(y.map(stem));
+  return x.filter((word) => stems.has(stem(word))).length * 2 > Math.min(x.length, y.length);
 }
 
-export function tell(story: Omit<Story, 'wave'>, now = clock.now()): void {
+/** The same event often reaches X twice; it is one conversation, unless it turns out to be much bigger. */
+const known = (story: Told, now: Ms): boolean =>
+  life
+    .get()
+    .stories.some(
+      (s) =>
+        now - s.at < 6 * HOUR && story.importance < 2 * s.importance + 0.1 && sameEvent(s, story, now - s.at)
+    );
+
+export function tell(story: Omit<Story, 'wave' | 'since'>, now = clock.now()): void {
   if (known(story, now)) return;
   life.set(
     (s) =>
@@ -262,14 +292,14 @@ export function tell(story: Omit<Story, 'wave'>, now = clock.now()): void {
   if (story.importance < 0.04 && !chaos.chance(story.importance * 10)) return;
   schedule(
     'x.story',
-    { story: { ...story, wave: 0 } },
+    { story: { ...story, wave: 0, since: now } },
     { in: chaos.float(20, 90) * SECOND, key: `x.story:${story.key}` }
   );
 }
 
-async function runStory(story: Story, at: Ms): Promise<void | { retryIn: Ms }> {
+async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
   const now = clock.now();
-  if (now - at > 2 * DAY) return;
+  if (now - (story.since ?? now) > 2 * DAY) return undefined;
   if (!brainAvailable('react')) return { retryIn: 20 * MINUTE };
   const main = story.actorId ? getActor(story.actorId) : undefined;
   const announces = story.announce && story.wave === 0 && !!main?.simulatable && !!main.handles.x;
@@ -283,27 +313,21 @@ async function runStory(story: Story, at: Ms): Promise<void | { retryIn: Ms }> {
   });
   if (story.importance >= 0.5) cast.push(...concerned(story, main));
   const notes = new Map(announces && main ? [[main.id, '; ANNOUNCES this']] : []);
-  let written: StoredPost[];
-  try {
-    written = await write({
-      system: STORY_SYSTEM,
-      task: 'x.story',
-      lane: story.importance >= 0.2 || story.about === 'player' ? 'react' : 'ambient',
-      cast,
-      count,
-      notes,
-      timeline: Object.values(posts.get().byId)
-        .filter((p) => isOut(p, now) && now - p.createdAt < 8 * HOUR && p.text.includes(story.phrase))
-        .slice(-5),
-      body: `<event>\n${story.title}\n${story.facts}${story.url ? `\nLink: ${story.url}` : ''}\nImportance: ${Math.round(story.importance * 10)} of 10${story.wave ? '\nThis is a few hours old; people now argue about details and consequences.' : ''}\n</event>`,
-      times: (i, n) =>
-        i === 0 && announces ? now : now + ((i + chaos.next()) / n) * (10 + 50 * story.importance) * MINUTE,
-      boost: story.importance
-    });
-  } catch (error) {
-    if (error instanceof BrainError) return { retryIn: 20 * MINUTE };
-    throw error;
-  }
+  const written = await write({
+    system: STORY_SYSTEM,
+    task: 'x.story',
+    lane: story.importance >= 0.2 || story.about === 'player' ? 'react' : 'ambient',
+    cast,
+    count,
+    notes,
+    timeline: Object.values(posts.get().byId)
+      .filter((p) => isOut(p, now) && now - p.createdAt < 8 * HOUR && p.text.includes(story.phrase))
+      .slice(-5),
+    body: `<event>\n${story.title}\n${story.facts}${story.url ? `\nLink: ${story.url}` : ''}\nImportance: ${Math.round(story.importance * 10)} of 10${story.wave ? '\nThis is a few hours old; people now argue about details and consequences.' : ''}\n</event>`,
+    times: (i, n) =>
+      i === 0 && announces ? now : now + ((i + chaos.next()) / n) * (10 + 50 * story.importance) * MINUTE,
+    boost: story.importance
+  });
   const account = main && accountOfActor(main);
   const announcement = announces && written.find((p) => p.authorId === account?.id);
   if (announcement && story.importance >= 0.5 && brainAvailable('ambient'))
@@ -317,10 +341,11 @@ async function runStory(story: Story, at: Ms): Promise<void | { retryIn: Ms }> {
   if (story.importance >= 0.35 && story.wave < 2)
     schedule(
       'x.story',
-      { story: { ...story, wave: story.wave + 1 } },
+      { story: { ...story, wave: story.wave + 1, since: now } },
       { in: chaos.float(1.2, 4) * HOUR, key: `x.story:${story.key}:${story.wave + 1}` }
     );
   refillFeed('foryou');
+  return undefined;
 }
 
 /** For the biggest stories a rival lab or a known voice may say something, marked as simulated like all of them. */
@@ -332,7 +357,7 @@ function concerned(story: Story, main: Actor | undefined): Actor[] {
       2
     )
     .map(({ xHandle }) => findActor('x', xHandle as string))
-    .filter((a): a is Actor => !!a?.simulatable);
+    .filter((a): a is Actor => !!a?.simulatable && !isSilenced(accountOfActor(a)));
 }
 
 const ART_SYSTEM = `You draw the illustration attached to a company's announcement on X, as one self-contained SVG, viewBox 0 0 1200 675.
@@ -413,7 +438,7 @@ export const startAmbient = (): Unsubscribe[] => [
     setTimeout(() => onHeadline(headline), 1500);
   }),
   bus.on('race.release', (model) => void onRelease(model)),
-  onTask('x.story', ({ story }, task) => runStory(story, task.at)),
+  onClaudeTask('x.story', ({ story }) => runStory(story)),
   onTask('x.art', ({ postId, brief }) => draw(postId, brief))
 ];
 
@@ -433,6 +458,7 @@ export function postAs(input: {
   if (!actor?.simulatable) return undefined;
   const at = input.at ?? clock.now();
   const author = accountOfActor(actor);
+  if (isSilenced(author)) return undefined;
   const text = input.url && !input.text.includes(input.url) ? `${input.text}\n\n${input.url}` : input.text;
   const post = writtenPost({
     author,

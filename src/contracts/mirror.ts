@@ -1,5 +1,5 @@
 import type { GeoPlace, Ms } from './common';
-import type { PageEdit } from './sites';
+import type { PageEdit, SiteLook } from './sites';
 
 /**
  * Read-only windows onto the real world. Everything here is fetched through our own /api/mirror routes, cached, and
@@ -137,6 +137,83 @@ export interface AiModelItem {
   huggingFaceId?: string;
 }
 
+/** Where numbers come from. Shown wherever they are shown: the licence asks for it, and the player should know. */
+export interface DataCredit {
+  text: string;
+  url: string;
+  licence: string;
+}
+
+export interface BenchmarkInfo {
+  /** 'gpqa-diamond' */
+  id: string;
+  name: string;
+  /** What it asks, for the widely known ones. */
+  about?: string;
+  /** 'percent' is 0..100. */
+  unit: 'percent' | 'elo' | 'minutes';
+  /** How many models have taken it. */
+  models: number;
+}
+
+export interface BenchmarkedModel {
+  /** 'Claude Opus 5.6' */
+  name: string;
+  /** 'Anthropic' */
+  lab: string;
+  country?: string;
+  releasedAt: Ms;
+  openWeights: boolean;
+  /** 'API access', 'Limited access'... */
+  access?: string;
+  /** Floating-point operations of its training, where known or estimated by Epoch AI. */
+  trainingFlop?: number;
+  /** Epoch Capabilities Index: all tests in one number, with the range it may be in. */
+  index?: { score: number; low: number; high: number };
+  /** Best result per test id, and the thinking setting it was reached with. */
+  scores: Record<string, { score: number; setting?: string }>;
+}
+
+/** Real results of real models, newest model first. Never mixed with invented ones without a mark. */
+export interface AiBenchmarks {
+  credit: DataCredit;
+  newestAt: Ms;
+  benchmarks: BenchmarkInfo[];
+  models: BenchmarkedModel[];
+}
+
+/** What people preferred in blind tests, as Arena (LMArena) publishes it. */
+export interface ArenaBoard {
+  credit: DataCredit;
+  board: string;
+  category: string;
+  categories: string[];
+  publishedAt: Ms;
+  rows: {
+    rank: number;
+    name: string;
+    /** Lower-case key: 'anthropic', 'openai', 'google'... */
+    lab: string;
+    licence: string;
+    rating: number;
+    low: number;
+    high: number;
+    votes: number;
+  }[];
+}
+
+export type ArenaBoardId =
+  | 'text'
+  | 'webdev'
+  | 'vision'
+  | 'document'
+  | 'search'
+  | 'agent'
+  | 'text_to_image'
+  | 'image_edit'
+  | 'text_to_video'
+  | 'image_to_video';
+
 export interface GpuPriceItem {
   name: string;
   vramGb: number;
@@ -224,7 +301,26 @@ export type PageMessage =
   /** The page asked for something a read-only mirror does not do: 'post-form' | 'sign-in' | 'download'. */
   | { type: 'mirror:blocked'; reason: string }
   /** Answer to 'mirror:find'. */
-  | { type: 'mirror:found'; text: string; count: number };
+  | { type: 'mirror:found'; text: string; count: number }
+  /** Edits were laid over the page: for each one, whether what it was made for is still there. */
+  | { type: 'mirror:edited'; results: { group: string; ok: boolean }[] }
+  /** Answer to 'mirror:inspect'. */
+  | ({ type: 'mirror:inspected' } & PageInspection)
+  /** A form of an invented site was sent. Answer with 'mirror:formDone'. Real sites only ever report 'mirror:blocked'. */
+  | { type: 'mirror:form'; url: string; fields: [name: string, value: string][] };
+
+/** A rendered page as a web team sees it, with everything changed so far. */
+export interface PageInspection {
+  /** The body. Every element carries data-mw-i, its index in `boxes`, and data-mw-p, its number in the untouched page. */
+  html: string;
+  /** [x, y, width, height, visible (0 or 1), font size] in CSS pixels, from the top left corner of the page. */
+  boxes: number[][];
+  look: SiteLook;
+  width: number;
+  height: number;
+  /** By how many pixels the page is wider than its window. */
+  overflow: number;
+}
 
 /** What the embedder may send to `iframe.contentWindow` (targetOrigin '*'). */
 export type PageCommand =
@@ -232,7 +328,85 @@ export type PageCommand =
   /** Highlights and scrolls to the next match. An empty text clears the selection. */
   | { type: 'mirror:find'; text: string; backwards?: boolean }
   /** Lays what the owner of the page changed in this world over it (src/world/sites.ts). Replaces earlier edits. */
-  | { type: 'mirror:edit'; edits: PageEdit[] };
+  | { type: 'mirror:edit'; edits: PageEdit[] }
+  | { type: 'mirror:inspect' }
+  /** The form was delivered; `text` stands in where the page has no words of its own for that. */
+  | { type: 'mirror:formDone'; text: string };
+
+/**
+ * `name` of the iframe that shows a mirrored page. The page finds its edits there before it is painted, so the untouched
+ * version never flashes up. Afterwards 'mirror:edit' replaces them.
+ */
+export const frameName = (edits: PageEdit[]): string =>
+  edits.length ? JSON.stringify({ mirrorEdits: edits }) : '';
+
+export type QuoteRange = '1D' | '1W' | '1M' | '3M' | 'YTD' | '1Y' | '5Y' | 'ALL';
+
+/** A listed share or fund as its exchange sees it. Prices are in `currency`, not cents. */
+export interface MarketQuote {
+  symbol: string;
+  name: string;
+  exchange: string;
+  currency: string;
+  kind: 'stock' | 'etf' | 'other';
+  /** Last trade, whichever session it happened in. */
+  price: number;
+  /** Last price of the regular session, and when it was made. */
+  regular: number;
+  at: Ms;
+  /** Close of the trading day before `at`. */
+  previousClose: number;
+  dayHigh?: number;
+  dayLow?: number;
+  volume?: number;
+  yearHigh?: number;
+  yearLow?: number;
+  /** The latest trading day with its early and late sessions, every five minutes. */
+  day: { at: Ms; price: number }[];
+}
+
+export interface MarketBar {
+  at: Ms;
+  price: number;
+  open?: number;
+  high?: number;
+  low?: number;
+  volume?: number;
+}
+
+export interface MarketHistory {
+  symbol: string;
+  range: QuoteRange;
+  bars: MarketBar[];
+  /** Close just before the first bar. */
+  previousClose?: number;
+  /** Per share, by the day a holder starts to be entitled to it. */
+  dividends: { at: Ms; amount: number }[];
+  splits: { at: Ms; ratio: number }[];
+}
+
+/** From published accounts and Wikipedia; every field may be missing. */
+export interface ListedCompany {
+  symbol: string;
+  sharesOutstanding?: number;
+  netIncome?: number;
+  revenue?: number;
+  /** End of the last quarter in the two figures above, which cover twelve months. */
+  asOf?: string;
+  about?: string;
+  aboutUrl?: string;
+  ceo?: string;
+  employees?: string;
+  headquarters?: string;
+  founded?: string;
+}
+
+export interface TickerItem {
+  symbol: string;
+  name: string;
+  exchange: string;
+  etf: boolean;
+}
 
 export interface MirrorApi {
   xProfile(handle: string): Promise<MirrorXProfile | null>;
@@ -339,6 +513,10 @@ export interface MirrorApi {
     }[]
   >;
   aiModels(): Promise<AiModelItem[]>;
+  /** Real benchmark results. Null when the source cannot be reached. */
+  aiBenchmarks(): Promise<AiBenchmarks | null>;
+  /** Real rankings from blind votes. `category`: 'overall', 'coding', 'math'... one of the board's `categories`. */
+  arena(board: ArenaBoardId, category?: string): Promise<ArenaBoard | null>;
   gpuPrices(): Promise<GpuPriceItem[]>;
   githubRepo(fullName: string): Promise<{
     fullName: string;
@@ -358,4 +536,10 @@ export interface MirrorApi {
   domain(
     name: string
   ): Promise<{ name: string; registered: boolean; registrar?: string; createdAt?: Ms } | null>;
+  /** Delayed prices of up to 25 shares at once. Symbols nobody knows are left out. */
+  quotes(symbols: string[]): Promise<MarketQuote[]>;
+  priceHistory(symbol: string, range: QuoteRange): Promise<MarketHistory | null>;
+  /** Shares and funds listed in the United States, by symbol or name. */
+  tickers(query: string): Promise<TickerItem[]>;
+  listedCompany(symbol: string, name: string): Promise<ListedCompany | null>;
 }

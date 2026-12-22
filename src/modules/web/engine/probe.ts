@@ -2,6 +2,7 @@ import { clock } from '@/kernel/clock';
 import { hash } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
+import { isStuck, noted } from './attempts';
 import { bridge, loadDocument } from './browser';
 import { isText, mimeOf } from './files';
 import { logRuntime } from './logs';
@@ -9,7 +10,7 @@ import { productionOf } from './resolve';
 import { web } from './state';
 import type { PageMeasure, VisitorForm } from './shim';
 import type { SiteFacts } from './state';
-import type { HostingProject, SimRequest } from '@/contracts/web';
+import type { Deployment, HostingProject, SimRequest } from '@/contracts/web';
 import type { BillingProduct } from '@/contracts/billing';
 
 /** Opens the player's site out of sight, the way a visitor's browser would, and reports what is really there. */
@@ -34,7 +35,14 @@ interface FrameMessage {
 
 const TIMEOUT = 15_000;
 
-async function visit(url: string, form?: VisitorForm): Promise<Visit> {
+const HUNG = 'The page stopped responding';
+
+const visit = (deployment: Deployment, url: string, form?: VisitorForm): Promise<Visit> =>
+  isStuck(deployment.id)
+    ? Promise.resolve({ page: null, errors: [HUNG], requests: [] })
+    : noted(deployment.id, () => open(url, form));
+
+async function open(url: string, form?: VisitorForm): Promise<Visit> {
   const errors: string[] = [];
   const requests: Visit['requests'] = [];
   let loaded = await loadDocument(
@@ -142,7 +150,7 @@ export async function inspect(project: HostingProject): Promise<SiteFacts | null
   if (!deployment) return null;
   const home = siteUrl(project);
   const { host } = new URL(home);
-  const first = await visit(home);
+  const first = await visit(deployment, home);
   const inner = (first.page?.links ?? [])
     .map((link) => new URL(link))
     .filter(
@@ -154,7 +162,7 @@ export async function inspect(project: HostingProject): Promise<SiteFacts | null
     .map(({ pathname }) => pathname);
   const paths = ['/', ...new Set(inner)].slice(0, 12);
   const second = paths.find((path) => /pric|plan|sign|start|contact|buy|order/i.test(path));
-  const next = second ? await visit(new URL(second, home).href) : null;
+  const next = second ? await visit(deployment, new URL(second, home).href) : null;
   const pages = [first.page, next?.page].filter((page) => !!page);
   const forms = pages.flatMap(({ forms: list }) => list);
   const fields = forms.flatMap((form) => form.fields);
@@ -179,7 +187,7 @@ export async function inspect(project: HostingProject): Promise<SiteFacts | null
       ]
         .filter(Boolean)
         .join('\n')
-    : `Address: ${host}\nThe page shows nothing.`;
+    : `Address: ${host}\n${errors.includes(HUNG) ? HUNG : 'The page shows nothing'}.`;
   return {
     deploymentId: deployment.id,
     fingerprint: hash(digest + priceIds.join()).toString(36),
@@ -208,30 +216,29 @@ export async function fillInForm(
   facts: SiteFacts,
   form: VisitorForm
 ): Promise<string | null> {
+  const deployment = productionOf(project);
+  if (!deployment) return null;
   const home = siteUrl(project);
   const candidates = [
     '/',
     ...facts.paths.filter((path) => /sign|start|contact|order|join|wait|pric/i.test(path))
   ].slice(0, 3);
   for (const path of candidates) {
-    const { page, requests, errors } = await visit(new URL(path, home).href, form);
+    const { page, requests, errors } = await visit(deployment, new URL(path, home).href, form);
     if (!page?.submitted) continue;
     const sent = requests.filter(({ method }) => method !== 'GET');
     const failed = sent.find(({ status }) => status === 0 || status >= 400);
     const problem = failed
       ? `${failed.method} ${failed.url} answered ${failed.status || 'nothing'}`
       : errors.find((text) => /^Uncaught/.test(text));
-    if (problem) {
-      const deployment = productionOf(project);
-      if (deployment)
-        logRuntime(project.id, {
-          level: 'error',
-          source: 'browser',
-          path,
-          message: `${problem} (visitor at ${new Date(clock.now()).toISOString()})`,
-          deploymentId: deployment.id
-        });
-    }
+    if (problem)
+      logRuntime(project.id, {
+        level: 'error',
+        source: 'browser',
+        path,
+        message: `${problem} (visitor at ${new Date(clock.now()).toISOString()})`,
+        deploymentId: deployment.id
+      });
     return problem ?? null;
   }
   return 'no form with an email field could be submitted';

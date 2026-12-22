@@ -28,9 +28,9 @@ const owner = (): Id => myId() ?? NOBODY;
 export const feedOf = (kind: FeedKind, accountId = owner()): Feed | undefined =>
   feeds.get().byAccount[accountId]?.[kind];
 
-function writeFeed(kind: FeedKind, change: (feed: Feed) => void): void {
+function writeFeed(kind: FeedKind, change: (feed: Feed) => void, accountId = owner()): void {
   feeds.set((s) => {
-    const mine = (s.byAccount[owner()] ??= {});
+    const mine = (s.byAccount[accountId] ??= {});
     change((mine[kind] ??= { ids: [], pending: [], builtAt: clock.now() }));
   });
 }
@@ -83,12 +83,20 @@ function toCandidate(post: StoredPost): Candidate {
   };
 }
 
-function choose(kind: FeedKind, exclude: Set<Id>, limit: number, previousAuthors: Id[], now: Ms): Id[] {
+function choose(
+  kind: FeedKind,
+  exclude: Set<Id>,
+  limit: number,
+  previousAuthors: Id[],
+  now: Ms,
+  before: Ms = Number.POSITIVE_INFINITY
+): Id[] {
   const { byId } = posts.get();
   // A post and its reposts are one thing to read.
   const taken = new Set([...exclude].map((id) => byId[id]?.repostOfId ?? id));
   const seen = new Set<Id>();
   const open = eligible(kind, now)
+    .filter(({ createdAt }) => createdAt <= before)
     .sort((a, b) => b.createdAt - a.createdAt)
     .filter((post) => {
       const key = post.repostOfId ?? post.id;
@@ -125,11 +133,15 @@ export function refillFeed(kind: FeedKind): void {
     return;
   }
   const { byId } = posts.get();
-  const newestShown = Math.max(0, ...ids.slice(0, 10).map((id) => byId[id]?.createdAt ?? 0));
-  const since = kind === 'following' ? newestShown : (feed?.builtAt ?? 0) - 90 * MINUTE;
+  // Real posts often get here hours after they were written: in a timeline by time, everything unseen above its end is new.
+  const since = kind === 'following' ? endOf(ids) : (feed?.builtAt ?? 0) - 90 * MINUTE;
   const pending = choose(kind, new Set(ids), 60, [], now).filter((id) => byId[id].createdAt > since);
   if (pending.join() !== feed?.pending.join()) writeFeed(kind, (draft) => void (draft.pending = pending));
 }
+
+/** The time of the oldest post on a list. */
+const endOf = (ids: Id[]): Ms =>
+  Math.min(...ids.map((id) => posts.get().byId[id]?.createdAt ?? Number.POSITIVE_INFINITY));
 
 const byTime = (ids: Id[]): Id[] => {
   const { byId } = posts.get();
@@ -145,7 +157,8 @@ export function showPending(kind: FeedKind): void {
     while (batch.length > 1 && authorsOf([batch[batch.length - 1]])[0] === authorsOf(ids.slice(0, 1))[0])
       batch.pop();
   writeFeed(kind, (feed) => {
-    feed.ids = [...batch, ...ids].slice(0, LONGEST);
+    const all = [...batch, ...ids];
+    feed.ids = (kind === 'following' ? byTime(all) : all).slice(0, LONGEST);
     feed.pending = [];
     feed.builtAt = clock.now();
   });
@@ -156,25 +169,36 @@ export function extendFeed(kind: FeedKind): boolean {
   const ids = feedOf(kind)?.ids ?? [];
   if (ids.length >= LONGEST) return false;
   const pending = feedOf(kind)?.pending ?? [];
-  const more = choose(kind, new Set([...ids, ...pending]), PAGE, authorsOf(ids.slice(-9)), clock.now());
+  const more = choose(
+    kind,
+    new Set([...ids, ...pending]),
+    PAGE,
+    authorsOf(ids.slice(-9)),
+    clock.now(),
+    kind === 'following' ? endOf(ids) : undefined
+  );
   if (more.length) writeFeed(kind, (feed) => void feed.ids.push(...more));
   return more.length > 0;
 }
 
 /** The player's own new post is on top at once. */
-export function prependOwn(id: Id): void {
+export function prependOwn(id: Id, accountId: Id): void {
   for (const kind of ['foryou', 'following'] as const)
-    writeFeed(kind, (feed) => {
-      if (!feed.ids.includes(id)) feed.ids.unshift(id);
-    });
+    writeFeed(
+      kind,
+      (feed) => {
+        if (!feed.ids.includes(id)) feed.ids.unshift(id);
+      },
+      accountId
+    );
 }
 
 /** What the player engages with shapes what they see. */
-export function learnTaste(post: StoredPost | undefined, weight: number): void {
+export function learnTaste(post: StoredPost | undefined, weight: number, accountId = owner()): void {
   const topic = post && (post.topic ?? accounts.get().byId[post.authorId]?.topic);
   if (!topic) return;
   life.set((s) => {
-    const taste = (s.taste[owner()] ??= {});
+    const taste = (s.taste[accountId] ??= {});
     for (const key of Object.keys(taste)) taste[key] *= 0.985;
     taste[topic] = Math.max(0, (taste[topic] ?? 0) + weight);
   });

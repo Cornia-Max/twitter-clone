@@ -1,5 +1,5 @@
 import { toBase64 } from './files';
-import { findImports, rewriteImports, rewriteLocation } from './scan';
+import { adaptScript, findImports, rewriteImports } from './scan';
 import { shimScript } from './shim';
 import type { ShimConfig } from './shim';
 import type { SimResponse } from '@/contracts/web';
@@ -53,7 +53,7 @@ const rewritten = new Map<string, string>();
 export function pageScript(code: string): string {
   const known = rewritten.get(code);
   if (known !== undefined) return known;
-  const out = rewriteLocation(code);
+  const out = adaptScript(code);
   if (rewritten.size > 40) rewritten.delete(rewritten.keys().next().value!);
   rewritten.set(code, out);
   return out;
@@ -283,8 +283,7 @@ export async function assemblePage(
   }
   for (const element of doc.querySelectorAll('*'))
     for (const { name, value } of [...element.attributes])
-      if (name.startsWith('on') && /\blocation\b/.test(value))
-        element.setAttribute(name, rewriteLocation(value));
+      if (name.startsWith('on')) element.setAttribute(name, adaptScript(value));
   await Promise.all(jobs);
 
   let refresh = config.refresh;

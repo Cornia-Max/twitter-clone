@@ -1,5 +1,6 @@
 import { lookup as dnsLookup } from 'node:dns';
 import ipaddr from 'ipaddr.js';
+import { Lru } from './lru';
 import type { LookupAddress, LookupOptions } from 'node:dns';
 
 /** Why a request was not made. `reason` is stable and ends up in our own error pages. */
@@ -72,12 +73,64 @@ export function publicUrl(input: string): URL {
 
 export type Resolver = (hostname: string) => Promise<LookupAddress[]>;
 
-const systemResolver: Resolver = (hostname) =>
-  new Promise((resolve, reject) =>
-    dnsLookup(hostname, { all: true, verbatim: true }, (error, addresses) =>
-      error ? reject(error) : resolve(addresses)
+/** Whoever asked for a name this long ago has stopped waiting for it. */
+const GIVEN_UP_MS = 12_000;
+
+/**
+ * System lookups run on Node's four worker threads, which unpacking responses needs as well, and one for a domain whose
+ * name servers are dead takes many seconds. So names that did not answer lately wait for one of two places, and a name
+ * that failed is not asked for again for a minute.
+ */
+export function patientResolver(lookup: Resolver, places = 2): Resolver {
+  const good = new Lru<true>(2000);
+  const bad = new Lru<unknown>(1000);
+  const running = new Map<string, Promise<LookupAddress[]>>();
+  const waiting: (() => void)[] = [];
+  let free = places;
+
+  const inPlace = async (hostname: string): Promise<LookupAddress[]> => {
+    const asked = Date.now();
+    if (free > 0) free--;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      if (Date.now() - asked > GIVEN_UP_MS)
+        throw new MirrorError('busy', 'Too many unknown names at once', 429);
+      return await lookup(hostname).catch((error: unknown) => {
+        bad.set(hostname, error, 60_000);
+        throw error;
+      });
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else free++;
+    }
+  };
+  return (hostname) => {
+    const failure = bad.get(hostname);
+    if (failure) return Promise.reject(failure);
+    let work = running.get(hostname);
+    if (!work) {
+      work = good.get(hostname) ? lookup(hostname) : inPlace(hostname);
+      running.set(hostname, work);
+      void work
+        .then(
+          () => good.set(hostname, true, 3_600_000),
+          () => good.delete(hostname)
+        )
+        .finally(() => running.delete(hostname));
+    }
+    return work;
+  };
+}
+
+const systemResolver = patientResolver(
+  (hostname) =>
+    new Promise((resolve, reject) =>
+      dnsLookup(hostname, { all: true, verbatim: true }, (error, addresses) =>
+        error ? reject(error) : resolve(addresses)
+      )
     )
-  );
+);
 
 /** Resolves a name and refuses it when ANY of its addresses is not public. */
 export async function resolvePublic(
@@ -87,8 +140,8 @@ export async function resolvePublic(
   let addresses: LookupAddress[];
   try {
     addresses = await resolver(hostname);
-  } catch {
-    throw new MirrorError('dns', `${hostname} could not be found`);
+  } catch (error) {
+    throw error instanceof MirrorError ? error : new MirrorError('dns', `${hostname} could not be found`);
   }
   if (!addresses.length) throw new MirrorError('dns', `${hostname} could not be found`);
   if (!addresses.every((entry) => isPublicAddress(entry.address)))

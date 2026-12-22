@@ -16,6 +16,7 @@ const coordinates = (lat: number, lon: number): { lat: string; lon: string } => 
   lat: lat.toFixed(2),
   lon: lon.toFixed(2)
 });
+const symbolOf = (symbol: string): string => symbol.trim().toUpperCase().replace('.', '-');
 const REPO = /^[\w.-]+(\/[\w.-]+)?$/;
 
 /** Read-only windows onto the real world. Nothing here throws: no answer is null or []. */
@@ -60,6 +61,8 @@ export const mirror: MirrorApi = {
   hfRows: async (id, limit) => (REPO.test(id) ? ask('hf.rows', 'hf/rows', { id, limit }, null) : null),
   hfPapers: () => ask('hf.list', 'hf/papers', {}, []),
   aiModels: () => ask('aiModels', 'models', {}, []),
+  aiBenchmarks: () => ask('aiModels', 'models/benchmarks', {}, null),
+  arena: (board, category = 'overall') => ask('aiModels', 'models/arena', { board, category }, null),
   gpuPrices: () => ask('gpuPrices', 'gpus', {}, []),
   githubRepo: async (repo) => (REPO.test(repo) ? ask('github', 'github/repo', { repo }, null) : null),
   githubTree: async (repo, limit) =>
@@ -70,5 +73,20 @@ export const mirror: MirrorApi = {
   searchPlace: async (query) =>
     query.trim() ? ask('geo', 'geo/search', { q: query.trim().toLowerCase() }, []) : [],
   domain: async (name) =>
-    name.trim() ? ask('domain', 'domain', { name: name.trim().toLowerCase() }, null) : null
+    name.trim() ? ask('domain', 'domain', { name: name.trim().toLowerCase() }, null) : null,
+  // 'raw' answers are not kept here: the server has the cache, and the market keeps its own book of last prices.
+  quotes: async (symbols) =>
+    symbols.length
+      ? ask('raw', 'quotes', { symbols: [...new Set(symbols.map(symbolOf))].sort().join(',') }, [])
+      : [],
+  priceHistory: (symbol, range) =>
+    ask(
+      range === '1D' || range === '1W' ? 'raw' : 'news',
+      'quotes/history',
+      { symbol: symbolOf(symbol), range },
+      null
+    ),
+  tickers: async (query) =>
+    query.trim() ? ask('search', 'quotes/search', { q: query.trim().toLowerCase() }, []) : [],
+  listedCompany: (symbol, name) => ask('wiki', 'quotes/company', { symbol: symbolOf(symbol), name }, null)
 };

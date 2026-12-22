@@ -1,9 +1,33 @@
+import { EDIT_SCRIPT } from './edit-script';
+
 /**
  * The only script that runs inside a mirrored page. Written as a string because it is delivered under a nonce, in an
  * opaque origin, next to a stranger's markup. Protocol: PageMessage and PageCommand in src/contracts/mirror.ts.
  */
 export const PAGE_SCRIPT = `(() => {
+  ${EDIT_SCRIPT}
   const info = JSON.parse(document.currentScript.dataset.info);
+  const editor = pageEditor(document);
+  // What the owner changed in this world arrives with the frame itself, as its name, so nobody sees the page without it.
+  let given = [];
+  try { given = JSON.parse(name).mirrorEdits || []; } catch {}
+  const root = document.documentElement;
+  const show = () => root.style.removeProperty('visibility');
+  if (given.length) { root.style.setProperty('visibility', 'hidden'); setTimeout(show, 700); }
+  const lay = (edits) => {
+    const results = editor.edit(edits);
+    settle();
+    send({ type: 'mirror:edited', results: results.map((ok, i) => ({ group: String(edits[i].group || ''), ok })) });
+  };
+  // A style sheet or a picture that got lost on the way is asked for again.
+  addEventListener('error', ({ target }) => {
+    if (!target || !(target.localName === 'img' || (target.localName === 'link' && target.rel === 'stylesheet'))) return;
+    const tries = Number(target.dataset.mirrorTry || 0) + 1;
+    if (tries > 3) return;
+    target.dataset.mirrorTry = String(tries);
+    const again = () => { if (target.localName === 'img') target.src = target.src; else target.replaceWith(target.cloneNode()); };
+    setTimeout(again, tries * 250);
+  }, true);
   const send = (message) => parent.postMessage(message, '*');
   const loaded = () => send({ type: 'mirror:loaded', url: info.url, title: document.title || info.title || '',
     icon: info.icon, themeColor: info.themeColor, error: info.error });
@@ -21,7 +45,15 @@ export const PAGE_SCRIPT = `(() => {
     event.composedPath().find((node) => node.matches && node.matches(selector));
 
   // The sandbox forbids forms, so browsers never fire 'submit' here: clicks and the Enter key stand in for it.
+  let sending = null;
   const submit = (form, button) => {
+    if (info.forms) {
+      if (!form.reportValidity()) return;
+      sending = form;
+      const fields = [];
+      for (const [key, value] of new FormData(form)) if (typeof value === 'string' && value.trim()) fields.push([key, value]);
+      return send({ type: 'mirror:form', url: info.url, fields });
+    }
     const read = (own, shared) => (button && button.getAttribute(own)) || form.getAttribute(shared) || '';
     if ((read('formmethod', 'method') || 'get').toLowerCase() !== 'get' || form.querySelector('[data-mirror-password]'))
       return send({ type: 'mirror:blocked', reason: form.querySelector('[data-mirror-password]') ? 'sign-in' : 'post-form' });
@@ -75,9 +107,22 @@ export const PAGE_SCRIPT = `(() => {
   };
   addEventListener('scroll', report, { passive: true, capture: true });
 
+  const formDone = (text) => {
+    if (!sending) return;
+    const thanks = sending.querySelector('[data-sent]') || document.createElement('p');
+    if (!thanks.parentNode) thanks.textContent = String(text || '');
+    thanks.hidden = false;
+    thanks.setAttribute('role', 'status');
+    sending.replaceChildren(thanks);
+    sending = null;
+  };
+
   addEventListener('message', (event) => {
     if (event.source !== parent || !event.data) return;
     const { type, y, text, backwards } = event.data;
+    if (type === 'mirror:edit' && Array.isArray(event.data.edits)) lay(event.data.edits);
+    if (type === 'mirror:inspect') send({ type: 'mirror:inspected', ...editor.inspect() });
+    if (type === 'mirror:formDone') formDone(text);
     if (type === 'mirror:scrollTo') scrollTo(0, Number(y) || 0);
     if (type === 'mirror:find') {
       const wanted = String(text || '');
@@ -94,21 +139,32 @@ export const PAGE_SCRIPT = `(() => {
   const settle = () => {
     const root = document.querySelector('main') || document.body;
     if (!root || info.error) return;
-    for (const node of [...root.querySelectorAll('h1,h2,h3,p,section,article,div,span,a,ul,li,img,picture,figure')].slice(0, 6000)) {
+    for (let node = root; node && node !== document.documentElement; node = node.parentElement)
+      if (Number(getComputedStyle(node).opacity) < 0.05) node.style.setProperty('opacity', '1', 'important');
+    const closed = (node) => {
+      if (node.closest('[aria-hidden="true"],nav,dialog,[role="dialog"],[role="menu"],[role="tooltip"]')) return true;
+      // The bar of the site folds things away in its header; the head of an article does not.
+      const header = node.closest('header');
+      return !!header && !header.parentElement.closest('main,article');
+    };
+    const parts = 'h1,h2,h3,h4,p,header,section,article,div,span,a,ul,ol,li,img,picture,figure,time,blockquote';
+    for (const node of [...root.querySelectorAll(parts)].slice(0, 6000)) {
       const inline = node.style;
-      if (inline.visibility === 'hidden' && !node.closest('[aria-hidden="true"],nav,header,dialog,[role="dialog"],[role="menu"]'))
-        inline.visibility = 'visible';
+      if (inline.visibility === 'hidden' && !closed(node)) inline.visibility = 'visible';
       const style = getComputedStyle(node);
       if (Number(style.opacity) > 0.05 || style.pointerEvents === 'none' || style.visibility === 'hidden') continue;
-      if (style.position === 'absolute' || style.position === 'fixed') continue;
-      if (node.closest('[aria-hidden="true"],nav,header,dialog,[role="dialog"],[role="menu"],[role="tooltip"]')) continue;
+      if (style.position === 'absolute' || style.position === 'fixed' || closed(node)) continue;
       inline.setProperty('opacity', '1', 'important');
       inline.setProperty('transform', 'none', 'important');
     }
   };
   addEventListener('load', settle);
 
-  const start = () => { if (location.hash || info.hash) reveal(info.hash || location.hash); settle(); loaded(); };
+  const start = () => {
+    if (given.length) { lay(given); show(); } else settle();
+    if (location.hash || info.hash) reveal(info.hash || location.hash);
+    loaded();
+  };
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', start);
   else start();
 })();`;

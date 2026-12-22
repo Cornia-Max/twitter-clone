@@ -1,6 +1,7 @@
+import { tagsIn } from './dom';
 import { requestPage } from './http';
 import { Lru } from './limits';
-import { clip, httpsUrl, plain } from './text';
+import { clip, httpsUrl, plainValue } from './text';
 
 /* What a page says about itself in its head: the picture, title and summary of link previews. */
 
@@ -15,7 +16,7 @@ const DAY = 86_400_000;
 
 export function parseMeta(html: string, url: string): LinkMeta {
   const values = new Map<string, string>();
-  for (const [tag] of html.matchAll(/<meta\s[^>]*>/gi)) {
+  for (const { tag } of tagsIn(html, /<meta\s/)) {
     const name = /\b(?:property|name|itemprop)\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1]?.toLowerCase();
     const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
     const value = content?.[1] ?? content?.[2];
@@ -23,8 +24,10 @@ export function parseMeta(html: string, url: string): LinkMeta {
   }
   const first = (...names: string[]): string | undefined =>
     names.map((name) => values.get(name)).find((value) => value?.trim());
-  const title = plain(first('og:title', 'twitter:title') ?? /<title[^>]*>([^<]*)/i.exec(html)?.[1] ?? '');
-  const description = plain(first('og:description', 'twitter:description', 'description') ?? '');
+  const title = plainValue(
+    first('og:title', 'twitter:title') ?? /<title\b[^<>]*>([^<]*)/i.exec(html)?.[1] ?? ''
+  );
+  const description = plainValue(first('og:description', 'twitter:description', 'description') ?? '');
   return {
     title: title || undefined,
     description: description ? clip(description, 200) : undefined,

@@ -492,6 +492,32 @@ export const placesFromOpenMeteo = (answer: Geocoded): GeoPlace[] =>
       : []
   );
 
+const STATES: Record<string, string> = Object.fromEntries(
+  'AL Alabama,AK Alaska,AZ Arizona,AR Arkansas,CA California,CO Colorado,CT Connecticut,DE Delaware,DC District of Columbia,FL Florida,GA Georgia,HI Hawaii,ID Idaho,IL Illinois,IN Indiana,IA Iowa,KS Kansas,KY Kentucky,LA Louisiana,ME Maine,MD Maryland,MA Massachusetts,MI Michigan,MN Minnesota,MS Mississippi,MO Missouri,MT Montana,NE Nebraska,NV Nevada,NH New Hampshire,NJ New Jersey,NM New Mexico,NY New York,NC North Carolina,ND North Dakota,OH Ohio,OK Oklahoma,OR Oregon,PA Pennsylvania,RI Rhode Island,SC South Carolina,SD South Dakota,TN Tennessee,TX Texas,UT Utah,VT Vermont,VA Virginia,WA Washington,WV West Virginia,WI Wisconsin,WY Wyoming,AB Alberta,BC British Columbia,MB Manitoba,NB New Brunswick,NL Newfoundland and Labrador,NS Nova Scotia,NT Northwest Territories,NU Nunavut,ON Ontario,PE Prince Edward Island,QC Quebec,SK Saskatchewan,YT Yukon'
+    .toLowerCase()
+    .split(',')
+    .map((entry) => [entry.slice(0, 2), entry.slice(3)])
+);
+const COUNTRIES: Record<string, string> = { usa: 'us', 'u.s.': 'us', uk: 'gb', 'u.k.': 'gb', uae: 'ae' };
+
+/** Whether `part`, one of the things somebody wrote behind the name of a town, is true of `place`. */
+function liesIn(place: GeoPlace, part: string): boolean {
+  const [region, country, code] = [place.region, place.country, place.countryCode].map((field) =>
+    field.toLowerCase()
+  );
+  if (part.length === 2 || COUNTRIES[part])
+    return code === (COUNTRIES[part] ?? part) || (/^(us|ca)$/.test(code) && region === STATES[part]);
+  return region.startsWith(part) || country.startsWith(part);
+}
+
+/** "Paris, TX": those that fit what is behind the comma best, in the order they came. */
+export function narrowed(places: GeoPlace[], wanted: string[]): GeoPlace[] {
+  const parts = wanted.map((part) => part.trim().toLowerCase()).filter(Boolean);
+  const fits = places.map((place) => parts.filter((part) => liesIn(place, part)).length);
+  const best = Math.max(...fits);
+  return places.filter((_, i) => fits[i] === best);
+}
+
 /** The geocoder knows single names only: "Portland, Oregon" is searched as "Portland" and narrowed down here. */
 export async function searchPlace(query: string): Promise<GeoPlace[]> {
   const [name, ...rest] = query.split(',').map((part) => part.trim());
@@ -499,12 +525,5 @@ export async function searchPlace(query: string): Promise<GeoPlace[]> {
   const response = await requestOk(
     `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=${rest.length ? 50 : 10}&language=en`
   );
-  const places = placesFromOpenMeteo(response.json());
-  const wanted = rest.filter(Boolean).map((part) => part.toLowerCase());
-  const matches = places.filter((place) =>
-    wanted.every((part) =>
-      [place.region, place.country, place.countryCode].some((field) => field.toLowerCase().startsWith(part))
-    )
-  );
-  return (matches.length ? matches : places).slice(0, 10);
+  return narrowed(placesFromOpenMeteo(response.json()), rest).slice(0, 10);
 }

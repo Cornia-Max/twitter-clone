@@ -5,6 +5,7 @@ import { createSlice } from '@/kernel/slice';
 import { getPlayer, playerName } from './player';
 import { accountsState } from './accounts-state';
 import type { Email, EmailAddress, OsNotification, SmsMessage } from '@/contracts/comms';
+import type { SimAccount } from '@/contracts/identity';
 import type { Id, Ms } from '@/contracts/common';
 
 declare module '@/kernel/bus' {
@@ -93,11 +94,31 @@ export const mail = createSlice('mail', () => ({ items: [] as Email[] }), {
   compact: (s) => ({ items: s.items.slice(0, 4000) })
 });
 
-/** The player's Gmail address, once they have signed up for a Google account. */
+const mailboxes = (): SimAccount[] =>
+  Object.values(accountsState.get().accounts)
+    .filter((a) => a.service === 'google' && a.email)
+    .sort((a, b) => a.createdAt - b.createdAt);
+const addressOf = (google: SimAccount): EmailAddress => ({
+  name: google.displayName,
+  email: google.email ?? ''
+});
+
+/**
+ * The player's Gmail address, once they have signed up for a Google account: the one in use, or their first one while
+ * they are signed out. A mailbox keeps receiving either way.
+ */
 export function playerEmail(): EmailAddress | null {
   const { accounts, current } = accountsState.get();
-  const google = accounts[current.google ?? ''];
-  return google?.email ? { name: google.displayName, email: google.email } : null;
+  const signedIn = accounts[current.google ?? ''];
+  const google = signedIn?.email ? signedIn : mailboxes()[0];
+  return google ? addressOf(google) : null;
+}
+
+/** The same, for whoever knows which address the player gave them: that one, if it is a mailbox of the player. */
+export function mailboxAt(address: string | undefined): EmailAddress | null {
+  const wanted = address?.toLowerCase();
+  const google = mailboxes().find(({ email }) => email?.toLowerCase() === wanted);
+  return google ? addressOf(google) : playerEmail();
 }
 
 /** Delivers mail to the player. Without a Google account there is nowhere to deliver it, like in real life: returns null. */
@@ -181,7 +202,7 @@ export function sendEmail(input: {
 
 /* ------------------------------------------------- who is on the other end ------------------------------------------- */
 
-const mailboxes = new Map<string, (email: Email) => void>();
+const mailHandlers = new Map<string, (email: Email) => void>();
 const numbers = new Map<string, (message: SmsMessage) => void>();
 
 /**
@@ -189,12 +210,12 @@ const numbers = new Map<string, (message: SmsMessage) => void>();
  * nobody claims is answered (or bounced) by the mail module through `converse`.
  */
 export function handleMailTo(addressOrDomain: string, handler: (email: Email) => void): () => void {
-  mailboxes.set(addressOrDomain.toLowerCase(), handler);
-  return () => void mailboxes.delete(addressOrDomain.toLowerCase());
+  mailHandlers.set(addressOrDomain.toLowerCase(), handler);
+  return () => void mailHandlers.delete(addressOrDomain.toLowerCase());
 }
 export function mailHandlerFor(address: string): ((email: Email) => void) | undefined {
   const wanted = address.toLowerCase();
-  return mailboxes.get(wanted) ?? mailboxes.get(wanted.split('@')[1] ?? '');
+  return mailHandlers.get(wanted) ?? mailHandlers.get(wanted.split('@')[1] ?? '');
 }
 
 /** Same for texts: take over a thread key (short code, number or contact id). */

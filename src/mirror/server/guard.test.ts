@@ -2,7 +2,14 @@
 import { Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isPublicAddress, pinnedLookup, publicUrl, resolvePublic } from './guard';
+import {
+  isPublicAddress,
+  MirrorError,
+  patientResolver,
+  pinnedLookup,
+  publicUrl,
+  resolvePublic
+} from './guard';
 import { createFetcher, decodeText, USER_AGENT } from './http';
 import { backOff, Lru, resetLimits, takeTurn } from './limits';
 import { matchesRule, parseRobots, robotsAllow } from './raw';
@@ -115,6 +122,47 @@ describe('name resolution', () => {
   });
 });
 
+describe('looking up names', () => {
+  const found = [{ address: '1.1.1.1', family: 4 }];
+
+  it('lets dead names wait for each other, but nobody who is known', async () => {
+    const asked: string[] = [];
+    const resolver = patientResolver((host) => {
+      asked.push(host);
+      return host.startsWith('dead') ? new Promise(() => {}) : Promise.resolve(found);
+    });
+    await resolver('good.example');
+    await new Promise(setImmediate);
+    void resolver('dead1.example');
+    void resolver('dead1.example');
+    void resolver('dead2.example');
+    void resolver('dead3.example');
+    expect(await resolver('good.example')).toBe(found);
+    expect(asked).toEqual(['good.example', 'dead1.example', 'dead2.example', 'good.example']);
+  });
+
+  it('remembers for a minute that a name does not exist, and gives its place to the next', async () => {
+    vi.useFakeTimers();
+    try {
+      const lookup = vi.fn(async (host: string) => {
+        if (host === 'gone.example') throw new Error('ENOTFOUND');
+        return found;
+      });
+      const resolver = patientResolver(lookup, 1);
+      const [gone, next] = [resolver('gone.example'), resolver('next.example')];
+      await expect(gone).rejects.toThrow('ENOTFOUND');
+      expect(await next).toBe(found);
+      await expect(resolver('gone.example')).rejects.toThrow('ENOTFOUND');
+      expect(lookup).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(61_000);
+      await expect(resolver('gone.example')).rejects.toThrow('ENOTFOUND');
+      expect(lookup).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 const answer = (status: number, headers: Record<string, string> = {}, body: string | Buffer = '') =>
   Object.assign(Readable.from([Buffer.from(body)]), {
     statusCode: status,
@@ -202,6 +250,27 @@ describe('requests', () => {
     await expect(fetcher('https://example.com/', { timeoutMs: 40 })).rejects.toMatchObject({
       reason: 'timeout'
     });
+  });
+
+  it('does not wait for a name that takes too long either', async () => {
+    const fetcher = createFetcher(
+      async () => answer(200),
+      () => new Promise(() => {})
+    );
+    await expect(fetcher('https://slow.example/', { timeoutMs: 40 })).rejects.toMatchObject({
+      reason: 'timeout'
+    });
+  });
+
+  it('asks for permission again where a redirect leads', async () => {
+    const transport = vi.fn<Transport>(async () => answer(302, { location: 'https://other.example/closed' }));
+    const permit = async (url: URL) => {
+      if (url.pathname === '/closed') throw new MirrorError('status', 'No', 403);
+    };
+    await expect(
+      createFetcher(transport, everywhere)('https://example.com/go', { permit })
+    ).rejects.toMatchObject({ status: 403 });
+    expect(transport).toHaveBeenCalledTimes(1);
   });
 
   it('leaves a host alone after a 429', async () => {

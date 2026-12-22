@@ -28,11 +28,16 @@ export type InvocationResult =
 /** Runs inside the worker. Plain JavaScript on purpose: it is shipped as text. */
 export const WORKER = String.raw`
 const nativePost = self.postMessage.bind(self);
-let handler, loadError, fetches = 0;
+const MAX_LINES = 256;
+let handler, loadError, fetches = 0, logged = 0;
 const waiting = new Map();
 const show = (v) => { if (typeof v === 'string') return v; if (v instanceof Error) return v.stack || String(v); try { return typeof v === 'object' && v ? JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? String(x) : x), 2) : String(v); } catch { return String(v); } };
 for (const [name, level] of [['log', 'info'], ['info', 'info'], ['debug', 'info'], ['warn', 'warning'], ['error', 'error']])
-  console[name] = (...args) => nativePost({ type: 'log', level, text: args.map(show).join(' ') });
+  console[name] = (...args) => {
+    if (logged > MAX_LINES) return;
+    const text = logged++ < MAX_LINES ? args.map(show).join(' ').slice(0, 4000) : 'Log limit of ' + MAX_LINES + ' lines per request reached. The rest is not shown.';
+    nativePost({ type: 'log', level, text });
+  };
 const b64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
 const unb64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 const isText = (type) => !type || /text|json|javascript|xml|urlencoded|event-stream|svg/.test(type);
@@ -75,6 +80,12 @@ function load(code, env) {
   handler = import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))).catch((error) => { loadError = error; });
 }
 
+// Pieces written in quick succession travel together: a page cannot take a message per byte.
+const streamTo = (send) => {
+  let text = '', sentAt = 0, planned;
+  const flush = () => { clearTimeout(planned); planned = undefined; sentAt = Date.now(); if (text) send({ type: 'chunk', text }); text = ''; };
+  return { write(more) { text += more; if (Date.now() - sentAt > 20) flush(); else planned ??= setTimeout(flush, 20); }, end() { flush(); send({ type: 'end' }); } };
+};
 const cookiesOf = (header) => Object.fromEntries((header ?? '').split(/;\s*/).filter(Boolean).map((p) => { const i = p.indexOf('='); return [p.slice(0, i), decodeURIComponent(p.slice(i + 1))]; }));
 function parseBody(text, type) {
   if (!text) return type?.includes('json') ? undefined : text ?? undefined;
@@ -102,9 +113,9 @@ async function run(id, req, params) {
     const type = response.headers.get('content-type') ?? '';
     if (response.body && /event-stream|x-ndjson/.test(type)) {
       send({ type: 'head', status: response.status, headers });
-      const reader = response.body.getReader(); const decoder = new TextDecoder();
-      for (;;) { const { done, value } = await reader.read(); if (done) break; send({ type: 'chunk', text: decoder.decode(value, { stream: true }) }); }
-      return send({ type: 'end' });
+      const reader = response.body.getReader(); const decoder = new TextDecoder(); const out = streamTo(send);
+      for (;;) { const { done, value } = await reader.read(); if (done) break; out.write(decoder.decode(value, { stream: true })); }
+      return out.end();
     }
     send({ type: 'done', response: { status: response.status, headers, ...pack(new Uint8Array(await response.arrayBuffer()), type) } });
   };
@@ -133,14 +144,14 @@ async function run(id, req, params) {
   if (main.length < 2) { const web = webRequest(); for (const key of ['query', 'cookies']) try { Object.defineProperty(web, key, { value: nodeRequest[key] }); } catch {} const out = await main(web, context); if (out instanceof Response) return respond(out); if (out === undefined) throw new Error('The function returned nothing. Return a Response, or use the (req, res) signature and end the response.'); return respond(Response.json(out)); }
 
   await new Promise((resolve, reject) => {
-    let status = 200, streaming = false, ended = false;
+    let status = 200, streaming, ended = false;
     const headers = {}, parts = [];
     const toBytes = (d) => (d == null ? new Uint8Array() : typeof d === 'string' ? new TextEncoder().encode(d) : d instanceof Uint8Array ? d : new TextEncoder().encode(String(d)));
     const finish = (d) => {
       if (ended) { console.error('Error [ERR_HTTP_HEADERS_SENT]: Cannot set headers after they are sent to the client'); return res; }
       if (d != null) res.write(d);
       ended = res.writableEnded = res.headersSent = true;
-      if (streaming) send({ type: 'end' });
+      if (streaming) streaming.end();
       else { const all = self.Buffer.concat(parts); send({ type: 'done', response: { status, headers, ...pack(all, headers['content-type'] ?? 'text/plain') } }); }
       resolve(); return res;
     };
@@ -152,7 +163,7 @@ async function run(id, req, params) {
       set(k, v) { if (typeof k === 'object') for (const [a, b] of Object.entries(k)) res.setHeader(a, b); else res.setHeader(k, v); return res; },
       writeHead(v, a, b) { status = v; for (const [k, x] of Object.entries((typeof a === 'object' ? a : b) ?? {})) res.setHeader(k, x); return res; },
       flushHeaders() {}, flush() {}, on() { return res; }, once() { return res; }, emit() {},
-      write(d) { const bytes = toBytes(d); if (/event-stream|x-ndjson/.test(headers['content-type'] ?? '')) { if (!streaming) { streaming = true; res.headersSent = true; send({ type: 'head', status, headers }); } send({ type: 'chunk', text: new TextDecoder().decode(bytes) }); } else parts.push(bytes); return true; },
+      write(d) { const bytes = toBytes(d); if (/event-stream|x-ndjson/.test(headers['content-type'] ?? '')) { if (!streaming) { streaming = streamTo(send); res.headersSent = true; send({ type: 'head', status, headers }); } streaming.write(new TextDecoder().decode(bytes)); } else parts.push(bytes); return true; },
       end: finish,
       json(v) { headers['content-type'] ??= 'application/json; charset=utf-8'; return finish(JSON.stringify(v)); },
       send(v) { if (v == null) return finish(); if (typeof v === 'object' && !(v instanceof Uint8Array)) return res.json(v); headers['content-type'] ??= typeof v === 'string' ? 'text/html; charset=utf-8' : 'application/octet-stream'; return finish(typeof v === 'number' ? String(v) : v); },
@@ -165,6 +176,7 @@ async function run(id, req, params) {
 self.onmessage = async ({ data }) => {
   if (data.type === 'load') return load(data.code, data.env);
   if (data.type === 'invoke') {
+    logged = 0;
     try { await run(data.id, data.request, data.params); }
     catch (error) { if (error?.statusCode === 400) nativePost({ id: data.id, type: 'done', response: { status: 400, headers: { 'content-type': 'text/plain' }, body: error.message } }); else nativePost({ id: data.id, type: 'crash', message: error?.stack || String(error) }); }
     return;
@@ -244,7 +256,7 @@ function receive(key: string, message: Message): void {
   const instance = instances.get(key);
   if (!instance) return;
   if (message.type === 'log')
-    instance.busy.onLog(message.level as 'info' | 'warning' | 'error', String(message.text).slice(0, 4000));
+    instance.busy.onLog(message.level as 'info' | 'warning' | 'error', String(message.text));
   else if (message.type === 'fetch') void relayFetch(instance, message.id!, message.request as SimRequest);
   else instance.calls.get(message.id!)?.(message);
 }
@@ -298,8 +310,11 @@ export async function invoke(call: Invocation): Promise<InvocationResult> {
     calls.set(id, (message) => {
       if (message.type === 'done')
         finish({ kind: 'response', response: message.response as SimResponse, cold });
-      else if (message.type === 'crash') finish({ kind: 'crash', message: String(message.message) });
-      else if (message.type === 'head') {
+      else if (message.type === 'crash') {
+        ended = true;
+        wake?.();
+        finish({ kind: 'crash', message: String(message.message) });
+      } else if (message.type === 'head') {
         const all: string[] = [];
         streaming = {
           status: message.status as number,

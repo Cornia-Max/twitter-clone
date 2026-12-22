@@ -330,12 +330,25 @@ export function refund(txnId: Id, amountCents?: Cents): Txn | null {
 
 /* -------------------------------------------------- subscriptions ------------------------------------------------- */
 
-export function nextRenewal(from: Ms, interval: Subscription['interval']): Ms {
-  const date = new Date(from);
+const lastDayOf = (year: number, month: number): number => new Date(year, month + 1, 0).getDate();
+
+/**
+ * The same day one interval later, or the last day of a month that is too short for it. `since` is when it all began: it
+ * brings a plan from the 31st back to the 31st after a February.
+ */
+export function nextRenewal(from: Ms, interval: Subscription['interval'], since: Ms = from): Ms {
   if (interval === 'day') return from + DAY;
   if (interval === 'week') return from + 7 * DAY;
-  if (interval === 'month') date.setMonth(date.getMonth() + 1);
-  else date.setFullYear(date.getFullYear() + 1);
+  const date = new Date(from);
+  const [year, month] = [date.getFullYear(), date.getMonth()];
+  const cutShort = date.getDate() === lastDayOf(year, month);
+  const day = cutShort ? Math.max(date.getDate(), new Date(since).getDate()) : date.getDate();
+  const next = new Date(year, month + (interval === 'month' ? 1 : 12));
+  date.setFullYear(
+    next.getFullYear(),
+    next.getMonth(),
+    Math.min(day, lastDayOf(next.getFullYear(), next.getMonth()))
+  );
   return date.getTime();
 }
 
@@ -402,7 +415,7 @@ onTask('money.renew', ({ subscriptionId }, task) => {
     if (result.ok) {
       target.status = 'active';
       target.failedAttempts = 0;
-      target.nextAt = nextRenewal(sub.failedAttempts ? task.at : sub.nextAt, sub.interval);
+      target.nextAt = nextRenewal(sub.failedAttempts ? task.at : sub.nextAt, sub.interval, sub.startedAt);
     } else if (target.failedAttempts >= RETRY_DAYS.length) target.status = 'canceled';
     else {
       target.status = 'past_due';

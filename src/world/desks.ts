@@ -1,5 +1,7 @@
+import { onTask, schedule } from '@/kernel/scheduler';
 import { currentAccount, liftRestriction, restrictAccount } from './accounts';
 import { actors, converse, rememberActor, strikesOf } from './actors';
+import { ORGS } from './orgs';
 import type { Ability, Actor, ConverseRequest, ConverseResult, PlannedAction } from '@/contracts/actors';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { Lane } from '@/brain';
@@ -55,21 +57,19 @@ export function deskFor(address: string): Desk | undefined {
     .sort((a, b) => b.domain.length - a.domain.length)[0]?.desk;
 }
 
-const hostOf = (url: string): string =>
-  url
-    .replace(/^https?:\/\//, '')
-    .replace(/^www\./, '')
-    .split('/')[0]
-    .toLowerCase();
+/** The host of a site that is theirs as a whole. A page on a platform (huggingface.co/tiny-lab) does not make them the platform. */
+const ownHost = (url: string): string | undefined =>
+  /^(?:https?:\/\/)?(?:www\.)?([^/?#:]+)(?::\d+)?\/?(?:[?#].*)?$/i.exec(url.trim())?.[1].toLowerCase();
 
 /** One organisation is one mind: whoever knows Anthropic from X is who answers at anthropic.com. */
 export function actorOfDomain(domain: string): Actor | undefined {
   const wanted = domain.toLowerCase();
-  return Object.values(actors.get().byId).find(
-    (actor) =>
-      actor.kind === 'org' &&
-      (actor.handles.email?.toLowerCase().split('@').pop() === wanted ||
-        (actor.website ? hostOf(actor.website) === wanted : false))
+  const orgs = Object.values(actors.get().byId).filter(({ kind }) => kind === 'org');
+  const handle = ORGS.find((org) => org.domain === wanted)?.x?.toLowerCase();
+  return (
+    orgs.find(({ handles }) => handles.email?.toLowerCase().split('@').pop() === wanted) ??
+    orgs.find(({ handles }) => handle && handles.x?.toLowerCase() === handle) ??
+    orgs.find(({ website }) => website && ownHost(website) === wanted)
   );
 }
 
@@ -144,11 +144,21 @@ const abilitiesOf = (desk: Desk, actor: Actor, carryingOut = false): Ability[] =
   ...houseRules(desk, actor, carryingOut)
 ];
 
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    'desk.act': { actions: DeskAction[] };
+  }
+}
+
+onTask('desk.act', async ({ actions }) => void (await carryOut(actions)));
+
 /**
  * Lets the desk decide and write its answer. Deliver `messages` after `delayMs`, and only then `carryOut(actions)`:
  *
  *   const answer = await askDesk(desk, { channel: 'email', transcript });
  *   schedule('mail.answer', { …answer }, { in: answer.delayMs });
+ *
+ * What it does without a word (suspend an account and stay silent) happens by itself, so no `actions` come back then.
  */
 export async function askDesk(
   desk: Desk,
@@ -172,11 +182,10 @@ export async function askDesk(
     },
     lane
   );
-  return {
-    ...result,
-    actorId: actor.id,
-    actions: (result.actions ?? []).map((action) => ({ ...action, deskId: desk.id }))
-  };
+  const actions = (result.actions ?? []).map((action) => ({ ...action, deskId: desk.id }));
+  const silent = actions.length > 0 && !result.messages.length && !request.mustReply;
+  if (silent) schedule('desk.act', { actions }, { in: result.delayMs });
+  return { ...result, actorId: actor.id, actions: silent ? [] : actions };
 }
 
 /** Does what was decided, unless it became impossible in the meantime. Returns a sentence per thing done. */

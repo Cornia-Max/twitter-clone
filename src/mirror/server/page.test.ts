@@ -1,11 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { bareTitle, readArticle } from './article';
-import { complete } from './dom';
+import { complete, hasDoctype, openDocument } from './dom';
+import { facesIn } from './fonts';
+import { plain, plainValue } from './text';
 import { parseMeta } from './meta';
 import {
   absoluteCss,
   absoluteSrcset,
+  englishEdition,
   errorPage,
   isShell,
   metaRefresh,
@@ -64,6 +67,60 @@ describe('mirrored pages', () => {
     );
   });
 
+  it('reads attributes written in capitals like a browser does', () => {
+    const html = mirrored(
+      `<INPUT TYPE="PASSWORD"><A HREF="javascript:evil()" href="/b">x</A>
+       <IFRAME SRC="https://www.youtube.com/embed/dQw4w9WgXcQ"></IFRAME>
+       <svg viewBox="0 0 1 1"><foreignObject><META HTTP-EQUIV="Refresh" CONTENT="10;url=/svg"></foreignObject></svg>
+       <noscript>&lt;p&gt;<b>1</b>&lt;META HTTP-EQUIV="Refresh" CONTENT="10;url=/n"&gt;</noscript>
+       <noscript>&lt;p&gt;&lt;META HTTP-EQUIV="Refresh" CONTENT="10;url=/m"&gt;</noscript>`,
+      '<META HTTP-EQUIV="Refresh" CONTENT="10;url=https://evil.example/"><LINK REL="SHORTCUT ICON" HREF="/i.png">'
+    );
+    expect(html).not.toMatch(/<[^>]*http-equiv|evil|type="password"/i);
+    expect(html).toContain('href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"');
+    expect(html).toContain('https://site.example/i.png');
+    expect(openDocument('<p TITLE="a" title="b">').querySelector('p')?.getAttribute('title')).toBe('a');
+  });
+
+  it('cleans what is inside declarative shadow roots and drops inert templates', () => {
+    const html = mirrored(
+      `<x-a><template shadowrootmode="open"><a href="/deep">d</a><input type="password">
+       <x-b><template shadowrootmode="open"><p onclick="evil()"><img src="in.png"></p></template></x-b></template></x-a>
+       <template><p>inert</p></template>`
+    );
+    expect(html.match(/<template shadowrootmode="open">/g)).toHaveLength(2);
+    expect(html.match(/<\/template>/g)).toHaveLength(2);
+    expect(html).toContain('href="https://site.example/deep"');
+    expect(html).toContain('src="https://site.example/blog/in.png"');
+    expect(html).not.toMatch(/evil|inert|type="password"|mirror-shadow/);
+  });
+
+  it('knows a doctype behind comments', () => {
+    expect(hasDoctype(' <!-- a > b --> <!--c--><!DOCTYPE html><html>')).toBe(true);
+    expect(hasDoctype('<!-- <!doctype html> --><html>')).toBe(false);
+    expect(hasDoctype('<!-- never closed <!doctype html>')).toBe(false);
+  });
+
+  it.each<[string, string, (text: string) => unknown]>([
+    ['comments', '<!--a-->', (text) => [complete(`${text}<html>`), hasDoctype(`${text}<html>`)]],
+    ['html tags', '<html ', complete],
+    ['head tags', '<head ', complete],
+    ['body tags', '<body ', complete],
+    ['meta tags', '<meta ', (text) => parseMeta(text, URL_)],
+    ['title tags', '<title ', (text) => parseMeta(text, URL_)],
+    ['scripts in a title', '<script', (text) => parseMeta(`<meta name="og:title" content="${text}">`, URL_)],
+    ['refreshes', '<meta http-equiv=refresh', (text) => metaRefresh(text, URL_)],
+    ['languages', '<html lang=de><link hreflang=', (text) => englishEdition(text, 'https://site.example/')],
+    ['addresses in CSS', 'url(', (text) => [absoluteCss(text, URL_), absoluteCss(`${text})`, URL_)]],
+    ['spaces in CSS', ' ', (text) => absoluteCss(`url(${text}`, URL_)],
+    ['font rules', '@font-face{', facesIn],
+    ['addresses in font rules', 'url( ', (text) => facesIn(`@font-face{font-family:a;src:${text}}`)]
+  ])('reads a hostile number of %s once', (_, piece, read) => {
+    const started = performance.now();
+    read(piece.repeat(Math.ceil(400_000 / piece.length)));
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
+
   it('only lets its own script run', () => {
     const policy = securityPolicy('abc');
     expect(policy).toContain("default-src 'none'");
@@ -103,6 +160,9 @@ describe('mirrored pages', () => {
     expect(absoluteCss('a{background:url("data:image/png;base64,AA==")}', URL_)).toContain('data:image/png');
     expect(absoluteCss('a{width:expression(evil())}', URL_)).not.toMatch(/expression/);
     expect(absoluteCss('a{background:url(javascript:evil())}', URL_)).not.toContain('javascript');
+    expect(absoluteCss(`a{background:url( "/a(1).png" ) url('/it"s.png') url( /b.png )}`, URL_)).toBe(
+      `a{background:url("https://site.example/a(1).png") url('https://site.example/it%22s.png') url(https://site.example/b.png)}`
+    );
     expect(absoluteSrcset('/w_1,h_2/a.jpg 640w, /b.jpg 1280w', URL_)).toBe(
       'https://site.example/w_1,h_2/a.jpg 640w, https://site.example/b.jpg 1280w'
     );
@@ -148,6 +208,22 @@ describe('link previews', () => {
   });
 });
 
+describe('text', () => {
+  it('knows accented letters and signs by name', () => {
+    expect(
+      plain('Caf&eacute; &Eacute;t&eacute; &uuml;ber &pound;5 &bull; &copy; &AMP; &frac12; &made;')
+    ).toBe('Café Été über £5 • © & ½ &made;');
+  });
+
+  it('tells a tag somebody writes about from formatting', () => {
+    expect(plainValue('The &lt;dialog&gt; element')).toBe('The <dialog> element');
+    expect(plainValue('&lt;em&gt;Dune&lt;/em&gt;, reviewed &amp;amp; rated')).toBe('Dune, reviewed & rated');
+    const head = '<meta property="og:title" content="Caf&eacute; &lt;dialog&gt;"><title>x</title>';
+    expect(parseMeta(head, URL_).title).toBe('Café <dialog>');
+    expect(parseMeta('<title>The &lt;dialog&gt; element</title>', URL_).title).toBe('The <dialog> element');
+  });
+});
+
 describe('articles', () => {
   const paragraph =
     'The council approved the plan on Tuesday after a long debate about its costs and benefits. ';
@@ -172,6 +248,16 @@ describe('articles', () => {
     expect(article.html).toContain('https://daily.example/chart.png');
     expect(article.html).not.toContain('hero-600x315');
     expect(article.text).toContain('The council approved the plan');
+  });
+
+  it('keeps no script address in capitals', () => {
+    const story = `<p>${'The council approved the plan after a long debate in the town hall. '.repeat(8)}</p>`;
+    const html = readArticle(
+      `<html><body><article>${story}<p>See <A HREF="javascript:evil()">this</A> and <A HREF="/more">more</A>.</p>${story}</article></body></html>`,
+      'https://daily.example/a'
+    )?.html;
+    expect(html).toContain('https://daily.example/more');
+    expect(html).not.toContain('evil');
   });
 
   it('returns nothing for pages without a story', () =>

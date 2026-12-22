@@ -7,11 +7,12 @@ import { charge } from '@/world/money';
 import { methodOnFile } from '@/world/methods';
 import { noteAbout } from '@/world/actors';
 import { accountById, actorOfAccount, meet, patchAccount } from './accounts';
-import { addFollowers, setFollower } from './consequences';
+import { addFollowers, collectVotes, setFollower, undoFuture } from './consequences';
 import { learnTaste, prependOwn } from './feed';
 import { poisson, promotedWave } from './impact';
 import { addWave, noMetrics } from './metrics';
 import { fileReport, postingBlock } from './moderation';
+import { systemNote } from './notify';
 import { patchPost, postsBy, putPosts, storedPost, viewPost } from './posts';
 import { launchPost } from './react';
 import {
@@ -142,8 +143,8 @@ export function createPost(input: NewXPost, accountId = myId(), at = clock.now()
     return post;
   }
   putPosts([post]);
-  if (!post.replyToId) prependOwn(id);
-  learnTaste(parent ?? storedPost(input.quoteId) ?? post, 2);
+  if (!post.replyToId) prependOwn(id, accountId);
+  learnTaste(parent ?? storedPost(input.quoteId) ?? post, 2, accountId);
   launchPost(post);
   const shown = viewPost(post);
   bus.emit('x.posted', shown);
@@ -179,6 +180,7 @@ export function deletePost(id: Id): void {
   const post = storedPost(id);
   if (!post || !isMine(post.authorId)) return;
   cancelTask(`x.judge:${id}`);
+  undoFuture(post);
   patchPost(id, (p) => {
     p.status = 'deleted';
     p.statusReason = 'This Post was deleted by the Post author.';
@@ -370,8 +372,7 @@ export function report(target: { postId?: Id; accountId?: Id }, reason: ReportRe
 
 /* -------------------------------------------------- drafts & schedule ---------------------------------------------- */
 
-export function saveDraft(input: NewXPost, id: Id = newId('draft')): Id {
-  const accountId = myId();
+export function saveDraft(input: NewXPost, id: Id = newId('draft'), accountId = myId()): Id {
   if (accountId)
     drafts.set((s) => {
       s.drafts = [
@@ -441,9 +442,10 @@ export function boost(
   });
   patchPost(postId, (p) => {
     addWave(p, wave, now);
+    collectVotes(p, wave);
     p.promoted = true;
   });
-  addFollowers(post.authorId, follows, wave.at, wave.tau);
+  addFollowers(post.authorId, follows, wave.at, wave.tau, postId);
   return { ok: true };
 }
 
@@ -458,7 +460,14 @@ export const startPublishing = (): Unsubscribe[] => [
     } catch (error) {
       // Refused (locked, duplicate): keep the text as a draft, as X does.
       if (!(error instanceof XError)) throw error;
-      saveDraft(input);
+      saveDraft(input, undefined, draft.accountId);
+      systemNote(
+        draft.accountId,
+        'system',
+        `Your scheduled post was not sent. ${error.message} It is saved in your drafts.`,
+        undefined,
+        task.at
+      );
     }
   })
 ];

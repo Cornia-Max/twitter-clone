@@ -93,7 +93,7 @@ export function rewriteImports(
   return out + code.slice(last);
 }
 
-/* ------------------------------------------------- window.location ------------------------------------------------ */
+/* --------------------------------------------------- page scripts ------------------------------------------------- */
 
 /**
  * `window.location` cannot be replaced from inside a page, and in a sandboxed frame it is not the site's address. Page
@@ -127,9 +127,14 @@ const scopeOf = (node: SyntaxNode): string => {
   return '';
 };
 
-export function rewriteLocation(code: string, path = 'x.js'): string {
-  if (!/\blocation\b/.test(code)) return code;
-  const edits: { from: number; to: number; text: string }[] = [];
+interface TextEdit {
+  from: number;
+  to: number;
+  text: string;
+}
+
+function locationEdits(code: string, tree: Tree): TextEdit[] {
+  const edits: TextEdit[] = [];
   const declared = new Set<string>();
   const free: SyntaxNode[] = [];
   const shorthand: SyntaxNode[] = [];
@@ -137,7 +142,7 @@ export function rewriteLocation(code: string, path = 'x.js'): string {
   const is = (node: SyntaxNode): boolean =>
     node.to - node.from === 8 && code.slice(node.from, node.to) === 'location';
 
-  parseScript(code, path).iterate({
+  tree.iterate({
     enter: ({ node, name }) => {
       if (node.to - node.from !== 8) return;
       if (!is(node)) return;
@@ -158,13 +163,7 @@ export function rewriteLocation(code: string, path = 'x.js'): string {
   for (const node of free) if (!isDeclared(node, declared)) edit(node, LOCATION);
   for (const node of shorthand) if (!isDeclared(node, declared)) edit(node, `location: ${LOCATION}`);
 
-  let out = '';
-  let last = 0;
-  for (const { from, to, text } of edits.sort((a, b) => a.from - b.from)) {
-    out += code.slice(last, from) + text;
-    last = to;
-  }
-  return out + code.slice(last);
+  return edits;
 }
 
 function isDeclared(node: SyntaxNode, declared: Set<string>): boolean {
@@ -172,4 +171,47 @@ function isDeclared(node: SyntaxNode, declared: Set<string>): boolean {
   for (let up = node.parent; up; up = up.parent)
     if (SCOPES.has(up.name) && declared.has(scopeKey(up))) return true;
   return false;
+}
+
+/**
+ * A page shares its thread with the world around it, so a loop that never ends would freeze both. Every round of a loop
+ * therefore passes the shim's guard, which throws after a while. Code that ends up in a worker has no guard to call.
+ */
+const GUARD = 'globalThis.__mwLoop?.();';
+
+function loopEdits(tree: Tree): TextEdit[] {
+  const edits: TextEdit[] = [];
+  let broken = false;
+  tree.iterate({
+    enter: ({ node, name, type }) => {
+      if (type.isError) broken = true;
+      if (!/^(While|For|Do)Statement$/.test(name)) return;
+      const body = name === 'DoStatement' ? node.firstChild?.nextSibling : node.lastChild;
+      if (!body) return;
+      if (body.name === 'Block') edits.push({ from: body.from + 1, to: body.from + 1, text: GUARD });
+      else
+        edits.push(
+          { from: body.from, to: body.from, text: `{${GUARD}` },
+          { from: body.to, to: body.to, text: '}' }
+        );
+    }
+  });
+  // A script with a syntax error does not run at all; its positions are not to be trusted.
+  return broken ? [] : edits;
+}
+
+/** Makes a script fit to run in a page of the player's site. Lines keep their numbers. */
+export function adaptScript(code: string): string {
+  const moves = /\blocation\b/.test(code);
+  const loops = /\b(while|for|do)\b/.test(code);
+  if (!moves && !loops) return code;
+  const tree = parseScript(code);
+  const edits = [...(moves ? locationEdits(code, tree) : []), ...(loops ? loopEdits(tree) : [])];
+  let out = '';
+  let last = 0;
+  for (const { from, to, text } of edits.sort((a, b) => a.from - b.from || a.to - b.to)) {
+    out += code.slice(last, from) + text;
+    last = to;
+  }
+  return out + code.slice(last);
 }

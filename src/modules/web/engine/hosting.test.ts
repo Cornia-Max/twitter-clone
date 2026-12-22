@@ -1,20 +1,37 @@
 import 'fake-indexeddb/auto';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { runDueTasks } from '@/kernel/scheduler';
 import { bus } from '@/kernel/bus';
 import { vfs } from '@/kernel/vfs';
 import { os, registerModules } from '@/os/api';
+import { createAccount } from '@/world/accounts';
+import { mail } from '@/world/comms';
+import { money, openAccount } from '@/world/money';
 import { setEsbuild } from './builder/esbuild';
 import { fakeEsbuild } from './builder/fake-esbuild';
 import { addDomain, cancelDeployment, createProject, deploy, promote } from './deploy';
 import { propagationDelay } from './dns';
-import { acceptsMail, checkDomain, dig, registerDomain, setDns, setNameservers } from './domains';
+import {
+  acceptsMail,
+  checkDomain,
+  dig,
+  registerDomain,
+  removeDns,
+  setDns,
+  setNameservers,
+  startDomains,
+  updateDomain
+} from './domains';
 import { handle } from './handlers';
 import { chromeError, fetchFrom } from './net';
 import { domainConfig, resolve } from './resolve';
-import { web } from './state';
+import { refreshDomains } from './start';
+import { traffic, web } from './state';
 import { priceOf } from './tlds';
-import type { HostingProject } from '@/contracts/web';
+import { settleTraffic } from './visitors';
+import type { PaySource } from '@/contracts/money';
+import type { DomainRecord, HostingProject } from '@/contracts/web';
 
 const taken = new Set(['example.com', 'taken.io']);
 vi.mock('@/mirror', () => ({
@@ -98,6 +115,111 @@ describe('domains', () => {
     expect(resolve('https://gone.dev/').kind).toBe('parked');
     clock.advance(90 * DAY);
     expect((await checkDomain('gone.dev')).available).toBe(true);
+  });
+});
+
+describe('auto-renew', () => {
+  let source: PaySource;
+  let stops: (() => void)[] = [];
+  beforeEach(() => {
+    stops = startDomains();
+    source = {
+      accountId: openAccount({ kind: 'checking', institution: 'x', name: 'x', balanceCents: 1e6 }).id
+    };
+  });
+  afterEach(() => stops.forEach((stop) => stop()));
+  const order = (name: string, paid?: PaySource): ReturnType<typeof registerDomain> =>
+    registerDomain(name, { registrar: 'Namecheap', years: 1, autoRenew: true, privacy: true, source: paid });
+  const domain = (id: string): DomainRecord => web.get().domains[id];
+
+  it('comes back on the last payment method after it was off, and is refused when there never was one', async () => {
+    const { id } = await order('comeback.dev', source);
+    updateDomain(id, { autoRenew: false });
+    expect(domain(id).autoRenew).toBe(false);
+    expect(updateDomain(id, { autoRenew: true })).toEqual({ ok: true });
+    expect(domain(id).autoRenew).toBe(true);
+    expect(money.get().subscriptions[domain(id).subscriptionId!]).toMatchObject({ status: 'active', source });
+
+    const other = await order('nobodypays.dev');
+    expect(other.autoRenew).toBe(false);
+    expect(updateDomain(other.id, { autoRenew: true }).ok).toBe(false);
+    expect(domain(other.id).autoRenew).toBe(false);
+  });
+
+  it('keeps a site up over an absence, and sends no word of an expiry that never came', async () => {
+    await createAccount({
+      service: 'google',
+      username: 'sam',
+      displayName: 'Sam',
+      email: 'sam@gmail.com',
+      password: 'x'
+    });
+    const { id } = await order('steady.dev', source);
+    const project = await site();
+    await deploy(project.id, 'first');
+    addDomain(project.id, 'steady.dev');
+    for (const record of domain(id).dns) removeDns(id, record.id);
+    setDns(id, { type: 'A', name: '@', value: '76.76.21.21', ttl: 300 });
+    clock.advance(DAY);
+    refreshDomains();
+    expect(now(project.id).domains[0].verified).toBe(true);
+
+    const { expiresAt } = domain(id);
+    clock.advance(400 * DAY);
+    refreshDomains();
+    settleTraffic(clock.now());
+    expect(now(project.id).domains[0].verified).toBe(true);
+    expect(traffic.get().byProject[project.id].settledUntil).toBeLessThanOrEqual(expiresAt);
+
+    for (let i = 0; i < 4; i++) {
+      runDueTasks(clock.now());
+      await new Promise((next) => setImmediate(next));
+    }
+    expect(domain(id).expiresAt).toBeGreaterThan(clock.now());
+    const back = clock.now();
+    settleTraffic(back);
+    expect(traffic.get().byProject[project.id].settledUntil).toBe(back);
+    const subjects = mail
+      .get()
+      .items.map(({ subject }) => subject)
+      .filter((subject) => subject.includes('steady.dev'));
+    expect(subjects.some((subject) => /expires in 30 days/.test(subject))).toBe(true);
+    expect(subjects.filter((subject) => /has expired|Action required|Final/.test(subject))).toEqual([]);
+  });
+});
+
+describe('certificates', () => {
+  it('stay valid when some other record of the domain changes', async () => {
+    const { id } = await buy('padlock.dev');
+    const project = await site();
+    await deploy(project.id, 'first');
+    addDomain(project.id, 'padlock.dev');
+    for (const record of web.get().domains[id].dns) removeDns(id, record.id);
+    setDns(id, { type: 'A', name: '@', value: '76.76.21.21', ttl: 300 });
+    clock.advance(DAY);
+    const status = (): string => domainConfig(now(project.id), 'padlock.dev').status;
+    expect(status()).toBe('valid');
+    setDns(id, { type: 'A', name: 'api', value: '10.1.2.3', ttl: 300 });
+    clock.advance(web.get().domains[id].dns.at(-1)!.liveAt - clock.now() + 1);
+    expect(dig('api.padlock.dev', 'A')).toHaveLength(1);
+    expect(status()).toBe('valid');
+  });
+
+  it('are issued once the old records have gone from the caches', async () => {
+    const { id } = await buy('latecomer.dev');
+    const project = await site();
+    await deploy(project.id, 'first');
+    clock.advance(DAY);
+    addDomain(project.id, 'www.latecomer.dev');
+    const parked = web.get().domains[id].dns.find(({ name }) => name === 'www')!;
+    setDns(id, { ...parked, value: 'cname.vercel-dns.com.' });
+    const config = (): ReturnType<typeof domainConfig> => domainConfig(now(project.id), 'www.latecomer.dev');
+    const { liveAt } = config();
+    expect(liveAt).toBeGreaterThan(clock.now());
+    clock.advance(liveAt! - clock.now() + 1000);
+    expect(config().status).toBe('issuing_certificate');
+    clock.advance(2 * MINUTE);
+    expect(config().status).toBe('valid');
   });
 });
 

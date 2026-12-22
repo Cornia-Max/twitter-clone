@@ -55,6 +55,7 @@
     "fast-xml-parser": "^5.12.1",
     "fflate": "^0.8.4",
     "framer-motion": "^15.0.3",
+    "hyparquet": "^1.35.3",
     "idb-keyval": "^6.3.0",
     "immer": "^11.2.16",
     "ipaddr.js": "^2.5.0",

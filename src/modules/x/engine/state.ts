@@ -139,6 +139,9 @@ export const actionsOf = (accountId: Id | undefined): Actions =>
 export const myId = (): Id | undefined => currentAccount('x')?.id;
 export const useMyId = (): Id | undefined => accountsState.use(({ current }) => ({ id: current.x })).id;
 export const isMine = (accountId: Id): boolean => !!accounts.get().byId[accountId]?.isPlayer;
+/** Suspended for good or locked for now: neither posts, likes nor follows. */
+export const isSilenced = (account: StoredAccount | undefined): boolean =>
+  !!account?.suspended || (account?.locked?.until ?? 0) > clock.now();
 
 const FIRST_STATUS: Ms = 1288834974657;
 /** Status ids look like X's: a 64-bit number whose high bits are the time. */
@@ -188,14 +191,17 @@ export const isOut = (post: StoredPost | undefined, now = clock.now()): post is 
 
 /* ------------------------------------------------------ bounds ---------------------------------------------------- */
 
-/** Posts that must survive: written by, replied to, liked, saved or reposted by the player, and what they hang on. */
-export function touchedPosts(byId: Record<Id, StoredPost>): Set<Id> {
+/** Posts that must survive: written, answered, liked, saved or reposted by the player, and what they hang on. */
+function touchedPosts(byId: Record<Id, StoredPost>): Set<Id> {
   const keep = new Set<Id>();
-  const threads = new Set<Id>();
   for (const post of Object.values(byId))
     if (isMine(post.authorId)) {
       keep.add(post.id);
-      threads.add(post.rootId);
+      let above = byId[post.replyToId ?? ''];
+      while (above && !keep.has(above.id)) {
+        keep.add(above.id);
+        above = byId[above.replyToId ?? ''];
+      }
       if (post.quoteId) keep.add(post.quoteId);
       if (post.repostOfId) keep.add(post.repostOfId);
     }
@@ -208,24 +214,48 @@ export function touchedPosts(byId: Record<Id, StoredPost>): Set<Id> {
     const root = byId[id]?.rootId;
     if (root) keep.add(root);
   }
-  // Conversations the player is part of stay complete, newest first, as long as they are not absurdly long.
-  const perThread = new Map<Id, number>();
-  for (const post of Object.values(byId).sort((a, b) => b.createdAt - a.createdAt))
-    if (threads.has(post.rootId)) {
-      const count = perThread.get(post.rootId) ?? 0;
-      if (count < 400) keep.add(post.id);
-      perThread.set(post.rootId, count + 1);
-    }
   return keep;
 }
+
+/** Those that belong to conversations the player is part of, unless they are absurdly long. */
+function conversationsOf(list: StoredPost[], byId: Record<Id, StoredPost>): StoredPost[] {
+  const own = Object.values(byId).filter(({ authorId }) => isMine(authorId));
+  const threads = new Set(own.map(({ rootId }) => rootId));
+  const lengths = new Map<Id, number>();
+  return list.filter(({ rootId }) => {
+    const length = (lengths.get(rootId) ?? 0) + 1;
+    lengths.set(rootId, length);
+    return threads.has(rootId) && length <= 400;
+  });
+}
+
+/** The part of the timelines the player is most likely looking at. */
+function onScreen(): Set<Id> {
+  const lists = Object.values(feeds.get().byAccount).flatMap((mine) => Object.values(mine));
+  return new Set(lists.flatMap(({ ids, pending }) => [...ids.slice(0, 100), ...pending]));
+}
+
+/** Somebody's older posts can have been written a minute ago, because the player opened their profile. */
+const freshness = ({ createdAt, writtenAt = 0 }: StoredPost): Ms => Math.max(createdAt, writtenAt);
+
+/** The timeline always has this part of the store, however much the player has talked. */
+const TIMELINE_SHARE = 0.4;
 
 export function prunePosts(byId: Record<Id, StoredPost>, max = MAX_POSTS): Record<Id, StoredPost> {
   const all = Object.values(byId);
   if (all.length <= max) return byId;
   const keep = touchedPosts(byId);
-  const rest = all.filter(({ id }) => !keep.has(id)).sort((a, b) => b.createdAt - a.createdAt);
   // Leave some room, so this does not run again for every new post.
-  for (const { id } of rest.slice(0, Math.max(0, Math.floor(max * 0.9) - keep.size))) keep.add(id);
+  const room = Math.floor(max * 0.9);
+  const shown = onScreen();
+  const newest = all
+    .filter(({ id }) => !keep.has(id))
+    .sort((a, b) => Number(shown.has(b.id)) - Number(shown.has(a.id)) || freshness(b) - freshness(a));
+  const talk = new Set(conversationsOf(newest, byId));
+  const others = newest.filter((post) => !talk.has(post));
+  const timeline = Math.min(others.length, Math.floor(max * TIMELINE_SHARE));
+  for (const { id } of [...talk].slice(0, Math.max(0, room - timeline - keep.size))) keep.add(id);
+  for (const { id } of others.slice(0, Math.max(timeline, room - keep.size))) keep.add(id);
   // A reply without its thread or a quote without its post makes no sense.
   for (const id of [...keep]) {
     const { quoteId, rootId } = byId[id] ?? {};

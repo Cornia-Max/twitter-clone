@@ -4,22 +4,22 @@ import { onTask, schedule } from '@/kernel/scheduler';
 import { noteAbout, rememberActor, getActor } from '@/world/actors';
 import { accountById, accountOfActor, findAccount, meet, patchAccount } from './accounts';
 import { poisson } from './impact';
-import { arrivalOf, metricsAt, settleFollowers } from './metrics';
+import { arrivalOf, followersAt, metricsAt, settleFollowers } from './metrics';
 import { tellPlayer } from './notify';
 import { personOf, pickCast } from './population';
 import { bystanderWave, mentionsIn, putPosts, storedPost, writtenPost } from './posts';
-import { emptyRelations, isOut, relations, relationsOf } from './state';
+import { emptyRelations, isOut, isSilenced, postIndex, posts, relations, relationsOf } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Impact } from './impact';
-import type { StoredPost, XPost } from './types';
+import type { StoredPost } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     'x.engage': { accountId: Id; postId: Id; kind: 'like' | 'repost'; actorIds: Id[] };
     'x.arrive': { accountId: Id; postId: Id; kind: 'reply' | 'quote' | 'mention' };
-    'x.follow': { accountId: Id; byId: Id };
-    'x.unfollow': { accountId: Id; byId: Id };
+    'x.follow': { accountId: Id; byId: Id; postId?: Id };
+    'x.unfollow': { accountId: Id; byId: Id; postId?: Id };
   }
 }
 
@@ -158,7 +158,7 @@ export function moveFollowers(
   for (const [i, actor] of joining.entries())
     schedule(
       'x.follow',
-      { accountId, byId: accountOfActor(actor).id },
+      { accountId, byId: accountOfActor(actor).id, postId: post.id },
       {
         at: Math.max(
           clock.now() + 5 * SECOND,
@@ -166,40 +166,70 @@ export function moveFollowers(
         )
       }
     );
-  addFollowers(accountId, count - joining.length, at, tau);
+  addFollowers(accountId, count - joining.length, at, tau, post.id);
 
   const leaving = [
     ...people.leaving.filter(({ id }) => own.followers[id]).map(({ id }) => id),
     ...chaos.sample(Object.keys(own.followers), 2)
   ].slice(0, impact.unfollows);
   for (const byId of new Set(leaving))
-    schedule('x.unfollow', { accountId, byId }, { at: at + chaos.float(0.2, 1.5) * tau });
+    schedule('x.unfollow', { accountId, byId, postId: post.id }, { at: at + chaos.float(0.2, 1.5) * tau });
   const strangers = accountById(accountId)?.followers ?? 0;
   const rest = Math.min(impact.unfollows - leaving.length, strangers - Object.keys(own.followers).length);
-  if (rest > 0) addFollowers(accountId, -rest, at, tau);
+  if (rest > 0) addFollowers(accountId, -rest, at, tau, post.id);
 }
 
 /** People the player will never know by name. */
-export function addFollowers(accountId: Id, amount: number, at: Ms, tau: Ms): void {
+export function addFollowers(accountId: Id, amount: number, at: Ms, tau: Ms, postId?: Id): void {
   if (amount)
     patchAccount(accountId, (account) => {
       const settled = settleFollowers(account.followers, account.growth ?? [], clock.now());
       account.followers = settled.followers;
-      account.growth = [...settled.growth, { at, tau, amount }];
+      account.growth = [...settled.growth, { at, tau, amount, postId }];
     });
 }
 
-export function splitPoll(
-  poll: NonNullable<XPost['poll']>,
-  shares: number[],
-  views: number,
-  seed: string
+/** The post is gone: whoever would have answered, quoted or followed because of it later never sees it. */
+export function undoFuture(post: StoredPost): void {
+  const now = clock.now();
+  const { children, quotes } = postIndex();
+  const after = (id: Id): Id[] =>
+    [...(children.get(id) ?? []), ...(quotes.get(id) ?? [])].flatMap((next) => [next, ...after(next)]);
+  const reactions = new Set(after(post.id));
+  posts.set((s) => {
+    for (const id of reactions) if (s.byId[id].createdAt > now) delete s.byId[id];
+    const gone = s.byId[post.id];
+    gone.metrics = metricsAt(gone.metrics, gone.waves, now);
+    delete gone.waves;
+  });
+  patchAccount(post.authorId, (account) => {
+    const own = (account.growth ?? []).filter(({ postId }) => postId === post.id);
+    if (!own.length) return;
+    account.followers = followersAt(account.followers, own, now);
+    account.growth = account.growth?.filter(({ postId }) => postId !== post.id);
+  });
+}
+
+/** Some of those a burst of attention reaches vote. Without `shares` they split the way people did before them. */
+export function collectVotes(
+  post: StoredPost,
+  wave: { at: Ms; tau: Ms; views: number },
+  shares?: number[]
 ): void {
-  const r = rng(`poll:${seed}`);
-  const votes = poisson(views * r.float(0.02, 0.07), r);
-  const weights = poll.options.map((_, i) => Math.max(0, shares[i] ?? 0) + r.float(1, 8));
+  if (!post.poll) return;
+  const earlier = post.pollWaves ?? [];
+  const r = rng(`poll:${post.id}:${earlier.length}`);
+  const votes = poisson(wave.views * r.float(0.02, 0.07), r);
+  const weights = post.poll.options.map((_, i) =>
+    shares
+      ? Math.max(0, shares[i] ?? 0) + r.float(1, 8)
+      : 1 + earlier.reduce((sum, one) => sum + one.votes[i], 0)
+  );
   const total = weights.reduce((sum, w) => sum + w, 0);
-  poll.options.forEach((option, i) => (option.votes = Math.round((votes * weights[i]) / total)));
+  post.pollWaves = [
+    ...earlier,
+    { at: wave.at, tau: wave.tau, votes: weights.map((w) => Math.round((votes * w) / total)) }
+  ];
 }
 
 export function setFollower(accountId: Id, byId: Id, at: Ms | null): void {
@@ -209,6 +239,8 @@ export function setFollower(accountId: Id, byId: Id, at: Ms | null): void {
     else own.followers[byId] = at;
   });
 }
+
+const isGone = (postId: Id | undefined): boolean => !!postId && !isOut(storedPost(postId));
 
 export const startConsequences = (): Unsubscribe[] => [
   onTask('x.engage', ({ accountId, postId, kind, actorIds }, task) => {
@@ -230,16 +262,21 @@ export const startConsequences = (): Unsubscribe[] => [
   }),
   onTask('x.arrive', ({ accountId, postId, kind }, task) => {
     const post = storedPost(postId);
-    if (isOut(post)) tellPlayer({ accountId, kind, postId, actorIds: [post.authorId], at: task.at });
+    const answered = storedPost(post?.replyToId ?? post?.quoteId);
+    if (isOut(post) && (!answered || isOut(answered)))
+      tellPlayer({ accountId, kind, postId, actorIds: [post.authorId], at: task.at });
   }),
-  onTask('x.follow', ({ accountId, byId }, task) => {
+  onTask('x.follow', ({ accountId, byId, postId }, task) => {
     const own = relationsOf(accountId);
     const account = accountById(byId);
-    if (!account || own.followers[byId] || own.blocked[byId]) return;
+    if (!account || isSilenced(account) || own.followers[byId] || own.blocked[byId]) return;
+    if (isGone(postId)) return;
     setFollower(accountId, byId, task.at);
     const actor = meet(account);
     if (actor) noteAbout(actor.id, 'followed the player on X', 1, 3);
     tellPlayer({ accountId, kind: 'follow', actorIds: [byId], at: task.at });
   }),
-  onTask('x.unfollow', ({ accountId, byId }) => setFollower(accountId, byId, null))
+  onTask('x.unfollow', ({ accountId, byId, postId }) => {
+    if (!isGone(postId)) setFollower(accountId, byId, null);
+  })
 ];

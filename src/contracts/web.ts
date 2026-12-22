@@ -221,7 +221,7 @@ export interface WebService {
   domainStage(domain: DomainRecord): DomainStage;
   /**
    * With `source` the registration is charged here (throws with the bank's message when declined) and renewals are set
-   * up on it. Without `source` the caller has already taken the money.
+   * up on it. Without `source` the caller has already taken the money, and auto-renew stays off.
    */
   registerDomain(
     name: string,
@@ -229,11 +229,15 @@ export interface WebService {
   ): Promise<DomainRecord>;
   /** Renews now; after the grace period the registry's redemption fee is added. */
   renewDomain(domainId: Id, years: number, source: PaySource): { ok: boolean; message?: string };
+  /**
+   * Turning auto-renew on without a `source` uses what paid for the last renewals; it is refused when there is nothing
+   * to charge.
+   */
   updateDomain(
     domainId: Id,
     patch: Partial<Pick<DomainRecord, 'autoRenew' | 'privacy' | 'locked'>>,
     source?: PaySource
-  ): void;
+  ): { ok: boolean; message?: string };
   setDns(domainId: Id, record: Omit<DnsRecord, 'id' | 'liveAt'> & { id?: Id }): void;
   removeDns(domainId: Id, recordId: Id): void;
   setNameservers(domainId: Id, nameservers: string[]): void;

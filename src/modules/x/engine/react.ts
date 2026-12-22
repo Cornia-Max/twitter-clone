@@ -1,13 +1,14 @@
 import { z } from 'zod';
-import { brain, BrainError } from '@/brain';
+import { brain } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { schedule } from '@/kernel/scheduler';
 import { converse, getActor, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { accountById, accountOfActor, actorOfAccount, findAccount, meet, playerLine } from './accounts';
-import { addReplies, announceLikes, moveFollowers, splitPoll } from './consequences';
+import { onClaudeTask } from './claude-task';
+import { addReplies, announceLikes, collectVotes, moveFollowers } from './consequences';
 import { impactOf, luckOf, plainViews, roomForReplies } from './impact';
 import { addWave, finalMetrics } from './metrics';
 import { AUTOMATED, fileReport } from './moderation';
@@ -106,7 +107,7 @@ const reasonFor = (rule: RuleId): ReportReason => REPORTABLE[rule] ?? 'misleadin
 
 const ten = (value: number): number => clamp(value / 10, 0, 1);
 
-async function judge(postId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
+async function judge(postId: Id, at: Ms): Promise<void> {
   const post = storedPost(postId);
   const author = accountById(post?.authorId);
   if (!post || !author || post.status !== 'live' || post.judgedAt) return;
@@ -208,23 +209,14 @@ ${postLine(post, { limit: 4000 })}
 ${[...people].map(([handle, actor]) => `${castLine(actor, handle)}${own.followers[actor.id] ? '; FOLLOWS the player' : ''}${addressed.includes(actor.id) ? '; ADDRESSED by this post' : ''}${mayReply(actor) ? '' : '; CAN NOT REPLY, may quote'}`).join('\n')}
 </people>`;
 
-  let verdict: z.infer<typeof Verdict>;
-  try {
-    verdict = await brain.json({
-      task: 'x.judge',
-      lane: 'react',
-      system: JUDGE_SYSTEM,
-      prompt,
-      schema: Verdict
-    });
-  } catch (error) {
-    // Nobody around to react: the post keeps its few plain views and is judged when people are back.
-    if (error instanceof BrainError)
-      return error.problem === 'refused'
-        ? undefined
-        : { retryIn: (error.problem === 'budget' ? 60 : 10) * MINUTE };
-    throw error;
-  }
+  // Nobody around to react: the post keeps its few plain views and is judged when people are back.
+  const verdict = await brain.json({
+    task: 'x.judge',
+    lane: 'react',
+    system: JUDGE_SYSTEM,
+    prompt,
+    schema: Verdict
+  });
   const current = storedPost(postId);
   if (!current || current.status !== 'live') return;
 
@@ -242,7 +234,7 @@ ${[...people].map(([handle, actor]) => `${castLine(actor, handle)}${own.follower
   patchPost(post.id, (p) => {
     addWave(p, impact, at);
     p.judgedAt = at;
-    if (p.poll) splitPoll(p.poll, verdict.pollShares, impact.views, post.id);
+    collectVotes(p, impact, verdict.pollShares);
   });
   addPulse({ at: start, weight: pulseWeight(impact.views), mood });
 
@@ -348,7 +340,7 @@ export function chanceOfAnswer(actor: Pick<Actor, 'kind' | 'reach' | 'relation'>
   return clamp(chance * crowd * (sentiment < -30 ? 0.2 : 1), 0, 0.85);
 }
 
-async function answerAsReal(postId: Id, realId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
+async function answerAsReal(postId: Id, realId: Id, at: Ms): Promise<void> {
   const post = storedPost(postId);
   const author = accountById(post?.authorId);
   const real = accountById(realId);
@@ -360,20 +352,14 @@ async function answerAsReal(postId: Id, realId: Id, at: Ms): Promise<void | { re
     text: p.text,
     at: p.createdAt
   });
-  let answer: Awaited<ReturnType<typeof converse>>;
-  try {
-    answer = await converse({
-      actorId: actor.id,
-      channel: 'x_public',
-      transcript: [...ancestorsOf(post), post].map(line),
-      situation: `${playerLine(author)} is talking to you in public on X. Anything you answer is one public post of at most 280 characters from your own account, seen by all your followers. Not answering is what usually happens.`
-    });
-  } catch (error) {
-    if (error instanceof BrainError) return { retryIn: 20 * MINUTE };
-    throw error;
-  }
+  const answer = await converse({
+    actorId: actor.id,
+    channel: 'x_public',
+    transcript: [...ancestorsOf(post), post].map(line),
+    situation: `${playerLine(author)} is talking to you in public on X. Anything you answer is one public post of at most 280 characters from your own account, seen by all your followers. Not answering is what usually happens.`
+  });
   const text = answer.messages[0];
-  if (answer.decision !== 'reply' || !text) return;
+  if (answer.decision !== 'reply' || !text || storedPost(postId)?.status !== 'live') return;
   const when = Math.max(at, clock.now()) + Math.min(answer.delayMs, 36 * HOUR);
   const reply = writtenPost({ author: real, text, at: when, replyTo: post });
   reply.waves = [
@@ -389,13 +375,15 @@ async function answerAsReal(postId: Id, realId: Id, at: Ms): Promise<void | { re
   schedule('x.arrive', { accountId: author.id, postId: reply.id, kind: 'reply' }, { at: when });
   // Their followers now see the player's post too.
   const views = Math.round(real.followers * chaos.float(0.0015, 0.008));
-  patchPost(post.id, (p) =>
-    addWave(p, { at: when, tau: 3 * HOUR, views, likes: Math.round(views * chaos.float(0.004, 0.015)) }, at)
-  );
+  const wave = { at: when, tau: 3 * HOUR, views, likes: Math.round(views * chaos.float(0.004, 0.015)) };
+  patchPost(post.id, (p) => {
+    addWave(p, wave, at);
+    collectVotes(p, wave);
+  });
   addPulse({ at: when, weight: pulseWeight(views), mood: 0.2 });
 }
 
 export const startReactions = (): Unsubscribe[] => [
-  onTask('x.judge', ({ postId }, task) => judge(postId, Math.max(task.at, clock.now() - HOUR))),
-  onTask('x.real', ({ postId, realId }, task) => answerAsReal(postId, realId, task.at))
+  onClaudeTask('x.judge', ({ postId }, at) => judge(postId, Math.max(at, clock.now() - HOUR))),
+  onClaudeTask('x.real', ({ postId, realId }, at) => answerAsReal(postId, realId, at))
 ];

@@ -2,6 +2,9 @@ import { strToU8, unzip, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { slices } from '@/kernel/slice';
 import { vfs } from '@/kernel/vfs';
 import { stopWorld } from '@/kernel/world';
+import { usage } from '@/brain';
+import { notify } from '@/world/comms';
+import { settings } from '@/world/settings';
 import { extensionOf } from '@/ui/mime';
 
 /*
@@ -30,6 +33,16 @@ const PACKED = new Set(
 
 export type Progress = (done: number, total: number) => void;
 
+/** The world goes on while it is packed: what a running script has deleted since it was listed is simply not there. */
+async function readIfThere(volume: string, path: string): Promise<Uint8Array | null> {
+  try {
+    return await vfs.read(volume, path);
+  } catch (error) {
+    if ((await vfs.stat(volume, path))?.type === 'file') throw error;
+    return null;
+  }
+}
+
 /** Everything except keys. Files are added one by one, so a large world does not have to fit in memory twice. */
 export async function exportWorld(player: string | null, onProgress?: Progress): Promise<Blob> {
   await vfs.flush();
@@ -57,23 +70,28 @@ export async function exportWorld(player: string | null, onProgress?: Progress):
     if (failed) throw failed;
   };
 
+  add('folders.json', strToU8(JSON.stringify(folders)));
+  for (const [name, value] of Object.entries(state))
+    add(`state/${encodeURIComponent(name)}.json`, strToU8(JSON.stringify(value)));
+  let packed = 0;
+  for (const [i, { volume, path }] of files.entries()) {
+    onProgress?.(i, files.length);
+    const data = await readIfThere(volume, path);
+    if (data) {
+      add(`files/${encodeURIComponent(volume)}${path}`, data);
+      packed++;
+    }
+    // Let the screen breathe between files.
+    if (i % 8 === 7) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
   const manifest: Manifest = {
     app: 'mirrorworld',
     format: FORMAT,
     exportedAt: new Date().toISOString(),
     player,
-    files: files.length
+    files: packed
   };
   add('manifest.json', strToU8(JSON.stringify(manifest, null, 2)));
-  add('folders.json', strToU8(JSON.stringify(folders)));
-  for (const [name, value] of Object.entries(state))
-    add(`state/${encodeURIComponent(name)}.json`, strToU8(JSON.stringify(value)));
-  for (const [i, { volume, path }] of files.entries()) {
-    onProgress?.(i, files.length);
-    add(`files/${encodeURIComponent(volume)}${path}`, await vfs.read(volume, path));
-    // Let the screen breathe between files.
-    if (i % 8 === 7) await new Promise((resolve) => setTimeout(resolve, 0));
-  }
   zip.end();
   onProgress?.(files.length, files.length);
   return new Blob(parts, { type: 'application/zip' });
@@ -87,6 +105,13 @@ export interface Backup {
 }
 
 const decoder = new TextDecoder();
+const decodeName = (name: string): string => {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    throw new Error(`The backup is damaged: ${name} is not a valid name.`);
+  }
+};
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -119,34 +144,58 @@ export async function readBackup(file: Blob): Promise<Backup> {
     if (slice) {
       const value = json(name);
       if (!isRecord(value)) throw new Error(`The backup is damaged: ${name} is not valid.`);
+      const id = decodeName(slice[1]);
       // Never part of a backup. Someone else's file must not be able to replace the player's key.
-      if (slice[1] !== 'secrets') state[decodeURIComponent(slice[1])] = value;
+      if (!slices.isSecret(id)) state[id] = value;
       continue;
     }
     const stored = /^files\/([^/]+)(\/.+)$/.exec(name);
-    if (stored && !name.endsWith('/'))
-      files.push({ volume: decodeURIComponent(stored[1]), path: stored[2], data });
+    if (stored && !name.endsWith('/')) files.push({ volume: decodeName(stored[1]), path: stored[2], data });
   }
   if (!state.player || !state.world) throw new Error('The backup is incomplete: the player is missing.');
   const folders = entries['folders.json'] ? (json('folders.json') as Backup['folders']) : {};
   return { manifest: manifest as unknown as Manifest, state, folders, files };
 }
 
-/** Replaces this world with the one in the backup. Reload the page afterwards; the Claude key stays. */
+/** What belongs to the key in this browser and its real bill, not to the world: a backup must not change it. */
+function keptWithKey(): Record<string, unknown> {
+  const { model, autoCheapest, availableModels, dailyBudgetUsd, allowWebSearch } = settings.get();
+  return { model, autoCheapest, availableModels, dailyBudgetUsd, allowWebSearch };
+}
+
+/**
+ * Replaces this world with the one in the backup. Reload the page afterwards; the Claude key, its budget and what it has
+ * spent stay. Everything is written beside the current world first. When that fails the current world is unchanged, a
+ * notification in it says so, and this rejects with a message for the player.
+ */
 export async function restoreWorld(backup: Backup, onProgress?: Progress): Promise<void> {
-  // Nothing old may land after the files are replaced.
-  await stopWorld();
-  // State this backup knows nothing about starts over instead of leaking in from the old world.
-  const blank = Object.fromEntries(Object.keys(slices.exportAll()).map((name) => [name, {}]));
-  slices.importAll({ ...blank, ...backup.state });
-  await vfs.eraseAll();
-  for (const [volume, paths] of Object.entries(backup.folders))
-    for (const path of paths) await vfs.mkdir(volume, path);
-  for (const [i, { volume, path, data }] of backup.files.entries()) {
-    onProgress?.(i, backup.files.length);
-    await vfs.write(volume, path, data);
+  try {
+    const disks = await vfs.prepare(backup, (done) => onProgress?.(done, backup.files.length));
+    await stopWorld();
+    await slices.replaceAll(
+      {
+        ...backup.state,
+        usage: usage.get(),
+        settings: { ...(backup.state.settings as object | undefined), ...keptWithKey() }
+      },
+      disks
+    );
+    vfs.adopt(disks);
+  } catch (error) {
+    const why =
+      (error as Error | null)?.name === 'QuotaExceededError'
+        ? 'This browser does not have enough space for it.'
+        : ((error as Error | null)?.message ?? 'The browser could not save it.');
+    notify({
+      appId: 'settings',
+      title: 'The backup was not imported',
+      body: `${why} Your world is unchanged.`,
+      path: '/data'
+    });
+    await Promise.all([slices.flushAll(), vfs.sweep().catch(() => undefined)]);
+    throw new Error(why, { cause: error });
   }
-  await Promise.all([slices.flushAll(), vfs.flush()]);
+  await Promise.all([slices.flushAll(), vfs.sweep().catch(() => undefined)]);
 }
 
 export const backupName = (at = new Date()): string =>

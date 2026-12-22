@@ -5,19 +5,33 @@ import type { Id, Ms } from './common';
  * browser, and the real page is always one click away.
  */
 export interface PageEdit {
-  /** CSS selector in the mirrored page. */
+  /** CSS selector in the mirrored page as it came from its server. */
   selector: string;
-  /** Text the element had when the edit was made. If the page has changed since, the edit is skipped. */
+  /** Text the element had when the edit was made (`alt` for pictures). If the page has changed since, the edit is skipped. */
   was?: string;
   /**
-   * 'copy' puts the element there a second time, right after itself, with `inside` applied to the copy. That is how a new
-   * card, menu item, logo in a row or whole section gets exactly the look the site already has.
+   * 'copy' puts the element there a second time, next to itself, with `inside` applied to the copy. That is how a new
+   * card, menu item, logo in a row or whole section gets exactly the look the site already has. 'bar' puts `value` as a
+   * strip across the very top of the page and moves a fixed header down.
    */
-  op: 'text' | 'html' | 'image' | 'link' | 'remove' | 'before' | 'after' | 'style' | 'copy';
+  op: 'text' | 'html' | 'image' | 'link' | 'remove' | 'before' | 'after' | 'style' | 'copy' | 'bar';
   /** New text, sanitised HTML, image address, link target or CSS declarations. Empty for 'remove' and 'copy'. */
   value: string;
-  /** For 'copy': edits of the copy, with selectors relative to it. */
+  /** For 'copy': edits of the copy, with selectors relative to it (':scope' is the copy itself). */
   inside?: Omit<PageEdit, 'inside'>[];
+  /** For 'copy': which side of the original. Default 'after'; several copies of one element keep their order. */
+  place?: 'before' | 'after';
+  /** For 'image'. */
+  alt?: string;
+  /** For 'image': width and height in CSS pixels, so a logo gets the size of its neighbours before it has loaded. */
+  size?: [width: number, height: number];
+  /** For 'image': 'logo' keeps exactly `size`; 'cover' fills the place the old picture had. */
+  fit?: 'logo' | 'cover';
+  /**
+   * Edits that were designed together. What an edit inserts is marked data-mw="<group>.<n>", and later groups may point
+   * at it. Filled in by `editsOf`.
+   */
+  group?: string;
 }
 
 /** Something an organisation changed on its own website: a partner's logo, a price, a product, a takeover notice. */
@@ -30,6 +44,8 @@ export interface SiteChange {
   at: Ms;
   /** Gone again by then. */
   until?: Ms;
+  /** Taken down. Kept for the site's history. */
+  endedAt?: Ms;
   /** The organisation that did it. */
   byId: Id;
   /** One sentence for the "changed in this world" panel. */
@@ -37,6 +53,17 @@ export interface SiteChange {
   edits: PageEdit[];
   /** Contract that requires it. */
   agreementId?: Id;
+  /** What the web team was asked to do, so that they can do it again when the real page was rebuilt. */
+  brief?: string;
+  images?: SiteImage[];
+  /** Page that exists only in this world and that this change leads to or stands for. */
+  pageUrl?: string;
+}
+
+/** A picture handed to a web team: a partner's logo, a product shot. `vfs:`, `data:`, `blob:` or https address. */
+export interface SiteImage {
+  url: string;
+  alt: string;
 }
 
 /** A page on an organisation's site that exists only in this world: an announcement, a model card, a notice. */
@@ -52,7 +79,48 @@ export interface SitePage {
   heroUrl?: string;
   /** Real page of the same site whose layout it takes over. */
   templateUrl?: string;
+  /** What turns the real page at `templateUrl` into this one. */
+  edits?: PageEdit[];
+  /** Colours and type of the site, for when the template cannot be loaded. */
+  look?: SiteLook;
   headlineId?: Id;
+}
+
+/** What makes a site look like itself, read from the rendered page. CSS values. */
+export interface SiteLook {
+  background: string;
+  text: string;
+  accent: string;
+  accentText: string;
+  font: string;
+  headingFont: string;
+  radius: string;
+  /** Address of the logo in the header, when it is a picture. */
+  logoUrl?: string;
+}
+
+/** The website of a person or company that exists only in this world, designed by Claude on the first visit. */
+export interface InventedSite {
+  host: string;
+  ownerId: Id;
+  createdAt: Ms;
+  name: string;
+  /** What the site has said about its owner so far. Later pages and conversations stick to it. */
+  facts: string[];
+  /** Paths that have been written. */
+  pages: Record<string, { title: string; at: Ms; missing?: boolean }>;
+  themeColor?: string;
+}
+
+/** A page of an invented site, ready for the sandbox. */
+export interface InventedPage {
+  url: string;
+  title: string;
+  html: string;
+  /** 'missing' is the site's own 404 page. */
+  status: 'ok' | 'missing';
+  iconUrl?: string;
+  themeColor?: string;
 }
 
 /** The web teams of the world. Only organisations change only their own sites, never news articles or private pages. */
@@ -64,7 +132,7 @@ export interface SitesService {
     byId: Id;
     /** What should be different, as one would brief a designer. */
     brief: string;
-    images?: { url: string; alt: string }[];
+    images?: SiteImage[];
     agreementId?: Id;
     until?: Ms;
   }): Promise<SiteChange | null>;
@@ -77,4 +145,18 @@ export interface SitesService {
     heroUrl?: string;
     headlineId?: Id;
   }): Promise<SitePage | null>;
+  /**
+   * A page of an invented site, written on the first visit and kept for good. Null when nobody in this world owns the
+   * host. Throws a BrainError when it has to be written first and Claude is not available.
+   */
+  visit(url: string): Promise<InventedPage | null>;
+  /** Sends what the player filled into a form of an invented site to its owner. False without a mail address. */
+  submitForm(url: string, fields: [name: string, value: string][]): boolean;
+  /**
+   * Mark of an invented organisation or person, drawn by Claude once and stored as their avatar. Null for real ones and
+   * when Claude is not available.
+   */
+  drawLogo(actorId: Id): Promise<string | null>;
+  /** Gives an invented actor a website with an address no real site uses. Returns the host. */
+  openSite(actorId: Id): Promise<string | null>;
 }

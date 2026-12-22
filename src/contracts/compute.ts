@@ -64,7 +64,77 @@ export interface CloudOffer {
     canStop: boolean;
     canRestart: boolean;
     minimumMinutes: number;
+    /** Id and GPU type of the offer in Spheron's public API. */
+    offerId: string;
+    gpuType: string;
+    /** 'B300 SXM6', as its catalogue writes it. */
+    gpuName: string;
+    /** Its place in the catalogue, 1 first. */
+    popularity?: number;
+    /** 'SXM5', 'PCIe', 'NVLink'; empty when the operator does not say. */
+    interconnect: string;
+    bareMetal: boolean;
+    /** Whether the machine runs a startup script on its first boot. */
+    startupScripts: boolean;
+    /** Spot price that follows a live market and can be capped with a max price. */
+    liveSpotPrice: boolean;
+    /** Why it cannot be stopped, in the operator's words. */
+    noStopReason?: string;
   };
+}
+
+/** A GPU in Spheron's catalogue that nobody can deploy right now. */
+export interface SoldOutGpu {
+  gpuType: string;
+  gpuName: string;
+  vramGb: number;
+  gpuCounts: number[];
+}
+
+/** What acts on a Spheron instance by itself. */
+export interface VmTimers {
+  /** Used up once the instance stops. `fireAt` is missing until the instance runs, because the hours count from then. */
+  stopAfter?: { hours: number; action: 'stop' | 'terminate'; fireAt?: Ms; setAt: Ms };
+  terminateAt?: { fireAt: Ms; setAt: Ms };
+}
+/** A field left out keeps its timer, null removes it. */
+export interface VmTimerInput {
+  /** 0.5 to 720. */
+  stopAfterHours?: number | null;
+  /** 15 minutes to 90 days ahead. */
+  terminateAt?: Ms | null;
+  /** Needed for `stopAfterHours` on a machine that cannot be stopped: it is terminated instead. */
+  terminateIfCannotStop?: boolean;
+}
+
+/** Persistent storage at one of Spheron's operators. Chosen when an instance is deployed and mounted at /workspace. */
+export interface VmVolume {
+  id: Id;
+  name: string;
+  sizeGb: number;
+  operator: string;
+  cluster: string;
+  regionId: string;
+  /** 'NVMe_Shared', 'Cloud-SSD', as Spheron names them. */
+  type: string;
+  hourlyCents: number;
+  /** vfs volume. */
+  volume: string;
+  createdAt: Ms;
+  lastAttachedAt?: Ms;
+}
+export interface VmVolumeRegion {
+  operator: string;
+  operatorName: string;
+  cluster: string;
+  name: string;
+  regionId: string;
+  type: string;
+  minSizeGb: number;
+  maxSizeGb: number;
+  hourlyCentsPerGb: number;
+  /** Several instances can use one volume at the same time. */
+  shared: boolean;
 }
 
 /**
@@ -123,6 +193,15 @@ export interface Machine {
     canStop: boolean;
     canRestart: boolean;
     minimumMinutes: number;
+    offerId?: string;
+    gpuType?: string;
+    gpuName?: string;
+    interconnect?: string;
+    noStopReason?: string;
+    liveSpotPrice?: boolean;
+    /** Above this price per hour a spot instance is stopped. */
+    maxHourlyCents?: number;
+    timers?: VmTimers;
   };
   /** Minimum runtime: ending it earlier is refused or waits until then. */
   earliestTerminateAt?: Ms;
@@ -199,6 +278,12 @@ export interface RentOptions {
   sshKeyIds?: Id[];
   /** Spheron: one of the offer's `vm.osOptions`. */
   os?: string;
+  /** Spheron: id of a `VmVolume` at the same operator and place. */
+  vmVolumeId?: Id;
+  /** Spheron. */
+  timers?: VmTimerInput;
+  /** Spheron, live spot prices only. */
+  maxHourlyCents?: number;
 }
 
 export interface ComputeService {
@@ -452,6 +537,26 @@ export interface CloudService {
   setAuthorizedKeys(machineId: Id, publicKeys: string[]): void;
   /** Spheron has a minimum runtime, counted while the machine runs. `terminate()` before it is met waits until then. */
   canTerminate(machineId: Id): { now: boolean; at?: Ms; minimumMinutes: number };
+  /** Spheron: takes back a terminate that waits for the minimum runtime. */
+  cancelTerminate(machineId: Id): void;
+  /** Spheron: what stays on the bill while the instance is stopped, in cents per hour. */
+  quoteStop(machineId: Id): { hourlyCents: number; breakdown: { label: string; cents: number }[] };
+  setTimers(machineId: Id, input: VmTimerInput): { ok: boolean; message?: string; field?: string };
+  /** Null removes the limit. */
+  setMaxPrice(machineId: Id, hourlyCents: number | null): { ok: boolean; message?: string };
+  vmVolumes(): VmVolume[];
+  vmVolumeRegions(): VmVolumeRegion[];
+  createVmVolume(input: {
+    name: string;
+    sizeGb: number;
+    operator: string;
+    cluster: string;
+  }): { ok: true; volume: VmVolume } | { ok: false; message: string };
+  /** Verda volumes only: larger, never smaller. */
+  resizeVmVolume(id: Id, sizeGb: number): { ok: boolean; message?: string };
+  removeVmVolume(id: Id): { ok: boolean; message?: string };
+  /** State of Spheron's public offer list, and the GPUs on it that are sold out. */
+  spheronMarket(): { at: Ms; live: boolean; soldOut: SoldOutGpu[] };
   /** GPUs held under a contract with RunPod or Vast.ai. Deals come from their support desk and are signed in DocuSign. */
   reservations(): Reservation[];
   /**

@@ -1,11 +1,17 @@
 import { createHash } from 'node:crypto';
 import { MirrorError } from './guard';
 import { Lru } from './limits';
-import { flatQuery, ROUTES, statusOf } from './routes';
+import { flatQuery, Provisional, ROUTES, statusOf } from './routes';
+import { refusal, turnAway } from './visitors';
 import type { NextApiRequest, NextApiResponse } from 'next';
 
-const cache = new Lru<{ body: string }>(800, 40_000_000);
-const running = new Map<string, Promise<string>>();
+interface Answer {
+  body: string;
+  provisional: boolean;
+}
+const cache = new Lru<Answer>(800, 40_000_000);
+const running = new Map<string, Promise<Answer>>();
+const PROVISIONAL_MS = 5 * 60_000;
 
 const ICON_AGE = 30 * 86_400;
 
@@ -27,9 +33,15 @@ async function sendFavicon(query: Record<string, string>, res: NextApiResponse):
   res.status(200).send(icon?.body ?? GLOBE);
 }
 
-async function sendPage(query: Record<string, string>, res: NextApiResponse): Promise<void> {
-  const { page, securityPolicy } = await import('./page');
-  const snapshot = await page(query.url ?? '', query.theme);
+async function sendPage(
+  query: Record<string, string>,
+  res: NextApiResponse,
+  problem?: string
+): Promise<void> {
+  const { errorPage, page, securityPolicy } = await import('./page');
+  const snapshot = problem
+    ? { ...errorPage(query.url ?? '', problem, query.theme), error: problem }
+    : await page(query.url ?? '', query.theme);
   res.setHeader('Content-Security-Policy', securityPolicy(snapshot.nonce));
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -42,14 +54,11 @@ async function sendPage(query: Record<string, string>, res: NextApiResponse): Pr
 
 /** The one door between the simulated world and the real one. Read-only, anonymous and cached. */
 export async function handler(req: NextApiRequest, res: NextApiResponse): Promise<void> {
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.setHeader('Allow', 'GET, HEAD');
-    return res.status(405).json({ error: 'method' });
-  }
-  // Other websites do not get to use this as their proxy.
-  if (req.headers['sec-fetch-site'] === 'cross-site') return res.status(403).json({ error: 'cross-site' });
   const name = [req.query.path ?? []].flat().join('/');
   const query = flatQuery(req.query);
+  const refused = refusal(req, name === 'page' || name === 'raw');
+  if (refused?.error === 'busy' && name === 'page') return sendPage(query, res, 'busy');
+  if (refused) return turnAway(res, refused);
   if (name === 'favicon') return sendFavicon(query, res);
   if (name === 'page') return sendPage(query, res);
 
@@ -79,19 +88,23 @@ export async function handler(req: NextApiRequest, res: NextApiResponse): Promis
   };
 
   const cached = route.uncached ? undefined : cache.get(key);
-  if (cached) return reply(cached.body, false);
+  if (cached) return reply(cached.body, cached.provisional);
   try {
     let work = running.get(key);
     if (!work) {
       work = route.run(normal, token).then((data) => {
-        const body = JSON.stringify(data ?? null);
-        if (!route.uncached) cache.set(key, { body }, route.ttl * 1000, body.length);
-        return body;
+        const provisional = data instanceof Provisional;
+        const body = JSON.stringify((provisional ? data.data : data) ?? null);
+        const answer = { body, provisional };
+        const keepMs = provisional ? PROVISIONAL_MS : route.ttl * 1000;
+        if (!route.uncached) cache.set(key, answer, keepMs, body.length);
+        return answer;
       });
       running.set(key, work);
       void work.catch(() => undefined).finally(() => running.delete(key));
     }
-    reply(await work, false);
+    const answer = await work;
+    reply(answer.body, answer.provisional);
   } catch (error) {
     const old = cache.stale(key);
     if (old) return reply(old.body, true);

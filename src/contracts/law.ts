@@ -1,5 +1,7 @@
 import type { Cents, Id, Ms } from './common';
 
+export type Side = 'plaintiff' | 'defendant';
+
 export interface CaseParty {
   /** Absent for the player. */
   actorId?: Id;
@@ -8,26 +10,119 @@ export interface CaseParty {
   counsel?: { firm: string; lawyer: string; actorId?: Id };
 }
 
+export type EntryKind =
+  | 'letter'
+  | 'complaint'
+  | 'summons'
+  | 'service'
+  | 'answer'
+  | 'motion'
+  | 'response'
+  | 'documents'
+  | 'offer'
+  | 'notice'
+  | 'order'
+  | 'minutes'
+  | 'judgment'
+  | 'appeal'
+  | 'payment';
+
 export interface CaseEntry {
+  id: Id;
   at: Ms;
   title: string;
   /** Markdown of the document that was filed or served. */
   text?: string;
   by: 'plaintiff' | 'defendant' | 'court';
+  kind: EntryKind;
+  /** Number on the docket. Letters between the parties are not filed and have none. */
+  number?: number;
+  /** What came with it: file names. */
+  exhibits?: string[];
+}
+
+/** Something one side has to do by a date. Silence has the consequence the law gives it. */
+export interface Deadline {
+  id: Id;
+  kind: 'demand' | 'answer' | 'response' | 'documents' | 'payment' | 'order' | 'appeal';
+  side: Side;
+  /** 'Answer the complaint' */
+  what: string;
+  dueAt: Ms;
+  setAt: Ms;
+  metAt?: Ms;
+  /** It passed and what follows has happened. */
+  missedAt?: Ms;
+  /** The entry it is about: a motion, a request for documents, an order. */
+  entryId?: Id;
+}
+
+/** Money or terms that would end the dispute. */
+export interface SettlementOffer {
+  id: Id;
+  by: Side;
+  /** Paid by the defendant to the plaintiff. */
+  amountCents: Cents;
+  terms: string;
+  at: Ms;
+  status: 'open' | 'accepted' | 'refused' | 'withdrawn' | 'lapsed';
+  /** The settlement contract in DocuSign. */
+  agreementId?: Id;
+}
+
+/** Something a court ordered besides money, and what it touches in this world. */
+export interface CourtOrder {
+  id: Id;
+  /** 'Remove the dataset from Hugging Face.' */
+  text: string;
+  /** Who has to do it. */
+  side: Side;
+  touches?: {
+    kind: 'repo' | 'post' | 'website' | 'name' | 'sale' | 'accounts';
+    /** Repository id, post id, host, new name, company. */
+    ref: string;
+  };
+  by: Ms;
+  doneAt?: Ms;
+  /** How it was done: by the party, by the platform, by force. */
+  how?: string;
+}
+
+export interface Judgment {
+  at: Ms;
+  /** Who prevailed. */
+  winner: Side;
+  amountCents: Cents;
+  costsCents: Cents;
+  reasons: string;
+  byDefault: boolean;
+  payBy: Ms;
+  paidCents: Cents;
+  /** Nobody may enforce it until then. */
+  stayedUntil?: Ms;
+  /** How often a levy was tried. */
+  levies: number;
 }
 
 /** A dispute before a court or an authority. Broken contracts have their own `Claim` (agreements.ts) until they are sued. */
 export interface LegalCase {
   id: Id;
-  /** 'N.D. Cal. 3:26-cv-08114' */
+  /** 'N.D. Cal. 3:26-cv-08114'. Empty while nothing is filed. */
   docket: string;
+  /** 'United States District Court, Northern District of California' */
   court: string;
-  kind: 'civil' | 'small_claims' | 'class_action' | 'employment' | 'ip' | 'regulatory';
+  /** Key of the court, for its website and rules (src/modules/law). */
+  courtId: string;
+  /** Host of the public record: 'ecf.cand.uscourts.gov'. Absent where there is none (arbitration, authorities). */
+  host?: string;
+  /** How it proceeds. Small claims have no paperwork, urgent matters are heard within days, arbitration is private. */
+  track: 'ordinary' | 'small' | 'urgent' | 'arbitration' | 'authority';
+  kind: 'civil' | 'small_claims' | 'class_action' | 'employment' | 'ip' | 'regulatory' | 'criminal';
   /** 'Okafor v. Acme AI, Inc.' */
   title: string;
   plaintiff: CaseParty;
   defendant: CaseParty;
-  playerIs: 'plaintiff' | 'defendant';
+  playerIs: Side;
   /** The player's company when it is the party. */
   companyId?: Id;
   /** Legal ground in plain words: 'copyright infringement', 'unpaid wages'. */
@@ -35,11 +130,23 @@ export interface LegalCase {
   /** What really happened in this world, from the journal. Never invented. */
   facts: string;
   demandCents: Cents;
+  /** What is wanted besides money, in the claimant's words. */
+  relief?: string;
   stage: 'demand' | 'filed' | 'answered' | 'discovery' | 'hearing' | 'judgment' | 'appeal' | 'closed';
+  openedAt: Ms;
+  filedAt?: Ms;
+  servedAt?: Ms;
   /** What the player has to do next, and by when; silence loses. */
   next?: { what: string; dueAt: Ms };
   hearingAt?: Ms;
+  hearing?: { visitId?: Id; mode: 'person' | 'video' | 'papers'; counselAttends?: boolean };
+  judge?: { name: string; initials: string; actorId?: Id };
+  deadlines: Deadline[];
+  offers: SettlementOffer[];
+  orders: CourtOrder[];
+  judgment?: Judgment;
   outcome?: {
+    /** As the player lived it. */
     result: 'won' | 'lost' | 'settled' | 'dismissed' | 'default';
     amountCents: Cents;
     /** What else was ordered: take something down, change a name, stop shipping. */
@@ -50,19 +157,39 @@ export interface LegalCase {
   entries: CaseEntry[];
 }
 
-export type NewCase = Pick<
-  LegalCase,
-  'kind' | 'cause' | 'facts' | 'demandCents' | 'playerIs' | 'companyId'
-> & {
+export type NewCase = Pick<LegalCase, 'cause' | 'facts' | 'demandCents' | 'playerIs' | 'companyId'> & {
+  kind: LegalCase['kind'];
   /** Who is on the other side. */
   actorId: Id;
   agreementId?: Id;
+  relief?: string;
   /** Skip the demand letter. */
   immediately?: boolean;
+  /** Asks the court to stop something within days. */
+  urgent?: boolean;
+  at?: Ms;
 };
+
+/** Something that really happened and that somebody could go to court or to an authority about. */
+export interface Grievance {
+  /** Stays the same while it exists: a journal entry, a contract, a bill. */
+  id: Id;
+  text: string;
+  at: Ms;
+  agreementId?: Id;
+  /** Money that is really missing, when it is about money. */
+  amountCents?: Cents;
+}
 
 export interface LawService {
   cases(): LegalCase[];
   /** Starts with a letter from a lawyer unless told otherwise, and then takes its course. */
   open(input: NewCase): LegalCase;
+  /** What somebody could really hold against the player, newest first. Empty for nearly everybody. */
+  grievances(actorId: Id): Grievance[];
+  /**
+   * Somebody tells an authority of the player's country about something. It reads it when it gets to it and decides for
+   * itself. `authority` is a name or domain; without it the one in charge is chosen by `about`.
+   */
+  complain(input: { byId?: Id; about: string; authority?: string }): void;
 }

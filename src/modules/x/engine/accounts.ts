@@ -2,7 +2,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { hash, rng } from '@/kernel/rng';
 import { mirror } from '@/mirror';
 import { accountsOf, updateAccount } from '@/world/accounts';
-import { findActor, getActor, rememberActor } from '@/world/actors';
+import { actors, getActor, rememberActor } from '@/world/actors';
 import { getPlayer } from '@/world/player';
 import { listed } from './catalogue';
 import { followersAt } from './metrics';
@@ -115,13 +115,37 @@ export function accountForActor(actor: Actor): StoredAccount {
     topic: topicOf(`${actor.occupation ?? ''} ${actor.interests.join(' ')}`)
   };
 }
-/** The account an actor posts from, created the first time they show up. */
+/** A handle nobody has yet, as close as possible to the one that is taken. */
+function otherHandle(handle: string, id: Id): string {
+  for (let n = hash(id) % 97; ; n++) {
+    const option = `${handle.slice(0, 11)}_${n}`;
+    if (!findAccount(option)) return option;
+  }
+}
+
+/** Somebody real turned out to have this handle, so whoever was invented with it gets another one. */
+export function makeWay(handle: string): void {
+  const holder = findAccount(handle);
+  if (holder?.provenance !== 'fictional') return;
+  const other = otherHandle(holder.handle, holder.id);
+  patchAccount(holder.id, (account) => void (account.handle = other));
+  const actor = actorOfAccount(holder);
+  if (actor && getActor(actor.id)) rememberActor({ ...actor, handles: { ...actor.handles, x: other } });
+}
+
+/** The account an actor posts from, created the first time they show up. Nobody invented ever gets a real one. */
 export function accountOfActor(actor: Actor): StoredAccount {
+  const own = accounts.get().byId[actor.id];
+  if (own && !own.isPlayer) return own;
   const handle = actor.handles.x;
-  const known = accounts.get().byId[actor.id] ?? (handle ? findAccount(handle) : undefined);
-  if (known && !known.isPlayer) return known;
+  if (actor.real && handle) makeWay(handle);
+  const holder = handle ? findAccount(handle) : undefined;
+  if (holder && actor.real && !holder.isPlayer) return holder;
   const account = accountForActor(actor);
-  if (known) account.handle = `${account.handle.slice(0, 12)}_${hash(actor.id) % 97}`;
+  if (findAccount(account.handle)) {
+    account.handle = otherHandle(account.handle, actor.id);
+    if (actor.real) account.id = realAccountId(account.handle);
+  }
   accounts.set((s) => void (s.byId[account.id] = account));
   return account;
 }
@@ -178,6 +202,11 @@ export function voiceFrom(profile: MirrorXProfile, kind: Actor['kind']): string 
   return samples.length ? `${register}, like ${samples.join(' / ')}` : register;
 }
 
+const findRealActor = (handle: string): Actor | undefined =>
+  Object.values(actors.get().byId).find(
+    (actor) => actor.real && actor.handles.x?.toLowerCase() === cleanHandle(handle)
+  );
+
 /** Takes over a real profile exactly as it is, and makes organisations and public figures able to act. */
 export function saveProfile(profile: MirrorXProfile): StoredAccount {
   const { kind, simulatable } = kindOfProfile(profile);
@@ -185,7 +214,8 @@ export function saveProfile(profile: MirrorXProfile): StoredAccount {
   const topic =
     listed(profile.handle)?.topic ??
     topicOf(`${profile.bio} ${profile.latest.map(({ text }) => text).join(' ')}`);
-  const known = findActor('x', profile.handle);
+  makeWay(profile.handle);
+  const known = findRealActor(profile.handle);
   const actor = rememberActor({
     id: known?.id ?? id,
     kind: known?.kind ?? kind,

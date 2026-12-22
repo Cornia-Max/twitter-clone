@@ -1,4 +1,4 @@
-import type { Id } from './common';
+import type { Id, Ms, Unsubscribe } from './common';
 
 export interface ShellIo {
   out: (text: string) => void;
@@ -10,6 +10,7 @@ export interface ShellIo {
   rows: number;
 }
 
+/** For "!cmd" in notebooks and scripts: runs commands and hands back text. Windows people type into use `TerminalService`. */
 export interface ShellSession {
   id: Id;
   user: string;
@@ -26,38 +27,159 @@ export interface ShellSession {
 }
 
 export interface PythonOutput {
-  kind: 'stdout' | 'stderr' | 'result' | 'display' | 'error';
+  /** 'clear': IPython.display.clear_output(). Remove what the cell has shown so far (with `wait`: when the next output comes). */
+  kind: 'stdout' | 'stderr' | 'result' | 'display' | 'error' | 'clear';
+  /** May contain ANSI colours, and carriage returns that rewrite the line (tqdm). For 'error' the whole traceback. */
   text?: string;
-  /** data:image/png from matplotlib, html from pandas/tqdm.notebook ... */
+  /**
+   * What Jupyter calls a mime bundle: 'text/html' from pandas and tqdm.notebook, 'image/png' (base64) from matplotlib,
+   * 'text/latex' ... Errors carry `ename` and `evalue`.
+   */
   data?: Record<string, string>;
+  /** Names a display so that it can change later: with `update`, replace what was shown under this id. */
+  displayId?: string;
+  update?: boolean;
+  wait?: boolean;
 }
 
 export interface PythonExecOptions {
+  /**
+   * Left out: a notebook cell, run by IPython with magics, "!cmd", rich results and coloured tracebacks.
+   * '<stdin>': one statement of the REPL. Otherwise the path tracebacks show.
+   */
   filename?: string;
   /** Run as `__main__` in a fresh namespace, like `python file.py`. Default: share the session's namespace (notebooks, REPL). */
   fresh?: boolean;
   argv?: string[];
   cwd?: string;
   env?: Record<string, string>;
+  /** Set when the output goes to a terminal of this size: isatty(), coloured tracebacks, width of progress bars. */
+  tty?: { cols: number; rows: number };
   onOutput: (o: PythonOutput) => void;
   /** Answers `input()` and `getpass()`. */
   readLine?: (prompt: string, opts?: { secret?: boolean }) => Promise<string>;
 }
 
+export interface PythonResult {
+  ok: boolean;
+  /** 'ValueError: ...', 'KeyboardInterrupt', 'SystemExit: 3'. */
+  error?: string;
+  exitCode?: number;
+  /** The number in "In [3]". */
+  executionCount?: number;
+}
+
 export interface PythonSession {
   id: Id;
   status: 'loading' | 'idle' | 'busy' | 'dead';
-  /** Runs real CPython (Pyodide) code. Top-level await allowed. */
-  exec(
+  /** What is being waited for right now ('Starting Python', 'Loading pandas'), '' otherwise. */
+  progress: string;
+  /** Runs real CPython (Pyodide) code. Top-level await allowed. Calls queue up like cells of a notebook. */
+  exec(code: string, opts: PythonExecOptions): Promise<PythonResult>;
+  /** Suggestions at a position of the code, from the live objects. `start` and `end` are what a match replaces. */
+  complete(
     code: string,
-    opts: { filename?: string; onOutput: (o: PythonOutput) => void }
-  ): Promise<{ ok: boolean; error?: string }>;
+    cursor: number
+  ): Promise<{ matches: { text: string; type: string }[]; start: number; end: number }>;
+  /** Help on the name at a position, as a mime bundle; null when there is none. */
+  inspect(code: string, cursor: number): Promise<{ name: string; data: Record<string, string> } | null>;
   interrupt(): void;
   restart(): Promise<void>;
   dispose(): void;
+  /** `status` or `progress` changed. */
+  subscribe(listener: () => void): Unsubscribe;
 }
 
 export interface RuntimeService {
   openShell(opts: { machineId?: Id; volume: string; cwd: string; user: string; host: string }): ShellSession;
   openPython(opts: { machineId?: Id; volume: string; cwd: string }): PythonSession;
+}
+
+/**
+ * Paths on a machine: /workspace (and /content on notebook VMs, /storage/emulated/0 on the phone) is the machine's
+ * volume. Everything else (/root, /tmp, /etc) is its container disk, this volume; a pod loses it when it is stopped.
+ */
+export const containerVolume = (machineId: Id): string => `sys_${machineId}`;
+
+/** What a terminal draws on, normally xterm.js. */
+export interface TerminalView {
+  cols: number;
+  rows: number;
+  /** Text with ANSI escapes. */
+  write(data: string): void;
+}
+
+/**
+ * An interactive login shell with everything a tty does: line editing, history, Ctrl-R, completion, Ctrl-C/Z, full-screen
+ * programs (nano, vim, htop, tmux). Lives outside React and keeps running while no window shows it:
+ *
+ *   const off = session.attach({ cols, rows, write: (d) => xterm.write(d) });   // replays the screen
+ *   xterm.onData((d) => session.input(d));  xterm.onResize(({ cols, rows }) => session.resize(cols, rows));
+ */
+export interface TerminalSession {
+  id: Id;
+  machineId?: Id;
+  volume: string;
+  user: string;
+  host: string;
+  createdAt: Ms;
+  /** 'disconnected': the machine went away; Enter tries to reconnect. 'exited': the player typed exit. */
+  status: 'running' | 'disconnected' | 'exited';
+  /** Window title, e.g. 'root@3f2a91c0d7be: /workspace'. */
+  title: string;
+  cwd: string;
+  /** What a program named the window with an escape sequence; '' when none did. */
+  windowTitle: string;
+  /** The shell's process id on its machine. */
+  pid?: number;
+  /** How the shell ended, once `status` is 'exited'. */
+  exitCode?: number;
+  /** Program in the foreground: 'bash', 'python', 'vim'. */
+  foreground: string;
+  attach(view: TerminalView): Unsubscribe;
+  /** Raw keystrokes and pastes, as xterm.js reports them. */
+  input(data: string): void;
+  resize(cols: number, rows: number): void;
+  /** Closes the window: like a closed ssh connection, only tmux, screen and nohup survive. */
+  close(): void;
+}
+
+export interface TerminalService {
+  open(opts: {
+    machineId?: Id;
+    volume: string;
+    cwd: string;
+    user: string;
+    host: string;
+    /** Typed for the player right after the prompt appears ("Run in terminal"). */
+    command?: string;
+  }): TerminalSession;
+  /** Open sessions, oldest first. */
+  list(filter?: { machineId?: Id; volume?: string }): TerminalSession[];
+  get(id: Id): TerminalSession | undefined;
+  /** Something about the list changed: opened, closed, title, foreground program, status. */
+  subscribe(listener: () => void): Unsubscribe;
+}
+
+/** What `git` needs from the simulated GitHub. Repos keep real git objects under /.git of their volume. */
+export interface GitHubService {
+  /** Personal access tokens; also accepted as the password when pushing over https. */
+  verifyToken(token: string): { login: string } | null;
+  /** Repositories that exist in this world (not mirrored ones). */
+  repo(
+    fullName: string
+  ): { fullName: string; volume: string; defaultBranch: string; private: boolean } | null;
+  /** After a successful push; /.git and the files of the default branch are already up to date. */
+  pushed?(push: {
+    fullName: string;
+    branch: string;
+    commits: { sha: string; message: string; author: string; at: Ms }[];
+  }): void;
+}
+
+declare module '@/kernel/services' {
+  interface Services {
+    terminals: TerminalService;
+    github: GitHubService;
+  }
 }

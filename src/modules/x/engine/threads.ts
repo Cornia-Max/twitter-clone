@@ -48,6 +48,7 @@ function plausibleGuests(post: StoredPost): Actor[] {
   );
 }
 
+const MAX_ROUNDS = 4;
 const running = new Set<Id>();
 
 /**
@@ -60,10 +61,13 @@ export async function enliven(postId: Id): Promise<void> {
   const now = clock.now();
   const record = life.get().threads[postId];
   const age = now - post.createdAt;
-  const rounds = record?.rounds ?? 0;
+  // What was written long ago may have been cleared away since.
+  const empty =
+    !!record && now - record.at > DAY && repliesTo(postId).every((r) => r.provenance === 'mirrored');
+  const rounds = empty ? 0 : (record?.rounds ?? 0);
   // The player's own posts are answered by the judge, not by whoever happens to be written here.
   if (isMine(post.authorId)) return;
-  if (rounds > 0 && (rounds >= 4 || age > 2 * DAY || now - record.at < 25 * MINUTE * rounds)) return;
+  if (rounds > 0 && (rounds >= MAX_ROUNDS || age > 2 * DAY || now - record.at < 25 * MINUTE * rounds)) return;
 
   running.add(postId);
   const key = `thread:${postId}`;
@@ -78,6 +82,9 @@ export async function enliven(postId: Id): Promise<void> {
     await writeReplies(post, rounds === 0 ? 8 + chaos.int(0, 6) : chaos.int(3, 5), rounds);
     life.set((s) => void (s.threads[postId] = { at: now, rounds: rounds + 1 }));
   } catch (error) {
+    // The same question would be refused, and paid for, again.
+    if (error instanceof BrainError && error.problem === 'refused')
+      life.set((s) => void (s.threads[postId] = { at: now, rounds: MAX_ROUNDS }));
     setTrouble(key, troubleText(error));
   } finally {
     running.delete(postId);

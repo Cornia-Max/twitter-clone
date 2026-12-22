@@ -36,12 +36,25 @@ const define = (o, k, d) => { try { Object.defineProperty(o, k, { configurable: 
 try { define(window, 'parent', { get: () => window }); } catch {}
 const show = (v) => { if (typeof v === 'string') return v; if (v instanceof Error) return v.stack && v.stack.includes(v.message) ? v.stack : String(v); if (v instanceof Element) return '<' + v.tagName.toLowerCase() + '>'; try { return typeof v === 'object' && v ? JSON.stringify(v) : String(v); } catch { return String(v); } };
 const fmt = (args) => { args = [...args]; if (typeof args[0] === 'string' && /%[sdifoOc]/.test(args[0])) { let t = args.shift(); t = t.replace(/%[sdifoOc]/g, (m) => (m === '%c' ? (args.shift(), '') : args.length ? show(args.shift()) : m)); args.unshift(t); } return args.map(show).join(' ').slice(0, 3000); };
-for (const [name, level] of [['log', 'info'], ['info', 'info'], ['debug', 'info'], ['warn', 'warning'], ['error', 'error']]) { const own = console[name].bind(console); console[name] = (...a) => { post('log', { level, text: fmt(a) }); if (name !== 'error' && name !== 'warn') own(...a); }; }
+/* A script that logs in a loop must not drown whoever listens. */
+const second = { at: 0, lines: 0 };
+const line = (level, text) => { const at = performance.now(); if (at - second.at > 1000) { second.at = at; second.lines = 0; } if (++second.lines <= 200) post('log', { level, text: text() }); };
+for (const [name, level] of [['log', 'info'], ['info', 'info'], ['debug', 'info'], ['warn', 'warning'], ['error', 'error']]) { const own = console[name].bind(console); console[name] = (...a) => { line(level, () => fmt(a)); if (name !== 'error' && name !== 'warn') own(...a); }; }
 // Lines of this script in front of the page's own.
 const extra = document.currentScript.textContent.split('\n').length - 1;
 const clean = (s) => String(s).replace(/data:text\/javascript[^\s):]*/g, 'module').replace(/about:srcdoc:(\d+)/g, (m, line) => cfg.url + ':' + Math.max(1, line - extra)).replace(/about:srcdoc/g, cfg.url).slice(0, 2000);
-addEventListener('error', (e) => { if (e.message) { post('log', { level: 'error', text: clean('Uncaught ' + (e.error?.stack ?? e.message)) }); e.preventDefault(); } });
-addEventListener('unhandledrejection', (e) => { post('log', { level: 'error', text: clean('Uncaught (in promise) ' + show(e.reason)) }); e.preventDefault(); });
+addEventListener('error', (e) => { if (e.message) { line('error', () => clean('Uncaught ' + (e.error?.stack ?? e.message))); e.preventDefault(); } });
+addEventListener('unhandledrejection', (e) => { line('error', () => clean('Uncaught (in promise) ' + show(e.reason))); e.preventDefault(); });
+
+/* Every round of every loop comes by here (see adaptScript). 'since' is when the running task was first seen; the message arrives once it is over. */
+let rounds = 0, since = 0, patience = cfg.probe ? 2000 : 10000;
+const now = performance.now.bind(performance); const turn = new MessageChannel(); turn.port1.onmessage = () => { since = 0; };
+define(window, '__mwLoop', { value: () => {
+  if (++rounds & 63) return;
+  if (!since) { since = now(); turn.port2.postMessage(0); return; }
+  if (now() - since < patience) return;
+  patience = 1000; throw new Error('Script stopped: a loop kept the page from responding');
+} });
 
 /* address and history */
 let here = new URL(cfg.url);

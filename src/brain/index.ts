@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
-import { DAY, MINUTE } from '@/kernel/clock';
+import { DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { bus } from '@/kernel/bus';
 import { createSlice } from '@/kernel/slice';
 import { secrets, settings } from '@/world/settings';
@@ -58,10 +58,19 @@ export interface BrainRequest {
   effort?: 'low' | 'medium' | 'high';
   maxTokens?: number;
   signal?: AbortSignal;
+  /** What Claude looks at before it reads the prompt. `label` names each one ('Picture 1') so the prompt can refer to it. */
+  pictures?: Sight[];
   /** Earlier turns of a chat, oldest first; `prompt` is then the newest user turn. */
   history?: { role: 'user' | 'assistant'; content: string }[];
   /** Replaces WORLD_RULES + system entirely (used when Claude plays a chatbot product, which has its own persona). */
   bareSystem?: string;
+}
+
+/** A picture the way Claude takes it: base64 without the data: prefix. `src/world/pictures.ts` makes them. */
+export interface Sight {
+  label: string;
+  mediaType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif';
+  data: string;
 }
 
 interface DayUsage {
@@ -75,7 +84,10 @@ interface DayUsage {
 const emptyDay = (): DayUsage => ({ usd: 0, calls: 0, tokensIn: 0, tokensOut: 0, byTask: {} });
 const dayKey = (at: Ms): string => new Date(at).toLocaleDateString('en-CA');
 
-export const usage = createSlice('usage', () => ({ days: {} as Record<string, DayUsage>, totalUsd: 0 }));
+/** The meter of a real bill. It belongs to the player's Anthropic account, not to a world, so it stays out of backups. */
+export const usage = createSlice('usage', () => ({ days: {} as Record<string, DayUsage>, totalUsd: 0 }), {
+  secret: true
+});
 export const brainState = createSlice(
   'brainState',
   () => ({ active: 0, queued: 0, problem: null as { kind: BrainProblem; message: string; at: Ms } | null }),
@@ -96,8 +108,7 @@ function api(key: string): Anthropic {
         apiKey: key,
         baseURL,
         dangerouslyAllowBrowser: true,
-        maxRetries: 3,
-        timeout: 90_000
+        maxRetries: 3
       })
     };
   return client.api;
@@ -115,10 +126,15 @@ function toProblem(error: unknown): BrainError {
     );
   if (error instanceof Anthropic.APIConnectionError)
     return new BrainError('network', 'Could not reach Anthropic.');
-  if (error instanceof Anthropic.APIError)
-    return error.status === 402 || /credit balance/i.test(error.message)
-      ? new BrainError('no_credit', 'Your Anthropic account is out of credit.')
-      : new BrainError('network', error.message);
+  if (error instanceof Anthropic.APIError) {
+    if (error.status === 402 || /credit balance/i.test(error.message))
+      return new BrainError('no_credit', 'Your Anthropic account is out of credit.');
+    // The request itself is unacceptable: sending it again changes nothing. Limits of the account come as 400 too, but end.
+    const hopeless =
+      (error.status === 400 || error.status === 413) &&
+      !/usage limit|organization|workspace/i.test(error.message);
+    return new BrainError(hopeless ? 'refused' : 'network', error.message);
+  }
   return new BrainError('bad_output', error instanceof Error ? error.message : String(error));
 }
 
@@ -161,34 +177,57 @@ export async function connectClaude(key: string): Promise<BrainModel> {
 
 const WEIGHT: Record<Lane, number> = { live: 0, react: 1, ambient: 2 };
 const MAX_PARALLEL = 5;
-/** `react` and `ambient` leave a slot free so the player never waits behind the crowd. */
-const LANE_LIMIT: Record<Lane, number> = { live: MAX_PARALLEL, react: 4, ambient: 2 };
+/** `react` and `ambient` together leave a slot free so the player never waits behind the crowd. */
+const CROWD_LIMIT = MAX_PARALLEL - 1;
+const AMBIENT_LIMIT = 2;
+/** How much of the daily budget each lane may use up. */
+const SHARE: Record<Lane, number> = { live: 1, react: 0.92, ambient: 0.7 };
 
-interface Waiting {
+interface Running {
   lane: Lane;
+  /** The most it can still cost. Money that is not booked yet, but as good as spent. */
+  usd: number;
+}
+interface Waiting extends Running {
   run: () => void;
 }
 const queue: Waiting[] = [];
-const running: Record<Lane, number> = { live: 0, react: 0, ambient: 0 };
+const running = new Set<Running>();
 let pausedUntil = 0;
 
-const activeCount = (): number => running.live + running.react + running.ambient;
+const limitOf = (lane: Lane): number => settings.get().dailyBudgetUsd * SHARE[lane];
+const promised = (except?: Running): number =>
+  [...running].reduce((sum, call) => sum + (call === except ? 0 : call.usd), 0);
+
+function hasSlot(lane: Lane): boolean {
+  if (running.size >= MAX_PARALLEL) return false;
+  if (lane === 'live') return true;
+  const crowd = [...running].filter((call) => call.lane !== 'live');
+  return (
+    crowd.length < CROWD_LIMIT &&
+    (lane !== 'ambient' || crowd.filter((call) => call.lane === 'ambient').length < AMBIENT_LIMIT)
+  );
+}
+
+/** The rest of the budget may already be promised to running calls. Whether it is really gone shows when they are done. */
+const mustWait = (lane: Lane): boolean =>
+  spentToday() < limitOf(lane) && spentToday() + promised() >= limitOf(lane);
 
 function pump(): void {
   if (Date.now() < pausedUntil) return void setTimeout(pump, pausedUntil - Date.now() + 50);
   queue.sort((a, b) => WEIGHT[a.lane] - WEIGHT[b.lane]);
-  for (let i = 0; i < queue.length && activeCount() < MAX_PARALLEL;) {
+  for (let i = 0; i < queue.length && running.size < MAX_PARALLEL;) {
     const next = queue[i];
-    if (running[next.lane] >= LANE_LIMIT[next.lane]) {
+    if (!hasSlot(next.lane) || mustWait(next.lane)) {
       i++;
       continue;
     }
     queue.splice(i, 1);
-    running[next.lane]++;
+    running.add(next);
     next.run();
   }
   brainState.set((s) => {
-    s.active = activeCount();
+    s.active = running.size;
     s.queued = queue.length;
   });
 }
@@ -196,20 +235,17 @@ function pump(): void {
 /** Can a call of this kind be made right now? Check before starting optional work. */
 export function brainAvailable(lane: Lane = 'react'): boolean {
   if (!secrets.get().anthropicKey) return false;
-  const { dailyBudgetUsd } = settings.get();
-  const share = lane === 'ambient' ? 0.7 : lane === 'react' ? 0.92 : 1;
-  return spentToday() < dailyBudgetUsd * share;
+  return spentToday() < limitOf(lane);
 }
+
+const outOfBudget = (): BrainError =>
+  new BrainError('budget', "Today's Claude budget is used up. Raise it in Settings or wait until tomorrow.");
 
 function assertAvailable(lane: Lane): string {
   const { anthropicKey } = secrets.get();
   if (!anthropicKey)
     throw new BrainError('no_key', 'Add your Claude API key in Settings to bring people to life.');
-  if (!brainAvailable(lane))
-    throw new BrainError(
-      'budget',
-      "Today's Claude budget is used up. Raise it in Settings or wait until tomorrow."
-    );
+  if (!brainAvailable(lane)) throw outOfBudget();
   return anthropicKey;
 }
 
@@ -231,58 +267,88 @@ function record(task: string, model: BrainModel, used: TokenUsage): void {
   });
 }
 
-async function enqueue<T>(
-  request: Pick<BrainRequest, 'lane' | 'signal' | 'task'>,
-  work: (key: string, model: BrainModel) => Promise<T>
-): Promise<T> {
-  assertAvailable(request.lane);
-  await new Promise<void>((run, abort) => {
-    queue.push({ lane: request.lane, run });
-    request.signal?.addEventListener('abort', () => {
-      const index = queue.findIndex((waiting) => waiting.run === run);
-      if (index >= 0) {
-        queue.splice(index, 1);
-        abort(new BrainError('aborted', 'Canceled'));
-      }
+/** Translates an error and tells the rest of the app when it concerns more than this one call. */
+function report(error: unknown): BrainError {
+  const problem = toProblem(error);
+  const { problem: kind, message } = problem;
+  if (kind === 'rate_limited') pausedUntil = Date.now() + MINUTE / 3;
+  if (kind === 'budget') {
+    // The background stopping early is how it should be. What is left of the budget shows by itself, see brainAvailable().
+    if (!brainAvailable('live')) bus.emit('brain.offline', { reason: kind, message });
+    return problem;
+  }
+  const declined = kind === 'refused' && error instanceof BrainError;
+  if (declined || kind === 'bad_output' || kind === 'aborted' || kind === 'no_key') return problem;
+  brainState.set((s) => void (s.problem = { kind, message, at: Date.now() }));
+  bus.emit('brain.offline', { reason: kind, message });
+  return problem;
+}
+
+/** Waits until it is this call's turn. */
+const turn = (lane: Lane, usd: number, signal?: AbortSignal): Promise<Running> =>
+  new Promise((start, abort) => {
+    if (signal?.aborted) return abort(new BrainError('aborted', 'Canceled'));
+    const waiting: Waiting = { lane, usd, run: () => start(waiting) };
+    queue.push(waiting);
+    signal?.addEventListener('abort', () => {
+      const index = queue.indexOf(waiting);
+      if (index < 0) return;
+      queue.splice(index, 1);
+      abort(new BrainError('aborted', 'Canceled'));
     });
     pump();
   });
+
+const currentModel = (): BrainModel =>
+  settings.get().model ?? {
+    id: DEFAULT_MODEL,
+    name: 'Claude Haiku 5.5',
+    price: priceOf(DEFAULT_MODEL),
+    supportsEffort: true
+  };
+
+type Params = Omit<Anthropic.MessageCreateParamsNonStreaming, 'messages'> & {
+  messages: Anthropic.MessageParam[];
+};
+type Send = (params: Params, onDelta?: (delta: string) => void) => Promise<Anthropic.Message>;
+
+async function enqueue<T>(
+  request: BrainRequest,
+  work: (send: Send, params: Params) => Promise<T>
+): Promise<T> {
+  let call: Running | undefined;
   try {
+    assertAvailable(request.lane);
+    const model = currentModel();
+    const wanted = base(request, model);
+    const mine = (call = await turn(request.lane, mostUsd(wanted, model), request.signal));
     const key = assertAvailable(request.lane);
-    const model = settings.get().model ?? {
-      id: DEFAULT_MODEL,
-      name: 'Claude Haiku 5.5',
-      price: priceOf(DEFAULT_MODEL),
-      supportsEffort: true
+    let first = true;
+    const send: Send = (params, onDelta) => {
+      if (!first && spentToday() + promised(mine) >= limitOf(request.lane)) throw outOfBudget();
+      first = false;
+      mine.usd = mostUsd(params, model);
+      return ask(key, model, params, { ...request, onDelta });
     };
-    const result = await work(key, model);
+    const result = await work(send, wanted);
     if (brainState.get().problem) {
       brainState.set((s) => void (s.problem = null));
       bus.emit('brain.online', { model: model.id });
     }
     return result;
   } catch (error) {
-    const problem = toProblem(error);
-    if (problem.problem === 'rate_limited') pausedUntil = Date.now() + MINUTE / 3;
-    if (!['refused', 'bad_output', 'aborted'].includes(problem.problem)) {
-      brainState.set(
-        (s) => void (s.problem = { kind: problem.problem, message: problem.message, at: Date.now() })
-      );
-      bus.emit('brain.offline', { reason: problem.problem, message: problem.message });
-    }
-    throw problem;
+    throw report(error);
   } finally {
-    running[request.lane]--;
-    pump();
+    if (call) {
+      running.delete(call);
+      pump();
+    }
   }
 }
 
 /* ----------------------------------------------------- calls ----------------------------------------------------- */
 
-function base(
-  request: BrainRequest,
-  model: BrainModel
-): Omit<Anthropic.MessageCreateParamsNonStreaming, 'messages'> & { messages: Anthropic.MessageParam[] } {
+function base(request: BrainRequest, model: BrainModel): Params {
   const system: Anthropic.TextBlockParam[] = request.bareSystem
     ? [{ type: 'text', text: request.bareSystem, cache_control: { type: 'ephemeral' } }]
     : [
@@ -294,9 +360,94 @@ function base(
     // Thinking counts towards max_tokens, so leave headroom above what the answer needs.
     max_tokens: request.maxTokens ?? 6000,
     system,
-    messages: [...(request.history ?? []), { role: 'user', content: request.prompt }],
+    messages: [...(request.history ?? []), { role: 'user', content: newest(request) }],
     ...(model.supportsEffort && { output_config: { effort: request.effort ?? 'low' } })
   };
+}
+
+const newest = ({ prompt, pictures }: BrainRequest): Anthropic.MessageParam['content'] =>
+  pictures?.length
+    ? [
+        ...pictures.flatMap(({ label, mediaType, data }): Anthropic.ContentBlockParam[] => [
+          { type: 'text', text: `${label}:` },
+          { type: 'image', source: { type: 'base64', media_type: mediaType, data } }
+        ]),
+        { type: 'text', text: prompt }
+      ]
+    : prompt;
+
+/** Tokens of the largest picture we send (1024 pixels a side). */
+const PICTURE_TOKENS = 1500;
+/** About how many tokens a request is, before Anthropic has counted them. */
+function tokensIn({ system, messages }: Params): number {
+  let pictures = 0;
+  const text = JSON.stringify([system, messages], (key, value: unknown) =>
+    key === 'data' ? void pictures++ : value
+  );
+  return Math.ceil(text.length / 4) + pictures * PICTURE_TOKENS;
+}
+const mostUsd = (params: Params, model: BrainModel): number =>
+  costUsd(model.price, { input_tokens: tokensIn(params), output_tokens: params.max_tokens });
+
+/** Retries included. Streaming answers begin at once, however long they get. */
+const CONNECT_LIMIT = 90 * SECOND;
+/** Slower than any model writes: whoever needs longer than this is stuck. */
+const writingLimit = (maxTokens: number): Ms => MINUTE + Math.ceil(maxTokens / 30) * SECOND;
+/** About what a model writes per second, for the bill of an answer nobody waited for. */
+const TOKENS_PER_SECOND = 100;
+
+/**
+ * One request. Always streamed: a long answer would otherwise be silent for minutes, and connections do not survive that.
+ * The SDK repeats what never arrived or was turned away, but nothing that Claude has started on, because that is billed.
+ */
+async function ask(
+  key: string,
+  model: BrainModel,
+  params: Params,
+  { task, signal, onDelta }: Pick<BrainRequest, 'task' | 'signal'> & { onDelta?: (delta: string) => void }
+): Promise<Anthropic.Message> {
+  if (signal?.aborted) throw new BrainError('aborted', 'Canceled');
+  const patience = writingLimit(params.max_tokens);
+  const stream = api(key).messages.stream(params, { signal, timeout: CONNECT_LIMIT + patience });
+  let startedAt: Ms | undefined;
+  let gaveUp = false;
+  const giveUp = (): void => {
+    gaveUp = true;
+    stream.abort();
+  };
+  let timer = setTimeout(giveUp, CONNECT_LIMIT);
+  stream.on('connect', () => {
+    startedAt = Date.now();
+    clearTimeout(timer);
+    timer = setTimeout(giveUp, patience);
+  });
+  if (onDelta) stream.on('text', onDelta);
+  try {
+    const message = await stream.finalMessage();
+    record(task, model, message.usage);
+    return message;
+  } catch (error) {
+    const canceled = error instanceof Anthropic.APIUserAbortError;
+    if (startedAt !== undefined || canceled) {
+      const counted = stream.currentMessage?.usage;
+      const written = startedAt ? ((Date.now() - startedAt) / SECOND) * TOKENS_PER_SECOND : 0;
+      record(task, model, {
+        ...(counted ?? { input_tokens: tokensIn(params) }),
+        output_tokens: Math.min(params.max_tokens, Math.max(counted?.output_tokens ?? 0, Math.ceil(written)))
+      });
+    }
+    if (gaveUp)
+      throw new BrainError(
+        'network',
+        startedAt ? 'Claude took too long to answer.' : 'Could not reach Anthropic.'
+      );
+    // The SDK passes a connection that breaks in the middle on as an error without a kind.
+    if (startedAt !== undefined && !(error instanceof Anthropic.APIError))
+      throw new BrainError('network', 'The connection to Anthropic was lost.');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const textOf = (message: Anthropic.Message): string =>
@@ -314,19 +465,14 @@ function check(message: Anthropic.Message): void {
  * answer must refer to something you listed, use `z.enum([...ids])` so it cannot invent one.
  */
 async function json<S extends z.ZodType>(request: BrainRequest & { schema: S }): Promise<z.infer<S>> {
-  return enqueue(request, async (key, model) => {
-    const params = base(request, model);
-    const format = zodOutputFormat(request.schema);
+  return enqueue(request, async (send, params) => {
+    const { type, schema } = zodOutputFormat(request.schema);
     for (let attempt = 0; ; attempt++) {
-      const message = await api(key).messages.create(
-        {
-          ...params,
-          max_tokens: params.max_tokens * (attempt + 1),
-          output_config: { ...params.output_config, format }
-        },
-        { signal: request.signal }
-      );
-      record(request.task, model, message.usage);
+      const message = await send({
+        ...params,
+        max_tokens: params.max_tokens * (attempt + 1),
+        output_config: { ...params.output_config, format: { type, schema } }
+      });
       check(message);
       try {
         return request.schema.parse(JSON.parse(textOf(message))) as z.infer<S>;
@@ -344,11 +490,8 @@ async function json<S extends z.ZodType>(request: BrainRequest & { schema: S }):
 
 /** Plain text, streamed when `onDelta` is given. */
 async function text(request: BrainRequest & { onDelta?: (delta: string) => void }): Promise<string> {
-  return enqueue(request, async (key, model) => {
-    const stream = api(key).messages.stream(base(request, model), { signal: request.signal });
-    if (request.onDelta) stream.on('text', request.onDelta);
-    const message = await stream.finalMessage();
-    record(request.task, model, message.usage);
+  return enqueue(request, async (send, params) => {
+    const message = await send(params, request.onDelta);
     check(message);
     return textOf(message).trim();
   });
@@ -362,25 +505,20 @@ async function research(
   request: BrainRequest & { maxSearches?: number; allowedDomains?: string[] }
 ): Promise<{ text: string; sources: { title: string; url: string }[] } | null> {
   if (!settings.get().allowWebSearch) return null;
-  return enqueue(request, async (key, model) => {
-    const params = base(request, model);
+  return enqueue(request, async (send, params) => {
     const sources = new Map<string, string>();
     for (let turn = 0; ; turn++) {
-      const message = await api(key).messages.create(
-        {
-          ...params,
-          tools: [
-            {
-              type: 'web_search_20250305',
-              name: 'web_search',
-              max_uses: request.maxSearches ?? 2,
-              ...(request.allowedDomains && { allowed_domains: request.allowedDomains })
-            }
-          ]
-        },
-        { signal: request.signal }
-      );
-      record(request.task, model, message.usage);
+      const message = await send({
+        ...params,
+        tools: [
+          {
+            type: 'web_search_20250305',
+            name: 'web_search',
+            max_uses: request.maxSearches ?? 2,
+            ...(request.allowedDomains && { allowed_domains: request.allowedDomains })
+          }
+        ]
+      });
       check(message);
       for (const block of message.content)
         if (block.type === 'web_search_tool_result' && Array.isArray(block.content))

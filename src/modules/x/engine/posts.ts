@@ -2,8 +2,8 @@ import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { mirror } from '@/mirror';
 import { freshnessOf } from '@/mirror/store';
-import { cleanHandle, realAccountId } from './accounts';
-import { finalMetrics, metricsAt, noMetrics } from './metrics';
+import { cleanHandle, makeWay, realAccountId } from './accounts';
+import { finalMetrics, metricsAt, noMetrics, progress } from './metrics';
 import { accounts, actionsOf, isOut, myId, postIndex, posts, session, setTrouble, statusId } from './state';
 import { topicOf } from './topics';
 import type { Actor } from '@/contracts/actors';
@@ -56,7 +56,15 @@ export function viewPost(
   const quotes = (postIndex().quotes.get(post.id) ?? []).filter((id) =>
     isOut(posts.get().byId[id], now)
   ).length;
-  const { waves: _waves, topic: _topic, judgedAt: _judged, mirroredAt: _mirrored, ...plain } = post;
+  const {
+    waves: _waves,
+    pollWaves: _pollWaves,
+    topic: _topic,
+    writtenAt: _written,
+    judgedAt: _judged,
+    mirroredAt: _mirrored,
+    ...plain
+  } = post;
   return {
     ...plain,
     viewer,
@@ -75,13 +83,17 @@ export function viewPost(
 /** Votes come in as the post is seen and stop when the poll closes. */
 function pollAt(post: StoredPost, now: Ms): NonNullable<XPost['poll']> {
   const poll = post.poll as NonNullable<XPost['poll']>;
-  const seen = metricsAt(post.metrics, post.waves, Math.min(now, poll.endsAt)).views;
-  const share = post.waves?.length ? seen / Math.max(1, finalMetrics(post).views) : 1;
+  const until = Math.min(now, poll.endsAt);
+  const cast = (option: number): number =>
+    (post.pollWaves ?? []).reduce(
+      (sum, { at, tau, votes }) => sum + votes[option] * progress(at, tau, until),
+      0
+    );
   return {
     ...poll,
     options: poll.options.map(({ label, votes }, i) => ({
       label,
-      votes: Math.round(votes * share) + Number(poll.playerVote === i)
+      votes: votes + Math.round(cast(i)) + Number(poll.playerVote === i)
     }))
   };
 }
@@ -146,6 +158,7 @@ function noteAuthors(sources: MirrorXPost[]): void {
   const { byId } = accounts.get();
   const fresh = sources.filter(({ handle }) => handle && !byId[realAccountId(handle)]);
   if (!fresh.length) return;
+  for (const { handle } of fresh) makeWay(handle);
   accounts.set((s) => {
     for (const source of fresh)
       s.byId[realAccountId(source.handle)] = {
@@ -302,7 +315,8 @@ export function writtenPost(draft: Draft): StoredPost {
     viewer: {},
     whoCanReply: 'everyone',
     status: 'live',
-    topic: topicOf(text) ?? replyTo?.topic
+    topic: topicOf(text) ?? replyTo?.topic,
+    writtenAt: clock.now()
   };
 }
 

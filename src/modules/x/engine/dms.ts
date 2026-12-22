@@ -1,22 +1,24 @@
 import { z } from 'zod';
-import { brain, BrainError } from '@/brain';
+import { brain } from '@/brain';
 import { bus } from '@/kernel/bus';
-import { clock, MINUTE, SECOND } from '@/kernel/clock';
+import { clock, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { chaos, clamp } from '@/kernel/rng';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { converse, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { dismissNotifications, notify } from '@/world/comms';
 import { accountById, accountOfActor, actorOfAccount, meet, playerLine } from './accounts';
+import { onClaudeTask } from './claude-task';
 import { castLine, personOf } from './population';
 import { postLine, postsBy, storedPost } from './posts';
 import { chanceOfRead } from './dm-rules';
 import { buzz } from './reputation';
-import { dms, isMine, relationsOf, xSettings } from './state';
+import { dms, isMine, isSilenced, relationsOf, xSettings } from './state';
 import type { TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { XConversation, XMessage } from '@/contracts/social';
+import type { Task, TaskMap } from '@/kernel/scheduler';
 import type { ActResult, OutgoingMessage } from './types';
 
 declare module '@/kernel/scheduler' {
@@ -160,7 +162,39 @@ const lineOf = (message: XMessage, conversation: XConversation): TranscriptLine 
   };
 };
 
+/** What people have decided to write in a chat but have not sent yet. */
+const unsentIn = (id: Id): Task<TaskMap['x.dm.deliver']>[] =>
+  pendingTasks('x.dm.deliver')
+    .filter(({ payload }) => payload.conversationId === id && payload.text)
+    .sort((a, b) => a.at - b.at);
+
+/** Whoever is written to again before they answered thinks again: the new answer takes the place of the old one. */
+function holdBack(id: Id, unsent = unsentIn(id)): { firstAt: Ms; putBack: () => void } {
+  const typing = pendingTasks('x.dm.typing').filter(({ payload }) => payload.conversationId === id);
+  for (const task of [...unsent, ...typing]) cancelTask(task.id);
+  dms.set((s) => void delete s.conversations[id]?.typingId);
+  return {
+    firstAt: unsent[0]?.at ?? Number.POSITIVE_INFINITY,
+    putBack: () => {
+      for (const { payload, at } of unsent) schedule('x.dm.deliver', payload, { at });
+      for (const { payload, at } of typing) schedule('x.dm.typing', payload, { at });
+    }
+  };
+}
+
+const thinking = new Set<Id>();
+
 async function answer(id: Id, at: Ms): Promise<void | { retryIn: Ms }> {
+  if (thinking.has(id)) return { retryIn: 5 * SECOND };
+  thinking.add(id);
+  try {
+    await decideAnswer(id, at);
+  } finally {
+    thinking.delete(id);
+  }
+}
+
+async function decideAnswer(id: Id, at: Ms): Promise<void> {
   const conversation = conversationOf(id);
   const history = messagesOf(id);
   const last = history.at(-1);
@@ -184,24 +218,30 @@ async function answer(id: Id, at: Ms): Promise<void | { retryIn: Ms }> {
     playerVerified: author.verified !== 'none',
     buzz: buzz()
   });
+  const unsent = unsentIn(id);
   // It stays an unopened request, the way most messages to famous accounts do.
-  if (!chaos.chance(chance)) return;
+  if (!unsent.length && !chaos.chance(chance)) return;
 
   const recent = postsBy(author.id).slice(0, 3);
+  const draft = unsent.length
+    ? ` You were about to send this and have not yet: ${unsent.map(({ payload }) => `"${payload.text}"`).join(' / ')}. What you answer now is sent in its place.`
+    : '';
+  const { firstAt, putBack } = holdBack(id, unsent);
   let reply: Awaited<ReturnType<typeof converse>>;
   try {
     reply = await converse({
       actorId: actor.id,
       channel: 'x_dm',
       transcript: history.map((m) => lineOf(m, conversation)),
-      situation: `${accepted ? 'You two have written before.' : 'This is a message request from someone you have never written with.'} Their X profile: ${playerLine(author)}.${recent.length ? ` Their latest posts: ${recent.map((p) => `"${p.text.replace(/\s+/g, ' ').slice(0, 120)}"`).join(' / ')}` : ''}`
+      situation: `${accepted ? 'You two have written before.' : 'This is a message request from someone you have never written with.'} Their X profile: ${playerLine(author)}.${recent.length ? ` Their latest posts: ${recent.map((p) => `"${p.text.replace(/\s+/g, ' ').slice(0, 120)}"`).join(' / ')}` : ''}${draft}`
     });
   } catch (error) {
-    if (error instanceof BrainError) return { retryIn: 10 * MINUTE };
+    putBack();
     throw error;
   }
+  if (!reply.messages.length && reply.decision !== 'block') putBack();
   const now = Math.max(at, clock.now());
-  const delay = Math.max(8 * SECOND, reply.delayMs);
+  const delay = Math.max(8 * SECOND, Math.min(reply.delayMs, firstAt - now));
   schedule('x.dm.seen', { conversationId: id }, { at: now + delay * chaos.float(0.3, 0.8) });
   if (reply.reaction)
     schedule(
@@ -227,11 +267,7 @@ function deliver(id: Id, fromId: Id, messages: string[], start: Ms): void {
 const GROUP_SYSTEM = `You write what the members of a group chat on X answer to the latest messages. Everyone is themselves. Often one or two people answer, sometimes nobody; they talk to each other too. Short, casual, chat rhythm.
 seconds: 5 to 3600, how long after the last message each one is sent, increasing.`;
 
-async function answerInGroup(
-  conversation: XConversation,
-  history: XMessage[],
-  at: Ms
-): Promise<void | { retryIn: Ms }> {
+async function answerInGroup(conversation: XConversation, history: XMessage[], at: Ms): Promise<void> {
   const people = new Map(
     others(conversation).flatMap((id) => {
       const account = accountById(id);
@@ -251,6 +287,8 @@ async function answerInGroup(
       )
       .describe('0 to 4 messages')
   });
+  const unsent = unsentIn(conversation.id);
+  const { putBack } = holdBack(conversation.id, unsent);
   let reply: z.infer<typeof Chat>;
   try {
     reply = await brain.json({
@@ -261,14 +299,17 @@ async function answerInGroup(
         .slice(-25)
         .map((m) => lineOf(m, conversation))
         .map((line) => `${line.from === 'player' ? `${line.name} [THE PLAYER]` : line.name}: ${line.text}`)
-        .join('\n')}\n</chat>`,
+        .join(
+          '\n'
+        )}\n</chat>${unsent.length ? `\n<being_typed>\nNot sent yet; what you write is sent in its place.\n${unsent.map(({ payload }) => `${accountById(payload.fromId)?.name}: ${payload.text}`).join('\n')}\n</being_typed>` : ''}`,
       schema: Chat,
       maxTokens: 2500
     });
   } catch (error) {
-    if (error instanceof BrainError) return { retryIn: 10 * MINUTE };
+    putBack();
     throw error;
   }
+  if (!reply.messages.length) putBack();
   const now = Math.max(at, clock.now());
   schedule('x.dm.seen', { conversationId: conversation.id }, { at: now + 4 * SECOND });
   let when = now;
@@ -287,7 +328,7 @@ function writeToPlayer(accountId: Id, actorId: Id, text: string, at: Ms): void {
   const player = accountById(accountId);
   if (!actor || !player || xSettings.get().dmsFrom === 'nobody') return;
   const account = accountOfActor(actor);
-  if (xSettings.get().dmsFrom === 'verified' && account.verified === 'none') return;
+  if (isSilenced(account) || (xSettings.get().dmsFrom === 'verified' && account.verified === 'none')) return;
   const conversation =
     conversationOf(conversationId(accountId, account.id)) ?? startConversation(accountId, account.id);
   if (!messagesOf(conversation.id).length)
@@ -364,7 +405,7 @@ function announce(conversation: XConversation, fromId: Id, body: string, at: Ms)
 
 export const startDms = (): Unsubscribe[] => [
   bus.on('x.stranger', ({ accountId, actorId, text, at }) => writeToPlayer(accountId, actorId, text, at)),
-  onTask('x.dm.answer', ({ conversationId: id }, task) => answer(id, task.at)),
+  onClaudeTask('x.dm.answer', ({ conversationId: id }, at) => answer(id, at)),
   onTask('x.dm.seen', ({ conversationId: id }, task) =>
     dms.set((s) => {
       for (const m of s.messages)

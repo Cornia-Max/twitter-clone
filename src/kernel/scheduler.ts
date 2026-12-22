@@ -1,4 +1,4 @@
-import { clock } from './clock';
+import { clock, MINUTE } from './clock';
 import { newId } from './ids';
 import { createSlice } from './slice';
 import type { Id, Ms } from '@/contracts/common';
@@ -19,9 +19,15 @@ export interface Task<P = unknown> {
   /** When it is due. After an absence handlers run late: stamp what they create with `task.at`, not `clock.now()`. */
   at: Ms;
   key?: string;
+  /** How often it was started without coming to an end. */
+  starts?: number;
 }
 
-/** Return `{ retryIn }` to run the same task again later (e.g. Claude is out of budget). */
+/**
+ * Return `{ retryIn }` to run the same task again later (e.g. Claude is out of budget). A task stays saved until its
+ * handler has finished: when the page is closed in the middle, or the handler throws, it starts again from the top. So
+ * look at the state of things first, and change it in one go after the last `await`.
+ */
 export type TaskHandler<P> = (
   payload: P,
   task: Task<P>
@@ -29,8 +35,12 @@ export type TaskHandler<P> = (
 
 const slice = createSlice('scheduler', () => ({ tasks: {} as Record<Id, Task> }));
 const handlers = new Map<string, TaskHandler<never>>();
+/** Started in this page and not finished. They are still saved, but for everybody else they no longer wait. */
+const running = new Set<Id>();
+/** A task that never gets to its end is given up, or it would come back at every start for ever. */
+const MAX_STARTS = 4;
 
-/** `key` makes a task unique: scheduling the same key again replaces the earlier one. */
+/** `key` makes a task unique: scheduling the same key again replaces the one that is still waiting. */
 export function schedule<K extends keyof TaskMap>(
   type: K,
   payload: TaskMap[K],
@@ -40,7 +50,8 @@ export function schedule<K extends keyof TaskMap>(
   const at = when.at ?? clock.now() + (when.in ?? 0);
   slice.set((draft) => {
     if (when.key)
-      for (const task of Object.values(draft.tasks)) if (task.key === when.key) delete draft.tasks[task.id];
+      for (const task of Object.values(draft.tasks))
+        if (task.key === when.key && !running.has(task.id)) delete draft.tasks[task.id];
     draft.tasks[id] = { id, type: type as string, payload, at, key: when.key };
   });
   return id;
@@ -59,33 +70,53 @@ export function onTask<K extends keyof TaskMap>(type: K, handler: TaskHandler<Ta
 }
 
 export function pendingTasks<K extends keyof TaskMap>(type: K): Task<TaskMap[K]>[] {
-  return Object.values(slice.get().tasks).filter((task) => task.type === type) as Task<TaskMap[K]>[];
+  return Object.values(slice.get().tasks).filter(
+    (task) => task.type === type && !running.has(task.id)
+  ) as Task<TaskMap[K]>[];
+}
+
+async function run(task: Task): Promise<void> {
+  let again: Ms | null = null;
+  let starts = 0;
+  try {
+    const outcome = await (handlers.get(task.type) as TaskHandler<unknown>)(task.payload, task);
+    if (outcome && 'retryIn' in outcome) again = outcome.retryIn;
+  } catch (error) {
+    console.error(`[scheduler] ${task.type} failed`, error);
+    starts = task.starts ?? 1;
+    if (starts < MAX_STARTS) again = MINUTE * 5 ** (starts - 1);
+  }
+  running.delete(task.id);
+  slice.set((draft) => {
+    // Cancelled in the meantime.
+    if (!draft.tasks[task.id]) return;
+    if (again === null) delete draft.tasks[task.id];
+    else draft.tasks[task.id] = { ...task, at: clock.now() + again, starts };
+  });
 }
 
 /** Called by the world loop. Runs due tasks oldest first; a burst after a long absence is spread over several beats. */
 export function runDueTasks(now: Ms, limit = 40): number {
   const due = Object.values(slice.get().tasks)
-    .filter((task) => task.at <= now && handlers.has(task.type))
+    .filter((task) => task.at <= now && handlers.has(task.type) && !running.has(task.id))
     .sort((a, b) => a.at - b.at)
     .slice(0, limit);
   if (!due.length) return 0;
 
+  const started: Task[] = [];
   slice.set((draft) => {
-    for (const { id } of due) delete draft.tasks[id];
-  });
-
-  for (const task of due)
-    void (async () => {
-      try {
-        const outcome = await (handlers.get(task.type) as TaskHandler<unknown>)(task.payload, task);
-        if (outcome && 'retryIn' in outcome)
-          slice.set((draft) => {
-            draft.tasks[task.id] = { ...task, at: clock.now() + outcome.retryIn };
-          });
-      } catch (error) {
-        console.error(`[scheduler] ${task.type} failed`, error);
+    for (const task of due) {
+      const starts = (task.starts ?? 0) + 1;
+      if (starts > MAX_STARTS) {
+        console.error(`[scheduler] gave up on ${task.type}, it never finished`);
+        delete draft.tasks[task.id];
+        continue;
       }
-    })();
-
+      started.push({ ...task, starts });
+      draft.tasks[task.id].starts = starts;
+    }
+  });
+  for (const task of started) running.add(task.id);
+  for (const task of started) void run(task);
   return due.length;
 }

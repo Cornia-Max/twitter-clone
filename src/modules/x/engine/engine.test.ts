@@ -1,12 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
-import { fastForward } from '@/kernel/world';
-import { accountsState } from '@/world/accounts-state';
-import { createAccount } from '@/world/accounts';
-import { actors, getActor } from '@/world/actors';
+import { getActor } from '@/world/actors';
 import { money, openAccount } from '@/world/money';
-import { secrets } from '@/world/settings';
 import * as brainApi from '@/brain';
 import { mirror } from '@/mirror';
 import { accountById, accountOfActor, checkHandle, kindOfProfile, me, saveProfile } from './accounts';
@@ -24,25 +19,11 @@ import { block, boost, createPost, like, postLength, report, repost, vote, XErro
 import { matches, parseQuery } from './query';
 import { rankFeed } from './ranking';
 import { buzzOf, sentimentOf } from './reputation';
-import { startX } from './start';
-import {
-  accounts,
-  actions,
-  dms,
-  drafts,
-  feeds,
-  life,
-  moderation,
-  posts,
-  prunePosts,
-  relations,
-  session,
-  xNotifications
-} from './state';
+import { dms, life, moderation, posts, prunePosts, session, xNotifications } from './state';
 import { sendMessage } from './dms';
+import { closeTestWorld, handlesIn, openTestWorld, pass, profile, verdict, world } from './test-world';
 import { enliven } from './threads';
-import type { Id, Unsubscribe } from '@/contracts/common';
-import type { MirrorXProfile } from '@/contracts/mirror';
+import type { Id } from '@/contracts/common';
 import type { XNotification } from '@/contracts/social';
 import type { Candidate } from './ranking';
 import type { ModerationCase, Wave } from './types';
@@ -292,91 +273,9 @@ describe('reputation', () => {
 
 /* ------------------------------------------------- the whole network ------------------------------------------------ */
 
-type Answer = (request: { task: string; prompt: string }) => unknown;
-let answer: Answer;
-let stops: Unsubscribe[] = [];
-
-const handlesIn = (prompt: string): string[] =>
-  [...prompt.matchAll(/^@(\w+): .*into /gm)].map(([, handle]) => handle);
-
-const verdict = (patch: object = {}): object => ({
-  quality: 6,
-  hook: 6,
-  controversy: 2,
-  usefulness: 2,
-  spam: 0,
-  mood: 3,
-  rule: 'none',
-  severity: 0,
-  misleading: false,
-  note: null,
-  replies: [],
-  likers: [],
-  followers: [],
-  unfollowers: [],
-  reporters: [],
-  dm: null,
-  pollShares: [],
-  ...patch
-});
-
-/** Lets promises of tasks settle, then keeps going so what they scheduled also runs. */
-async function pass(ms: number, steps = 6): Promise<void> {
-  for (let i = 0; i < steps; i++) {
-    await fastForward(ms / steps);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-}
-
-const profile = (patch: Partial<MirrorXProfile>): MirrorXProfile => ({
-  handle: 'NASA',
-  id: '1',
-  name: 'NASA',
-  bio: 'Exploring the universe',
-  avatarUrl: '',
-  followers: 90_000_000,
-  following: 100,
-  posts: 70_000,
-  joinedAt: 0,
-  verified: 'grey',
-  protected: false,
-  sourceUrl: 'https://x.com/NASA',
-  via: 'embed',
-  latest: [],
-  ...patch
-});
-
 describe('living network', () => {
-  beforeEach(async () => {
-    for (const slice of [
-      accounts,
-      actions,
-      dms,
-      drafts,
-      feeds,
-      life,
-      moderation,
-      posts,
-      relations,
-      xNotifications,
-      actors,
-      accountsState,
-      money
-    ])
-      slice.reset();
-    secrets.set((s) => void (s.anthropicKey = 'sk-ant-test'));
-    answer = () => verdict();
-    vi.spyOn(brainApi.brain, 'json').mockImplementation((async (request: { task: string; prompt: string }) =>
-      answer(request)) as typeof brainApi.brain.json);
-    stops = startX();
-    await createAccount({ service: 'x', displayName: 'Alex', username: 'alex_builds' });
-  });
-  afterEach(() => {
-    for (const stop of stops) stop();
-    bus.clear();
-    vi.restoreAllMocks();
-    clock.resetOffset();
-  });
+  beforeEach(() => openTestWorld());
+  afterEach(closeTestWorld);
 
   it('opens an account and refuses taken or malformed usernames', async () => {
     expect(me()).toMatchObject({ handle: 'alex_builds', followers: 0, posts: 0, provenance: 'player' });
@@ -404,7 +303,7 @@ describe('living network', () => {
   });
 
   it('answers a post over time: nested replies, notifications, numbers that survive an absence', async () => {
-    answer = ({ prompt }) => {
+    world.answer = ({ prompt }) => {
       const [a, b] = handlesIn(prompt);
       return verdict({
         quality: 9,
@@ -450,14 +349,14 @@ describe('living network', () => {
   });
 
   it('shows plain views while Claude is away and judges the post later', async () => {
-    answer = () => {
+    world.answer = () => {
       throw new brainApi.BrainError('budget', 'empty');
     };
     const post = createPost({ text: 'anyone here' });
     await pass(20 * MINUTE);
     expect(storedPost(post.id)?.judgedAt).toBeUndefined();
     expect(viewPost(storedPost(post.id)!).metrics.likes).toBe(0);
-    answer = () => verdict({ quality: 10, hook: 10 });
+    world.answer = () => verdict({ quality: 10, hook: 10 });
     await pass(3 * HOUR);
     expect(storedPost(post.id)?.judgedAt).toBeDefined();
   });
@@ -470,7 +369,7 @@ describe('living network', () => {
   });
 
   it('removes abuse, locks repeat offenders and lifts it on appeal', async () => {
-    answer = ({ task }) =>
+    world.answer = ({ task }) =>
       task === 'x.moderation'
         ? { verdicts: [{ case: 'case_1', rule: 'abuse', severity: 2, explanation: 'Targeted insult.' }] }
         : verdict({ quality: 1, hook: 1 });
@@ -489,7 +388,7 @@ describe('living network', () => {
     expect(postingBlock()).toMatchObject({ permanent: false });
     expect(() => createPost({ text: 'still here' })).toThrow(/locked/);
 
-    answer = () => ({ overturn: true });
+    world.answer = () => ({ overturn: true });
     const [latest] = casesAgainst();
     expect(appealCase(latest.id, 'It was a quote.').ok).toBe(true);
     expect(appealCase(latest.id, 'Again.').ok).toBe(false);
@@ -531,7 +430,7 @@ describe('living network', () => {
     });
     putPosts([post]);
     const asked = vi.fn();
-    answer = ({ prompt }) => {
+    world.answer = ({ prompt }) => {
       asked();
       const cast = handlesIn(prompt);
       return {
@@ -556,7 +455,7 @@ describe('living network', () => {
   it('delivers direct messages with receipts, and blocks end them', async () => {
     const actor = allPeople().find((p) => accountOfActor(p).dms === 'open' && p.reach < 300)!;
     const account = accountOfActor(actor);
-    answer = ({ task }) =>
+    world.answer = ({ task }) =>
       task === 'converse.x_dm'
         ? {
             decision: 'reply',
@@ -613,7 +512,7 @@ describe('living network', () => {
 
   it('talks about one event once, however often it is announced', async () => {
     const written = vi.fn();
-    answer = ({ task, prompt }) => {
+    world.answer = ({ task, prompt }) => {
       written(task);
       return {
         posts: handlesIn(prompt)

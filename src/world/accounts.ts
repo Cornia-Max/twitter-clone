@@ -4,7 +4,7 @@ import { newId } from '@/kernel/ids';
 import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { accountsState } from './accounts-state';
-import { deliverEmail, receiveSms } from './comms';
+import { deliverEmail, mailboxAt, receiveSms } from './comms';
 import { getPlayer } from './player';
 import type { Restriction, SimAccount } from '@/contracts/identity';
 import type { Id, Ms } from '@/contracts/common';
@@ -83,6 +83,11 @@ export function updateAccount(id: Id, patch: Partial<Omit<SimAccount, 'id' | 'se
   });
 }
 
+/** Changes the password, or gives a first one to an account made with "Continue with Google". */
+export async function setPassword(id: Id, password: string): Promise<void> {
+  updateAccount(id, { passwordHash: await hashPassword(password, id) });
+}
+
 /** Signs in with email, username or phone plus password. */
 export async function signIn(
   service: string,
@@ -97,7 +102,8 @@ export async function signIn(
       (digits.length >= 10 && a.phone?.replace(/\D/g, '').endsWith(digits.slice(-10)))
   );
   if (!account) return { ok: false, error: 'unknown' };
-  if (account.passwordHash && account.passwordHash !== (await hashPassword(password, account.id)))
+  // Made with "Continue with Google": there is no password that could be right.
+  if (account.passwordHash !== (await hashPassword(password, account.id)))
     return { ok: false, error: 'password' };
   switchAccount(account.id);
   return { ok: true, account };
@@ -136,6 +142,7 @@ export function restrictAccount(
   const verb = { limited: 'limited', suspended: 'suspended', banned: 'permanently closed' }[kind];
   deliverEmail({
     from: { name: label, email: contact ?? `no-reply@${account.service}.com` },
+    to: mailboxAt(account.email) ?? undefined,
     brand: account.service,
     subject: `Your ${label} account has been ${verb}`,
     text: [

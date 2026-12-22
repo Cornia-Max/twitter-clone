@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { brain } from '@/brain';
+import { brain, BrainError } from '@/brain';
 import { clock, DAY } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
 import { getActor, rememberActor } from '@/world/actors';
@@ -9,6 +9,7 @@ import { castLine } from './population';
 import { bystanderWave, postsBy, putPosts, writtenPost } from './posts';
 import { life, setBusy, setTrouble } from './state';
 import { lookup } from './sync';
+import type { Id, Ms } from '@/contracts/common';
 import type { StoredAccount } from './types';
 
 const PROFILE_SYSTEM = `You fill in the X profile of one ordinary, fictional person: the bio they wrote themselves and some of the things they posted lately.
@@ -24,6 +25,8 @@ const Profile = z.object({
 });
 
 const running = new Set<string>();
+/** When somebody's posts were last asked for, in this session. */
+const askedAt = new Map<Id, Ms>();
 
 /** Opening a profile: real ones are mirrored, regulars of this world get their bio and older posts written once. */
 export async function openProfile(handle: string): Promise<StoredAccount | null> {
@@ -40,7 +43,7 @@ export async function openProfile(handle: string): Promise<StoredAccount | null>
       if (!absent) setTrouble(key, 'This profile can’t be reached right now.');
       return null;
     }
-    if (account.provenance === 'fictional' && !account.fleshedOut) await fleshOut(account);
+    if (account.provenance === 'fictional' && isBlank(account)) await fleshOut(account);
     return account;
   } catch (error) {
     setTrouble(key, troubleText(error));
@@ -51,24 +54,35 @@ export async function openProfile(handle: string): Promise<StoredAccount | null>
   }
 }
 
+/** Never written, or everything written was cleared away since. */
+const isBlank = ({ id, fleshedOut }: StoredAccount): boolean =>
+  !fleshedOut || (!postsBy(id).length && clock.now() - (askedAt.get(id) ?? 0) > DAY);
+
 async function fleshOut(account: StoredAccount): Promise<void> {
   const actor = actorOfAccount(account);
   if (!actor) return;
   const known = postsBy(account.id).slice(0, 5);
-  const profile = await brain.json({
+  const settled = (): void => {
+    askedAt.set(account.id, clock.now());
+    patchAccount(account.id, (a) => void (a.fleshedOut = true));
+  };
+  const request = {
     task: 'x.profile',
     lane: 'live',
     system: PROFILE_SYSTEM,
     prompt: `Today is ${new Date(clock.now()).toDateString()}.\n<person>\n${castLine(actor, account.handle)}; name on X: ${account.name}\n</person>\n<already_posted>\n${known.map((p) => `- ${p.text}`).join('\n') || '-'}\n</already_posted>`,
     schema: Profile,
     maxTokens: 3000
+  } as const;
+  const profile = await brain.json(request).catch((error: unknown) => {
+    // The same question would be refused, and paid for, again.
+    if (error instanceof BrainError && error.problem === 'refused') settled();
+    throw error;
   });
+  settled();
   const now = clock.now();
   const bio = (account.bio || profile.bio).trim().slice(0, 160);
-  patchAccount(account.id, (a) => {
-    a.bio = bio;
-    a.fleshedOut = true;
-  });
+  patchAccount(account.id, (a) => void (a.bio = bio));
   if (getActor(actor.id)) rememberActor({ ...actor, bio });
   putPosts(
     profile.posts.slice(0, 10).map(({ text, daysAgo, appeal }) => {

@@ -4,7 +4,7 @@ import { openDocument } from './dom';
 import { MirrorError } from './guard';
 import { requestPage } from './http';
 import { resolveNewsLink } from './news';
-import { hostOf, httpsUrl, plain, toMs } from './text';
+import { hostOf, httpsUrl, plain, plainValue, toMs } from './text';
 import type { ArticleView } from '@/contracts/mirror';
 
 /* Reader view: the article itself, unaltered, without the site around it. */
@@ -43,7 +43,7 @@ export function sanitize(root: Element, base: string): void {
     }
     for (const { name, value } of [...element.attributes]) {
       if (!KEEP[tag]?.includes(name.toLowerCase())) element.removeAttribute(name);
-      else if (name === 'href' || name === 'src') {
+      else if (/^(href|src)$/i.test(name)) {
         const url = httpsUrl(value, base);
         if (url) element.setAttribute(name, url);
         else element.removeAttribute(name);
@@ -96,7 +96,7 @@ const imageKey = (url: string | undefined): string =>
     .split('?')[0]
     .split('/')
     .at(-1)!
-    .replace(/[-_]?\d+x\d+|\.\w+$/g, '')
+    .replace(/[-_]?\d{1,5}x\d{1,5}|\.\w{1,5}$/g, '')
     .toLowerCase();
 
 const escape = (text: string): string =>
@@ -119,7 +119,7 @@ export function readArticle(html: string, url: string): ArticleView | null {
         .querySelector(`meta[property="${name}"], meta[name="${name}"], meta[itemprop="${name}"]`)
         ?.getAttribute('content')
         ?.trim();
-      if (value) return plain(value);
+      if (value) return plainValue(value);
     }
     return undefined;
   };
@@ -179,7 +179,7 @@ export function readArticle(html: string, url: string): ArticleView | null {
   }
   if (text.length < 120) return null;
   const host = hostOf(url);
-  const bare = bareTitle(plain(metaTitle ?? parsed?.title ?? ''), [
+  const bare = bareTitle(plainValue(metaTitle ?? parsed?.title ?? '').slice(0, 1000), [
     site,
     parsed?.siteName ?? '',
     ...host.split('.')

@@ -213,6 +213,7 @@ const call = <T>(path: string, query: Record<string, string>, token: string): Pr
     redirects: 0
   });
 
+/** Throws when the posts are refused: a profile without them would claim that the account never posted. */
 export async function officialProfile(handle: string, token: string): Promise<MirrorXProfile | null> {
   const { data: user } = await call<{ data?: ApiUser }>(
     `/users/by/username/${encodeURIComponent(handle)}`,
@@ -222,9 +223,7 @@ export async function officialProfile(handle: string, token: string): Promise<Mi
   if (!user) return null;
   const posts = user.protected
     ? {}
-    : await call<ApiAnswer>(`/users/${user.id}/tweets`, { max_results: '20', ...POST_QUERY }, token).catch(
-        () => ({})
-      );
+    : await call<ApiAnswer>(`/users/${user.id}/tweets`, { max_results: '20', ...POST_QUERY }, token);
   return profileFromApi(user, postsFromApi(posts));
 }
 

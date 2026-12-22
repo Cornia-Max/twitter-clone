@@ -30,6 +30,8 @@ export interface RequestOptions {
   /** Refuse longer bodies instead of cutting them off. */
   strictSize?: boolean;
   redirects?: number;
+  /** Asked before every request including those a redirect leads to; throws to refuse it. */
+  permit?: (url: URL) => Promise<void>;
 }
 
 /** A company or container proxy from the environment, honoured when this Node version can (22.21+, 24.5+). */
@@ -173,6 +175,16 @@ export function decodeText(body: Buffer, contentType: string): string {
   }
 }
 
+/** `work`, or a timeout as soon as `signal` says so. The work itself goes on. */
+function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => reject(new MirrorError('timeout', 'Took too long to respond'));
+    if (signal.aborted) onAbort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
 export function createFetcher(transport: Transport = send, resolver?: Resolver) {
@@ -184,11 +196,12 @@ export function createFetcher(transport: Transport = send, resolver?: Resolver) 
     let hop = options;
     for (let left = redirects; ; left--) {
       let unknownName = false;
+      await options.permit?.(url);
       await takeTurn(url.hostname);
       try {
         // With a proxy the proxy resolves names; a name it knows and we do not is fine, a private one never is.
         if (!/^[\d.]+$|^\[/.test(url.hostname))
-          await resolvePublic(url.hostname, resolver).catch((error: MirrorError) => {
+          await unlessAborted(resolvePublic(url.hostname, resolver), signal).catch((error: MirrorError) => {
             if (!proxy || error.reason !== 'dns') throw error;
             unknownName = true;
           });

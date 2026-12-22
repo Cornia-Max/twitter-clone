@@ -1,0 +1,99 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { handler } from './handler';
+import { Provisional, ROUTES } from './routes';
+import { refusal, visitorOf } from './visitors';
+import type { NextApiRequest, NextApiResponse } from 'next';
+
+const requestFrom = (
+  address: string,
+  headers: Record<string, string> = {},
+  query: Record<string, string> = {}
+): NextApiRequest =>
+  ({ method: 'GET', headers, query, socket: { remoteAddress: address } }) as unknown as NextApiRequest;
+
+async function ask(name: string, query = {}, headers = {}, address = '10.0.0.1') {
+  const seen = { status: 0, body: '' as unknown, headers: {} as Record<string, string> };
+  const res = {
+    setHeader: (key: string, value: string) => void (seen.headers[key.toLowerCase()] = value),
+    status: (status: number) => ((seen.status = status), res),
+    send: (body: unknown) => void (seen.body = body),
+    json: (body: unknown) => void (seen.body = body)
+  };
+  const req = requestFrom(address, headers, { ...query });
+  req.query.path = name.split('/');
+  await handler(req, res as unknown as NextApiResponse);
+  return seen;
+}
+
+describe('visitors', () => {
+  it('believes the socket first and then the nearest proxy', () => {
+    expect(visitorOf(requestFrom('8.8.8.8', { 'x-forwarded-for': '1.1.1.1' }))).toBe('8.8.8.8');
+    expect(visitorOf(requestFrom('::ffff:127.0.0.1', { 'x-forwarded-for': '9.9.9.9, 1.1.1.1' }))).toBe(
+      '1.1.1.1'
+    );
+    expect(visitorOf(requestFrom('127.0.0.1', { 'x-forwarded-for': '192.168.1.9' }))).toBeUndefined();
+    expect(visitorOf(requestFrom('2606:4700:1:2:aaaa::1'))).toBe(
+      visitorOf(requestFrom('2606:4700:1:2:bbbb::9'))
+    );
+    expect(visitorOf(requestFrom('2606:4700::1'))).not.toBe(visitorOf(requestFrom('2606:4700:0:1::1')));
+    expect(visitorOf({ headers: {}, socket: undefined as never })).toBeUndefined();
+  });
+
+  it('gives everybody an allowance of their own that grows back', () => {
+    const now = 1_000_000;
+    const status = (address: string, at = now) => refusal(requestFrom(address), true, at)?.status;
+    for (let i = 0; i < 90; i++) expect(status('8.8.8.8')).toBeUndefined();
+    expect(status('8.8.8.8')).toBe(429);
+    expect(status('8.8.4.4')).toBeUndefined();
+    expect(refusal(requestFrom('8.8.8.8'), false, now)).toBeUndefined();
+    expect(status('8.8.8.8', now + 1000)).toBeUndefined();
+    for (let i = 0; i < 1000; i++) expect(status('127.0.0.1')).toBeUndefined();
+  });
+
+  it('wants to know on a public deployment that a browser asks for whole pages', () => {
+    const https = { 'x-forwarded-proto': 'https' };
+    const refused = (headers: Record<string, string>, document: boolean) =>
+      refusal(requestFrom('10.0.0.1', headers), document)?.error;
+    expect(refused(https, true)).toBe('cross-site');
+    expect(refused({ ...https, 'sec-fetch-site': 'same-origin' }, true)).toBeUndefined();
+    expect(refused(https, false)).toBeUndefined();
+    expect(refused({ 'sec-fetch-site': 'cross-site' }, false)).toBe('cross-site');
+    expect(refused({ 'x-forwarded-proto': 'http' }, true)).toBeUndefined();
+  });
+});
+
+describe('the door', () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it('refuses scripts the raw route and answers a page with a page', async () => {
+    const run = vi.spyOn(ROUTES.raw, 'run').mockResolvedValue({ body: 'x' });
+    const url = { url: 'https://example.com/' };
+    expect(await ask('raw', url, { 'x-forwarded-proto': 'https' })).toMatchObject({ status: 403 });
+    expect(run).not.toHaveBeenCalled();
+    expect(await ask('raw', url)).toMatchObject({ status: 200, body: '{"body":"x"}' });
+    for (let i = 0; i < 90; i++) await ask('raw', url, {}, '8.8.1.1');
+    expect(await ask('raw', url, {}, '8.8.1.1')).toMatchObject({
+      status: 429,
+      headers: { 'retry-after': '10' }
+    });
+    const page = await ask('page', url, {}, '8.8.1.1');
+    expect(page.headers['content-security-policy']).toContain('sandbox');
+    expect(page.body).toContain('HTTP ERROR 429');
+  });
+
+  it('marks an answer with a missing source as one to ask for again', async () => {
+    const run = vi
+      .spyOn(ROUTES['quotes/company'], 'run')
+      .mockResolvedValue(new Provisional({ symbol: 'NVDA' }));
+    for (let i = 0; i < 2; i++)
+      expect(await ask('quotes/company', { symbol: 'NVDA', name: 'Nvidia' })).toMatchObject({
+        status: 200,
+        body: '{"symbol":"NVDA"}',
+        headers: { 'x-mirror-stale': '1' }
+      });
+    expect(run).toHaveBeenCalledTimes(1);
+    vi.spyOn(ROUTES['quotes/company'], 'run').mockResolvedValue({ symbol: 'AMD' });
+    expect((await ask('quotes/company', { symbol: 'AMD' })).headers).not.toHaveProperty('x-mirror-stale');
+  });
+});

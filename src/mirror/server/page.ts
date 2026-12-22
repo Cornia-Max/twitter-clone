@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { openDocument } from './dom';
+import { absolute, absoluteCss } from './css';
+import { hasDoctype, lowerCaseAttributes, openDocument, tagsIn } from './dom';
+import { dressed } from './fonts';
 import { MirrorError } from './guard';
 import { requestPage } from './http';
 import { resolveNewsLink } from './news';
@@ -17,6 +19,8 @@ export interface PageInfo {
   themeColor?: string;
   hash?: string;
   error?: string;
+  /** An invented site: what is filled into its forms is handed to the embedder instead of being refused. */
+  forms?: boolean;
 }
 export interface PageSnapshot {
   html: string;
@@ -44,28 +48,7 @@ export const securityPolicy = (nonce: string): string =>
     'sandbox allow-scripts'
   ].join('; ');
 
-const absolute = (value: string, base: string): string | undefined => {
-  const trimmed = value.trim();
-  if (/^(data:image\/|#|about:blank)/i.test(trimmed)) return trimmed;
-  try {
-    const url = new URL(trimmed, base);
-    return /^https?:$/.test(url.protocol) ? url.href : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-/** Rewrites url(...) and @import in CSS and drops the two legacy ways of running code from a stylesheet. */
-export const absoluteCss = (css: string, base: string): string =>
-  css
-    .replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (whole, quote: string, target: string) =>
-      /^(data:|#)/i.test(target.trim()) ? whole : `url(${quote}${absolute(target, base) ?? ''}${quote})`
-    )
-    .replace(
-      /@import\s+(['"])([^'"]+)\1/gi,
-      (_, quote: string, target: string) => `@import ${quote}${absolute(target, base) ?? ''}${quote}`
-    )
-    .replace(/expression\s*\(|-moz-binding\s*:/gi, 'none(');
+export { absoluteCss };
 
 export const absoluteSrcset = (value: string, base: string): string =>
   value
@@ -107,21 +90,60 @@ function injected(info: PageInfo, nonce: string): string {
 
 /** Address a page forwards to with <meta http-equiv="refresh"> within a few seconds. */
 export function metaRefresh(html: string, base: string): string | undefined {
-  const tag = /<meta[^>]+http-equiv=["']?refresh["']?[^>]*>/i.exec(html.slice(0, 20_000))?.[0];
+  const { tag } =
+    tagsIn(html.slice(0, 20_000), /<meta\b/).find((meta) => /\bhttp-equiv=["']?refresh\b/i.test(meta.tag)) ??
+    {};
   const [, delay, target] =
     /content=["']?\s*(\d+)[^;,]*[;,]\s*(?:url\s*=\s*)?['"]?([^'">]+)/i.exec(decodeEntities(tag ?? '')) ?? [];
   const url = target && Number(delay) <= 5 ? absolute(target, base) : undefined;
   return url && url.split('#')[0] !== base.split('#')[0] ? url : undefined;
 }
 
+/**
+ * The English edition of a home page that came in another language. Sites that choose the language with a script offer it
+ * this way to everybody else.
+ */
+export function englishEdition(html: string, base: string): string | undefined {
+  const head = html.slice(0, 200_000);
+  const language = /\blang=["']?([\w-]+)/i.exec(tagsIn(head, /<html\b/)[0]?.tag ?? '')?.[1] ?? 'en';
+  if (/^en/i.test(language) || new URL(base).pathname.length > 1) return undefined;
+  for (const { tag } of tagsIn(head, /<link\b/)) {
+    const code = /\bhreflang=["']?([\w-]+)/i.exec(tag)?.[1] ?? '';
+    const target = /\bhref=["']?([^"'\s>]+)/i.exec(tag)?.[1];
+    const url = /^en/i.test(code) && target ? absolute(decodeEntities(target), base) : undefined;
+    if (url && url !== base && hostOf(url).endsWith(hostOf(base).replace(/^www\./, ''))) return url;
+  }
+  return undefined;
+}
+
+const SHADOW = 'mirror-shadow-root';
+/**
+ * No query finds what is inside a <template>. Most are inert and go; a declarative shadow root is as visible as the rest
+ * of the page, so its content waits in an ordinary element while the page is cleaned.
+ */
+function openTemplates(document: Document): void {
+  for (;;) {
+    const template = document.querySelector('template');
+    if (!template) return;
+    if (template.hasAttribute('shadowrootmode')) {
+      const holder = document.createElement(SHADOW);
+      for (const { name, value } of [...template.attributes]) holder.setAttribute(name, value);
+      holder.innerHTML = template.innerHTML;
+      lowerCaseAttributes(holder);
+      template.replaceWith(holder);
+    } else template.remove();
+  }
+}
+
 export function mirrorHtml(html: string, url: string, nonce: string): string {
   const document = openDocument(html);
+  openTemplates(document);
   const base = httpsUrl(document.querySelector('base[href]')?.getAttribute('href'), url) ?? url;
   const content = (selector: string): string | undefined =>
     document.querySelector(selector)?.getAttribute('content')?.trim() || undefined;
 
   const icon = document
-    .querySelector('link[rel~="icon"], link[rel="apple-touch-icon"]')
+    .querySelector('link[rel~="icon" i], link[rel="apple-touch-icon" i]')
     ?.getAttribute('href');
   const info: PageInfo = {
     url,
@@ -145,6 +167,7 @@ export function mirrorHtml(html: string, url: string, nonce: string): string {
       !/enable javascript|google-?tag|facebook\.com\/tr/i.test(inner)
     )
       holder.innerHTML = inner;
+    lowerCaseAttributes(holder);
     noscript.replaceWith(...holder.childNodes);
   }
   for (const element of [...document.querySelectorAll(REMOVED)]) element.remove();
@@ -164,7 +187,9 @@ export function mirrorHtml(html: string, url: string, nonce: string): string {
       const attribute = name.toLowerCase();
       if (
         attribute.startsWith('on') ||
-        ['srcdoc', 'ping', 'integrity', 'nonce', 'autofocus'].includes(attribute)
+        ['srcdoc', 'ping', 'integrity', 'nonce', 'autofocus'].includes(attribute) ||
+        // The frame has an opaque origin, so asking for a style sheet or picture this way always fails.
+        (attribute === 'crossorigin' && element.localName !== 'a')
       )
         element.removeAttribute(name);
       else if (URL_ATTRIBUTES.includes(attribute)) {
@@ -218,8 +243,10 @@ export function mirrorHtml(html: string, url: string, nonce: string): string {
   const extra = `<meta charset="utf-8"><meta name="referrer" content="no-referrer">${
     head.querySelector('meta[name="viewport"]') ? '' : '<meta name="viewport" content="width=device-width">'
   }${injected(info, nonce)}`;
-  const doctype = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype/i.test(html) ? '<!DOCTYPE html>' : '';
-  return doctype + markup.replace(/<head([^>]*)>/i, (tag) => tag + extra);
+  return (
+    (hasDoctype(html) ? '<!DOCTYPE html>' : '') +
+    markup.replaceAll(SHADOW, 'template').replace(/<head([^>]*)>/i, (tag) => tag + extra)
+  );
 }
 
 /** Pages that are an empty shell until their code runs have nothing to show here. */
@@ -319,6 +346,13 @@ export function errorPage(url: string, reason: string, theme?: string, preview =
   return { nonce, html: shell(body, { url, title: host, error: reason }, nonce, theme) };
 }
 
+/** Files the page asks the browser to load early: the typefaces of what is visible first. */
+const fontsAnnounced = (html: string, base: string): string[] =>
+  tagsIn(html, /<link\b/).flatMap(({ tag }) => {
+    const target = /\bas=["']?font\b/i.test(tag) && /\bhref=["']?([^"'\s>]+)/i.exec(tag)?.[1];
+    return (target && absolute(decodeEntities(target), base)) || [];
+  });
+
 /** What the page says about itself in its head, when there is nothing else. */
 function shellPreview(html: string, url: string): string {
   const document = openDocument(html);
@@ -352,7 +386,8 @@ export async function page(input: string, theme?: string): Promise<PageSnapshot 
       timeoutMs: 12_000
     });
     for (let hops = 0; hops < 2 && /html/.test(response.contentType); hops++) {
-      const next = metaRefresh(response.text(), response.url);
+      const next =
+        metaRefresh(response.text(), response.url) ?? englishEdition(response.text(), response.url);
       if (!next) break;
       response = await requestPage(next, { maxBytes: MAX_HTML, timeoutMs: 8000 });
     }
@@ -389,7 +424,8 @@ export async function page(input: string, theme?: string): Promise<PageSnapshot 
     if (FORBIDDEN.has(response.status) || (CHALLENGE.test(html.slice(0, 60_000)) && html.length < 60_000))
       return fail(url, 'forbidden');
     if (isShell(html)) return fail(url, 'needs-js', shellPreview(html, url));
-    return { nonce, html: mirrorHtml(html, url, nonce) };
+    const shown = mirrorHtml(html, url, nonce);
+    return { nonce, html: await dressed(shown, openDocument(shown), fontsAnnounced(html, url)) };
   } catch (error) {
     return fail(input, error instanceof MirrorError ? error.reason : 'unreachable');
   }
