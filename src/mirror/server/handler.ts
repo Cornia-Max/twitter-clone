@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { MirrorError } from './guard';
 import { Lru } from './limits';
 import { flatQuery, Provisional, ROUTES, statusOf } from './routes';
@@ -14,6 +16,19 @@ const running = new Map<string, Promise<Answer>>();
 const PROVISIONAL_MS = 5 * 60_000;
 
 const ICON_AGE = 30 * 86_400;
+
+const pack = promisify(gzip);
+/** From this size on, an answer is packed here. Hosts limit what a function may return to a few megabytes. */
+const LARGE = 500_000;
+
+async function sendText(req: NextApiRequest, res: NextApiResponse, text: string): Promise<void> {
+  res.status(200);
+  const packed = text.length > LARGE && /\bgzip\b/.test(`${req.headers['accept-encoding'] ?? ''}`);
+  if (!packed) return res.send(text);
+  res.setHeader('Content-Encoding', 'gzip');
+  res.appendHeader('Vary', 'Accept-Encoding');
+  res.send(await pack(text, { level: 5 }));
+}
 
 async function sendFavicon(query: Record<string, string>, res: NextApiResponse): Promise<void> {
   const { favicon, GLOBE } = await import('./domains');
@@ -34,6 +49,7 @@ async function sendFavicon(query: Record<string, string>, res: NextApiResponse):
 }
 
 async function sendPage(
+  req: NextApiRequest,
   query: Record<string, string>,
   res: NextApiResponse,
   problem?: string
@@ -49,7 +65,7 @@ async function sendPage(
     'Cache-Control',
     snapshot.error ? 'no-store' : 'public, max-age=60, s-maxage=600, stale-while-revalidate=3600'
   );
-  res.status(200).send(snapshot.html);
+  return sendText(req, res, snapshot.html);
 }
 
 /** The one door between the simulated world and the real one. Read-only, anonymous and cached. */
@@ -57,10 +73,10 @@ export async function handler(req: NextApiRequest, res: NextApiResponse): Promis
   const name = [req.query.path ?? []].flat().join('/');
   const query = flatQuery(req.query);
   const refused = refusal(req, name === 'page' || name === 'raw');
-  if (refused?.error === 'busy' && name === 'page') return sendPage(query, res, 'busy');
+  if (refused?.error === 'busy' && name === 'page') return sendPage(req, query, res, 'busy');
   if (refused) return turnAway(res, refused);
   if (name === 'favicon') return sendFavicon(query, res);
-  if (name === 'page') return sendPage(query, res);
+  if (name === 'page') return sendPage(req, query, res);
 
   const route = Object.hasOwn(ROUTES, name) ? ROUTES[name] : undefined;
   if (!route) return res.status(404).json({ error: 'unknown' });
@@ -72,7 +88,7 @@ export async function handler(req: NextApiRequest, res: NextApiResponse): Promis
   const owner = token ? createHash('sha256').update(token).digest('hex').slice(0, 24) : '';
   const key = `${name}|${owner}|${new URLSearchParams(normal)}`;
 
-  const reply = (body: string, stale: boolean): void => {
+  const reply = (body: string, stale: boolean): Promise<void> => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader(
       'Cache-Control',
@@ -84,7 +100,7 @@ export async function handler(req: NextApiRequest, res: NextApiResponse): Promis
     );
     if (route.personal) res.setHeader('Vary', 'x-mirror-x-token');
     if (stale) res.setHeader('X-Mirror-Stale', '1');
-    res.status(200).send(body);
+    return sendText(req, res, body);
   };
 
   const cached = route.uncached ? undefined : cache.get(key);
@@ -104,7 +120,7 @@ export async function handler(req: NextApiRequest, res: NextApiResponse): Promis
       void work.catch(() => undefined).finally(() => running.delete(key));
     }
     const answer = await work;
-    reply(answer.body, answer.provisional);
+    await reply(answer.body, answer.provisional);
   } catch (error) {
     const old = cache.stale(key);
     if (old) return reply(old.body, true);

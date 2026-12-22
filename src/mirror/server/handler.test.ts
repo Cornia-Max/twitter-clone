@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { gunzipSync } from 'node:zlib';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { handler } from './handler';
 import { Provisional, ROUTES } from './routes';
@@ -16,6 +17,10 @@ async function ask(name: string, query = {}, headers = {}, address = '10.0.0.1')
   const seen = { status: 0, body: '' as unknown, headers: {} as Record<string, string> };
   const res = {
     setHeader: (key: string, value: string) => void (seen.headers[key.toLowerCase()] = value),
+    appendHeader: (key: string, value: string) =>
+      void (seen.headers[key.toLowerCase()] = [seen.headers[key.toLowerCase()] ?? [], value]
+        .flat()
+        .join(', ')),
     status: (status: number) => ((seen.status = status), res),
     send: (body: unknown) => void (seen.body = body),
     json: (body: unknown) => void (seen.body = body)
@@ -80,6 +85,19 @@ describe('the door', () => {
     const page = await ask('page', url, {}, '8.8.1.1');
     expect(page.headers['content-security-policy']).toContain('sandbox');
     expect(page.body).toContain('HTTP ERROR 429');
+  });
+
+  it('packs what would be too large for the host', async () => {
+    const long = 'mirror '.repeat(120_000);
+    const run = vi.spyOn(ROUTES.trends, 'run').mockResolvedValue({ long } as never);
+    const packed = await ask('trends', { country: 'JM' }, { 'accept-encoding': 'gzip, br' });
+    expect(packed.headers['content-encoding']).toBe('gzip');
+    expect(packed.headers.vary).toContain('Accept-Encoding');
+    expect(JSON.parse(gunzipSync(packed.body as Buffer).toString())).toEqual({ long });
+    const plain = await ask('trends', { country: 'JM' });
+    expect(plain.headers['content-encoding']).toBeUndefined();
+    expect(JSON.parse(plain.body as string)).toEqual({ long });
+    run.mockRestore();
   });
 
   it('marks an answer with a missing source as one to ask for again', async () => {
