@@ -79,7 +79,7 @@ export const useCampaigns = (): Campaign[] => {
   const id = useMyId();
   return ads
     .use((s) => Object.values(s.items).filter((c) => c.accountId === id))
-    .sort((a, b) => b.createdAt - a.createdAt);
+    .toSorted((a, b) => b.createdAt - a.createdAt);
 };
 export const campaignOf = (id: Id): Campaign | undefined => ads.get().items[id];
 const patch = (id: Id, change: Partial<Campaign>): void =>

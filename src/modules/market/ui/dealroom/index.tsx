@@ -171,7 +171,7 @@ function List({
 }
 
 function Holdings({ navigate }: Pick<SurfaceProps, 'navigate'>): React.JSX.Element {
-  const all = useHoldings().sort((a, b) => b.costCents - a.costCents);
+  const all = useHoldings().toSorted((a, b) => b.costCents - a.costCents);
   const [open, setOpen] = useState('');
   return (
     <>

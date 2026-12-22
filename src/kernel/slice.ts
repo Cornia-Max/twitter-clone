@@ -184,12 +184,16 @@ export function createSlice<T extends object>(
     get: () => state,
     set: (recipe) => replace(produce(state, recipe as (draft: T) => T | void)),
     use<U>(selector?: (state: T) => U) {
-      const cache = useRef<{ value: unknown } | undefined>(undefined);
+      const cache = useRef<{ of: T; by: unknown; value: unknown } | undefined>(undefined);
       const read = (): unknown => {
+        const last = cache.current;
+        // React asks again right after drawing. The answer has to be the very same one, also when the selector builds
+        // new things inside what it returns: otherwise the screen would be drawn over and over until React gives up.
+        if (last && last.of === state && last.by === selector) return last.value;
         const value = selector ? selector(state) : state;
-        if (cache.current && shallowEqual(cache.current.value, value)) return cache.current.value;
-        cache.current = { value };
-        return value;
+        const same = last && shallowEqual(last.value, value);
+        cache.current = { of: state, by: selector, value: same ? last.value : value };
+        return cache.current.value;
       };
       return useSyncExternalStore(slice.subscribe, read, read) as T & U;
     },

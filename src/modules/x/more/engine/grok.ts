@@ -62,7 +62,7 @@ export const useGrokChats = (): GrokChat[] => {
   const id = useMyId();
   return grok
     .use((s) => Object.values(s.chats).filter((c) => c.accountId === id))
-    .sort((a, b) => b.at - a.at);
+    .toSorted((a, b) => b.at - a.at);
 };
 
 const WINDOW = 2 * HOUR;

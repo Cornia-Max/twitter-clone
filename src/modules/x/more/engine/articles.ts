@@ -20,7 +20,7 @@ export const useArticleDrafts = (): ArticleDraft[] => {
   const id = useMyId();
   return articleDrafts
     .use((s) => Object.values(s.items).filter((d) => d.accountId === id))
-    .sort((a, b) => b.savedAt - a.savedAt);
+    .toSorted((a, b) => b.savedAt - a.savedAt);
 };
 export function newArticle(): Id | null {
   const accountId = myId();

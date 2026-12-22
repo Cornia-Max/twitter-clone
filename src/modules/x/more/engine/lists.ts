@@ -24,7 +24,7 @@ export const useLists = (ownerId?: Id): XList[] => {
   const owner = ownerId ?? mine;
   return lists
     .use((s) => Object.values(s.items).filter((l) => l.ownerId === owner && (!l.private || owner === mine)))
-    .sort((a, b) => b.createdAt - a.createdAt);
+    .toSorted((a, b) => b.createdAt - a.createdAt);
 };
 export const listOf = (id: Id): XList | undefined => lists.get().items[id];
 
@@ -89,7 +89,7 @@ export const useFolders = (): Folder[] => {
   const id = useMyId();
   return folders
     .use((s) => Object.values(s.items).filter((f) => f.accountId === id))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .toSorted((a, b) => a.name.localeCompare(b.name));
 };
 export function createFolder(name: string): ActResult & { id?: Id } {
   const accountId = myId();

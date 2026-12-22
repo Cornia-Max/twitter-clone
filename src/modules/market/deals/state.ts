@@ -120,7 +120,7 @@ export const getPursuit = (id: Id | undefined): Pursuit | undefined =>
 export const usePursuit = (id: Id | undefined): Pursuit | undefined =>
   deals.use((s) => ({ p: id ? s.items[id] : undefined })).p;
 export const usePursuits = (): Pursuit[] =>
-  deals.use((s) => Object.values(s.items)).sort((a, b) => b.movedAt - a.movedAt);
+  deals.use((s) => Object.values(s.items)).toSorted((a, b) => b.movedAt - a.movedAt);
 export const pursuitOf = (companyId: Id): Pursuit | undefined =>
   Object.values(deals.get().items).find((p) => p.companyId === companyId && isRunning(p));
 export const lastWith = (companyId: Id): Pursuit | undefined =>
