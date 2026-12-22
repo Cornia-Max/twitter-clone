@@ -1,0 +1,64 @@
+@font-face {
+  font-family: 'shop-open-sans';
+  src: url('../../assets/open-sans.woff2') format('woff2');
+  font-weight: 300 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'shop-hind';
+  src: url('../../assets/hind-bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+.root {
+  font-family: 'Amazon Ember', 'shop-open-sans', Arial, sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 430;
+  letter-spacing: -0.012em;
+  color: #0f1111;
+  background: #fff;
+  color-scheme: light;
+  --prime: #0064f9;
+}
+.root input,
+.root textarea,
+.root select,
+.root button {
+  letter-spacing: inherit;
+}
+.display {
+  font-family: 'Amazon Ember Display', 'shop-hind', 'shop-open-sans', Arial, sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+}
+.link {
+  color: #2162a1;
+}
+.link:hover {
+  color: #c45500;
+  text-decoration: underline;
+}
+.shimmer {
+  background: linear-gradient(100deg, #f0f2f2 30%, #fafafa 50%, #f0f2f2 70%) 0 0 / 300% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -60% 0;
+  }
+}
+.row {
+  scrollbar-width: none;
+}
+.row::-webkit-scrollbar {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shimmer {
+    animation: none;
+  }
+}

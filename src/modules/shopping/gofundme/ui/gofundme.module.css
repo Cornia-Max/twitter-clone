@@ -1,0 +1,42 @@
+@font-face {
+  font-family: 'shop-figtree';
+  src: url('../../assets/figtree.woff2') format('woff2');
+  font-weight: 300 900;
+  font-display: swap;
+}
+.root {
+  font-family: 'GoFundMe Sans', 'shop-figtree', 'Trebuchet MS', sans-serif;
+  font-size: 16px;
+  line-height: 24px;
+  color: #232323;
+  background: #fff;
+  color-scheme: light;
+}
+.display {
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.shimmer {
+  background: linear-gradient(100deg, #f1f1f1 30%, #fafafa 50%, #f1f1f1 70%) 0 0 / 300% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -60% 0;
+  }
+}
+.row {
+  scrollbar-width: none;
+}
+.row::-webkit-scrollbar {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shimmer {
+    animation: none;
+  }
+}
