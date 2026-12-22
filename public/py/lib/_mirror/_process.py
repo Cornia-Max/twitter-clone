@@ -16,7 +16,16 @@ def command_line(args, shell=False):
         line = os.fsdecode(args)
         return line if shell else shlex.quote(line)
     words = [os.fsdecode(a) for a in args]
-    return words[0] if shell else shlex.join(words)
+    return words[0] if shell else shlex.join(_as_module(words))
+
+
+def _as_module(words):
+    """`python .../dist-packages/a/b.py`: installed packages are inside the interpreter, not on the disk the shell sees."""
+    from _mirror._finder import SITE
+    if len(words) > 1 and words[0] == sys.executable and words[1].startswith(SITE + '/') and words[1].endswith('.py'):
+        name = words[1][len(SITE) + 1:-3].removesuffix('/__main__').replace('/', '.')
+        return [words[0], '-m', name, *words[2:]]
+    return words
 
 
 def _start(line, cwd=None, env=None, stdin=None, terminal=None):

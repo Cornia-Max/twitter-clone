@@ -1,6 +1,7 @@
 import { bus } from '@/kernel/bus';
 import { closeAll, warmUp } from './pool';
 import { Session } from './session';
+import { startPythonStack } from './stack';
 import type { Unsubscribe } from '@/contracts/common';
 import type { RuntimeService } from '@/contracts/runtime';
 
@@ -15,5 +16,9 @@ const EAGER = /term|code|colab|jupyter|notebook|cursor/i;
 
 /** Listeners and warm-up. Called once at boot. */
 export function startPython(): Unsubscribe[] {
-  return [bus.on('os.appOpened', ({ appId }) => void (EAGER.test(appId) && warmUp())), closeAll];
+  return [
+    bus.on('os.appOpened', ({ appId }) => void (EAGER.test(appId) && warmUp())),
+    closeAll,
+    ...startPythonStack()
+  ];
 }

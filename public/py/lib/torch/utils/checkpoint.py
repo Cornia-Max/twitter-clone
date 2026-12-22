@@ -111,3 +111,14 @@ def checkpoint_sequential(functions, segments, input, use_reentrant=None, **kwar
             return x
         input = checkpoint(run, input, use_reentrant=use_reentrant)
     return input
+
+
+def get_device_states(*args):
+    """The random state of every GPU the inputs are on."""
+    found = sorted({t.device.index or 0 for t in tensors_in(args, []) if t.device.type == 'cuda'})
+    return found, [torch.cuda.get_rng_state(i) for i in found]
+
+
+def set_device_states(devices, states, *, device_type=None):
+    for device, state in zip(devices, states):
+        torch.cuda.set_rng_state(state, device)

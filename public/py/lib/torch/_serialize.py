@@ -13,10 +13,10 @@ import numpy as np
 
 from . import _sim
 from ._dtypes import ALL, CPU, as_device, bfloat16, device as device_type, float16
-from ._abstract import not_computed
 from ._tensor import HUGE, Recipe, Tensor, abstract, count, wrap
 
 DESCRIPTION = '.data/described.pkl'
+UNKNOWN = object()
 
 
 class _StorageType(type):
@@ -116,10 +116,9 @@ class _Pickler(pickle.Pickler):
 
     def locate(self, t):
         """(storage, offset, size, stride) of a tensor's memory."""
-        if t._abs and t._lz is None:
-            raise not_computed(t)
-        if t._abs and t._lz.array is None:
-            mark = id(t._lz)
+        if t._abs and (t._lz is None or t._lz.array is None):
+            # Values that were never computed are saved as that: whoever loads the file is told the same.
+            mark = id(t._lz or t)
             ref = self.roots.get(mark)
             if ref is None:
                 ref = self.roots[mark] = _Ref(t.dtype, str(len(self.storages)), str(t.device), t.numel())
@@ -225,6 +224,8 @@ class _Loaded:
     def tensor(self, offset, size, stride):
         if self.described is not None:
             t = abstract(size, self.dt, self.where)
+            if self.described is UNKNOWN:
+                return t
             t._lz = self.described
             t._abs = count(size) >= HUGE or tuple(size) != tuple(t._lz.shape)
             return t
@@ -374,7 +375,7 @@ def _read(z, move, only):
         if loaded is None:
             about = described.get(key)
             if about is not None:
-                about = _recipe_from(about['recipe'])
+                about = _recipe_from(about['recipe']) or UNKNOWN
             loaded = done[key] = _Loaded(dt, where, size, None if about is not None else z.read(f'{stem}data/{key}'), about)
             loaded.where = move(loaded)
         return loaded

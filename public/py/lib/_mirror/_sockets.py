@@ -649,6 +649,9 @@ def install():
     _socket_module.getfqdn = lambda name='': name or _socket_module.gethostname()
     _socket_module.has_ipv6 = False
     ssl.SSLContext.wrap_socket = _wrap
+    # This OpenSSL was built without a certificate store; the paths are the ones of the machine.
+    paths = ssl.DefaultVerifyPaths(None, None, 'SSL_CERT_FILE', '/usr/lib/ssl/cert.pem', 'SSL_CERT_DIR', '/usr/lib/ssl/certs')
+    ssl.get_default_verify_paths = lambda: paths
     import socketserver
     socketserver.BaseServer.serve_forever = _serve_forever
     socketserver.ThreadingMixIn.process_request = socketserver.BaseServer.process_request

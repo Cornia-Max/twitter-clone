@@ -30,10 +30,24 @@ _lock = {}
 _providers = {}
 _fetched = set()
 _refused = {}
+#: What the wheels loaded so far depend on: distribution -> version specifiers
+_required = {}
+#: The same by the library that needs it: distribution -> distributions
+_needs = {}
 
 
 def normalize(name):
     return re.sub(r'[-_.]+', '-', name).lower()
+
+
+#: The Hugging Face libraries are the real ones from PyPI; public/py/stack/_stack connects them to this world.
+_STACK = {'transformers', 'tokenizers', 'datasets', 'huggingface_hub', 'safetensors', 'accelerate', 'peft', 'trl', 'evaluate',
+          'bitsandbytes', 'lm_eval', 'sentence_transformers', 'unsloth', 'vllm', 'wandb', 'tensorboard', 'tensorboardX',
+          'gradio', 'diffusers', 'timm'}
+
+
+#: Imported by packages of the Pyodide distribution that do not declare them.
+_NEEDED = {'pandas', 'pyarrow', 'requests', 'packaging', 'typing-extensions', 'pyyaml', 'tqdm', 'regex', 'setuptools', 'six'}
 
 
 def set_packages(pip):
@@ -52,6 +66,17 @@ def program_path(first):
 
 def _installed(dist):
     return dist in _pip or any(other in _pip for other in _FAMILIES.get(dist, ()))
+
+
+def _asking_library():
+    """The distribution whose code is importing something."""
+    frame = sys._getframe(2)
+    while frame:
+        filename = frame.f_code.co_filename
+        if not filename.startswith('<frozen importlib') and '/_mirror/_finder' not in filename:
+            return normalize(filename.removeprefix(SITE + '/').partition('/')[0]) if filename.startswith(SITE) else None
+        frame = frame.f_back
+    return None
 
 
 def _asked_by_library():
@@ -78,6 +103,9 @@ class Gate(importlib.metadata.DistributionFinder):
         dist = _ALIASES.get(name) or _providers.get(name) or (normalize(name) if _own(name) else None)
         if dist and not _installed(dist) and not _asked_by_library():
             raise ModuleNotFoundError(f'No module named {name!r}', name=name)
+        if name in _STACK:
+            import _stack
+            _stack.install()  # Its finder takes the place behind this one, so it sees this very import.
         return None
 
     def find_distributions(self, context=importlib.metadata.DistributionFinder.Context()):
@@ -114,6 +142,11 @@ class Fetcher:
         pass
 
 
+def _optional(package):
+    """Libraries look for dozens of packages they could work with; only what the machine has is worth loading."""
+    return package not in _pip and package not in _required and package not in _NEEDED
+
+
 def _provide(name):
     if _own(name):
         if name in _fetched:
@@ -123,18 +156,23 @@ def _provide(name):
         return True
     package = _providers.get(name)
     if package:
-        if package in _fetched:
+        if package in _fetched or '_stack' in sys.modules and _optional(package) and _asked_by_library():
             return False
         load([package])
         return True
     dist = _ALIASES.get(name) or normalize(name)
     if name == 'ipywidgets' and _asked_by_library():
         return False  # Libraries look for it to draw progress bars, which _progress.py does here.
-    if dist in _pip:
+    if dist in _pip or dist in _required and _asked_by_library():
         return _wheel(dist)
-    # Import names that differ from the project's name: look into what was installed by hand, newest first.
     if _asked_by_library():
-        return False
+        # What a dependency brings along is known once that dependency is here.
+        for other in _needs.get(_asking_library(), ()):
+            if dist not in _required and other not in _lock and other not in _fetched and _wheel(other):
+                if importlib.machinery.PathFinder.find_spec(name, sys.path):
+                    return True
+        return dist in _required and dist not in _fetched and _wheel(dist)
+    # Import names that differ from the project's name: look into what was installed by hand, newest first.
     for other in reversed(_mirror.host().get('added', [])):
         other = normalize(other)
         if other not in _fetched and other not in _lock and not _own(other.replace('-', '_')) and _wheel(other):
@@ -188,6 +226,36 @@ def _to_js(value):
 def _unpack(data, where):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         archive.extractall(where)
+        _note_requirements(archive)
+
+
+def _note_requirements(archive):
+    """Libraries may import what they depend on even where the machine's package list leaves it out."""
+    name = next((n for n in archive.namelist() if n.endswith('.dist-info/METADATA')), None)
+    if not name:
+        return
+    needs = _needs.setdefault(normalize(name.partition('-')[0]), [])
+    for line in archive.read(name).decode('utf-8', 'replace').partition('\n\n')[0].splitlines():
+        found = re.match(r'Requires-Dist: ([\w.-]+)(?:\[[^\]]*\])?\s*\(?([^;)]*)\)?\s*(;.*)?$', line)
+        if found and not re.search(r'extra|== "emscripten"', found[3] or ''):
+            _required.setdefault(normalize(found[1]), found[2].strip())
+            needs.append(normalize(found[1]))
+
+
+def _fitting(info, specifiers):
+    """The newest release that satisfies what the library asked for; None when that is the newest of all."""
+    if '<' not in specifiers and '=' not in specifiers.replace('>=', ''):
+        return None
+    from packaging.specifiers import SpecifierSet
+    from packaging.version import InvalidVersion, Version
+    allowed, found = SpecifierSet(specifiers), []
+    for text, files in info['releases'].items():
+        try:
+            if files and Version(text) in allowed:
+                found.append(Version(text))
+        except InvalidVersion:
+            continue
+    return str(max(found)) if found else None
 
 
 def _wheel(dist):
@@ -197,23 +265,36 @@ def _wheel(dist):
         return False
     if dist in _refused:
         return False
-    version = _pip.get(dist, '')
+    version = _pip.get(dist, '').partition('+')[0]
+    # Libraries try things they can do without. Only what a program itself imports is worth a message.
+    quiet = '_stack' in sys.modules and _asked_by_library()
     _mirror_js.progress(f'Loading {dist}')
     try:
         path = f'{dist}/{version}/json' if version else f'{dist}/json'
         info = json.loads(_mirror_js.downloadBlocking(f'https://pypi.org/pypi/{path}').to_bytes())
+        older = '' if version else _fitting(info, _required.get(dist, ''))
+        if older and older != info['info']['version']:
+            info = json.loads(_mirror_js.downloadBlocking(f'https://pypi.org/pypi/{dist}/{older}/json').to_bytes())
         wheels = [f for f in info['urls'] if f['packagetype'] == 'bdist_wheel']
         fits = [f for f in wheels if re.search(r'-(py3|py2\.py3|py3\d*|cp3\d+)-none-any\.whl$', f['filename']) or
                 'cp314-pyemscripten_2026_0_wasm32' in f['filename']]
+        if not fits and dist in _STACK:
+            from _stack import wheels
+            if wheels.install(dist, info, SITE):
+                _fetched.add(dist)
+                importlib.invalidate_caches()
+                return True
         if not fits:
             _refused[dist] = True
-            print(f'[mirrorworld] {dist} {version} contains compiled code and cannot be imported in the browser.',
-                  file=sys.stderr)
+            if not quiet:
+                print(f'[mirrorworld] {dist} {version} contains compiled code and cannot be imported in the browser.',
+                      file=sys.stderr)
             return False
         _unpack(_mirror_js.downloadBlocking(fits[0]['url']).to_bytes(), SITE)
     except Exception as error:
         reason = 'pypi.org cannot be reached' if 'XMLHttpRequest' in str(error) else error
-        print(f'[mirrorworld] {dist} {version} could not be loaded: {reason}', file=sys.stderr)
+        if not quiet:
+            print(f'[mirrorworld] {dist} {version} could not be loaded: {reason}', file=sys.stderr)
         return False
     finally:
         _mirror_js.progress('')

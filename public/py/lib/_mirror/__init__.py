@@ -11,7 +11,7 @@ import json
 import signal
 
 try:
-    from _mirror_js import (call as _call, callBlocking as _call_blocking, emit as _emit, flush as _flush,
+    from _mirror_js import (buried as _buried, call as _call, callBlocking as _call_blocking, emit as _emit, flush as _flush,
                             jspi as _jspi, kernels, nap as _nap, napBlocking as _nap_blocking, push as push_files)
     from pyodide.ffi import can_run_sync, run_sync
 except ImportError:
@@ -34,7 +34,8 @@ def wait(function, *args):
 
 
 def can_wait():
-    return _jspi and can_run_sync()
+    """Not inside a callback from compiled code that reached Python through JavaScript: such a stack cannot be put aside."""
+    return _jspi and can_run_sync() and not _buried()
 
 
 class HostError(RuntimeError):

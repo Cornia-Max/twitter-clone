@@ -119,6 +119,16 @@ function nap(ms) {
     wakers.add(wake);
   });
 }
+/** Is there JavaScript between Python and whoever started it? Only a stack of WebAssembly alone can be put aside. */
+function buried() {
+  const { stackTraceLimit } = Error;
+  Error.stackTraceLimit = Infinity;
+  const frames = new Error().stack.split('\n').slice(1).map((line) => line.includes('wasm-function['));
+  Error.stackTraceLimit = stackTraceLimit;
+  const first = frames.indexOf(true);
+  const between = frames.indexOf(false, first);
+  return first >= 0 && between >= 0 && frames.includes(true, between);
+}
 let sleeper;
 function napBlocking(ms) {
   flushOutput();
@@ -178,6 +188,8 @@ let applying = 0;
 let lastPush = 0;
 /** Files bigger than this wait until the program closes them before they are copied to the disk. */
 const PATIENCE = 4e6;
+/** IndexedDB refuses values of 133 MB and more. Such a file lives as long as the interpreter. */
+const STORABLE = 128e6;
 
 const mark = (node) => {
   if (!applying) dirty.add(FS.getPath(node));
@@ -340,9 +352,16 @@ function pushFiles(all) {
     else if (FS.isFile(node.mode)) {
       if (!all && node.usedBytes > PATIENCE && open.has(node)) continue;
       remote.delete(path);
-      if (node.blob) entries.push({ path, type: 'file', blob: node.blob });
+      if ((node.blob?.size ?? node.usedBytes) > STORABLE) {
+        entries.push({ path, type: 'gone' });
+        // Caches are fetched again; anything else the program should know about.
+        const size = Math.round((node.blob?.size ?? node.usedBytes) / 1e6);
+        const text = `[mirrorworld] ${path} (${size} MB) is too large for this browser's storage: it is lost when this interpreter ends.\n`;
+        if (!path.includes('/.cache/')) emit({ kind: 'stderr', text });
+      } else if (node.blob) entries.push({ path, type: 'file', blob: node.blob });
       else {
-        const data = node.contents.slice(0, node.usedBytes);
+        // Compiled code writes signed bytes; everything outside expects unsigned ones.
+        const data = new Uint8Array(node.contents.slice(0, node.usedBytes).buffer);
         entries.push({ path, type: 'file', data });
         transfer.push(data.buffer);
       }
@@ -471,6 +490,7 @@ async function boot({ bridge }) {
   py.registerJsModule('_mirror_js', {
     call: resuming(call),
     callBlocking,
+    buried,
     nap: resuming(nap),
     napBlocking,
     jspi: useJspi,

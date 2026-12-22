@@ -47,6 +47,7 @@
    "torch/distributed/elastic/multiprocessing/__init__.py",
    "torch/distributed/elastic/multiprocessing/errors.py",
    "torch/distributed/fsdp/__init__.py",
+   "torch/distributed/run.py",
    "torch/distributions.py",
    "torch/fft.py",
    "torch/func.py",
@@ -101,6 +102,64 @@
    "torch/utils/data/sampler.py",
    "torch/utils/tensorboard.py",
    "torch/version.py"
+  ]
+ },
+ "stack": {
+  "_stack": [
+   "_stack/__init__.py",
+   "_stack/bnb.py",
+   "_stack/hf_datasets.py",
+   "_stack/hf_transformers.py",
+   "_stack/hub.py",
+   "_stack/net.py",
+   "_stack/operators.py",
+   "_stack/processes.py",
+   "_stack/summary_writer.py",
+   "_stack/torch_extra.py",
+   "_stack/unknown.py",
+   "_stack/weights.py",
+   "_stack/wheels.py"
+  ],
+  "psutil": [
+   "psutil.py"
+  ],
+  "tokenizers": [
+   "tokenizers/__init__.py",
+   "tokenizers/_encoding.py",
+   "tokenizers/_part.py",
+   "tokenizers/_strings.py",
+   "tokenizers/_text.py",
+   "tokenizers/_tokenizer.py",
+   "tokenizers/decoders.py",
+   "tokenizers/implementations.py",
+   "tokenizers/models.py",
+   "tokenizers/normalizers.py",
+   "tokenizers/pre_tokenizers.py",
+   "tokenizers/processors.py",
+   "tokenizers/trainers.py"
+  ],
+  "unsloth": [
+   "unsloth/__init__.py",
+   "unsloth/chat_templates.py",
+   "unsloth/models.py"
+  ],
+  "vllm": [
+   "vllm/__init__.py",
+   "vllm/entrypoints/__init__.py",
+   "vllm/entrypoints/llm.py",
+   "vllm/outputs.py",
+   "vllm/sampling_params.py"
+  ],
+  "wandb": [
+   "wandb/__init__.py",
+   "wandb/_data.py",
+   "wandb/_run.py",
+   "wandb/_settings.py",
+   "wandb/errors.py",
+   "wandb/sdk/__init__.py",
+   "wandb/sdk/lib/__init__.py",
+   "wandb/sdk/lib/config_util.py",
+   "wandb/util.py"
   ]
  }
 }

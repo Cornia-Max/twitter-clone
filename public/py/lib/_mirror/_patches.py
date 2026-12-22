@@ -7,7 +7,9 @@ import importlib
 import io
 import os
 import platform
+import shutil
 import signal
+import subprocess
 import sys
 import sysconfig
 import threading
@@ -264,8 +266,23 @@ def _cpus():
     return _mirror.machine().get('vcpus', 4)
 
 
+def disk_usage(path):
+    """The interpreter only knows its own memory; df knows the disks of the machine."""
+    os.stat(path)
+    try:
+        answer = subprocess.run(['df', os.path.abspath(path)], capture_output=True, text=True).stdout
+        total, used, free = (1024 * int(blocks) for blocks in answer.splitlines()[-1].split()[1:4])
+    except (OSError, ValueError, IndexError):
+        return _disk_of_interpreter(path)
+    return shutil._ntuple_diskusage(total, used, free)
+
+
+_disk_of_interpreter = shutil.disk_usage
+
+
 def install():
     time.sleep = sleep
+    shutil.disk_usage = disk_usage
     builtins.input = _input
     getpass.getpass = getpass.unix_getpass = _getpass
     getpass.getuser = lambda: os.environ.get('USER', 'root')

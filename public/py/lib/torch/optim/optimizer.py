@@ -119,7 +119,15 @@ class Optimizer:
                 if p._abs or g._abs:
                     if p not in self.state and moments:
                         self.state[p] = self._abstract_state(p, moments)
-                    p._lz = None
+                    state = self.state.get(p, {})
+                    if 'step' in state:
+                        state['step'] += 1
+                    # No number that was there before may pass for the result of this step.
+                    for t in (p, *(state[name] for name in state if name != 'step')):
+                        if isinstance(t, Tensor):
+                            if not t._abs:
+                                t._forget()
+                            t._abs, t._lz = True, None
                     gpu = _sim.on(p.device)
                     gpus[id(gpu)] = (gpu, gpus.get(id(gpu), (gpu, 0))[1] + p.nbytes)
                     continue

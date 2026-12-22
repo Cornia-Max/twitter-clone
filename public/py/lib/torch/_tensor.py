@@ -134,7 +134,10 @@ class Tensor(metaclass=_TensorMeta):
     def __getattr__(self, name):
         if name == '_a':
             if self._abs:
-                return np.ndarray(self._s, self.dtype.np, _zeros, 0, (0,) * len(self._s))
+                try:
+                    return np.ndarray(self._s, self.dtype.np, _zeros, 0, (0,) * len(self._s))
+                except ValueError:  # Over 2 GB, which is as far as this processor counts. The shape is what matters.
+                    return np.ndarray(self._s, np.int8, _zeros, 0, (0,) * len(self._s))
             if self._lz is not None:
                 self._a = array = self._lz.fill()
                 return array
@@ -494,7 +497,7 @@ class Tensor(metaclass=_TensorMeta):
                                'a leaf Variable that requires grad is being used in an in-place operation.')
         if self._abs or new._abs:
             if not self._abs:
-                self.__dict__.pop('_a', None)
+                self._forget()
             self._abs, self._lz = True, None
             if G.grad:
                 self._fn, self._oi = new._fn, new._oi
@@ -515,6 +518,14 @@ class Tensor(metaclass=_TensorMeta):
             return self
         self._rebase(new._a, new)
         return self
+
+    def _forget(self):
+        """Something that was never computed is written here: what this is a part of is not known any more either."""
+        self.__dict__.pop('_a', None)
+        if self._vw is not None and not self._vw[0]._abs:
+            base = self._vw[0]
+            base.__dict__.pop('_a', None)
+            base._abs, base._lz = True, None
 
     def _rebase(self, array, source):
         if self._fn is None and not np.may_share_memory(self._a, array):
@@ -539,7 +550,7 @@ class Tensor(metaclass=_TensorMeta):
         if not G.grad and (src._abs or self._abs):
             # Loading a checkpoint into a model: the parameter becomes what the checkpoint holds.
             if src._abs:
-                self.__dict__.pop('_a', None)
+                self._forget()
                 self._lz, self._abs = src._lz, True
             else:
                 self._abs, self._lz, self._a = False, None, np.array(np.broadcast_to(src._a, self._s), self.dtype.np)

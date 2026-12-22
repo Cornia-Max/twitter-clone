@@ -277,8 +277,9 @@ def step_cost(module, args):
             size = m.kernel_size if isinstance(m.kernel_size, tuple) else (m.kernel_size,) * (len(spatial or [0, 0]))
             pixels = max(1, pixels / count(size))
         elif isinstance(m, nn.Linear):
-            flops += m.weight.numel() * positions
-            kept += m.weight._s[0] * positions
+            flops += m.in_features * m.out_features * positions  # The weight itself may be packed by a quantizer.
+            # The scores of a vocabulary are kept three times: as they are, as probabilities and as their gradient.
+            kept += m.out_features * positions * (3 if m.out_features > 8192 else 1)
         elif isinstance(m, nn.RNNBase):
             flops += sum(p.numel() for p in m.parameters()) * positions * (1 if whole or len(shape) == 3 else sequence)
             kept += m.hidden_size * m.num_layers * 6 * positions
@@ -312,15 +313,23 @@ def enter(module, args, kwargs):
     return known[1]
 
 
+def elements(p):
+    """How many weights a parameter holds; quantizers pack several into one element."""
+    state = p.__dict__.get('quant_state')
+    return p.numel() if state is None else count(state.shape)
+
+
 def decide(module, inputs):
     params = list(module.parameters())
     if not params or params[0].device.type == 'meta':
         return False
-    total = sum(p.numel() for p in params)
+    total = sum(map(elements, params))
     training = G.grad and any(p._rg for p in params)
     flops, kept = step_cost(module, inputs)
-    # Weights, gradients and two moments when training.
-    memory = total * (16 if training else 4) + (kept if training else 0)
+    # Weights, and for those that are trained a gradient and two moments.
+    memory = sum(p.numel() * p.dtype.np.itemsize for p in params)
+    if training:
+        memory += 12 * sum(p.numel() for p in params if p._rg) + kept
     seconds = flops / rate() * (1 if training else 0.35)
     big = FORCE[0] if FORCE[0] is not None else memory > REAL_BYTES or seconds > REAL_SECONDS
     was = any(p._abs for p in params)
