@@ -56,6 +56,9 @@ export interface Actor {
     familiarity: number;
     lastContactAt?: Ms;
     blockedPlayer?: boolean;
+    /** Wasted time and bad behaviour, as of `strikesAt`; fades. Read it with `strikesOf(actor)`. */
+    strikes?: number;
+    strikesAt?: Ms;
     notes: MemoryNote[];
   };
 }
@@ -72,7 +75,36 @@ export type Channel =
   | 'interview'
   | 'support_chat'
   | 'hf_discussion'
-  | 'github_issue';
+  | 'github_issue'
+  | 'in_person';
+
+/** How the player came across, as the other side saw it. Everything but 'fine' costs patience. */
+export type Conduct = 'fine' | 'pointless' | 'pushy' | 'abusive' | 'threatening' | 'fraudulent';
+
+export interface AbilityArgs {
+  amount?: number;
+  text?: string;
+}
+
+/**
+ * Something the other side can really do for (or to) the player: raise a limit, issue a credit, offer a contract, close an
+ * account. Code carries it out, so what they say and what happens never differ.
+ */
+export interface Ability {
+  id: string;
+  /** For the model: what it does, when they would do it, what `amount` and `text` mean and which values are possible now. */
+  what: string;
+  /** True, or why it cannot be done. Asked before anything is promised. */
+  allow?: (args: AbilityArgs) => true | string;
+  /** Does it. Returns one factual sentence about the result. */
+  run: (args: AbilityArgs) => string | Promise<string>;
+}
+
+/** Plain data, so it can wait in a scheduled task until the answer arrives. */
+export interface PlannedAction {
+  abilityId: string;
+  args: AbilityArgs;
+}
 
 export interface TranscriptLine {
   from: 'player' | 'actor' | 'other';
@@ -89,6 +121,8 @@ export interface ConverseRequest {
   situation?: string;
   /** Force an answer (support chats, interviews, employees on shift). Default false: silence is a valid choice. */
   mustReply?: boolean;
+  /** What they can really do in this conversation. For companies use `askDesk` from src/world/desks.ts. */
+  abilities?: Ability[];
 }
 
 export interface ConverseResult {
@@ -98,4 +132,7 @@ export interface ConverseResult {
   messages: string[];
   /** Optional emoji reaction to the player's last message. */
   reaction?: string;
+  conduct?: Conduct;
+  /** Decided but not done yet: run them when the messages arrive. */
+  actions?: PlannedAction[];
 }

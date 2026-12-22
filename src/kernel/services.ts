@@ -9,6 +9,7 @@ import type { BillingService } from '@/contracts/billing';
 import type { ComputeService } from '@/contracts/compute';
 import type { HubService } from '@/contracts/hub';
 import type { InferenceService, MlService } from '@/contracts/ml';
+import type { OutsideService } from '@/contracts/outside';
 import type { PressService } from '@/contracts/press';
 import type { RaceService } from '@/contracts/race';
 import type { RuntimeService } from '@/contracts/runtime';
@@ -32,6 +33,7 @@ export interface Services {
   workforce: WorkforceService;
   calls: CallsService;
   calendar: CalendarService;
+  outside: OutsideService;
   /** Component that runs one of the player's deployed sites; the simulated Chrome renders it. */
   deploymentView: ComponentType<DeploymentViewProps>;
 }

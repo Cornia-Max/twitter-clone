@@ -17,6 +17,15 @@ export interface Player {
   setupComplete: boolean;
 }
 
+/** limited: works, with less. suspended: locked, can be appealed. banned: closed for good. */
+export interface Restriction {
+  kind: 'limited' | 'suspended' | 'banned';
+  /** One sentence, as the service words it to the player. */
+  reason: string;
+  since: Ms;
+  until?: Ms;
+}
+
 /** One login on one simulated service. */
 export interface SimAccount {
   id: Id;
@@ -32,5 +41,7 @@ export interface SimAccount {
   passwordHash?: string;
   twoFactor: boolean;
   createdAt: Ms;
+  /** Set when the service acted against this account. Apps show their real "account suspended" page and stop working. */
+  restriction?: Restriction;
   data?: Record<string, unknown>;
 }

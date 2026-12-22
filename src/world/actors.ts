@@ -1,12 +1,22 @@
 import { z } from 'zod';
 import { brain } from '@/brain';
-import { clock, MINUTE, SECOND } from '@/kernel/clock';
+import { clock, MINUTE, SECOND, WEEK } from '@/kernel/clock';
 import { createSlice } from '@/kernel/slice';
 import { clamp } from '@/kernel/rng';
 import { worldBrief } from './brief';
 import { playerName } from './player';
-import type { Actor, Channel, ConverseRequest, ConverseResult, Platform } from '@/contracts/actors';
-import type { Id } from '@/contracts/common';
+import type {
+  Ability,
+  AbilityArgs,
+  Actor,
+  Channel,
+  Conduct,
+  ConverseRequest,
+  ConverseResult,
+  PlannedAction,
+  Platform
+} from '@/contracts/actors';
+import type { Id, Ms } from '@/contracts/common';
 import type { Lane } from '@/brain';
 
 /** Everyone the world remembers. Throwaway bystanders need not be stored; anyone the player interacts with is. */
@@ -60,6 +70,30 @@ export function noteAbout(actorId: Id, text: string | null, sentimentDelta = 0, 
   });
 }
 
+const STRIKES: Record<Conduct, number> = {
+  fine: -0.5,
+  pointless: 1,
+  pushy: 1,
+  abusive: 3,
+  threatening: 5,
+  fraudulent: 5
+};
+
+/** How much the player has tried someone's patience lately: 0 not at all, 4 and more a lot. Halves every week. */
+export function strikesOf(actor: Actor, now: Ms = clock.now()): number {
+  const { strikes = 0, strikesAt = now } = actor.relation;
+  return strikes * 0.5 ** (Math.max(0, now - strikesAt) / WEEK);
+}
+
+export function addStrike(actorId: Id, conduct: Conduct): void {
+  actors.set((s) => {
+    const actor = s.byId[actorId];
+    if (!actor) return;
+    actor.relation.strikes = clamp(strikesOf(actor) + STRIKES[conduct], 0, 12);
+    actor.relation.strikesAt = clock.now();
+  });
+}
+
 const describe = (value: number, low: string, mid: string, high: string): string =>
   value < 0.34 ? low : value > 0.66 ? high : mid;
 
@@ -78,6 +112,7 @@ export function actorCard(actor: Actor): string {
       actor.kind !== 'service' &&
       `Temperament: ${describe(t.warmth, 'cold', 'neutral', 'warm')}, ${describe(t.skepticism, 'trusting', 'sensible', 'very skeptical')}, ${describe(t.temper, 'patient', 'normal temper', 'short fuse')}, ${describe(t.humor, 'serious', 'some humour', 'jokes constantly')}, ${describe(t.techSavvy, 'not technical', 'average with tech', 'very technical')}`,
     `Relationship to player: sentiment ${Math.round(relation.sentiment)}/100, familiarity ${Math.round(relation.familiarity)}/100${relation.familiarity < 3 ? ' (has never heard of them)' : ''}`,
+    `Patience with the player: ${describe(strikesOf(actor) / 5, 'normal', 'wearing thin, the player has wasted their time or misbehaved', 'almost gone after repeated bad behaviour')}`,
     ...relation.notes
       .slice(-8)
       .map((note) => `Remembers (${new Date(note.at).toLocaleDateString('en-US')}): ${note.text}`)
@@ -97,13 +132,17 @@ const CHANNEL: Record<Channel, string> = {
   interview: 'a job interview over video call, as spoken words',
   support_chat: 'a customer support live chat',
   hf_discussion: 'a Hugging Face community discussion',
-  github_issue: 'a GitHub issue'
+  github_issue: 'a GitHub issue',
+  in_person: 'talking face to face, as spoken words'
 };
 
 const SYSTEM = `You decide what ONE person or organisation does with the latest message(s) from the player, and write it.
 Decide first, honestly, as them: reply now, reply later, ignore, or block. Consider who they are, how many messages like this they get, their relationship and memory, what the message offers or asks, the time of day where they live, and whether answering is their job. Ignoring is the default for strangers contacting famous accounts.
+Patience is finite. Messages that go nowhere, repeat what was already answered, demand, insult, threaten or try to trick cost it, and the <you> block says how much is left. When it wears thin they get short and may warn once; when it is gone they stop answering, close the matter or block.
 If they reply: one to three messages in the rhythm of that channel. People ask things back, misunderstand, answer only half, set conditions, say no.
 Real organisations answer as an official account or support desk would and never promise money, jobs, partnerships or access on the spot.
+If the request lists <abilities>, those are the only things they can actually do. Use one only when they really would, now, on the merits and within its stated limits; usually use none and first ask for what they need. Never say something was done, granted or decided unless it is among your actions, and never promise a result.
+conduct is how the player came across in the latest messages: fine, pointless (wasting time), pushy, abusive, threatening or fraudulent. Being brief, clueless or critical is fine.
 delayMinutes is how long until the first message is seen as sent: seconds for a live chat (use 0), minutes for friends online, hours for busy people, a day or more for institutions by email.
 memory is one short sentence worth remembering about this exchange in the future, or null. sentimentDelta is how their feeling towards the player shifts, usually -3 to 3, up to 20 in either direction for something big.`;
 
@@ -113,10 +152,48 @@ const Answer = z.object({
   messages: z.array(z.string()).describe('0 to 3 messages; empty when ignoring or blocking'),
   reaction: z.string().nullable().describe('a single emoji reaction to the last message, or null'),
   memory: z.string().nullable(),
-  sentimentDelta: z.number().describe('-20 to 20')
+  sentimentDelta: z.number().describe('-20 to 20'),
+  conduct: z.enum(['fine', 'pointless', 'pushy', 'abusive', 'threatening', 'fraudulent'])
 });
 
-/** One mind, one conversation turn, any channel. Updates memory and mood as a side effect. */
+const withActions = (abilities: Ability[]) =>
+  Answer.extend({
+    actions: z
+      .array(
+        z.object({
+          id: z.enum(abilities.map(({ id }) => id) as [string, ...string[]]),
+          amount: z.number().nullable(),
+          text: z.string().nullable()
+        })
+      )
+      .describe('usually empty')
+  });
+
+interface Planned extends PlannedAction {
+  ability: Ability;
+  /** Why it cannot be done, if it cannot. */
+  refusal?: string;
+}
+
+function plan(
+  abilities: Ability[],
+  actions: { id: string; amount: number | null; text: string | null }[]
+): Planned[] {
+  const seen = new Set<string>();
+  return actions.flatMap(({ id, amount, text }) => {
+    const ability = abilities.find((a) => a.id === id);
+    if (!ability || seen.has(id)) return [];
+    seen.add(id);
+    const args: AbilityArgs = {
+      ...(amount !== null && Number.isFinite(amount) && { amount }),
+      ...(text?.trim() && { text: text.trim() })
+    };
+    const allowed = ability.allow?.(args) ?? true;
+    return [{ abilityId: id, args, ability, refusal: allowed === true ? undefined : allowed }];
+  });
+}
+
+/** One mind, one conversation turn, any channel. Updates memory, mood and patience as a side effect. */
 export async function converse(request: ConverseRequest, lane: Lane = 'react'): Promise<ConverseResult> {
   const actor = getActor(request.actorId);
   if (!actor || !actor.simulatable || (actor.relation.blockedPlayer && !request.mustReply))
@@ -133,13 +210,40 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     })
     .join('\n');
 
-  const answer = await brain.json({
-    task: `converse.${request.channel}`,
-    lane,
-    system: SYSTEM,
-    prompt: `${worldBrief()}\n<you>\n${actorCard(actor)}\n</you>\nChannel: ${CHANNEL[request.channel]}\n${request.situation ? `<situation>\n${request.situation}\n</situation>\n` : ''}<conversation>\n${transcript}\n</conversation>\n${request.mustReply ? 'They must answer: decision is "reply".' : 'Silence is allowed.'}`,
-    schema: Answer
-  });
+  const ask = async (abilities: Ability[], refusals: string[]) => {
+    const blocks = [
+      worldBrief(),
+      `<you>\n${actorCard(actor)}\n</you>`,
+      `Channel: ${CHANNEL[request.channel]}`,
+      request.situation && `<situation>\n${request.situation}\n</situation>`,
+      abilities.length > 0 &&
+        `<abilities>\n${abilities.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</abilities>`,
+      refusals.length > 0 &&
+        `<not_possible>\nThey looked into this and it cannot be done, so the answer must not claim or promise it:\n${refusals.join('\n')}\n</not_possible>`,
+      `<conversation>\n${transcript}\n</conversation>`,
+      request.mustReply ? 'They must answer: decision is "reply".' : 'Silence is allowed.'
+    ];
+    const call = {
+      task: `converse.${request.channel}`,
+      lane,
+      system: SYSTEM,
+      prompt: blocks.filter(Boolean).join('\n')
+    };
+    if (!abilities.length)
+      return { answer: await brain.json({ ...call, schema: Answer }), planned: [] as Planned[] };
+    const answer = await brain.json({ ...call, schema: withActions(abilities) });
+    return { answer, planned: plan(abilities, answer.actions) };
+  };
+
+  const abilities = request.abilities ?? [];
+  let { answer, planned } = await ask(abilities, []);
+  const impossible = planned.filter(({ refusal }) => refusal);
+  if (impossible.length)
+    // What they write has to match what can happen, so they write it again knowing the outcome.
+    ({ answer, planned } = await ask(
+      abilities.filter(({ id }) => !impossible.some(({ abilityId }) => abilityId === id)),
+      impossible.map(({ ability, refusal }) => `${ability.id}: ${refusal}`)
+    ));
 
   const messages = answer.messages
     .map((m) => m.trim())
@@ -154,6 +258,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
           ? 'block'
           : 'ignore';
   noteAbout(actor.id, answer.memory, clamp(answer.sentimentDelta, -20, 20), decision === 'reply' ? 4 : 1);
+  addStrike(actor.id, answer.conduct);
   if (decision === 'block')
     actors.set((s) => {
       const target = s.byId[actor.id];
@@ -164,6 +269,8 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     decision,
     delayMs: Math.max(2 * SECOND, clamp(answer.delayMinutes, 0, 4320) * MINUTE),
     messages: decision === 'ignore' || decision === 'block' ? [] : messages,
-    reaction: answer.reaction?.trim() || undefined
+    reaction: answer.reaction?.trim() || undefined,
+    conduct: answer.conduct,
+    actions: planned.filter(({ refusal }) => !refusal).map(({ abilityId, args }) => ({ abilityId, args }))
   };
 }

@@ -2,11 +2,13 @@
  * Events that cross module borders. Declared here, in one place, so both sides agree before either exists.
  * Emit them from the owning module only (named in the comment). Module-private events are declared inside the module.
  */
+import type { Agreement, AgreementEvent } from './agreements';
 import type { Cents, Id, Ms } from './common';
 import type { Company, Employee } from './company';
 import type { Hazard, Machine, MachineStatus } from './compute';
 import type { HubRepo } from './hub';
 import type { Endpoint, ModelArtifact, TrainJob } from './ml';
+import type { Visit } from './outside';
 import type { SimArticle } from './press';
 import type { LabModel } from './race';
 import type { XPost } from './social';
@@ -52,6 +54,10 @@ declare module '@/kernel/bus' {
     'race.release': LabModel;
     /* press */
     'press.published': SimArticle;
+    /* contracts (src/world/agreements.ts) */
+    'agreement.changed': { agreement: Agreement; event: AgreementEvent; obligationId?: Id };
+    /* outside: the player went somewhere, or did not show up. `summary` says in one or two sentences what came of it. */
+    'visit.ended': { visit: Visit; summary: string };
   }
 }
 

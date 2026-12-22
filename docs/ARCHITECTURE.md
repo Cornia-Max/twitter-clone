@@ -49,19 +49,22 @@ Nothing provides them. Their builder was stopped by an automatic safety check an
 then use `tryService()`, tell the player honestly in the interface what cannot be done, and do not write a replacement for
 them (background training jobs, model scores, API demand and revenue) inside another module.
 
+Benchmarks are run, not made up. A score exists only when evaluation code really ran on a model that really computes, which
+means a small one. For everything else there is no score, and the interface says so.
+
 ## Map
 
-| Path                | What                                                                                                                                                                                           |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/contracts/`    | Types and service interfaces shared between modules. `events.ts` lists every cross-module event.                                                                                               |
-| `src/kernel/`       | `clock`, `bus` (events), `slice` (persistent reactive state), `scheduler` (things due later), `vfs` (real files), `services`, `rng`, `world` (boot, loop, catch-up).                           |
-| `src/brain/`        | The only door to Claude: `brain.json`, `brain.text`, `brain.research`, budget, lanes.                                                                                                          |
-| `src/world/`        | Facts shared by everyone: `player`, `accounts` (logins), `money`, `comms` (notifications, SMS, mail), `actors` (people + `converse`), `personas`, `company`, `headlines`, `brief`, `settings`. |
-| `src/mirror/`       | Client for real-world data (`mirror: MirrorApi`), served by `src/pages/api/mirror/*`.                                                                                                          |
-| `src/os/`           | The phone: `api.ts` (open apps, URLs, toasts, sheets), `surface.tsx` (app window, `<Overlay>`), shell, onboarding.                                                                             |
-| `src/ui/`           | Shared building blocks: brand logos, avatars, `<SimMark>`, payment form, editor, charts, markdown, file picker.                                                                                |
-| `src/modules/<id>/` | One folder per product or engine. `module.tsx` default-exports a `ModuleDef`.                                                                                                                  |
-| `src/pages/bench/`  | Development workbenches, one page per module.                                                                                                                                                  |
+| Path                | What                                                                                                                                                                                                                                                       |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/contracts/`    | Types and service interfaces shared between modules. `events.ts` lists every cross-module event.                                                                                                                                                           |
+| `src/kernel/`       | `clock`, `bus` (events), `slice` (persistent reactive state), `scheduler` (things due later), `vfs` (real files), `services`, `rng`, `world` (boot, loop, catch-up).                                                                                       |
+| `src/brain/`        | The only door to Claude: `brain.json`, `brain.text`, `brain.research`, budget, lanes.                                                                                                                                                                      |
+| `src/world/`        | Facts shared by everyone: `player`, `accounts` (logins), `money`, `comms` (notifications, SMS, mail), `actors` (people + `converse`), `desks` (companies that can act), `agreements` (contracts), `personas`, `company`, `headlines`, `brief`, `settings`. |
+| `src/mirror/`       | Client for real-world data (`mirror: MirrorApi`), served by `src/pages/api/mirror/*`.                                                                                                                                                                      |
+| `src/os/`           | The phone: `api.ts` (open apps, URLs, toasts, sheets), `surface.tsx` (app window, `<Overlay>`), shell, onboarding.                                                                                                                                         |
+| `src/ui/`           | Shared building blocks: brand logos, avatars, `<SimMark>`, payment form, editor, charts, markdown, file picker.                                                                                                                                            |
+| `src/modules/<id>/` | One folder per product or engine. `module.tsx` default-exports a `ModuleDef`.                                                                                                                                                                              |
+| `src/pages/bench/`  | Development workbenches, one page per module.                                                                                                                                                                                                              |
 
 ## Modules
 
@@ -147,6 +150,46 @@ const { replies } = await brain.json({
   when and what they answer, and updates their memory. Deliver after `delayMs` with the scheduler. Show typing indicators.
 - People come from `persona(seed)` (deterministic fictional person), `rememberActor(actor)` (keep them),
   `noteAbout(id, text, sentimentDelta)`.
+
+## People, companies and consequences
+
+- **Anyone can be written to.** Mail goes to the module that claimed the address (`handleMailTo`), to the company's desk
+  (`deskFor(address)`), to a known actor, or to an actor made from what is really known about that organisation. A private
+  address (`maria.lopez88@gmail.com`) belongs to a fictional stranger derived from the address, always the same one; most
+  strangers never answer; gibberish and dead domains bounce. That person is invented even if the address exists in
+  reality, and nothing ever leaves the browser.
+- **Companies can act, not only talk.** Every company the player can be a customer of opens a desk in `start()`
+  (`openDesk`, `src/world/desks.ts`): who answers, what they see in their system, and what they can do. The model decides on
+  the merits, `allow` holds the limits, `run` does it. Mail, support chat and phone all ask the same desk:
+  `askDesk(desk, …)`, deliver after `delayMs`, then `carryOut(actions)`. Never let anyone claim something in text that no
+  ability backs.
+- **Patience runs out.** `converse` judges the player's conduct and remembers it for weeks. Time-wasters get shorter answers,
+  a warning, then silence or a block. Where the player has a login, the desk can suspend it (`restrictAccount`); replying
+  to that mail is the appeal. Services also act by themselves when their terms are broken (hundreds of cold mails a day,
+  unpaid bills, chargebacks, fake reviews), always for a stated reason, never at random. Every app checks
+  `restrictionOf('<service>')`, shows the product's real "account suspended" page, and stops what it runs there on
+  `account.restricted`.
+- **Contracts bind.** A deal with duties goes through `offerAgreement` (`src/world/agreements.ts`): sponsorship, reserved
+  capacity, grant, lease, investment. The player reads and signs it in DocuSign. The module that made the deal calls
+  `meetObligation` when it sees the thing was done, and `breachAgreement` when a term was broken outright. A missed
+  deadline brings a notice, some days to put it right, termination, damages, a lawsuit and at last a levy on the bank
+  account. The text is short, specific to this deal, and reads like a real contract.
+- **Some things need the player in person**: a notary, a hearing, lunch with an investor, a burnt power supply. Use
+  `tryService('outside')?.arrange({ kind, place, at, withIds, situation, … })` and `outcomes(kind, abilities)`. The player
+  travels there in real time and acts the scene out; the model plays everyone present and decides what happens next. Ask
+  for it where reality would, which is rarely, and offer the remote way where one exists.
+
+| Desk                                                          | Module                   | Can really do, for a good reason                                                                   |
+| ------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------- |
+| RunPod, Vast.ai                                               | `compute`                | raise the spend limit, credit a real outage, reserve GPUs at a discount (contract), release a hold |
+| Spheron                                                       | `spheron`                | the same                                                                                           |
+| NVIDIA Inception, TPU Research Cloud, AWS Activate and others | `deals`                  | grant credits or compute after an application, against duties such as a report or a public mention |
+| Hugging Face                                                  | `huggingface`            | community GPU grants, more storage, restore a removed repo                                         |
+| Anthropic, OpenAI, Google, xAI                                | `ailabs`                 | raise the usage tier, credit a billing error                                                       |
+| Chase, PayPal, Stripe                                         | `bank`, `stripe`         | waive a fee, raise a limit, finish a review, release a payout                                      |
+| Vercel, Namecheap, Cloudflare                                 | `web`                    | refund within the refund window, lift a hold, extend a trial                                       |
+| X, Discord, Google                                            | `x`, `discord`, `google` | decide an appeal                                                                                   |
+| Amazon, GoFundMe                                              | `shopping`               | refund, replace, release or freeze funds                                                           |
 
 ## Honesty (not optional)
 
@@ -244,6 +287,8 @@ Other modules rely on these routes; keep them stable. `openApp(id, path)` or `op
 | `paypal`                                               | `paypal.com`                                                                  | `/`, `/send`, `/activity`                                                                                                                                                                                                |
 | `wallet`                                               | `pay.google.com`                                                              | `/`                                                                                                                                                                                                                      |
 | `stripe`                                               | `dashboard.stripe.com`, `checkout.stripe.com`, `buy.stripe.com`, `stripe.com` | `/`, `/payments`, `/products`, `/payment-links`, `/developers/keys`, `/atlas`                                                                                                                                            |
+| `docusign`                                             | `docusign.com`, `account.docusign.com`                                        | `/`, `/sign/<agreementId>`                                                                                                                                                                                               |
+| `outside`                                              | none                                                                          | `/`, `/visit/<visitId>`, `/go?lat=&lon=&name=&kind=`                                                                                                                                                                     |
 | none                                                   | `corp.delaware.gov`, `irs.gov`, `uscourts.gov`                                | `/search?name=`, `/ein`, `/bankruptcy`                                                                                                                                                                                   |
 | `amazon`                                               | `amazon.com`                                                                  | `/s?k=`, `/dp/<id>`, `/orders`                                                                                                                                                                                           |
 | `gofundme`                                             | `gofundme.com`                                                                | `/`, `/f/<slug>`, `/create`                                                                                                                                                                                              |

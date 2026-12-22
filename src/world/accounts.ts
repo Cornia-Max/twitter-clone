@@ -1,12 +1,12 @@
 import { clock, MINUTE, SECOND } from '@/kernel/clock';
 import { bus } from '@/kernel/bus';
 import { newId } from '@/kernel/ids';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { accountsState } from './accounts-state';
 import { deliverEmail, receiveSms } from './comms';
 import { getPlayer } from './player';
-import type { SimAccount } from '@/contracts/identity';
+import type { Restriction, SimAccount } from '@/contracts/identity';
 import type { Id, Ms } from '@/contracts/common';
 
 declare module '@/kernel/bus' {
@@ -14,11 +14,15 @@ declare module '@/kernel/bus' {
     'account.created': SimAccount;
     'account.signedIn': SimAccount;
     'account.signedOut': SimAccount;
+    /** The service limited, suspended or banned this account: stop what it runs there. */
+    'account.restricted': SimAccount;
+    'account.restored': SimAccount;
   }
 }
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     'accounts.code': { service: string; label: string; channel: 'sms' | 'email'; code: string };
+    'accounts.restore': { id: Id; label: string };
   }
 }
 
@@ -111,6 +115,57 @@ export function signOut(service: string): void {
   accountsState.set((s) => void delete s.current[service]);
   if (account) bus.emit('account.signedOut', account);
 }
+
+/* ------------------------------------------------- bans and limits ------------------------------------------------ */
+
+/**
+ * A service acts against one of the player's accounts: spam, abuse of support, fraud, broken terms, unpaid bills. The
+ * player is told by email and can answer `contact` to appeal. Apps check `restrictionOf(service)`.
+ */
+export function restrictAccount(
+  id: Id,
+  input: { kind: Restriction['kind']; reason: string; until?: Ms; label: string; contact?: string }
+): void {
+  if (!accountsState.get().accounts[id]) return;
+  const { kind, reason, until, label, contact } = input;
+  updateAccount(id, { restriction: { kind, reason, since: clock.now(), until } });
+  cancelTask(`restore:${id}`);
+  if (until) schedule('accounts.restore', { id, label }, { at: until, key: `restore:${id}` });
+  const account = accountsState.get().accounts[id];
+  bus.emit('account.restricted', account);
+  const verb = { limited: 'limited', suspended: 'suspended', banned: 'permanently closed' }[kind];
+  deliverEmail({
+    from: { name: label, email: contact ?? `no-reply@${account.service}.com` },
+    brand: account.service,
+    subject: `Your ${label} account has been ${verb}`,
+    text: [
+      `Your ${label} account${account.username || account.email ? ` (${account.username ?? account.email})` : ''} has been ${verb}.`,
+      `Reason: ${reason}`,
+      until &&
+        `This ends on ${new Date(until).toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' })}.`,
+      kind === 'banned'
+        ? 'This decision is final.'
+        : contact && 'If you think this is a mistake, reply to this email and explain what happened.'
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+    category: 'updates',
+    important: true
+  });
+}
+
+export function liftRestriction(id: Id): void {
+  if (!accountsState.get().accounts[id]?.restriction) return;
+  cancelTask(`restore:${id}`);
+  accountsState.set((s) => void delete s.accounts[id].restriction);
+  bus.emit('account.restored', accountsState.get().accounts[id]);
+}
+
+/** What stands against the account the player is signed in to, if anything. */
+export const restrictionOf = (service: string): Restriction | null =>
+  currentAccount(service)?.restriction ?? null;
+
+onTask('accounts.restore', ({ id }) => liftRestriction(id));
 
 /* ------------------------------------------------ verification codes ---------------------------------------------- */
 

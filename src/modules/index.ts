@@ -4,12 +4,14 @@ import basics from './basics/module';
 import chrome from './chrome/module';
 import code from './code/module';
 import compute from './compute/module';
+import deals from './deals/module';
 import device from './device/module';
 import discord from './discord/module';
 import google from './google/module';
 import huggingface from './huggingface/module';
 import ml from './ml/module';
 import notebooks from './notebooks/module';
+import outside from './outside/module';
 import people from './people/module';
 import runtime from './runtime/module';
 import settings from './settings/module';
@@ -40,6 +42,8 @@ export const MODULES: ModuleDef[] = [
   stripe,
   shopping,
   people,
+  deals,
+  outside,
   ailabs,
   basics,
   device,
