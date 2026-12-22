@@ -1,0 +1,45 @@
+import { createSlice } from '@/kernel/slice';
+import type { Id, Ms } from '@/contracts/common';
+
+export interface Labelled {
+  value: string;
+  label: string;
+}
+
+/** An entry the player made, or their own version of somebody who is there anyway (`id` is then the actor's). */
+export interface Entry {
+  id: Id;
+  actorId?: Id;
+  first: string;
+  last: string;
+  company?: string;
+  title?: string;
+  phones: Labelled[];
+  emails: Labelled[];
+  address?: string;
+  /** 'YYYY-MM-DD', or '--MM-DD' without a year. */
+  birthday?: string;
+  website?: string;
+  notes?: string;
+  /** data: or vfs: URL */
+  photo?: string;
+  createdAt: Ms;
+  updatedAt: Ms;
+}
+
+export const contactsState = createSlice('basics_contacts', () => ({
+  own: {} as Record<Id, Entry>,
+  favourites: [] as Id[],
+  /** Label → contact ids. */
+  labels: {} as Record<string, Id[]>,
+  /** Actors the player deleted from the list. */
+  removed: [] as Id[],
+  /** Deleted own entries, kept for 30 days. */
+  /** `met`: the player never typed this one in, the phone only knew them. */
+  trash: [] as { entry: Entry; at: Ms; met?: true }[],
+  blocked: [] as string[],
+  sort: 'first' as 'first' | 'last',
+  viewed: [] as { id: Id; at: Ms }[],
+  /** Pairs the player said are two different people. */
+  notSame: [] as string[]
+}));

@@ -1,0 +1,276 @@
+import { BrainError } from '@/brain';
+import { bus } from '@/kernel/bus';
+import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
+import { newId } from '@/kernel/ids';
+import { cancelTask, onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
+import { isOnline, toast } from '@/os/api';
+import { converse, getActor } from '@/world/actors';
+import { dismissNotifications, notifications, receiveSms, sendSms, sms, smsHandlerFor } from '@/world/comms';
+import { askDesk, carryOut } from '@/world/desks';
+import { look, shown as inPicture } from '@/world/pictures';
+import { playerName } from '@/world/player';
+import { isBlocked } from './contacts';
+import { inService, isOwnNumber, partyAt, strangerAt } from './directory';
+import { isNumber, kindOfNumber, storedNumber, threadKey } from './numbers';
+import { threadsState } from './threads-state';
+import { changeThread, folderOf, threadOf } from './threads';
+import type { TranscriptLine } from '@/contracts/actors';
+import type { Id, MediaItem, Unsubscribe } from '@/contracts/common';
+import type { SmsMessage } from '@/contracts/comms';
+import type { DeskAction } from '@/world/desks';
+
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    'basics.text.think': { thread: string };
+    'basics.text.say': { thread: string; actorId: Id; body: string; actions?: DeskAction[] };
+    'basics.text.react': { messageId: Id; emoji: string };
+    'basics.text.send': { pendingId: Id };
+  }
+}
+
+/** Everything a text goes through before it leaves the phone. */
+export function sendText(address: string, body: string, media?: MediaItem): void {
+  const known = threadOf(address);
+  const thread = known.last?.thread ?? (isNumber(address) ? storedNumber(address) : address);
+  if (!isOnline()) {
+    threadsState.set(
+      (s) => void s.pending.push({ id: newId('sms'), thread, body, media, at: clock.now(), state: 'failed' })
+    );
+    return;
+  }
+  deliver(thread, body, media);
+}
+
+function deliver(thread: string, body: string, media?: MediaItem): void {
+  const { shown, key } = threadOf(thread);
+  changeThread(key, (meta) => {
+    delete meta.draft;
+    delete meta.archived;
+  });
+  // The picture has to be known before anybody hears of the message.
+  enclosed = media;
+  sendSms(thread, body, shown.name);
+  enclosed = undefined;
+}
+let enclosed: MediaItem | undefined;
+
+export function retry(pendingId: Id): void {
+  const item = threadsState.get().pending.find(({ id }) => id === pendingId);
+  if (!item) return;
+  if (!isOnline()) return toast('No connection. Turn off airplane mode or turn on Wi-Fi.');
+  threadsState.set((s) => void (s.pending = s.pending.filter(({ id }) => id !== pendingId)));
+  deliver(item.thread, item.body, item.media);
+}
+
+export function sendLater(address: string, body: string, at: number, media?: MediaItem): void {
+  const id = newId('sms');
+  const thread = threadOf(address).last?.thread ?? (isNumber(address) ? storedNumber(address) : address);
+  threadsState.set((s) => void s.pending.push({ id, thread, body, media, at, state: 'scheduled' }));
+  changeThread(threadKey(thread), (meta) => delete meta.draft);
+  schedule('basics.text.send', { pendingId: id }, { at, key: `text:${id}` });
+}
+
+export function cancelLater(pendingId: Id): void {
+  cancelTask(`text:${pendingId}`);
+  threadsState.set((s) => void (s.pending = s.pending.filter(({ id }) => id !== pendingId)));
+}
+
+/* --------------------------------------------------- the other side ----------------------------------------------- */
+
+/** What the player reacted with, or sent as a picture, in the words of the transcript. */
+function lineOf(message: SmsMessage): TranscriptLine {
+  const { media, reactions } = threadsState.get();
+  const picture = media[message.id];
+  const mine = reactions[message.id]?.mine;
+  const text = [
+    picture && `[sent a picture${inPicture(picture) ? `: ${inPicture(picture)}` : ''}]`,
+    message.body,
+    mine && message.direction === 'in' && `[${playerName()} reacted to this with ${mine}]`
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return { from: message.direction === 'out' ? 'player' : 'actor', text, at: message.at };
+}
+
+export const transcriptOf = (key: string, limit = 24): TranscriptLine[] =>
+  sms
+    .get()
+    .messages.filter((m) => threadKey(m.thread) === key)
+    .slice(-limit)
+    .map(lineOf);
+
+const STOP = /^\s*(stop|stopall|unsubscribe|cancel|end|quit)\s*[.!]?\s*$/i;
+const START = /^\s*(start|unstop|yes)\s*[.!]?\s*$/i;
+const HELP = /^\s*(help|info)\s*[.!?]?\s*$/i;
+
+/** Automatic senders understand three words; carriers require them to. Everything else goes nowhere. */
+function answerAutomatically(message: SmsMessage): void {
+  const key = threadKey(message.thread);
+  const name = threadOf(message.thread).shown.name;
+  const { stopped } = threadsState.get().meta[key] ?? {};
+  const say = (body: string): void => {
+    schedule(
+      'basics.text.say',
+      { thread: message.thread, actorId: '', body },
+      { in: 2 * SECOND, key: `auto:${key}` }
+    );
+  };
+  if (STOP.test(message.body)) {
+    changeThread(key, (meta) => void (meta.stopped = true));
+    say(
+      `${name}: You have been unsubscribed and will receive no further messages. Reply START to resubscribe.`
+    );
+  } else if (stopped && START.test(message.body)) {
+    changeThread(key, (meta) => void delete meta.stopped);
+    say(
+      `${name}: You are subscribed again. Msg & data rates may apply. Reply HELP for help, STOP to cancel.`
+    );
+  } else if (HELP.test(message.body))
+    say(`${name}: Automated messages from this number. Msg frequency varies. Reply STOP to cancel.`);
+}
+
+function onSent(message: SmsMessage): void {
+  const picture = enclosed;
+  if (picture) {
+    threadsState.set((s) => void (s.media[message.id] = picture));
+  }
+  const handler = smsHandlerFor(message.thread);
+  if (handler) return handler(message);
+  if (isOwnNumber(message.thread)) return;
+  if (!isNumber(message.thread) || kindOfNumber(message.thread) === 'short')
+    return answerAutomatically(message);
+  if (kindOfNumber(message.thread) !== 'line') return;
+  if (!inService(message.thread)) {
+    threadsState.set((s) => void s.undelivered.push(message.id));
+    return;
+  }
+  // People read when they get to it, and whoever writes three messages in a row gets one answer.
+  schedule(
+    'basics.text.think',
+    { thread: message.thread },
+    { in: 6 * SECOND, key: `text:think:${threadKey(message.thread)}` }
+  );
+}
+
+async function think(thread: string, waited: number): Promise<void | { retryIn: number }> {
+  const key = threadKey(thread);
+  const { media } = threadsState.get();
+  const messages = sms.get().messages.filter((m) => threadKey(m.thread) === key);
+  const newest = messages.at(-1);
+  if (newest?.direction !== 'out') return;
+  const party = partyAt(thread);
+  if (party.kind === 'nobody') return;
+  const stranger = party.kind === 'stranger';
+  const actor = stranger ? strangerAt(thread) : party.actorId ? getActor(party.actorId) : undefined;
+  const pictures = messages.slice(-3).flatMap(({ id }) => media[id] ?? []);
+  try {
+    if (pictures.length) await look(pictures);
+    const transcript = transcriptOf(key);
+    const situation = stranger
+      ? `A text from a number they do not have saved. They have never heard of ${playerName()} and see only the number. Most people ignore that, some ask who it is, a few get annoyed.`
+      : actor?.relation.familiarity && actor.relation.familiarity >= 12
+        ? undefined
+        : `They see ${playerName()}'s number on their phone.`;
+    const result = party.desk
+      ? await askDesk(party.desk, { channel: 'sms', transcript, situation })
+      : actor && (await converse({ actorId: actor.id, channel: 'sms', transcript, situation }));
+    if (!result) return;
+    const { decision, delayMs, reaction } = result;
+    if (decision !== 'later')
+      threadsState.set((s) => {
+        for (const m of messages.slice(-8)) if (m.direction === 'out') s.seen[m.id] ??= clock.now() + delayMs;
+      });
+    if (reaction && !party.desk)
+      schedule('basics.text.react', { messageId: newest.id, emoji: reaction }, { in: delayMs });
+    let at = delayMs;
+    result.messages.forEach((body, i) => {
+      at += typingTime(body);
+      const last = i === result.messages.length - 1;
+      const actions = last && 'actions' in result ? (result.actions as DeskAction[] | undefined) : undefined;
+      schedule(
+        'basics.text.say',
+        {
+          thread,
+          actorId: actor?.id ?? ('actorId' in result ? String(result.actorId) : ''),
+          body,
+          ...(actions?.length && party.desk && { actions })
+        },
+        { in: at }
+      );
+    });
+  } catch (error) {
+    if (!(error instanceof BrainError)) throw error;
+    if (error.problem !== 'refused' && waited < DAY) return { retryIn: 10 * MINUTE };
+  }
+}
+
+/** Two thumbs, about 40 words a minute, and never a full minute for one message. */
+const typingTime = (body: string): number => Math.min(45, 1.5 + body.length * 0.09) * SECOND;
+
+/** Somebody is typing right now: their next message is due within the time it takes to type it. */
+export function isTyping(key: string, now: number): boolean {
+  if (!threadsState.get().settings.typing) return false;
+  return pendingTasks('basics.text.say').some(
+    ({ payload, at }) =>
+      payload.actorId && threadKey(payload.thread) === key && at > now && at - now <= typingTime(payload.body)
+  );
+}
+
+/** A message came in: spam and blocked numbers stay quiet, unsubscribed senders do not get through at all. */
+function onReceived(message: SmsMessage): void {
+  const key = threadKey(message.thread);
+  const thread = threadOf(message.thread);
+  const hush = (): void =>
+    dismissNotifications((n) => n.appId === 'messages' && n.at === message.at && n.body === message.body);
+  if (thread.meta.stopped && !message.body.startsWith(`${thread.shown.name}: You have been unsubscribed`)) {
+    sms.set((s) => void (s.messages = s.messages.filter(({ id }) => id !== message.id)));
+    return hush();
+  }
+  if (folderOf(thread) === 'spam' || isBlocked(message.thread)) return hush();
+  if (thread.meta.archived) changeThread(key, (meta) => void delete meta.archived);
+}
+
+/** Names on notifications are the ones from the contacts. */
+function nameNotification(message: SmsMessage): void {
+  const { shown, meta } = threadOf(message.thread);
+  if (shown.name === message.threadName && !meta.muted) return;
+  notifications.set((s) => {
+    const item = s.items.find(
+      (n) => n.appId === 'messages' && n.at === message.at && n.body === message.body
+    );
+    if (item) {
+      item.title = shown.name;
+      if (meta.muted) item.silent = true;
+    }
+  });
+}
+
+export function startTexting(): Unsubscribe[] {
+  return [
+    bus.on('sms.sent', onSent),
+    bus.on('sms.received', (message) => {
+      // The notification follows the event, in the same step.
+      queueMicrotask(() => {
+        onReceived(message);
+        nameNotification(message);
+      });
+    }),
+    onTask('basics.text.think', ({ thread }, task) => think(thread, waitedFor(task))),
+    onTask('basics.text.say', async ({ thread, actorId, body, actions }, task) => {
+      receiveSms({
+        thread,
+        threadName: threadOf(thread).shown.name,
+        body,
+        at: task.at,
+        ...(actorId && { actorId })
+      });
+      if (actions?.length) await carryOut(actions);
+    }),
+    onTask('basics.text.react', ({ messageId, emoji }) => {
+      threadsState.set((s) => {
+        s.reactions[messageId] = { ...s.reactions[messageId], theirs: emoji };
+      });
+    }),
+    onTask('basics.text.send', ({ pendingId }) => retry(pendingId))
+  ];
+}

@@ -1,0 +1,185 @@
+import { hash } from '@/kernel/rng';
+import { areaCodes } from '@/world/area-codes';
+import { actors, getActor, rememberActor } from '@/world/actors';
+import { actorOfDomain, deskFor } from '@/world/desks';
+import { activeEmployees } from '@/world/company';
+import { persona } from '@/world/personas';
+import { getPlayer } from '@/world/player';
+import { contactsState } from './contacts-state';
+import { companyLine, isNumber, numberKey, prettyNumber, storedNumber } from './numbers';
+import type { Actor } from '@/contracts/actors';
+import type { Id } from '@/contracts/common';
+import type { Desk } from '@/world/desks';
+
+/** Who is behind a number, as far as the world knows; what the phone may show is `nameOf`. */
+export interface Party {
+  /** `actor:<id>`, `desk:<domain>` or `number:<digits>` */
+  key: string;
+  kind: 'person' | 'business' | 'stranger' | 'nobody';
+  actorId?: Id;
+  desk?: Desk;
+  number: string;
+}
+
+/** Digits → actor, rebuilt when somebody gets a number. */
+let book: { from: Record<Id, Actor>; byNumber: Map<string, Id> } | undefined;
+function phoneBook(): Map<string, Id> {
+  const from = actors.get().byId;
+  if (book?.from !== from) {
+    const byNumber = new Map<string, Id>();
+    for (const { id, handles } of Object.values(from))
+      if (handles.phone) byNumber.set(numberKey(handles.phone), id);
+    book = { from, byNumber };
+  }
+  return book.byNumber;
+}
+
+export const actorAt = (number: string): Actor | undefined => {
+  const id = phoneBook().get(numberKey(number));
+  return id ? getActor(id) : undefined;
+};
+
+export const isPerson = ({ kind }: Pick<Actor, 'kind'>): boolean =>
+  kind === 'persona' || kind === 'public_figure';
+
+/** Where they live decides the area code, as far as it is known: 'Austin, Texas'. */
+function areasOf({ location = '' }: Actor): string[] {
+  const [city = '', region = ''] = location.split(',').map((part) => part.trim());
+  return areaCodes({ city, region, countryCode: 'US' });
+}
+
+/** Everybody has one number for life, from the range that can never ring anywhere, and nobody shares one. */
+export function numberOf(actor: Actor): string {
+  const given = getActor(actor.id)?.handles.phone ?? actor.handles.phone;
+  if (given) return given;
+  const taken = phoneBook();
+  const areas = areasOf(actor);
+  let number = '';
+  for (let turn = 0; turn < 40 && (!number || taken.has(numberKey(number))); turn++) {
+    const seed = hash(`phone:${actor.id}:${turn}`);
+    const last = String((seed >>> 8) % 100).padStart(2, '0');
+    number = isPerson(actor)
+      ? `+1 (${areas[seed % areas.length]}) 555-01${last}`
+      : `1-8${['00', 33, 44, 55, 66, 77, 88][seed % 7]}-555-01${last}`;
+  }
+  actors.set((s) => {
+    const target = s.byId[actor.id];
+    if (target) target.handles.phone = number;
+  });
+  return number;
+}
+
+/** Whoever the player knows can be called: hands out the numbers that are still missing. */
+export function handOutNumbers(): void {
+  for (const actor of Object.values(actors.get().byId))
+    if (!actor.handles.phone && actor.simulatable && knows(actor)) numberOf(actor);
+}
+
+/** Not every number is given to somebody. Which ones are not is a fact of this world, the same every time. */
+export const inService = (number: string): boolean =>
+  !!actorAt(number) || !!companyLine(number) || hash(`line:${numberKey(number)}`) % 100 >= 45;
+
+const domainOf = (actor: Actor): string | undefined =>
+  actor.handles.email?.split('@').pop() ?? actor.website?.replace(/^https?:\/\/(www\.)?/, '').split('/')[0];
+
+export function partyOfActor(actor: Actor): Party {
+  const number = numberOf(actor);
+  if (isPerson(actor)) return { key: `actor:${actor.id}`, kind: 'person', actorId: actor.id, number };
+  const domain = domainOf(actor);
+  return {
+    key: `actor:${actor.id}`,
+    kind: 'business',
+    actorId: actor.id,
+    desk: domain ? deskFor(domain) : undefined,
+    number
+  };
+}
+
+export function partyAt(number: string): Party {
+  const line = companyLine(number);
+  if (line) {
+    const desk = deskFor(line.domain);
+    return {
+      key: `desk:${line.domain}`,
+      kind: desk ? 'business' : 'nobody',
+      desk,
+      actorId: actorOfDomain(line.domain)?.id,
+      number
+    };
+  }
+  const actor = actorAt(number);
+  if (actor) return partyOfActor(actor);
+  return {
+    key: `number:${numberKey(number)}`,
+    kind: inService(number) ? 'stranger' : 'nobody',
+    number
+  };
+}
+
+/** The stranger who has this number: the same one for good. */
+export function strangerAt(number: string): Actor {
+  const known = actorAt(number);
+  if (known) return known;
+  const drawn = persona(`number:${numberKey(number)}`);
+  return rememberActor({ ...drawn, handles: { ...drawn.handles, phone: storedNumber(number) } });
+}
+
+/* ------------------------------------------------- what the phone shows --------------------------------------------- */
+
+export interface Shown {
+  name: string;
+  /** Known by name: a contact, or a company the phone recognises. */
+  known: boolean;
+  avatarUrl?: string;
+  actorId?: Id;
+  contactId?: Id;
+  business: boolean;
+  /** Words from there are Claude in the voice of a real organisation or public figure. */
+  simulated: boolean;
+}
+
+/** People the player really knows are in the phone's contacts by themselves (accounts, colleagues, friends). */
+export const knows = (actor: Actor): boolean =>
+  actor.relation.familiarity >= 12 || activeEmployees().some(({ actorId }) => actorId === actor.id);
+
+/** `said` is the name the sender gave itself (a service's sender name). */
+export function shownAt(number: string, said?: string): Shown {
+  const { own, removed } = contactsState.get();
+  const key = numberKey(number);
+  const entry = isNumber(number)
+    ? Object.values(own).find((c) => c.phones.some(({ value }) => numberKey(value) === key))
+    : undefined;
+  const line = companyLine(number);
+  const actor =
+    (entry?.actorId && getActor(entry.actorId)) ||
+    (isNumber(number) ? actorAt(number) : undefined) ||
+    (line && actorOfDomain(line.domain)) ||
+    undefined;
+  const business = !!line || (!!actor && !isPerson(actor));
+  const base = {
+    actorId: actor?.id,
+    business,
+    simulated: !!actor?.real || !!line
+  };
+  if (entry)
+    return {
+      ...base,
+      name: nameOfEntry(entry) || prettyNumber(number),
+      known: true,
+      avatarUrl: entry.photo ?? actor?.avatarUrl,
+      contactId: entry.id
+    };
+  if (line) return { ...base, name: line.name, known: true, avatarUrl: actor?.avatarUrl };
+  if (actor && !removed.includes(actor.id) && (business || knows(actor)))
+    return { ...base, name: actor.name, known: true, avatarUrl: actor.avatarUrl, contactId: actor.id };
+  if (said && said !== number && !isNumber(said)) return { ...base, name: said, known: true };
+  return { ...base, name: prettyNumber(number), known: false };
+}
+
+export const nameOfEntry = (c: { first: string; last: string; company?: string }): string =>
+  `${c.first} ${c.last}`.trim() || c.company || '';
+
+export const isOwnNumber = (number: string): boolean => {
+  const mine = getPlayer()?.phone;
+  return !!mine && numberKey(mine) === numberKey(number);
+};

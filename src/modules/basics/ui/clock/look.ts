@@ -1,0 +1,4 @@
+/** The night sky of Google's Clock, and the same by day. */
+export const CLOCK =
+  '[--page:#F9F9FF]! [--surface:#E7EAFF]! [--high:#E7EAFF]! [--highest:#CED5FF]! [--text:#12173F]! [--sub:#4A5185]! [--line:#C0C7F2]! [--hair:#D4D9FA]! [--primary:#3452CF]! [--on-primary:#FFFFFF]! [--tint:#C5CFFF]! [--on-tint:#0B1E6B]! [--active:#C5CFFF]! [--on-active:#0B1E6B]! [--green:#FFD3FC]! [--on-green:#4A0B4C]! [--on:#6F9BFF]! [--on-ink:#001D4D]! [--button:#D6DCFF]! [--pink:#FDA0FC]! [--pink-ink:#3D0A3F]! [--stop:#FF7873]! ' +
+  'dark:[--page:#040A2F]! dark:[--surface:#0D1542]! dark:[--high:#121B4B]! dark:[--highest:#1D2760]! dark:[--text:#DCE0FF]! dark:[--sub:#A3ABDF]! dark:[--line:#2D3875]! dark:[--hair:#172155]! dark:[--primary:#9BB7FF]! dark:[--on-primary:#001D4D]! dark:[--tint:#293BA1]! dark:[--on-tint:#DCE3FF]! dark:[--active:#293BA1]! dark:[--on-active:#DCE3FF]! dark:[--green:#5A2C5C]! dark:[--on-green:#FFD6FC]! dark:[--button:#172155]!';
