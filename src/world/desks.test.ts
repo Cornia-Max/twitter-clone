@@ -1,11 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, WEEK } from '@/kernel/clock';
 import { runDueTasks } from '@/kernel/scheduler';
-import { accountsState, createAccount, currentAccount, restrictAccount, restrictionOf } from './accounts';
+import {
+  accountsState,
+  createAccount,
+  currentAccount,
+  restrictAccount,
+  restrictionOf,
+  signOut
+} from './accounts';
 import { actors, addStrike, getActor, strikesOf } from './actors';
 import { askDesk, carryOut, deskFor, openDesk } from './desks';
 import type { Desk } from './desks';
 import type { Conduct } from '@/contracts/actors';
+import type { Restriction, SimAccount } from '@/contracts/identity';
 
 const json = vi.hoisted(() => vi.fn());
 vi.mock('@/brain', () => ({ brain: { json } }));
@@ -129,6 +137,79 @@ describe('company desks', () => {
     const appeal = await askDesk(desk, mail('I am sorry, that was out of line. It will not happen again.'));
     await carryOut(appeal.actions);
     expect(restrictionOf('testcloud')).toBeNull();
+  });
+});
+
+describe('the account of a case', () => {
+  let alex: SimAccount;
+  const suspend = (): void =>
+    restrictAccount(alex.id, { kind: 'suspended', reason: 'Abuse.', label: 'TestCloud' });
+  const restrictionOn = (account: SimAccount): Restriction | undefined =>
+    accountsState.get().accounts[account.id].restriction;
+  const newLogin = (): Promise<SimAccount> =>
+    createAccount({ service: 'testcloud', displayName: 'Alex', username: 'alex2' });
+  const restore = answer('We have restored it.', {
+    actions: [{ id: 'restore_account', amount: null, text: null }]
+  });
+  beforeEach(() => {
+    const account = currentAccount('testcloud');
+    if (!account) throw new Error('no account');
+    alex = account;
+  });
+
+  it('is found when the player signed out before writing', async () => {
+    suspend();
+    signOut('testcloud');
+    json.mockResolvedValueOnce(restore);
+    const { actions } = await askDesk(desk, mail('I am sorry, it will not happen again.'));
+    expect(json.mock.lastCall?.[0].prompt).toContain('restore_account');
+    expect(await carryOut(actions)).toEqual(['The TestCloud account works again.']);
+    expect(restrictionOn(alex)).toBeUndefined();
+  });
+
+  it('stays the same when the player signs out while they wait for the answer', async () => {
+    suspend();
+    json.mockResolvedValueOnce(restore);
+    const { actions } = await askDesk(desk, mail('I am sorry, it will not happen again.'));
+    signOut('testcloud');
+    await newLogin();
+    await carryOut(actions);
+    expect(restrictionOn(alex)).toBeUndefined();
+  });
+
+  it('is the one that behaved badly, not the one in use by then', async () => {
+    json.mockResolvedValueOnce(answer('Please stop.', { conduct: 'threatening' })).mockResolvedValueOnce(
+      answer('Your account is suspended.', {
+        actions: [{ id: 'suspend_account', amount: null, text: 'Threats.' }]
+      })
+    );
+    await askDesk(desk, mail('I know where you live'));
+    const { actions } = await askDesk(desk, mail('You will see'));
+    const other = await newLogin();
+    await carryOut(actions);
+    expect(restrictionOn(alex)?.reason).toBe('Threats.');
+    expect(restrictionOn(other)).toBeUndefined();
+  });
+
+  it('is the one a form names', async () => {
+    suspend();
+    const other = await newLogin();
+    const facts = vi.fn((account?: SimAccount) => `login ${account?.username}`);
+    json.mockResolvedValueOnce(restore);
+    const { actions } = await askDesk(
+      { ...desk, facts },
+      { ...mail('Please look again.'), accountId: alex.id }
+    );
+    expect(json.mock.lastCall?.[0].prompt).toContain('In their system: login alex\n');
+    await carryOut(actions);
+    expect(restrictionOn(alex)).toBeUndefined();
+    expect(currentAccount('testcloud')?.id).toBe(other.id);
+  });
+
+  it('is looked up again for answers that were saved without it', async () => {
+    suspend();
+    await carryOut([{ deskId: desk.id, abilityId: 'restore_account', args: {} }]);
+    expect(restrictionOn(alex)).toBeUndefined();
   });
 });
 

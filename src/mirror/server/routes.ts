@@ -168,6 +168,29 @@ export const ROUTES: Record<string, Route> = {
     key: (q) => (words(q.q) ? { q: words(q.q).toLowerCase(), limit: int(q.limit, 20, 50) } : null),
     run: async (q) => (await import('./knowledge')).images(q.q, Number(q.limit))
   },
+  archive: {
+    ttl: 7 * DAY,
+    swr: 60 * DAY,
+    key: (q) => (words(q.q) ? { q: words(q.q).toLowerCase(), limit: int(q.limit, 8, 20) } : null),
+    run: async (q) => (await import('./studio')).archive(q.q, Number(q.limit))
+  },
+  typeface: {
+    ttl: 60 * DAY,
+    swr: 300 * DAY,
+    uncached: true,
+    key: (q) =>
+      /^[\w -]{2,40}$/.test(q.family ?? '') && q.text
+        ? {
+            family: q.family.trim(),
+            weight: String(Math.min(Math.max(Math.round(Number(q.weight || 400) / 100), 1), 9) * 100),
+            italic: q.italic === '1' ? '1' : '',
+            size: int(q.size, 16, 400),
+            text: q.text.slice(0, 500)
+          }
+        : null,
+    run: async (q) =>
+      (await import('./studio')).typeface(q.family, Number(q.weight), !!q.italic, Number(q.size), q.text)
+  },
   'hf/list': {
     ttl: 10 * MINUTE,
     swr: DAY,

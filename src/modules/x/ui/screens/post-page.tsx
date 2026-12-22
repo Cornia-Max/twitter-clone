@@ -1,0 +1,258 @@
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { MINUTE, SECOND, useNow } from '@/kernel/clock';
+import { openApp } from '@/os/api';
+import { Spinner } from '@/ui/spinner';
+import { brainAvailable } from '@/brain';
+import { secrets } from '@/world/settings';
+import {
+  storedPost,
+  useMe,
+  usePostingBlock,
+  useRelation,
+  useThread,
+  useTimeline,
+  useXAccount
+} from '../../engine';
+import { ComposerForm } from '../compose/composer';
+import { useComposer } from '../compose/model';
+import { useNav } from '../core/nav';
+import { viewOriginal } from '../core/original';
+import { Icon } from '../core/icons';
+import { XMenu } from '../parts/menu';
+import { Empty, Loading, PageHeader } from '../parts/page';
+import { FocusedPost, PostCard } from '../post/post-card';
+import { PostList } from '../post/post-list';
+import type { Id } from '@/contracts/common';
+import type { XAccount, XPost } from '../../engine';
+
+type Order = 'relevant' | 'recent' | 'likes';
+const ORDERS: Record<Order, string> = { relevant: 'Relevant', recent: 'Recent', likes: 'Likes' };
+
+/** Whether the author lets this visitor answer, in X's words. */
+function useReplyLimit(post: XPost, author: XAccount | undefined): string | null {
+  const me = useMe();
+  const { followedBy } = useRelation(author?.id);
+  if (!author || author.id === me?.id || post.whoCanReply === 'everyone') return null;
+  const mentioned = !!me && post.text.toLowerCase().includes(`@${me.handle.toLowerCase()}`);
+  if (mentioned) return null;
+  if (post.whoCanReply === 'mentioned') return `Only accounts @${author.handle} mentioned can reply`;
+  if (post.whoCanReply === 'following')
+    return followedBy ? null : `Accounts @${author.handle} follows or mentioned can reply`;
+  return me && me.verified !== 'none' ? null : 'Only some accounts can reply: Verified accounts';
+}
+
+function ReplyBox({ post }: { post: XPost }): React.JSX.Element | null {
+  const me = useMe();
+  const author = useXAccount(post.authorId);
+  const composer = useComposer({ replyTo: post.id });
+  const limited = useReplyLimit(post, author);
+  const block = usePostingBlock();
+  if (!me || block || (post.status !== 'live' && post.status !== 'limited')) return null;
+  if (limited)
+    return (
+      <div className='flex items-center gap-3 border-b border-(--x-line) px-4 py-3'>
+        <span className='grid size-9 shrink-0 place-items-center rounded-full bg-(--x-accent) text-(--x-on-accent)'>
+          <Icon name={post.whoCanReply === 'mentioned' ? 'at' : 'userPlus'} />
+        </span>
+        <p>
+          <b className='block'>Who can reply?</b>
+          <span className='text-(--x-dim)'>{limited}</span>
+        </p>
+      </div>
+    );
+  return (
+    <div className='border-b border-(--x-line)'>
+      <ComposerForm composer={composer} variant='reply' />
+    </div>
+  );
+}
+
+/** More of what the post is about, below the replies, as X does. */
+function Related({ post }: { post: XPost }): React.JSX.Element | null {
+  const { ids } = useTimeline('foryou');
+  const topic = storedPost(post.id)?.topic;
+  const related = useMemo(
+    () =>
+      ids
+        .filter((id) => {
+          const other = storedPost(id);
+          return (
+            other &&
+            !other.repostOfId &&
+            id !== post.id &&
+            other.rootId !== post.rootId &&
+            (!topic || other.topic === topic)
+          );
+        })
+        .slice(0, 8),
+    [ids, post.id, post.rootId, topic]
+  );
+  if (!related.length) return null;
+  return (
+    <section>
+      <div className='border-b border-(--x-line) px-4 py-3'>
+        <h2 className='text-xl leading-6 font-extrabold'>Discover more</h2>
+        <p className='text-[13px] text-(--x-dim)'>Sourced from across X</p>
+      </div>
+      {related.map((id) => (
+        <PostCard key={id} id={id} />
+      ))}
+    </section>
+  );
+}
+
+export function PostPage({ id }: { id: Id }): React.JSX.Element {
+  const { ancestors, groups, hidden, post, writing, trouble, missing } = useThread(id);
+  const { scroller, memory, layout } = useNav();
+  const [order, setOrder] = useState<Order>('relevant');
+  const [spam, setSpam] = useState(false);
+  const focused = useRef<HTMLDivElement>(null);
+  const noKey = !secrets.use((s) => s.anthropicKey);
+  const now = useNow(30 * SECOND);
+  const waiting = !!post && now - post.createdAt < 5 * MINUTE;
+
+  // Opens on the post itself, with what it answers a scroll above it.
+  const above = ancestors.length;
+  const placed = useRef(!!memory.read()?.top);
+  useLayoutEffect(() => {
+    if (placed.current || !scroller || !focused.current || !above) return;
+    if (scroller.scrollTop < 5) scroller.scrollTo({ top: focused.current.offsetTop - 53 });
+  }, [above, scroller]);
+
+  const sorted = useMemo(() => {
+    if (order === 'relevant') return groups;
+    const rank = ([first]: Id[]): number => {
+      const reply = storedPost(first);
+      return (order === 'recent' ? reply?.createdAt : reply?.metrics.likes) ?? 0;
+    };
+    return [...groups].sort((a, b) => rank(b) - rank(a));
+  }, [groups, order]);
+
+  const header = (
+    <PageHeader title='Post'>
+      {groups.length > 1 && (
+        <XMenu
+          label='Sort replies by'
+          trigger={
+            <button
+              type='button'
+              aria-label='Sort replies'
+              className='flex h-8 items-center gap-1 rounded-full px-3 text-[14px] font-bold hover:bg-(--x-press)'
+            >
+              <Icon name='sliders' size={18} /> {ORDERS[order]}
+            </button>
+          }
+          items={(Object.keys(ORDERS) as Order[]).map((value) => ({
+            label: ORDERS[value],
+            checked: value === order,
+            onSelect: () => setOrder(value)
+          }))}
+        />
+      )}
+    </PageHeader>
+  );
+  if (!post)
+    return (
+      <>
+        {header}
+        {missing || trouble ? (
+          <Empty title='Hmm...this post can’t be shown.'>
+            {trouble ?? 'It may have been deleted, or X doesn’t show it to visitors.'}
+          </Empty>
+        ) : (
+          <Loading />
+        )}
+      </>
+    );
+
+  return (
+    <>
+      {header}
+      {ancestors.map((parent, i) => (
+        <PostCard key={parent} id={parent} lineUp={i > 0} lineDown open showReplyingTo={i === 0} />
+      ))}
+      <div
+        ref={focused}
+        className='relative'
+        style={{ minHeight: above && scroller ? scroller.clientHeight - 53 : undefined }}
+      >
+        <FocusedPost id={id} lineUp={above > 0} />
+        <ReplyBox key={id} post={post} />
+        {sorted.length > 0 && <PostList groups={sorted} />}
+        {writing && !sorted.length && (
+          <p className='flex items-center justify-center gap-3 py-8 text-(--x-dim)' role='status'>
+            <Spinner size={18} strokeWidth={4} variant='ring' color='var(--x-accent)' label='Loading' />{' '}
+            Loading replies
+          </p>
+        )}
+        {hidden.length > 0 &&
+          (spam ? (
+            hidden.map((reply) => <PostCard key={reply} id={reply} showReplyingTo={false} />)
+          ) : (
+            <button
+              type='button'
+              className='w-full border-b border-(--x-line) px-4 py-4 text-left text-(--x-accent) transition-colors hover:bg-(--x-hover)'
+              onClick={() => setSpam(true)}
+            >
+              Show probable spam
+            </button>
+          ))}
+        {!sorted.length && !writing && (
+          <Quiet
+            trouble={trouble}
+            noKey={noKey}
+            waiting={waiting}
+            real={post.provenance === 'mirrored'}
+            url={post.sourceUrl}
+          />
+        )}
+        <Related post={post} />
+        <div className={layout === 'narrow' ? 'h-24' : 'h-40'} />
+      </div>
+    </>
+  );
+}
+
+/** Why there are no replies here, said honestly. */
+function Quiet({
+  trouble,
+  noKey,
+  waiting,
+  real,
+  url
+}: {
+  trouble?: string;
+  noKey: boolean;
+  waiting: boolean;
+  real: boolean;
+  url?: string;
+}): React.JSX.Element | null {
+  if (noKey || trouble || !brainAvailable('react'))
+    return (
+      <div className='border-b border-(--x-line) px-4 py-6 text-center text-(--x-dim)'>
+        <p>
+          {noKey
+            ? 'Replies are written by Claude. Connect it to bring this conversation to life.'
+            : (trouble ?? 'Nobody can answer right now: today’s Claude budget is used up.')}
+        </p>
+        {(noKey || !brainAvailable('react')) && (
+          <button
+            type='button'
+            className='mt-1 font-bold text-(--x-accent) hover:underline'
+            onClick={() => openApp('settings', '/claude')}
+          >
+            Open settings
+          </button>
+        )}
+      </div>
+    );
+  if (waiting || !real) return null;
+  return url ? (
+    <p className='border-b border-(--x-line) px-4 py-6 text-center text-(--x-dim)'>
+      X shows the real replies only to people who are logged in there.{' '}
+      <button type='button' className='text-(--x-accent) hover:underline' onClick={() => viewOriginal(url)}>
+        View original on X
+      </button>
+    </p>
+  ) : null;
+}

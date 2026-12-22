@@ -1,9 +1,10 @@
 import { onTask, schedule } from '@/kernel/scheduler';
-import { currentAccount, liftRestriction, restrictAccount } from './accounts';
+import { accountsOf, accountsState, currentAccount, liftRestriction, restrictAccount } from './accounts';
 import { actors, converse, rememberActor, strikesOf } from './actors';
 import { ORGS } from './orgs';
 import type { Ability, Actor, ConverseRequest, ConverseResult, PlannedAction } from '@/contracts/actors';
 import type { Id, Unsubscribe } from '@/contracts/common';
+import type { SimAccount } from '@/contracts/identity';
 import type { Lane } from '@/brain';
 
 /**
@@ -22,14 +23,19 @@ export interface Desk {
   real?: boolean;
   /** Brand key of the login the player has there. With it, abuse can cost the player that account. */
   service?: string;
-  /** What they see about the player in their system right now: plan, balance, limits, invoices, incidents. */
-  facts?: () => string;
+  /**
+   * What they see about the player in their system right now: plan, balance, limits, invoices, incidents. `account` is the
+   * login the case is about, which need not be the one in use.
+   */
+  facts?: (account?: SimAccount) => string;
   /** Built on every answer, because limits and amounts change. */
-  abilities?: () => Ability[];
+  abilities?: (account?: SimAccount) => Ability[];
 }
 
 export interface DeskAction extends PlannedAction {
   deskId: string;
+  /** The login the case was about. When it is carried out the player may use another one, or none. */
+  accountId?: Id;
 }
 
 /** Below this many strikes nobody closes an account over bad manners. */
@@ -58,7 +64,7 @@ export function deskFor(address: string): Desk | undefined {
 }
 
 /** The host of a site that is theirs as a whole. A page on a platform (huggingface.co/tiny-lab) does not make them the platform. */
-const ownHost = (url: string): string | undefined =>
+export const ownHost = (url: string): string | undefined =>
   /^(?:https?:\/\/)?(?:www\.)?([^/?#:]+)(?::\d+)?\/?(?:[?#].*)?$/i.exec(url.trim())?.[1].toLowerCase();
 
 /** One organisation is one mind: whoever knows Anthropic from X is who answers at anthropic.com. */
@@ -102,9 +108,25 @@ function actorOf(desk: Desk): Actor {
   );
 }
 
+/** The login a case is about: the one in use, or else the one that was closed, or else the only one there is. */
+function accountOf({ service }: Desk, id?: Id): SimAccount | undefined {
+  if (id) return accountsState.get().accounts[id];
+  if (!service) return undefined;
+  const all = accountsOf(service);
+  return (
+    currentAccount(service) ??
+    all.find(({ restriction }) => restriction) ??
+    (all.length === 1 ? all[0] : undefined)
+  );
+}
+
 /** What any company can do about a customer who misbehaves, or who had a point after all. */
-function houseRules(desk: Desk, actor: Actor, carryingOut: boolean): Ability[] {
-  const account = desk.service ? currentAccount(desk.service) : null;
+function houseRules(
+  desk: Desk,
+  actor: Actor,
+  account: SimAccount | undefined,
+  carryingOut: boolean
+): Ability[] {
   if (!account) return [];
   const { restriction } = account;
   if (restriction)
@@ -139,10 +161,12 @@ function houseRules(desk: Desk, actor: Actor, carryingOut: boolean): Ability[] {
   ];
 }
 
-const abilitiesOf = (desk: Desk, actor: Actor, carryingOut = false): Ability[] => [
-  ...(desk.abilities?.() ?? []),
-  ...houseRules(desk, actor, carryingOut)
-];
+const abilitiesOf = (
+  desk: Desk,
+  actor: Actor,
+  account: SimAccount | undefined,
+  carryingOut = false
+): Ability[] => [...(desk.abilities?.(account) ?? []), ...houseRules(desk, actor, account, carryingOut)];
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -162,11 +186,18 @@ onTask('desk.act', async ({ actions }) => void (await carryOut(actions)));
  */
 export async function askDesk(
   desk: Desk,
-  request: Omit<ConverseRequest, 'actorId' | 'abilities'>,
+  {
+    accountId,
+    ...request
+  }: Omit<ConverseRequest, 'actorId' | 'abilities'> & {
+    /** The login it is about, where that is known, like on the page of a closed account. */
+    accountId?: Id;
+  },
   lane: Lane = 'react'
 ): Promise<ConverseResult & { actorId: Id; actions: DeskAction[] }> {
   const actor = actorOf(desk);
-  const facts = desk.facts?.();
+  const account = accountOf(desk, accountId);
+  const facts = desk.facts?.(account);
   const result = await converse(
     {
       ...request,
@@ -178,11 +209,15 @@ export async function askDesk(
       ]
         .filter(Boolean)
         .join('\n'),
-      abilities: abilitiesOf(desk, actor)
+      abilities: abilitiesOf(desk, actor, account)
     },
     lane
   );
-  const actions = (result.actions ?? []).map((action) => ({ ...action, deskId: desk.id }));
+  const actions = (result.actions ?? []).map((action) => ({
+    ...action,
+    deskId: desk.id,
+    ...(account && { accountId: account.id })
+  }));
   const silent = actions.length > 0 && !result.messages.length && !request.mustReply;
   if (silent) schedule('desk.act', { actions }, { in: result.delayMs });
   return { ...result, actorId: actor.id, actions: silent ? [] : actions };
@@ -191,9 +226,11 @@ export async function askDesk(
 /** Does what was decided, unless it became impossible in the meantime. Returns a sentence per thing done. */
 export async function carryOut(actions: DeskAction[]): Promise<string[]> {
   const done: string[] = [];
-  for (const { deskId, abilityId, args } of actions) {
+  for (const { deskId, abilityId, args, accountId } of actions) {
     const desk = desks.get(deskId);
-    const ability = desk && abilitiesOf(desk, actorOf(desk), true).find(({ id }) => id === abilityId);
+    const ability =
+      desk &&
+      abilitiesOf(desk, actorOf(desk), accountOf(desk, accountId), true).find(({ id }) => id === abilityId);
     if (!ability || (ability.allow?.(args) ?? true) !== true) continue;
     done.push(await ability.run(args));
   }

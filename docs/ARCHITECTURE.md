@@ -276,7 +276,11 @@ everywhere it would be: a post with a drawn chart, an announcement with a benchm
 (`service('sites')`), the model menu of its chat app, the leaderboards. Its results are plausible next to the real ones and
 marked as simulated in every table. Then people get hold of it: they chat with it, try it on their own pet questions, build
 small things with it that really run when somebody opens them, compare, post screenshots, complain about limits and
-prices, go back to the old one. Claims get checked, opinions differ, and the other labs answer or keep quiet.
+prices, go back to the old one. Opinions differ, and the other labs answer or keep quiet. Claims get checked by independent
+testers, who are organisations of the directory (`evaluator`): Artificial Analysis, Epoch AI, METR, ARC Prize, and Arena with
+its votes. They test what is new, often come to other numbers than the lab, publish it, and put it on their own pages: the
+player opens `artificialanalysis.ai` in Chrome and finds the real page with the real models, and the new one of this world
+in its charts, its leaderboard and its changelog, marked as simulated.
 
 **Pictures** (`src/world/pictures.ts`). Claude draws them in code. `draw({ brief, by })` first looks at what the real account
 posts and makes something that could stand between those pictures; `draw({ brief, from })` copies a picture and changes it or

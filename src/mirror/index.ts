@@ -53,6 +53,12 @@ export const mirror: MirrorApi = {
     title.trim() ? ask('wiki', 'wiki/summary', { title: title.trim() }, null) : null,
   images: async (query, limit) =>
     query.trim() ? ask('images', 'images', { q: query.trim(), limit }, []) : [],
+  archive: async (query, limit) =>
+    query.trim() ? ask('images', 'archive', { q: query.trim().toLowerCase(), limit }, []) : [],
+  typeface: async ({ family, weight, italic, size, text }) =>
+    text
+      ? ask('images', 'typeface', { family, weight, italic: italic ? 1 : undefined, size, text }, null)
+      : null,
   hfList: (type, params) =>
     ask('hf.list', 'hf/list', Object.fromEntries(Object.entries({ type, ...params }).sort()), []),
   hfRepo: async (type, id) => (REPO.test(id) ? ask('hf.repo', 'hf/repo', { type, id }, null) : null),

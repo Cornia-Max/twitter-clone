@@ -116,6 +116,7 @@ export const hasWill = (actor: Actor | undefined): actor is Actor =>
 /** How often an organisation of a kind does something worth mentioning by itself, relative to the others. */
 const RESTLESS: Record<Sector, number> = {
   ai: 3,
+  evaluator: 1.6,
   platform: 1.4,
   cloud: 1.5,
   chips: 1.3,

@@ -1,10 +1,11 @@
 import { actors, findActor, rememberActor } from './actors';
-import { actorOfDomain } from './desks';
+import { actorOfDomain, ownHost } from './desks';
 import type { Actor, Traits } from '@/contracts/actors';
 import type { Ms } from '@/contracts/common';
 
 export type Sector =
   | 'ai'
+  | 'evaluator'
   | 'chips'
   | 'cloud'
   | 'platform'
@@ -59,6 +60,14 @@ export const ORGS: Org[] = [
      ssi.inc|ssi|Safe Superintelligence|US
      midjourney.com|midjourney|Midjourney|US
      elevenlabs.io|elevenlabsio|ElevenLabs|US`
+  ),
+  // Nobody's friend: they test what the labs release and publish what they find.
+  ...table(
+    'evaluator',
+    `artificialanalysis.ai|ArtificialAnlys|Artificial Analysis|US
+     epoch.ai|EpochAIResearch|Epoch AI|US
+     metr.org|METR_Evals|METR|US
+     arcprize.org|arcprize|ARC Prize|US`
   ),
   ...table(
     'chips',
@@ -179,6 +188,7 @@ export const ORGS: Org[] = [
 
 const TEMPER: Record<Sector, Partial<Traits>> = {
   ai: { skepticism: 0.75, techSavvy: 1, activity: 0.8 },
+  evaluator: { skepticism: 0.95, techSavvy: 1, generosity: 0.2, activity: 0.8 },
   chips: { skepticism: 0.8, techSavvy: 0.95 },
   cloud: { skepticism: 0.6, techSavvy: 0.95, activity: 0.8 },
   platform: { skepticism: 0.8, techSavvy: 0.9 },
@@ -193,6 +203,7 @@ const TEMPER: Record<Sector, Partial<Traits>> = {
 
 const VOICE: Partial<Record<Sector, string>> = {
   ai: 'a lab that chooses its words carefully in public and is blunt about terms in private',
+  evaluator: 'independent testers: numbers first, method always named, no favours and no hype',
   investor: 'brief, curious about numbers, noncommittal until suddenly not',
   government: 'formal, slow, quotes programmes and dates, commits to nothing',
   regulator: 'formal, cites the rule and the deadline, does not negotiate by mail',
@@ -274,7 +285,7 @@ export const orgsIn = (...sectors: Sector[]): Org[] => ORGS.filter(({ sector }) 
 /** What the directory knows about an actor. */
 export const orgOf = (actor: Actor): Org | undefined =>
   (actor.handles.x && findOrg(actor.handles.x)) ||
-  (actor.website && findOrg(actor.website)) ||
+  (actor.website && findOrg(ownHost(actor.website) ?? '')) ||
   (actor.handles.email && findOrg(actor.handles.email.split('@').pop() ?? '')) ||
   undefined;
 

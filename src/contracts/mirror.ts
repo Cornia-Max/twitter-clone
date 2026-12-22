@@ -408,6 +408,26 @@ export interface TickerItem {
   etf: boolean;
 }
 
+export interface ArchivePicture {
+  /** About 1000 pixels wide. */
+  url: string;
+  thumbUrl: string;
+  title: string;
+  /** Of the original. 0 when the archive does not say. */
+  width: number;
+  height: number;
+  credit: string;
+  sourceUrl: string;
+}
+
+export interface Typeface {
+  family: string;
+  /** What the family has, which may not be what was asked for. */
+  weight: number;
+  italic: boolean;
+  dataUrl: string;
+}
+
 export interface MirrorApi {
   xProfile(handle: string): Promise<MirrorXProfile | null>;
   xPost(id: string, handle?: string): Promise<MirrorXPost | null>;
@@ -471,6 +491,17 @@ export interface MirrorApi {
       sourceUrl: string;
     }[]
   >;
+  /** Public-domain pictures of museums and archives: old engravings, plates, photographs. May be cut up and changed. */
+  archive(query: string, limit?: number): Promise<ArchivePicture[]>;
+  /** A typeface of Google Fonts with only the characters of `text`. Null when there is no family of that name. */
+  typeface(wanted: {
+    family: string;
+    weight: number;
+    italic: boolean;
+    /** Pixels. Some families are drawn differently for headlines and for small print. */
+    size: number;
+    text: string;
+  }): Promise<Typeface | null>;
   /**
    * `params` as on the Hub: search, author, filter (comma-separated tags), pipeline_tag, library, language, license, sdk,
    * sort ('trending' | 'likes' | 'downloads' | 'created' | 'modified') and limit (up to 200, default 30).

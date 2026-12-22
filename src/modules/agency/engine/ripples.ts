@@ -14,7 +14,7 @@ const names = (text: string, name: string): boolean =>
   name.length > 2 && new RegExp(`(^|[^\\p{L}\\p{N}])${escaped(name)}($|[^\\p{L}\\p{N}])`, 'u').test(text);
 
 /** Whose business it is when somebody unknown to them makes news. */
-const WATCHERS: Sector[] = ['ai', 'ai', 'ai', 'investor', 'platform', 'cloud', 'regulator'];
+const WATCHERS: Sector[] = ['ai', 'ai', 'ai', 'evaluator', 'investor', 'platform', 'cloud', 'regulator'];
 
 /**
  * Who hears of a piece of news and might have an opinion on it: whoever it names, friends and enemies of whoever did it,
