@@ -10,6 +10,7 @@ import { bootWorld, fastForward } from '@/kernel/world';
 import * as money from '@/world/money';
 import { seedDemoWorld } from '@/world/seed';
 import * as osApi from './api';
+import { BENCH } from './dev';
 import { SystemOverlays } from './overlays';
 import { AppSurface, SiteSurface } from './surface';
 import type { ModuleDef } from '@/contracts/module';
@@ -40,7 +41,7 @@ interface BenchHandle {
 }
 
 /**
- * Development only: one module (plus whatever it needs) on a bare screen with a ready-made player, so it can be built
+ * For testing only: one module (plus whatever it needs) on a bare screen with a ready-made player, so it can be built
  * and tested alone.
  *   /bench/gmail?app=gmail&path=/compose            as an app, 412x915
  *   /bench/gmail?url=https://mail.google.com/&w=1280&h=800   as a web page in a wide window
@@ -54,7 +55,7 @@ export function Bench({ modules, seed }: BenchProps): React.JSX.Element | null {
   const [query, setQuery] = useState<URLSearchParams>();
 
   useEffect(() => {
-    if (process.env.NODE_ENV === 'production') return;
+    if (!BENCH) return;
     void (async () => {
       const params = new URLSearchParams(location.search);
       osApi.registerModules(modules);
@@ -84,7 +85,7 @@ export function Bench({ modules, seed }: BenchProps): React.JSX.Element | null {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (process.env.NODE_ENV === 'production' || !ready || !query) return null;
+  if (!BENCH || !ready || !query) return null;
 
   const address = web.at(-1);
   const url = address ? new URL(address) : null;

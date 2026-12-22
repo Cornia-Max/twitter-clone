@@ -7,6 +7,7 @@ import web from '@/modules/web/module';
 import { os, osUi } from '@/os/api';
 import { Bench, devHandle } from '@/os/bench';
 import { seedDemoWorld } from '@/world/seed';
+import { BENCH } from '@/os/dev';
 
 const MODULES = [runtime, web, compute, termux];
 const World = dynamic(() => import('@/os/shell/world').then((m) => m.World), { ssr: false });
@@ -22,7 +23,7 @@ async function prepare(): Promise<void> {
 export default function TermuxBench(): React.JSX.Element | null {
   const [phone, setPhone] = useState<boolean>();
   useEffect(() => setPhone(new URLSearchParams(location.search).has('phone')), []);
-  if (process.env.NODE_ENV === 'production' || phone === undefined) return null;
+  if (!BENCH || phone === undefined) return null;
   return phone ? (
     <div className='h-full'>
       <World modules={MODULES} prepare={prepare} />

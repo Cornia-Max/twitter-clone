@@ -6,6 +6,7 @@ import { devHandle } from '@/os/bench';
 import { player } from '@/world/player';
 import { secrets, settings as worldSettings } from '@/world/settings';
 import { setup } from '@/onboarding/state';
+import { BENCH } from '@/os/dev';
 import type { ModuleDef, SurfaceProps } from '@/contracts/module';
 import type { Step } from '@/onboarding/state';
 
@@ -62,7 +63,7 @@ async function prepare(): Promise<void> {
 const World = dynamic(() => import('@/os/shell/world').then((m) => m.World), { ssr: false });
 
 export default function Page(): React.JSX.Element | null {
-  if (process.env.NODE_ENV === 'production') return null;
+  if (!BENCH) return null;
   return (
     <div data-bench className='h-full'>
       <World modules={modules} prepare={prepare} />

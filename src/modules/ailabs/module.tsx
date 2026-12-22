@@ -58,7 +58,7 @@ const definition: ModuleDef = {
     },
     {
       id: 'gemini',
-      name: 'Google Gemini',
+      name: 'Gemini',
       brand: 'gemini',
       component: Gemini,
       home: '/app',

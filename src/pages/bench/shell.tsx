@@ -9,6 +9,7 @@ import { notify, notifications } from '@/world/comms';
 import { player } from '@/world/player';
 import { seedDemoWorld } from '@/world/seed';
 import { Dialog } from '@/ui/dialog';
+import { BENCH } from '@/os/dev';
 import type { AppManifest, ModuleDef, SurfaceProps } from '@/contracts/module';
 
 /** Fake apps that exercise the shell: scrolling, state, own colours, dialogs, wide layouts, an embedded page. */
@@ -210,7 +211,7 @@ async function prepare(): Promise<void> {
 const World = dynamic(() => import('@/os/shell/world').then((m) => m.World), { ssr: false });
 
 export default function Page(): React.JSX.Element | null {
-  if (process.env.NODE_ENV === 'production') return null;
+  if (!BENCH) return null;
   return (
     <div data-bench className='h-full'>
       <World modules={modules} prepare={prepare} />

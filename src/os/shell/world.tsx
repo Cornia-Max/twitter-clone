@@ -4,6 +4,7 @@ import { bootWorld, runtimeState } from '@/kernel/world';
 import { player } from '@/world/player';
 import { getApp, openApp, os, osUi, registerModules } from '../api';
 import { followSupply } from '../connection';
+import { BENCH } from '../dev';
 import { startBrowserBack } from './browser-back';
 import { BootScreen } from './boot';
 import { Device } from './device';
@@ -70,6 +71,7 @@ export function World({ modules, prepare }: WorldProps): React.JSX.Element {
       if (gone) return;
       setSetup(!player.get().me?.setupComplete);
       setReady(true);
+      if (BENCH) Object.assign(window, { __world: (await import('../bench')).devHandle });
     })();
     return () => void (gone = true);
   }, [phase, ready, prepare]);

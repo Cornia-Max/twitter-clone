@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import dynamic from 'next/dynamic';
 import { rng } from '@/kernel/rng';
 import { roomOf } from '@/modules/outside/stage/rooms';
+import { BENCH } from '@/os/dev';
 import type { PlaceKind } from '@/contracts/outside';
 import type { Figure, Gesture, Look, Rack, StageTarget } from '@/modules/outside/stage/types';
 
@@ -117,7 +118,7 @@ export default function Page(): React.JSX.Element | null {
     () => null
   );
   const q = useMemo(() => (search === null ? null : new URLSearchParams(search)), [search]);
-  if (process.env.NODE_ENV === 'production' || !q) return null;
+  if (!BENCH || !q) return null;
   return q.has('lineup') ? <Lineup q={q} /> : <Bench q={q} />;
 }
 

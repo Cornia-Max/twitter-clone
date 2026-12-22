@@ -12,6 +12,7 @@ import * as worldActors from '@/world/actors';
 import * as worldOrgs from '@/world/orgs';
 import * as worldSites from '@/world/sites';
 import { LivePage } from '@/ui/live-page';
+import { BENCH } from '@/os/dev';
 import type { ModuleDef, SurfaceProps } from '@/contracts/module';
 import type { PageMessage } from '@/contracts/mirror';
 
@@ -60,7 +61,7 @@ const browser: ModuleDef = {
 };
 const modules = [sites, browser];
 
-if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production')
+if (typeof window !== 'undefined' && BENCH)
   Object.assign(window, {
     __sites: {
       ...worldActors,

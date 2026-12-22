@@ -167,6 +167,12 @@ const { replies } = await brain.json({
   when and what they answer, and updates their memory. Deliver after `delayMs` with the scheduler. Show typing indicators.
 - People come from `persona(seed)` (deterministic fictional person), `rememberActor(actor)` (keep them),
   `noteAbout(id, text, sentimentDelta)`.
+- What one module contributes to `worldBrief()` reaches everybody unless it says otherwise: secrets of the player's company
+  (machines, revenue, keys) belong in lines that only insiders get, `worldBrief({ insider: true })` for staff.
+- Dates in a prompt go through `inHomeTime(at, format)`, quoted text of others through `quoted()` or `oneLine()`
+  (`@/brain`), never raw.
+- `askDesk` carries out actions that need no answer by itself; call `carryOut(actions)` for the rest when the answer is
+  delivered.
 
 ## A living world
 
@@ -383,6 +389,12 @@ bold leads, the others do their part. Read the lines with your name on them befo
 - **Any conversation can become a deal.** Where the other side might do business (a sponsor, client, landlord, partner,
   provider), add `tryService('deals')?.contractAbility({ … })` to the abilities of `converse` or a desk. They can then send
   a contract for what was agreed; the `deals` module drafts it, checks that both sides deliver, and moves the money.
+- **A company the player runs speaks for itself.** Its X account belongs to the player's accounts: `social.mine()`,
+  `companyAccount(companyId)`, `mentionsOf(accountId)`, `repliesTo(postId)`, `createPost(input, accountId, at)`. Posts written
+  in the name of a real company are marked as simulated.
+- **The web goes on where the real one ends.** An invented company or person can have a site (`service('sites').openSite`),
+  written by Claude on the first visit and kept (`visit(url)`); `existsHere(url)` says whether an address exists only in this
+  world. Search, DNS, curl, mail and the browser ask it before they say that something does not exist.
 - **Some things need the player in person**: a notary, a hearing, lunch with an investor, a burnt power supply. Use
   `tryService('outside')?.arrange({ kind, place, at, withIds, situation, … })` and `outcomes(kind, abilities)`. The player
   travels there in real time and acts the scene out; the model plays everyone present and decides what happens next. Ask
@@ -418,7 +430,7 @@ bold leads, the others do their part. Read the lines with your name on them befo
   one click.
 - **Passwords**: call `createAccount/signIn` from `@/world/accounts`; never store or log one; every password field shows
   "Simulated sign-in. Don't use a real password." in small print.
-- **Cards**: only `<PayWith>`/`<CardForm>` from `src/ui`; they refuse anything that passes `looksLikeRealCard`. Never
+- **Cards**: only `<PayWith>`/`<CardForm>` from `src/ui` (the value is `null` while somebody still types a card); they refuse anything that passes `looksLikeRealCard`. Never
   build your own card field.
 - **Phone numbers** are 555-01xx. Nothing in the world may contact a real person, send real mail or submit anything to a
   real service. Real sites are read-only.
@@ -455,6 +467,8 @@ bold leads, the others do their part. Read the lines with your name on them befo
   their root.
 - Every list has a loading, an empty and an error state. Every button does something real. If something is out of scope,
   leave it out instead of rendering a dead control.
+- `isOnline()` is any way into the internet, `wifiState()` and `hasMobile()` (`@/os/api`) tell which one: calls and SMS need
+  the mobile network, a router without power is Wi-Fi without internet.
 - Keyboard and screen-reader basics: real `<button>`/`<a>`/`<label>`, visible focus, `aria-label` on icon buttons.
 
 ### It has to pass for the real thing
