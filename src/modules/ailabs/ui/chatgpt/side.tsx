@@ -12,7 +12,7 @@ const ROW = 'h-9 gap-2 rounded-[10px] px-2.5 text-[14px]';
 const HEADING = 'px-2.5 pt-3 pb-1.5 text-[14px] text-(--faint)';
 
 export function Side(): React.JSX.Element {
-  const { go, open, place, account, drawer, desk } = useApp();
+  const { go, open, place, account, drawer, desk, product } = useApp();
   const { plan } = usePlan();
   const folded = useFolded('chatgpt') && !drawer;
   const toggle = (): void => toggleFolded('chatgpt');
@@ -20,7 +20,9 @@ export function Side(): React.JSX.Element {
   const rows = [
     { name: 'New chat', Icon: SquarePen, run: () => go('home'), active: false },
     { name: 'Search chats', Icon: Search, run: () => open({ kind: 'search' }), active: false },
-    { name: 'Images', Icon: Images, run: () => go('images'), active: place.page === 'images' },
+    ...(product.drawsPictures
+      ? [{ name: 'Images', Icon: Images, run: () => go('images'), active: place.page === 'images' }]
+      : []),
     { name: 'Library', Icon: Library, run: () => go('artifacts'), active: place.page === 'artifacts' }
   ];
   const projects = Object.values(desk.projects)

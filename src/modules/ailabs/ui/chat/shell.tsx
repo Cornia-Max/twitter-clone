@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import cn from 'clsx';
 import { onBack } from '@/os/api';
+import { useRules } from '../../engine/chat/rules';
 import { startChat } from '../../engine/chat/send';
 import { editDesk, live } from '../../engine/chat/store';
 import { AppProvider, useApp, useFolded } from './app';
@@ -14,7 +15,7 @@ import { Empty, Page, ProjectPage, Projects } from './projects';
 import { SearchDialog } from './search';
 import { SettingsDialog } from './settings';
 import { ShareDialog, SharedChat } from './share';
-import { Suspended } from './suspended';
+import { Paused, Suspended } from './suspended';
 import { openArtifact, useWorks, view } from './view';
 import type { RefObject } from 'react';
 import type { SurfaceProps } from '@/contracts/module';
@@ -55,7 +56,7 @@ function Drawer(): React.JSX.Element | null {
 }
 
 function Content(): React.JSX.Element {
-  const { place, chat, skin, go } = useApp();
+  const { place, chat, skin, go, product } = useApp();
   switch (place.page) {
     case 'chat':
       return chat ? (
@@ -76,7 +77,7 @@ function Content(): React.JSX.Element {
     case 'artifacts':
       return <Artifacts />;
     case 'images':
-      return <Images />;
+      return product.drawsPictures ? <Images /> : <skin.Home />;
     default:
       return <skin.Home />;
   }
@@ -114,6 +115,7 @@ function Shell(): React.JSX.Element {
   const folded = useFolded(product.id);
   const locked = !account && !skin.guests;
   const { page } = place;
+  const rules = useRules(product.id);
   const currentId = chat?.id;
   const asked = useRef('');
   const box = useRef<HTMLDivElement>(null);
@@ -137,6 +139,7 @@ function Shell(): React.JSX.Element {
 
   if (place.page === 'share') return <SharedChat id={place.id} />;
   if (account?.restriction) return <Suspended />;
+  if (rules.paused) return <Paused text={rules.paused.text} />;
   if (locked || (page === 'login' && !account)) return <Login />;
   if (page === 'upgrade') return <Plans />;
   const tab = panel?.kind === 'settings' ? panel.tab : place.page === 'settings' ? place.tab : null;
@@ -160,8 +163,16 @@ function Shell(): React.JSX.Element {
       </aside>
       <Drawer />
       <main className='relative flex min-w-0 flex-1 flex-col'>
-        <skin.Head />
-        <Content />
+        {rules.banner && (
+          <p className='shrink-0 border-b border-(--line) bg-(--hover) px-4 py-2 text-center text-[13px] leading-5 text-balance'>
+            {rules.banner}
+          </p>
+        )}
+        {/* On the phone the bar floats over the content, so both begin below the line of the maker. */}
+        <div className='relative flex min-h-0 flex-1 flex-col'>
+          <skin.Head />
+          <Content />
+        </div>
       </main>
       {work && <ArtifactPanel key={`${work.chatId}${work.id}`} work={work} />}
       {tab && (

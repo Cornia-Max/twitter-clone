@@ -61,6 +61,8 @@ export const bank = createSlice(
     taxYears: {} as Record<string, TaxYear>,
     /** Highest warning already given, so nobody is told twice. */
     warned: { level: 0, at: 0 as Ms },
+    /** Daily limits for wires that somebody at the bank raised, by account. */
+    wireLimits: {} as Record<Id, { cents: Cents; until?: Ms }>,
     /** Name of an account given by the player. */
     nicknames: {} as Record<Id, string>,
     paypal: { linked: [], autoTransfer: false } as PayPalState,

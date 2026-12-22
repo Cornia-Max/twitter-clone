@@ -18,6 +18,7 @@ const defaults = (): MailPrefs => ({
   swipeRight: 'archive',
   replyAll: false,
   notify: 'all',
+  autofill: true,
   tabs: { promotions: true, social: true, updates: true, forums: false },
   density: 'default',
   sendAs: [],
@@ -45,6 +46,8 @@ export const gmail = createSlice(
     }[],
     nextSpamAt: 0 as Ms,
     nextColdAt: 0 as Ms,
+    /** When the mails that already waited were looked at for papers to fill out. */
+    fillsSince: 0 as Ms,
     sendingLimits: [] as Ms[]
   }),
   {

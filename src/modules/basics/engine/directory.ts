@@ -1,4 +1,5 @@
 import { mirror } from '@/mirror';
+import { pictureOf } from '@/world/pictures/face';
 import { hash } from '@/kernel/rng';
 import { areaCodes } from '@/world/area-codes';
 import { actors, getActor, rememberActor } from '@/world/actors';
@@ -187,7 +188,7 @@ export function shownAt(number: string, said?: string): Shown {
       ...base,
       name: nameOfEntry(entry) || prettyNumber(number),
       known: true,
-      avatarUrl: entry.photo ?? actor?.avatarUrl,
+      avatarUrl: entry.photo ?? pictureOf({ actor }),
       contactId: entry.id
     };
   if (line)
@@ -198,10 +199,12 @@ export function shownAt(number: string, said?: string): Shown {
       avatarUrl: actor?.avatarUrl || mirror.faviconUrl(line.domain, 128)
     };
   if (actor && !removed.includes(actor.id) && (business || knows(actor)))
-    return { ...base, name: actor.name, known: true, avatarUrl: actor.avatarUrl, contactId: actor.id };
+    return { ...base, name: actor.name, known: true, avatarUrl: pictureOf({ actor }), contactId: actor.id };
   // Senders can be words: 'JPS'.
-  if (said && !isNumber(said)) return { ...base, name: said, known: true };
-  if (!isNumber(number)) return { ...base, name: number, known: true };
+  if (said && !isNumber(said))
+    return { ...base, name: said, known: true, avatarUrl: pictureOf({ name: said, actor }) };
+  if (!isNumber(number))
+    return { ...base, name: number, known: true, avatarUrl: pictureOf({ name: number, actor }) };
   return { ...base, name: prettyNumber(number), known: false };
 }
 

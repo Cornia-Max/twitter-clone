@@ -149,6 +149,8 @@ export interface SitesService {
     until?: Ms;
     at?: Ms;
   }): Promise<SiteChange | null>;
+  /** Colours, type and logo of the front page, read off the rendered page. Null when it cannot be shown. */
+  look(host: string): Promise<SiteLook | null>;
   /** Writes and publishes a new page there. */
   announce(input: {
     host: string;

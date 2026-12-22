@@ -28,7 +28,7 @@ export interface NotificationGroup {
 const isChat = ({ appId, group = '', actions }: OsNotification): boolean =>
   appId === 'messages' ||
   Boolean(actions?.some(({ input }) => input)) ||
-  /^(x:dm|discord|li|sms):/.test(group);
+  /^(x:dm|discord|slack|li|sms):/.test(group);
 
 function cardsOf(items: OsNotification[]): CardOf[] {
   const cards = new Map<string, CardOf>();

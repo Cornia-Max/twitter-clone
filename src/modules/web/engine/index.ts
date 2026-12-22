@@ -24,7 +24,8 @@ import {
   setNameservers,
   updateDomain
 } from './domains';
-import { domainConfig, lookup, resolve } from './resolve';
+import { inspect } from './probe';
+import { domainConfig, hostingFor, lookup, resolve } from './resolve';
 import { registrations, runtimeLogs, traffic as trafficSlice, web } from './state';
 import { sendVisitors, siteTotals, trafficBuckets } from './visitors';
 import type {
@@ -45,6 +46,10 @@ const fail = (id: Id): never => {
 export const webService: WebService = {
   resolve,
   lookup,
+  read: async (url) => {
+    const hosting = hostingFor(new URL(url).hostname);
+    return hosting ? ((await inspect(hosting.project))?.digest ?? null) : null;
+  },
   checkDomain,
   domains: () => Object.values(web.get().domains),
   domainStage: (domain) => stageAt(domain, clock.now()),

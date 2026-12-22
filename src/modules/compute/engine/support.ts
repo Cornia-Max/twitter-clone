@@ -141,6 +141,21 @@ function abilities(provider: CloudProvider): Ability[] {
         return `${usd(cents)} was added to the ${name} credits.`;
       }
     });
+  const lately = clock.now() - 60 * DAY;
+  const gifted = core.get().gifts.filter((g) => g.provider === provider && g.at > lately);
+  if (provider !== 'spheron' && !gifted.length)
+    list.push({
+      id: 'startup_credits',
+      what: `give a company credits to try ${name} out, as its startup program does: for somebody with a real product and a website that shows it, once. amount: US dollars, 25 to 1000. text: what for.`,
+      allow: ({ amount = 0 }) => (amount >= 25 && amount <= 1000 ? true : 'between 25 and 1000 dollars'),
+      run: ({ amount = 0, text = '' }) => {
+        sync();
+        const cents = Math.round(amount * 100);
+        core.set((s) => void s.gifts.push({ provider, at: clock.now(), cents }));
+        grantCredit(provider, cents, text.slice(0, 80) || 'Startup credits');
+        return `${usd(cents)} of startup credits were added at ${name}.`;
+      }
+    });
   const { emptySince, graceExtended } = core.get().providers[provider];
   if (emptySince && atZero === 'stop' && !graceExtended)
     list.push({

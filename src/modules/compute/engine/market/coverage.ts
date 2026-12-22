@@ -14,6 +14,7 @@ const users = (provider: CloudProvider, skuId: string): Machine[] =>
       (m) =>
         providerOf(m) === provider &&
         m.skuId === skuId &&
+        !m.clusterId &&
         m.tier !== 'spot' &&
         m.status !== 'stopped' &&
         m.status !== 'terminated'

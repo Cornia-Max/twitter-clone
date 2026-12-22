@@ -2,6 +2,7 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { Mail, Megaphone, Phone, UserPlus } from 'lucide-react';
 import { clock, DAY } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { getApp, openApp } from '@/os/api';
 import { useActor } from '@/world/actors';
 import { usd } from '@/world/money';
@@ -28,6 +29,7 @@ import {
   Tabs,
   useConsole
 } from '../kit';
+import { Teams } from './desk';
 import { Hiring } from './hiring';
 import type { Person } from '../../engine/state';
 
@@ -409,6 +411,9 @@ export function People(): React.JSX.Element {
       }
       actions={
         <>
+          {getApp('slack') && tryService('slack')?.has(firm.id) && (
+            <Button onClick={() => openApp('slack', tryService('slack')!.path(firm.id))}>Slack</Button>
+          )}
           <Button icon={<Megaphone size={14} />} disabled={!active.length} onClick={() => setSpeaking(true)}>
             Message to everybody
           </Button>
@@ -428,16 +433,19 @@ export function People(): React.JSX.Element {
         }}
         items={[
           { id: 'org', label: 'Organisation' },
+          !!firm.teams?.length && { id: 'teams', label: 'Teams', count: firm.teams.length },
           {
             id: 'hiring',
             label: 'Hiring',
             count: firm.openings.filter(({ status }) => status === 'open').length
           },
           { id: 'left', label: 'Left', count: left.length }
-        ]}
+        ].filter((item) => !!item)}
       />
       {shown === 'hiring' ? (
         <Hiring />
+      ) : shown === 'teams' ? (
+        <Teams all />
       ) : shown === 'left' ? (
         <Block flush>
           {left.map((p) => (

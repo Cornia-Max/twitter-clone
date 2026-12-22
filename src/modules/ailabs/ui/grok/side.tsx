@@ -11,7 +11,7 @@ import { GrokMark } from '../marks';
 const ROW = 'h-9 gap-2.5 rounded-xl px-2.5 text-[14px] font-medium';
 
 export function Side(): React.JSX.Element {
-  const { go, open, place, account, drawer } = useApp();
+  const { go, open, place, account, drawer, product } = useApp();
   const { plan } = usePlan();
   const folded = useFolded('grok') && !drawer;
   const toggle = (): void => toggleFolded('grok');
@@ -19,7 +19,9 @@ export function Side(): React.JSX.Element {
   const rows = [
     { name: 'New chat', Icon: SquarePen, run: () => go('home'), active: false },
     { name: 'Search', Icon: Search, run: () => open({ kind: 'search' }), active: false },
-    { name: 'Imagine', Icon: Image, run: () => go('images'), active: place.page === 'images' },
+    ...(product.drawsPictures
+      ? [{ name: 'Imagine', Icon: Image, run: () => go('images'), active: place.page === 'images' }]
+      : []),
     {
       name: 'Projects',
       Icon: Folder,

@@ -31,6 +31,7 @@ import { pollLive, watchRegions } from './hazards/engine';
 import {
   balanceNow,
   burnRate,
+  ensureAccount,
   rateChanged,
   requestSpendLimit,
   runsOutAt,
@@ -65,13 +66,14 @@ import {
   watchSuspensions
 } from './pods/pods';
 import { setBid } from './pods/bids';
+import { closeCluster, openCluster, pauseCluster, resumeCluster, shareKeys } from './pods/cluster';
 import { setMaxPrice } from './pods/spot-price';
 import { setTimers } from './pods/timers';
 import { tendBoots } from './pods/boot';
 import { closeNotebook, forgetTerminated, openNotebook } from './pods/notebooks';
 import { createVolume, removeVolume } from './pods/volumes';
 import { acceptsKey, addSshKey, removeSshKey, setAuthorizedKeys, sshKeys } from './keys';
-import { watchReservations } from './market/reservations';
+import { listPrices, watchReservations } from './market/reservations';
 import { POLICY, PROVIDERS } from './market/providers';
 import { openDesks, supportOf } from './support';
 import { writeLog } from './pods/logs';
@@ -185,6 +187,11 @@ const usageIn = (usage: Record<string, UsageRecord>, range: { from: Ms; to: Ms }
     .sort((a, b) => a.at - b.at);
 
 export const cloud: CloudService = {
+  openCluster,
+  pauseCluster,
+  resumeCluster,
+  closeCluster,
+  shareKeys,
   balanceCents: (provider = 'runpod') => balanceNow(provider),
   burnRateCents: (provider = 'runpod') => burnRate(provider),
   runsOutAt: (provider = 'runpod') => runsOutAt(provider),
@@ -239,6 +246,8 @@ export const cloud: CloudService = {
   removeVmVolume,
   spheronMarket,
   reservations: () => Object.values(core.get().reservations),
+  listPrices,
+  openCredits: ensureAccount,
   marketing: (provider) => !core.get().providers[provider].quiet,
   setMarketing: (provider, on) => core.set((s) => void (s.providers[provider].quiet = !on)),
   support: supportOf,

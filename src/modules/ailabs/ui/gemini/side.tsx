@@ -9,14 +9,16 @@ import { GeminiMark } from '../marks';
 const ROW = 'h-8 gap-3 rounded-full px-2 text-[13px] leading-4';
 
 export function Side(): React.JSX.Element {
-  const { go, open, place, account, drawer } = useApp();
+  const { go, open, place, account, drawer, product } = useApp();
   const folded = useFolded('gemini') && !drawer;
   const toggle = (): void => toggleFolded('gemini');
   const icon = { size: 18, strokeWidth: 1.5 };
   const top = [
     { name: 'New chat', Icon: SquarePen, run: () => go('home'), active: place.page === 'home' },
     { name: 'Search chats', Icon: Search, run: () => open({ kind: 'search' }), active: false },
-    { name: 'Images', Icon: Image, run: () => go('images'), active: place.page === 'images' }
+    ...(product.drawsPictures
+      ? [{ name: 'Images', Icon: Image, run: () => go('images'), active: place.page === 'images' }]
+      : [])
   ];
   const bottom = [
     {

@@ -219,7 +219,7 @@ function Notices(): React.JSX.Element | null {
 export function Home({ side, current }: { side?: boolean; current?: string }): React.JSX.Element {
   const { navigate, surface } = useNav();
   const accounts = useChase();
-  const holdings = useHoldings();
+  const holdings = useHoldings().filter(({ share }) => share > 0);
   const unread = bank.use((s) => s.threads.filter((t) => !t.read).length);
   const now = useNow(60_000);
   const me = getPlayer();

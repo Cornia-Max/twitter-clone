@@ -1,8 +1,11 @@
 import { clock, SECOND } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { slices } from '@/kernel/slice';
 import { mirror } from '@/mirror';
 import { cardLimitFor, wireIn } from '@/world/capital';
+import { getActor } from '@/world/actors';
 import { receiveSms, sms } from '@/world/comms';
+import { controls } from '@/world/holdings';
 import { issueCard, money, openAccount } from '@/world/money';
 import { player } from '@/world/player';
 import { checkBirthday } from './birthday';
@@ -62,7 +65,8 @@ const patience = (work: Promise<unknown>[]): Promise<boolean> =>
  * in the middle never pays the wire twice.
  */
 export function jobs(): Job[] {
-  const { place, capitalCents, carrier, phone } = setup.get();
+  const { place, capitalCents, carrier, phone, role, companyId } = setup.get();
+  const employer = role === 'head' && companyId ? getActor(companyId) : undefined;
   const country = place?.countryCode || 'US';
   return [
     {
@@ -119,6 +123,15 @@ export function jobs(): Job[] {
         return true;
       }
     },
+    ...(employer
+      ? [
+          {
+            id: 'seat',
+            label: `Telling the board of ${employer.name} that you accept`,
+            run: () => controls(employer.id) || !!tryService('hq')?.seats.take(employer.id).ok
+          }
+        ]
+      : []),
     {
       id: 'news',
       label: 'Fetching today\u2019s news and trends',

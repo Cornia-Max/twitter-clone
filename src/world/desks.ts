@@ -54,7 +54,7 @@ export function openDesk(desk: Desk): Unsubscribe {
 
 /** Mailboxes at a company that do not end up with customer support. */
 const NOT_SUPPORT =
-  /^(partner(s|ship|ships)?|bd|bizdev|business|alliances?|collab(s|orations?)?|sponsor(s|ship|ships)?|press|media|pr|legal|ceo|founders?|investors?|ir|marketing|events?|jobs|careers|hr)([._+-]|$)/;
+  /^(partner(s|ship|ships)?|bd|bizdev|business|alliances?|collab(s|orations?)?|sponsor(s|ship|ships)?|press|media|pr|legal|ceo|founders?|investors?|ir|marketing|events?|jobs|careers|hr)[@._+-]/;
 
 /** Exact addresses win over domains, and longer domains over shorter ones. */
 export function deskFor(address: string): Desk | undefined {
@@ -93,6 +93,12 @@ export function actorOfDomain(domain: string): Actor | undefined {
     orgs.find(({ website }) => website && ownHost(website) === wanted)
   );
 }
+
+/** Whoever stands behind a desk, met or not. */
+export const actorAtDesk = (address: string): Actor | undefined => {
+  const desk = deskFor(address);
+  return desk && actorOf(desk);
+};
 
 function actorOf(desk: Desk): Actor {
   const domain = desk.addresses[0].split('@').pop() ?? desk.id;
@@ -136,12 +142,19 @@ function accountOf({ service }: Desk, id?: Id): SimAccount | undefined {
 }
 
 /** What the department of this company sees about the player, for when the company turns to them by itself. */
-export function customerFile(actor: Actor): string | undefined {
+export const customerFile = (actor: Actor): string | undefined => customerDesk(actor)?.facts;
+
+/** The same with what that department can do about it. */
+export function customerDesk(
+  actor: Actor
+): { facts?: string; abilities: Ability[]; account?: SimAccount } | undefined {
   if (actor.kind !== 'org') return undefined;
   const desk = [...desks.values()].find(
     ({ addresses, facts }) => facts && actorOfDomain(addresses[0].split('@').pop() ?? '')?.id === actor.id
   );
-  return desk?.facts?.(accountOf(desk));
+  if (!desk) return undefined;
+  const account = accountOf(desk);
+  return { facts: desk.facts?.(account), abilities: desk.abilities?.(account) ?? [], account };
 }
 
 /** What any company can do about a customer who misbehaves, or who had a point after all. */

@@ -3,10 +3,10 @@ import cn from 'clsx';
 import { createSlice } from '@/kernel/slice';
 import { os } from '@/os/api';
 import { useAccount } from '@/world/accounts';
-import { PRODUCTS } from '../../engine/chat/products';
+import { productOf, useRules } from '../../engine/chat/rules';
 import { useDesk } from '../../engine/chat/store';
 import css from './look.module.css';
-import type { ComponentType, ReactNode } from 'react';
+import type { ComponentType, CSSProperties, ReactNode } from 'react';
 import type { SimAccount } from '@/contracts/identity';
 import type { SurfaceProps } from '@/contracts/module';
 import type { Id } from '@/contracts/common';
@@ -119,6 +119,8 @@ export interface App {
   dark: boolean;
   /** Theme class, for the root and for every panel that opens above it. */
   theme: string;
+  /** What the first screen says instead of its greeting, where the lab's head wanted something else. */
+  welcome: string;
   go: (page: PageName, id?: string, options?: { replace?: boolean; query?: string }) => void;
   panel: Panel;
   open: (panel: Panel) => void;
@@ -181,6 +183,19 @@ const CLASSES: Record<ProductId, [string, string]> = {
 export const themeOf = (product: ProductId, dark: boolean): string =>
   cn(css.root, CLASSES[product][0], dark ? cn(CLASSES[product][1], 'dark') : 'light');
 
+/** Buttons and links in a colour of the player's choice, with writing on them that can be read. */
+export function accented(colour: string): CSSProperties {
+  const [r, g, b] = [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16));
+  const ink = 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#141413' : '#ffffff';
+  return {
+    '--button': colour,
+    '--button-ink': ink,
+    '--accent': colour,
+    '--accent-ink': ink,
+    '--link': `color-mix(in srgb, ${colour} 78%, var(--ink))`
+  } as CSSProperties;
+}
+
 export function AppProvider({
   productId,
   skin,
@@ -193,7 +208,8 @@ export function AppProvider({
   children: ReactNode;
 }): React.JSX.Element {
   const { path, navigate, surface } = props;
-  const product = PRODUCTS[productId];
+  const { accent, welcome } = useRules(productId);
+  const product = productOf(productId);
   const account = useAccount(productId);
   const desk = useDesk(productId);
   const device = os.use((s) => s.theme);
@@ -213,6 +229,7 @@ export function AppProvider({
     surface,
     dark,
     theme: themeOf(productId, dark),
+    welcome,
     go: (page, id, options = {}) => {
       setDrawer(false);
       navigate(`${pathTo(productId, page, id)}${options.query ?? ''}`, { replace: options.replace });
@@ -229,6 +246,7 @@ export function AppProvider({
     <div className='@container/app h-full'>
       <div
         className={cn(app.theme, 'relative flex h-full overflow-hidden text-[14px] leading-5 antialiased')}
+        style={accent ? accented(accent) : undefined}
       >
         <Context.Provider value={app}>{children}</Context.Provider>
       </div>

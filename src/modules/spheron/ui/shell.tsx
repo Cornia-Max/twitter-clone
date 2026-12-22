@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import cn from 'clsx';
 import {
+  BadgeCheck,
   BookOpen,
   ChevronDown,
   ChevronRight,
@@ -55,6 +56,7 @@ const NAV: { group: string; items: { label: string; path: string; icon: ReactNod
     group: 'Account',
     items: [
       { label: 'Billing', path: '/billing', icon: <Wallet size={15} /> },
+      { label: 'Business', path: '/verification', icon: <BadgeCheck size={15} /> },
       { label: 'Team', path: '/team', icon: <Users size={15} /> },
       { label: 'Settings', path: '/settings', icon: <Settings size={15} /> }
     ]

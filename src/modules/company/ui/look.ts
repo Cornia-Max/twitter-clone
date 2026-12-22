@@ -13,6 +13,11 @@ export const PRESS = 'transition-[background,transform] active:scale-[.985]';
 export const FOCUS = 'outline-none focus-visible:ring-2 focus-visible:ring-(--co-text)';
 
 const NO_NAME = '#4a5464';
+/** Black, white and the greys between them. */
+const colourless = (colour: string): boolean => {
+  const parts = [1, 3, 5].map((at) => Number.parseInt(colour.slice(at, at + 2), 16));
+  return Math.max(...parts) - Math.min(...parts) < 14;
+};
 
 /** Dialogs are drawn outside of the screen they belong to and have to be told its colours. */
 export const LookContext = createContext<CSSProperties>({});
@@ -21,6 +26,8 @@ export function useLook(name: string, colour?: string): CSSProperties {
   const { dark } = os.use((s) => ({ dark: s.theme === 'dark' }));
   return useMemo(() => {
     const co = colour ?? (name.trim() ? groundFor(name) : NO_NAME);
+    // A button in the company's black would vanish on a dark screen, and a grey one looks switched off.
+    const go = !dark ? co : colourless(co) ? '#eceef1' : legible(co, '#1a1d23', 2.6);
     return {
       '--co': co,
       '--co-on': textOn(co),
@@ -28,9 +35,8 @@ export function useLook(name: string, colour?: string): CSSProperties {
       '--co-soft': dark ? mix(co, '#1a1d23', 0.74) : mix(co, '#ffffff', 0.88),
       '--desk': dark ? mix(co, '#0c0e11', 0.76) : mix(co, '#f4f6f9', 0.8),
       '--ink-co': legible(co, '#ffffff'),
-      // A button in the company's black would vanish on a dark screen.
-      '--go': dark ? legible(co, '#1a1d23', 2.6) : co,
-      '--go-on': textOn(dark ? legible(co, '#1a1d23', 2.6) : co)
+      '--go': go,
+      '--go-on': textOn(go)
     } as CSSProperties;
   }, [name, colour, dark]);
 }

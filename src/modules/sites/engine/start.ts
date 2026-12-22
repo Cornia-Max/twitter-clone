@@ -9,6 +9,7 @@ import { controls, holdingOf } from '@/world/holdings';
 import { findOrg, orgActor } from '@/world/orgs';
 import { grantPowers } from '@/world/powers';
 import { mayChange, pagesOn, siteOf, undoForAgreement } from '@/world/sites';
+import { look } from './look';
 import { drawLogo, openSite } from './invented/identity';
 import { submitForm, visit } from './invented/visit';
 import { announce, change, changeBroke, putOnFront, redo, whileAwake } from './orders';
@@ -91,7 +92,7 @@ async function newOwner(companyId: Id): Promise<void> {
 }
 
 export function start(): Unsubscribe[] {
-  provide('sites', { change, announce, visit, submitForm, drawLogo, openSite });
+  provide('sites', { change, look, announce, visit, submitForm, drawLogo, openSite });
   return [
     grantPowers('sites', websitePowers),
     onTask('sites.front', async ({ url, teaser }) => {
@@ -121,7 +122,7 @@ export function start(): Unsubscribe[] {
       );
     }),
     bus.on('holding.changed', ({ holding, previousShare }) => {
-      if (holding.control && previousShare < 0.5)
+      if (holding.control && !holding.seat && previousShare < 0.5)
         schedule(
           'sites.owner',
           { companyId: holding.companyId },

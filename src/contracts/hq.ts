@@ -79,6 +79,57 @@ export interface MonthClose {
   report?: { by: Id; at: Ms; title: string; body: string };
 }
 
+/** A company the player runs, as everybody who works there knows it. */
+export interface FirmInside {
+  id: Id;
+  name: string;
+  domain?: string;
+  /** Exists in reality: everything said here in its name is simulated. */
+  real: boolean;
+  own: boolean;
+  /** Its files and its staff are there. */
+  ready: boolean;
+  since: Ms;
+  logoUrl?: string;
+  accent: string;
+  /** What its people call their internal console. */
+  tool: string;
+  description: string;
+  sector: string;
+  offices: string[];
+  products: { name: string; what: string }[];
+  departments: { name: string; count: number }[];
+  headcount: number;
+}
+
+/** Something the owner wants done, on its page in the console. */
+export interface FirmRequest {
+  id: Id;
+  companyId: Id;
+  title: string;
+  text: string;
+  /** Who answers for it. */
+  withId?: Id;
+  stage: 'talking' | 'proposed' | 'running' | 'done' | 'refused' | 'dropped';
+  plan?: { text: string; cents: Cents; days: number };
+  movedAt: Ms;
+  result?: string;
+  url: string;
+}
+
+/** The chair of an organisation that exists, given and taken by its board. */
+export interface SeatService {
+  /** The board puts the player at the top. Letter, contract, badge and news follow by themselves. */
+  take(companyId: Id): SeatResult;
+  stepDown(companyId: Id): SeatResult;
+  /** Within a day after stepping down the chair is still free. */
+  canReturn(companyId: Id): boolean;
+  takeBack(companyId: Id): SeatResult;
+  /** Something the board hears about sooner or later. `weight` 0..1: 1 brings a meeting forward by itself. */
+  note(companyId: Id, text: string, weight: number): void;
+}
+export type SeatResult = { ok: true } | { ok: false; message: string };
+
 /** What the rest of the world may ask about the companies the player runs. */
 export interface HqService {
   /** Companies the player decides over right now: bought ones and their own. */
@@ -93,6 +144,48 @@ export interface HqService {
   affect(companyId: Id, effect: Omit<Effect, 'id' | 'at'> & { at?: Ms }): void;
   /** Asks the company to do something, in the player's words. Somebody there answers for it. */
   order(companyId: Id, text: string): Id | null;
+  inside(companyId: Id): FirmInside | null;
+  /** The company from the inside, as lines for a prompt that only its own people see. */
+  facts(companyId: Id): string;
+  /** Somebody who works there, for a prompt: job, boss, what they think of the owner, what they keep to themselves. */
+  insider(actorId: Id): string;
+  requests(companyId: Id): FirmRequest[];
+  /** Somebody there puts a plan for something the owner wants on the table. Returns the request. */
+  propose(input: {
+    companyId: Id;
+    actorId: Id;
+    wanted: string;
+    plan: { text: string; cents: Cents; days: number };
+  }): Id | null;
+  /** The owner's yes or no to a plan. */
+  decide(requestId: Id, yes: boolean): { ok: true } | { ok: false; message: string };
+  /** What broke or went wrong inside, newest first. */
+  incidents(companyId: Id): { id: Id; at: Ms; title: string; detail: string; open: boolean; url: string }[];
+  /** People who have worked there all along and now get a face. Names of real staff are refused. Null for those. */
+  enlist(
+    companyId: Id,
+    people: {
+      name: string;
+      title: string;
+      department: string;
+      picture: 'man' | 'woman';
+      age: number;
+      city: string;
+      sinceYear: number;
+      /** Per year. */
+      salaryUsd: number;
+      voice: string;
+      stance: string;
+      mood: number;
+      temper: number;
+    }[]
+  ): (Id | null)[];
+  /** The owner fires somebody. */
+  dismiss(companyId: Id, actorId: Id, reason: string, severance: boolean): boolean;
+  /** Something changed how somebody feels at work, -1..1. */
+  moveMood(actorId: Id, by: number): void;
+  /** Running an organisation without owning it. Who sits where: `seats` in src/world/seats.ts. */
+  seats: SeatService;
 }
 
 declare module '@/kernel/services' {

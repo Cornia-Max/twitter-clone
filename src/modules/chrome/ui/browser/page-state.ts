@@ -2,7 +2,7 @@ import { createSlice } from '@/kernel/slice';
 import type { Id } from '@/contracts/common';
 
 export type PageKind =
-  'internal' | 'site' | 'deployment' | 'press' | 'external' | 'parked' | 'nxdomain' | 'offline';
+  'internal' | 'site' | 'customer' | 'deployment' | 'press' | 'external' | 'parked' | 'nxdomain' | 'offline';
 
 /** What is going on in an open page right now. Gone with the page. */
 export interface PageState {

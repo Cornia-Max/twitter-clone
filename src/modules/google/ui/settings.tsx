@@ -137,6 +137,12 @@ function General({
           onChange={(notify) => set({ notify })}
         />
       </Item>
+      <Item
+        title='Fill out paperwork'
+        text='When a mail asks for papers, Gmail fills them out, signs them and attaches them to a reply. You check it and send it.'
+      >
+        <Switch label='Fill out paperwork' on={prefs.autofill} onChange={(autofill) => set({ autofill })} />
+      </Item>
       <Item title='Signature' text='Added to the end of new messages and replies' stacked>
         <div className='flex items-center gap-3 pb-3 text-[14px]'>
           <Switch label='Signature' on={prefs.signatureOn} onChange={(signatureOn) => set({ signatureOn })} />

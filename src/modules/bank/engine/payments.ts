@@ -36,6 +36,34 @@ export const LIMITS = {
   external: { personal: 10_000_000, business: 25_000_000 }
 } as const;
 
+/** What this account may send in a day, with what the bank granted it. */
+export function dailyLimit(kind: keyof typeof LIMITS, account: MoneyAccount, now: Ms = clock.now()): Cents {
+  const usual = LIMITS[kind][account.owner];
+  const raised = kind === 'wire' ? bank.get().wireLimits[account.id] : undefined;
+  return raised && (!raised.until || raised.until > now) ? Math.max(usual, raised.cents) : usual;
+}
+
+/** The last payment to somebody of this name that went to other details, as long as nothing went to these yet. */
+export function paidElsewhere({
+  kind,
+  payee,
+  detail,
+  actorId
+}: Pick<Payment, 'kind' | 'payee' | 'detail' | 'actorId'>): Payment | undefined {
+  const named = payee.trim().toLowerCase();
+  const before = bank
+    .get()
+    .payments.filter(
+      (p) =>
+        p.kind === kind &&
+        p.status !== 'failed' &&
+        p.status !== 'canceled' &&
+        ((!!actorId && p.actorId === actorId) || p.payee.trim().toLowerCase() === named)
+    );
+  if (before.some((p) => p.detail === detail)) return undefined;
+  return before.sort((a, b) => b.createdAt - a.createdAt)[0];
+}
+
 /** Banks are known by the accounts people here have. A number that checks out and belongs to nobody here is a real one. */
 export const isRoutingNumber = (text: string): boolean =>
   /^\d{9}$/.test(text) &&
@@ -104,7 +132,7 @@ export function checkPayment(input: PaymentInput, now: Ms = clock.now()): string
   if (from.status === 'frozen') return 'This account is restricted. Please call us.';
   if (!(input.amountCents > 0)) return 'Enter an amount.';
   if (input.kind in LIMITS) {
-    const limit = LIMITS[input.kind as keyof typeof LIMITS][from.owner];
+    const limit = dailyLimit(input.kind as keyof typeof LIMITS, from, now);
     if (sentToday(input.kind, input.fromId, now) + input.amountCents > limit)
       return `This is over your daily limit of ${usd(limit)}.`;
   }

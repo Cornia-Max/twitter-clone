@@ -1,0 +1,320 @@
+import { brainAvailable, BrainError } from '@/brain';
+import { bus } from '@/kernel/bus';
+import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
+import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
+import { rng } from '@/kernel/rng';
+import { getActor } from '../actors';
+import { mail } from '../comms';
+import { usd } from '../money';
+import { inTalks, TOGETHER } from '../partners';
+import { grantPowers } from '../powers';
+import { hurried } from '../pace';
+import { changeFile, customers, fileOf } from './files';
+import { workWith } from './hook';
+import { playerSites } from './look';
+import { hasOwnPapers } from './registry';
+import { matchPayment, settle, tellDesk, writeTo } from './settle';
+import { decide, describeFile, matterOf, toldFrom } from './work';
+import type { Actor, Channel, ConverseRequest, TranscriptLine } from '@/contracts/actors';
+import type { Email } from '@/contracts/comms';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Power } from '../powers';
+import type { Decision, Matter } from './work';
+
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    /** Conversations from before there were records: whoever is written with looks up what was said. */
+    'account.readin': { actorId: Id };
+  }
+}
+
+/** Where somebody has the time and the screen to look at a record before they answer. */
+const WRITTEN: Channel[] = ['email', 'support_chat', 'sms', 'x_dm', 'linkedin', 'discord_dm'];
+/** Outside of mail and support most messages are no business. What sounds like it is worth a look. */
+const BUSINESS =
+  /\b(account|customer|order|quote|price|pricing|invoice|bill|billing|pay(ment|out)?|deposit|refund|credits?|limits?|quota|raise|increase|upgrade|approv\w*|verif\w*|review|appl(y|ied|ication)|business|company|enterprise|reserv\w*|book(ing)?|contract|lease|rent|capacity|cluster|gpus?|grant|badge|papers?|documents?|certificate|suspend\w*|froze\w*|unlock|close)\b/i;
+
+const isOffice = (actor: Actor | undefined): actor is Actor => actor?.kind === 'org' && actor.simulatable;
+
+const applyKey = (actorId: Id): string => `apply:${actorId}`;
+
+/** What was decided takes effect now, because the answer that says so arrives now. */
+export async function applyDecided(actorId: Id | undefined, at: Ms = clock.now()): Promise<void> {
+  const task = pendingTasks('account.apply').find(({ key }) => !!actorId && key === applyKey(actorId));
+  if (!task) return;
+  cancelTask(task.id);
+  await settle(task.payload.actorId, task.payload.decision, at);
+}
+
+/* -------------------------------------------- before somebody there answers --------------------------------------- */
+
+const touches = (decision: Decision, listed: boolean): boolean =>
+  listed ||
+  decision.ask.length +
+    decision.checks.length +
+    decision.terms.length +
+    decision.invoices.length +
+    decision.bookings.length +
+    decision.changes.length +
+    decision.promises.length >
+    0 ||
+  decision.status !== 'unchanged';
+
+const MACHINES = /\b(gpus?|clusters?|reserv\w*|capacity|nodes?|[abh]\d{3}s?|gb\d{3})\b/i;
+/**
+ * Talks about working together end in one contract that holds everything both sides pay and do. A record with a list,
+ * invoices and a review beside it would settle the same thing a second time, and differently.
+ */
+const endsInContract = (actor: Actor, last?: string): boolean =>
+  (inTalks(actor.id) || (!!last && TOGETHER.test(last) && !fileOf(actor.id)?.requirements.length)) &&
+  !(hasOwnPapers(actor) && (last === undefined || MACHINES.test(last)));
+
+async function work(actor: Actor, request: ConverseRequest, lane: Parameters<typeof decide>[2]) {
+  if (!isOffice(actor) || !WRITTEN.includes(request.channel)) return undefined;
+  const last = request.transcript.findLast(({ from }) => from === 'player')?.text ?? '';
+  if (!fileOf(actor.id) && request.channel !== 'email' && !BUSINESS.test(last)) return undefined;
+  if (endsInContract(actor, last)) return undefined;
+  // A second message before the first was answered: whoever reads it knows what they had already decided.
+  await applyDecided(actor.id);
+  const said = request.transcript.map(({ text }) => text).join('\n');
+  const matter = matterOf(actor, said, request.abilities?.length ? request.abilities : undefined);
+  let decision: Decision | undefined;
+  try {
+    decision = await decide(matter, { transcript: request.transcript, situation: request.situation }, lane);
+  } catch (error) {
+    if (error instanceof BrainError && error.problem === 'refused') return undefined;
+    throw error;
+  }
+  if (!decision) return undefined;
+  const offered = new Set((request.abilities ?? []).map(({ id }) => id));
+  const theirs = decision.changes.filter(({ abilityId }) => offered.has(abilityId));
+  const own = { ...decision, changes: decision.changes.filter(({ abilityId }) => !offered.has(abilityId)) };
+  const file = fileOf(actor.id);
+  return {
+    block: toldFrom(decision, matter, file),
+    actions: theirs,
+    engaged: touches(decision, !!file?.requirements.length),
+    taken: (id: string) =>
+      id === POWER || id === 'ring_player' || offered.has(id) || !!matter.product?.instead?.includes(id),
+    settle: (delayMs: Ms) =>
+      void schedule(
+        'account.apply',
+        { actorId: actor.id, decision: own },
+        // A mail may wait for the office to open; whoever delivers it calls `applyDecided`.
+        { in: request.channel === 'email' ? delayMs + 5 * DAY : delayMs, key: applyKey(actor.id) }
+      )
+  };
+}
+
+/* ------------------------------------------------- when nobody wrote ---------------------------------------------- */
+
+/** The last lines between the player and them, by mail. */
+function mailsBetween(actorId: Id, most = 10): TranscriptLine[] {
+  const theirs = mail.get().items.filter((m) => m.folder !== 'drafts' && !m.sendAt);
+  const threads = new Set(theirs.filter((m) => m.actorId === actorId).map(({ threadId }) => threadId));
+  return theirs
+    .filter((m) => threads.has(m.threadId))
+    .sort((a, b) => a.at - b.at)
+    .slice(-most)
+    .map(lineOf);
+}
+const lineOf = (m: Email): TranscriptLine => ({
+  from: m.provenance === 'player' ? 'player' : 'actor',
+  text: `Subject: ${m.subject}\n${m.text.split(/\n\s*(?:On .{5,120} wrote:|>)/)[0].slice(0, 2500)}${m.attachments?.length ? `\n${m.attachments.map(({ name }) => `[Attachment: ${name}]`).join('\n')}` : ''}`,
+  at: m.at
+});
+
+async function lookAgain(
+  actorId: Id,
+  happened: string,
+  { at, silent, only }: { at: Ms; silent?: boolean; only?: (matter: Matter) => Matter }
+): Promise<{ retryIn: Ms } | void> {
+  const actor = getActor(actorId);
+  if (!isOffice(actor)) return;
+  if (!brainAvailable('react')) return { retryIn: 2 * MINUTE };
+  try {
+    const transcript = mailsBetween(actorId);
+    const matter = matterOf(actor, transcript.map(({ text }) => text).join('\n'));
+    const decision = await decide(
+      only?.(matter) ?? matter,
+      { transcript, happened, letter: !silent },
+      'react'
+    );
+    if (!decision) return;
+    const when = Math.max(at, clock.now() - HOUR);
+    await settle(actorId, decision, when);
+    if (decision.letter?.text.trim())
+      writeTo(actor, { subject: decision.letter.subject, text: decision.letter.text.trim(), at: when });
+  } catch (error) {
+    if (!(error instanceof BrainError)) throw error;
+    return error.problem === 'refused' ? undefined : { retryIn: 2 * MINUTE };
+  }
+}
+
+/** A review that could not be decided for lack of an answer must not stay open for ever. */
+async function review(actorId: Id, at: Ms): Promise<{ retryIn: Ms } | void> {
+  const file = fileOf(actorId);
+  if (file?.status !== 'review') return;
+  const again = await lookAgain(
+    actorId,
+    'The time for the review is over and everything that arrived was looked at. Decide now: status approved or declined, with the reason, and everything that follows from it.',
+    { at }
+  );
+  if (again) return again;
+  if (fileOf(actorId)?.status === 'review') return { retryIn: DAY };
+}
+
+/* ----------------------------------------------- what they notice themselves -------------------------------------- */
+
+const wantsSite = (): Id[] =>
+  Object.values(customers.get().files)
+    .filter(
+      ({ status, requirements }) =>
+        ['open', 'review'].includes(status) &&
+        requirements.some(({ kind, state }) => kind === 'website' && state !== 'accepted')
+    )
+    .map(({ actorId }) => actorId);
+
+function siteSeen(host: string, how: string): void {
+  for (const actorId of wantsSite()) {
+    const r = rng(`site:${actorId}:${host}:${Math.floor(clock.now() / DAY)}`);
+    tellDesk(
+      actorId,
+      `${how}: https://${host}. You still wanted to see the website, so you opened it.`,
+      hurried() ? 10 * SECOND : r.int(20, 240) * MINUTE
+    );
+  }
+}
+
+/* -------------------------------------------------- in every other talk ------------------------------------------- */
+
+const POWER = 'customer_account';
+
+function deskPowers(actor: Actor): Power[] {
+  if (!isOffice(actor) || endsInContract(actor)) return [];
+  const file = fileOf(actor.id);
+  const record = file
+    ? ` The record now: ${describeFile(file).replace(/\s+/g, ' ').slice(0, 900)}`
+    : ' There is no record yet.';
+  return (['talk', 'alone'] as const).map((when) => ({
+    id: when === 'talk' ? POWER : `${POWER}_alone`,
+    when,
+    what: `change what your organisation keeps about the player as a customer or applicant, and what holds for them in the product: approve or decline them, a limit, a price, credit, an invoice, a booking, a notice, what is still needed.${record} Only for what you really decided or settled${when === 'alone' ? ', and only with a real reason: they grew, launched, stopped paying or misuse it' : ''}. text: what is to be changed, with every number and the reason.`,
+    weight: 0.3,
+    allow: ({ text }) => ((text?.trim().length ?? 0) > 8 ? true : 'say what is to be changed'),
+    run: ({ text = '' }) => {
+      tellDesk(
+        actor.id,
+        `${when === 'talk' ? 'In a conversation with the customer this was settled' : 'Somebody responsible decided this'}: ${text}. Put it into effect.`,
+        5 * SECOND,
+        // Whoever just talked to them has said it already.
+        when === 'talk'
+      );
+      return '';
+    }
+  }));
+}
+
+/* ------------------------------------------------------- old threads ----------------------------------------------- */
+
+/** The player was already writing with companies before there were records. Four of them are read in, once. */
+function readIn(): void {
+  if (customers.get().readIn) return;
+  customers.set((s) => void (s.readIn = true));
+  const seen = new Set<Id>();
+  for (const m of [...mail.get().items].sort((a, b) => b.at - a.at)) {
+    if (seen.size >= 4 || clock.now() - m.at > 45 * DAY) break;
+    if (!m.actorId || seen.has(m.actorId) || fileOf(m.actorId) || inTalks(m.actorId)) continue;
+    if (!isOffice(getActor(m.actorId))) continue;
+    const thread = mail.get().items.filter((one) => one.threadId === m.threadId);
+    if (!thread.some(({ provenance }) => provenance === 'player')) continue;
+    if (!BUSINESS.test(thread.map(({ text }) => text).join(' '))) continue;
+    seen.add(m.actorId);
+    schedule(
+      'account.readin',
+      { actorId: m.actorId },
+      { in: (10 + 15 * seen.size) * SECOND, key: `readin:${m.actorId}` }
+    );
+  }
+}
+
+const READ_IN =
+  'The record is only being opened now. Fill it from the conversation, exactly as far as things have really got there: what it is about, every single thing your side has asked for (in that order), what has arrived, what was agreed. Nothing new is decided, granted, asked for or billed; the customer notices nothing.';
+
+/* ------------------------------------------------------------------------------------------------------------------- */
+
+export function startAccountDesk(): Unsubscribe {
+  const stops: Unsubscribe[] = [
+    workWith(work),
+    grantPowers('account-desk', deskPowers),
+    onTask('account.apply', ({ actorId, decision }, { at }) =>
+      settle(actorId, decision, Math.min(clock.now(), Math.max(at, clock.now() - HOUR)))
+    ),
+    onTask('account.review', ({ actorId }, { at }) => review(actorId, at)),
+    onTask('account.event', ({ actorId, happened, silent }, { at }) =>
+      lookAgain(actorId, happened, { at, silent })
+    ),
+    onTask('account.promise', async ({ actorId, promiseId }, { at }) => {
+      const promise = fileOf(actorId)?.promises.find(({ id }) => id === promiseId);
+      if (promise?.status !== 'open') return;
+      const again = await lookAgain(
+        actorId,
+        `Your organisation promised the customer: "${promise.text}". It is due now. Do it, or tell them plainly that it will not happen and why. Do not promise it again.`,
+        { at }
+      );
+      if (again) return again;
+      changeFile(actorId, (file) => {
+        for (const one of file.promises)
+          if (one.id === promiseId && one.status === 'open') one.status = 'done';
+      });
+    }),
+    onTask('account.overdue', ({ actorId, invoiceId, reminded }, { at }) => {
+      const invoice = fileOf(actorId)?.invoices.find(({ id }) => id === invoiceId);
+      // What an app bills has its own consequences there.
+      if (invoice?.status !== 'open' || invoice.ref) return;
+      const what = `${invoice.number} (${usd(invoice.amountCents)}, ${invoice.text}) has not been paid`;
+      if (!reminded)
+        schedule(
+          'account.overdue',
+          { actorId, invoiceId, reminded: true },
+          { at: at + 7 * DAY, key: `overdue:${invoiceId}` }
+        );
+      tellDesk(
+        actorId,
+        reminded
+          ? `${what}, a week after the reminder. Decide what follows by your terms.`
+          : `${what} and was due today. Remind them.`,
+        5 * SECOND
+      );
+    }),
+    onTask('account.readin', ({ actorId }, { at }) =>
+      fileOf(actorId)
+        ? undefined
+        : lookAgain(actorId, READ_IN, {
+            at,
+            silent: true,
+            only: (matter) => ({ ...matter, possible: [] })
+          })
+    ),
+    bus.on('site.deployed', ({ project, deployment }) => {
+      if (deployment.target === 'preview') return;
+      const host = playerSites().find(
+        (one) => one === project.defaultHost || project.domains.some(({ name }) => name === one)
+      );
+      if (host) siteSeen(host, 'The customer has just put their website online');
+    }),
+    bus.on('x.posted', ({ text }) => {
+      const host = playerSites().find((one) => text.toLowerCase().includes(one));
+      if (host) siteSeen(host, 'The customer posted a link to their website on X');
+    }),
+    bus.on('money.txn', ({ id, amountCents, memo, cardId, ref }) => {
+      if (amountCents < 0 && memo && !cardId && !ref?.startsWith('invoice:'))
+        matchPayment(memo, -amountCents, Object.values(customers.get().files), id);
+    })
+  ];
+  const timer = setTimeout(readIn, 8 * SECOND);
+  return () => {
+    clearTimeout(timer);
+    for (const stop of stops) stop();
+  };
+}

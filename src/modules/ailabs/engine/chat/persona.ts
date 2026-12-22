@@ -3,8 +3,11 @@ import { clock, DAY } from '@/kernel/clock';
 import { headlines } from '@/world/headlines';
 import { indexOf } from '../race/capability';
 import { labEntry } from '../race/labs';
+import { isInternal } from '../inside/state';
 import { allModels, liveModels } from '../race/state';
 import { menuOf, PRODUCTS } from './products';
+import { has, rulesOf } from './rules';
+import { insideLines } from '../inside/persona';
 import type { LabModel } from '@/contracts/race';
 import type { Chat, Desk, Project } from './store';
 import type { ProductId } from './products';
@@ -89,6 +92,7 @@ export function contextOf(
     .items.filter(({ at, importance }) => now - at < 30 * DAY && importance >= 0.15)
     .slice(0, 12)
     .map(({ at, title, facts }) => `${day(at)}: ${oneLine(title)}. ${oneLine(facts).slice(0, 260)}`);
+  const { house } = rulesOf(product);
   const menu = menuOf(product).map(({ name }) => name);
   const others = allModels()
     .filter(({ labId, retiredAt }) => !retiredAt && labId !== PRODUCTS[product].labId)
@@ -98,13 +102,17 @@ export function contextOf(
   const first = Object.values(chat.messages).filter(({ role }) => role === 'user').length <= 1;
   return [
     `<now>${new Date(now).toString()}</now>`,
+    ...(model ? insideLines(model.id) : []),
     model &&
+      !isInternal(model.id) &&
       `<you_are>${oneLine(model.name)}, released ${day(model.releasedAt)}, ${model.contextLength.toLocaleString('en-US')} tokens of context. ${skill(model)}</you_are>`,
     `<models_in_this_app>${menu.map(oneLine).join(', ')}</models_in_this_app>`,
     others.length && `<newest_models_elsewhere>${others.map(oneLine).join('; ')}</newest_models_elsewhere>`,
     news.length && `<what_is_public>\n${news.join('\n')}\n</what_is_public>`,
-    `<web_search>${prefs.webSearch ? 'on' : 'off'}</web_search>`,
-    `<artifacts>${prefs.artifacts ? 'on' : 'off'}</artifacts>`,
+    house &&
+      `<how_the_maker_wants_you_to_talk>\n    ${quoted(house)}\nThis is about tone, manner and focus, and it shows in every answer. It never makes you deceive or harm the person.\n</how_the_maker_wants_you_to_talk>`,
+    `<web_search>${prefs.webSearch && has(product, 'search') ? 'on' : 'off'}</web_search>`,
+    `<artifacts>${prefs.artifacts && has(product, 'artifacts') ? 'on' : 'off'}</artifacts>`,
     first && '<first_message>yes</first_message>',
     STYLES[prefs.style]?.how &&
       `<style_the_person_picked>${STYLES[prefs.style].how}</style_the_person_picked>`,

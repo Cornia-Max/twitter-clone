@@ -31,6 +31,7 @@ import { longDate, midDate } from '../../engine/notice';
 import {
   cancelPayment,
   checkPayment,
+  dailyLimit,
   LIMITS,
   openBills,
   sentToday,
@@ -1034,7 +1035,7 @@ export function Wire(): React.JSX.Element {
         onChange={(v) => (setAmount(v), setProblem(null))}
         error={problem}
         autoFocus
-        hint={`Fee ${usd(feeCents)}. Online limit ${usd(LIMITS.wire[source?.owner ?? 'personal'])} a day.`}
+        hint={`Fee ${usd(feeCents)}. Online limit ${usd(source ? dailyLimit('wire', source) : LIMITS.wire.personal)} a day.`}
       />
       <Choice label='Wire from' value={from} options={accountOptions(accounts)} onChange={setFrom} />
       <Field label='Message to recipient (optional)' value={memo} onChange={setMemo} maxLength={140} />

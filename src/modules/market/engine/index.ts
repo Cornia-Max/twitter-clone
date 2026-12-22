@@ -54,7 +54,9 @@ const service: MarketService = {
 
 function brief(): string[] {
   const lines: string[] = [];
-  const owned = Object.values(holdings.get().items).filter(({ share, control }) => control || share > 0.001);
+  const owned = Object.values(holdings.get().items).filter(
+    ({ share, control, seat }) => (control && !seat) || share > 0.001
+  );
   if (owned.length)
     lines.push(
       `${playerName()} owns ${owned

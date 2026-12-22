@@ -25,7 +25,7 @@ import { SimMark } from '@/ui/sim-mark';
 import { partsOf } from '../../engine/chat/parse';
 import { again, edit } from '../../engine/chat/send';
 import { editDesk, endOf, versions } from '../../engine/chat/store';
-import { modelById } from '../../engine/race/state';
+import { anyModel } from '../../engine/inside/state';
 import { useApp } from './app';
 import { ArtifactCard } from './artifact';
 import { FileChip } from './draft';
@@ -212,7 +212,7 @@ function Actions({
     editDesk(desk.key, ({ chats }) => void (chats[chat.id].messages[message.id].rating = next));
     if (next) toast('Thank you for your feedback');
   };
-  const writer = message.modelId ? modelById(message.modelId) : undefined;
+  const writer = message.modelId ? anyModel(message.modelId) : undefined;
   return (
     <div
       className={cn(

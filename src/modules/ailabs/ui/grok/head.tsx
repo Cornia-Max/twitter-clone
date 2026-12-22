@@ -8,12 +8,14 @@ import { IconButton, Main, Outline, RING } from '../chat/kit';
 import { MenuButton, PhonePill } from '../chat/phone-buttons';
 
 export function Head(): React.JSX.Element {
-  const { chat, place, go, open, account } = useApp();
+  const { chat, place, go, open, account, product } = useApp();
   const home = place.page === 'home';
   const temporary = chat?.temporary || (home && place.temporary);
   const tabs = [
     { name: 'Ask', active: home || place.page === 'chat', run: () => go('home') },
-    { name: 'Imagine', active: place.page === 'images', run: () => go('images') }
+    ...(product.drawsPictures
+      ? [{ name: 'Imagine', active: place.page === 'images', run: () => go('images') }]
+      : [])
   ];
   return (
     <header className='relative z-10 flex h-14 shrink-0 items-center gap-2 px-3'>

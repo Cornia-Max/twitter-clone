@@ -27,12 +27,12 @@ const Foot = ({ className }: { className: string }): React.JSX.Element => {
 };
 
 export function Home(): React.JSX.Element {
-  const { place, go, desk } = useApp();
+  const { place, go, desk, product, welcome } = useApp();
   const temporary = place.page === 'home' && place.temporary;
   const ask = (text: string): void =>
     go('chat', startChat('grok', { text, files: [] }, { modelId: desk.prefs.modelId }));
   const ideas = [
-    { name: 'Create an image', Icon: Image, run: () => go('images') },
+    ...(product.drawsPictures ? [{ name: 'Create an image', Icon: Image, run: () => go('images') }] : []),
     {
       name: 'Make a website',
       Icon: AppWindow,
@@ -53,7 +53,7 @@ export function Home(): React.JSX.Element {
             <GrokMark size={72} />
           </span>
           <h1 className='text-[28px] leading-8 font-medium @max-3xl/app:text-[22px]'>
-            {temporary ? 'Private chat' : "What's on the agenda today?"}
+            {temporary ? 'Private chat' : welcome || "What's on the agenda today?"}
           </h1>
           {temporary && (
             <p className='text-[14px] text-(--soft)'>This chat won&apos;t appear in your history.</p>

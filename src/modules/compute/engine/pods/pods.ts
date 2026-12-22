@@ -317,6 +317,11 @@ export async function start(id: Id): Promise<Result> {
       : { ok: true };
   const provider = providerOf(machine) as CloudProvider;
   const { noun } = POLICY[provider];
+  if (machine.clusterId)
+    return {
+      ok: false,
+      message: `${machine.statusReason ?? 'Switched off'}. It starts again with the cluster.`
+    };
   const blocked = suspended(provider);
   if (blocked) return { ok: false, message: blocked };
   if (core.get().providers[provider].emptySince)

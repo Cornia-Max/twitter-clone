@@ -3,6 +3,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { actors, findActor, getActor } from '@/world/actors';
 import { activeEmployees, currentCompany } from '@/world/company';
+import { pictureOf } from '@/world/pictures/face';
 import { getPlayer } from '@/world/player';
 import { contactsState } from './contacts-state';
 import { actorAt, handOutNumbers, isPerson, knows, nameOfEntry } from './directory';
@@ -55,7 +56,7 @@ function fromActor(actor: Actor, entry: Entry | undefined): Contact {
     first: entry?.first ?? first,
     last: entry?.last ?? last,
     name: (entry && nameOfEntry(entry)) || actor.name,
-    photo: entry?.photo ?? (actor.avatarUrl || undefined),
+    photo: entry?.photo ?? pictureOf({ actor }),
     company: entry?.company ?? (job ? currentCompany()?.name : undefined),
     title: entry?.title ?? job?.title ?? (isPerson(actor) ? actor.occupation : undefined),
     phones: entry?.phones ?? [
@@ -94,7 +95,7 @@ function fromEntry(entry: Entry): Contact {
     first: entry.first,
     last: entry.last,
     name: nameOfEntry(entry) || entry.emails[0]?.value || entry.phones[0]?.value || '(No name)',
-    photo: entry.photo ?? (actor?.avatarUrl || undefined),
+    photo: entry.photo ?? pictureOf({ actor }),
     company: entry.company,
     title: entry.title,
     phones: entry.phones,

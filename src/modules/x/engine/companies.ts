@@ -159,9 +159,9 @@ export function startCompanies(): Unsubscribe[] {
       if (!(await takeOver(companyId)) && waited < 3 * DAY) return { retryIn: Math.max(MINUTE, waited / 2) };
     }),
     bus.on('company.changed', follow),
-    bus.on('holding.changed', ({ holding: { companyId, control, share } }) => {
+    bus.on('holding.changed', ({ holding: { companyId, control } }) => {
       const account = accountOfCompany(companyId);
-      if (control && share > 0) {
+      if (control) {
         if (!account) claim(companyId);
         return;
       }

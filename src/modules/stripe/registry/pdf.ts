@@ -17,8 +17,13 @@ const clean = (text: string): string =>
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/[–—]/g, '-')
-    .replace(/[^\x20-\x7e]/g, '?')
-    .replace(/([\\()])/g, '\\$1');
+    // A name has to read the same on every paper: what the font lacks loses its accent, not its letter.
+    .replace(
+      /[^\x20-\x7e\u00a1-\u00ff]/g,
+      (char) => char.normalize('NFD').replace(/[^\x20-\x7e]/g, '') || '?'
+    )
+    .replace(/([\\()])/g, '\\$1')
+    .replace(/[\u00a1-\u00ff]/g, (char) => `\\${char.charCodeAt(0).toString(8)}`);
 
 /** Times glyphs average a little under half their size. */
 const widthOf = (text: string, size: number, bold: boolean): number =>
@@ -74,8 +79,8 @@ export function makePdf(content: PdfLine[]): Uint8Array {
   const objects: string[] = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     `<< /Type /Pages /Kids [${pages.map((_, i) => `${5 + i * 2} 0 R`).join(' ')}] /Count ${pages.length} >>`,
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >>'
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold /Encoding /WinAnsiEncoding >>'
   ];
   pages.forEach((page, i) => {
     objects.push(

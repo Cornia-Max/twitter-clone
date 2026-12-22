@@ -51,6 +51,8 @@ export interface MailPrefs {
   swipeRight: SwipeAction;
   replyAll: boolean;
   notify: 'all' | 'high' | 'none';
+  /** Papers a mail asks for are filled out and attached to a draft without being told to. */
+  autofill: boolean;
   tabs: { promotions: boolean; social: boolean; updates: boolean; forums: boolean };
   density: 'default' | 'comfortable' | 'compact';
   /** "Send mail as": other verified addresses. */

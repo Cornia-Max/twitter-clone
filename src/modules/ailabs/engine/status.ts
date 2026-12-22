@@ -1,10 +1,12 @@
 import { clock, DAY, MINUTE, WEEK } from '@/kernel/clock';
+import { newId } from '@/kernel/ids';
 import { clamp, hash, rng } from '@/kernel/rng';
 import { createSlice } from '@/kernel/slice';
 import { publishHeadline } from '@/world/headlines';
 import { findOrg, orgActor } from '@/world/orgs';
 import { labEntry } from './race/labs';
 import type { Id, Ms } from '@/contracts/common';
+import type { StatusIncident } from '@/contracts/status';
 
 /** The services whose machines can fail, and what their status pages list. */
 export interface StatusPage {
@@ -167,7 +169,7 @@ export function incidentsOf(host: string, days = 90, now: Ms = clock.now()): Inc
     ...weeks.flatMap((week) => failuresIn(page, week)),
     ...caused.filter((entry) => entry.page === host)
   ]
-    .filter(({ from }) => from >= start && from <= now)
+    .filter((entry) => (entry.from >= start || isOpen(entry)) && entry.from <= now)
     .map((incident) => ({
       ...incident,
       updates: [
@@ -177,6 +179,25 @@ export function incidentsOf(host: string, days = 90, now: Ms = clock.now()): Inc
     }))
     .sort((a, b) => b.from - a.from);
 }
+
+/** For others in this world, by the domain of whoever runs the service. */
+export function incidentsAt(domain: string, days: number): StatusIncident[] {
+  const now = clock.now();
+  const page = PAGES.find(({ labId }) => labEntry(labId) && siteOf(labId) === domain);
+  return page
+    ? incidentsOf(page.host, days, now).map((i) => ({
+        id: i.id,
+        title: i.title,
+        impact: i.impact,
+        components: i.components,
+        from: i.from,
+        ...(i.to <= now && { resolvedAt: i.to }),
+        updates: i.updates,
+        url: `https://${page.host}/`
+      }))
+    : [];
+}
+const siteOf = (labId: Id): string | undefined => findOrg(labEntry(labId)?.xHandle ?? labId)?.domain;
 
 /** What is broken at a lab right now, worst first. `component` narrows it down. */
 export function troubleAt(labId: Id, component?: RegExp, now: Ms = clock.now()): Incident | undefined {
@@ -217,6 +238,47 @@ export function announceTrouble(now: Ms = clock.now()): void {
       });
     }
 }
+
+/** Until somebody closes it. */
+const OPEN_END: Ms = 8.64e15;
+const FAILING: Record<Impact, number> = { minor: 0.15, major: 0.5, critical: 0.97 };
+export const isOpen = ({ to }: Incident): boolean => to === OPEN_END;
+
+/** Somebody at the lab puts an incident on the status page. While it is open, that part of the product really fails. */
+export function declareIncident(
+  host: string,
+  input: { title: string; impact: Impact; components: string[]; text: string }
+): Id | null {
+  const page = PAGES.find((entry) => entry.host === host);
+  if (!page || !input.components.length) return null;
+  const at = clock.now();
+  const incident: Incident = {
+    id: newId('inc'),
+    page: host,
+    labId: page.labId,
+    title: input.title,
+    impact: input.impact,
+    components: input.components,
+    from: at,
+    to: OPEN_END,
+    failing: FAILING[input.impact],
+    updates: [{ at, stage: 'investigating', text: input.text }]
+  };
+  statusBook.set((s) => void s.caused.push(incident));
+  return incident.id;
+}
+
+/** The next line on the status page. 'monitoring' means that most of it works again, 'resolved' closes it. */
+export const updateIncident = (id: Id, stage: Stage, text: string): void =>
+  statusBook.set((s) => {
+    const incident = s.caused.find((entry) => entry.id === id);
+    if (!incident || !isOpen(incident)) return;
+    const at = clock.now();
+    incident.updates.push({ at, stage, text });
+    if (stage === 'monitoring') incident.failing = Math.min(incident.failing, 0.05);
+    if (stage === 'investigating' || stage === 'identified') incident.failing = FAILING[incident.impact];
+    if (stage === 'resolved') incident.to = at;
+  });
 
 export function startStatus(): void {
   if (!statusBook.get().since) statusBook.set((s) => void (s.since = clock.now()));

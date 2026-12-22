@@ -21,6 +21,7 @@ const STEPS: (keyof TaskMap)[] = [
   'x.real',
   'x.dm.answer',
   'discord.dm',
+  'slack.dm',
   'people.read',
   'people.plan',
   'hq.read',
@@ -33,7 +34,8 @@ const STEPS: (keyof TaskMap)[] = [
   'web.support.ask',
   'stripe.chatAsk',
   'local.chat.ask',
-  'hands.step'
+  'hands.step',
+  'account.event'
 ];
 
 /** Words that are written and on their way to the player. */
@@ -64,6 +66,7 @@ const MESSAGES: (keyof TaskMap)[] = [
 const DECISIONS: (keyof TaskMap)[] = [
   'actor.act',
   'desk.act',
+  'papers.issue',
   'basics.text.react',
   'basics.call.heard',
   'x.dm.seen',
@@ -115,7 +118,9 @@ const DECISIONS: (keyof TaskMap)[] = [
   'law.registry',
   'takedowns.read',
   'takedowns.think',
-  'takedowns.act'
+  'takedowns.act',
+  'account.review',
+  'account.promise'
 ];
 
 /** Whoever writes two messages in a row is read once, after the second. */

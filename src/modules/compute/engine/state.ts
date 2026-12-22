@@ -95,6 +95,8 @@ export const core = createSlice('compute_core', () => ({
   reservationOffers: {} as Record<Id, Reservation & { months: number }>,
   /** Goodwill or service credit already given, by hazard. */
   credited: {} as Record<Id, Cents>,
+  /** Credits a provider gave as a present. */
+  gifts: [] as { provider: CloudProvider; at: Ms; cents: Cents }[],
   sshKeys: {} as Record<Id, SshKey>,
   reservations: {} as Record<Id, Reservation>,
   spendLimitCents: 8000,

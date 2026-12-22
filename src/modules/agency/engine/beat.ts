@@ -9,11 +9,11 @@ import { actorCard, getActor, noteAbout } from '@/world/actors';
 import { customerFile } from '@/world/desks';
 import { inHomeTime, worldBrief } from '@/world/brief';
 import { enact, isAboutPlayer, OWN_IDEA, perform, whoIsCalled } from '@/world/deeds';
-import { controls } from '@/world/holdings';
+import { controls, standing } from '@/world/holdings';
 import { recall } from '@/world/journal';
 import { localTime, orgOf } from '@/world/orgs';
 import { powersOf } from '@/world/powers';
-import { getPlayer, playerName } from '@/world/player';
+import { getPlayer } from '@/world/player';
 import { secrets, settings } from '@/world/settings';
 import {
   candidates,
@@ -238,7 +238,7 @@ async function seat(
     silence !== null &&
       `Wrote to the player ${silence < 48 ? `${Math.round(silence)} hours` : `${Math.round(silence / 24)} days`} ago; no answer yet.`,
     isAnswering(actor) && 'Has the player\u2019s last mail and answers it in its own time.',
-    controls(actor.id) && `${playerName()} owns and runs it; this is what its people do between orders.`,
+    controls(actor.id) && `${standing(actor.id)} This is what its people do between orders.`,
     heard.length > 0 && `JUST HEARD:\n${heard.map((line) => `- ${line}`).join('\n')}`,
     fate && `Today it is about: ${fate}`,
     `Can: ${powers.map(({ id }) => id).join(', ')}`,

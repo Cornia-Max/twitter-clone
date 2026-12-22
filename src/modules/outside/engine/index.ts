@@ -8,7 +8,7 @@ import { settleHome } from './home';
 import { nearest, placesOf, searchPlaces } from './places';
 import { streetsBetween } from './routes';
 import { enterVisit, settleScene, wakeScene } from './scene';
-import { currentPlace, outside } from './state';
+import { currentPlace, homePlace, outside } from './state';
 import { onArrival, settleTrip, startTrips, travelTime } from './trips';
 import { arrange, cancel, deadlineOf, outcomes, settleVisits, visitAt, visits } from './visits';
 import type { Ms, Unsubscribe } from '@/contracts/common';
@@ -31,6 +31,7 @@ export function startOutside(): Unsubscribe[] {
     arrange,
     cancel: (id, reason) => cancel(id, reason),
     visits,
+    home: homePlace,
     whereabouts: () => {
       const { since, trip } = outside.get();
       return {

@@ -1,25 +1,25 @@
 import { z } from 'zod';
 import { brain } from '@/brain';
-import { oneLine } from '@/brain/quote';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { clamp, hash } from '@/kernel/rng';
 import { schedule } from '@/kernel/scheduler';
-import { tryService } from '@/kernel/services';
-import { mirror } from '@/mirror';
 import { getActor, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { endEmployment } from '@/world/company';
 import { record } from '@/world/journal';
 import { usd } from '@/world/money';
 import { personaAvatar } from '@/world/personas';
+import { standing } from '@/world/holdings';
 import { playerName } from '@/world/player';
+import { factsAbout, NUMBERS } from '@/world/public-facts';
+import { activeSeat } from '@/world/seats';
 import { getBrand, BRANDS } from '@/ui/brands';
 import { changeHeads, numbersLine } from './books';
 import { mailFrom, tell } from './tell';
 import { edit, employeeOf, getFirm, holdingFor, peopleOf, runs, staff, TRUST_TEAM } from './state';
-import type { Actor } from '@/contracts/actors';
 import type { Figure } from '@/contracts/hq';
 import type { Id, Ms } from '@/contracts/common';
+import type { Facts, NumberKey, Source } from '@/world/public-facts';
 import type { Firm, Person } from './state';
 
 declare module '@/kernel/scheduler' {
@@ -33,114 +33,8 @@ declare module '@/kernel/scheduler' {
   }
 }
 
-const FACTS = `You prepare the opening file of a company for its new owner. You get what is publicly known, or the books of the sale.
-Keep apart what somebody published and what you work out. kind is "public" only when one of the numbered sources says the number; everything else is "estimate" and basis says in one sentence how it was worked out (staff on a public page times usual pay, prices times users, comparable companies). Never pass an estimate off as a fact, and never invent a source.
-numbers describe an ordinary month today, in US dollars. costs is everything the company spends in a month. cash is what it could spend today; for a company that only reports a valuation, estimate from its funding and its costs.
-unit is what this company counts: monthly active users, paying teams, installed machines.
-departments are how such a company of that size is really organised, with head counts that add up to its staff.
-platform: ai_model when people type into a model it runs, user_content when users publish or sell things on it, none otherwise.
-rules are what its users have to follow, as its own trust and safety staff would have them pinned up: six to nine short numbered lines, from what is known about its terms. Empty for platform none.
-tool is what the staff of such a company would call their internal admin console: a plain or a dry in-house name, one or two words, not the company's name.
-people lists real people known to work there or to have founded it, so that nobody uses their names.`;
-
-const KEYS = ['customers', 'revenue', 'costs', 'staff', 'cash', 'growthPercent'] as const;
-
-const Facts = z.object({
-  description: z.string().describe('two factual sentences'),
-  tagline: z.string().describe('under 10 words, how it describes itself'),
-  sector: z.string(),
-  founded: z.string().nullable(),
-  offices: z.array(z.string()),
-  investors: z.array(z.string()),
-  products: z.array(z.object({ name: z.string(), what: z.string() })).describe('2 to 7'),
-  unit: z.string(),
-  numbers: z
-    .array(
-      z.object({
-        of: z.enum(KEYS),
-        value: z.number(),
-        kind: z.enum(['public', 'estimate']),
-        basis: z.string().describe('under 25 words'),
-        source: z.number().nullable().describe('number of the source')
-      })
-    )
-    .describe('each once'),
-  servingPercent: z.number().describe('0 to 95, part of revenue that serving customers costs'),
-  others: z
-    .array(
-      z.object({
-        label: z.string(),
-        value: z.string(),
-        kind: z.enum(['public', 'estimate']),
-        basis: z.string(),
-        source: z.number().nullable()
-      })
-    )
-    .describe('0 to 6 other numbers a new owner asks for: valuation, funding, downloads, market share'),
-  departments: z.array(z.object({ name: z.string(), count: z.number() })).describe('4 to 9'),
-  platform: z.enum(['ai_model', 'user_content', 'none']),
-  rules: z.string(),
-  tool: z.string(),
-  accent: z.string().describe('its main brand colour as #rrggbb'),
-  people: z.array(z.string())
-});
-type Facts = z.infer<typeof Facts>;
-
-interface Source {
-  title: string;
-  url: string;
-  snippet: string;
-}
-
-/** Free windows onto the web first; Claude's own search only when they show next to nothing. */
-async function whatIsKnown(actor: Actor): Promise<{ text: string; sources: Source[] }> {
-  const [wiki, numbers, people, dossier] = await Promise.all([
-    mirror.wikiSummary(actor.name).catch(() => null),
-    mirror.webSearch(`${actor.name} revenue users employees ${new Date(clock.now()).getFullYear()}`),
-    mirror.webSearch(`${actor.name} company headquarters funding investors founded number of employees`),
-    tryService('agency')
-      ?.dossier(actor.id)
-      .catch(() => '')
-  ]);
-  let sources: Source[] = [
-    ...(wiki
-      ? [{ title: `${wiki.title} - Wikipedia`, url: wiki.url, snippet: wiki.extract.slice(0, 1200) }]
-      : []),
-    ...[...numbers.slice(0, 6), ...people.slice(0, 6)]
-  ].filter((s, i, all) => all.findIndex(({ url }) => url === s.url) === i);
-  let found = '';
-  if (sources.filter(({ snippet }) => /\d/.test(snippet)).length < 4) {
-    const answer = await brain
-      .research({
-        task: 'hq.research',
-        lane: 'react',
-        system: FACTS,
-        prompt: `What is publicly known about ${actor.name}${actor.website ? ` (${actor.website})` : ''}: users, revenue, staff, offices, funding, investors, main products. Numbers with their date.`,
-        maxSearches: 2
-      })
-      .catch(() => null);
-    if (answer) {
-      found = answer.text.slice(0, 3000);
-      sources = [...answer.sources.map((s) => ({ ...s, snippet: '' })), ...sources];
-    }
-  }
-  sources = sources.slice(0, 14);
-  return {
-    text: [
-      actor.bio || actor.headline,
-      dossier?.slice(0, 1500),
-      found,
-      ...sources.map((s, i) => `[${i + 1}] ${oneLine(s.title)}: ${oneLine(s.snippet)}`)
-    ]
-      .filter(Boolean)
-      .join('\n')
-      .slice(0, 9000),
-    sources
-  };
-}
-
 const HEX = /^#[0-9a-f]{6}$/i;
-const LABEL: Record<(typeof KEYS)[number], string> = {
+const LABEL: Record<NumberKey, string> = {
   customers: 'Customers',
   revenue: 'Revenue per month',
   costs: 'Costs per month',
@@ -159,7 +53,7 @@ export function brandKeyOf(firm: Pick<Firm, 'domain'>): string | undefined {
 export function settleFacts(firm: Firm, facts: Facts, sources: Source[], at: Ms): Partial<Firm> {
   const holding = holdingFor(firm);
   const books = holding?.business;
-  const told = (key: (typeof KEYS)[number]): number | undefined => {
+  const told = (key: NumberKey): number | undefined => {
     const value = facts.numbers.find((n) => n.of === key)?.value;
     return value !== undefined && Number.isFinite(value) ? value : undefined;
   };
@@ -181,7 +75,7 @@ export function settleFacts(firm: Firm, facts: Facts, sources: Source[], at: Ms)
   const cash =
     firm.seedCashCents ?? Math.max(0, books ? Math.max(costs * 2, revenue * 1.5) : (told('cash') ?? 0) * 100);
   const cite = (source: number | null): string | undefined => (source ? sources[source - 1]?.url : undefined);
-  const shown: Record<(typeof KEYS)[number], string> = {
+  const shown: Record<NumberKey, string> = {
     customers: `${Math.round(books?.customers ?? told('customers') ?? 0).toLocaleString('en-US')} ${facts.unit}`,
     revenue: usd(revenue, { compact: true }),
     costs: usd(costs, { compact: true }),
@@ -190,7 +84,7 @@ export function settleFacts(firm: Firm, facts: Facts, sources: Source[], at: Ms)
     growthPercent: `${(growth * 100).toFixed(1)}%`
   };
   const figures: Figure[] = [
-    ...KEYS.flatMap((key): Figure[] => {
+    ...NUMBERS.flatMap((key): Figure[] => {
       const n = facts.numbers.find((one) => one.of === key);
       if (books && key !== 'cash')
         return [
@@ -269,12 +163,12 @@ export function settleFacts(firm: Firm, facts: Facts, sources: Source[], at: Ms)
   };
 }
 
-const CAST = `You staff an existing company for a new owner. Invent the people who matter in it: whoever leads each department, and a few further down whom an owner would run into, for better or worse.
+const CAST = `You staff an existing company that has somebody new at its top: an owner who bought it, or a chief its board appointed. Invent the people who matter in it: whoever leads each department, and a few further down whom somebody at the top would run into, for better or worse.
 They are invented. Never use the name, or a name close to it, of anybody who really works there or founded it.
 They fit the place: country, trade, pay, age, how long they have been there. Each is one particular person with a history in this company, not a type.
 voice: how they write in the company's chat: length, habits, language.
-stance: what they honestly think of being bought by this owner, in their own interest. Few are glad. Some fear for their job, some see a chance, some have an offer elsewhere, some feel sold.
-secret: something only they know that would matter to the owner: a problem they hide, an offer they have, a friend at a newspaper, what they really think of a colleague. Null when there is none.
+stance: what they honestly think of this change at the top, in their own interest. Few are glad. Some fear for their job, some see a chance, some have an offer elsewhere, some were loyal to whoever was there before, some wanted the job themselves.
+secret: something only they know that would matter to the new boss: a problem they hide, an offer they have, a friend at a newspaper, what they really think of a colleague. Null when there is none.
 firstMove: what they do by themselves within the first weeks because of all this, in one sentence, if anything: resign, ask in the name of the staff for guarantees, bring in the union or the works council, tell somebody outside, present an idea, clear out a drawer. Most do nothing.`;
 
 /** Has the staff been told apart from the real one? Names that are too close to a real one are refused. */
@@ -371,6 +265,7 @@ export async function castStaff(firm: Firm, at: Ms): Promise<void> {
   const count = Math.min(heads, 14);
   const names = firm.departments.map(({ name }) => name);
   if (!count || !names.length) return;
+  const seated = !!activeSeat(firm.id);
   const Answer = z.object({
     people: z
       .array(
@@ -409,8 +304,10 @@ export async function castStaff(firm: Firm, at: Ms): Promise<void> {
       `<company>\n${firm.name}${firm.domain ? ` (${firm.domain})` : ''}: ${firm.about.description}\nOffices: ${firm.about.offices.join('; ') || 'unknown'}. ${numbersLine(firm)}\nDepartments: ${firm.departments.map((d) => `${d.name} (${d.count})`).join(', ')}\n${holdingFor(firm)?.business?.problems.join('\n') ?? ''}\n</company>`,
       real.length > 0 &&
         `<real_people_never_to_be_used>\n${real.join(', ')}\n</real_people_never_to_be_used>`,
-      `${playerName()} took it over ${new Date(firm.since).toLocaleDateString('en-US', { dateStyle: 'medium' })}.`,
-      `Invent ${count} people. With fewer than fifteen on the payroll that is everybody.`
+      seated
+        ? `${standing(firm.id)} Nobody was bought or sold: only the chief changed. The first one in the list is the second in command, not the chief: that is ${playerName()}.`
+        : `${playerName()} took it over ${new Date(firm.since).toLocaleDateString('en-US', { dateStyle: 'medium' })}.`,
+      `Invent ${count} people. ${seated ? 'Everybody who leads a department is among them, whoever speaks for safety, legal, press, finance and staff first.' : 'With fewer than fifteen on the payroll that is everybody.'}`
     ]
       .filter(Boolean)
       .join('\n'),
@@ -435,36 +332,34 @@ export async function castStaff(firm: Firm, at: Ms): Promise<void> {
   }
 }
 
-/** Runs once per company. Everything is saved in one go, so a page that closes in the middle starts over. */
-export async function openFirm(firmId: Id, at: Ms): Promise<void> {
+const underway = new Map<Id, Promise<void>>();
+/** Runs once per company, however often somebody asks. A page that closes in the middle starts over. */
+export function openFirm(firmId: Id, at: Ms): Promise<void> {
+  const busy = underway.get(firmId);
+  if (busy) return busy;
+  const work = open(firmId, at).finally(() => underway.delete(firmId));
+  underway.set(firmId, work);
+  return work;
+}
+
+async function open(firmId: Id, at: Ms): Promise<void> {
   const firm = getFirm(firmId);
   if (!firm || firm.stage === 'ready' || !runs(firmId) || firm.kind === 'own') return;
   let current = firm;
   if (!firm.business) {
     const actor = getActor(firmId);
     const books = holdingFor(firm)?.business;
-    const known =
-      books || !actor?.real
-        ? {
-            text: books
-              ? `Books of the sale: ${books.description} Sector: ${books.sector}. Revenue ${usd(books.revenueCents)} a month, result ${usd(books.profitCents)}, ${books.customers} customers, ${books.staff} staff, growth ${(books.growth * 100).toFixed(1)}% a month. Built with ${books.techStack.join(', ')}. Problems: ${books.problems.join('; ') || 'none found'}.`
-              : (actor?.bio ?? actor?.headline ?? ''),
-            sources: [] as Source[]
-          }
-        : await whatIsKnown(actor);
-    const facts = await brain.json({
-      task: 'hq.facts',
-      lane: 'react',
-      effort: 'medium',
-      system: FACTS,
-      prompt: `${worldBrief({ only: ['market'], news: 3 })}\n<company>\n${firm.name}${firm.domain ? `, ${firm.domain}` : ''}${firm.real ? '' : ' (exists only in this world)'}\n</company>\n<sources>\n${known.text || 'Nothing was found.'}\n</sources>`,
-      schema: Facts
-    });
+    const { facts, sources } = await factsAbout(
+      actor ?? { id: firm.id, name: firm.name, real: false, website: firm.domain },
+      'react',
+      books &&
+        `Books of the sale: ${books.description} Sector: ${books.sector}. Revenue ${usd(books.revenueCents)} a month, result ${usd(books.profitCents)}, ${books.customers} customers, ${books.staff} staff, growth ${(books.growth * 100).toFixed(1)}% a month. Built with ${books.techStack.join(', ')}. Problems: ${books.problems.join('; ') || 'none found'}.`
+    );
     current = edit(
       firmId,
       (f) =>
-        void Object.assign(f, settleFacts(firm, facts, known.sources, at), {
-          avoid: facts.people.slice(0, 40)
+        void Object.assign(f, settleFacts(firm, facts, sources, at), {
+          avoid: [...facts.people, ...(facts.head ? [facts.head.name] : [])].slice(0, 40)
         })
     )!;
   }
@@ -486,14 +381,14 @@ export async function openFirm(firmId: Id, at: Ms): Promise<void> {
     { name: `${ready.name} IT`, box: 'it-support' },
     {
       subject: `Your access to ${ready.tool}`,
-      text: `Hi ${playerName().split(' ')[0]},\n\nyour owner account for ${ready.tool} is active. ${ready.tool} is where ${ready.name} runs its staff, money, product and moderation.\n\nSign in with your work address (${workAddress(ready)}). We text a code to your phone the first time. The Admin app in the Play Store opens the same console.\n\nAccess is logged. Do not share your session.\n\nIT Support`,
+      text: `Hi ${playerName().split(' ')[0]},\n\nyour ${activeSeat(firmId) ? '' : 'owner '}account for ${ready.tool} is active. ${ready.tool} is where ${ready.name} runs its staff, money, product and moderation.\n\n${activeSeat(firmId) ? `Your badge signs you in: open the Admin app on your phone. Your work address is ${workAddress(ready)}.` : `Sign in with your work address (${workAddress(ready)}). We text a code to your phone the first time. The Admin app in the Play Store opens the same console.`}\n\nAccess is logged. Do not share your session.\n\nIT Support`,
       path: '/',
       at
     }
   );
   tell(ready, {
     title: ready.tool,
-    body: `Your owner account for ${ready.name} is active.`,
+    body: `Your ${activeSeat(firmId) ? '' : 'owner '}account for ${ready.name} is active.`,
     path: '/',
     at
   });

@@ -1,11 +1,13 @@
 import { createSlice } from '@/kernel/slice';
-import type { Cents, GeoPlace } from '@/contracts/common';
+import type { Cents, GeoPlace, Id } from '@/contracts/common';
 
 export const STEPS = [
   'welcome',
   'claude',
   'location',
   'about',
+  'role',
+  'company',
   'capital',
   'sim',
   'google',
@@ -22,6 +24,9 @@ export const setup = createSlice('setup', () => ({
   lastName: '',
   /** As typed: month 1 to 12, day, four-digit year. */
   birth: { month: '', day: '', year: '' },
+  /** Somebody of their own, or whoever a board puts at the top of a company that exists. */
+  role: 'self' as 'self' | 'head',
+  companyId: null as Id | null,
   capitalCents: 100_000_000 as Cents,
   phone: '',
   carrier: 'Mirror Mobile'

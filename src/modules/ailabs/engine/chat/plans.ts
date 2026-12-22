@@ -6,7 +6,8 @@ import { accountsState, currentAccount, updateAccount } from '@/world/accounts';
 import { deliverEmail, mailboxAt } from '@/world/comms';
 import { cancelSubscription, money, subscribe, usd } from '@/world/money';
 import { describeSource } from '@/ui/payment-sources';
-import { PRODUCT_LIST, PRODUCTS } from './products';
+import { PRODUCT_LIST } from './products';
+import { productOf } from './rules';
 import { deskKey, deskOf } from './store';
 import type { SimAccount } from '@/contracts/identity';
 import type { PaySource, Subscription } from '@/contracts/money';
@@ -33,7 +34,7 @@ export const subscriptionOf = (account: SimAccount | null): Subscription | undef
 export const paidUntil = (sub: Subscription): Ms => (sub.failedAttempts > 0 ? 0 : sub.nextAt);
 
 export function planOf(product: ProductId, account = currentAccount(product)): Plan {
-  const { plans } = PRODUCTS[product];
+  const { plans } = productOf(product);
   const sub = subscriptionOf(account);
   const id = sub && (account?.data?.plan as string | undefined);
   return plans.find((plan) => plan.id === id) ?? plans[0];
@@ -46,7 +47,7 @@ export function choosePlan(
   yearly = false
 ): { ok: true } | { ok: false; message: string } {
   const account = currentAccount(product);
-  const { plans, merchant, name, maker, mailFrom } = PRODUCTS[product];
+  const { plans, merchant, name, maker, mailFrom } = productOf(product);
   const plan = plans.find((entry) => entry.id === planId);
   if (!account || !plan || !plan.monthlyCents) return { ok: false, message: 'Sign in to choose a plan.' };
   const before = subscriptionOf(account);

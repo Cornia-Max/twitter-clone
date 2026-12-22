@@ -9,6 +9,7 @@ import { nameKey } from './names';
 import { registry } from './state';
 import { takenBy } from './register';
 import type { Cents, Id } from '@/contracts/common';
+import type { EmailAttachment } from '@/contracts/comms';
 import type { PaySource } from '@/contracts/money';
 
 /** Small things the Division sells over the counter. */
@@ -18,7 +19,10 @@ const STATE = { name: 'Delaware Division of Corporations', email: 'dosdoc_web@de
 type Outcome = { ok: true; number: string } | { ok: false; message: string };
 
 /** A certificate that banks and investors ask for. Only companies without debts to the state get one. */
-export function orderGoodStanding(companyId: Id, source: PaySource): Outcome {
+export function orderGoodStanding(
+  companyId: Id,
+  source: PaySource
+): { ok: true; number: string; paper: EmailAttachment } | { ok: false; message: string } {
   const company = companies.get().items[companyId];
   if (!company?.fileNumber || company.type === 'Sole Proprietorship')
     return { ok: false, message: 'Only registered entities can order this certificate.' };
@@ -38,14 +42,15 @@ export function orderGoodStanding(companyId: Id, source: PaySource): Outcome {
   const at = clock.now();
   const number = String(rng(`auth:${companyId}:${at}`).int(200_000_000, 299_999_999));
   registry.set((s) => void (s.certificates[number] = { companyId, at }));
+  const paper = goodStanding(company, number, at);
   deliverEmail({
     from: STATE,
     subject: `Certificate of Good Standing: ${company.legalName}`,
     text: `Your certificate is attached. Amount charged: ${usd(GOOD_STANDING)}.\n\nAuthentication number: ${number}\nAnyone can validate it at https://icis.corp.delaware.gov/ecorp2/services/validate.\n\nDivision of Corporations`,
     category: 'updates',
-    attachments: [goodStanding(company, number, at)]
+    attachments: [paper]
   });
-  return { ok: true, number };
+  return { ok: true, number, paper };
 }
 
 export async function reserveName(name: string, source: PaySource): Promise<Outcome> {

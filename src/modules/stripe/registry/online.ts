@@ -7,6 +7,7 @@ import { baseFee, LLC_TAX, REPORT_FEE } from './fees';
 import { fileChange, newFiling, PAR_CENTS, subscribeAgent } from './filings';
 import { nameProblem, sameName, shortName } from './names';
 import { startOnlineMail } from './online-mail';
+import { orderGoodStanding } from './orders';
 import { documentsOf } from './papers';
 import { AGENTS, namesake, takenBy } from './register';
 import { filingsOf, registry } from './state';
@@ -172,6 +173,12 @@ const service: RegisterService = {
       : [];
   },
   registeredAgent: (companyId) => registry.get().papers[companyId]?.registeredAgent,
+  registeredOffice: (companyId) => {
+    const papers = registry.get().papers[companyId];
+    const agent = papers && (AGENTS.find(({ name }) => name === papers.registeredAgent) ?? AGENTS[0]);
+    return agent && `${agent.line}, ${agent.city}, DE ${agent.zip}`;
+  },
+  goodStanding: orderGoodStanding,
   dues: (companyId) =>
     unpaidTaxes(companyId).map(({ tax, totalCents }) => ({
       id: tax.id,

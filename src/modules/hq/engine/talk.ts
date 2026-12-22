@@ -12,9 +12,10 @@ import { currentCompany } from '@/world/company';
 import { enact } from '@/world/deeds';
 import { publishHeadline } from '@/world/headlines';
 import { recall, record } from '@/world/journal';
-import { setHolding } from '@/world/holdings';
+import { setHolding, standing } from '@/world/holdings';
 import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
+import { activeSeat, forTheBoard } from '@/world/seats';
 import { affect, book, cashOf, changeHeads, numbersLine } from './books';
 import { leaves } from './opening';
 import { tell } from './tell';
@@ -44,7 +45,7 @@ import type { Firm, Person, Thread } from './state';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
-    /** Somebody reads what the owner wrote. */
+    /** Somebody reads what the boss wrote. */
     'hq.read': { threadId: Id };
     /** Their answer arrives, and what they decided takes effect. */
     'hq.answer': { threadId: Id; from: Id; messages: string[]; actions: PlannedAction[] };
@@ -52,6 +53,8 @@ declare module '@/kernel/scheduler' {
     'hq.assign': { threadId: Id };
     /** The work on an order is over. */
     'hq.finish': { threadId: Id };
+    /** What a finished order changes in the world outside. */
+    'hq.deed': { firmId: Id; threadId: Id; deed: string };
   }
 }
 
@@ -70,7 +73,9 @@ export function insideOf(firm: Firm): string {
   return [
     `${firm.name}${firm.domain ? ` (${firm.domain})` : ''}: ${firm.about.description}`,
     firm.kind === 'held' &&
-      `${playerName()} took the company over ${daysAgo(firm.since)} and decides there now. Everybody knows that.`,
+      (activeSeat(firm.id)
+        ? `The boss is ${playerName()}: ${standing(firm.id)} Everybody knows that.`
+        : `The boss is ${playerName()}, who took the company over ${daysAgo(firm.since)}, owns it and decides there now. Everybody knows that.`),
     `Known inside: ${numbersLine(firm)}`,
     firm.budgets.length > 0 &&
       `Budgets a month: ${firm.budgets.map((b) => `${b.name} ${usd(b.cents)}`).join(', ')}.`,
@@ -88,7 +93,7 @@ export function personLine(p: Person): string {
       `${nameOf(p.id)}, ${p.title}, ${p.department}, here since ${new Date(p.since).getFullYear()}`,
       p.salaryCents > 0 && `${usd(p.salaryCents, { compact: true })} a year`,
       p.managerId && `reports to ${nameOf(p.managerId)}`,
-      p.stance && `about the owner: ${p.stance}`
+      p.stance && `about the boss: ${p.stance}`
     ]
       .filter(Boolean)
       .join('; ')
@@ -99,14 +104,18 @@ function situation(firm: Firm, person: Person | undefined, thread: Thread): stri
   const { order } = thread;
   return [
     'This is the internal chat of the company. Messages are short. People here are paid to answer, but they answer like colleagues with a job of their own, not like assistants: late at night they may be asleep, they ask back when an order is vague, they say what it costs and takes, they object when they think it is wrong, and they can refuse.',
+    WHO_DECIDES,
     `<company>\n${insideOf(firm)}\n</company>`,
     person && `You are ${personLine(person)}.`,
     person?.secret &&
       `What only you know: ${person.secret} You do not bring it up unless you have a reason to.`,
+    order?.asked &&
+      `You brought this to the boss, who has to decide it: "${oneLine(order.text)}". Without a word from them until ${new Date(order.asked.dueAt).toUTCString()}, this happens: ${order.asked.otherwise}`,
     order &&
-      `The owner's order: "${oneLine(order.text)}". You are responsible for it.${
+      !order.asked &&
+      `The boss's order: "${oneLine(order.text)}". You are responsible for it.${
         order.plan
-          ? ` Your plan on the table: ${order.plan.text} (${usd(order.plan.cents)}, ${order.plan.days} days). Only the owner can approve it, with the button under it.`
+          ? ` Your plan on the table: ${order.plan.text} (${usd(order.plan.cents)}, ${order.plan.days} days). Only the boss can approve it, with the button under it.`
           : ''
       }${order.stage === 'running' ? ` Work on it is going on and will be done around ${new Date(order.dueAt ?? 0).toDateString()}.` : ''}${order.result ? ` It is finished: ${order.result}` : ''}`
   ]
@@ -118,10 +127,10 @@ function situation(firm: Firm, person: Person | undefined, thread: Thread): stri
 
 const readPlan = (text = ''): { days: number; text: string } | null => {
   const match = /^\s*(\d+(?:\.\d+)?)\s*days?\s*[:.,-]\s*([\s\S]{8,})$/i.exec(text);
-  return match ? { days: clamp(Number(match[1]), 0.1, 540), text: match[2].trim() } : null;
+  return match ? { days: clamp(Number(match[1]), 0.01, 540), text: match[2].trim() } : null;
 };
 
-/** What somebody who works there can do while the owner talks to them. */
+/** What somebody who works there can do while the boss talks to them. */
 export function workAbilities(firm: Firm, thread: Thread, at?: Ms): Ability[] {
   const person = activePeople(firm).find(({ id }) => id === thread.withId);
   if (!person || !runs(firm.id)) return [];
@@ -129,9 +138,9 @@ export function workAbilities(firm: Firm, thread: Thread, at?: Ms): Ability[] {
   const mayPlan = !order || order.stage === 'talking' || order.stage === 'proposed';
   const plan: Ability = {
     id: 'propose_plan',
-    what: `put work the owner wants on the table with a price and a date, once it is clear what is wanted. text has to start with the working days it takes: "12 days: what exactly will be done, by whom, and what could go wrong". amount: everything it costs in dollars, honestly, 0 when it is only their own time. ${
+    what: `put work the boss wants on the table with a price and a date, once it is clear what is wanted. text has to start with the working days it takes: "12 days: what exactly will be done, by whom, and what could go wrong". amount: everything it costs in dollars, honestly, 0 when it is only their own time. ${
       cashOf(firm) !== null ? `The company has ${usd(cashOf(firm) ?? 0, { compact: true })}.` : ''
-    } The owner then approves it or not.`,
+    } The boss then approves it or not.`,
     allow: ({ text, amount }) =>
       !readPlan(text)
         ? 'text has to start with the days it takes: "5 days: ..."'
@@ -145,6 +154,23 @@ export function workAbilities(firm: Firm, thread: Thread, at?: Ms): Ability[] {
       return `${nameOf(person.id)} put a plan on the table: ${parsed.text}`;
     }
   };
+  const start: Ability = {
+    id: 'do_it_now',
+    what: 'simply do what the boss wants, today, without a plan to approve. Saying that you do it does nothing, only this does: whenever it is clear, costs nothing extra, can be taken back and is within your own job, also when you have doubts, which you say in the same breath, and always when the boss repeats it after hearing them: change a text or a price on the website, publish something, answer somebody in the name of the company, call people in, send a letter, stop something. text has to start with the minutes it takes: "20 minutes: exactly what is done, with every word, name and number that belongs to it"',
+    allow: ({ text }) =>
+      /^\s*\d+(?:\.\d+)?\s*(?:minutes?|min|hours?|h)\s*[:.,-]\s*[\s\S]{8,}$/i.test(text ?? '')
+        ? true
+        : 'text has to start with the time it takes: "20 minutes: ..."',
+    run: ({ text = '' }) => {
+      const [, amount, unit, what] =
+        /^\s*(\d+(?:\.\d+)?)\s*(minutes?|min|hours?|h)\s*[:.,-]\s*([\s\S]+)$/i.exec(text) ?? [];
+      const days = clamp(Number(amount) / (/^h/i.test(unit) ? 8 : 480), 0.01, 0.95);
+      const target = order ? thread : orderFrom(firm, person, thread, what, at);
+      propose(target.id, { days, text: what.trim(), cents: 0 }, at, true);
+      approve(target.id, true);
+      return `${nameOf(person.id)} started at once: ${what.trim()}`;
+    }
+  };
   const refuse: Ability = {
     id: 'refuse_order',
     what: 'refuse to do it for good and say so. For what is illegal, against their conscience or plain harmful to the company, not for work they would rather not do. text: the reason in one sentence',
@@ -153,13 +179,13 @@ export function workAbilities(firm: Firm, thread: Thread, at?: Ms): Ability[] {
       refused(thread.id, text);
       noteWork(
         firm,
-        `${nameOf(person.id)} refused an order of the owner ("${order?.text.slice(0, 80)}"): ${text}`,
+        `${nameOf(person.id)} refused an order of the boss ("${order?.text.slice(0, 80)}"): ${text}`,
         [person.id]
       );
       return `${nameOf(person.id)} refused: ${text}`;
     }
   };
-  return [...(mayPlan ? [plan] : []), ...(order && mayPlan ? [refuse] : [])];
+  return [...(mayPlan ? [start, plan] : []), ...(order && mayPlan ? [refuse] : [])];
 }
 
 function noteWork(firm: Firm, text: string, who: Id[] = [], weight = 0.25, at?: Ms): void {
@@ -182,6 +208,19 @@ function orderFrom(firm: Firm, person: Person, chat: Thread, text: string, at?: 
   return thread;
 }
 
+/** The same for what was agreed on somewhere else, in the company's Slack. */
+export function orderFor(firm: Firm, actorId: Id, wanted: string): Thread {
+  const thread = openThread({
+    firmId: firm.id,
+    kind: 'order',
+    withId: actorId,
+    title: titleOf(wanted),
+    order: { text: wanted, stage: 'talking' }
+  });
+  put(thread.id, 'player', wanted);
+  return thread;
+}
+
 export const titleOf = (text: string): string => {
   const first = text
     .trim()
@@ -190,19 +229,21 @@ export const titleOf = (text: string): string => {
   return first.length > 72 ? `${first.slice(0, 70).trimEnd()}…` : first;
 };
 
-function propose(
+export function propose(
   threadId: Id,
   plan: { days: number; text: string; cents: number },
-  at: Ms = clock.now()
+  at: Ms = clock.now(),
+  /** The boss is told somewhere else. */
+  quiet = false
 ): void {
   const t = editThread(threadId, (d) => {
     if (d.order) Object.assign(d.order, { stage: 'proposed', plan: { ...plan, at } });
   });
   const firm = t && getFirm(t.firmId);
-  if (firm)
+  if (firm && !quiet)
     tell(firm, {
       title: nameOf(t.withId),
-      body: `Plan for "${t.title}": ${usd(plan.cents)}, ${plan.days} days. Waiting for your approval.`,
+      body: `Plan for "${t.title}": ${usd(plan.cents)}, ${daysOf(plan.days)}. Waiting for your approval.`,
       path: `/requests/${t.id}`,
       at
     });
@@ -210,7 +251,7 @@ function propose(
 
 /* ------------------------------------------------------ chatting --------------------------------------------------- */
 
-/** The owner writes. The answer comes when the other side gets to it. */
+/** The boss writes. The answer comes when the other side gets to it. */
 export function say(threadId: Id, text: string): void {
   const thread = getThread(threadId);
   const words = text.trim();
@@ -220,7 +261,11 @@ export function say(threadId: Id, text: string): void {
 }
 
 /** For chats from outside: who they are and what they want. Filled in by whoever opened the thread. */
-type Outside = (thread: Thread) => { situation: string; channel: 'x_dm' | 'email'; abilities?: Ability[] };
+type Outside = (thread: Thread) => {
+  situation: string;
+  channel: 'x_dm' | 'email' | 'work_chat';
+  abilities?: Ability[];
+};
 const outside = new Map<Thread['kind'], Outside>();
 export const answersFor = (kind: Thread['kind'], how: Outside): void => void outside.set(kind, how);
 
@@ -251,7 +296,10 @@ async function read(threadId: Id): Promise<void | { retryIn: Ms }> {
         .filter(({ from }) => from !== 'note')
         .map((m) => ({
           from: m.from === 'player' ? 'player' : m.from === thread.withId ? 'actor' : 'other',
-          name: there && m.from === 'player' ? `${firm.name} (written by ${playerName()})` : undefined,
+          name:
+            there && there.channel !== 'work_chat' && m.from === 'player'
+              ? `${firm.name} (written by ${playerName()})`
+              : undefined,
           text: m.text,
           at: m.at
         })),
@@ -302,13 +350,17 @@ export const threadPath = (t: Thread): string =>
       ? `/people/${t.withId}`
       : t.kind === 'contact'
         ? `/social/messages/${t.id}`
-        : `/accounts/${t.accountId}`;
+        : t.kind === 'board'
+          ? `/board/${t.withId}`
+          : `/accounts/${t.accountId}`;
 
 export const announceMessage = (firm: Firm, thread: Thread, text: string, at?: Ms): void =>
   tell(firm, { title: nameOf(thread.withId), body: text, path: threadPath(thread), at });
 
-/** Somebody inside writes to the owner by themselves. */
+/** Somebody inside writes to the boss by themselves. */
 export function writeToOwner(firm: Firm, actorId: Id, text: string, at: Ms = clock.now()): void {
+  // Where the company has its Slack, that is where people write.
+  if (tryService('slack')?.dm({ companyId: firm.id, actorId, text, at })) return;
   const thread = personThread(firm, actorId);
   put(thread.id, actorId, text, at);
   announceMessage(firm, thread, text, at);
@@ -316,7 +368,7 @@ export function writeToOwner(firm: Firm, actorId: Id, text: string, at: Ms = clo
 
 /* ------------------------------------------------------- orders ---------------------------------------------------- */
 
-/** The owner wants something done. Whoever is responsible answers for it. */
+/** The boss wants something done. Whoever is responsible answers for it. */
 export function giveOrder(
   firmId: Id,
   text: string,
@@ -358,10 +410,16 @@ export const askAgain = (threadId: Id): void => {
   schedule('hq.assign', { threadId }, { in: SECOND, key: `hq.assign:${threadId}` });
 };
 
-const ASSIGN = `The owner of a company wrote what they want done. You decide whose job that is among the people listed, and write what that person answers in the company's chat.
+/** Friction is one thing, a company that does nothing its head says another. */
+export const WHO_DECIDES = `The boss decides, and their word is the approval. What is clear, lawful and can be undone tomorrow (a text, a banner, a price, a limit, a logo, a post, a notice) gets done, in the boss's own words, with the doubt said once in the same breath. It never waits for a nod from legal, finance, the board or a colleague. People hold out where something cannot be undone, is illegal or dangerous. When the boss says it again after hearing them, they do it or refuse outright; putting it off until next week is neither. Asked for a suggestion, they make one, with a name and a number.`;
+
+const ASSIGN = `The boss of a company wrote what they want done. You decide whose job that is among the people listed, and write what that person answers in the company's chat.
 Pick by who would really be responsible, not by who sounds nicest. If it is several people's job, the one who would have to answer for it.
 The answer is theirs: one to three short messages in their own way of writing. They judge the order like somebody who has to carry it out and live with it. Vague orders get a question back. Bad ideas get an objection. Good ones may still be too expensive, too early or not their priority. They never simply cheer.
-plan: only when it is clear enough to say what will be done, what it costs and how long it takes. costUsd is everything the company pays for it at real prices for a company of this size; 0 when it is only the time of people who are paid anyway. days are working days in reality: a changed text takes a day, a campaign two or three weeks, a new product months. Small things that need no money and no decision can be planned at 0 and one day.
+${WHO_DECIDES}
+plan: whenever it is clear enough to say what will be done, what it costs and how long it takes. The work only happens through plan: when messages say that they do it, are doing it or have done it, plan is there. Null only when they ask back or refuse. costUsd is everything the company pays for it at real prices for a company of this size; 0 when it is only the time of people who are paid anyway. days are working days in reality, also parts of one: a text, a price or a banner on a page 0.03, a post or a notice 0.02, a statement to the press 0.1, a letter to customers 0.3, a campaign two or three weeks, a new product months.
+What cannot be taken back (jobs, a purchase, a lawsuit, a contract over years) is where they dig in; still, when the order says what is wanted, they also put a plan with a price and a date on the table instead of only asking.
+atOnce: true when the order is clear, costs nothing extra and can be taken back: a text, a banner, a price, a limit, a logo on the website, a post, a notice, an invitation. Then they start, and messages say so, with any doubt, instead of asking for approval. False for what costs money, touches many people's jobs or binds the company.
 refuses: true only when they would really not do it: illegal, against their conscience, or clearly ruinous. Then the messages say so.`;
 
 async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
@@ -398,7 +456,7 @@ async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
         })
         .join('\n')}\n</staff>`,
       thread.order.forCompanyId &&
-        `What they do is for another company of the owner: ${currentCompany()?.name ?? 'their start-up'}.`,
+        `What they do is for another company of the boss: ${currentCompany()?.name ?? 'their start-up'}.`,
       `<order from="${playerName()}">\n${oneLine(thread.order.text).slice(0, 2000)}\n</order>`
     ]
       .filter(Boolean)
@@ -411,9 +469,12 @@ async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
         .object({
           what: z
             .string()
-            .describe('what exactly will be done and by whom, and what could go wrong; under 60 words'),
+            .describe(
+              'what exactly will be done and by whom, and what could go wrong; under 60 words. The start never depends on somebody else signing off: the boss just did'
+            ),
           costUsd: z.number(),
-          days: z.number()
+          days: z.number(),
+          atOnce: z.boolean()
         })
         .nullable()
     })
@@ -424,17 +485,42 @@ async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
   for (const [i, text] of answer.messages.slice(0, 3).entries())
     if (text.trim()) put(threadId, person.id, text.trim(), at + i * SECOND);
   if (answer.refuses) refused(threadId, answer.messages[0]);
-  else if (answer.plan)
-    propose(threadId, {
-      text: answer.plan.what.trim(),
-      cents: Math.round(Math.max(0, answer.plan.costUsd) * 100),
-      days: clamp(answer.plan.days, 0.1, 540)
-    });
-  if (!answer.plan && answer.messages[0]) announceMessage(firm, getThread(threadId)!, answer.messages[0]);
+  const now = !answer.refuses && !!answer.plan?.atOnce && answer.plan.costUsd <= 0;
+  if (answer.plan && !answer.refuses) {
+    propose(
+      threadId,
+      {
+        text: answer.plan.what.trim(),
+        cents: Math.round(Math.max(0, answer.plan.costUsd) * 100),
+        days: clamp(answer.plan.days, 0.01, 540)
+      },
+      at,
+      now
+    );
+    if (now) approve(threadId, true);
+  }
+  if ((!answer.plan || now) && answer.messages[0])
+    announceMessage(firm, getThread(threadId)!, answer.messages[0]);
 }
 
-/** The owner agrees to a plan. The money is set aside at once, and the work takes the time it takes. */
-export function approve(threadId: Id): { ok: true } | { ok: false; message: string } {
+/** Less than a day of work is hours at a desk; more than that has nights and weekends in it. */
+const workingTime = (days: number): Ms =>
+  days < 1 ? Math.max(3 * MINUTE, days * 8 * HOUR) : days * 1.4 * DAY;
+export const daysOf = (days: number): string => {
+  const minutes = days * 8 * 60;
+  return days >= 1
+    ? `${Number(days.toFixed(1))} ${days === 1 ? 'day' : 'days'}`
+    : minutes >= 60
+      ? `${Number((minutes / 60).toFixed(1))} hours`
+      : `${Math.max(3, Math.round(minutes))} minutes`;
+};
+
+/** The boss agrees to a plan. The money is set aside at once, and the work takes the time it takes. */
+export function approve(
+  threadId: Id,
+  /** Nobody had to be asked: the order was clear and small. */
+  itself = false
+): { ok: true } | { ok: false; message: string } {
   const thread = getThread(threadId);
   const firm = thread && getFirm(thread.firmId);
   const plan = thread?.order?.plan;
@@ -449,17 +535,31 @@ export function approve(threadId: Id): { ok: true } | { ok: false; message: stri
       ok: false,
       message: `${firm.name} has ${usd(cashOf(firm) ?? 0)}. That does not cover ${usd(plan.cents)}.`
     };
-  const dueAt = now + plan.days * 1.4 * DAY;
+  const dueAt = now + workingTime(plan.days);
   editThread(
     threadId,
     (t) => void Object.assign(t.order!, { stage: 'running', startedAt: now, dueAt, paidCents: plan.cents })
   );
-  put(threadId, 'note', `${playerName()} approved ${usd(plan.cents)} and ${plan.days} days`, now);
-  noteWork(firm, `${playerName()} approved "${thread.title}" (${usd(plan.cents)}, ${plan.days} days).`, [
-    thread.withId
-  ]);
+  put(
+    threadId,
+    'note',
+    itself
+      ? `${nameOf(thread.withId)} is on it`
+      : `${playerName()} approved ${usd(plan.cents)} and ${daysOf(plan.days)}`,
+    now
+  );
+  noteWork(
+    firm,
+    `${playerName()} ${itself ? 'ordered' : 'approved'} "${thread.title}" (${usd(plan.cents)}, ${daysOf(plan.days)}).`,
+    [thread.withId]
+  );
   edit(firm.id, (f) => {
-    f.log.unshift({ id: newId('log'), at: now, by: playerName(), what: `Approved: ${thread.title}` });
+    f.log.unshift({
+      id: newId('log'),
+      at: now,
+      by: playerName(),
+      what: `${itself ? 'Ordered' : 'Approved'}: ${thread.title}`
+    });
     const item = f.roadmap.find(({ id }) => id === thread.order!.roadmapId);
     if (item) item.stage = 'building';
     else
@@ -504,7 +604,7 @@ export function drop(threadId: Id): void {
       what: `Stopped: ${thread.title}`,
       kind: 'project'
     });
-    noteAbout(thread.withId, `The owner stopped "${thread.title}" while we were working on it.`, -4);
+    noteAbout(thread.withId, `The boss stopped "${thread.title}" while we were working on it.`, -4);
   }
   editThread(threadId, (t) => void (t.order!.stage = 'dropped'));
   put(threadId, 'note', `${playerName()} stopped this`, now);
@@ -551,10 +651,11 @@ export function applyEffects(
   });
 }
 
-const OUTCOME = `A piece of work in a company is over. You decide how it turned out, honestly, from who did it, what it cost, how long they had, the state of the company, and plain luck. You have no interest in pleasing the owner. Much work ends up fine and unremarkable, some late, some different from what was asked, some badly, a little of it very well.
+const OUTCOME = `A piece of work in a company is over. You decide how it turned out, honestly, from who did it, what it cost, how long they had, the state of the company, and plain luck. You have no interest in pleasing the boss. Much work ends up fine and unremarkable, some late, some different from what was asked, some badly, a little of it very well.
+What was ordered and approved is really carried out: at the end the thing itself is there, never a draft that waits for somebody's signature. If a colleague was against it, it happened all the same and the report says so.
 result: what exists now that did not before, in one or two factual sentences with names, places and numbers of the work itself.
-report: what the person responsible writes to the owner in the company's chat: short, in their voice, including what went wrong or is still open. People play down their mistakes.
-deed: what the company thereby does in the outside world, as one instruction to it with every name, number and page that belongs to it: change a price, put something on its website, launch, publish, open, sponsor, hire a firm, stop selling. Null when nobody outside would notice.
+report: what the person responsible writes to the boss in the company's chat: short, in their voice, including what went wrong or is still open. People play down their mistakes.
+deed: what the company thereby does in the outside world, as one instruction to it with every name, number and page that belongs to it: change a price, a limit or a banner in its app, put something on its website or a new logo in it (say what it looks like), open or close an incident on its status page, launch, publish, open, sponsor, hire a firm, stop selling. The words the boss ordered, exactly. It only comes true through this line: whenever result says that something outsiders can see is different now, deed says it too. Null when nobody outside would notice.
 extraCostUsd: what it cost beyond the plan, negative when money was left.
 staff: people it added to or removed from the payroll, usually 0.`;
 
@@ -575,7 +676,7 @@ function rename(firm: Firm, name: string): void {
   });
   publishHeadline({
     title: `${firm.name} renames itself ${name}`,
-    facts: `${firm.name}, which ${playerName()} controls, goes by the name ${name} from today.`,
+    facts: `${firm.name}, which ${playerName()} runs, goes by the name ${name} from today.`,
     kind: 'other',
     about: 'player',
     actorId: firm.id,
@@ -611,13 +712,18 @@ async function finish(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
       `<order>\n${oneLine(order.text)}\n</order>`,
       `<plan>\n${order.plan!.text}\nBudget ${usd(order.plan!.cents)}, ${order.plan!.days} working days, over since ${new Date(at).toDateString()}\n</plan>`,
       `<talk>\n${talk.join('\n')}\n</talk>`,
-      order.forCompanyId && `The work was for the owner's other company, ${currentCompany()?.name}.`
+      order.forCompanyId && `The work was for the boss's other company, ${currentCompany()?.name}.`
     ]
       .filter(Boolean)
       .join('\n'),
     schema: z.object({
       result: z.string(),
       report: z.string(),
+      outside: z
+        .boolean()
+        .describe(
+          'customers, readers or partners can see or feel what result says: a price, a page, an app, a limit, a post'
+        ),
       deed: z.string().nullable(),
       extraCostUsd: z.number(),
       staff: z.number(),
@@ -642,14 +748,37 @@ async function finish(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
     if (item) Object.assign(item, { stage: 'shipped', shippedAt: at, detail: result });
     f.log.unshift({ id: newId('log'), at, by: nameOf(thread.withId), what: `Finished: ${thread.title}` });
   });
-  noteWork(firm, result, [thread.withId], 0.3, at);
+  const deed = getActor(companyActorId(firm)) && (outcome.deed?.trim() || (outcome.outside && result));
+  // What the outside sees is written down by the deed itself: noted here first, it would count as done already.
+  if (!deed) noteWork(firm, result, [thread.withId], 0.3, at);
+  // The board reads what moved the company, and how much of its money went into it.
+  forTheBoard(
+    firm.id,
+    at,
+    `${thread.title}: ${result}`,
+    clamp(
+      (cashOf(firm) ? order.plan!.cents / Math.max(1, cashOf(firm)!) : 0) +
+        Math.abs(outcome.staff) / Math.max(20, firm.business?.headcount ?? 20),
+      0.05,
+      0.6
+    )
+  );
   if (outcome.renamedTo?.trim()) rename(firm, outcome.renamedTo.trim().slice(0, 60));
-  // From here on it is the company that acts, with everything a company in this world can do.
-  if (outcome.deed?.trim() && getActor(companyActorId(firm)))
-    await enact(companyActorId(firm), outcome.deed.trim(), {
-      because: `${playerName()}, who owns ${firm.name}, ordered: "${oneLine(order.text).slice(0, 300)}". It is done now: ${result}`,
-      at
-    });
+  // From here on it is the company that acts. A task of its own, so that a closed phone cannot swallow it.
+  if (deed) schedule('hq.deed', { firmId: firm.id, threadId, deed }, { at, key: `hq.deed:${threadId}` });
+}
+
+/** An order becomes true outside, with everything a company in this world can do. */
+async function carryOut(firmId: Id, threadId: Id, deed: string, at: Ms): Promise<void> {
+  const firm = getFirm(firmId);
+  const thread = getThread(threadId);
+  if (!firm || !thread?.order) return;
+  const done = await enact(companyActorId(firm), deed, {
+    ordered: true,
+    because: `${standing(firm.id) || `${playerName()} owns ${firm.name}.`} Ordered from the top: "${oneLine(thread.order.text).slice(0, 300)}".`,
+    at
+  });
+  if (!done && thread.order.result) noteWork(firm, thread.order.result, [thread.withId], 0.3, at);
 }
 
 /** The mind behind the company. The player's own one gets an entry the first time it acts. */
@@ -686,7 +815,7 @@ export function companyActorId(firm: Firm): Id {
 
 /* ------------------------------------------------------ all hands -------------------------------------------------- */
 
-const ALL_HANDS = `The owner speaks to everybody in the company. You decide how the people listed take it, each from their own interest, history and mood, and what they write in the channel afterwards.
+const ALL_HANDS = `The boss speaks to everybody in the company. You decide how the people listed take it, each from their own interest, history and mood, and what they write in the channel afterwards.
 Most of the staff says nothing. Some thank politely and mean nothing by it, somebody asks the question everybody has, somebody makes a joke, somebody is angry. Only those who would really write something are in the answer.
 mood is how far the speech moves that person, -20 to 20 points.
 does: what somebody does because of it outside this channel, in one sentence, when they really would: hand in notice, forward it to a reporter, start organising the others, work through the night on it. Nearly always null.
@@ -713,7 +842,7 @@ export async function allHands(firmId: Id, text: string): Promise<{ by: Id; text
         )
         .join('\n')}\n</staff>`,
       `<remembered>\n${recall({ actorId: firm.id, about: words, limit: 6 }).join('\n')}\n</remembered>`,
-      `<speech by="${playerName()}, owner">\n${oneLine(words).slice(0, 3000)}\n</speech>`
+      `<speech by="${playerName()}, ${activeSeat(firm.id)?.title ?? 'owner'}">\n${oneLine(words).slice(0, 3000)}\n</speech>`
     ].join('\n'),
     schema: z.object({
       reactions: z
@@ -735,7 +864,7 @@ export async function allHands(firmId: Id, text: string): Promise<{ by: Id; text
     const person = team[refs.indexOf(by)];
     if (!person) continue;
     shiftMood(person.id, clamp(mood, -20, 20) / 100);
-    noteAbout(person.id, `The owner told everybody: "${titleOf(words)}"`, clamp(mood, -20, 20) / 2, 1);
+    noteAbout(person.id, `The boss told everybody: "${titleOf(words)}"`, clamp(mood, -20, 20) / 2, 1);
     if (says?.trim()) said.push({ by: person.id, text: says.trim() });
     if (does?.trim())
       schedule(
@@ -749,7 +878,7 @@ export async function allHands(firmId: Id, text: string): Promise<{ by: Id; text
     by: clamp(house, -15, 15) / 100,
     rampDays: 1,
     fadeDays: 45,
-    why: 'What the owner told everybody'
+    why: 'What the boss told everybody'
   });
   edit(
     firmId,
@@ -798,6 +927,9 @@ export const startTalk = (): Unsubscribe[] => [
   onTask('hq.finish', ({ threadId }, task) =>
     finish(threadId, task.at).catch((error) => later(error) ?? { retryIn: 6 * HOUR })
   ),
+  onTask('hq.deed', ({ firmId, threadId, deed }, task) =>
+    carryOut(firmId, threadId, deed, task.at).catch((error) => later(error))
+  ),
   onTask('hq.move', async ({ actorId, firmId, what }, task) => {
     const firm = getFirm(firmId);
     const person = staff.get().byId[actorId];
@@ -807,7 +939,7 @@ export const startTalk = (): Unsubscribe[] => [
       await enact(actorId, what, {
         lane: 'ambient',
         at: task.at,
-        because: `They work at ${firm.name} as ${person.title}. ${playerName()} took the company over ${daysAgo(firm.since)}. ${person.stance}`
+        because: `They work at ${firm.name} as ${person.title}. ${standing(firm.id)} ${person.stance}`
       });
     } catch (error) {
       return later(error);

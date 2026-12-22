@@ -98,7 +98,7 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
   // Built-in sites are here at once; their bar only runs until they have painted and said what they are called.
   const siteTitle = found.kind === 'site' ? found.site.title : undefined;
   useEffect(() => {
-    if (kind !== 'site' && kind !== 'press' && kind !== 'parked') return;
+    if (kind !== 'site' && kind !== 'customer' && kind !== 'press' && kind !== 'parked') return;
     const read = (): void => {
       const own = root.current?.querySelector('[data-page-title]')?.getAttribute('data-page-title');
       const heading = own ? '' : root.current?.querySelector('h1')?.textContent?.trim();
@@ -174,6 +174,19 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
           back={() => void (move(id, -1) || navigate('/', { replace: true }))}
         />
       );
+    if (found.kind === 'customer') {
+      const area = tryService('customerArea');
+      if (!area) return null;
+      return createElement(area.view, {
+        key: turn,
+        url,
+        onTitle: (text) => {
+          patchPage(id, { loading: false });
+          title(text);
+        },
+        onNavigate: (to) => open(id, to)
+      });
+    }
     if (found.kind === 'deployment') {
       const Deployment = tryService('deploymentView');
       if (!Deployment) return null;

@@ -103,6 +103,16 @@ export interface Opening {
   candidates: Candidate[];
 }
 
+export interface Team {
+  department: string;
+  name: string;
+  count: number;
+  office: string;
+  /** What they are working on right now, in one line. */
+  doing: string;
+  leadId?: Id;
+}
+
 export interface Firm {
   /** Actor of a bought company, or id of the player's own one. */
   id: Id;
@@ -136,6 +146,8 @@ export interface Firm {
   ledger: LedgerEntry[];
   months: MonthClose[];
   departments: { name: string; count: number }[];
+  /** Below the departments. Missing where a company is too small for that, or has not been looked at yet. */
+  teams?: Team[];
   /** What its people have to moderate, if anything. */
   platform: 'ai' | 'content' | null;
   /** Newest first. */
@@ -364,12 +376,13 @@ export interface Message {
 
 /**
  * One conversation in the console. `person` is a chat with somebody who works there, `order` is about something the
- * owner wants done, `contact` is somebody outside writing to the company on X, `appeal` a user who was banned.
+ * owner wants done, `contact` is somebody outside writing to the company on X, `appeal` a user who was banned,
+ * `board` one of the people who appointed the player.
  */
 export interface Thread {
   id: Id;
   firmId: Id;
-  kind: 'person' | 'order' | 'contact' | 'appeal';
+  kind: 'person' | 'order' | 'contact' | 'appeal' | 'board';
   /** Who the player talks to. */
   withId: Id;
   title: string;
@@ -391,6 +404,8 @@ export interface Thread {
     roadmapId?: Id;
     /** The player's other company that this helps. */
     forCompanyId?: Id;
+    /** Somebody in the company brought this up and waits for a decision. */
+    asked?: { dueAt: Ms; otherwise: string };
   };
   accountId?: Id;
 }

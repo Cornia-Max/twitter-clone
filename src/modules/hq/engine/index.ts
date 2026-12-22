@@ -1,5 +1,5 @@
 import { bus } from '@/kernel/bus';
-import { clock, MINUTE, SECOND } from '@/kernel/clock';
+import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { pendingTasks, onTask, schedule } from '@/kernel/scheduler';
 import { provide } from '@/kernel/services';
 import { brainAvailable } from '@/brain';
@@ -8,12 +8,17 @@ import { contributeBrief } from '@/world/brief';
 import { companies } from '@/world/company';
 import { holdings } from '@/world/holdings';
 import { grantPowers } from '@/world/powers';
+import { activeSeat } from '@/world/seats';
+import { startBoard, watchBoards } from './board';
 import { affect, book, cashOf } from './books';
 import { startCrew } from './crew';
+import { startDesk } from './desk';
 import { endFirm, onHolding, startExit } from './exit';
 import { lookAround, ownerBrief, settleFirms, startLife, startMonths } from './life';
 import { openFirm } from './opening';
 import { insidePowers } from './powers';
+import { seatService, startSeat } from './seat';
+import { insideService } from './shared';
 import { giveOrder, later, startTalk } from './talk';
 import { startTrust } from './trust';
 import { startVoice } from './voice';
@@ -141,6 +146,14 @@ export function retry(firmId: string): void {
     schedule('hq.open', { firmId }, { in: SECOND, key: `hq.open:${firmId}` });
 }
 
+/** Every few minutes. Files that were given up on because the phone was put away each time are asked for again. */
+function comeBy(now: Ms): void {
+  lookAround(now);
+  watchBoards(now);
+  for (const firm of Object.values(hq.get().firms))
+    if (firm.stage === 'opening' && !firm.endedAt && runs(firm.id)) retry(firm.id);
+}
+
 export function startHq(): Unsubscribe[] {
   sync();
   provide('hq', {
@@ -165,13 +178,15 @@ export function startHq(): Unsubscribe[] {
     },
     book: ({ companyId, ...entry }) => book(companyId, entry),
     affect: (id, effect) => affect(id, effect),
-    order: (id, text) => giveOrder(id, text)?.id ?? null
+    order: (id, text) => giveOrder(id, text)?.id ?? null,
+    ...insideService,
+    seats: seatService
   });
   contributeBrief('hq', ownerBrief);
   return [
     grantPowers('hq', insidePowers),
     bus.on('holding.changed', ({ holding }) => {
-      if (holding.control && holding.share > 0) admit(holding);
+      if (holding.control) admit(holding);
       else onHolding(holding);
       syncHosts();
     }),
@@ -190,16 +205,24 @@ export function startHq(): Unsubscribe[] {
       const firm = getFirm(firmId);
       if (firm?.stage !== 'ready') return;
       startMonths(firm);
-      schedule('hq.week', { firmId }, { in: 2 * MINUTE, key: `hq.week:${firmId}` });
+      // Whoever was appointed finds a desk with a day on it; the first look at how things go comes after that.
+      const seated = !!activeSeat(firmId);
+      if (seated) schedule('seat.day', { firmId }, { in: SECOND, key: `seat.day:${firmId}` });
+      if ((firm.business?.headcount ?? 0) > 40)
+        schedule('hq.teams', { firmId }, { in: 20 * SECOND, key: `hq.teams:${firmId}` });
+      schedule('hq.week', { firmId }, { in: seated ? 20 * HOUR : 2 * MINUTE, key: `hq.week:${firmId}` });
     }),
     ...startTalk(),
     ...startTrust(),
     ...startVoice(),
     ...startCrew(),
     ...startExit(),
+    ...startSeat(),
+    ...startBoard(),
+    ...startDesk(),
     ...startLife()
   ];
 }
 
-export const hqTicks = [{ everyMs: 20 * MINUTE, run: lookAround }];
+export const hqTicks = [{ everyMs: 20 * MINUTE, run: comeBy }];
 export const hqCatchUp = (from: Ms, to: Ms): void => settleFirms(from, to);

@@ -29,7 +29,7 @@ const CHOICES: { cents: Cents; title: string; text: string }[] = [
 const HOURS_A_MONTH = 730;
 
 export function Capital({ next, back }: StepProps): React.JSX.Element {
-  const chosen = setup.use((s) => s.capitalCents);
+  const { chosen, head } = setup.use((s) => ({ chosen: s.capitalCents, head: s.role === 'head' }));
   const { data: prices } = useMirror(() => mirror.gpuPrices(), []);
   const h100 = prices?.find((gpu) => /H100/.test(gpu.name) && gpu.secureUsd);
   const monthly = h100?.secureUsd ? h100.secureUsd * 8 * HOURS_A_MONTH : null;
@@ -38,8 +38,12 @@ export function Capital({ next, back }: StepProps): React.JSX.Element {
   return (
     <Frame
       icon={<Landmark size={36} strokeWidth={1.75} />}
-      title='How much do you start with?'
-      lead='The money arrives by wire in a new Chase account. After that, nobody gives you any for free.'
+      title={head ? 'How much money of your own?' : 'How much do you start with?'}
+      lead={
+        head
+          ? 'The company has its own money, and that is not yours. This is what you bring along, in a new Chase account.'
+          : 'The money arrives by wire in a new Chase account. After that, nobody gives you any for free.'
+      }
       onBack={back}
       primary={{ label: 'Next' }}
       onSubmit={next}

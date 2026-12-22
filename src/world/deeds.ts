@@ -10,7 +10,7 @@ import { inHomeTime, worldBrief } from './brief';
 import { currentCompany } from './company';
 import { publishHeadline } from './headlines';
 import { overlap, recall, record } from './journal';
-import { controls } from './holdings';
+import { controls, standing } from './holdings';
 import { findOrg, orgActor, ORGS } from './orgs';
 import { grantPowers, powersOf } from './powers';
 import { getPlayer, playerName } from './player';
@@ -126,11 +126,13 @@ export async function perform(
   actorId: Id,
   powerId: string,
   args: AbilityArgs = {},
-  at: Ms = clock.now()
+  at: Ms = clock.now(),
+  /** See `enact`: what nobody does there without the player's order. */
+  ordered = false
 ): Promise<{ done: string; public: boolean; announces: boolean } | { refused: string }> {
   const actor = getActor(actorId);
   if (!actor?.simulatable) return { refused: 'nobody Claude may speak for' };
-  const power = powersOf(actor).find(({ id }) => id === powerId);
+  const power = powersOf(actor).find(({ id, when }) => id === powerId && (ordered || when !== 'ordered'));
   if (!power) return { refused: 'they can no longer do that' };
   const allowed = power.allow?.(args) ?? true;
   if (allowed !== true) return { refused: allowed };
@@ -143,7 +145,14 @@ export async function perform(
 export async function enact(
   actorId: Id,
   deed: string,
-  options: { because?: string; lane?: Lane; depth?: number; at?: Ms } = {}
+  options: {
+    because?: string;
+    lane?: Lane;
+    depth?: number;
+    at?: Ms;
+    /** The player runs this company and ordered it, so its people may also do what nobody else decides there. */
+    ordered?: boolean;
+  } = {}
 ): Promise<Outcome | null> {
   const actor = getActor(actorId);
   if (!actor?.simulatable || !deed.trim()) return null;
@@ -152,7 +161,8 @@ export async function enact(
 
   const lately = deedsState.get().recent.filter((d) => at - d.at < SAME_DEED);
   const own = lately.filter((d) => d.actorId === actorId);
-  if (own.some(({ what }) => overlap(what, deed) > 0.75)) return null;
+  // The head of a company may order the same thing again, for example because it did not come out right.
+  if (!options.ordered && own.some(({ what }) => overlap(what, deed) > 0.75)) return null;
   const today = lately.filter((d) => d.ambient && at - d.at < DAY);
   if (
     ambient &&
@@ -160,7 +170,9 @@ export async function enact(
   )
     return null;
 
-  const powers = powersOf(actor).filter(({ id }) => id !== OWN_IDEA);
+  const powers = powersOf(actor).filter(
+    ({ id, when }) => id !== OWN_IDEA && (when !== 'ordered' || options.ordered)
+  );
   const known = recall({ actorId, about: `${deed} ${because ?? ''}`, limit: 12, at });
   const Ruling = z.object({
     check: z.string().describe('under 25 words'),
@@ -190,7 +202,7 @@ export async function enact(
     prompt: [
       worldBrief({ at }),
       `<who>\n${actorCard(actor)}\n</who>`,
-      controls(actorId) && `${playerName()} owns and runs ${actor.name}.`,
+      controls(actorId) && standing(actorId),
       known.length > 0 && `<facts>\n${known.join('\n')}\n</facts>`,
       own.length > 0 &&
         `<did_lately>\n${own
@@ -200,6 +212,9 @@ export async function enact(
       powers.length > 0 &&
         `<powers>\n${powers.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</powers>`,
       because && `<because>\n${because}\n</because>`,
+      // Its staff report the work as finished before anything has changed. Taken at its word, nothing ever would.
+      options.ordered &&
+        '<ordered>\nThe company does this on the order of its head, and this is the moment it takes effect: a page, a price, an app or a status page of the company changes through the listed power and through nothing else. The power that fits belongs among effects, with the words and numbers of the order. If something like it was done before, or people already call it finished, the head wants it all the same.\n</ordered>',
       `<deed>\n${deed.slice(0, 1200)}\n</deed>`
     ]
       .filter(Boolean)
@@ -238,7 +253,8 @@ export async function enact(
           ...(amount !== null && Number.isFinite(amount) && { amount }),
           ...(argument?.trim() && { text: argument.trim() })
         },
-        at
+        at,
+        options.ordered
       );
   if (ruling.public && importance >= 0.15)
     publishHeadline({

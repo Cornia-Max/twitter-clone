@@ -7,6 +7,7 @@ import { vfs } from '@/kernel/vfs';
 import { brainAvailable } from '@/brain';
 import { activeEmployees, companies, currentCompany, saveCompany } from '@/world/company';
 import { draw } from '@/world/pictures';
+import { keepsSignatures, startPapers } from '@/world/papers';
 import { getPlayer, playerName } from '@/world/player';
 import { canvas, decodeUrl, dropLogo, keepLogo, letterLogo } from './logo';
 import { desk, newDraft, studio } from './state';
@@ -239,7 +240,13 @@ const madeHere = (companyId: Id): boolean =>
 export function startCompany(): Unsubscribe[] {
   const settleIn = (companyId: Id): void =>
     void schedule('company.settleIn', { companyId }, { in: 0, key: `company.settleIn:${companyId}` });
+  // Drawn under the founding, or typed: from then on it stands under every paper that is signed with one tap.
+  keepsSignatures((companyId) => ({
+    name: playerName(),
+    strokes: desk.get().strokes[companyId] || undefined
+  }));
   return [
+    ...startPapers(),
     bus.on('company.changed', ({ company, event, previous }) => {
       const { id } = company;
       if (event === 'incorporated' && madeHere(id)) {

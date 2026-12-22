@@ -34,6 +34,54 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'gmail-autofill',
+    at: '2026-12-22T19:00Z',
+    title: 'Gmail fills out the paperwork',
+    text: 'When a mail asks for papers, Gmail fills them all out by itself, signs them and attaches them to a reply. You check it and tap Send.',
+    app: 'gmail',
+    open: { label: 'Open Gmail', app: 'gmail' }
+  },
+  {
+    id: 'spheron-business',
+    at: '2026-12-22T19:00Z',
+    title: 'Spheron can approve your company',
+    text: 'The new Business page shows which papers arrived and what Spheron decided, and runs a big GPU reservation from the contract to the cluster.',
+    icon: BadgeCheck,
+    open: { label: 'Open Spheron', url: 'https://app.spheron.ai/verification' }
+  },
+  {
+    id: 'legal-papers',
+    at: '2026-12-22T19:00Z',
+    title: 'Every paper your company needs',
+    text: 'Legal in the Company app has them all: EIN letter, owners, incumbency certificate, proof of funds and more. It also makes any other one.',
+    app: 'company',
+    open: { label: 'Open Legal', app: 'company', path: '/legal' }
+  },
+  {
+    id: 'run-a-company',
+    at: '2026-12-22T19:00Z',
+    title: 'Run Anthropic, or any other company',
+    text: 'Take the top job of a company that exists. Its people bring you decisions, and what you decide has consequences.',
+    app: 'company',
+    open: { label: 'Choose a company', app: 'company', path: '/run' }
+  },
+  {
+    id: 'slack-with-staff',
+    at: '2026-12-22T19:00Z',
+    title: 'Slack with the people who work for you',
+    text: 'They talk to each other and to you. Ask for something, and they do it or tell you why not.',
+    app: 'slack',
+    open: { label: 'Open Slack', app: 'slack' }
+  },
+  {
+    id: 'internal-models',
+    at: '2026-12-22T19:00Z',
+    title: 'Models nobody else has seen',
+    text: 'As the head of an AI lab you chat with its internal models, hear what each team says, and decide what comes out.',
+    app: 'claude',
+    open: { label: 'Open Claude', app: 'claude' }
+  },
+  {
     id: 'newest-models',
     at: '2026-12-22T18:16Z',
     title: 'Everybody knows the newest AI models',

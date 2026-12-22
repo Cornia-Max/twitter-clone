@@ -30,11 +30,14 @@ const PARTS: (() => { default: ModuleDef })[] = [
   () => require('./sites/module'),
   () => require('./market/module'),
   () => require('./hq/module'),
+  () => require('./slack/module'),
   () => require('./law/module'),
   () => require('./local/module'),
   () => require('./property/module'),
   () => require('./threats/module'),
   () => require('./agency/module'),
+  // After those whose accounts it works in.
+  () => require('./customers/module'),
   // After everybody it asks what is true, and before the phone that asks it who picks up.
   () => require('./emergency/module'),
   () => require('./basics/module'),

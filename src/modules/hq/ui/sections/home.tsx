@@ -1,15 +1,18 @@
 import cn from 'clsx';
 import { ExternalLink } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { clock, DAY } from '@/kernel/clock';
 import { openUrl } from '@/os/api';
 import { usd } from '@/world/money';
+import { useSeats } from '@/world/seats';
 import { Avatar } from '@/ui/avatar';
 import { LineChart } from '@/ui/charts';
 import { compact, count, shortDate, timeAgo } from '@/ui/format';
 import { getActor } from '@/world/actors';
 import { cashCurve, cashOf, levelsNow, runwayOf, useBooks } from '../../engine/books';
 import { nameOf, talks, unread } from '../../engine/state';
+import { freshDesk } from '../../engine/desk';
+import { Desk, Diary, Teams } from './desk';
 import { AskFor, RequestRow } from './requests';
 import { Badge, Block, Button, Empty, INK, LINE, Page, QUIET, Row, useConsole } from '../kit';
 import type { Figure } from '@/contracts/hq';
@@ -17,7 +20,7 @@ import type { Figure } from '@/contracts/hq';
 const KIND: Record<Figure['kind'], { label: string; title: string }> = {
   public: { label: 'published', title: 'Somebody published this number.' },
   estimate: { label: 'estimate', title: 'Worked out from public hints. Nobody confirmed it.' },
-  books: { label: 'books', title: 'From the books at the sale.' }
+  books: { label: 'books', title: 'From the books.' }
 };
 
 export function Numbers(): React.JSX.Element | null {
@@ -131,12 +134,20 @@ export function Home(): React.JSX.Element {
     .sort((a, b) => Number(unread(b)) - Number(unread(a)) || b.movedAt - a.movedAt)
     .slice(0, 6);
   const { about } = firm;
+  const seat = useSeats().find(({ companyId, status }) => companyId === firm.id && status === 'active');
+  // New matters come up while somebody looks, never for an empty office.
+  useEffect(() => {
+    if (seat) void freshDesk(firm.id).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each visit
+  }, [firm.id]);
   const path = (t: (typeof inbox)[number]): string =>
     t.kind === 'person'
       ? `/people/${t.withId}`
-      : t.kind === 'contact'
-        ? `/social/messages/${t.id}`
-        : `/accounts/${t.accountId}`;
+      : t.kind === 'board'
+        ? `/board/${t.withId}`
+        : t.kind === 'contact'
+          ? `/social/messages/${t.id}`
+          : `/accounts/${t.accountId}`;
   return (
     <Page
       title={firm.name}
@@ -163,6 +174,7 @@ export function Home(): React.JSX.Element {
       <Numbers />
       <div className='grid items-start gap-4 @4xl/console:grid-cols-[minmax(0,1fr)_340px]'>
         <div className='min-w-0 space-y-4'>
+          {seat && <Desk seat={seat} />}
           <Block>
             <AskFor />
           </Block>
@@ -173,6 +185,7 @@ export function Home(): React.JSX.Element {
               ))}
             </Block>
           )}
+          <Teams />
           <Block
             title='Cash'
             aside={
@@ -237,6 +250,7 @@ export function Home(): React.JSX.Element {
           </Block>
         </div>
         <div className='min-w-0 space-y-4'>
+          {seat && <Diary seat={seat} />}
           <Block title='Messages' flush>
             {inbox.map((t) => {
               const last = t.messages.at(-1)!;

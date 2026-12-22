@@ -93,6 +93,7 @@ function powers(actor: Actor): Power[] {
 }
 
 const GRANTED = 't4-small';
+const DOMAIN = /\b[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\b/i;
 
 function facts(): string {
   const account = me();
@@ -135,6 +136,7 @@ const openTheDesk = (): Unsubscribe =>
       const lost = Object.values(repos.get().byKey).filter(
         (r) => r.by === 'player' && (r.disabled || (r.deletedAt && now - r.deletedAt < LIFETIME))
       );
+      const unproven = Object.values(hub.get().orgs).filter((org) => !org.verified);
       const proId = hub.get().proId;
       const lastCharge = money
         .get()
@@ -174,6 +176,28 @@ const openTheDesk = (): Unsubscribe =>
             return `The private storage limit grew by ${extra} GB.`;
           }
         },
+        ...(unproven.length
+          ? [
+              {
+                id: 'verify_organization',
+                what: `put the "Verified" mark on an organization page (${unproven.map(({ name }) => name).join(', ')}), once it is shown that it belongs to a real company or institution with a website of its own. text: the name of the organization, then its domain`,
+                allow: ({ text = '' }: { text?: string }) =>
+                  !unproven.some(({ name }) => text.toLowerCase().includes(name.toLowerCase()))
+                    ? 'no such organization of theirs'
+                    : DOMAIN.test(text)
+                      ? (true as const)
+                      : 'which website it belongs to is missing',
+                run: ({ text = '' }: { text?: string }) => {
+                  const org =
+                    unproven.find(({ name }) => text.toLowerCase().includes(name.toLowerCase())) ??
+                    unproven[0];
+                  const domain = DOMAIN.exec(text)?.[0].toLowerCase() ?? '';
+                  hub.set((s) => void (s.orgs[org.name.toLowerCase()].verified = { at: now, domain }));
+                  return `${org.name} carries the Verified mark now (https://huggingface.co/${org.name}).`;
+                }
+              }
+            ]
+          : []),
         ...(lost.length
           ? [
               {

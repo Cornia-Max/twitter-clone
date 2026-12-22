@@ -12,8 +12,11 @@ export interface Moment {
  * That is why nobody has to script "a company sues you" or "a stranger reports you": they can, so sometimes they do.
  */
 export interface Power extends Ability {
-  /** 'talk': only makes sense while dealing with the player. 'alone': only on their own initiative. Default: both. */
-  when?: 'talk' | 'alone';
+  /**
+   * 'talk': only makes sense while dealing with the player. 'alone': only on their own initiative. 'ordered': only when
+   * the player, who runs this company, has ordered what is being done. Default: 'talk' and 'alone'.
+   */
+  when?: 'talk' | 'alone' | 'ordered';
   /** Turns to the player in person. On their own initiative only those do it who have met or heard of them. */
   toPlayer?: boolean;
   /** Outsiders can see that it was done. The sentence `run` returns then becomes public knowledge. */

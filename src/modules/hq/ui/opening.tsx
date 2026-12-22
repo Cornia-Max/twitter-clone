@@ -16,7 +16,7 @@ export function Opening(): React.JSX.Element {
       </h1>
       <p className={`mt-1.5 text-pretty ${QUIET}`}>
         {able
-          ? 'Public numbers, books, and who works here. You get a mail from IT when everything is in place.'
+          ? 'Public numbers, books, and who works here. It takes a minute or two. You get a mail from IT when everything is in place.'
           : 'The people of a company are played by Claude. Connect it in Settings and they start by themselves.'}
       </p>
       <div className='mt-4 flex justify-center'>

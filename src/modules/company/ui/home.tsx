@@ -1,12 +1,11 @@
-import { useContext, useState } from 'react';
+import { useState } from 'react';
 import cn from 'clsx';
-import { Check, ChevronsUpDown, EllipsisVertical, FileText, Plus } from 'lucide-react';
+import { Check, ChevronsUpDown, EllipsisVertical, FileText } from 'lucide-react';
 import { MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { vfs } from '@/kernel/vfs';
 import { completeInstall, isInstalled, openApp, openUrl, toast } from '@/os/api';
 import { BrandLogo } from '@/ui/brand-logo';
 import { Menu } from '@/ui/menu';
-import { listPaymentSources, PayWith, sameSource } from '@/ui/pay-with';
 import { companies } from '@/world/company';
 import { money, usd } from '@/world/money';
 import { useActors } from './people';
@@ -15,24 +14,18 @@ import { letterLogo } from '../engine/logo';
 import { desk } from '../engine/state';
 import { faceOf } from './face';
 import { LogoButton } from './logo-button';
-import { FILL, FOCUS, LINE, LookContext, QUIET, SURFACE, useLook } from './look';
+import { LegalPart } from './legal/part';
+import { FILL, FOCUS, LookContext, QUIET, SURFACE, useLook } from './look';
 import { Mark } from './mark';
 import { useNameCheck, Verdict } from './name-check';
 import { BusinessCard } from './paper';
-import { Link, Primary, Quiet, Row, Sheet } from './parts';
+import { Link, Quiet, Row, Sheet } from './parts';
+import { Paying } from './paying';
+import { STATUS, Switcher } from './run/switcher';
 import { accountsFor, stepsOf } from './steps';
-import type { Company, CompanyStatus } from '@/contracts/company';
+import type { Company } from '@/contracts/company';
 import type { Id } from '@/contracts/common';
-import type { PaySource } from '@/contracts/money';
 
-const STATUS: Record<CompanyStatus, string> = {
-  filing: 'Being filed',
-  active: 'Active',
-  delinquent: 'Behind with its taxes',
-  chapter11: 'In Chapter 11',
-  chapter7: 'In Chapter 7',
-  dissolved: 'Closed'
-};
 const day = (at: number): string => new Date(at).toLocaleDateString('en-US', { dateStyle: 'medium' });
 
 type Open = 'logo' | 'name' | 'close' | 'switch' | null;
@@ -59,7 +52,6 @@ export function Home({
   const steps = stepsOf(company);
   const accounts = accountsFor(company);
   const people = useActors(currentId === company.id);
-  const all = Object.values(items);
   const closed = company.status === 'dissolved';
   const running = company.status === 'active' || company.status === 'delinquent';
   const acting = items[currentId ?? ''];
@@ -103,6 +95,7 @@ export function Home({
                 label: 'Public record in Delaware',
                 onSelect: () => openUrl(`https://corp.delaware.gov/entity/${company.fileNumber}`)
               },
+              { label: 'Run a company that exists', onSelect: () => navigate('/run') },
               { label: 'New company', onSelect: () => navigate('/new') },
               running && 'divider',
               running && { label: 'Close this company', danger: true, onSelect: () => setOpen('close') }
@@ -153,6 +146,7 @@ export function Home({
           </div>
 
           <div className='space-y-3 @3xl/company:pt-3'>
+            {!closed && <LegalPart company={company} open={() => navigate(`/c/${company.id}/legal`)} />}
             {running && (
               <Part title={undone.length ? 'What comes next' : 'Everything is set up'}>
                 {[...undone, ...steps.filter(({ done }) => done)].map((step) => (
@@ -239,7 +233,7 @@ export function Home({
               </Part>
             )}
 
-            {papers.length > 0 && (
+            {closed && papers.length > 0 && (
               <Part title='Papers'>
                 {papers.map((paper) => (
                   <Row
@@ -321,50 +315,7 @@ export function Home({
         </div>
       </div>
 
-      {open === 'switch' && (
-        <Sheet title='Your companies' onClose={() => setOpen(null)}>
-          {all.map((other) => (
-            <Row
-              key={other.id}
-              icon={
-                <Mark
-                  logo={faceOf(other, logos[other.id]).logo}
-                  src={other.logoUrl}
-                  name={other.name}
-                  size={44}
-                  className={cn('rounded-[13px]', other.status === 'dissolved' && 'opacity-50 grayscale')}
-                />
-              }
-              title={other.name}
-              detail={
-                other.id === currentId && !closed ? 'Other apps act for this one' : STATUS[other.status]
-              }
-              end={
-                other.id === company.id ? (
-                  <Check size={20} aria-label='Shown' className='text-(--co-text)' />
-                ) : undefined
-              }
-              onClick={() => {
-                setOpen(null);
-                if (other.status === 'active') actFor(other.id);
-                navigate(`/c/${other.id}`, { replace: true });
-              }}
-            />
-          ))}
-          <Row
-            icon={
-              <span className={cn('grid size-11 shrink-0 place-items-center rounded-[13px]', FILL)}>
-                <Plus size={22} aria-hidden />
-              </span>
-            }
-            title='New company'
-            onClick={() => {
-              setOpen(null);
-              navigate('/new');
-            }}
-          />
-        </Sheet>
-      )}
+      {open === 'switch' && <Switcher at={company.id} go={navigate} onClose={() => setOpen(null)} />}
       {open === 'name' && <Rename company={company} onClose={() => setOpen(null)} />}
       {open === 'close' && <Close company={company} onClose={() => setOpen(null)} />}
       {due && <PayDue company={company} due={due} onClose={() => setDue(null)} />}
@@ -395,66 +346,6 @@ async function showPaper(companyId: Id, paper: { title: string; url: string }): 
 }
 
 /* ------------------------------------------------------ sheets ---------------------------------------------------- */
-
-function Paying({
-  total,
-  busy,
-  label,
-  danger,
-  disabled,
-  onPay
-}: {
-  total: number;
-  busy: boolean;
-  label: string;
-  danger?: boolean;
-  disabled?: boolean;
-  onPay: (source: PaySource) => void;
-}): React.JSX.Element {
-  const [source, setSource] = useState<PaySource | null>(null);
-  const [trouble, setTrouble] = useState('');
-  const look = useContext(LookContext);
-  return (
-    <div style={look}>
-      <PayWith
-        value={source}
-        onChange={(next) => (setTrouble(''), setSource(next))}
-        variant='select'
-        autoSelect
-        label='Pay with'
-        className={cn('mt-4 border-y', LINE)}
-        appearance={{
-          row: 'min-h-15 py-2.5',
-          list: 'divide-y divide-[#dfe2e8] dark:divide-[#2d3139]',
-          radio: 'size-5 shrink-0 accent-(--go)',
-          title: 'text-[16px] font-medium',
-          detail: cn('text-[14px]', QUIET),
-          add: 'flex w-full items-center gap-3 py-4 text-left text-[15px] font-semibold text-(--co-text)'
-        }}
-      />
-      {trouble && (
-        <p role='alert' className='mt-3 text-[14px] leading-5 text-[#b3261e] dark:text-[#ffb4ab]'>
-          {trouble}
-        </p>
-      )}
-      <Primary
-        className={cn('mt-5 w-full', danger && 'bg-[#b3261e]! text-white!')}
-        disabled={busy || disabled}
-        onClick={() => {
-          const paying = listPaymentSources().find((s) => sameSource(s.source, source));
-          if (!source) return setTrouble('Choose how to pay.');
-          if (paying && paying.availableCents < total)
-            return setTrouble(
-              `${paying.title} has ${usd(Math.max(0, paying.availableCents))}, and this costs ${usd(total)}.`
-            );
-          onPay(source);
-        }}
-      >
-        {busy ? 'One moment' : label}
-      </Primary>
-    </div>
-  );
-}
 
 const sumOf = (lines: { cents: number }[]): number => lines.reduce((sum, { cents }) => sum + cents, 0);
 

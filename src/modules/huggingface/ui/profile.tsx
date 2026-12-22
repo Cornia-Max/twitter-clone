@@ -104,6 +104,15 @@ export function Profile({ name, section }: { name: string; section?: string }): 
                       {person.plan === 'team' ? 'Team' : 'Enterprise'}
                     </span>
                   )}
+                  {myOrg?.verified && (
+                    <span
+                      className='flex items-center gap-1 rounded-lg border border-green-600/40 px-1.5 py-0.5 text-sm font-normal text-green-700 dark:text-green-400'
+                      title={`Verified through ${myOrg.verified.domain}`}
+                    >
+                      <Icon name='verified' />
+                      Verified
+                    </span>
+                  )}
                   {view.kind && (
                     <span className='rounded-lg bg-gray-100 px-1.5 text-sm font-normal text-gray-600 dark:bg-gray-900 dark:text-gray-300'>
                       {view.kind}

@@ -4,6 +4,7 @@ import { ChevronRight, Lock } from 'lucide-react';
 import { clock, DAY } from '@/kernel/clock';
 import { checkCode, sendCode } from '@/world/accounts';
 import { getPlayer, playerName } from '@/world/player';
+import { getSeat } from '@/world/seats';
 import { timeAgo } from '@/ui/format';
 import { workAddress } from '../engine/opening';
 import { edit, keyOf, logged, playersPart, runs } from '../engine/state';
@@ -166,7 +167,7 @@ export function ChooseFirm({
         <p className={cn('mb-4', QUIET)}>
           {open.length
             ? 'Each company has its own console.'
-            : 'Admin opens the internal console of a company you control: one you bought, or your own.'}
+            : 'Admin opens the internal console of a company you control: one you bought, one that made you its head, or your own.'}
         </p>
         {open.length > 0 && (
           <ul className={cn('mb-4 overflow-hidden rounded-[6px] border', LINE)}>
@@ -182,7 +183,8 @@ export function ChooseFirm({
                     <span className='block truncate font-medium'>{firm.name}</span>
                     <span className={cn('block truncate text-[12px]', QUIET)}>
                       {firm.domain ? `admin.${firm.domain}` : 'No domain yet'} ·{' '}
-                      {(playersPart(firm) * 100).toFixed(playersPart(firm) === 1 ? 0 : 1)}% yours
+                      {getSeat(firm.id)?.title ??
+                        `${(playersPart(firm) * 100).toFixed(playersPart(firm) === 1 ? 0 : 1)}% yours`}
                     </span>
                   </span>
                   <ChevronRight size={16} className={QUIET} />
@@ -241,7 +243,7 @@ export function Closed({ firm, onLeave }: { firm: Firm; onLeave?: () => void }):
         </h1>
         <p className={QUIET}>
           {firm.endReason}
-          {firm.endedAt ? `, ${timeAgo(firm.endedAt, { style: 'long' })}` : ''}. The owner account{' '}
+          {firm.endedAt ? `, ${timeAgo(firm.endedAt, { style: 'long' })}` : ''}. The account{' '}
           {workAddress(firm)} was closed. Questions go to{' '}
           {firm.domain ? `it-support@${firm.domain}` : 'the company'}.
         </p>

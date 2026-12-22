@@ -10,6 +10,8 @@ import { worldBrief } from '@/world/brief';
 import { publishHeadline } from '@/world/headlines';
 import { record, recall } from '@/world/journal';
 import { findOrg, orgActor, ORGS } from '@/world/orgs';
+import { chairOf } from '../inside/lab';
+import { tellReady } from '../inside/launch';
 import { indexOf, scoreOn, shifted } from './capability';
 import { resultsChart } from './chart';
 import { labEntry, LABS } from './labs';
@@ -290,6 +292,9 @@ const deciding = new Set<Id>();
 export const nextUp = (labId: Id): Candidate | undefined =>
   pendingTasks('ailabs.ready').find(({ payload }) => payload.labId === labId)?.payload;
 
+/** This one never goes out; the lab turns to the next. */
+export const giveUp = (labId: Id): void => later(labId);
+
 const later = (labId: Id): void => {
   race.set((s) => {
     s.attempts = { ...s.attempts, [labId]: (s.attempts[labId] ?? 0) + 1 };
@@ -299,6 +304,10 @@ const later = (labId: Id): void => {
 
 export function startReleases(): Unsubscribe {
   return onTask('ailabs.ready', async (candidate, task) => {
+    if (chairOf(candidate.labId)) {
+      tellReady(candidate.labId, candidate.seed);
+      return { retryIn: 7 * DAY };
+    }
     if (!brainAvailable('ambient'))
       return waitedFor(task) > PATIENCE ? later(candidate.labId) : { retryIn: 5 * HOUR };
     deciding.add(candidate.labId);

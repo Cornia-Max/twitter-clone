@@ -4,9 +4,10 @@ import { useCompany } from '@/world/company';
 import { usd } from '@/world/money';
 import { Avatar } from '@/ui/avatar';
 import { useActor } from '@/world/actors';
-import { fullDate, plural, timeAgo } from '@/ui/format';
+import { fullDate, shortDate, timeAgo, timeOfDay } from '@/ui/format';
 import { cashOf } from '../../engine/books';
-import { approve, askAgain, drop, giveOrder } from '../../engine/talk';
+import { approve, askAgain, daysOf, drop, giveOrder } from '../../engine/talk';
+import { answered } from '../../engine/desk';
 import { nameOf, talks, unread, usePeople, useThread } from '../../engine/state';
 import { Chat } from '../chat';
 import { Area, Badge, Block, Button, Choice, Empty, LINE, Page, QUIET, Row, Tabs, useConsole } from '../kit';
@@ -21,9 +22,12 @@ const STAGE: Record<NonNullable<Thread['order']>['stage'], { label: string; tone
   refused: { label: 'Refused', tone: 'bad' },
   dropped: { label: 'Stopped', tone: 'plain' }
 };
-export const StageBadge = ({ thread }: { thread: Thread }): React.JSX.Element => (
-  <Badge tone={STAGE[thread.order!.stage].tone}>{STAGE[thread.order!.stage].label}</Badge>
-);
+export const StageBadge = ({ thread }: { thread: Thread }): React.JSX.Element =>
+  thread.order!.asked && thread.order!.stage === 'talking' && !answered(thread.id) ? (
+    <Badge tone='warn'>Your answer</Badge>
+  ) : (
+    <Badge tone={STAGE[thread.order!.stage].tone}>{STAGE[thread.order!.stage].label}</Badge>
+  );
 
 /** Where the owner says what they want, in their own words. */
 export function AskFor({ autoFocus }: { autoFocus?: boolean }): React.JSX.Element {
@@ -131,9 +135,7 @@ function Detail({ thread }: { thread: Thread }): React.JSX.Element {
                     </span>
                     <span>
                       <span className={QUIET}>Takes </span>
-                      <b className='font-semibold'>
-                        {plan.days < 1 ? 'less than a day' : plural(Math.round(plan.days), 'working day')}
-                      </b>
+                      <b className='font-semibold'>{daysOf(plan.days)}</b>
                     </span>
                     <span>
                       <span className={QUIET}>In the bank </span>
@@ -162,12 +164,17 @@ function Detail({ thread }: { thread: Thread }): React.JSX.Element {
           />
         </Block>
         <div className='space-y-4'>
-          <Block title='Request'>
+          <Block title={order.asked ? 'Decision' : 'Request'}>
             <p className='mb-3 leading-[1.45] whitespace-pre-wrap'>{order.text}</p>
             <dl className='space-y-1.5'>
               {[
+                !!order.asked &&
+                  stage === 'talking' && [
+                    'Until',
+                    `${shortDate(order.asked.dueAt)}, ${timeOfDay(order.asked.dueAt)}`
+                  ],
                 ['Asked', timeAgo(thread.at, { style: 'long' })],
-                ['Responsible', actor?.name ?? 'Nobody yet'],
+                [order.asked ? 'Asked by' : 'Responsible', actor?.name ?? 'Nobody yet'],
                 !!order.startedAt && ['Approved', fullDate(order.startedAt)],
                 order.paidCents !== undefined && ['Set aside', usd(order.paidCents)],
                 stage === 'running' && !!order.dueAt && ['Expected', fullDate(order.dueAt)]
@@ -181,6 +188,9 @@ function Detail({ thread }: { thread: Thread }): React.JSX.Element {
                   )
               )}
             </dl>
+            {order.asked && stage === 'talking' && (
+              <p className={cn('mt-3 leading-[1.45]', QUIET)}>Without an answer: {order.asked.otherwise}</p>
+            )}
             <div className='mt-3 flex flex-wrap gap-2 empty:hidden'>
               {stage === 'talking' && !actor && thread.waiting && (
                 <Button onClick={() => askAgain(thread.id)}>Ask again</Button>

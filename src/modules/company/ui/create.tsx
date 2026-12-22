@@ -24,6 +24,7 @@ import { LogoButton } from './logo-button';
 import { FILL, FOCUS, LINE, LookContext, QUIET, SURFACE, useLook } from './look';
 import { useNameCheck, Verdict } from './name-check';
 import { Link, Primary } from './parts';
+import { Ways } from './run/ways';
 import { Sign } from './sign';
 import { Stage } from './stage';
 import type { PaySource } from '@/contracts/money';
@@ -42,7 +43,15 @@ const FIELD = cn(
 const whole = (cents: number): string => usd(cents).replace('.00', '');
 
 /** One screen from nothing to a filed company. */
-export function Create({ onFiled, onBack }: { onFiled: () => void; onBack?: () => void }): React.JSX.Element {
+export function Create({
+  onFiled,
+  onBack,
+  onRun
+}: {
+  onFiled: () => void;
+  onBack?: () => void;
+  onRun: () => void;
+}): React.JSX.Element {
   const kept = desk.use((s) => ({ draft: s.draft })).draft;
   const [first] = useState(() => newDraft('draft'));
   const draft = kept ?? first;
@@ -124,19 +133,21 @@ export function Create({ onFiled, onBack }: { onFiled: () => void; onBack?: () =
       >
         <div className='no-scrollbar min-h-0 flex-1 overflow-y-auto @3xl/company:flex @3xl/company:overflow-hidden'>
           <div className='relative @3xl/company:flex @3xl/company:flex-1'>
-            {onBack && (
-              <button
-                type='button'
-                aria-label='Back'
-                onClick={onBack}
-                className={cn(
-                  'absolute top-2 left-2 z-10 grid size-12 place-items-center rounded-full',
-                  FOCUS
-                )}
-              >
-                <ArrowLeft size={22} aria-hidden />
-              </button>
-            )}
+            <div className='relative z-10 flex h-14 items-center gap-1 px-2 @3xl/company:absolute @3xl/company:inset-x-0 @3xl/company:top-0'>
+              {onBack ? (
+                <button
+                  type='button'
+                  aria-label='Back'
+                  onClick={onBack}
+                  className={cn('grid size-12 shrink-0 place-items-center rounded-full', FOCUS)}
+                >
+                  <ArrowLeft size={22} aria-hidden />
+                </button>
+              ) : (
+                <span className='w-2' />
+              )}
+              <Ways at='/new' go={onRun} className='mr-2 max-w-[420px] flex-1' />
+            </div>
             <Stage
               face={face}
               kind={kind}

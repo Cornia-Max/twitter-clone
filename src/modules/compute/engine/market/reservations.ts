@@ -20,6 +20,17 @@ declare module '../sim' {
   }
 }
 
+/** The usual price per GPU on demand, for everything a provider has on its list. */
+export function listPrices(provider: CloudProvider): { skuId: string; hourlyCents: number }[] {
+  const prices = new Map<string, number[]>();
+  for (const { skuId, hourlyCents, gpuCount, tier } of offersNow({ provider }))
+    if (tier !== 'spot') prices.set(skuId, [...(prices.get(skuId) ?? []), hourlyCents / gpuCount]);
+  return [...prices].map(([skuId, all]) => ({
+    skuId,
+    hourlyCents: all.sort((a, b) => a - b)[Math.floor(all.length / 2)]
+  }));
+}
+
 const MONTH = 30 * DAY;
 const RETRY = 3 * DAY;
 export const TERMS = [1, 3, 6, 12];

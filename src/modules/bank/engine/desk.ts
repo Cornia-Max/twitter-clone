@@ -9,6 +9,7 @@ import { getPlayer, playerName } from '@/world/player';
 import { chaseAccounts, ending, give, isDeposit, nameOf, setAccount, setCard, txnsOf } from './accounts';
 import { DISPUTE_REASONS, openDispute, canDispute } from './disputes';
 import { isCreditCard, settingsOf } from './credit-card';
+import { dailyLimit } from './payments';
 import { chasePush, longDate } from './notice';
 import { creditScore, addScoreEvent } from './score';
 import { bank } from './state';
@@ -125,6 +126,29 @@ function chaseAbilities(): Ability[] {
         }
       });
   }
+  const senders = accounts.filter((a) => isDeposit(a) && a.status === 'active');
+  if (senders.length)
+    list.push({
+      id: 'raise_wire_limit',
+      what: `raise how much may leave by wire per day, after checking who asks, what it is for and that the money is there. Usual for a business with a contract or an invoice to show; now ${senders.map((a) => `${nameOf(a)} ${ending(a)}: ${usd(dailyLimit('wire', a))}`).join('; ')}. amount: the new daily limit in dollars, up to what the account really holds. text: the last four digits of the account, and "30 days" when it is only for one payment.`,
+      allow: ({ amount = 0, text = '' }) => {
+        const account = senders.find((a) => text.includes(a.number.slice(-4))) ?? senders[0];
+        const cents = Math.round(amount * 100);
+        if (cents <= dailyLimit('wire', account)) return 'the limit is already at least that high';
+        return cents <= account.balanceCents * 1.05 + 1_000_000
+          ? true
+          : `the account holds ${usd(account.balanceCents)}; a limit far above that is not given`;
+      },
+      run: ({ amount = 0, text = '' }) => {
+        const account = senders.find((a) => text.includes(a.number.slice(-4))) ?? senders[0];
+        const cents = Math.round(amount * 100);
+        const until = /30 days/.test(text) ? clock.now() + 30 * DAY : undefined;
+        bank.set((s) => void (s.wireLimits[account.id] = { cents, until }));
+        const what = `The daily wire limit of ${nameOf(account)} ${ending(account)} is ${usd(cents)}${until ? ` until ${longDate(until)}` : ''} now.`;
+        chasePush('Wire limit raised', what, '/transfer/wire');
+        return what;
+      }
+    });
   const own = new Set(accounts.map((a) => a.id));
   const live = Object.values(money.get().cards).filter(
     (c) => own.has(c.accountId) && !c.label.endsWith('(replaced)')

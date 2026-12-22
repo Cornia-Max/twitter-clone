@@ -4,6 +4,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { openApp } from '@/os/api';
 import { receivingAccount } from '@/world/agreements';
 import { money, usd } from '@/world/money';
+import { useSeats } from '@/world/seats';
 import { BarChart } from '@/ui/charts';
 import { fullDate, shortDate } from '@/ui/format';
 import { Markdown } from '@/ui/markdown';
@@ -11,6 +12,7 @@ import { PayWith } from '@/ui/pay-with';
 import { accountsOf, cashOf, periodOf, profitOf, startOfMonth } from '../../engine/books';
 import { monthName } from '../../engine/life';
 import { dividendPreview, payIn, payOut, setBudget } from '../../engine/money';
+import { payYourself } from '../../engine/seat';
 import { nameOf, playersPart } from '../../engine/state';
 import { CashChart, Numbers } from './home';
 import {
@@ -216,6 +218,53 @@ function PayOut({ onClose }: { onClose: () => void }): React.JSX.Element {
   );
 }
 
+/** The money belongs to the company. It can be done, and it is seen. */
+function PayYourself({ onClose }: { onClose: () => void }): React.JSX.Element {
+  const { firm } = useConsole();
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const cents = parse(amount);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Pay yourself from ${firm.name}`}
+      footer={
+        <Button
+          look='danger'
+          disabled={cents < 100 || !reason.trim()}
+          onClick={() => {
+            const result = payYourself(firm.id, cents, reason);
+            if (result.ok) onClose();
+            else setError(result.message);
+          }}
+        >
+          Transfer {cents ? usd(cents) : ''}
+        </Button>
+      }
+    >
+      <p className={QUIET}>
+        This is not your money. Finance sees the transfer and asks, and the board hears of it. Without a good
+        reason it can cost you the job, or end in court.
+      </p>
+      <Field
+        label='Amount in US dollars'
+        inputMode='decimal'
+        value={amount}
+        autoFocus
+        error={error}
+        onChange={(e) => {
+          setAmount(e.target.value);
+          setError('');
+        }}
+        hint={`The company has ${usd(cashOf(firm) ?? 0, { compact: true })}.`}
+      />
+      <Field label='What for' value={reason} onChange={(e) => setReason(e.target.value)} />
+    </Modal>
+  );
+}
+
 function Budgets(): React.JSX.Element {
   const { firm } = useConsole();
   const [name, setName] = useState('');
@@ -262,6 +311,7 @@ function Budgets(): React.JSX.Element {
 
 export function Finance(): React.JSX.Element {
   const { firm, go, rest } = useConsole();
+  const seat = useSeats().find(({ companyId, status }) => companyId === firm.id && status === 'active');
   const [modal, setModal] = useState<'in' | 'out' | null>(null);
   const now = clock.now();
   const closed = firm.months;
@@ -307,8 +357,8 @@ export function Finance(): React.JSX.Element {
       actions={
         firm.kind === 'held' ? (
           <>
-            <Button onClick={() => setModal('in')}>Put money in</Button>
-            <Button onClick={() => setModal('out')}>Take money out</Button>
+            {!seat && <Button onClick={() => setModal('in')}>Put money in</Button>}
+            <Button onClick={() => setModal('out')}>{seat ? 'Pay yourself' : 'Take money out'}</Button>
           </>
         ) : (
           <Button onClick={() => openApp('bank')}>Open the bank</Button>
@@ -421,7 +471,8 @@ export function Finance(): React.JSX.Element {
         </div>
       </div>
       {modal === 'in' && <PayIn onClose={() => setModal(null)} />}
-      {modal === 'out' && <PayOut onClose={() => setModal(null)} />}
+      {modal === 'out' &&
+        (seat ? <PayYourself onClose={() => setModal(null)} /> : <PayOut onClose={() => setModal(null)} />)}
     </Page>
   );
 }

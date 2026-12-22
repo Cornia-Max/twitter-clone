@@ -32,7 +32,7 @@ export function ModelButton({ className }: { className?: string }): React.JSX.El
       }
       items={[
         ...modelItems(models),
-        ...(models.reach < models.models.length
+        ...(models.more
           ? (['divider', { label: 'See all plans', onSelect: () => go('upgrade') }] as const)
           : [])
       ]}

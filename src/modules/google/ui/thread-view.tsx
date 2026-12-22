@@ -37,6 +37,7 @@ import { bulk } from './bulk';
 import { Composer } from './composer';
 import { Ask, LabelDialog, TimeDialog } from './dialogs';
 import { Attachments, MailBody } from './mail-body';
+import { RequestCard } from './request-card';
 import {
   clockTime,
   spokenDate,
@@ -176,6 +177,8 @@ interface MessageProps {
   menu: MenuEntry[];
   composeTo: (address: string) => void;
   onUndoSend?: () => void;
+  /** Under the text: what the mail asks for. */
+  below?: ReactNode;
 }
 
 function Message({
@@ -189,7 +192,8 @@ function Message({
   answer,
   menu,
   composeTo,
-  onUndoSend
+  onUndoSend,
+  below
 }: MessageProps): React.JSX.Element {
   const [details, setDetails] = useState(false);
   const mailing = mailings.use((s) => Object.values(s.byId).find((m) => m.from.email === item.from.email));
@@ -331,6 +335,7 @@ function Message({
       <div className='mt-4 @3xl:pl-14'>
         <MailBody item={item} compose={composeTo} />
         <Attachments files={item.attachments ?? []} />
+        {below}
       </div>
     </article>
   );
@@ -395,14 +400,16 @@ export function ThreadView({
   };
   const ids = [id];
 
+  const write = (draftId: Id): void => {
+    if (!wide) return compose(draftId);
+    if (writing && writing !== draftId) composer.current?.leave();
+    setWriting(draftId);
+    setTimeout(() => end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }), 60);
+  };
   const answer = (item: Email, kind: ReplyKind): void => {
     const existing = drafts.find(({ draftOf }) => draftOf?.mailId === item.id && draftOf.kind === kind);
     const draft = existing ?? createDraft({ answers: { mailId: item.id, kind } }, account);
-    if (!draft) return;
-    if (!wide) return compose(draft.id);
-    if (writing && writing !== draft.id) composer.current?.leave();
-    setWriting(draft.id);
-    setTimeout(() => end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }), 60);
+    if (draft) write(draft.id);
   };
   const last = messages.at(-1);
   const everyone = last ? replyTargets(last, 'replyAll', box.addresses) : null;
@@ -637,6 +644,11 @@ export function ThreadView({
                 answer={(kind) => answer(item, kind)}
                 menu={menuFor(item)}
                 composeTo={composeTo}
+                below={
+                  item.id === lastId && !gone && !item.sendAt ? (
+                    <RequestCard key={item.id} item={item} account={account} open={write} />
+                  ) : undefined
+                }
                 onUndoSend={
                   item.sendAt && (item.folder === 'scheduled' || !online)
                     ? () => {

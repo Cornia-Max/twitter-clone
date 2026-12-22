@@ -92,6 +92,8 @@ export interface OutsideService {
   visits(): Visit[];
   /** While travelling, `place` is where they left from. */
   whereabouts(): { place: Place; since: Ms; travellingTo?: Place; arrivesAt?: Ms };
+  /** Where the player lives, with the invented street and number of this world as soon as the map has given it one. */
+  home?(): Place;
   /** Door to door from where the player is now, by the quickest sensible way. For "you would have to leave by". */
   travelTime(place: GeoPlace): Ms;
   /** The nearest real place of that kind (courthouse, bank branch, café), to arrange something there. */

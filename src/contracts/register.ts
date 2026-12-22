@@ -77,6 +77,13 @@ export interface RegisterService {
   filings(companyId: Id): FilingView[];
   papers(companyId: Id): (EmailAttachment & { title: string; at: Ms })[];
   registeredAgent(companyId: Id): string | undefined;
+  /** The agent's address in Delaware as it stands on the certificate, on one line. */
+  registeredOffice?(companyId: Id): string | undefined;
+  /** A certificate of good standing. The state sells it on the spot, and only to a company that owes it nothing. */
+  goodStanding?(
+    companyId: Id,
+    source: PaySource
+  ): { ok: true; number: string; paper: EmailAttachment } | { ok: false; message: string };
   /** What is owed to the state. */
   dues(companyId: Id): DueView[];
   payDue(id: Id, source: PaySource): { ok: true } | { ok: false; message: string };

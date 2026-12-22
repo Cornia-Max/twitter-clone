@@ -19,7 +19,8 @@ import {
   Search,
   ShieldAlert,
   UserRoundX,
-  Users
+  Users,
+  UsersRound
 } from 'lucide-react';
 import { findOrg } from '@/world/orgs';
 import { playerName, getPlayer } from '@/world/player';
@@ -28,11 +29,14 @@ import { Avatar } from '@/ui/avatar';
 import { Dialog } from '@/ui/dialog';
 import { Menu } from '@/ui/menu';
 import { SimMark } from '@/ui/sim-mark';
+import { doorsOf } from '@/world/console-sections';
+import { activeSeat, useSeats } from '@/world/seats';
 import { workAddress } from '../engine/opening';
 import { consoleUrl, edit, hq, keyOf, logged, runs, talks, trust, unread } from '../engine/state';
 import { Finder } from './finder';
 import { FirmLogo } from './logo';
 import { Opening } from './opening';
+import { Board } from './sections/board';
 import { Brand } from './sections/brand';
 import { Finance } from './sections/finance';
 import { Home } from './sections/home';
@@ -48,6 +52,7 @@ import { Security } from './sections/security';
 import { Social } from './sections/social';
 import { accentOf, Console, HOVER, IconButton, INK, LINE, QUIET } from './kit';
 import type { ComponentType } from 'react';
+import type { ConsoleDoor } from '@/world/console-sections';
 import type { LucideIcon } from 'lucide-react';
 import type { ConsoleContext } from './kit';
 import type { Firm } from '../engine/state';
@@ -58,7 +63,7 @@ interface Section {
   icon: LucideIcon;
   page: ComponentType;
   group: string;
-  only?: 'platform';
+  only?: 'platform' | 'seat' | 'owner';
 }
 export const SECTIONS: Section[] = [
   { id: '', label: 'Home', icon: House, page: Home, group: '' },
@@ -66,7 +71,15 @@ export const SECTIONS: Section[] = [
   { id: 'partners', label: 'Partners', icon: Handshake, page: Partners, group: '' },
   { id: 'people', label: 'People', icon: Users, page: People, group: 'Company' },
   { id: 'finance', label: 'Finance', icon: Landmark, page: Finance, group: 'Company' },
-  { id: 'ownership', label: 'Ownership', icon: BriefcaseBusiness, page: Ownership, group: 'Company' },
+  {
+    id: 'ownership',
+    label: 'Ownership',
+    icon: BriefcaseBusiness,
+    page: Ownership,
+    group: 'Company',
+    only: 'owner'
+  },
+  { id: 'board', label: 'Board', icon: UsersRound, page: Board, group: 'Company', only: 'seat' },
   { id: 'roadmap', label: 'Roadmap', icon: MapIcon, page: Roadmap, group: 'Product' },
   { id: 'brand', label: 'Website and brand', icon: PanelsTopLeft, page: Brand, group: 'Product' },
   { id: 'social', label: 'X account', icon: AtSign, page: Social, group: 'Product' },
@@ -77,7 +90,9 @@ export const SECTIONS: Section[] = [
   { id: 'security', label: 'Security', icon: ShieldAlert, page: Security, group: 'Risk' }
 ];
 export const sectionsOf = (firm: Firm): Section[] =>
-  SECTIONS.filter((s) => s.only !== 'platform' || firm.platform);
+  SECTIONS.filter(({ only }) =>
+    only === 'platform' ? firm.platform : !only || (only === 'seat') === !!activeSeat(firm.id)
+  );
 
 function useCounts(firm: Firm): Record<string, number> {
   const threads = talks.use((s) => s.byId);
@@ -89,6 +104,7 @@ function useCounts(firm: Firm): Record<string, number> {
     requests: mine.filter((t) => t.order?.stage === 'proposed' || (t.kind === 'order' && unread(t))).length,
     partners: partners.filter(({ stage }) => stage === 'sign' || stage === 'answered').length,
     people: news('person'),
+    board: news('board'),
     social: news('contact') + firm.posts.filter(({ status }) => status === 'draft').length,
     accounts: news('appeal'),
     review: cases.filter((c) => c.firmId === firm.id && c.status === 'open').length,
@@ -109,7 +125,8 @@ function Nav({
   className?: string;
 }): React.JSX.Element {
   const counts = useCounts(firm);
-  const sections = sectionsOf(firm);
+  const sections: (Pick<Section, 'id' | 'label' | 'group'> &
+    Pick<ConsoleDoor, 'icon'> & { open?: () => void })[] = [...sectionsOf(firm), ...doorsOf(firm.id)];
   return (
     <nav aria-label={firm.tool} className={cn('space-y-3.5 text-[13px]', className)}>
       {[...new Set(sections.map(({ group }) => group))].map((group) => (
@@ -117,12 +134,12 @@ function Nav({
           {group && <div className={cn('mb-1 px-2.5 text-[11.5px] font-medium', QUIET)}>{group}</div>}
           {sections
             .filter((s) => s.group === group)
-            .map(({ id, label, icon: Icon }) => (
+            .map(({ id, label, icon: Icon, open }) => (
               <button
                 key={id}
                 type='button'
                 aria-current={id === current ? 'page' : undefined}
-                onClick={() => go(`/${id}`)}
+                onClick={() => (open ? open() : go(`/${id}`))}
                 className={cn(
                   'flex h-[30px] w-full items-center gap-2.5 rounded-[5px] px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--ac)]/60 @max-[48rem]/console:h-10',
                   id === current
@@ -160,6 +177,7 @@ export function Shell({
 }): React.JSX.Element {
   const [drawer, setDrawer] = useState(false);
   const [finding, setFinding] = useState(false);
+  useSeats();
   const firms = Object.values(hq.use((s) => s.firms)).filter(({ id }) => runs(id));
   const section = sectionsOf(firm).find(({ id }) => id === (parts[0] ?? ''));
   const SectionPage = section?.page;

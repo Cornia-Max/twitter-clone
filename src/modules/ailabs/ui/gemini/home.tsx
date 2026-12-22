@@ -24,7 +24,7 @@ const Foot = ({ className }: { className: string }): React.JSX.Element => {
 };
 
 export function Home(): React.JSX.Element {
-  const { desk, account, place } = useApp();
+  const { desk, account, place, welcome } = useApp();
   const temporary = place.page === 'home' && place.temporary;
   const name = desk.prefs.nickname || account?.displayName.split(' ')[0];
   return (
@@ -36,9 +36,8 @@ export function Home(): React.JSX.Element {
           <h1 className='text-[30px] leading-9 font-[320] text-balance @3xl/app:text-[36px] @3xl/app:leading-11'>
             {temporary
               ? 'Temporary chat'
-              : name
-                ? `Hi ${name}. Where should we start?`
-                : "Hi, I'm Gemini. Where should we start?"}
+              : welcome ||
+                (name ? `Hi ${name}. Where should we start?` : "Hi, I'm Gemini. Where should we start?")}
           </h1>
           {temporary && (
             <p className='text-[15px] text-(--soft)'>

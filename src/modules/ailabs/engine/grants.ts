@@ -1,13 +1,15 @@
 import { oneLine } from '@/brain/quote';
-import { clock, DAY } from '@/kernel/clock';
-import { clamp } from '@/kernel/rng';
-import { schedule } from '@/kernel/scheduler';
+import { clock, DAY, HOUR } from '@/kernel/clock';
+import { clamp, rng } from '@/kernel/rng';
+import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { accountsOf, restrictAccount } from '@/world/accounts';
 import { publishHeadline } from '@/world/headlines';
-import { findOrg, orgActor } from '@/world/orgs';
+import { findOrg } from '@/world/orgs';
 import { grantPowers } from '@/world/powers';
 import { announceIn, terms } from './chat/plans';
 import { PRODUCT_LIST } from './chat/products';
+import { chairOf } from './inside/lab';
+import { orderedPowers } from './inside/ordered';
 import { indexOf } from './race/capability';
 import { labEntry, labOfActor } from './race/labs';
 import { namedModel } from './race/names';
@@ -15,12 +17,29 @@ import { decide, nextUp, plan, priceTag, resultsOf } from './race/releases';
 import { addResults, changeModel, liveModels, race } from './race/state';
 import { incidentsOf, noteOn, PAGES } from './status';
 import type { AbilityArgs, Actor } from '@/contracts/actors';
-import type { Unsubscribe } from '@/contracts/common';
+import type { Id, Unsubscribe } from '@/contracts/common';
 import type { LabModel } from '@/contracts/race';
 import type { Power } from '@/world/powers';
 
 const names = (models: LabModel[]): string =>
   models.map(({ name, outputPerMUsd }) => `${name} ($${outputPerMUsd} out)`).join(', ');
+
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    /** The day a lab had named for switching a model off. */
+    'ailabs.retire': { modelId: Id };
+  }
+}
+
+/** Labs give their customers time to move to another model. */
+const NOTICE = 60 * DAY;
+const OLD = 240 * DAY;
+/**
+ * Prices and old models are not on the table of a lab every day. They come up in some weeks, and prices always when the
+ * market has moved: somebody released something in the last two weeks.
+ */
+const comesUp = (labId: Id, what: string, share: number): boolean =>
+  rng(`${labId}:${what}:${Math.floor(clock.now() / (14 * DAY))}`).next() < share;
 
 function labPowers(actor: Actor): Power[] {
   const lab = labOfActor(actor);
@@ -38,7 +57,9 @@ function labPowers(actor: Actor): Power[] {
         : `text has to begin with one of your models: ${names(own.slice(0, 8))}`;
     };
 
-  const next = nextUp(lab.id);
+  // Where the player is in charge, nothing of this happens without them.
+  const free = !chairOf(lab.id);
+  const next = free ? nextUp(lab.id) : undefined;
   if (next && next.readyAt - now < 24 * DAY && now - (own[0]?.releasedAt ?? 0) > 4 * DAY)
     list.push({
       id: 'release_model',
@@ -59,8 +80,11 @@ function labPowers(actor: Actor): Power[] {
         return `${lab.name} released ${shipped.name} at ${priceTag(shipped)}.`;
       }
     });
-  list.push(
-    {
+  const { changes, sims } = race.get();
+  const settled = own.filter(({ id }) => now - (changes[id]?.at ?? 0) > 90 * DAY);
+  const moved = sims.some(({ releasedAt, labId }) => labId !== lab.id && now - releasedAt < 14 * DAY);
+  if (free && settled.length === own.length && comesUp(lab.id, 'prices', moved ? 0.25 : 0.05))
+    list.push({
       id: 'change_model_price',
       what: `change the API price of one of your models: ${names(own.slice(0, 8))}. text: the model's name, a colon, the reason. amount: the new output price in dollars per million tokens`,
       when: 'alone',
@@ -84,23 +108,30 @@ function labPowers(actor: Actor): Power[] {
         changeModel(model.id, { inputPerMUsd, outputPerMUsd: amount, at: moment?.at ?? clock.now() });
         return `${lab.name} ${factor < 1 ? 'cut' : 'raised'} the API price of ${model.name} from ${priceTag(model)} to ${priceTag({ inputPerMUsd, outputPerMUsd: amount })}.`;
       }
-    },
-    {
+    });
+  const leaving = new Set(pendingTasks('ailabs.retire').map(({ payload }) => payload.modelId));
+  const old = own.filter(({ id, releasedAt }) => now - releasedAt > OLD && !leaving.has(id)).reverse();
+  if (free && old.length && old.length < own.length && comesUp(lab.id, 'old models', 0.12))
+    list.push({
       id: 'retire_model',
-      what: `switch off one of your older models for good. Programs that use it stop working. text: its name, a colon, the reason. Yours, oldest first: ${names([...own].reverse().slice(0, 6))}`,
+      what: `announce the end of one of your old models. It is switched off in 60 days, and programs that still use it stop working then. text: its name, a colon, the reason. Yours, oldest first: ${names(old.slice(0, 6))}`,
       when: 'alone',
       public: true,
       weight: 0.5,
-      allow: needs(({ model }) => (own.length > 1 && model !== own[0] ? true : 'your newest model stays')),
+      allow: needs(({ model }) => (old.includes(model) ? true : 'only one of the old models')),
       run: ({ text = '' }, moment) => {
         const found = namedModel(text, own);
         if (!found) return '';
         const at = moment?.at ?? clock.now();
-        changeModel(found.model.id, { retiredAt: at, at });
-        return `${lab.name} retired ${found.model.name}${found.words ? `: ${found.words}` : '.'}`;
+        schedule(
+          'ailabs.retire',
+          { modelId: found.model.id },
+          { at: at + NOTICE, key: `ailabs.retire:${found.model.id}` }
+        );
+        const day = new Date(at + NOTICE).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
+        return `${lab.name} will switch off ${found.model.name} on ${day}${found.words ? `: ${found.words}` : '.'}`;
       }
-    }
-  );
+    });
   const page = PAGES.find(({ labId }) => labId === lab.id);
   const silent =
     page &&
@@ -121,7 +152,7 @@ function labPowers(actor: Actor): Power[] {
       }
     });
   const product = PRODUCT_LIST.find(({ labId }) => labId === lab.id);
-  if (!product) return list;
+  if (!product || !free) return list;
   list.push(
     {
       id: 'announce_in_app',
@@ -207,8 +238,10 @@ function testerPowers(actor: Actor): Power[] {
       run: ({ text = '' }, moment) => {
         const found = namedModel(text, untested);
         if (!found) return '';
-        const at = moment?.at ?? clock.now();
         const { model } = found;
+        // Tests take the better part of a day, also for somebody whose turn has been waiting since before the release.
+        const now = clock.now();
+        const at = Math.max(moment?.at ?? now, Math.min(now, model.releasedAt + 16 * HOUR));
         const results = resultsOf(model.capability, actor.name, at, model.id, -0.9);
         if (!results.length) return '';
         addResults(model.id, results);
@@ -243,5 +276,7 @@ function testerPowers(actor: Actor): Power[] {
 
 export const startGrants = (): Unsubscribe[] => [
   grantPowers('ailabs.labs', labPowers),
-  grantPowers('ailabs.testers', testerPowers)
+  grantPowers('ailabs.ordered', orderedPowers),
+  grantPowers('ailabs.testers', testerPowers),
+  onTask('ailabs.retire', ({ modelId }, { at }) => changeModel(modelId, { retiredAt: at, at }))
 ];

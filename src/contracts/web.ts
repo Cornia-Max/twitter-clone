@@ -217,6 +217,8 @@ export interface WebService {
   resolve(url: string): Resolution;
   /** Same, but waits for the registration check, so names that exist nowhere come back as 'nxdomain'. */
   lookup(url: string): Promise<Resolution>;
+  /** What stands on the front page of a site of the player as a visitor sees it, in words. Null for all others. */
+  read(url: string): Promise<string | null>;
   /** Real-world registration data (RDAP) combined with domains owned in this world. */
   checkDomain(name: string, registrar?: string): Promise<DomainQuote>;
   domains(): DomainRecord[];

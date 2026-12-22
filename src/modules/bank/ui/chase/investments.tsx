@@ -10,7 +10,7 @@ import { Button, Card, Empty, Row } from './kit';
 
 /** Shares are held at a broker; the bank shows them next to the accounts like any linked account. */
 export function Investments(): React.JSX.Element {
-  const holdings = useHoldings();
+  const holdings = useHoldings().filter(({ share }) => share > 0);
   const listed = holdings.filter((h) => h.ticker && h.shares);
   const symbols = listed.map((h) => h.ticker!).slice(0, 25);
   const { data: quotes, failed } = useMirror(

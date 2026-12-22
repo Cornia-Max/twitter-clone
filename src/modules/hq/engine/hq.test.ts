@@ -181,6 +181,8 @@ beforeEach(async () => {
   stops = startHq();
   own(DEEP, 'DeepSeek');
   await flush(5000);
+  // On a busy machine the parts of the console take longer to load than ten rounds.
+  for (let i = 0; i < 50 && getFirm(DEEP)?.stage !== 'ready'; i++) await flush();
 });
 afterEach(() => {
   stops.forEach((stop) => stop());

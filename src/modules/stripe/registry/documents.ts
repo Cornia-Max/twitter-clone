@@ -82,16 +82,36 @@ export const bylaws = (company: Company, papers: CompanyPapers) =>
             .join('; ')
         ),
         ...article(
-          '2. Management',
+          '2. Formation and purpose',
+          `The company was formed under the Delaware Limited Liability Company Act by filing its certificate of formation${company.fileNumber ? `, file number ${company.fileNumber}` : ''}. It may carry on any lawful business${company.description ? `, at present: ${company.description.replace(/\.$/, '')}` : ''}. Its office is ${company.address ?? 'where the members decide'}.`
+        ),
+        ...article(
+          '3. Management',
           'The company is managed by its members. Decisions need the consent of members holding a majority of the interests.'
         ),
         ...article(
-          '3. Distributions',
-          'Profits and losses are allocated and distributed in proportion to the interests.'
+          '4. Who may sign',
+          `${company.holders[0]?.name ?? 'The managing member'} is the ${company.holders.length > 1 ? 'managing member' : 'sole member and manager'} and may sign contracts, orders, account applications and payment instructions for the company, alone and without a limit in amount. Others may sign only with a written power of attorney.`
         ),
         ...article(
-          '4. Tax status',
+          '5. Contributions and distributions',
+          'Members are not obliged to pay in more than they agreed to. Profits and losses are allocated and distributed in proportion to the interests.'
+        ),
+        ...article(
+          '6. Liability and indemnity',
+          'No member is liable for debts of the company because of being a member. The company indemnifies members for what they do for it in good faith.'
+        ),
+        ...article(
+          '7. Transfer, withdrawal and end',
+          'An interest may be transferred only with the consent of the other members. The company ends by decision of the members or when the law requires it; what remains after its debts goes to the members in proportion to their interests.'
+        ),
+        ...article(
+          '8. Tax status',
           'The members intend the company to be treated as a disregarded entity or a partnership for federal income tax purposes.'
+        ),
+        ...article(
+          '9. Law and changes',
+          'The law of Delaware governs this agreement. It can be changed only in writing, signed by all members.'
         ),
         { text: `Signed ${day(papers.signedAt ?? company.filedAt)}`, gap: 24 },
         ...company.holders.map((h) => ({ text: `/s/ ${h.name}`, gap: 8 })),
@@ -109,7 +129,7 @@ export const bylaws = (company: Company, papers: CompanyPapers) =>
         ),
         ...article(
           'Article III. Officers',
-          papers.officers?.join('; ') ?? 'The officers are a President, a Secretary and a Treasurer.'
+          `${papers.officers?.join('; ') ?? 'The officers are a President, a Secretary and a Treasurer.'} The President signs contracts, orders, account applications and payment instructions for the corporation, alone and without a limit in amount. Others sign only with a written authority of the board.`
         ),
         ...article(
           'Article IV. Stock',

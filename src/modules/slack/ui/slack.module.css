@@ -1,0 +1,110 @@
+@font-face {
+  font-family: 'slack-lato';
+  src: url('./fonts/lato-400.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'slack-lato';
+  src: url('./fonts/lato-700.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'slack-lato';
+  src: url('./fonts/lato-900.woff2') format('woff2');
+  font-weight: 900;
+  font-display: swap;
+}
+.skin {
+  --s-bg: #ffffff;
+  --s-raised: #ffffff;
+  --s-hover: #f8f8f8;
+  --s-soft: #f4f4f4;
+  --s-text: #1d1c1d;
+  --s-dim: #616061;
+  --s-line: #dddddd;
+  --s-faint: #ececec;
+  --s-link: #1264a3;
+  --s-mention: #e8f5fa;
+  --s-mine: #fef9ec;
+  --s-green: #007a5a;
+  --s-red: #e01e5a;
+  --s-code: #e01e5a;
+  --s-top: #4a154b;
+  --s-side: #5a2a5c;
+  --s-picked: #f9edff;
+  --s-picked-text: #39063a;
+  font-family: 'slack-lato', 'Lato', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  color: var(--s-text);
+  color-scheme: light;
+  -webkit-tap-highlight-color: transparent;
+}
+.dark {
+  --s-bg: #1a1d21;
+  --s-raised: #222529;
+  --s-hover: #222529;
+  --s-soft: #2a2d31;
+  --s-text: #e3e4e6;
+  --s-dim: #9a9b9e;
+  --s-line: #3e4145;
+  --s-faint: #2d3035;
+  --s-link: #4fb3e8;
+  --s-mention: #1d3a4a;
+  --s-mine: #33301f;
+  --s-green: #148567;
+  --s-red: #e8436f;
+  --s-code: #e8912d;
+  --s-top: #30112f;
+  --s-side: #3b1a3c;
+  --s-picked: #f9edff;
+  --s-picked-text: #39063a;
+  color-scheme: dark;
+}
+.header {
+  background: linear-gradient(180deg, #7a3486 0%, #5a1f62 60%, #521a59 100%);
+}
+.dark .header {
+  background: linear-gradient(180deg, #452048 0%, #331336 100%);
+}
+.huddle {
+  background: linear-gradient(170deg, #6d6480 0%, #c3b1e6 34%, #cdc9f5 66%, #a7b4c6 100%);
+}
+.scroll {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.dots span {
+  animation: blink 1.3s infinite both;
+}
+.dots span:nth-child(2) {
+  animation-delay: 0.18s;
+}
+.dots span:nth-child(3) {
+  animation-delay: 0.36s;
+}
+@keyframes blink {
+  0%,
+  70%,
+  100% {
+    opacity: 0.25;
+  }
+  35% {
+    opacity: 1;
+  }
+}
+.flash {
+  animation: flash 2.4s ease-out;
+}
+@keyframes flash {
+  0%,
+  40% {
+    background: var(--s-mine);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dots span,
+  .flash {
+    animation: none;
+  }
+}

@@ -5,7 +5,7 @@ import { News } from '../chat/news';
 import { Composer } from './composer';
 
 export function Home(): React.JSX.Element {
-  const { place, desk, account } = useApp();
+  const { place, desk, account, welcome } = useApp();
   const temporary = place.page === 'home' && place.temporary;
   const name = desk.prefs.nickname || account?.displayName.split(' ')[0];
   return (
@@ -14,7 +14,9 @@ export function Home(): React.JSX.Element {
         <div className='grid flex-1 content-center justify-items-center gap-2 pt-20 pb-7 text-center @3xl/app:pt-0'>
           <News />
           <h1 className='text-[28px] leading-[34px] font-normal tracking-[-0.01em] text-balance'>
-            {temporary ? 'Temporary chat' : name ? `What can I help with, ${name}?` : 'What can I help with?'}
+            {temporary
+              ? 'Temporary chat'
+              : welcome || (name ? `What can I help with, ${name}?` : 'What can I help with?')}
           </h1>
           {temporary && (
             <p className='max-w-sm leading-6 text-(--soft)'>

@@ -4,6 +4,7 @@ import { FileText, X } from 'lucide-react';
 import { createSlice } from '@/kernel/slice';
 import { bytes } from '@/ui/format';
 import { Media } from '@/ui/media';
+import { has } from '../../engine/chat/rules';
 import { say, startChat, stop } from '../../engine/chat/send';
 import { live } from '../../engine/chat/store';
 import { useApp } from './app';
@@ -23,6 +24,8 @@ export interface Draft {
   setText: (text: string) => void;
   files: ChatFile[];
   addFiles: () => Promise<void>;
+  /** The maker can switch file uploads off for everybody. */
+  takesFiles: boolean;
   removeFile: (id: Id) => void;
   /** An answer is being written in this chat. */
   busy: boolean;
@@ -59,7 +62,8 @@ export function useDraft({
   const busy = live.use((s) => Boolean(chat && s.byChat[chat.id]));
   const field = useRef<HTMLTextAreaElement>(null);
   const setText = (value: string): void => drafts.set((s) => void (s.text[key] = value));
-  const room = MAX_FILES - files.length;
+  const takesFiles = has(product.id, 'files');
+  const room = takesFiles ? MAX_FILES - files.length : 0;
   const add = (more: ChatFile[]): void => {
     setFiles((now) => [...now, ...more].slice(0, MAX_FILES));
     field.current?.focus();
@@ -83,6 +87,7 @@ export function useDraft({
     text,
     setText,
     files,
+    takesFiles,
     addFiles: async () => add(await chooseFiles(room)),
     removeFile: (id) => setFiles((now) => now.filter((file) => file.id !== id)),
     busy,
@@ -92,6 +97,7 @@ export function useDraft({
     dropping,
     dropArea: {
       onDragOver: (event) => {
+        if (!takesFiles) return;
         event.preventDefault();
         setDropping(true);
       },
@@ -99,7 +105,7 @@ export function useDraft({
       onDrop: (event) => {
         event.preventDefault();
         setDropping(false);
-        if (event.dataTransfer.items.length) void takeFiles(event.dataTransfer, room).then(add);
+        if (takesFiles && event.dataTransfer.items.length) void takeFiles(event.dataTransfer, room).then(add);
       }
     },
     field,
@@ -109,7 +115,7 @@ export function useDraft({
       send();
     },
     paste: (event) => {
-      if (!event.clipboardData.files.length) return;
+      if (!takesFiles || !event.clipboardData.files.length) return;
       event.preventDefault();
       void takeFiles(event.clipboardData, room).then(add);
     },

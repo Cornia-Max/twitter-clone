@@ -55,6 +55,10 @@ const lastAt = ({ said, openedAt, over }: Talk): Ms =>
   Math.max(openedAt, said.at(-1)?.at ?? 0, over?.at ?? 0);
 
 export const talkWith = (actorId: Id): Talk | undefined => partners.get().byId[actorId];
+/** Talk of doing something together, whoever brings it up and in whatever app. It decides nothing but that they think. */
+export const TOGETHER =
+  /\b(partner(s|ship|ships|ing)?|collab(s|orat\w*)?|team(ing)? up|work(ing)? together|join(ing)? forces|sponsor\w*|cross-?promot\w*|co-?(brand|host|market)\w*|ambassador)\b/i;
+
 /** Whether the two of them are in the middle of it. */
 export const inTalks = (actorId: Id): boolean => {
   const talk = talkWith(actorId);

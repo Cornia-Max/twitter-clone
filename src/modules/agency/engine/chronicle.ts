@@ -640,7 +640,9 @@ export function startChronicle(): Unsubscribe[] {
       });
     }),
     bus.on('holding.changed', ({ holding, previousShare }) => {
-      const { companyId, name, share, control } = holding;
+      const { companyId, name, share, control, seat } = holding;
+      // A chair is not a purchase: its own module writes down who got it and who lost it.
+      if (seat || share === previousShare) return;
       const percent = (value: number): string => `${(value * 100).toPrecision(value < 0.01 ? 2 : 3)}%`;
       const took = control && previousShare < 0.5;
       note({

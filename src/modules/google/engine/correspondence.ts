@@ -4,9 +4,8 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { clamp, hash, rng } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
-import { vfs } from '@/kernel/vfs';
-import { parseVfsUrl } from '@/ui/media-url';
-import { bytes } from '@/ui/format';
+import { checkFiles, readFiles } from '@/world/papers';
+import { applyDecided } from '@/world/account-desk/start';
 import { restrictAccount } from '@/world/accounts';
 import { actorCard, converse, getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
@@ -171,26 +170,9 @@ onTask('gmail.deliver', async ({ mailId, addresses, attempt }, task) => {
 
 /* ------------------------------------------------- reading and answering ------------------------------------------ */
 
-/** What somebody sees of the attached files: enough of the text to have really read it. */
-export async function describeAttachments(item: Email): Promise<string> {
-  const lines = await Promise.all(
-    (item.attachments ?? []).slice(0, 5).map(async ({ name, mime, sizeBytes, url }) => {
-      const head = `[Attachment: ${name}, ${mime}, ${bytes(sizeBytes)}]`;
-      const place = parseVfsUrl(url);
-      if (
-        !place ||
-        sizeBytes > 400_000 ||
-        !/^text\/|json|csv|xml|javascript|markdown|yaml|x-python|x-sh/.test(mime)
-      )
-        return head;
-      const text = await vfs.readText(place.volume, place.path).catch(() => '');
-      return text
-        ? `${head}\n<file name="${name}">\n${text.slice(0, 1800)}${text.length > 1800 ? '\n[...]' : ''}\n</file>`
-        : head;
-    })
-  );
-  return lines.join('\n');
-}
+/** What somebody sees who opens the attached files: the words of a paper, what a picture shows. */
+export const describeAttachments = (item: Email, most?: number): Promise<string> =>
+  readFiles(item.attachments ?? [], most ? { each: most, all: most * 5 } : undefined);
 
 /** The conversation as this one participant knows it. */
 async function transcriptFor(item: Email, address: string, actorId?: Id): Promise<TranscriptLine[]> {
@@ -216,7 +198,10 @@ async function transcriptFor(item: Email, address: string, actorId?: Id): Promis
       const mine = m.provenance === 'player' || me.includes(m.from.email.toLowerCase());
       const theirs = sameMailbox(m.from.email, address) || (!!actorId && m.actorId === actorId);
       const text = splitText(m.text).body.slice(0, i === thread.length - 1 ? 6000 : 1500);
-      const files = m.attachments?.length ? `\n${await describeAttachments(m)}` : '';
+      // What was sent long ago is only remembered; the newest is read.
+      const files = m.attachments?.length
+        ? `\n${await describeAttachments(m, m.id === item.id ? undefined : 500)}`
+        : '';
       return {
         from: mine ? ('player' as const) : theirs ? ('actor' as const) : ('other' as const),
         name: mine ? undefined : nameOf(m.from),
@@ -357,12 +342,15 @@ openPayRoom('email', ({ actorId, ref, happened }) => {
   const theirs = thread.findLast((m) => m.actorId === actorId)?.from.email;
   const last = thread.findLast(isSent) ?? thread.at(-1);
   const address = theirs ?? last?.to[0]?.email;
-  if (last && address)
-    schedule(
-      'gmail.read',
-      { mailId: last.id, address, actorId, happened },
-      { in: 5 * SECOND, key: `read:${ref}:${address.toLowerCase()}` }
-    );
+  if (!last || !address) return;
+  const key = `read:${ref}:${address.toLowerCase()}`;
+  // Two things can happen before they look at it once.
+  const before = pendingTasks('gmail.read').find((task) => task.key === key)?.payload.happened;
+  schedule(
+    'gmail.read',
+    { mailId: last.id, address, actorId, happened: [before, happened].filter(Boolean).join('\n') },
+    { in: 5 * SECOND, key }
+  );
 });
 
 onTask('gmail.read', async ({ mailId, address, actorId, happened }, task) => {
@@ -375,7 +363,13 @@ onTask('gmail.read', async ({ mailId, address, actorId, happened }, task) => {
   acknowledge(item, address, desk?.org ?? actor!.name, actor);
   try {
     const transcript = await transcriptFor(item, address, actorId);
-    const situation = [situationFor(item, address, actor), happened].filter(Boolean).join('\n');
+    const situation = [
+      situationFor(item, address, actor),
+      item.attachments?.length && (await checkFiles(item.attachments)),
+      happened
+    ]
+      .filter(Boolean)
+      .join('\n');
     if (desk) {
       const answer = await askDesk(desk, { channel: 'email', transcript, situation });
       planReply({
@@ -490,6 +484,8 @@ onTask('gmail.readMany', async ({ mailId, readers }, task) => {
 
 onTask('gmail.reply', async ({ threadId, inReplyTo, from, text, actorId, actions }, task) => {
   if (actions.length) await carryOut(actions);
+  // What they changed in the player's account for this answer is there when it arrives, not before and not after.
+  await applyDecided(actorId, task.at);
   const original = getMail(inReplyTo);
   const actor = actorId ? getActor(actorId) : undefined;
   if (!original) return;

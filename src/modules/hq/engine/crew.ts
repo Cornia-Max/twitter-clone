@@ -13,6 +13,7 @@ import { record } from '@/world/journal';
 import { usd } from '@/world/money';
 import { personaAvatar } from '@/world/personas';
 import { playerName } from '@/world/player';
+import { forTheBoard } from '@/world/seats';
 import { affect, book, changeHeads } from './books';
 import { isTooClose, leaves, mailName } from './opening';
 import { insideOf, later, shiftMood, writeToOwner } from './talk';
@@ -80,10 +81,10 @@ const editOpening = (firmId: Id, id: Id, recipe: (o: Opening) => void): void =>
     if (opening) recipe(opening);
   });
 
-const CANDIDATES = `A company has an open position. You are its recruiter and hand the owner a shortlist after some days of searching: people who would really apply there, for that pay, in that place, given what is said about the company right now. A company with a bad name or little money gets few and weaker ones.
+const CANDIDATES = `A company has an open position. You are its recruiter and hand the boss a shortlist after some days of searching: people who would really apply there, for that pay, in that place, given what is said about the company right now. A company with a bad name or little money gets few and weaker ones.
 They are invented. Nobody real, and nobody with the name of somebody real who works there.
 background: where they work now and what they did, in two factual sentences, including what a careful recruiter would point out.
-reallyWants: what would make them come or stay away. Nobody tells the owner.`;
+reallyWants: what would make them come or stay away. Nobody tells the boss.`;
 
 async function findCandidates(firm: Firm, opening: Opening): Promise<void> {
   const { people, note } = await brain.json({
@@ -113,7 +114,7 @@ async function findCandidates(firm: Firm, opening: Opening): Promise<void> {
           })
         )
         .describe('0 to 4'),
-      note: z.string().describe('what the recruiter tells the owner about the search, one or two sentences')
+      note: z.string().describe('what the recruiter tells the boss about the search, one or two sentences')
     })
   });
   const found = people
@@ -260,7 +261,7 @@ export function takeOn(
           managerId: above?.id,
           salaryCents: cents,
           since: at,
-          stance: 'Was hired by the owner and wants to prove it was right.',
+          stance: 'Was hired by the boss and wants to prove it was right.',
           skills: [],
           mood: 0.75,
           status: 'active'
@@ -321,12 +322,12 @@ export function changeJob(actorId: Id, input: { title: string; salaryCents: Cent
   const part = person.salaryCents ? raise / person.salaryCents : 0;
   shiftMood(actorId, clamp(part * 1.5 + (title !== before ? 0.05 : 0), -0.4, 0.25));
   const what = `${title !== before ? `made me ${title}` : 'changed my pay'} (${usd(input.salaryCents)} a year, was ${usd(person.salaryCents)})`;
-  noteAbout(actorId, `The owner ${what}.`, clamp(part * 80, -30, 20));
+  noteAbout(actorId, `The boss ${what}.`, clamp(part * 80, -30, 20));
   logged(firm.id, playerName(), `${nameOf(actorId)}: ${title}, ${usd(input.salaryCents)} a year`);
   if (raise < 0)
     tryService('agency')?.stir({
       actorIds: [actorId],
-      about: `The owner of ${firm.name} cut ${nameOf(actorId)}'s pay from ${usd(person.salaryCents)} to ${usd(input.salaryCents)} a year.`,
+      about: `The boss of ${firm.name} cut ${nameOf(actorId)}'s pay from ${usd(person.salaryCents)} to ${usd(input.salaryCents)} a year.`,
       within: 2 * DAY
     });
   return true;
@@ -365,10 +366,11 @@ export function letGo(firmId: Id, actorId: Id, reason: string, severance: boolea
     weight: 0.45,
     mine: true
   });
-  noteAbout(actorId, `The owner fired me from ${firm.name}. Reason given: "${why}".`, severance ? -25 : -50);
+  noteAbout(actorId, `The boss fired me from ${firm.name}. Reason given: "${why}".`, severance ? -25 : -50);
   for (const other of activePeople(firm))
     if (other.department === person.department || other.managerId === actorId) shiftMood(other.id, -0.06);
   logged(firmId, playerName(), `Let go ${nameOf(actorId)} (${person.title})`);
+  forTheBoard(firmId, clock.now(), text, 0.2);
   tryService('agency')?.stir({ actorIds: [actorId], about: text, within: 3 * DAY });
   return true;
 }

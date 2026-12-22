@@ -22,6 +22,7 @@ import { record } from '@/world/journal';
 import { credit, usd } from '@/world/money';
 import { orgActor, ORGS } from '@/world/orgs';
 import { playerName } from '@/world/player';
+import { activeSeat, getSeat } from '@/world/seats';
 import { affect, book, cashOf, changeHeads, levelsNow, numbersLine } from './books';
 import { rebase } from './business';
 import { insideOf, later, mindOf } from './talk';
@@ -90,7 +91,8 @@ export function endFirm(firmId: Id, why: string, at: Ms = clock.now()): void {
 
 export function putUpForSale(firmId: Id): void {
   const firm = getFirm(firmId);
-  if (!firm || firm.kind !== 'held' || firm.forSaleSince || !runs(firmId)) return;
+  // Whoever only runs it cannot sell or close it: that is for its owners.
+  if (!firm || firm.kind !== 'held' || firm.forSaleSince || !runs(firmId) || activeSeat(firmId)) return;
   const now = clock.now();
   edit(firmId, (f) => void (f.forSaleSince = now));
   logged(firmId, playerName(), 'Asked for buyers');
@@ -366,6 +368,8 @@ export function merge(fromId: Id, intoId: Id): { ok: true } | { ok: false; messa
   const [a, b] = [from && holdingFor(from), into && holdingFor(into)];
   if (!from?.business || !into?.business || !a || !b || fromId === intoId || !runs(fromId) || !runs(intoId))
     return { ok: false, message: 'Both companies have to be yours.' };
+  if (activeSeat(fromId) || activeSeat(intoId))
+    return { ok: false, message: 'You run one of them for its owners. A merger is theirs to decide.' };
   if (Math.abs(a.share - b.share) > 0.0001)
     return {
       ok: false,
@@ -453,6 +457,8 @@ export async function spinOff(
   const holding = firm && holdingFor(firm);
   if (!firm?.business || !holding || !runs(firmId))
     return { ok: false, message: 'You no longer decide there.' };
+  if (activeSeat(firmId))
+    return { ok: false, message: 'Splitting the company is for its owners. Take it to the board.' };
   const answer = await brain.json({
     task: 'hq.spinoff',
     lane: 'live',
@@ -572,7 +578,7 @@ const NOTICE = 30;
 /** Everybody is told; the lights go out in a month. Until then it can be called off. */
 export function windDown(firmId: Id, words: string): void {
   const firm = getFirm(firmId);
-  if (!firm || firm.kind !== 'held' || firm.windDownAt || !runs(firmId)) return;
+  if (!firm || firm.kind !== 'held' || firm.windDownAt || !runs(firmId) || activeSeat(firmId)) return;
   const at = clock.now() + NOTICE * DAY;
   edit(firmId, (f) => {
     f.windDownAt = at;
@@ -738,8 +744,8 @@ export function checkMoney(firm: Firm, at: Ms): void {
 /** A holding that is gone, or not a majority any more, ends the rights that came with it. */
 export function onHolding(holding: Holding): void {
   const firm = hq.get().firms[holding.companyId];
-  if (firm && !firm.endedAt && !(holding.share > 0 && holding.control))
-    endFirm(firm.id, 'You no longer control the company');
+  if (firm && !firm.endedAt && !holding.control)
+    endFirm(firm.id, getSeat(firm.id)?.endReason ?? 'You no longer control the company');
 }
 export const isHeld = (id: Id): boolean => !!holdings.get().items[id]?.control;
 

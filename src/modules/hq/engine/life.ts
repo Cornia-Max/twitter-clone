@@ -11,6 +11,7 @@ import { recall } from '@/world/journal';
 import { usd } from '@/world/money';
 import { personaAvatar } from '@/world/personas';
 import { playerName } from '@/world/player';
+import { activeSeat } from '@/world/seats';
 import { closeMonth, nextMonth, profitOf } from './books';
 import { checkMoney } from './exit';
 import { decisionsLine, fillQueue, wantsCases } from './trust';
@@ -47,9 +48,9 @@ declare module '@/kernel/scheduler' {
 /** A company the player owns is looked at every few days: one call for everything that would have happened there. */
 const EVERY: Ms = 3 * DAY;
 
-const WEEK = `You run the inside of a company that has a new owner: what its people, its customers and its luck did since the last look. Ordinary weeks are ordinary. Nothing happens only because the owner is watching, and nothing is arranged to please or to punish them.
+const WEEK = `You run the inside of a company that has a new boss: what its people, its customers and its luck did since the last look. Ordinary weeks are ordinary. Nothing happens only because the boss is watching, and nothing is arranged to please or to punish them.
 effects: what really moved the business in this time, caused by something given here: news, a decision, a competitor, the season, the staff. No cause, no effect.
-people: at most four of the listed whose week was worth a line. mood is the change in points, -15 to 15. writes: a message to the owner in the company's chat when that person would really write one by themselves now; most weeks one or nobody does. does: what somebody really does about it, inside or outside, in one sentence: nearly always null.
+people: at most four of the listed whose week was worth a line. mood is the change in points, -15 to 15. writes: a message to the boss in the company's chat when that person would really write one by themselves now; most weeks one or nobody does. does: what somebody really does about it, inside or outside, in one sentence: nearly always null.
 contacts: zero to two people from outside who write to the company's X account in private: a customer with a problem, a journalist with a precise question, a student, somebody who wants to sell something, a former employee, somebody confused. Ordinary people of every kind, in their own language.
 requests: zero to three things customers or staff want from the product, as they would land on a list. Concrete, about this product, never about training a model.
 drafts: zero to two posts for the company's X account as whoever runs it would propose them now, in the voice the company has there, under 270 characters. Nothing invented as a fact: no numbers that are not given.
@@ -199,7 +200,7 @@ function outsider(
 
 /* -------------------------------------------------------- months -------------------------------------------------- */
 
-const REPORT = `You are the person who runs finance in a company and write the monthly report for its owner. The numbers are given; never use another one and never round one into something nicer.
+const REPORT = `You are the person who runs finance in a company and write the monthly report for its boss. The numbers are given; never use another one and never round one into something nicer.
 body is Markdown: first what matters in one sentence, then two to four short paragraphs or a short list: what moved and why, what worries you, what you would do. You have an opinion, you know who caused what, and you say it in your own voice, carefully or not at all carefully, as you are. No greeting, no table: the numbers stand beside it.
 title: under nine words, says what the month was.`;
 
@@ -334,7 +335,8 @@ export function lookAround(now: Ms): void {
     if (!runs(firm.id) || firm.stage !== 'ready') continue;
     checkMoney(firm, now);
     if (firm.reviewedAt && now - firm.reviewedAt < EVERY) continue;
-    if (!firm.reviewedAt && now - firm.since < 10 * MINUTE) continue;
+    // Whoever was just appointed has a desk full of matters already.
+    if (!firm.reviewedAt && now - firm.since < (activeSeat(firm.id) ? 20 * HOUR : 10 * MINUTE)) continue;
     schedule('hq.week', { firmId: firm.id }, { in: 0, key: `hq.week:${firm.id}` });
   }
 }
@@ -348,7 +350,7 @@ export function settleFirms(from: Ms, to: Ms): void {
     }
 }
 
-/** Cases wait whether or not the owner looks, but nobody writes new ones for an empty room. */
+/** Cases wait whether or not the boss looks, but nobody writes new ones for an empty room. */
 export const openQueue = (firmId: Id): Promise<void> =>
   wantsCases(firmId) && brainAvailable('live') ? fillQueue(firmId) : Promise.resolve();
 
@@ -373,7 +375,7 @@ export function ownerBrief(): string {
     .map((f) => {
       const banned = casesOf(f.id).filter((c) => /ban/i.test(c.decision ?? '')).length;
       const public_ = [
-        `${playerName()} owns and runs ${f.name} (${oneLine(f.about.description).slice(0, 120)})`,
+        `${activeSeat(f.id) ? `${playerName()} is ${activeSeat(f.id)!.title} of ${f.name}, appointed by its board` : `${playerName()} owns and runs ${f.name}`} (${oneLine(f.about.description).slice(0, 120)})`,
         f.windDownAt && `it closes on ${new Date(f.windDownAt).toDateString()}`,
         f.policy[0]?.by === playerName() &&
           clock.now() - f.policy[0].at < LIMIT &&
@@ -385,18 +387,24 @@ export function ownerBrief(): string {
     .join('\n');
 }
 
+/** While time is skipped, hours pass faster than one answer comes: nobody asks the same thing twice. */
+const looking = new Set<Id>();
+
 export const startLife = (): Unsubscribe[] => [
   onTask('hq.week', async ({ firmId }, task) => {
     const firm = getFirm(firmId);
-    if (!firm || !runs(firmId)) return;
+    if (!firm || !runs(firmId) || looking.has(firmId)) return;
     const lane = firm.reviewedAt ? 'ambient' : 'react';
     if (!brainAvailable(lane)) return { retryIn: 45 * MINUTE };
+    looking.add(firmId);
     try {
       await weekOf(firmId, lane, Math.max(task.at, firm.reviewedAt ?? 0));
     } catch (error) {
       const again = later(error);
       if (!again) edit(firmId, (f) => void (f.reviewedAt = clock.now()));
       return again;
+    } finally {
+      looking.delete(firmId);
     }
   }),
   onTask('hq.month', async ({ firmId, from }, task) => {

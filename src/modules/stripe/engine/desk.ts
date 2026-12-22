@@ -123,6 +123,17 @@ const abilities = (): Ability[] => {
         return sent.ok ? `A payout of ${usd(sent.payout.amountCents)} was created.` : sent.message;
       }
     });
+  if (merchant.status === 'active' && merchant.delayDays > 1)
+    list.push({
+      id: 'faster_payouts',
+      what: `pay sales out sooner: now they are available after ${merchant.delayDays} business days. For merchants with an even history and hardly any disputes. amount: business days, 1 to ${merchant.delayDays - 1}.`,
+      allow: ({ amount = 0 }) =>
+        amount >= 1 && amount < merchant.delayDays ? true : `between 1 and ${merchant.delayDays - 1}`,
+      run: ({ amount = 1 }) => {
+        changeMerchant((m) => void (m.delayDays = Math.round(amount)));
+        return `Sales are available after ${Math.round(amount)} business days now.`;
+      }
+    });
   if (merchant.status === 'active' && gross > 8_000_000)
     list.push({
       id: 'lower_card_rate',

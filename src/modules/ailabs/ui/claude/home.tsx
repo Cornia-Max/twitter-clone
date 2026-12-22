@@ -67,7 +67,7 @@ const IDEAS = [
 ];
 
 export function Home(): React.JSX.Element {
-  const { account, desk, place, go } = useApp();
+  const { account, desk, place, go, welcome } = useApp();
   const { plan } = usePlan();
   const [topic, setTopic] = useState<string | null>(null);
   const temporary = place.page === 'home' && place.temporary;
@@ -88,7 +88,7 @@ export function Home(): React.JSX.Element {
           )}
           <h1 className='flex flex-col items-center gap-3 text-center font-(family-name:--serif) text-[30px] leading-9 tracking-[-0.02em] text-balance @3xl/app:flex-row @3xl/app:text-[36px] @3xl/app:leading-11'>
             <ClaudeMark size={34} />
-            {temporary ? "You're incognito" : greeting(first)}
+            {temporary ? "You're incognito" : welcome || greeting(first)}
           </h1>
           {temporary && (
             <p className='mt-3 text-center text-(--soft)'>

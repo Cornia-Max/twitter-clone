@@ -8,6 +8,7 @@ import { SERVICE, team, useMe } from '../engine/account';
 import { support, unread } from '../engine/support';
 import { NameTeam, SignIn, Stage } from './auth';
 import { Billing } from './billing/page';
+import { Business } from './business/page';
 import { Chat } from './chat';
 import { Catalogue } from './deploy/catalogue';
 import { Wizard } from './deploy/wizard';
@@ -129,6 +130,9 @@ export default function Console({ path, navigate, host }: SurfaceProps): React.J
         return <Billing query={query} go={go} />;
       case 'settings':
         return <Settings tab={rest[0] ?? 'profile'} query={query} go={go} />;
+      case 'verification':
+      case 'business':
+        return <Business go={go} />;
       case 'team':
         return <Team />;
       default:

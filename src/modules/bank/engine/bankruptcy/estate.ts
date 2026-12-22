@@ -43,6 +43,8 @@ export async function assetsOf(debtor: Debtor): Promise<Asset[]> {
     }));
   const market = tryService('market');
   for (const holding of Object.values(holdings.get().items)) {
+    // A job is not an asset. Only what they own there counts.
+    if (!holding.share) continue;
     const forCompany = !!holding.agreementId && !!getAgreement(holding.agreementId)?.companyId;
     if (!both && forCompany !== (debtor === 'company')) continue;
     const price =

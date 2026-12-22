@@ -2,6 +2,9 @@ import { clock, DAY } from '@/kernel/clock';
 import { indexOf } from '../race/capability';
 import { lineOf } from '../race/names';
 import { allModels, liveModels } from '../race/state';
+import { chairOf } from '../inside/lab';
+import { asModel, inside, internalById } from '../inside/state';
+import { rulesOf } from './rules';
 import type { Cents, Id } from '@/contracts/common';
 import type { LabModel } from '@/contracts/race';
 
@@ -314,40 +317,79 @@ export const PRODUCT_LIST = Object.values(PRODUCTS);
 const NOT_ON_THE_MENU =
   /\b(pro|mythos|codex|chat|oss|open|gemma|mini|nano|lite|flash|fast|build|multi-agent|code|deep research)\b/i;
 
-/** The menu of a chat app: the newest model of every line its maker has today, cheapest first. New ones appear by themselves. */
-export function menuOf(productId: ProductId, models: LabModel[] = liveModels()): LabModel[] {
-  const { labId } = PRODUCTS[productId];
-  const own = models.filter(
-    (model) => model.labId === labId && model.releasedAt > clock.now() - 420 * DAY && !model.openWeights
-  );
-  const main = own.filter((model) => !NOT_ON_THE_MENU.test(model.name));
+const cheapestFirst = (a: LabModel, b: LabModel): number =>
+  a.outputPerMUsd - b.outputPerMUsd || indexOf(a.capability) - indexOf(b.capability);
+
+/** The newest model of every line its maker has today, cheapest first. New ones appear by themselves. */
+function lineup(own: LabModel[]): LabModel[] {
+  const recent = own.filter((model) => model.releasedAt > clock.now() - 420 * DAY && !model.openWeights);
+  const main = recent.filter((model) => !NOT_ON_THE_MENU.test(model.name));
   const lines = new Map<string, LabModel>();
-  for (const model of (main.length ? main : own).sort((a, b) => b.releasedAt - a.releasedAt)) {
+  for (const model of (main.length ? main : recent).sort((a, b) => b.releasedAt - a.releasedAt)) {
     const { line } = lineOf(model.name);
     if (!lines.has(line)) lines.set(line, model);
   }
   const newest = Math.max(...[...lines.values()].map((model) => model.releasedAt));
   return [...lines.values()]
     .filter((model) => model.releasedAt > newest - 180 * DAY)
-    .sort((a, b) => a.outputPerMUsd - b.outputPerMUsd || indexOf(a.capability) - indexOf(b.capability))
+    .sort(cheapestFirst)
     .slice(-5);
+}
+
+/** The menu of a chat app: its maker's line-up, or what the head of the lab made of it. */
+export function menuOf(productId: ProductId, models: LabModel[] = liveModels()): LabModel[] {
+  const { labId } = PRODUCTS[productId];
+  const { access, hidden } = rulesOf(productId);
+  const own = models.filter((model) => model.labId === labId);
+  const usual = lineup(own);
+  // Whoever runs the lab said who gets these, whatever they are called.
+  const chosen = own.filter((model) => access[model.id] && !usual.includes(model));
+  return [...usual, ...chosen].filter((model) => !hidden.includes(model.id)).sort(cheapestFirst);
+}
+
+/**
+ * What a plan includes: so many of the usual line-up from the cheapest up, and whatever was given to it by name. A
+ * model the player hid, retired or released keeps or gets no place in that count, or Free would move up by one.
+ */
+export function includedIn(productId: ProductId, plan: Pick<Plan, 'id' | 'reach'>): LabModel[] {
+  const { access, gone } = rulesOf(productId);
+  const { labId } = PRODUCTS[productId];
+  const released = new Set(Object.values(inside.get().models).flatMap(({ releasedAs }) => releasedAs ?? []));
+  const places = lineup(
+    allModels().filter(
+      (model) =>
+        model.labId === labId && !released.has(model.id) && (!model.retiredAt || gone.includes(model.id))
+    )
+  )
+    .slice(0, Math.max(1, plan.reach))
+    .map(({ id }) => id);
+  return menuOf(productId).filter(({ id }) => access[id]?.includes(plan.id) ?? places.includes(id));
 }
 
 /** What a chat was started with may have been retired since: the newest of its line takes over. */
 export function modelFor(
   productId: ProductId,
   wanted: string | undefined,
-  allowed: number
+  allowed: number,
+  /** With it, what was given to a plan by name counts as well. */
+  planId = ''
 ): LabModel | undefined {
-  const menu = menuOf(productId);
-  const included = menu.slice(0, Math.max(1, allowed));
+  const internal = internalById(wanted);
+  // Only whoever runs the lab, and only until it has gone out: then the chat goes on with the released one.
+  if (internal && internal.labId === PRODUCTS[productId].labId && chairOf(internal.labId)) {
+    if (internal.state === 'inside' || internal.state === 'planned') return asModel(internal);
+    if (internal.releasedAs) return modelFor(productId, internal.releasedAs, allowed, planId);
+  }
+  const included = includedIn(productId, { id: planId, reach: allowed });
   const same = included.find((model) => model.id === wanted);
   if (same) return same;
   const old = wanted ? allModels().find((model) => model.id === wanted) : undefined;
   return (
     (old && included.find((model) => lineOf(model.name).line === lineOf(old.name).line)) ||
     included.at(productId === 'claude' && allowed < 3 ? 1 : -1) ||
-    included[0]
+    included[0] ||
+    // Nothing left for this plan: an app that answers nobody helps nobody, so they get the smallest one.
+    menuOf(productId)[0]
   );
 }
 

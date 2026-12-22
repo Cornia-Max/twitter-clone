@@ -10,7 +10,7 @@ import { brandOfHost, getBrand } from '@/ui/brands';
 import { Popover } from '@/ui/popover';
 import { mail } from '@/world/comms';
 import { actors } from '@/world/actors';
-import { findOrg } from '@/world/orgs';
+import { pictureOf } from '@/world/pictures/face';
 import { companyAt } from '../engine/addresses';
 import { addressesOf, gmail, googleAccounts } from '../engine/state';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
@@ -258,10 +258,7 @@ function useSender(
     from,
     face,
     brand: getBrand(item?.brand) ? item?.brand : face ? undefined : brandOfHost(host),
-    logo:
-      (company && actor.avatarUrl) ||
-      (findOrg(host) && `/api/mirror/favicon?domain=${encodeURIComponent(host)}&size=128`) ||
-      undefined,
+    logo: pictureOf({ address: from.email, actor: company ? actor : undefined }),
     owner:
       face || item?.provenance === 'player' || item?.folder === 'spam' ? undefined : companyAt(from.email)
   };

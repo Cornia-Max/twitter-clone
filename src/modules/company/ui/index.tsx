@@ -1,16 +1,23 @@
 import { useEffect } from 'react';
 import { companies } from '@/world/company';
+import { useSeats } from '@/world/seats';
 import { desk } from '../engine/state';
 import { Ceremony } from './ceremony';
 import { Create } from './create';
 import { Home } from './home';
+import { Legal } from './legal';
 import { useFaces } from './look';
+import { Offer, Run } from './run';
+import { SeatHome } from './run/seat-home';
 import type { SurfaceProps } from '@/contracts/module';
 
 export default function CompanyApp({ path, navigate, back }: SurfaceProps): React.JSX.Element {
   useFaces();
-  const [where, id] = path.split('?')[0].split('/').filter(Boolean);
+  const [where, id, page] = path.split('?')[0].split('/').filter(Boolean);
   const { items, currentId } = companies.use((s) => ({ items: s.items, currentId: s.currentId }));
+  const seats = useSeats().filter(({ endedAt }) => endedAt !== 0);
+  const seat =
+    where === 'seat' ? seats.find(({ companyId }) => companyId === decodeURIComponent(id ?? '')) : undefined;
   const { open } = desk.use((s) => ({ open: s.open }));
   const filing = open ? items[open] : undefined;
   const all = Object.values(items);
@@ -39,11 +46,33 @@ export default function CompanyApp({ path, navigate, back }: SurfaceProps): Reac
         }}
       />
     );
+  if (seat) return <SeatHome key={seat.companyId} seat={seat} go={navigate} />;
+  if (where === 'run')
+    return id ? (
+      <Offer key={id} id={decodeURIComponent(id)} go={navigate} back={back} />
+    ) : (
+      <Run go={navigate} back={back} />
+    );
+  // Whoever has a chair and nothing of their own is at home in the chair.
+  const chair = seats.find(({ status }) => status === 'active') ?? seats[0];
+  if (where !== 'new' && where !== 'c' && !shown && chair)
+    return <SeatHome key={chair.companyId} seat={chair} go={navigate} />;
   if (where === 'new' || !shown)
     return (
       <Create
+        onRun={() => navigate('/run')}
         onFiled={() => navigate('/', { replace: true })}
         onBack={where === 'new' && all.length ? back : undefined}
+      />
+    );
+  if (page === 'legal' || where === 'legal')
+    return (
+      <Legal
+        key={shown.id}
+        company={shown}
+        wish={new URLSearchParams(path.split('?')[1]).get('need') ?? ''}
+        back={() => (window.history.length > 1 ? back() : navigate(`/c/${shown.id}`))}
+        home={() => navigate(`/c/${shown.id}`)}
       />
     );
   return <Home key={shown.id} company={shown} navigate={navigate} />;

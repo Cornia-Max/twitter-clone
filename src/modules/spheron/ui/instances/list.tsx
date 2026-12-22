@@ -10,6 +10,7 @@ import { Badge, Empty, IconButton, Outline, Primary, Tabs } from '../kit/control
 import { VendorMark } from '../kit/icons';
 import { PageHead, Panel } from '../kit/panel';
 import { moment, rate, span } from '../labels';
+import { ClusterCard, Nodes } from './cluster';
 import { Details } from './details';
 import { BootProgress, Countdown, lookOf, rateNow, StatusBadge, TypeBadge } from './state';
 import type { Machine } from '@/contracts/compute';
@@ -127,7 +128,10 @@ export function Instances({
   go: Go;
 }): React.JSX.Element {
   const now = useNow(SECOND);
-  const live = useInstances().filter((m) => m.status !== 'terminated');
+  const all = useInstances().filter((m) => m.status !== 'terminated');
+  const cluster = query.get('cluster');
+  const live = all.filter((m) => (cluster ? m.clusterId === cluster : !m.clusterId));
+  const clusters = cluster ? [] : [...new Set(all.flatMap(({ clusterId }) => clusterId ?? []))];
   const records = instances.use((s) => s.byId);
   const ended = Object.values(records)
     .filter((r) => r.endedAt !== undefined)
@@ -135,7 +139,8 @@ export function Instances({
   const tab = query.get('tab') === 'terminated' ? 'terminated' : 'running';
   const cost = bills();
   const open = openId ? instanceById(openId) : undefined;
-  const at = (id: Id): string => `/instances/${id}${tab === 'terminated' ? '?tab=terminated' : ''}`;
+  const at = (id: Id): string =>
+    `/instances/${id}${tab === 'terminated' ? '?tab=terminated' : cluster ? `?cluster=${cluster}` : ''}`;
   return (
     <>
       <PageHead
@@ -156,13 +161,18 @@ export function Instances({
           go(id === 'terminated' ? '/instances?tab=terminated' : '/instances', { replace: true })
         }
         tabs={[
-          { id: 'running', label: `Running ${live.length}` },
+          { id: 'running', label: `Running ${all.length}` },
           { id: 'terminated', label: `Terminated ${ended.length}` }
         ]}
       />
       {tab === 'running' ? (
-        live.length ? (
+        cluster && live.length ? (
+          <Nodes nodes={live} now={now} go={go} onOpen={(id) => go(at(id))} />
+        ) : live.length + clusters.length ? (
           <div className='mt-5 grid gap-4 @3xl:grid-cols-2'>
+            {clusters.map((id) => (
+              <ClusterCard key={id} nodes={all.filter((m) => m.clusterId === id)} go={go} />
+            ))}
             {live.map((machine) => (
               <InstanceCard
                 key={machine.id}

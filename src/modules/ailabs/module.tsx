@@ -6,6 +6,7 @@ const Claude = lazy(() => import('./ui/claude'));
 const ChatGpt = lazy(() => import('./ui/chatgpt'));
 const Gemini = lazy(() => import('./ui/gemini'));
 const Grok = lazy(() => import('./ui/grok'));
+const Lab = lazy(() => import('./ui/inside'));
 const Arena = lazy(() => import('./ui/arena'));
 const ClaudeConsole = lazy(() => import('./ui/console/anthropic'));
 const OpenAiPlatform = lazy(() => import('./ui/console/openai'));
@@ -90,6 +91,16 @@ const definition: ModuleDef = {
         summary: 'Answer any question & generate striking images.',
         description: `Grok answers questions with what is new on the web, makes images and builds small apps. ${SIMULATED}`
       }
+    },
+    {
+      // The inside of a lab, for whoever is at its head. Opened from the chat apps, the Company app and notifications.
+      id: 'lab',
+      name: 'Lab',
+      brand: 'mirrorworld',
+      component: Lab,
+      home: '/',
+      preinstalled: true,
+      hidden: true
     }
   ],
   sites: [

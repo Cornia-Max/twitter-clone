@@ -124,7 +124,7 @@ async function sellAssets(c: BankruptcyCase, at: Ms): Promise<void> {
         ...holding,
         share: holding.share * (1 - part),
         shares: holding.shares && Math.floor(holding.shares * (1 - part)),
-        control: part >= 0.5 ? false : holding.control
+        control: holding.seat ? holding.control : part >= 0.5 ? false : holding.control
       });
       proceeds += Math.round(value * part);
       sold.push(`${asset.name}: ${usd(Math.round(value * part))}`);

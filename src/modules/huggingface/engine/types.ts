@@ -176,4 +176,18 @@ export interface HubOrg {
   ownerId: Id;
   companyId?: Id;
   createdAt: Ms;
+  /** Hugging Face checked that it belongs to the company behind this website. */
+  verified?: { at: Ms; domain: string };
+  /** Everybody but the player, who owns it. */
+  members?: OrgMember[];
+  invites?: OrgMember[];
+}
+export type OrgRole = 'read' | 'write' | 'admin';
+export interface OrgMember {
+  actorId: Id;
+  /** Their username on the Hub. */
+  name: string;
+  avatarUrl?: string;
+  role: OrgRole;
+  at: Ms;
 }

@@ -8,6 +8,7 @@ import { clamp } from '@/kernel/rng';
 import { inHomeTime, worldBrief } from './brief';
 import { activeEmployees } from './company';
 import { perform } from './deeds';
+import { deskWork } from './account-desk/hook';
 import { atComputer, atWork, handOver, nudge, sitDown, workOf } from './hands/begin';
 import { overlap, recall, record } from './journal';
 import { heard, standpoint, thinkFirst } from './partners';
@@ -342,7 +343,9 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     })
     .join('\n');
 
-  await thinkFirst(actor, request.transcript);
+  // Whoever has the player as a customer works in the record first and says afterwards what was done there.
+  const desk = await deskWork(actor, request, lane);
+  if (!desk?.engaged) await thinkFirst(actor, request.transcript);
   const lastWords = request.transcript.filter(({ from }) => from === 'player').at(-1)?.text;
   const said = request.transcript.map(({ text }) => text).join('\n');
   // What is remembered of this very conversation is in it already.
@@ -359,13 +362,14 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
         `<known_about_player>\nWhat they lived through with the player or could have read somewhere:\n${remembered.join('\n')}\n</known_about_player>`,
       `Channel: ${CHANNEL[request.channel]}`,
       request.situation && `<situation>\n${request.situation}\n</situation>`,
+      desk?.block,
       workOf(actor, !!request.place),
       abilities.length > 0 &&
         `<abilities>\n${abilities.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</abilities>`,
       refusals.length > 0 &&
         `<not_possible>\nThey looked into this and it cannot be done, so the answer must not claim or promise it:\n${refusals.join('\n')}\n</not_possible>`,
       `<conversation>\n${transcript}\n</conversation>`,
-      request.mustReply
+      request.mustReply || desk?.engaged
         ? 'They must answer: decision is "reply".'
         : request.theirJob
           ? "Reading and answering this is somebody's job there. Silence is only for spam, nonsense and people who used up their patience."
@@ -389,10 +393,11 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     return { answer, planned: plan(abilities, answer.actions) };
   };
 
-  const offered = request.abilities ?? [];
+  const offered = (request.abilities ?? []).filter(({ id }) => !desk?.taken(id));
   const computer = atComputer(actor, request.place);
   const powers = powersOf(actor, 'talk').filter(
-    ({ id, byHand }) => !(byHand && computer) && !offered.some((ability) => ability.id === id)
+    ({ id, byHand }) =>
+      !(byHand && computer) && !desk?.taken(id) && !offered.some((ability) => ability.id === id)
   );
   let abilities = [...offered, ...(computer ? [computer] : []), ...powers];
   const refusals: string[] = [];
@@ -412,7 +417,8 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     .map((m) => harmless(m.trim(), isKnownAccount))
     .filter(Boolean)
     .slice(0, 3);
-  if (messages.length && (request.mustReply || ['reply', 'later'].includes(answer.decision)))
+  const mustReply = request.mustReply || !!desk?.engaged;
+  if (messages.length && (mustReply || ['reply', 'later'].includes(answer.decision)))
     for (const { ability, args } of planned) {
       const added = ability.adds?.(args, { channel: request.channel });
       if (added && request.place) rememberPlace(actor.id, request.place.app, request.place.ref);
@@ -420,7 +426,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
       else if (added) messages.push(added);
     }
   const decision =
-    request.mustReply && messages.length
+    mustReply && messages.length
       ? 'reply'
       : messages.length
         ? answer.decision
@@ -445,6 +451,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
   for (const { abilityId, args } of planned)
     if (powers.some(({ id }) => id === abilityId))
       schedule('actor.act', { actorId: actor.id, powerId: abilityId, args }, { in: delayMs });
+  desk?.settle(delayMs);
 
   return {
     decision,
@@ -452,8 +459,11 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     messages: decision === 'ignore' || decision === 'block' ? [] : messages,
     reaction: answer.reaction?.trim() || undefined,
     conduct: answer.conduct,
-    actions: planned
-      .filter(({ abilityId }) => offered.some(({ id }) => id === abilityId))
-      .map(({ abilityId, args }) => ({ abilityId, args }))
+    actions: [
+      ...(desk?.actions ?? []),
+      ...planned
+        .filter(({ abilityId }) => offered.some(({ id }) => id === abilityId))
+        .map(({ abilityId, args }) => ({ abilityId, args }))
+    ]
   };
 }

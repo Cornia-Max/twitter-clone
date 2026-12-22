@@ -25,6 +25,7 @@ export function connectionOf(kind: PageKind | undefined, url: string): Connectio
   const host = hostOf(url);
   switch (internalPage(url) ? 'internal' : kind) {
     case 'site':
+    case 'customer':
       return {
         icon: 'tune',
         title: 'Simulated site',

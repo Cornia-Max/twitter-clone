@@ -6,7 +6,7 @@ import { existsHere } from '@/world/sites';
 import { findArticle } from '../../press';
 import type { Resolution } from '@/contracts/web';
 
-export type Destination = Resolution | { kind: 'press'; url: string };
+export type Destination = Resolution | { kind: 'press'; url: string } | { kind: 'customer'; url: string };
 
 /** Where an address leads right now. */
 export function destinationOf(url: string): Destination {
@@ -15,6 +15,8 @@ export function destinationOf(url: string): Destination {
   // Written about the player under the address of a real newspaper. Everything else there is the real site.
   const article = findArticle(url);
   if (article?.provenance === 'simulated') return { kind: 'press', url };
+  // Where a company keeps something about the player, "Sign in" on its website leads to it.
+  if (tryService('customerArea')?.at(url)) return { kind: 'customer', url };
   const web = tryService('web');
   const found = web?.resolve(url);
   if (found) return found.kind === 'nxdomain' && existsHere(url) ? { kind: 'external', url } : found;
@@ -57,7 +59,8 @@ export function useDestination(url: string, turn: number): Destination {
     const stops = [
       bus.on('site.deployed', look),
       bus.on('domain.registered', look),
-      bus.on('press.published', look)
+      bus.on('press.published', look),
+      bus.on('customer.changed', look)
     ];
     return () => {
       current = false;

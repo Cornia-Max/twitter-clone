@@ -155,7 +155,7 @@ export function rateChanged(): void {
 
 /* ------------------------------------------------------ paying ---------------------------------------------------- */
 
-function ensureAccount(provider: CloudProvider): Id {
+export function ensureAccount(provider: CloudProvider): Id {
   const known = core.get().providers[provider].accountId;
   if (known && money.get().accounts[known]) return known;
   const account = openAccount({

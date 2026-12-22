@@ -6,11 +6,13 @@ import { chaos } from '@/kernel/rng';
 import { mirror } from '@/mirror';
 import { draw } from '@/world/pictures';
 import { load } from '@/world/pictures/files';
+import { isInternal } from '../inside/state';
 import { troubleAt } from '../status';
 import { splitOrders, visible } from './parse';
 import { contextOf, filesFor, systemOf } from './persona';
 import { allowance, planOf } from './plans';
-import { modelFor, PRODUCTS } from './products';
+import { modelFor } from './products';
+import { has, productOf } from './rules';
 import { addMessage, branch, deskKey, deskOf, editDesk, live } from './store';
 import type { Sight } from '@/brain';
 import type { Id } from '@/contracts/common';
@@ -144,14 +146,19 @@ const costOf = (model: LabModel | undefined, chars: { read: number; written: num
 async function answer(product: ProductId, key: string, chatId: Id): Promise<void> {
   const control = new AbortController();
   running.set(chatId, control);
-  const { labId, statusPart, drawsPictures } = PRODUCTS[product];
+  const { labId, statusPart, drawsPictures } = productOf(product);
   const desk = deskOf(key);
   const chat: Chat = desk.chats[chatId];
   const path = branch(chat);
   const asked = path.at(-1);
   const messageId = newId('msg');
   const startedAt = clock.now();
-  const model = modelFor(product, chat.modelId ?? desk.prefs.modelId, planOf(product).reach);
+  const model = modelFor(
+    product,
+    chat.modelId ?? desk.prefs.modelId,
+    planOf(product).reach,
+    planOf(product).id
+  );
   live.set((s) => {
     s.byChat[chatId] = { chatId, messageId, text: '', phase: 'thinking', since: startedAt };
   });
@@ -176,7 +183,9 @@ async function answer(product: ProductId, key: string, chatId: Id): Promise<void
           ...state.used.slice(-500),
           {
             at: clock.now(),
-            usd: costOf(model, { read, written: raw.length }) + (message.picture ? 0.04 : 0)
+            usd: isInternal(model?.id)
+              ? 0
+              : costOf(model, { read, written: raw.length }) + (message.picture ? 0.04 : 0)
           }
         ];
       });
@@ -184,8 +193,10 @@ async function answer(product: ProductId, key: string, chatId: Id): Promise<void
     setLive(chatId, null);
   };
   try {
-    if (allowance(product).blocked) return finish({ text: '', failed: 'limit' });
-    const trouble = troubleAt(labId, statusPart);
+    // The staff try their own models without a plan, on machines customers do not reach.
+    const internal = isInternal(model?.id);
+    if (!internal && allowance(product).blocked) return finish({ text: '', failed: 'limit' });
+    const trouble = internal ? undefined : troubleAt(labId, statusPart);
     if (trouble && chaos.chance(trouble.failing)) {
       await new Promise((resolve) => setTimeout(resolve, 1500));
       return finish({ text: '', failed: 'overloaded' });
@@ -199,7 +210,9 @@ async function answer(product: ProductId, key: string, chatId: Id): Promise<void
       lane: 'live' as const,
       system: '',
       bareSystem: systemOf(product),
-      effort: { instant: 'low', medium: 'low', high: 'medium' }[desk.prefs.thinking] as 'low' | 'medium',
+      effort: { instant: 'low', medium: 'low', high: 'medium' }[
+        has(product, 'thinking') ? desk.prefs.thinking : 'instant'
+      ] as 'low' | 'medium',
       maxTokens: 9000,
       signal: control.signal,
       pictures: await sightsOf(asked?.files ?? [])
@@ -223,7 +236,7 @@ async function answer(product: ProductId, key: string, chatId: Id): Promise<void
       return splitOrders(full);
     };
     let result = await write(`${context}\n\n${words}`);
-    if (result.search && desk.prefs.webSearch) {
+    if (result.search && desk.prefs.webSearch && has(product, 'search')) {
       const query = result.search.slice(0, 160);
       const { title } = result;
       setLive(chatId, { phase: 'searching', query, text: '' });

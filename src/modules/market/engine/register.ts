@@ -110,7 +110,8 @@ export async function syncShares(ticker: string, shares: number, costCents: Cent
     shares,
     costCents,
     since: before?.since ?? clock.now(),
-    control: before?.control ? share > 0.25 : share > 0.5,
+    control: before?.seat ? before.control : before?.control ? share > 0.25 : share > 0.5,
+    ...(before?.seat && { seat: before.seat }),
     agreementId: before?.agreementId
   });
   disclose({ companyId, name: org?.name ?? quote?.name ?? ticker, before: before?.share ?? 0, after: share });

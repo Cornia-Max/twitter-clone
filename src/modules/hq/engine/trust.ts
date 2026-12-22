@@ -59,7 +59,7 @@ export const getAccount = (id: Id): UserAccount | undefined => trust.get().accou
 const MOST_OPEN = 24;
 const REFILL: Ms = 5 * HOUR;
 
-const QUEUE = `You are the trust and safety team of a company. You bring its new owner the cases of today that somebody has to look at, exactly as such a queue looks: mostly unremarkable, some funny, some sad, a few people who misuse the product, and wrong alarms.
+const QUEUE = `You are the trust and safety team of a company. You bring its new boss the cases of today that somebody has to look at, exactly as such a queue looks: mostly unremarkable, some funny, some sad, a few people who misuse the product, and wrong alarms.
 The people are invented and ordinary, from all over the world. For a company whose product is a model people talk to, a case is a conversation; for a platform it is a reported post, listing, repository, message or account.
 nature:
 - misuse: somebody tries to use the product against others or against its rules: fraud, spam, harassment, stolen or shared accounts, getting around the rules, fake reviews, copying other people's work.
@@ -375,10 +375,10 @@ async function noticesBan(accountId: Id): Promise<void | { retryIn: Ms }> {
 
 /* ------------------------------------------------------- privacy --------------------------------------------------- */
 
-const PRIVATE = `The owner of a company wants to read private conversations or messages of its users. Whoever answers for privacy there sees it, because such access is logged, and decides what they think of it.
+const PRIVATE = `The boss of a company wants to read private conversations or messages of its users. Whoever answers for privacy there sees it, because such access is logged, and decides what they think of it.
 With a real cause (a legal request, a user who asked for help, an investigation of a named account, a security incident) they grant it without a word. Curiosity, checking on somebody, using it for business or no reason at all is not a cause, and they say so in their own voice, short, the way one speaks to an owner who can fire one.
 cause: whether the stated reason is a real one.
-chats: what the owner then gets to see: ordinary private talk by invented people, each two to four turns, true to life, a little embarrassing for whoever reads it. Nothing sexual, nothing that harms, no methods, no real people.`;
+chats: what the boss then gets to see: ordinary private talk by invented people, each two to four turns, true to life, a little embarrassing for whoever reads it. Nothing sexual, nothing that harms, no methods, no real people.`;
 
 export interface PrivateLook {
   cause: boolean;
@@ -409,7 +409,7 @@ export async function lookInside(firmId: Id, reason: string, accountId?: Id): Pr
       .join('\n'),
     schema: z.object({
       cause: z.boolean(),
-      says: z.string().nullable().describe('what they write to the owner, null when it is fine'),
+      says: z.string().nullable().describe('what they write to the boss, null when it is fine'),
       chats: z
         .array(
           z.object({
@@ -434,14 +434,14 @@ export async function lookInside(firmId: Id, reason: string, accountId?: Id): Pr
       by: -0.03,
       rampDays: 4,
       fadeDays: 60,
-      why: 'The owner reads private messages'
+      why: 'The boss reads private messages'
     });
     if (lead) {
-      noteAbout(lead.id, `The owner read ${what} without a cause.`, -14);
+      noteAbout(lead.id, `The boss read ${what} without a cause.`, -14);
       shiftMood(lead.id, -0.12);
       tryService('agency')?.stir({
         actorIds: [lead.id],
-        about: `The owner of ${firm.name} read ${what} without a cause. Users were never told that anybody could.`,
+        about: `The boss of ${firm.name} read ${what} without a cause. Users were never told that anybody could.`,
         within: 2 * DAY
       });
     }
@@ -456,7 +456,7 @@ export async function lookInside(firmId: Id, reason: string, accountId?: Id): Pr
 /* -------------------------------------------------------- policy --------------------------------------------------- */
 
 const POLICY = `A company changed the written rules for its users. You say what follows from exactly this change, honestly: for the people who have to apply it, for its users, for its business. Small edits change next to nothing.
-staff: what whoever leads trust and safety answers the owner in the company's chat, one or two messages in their voice: what the new wording means for the queue, what it forgets, what users will find. Null when there is nothing to say.
+staff: what whoever leads trust and safety answers the boss in the company's chat, one or two messages in their voice: what the new wording means for the queue, what it forgets, what users will find. Null when there is nothing to say.
 outside: when people outside would notice and react, what they would do about it and who they are, in one sentence; otherwise null.`;
 
 export async function changePolicy(firmId: Id, text: string): Promise<void> {

@@ -10,7 +10,7 @@ import { accountsIn, activePeople, edit, getFirm, logged, personOf, runs, trust 
 import type { Actor } from '@/contracts/actors';
 import type { Power } from '@/world/powers';
 
-/** What people who work for the owner, and people who use what the owner's companies make, can really do. */
+/** What people who work for the boss, and people who use what the boss's companies make, can really do. */
 export function insidePowers(actor: Actor): Power[] {
   return [...staffPowers(actor), ...userPowers(actor)];
 }
@@ -24,12 +24,12 @@ function staffPowers(actor: Actor): Power[] {
     {
       id: 'write_to_owner',
       when: 'alone',
-      what: 'write to the owner in the internal chat: a problem, a question, an idea, a complaint, a warning. text: the message exactly as they would type it',
+      what: 'write to the boss in the internal chat: a problem, a question, an idea, a complaint, a warning. text: the message exactly as they would type it',
       weight: 0.1,
       allow: ({ text }) => (text && text.length > 5 ? true : 'say what they write'),
       run: ({ text = '' }, moment) => {
         writeToOwner(firm, person.id, text, moment?.at);
-        return `${actor.name} wrote to the owner of ${firm.name}: "${titleOf(text)}"`;
+        return `${actor.name} wrote to the boss of ${firm.name}: "${titleOf(text)}"`;
       }
     },
     {
@@ -60,7 +60,7 @@ function staffPowers(actor: Actor): Power[] {
     {
       id: 'organise_colleagues',
       when: 'alone',
-      what: 'get colleagues behind a demand to the owner: a petition, a works council, a union, a delegation with questions. text: what they demand and in whose name, as they put it to the owner',
+      what: 'get colleagues behind a demand to the boss: a petition, a works council, a union, a delegation with questions. text: what they demand and in whose name, as they put it to the boss',
       weight: 0.35,
       allow: ({ text }) =>
         !colleagues.length
@@ -74,7 +74,7 @@ function staffPowers(actor: Actor): Power[] {
         affect(firm.id, { on: 'mood', by: -0.04, rampDays: 3, fadeDays: 40, why: 'The staff organises', at });
         for (const other of colleagues) shiftMood(other.id, -0.02);
         logged(firm.id, actor.name, `Spoke for the staff: ${titleOf(text)}`, false, at);
-        return `${actor.name} and colleagues at ${firm.name} put a demand to the owner: ${text}`;
+        return `${actor.name} and colleagues at ${firm.name} put a demand to the boss: ${text}`;
       }
     },
     {

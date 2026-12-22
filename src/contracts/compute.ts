@@ -204,6 +204,8 @@ export interface Machine {
   name: string;
   kind: 'pod' | 'owned' | 'notebook';
   provider: string;
+  /** One of the nodes that were reserved together: a contract pays for them, not the hourly meter. */
+  clusterId?: Id;
   skuId: string;
   gpuCount: number;
   vcpus: number;
@@ -546,7 +548,28 @@ export interface UsageRecord {
 }
 
 /** The player's accounts with GPU clouds: prepaid credits, templates, volumes, billing. */
+/** Machines handed over under a reservation, as one cluster of nodes with eight GPUs each. */
+export interface ClusterOrder {
+  clusterId: Id;
+  provider: CloudProvider;
+  skuId: string;
+  gpuCount: number;
+  /** Of the nodes: 'atlas' makes 'atlas-001'. */
+  name: string;
+  operator: string;
+  region: string;
+  regionId: string;
+  until: Ms;
+}
+
 export interface CloudService {
+  openCluster(order: ClusterOrder): Id[];
+  /** Switches the nodes off and on again; their disks are kept. */
+  pauseCluster(clusterId: Id, reason: string): void;
+  resumeCluster(clusterId: Id): void;
+  closeCluster(clusterId: Id, reason: string): void;
+  /** Lets every SSH key saved at the provider into all nodes. */
+  shareKeys(clusterId: Id): void;
   /** Balance right now, to the second. */
   balanceCents(provider?: CloudProvider): number;
   /** What everything currently running costs per hour. */
@@ -632,6 +655,10 @@ export interface CloudService {
   setMarketing(provider: CloudProvider, on: boolean): void;
   /** GPUs held under a contract with RunPod or Vast.ai. Deals come from their support desk and are signed in DocuSign. */
   reservations(): Reservation[];
+  /** What one GPU of each kind costs per hour there on demand, as the console lists it now. */
+  listPrices(provider: CloudProvider): { skuId: string; hourlyCents: number }[];
+  /** The prepaid account there, opened when there is none yet. */
+  openCredits(provider: CloudProvider): Id;
   /**
    * What a provider's support can see and really do in this engine: raise the spend limit, credit an outage, keep data of
    * an empty account longer, offer a reservation. For whoever opens the provider's desk; RunPod's and Vast.ai's are open.
