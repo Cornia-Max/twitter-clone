@@ -7,9 +7,11 @@ import { act, actors, addStrike, getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { record } from '@/world/journal';
 import { charge, usd } from '@/world/money';
+import { heard, inTalks } from '@/world/partners';
 import { playerName } from '@/world/player';
 import { powersOf } from '@/world/powers';
 import { actorOfPerson, keepPerson, personCard, strangerFrom } from './cast';
+import { atTheDoor } from './arrivals';
 import { invitePower, numberOf } from './contact';
 import { metresBetween } from './geo';
 import { hoursText } from './hours';
@@ -18,10 +20,11 @@ import { dateTime, timeOf } from './localtime';
 import { block, offersText, openingSchema, STAGE_MANAGER, turnSchema } from './scene-prompt';
 import { line, open, play, presentIds, silenceAfter, spoken, transcript } from './scene-reducer';
 import { banOf, currentSpot, outside, pastAt } from './state';
-import { currentTrip } from './trips';
+import { currentTrip, ride } from './trips';
 import { begin, conclude, outcomesOf, readiness, visitAt, visitOf } from './visits';
 import { skyFrom, skyWord, weatherAt } from './weather';
 import type { AbilityArgs, TranscriptLine } from '@/contracts/actors';
+import type {} from '@/contracts/emergency';
 import type { PaySource } from '@/contracts/money';
 import type { Place, PlaceKind } from '@/contracts/outside';
 import type { Room } from '../stage/types';
@@ -89,6 +92,12 @@ export function enterVisit(visitId: string): string | null {
   if (scene && scene.status !== 'over')
     return scene.visitId === visitId ? null : 'You are in the middle of something.';
   const ready = readiness(visit);
+  const came = ready.state === 'ready' && visit.status === 'open' && atTheDoor(visit);
+  if (came) {
+    begin(visitId);
+    setScene(blank(visit.place, visit.situation, { visitId, ...came }));
+    return null;
+  }
   if (ready.state === 'over') return 'This appointment is over.';
   if (ready.state === 'away') return 'You have to be there for that.';
   if (ready.state === 'early')
@@ -296,7 +305,6 @@ export function offersIn(scene: Scene): Offer[] {
   const here = scene.people.filter((person) => person.present);
   const ids = here.map(({ id }) => id);
   const { place } = scene;
-  const visit = visitOf(scene.visitId);
   const offers: Offer[] = [];
   const add = (offer: Offer): void => {
     const same = offers.find(({ ability }) => ability.id === offer.ability.id);
@@ -305,7 +313,9 @@ export function offersIn(scene: Scene): Offer[] {
     else same.who.push(...offer.who.filter((id) => !same.who.includes(id)));
   };
 
-  if (visit) {
+  for (const visitId of [...(scene.joined ?? []), ...(scene.visitId ? [scene.visitId] : [])]) {
+    const visit = visitOf(visitId);
+    if (!visit) continue;
     const invited = here
       .filter(({ actorId }) => actorId && visit.withIds.includes(actorId))
       .map(({ id }) => id);
@@ -387,7 +397,7 @@ export function offersIn(scene: Scene): Offer[] {
     for (const power of powersOf(actor, 'talk'))
       if (power.id !== 'invite_to_meet') add({ ability: power, who: [person.id], actorPower: true });
   }
-  return offers.slice(0, 18);
+  return offers.slice(0, 22);
 }
 
 interface Doing {
@@ -398,6 +408,8 @@ interface Doing {
   to?: string;
   /** Where their figure stands. */
   spot?: string;
+  /** Something the player does, told by the world: 'The player opens the door.' */
+  deed?: string;
   leaving?: boolean;
 }
 
@@ -419,7 +431,8 @@ export async function takeTurn(doing: Doing): Promise<void> {
           thinking: true,
           problem: undefined,
           activeAt: now,
-          silences: doing.leaving ? 0 : before.silences + 1
+          silences: doing.leaving || doing.deed ? 0 : before.silences + 1,
+          ...(doing.deed && { lines: [...before.lines, line(now, 'world', '', null, doing.deed)] })
         };
   setScene(scene);
   try {
@@ -430,6 +443,12 @@ export async function takeTurn(doing: Doing): Promise<void> {
   }
 }
 
+/** What a door between people means, for whoever plays them. */
+const DOOR = {
+  shut: 'The front door of the home is shut and locked. The player is inside, everybody else is outside on the step. Through the door they only hear each other; only the player can look out, through the spyhole. The others see nothing of the inside: at most a light, a shadow, a sound. They knock, ring, call out, speak to each other, look around the house. Nobody comes in unless the player opens or somebody uses the ability to force the door. They do not wait for ever: when it is clear that nobody opens, they decide what that means for what they came for, and the scene ends (over).',
+  open: 'The front door is open. Whoever came is on the step or just inside. They come further in only when they are let in, or when the reason they came for gives them the right to. The player can ask them to go or shut the door again.'
+};
+
 async function moment(scene: Scene, doing: Doing): Promise<void> {
   const [where, room] = await Promise.all([placeText(scene), loadRoom(scene.place.kind, scene.place.id)]);
   const spots = new Set(room.spots.map(({ id }) => id));
@@ -437,11 +456,14 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
   const here = scene.people.filter((person) => person.present);
   const last = doing.text ?? scene.lines.at(-1)?.say ?? '';
   const gone = scene.people.filter((person) => !person.present).map(({ name }) => name);
+  // What two sides settle face to face counts as much as what they write to each other.
+  for (const { actorId } of here)
+    if (actorId && inTalks(actorId)) heard(actorId, 'in_person', spokenLines(scene), [], 0);
 
   const ask = async (offers: Offer[], refusals: string[]) =>
     brain.json({
       task: 'outside.moment',
-      lane: doing.text || doing.leaving ? 'live' : 'react',
+      lane: doing.text || doing.deed || doing.leaving ? 'live' : 'react',
       system: STAGE_MANAGER,
       schema: turnSchema(
         here.map(({ id }) => id),
@@ -465,15 +487,18 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
             `They looked into this and it cannot be done, so nobody may say or promise it:\n${refusals.join('\n')}`
           ),
         scene.bill && `Still to be paid by the player: ${scene.bill.item}, ${usd(scene.bill.amountCents)}.`,
+        block('door', scene.door && DOOR[scene.door]),
         block('so_far', [scene.setting, transcript(scene)].filter(Boolean).join('\n')),
         doing.leaving
-          ? 'The player gets up and leaves now, whatever anybody thinks of it. One or two last beats, then the scene is over: fill over, memories and summary.'
+          ? `The player ${scene.place.kind === 'home' ? 'turns away and goes to another room' : 'gets up and leaves'} now, whatever anybody thinks of it. One or two last beats, then the scene is over: fill over, memories and summary.`
           : doing.text
             ? block(
                 'player_does_or_says',
                 `${doing.text}${spotNow && !scene.byVideo ? `\n(standing at: ${spotNow})` : ''}`
               )
-            : `The player says and does nothing${scene.silences > 1 ? ', again' : ''}. The others go on by themselves: somebody breaks the silence, turns to something else, or has had enough.`,
+            : doing.deed
+              ? block('player_does_or_says', doing.deed)
+              : `The player says and does nothing${scene.silences > 1 ? ', again' : ''}. The others go on by themselves: somebody breaks the silence, turns to something else, or has had enough.`,
         scene.turns > 24 && 'This has been going on for long. People have other things to do.'
       ]
         .filter(Boolean)
@@ -515,9 +540,14 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
         role: person.role,
         agenda: person.agenda
       });
+  if (latest.door === 'shut')
+    for (const entry of played.scene.lines.slice(latest.lines.length)) {
+      const person = played.scene.people.find(({ id }) => id === entry.by);
+      if (person) entry.name = person.role;
+    }
   setScene(played.scene);
 
-  for (const { offer, who, args } of done.slice(0, 3)) {
+  for (const { offer, who, args } of done.slice(0, 4)) {
     const result = await carryOut(offer, who, args).catch((error: unknown) => {
       console.error('[outside] ability', offer.ability.id, error);
       return '';
@@ -528,10 +558,11 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
   if (!doing.leaving && doing.text)
     for (const person of here) if (person.actorId) addStrike(person.actorId, answer.conduct);
 
-  if (doing.leaving || answer.over)
+  const { takenTo } = outside.get();
+  if (doing.leaving || answer.over || takenTo)
     finish(
       scene.id,
-      doing.leaving ? 'left' : answer.over?.thrownOut ? 'thrown_out' : 'over',
+      takenTo ? 'taken' : doing.leaving ? 'left' : answer.over?.thrownOut ? 'thrown_out' : 'over',
       answer.over?.why ?? '',
       answer.summary,
       presentIds(scene)
@@ -541,6 +572,7 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
 /** Somebody does what they can do. The result is a fact of the scene from here on. */
 async function carryOut(offer: Offer, who: string, args: AbilityArgs): Promise<string> {
   const { id } = offer.ability;
+  if (id === 'force_door') outside.set((s) => void (s.scene?.door && (s.scene.door = 'open')));
   if (id === 'give_contact') return giveContact(who);
   if (who !== 'world' && (offer.actorPower || id === 'next_meeting')) {
     const actorId = lasting(who);
@@ -679,7 +711,7 @@ function finish(sceneId: string, how: How, why: string, summary: string | null, 
       });
     });
   }
-  if (scene.visitId) conclude(scene.visitId, plain, 'done', now);
+  for (const id of [...(scene.joined ?? []), scene.visitId]) if (id) conclude(id, plain, 'done', now);
 }
 
 /** Gets up and goes. */
@@ -702,12 +734,37 @@ export async function leave(): Promise<void> {
 export function dismiss(): void {
   const scene = currentScene();
   if (!scene) return;
+  const { takenTo } = outside.get();
   outside.set((s) => {
     s.scene = null;
+    s.takenTo = null;
     if (scene.byVideo || currentTrip()) return;
     s.outSince = clock.now();
     s.indoors = s.place?.kind === 'home';
   });
+  if (takenTo) void ride(takenTo.place, takenTo.by);
+}
+
+/** Holds their breath behind the door. */
+export const keepQuiet = (): void =>
+  void takeTurn({ deed: `${playerName()} stands behind the door and makes no sound.` });
+
+/** Away from the door, without a word. They are still out there. */
+export function stepBack(): void {
+  const scene = currentScene();
+  if (scene?.door !== 'shut') return;
+  outside.set((s) => {
+    if (scene.visitId && s.visits[scene.visitId]?.status === 'here') s.visits[scene.visitId].status = 'open';
+    s.scene = null;
+  });
+}
+
+/** Opens the door to whoever is out there, or shuts it in their face. */
+export function moveDoor(open: boolean): void {
+  const scene = currentScene();
+  if (!scene?.door || scene.status !== 'live' || scene.thinking) return;
+  outside.set((s) => void (s.scene && (s.scene.door = open ? 'open' : 'shut')));
+  void takeTurn({ deed: open ? `${playerName()} opens the door.` : `${playerName()} shuts the door.` });
 }
 
 export const speak = (text: string, options: { to?: string } = {}): Promise<void> =>
@@ -732,11 +789,16 @@ export function silence(now = clock.now()): void {
   void takeTurn({});
 }
 
+/** Whoever has called an ambulance to this place waits for it. */
+const helpComing = (scene: Scene): boolean =>
+  (tryService('emergency')?.units() ?? []).some(({ to }) => metresBetween(to, scene.place) < 60);
+
 /** Nobody sits at a table with somebody who has not moved for ten minutes. */
 export function settleScene(now: number): void {
   const scene = currentScene();
   if (!scene) return;
-  if (scene.status === 'live' && now - scene.activeAt > 10 * MINUTE)
+  const patience = helpComing(scene) ? 90 * MINUTE : 10 * MINUTE;
+  if (scene.status === 'live' && now - scene.activeAt > patience)
     finish(
       scene.id,
       'faded',

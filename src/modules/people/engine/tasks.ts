@@ -10,6 +10,7 @@ import { overlap, record } from '@/world/journal';
 import { actorCard, getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { deliverEmail, playerEmail } from '@/world/comms';
+import { callOff, hasHands, jobNow, startJob } from '@/world/hands';
 import { companies, currentCompany } from '@/world/company';
 import { playerName } from '@/world/player';
 import { deliver } from './results';
@@ -32,7 +33,7 @@ declare module '@/kernel/scheduler' {
 }
 
 export const workById = (id: Id): WorkItem | undefined => work.get().items.find((w) => w.id === id);
-const edit = (id: Id, recipe: (w: WorkItem) => void): void =>
+export const edit = (id: Id, recipe: (w: WorkItem) => void): void =>
   work.set((s) => {
     const item = s.items.find((w) => w.id === id);
     if (item) recipe(item);
@@ -105,6 +106,7 @@ export function drop(workId: Id): void {
   if (!item || !isOpen(item)) return;
   cancelTask(`plan:${workId}`);
   cancelTask(`finish:${workId}`);
+  if (item.jobId) callOff(item.jobId);
   const wasted = item.startedAt ? hoursBetween(item.startedAt, clock.now()) : 0;
   edit(workId, (w) => {
     w.status = 'dropped';
@@ -125,19 +127,21 @@ export function drop(workId: Id): void {
 const PLAN = `Somebody on the team is given a piece of work by their boss. They look at it with the eyes of their trade and decide.
 start: they know enough. hours: working hours it really takes a person like them, 0.5 to 80, honest and not generous; small things are small. clarity: 0 (they guess what is meant) to 1 (it says exactly what is wanted and why).
 ask: only when something essential is missing that they could not find out or reasonably decide themselves. question: what they ask, one or two sentences. Asking about details they could decide themselves annoys everybody, so they rarely do.
+computer: only with start. True when it is done by really doing something at a computer in one sitting: looking into or changing a repo, a file, a page or something online, running or testing code, finding a bug, making a picture. False for what ends in a document, a plan, talks with people or takes days.
 refuse: unlawful, against their conscience, or clearly not their job and beyond them. question: why, one or two sentences.`;
 
 async function plan(item: WorkItem, at: Ms): Promise<void> {
   const e = employeeById(item.employeeId);
   const actor = e && getActor(e.actorId);
   if (!e || !actor) return;
-  const { decision, hours, clarity, question } = await brain.json({
+  const { decision, computer, hours, clarity, question } = await brain.json({
     task: 'people.plan',
     lane: 'react',
     system: PLAN,
     prompt: `${worldBrief({ insider: true, news: 0 })}\n<person>\n${actorCard(actor)}\n${staffText(actor.id) ?? ''}\nSkill needed: ${item.skill}, theirs: ${skillIn(e, item.skill).toFixed(2)} of 1.\n</person>\n<task>\n${oneLine(item.title)}\n${quoted(item.detail)}\n</task>`,
     schema: z.object({
       decision: z.enum(['start', 'ask', 'refuse']),
+      computer: z.boolean(),
       hours: z.number(),
       clarity: z.number(),
       question: z.string()
@@ -163,6 +167,18 @@ async function plan(item: WorkItem, at: Ms): Promise<void> {
       });
     return next(e.id, at);
   }
+  // It is not made up afterwards, it really happens. The work item follows the job (`hands.ts`).
+  if (computer && hasHands(actor) && !jobNow(actor.id) && !running(e.id)) {
+    const job = startJob({ actorId: actor.id, goal: `${item.title}\n${item.detail}`, at });
+    edit(item.id, (w) => {
+      w.jobId = job.id;
+      w.startedAt = at;
+      w.hours = 1;
+      w.dueAt = afterHours(at, 1);
+    });
+    editEmployee(e.id, (d) => void (d.currentTask = item.title));
+    return;
+  }
   // Unhappy or weak people need longer for the same thing.
   const real = clamp(hours, 0.4, 80) / efficiency(e.morale, skillIn(e, item.skill));
   edit(item.id, (w) => {
@@ -173,7 +189,7 @@ async function plan(item: WorkItem, at: Ms): Promise<void> {
 }
 
 /** One thing at a time, in the order it came in. */
-function next(employeeId: Id, at: Ms): void {
+export function next(employeeId: Id, at: Ms): void {
   if (running(employeeId)) return;
   const e = employeeById(employeeId);
   const queue = workOf(employeeId).filter((w) => w.status === 'doing' && !w.startedAt);
@@ -204,7 +220,7 @@ export function progressOf(w: WorkItem, now: Ms): number {
 /* ------------------------------------------------------- done ---------------------------------------------------- */
 
 /** The complete message of somebody at work, by mail, unless there is no mailbox yet. */
-function mailAbout(e: Employee, w: WorkItem, at: Ms): void {
+export function mailAbout(e: Employee, w: WorkItem, at: Ms): void {
   const actor = getActor(e.actorId);
   if (!actor || !playerEmail()) return;
   deliverEmail({
@@ -266,7 +282,7 @@ async function finish(item: WorkItem, at: Ms): Promise<void> {
 /** Sick, on vacation or gone: what they were doing moves, or stays where it is. */
 function onAway(employeeId: Id, until: Ms): void {
   const w = running(employeeId);
-  if (!w) return;
+  if (!w || w.jobId) return;
   const left = hoursBetween(clock.now(), w.dueAt);
   const dueAt = afterHours(until, Math.max(0.1, left));
   edit(w.id, (d) => void (d.dueAt = dueAt));
@@ -275,6 +291,7 @@ function onAway(employeeId: Id, until: Ms): void {
 function onLeft({ id }: Employee): void {
   for (const w of workOf(id))
     if (isOpen(w)) {
+      if (w.jobId) callOff(w.jobId);
       cancelTask(`plan:${w.id}`);
       cancelTask(`finish:${w.id}`);
       edit(w.id, (d) => {

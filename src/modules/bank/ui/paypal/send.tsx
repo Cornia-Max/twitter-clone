@@ -5,6 +5,8 @@ import { Avatar } from '@/ui/avatar';
 import { sameSource } from '@/ui/payment-sources';
 import { getActor } from '@/world/actors';
 import { availableCents, usd } from '@/world/money';
+import { legalName, ownerOf } from '@/world/pay';
+import { openPayment } from '@/ui/pay';
 import { payPalAccount, PAYPAL_SEND_LIMIT, preferMethod, quoteSend, sendOnPayPal } from '../../engine/paypal';
 import { acquaintances, personBehind, requestMoney } from '../../engine/people';
 import { bank } from '../../engine/state';
@@ -68,8 +70,11 @@ export function SendTab(): React.JSX.Element {
   const go = (mode: 'send' | 'request'): void => {
     if (cents < 1) return setProblem('Enter an amount first.');
     if (cents > PAYPAL_SEND_LIMIT) return setProblem(`Up to ${usd(PAYPAL_SEND_LIMIT)} in one payment.`);
-    const to = query.get('to');
-    navigate(`/${mode}/who?amount=${amount}${to ? `&to=${encodeURIComponent(to)}` : ''}`);
+    const rest = ['to', 'handle', 'note'].flatMap((key) => {
+      const value = query.get(key);
+      return value ? [`&${key}=${encodeURIComponent(value)}`] : [];
+    });
+    navigate(`/${mode}/who?amount=${amount}${rest.join('')}`);
   };
   const wallet = payPalAccount();
   return (
@@ -219,12 +224,15 @@ export function SendFlow({ mode }: { mode: 'send' | 'request' }): React.JSX.Elem
   const query = new URLSearchParams(path.split('?')[1]);
   const preset = getActor(query.get('to') ?? '');
   const [who, setWho] = useState<{ actor: Actor; handle: string } | undefined>(
-    preset && { actor: preset, handle: preset.handles.email ?? preset.handles.phone ?? '' }
+    preset && {
+      actor: preset,
+      handle: query.get('handle') ?? preset.handles.email ?? preset.handles.phone ?? ''
+    }
   );
   const wallet = payPalAccount();
   const paypal = bank.use((s) => s.paypal);
   const cents = centsOf(query.get('amount') ?? '');
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(query.get('note') ?? '');
   const [goods, setGoods] = useState(false);
   const enough = !!wallet && availableCents(wallet) >= cents;
   const [source, setSource] = useState<PaySource | undefined>(
@@ -340,6 +348,45 @@ export function SendFlow({ mode }: { mode: 'send' | 'request' }): React.JSX.Elem
               ]}
             />
           </>
+        )}
+      </div>
+    </Page>
+  );
+}
+
+/** paypal.me/<name>: somebody's own page, with the amount they put into the link. */
+export function PayPalMe({ slug, amount }: { slug: string; amount?: string }): React.JSX.Element {
+  const actor = ownerOf('paypal', slug);
+  const cents = centsOf((amount ?? '').replace(/usd$/i, ''));
+  if (!actor)
+    return (
+      <Page title='We cannot find this page'>
+        <p className='text-[15px] text-[#5f6166]'>
+          Nobody uses paypal.me/{slug}. Check the link with the person who sent it.
+        </p>
+      </Page>
+    );
+  const send = (): void =>
+    openPayment({
+      way: 'paypal',
+      actorId: actor.id,
+      name: actor.name,
+      handle: slug,
+      amountCents: cents || undefined,
+      text: ''
+    });
+  return (
+    <Page footer={<Pill onClick={send}>Send</Pill>}>
+      <div className='flex flex-col items-center pt-12 text-center'>
+        <Avatar src={actor.avatarUrl} name={actor.name} size={96} />
+        <h1 className={cn(display, 'pt-5 text-[28px] leading-tight font-bold tracking-[-0.02em]')}>
+          {legalName(actor)}
+        </h1>
+        <p className='pt-1 text-[15px] text-[#5f6166]'>paypal.me/{slug}</p>
+        {cents > 0 && (
+          <p className={cn(display, 'pt-8 text-[56px] leading-none font-black tracking-[-0.04em]')}>
+            {usd(cents)}
+          </p>
         )}
       </div>
     </Page>

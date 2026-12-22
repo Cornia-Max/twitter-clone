@@ -15,8 +15,9 @@ import {
 } from '@/world/agreements';
 import { currentCompany } from '@/world/company';
 import { usd } from '@/world/money';
+import { talkWith } from '@/world/partners';
 import { SEND_CONTRACT, allowContract } from './ability';
-import { mailsWith, orderDraft } from './draft';
+import { mailsWith, orderDraft, spokenWith } from './draft';
 import { DEALS } from './parties';
 import { askAgain } from './perform';
 import type { Actor } from '@/contracts/actors';
@@ -247,8 +248,8 @@ export function contractPowers(actor: Actor): Power[] {
       orderDraft(
         {
           actorId: actor.id,
-          companyId: currentCompany()?.id,
-          transcript: mailsWith(actor),
+          companyId: talkWith(actor.id) ? talkWith(actor.id)?.companyId : currentCompany()?.id,
+          transcript: spokenWith(actor),
           terms: text
         },
         amount,

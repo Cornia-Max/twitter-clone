@@ -5,11 +5,14 @@ import { getActor, rememberActor } from '@/world/actors';
 import { orgActor, ORGS } from '@/world/orgs';
 import { persona } from '@/world/personas';
 import { accountById, accountOfActor, saveProfile, saveTop, wakeCompanies } from './accounts';
-import { hasAccount, seekAccount, wantCounts } from './counts';
-import { movedOn } from './metrics';
-import { putPosts, viewPost, writtenPost } from './posts';
+import { postAs } from './ambient';
+import { askAgain, correctHandles, hasAccount, seekAccount, wantCounts } from './counts';
+import { metricsAt, movedOn } from './metrics';
+import { putPosts, storedPost, viewPost, writtenPost } from './posts';
+import { openProfile } from './profiles';
 import { follow } from './publish';
-import { accounts, life, posts, relations } from './state';
+import { accounts, life, posts, relations, session } from './state';
+import { lookup } from './sync';
 import { closeTestWorld, openTestWorld, profile, verdict, world } from './test-world';
 import type { MirrorXProfile } from '@/contracts/mirror';
 import type { Actor } from '@/contracts/actors';
@@ -199,4 +202,92 @@ it('gives companies their voice back that an older world had silenced', () => {
     voice: 'official account, like "gm"'
   });
   expect(getActor(jane.actorId!)?.simulatable).toBe(false);
+});
+
+/** A world saved while the directory still had another handle for xAI. */
+function oldXai(): Actor {
+  const org = ORGS.find(({ domain }) => domain === 'x.ai')!;
+  const actor = orgActor(org);
+  const old = { ...actor, handles: { ...actor.handles, x: 'xai' } };
+  rememberActor(old);
+  accountOfActor(old);
+  return old;
+}
+
+it('puts a company of an older world under the handle the directory has now, with all that was written', () => {
+  const xai = oldXai();
+  putPosts([writtenPost({ author: accountOfActor(getActor(xai.id)!), text: 'News', at: clock.now() })]);
+  // The right account was met before, and nobody knew whose it is.
+  saveProfile(profile({ handle: 'spacexsi', name: 'xAI', followers: 2_000_000 }));
+  rememberActor({ ...persona('x_spacexsi'), id: 'x_spacexsi', real: true, handles: { x: 'spacexsi' } });
+  correctHandles();
+  expect(getActor(xai.id)?.handles.x).toBe('spacexsi');
+  expect(accounts.get().byId.x_xai).toBeUndefined();
+  expect(accounts.get().byId.x_spacexsi).toMatchObject({ actorId: xai.id, followers: 2_000_000 });
+  expect(Object.values(posts.get().byId).map(({ authorId }) => authorId)).toEqual(['x_spacexsi']);
+  expect(getActor('x_spacexsi')?.handles.x).toBeUndefined();
+});
+
+it('looks for the right account when a company left its old one empty behind', async () => {
+  const acme = company('acmeold');
+  accountOfActor(acme);
+  real.acmeold = { name: 'Acme', followers: 0, posts: 0, protected: true };
+  vi.mocked(mirror.xFind).mockResolvedValue({ profile: profile({ handle: 'acmecloud', followers: 18 }) });
+  wantCounts(['x_acmeold']);
+  await vi.waitFor(() => expect(getActor(acme.id)?.handles.x).toBe('acmecloud'));
+  expect(getActor(acme.id)?.simulatable).toBe(true);
+  expect(accounts.get().byId.x_acmeold).toBeUndefined();
+});
+
+it('gives what a company posted its readers as soon as X says how many follow it', async () => {
+  vi.mocked(mirror.xCounts).mockResolvedValueOnce({ profiles: [], missing: [] });
+  company('acmecloud');
+  const post = postAs({ actorId: 'org:acme.dev', text: 'Open an hour earlier', importance: 0.8 })!;
+  const views = (): number => {
+    const { metrics, waves } = storedPost(post.id)!;
+    return metricsAt(metrics, waves, clock.now()).views;
+  };
+  await settle();
+  clock.advance(4 * HOUR);
+  expect(views()).toBe(0);
+  real.acmecloud = { followers: 1_000_000 };
+  askAgain();
+  await settle();
+  expect(views()).toBeGreaterThan(10_000);
+  expect(storedPost(post.id)?.awaits).toBeUndefined();
+  const { length } = storedPost(post.id)!.waves!;
+  askAgain();
+  await settle();
+  expect(storedPost(post.id)?.waves).toHaveLength(length);
+});
+
+it('says that a profile could not be read instead of that nobody posted there', async () => {
+  accountOfActor(company('acmecloud'));
+  const read = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 502 }));
+  await openProfile('acmecloud');
+  expect(session.get().trouble['profile:acmecloud']).toBeTruthy();
+  read.mockImplementation(() =>
+    Promise.resolve(Response.json(profile({ handle: 'acmecloud', followers: 18 })))
+  );
+  // A lookup by itself waits a minute; the player who presses Retry does not.
+  expect((await lookup('acmecloud'))?.mirroredAt).toBeUndefined();
+  await openProfile('acmecloud', true);
+  expect(session.get().trouble['profile:acmecloud']).toBeUndefined();
+  expect(accountById('x_acmecloud')?.followers).toBe(18);
+  read.mockRestore();
+});
+
+it('asks Claude once for a handle, however often a source does not answer', async () => {
+  let calls = 0;
+  world.answer = () => (calls++, { handles: ['acme'] });
+  vi.mocked(mirror.xFind).mockResolvedValue({ profile: null, failed: true });
+  const acme = company();
+  for (let i = 0; i < 3; i++) expect(await seekAccount(acme)).toBeUndefined();
+  expect(mirror.xFind).toHaveBeenCalledTimes(2);
+  clock.advance(2 * HOUR);
+  vi.mocked(mirror.xFind).mockImplementation(async ({ guesses }) => ({
+    profile: guesses?.includes('acme') ? profile({ handle: 'acme', followers: 18 }) : null
+  }));
+  expect(await seekAccount(acme)).toMatchObject({ handle: 'acme' });
+  expect(calls).toBe(1);
 });

@@ -25,11 +25,12 @@ export function saveCompany(
   company: Company,
   event: 'filed' | 'incorporated' | 'updated' | 'bankruptcy' | 'dissolved' = 'updated'
 ): void {
+  const previous = companies.get().items[company.id];
   companies.set((s) => {
     s.items[company.id] = company;
     s.currentId ??= company.id;
   });
-  bus.emit('company.changed', { company, event });
+  bus.emit('company.changed', { company, event, previous });
 }
 
 export const activeEmployees = (): Employee[] =>

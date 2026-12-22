@@ -148,9 +148,14 @@ export function belongs(profile: MirrorXProfile, name: string, site?: string, li
 export async function xFind(name: string, site = '', guesses: string[] = []): Promise<MirrorXFound> {
   const host = site && siteOf(/^https?:/.test(site) ? site : `https://${site}`);
   let unsure = false;
-  const from = async (list: () => Promise<string[]>, linked: boolean): Promise<MirrorXProfile | null> => {
+  const from = async (
+    list: () => Promise<string[]>,
+    linked: boolean,
+    needed = true
+  ): Promise<MirrorXProfile | null> => {
     const { value = [], error } = await settled(list());
-    if (error) unsure = true;
+    // A company site that turns programs away will do so tomorrow as well: the others have to know without it.
+    if (error && needed) unsure = true;
     for (const handle of value.slice(0, 5)) {
       if (!/^\w{1,15}$/.test(handle)) continue;
       const profile = await xTop(handle);
@@ -169,10 +174,18 @@ export async function xFind(name: string, site = '', guesses: string[] = []): Pr
   };
   const found =
     (host &&
-      (await from(async () => {
-        const page = await requestPage(`https://${host}/`, { maxBytes: 3_000_000, timeoutMs: 9000, permit });
-        return page.status < 400 ? handlesOn(page.text()) : [];
-      }, true))) ||
+      (await from(
+        async () => {
+          const page = await requestPage(`https://${host}/`, {
+            maxBytes: 3_000_000,
+            timeoutMs: 9000,
+            permit
+          });
+          return page.status < 400 ? handlesOn(page.text()) : [];
+        },
+        true,
+        false
+      ))) ||
     (await from(async () => guesses, false)) ||
     (await from(() => inWikidata(name, host || undefined), !!host));
   if (!found && unsure) throw new MirrorError('unreachable', 'Nobody could say whose account it is');

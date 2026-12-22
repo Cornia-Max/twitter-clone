@@ -22,6 +22,7 @@ import { inHomeTime } from '@/world/brief';
 import { currentCompany } from '@/world/company';
 import { record } from '@/world/journal';
 import { usd } from '@/world/money';
+import { ownerOf } from '@/world/pay';
 import { playerName } from '@/world/player';
 import { accountOf, fundingAccounts, isDeposit, mainAccount } from '../../engine/accounts';
 import { dayOf, eastern, isBankingDay, wireLeavesAt } from '../../engine/calendar';
@@ -30,12 +31,12 @@ import { longDate, midDate } from '../../engine/notice';
 import {
   cancelPayment,
   checkPayment,
-  isRoutingNumber,
   LIMITS,
   openBills,
   sentToday,
   submitPayment,
-  WIRE_FEES
+  WIRE_FEES,
+  wireProblem
 } from '../../engine/payments';
 import {
   acquaintances,
@@ -593,13 +594,17 @@ function AddRecipient({
 export function Zelle(): React.JSX.Element {
   const { path, navigate } = useNav();
   const accounts = useFunding('chase').filter((a) => a.kind === 'checking' || a.kind === 'savings');
-  const [who, setWho] = useState<Recipient>();
+  const [who, setWho] = useState<Recipient | undefined>(() => {
+    const actor = getActor(param(path, 'to') ?? '');
+    const handle = param(path, 'handle');
+    return actor && handle ? { actor, handle, name: param(path, 'name') ?? actor.name } : undefined;
+  });
   const [mode, setMode] = useState<'send' | 'request'>(
     param(path, 'mode') === 'request' ? 'request' : 'send'
   );
   const [from, setFrom] = useState(param(path, 'from') ?? mainAccount('personal')?.id);
   const [amount, setAmount] = useState(param(path, 'amount') ?? '');
-  const [memo, setMemo] = useState('');
+  const [memo, setMemo] = useState(param(path, 'memo') ?? '');
   const [date, setDate] = useState('');
   const [repeat, setRepeat] = useState<PaymentRepeat>();
   const [review, setReview] = useState(false);
@@ -799,26 +804,32 @@ const COUNTRIES = [
   'Japan',
   'India',
   'Australia',
-  'United Arab Emirates'
+  'United Arab Emirates',
+  'Jamaica',
+  'Nigeria',
+  'Brazil',
+  'Mexico',
+  'Philippines'
 ];
 
 export function Wire(): React.JSX.Element {
+  const { path } = useNav();
   const accounts = useFunding('chase').filter((a) => a.kind === 'checking');
   const payees = bank.use((s) => s.payees.filter((p) => p.kind === 'wire'));
   const now = useNow(30_000);
   const [form, setForm] = useState({
-    name: '',
-    country: 'United States',
-    bank: '',
-    routing: '',
-    number: '',
+    name: param(path, 'name') ?? '',
+    country: param(path, 'country') ?? 'United States',
+    bank: param(path, 'bank') ?? '',
+    routing: param(path, 'code') ?? '',
+    number: param(path, 'number') ?? '',
     address: ''
   });
   const [step, setStep] = useState<'who' | 'amount' | 'review'>('who');
-  const [adding, setAdding] = useState(!payees.length);
+  const [adding, setAdding] = useState(!payees.length || !!param(path, 'number'));
   const [from, setFrom] = useState(accounts[0]?.id);
-  const [amount, setAmount] = useState('');
-  const [memo, setMemo] = useState('');
+  const [amount, setAmount] = useState(param(path, 'amount') ?? '');
+  const [memo, setMemo] = useState(param(path, 'memo') ?? '');
   const [problem, setProblem] = useProblem();
   const [done, setDone] = useState<Payment>();
   const domestic = form.country === 'United States';
@@ -880,14 +891,17 @@ export function Wire(): React.JSX.Element {
     );
   if (step === 'who') {
     const next = (): void => {
-      if (domestic && !isRoutingNumber(form.routing))
-        return setProblem('This is not a valid routing number. It has 9 digits and is printed on checks.');
-      if (!domestic && !/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/i.test(form.routing))
-        return setProblem('A SWIFT code has 8 or 11 letters and digits.');
-      if (form.number.replace(/\s/g, '').length < 5) return setProblem('Enter the whole account number.');
+      const trouble = wireProblem(form);
+      if (trouble) return setProblem(trouble);
       bank.set((s) => {
         if (!s.payees.some((p) => p.kind === 'wire' && p.number === form.number && p.name === form.name))
-          s.payees.unshift({ id: newId('payee'), kind: 'wire', addedAt: clock.now(), ...form });
+          s.payees.unshift({
+            id: newId('payee'),
+            kind: 'wire',
+            addedAt: clock.now(),
+            actorId: ownerOf('bank', form.number)?.id,
+            ...form
+          });
       });
       setStep('amount');
     };
@@ -907,7 +921,7 @@ export function Wire(): React.JSX.Element {
         <Choice
           label='Country of the bank'
           value={form.country}
-          options={COUNTRIES.map((c) => ({ value: c, label: c }))}
+          options={[...new Set([...COUNTRIES, form.country])].map((c) => ({ value: c, label: c }))}
           onChange={set('country')}
         />
         <Field
@@ -946,6 +960,7 @@ export function Wire(): React.JSX.Element {
     fromId: from ?? '',
     payee: form.name,
     detail: `${form.bank}, ...${form.number.slice(-4)}`,
+    actorId: ownerOf('bank', form.number)?.id,
     amountCents: cents,
     feeCents,
     memo: memo || undefined

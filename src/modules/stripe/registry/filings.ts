@@ -16,6 +16,7 @@ import { baseFee, decisionAt, speedFee } from './fees';
 import { applyFiling, decide, electionDue, resubmit } from './lifecycle';
 import { shortName } from './names';
 import { AGENTS, namesake, takenBy } from './register';
+import { mailFounded, tellOnline } from './online-mail';
 import { registry } from './state';
 import { scheduleTaxes, unpaidTaxes } from './taxes';
 import type { Cents, Id, Ms } from '@/contracts/common';
@@ -45,7 +46,7 @@ export const PAR_CENTS = 0.001;
 
 type Outcome = { ok: true; filing: Filing } | { ok: false; message: string };
 
-function newFiling(
+export function newFiling(
   input: Pick<Filing, 'kind' | 'via' | 'companyId' | 'name' | 'type' | 'speed' | 'costCents'>
 ): Filing {
   const id = newId('fil');
@@ -254,7 +255,7 @@ export function fileWithState(input: StateFiling, source: PaySource): Outcome {
   return { ok: true, filing };
 }
 
-function subscribeAgent(
+export function subscribeAgent(
   company: Company,
   source: PaySource,
   nextAt: Ms,
@@ -276,7 +277,11 @@ function subscribeAgent(
 
 /* ------------------------------------------------- later filings -------------------------------------------------- */
 
-export function filingCost(kind: 'amendment' | 'dissolution', company: Company, speed: Speed): Cents {
+export function filingCost(
+  kind: 'amendment' | 'dissolution',
+  company: Company,
+  speed: Speed | 'online'
+): Cents {
   return (
     baseFee(kind, company.type) +
     speedFee(speed, kind) +
@@ -284,10 +289,13 @@ export function filingCost(kind: 'amendment' | 'dissolution', company: Company, 
   );
 }
 
+/** Who writes about a filing made at the state's own counter or with Atlas. */
+const counter = (via: Filing['via'] | undefined): Filing['via'] => (via === 'atlas' ? 'atlas' : 'state');
+
 export function fileChange(
   kind: 'amendment' | 'dissolution',
   companyId: Id,
-  speed: Speed,
+  speed: Speed | 'online',
   source: PaySource,
   name?: string
 ): Outcome {
@@ -315,7 +323,7 @@ export function fileChange(
     });
   const filing = newFiling({
     kind,
-    via: registry.get().papers[companyId]?.via ?? 'state',
+    via: speed === 'online' ? 'company' : counter(registry.get().papers[companyId]?.via),
     companyId,
     name: name?.trim() || company.legalName,
     type: company.type,
@@ -366,8 +374,9 @@ async function settleFiling(filingId: Id, at: Ms): Promise<void> {
   const company = filing && companies.get().items[filing.companyId];
   if (filing?.status !== 'pending' || !company) return;
   const taken =
-    filing.kind === 'dissolution' || filing.kind === 'trade_name'
-      ? null
+    filing.kind === 'dissolution' || filing.kind === 'trade_name' || filing.speed === 'online'
+      ? // Online the name was asked for a moment before it was paid.
+        null
       : await takenBy(filing.name, company.id);
   if (registry.get().filings[filingId]?.status !== 'pending') return;
   const decision = decide(filing, taken?.name);
@@ -399,12 +408,18 @@ async function settleFiling(filingId: Id, at: Ms): Promise<void> {
       at
     );
   }
-  const after = applyFiling(company, done, at, nextFileNumber(company.id));
+  const approved = applyFiling(company, done, at, nextFileNumber(company.id));
+  // The IRS answers online applications at once, so this company is born with its number.
+  const after =
+    filing.via === 'company' && filing.kind === 'formation' && !approved.ein
+      ? { ...approved, ein: newEin(company.id) }
+      : approved;
   saveCompany(
     after,
     filing.kind === 'dissolution' ? 'dissolved' : filing.kind === 'amendment' ? 'updated' : 'incorporated'
   );
   if (filing.kind === 'formation' || filing.kind === 'trade_name') return formed(after, done, at);
+  if (filing.via === 'company') tellOnline(done, TITLES[filing.kind], `${after.legalName}: approved`);
   notifyAtlas(done, TITLES[filing.kind], `${after.legalName}: approved`, at);
   const text =
     filing.kind === 'amendment'
@@ -452,6 +467,10 @@ function formed(company: Company, filing: Filing, at: Ms): void {
       ]
     );
     return;
+  }
+  if (filing.via === 'company') {
+    mailFounded(company, papers, filing, at);
+    return announce(company, at);
   }
   notifyAtlas(filing, 'Your company is official', `${company.legalName} was incorporated in Delaware`, at);
   const attachments = [
@@ -508,6 +527,12 @@ function formed(company: Company, filing: Filing, at: Ms): void {
       { at: dueAt, key: `stripe.election:${company.id}` }
     );
   }
+  announce(company, at);
+}
+
+/** The state plans its taxes, and the world can know about it. */
+function announce(company: Company, at: Ms): void {
+  const corporation = company.type === 'C Corporation' || company.type === 'Public Benefit Corporation';
   scheduleTaxes(company, at);
   publishHeadline({
     title: `${company.legalName} incorporated in Delaware`,

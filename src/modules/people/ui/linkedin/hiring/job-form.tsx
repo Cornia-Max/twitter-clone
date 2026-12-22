@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Plus, Sparkles, X } from 'lucide-react';
 import { brainAvailable } from '@/brain';
-import { openUrl, toast } from '@/os/api';
+import { openApp, openUrl, toast } from '@/os/api';
 import { PayWith } from '@/ui/pay-with';
 import { useCompany } from '@/world/company';
 import { publish } from '../../../engine/feed';
@@ -80,9 +80,9 @@ export function JobForm({ jobId, copyOf }: { jobId?: string; copyOf?: string }):
         <SubBar title='Post a job' />
         <Empty
           title={company ? `${company.name} is not registered yet` : 'You need a company to hire'}
-          text='LinkedIn posts jobs for registered companies only. Stripe Atlas founds one in a few minutes; the state then takes a day or two.'
+          text={`LinkedIn posts jobs for registered companies only. ${company ? 'The state is still looking at yours.' : 'The Company app founds one in a minute.'}`}
         >
-          <Button onClick={() => openUrl('https://stripe.com/atlas')}>
+          <Button onClick={() => (company ? openUrl('https://stripe.com/atlas') : openApp('company'))}>
             {company ? 'See the status' : 'Start a company'}
           </Button>
         </Empty>

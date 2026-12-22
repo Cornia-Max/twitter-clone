@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { FileCode2, Upload, X } from 'lucide-react';
 import { vfs } from '@/kernel/vfs';
-import { toast } from '@/os/api';
+import { openApp, toast } from '@/os/api';
 import { count } from '@/ui/format';
 import { pickFile } from '@/ui/file-picker';
 import { startupProblem } from '../../engine/deploy';
+import { tokenIn, withToken } from '../../engine/hf-token';
 import { startupLimit } from '../../engine/startup';
-import { inputClass, Modal, Outline, Primary, Tabs } from '../kit/controls';
+import { Field, Input, inputClass, Modal, Outline, Primary, Tabs } from '../kit/controls';
 import { draft, patch } from './draft';
 import { EXAMPLES } from './examples';
 import type { VmOffer } from '../../engine/catalog';
@@ -28,7 +29,8 @@ function Examples({ open, onClose }: { open: boolean; onClose: () => void }): Re
           </Outline>
           <Primary
             onClick={() => {
-              patch({ script: example.code, scriptName: '' });
+              // The token stays when another script takes its place.
+              patch({ script: withToken(example.code, tokenIn(draft.get().script)), scriptName: '' });
               onClose();
             }}
           >
@@ -42,6 +44,47 @@ function Examples({ open, onClose }: { open: boolean; onClose: () => void }): Re
         {example.code}
       </pre>
     </Modal>
+  );
+}
+
+/** Typing a token into a script on a phone is no fun, so this line writes it in. */
+function TokenLine({ script }: { script: string }): React.JSX.Element {
+  const token = tokenIn(script);
+  const odd = token && !/^hf_[A-Za-z0-9]{20,}$/.test(token);
+  return (
+    <Field
+      label='Hugging Face token (optional)'
+      error={odd ? 'A Hugging Face token starts with hf_ and has no spaces.' : null}
+      hint={
+        <>
+          Goes into the script and is then set as HF_TOKEN for every login, so training runs can push their
+          weights.{' '}
+          <button
+            type='button'
+            className='cursor-pointer text-(--ink) underline underline-offset-2'
+            onClick={() => openApp('huggingface', '/settings/tokens/new?tokenType=write')}
+          >
+            Create a token
+          </button>
+        </>
+      }
+    >
+      {(props) => (
+        <Input
+          {...props}
+          type='password'
+          autoComplete='off'
+          autoCapitalize='off'
+          spellCheck={false}
+          placeholder='hf_...'
+          value={token}
+          className='font-mono'
+          onChange={(event) =>
+            patch({ script: withToken(script, event.target.value.replace(/\s+/g, '')), scriptName: '' })
+          }
+        />
+      )}
+    </Field>
   );
 }
 
@@ -104,6 +147,7 @@ export function StartupScript({ offer }: { offer: VmOffer }): React.JSX.Element 
           {count(script.length)} / {count(startupLimit(offer.vm.operator))}
         </span>
       </p>
+      <TokenLine script={script} />
       <Examples open={examples} onClose={() => setExamples(false)} />
     </div>
   );

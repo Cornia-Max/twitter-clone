@@ -1,10 +1,12 @@
 import { mirror } from '@/mirror';
+import { witnessed } from '@/world/hands';
 import { getHub } from '../data/client';
 import { apiOf, time } from '../data/api';
-import { verify } from './tokens';
-import { me, myOrgs, owns } from './me';
-import { canSee, createRepo, settled, toHubRepo, uploadFolder } from './repos';
-import { findRepo, hub, keyOf, liveRepos } from './state';
+import { canWrite, verify } from './tokens';
+import { accountNamed, asPerson, me, myOrgs, owns } from './me';
+import { canSee, commit, createRepo, settled, toHubRepo, uploadFolder } from './repos';
+import { gradio } from './running';
+import { commits, findRepo, hub, keyOf, liveRepos, pathOf } from './state';
 import { asDiscussion } from './threads';
 import { threadsOf } from './dossier';
 import type { HubRepo, HubService, RepoType } from '@/contracts/hub';
@@ -63,17 +65,23 @@ async function realRepo(id: string, type: RepoType): Promise<HubRepo | null> {
 }
 
 /** Asked for access? The player's own repos never need it. */
-export function accessOf(id: string, type: RepoType, gated: boolean): ReturnType<HubService['access']> {
+export function accessOf(
+  id: string,
+  type: RepoType,
+  gated: boolean,
+  account = me()
+): ReturnType<HubService['access']> {
   const repo = findRepo(type, id);
-  if (repo ? !repo.gated || owns(repo.owner) : !gated) return 'granted';
+  if (repo ? !repo.gated || owns(repo.owner, account) : !gated) return 'granted';
   const asked = hub.get().gates.find(({ key, actorId }) => key === keyOf(type, id) && !actorId);
-  if (!asked) return 'required';
+  if (!asked || !account) return 'required';
   return asked.status === 'accepted' ? 'granted' : asked.status;
 }
 
-export const hubService: HubService = {
+/** The Hub as one account sees it. `who` is asked at every call: signing out counts from that moment. */
+const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
   whoami: () => {
-    const account = me();
+    const account = who();
     return account && { username: account.username, orgs: myOrgs(account).map(({ name }) => name) };
   },
   verifyToken: (token) => {
@@ -83,7 +91,7 @@ export const hubService: HubService = {
   repo: async (id, type) => {
     const own = findRepo(type, id);
     if (own) {
-      if (!canSee(own) || own.disabled) return null;
+      if (!canSee(own, who()) || own.disabled) return null;
       await settled(own.key);
       return toHubRepo(findRepo(type, id) ?? own);
     }
@@ -93,17 +101,17 @@ export const hubService: HubService = {
     liveRepos()
       .filter(
         (repo) =>
-          canSee(repo) &&
+          canSee(repo, who()) &&
           (!owner || repo.owner.toLowerCase() === owner.toLowerCase()) &&
           (!type || repo.type === type) &&
-          (!mine || owns(repo.owner))
+          (!mine || owns(repo.owner, who()))
       )
       .map(toHubRepo),
   access: (id, type) => {
     const own = findRepo(type, id);
     // For real repos only the player's own requests are known here; the page itself knows whether a form is needed.
     return own || hub.get().gates.some(({ key }) => key === keyOf(type, id))
-      ? accessOf(id, type, true)
+      ? accessOf(id, type, true, who())
       : 'granted';
   },
   discussions: (id, type) => threadsOf(keyOf(type, id)).map(asDiscussion),
@@ -114,11 +122,92 @@ export const hubService: HubService = {
       type,
       private: isPrivate,
       license,
+      as: who(),
       ...(type === 'space' && {
         space: { sdk: 'gradio' as const, emoji: '🚀', colorFrom: 'blue', colorTo: 'indigo' }
       })
     });
     return made.ok ? { ok: true, repo: toHubRepo(made.repo) } : made;
   },
-  uploadFolder
+  uploadFolder: (input) => uploadFolder({ ...input, as: who() }),
+  commits: (id, type) => {
+    const repo = findRepo(type, id);
+    return repo && canSee(repo, who())
+      ? (commits.get().byKey[repo.key] ?? []).map(({ sha, title, author, at }) => ({
+          sha,
+          title,
+          author: author.name,
+          at
+        }))
+      : [];
+  },
+  commit: async ({ repoId, type, title, body, add, remove, sha }) => {
+    const repo = findRepo(type, repoId);
+    if (!repo || !canSee(repo, who())) return { ok: false, error: '404 Repository not found' };
+    if (!owns(repo.owner, who()))
+      return { ok: false, error: `403 You don't have write access to ${repo.id}.` };
+    const done = await commit(repo.key, { title, body, add, remove, sha, author: asPerson(who()) });
+    return done.ok
+      ? { ok: true, commit: `https://huggingface.co${pathOf(type, repo.id)}/commit/${done.sha}` }
+      : done;
+  }
+});
+
+const changedFiles = (paths: string[]): string =>
+  paths.length > 4 ? `${paths.slice(0, 3).join(', ')} and ${paths.length - 3} more files` : paths.join(', ');
+
+/** What a token opens. Everything goes on record at the disk it was done from: people are held to what really happened. */
+function hubWith(token: string | null, volume?: string): HubService {
+  const record = token ? verify(token) : null;
+  const service = hubFor(() => (record && !verify(token!) ? null : record && accountNamed(record.owner)));
+  const tell = (line: string): void => {
+    if (volume !== undefined) witnessed(volume, line);
+  };
+  const refused = (): string | null =>
+    !token || !verify(token)
+      ? '401 Client Error: Unauthorized. Invalid username or password.'
+      : canWrite(record!)
+        ? null
+        : `403 Forbidden: Authorization error.\nMake sure your token has the correct permissions: this one has role "${record!.role}".`;
+  const tellCommit = (repoId: string, type: RepoType, url: string): void => {
+    const repo = findRepo(type, repoId);
+    const last = repo && commits.get().byKey[repo.key]?.[0];
+    const files = last?.changes.map(({ path, kind }) => (kind === 'deleted' ? `${path} (deleted)` : path));
+    tell(
+      `committed to the ${repo?.private ? 'private' : 'public'} ${type} ${repo?.id ?? repoId} on Hugging Face as ${record?.owner}: ${changedFiles(files ?? [])} (commit ${url.split('/').at(-1)?.slice(0, 7)}, "${last?.title ?? ''}")`
+    );
+  };
+  return {
+    ...service,
+    createRepo: (input) => {
+      const no = refused();
+      if (no) return { ok: false, error: no };
+      const made = service.createRepo(input);
+      if (made.ok)
+        tell(
+          `created the ${input.private ? 'private' : 'public'} ${input.type} ${made.repo.id} on Hugging Face`
+        );
+      return made;
+    },
+    uploadFolder: async (input) => {
+      const no = refused();
+      if (no) return { ok: false, error: no };
+      const done = await service.uploadFolder(input);
+      if (done.ok) tellCommit(input.repoId, input.type, done.commit);
+      return done;
+    },
+    commit: async (input) => {
+      const no = refused();
+      if (no) return { ok: false, error: no };
+      const done = await service.commit!(input);
+      if (done.ok) tellCommit(input.repoId, input.type, done.commit);
+      return done;
+    }
+  };
+}
+
+export const hubService: HubService = {
+  ...hubFor(() => me()),
+  gradio,
+  as: (token, from) => hubWith(token, from?.volume)
 };

@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
-import { Archive, ArchiveRestore, MailOpen, Paperclip, PenLine, Smile, Star, Trash2, X } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  MailOpen,
+  Paperclip,
+  PenLine,
+  Smile,
+  Star,
+  Trash2,
+  WalletMinimal,
+  X
+} from 'lucide-react';
 import { MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { openUrl, toast } from '@/os/api';
 import { EmojiPicker } from '@/ui/emoji-picker';
@@ -8,6 +19,7 @@ import { pickFiles } from '@/ui/file-picker';
 import { bytes, timeAgo, timeOfDay } from '@/ui/format';
 import { FileChip } from '@/ui/media';
 import { Menu } from '@/ui/menu';
+import { openShareWallet, PayCards, realNumberIn } from '@/ui/pay';
 import { SimMark } from '@/ui/sim-mark';
 import { getActor } from '@/world/actors';
 import { applicationOf, linkedin, ME, memberOf, threads } from '../../engine/state';
@@ -370,6 +382,13 @@ function Bubble({
           <p className='text-[14px] leading-5 [overflow-wrap:anywhere] whitespace-pre-wrap'>
             <Rich text={m.text} />
           </p>
+          <PayCards
+            text={m.text}
+            authorId={m.from === 'player' ? undefined : id}
+            look='linkedin'
+            place={{ app: 'linkedin', ref: id }}
+            className='my-1.5'
+          />
           {m.files?.map((f) => (
             <FileChip
               key={f.url}
@@ -399,6 +418,8 @@ function Writer({ id, inmail }: { id: Id; inmail: boolean }): React.JSX.Element 
   const { navigate } = useNav();
   const submit = (): void => {
     if (!text.trim() && !files.length) return;
+    const real = realNumberIn(text);
+    if (real) return toast(real);
     const result = send(id, text, { ...(inmail && subject.trim() && { subject: subject.trim() }), files });
     if (!result.ok) return navigate('/premium');
     setText('');
@@ -468,6 +489,18 @@ function Writer({ id, inmail }: { id: Id; inmail: boolean }): React.JSX.Element 
           }
         >
           <Paperclip size={20} />
+        </button>
+        <button
+          type='button'
+          aria-label='Share wallet'
+          className={tool}
+          onClick={() =>
+            void openShareWallet({ audience: 'Only the people in this chat will see it' }).then(
+              (url) => url && setText((now) => (now.trim() ? `${now.trimEnd()} ${url}` : url))
+            )
+          }
+        >
+          <WalletMinimal size={20} />
         </button>
         <EmojiPicker
           keepOpen

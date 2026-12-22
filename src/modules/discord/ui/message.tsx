@@ -4,7 +4,9 @@ import { clock, MINUTE } from '@/kernel/clock';
 import { copyText } from '@/ui/code-block';
 import { EmojiPicker } from '@/ui/emoji-picker';
 import { useLongPress } from '@/ui/gestures';
+import { hasPayCards, PayCards } from '@/ui/pay';
 import { Popover } from '@/ui/popover';
+import { findPayables, saysOnly } from '@/world/pay';
 import { timeOfDay } from '@/ui/format';
 import {
   deleteMessage,
@@ -20,8 +22,9 @@ import { nameIn, useUser, userOf } from '../engine/people';
 import { threadsOf } from '../engine/servers';
 import { messageOf, myId, useMe, useMessages } from '../engine/state';
 import { isSameDay } from '../engine/unread';
+import { Attachments } from './attachments';
 import { EditBox } from './edit-box';
-import { Attachments, EmbedCard, InviteCard } from './embeds';
+import { EmbedCard, InviteCard } from './embeds';
 import {
   BoostIcon,
   DotsIcon,
@@ -337,6 +340,10 @@ function Plain({
   const shell = useShell();
   const author = useUser(message.authorId);
   const invites = inviteCodesIn(message.text);
+  const payable = hasPayCards(message.text, author.isPlayer ? undefined : message.authorId);
+  // The card already says all of it.
+  const cardOnly =
+    payable && !author.isPlayer && saysOnly(message.text, findPayables(message.text, message.authorId));
   const edited = message.editedAt && (
     <Tip text={fullStamp(message.editedAt)}>
       <span className='ml-1 text-[10px] text-(--d-muted) select-none'>(edited)</span>
@@ -420,19 +427,28 @@ function Plain({
           }}
         />
       ) : (
-        message.text && (
+        message.text &&
+        !cardOnly && (
           <div className='text-[16px] leading-[1.375rem]'>
             <Markup text={message.text} server={server} tail={edited} />
           </div>
         )
       )}
-      {(message.attachments || message.embeds?.length || message.poll || invites.length > 0) && (
+      {(message.attachments || message.embeds?.length || message.poll || invites.length > 0 || payable) && (
         <div className='mt-1 mb-0.5 grid justify-items-start gap-1.5'>
           {message.attachments && <Attachments items={message.attachments} />}
           {message.poll && <PollCard message={message} poll={message.poll} />}
           {invites.slice(0, 3).map((code) => (
             <InviteCard key={code} code={code} sentByMe={author.isPlayer} />
           ))}
+          {payable && (
+            <PayCards
+              text={message.text}
+              authorId={author.isPlayer ? undefined : message.authorId}
+              look='discord'
+              place={{ app: 'discord', ref: channel.id }}
+            />
+          )}
           {message.embeds?.map((embed, i) => (
             <EmbedCard
               key={i}

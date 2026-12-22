@@ -3,6 +3,7 @@ import cn from 'clsx';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  Share2,
   CreditCard,
   FileText,
   Landmark,
@@ -19,6 +20,7 @@ import { openApp, toast } from '@/os/api';
 import { clock, DAY } from '@/kernel/clock';
 import { Avatar } from '@/ui/avatar';
 import { shortDate } from '@/ui/format';
+import { shareAccount } from '@/ui/pay';
 import { listPaymentSources } from '@/ui/payment-sources';
 import { CardForm } from '@/ui/pay-with';
 import { signOut, useAccount } from '@/world/accounts';
@@ -147,6 +149,14 @@ export function HomeTab({ wallet }: { wallet: MoneyAccount }): React.JSX.Element
               className='flex h-10 items-center gap-2 rounded-full bg-white/15 px-4 text-[14px] font-medium hover:bg-white/25'
             >
               <ArrowDownToLine className='size-4' /> Add money
+            </button>
+            <button
+              type='button'
+              aria-label='Share your account'
+              onClick={() => void shareAccount(wallet.id)}
+              className='grid size-10 place-items-center rounded-full bg-white/15 hover:bg-white/25'
+            >
+              <Share2 className='size-4' />
             </button>
           </div>
         </section>

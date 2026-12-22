@@ -88,6 +88,8 @@ const SOFT = [
 const SHIRTS = ['#eef0f1', '#dfe7ee', '#f1ede4', '#c9d6e2', '#e8dfd6', '#b9c4cc'];
 const SUITS = ['#23272e', '#2b3240', '#3d4046', '#1d1f23', '#4a4540', '#5b5f66', '#33383a'];
 const TROUSERS = ['#2b2f36', '#3d4a5c', '#6b6252', '#24262a', '#8a7f6a', '#4b5058'];
+/** Two officers on one step wear the same thing. */
+const POLICE_BLUE = '#2c3f60';
 const JEANS = ['#3a4a62', '#2b3648', '#55677f', '#22262d', '#7a7466'];
 
 export function traitsOf(look: Look): Traits {
@@ -149,6 +151,8 @@ export function traitsOf(look: Look): Traits {
     robe: (): TopKind => 'robe',
     apron: () => r.pick<TopKind>(['tshirt', 'shirt']),
     hi_vis: (): TopKind => 'work',
+    medic: (): TopKind => 'work',
+    police: (): TopKind => 'work',
     uniform: (): TopKind => 'work',
     lab: (): TopKind => 'coat'
   }[outfit]();
@@ -198,9 +202,11 @@ export function traitsOf(look: Look): Traits {
               : top === 'coat'
                 ? '#f0f1ef'
                 : top === 'work'
-                  ? outfit === 'hi_vis'
+                  ? outfit === 'hi_vis' || outfit === 'medic'
                     ? r.pick(['#2b3340', '#3a4048', '#4a5260'])
-                    : r.pick(['#26344a', '#dfe5ea', '#2f3a33', '#3b3f45'])
+                    : outfit === 'police'
+                      ? POLICE_BLUE
+                      : r.pick(['#26344a', '#dfe5ea', '#2f3a33', '#3b3f45'])
                   : r.pick(SOFT),
       under: r.pick(
         outfit === 'suit' || outfit === 'robe' ? SHIRTS.slice(0, 4) : [...SHIRTS, '#2b2f36', '#d9d2c4']
@@ -210,16 +216,21 @@ export function traitsOf(look: Look): Traits {
           ? suit
           : outfit === 'casual' || outfit === 'apron'
             ? r.pick(JEANS)
-            : r.pick(TROUSERS),
+            : outfit === 'police'
+              ? '#1c222d'
+              : r.pick(TROUSERS),
       shoes: '#2a211c',
       tie: r.pick(['#5a2328', '#23395c', '#2f4a3c', '#7a5a2c', '#3a3d45', '#6b2f45']),
       accent: r.pick(['#33423a', '#8a4a38', '#2b2f33', '#a88a58', '#41566b'])
     },
-    tie: outfit === 'suit' ? fem < 0.5 && r.chance(0.72) : outfit === 'uniform' && r.chance(0.4),
+    tie:
+      outfit === 'suit'
+        ? fem < 0.5 && r.chance(0.72)
+        : outfit === 'police' || (outfit === 'uniform' && r.chance(0.4)),
     shoes:
       outfit === 'casual' || outfit === 'apron'
         ? 'sneaker'
-        : outfit === 'hi_vis'
+        : outfit === 'hi_vis' || outfit === 'medic'
           ? 'boot'
           : fem > 0.8 && r.chance(0.5)
             ? 'heel'

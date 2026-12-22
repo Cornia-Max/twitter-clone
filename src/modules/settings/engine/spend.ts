@@ -142,6 +142,7 @@ const EXACT: Record<string, string> = {
   'converse.hf_discussion': 'Discussions on Hugging Face',
   'converse.github_issue': 'Issues on GitHub',
   'converse.in_person': 'Meetings in person',
+  'hands.step': 'People working at their computers',
   'web.judge': 'Visitors on your sites',
   'web.letter': 'Mail from your site visitors',
   'setup.check': 'Checking your key'
@@ -166,6 +167,7 @@ const AREA: Record<string, string> = {
   stripe: 'Stripe',
   people: 'Employees and candidates',
   deals: 'Grants and deals',
+  partners: 'Partnerships',
   outside: 'Meetings in person',
   ailabs: 'AI labs and chatbots',
   race: 'AI labs and chatbots',

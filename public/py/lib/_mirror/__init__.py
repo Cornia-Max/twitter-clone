@@ -7,7 +7,9 @@ The way out of the interpreter. Everything a program needs from its machine goes
 
 Handlers are registered on the page with registerPythonHost(name, handler).
 """
+import errno
 import json
+import os
 import signal
 
 try:
@@ -64,6 +66,8 @@ def call(name, payload=None):
     if reply.get('interrupted'):
         _interrupted()
         return None
+    if reply.get('code') == 'ENOSPC':
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
     if 'error' in reply:
         raise HostError(reply['error'], reply.get('code'))
     return reply.get('value')

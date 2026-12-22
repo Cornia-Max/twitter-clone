@@ -7,6 +7,7 @@ import {
   ChevronsUpDown,
   FileText,
   Flag,
+  Handshake,
   House,
   Landmark,
   ListTodo,
@@ -36,6 +37,7 @@ import { Brand } from './sections/brand';
 import { Finance } from './sections/finance';
 import { Home } from './sections/home';
 import { Legal } from './sections/legal';
+import { Partners, usePartnerRows } from './sections/partners';
 import { Ownership } from './sections/ownership';
 import { People } from './sections/people';
 import { Policy } from './sections/policy';
@@ -61,6 +63,7 @@ interface Section {
 export const SECTIONS: Section[] = [
   { id: '', label: 'Home', icon: House, page: Home, group: '' },
   { id: 'requests', label: 'Requests', icon: ListTodo, page: Requests, group: '' },
+  { id: 'partners', label: 'Partners', icon: Handshake, page: Partners, group: '' },
   { id: 'people', label: 'People', icon: Users, page: People, group: 'Company' },
   { id: 'finance', label: 'Finance', icon: Landmark, page: Finance, group: 'Company' },
   { id: 'ownership', label: 'Ownership', icon: BriefcaseBusiness, page: Ownership, group: 'Company' },
@@ -79,10 +82,12 @@ export const sectionsOf = (firm: Firm): Section[] =>
 function useCounts(firm: Firm): Record<string, number> {
   const threads = talks.use((s) => s.byId);
   const cases = trust.use((s) => s.cases);
+  const partners = usePartnerRows(firm.id);
   const mine = Object.values(threads).filter((t) => t.firmId === firm.id);
   const news = (kind: string): number => mine.filter((t) => t.kind === kind && unread(t)).length;
   return {
     requests: mine.filter((t) => t.order?.stage === 'proposed' || (t.kind === 'order' && unread(t))).length,
+    partners: partners.filter(({ stage }) => stage === 'sign' || stage === 'answered').length,
     people: news('person'),
     social: news('contact') + firm.posts.filter(({ status }) => status === 'draft').length,
     accounts: news('appeal'),

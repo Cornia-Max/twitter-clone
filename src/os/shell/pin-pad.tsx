@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { ArrowRight, Delete } from 'lucide-react';
 import { SECOND, useNow } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { player } from '@/world/player';
 import { openSheet, osUi } from '../api';
 import { unlock } from './lock';
 import { forgetPin, pinState, tryPin } from './pin';
 import { calm } from './stage';
+import type {} from '@/contracts/emergency';
 
 function ForgotPin({ close }: { close: (yes?: boolean) => void }): React.JSX.Element {
   return (
@@ -133,8 +135,16 @@ export function PinPad(): React.JSX.Element {
           <ArrowRight size={26} />
         </button>
       </div>
+      {tryService('emergency') && (
+        <button
+          className='-my-2 min-h-11 rounded-full bg-white/15 px-6 text-[14px] font-medium outline-white hover:bg-white/25 focus-visible:outline-2'
+          onClick={() => tryService('emergency')?.openDialler()}
+        >
+          Emergency call
+        </button>
+      )}
       <button
-        className={cn('text-[14px] font-medium underline-offset-4 hover:underline', wrong < 5 && 'invisible')}
+        className={cn('text-[14px] font-medium underline-offset-4 hover:underline', wrong < 5 && 'hidden')}
         onClick={async () => {
           if (!(await openSheet<boolean>((close) => <ForgotPin close={close} />))) return;
           forgetPin();

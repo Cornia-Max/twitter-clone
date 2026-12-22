@@ -1,7 +1,11 @@
 import { hash } from '@/kernel/rng';
 import type { AppManifest } from '@/contracts/module';
 
-export type StoreApp = AppManifest & { store: NonNullable<AppManifest['store']> };
+export type StoreApp = AppManifest & {
+  store: NonNullable<AppManifest['store']>;
+  /** About how many have it. Only keeps the lists in order until the real number is there; never shown. */
+  about?: string;
+};
 
 /** What the store lists: the apps of this world that have a store page. */
 export const listed = (apps: AppManifest[]): StoreApp[] =>
@@ -13,7 +17,7 @@ export const categoryOf = ({ store }: StoreApp): string =>
 
 const UNIT: Record<string, number> = { K: 1e3, M: 1e6, B: 1e9 };
 /** '10B+' → 10_000_000_000. Texts without a number count as nothing. */
-export function countOf(text: string): number {
+export function countOf(text = ''): number {
   const match = /([\d.,]+)\s*([KMB])?/i.exec(text);
   return match ? Number(match[1].replace(/,/g, '')) * (UNIT[match[2]?.toUpperCase()] ?? 1) : 0;
 }
@@ -23,7 +27,7 @@ export const topApps = (apps: StoreApp[], category?: string): StoreApp[] =>
     .filter((app) => !category || categoryOf(app) === category)
     .sort(
       (a, b) =>
-        countOf(b.store.downloads) - countOf(a.store.downloads) ||
+        countOf(b.store.downloads ?? b.about) - countOf(a.store.downloads ?? a.about) ||
         countOf(b.store.reviews) - countOf(a.store.reviews) ||
         a.name.localeCompare(b.name)
     );

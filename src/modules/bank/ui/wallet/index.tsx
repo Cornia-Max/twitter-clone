@@ -30,6 +30,7 @@ import { usePlayer } from '@/world/player';
 import { code128 } from '../../engine/barcode';
 import { bank } from '../../engine/state';
 import { CardArt } from '../kit/card-art';
+import { CashPage, CashTile, SharedPage } from './cash';
 import { useMoney } from '../kit/hooks';
 import { MerchantIcon } from '../kit/merchant-icon';
 import { confirmPin } from '../kit/pin';
@@ -192,6 +193,7 @@ function Home(): React.JSX.Element {
           </button>
         </header>
         <div className='mx-auto max-w-5xl'>
+          <CashTile onOpen={() => navigate('/cash')} />
           {cards.length > 0 ? (
             <div
               className={cn(
@@ -907,7 +909,11 @@ export default function Wallet(props: SurfaceProps): React.JSX.Element {
           'dark:[--page:#00142c] dark:[--tile:#002b4b] dark:[--button:#0a3a5e] dark:[--search:#00243e] dark:[--ink:#e0eaf8] dark:[--muted:#9fb6cf] dark:[--accent:#93cbff] dark:[--on-accent:#00243e]'
         )}
       >
-        {first === 'more' || first === 'transactions' ? (
+        {first === 'share' ? (
+          <SharedPage slug={second ?? ''} />
+        ) : first === 'cash' ? (
+          <CashPage back={props.back} />
+        ) : first === 'more' || first === 'transactions' ? (
           <More />
         ) : first === 'methods' ? (
           <Methods />

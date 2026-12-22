@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import cn from 'clsx';
 import { hash } from '@/kernel/rng';
+import { useMediaUrl } from './media-url';
 
 const COLOURS = [
   '#7c4dff',
@@ -30,10 +31,13 @@ export function Avatar({ src, name, size = 40, square, className }: AvatarProps)
   const shape = square ? 'rounded-[16%]' : 'rounded-full';
   const style = { width: size, height: size };
 
-  if (src && failed !== src)
+  // Logos and pictures the player chose are files of this world.
+  const url = useMediaUrl(src);
+
+  if (url && failed !== src)
     return (
       <img
-        src={src}
+        src={url}
         alt=''
         loading='lazy'
         draggable={false}

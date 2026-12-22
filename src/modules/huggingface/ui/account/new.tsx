@@ -6,7 +6,8 @@ import { createOrg, isConfirmed, nameProblem } from '../../engine/account';
 import { namespaces, useMe } from '../../engine/me';
 import { nounOf, repoNameProblem, tidyName } from '../../engine/names';
 import { createRepo } from '../../engine/repos';
-import { pathOf } from '../../engine/state';
+import { SPACE_TEMPLATES } from '../../engine/space-templates';
+import { pathOf, repos } from '../../engine/state';
 import { SPACE_COLOURS, gradientOf } from '../cards';
 import {
   A,
@@ -74,7 +75,7 @@ const TEXT: Record<RepoType, string> = {
   space: 'Spaces are Git repositories that host application code for Machine Learning demos.'
 };
 const SDKS = [
-  { id: 'gradio', name: 'Gradio', hint: 'Python apps. Published here, started on your own machine.' },
+  { id: 'gradio', name: 'Gradio', hint: 'Python apps. Start when somebody opens their page.' },
   { id: 'docker', name: 'Docker', hint: 'Containers. Published here, started on your own machine.' },
   { id: 'static', name: 'Static', hint: 'HTML, CSS and JavaScript. Runs right on its page.' }
 ] as const;
@@ -90,9 +91,16 @@ export function NewRepo({ type }: { type: RepoType }): React.JSX.Element {
   const [hidden, setHidden] = useState(false);
   const [short, setShort] = useState('');
   const [sdk, setSdk] = useState<(typeof SDKS)[number]['id']>('gradio');
+  const [template, setTemplate] = useState(
+    SPACE_TEMPLATES.find(({ id }) => id === query.get('template'))?.id ?? 'blank'
+  );
+  const [model, setModel] = useState(query.get('model') ?? '');
   const [look, setLook] = useState({ emoji: '🚀', from: 'indigo', to: 'pink' });
   const [error, setError] = useState<string | null>(null);
   const noun = nounOf(type);
+  const models = Object.values(repos.get().byKey)
+    .filter((repo) => repo.type === 'model' && !repo.deletedAt && owners.includes(repo.owner))
+    .map(({ id }) => id);
   const slug = type === 'model' ? 'new' : `new-${type}`;
   if (!me) return <SignInFirst to={`/${slug}`} />;
   const space = type === 'space';
@@ -110,6 +118,9 @@ export function NewRepo({ type }: { type: RepoType }): React.JSX.Element {
             event.preventDefault();
             const problem = repoNameProblem(name.trim());
             if (problem) return setError(problem);
+            const app = space && sdk === 'gradio' && SPACE_TEMPLATES.find(({ id }) => id === template);
+            if (app && app.id !== 'blank' && !/^[\w.-]+\/[\w.-]+$/.test(model.trim()))
+              return setError('Name the model of the template as owner/name.');
             const done = createRepo({
               id: `${owner}/${name.trim()}`,
               type,
@@ -121,7 +132,8 @@ export function NewRepo({ type }: { type: RepoType }): React.JSX.Element {
                   emoji: look.emoji,
                   colorFrom: look.from,
                   colorTo: look.to,
-                  short: short.trim() || undefined
+                  short: short.trim() || undefined,
+                  files: app ? app.files(model.trim()) : undefined
                 }
               })
             });
@@ -212,6 +224,44 @@ export function NewRepo({ type }: { type: RepoType }): React.JSX.Element {
                   ))}
                 </div>
               </fieldset>
+              {sdk === 'gradio' && (
+                <div className='mb-5 grid gap-3 @lg:grid-cols-2'>
+                  <label className='font-medium'>
+                    <span className='mb-1 block'>Gradio template</span>
+                    <select
+                      className={input}
+                      value={template}
+                      onChange={(event) => (
+                        setTemplate(event.target.value as typeof template),
+                        setError(null)
+                      )}
+                    >
+                      {SPACE_TEMPLATES.map(({ id, name: label }) => (
+                        <option key={id} value={id}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {template !== 'blank' && (
+                    <label className='font-medium'>
+                      <span className='mb-1 block'>Model</span>
+                      <TextInput
+                        value={model}
+                        list='space-models'
+                        placeholder='owner/name'
+                        autoCapitalize='off'
+                        onChange={(event) => (setModel(event.target.value), setError(null))}
+                      />
+                      <datalist id='space-models'>
+                        {models.map((id) => (
+                          <option key={id} value={id} />
+                        ))}
+                      </datalist>
+                    </label>
+                  )}
+                </div>
+              )}
               <div className='mb-6 flex flex-wrap items-center gap-3'>
                 <EmojiPicker
                   align='start'

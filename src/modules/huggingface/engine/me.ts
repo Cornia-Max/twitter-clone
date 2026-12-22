@@ -1,5 +1,6 @@
 import { clock } from '@/kernel/clock';
 import { currentAccount, useAccount } from '@/world/accounts';
+import { accountsState } from '@/world/accounts-state';
 import { controls, holdings } from '@/world/holdings';
 import { hub } from './state';
 import type { SimAccount } from '@/contracts/identity';
@@ -49,6 +50,11 @@ export const me = (): (SimAccount & { username: string }) | null => {
   const account = currentAccount(SERVICE);
   return account?.username ? (account as SimAccount & { username: string }) : null;
 };
+/** Whose name stands on a token, also when somebody else is signed in on the phone. */
+export const accountNamed = (username: string): (SimAccount & { username: string }) | null =>
+  (Object.values(accountsState.get().accounts).find(
+    (account) => account.service === SERVICE && account.username?.toLowerCase() === username.toLowerCase()
+  ) as (SimAccount & { username: string }) | undefined) ?? null;
 export const useMe = (): (SimAccount & { username: string }) | null => {
   const account = useAccount(SERVICE);
   return account?.username ? (account as SimAccount & { username: string }) : null;

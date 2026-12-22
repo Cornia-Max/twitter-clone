@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
+import { WalletMinimal } from 'lucide-react';
 import { filesFromDrop, pickFiles } from '@/ui/file-picker';
 import { EmojiPicker } from '@/ui/emoji-picker';
+import { openShareWallet, realNumberIn } from '@/ui/pay';
 import { lengthLimit, postLength, useMe } from '../../engine';
 import { useActions } from '../core/act';
 import { Icon } from '../core/icons';
@@ -114,6 +116,8 @@ export function ComposerForm({
     onSent?.(posts);
   });
   const submit = (): void => {
+    const real = realNumberIn(segments.map(({ text }) => text).join('\n'));
+    if (real) return toast(real);
     if (!busy) send();
   };
   if (!me) return null;
@@ -286,6 +290,17 @@ export function ComposerForm({
                 trigger={tool('emoji', 'Add emoji', () => undefined)}
                 onPick={(emoji) => field.current?.insert(emoji)}
               />
+              <IconButton
+                label='Share wallet'
+                tone='accent'
+                onClick={() =>
+                  void openShareWallet({ audience: 'Everybody on X will see it', everybody: true }).then(
+                    (url) => url && field.current?.insert(url)
+                  )
+                }
+              >
+                <WalletMinimal className='size-5' strokeWidth={1.8} />
+              </IconButton>
               {!reply && tool('schedule', 'Schedule post', () => setPlanning(true), segments.length > 1)}
             </div>
             <div className='flex shrink-0 items-center gap-3'>

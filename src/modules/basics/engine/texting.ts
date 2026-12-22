@@ -8,6 +8,7 @@ import { copyText } from '@/os/share-sheet';
 import { converse, getActor } from '@/world/actors';
 import { dismissNotifications, notifications, receiveSms, sendSms, sms, smsHandlerFor } from '@/world/comms';
 import { askDesk, carryOut } from '@/world/desks';
+import { noticeWallets, openPayRoom } from '@/world/pay';
 import { look, shown as inPicture } from '@/world/pictures';
 import { playerName } from '@/world/player';
 import { codeIn } from './codes';
@@ -144,6 +145,13 @@ function onSent(message: SmsMessage): void {
   if (picture) {
     threadsState.set((s) => void (s.media[message.id] = picture));
   }
+  const other = partyAt(message.thread);
+  noticeWallets(message.body, {
+    where: `Messages with ${threadOf(message.thread).shown.name}`,
+    public: false,
+    actorIds: other.kind !== 'nobody' && 'actorId' in other && other.actorId ? [other.actorId] : [],
+    place: { app: 'sms', ref: message.thread }
+  });
   const handler = smsHandlerFor(message.thread);
   if (handler) return handler(message);
   if (isOwnNumber(message.thread)) return;
@@ -171,12 +179,12 @@ function mood(actor: Actor | undefined): string {
   return 'They mostly leave such texts unread; a reason that concerns them, or a second try that sounds human, makes them ask who it is.';
 }
 
-async function think(thread: string, waited: number): Promise<void | { retryIn: number }> {
+async function think(thread: string, waited: number, happened?: string): Promise<void | { retryIn: number }> {
   const key = threadKey(thread);
   const { media } = threadsState.get();
   const messages = sms.get().messages.filter((m) => threadKey(m.thread) === key);
   const newest = messages.at(-1);
-  if (newest?.direction !== 'out') return;
+  if (!newest || (newest.direction !== 'out' && !happened)) return;
   const party = partyAt(thread);
   if (party.kind === 'nobody') return;
   const stranger = party.kind === 'stranger';
@@ -193,9 +201,17 @@ async function think(thread: string, waited: number): Promise<void | { retryIn: 
         : actor?.relation.familiarity && actor.relation.familiarity >= 12
           ? undefined
           : `They see ${playerName()}'s number on their phone.`;
+    const now = [situation, happened].filter(Boolean).join(' ') || undefined;
     const result = party.desk
-      ? await askDesk(party.desk, { channel: 'sms', transcript, situation })
-      : actor && (await converse({ actorId: actor.id, channel: 'sms', transcript, situation }));
+      ? await askDesk(party.desk, { channel: 'sms', transcript, situation: now })
+      : actor &&
+        (await converse({
+          actorId: actor.id,
+          channel: 'sms',
+          transcript,
+          situation: now,
+          place: { app: 'sms', ref: thread }
+        }));
     if (!result) return;
     const { decision, delayMs, reaction } = result;
     if (decision !== 'later')
@@ -295,6 +311,9 @@ export function startTexting(): Unsubscribe[] {
         onReceived(message);
         finishNotification(message);
       });
+    }),
+    openPayRoom('sms', async ({ ref, happened }) => {
+      await think(ref, 0, happened);
     }),
     onTask('basics.text.think', ({ thread }, task) => think(thread, waitedFor(task))),
     onTask('basics.text.say', async ({ thread, actorId, body, actions }, task) => {

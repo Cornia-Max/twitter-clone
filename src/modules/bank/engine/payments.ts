@@ -1,11 +1,12 @@
 import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
-import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
+import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { agreements, isOpen, payClaim } from '@/world/agreements';
-import { charge, credit, debit, money, usd } from '@/world/money';
+import { charge, credit, debit, looksLikeRealCard, money, usd } from '@/world/money';
 import { record } from '@/world/journal';
+import { isKnownAccount, isKnownCode, paid, passesAba, passesIban, REAL_NUMBER_WARNING } from '@/world/pay';
 import { playerName } from '@/world/player';
 import { accountOf, ending, give, nameOf } from './accounts';
 import { addBankingDays, atHour, isBankingDay, monthsLater, wireLeavesAt } from './calendar';
@@ -17,6 +18,7 @@ import { isEnrolled } from './people';
 import { bank } from './state';
 import type { Cents, Id, Ms } from '@/contracts/common';
 import type { MoneyAccount } from '@/contracts/money';
+import type { Transit } from '@/world/pay';
 import type { Payment, PaymentRepeat } from './types';
 
 declare module '@/kernel/scheduler' {
@@ -34,12 +36,37 @@ export const LIMITS = {
   external: { personal: 10_000_000, business: 25_000_000 }
 } as const;
 
-/** The checksum every American routing number satisfies. */
-export function isRoutingNumber(text: string): boolean {
-  if (!/^\d{9}$/.test(text)) return false;
-  if (Object.values(money.get().accounts).some((a) => a.routing === text)) return true;
-  const d = [...text].map(Number);
-  return (3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + d[2] + d[5] + d[8]) % 10 === 0;
+/** Banks are known by the accounts people here have. A number that checks out and belongs to nobody here is a real one. */
+export const isRoutingNumber = (text: string): boolean =>
+  /^\d{9}$/.test(text) &&
+  (isKnownCode(text) || Object.values(money.get().accounts).some((a) => a.routing === text));
+
+/** Why a wire cannot go to these details. What looks real is refused in plain words, and nothing of it is kept. */
+export function wireProblem(form: { country: string; routing: string; number: string }): string | null {
+  const number = form.number.replace(/[\s-]/g, '');
+  if (passesIban(number) && !isKnownAccount(number)) return REAL_NUMBER_WARNING.iban;
+  if (looksLikeRealCard(number) && !isKnownAccount(number)) return REAL_NUMBER_WARNING.card;
+  if (form.country === 'United States' && !isRoutingNumber(form.routing))
+    return passesAba(form.routing)
+      ? REAL_NUMBER_WARNING.routing
+      : 'We cannot find a bank with this routing number. It has 9 digits. Ask the person you want to pay for it.';
+  if (form.country !== 'United States' && !/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/i.test(form.routing))
+    return 'A SWIFT code has 8 or 11 letters and digits.';
+  return number.length < 5 ? 'Enter the whole account number.' : null;
+}
+
+/** The money is there: whoever got it finds out now, and not a minute earlier. */
+function tellPayee(p: Payment, at: Ms): void {
+  if (p.actorId && (p.kind === 'zelle' || p.kind === 'wire'))
+    paid({
+      id: `payment:${p.id}`,
+      actorId: p.actorId,
+      cents: p.amountCents,
+      way: p.kind === 'wire' ? 'bank' : 'zelle',
+      note: p.memo,
+      business: accountOf(p.fromId)?.owner === 'business',
+      at
+    });
 }
 
 const change = (id: Id, patch: Partial<Payment>): void =>
@@ -287,7 +314,27 @@ onTask('bank.deliver', ({ paymentId }, task) => {
       at: task.at
     });
   change(paymentId, { status: 'delivered', problem: undefined });
+  tellPayee(p, task.at);
 });
+
+/** Money between the player's own accounts that both banks are still busy with. */
+export const underway = (): Transit[] => [
+  ...bank
+    .get()
+    .payments.filter((p) => p.kind === 'external' && p.status === 'sent' && accountOf(p.toId))
+    .map((p) => ({
+      accountId: p.toId!,
+      cents: p.amountCents,
+      arrivesAt: p.arrivesAt ?? p.sendAt,
+      from: nameOf(accountOf(p.fromId)!)
+    })),
+  ...pendingTasks('bank.arrive').map(({ payload, at }) => ({
+    accountId: payload.accountId,
+    cents: payload.amountCents,
+    arrivesAt: at,
+    from: 'PayPal'
+  }))
+];
 
 /* ------------------------------------------------------ bills ----------------------------------------------------- */
 

@@ -9,7 +9,7 @@ import { globToRegex } from '../lang/glob';
 import { bodyBytes } from './net';
 import { said, table, tqdm } from './util';
 import type { Proc, Program } from '../host/proc';
-import type { HubFile, RepoType } from '@/contracts/hub';
+import type { HubFile, HubService, RepoType } from '@/contracts/hub';
 
 const tokenPath = (p: Proc): string => `${p.env.HF_HOME ?? `${p.host.home}/.cache/huggingface`}/token`;
 export const hubToken = async (p: Proc): Promise<string | null> =>
@@ -17,6 +17,12 @@ export const hubToken = async (p: Proc): Promise<string | null> =>
   p.env.HUGGING_FACE_HUB_TOKEN ??
   ((await p.fs.readText(tokenPath(p)).catch(() => '')).trim() || null);
 
+/** The Hub as the token on this machine opens it, whoever is signed in on the player's phone. */
+export async function hubHere(p: Proc, given?: string | null): Promise<HubService | undefined> {
+  const hub = tryService('hub');
+  const token = given ?? (await hubToken(p));
+  return hub?.as?.(token, { volume: p.host.volume }) ?? hub;
+}
 async function identity(p: Proc): Promise<{ username: string; role: string } | null> {
   const token = await hubToken(p);
   return token ? (tryService('hub')?.verifyToken(token) ?? null) : null;
@@ -39,7 +45,7 @@ const offline = (): Fatal =>
     false
   );
 
-async function login(p: Proc, given: string | null): Promise<number> {
+async function login(p: Proc, given: string | null, forGit = false): Promise<number> {
   const hub = tryService('hub');
   if (!hub) throw offline();
   let token = given;
@@ -76,7 +82,7 @@ async function login(p: Proc, given: string | null): Promise<number> {
       1,
       false
     );
-  if (!given && said(await p.ask('Add token as git credential? [y/N] '), false)) {
+  if (forGit || (!given && said(await p.ask('Add token as git credential? [y/N] '), false))) {
     await p.fs.append(`${p.host.home}/.git-credentials`, `https://hf_user:${token}@huggingface.co\n`);
     p.line('Token has been saved in your configured git credential helpers (store).');
   }
@@ -96,8 +102,8 @@ interface Listing {
   commit: string;
   owner: string;
 }
-async function listing(p: Proc, id: string, type: RepoType): Promise<Listing | null> {
-  const hub = tryService('hub');
+async function listing(p: Proc, id: string, type: RepoType, token?: string | null): Promise<Listing | null> {
+  const hub = await hubHere(p, token);
   const commit = Array.from({ length: 5 }, (_, i) => hash(`${id}:${i}`).toString(16).padStart(8, '0'))
     .join('')
     .slice(0, 40);
@@ -135,6 +141,7 @@ export interface Download {
   exclude?: string[];
   localDir?: string;
   quiet?: boolean;
+  token?: string;
 }
 /** snapshot_download: real small files, weights with their real size. Returns the directory. */
 export async function download(p: Proc, input: Download): Promise<string> {
@@ -145,15 +152,23 @@ export async function download(p: Proc, input: Download): Promise<string> {
       1,
       false
     );
+  const token = input.token ?? (await hubToken(p));
+  const user = token ? (tryService('hub')?.verifyToken(token) ?? null) : null;
+  // A wrong token is refused before anything else is looked at, also for what everybody may read.
+  if (token && !user && tryService('hub'))
+    throw new Fatal(
+      `401 Client Error. (Request ID: Root=1-${hash(repo + clock.now()).toString(16)}-${hash(`${clock.now()}`).toString(16)})\n\nRepository Not Found for url: https://huggingface.co/api/${type}s/${repo}/revision/main.\nPlease make sure you specified the correct \`repo_id\` and \`repo_type\`.\nIf you are trying to access a private or gated repo, make sure you are authenticated.\nInvalid credentials in Authorization header`,
+      1,
+      false
+    );
   let found: Listing | null;
   try {
-    found = await listing(p, repo, type);
+    found = await listing(p, repo, type, token);
   } catch {
     p.job.check();
     throw offline();
   }
-  const user = await identity(p);
-  if (!found || (found.private && user?.username !== found.owner))
+  if (!found || (found.private && !tryService('hub')?.as && user?.username !== found.owner))
     throw new Fatal(
       `404 Client Error. (Request ID: Root=1-${hash(repo + clock.now()).toString(16)}-${hash(`${clock.now()}`).toString(16)})\n\nRepository Not Found for url: https://huggingface.co/api/${type}s/${repo}/revision/main.\nPlease make sure you specified the correct \`repo_id\` and \`repo_type\`.\nIf you are trying to access a private or gated repo, make sure you are authenticated. For more details, see https://huggingface.co/docs/huggingface_hub/authentication`,
       1,
@@ -281,8 +296,7 @@ async function upload(p: Proc, args: string[]): Promise<number> {
     },
     { args, status: 2 }
   );
-  const hub = tryService('hub');
-  if (!hub) throw offline();
+  if (!tryService('hub')) throw offline();
   const [id, local = '.', inRepo] = rest;
   if (!id)
     throw new Fatal(
@@ -292,6 +306,7 @@ async function upload(p: Proc, args: string[]): Promise<number> {
     );
   const type = kindOf(opts.type);
   const token = typeof opts.token === 'string' ? opts.token : await hubToken(p);
+  const hub = (await hubHere(p, token)) as HubService;
   const user = token ? hub.verifyToken(token) : null;
   if (!user)
     throw new Fatal(
@@ -301,13 +316,15 @@ async function upload(p: Proc, args: string[]): Promise<number> {
       1,
       false
     );
+  const repoId = id.includes('/') ? id : `${user.username}/${id}`;
   if (user.role === 'read')
     throw new Fatal(
-      `403 Forbidden: You don't have the rights to create a ${type} under the namespace "${user.username}".\nCannot access content at: https://huggingface.co/api/repos/create.\nMake sure your token has the correct permissions.`,
+      (await hub.repo(repoId, type))
+        ? `403 Forbidden: Forbidden: pass \`create_pr=1\` as a query parameter to create a Pull Request.\nCannot access content at: https://huggingface.co/api/${type}s/${repoId}/preupload/main.\nMake sure your token has the correct permissions.`
+        : `403 Forbidden: You don't have the rights to create a ${type} under the namespace "${user.username}".\nCannot access content at: https://huggingface.co/api/repos/create.\nMake sure your token has the correct permissions.`,
       1,
       false
     );
-  const repoId = id.includes('/') ? id : `${user.username}/${id}`;
   const stat = await p.statOf(local);
   if (!(await hub.repo(repoId, type))) {
     const made = hub.createRepo({ id: repoId, type, private: !!opts.private });
@@ -419,7 +436,7 @@ export const hf: Program = async (p) => {
           { 'token:': 'token', 'add-to-git-credential': 'git' },
           { args: more, status: 2 }
         );
-        return login(p, typeof opts.token === 'string' ? opts.token : null);
+        return login(p, typeof opts.token === 'string' ? opts.token : null, !!opts.git);
       }
       if (action === 'logout') {
         if (!(await p.fs.exists(tokenPath(p)))) return p.line('Not logged in!');
@@ -439,7 +456,7 @@ export const hf: Program = async (p) => {
             1,
             false
           );
-        const orgs = tryService('hub')?.whoami()?.orgs ?? [];
+        const orgs = (await hubHere(p))?.whoami()?.orgs ?? [];
         return p.line(`${user.username}${orgs.length ? `\norgs:  ${orgs.join(',')}` : ''}`);
       }
       if (action === 'list')
@@ -484,6 +501,7 @@ export const hf: Program = async (p) => {
         include: all.include,
         exclude: all.exclude,
         localDir: typeof opts.dir === 'string' ? opts.dir : undefined,
+        token: typeof opts.token === 'string' ? opts.token : undefined,
         quiet: !!opts.q
       });
       return p.line(only.length === 1 ? `${dir}/${only[0]}` : dir);
@@ -511,8 +529,9 @@ export const hf: Program = async (p) => {
         },
         { args: more, status: 2 }
       );
-      const hub = tryService('hub');
-      const user = await identity(p);
+      const given = typeof opts.token === 'string' ? opts.token : await hubToken(p);
+      const hub = await hubHere(p, given);
+      const user = given ? hub?.verifyToken(given) : null;
       if (!hub) throw offline();
       if (!user)
         throw new Fatal(

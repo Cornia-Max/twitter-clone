@@ -63,7 +63,9 @@ export function useRows(): Row[] {
   const { items } = agreements.use((s) => ({ items: s.items }));
   const { envelopes, drafts } = deals.use((s) => ({ envelopes: s.envelopes, drafts: s.drafts }));
   return [
-    ...Object.values(items).map((agreement) => toRow(agreement, envelopes[agreement.id])),
+    ...Object.values(items)
+      .filter(({ handshake }) => !handshake)
+      .map((agreement) => toRow(agreement, envelopes[agreement.id])),
     ...Object.values(drafts).map((draft) => ({
       id: draft.id,
       title: draft.subject || draft.name || '(No Subject)',

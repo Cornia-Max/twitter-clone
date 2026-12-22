@@ -36,9 +36,10 @@ export interface AppManifest {
   store?: {
     developer: string;
     category: string;
-    rating: number;
-    reviews: string;
-    downloads: string;
+    /** Only what is known: an app of this world without them is simply new. */
+    rating?: number;
+    reviews?: string;
+    downloads?: string;
     sizeMb: number;
     summary: string;
     description: string;

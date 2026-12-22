@@ -84,6 +84,8 @@ const changeDuty = (draft: Agreement, id: Id, change: (o: Obligation) => void): 
 
 /** A formal letter from the other side: these are form letters in reality too, so code writes them from the contract. */
 function letter(agreement: Agreement, at: Ms, subject: string, paragraphs: string[]): void {
+  // Nobody writes lawyers' letters about a handshake: they say it themselves, see the `deals` module.
+  if (agreement.handshake) return;
   deliverEmail({
     from: {
       name: agreement.counterpartyName,
@@ -478,9 +480,11 @@ export function breachAgreement(id: Id, what: string, at: Ms = clock.now()): voi
   const { penaltyCents = 0, counterpartyId, counterpartyName, title } = agreement;
   const arrears = unpaid(agreement, 'player');
   const amountCents = penaltyCents + arrears;
-  const claim: Claim | undefined = amountCents
-    ? { amountCents, reason: what, dueAt: at + TIME_TO_PAY, status: 'open' }
-    : undefined;
+  // After a handshake there is no paper to sue on: what is left is a former friend with a long memory.
+  const claim: Claim | undefined =
+    amountCents && !agreement.handshake
+      ? { amountCents, reason: what, dueAt: at + TIME_TO_PAY, status: 'open' }
+      : undefined;
   noteAbout(counterpartyId, `The player broke our contract "${title}": ${what}`, -25, 0);
   const broken = update(id, 'breached', at, `Terminated for breach: ${what}`, (draft) => {
     draft.status = 'breached';

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { continueWithGoogle, openUrl } from '@/os/api';
+import { continueWithGoogle, openApp, openUrl } from '@/os/api';
 import { createAccount, signIn } from '@/world/accounts';
 import { playerEmail } from '@/world/comms';
 import { useCompany } from '@/world/company';
@@ -172,9 +172,9 @@ export function Setup(): React.JSX.Element {
         title: 'Your company comes first',
         text: company
           ? `${company.name} is not active yet. Payroll can start as soon as the state has approved it.`
-          : 'Only a registered company can run payroll. Incorporating takes a few days.',
+          : 'Only a registered company can run payroll. The Company app founds one in a minute.',
         label: company ? 'Check the status' : 'Start a company',
-        url: 'https://stripe.com/atlas'
+        url: company ? 'https://stripe.com/atlas' : undefined
       }
     : !ein
       ? {
@@ -201,7 +201,10 @@ export function Setup(): React.JSX.Element {
         <Card className='mt-6 p-5'>
           <h2 className='text-[18px] font-semibold'>{missing.title}</h2>
           <p className='mt-1.5 text-[15px] leading-6 text-(--g-soft)'>{missing.text}</p>
-          <Btn className='mt-4' onClick={() => openUrl(missing.url, { preferApp: true })}>
+          <Btn
+            className='mt-4'
+            onClick={() => (missing.url ? openUrl(missing.url, { preferApp: true }) : openApp('company'))}
+          >
             {missing.label} <ChevronRight size={18} />
           </Btn>
         </Card>

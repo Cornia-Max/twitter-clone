@@ -49,6 +49,7 @@ export function onVisitsChanged(listener: () => void): Unsubscribe {
   return () => void updaters.delete(listener);
 }
 const changed = (): void => updaters.forEach((listener) => listener());
+export { changed as visitsChanged };
 
 function patch(id: Id, change: Partial<Appointment>): void {
   outside.set((s) => void (s.visits[id] && Object.assign(s.visits[id], change)));
@@ -167,7 +168,7 @@ export function conclude(id: Id, summary: string, status: 'done' | 'missed', at:
   changed();
 }
 
-const isThere = (place: Place): boolean => {
+export const isThere = (place: Place): boolean => {
   const here = currentPlace();
   return !currentTrip() && (here.id === place.id || metresBetween(currentSpot(), place) < 60);
 };
@@ -263,6 +264,14 @@ export function settleVisits(now: Ms): void {
 }
 
 function miss(visit: Appointment, at: Ms): void {
+  // Whoever came unasked was not stood up: those who sent them decide what a shut door means.
+  if (visit.arrival)
+    return conclude(
+      visit.id,
+      `Nobody answered${visit.place.kind === 'home' ? ' the door' : ''} at ${visit.place.name}.`,
+      'missed',
+      at
+    );
   outOfCalendar(visit);
   const names = namesOf(visit);
   const when = visit.at !== undefined ? ` on ${dateTime(visit.at, visit.place.timezone)}` : '';

@@ -8,7 +8,7 @@ import {
   useState
 } from 'react';
 import cn from 'clsx';
-import { File as FileIcon, Trash2, X } from 'lucide-react';
+import { File as FileIcon, Trash2, Wallet, X } from 'lucide-react';
 import { SECOND, useNow } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { vfs } from '@/kernel/vfs';
@@ -16,6 +16,7 @@ import { EmojiPicker } from '@/ui/emoji-picker';
 import { importToPhone, pickFiles } from '@/ui/file-picker';
 import { bytes } from '@/ui/format';
 import { Media } from '@/ui/media';
+import { openShareWallet, realNumberIn } from '@/ui/pay';
 import { commandsFor, runCommand } from '../engine/commands';
 import { dmWith, othersIn, relationTo } from '../engine/dms';
 import { lengthLimit, send, slowmodeLeft, uploadLimit, whyNotSend } from '../engine/messages';
@@ -190,6 +191,11 @@ export function Composer({
       } else start(command);
       return;
     }
+    const real = !extra && realNumberIn(text);
+    if (real) {
+      setText('');
+      return setProblem(real);
+    }
     const mayPingEveryone = !server || permissionsIn(server, myId(), channel).has('mention_everyone');
     const draft = {
       text: extra ? '' : resolveText(text, { server, channel, mayPingEveryone }),
@@ -229,6 +235,21 @@ export function Composer({
     setProblem(null);
     setPing(true);
     onCancelReply();
+    onSent();
+  };
+
+  const showWallet = async (): Promise<void> => {
+    const url = await openShareWallet({
+      audience: server
+        ? `Everyone in #${channel.name} will see it`
+        : `Only ${title.replace(/^@/, '')} will see it`,
+      everybody: !!server
+    });
+    if (!url) return;
+    const draft = { text: url, attachments: [] };
+    if (whyNotSend(channelOf(channel.id) ?? channel, draft))
+      return setProblem('You do not have permission to send this here.');
+    send(channel.id, draft);
     onSent();
   };
 
@@ -408,6 +429,11 @@ export function Composer({
                   label: 'Create Poll',
                   icon: <PollIcon size={18} />,
                   onSelect: () => shell.open({ kind: 'poll', channelId: channel.id })
+                },
+                {
+                  label: 'Share Wallet',
+                  icon: <Wallet size={18} />,
+                  onSelect: () => void showWallet()
                 },
                 {
                   label: 'Use Commands',

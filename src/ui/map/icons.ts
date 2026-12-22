@@ -34,6 +34,10 @@ const GLYPHS = {
   other:
     'M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0M9 10a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
   home: 'M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  siren:
+    'M7 18v-6a5 5 0 1 1 10 0v6M5 21a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2zM21 12h1M18.5 4.5 18 5M2 12h1M12 2v1M4.929 4.929m0 0 .707 .707M12 12v6',
+  flame:
+    'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153 .433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z',
   court:
     'M12 3v18M19 8m0 0 3 8a5 5 0 0 1-6 0zV7M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1M5 8m0 0 3 8a5 5 0 0 1-6 0zV7M7 21h10'
 };
@@ -56,6 +60,9 @@ const SLATE: [string, string] = ['#56657a', '#b7c4d4'];
 const BLUE: [string, string] = ['#2a62c9', '#9bbcf7'];
 
 const LOOKS = {
+  police: { glyph: 'siren', colour: '#1f4fd1', ink: BLUE },
+  fire: { glyph: 'flame', colour: '#d93025', ink: RED },
+  ambulance: { glyph: 'health', colour: '#d93025', ink: RED },
   food: { glyph: 'food', colour: '#f28b22', ink: FOOD },
   coffee: { glyph: 'coffee', colour: '#f28b22', ink: FOOD },
   bar: { glyph: 'bar', colour: '#f28b22', ink: FOOD },

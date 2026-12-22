@@ -37,6 +37,31 @@ function GeminiStar(): React.JSX.Element {
 
 /** Marks that need more than one colour. Everything else is a single path in brand-icons.ts. */
 export const MARKS: Record<string, Mark> = {
+  partners: {
+    viewBox: '0 0 24 24',
+    art: (
+      <>
+        <circle cx={8.3} cy={12} r={6.2} stroke='#ffffff' strokeWidth={2.6} />
+        <circle cx={15.7} cy={12} r={6.2} stroke='#F5C66B' strokeWidth={2.6} />
+        <path d='M12 7.02a6.2 6.2 0 0 1 2.4 3.75' stroke='#ffffff' strokeWidth={2.6} />
+      </>
+    )
+  },
+  /* The rosette that certificates are sealed with. */
+  company: {
+    viewBox: '0 0 24 24',
+    art: (
+      <>
+        <path d='M7.2 14.5 5.2 23l4-1.7 2.8 2.9V14Z' fill='#8FA3F5' />
+        <path d='M16.8 14.5 18.8 23l-4-1.7-2.8 2.9V14Z' fill='#6F87EE' />
+        <path
+          d='M12.00 1.92L12.62 1.76L13.30 1.40L14.04 1.10L14.76 1.12L15.34 1.53L15.77 2.20L16.11 2.90L16.51 3.39L17.11 3.62L17.87 3.73L18.64 3.92L19.22 4.36L19.45 5.03L19.40 5.83L19.26 6.59L19.30 7.23L19.64 7.76L20.20 8.30L20.71 8.91L20.92 9.60L20.71 10.29L20.20 10.90L19.64 11.44L19.30 11.97L19.26 12.61L19.40 13.37L19.45 14.17L19.22 14.84L18.64 15.28L17.87 15.47L17.11 15.58L16.51 15.81L16.11 16.30L15.77 17.00L15.34 17.67L14.76 18.08L14.04 18.10L13.30 17.80L12.62 17.44L12.00 17.28L11.38 17.44L10.70 17.80L9.96 18.10L9.24 18.08L8.66 17.67L8.23 17.00L7.89 16.30L7.49 15.81L6.89 15.58L6.13 15.47L5.36 15.28L4.78 14.84L4.55 14.17L4.60 13.37L4.74 12.61L4.70 11.97L4.36 11.44L3.80 10.90L3.29 10.29L3.08 9.60L3.29 8.91L3.80 8.30L4.36 7.76L4.70 7.23L4.74 6.59L4.60 5.83L4.55 5.03L4.78 4.36L5.36 3.92L6.13 3.73L6.89 3.62L7.49 3.39L7.89 2.90L8.23 2.20L8.66 1.53L9.24 1.12L9.96 1.10L10.70 1.40L11.38 1.76Z'
+          fill='#2A4BD7'
+        />
+        <circle cx={12} cy={9.6} r={4.4} stroke='#ffffff' strokeWidth={1.9} />
+      </>
+    )
+  },
   spheron: {
     viewBox: '-20 -13 110 110',
     art: (
@@ -232,6 +257,21 @@ export const MARKS: Record<string, Mark> = {
       <>
         <circle cx={12} cy={7} r={5} fill='#4285F4' />
         <path fill='#1A73E8' d='M12 14c-5.1 0-9.6 2.6-9.6 6.3V22h19.2v-1.7C21.6 16.6 17.1 14 12 14z' />
+      </>
+    )
+  },
+  safety: {
+    viewBox: '0 0 24 24',
+    art: (
+      <>
+        <path fill='#4285F4' d='M12 1.6 3 5v6.4c0 5.4 3.8 9.4 9 11V1.6z' />
+        <path fill='#1A73E8' d='M12 1.6 21 5v6.4c0 5.4-3.8 9.4-9 11V1.6z' />
+        <path
+          d='M12 7.2v9.6M7.85 9.6l8.3 4.8M16.15 9.6l-8.3 4.8'
+          stroke='#fff'
+          strokeWidth={2.2}
+          strokeLinecap='round'
+        />
       </>
     )
   },

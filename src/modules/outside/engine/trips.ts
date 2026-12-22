@@ -112,7 +112,7 @@ function pay(option: TravelOption, from: Place, to: Place, source?: PaySource): 
   return { ok: true };
 }
 
-function depart(option: TravelOption, from: Place, to: Place, turnedBack = false): void {
+function depart(option: TravelOption, from: Place, to: Place, extra: Partial<Trip> = {}): void {
   const now = clock.now();
   const trip: Trip = {
     ...option,
@@ -121,7 +121,7 @@ function depart(option: TravelOption, from: Place, to: Place, turnedBack = false
     to,
     departAt: now,
     arriveAt: now + option.durationMs,
-    ...(turnedBack && { turnedBack })
+    ...extra
   };
   outside.set((s) => {
     s.trip = trip;
@@ -149,6 +149,26 @@ export function setOff(option: TravelOption, to: Place, source?: PaySource): Out
   return { ok: true };
 }
 
+/** In somebody else's vehicle, on their terms: nobody pays and nobody gets out on the way. */
+export async function ride(to: Place, by: string): Promise<void> {
+  const from = start();
+  const streets = await streetsBetween(from, to);
+  if (currentTrip()) return;
+  const durationMs = Math.max(2 * MINUTE, streets.driveMs * 1.1);
+  rememberPlace(to);
+  depart(
+    {
+      mode: 'cab',
+      legs: [{ kind: 'cab', label: by, from: 0, to: durationMs, path: streets.path }],
+      durationMs,
+      fareCents: 0
+    },
+    from,
+    to,
+    { takenBy: by }
+  );
+}
+
 /** What it takes to go back to where this journey began, or why that is impossible right now. */
 export const wayBack = (now: Ms = clock.now()): TravelOption | string => {
   const trip = currentTrip();
@@ -161,7 +181,7 @@ export function goBack(source?: PaySource): Outcome {
   if (!trip || typeof back === 'string') return { ok: false, message: String(back) };
   const paid = back.fareCents ? pay(back, trip.to, trip.from, source) : ({ ok: true } as const);
   if (!paid.ok) return paid;
-  depart(back, trip.from, trip.from, true);
+  depart(back, trip.from, trip.from, { turnedBack: true });
   return { ok: true };
 }
 

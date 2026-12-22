@@ -1,4 +1,5 @@
 import { lazy } from 'react';
+import { startEyes } from '@/world/hands/eyes';
 import { startChrome } from './engine/start';
 import { openHackerNews } from './hn/engine';
 import { openNewsrooms } from './press';
@@ -69,7 +70,8 @@ const definition: ModuleDef = {
       component: OutletSite
     }))
   ],
-  start: () => [...startChrome(), openNewsrooms(), openHackerNews()]
+  // Others look at pages with the same browser: `startEyes`.
+  start: () => [...startChrome(), openNewsrooms(), openHackerNews(), startEyes()]
 };
 
 export default definition;

@@ -376,6 +376,12 @@ function networkDay(at: Ms): void {
 }
 
 export const startNetwork = (): Unsubscribe[] => [
+  bus.on('company.changed', ({ company, previous }) => {
+    const { page } = linkedin.get();
+    if (page?.companyId !== company.id || !previous || company.logoUrl === previous.logoUrl) return;
+    if (!page.logoUrl || page.logoUrl === previous.logoUrl)
+      linkedin.set((s) => void (s.page!.logoUrl = company.logoUrl));
+  }),
   bus.on('employee.joined', (e) => {
     if (linkedin.get().me) connect(e.actorId);
     const actor = getActor(e.actorId);

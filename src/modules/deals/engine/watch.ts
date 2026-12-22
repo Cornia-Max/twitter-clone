@@ -14,12 +14,12 @@ import {
 } from '@/world/agreements';
 import { worldBrief } from '@/world/brief';
 import { saveCompany } from '@/world/company';
-import { deliverEmail, mail, notify } from '@/world/comms';
+import { mail, notify } from '@/world/comms';
 import { readJournal } from '@/world/journal';
 import { usd } from '@/world/money';
 import { z } from 'zod';
-import { mentions, redeemGrants } from './deliver';
-import { mailsWith } from './draft';
+import { mentions, redeemGrants, say } from './deliver';
+import { spokenWith } from './draft';
 import { companyOf, DEALS, playerHosts, stateOf } from './parties';
 import { deals } from './state';
 import type { Agreement, Obligation, ObligationCheck } from '@/contracts/agreements';
@@ -56,7 +56,14 @@ function* owedBy(kind: Kind): Generator<[Agreement, Obligation]> {
 /* -------------------------------------------------- what code can see --------------------------------------------- */
 
 const tell = (agreement: Agreement, title: string, body: string, at?: Ms): void =>
-  void notify({ appId: 'docusign', title, body, path: `/agreements/${agreement.id}`, at });
+  void notify({
+    ...(agreement.handshake
+      ? { appId: 'partners', path: `/with/${encodeURIComponent(agreement.counterpartyId)}` }
+      : { appId: 'docusign', path: `/agreements/${agreement.id}` }),
+    title,
+    body,
+    at
+  });
 
 /** One post can keep a promise to one partner per contract, not several duties of the same one. */
 function onPost(text: string, id: Id, at: Ms): void {
@@ -236,7 +243,7 @@ async function review(payload: { id: Id; obligationId: Id }, at: Ms): Promise<vo
   const actor = getActor(agreement.counterpartyId);
   if (!actor) return;
   const from = Math.max(agreement.signedAt ?? 0, duty.metAt ?? 0);
-  const sent = mailsWith(actor, from, 8).filter((line) => line.from === 'player');
+  const sent = spokenWith(actor, from, 8).filter((line) => line.from === 'player');
   if (!sent.length) return;
   const { verdict, mail: answer } = await brain.json({
     task: 'deals.review',
@@ -256,18 +263,7 @@ async function review(payload: { id: Id; obligationId: Id }, at: Ms): Promise<vo
   });
   if (verdict === 'accepted')
     meetObligation(agreement.id, duty.id, `${actor.name} accepted: ${duty.text}`, { at });
-  else if (verdict === 'rejected' && answer?.trim())
-    deliverEmail({
-      from: {
-        name: agreement.counterpartyName,
-        email: agreement.counterpartyEmail ?? 'notices@docusign.net'
-      },
-      actorId: actor.id,
-      subject: agreement.title,
-      text: answer.trim(),
-      provenance: 'simulated',
-      at
-    });
+  else if (verdict === 'rejected' && answer?.trim()) say(actor, agreement, answer.trim(), at);
 }
 
 /* ------------------------------------------------ promises that go on --------------------------------------------- */

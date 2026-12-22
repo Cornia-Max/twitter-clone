@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { basename, useTextFile, vfs } from '@/kernel/vfs';
+import { useTextFile, vfs } from '@/kernel/vfs';
 import { bytes } from '@/ui/format';
-import { AudioPlayer, Media, useMediaUrl, vfsUrl } from '@/ui/media';
+import { AudioPlayer, Media, vfsUrl } from '@/ui/media';
 import { mimeOf } from '@/ui/mime';
 import { Empty } from '../../shared/kit';
 import { isText } from '../ops';
+import { Pdf } from './pdf';
 import type { VStat } from '@/kernel/vfs';
 import type { FileRef } from '../ops';
 
@@ -28,11 +29,6 @@ function Text({ volume, path }: FileRef): React.JSX.Element | null {
       )}
     </div>
   );
-}
-
-function Pdf({ volume, path }: FileRef): React.JSX.Element | null {
-  const url = useMediaUrl(vfsUrl(volume, path));
-  return url ? <iframe title={basename(path)} src={url} className='h-full w-full border-0 bg-white' /> : null;
 }
 
 /** The content of a file, filling its parent. Undefined `stat` while loading. */

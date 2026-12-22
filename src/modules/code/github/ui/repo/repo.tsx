@@ -320,6 +320,12 @@ export function RepoScreen({
               )}
             </div>
           )}
+          {view ? null : (
+            <span
+              hidden
+              data-page-title={`GitHub - ${repo.fullName}${repo.description ? `: ${repo.description}` : ''}`}
+            />
+          )}
           <View view={view} rest={parts} query={query} />
         </>
       )}

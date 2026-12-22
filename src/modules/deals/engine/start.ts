@@ -9,6 +9,7 @@ import { onDraft } from './draft';
 import { startEnvelopes } from './envelopes';
 import { openNvidia } from './nvidia';
 import { startOutgoing } from './outgoing';
+import { partners, startPartners } from './partners';
 import { startPerforming } from './perform';
 import { contractPowers } from './powers';
 import { startWatching } from './watch';
@@ -27,7 +28,7 @@ const brief = (): string | null => {
 };
 
 export function startDeals(): Unsubscribe[] {
-  provide('deals', { contractAbility });
+  provide('deals', { contractAbility, partners });
   contributeBrief('deals', brief);
   redeemGrants();
   return [
@@ -35,6 +36,7 @@ export function startDeals(): Unsubscribe[] {
     openNvidia(),
     onDraft(),
     ...startEnvelopes(),
+    ...startPartners(),
     ...startClaims(),
     ...startPerforming(),
     ...startWatching(),

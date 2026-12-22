@@ -6,8 +6,10 @@ import { MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { openApp, openUrl, toast } from '@/os/api';
 import { copyText } from '@/os/share-sheet';
 import { useLongPress } from '@/ui/gestures';
+import { hasPayCards, PayCards } from '@/ui/pay';
 import { Media } from '@/ui/media';
 import { Overlay } from '@/os/surface';
+import { SimulatedEmergency } from '@/ui/real-help';
 import { SimMark } from '@/ui/sim-mark';
 import { Popover } from '@/ui/popover';
 import { EmojiPicker } from '@/ui/emoji-picker';
@@ -468,14 +470,17 @@ export function Conversation({
             )}
           </div>
         ) : (
-          <Composer
-            placeholder={rcs ? 'RCS message' : 'Text message'}
-            value={draft}
-            onChange={setDraft}
-            onSend={(text, item) => sendText(thread.address, text, item)}
-            onLater={(text, at, item) => sendLater(thread.address, text, at, item)}
-            autoFocus={matchMedia('(pointer: fine)').matches}
-          />
+          <>
+            {kind === 'emergency' && <SimulatedEmergency what='texts' className='px-3 pb-2' />}
+            <Composer
+              placeholder={rcs ? 'RCS message' : 'Text message'}
+              value={draft}
+              onChange={setDraft}
+              onSend={(text, item) => sendText(thread.address, text, item)}
+              onLater={(text, at, item) => sendLater(thread.address, text, at, item)}
+              autoFocus={matchMedia('(pointer: fine)').matches}
+            />
+          </>
         )}
       </div>
 
@@ -738,6 +743,14 @@ function Bubble({
               )
             )}
           </div>
+        )}
+        {hasPayCards(message.body, mine ? undefined : message.actorId) && (
+          <PayCards
+            text={message.body}
+            authorId={mine ? undefined : message.actorId}
+            look='sms'
+            place={{ app: 'sms', ref: message.thread }}
+          />
         )}
         {!!emojis.length && (
           <span

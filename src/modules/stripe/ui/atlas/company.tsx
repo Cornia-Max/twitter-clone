@@ -6,15 +6,7 @@ import { companies } from '@/world/company';
 import { usd } from '@/world/money';
 import { openUrl } from '@/os/api';
 import { fileElection } from '../../registry/filings';
-import {
-  bylaws,
-  certificate,
-  einLetter,
-  electionForm,
-  filedCertificate,
-  stockAgreement,
-  taxReceipt
-} from '../../registry/documents';
+import { documentsOf } from '../../registry/papers';
 import { useMerchant } from '../../engine/state';
 import { registry } from '../../registry/state';
 import { owedOn } from '../../registry/taxes';
@@ -24,7 +16,7 @@ import { Banner, Details, Empty, MoreMenu, Panel } from '../kit/layout';
 import { useNav } from '../kit/nav';
 import { ChangeDialog } from './change-dialog';
 import type { Company } from '@/contracts/company';
-import type { CompanyPapers, Filing, FranchiseTax } from '../../registry/state';
+import type { CompanyPapers, Filing } from '../../registry/state';
 import type { Tone } from '../kit/controls';
 
 const STATUS: Record<Company['status'], [string, Tone]> = {
@@ -137,49 +129,6 @@ const Timeline = ({ stages }: { stages: Stage[] }): React.JSX.Element => (
     ))}
   </ol>
 );
-
-const FILED: Record<'amendment' | 'dissolution', string> = {
-  amendment: 'Certificate of Amendment',
-  dissolution: 'Certificate of Dissolution'
-};
-
-function documentsOf(
-  company: Company,
-  papers: CompanyPapers,
-  filings: Filing[],
-  taxes: FranchiseTax[]
-): { name: string; url: string; at: number }[] {
-  if (!company.incorporatedAt) return [];
-  const at = company.incorporatedAt;
-  const me = company.holders[0]?.name ?? '';
-  return [
-    ...(company.type === 'Sole Proprietorship' ? [] : [{ ...certificate(company, papers), at }]),
-    ...(papers.via === 'atlas' ? [{ ...bylaws(company, papers), at }] : []),
-    ...(papers.via === 'atlas' && company.type !== 'LLC' ? [{ ...stockAgreement(company), at }] : []),
-    ...(company.ein ? [{ ...einLetter(company, at), at }] : []),
-    ...(papers.election?.filedAt
-      ? [{ ...electionForm(company, me, papers.election.filedAt), at: papers.election.filedAt }]
-      : []),
-    ...filings.flatMap((f) =>
-      f.status === 'approved' && (f.kind === 'amendment' || f.kind === 'dissolution')
-        ? [
-            {
-              ...filedCertificate(
-                f,
-                company,
-                FILED[f.kind],
-                f.kind === 'amendment'
-                  ? `The name of the entity is changed to ${f.name}.`
-                  : `${company.legalName} is dissolved.`
-              ),
-              at: f.decidedAt ?? f.submittedAt
-            }
-          ]
-        : []
-    ),
-    ...taxes.filter((t) => t.status === 'paid').map((t) => ({ ...taxReceipt(t, company), at: t.paidAt! }))
-  ];
-}
 
 export default function CompanyPage({ id }: { id: string }): React.JSX.Element {
   const { go } = useNav();

@@ -13,7 +13,7 @@ import { PageHead } from '../kit/panel';
 import { cash, moment, rate } from '../labels';
 import { Access } from './access';
 import { Configure } from './configure';
-import { clearDraft, draft, maxCents, pick, timersOf } from './draft';
+import { chosenKey, clearDraft, draft, maxCents, pick, timersOf } from './draft';
 import { NotifyDialog } from './notify';
 import { Summary } from './summary';
 import type { Id } from '@/contracts/common';
@@ -52,6 +52,11 @@ export function Wizard({
   useEffect(() => {
     top.current?.scrollIntoView({ block: 'start' });
   }, [step]);
+  // On a phone the field that is wrong is a long way above the button.
+  useEffect(() => {
+    if (error)
+      top.current?.querySelector('[role=alert]')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [error]);
 
   const to = (id: Id, next: Step = step): string =>
     `/deploy/${encodeURIComponent(id)}${next === 'ssh' ? '?step=ssh' : ''}`;
@@ -126,7 +131,7 @@ export function Wizard({
       offer,
       name: d.name,
       os: offer.vm.osOptions.includes(d.os) ? d.os : offer.vm.osOptions[0],
-      sshKeyId: keys.find((k) => k.id === d.keyId)?.id,
+      sshKeyId: chosenKey(d, keys)?.id,
       startup: offer.vm.startupScripts ? d.script : '',
       volumeId: d.volumeId ?? undefined,
       timers: timersOf(d),

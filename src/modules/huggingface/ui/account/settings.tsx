@@ -418,7 +418,12 @@ function TokensTab(): React.JSX.Element | null {
 }
 
 function NewToken({ owner, onDone }: { owner: string; onDone: (token: string) => void }): React.JSX.Element {
-  const [role, setRole] = useState<AccessToken['role']>('fine-grained');
+  const { query } = useNav();
+  // The links of the Hub's own docs and tools name the type: /settings/tokens/new?tokenType=write
+  const [role, setRole] = useState<AccessToken['role']>(
+    () =>
+      ROLES.find(({ id }) => id.toLowerCase() === query.get('tokenType')?.toLowerCase())?.id ?? 'fine-grained'
+  );
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState<string[]>([]);
   const chosen = ROLES.find(({ id }) => id === role);

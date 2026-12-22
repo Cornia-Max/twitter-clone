@@ -37,6 +37,7 @@ function powers(actor: Actor): Power[] {
       id: 'hf_discuss',
       public: true,
       announces: true,
+      byHand: true,
       what: `open a public discussion on ${where}: a problem they ran into, a question, a complaint, credit that is missing. text: first line is the title, the rest the post`,
       allow: ({ text }) =>
         !text ? 'needs a text' : repo.discussionsOff ? 'discussions are switched off there' : true,
@@ -54,6 +55,7 @@ function powers(actor: Actor): Power[] {
     },
     {
       id: 'hf_like',
+      byHand: true,
       what: `like ${where}, publicly, under their own name`,
       run: () => {
         receiveLike(repo.key);
@@ -73,6 +75,7 @@ function powers(actor: Actor): Power[] {
   if (repo.readme !== undefined)
     out.push({
       id: 'hf_fix_card',
+      byHand: true,
       when: 'talk',
       what: `open a pull request that adds a paragraph to the README of ${repo.id}: a correction, a missing credit, a warning. text: the paragraph in Markdown`,
       allow: ({ text }) => (text ? true : 'needs the paragraph'),

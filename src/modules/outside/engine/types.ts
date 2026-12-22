@@ -31,6 +31,8 @@ export interface Trip extends TravelOption {
   arriveAt: Ms;
   /** On the way back to where the journey began. */
   turnedBack?: boolean;
+  /** Somebody else drives and decides: 'Police car', 'Ambulance'. */
+  takenBy?: string;
 }
 
 /** An appointment as this module keeps it. */
@@ -41,6 +43,8 @@ export interface Appointment extends Visit {
   /** What came of it. */
   summary?: string;
   endedAt?: Ms;
+  /** When somebody who came to the player got there. */
+  cameAt?: Ms;
 }
 
 export interface ScenePerson {
@@ -85,6 +89,10 @@ export interface Scene {
   /** On the move: in a train, a queue, on a pavement. */
   passing?: boolean;
   byVideo?: boolean;
+  /** Somebody came to the player's home. Shut: they are outside and can only be heard. */
+  door?: 'shut' | 'open';
+  /** Visits of people who walked in on this scene. */
+  joined?: Id[];
   startedAt: Ms;
   status: 'opening' | 'live' | 'over';
   /** Why the opening failed; the player can try again or leave. */
@@ -105,7 +113,7 @@ export interface Scene {
   turns: number;
   conduct: Conduct;
   /** Set when it is over. */
-  end?: { how: 'over' | 'left' | 'thrown_out' | 'faded'; why: string; summary: string };
+  end?: { how: 'over' | 'left' | 'thrown_out' | 'faded' | 'taken'; why: string; summary: string };
 }
 
 /** Someone who turns to the player without being asked. */

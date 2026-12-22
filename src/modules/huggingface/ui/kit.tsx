@@ -595,7 +595,7 @@ export function Offline({
     return () => clearInterval(timer);
   }, []);
   return (
-    <div className='mx-auto max-w-md py-16 text-center'>
+    <div data-unreachable className='mx-auto max-w-md py-16 text-center'>
       <p className='text-lg font-semibold'>The real Hub cannot be reached</p>
       <p className='mt-1 text-gray-500'>{`huggingface.co is not answering right now, and ${what} has not been opened before. Your own repositories still work.`}</p>
       <Btn className='mt-4' onClick={reload}>

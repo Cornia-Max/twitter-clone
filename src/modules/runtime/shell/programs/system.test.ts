@@ -26,6 +26,7 @@ describe('sudo', () => {
     expect(
       (await $('timeout 5 true; echo $?; env X=1 echo a; nohup true; echo b | xargs -I{} echo {}{}')).out
     ).toBe('0\na\nbb\n');
-    expect((await $('sudo -u nobody true')).status).toBe(1);
+    expect((await $('sudo -u nobody true')).status).toBe(0);
+    expect((await $('sudo -u ghost true')).status).toBe(1);
   });
 });

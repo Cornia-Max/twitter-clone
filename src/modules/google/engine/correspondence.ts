@@ -12,6 +12,7 @@ import { actorCard, converse, getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { mail, mailHandlerFor } from '@/world/comms';
 import { askDesk, carryOut, deskFor } from '@/world/desks';
+import { noticeWallets, openPayRoom } from '@/world/pay';
 import { getPlayer, playerName } from '@/world/player';
 import { nameOf, sameMailbox, showAddress, departmentOf, domainOf } from './addresses';
 import { change } from './actions';
@@ -31,7 +32,7 @@ declare module '@/kernel/scheduler' {
     /** The mail servers' part: find out where each address leads. */
     'gmail.deliver': { mailId: Id; addresses: string[]; attempt: number };
     /** Somebody reads the player's mail and decides what to do about it. */
-    'gmail.read': { mailId: Id; address: string; actorId?: Id };
+    'gmail.read': { mailId: Id; address: string; actorId?: Id; happened?: string };
     /** Many strangers at once are judged in one go. */
     'gmail.readMany': { mailId: Id; readers: { address: string; actorId: Id }[] };
     'gmail.reply': {
@@ -71,6 +72,12 @@ function onSent(sent: Email): void {
       ({ id }) => id === sent.id
     );
   const item = { ...sent, accountId };
+  noticeWallets(item.text, {
+    where: `Email to ${recipientsOf(item).map(nameOf).slice(0, 3).join(', ')}`,
+    public: false,
+    actorIds: mail.get().items.flatMap((m) => (m.threadId === item.threadId && m.actorId ? [m.actorId] : [])),
+    place: { app: 'email', ref: item.threadId }
+  });
   const open: string[] = [];
   for (const { email } of recipientsOf(item)) {
     const claimed = mailHandlerFor(email);
@@ -344,9 +351,23 @@ const pestering = (item: Email, address: string): boolean => {
   );
 };
 
-onTask('gmail.read', async ({ mailId, address, actorId }, task) => {
+/** What happened to money that was talked about by mail: they may write again, in the same conversation. */
+openPayRoom('email', ({ actorId, ref, happened }) => {
+  const thread = mail.get().items.filter((m) => m.threadId === ref);
+  const theirs = thread.findLast((m) => m.actorId === actorId)?.from.email;
+  const last = thread.findLast(isSent) ?? thread.at(-1);
+  const address = theirs ?? last?.to[0]?.email;
+  if (last && address)
+    schedule(
+      'gmail.read',
+      { mailId: last.id, address, actorId, happened },
+      { in: 5 * SECOND, key: `read:${ref}:${address.toLowerCase()}` }
+    );
+});
+
+onTask('gmail.read', async ({ mailId, address, actorId, happened }, task) => {
   const item = getMail(mailId);
-  if (!item || clock.now() - item.at > GIVE_UP || pestering(item, address)) return;
+  if (!item || (!happened && (clock.now() - item.at > GIVE_UP || pestering(item, address)))) return;
   if (!brainAvailable('react')) return { retryIn: MINUTE };
   const desk = actorId ? undefined : deskFor(address);
   const actor = actorId ? getActor(actorId) : undefined;
@@ -354,7 +375,7 @@ onTask('gmail.read', async ({ mailId, address, actorId }, task) => {
   acknowledge(item, address, desk?.org ?? actor!.name, actor);
   try {
     const transcript = await transcriptFor(item, address, actorId);
-    const situation = situationFor(item, address, actor);
+    const situation = [situationFor(item, address, actor), happened].filter(Boolean).join('\n');
     if (desk) {
       const answer = await askDesk(desk, { channel: 'email', transcript, situation });
       planReply({
@@ -372,7 +393,14 @@ onTask('gmail.read', async ({ mailId, address, actorId }, task) => {
       return;
     }
     const theirJob = actor!.kind === 'org' && !!departmentOf(address);
-    const answer = await converse({ actorId: actor!.id, channel: 'email', transcript, situation, theirJob });
+    const answer = await converse({
+      actorId: actor!.id,
+      channel: 'email',
+      transcript,
+      situation,
+      theirJob,
+      place: { app: 'email', ref: item.threadId }
+    });
     planReply({
       item,
       readAt: task.at,
@@ -483,7 +511,8 @@ function acknowledge(item: Email, address: string, org: string, actor?: Actor): 
   const department = departmentOf(address);
   const key = `${item.threadId}:${domainOf(address)}`;
   if (!department?.tickets || gmail.get().acknowledged[key]) return;
-  if (actor && (actor.kind !== 'org' || actor.reach < 1000)) return;
+  // A tiny invented firm has no ticket system. How many follow a real one on X says nothing about that.
+  if (actor && (actor.kind !== 'org' || (actor.reach < 1000 && !actor.real))) return;
   // Not every company runs a ticket system, but the same one always does.
   if (hash(`tickets:${domainOf(address)}`) % 10 >= 7) return;
   gmail.set((s) => void (s.acknowledged[key] = clock.now()));

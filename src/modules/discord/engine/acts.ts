@@ -1,7 +1,9 @@
+import { clock, SECOND } from '@/kernel/clock';
 import { schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { currentCompany } from '@/world/company';
+import { startJob } from '@/world/hands';
 import { employeeOf } from './people';
 import { lineText } from './prompt';
 import { channelOf, messagesIn, myId, serverOf } from './state';
@@ -30,7 +32,7 @@ export function dmAbilities(actorId: UserId, channelId: Id): Ability[] {
   if (employee && tryService('workforce'))
     abilities.push({
       id: 'accept_work',
-      what: 'take on a concrete piece of work the player just asked for, as part of your job. Only when you agree to it in your answer, and not for questions you can answer right here. text: "Title: what exactly you will deliver".',
+      what: 'take on a larger piece of work for the coming hours or days that ends in a document or a result to discuss (a plan, a design, a campaign, a study), as part of your job. What can be done in one sitting at your computer goes through at_computer instead, and so does everything in a repo, file, page or program. Only when you agree to it in your answer, and not for questions you can answer right here. text: "Title: what exactly you will deliver".',
       allow: ({ text }) => (text && text.length > 8 ? true : 'say what the work is'),
       run: ({ text = '' }) => {
         const [title, ...rest] = text.split(':');
@@ -66,8 +68,14 @@ export async function runPlannedAct(channelId: Id, item: Extract<Planned, { type
         detail: String(args.detail),
         skill: args.skill ? String(args.skill) : undefined
       });
-  } else if (act === 'deed')
-    schedule('actor.act', { actorId, powerId: 'own_idea', args: { text } }, { in: 0 });
+  } else if (act === 'hands')
+    startJob({
+      actorId,
+      goal: String(args.goal),
+      place: { app: 'discord', ref: channelId },
+      at: clock.now() + 3 * SECOND
+    });
+  else if (act === 'deed') schedule('actor.act', { actorId, powerId: 'own_idea', args: { text } }, { in: 0 });
   else {
     const ability = dmAbilities(actorId, channelId).find(({ id }) => id === act);
     const amount = typeof args.amount === 'number' ? args.amount : undefined;

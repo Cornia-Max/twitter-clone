@@ -15,6 +15,8 @@ import type { Tty } from './tty/tty';
 export interface InteractOptions {
   cwd?: string;
   env?: Record<string, string>;
+  /** Who it runs as, when not the one that logged in. */
+  user?: string;
   /** Job this shell lives in: the window, ssh, or the shell it was started from. When it dies, the shell does. */
   parent: Job;
   /** Reads .profile instead of only .bashrc. */
@@ -92,7 +94,7 @@ export function expandHistory(line: string, history: string[]): string | null {
 /** Interactive bash on a terminal, until `exit`, Ctrl-D or the death of `parent`. Resolves with its exit status. */
 export async function interact(host: Host, tty: Tty, options: InteractOptions): Promise<number> {
   const { parent } = options;
-  const sh = new Shell(host, { cwd: options.cwd ?? host.home, tty, interactive: true, env: options.env });
+  const sh = new Shell(host, { cwd: options.cwd ?? host.home, tty, interactive: true, env: options.env, user: options.user });
   sh.login = Boolean(options.login);
   options.onShell?.(sh);
   const entry = host.addProcess({

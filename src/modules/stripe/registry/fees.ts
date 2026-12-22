@@ -1,5 +1,5 @@
 import { addBusinessDays, fromEastern, isBusinessDay, toEastern } from '../engine/business-days';
-import { DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import type { Cents, Ms } from '@/contracts/common';
 import type { Company } from '@/contracts/company';
@@ -23,7 +23,8 @@ export const baseFee = (kind: FilingKind, type: Company['type']): Cents =>
 export const CERTIFIED_COPY: Cents = 5_000;
 export const GOOD_STANDING: Cents = 5_000;
 
-export function speedFee(speed: Speed, kind: FilingKind): Cents {
+export function speedFee(speed: Speed | 'online', kind: FilingKind): Cents {
+  if (speed === 'online') return 0;
   const double = kind === 'amendment' || kind === 'dissolution';
   return {
     standard: 0,
@@ -44,6 +45,12 @@ export const SPEEDS: Record<Speed, { label: string; note: string }> = {
   two_hour: { label: '2-hour service', note: 'Must be received by 7:00 PM ET.' },
   one_hour: { label: '1-hour service', note: 'Must be received by 9:00 PM ET.' }
 };
+
+/** Filed through an app that the register answers by machine, as several states do. Not offered at the counter. */
+export const ONLINE = { label: 'Online, automatic review', note: 'Decided within seconds, day and night.' };
+export const ONLINE_MS: Ms = 6 * SECOND;
+export const speedLabel = (speed: Speed | 'online'): string =>
+  speed === 'online' ? ONLINE.label : SPEEDS[speed].label;
 
 const CUTOFF: Record<Speed, Ms> = {
   standard: 16.5 * HOUR,
@@ -67,7 +74,8 @@ export function receivedAt(submittedAt: Ms, speed: Speed): Ms {
 }
 
 /** When the clerk decides. Same answer for the same filing, however often it is asked. */
-export function decisionAt(submittedAt: Ms, speed: Speed, seed: string): Ms {
+export function decisionAt(submittedAt: Ms, speed: Speed | 'online', seed: string): Ms {
+  if (speed === 'online') return submittedAt + ONLINE_MS;
   const r = rng(`filing:${seed}`);
   const received = receivedAt(submittedAt, speed);
   const day = Math.floor(received / DAY) * DAY;

@@ -8,6 +8,7 @@ import { bytes } from '@/ui/format';
 import { HtmlFrame } from '@/ui/html-frame';
 import { Media, parseVfsUrl } from '@/ui/media';
 import { extensionOf } from '@/ui/mime';
+import { PayCards } from '@/ui/pay';
 import { freePath, PHONE } from '@/ui/phone-files';
 import { cleanHtml, splitHtml, splitText } from '../engine/quote';
 import { HOVER, IconButton, LINK, QUIET, snack } from './shared';
@@ -103,6 +104,13 @@ export function MailBody({
   return (
     <div className='font-roboto'>
       {show(body)}
+      <PayCards
+        text={item.html ? item.text : body}
+        authorId={item.provenance === 'player' ? undefined : item.actorId}
+        look='gmail'
+        place={{ app: 'email', ref: item.threadId }}
+        className='mt-4'
+      />
       {quote && (
         <>
           <button

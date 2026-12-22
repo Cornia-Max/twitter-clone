@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
+import { WalletMinimal } from 'lucide-react';
 import { clock } from '@/kernel/clock';
 import { openUrl } from '@/os/api';
 import { EmojiPicker } from '@/ui/emoji-picker';
 import { fullDate, timeOfDay } from '@/ui/format';
 import { pickFiles } from '@/ui/file-picker';
+import { hasPayCards, openShareWallet, PayCards, realNumberIn } from '@/ui/pay';
 import { useActor } from '@/world/actors';
 import {
   acceptRequest,
@@ -305,6 +307,7 @@ function Bubble({
   }, [message.reactions]);
   const react = (emoji: string): void => reactToMessage(message.id, emoji, meId);
   const picture = !!message.media?.length;
+  const theirs = from && (from.actorId ?? from.id);
 
   return (
     <div className={cn(follows ? 'mt-0.5' : 'mt-3')}>
@@ -354,6 +357,15 @@ function Bubble({
             >
               <MessageText text={message.text} mine={mine} />
             </button>
+          )}
+          {hasPayCards(message.text, mine ? undefined : theirs) && (
+            <PayCards
+              text={message.text}
+              authorId={mine ? undefined : theirs}
+              look='x'
+              place={{ app: 'x_dm', ref: message.conversationId }}
+              className='mt-1 w-[330px] max-w-full'
+            />
           )}
           {reactions.length > 0 && (
             <div className={cn('relative z-1 -mt-1.5 flex gap-1', mine ? 'mr-2' : 'ml-2')}>
@@ -495,6 +507,8 @@ function Writer({
 
   const go = (): void => {
     if (!ready) return;
+    const real = realNumberIn(text);
+    if (real) return toast(real);
     const what = [text, media.length ? media : undefined, post] as const;
     setText('');
     setMedia([]);
@@ -550,6 +564,16 @@ function Writer({
         </IconButton>
         <IconButton label='Add a GIF' onClick={() => setGifs(true)}>
           <Icon name='gif' />
+        </IconButton>
+        <IconButton
+          label='Share wallet'
+          onClick={() =>
+            void openShareWallet({ audience: 'Only the people in this chat will see it' }).then(
+              (url) => url && setText((now) => (now.trim() ? `${now.trimEnd()} ${url}` : url))
+            )
+          }
+        >
+          <WalletMinimal className='size-5' strokeWidth={1.9} />
         </IconButton>
         <textarea
           ref={field}

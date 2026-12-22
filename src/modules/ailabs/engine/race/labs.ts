@@ -61,7 +61,7 @@ export const LABS: LabEntry[] = [
   }),
   lab('nvidia', 'nvidia', 'NVIDIA', 'nvidia.com', 'nvidia', 0.4, { xHandle: 'nvidia' }),
   lab('zai', 'z.ai', 'Z.ai', 'z.ai', 'z-ai', 0.45, { xHandle: 'Zai_org', chatHost: 'chat.z.ai' }),
-  lab('minimax', 'minimax.io', 'MiniMax', 'minimax.io', 'minimax', 0.35, { xHandle: 'MiniMax_AI' }),
+  lab('minimax', 'minimax.io', 'MiniMax', 'minimax.io', 'minimax', 0.35, { xHandle: 'MiniMax__AI' }),
   lab(
     'thinky',
     'thinkingmachines.ai',

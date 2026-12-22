@@ -1,10 +1,11 @@
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { chaos } from '@/kernel/rng';
 import { mirror } from '@/mirror';
-import { freshnessOf } from '@/mirror/store';
-import { cleanHandle, findAccount, localAccount, realAccountId, saveProfile } from './accounts';
+import { askAtOnce, freshnessOf } from '@/mirror/store';
+import { cleanHandle, findAccount, isShell, localAccount, realAccountId, saveProfile } from './accounts';
 import { CATALOGUE, listed } from './catalogue';
-import { importPosts, postsBy } from './posts';
+import { replace } from './counts';
+import { countReaders, importPosts, postsBy } from './posts';
 import { accounts, life, myId, posts, relationsOf, setBusy, setTrouble, xInFront } from './state';
 import { startTimeline } from './timeline';
 import type { Ms } from '@/contracts/common';
@@ -16,6 +17,7 @@ const RETRY_MISSING = 15 * MINUTE;
 /** Handles whose source did not answer, and when. Not the same as an account that does not exist. */
 const unreached = new Map<string, Ms>();
 const inFlight = new Map<string, Promise<StoredAccount | null>>();
+const profileKey = (handle: string): string => `x/profile?handle=${handle}`;
 
 let failures = 0;
 let pausedUntil: Ms = 0;
@@ -43,6 +45,23 @@ export function lookup(handle: string, maxAge = FRESH): Promise<StoredAccount | 
   return work;
 }
 
+/**
+ * For a username the player typed: the account, or in words why it is not here. Asks again at once where a lookup by
+ * itself would wait a while.
+ */
+export async function findOnX(handle: string): Promise<{ account?: StoredAccount; why: string }> {
+  const wanted = cleanHandle(handle);
+  unreached.delete(wanted);
+  askAtOnce(profileKey(wanted));
+  const account = (await lookup(wanted)) ?? undefined;
+  return {
+    account,
+    why: unreached.has(wanted)
+      ? `X isn’t answering right now, so @${handle} can’t be looked up. Try again in a moment.`
+      : `@${handle} doesn’t exist on X.`
+  };
+}
+
 async function fetchProfile(handle: string): Promise<StoredAccount | null> {
   const profile = await mirror.xProfile(handle);
   if (!profile) {
@@ -52,7 +71,7 @@ async function fetchProfile(handle: string): Promise<StoredAccount | null> {
       setTrouble('feed', 'Real posts can’t be reached right now.');
     }
     // "No such account" needs an actual answer, and even that is wrong now and then about accounts known to exist.
-    if (freshnessOf(`x/profile?handle=${handle}`) === 'fresh' && !listed(handle))
+    if (freshnessOf(profileKey(handle)) === 'fresh' && !listed(handle))
       life.set((s) => void (s.missing[handle] = clock.now()));
     else unreached.set(handle, clock.now());
     return null;
@@ -66,6 +85,8 @@ async function fetchProfile(handle: string): Promise<StoredAccount | null> {
   const newest = postsBy(account.id).find(({ provenance }) => provenance === 'mirrored')?.createdAt ?? 0;
   importPosts([...(profile.highlights ?? []), ...profile.latest]);
   startTimeline(account.id, profile.older, newest);
+  countReaders(account);
+  if (isShell(profile)) void replace(handle);
   return account;
 }
 

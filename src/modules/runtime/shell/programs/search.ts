@@ -578,7 +578,7 @@ export const find: Program = async (p) => {
         acts = true;
         return (s, shown) => (
           p.line(
-            `${String(Math.ceil(s.size / 4096) * 4).padStart(9)} ${modeString(s.mode, s.type)}   1 ${s.owner} ${s.owner} ${String(s.size).padStart(8)} ${stamp(p.host, '%b %e %H:%M', s.mtime)} ${shown}`
+            `${String(Math.ceil(s.size / 4096) * 4).padStart(9)} ${modeString(s.mode, s.type)}   1 ${s.owner} ${s.group} ${String(s.size).padStart(8)} ${stamp(p.host, '%b %e %H:%M', s.mtime)} ${shown}`
           ),
           true
         );
@@ -602,7 +602,7 @@ export const find: Program = async (p) => {
                   '%m': (s.mode & 0o7777).toString(8),
                   '%M': modeString(s.mode, s.type),
                   '%u': s.owner,
-                  '%g': s.owner,
+                  '%g': s.group,
                   '%d': String(depth),
                   '%y': { file: 'f', dir: 'd', link: 'l', char: 'c', block: 'b' }[s.type],
                   '%t': stamp(p.host, '%a %b %e %H:%M:%S.%N %Y', s.mtime),

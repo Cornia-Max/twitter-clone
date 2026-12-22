@@ -329,6 +329,8 @@ export function positionAt(trip: Pick<Trip, 'legs' | 'departAt' | 'from' | 'to'>
 
 /** The way back, from wherever they are now. A string says why it is not possible at this moment. */
 export function turnBack(trip: Trip, now: Ms): TravelOption | string {
+  if (trip.takenBy)
+    return `You are in the back of the ${trip.takenBy.toLowerCase()}. It does not stop for you.`;
   if (trip.turnedBack) return 'You are already on your way back.';
   const { at, leg, legIndex, share, arrived } = positionAt(trip, now);
   if (arrived) return 'You have already arrived.';
@@ -381,5 +383,5 @@ export function turnBack(trip: Trip, now: Ms): TravelOption | string {
 /** Walkers can stop anywhere, cab passengers can get out. Everybody else has to wait for the next stop. */
 export const canStopHere = (trip: Trip, now: Ms): boolean => {
   const { leg, arrived } = positionAt(trip, now);
-  return !arrived && (leg.kind === 'walk' || leg.kind === 'run' || leg.kind === 'cab');
+  return !arrived && !trip.takenBy && (leg.kind === 'walk' || leg.kind === 'run' || leg.kind === 'cab');
 };

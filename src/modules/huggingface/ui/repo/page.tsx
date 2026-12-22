@@ -284,7 +284,14 @@ function Title({ repo, small }: { repo: RepoView; small?: boolean }): React.JSX.
 
 function RepoHeader({ repo, tab }: { repo: RepoView; tab: string }): React.JSX.Element {
   return (
-    <header className='border-b border-gray-100 bg-linear-to-t from-gray-50 to-white pt-6 @2xl:pt-9 dark:border-gray-800/70 dark:from-gray-900/50 dark:to-[#0b0f19]'>
+    <header
+      data-page-title={
+        tab === 'card'
+          ? `${repo.id} · ${repo.type === 'dataset' ? 'Datasets at ' : ''}Hugging Face`
+          : undefined
+      }
+      className='border-b border-gray-100 bg-linear-to-t from-gray-50 to-white pt-6 @2xl:pt-9 dark:border-gray-800/70 dark:from-gray-900/50 dark:to-[#0b0f19]'
+    >
       <div className={wrap}>
         <h1 className='mb-3 flex flex-wrap items-center gap-y-1.5 text-lg @3xl:text-xl'>
           {repo.type === 'dataset' && (
@@ -303,7 +310,7 @@ function RepoHeader({ repo, tab }: { repo: RepoView; tab: string }): React.JSX.E
           {(repo.type === 'model' || tab !== 'card') && (
             <div className='relative mb-1.5 flex flex-wrap gap-1.5 @5xl:mb-0'>
               <MoreMenu repo={repo} />
-              {repo.type === 'model' && <DeployMenu />}
+              {repo.type === 'model' && <DeployMenu repo={repo} />}
               <UseMenu repo={repo} />
             </div>
           )}

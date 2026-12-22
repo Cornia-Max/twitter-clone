@@ -107,7 +107,9 @@ export function SearchBar({
     setQuery('');
     onPick(place);
   };
-  const upcoming = visits().filter(({ status, byVideo }) => status === 'open' && !byVideo);
+  const upcoming = visits().filter(
+    ({ status, byVideo, arrival }) => status === 'open' && !byVideo && !arrival
+  );
   const now = clock.now();
 
   return (

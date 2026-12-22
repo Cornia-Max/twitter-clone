@@ -2,7 +2,7 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { Camera, ExternalLink, Pencil } from 'lucide-react';
 import { mirror, useMirror } from '@/mirror';
-import { openUrl, toast } from '@/os/api';
+import { openApp, openUrl, toast } from '@/os/api';
 import { pickFile } from '@/ui/file-picker';
 import { plural } from '@/ui/format';
 import { useMediaUrl } from '@/ui/media';
@@ -465,9 +465,9 @@ export function CompanySetup(): React.JSX.Element {
         <SubBar title='Create a Company Page' />
         <Empty
           title='You have no company yet'
-          text='A page belongs to a registered company. Stripe Atlas founds one in a few minutes.'
+          text='A page belongs to a registered company. The Company app founds one in a minute.'
         >
-          <Button onClick={() => openUrl('https://stripe.com/atlas')}>Start a company</Button>
+          <Button onClick={() => openApp('company')}>Start a company</Button>
         </Empty>
       </div>
     );

@@ -11,6 +11,7 @@ import { CardLabel, day } from '../kit/format';
 import { NavProvider, parsePath } from '../kit/nav';
 import { PoweredBy } from './order-summary';
 import { PaymentForm } from './payment-form';
+import { isTheirs, TheirInvoice } from './theirs';
 import type { SurfaceProps } from '@/contracts/module';
 import type { Invoice } from '../../engine/types';
 
@@ -275,9 +276,10 @@ function Page({ slug }: { slug: string }): React.JSX.Element {
 }
 
 export default function HostedInvoice(props: SurfaceProps): React.JSX.Element {
+  const slug = parsePath(props.path).parts.at(-1) ?? '';
   return (
     <NavProvider surface={props}>
-      <Page slug={parsePath(props.path).parts.at(-1) ?? ''} />
+      {isTheirs(slug) ? <TheirInvoice slug={slug} /> : <Page slug={slug} />}
     </NavProvider>
   );
 }

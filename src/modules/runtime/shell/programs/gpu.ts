@@ -1,5 +1,6 @@
 import { clock } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
+import { busIds, gpuUuid } from '../host/gpu-id';
 import { workPid } from '../host/host';
 import { SIGNALS } from '../host/errors';
 import { Fatal, options } from '../host/proc';
@@ -34,17 +35,10 @@ function cards(p: Proc): Card {
     name: p.host.gpuName,
     telemetry,
     driver: /Driver Version: (\S+)/.exec(text)?.[1] ?? '580.95.05',
-    bus: [...text.matchAll(/([0-9A-F]{8}:[0-9A-F]{2}:[0-9A-F]{2}\.0)/g)].map((m) => m[1])
+    bus: busIds(text)
   };
 }
-const uuid = (card: Card, index: number): string => {
-  let seed = 7;
-  for (const ch of `${card.machine.id}:${index}`) seed = (Math.imul(seed, 31) + ch.charCodeAt(0)) >>> 0;
-  const hex = Array.from({ length: 32 }, () =>
-    ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 28).toString(16)
-  ).join('');
-  return `GPU-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-};
+const uuid = (card: Card, index: number): string => gpuUuid(card.machine, index);
 
 const QUERIES: Record<string, [heading: string, value: (card: Card, gpu: Gpu) => string]> = {
   index: ['index', (_, g) => String(g.index)],

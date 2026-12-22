@@ -38,6 +38,8 @@ export const outside = createSlice(
     bans: {} as Record<Id, Ban>,
     scene: null as Scene | null,
     encounter: null as Encounter | null,
+    /** Where somebody takes the player as soon as the scene is over. */
+    takenTo: null as { place: Place; by: string } | null,
     askedAt: 0 as Ms,
     past: [] as PastScene[],
     recent: [] as Place[]

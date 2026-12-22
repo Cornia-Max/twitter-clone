@@ -45,6 +45,7 @@ class ByteLevel(PostProcessor):
 
 class BertProcessing(PostProcessor):
     FIELDS = (('sep',), ('cls',))
+    RENAMED = {'cls_token': 'cls'}
 
     def setup(self):
         self.sep, self.cls = tuple(self.sep), tuple(self.cls)

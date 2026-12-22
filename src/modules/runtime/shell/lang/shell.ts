@@ -65,6 +65,8 @@ export interface ShellSetup {
   tty?: Tty | null;
   interactive?: boolean;
   env?: Record<string, string>;
+  /** Runs as this user instead of the one that logged in (sudo, su, services). */
+  user?: string;
   /** Asks when there is no tty (notebooks). */
   ask?: AskFunction;
   size?: { cols: number; rows: number };
@@ -116,6 +118,8 @@ export class Shell implements Scope {
   directories: string[] = [];
   askWithoutTty?: AskFunction;
   size: { cols: number; rows: number };
+  /** Who it runs as. The variables USER and SUDO_USER do not decide that. */
+  readonly user: string;
   private variables = new Map<string, Variable>();
   private locals: Map<string, Variable | undefined>[] = [];
   /** Functions being run, innermost first. */
@@ -130,6 +134,7 @@ export class Shell implements Scope {
     setup: ShellSetup
   ) {
     this.cwd = setup.cwd;
+    this.user = setup.user ?? host.user;
     this.tty = setup.tty ?? null;
     this.interactive = setup.interactive ?? false;
     this.askWithoutTty = setup.ask;
@@ -174,6 +179,7 @@ export class Shell implements Scope {
   fork(): Shell {
     const copy = new Shell(this.host, {
       cwd: this.cwd,
+      user: this.user,
       tty: this.tty,
       ask: this.askWithoutTty,
       size: this.size
@@ -212,8 +218,21 @@ export class Shell implements Scope {
   child(env = this.exported()): Shell {
     return new Shell(this.host, {
       cwd: this.cwd,
+      user: this.user,
       tty: this.tty,
       env,
+      ask: this.askWithoutTty,
+      size: this.size
+    });
+  }
+
+  /** The same place and environment for a command that runs as somebody else. */
+  as(user: string): Shell {
+    return new Shell(this.host, {
+      cwd: this.cwd,
+      user,
+      tty: this.tty,
+      env: this.exported(),
       ask: this.askWithoutTty,
       size: this.size
     });
@@ -348,16 +367,11 @@ export class Shell implements Scope {
       if (exported && typeof value === 'string') env[name] = value;
     return env;
   }
-  /** Who the shell runs as: root after `sudo -i`. */
-  get user(): string {
-    return this.get('SUDO_USER') ? (this.get('USER') ?? 'root') : this.host.user;
-  }
   get uid(): number {
-    return this.user === 'root' ? 0 : this.host.uid;
+    return this.host.accounts.user(this.user)?.uid ?? this.host.uid;
   }
   homeOf(user: string): string | null {
-    if (user === 'root') return '/root';
-    return user === this.host.user ? this.host.home : null;
+    return this.host.accounts.user(user)?.home ?? null;
   }
 
   /* ---------------------------------------------------- substitution ---------------------------------------------- */

@@ -21,6 +21,7 @@ const PARTS: (() => { default: ModuleDef })[] = [
   () => require('./code/module'),
   () => require('./bank/module'),
   () => require('./stripe/module'),
+  () => require('./company/module'),
   () => require('./shopping/module'),
   () => require('./people/module'),
   () => require('./deals/module'),
@@ -34,6 +35,8 @@ const PARTS: (() => { default: ModuleDef })[] = [
   () => require('./property/module'),
   () => require('./threats/module'),
   () => require('./agency/module'),
+  // After everybody it asks what is true, and before the phone that asks it who picks up.
+  () => require('./emergency/module'),
   () => require('./basics/module'),
   () => require('./device/module'),
   () => require('./settings/module')

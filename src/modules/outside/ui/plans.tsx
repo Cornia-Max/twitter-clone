@@ -129,7 +129,7 @@ export function Plans({
   outside.use((s) => s.visits);
   const past = outside.use((s) => s.past);
   const rides = receipts.use((s) => s.items);
-  const all = visits();
+  const all = visits().filter(({ arrival, status }) => !arrival || status === 'done' || status === 'missed');
   const open = all
     .filter(({ status }) => status === 'open' || status === 'here')
     .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));

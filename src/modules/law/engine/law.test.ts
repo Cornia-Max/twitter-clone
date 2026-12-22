@@ -427,6 +427,12 @@ describe('hearings', () => {
         return made;
       },
       cancel: () => undefined,
+      arrive: vi.fn(),
+      takeAlong: () => undefined,
+      around: vi.fn(),
+      find: () => Promise.resolve([]),
+      search: () => Promise.resolve([]),
+      drive: vi.fn(),
       visits: () => visits,
       whereabouts: () => ({
         place: {

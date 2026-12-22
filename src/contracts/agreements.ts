@@ -1,5 +1,6 @@
 import type { Ability, TranscriptLine } from './actors';
 import type { Cents, Id, Ms } from './common';
+import type { PartnersDesk } from './partners';
 
 /** How code can tell that a duty was done. */
 export type ObligationCheck =
@@ -108,6 +109,8 @@ export interface Agreement {
   noticeMs?: Ms;
   /** Neither side may talk about it. */
   confidential?: boolean;
+  /** Shaken on or agreed in messages, without a document: the same duties, but no envelope and no lawyers' letters. */
+  handshake?: boolean;
   /** Module that made the deal and reacts to `agreement.changed`. */
   owner: string;
   ref?: Id;
@@ -180,4 +183,5 @@ export interface DealsService {
     companyId?: Id;
     transcript: TranscriptLine[];
   }): Ability;
+  partners: PartnersDesk;
 }

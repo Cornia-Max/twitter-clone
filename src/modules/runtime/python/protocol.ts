@@ -31,6 +31,8 @@ export interface MachineInfo {
     kernel: string;
     arch: string;
     load: number[];
+    /** Bytes a model may take on the player's own device before it is only worked out, not computed. */
+    page_bytes: number;
   };
 }
 
@@ -42,7 +44,8 @@ export type RunRequest = Omit<PythonExecOptions, 'onOutput' | 'readLine'> & {
 export type ToWorker =
   | { type: 'boot'; bridge: BridgeKind }
   | { type: 'bind'; sid: string; now: number; zone: number; files: FileEntry[]; host: MachineInfo }
-  | { type: 'run'; id: number; now: number; request: RunRequest }
+  /** `room`: bytes left on each disk of the machine. */
+  | { type: 'run'; id: number; now: number; request: RunRequest; room: { at: string; free: number }[] }
   | {
       type: 'ask';
       id: number;
@@ -58,7 +61,8 @@ export type FromWorker =
   | { type: 'bound' }
   | { type: 'progress'; text: string }
   | { type: 'out'; outputs: PythonOutput[] }
-  | { type: 'done'; id: number; result: PythonResult & { fatal?: boolean } }
+  /** `heap`: bytes of the interpreter's memory, which never shrinks. */
+  | { type: 'done'; id: number; result: PythonResult & { fatal?: boolean }; heap?: number }
   | { type: 'answer'; id: number; value?: string }
   | { type: 'call'; id: number; name: string; payload: string }
   | { type: 'files'; entries: FileEntry[] }

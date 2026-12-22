@@ -857,7 +857,7 @@ function dress(k: Tailor): void {
       k.sleeve(side, rolled ? 0.62 : 0.95, 0.011, main, rolled ? 0 : 0.002);
       if (rolled) k.arm(side, 0.57, 0.66, (u) => k.armRadius(u) + 0.0165, main);
       else k.arm(side, 0.91, 1.02, (u) => k.armRadius(u) + 0.0085, main);
-      if (top === 'work' && outfit !== 'hi_vis') {
+      if (top === 'work' && outfit !== 'hi_vis' && outfit !== 'medic') {
         k.piece(
           () => side * 0.62 - 0.2,
           () => side * 0.62 + 0.2,
@@ -881,7 +881,7 @@ function dress(k: Tailor): void {
       }
     }
     if (rolled) bare(0.55);
-    if (outfit === 'uniform') {
+    if (outfit === 'uniform' || outfit === 'police') {
       const p = k.at(1.345, 0.62, 0.012);
       k.flesh.ball(
         0.017,
@@ -893,7 +893,7 @@ function dress(k: Tailor): void {
       );
       tie(0.008);
     }
-    if (outfit === 'hi_vis') vest(k);
+    if (outfit === 'hi_vis' || outfit === 'medic') vest(k);
     if (outfit === 'apron') apron(k);
     return;
   }

@@ -2,7 +2,7 @@ import { clock, MINUTE, SECOND } from '@/kernel/clock';
 import { chaos, clamp, rng } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { noteAbout, rememberActor, getActor } from '@/world/actors';
-import { accountById, accountOfActor, findAccount, meet, patchAccount } from './accounts';
+import { accountById, accountOfActor, audienceOf, findAccount, meet, patchAccount } from './accounts';
 import { poisson } from './impact';
 import { arrivalOf, followersAt, metricsAt, settleFollowers } from './metrics';
 import { tellPlayer } from './notify';
@@ -70,7 +70,7 @@ export function addReplies(input: {
     });
     reply.waves = [
       bystanderWave({
-        actor: known,
+        actor: { reach: audienceOf(known) },
         appeal: clamp(entry.appeal / 10, 0, 1),
         at,
         crowd: quote ? 0 : views,

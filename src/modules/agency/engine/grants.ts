@@ -283,9 +283,13 @@ function moneyPowers(actor: Actor): Power[] {
 
 export const askKey = (actorId: Id): string => `agency:ask:${actorId}`;
 
+/** Rails that tell people themselves, once the money has really arrived: src/world/pay. */
+export const toldOnArrival = (ref = ''): boolean => /^(payment|paypal|stripe-page):/.test(ref);
+export const cancelAsk = (actorId: Id): void => cancelTask(askKey(actorId));
+
 /** The player sent somebody money. */
 export function wasPaid(actor: Actor, cents: Cents): void {
-  cancelTask(askKey(actor.id));
+  cancelAsk(actor.id);
   noteAbout(actor.id, `${playerName()} sent you ${usd(cents)}.`, 6, 3);
   stir({ actorIds: [actor.id], about: `${playerName()} sent you ${usd(cents)}.`, within: DAY });
 }

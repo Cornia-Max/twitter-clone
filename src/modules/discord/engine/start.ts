@@ -8,6 +8,7 @@ import { bringEveryoneIn, startCompany } from './company';
 import { startDms } from './dm';
 import { communityServers } from './facts';
 import { startGrants } from './grants';
+import { startHandsRoom } from './hands';
 import { memberCount } from './servers';
 import { live, lockedOut, SERVICE, talk } from './state';
 import { chatter, startTalk } from './talk';
@@ -35,6 +36,7 @@ export function startDiscord(): Unsubscribe[] {
     ...startNitro(),
     ...startVoice(),
     ...startGrants(),
+    ...startHandsRoom(),
     bus.on('account.restricted', ({ service }) => {
       if (service === SERVICE && lockedOut()) leaveVoice();
     }),

@@ -8,6 +8,7 @@ import { worldBrief } from '@/world/brief';
 import { deliverEmail, mail, playerEmail } from '@/world/comms';
 import { recall } from '@/world/journal';
 import { usd } from '@/world/money';
+import { talkWith } from '@/world/partners';
 import { z } from 'zod';
 import { DEALS, meansOf, partyName, playerFacts, stateOf, writesFrom } from './parties';
 import { readTerms, scheduleOf, span, Terms } from './terms';
@@ -54,7 +55,7 @@ const line = ({ from, name, text }: TranscriptLine): string =>
 function possible(means: Means): string {
   const cards = means.skus.map(({ id, msrpUsd }) => `${id} ($${msrpUsd})`).join(', ');
   return [
-    `They can: payment (at most ${usd(means.capCents)} in all), credits at ${means.providers.join(', ')}, hardware (gpu ids: ${cards || 'none'}), x_post, introduction, exclusivity${means.host ? `, website (${means.host})` : ''}${means.theyHaveShares ? ', shares of their company' : ''}.`,
+    `They can: payment (at most ${usd(means.capCents)} in all), credits at ${means.providers.join(', ')}, hardware (gpu ids: ${cards || 'none'}), x_post, introduction, exclusivity${means.host ? `, website (${means.host})` : ''}${means.theyHaveShares ? ', shares of their company' : ''}${means.partners ? ", other (anything else they can really do themselves and the player will see happen: a discount for each other's customers, an evening together, a stand, staff for some hours, a paper written together)" : ''}.`,
     `The player can: payment, x_post, website, hub_repo, report, exclusivity, other${means.playerHasShares ? ', shares of the company' : ''}.`
   ].join('\n');
 }
@@ -82,6 +83,16 @@ export function mailsWith(actor: Actor, since: Ms = clock.now() - 60 * DAY, limi
       text: `${m.subject}\n${m.text.slice(0, 2000)}`,
       at: m.at
     }));
+}
+
+/** Everything the two of them said to each other lately, wherever it was said. */
+export function spokenWith(actor: Actor, since?: Ms, limit = 14): TranscriptLine[] {
+  const mails = mailsWith(actor, since, limit);
+  const talk = talkWith(actor.id);
+  if (!talk || (talk.channel === 'email' && mails.length)) return mails;
+  const now = clock.now();
+  const said = talk.said.filter(({ at }) => at <= now && at > (since ?? 0));
+  return [...mails, ...said].sort((a, b) => a.at - b.at).slice(-limit);
 }
 
 /** The whole document: the lawyer's text and, written by code, the terms that bind. */

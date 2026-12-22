@@ -10,6 +10,12 @@
    "_mirror/_progress.py",
    "_mirror/_sockets.py"
   ],
+  "grp": [
+   "grp.py"
+  ],
+  "pwd": [
+   "pwd.py"
+  ],
   "torch": [
    "torch/__init__.py",
    "torch/_abstract.py",
@@ -108,6 +114,7 @@
   "_stack": [
    "_stack/__init__.py",
    "_stack/bnb.py",
+   "_stack/chat.py",
    "_stack/hf_datasets.py",
    "_stack/hf_transformers.py",
    "_stack/hub.py",
@@ -115,10 +122,14 @@
    "_stack/operators.py",
    "_stack/processes.py",
    "_stack/summary_writer.py",
+   "_stack/terminal.py",
    "_stack/torch_extra.py",
    "_stack/unknown.py",
    "_stack/weights.py",
    "_stack/wheels.py"
+  ],
+  "gradio": [
+   "gradio/__init__.py"
   ],
   "psutil": [
    "psutil.py"

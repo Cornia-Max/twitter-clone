@@ -50,8 +50,14 @@ export function readMeta(html: string, url: string): Embed | null {
 
 async function embedFor(url: string): Promise<Embed | null> {
   const host = hostOf(url);
-  // Invites have their own card, drawn from the server itself.
-  if (!host || /^(discord\.gg|discord\.com)$/.test(host)) return null;
+  // Invites and ways to pay have their own card, drawn from this world. Nobody real is asked about them.
+  if (
+    !host ||
+    /^(discord\.gg|discord\.com|paypal\.me|buy\.stripe\.com|invoice\.stripe\.com|wallet\.google\.com)$/.test(
+      host
+    )
+  )
+    return null;
   const post = /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/(\w+)\/status\/([\w-]+)/.exec(url);
   if (post) {
     const own = tryService('social')?.post(post[2]);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addToHome,
+  addToMain,
   findSpot,
   firstLayout,
   joinOnHome,
@@ -32,6 +33,15 @@ describe('home layout', () => {
     expect(layout.pages).toHaveLength(3);
     expect(layout.pages[2]).toEqual([`n${PAGE_SIZE}`]);
     expect(addToHome(layout, 'n3')).toBe(layout);
+  });
+
+  it('finds room on the main page without moving anything', () => {
+    const layout = firstLayout(['d'], ids(10));
+    const added = addToMain(layout, 'company');
+    expect(findSpot(added, 'company')).toEqual({ area: 'page', page: 0, cell: 10 });
+    expect(removeFromHome(added, 'company')).toEqual(layout);
+    const full = { dock: [], pages: [[...ids(5, '').map(() => ''), ...ids(20)]] };
+    expect(findSpot(addToMain(full, 'company'), 'company')).toEqual({ area: 'page', page: 1, cell: 0 });
   });
 
   it('leaves a gap behind instead of shuffling the other icons', () => {

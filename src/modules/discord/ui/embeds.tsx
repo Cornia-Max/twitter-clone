@@ -3,7 +3,6 @@ import { X } from 'lucide-react';
 import { openUrl } from '@/os/api';
 import { count } from '@/ui/format';
 import { useMediaUrl } from '@/ui/media-url';
-import { Media } from '@/ui/media';
 import { MINUTE, useNow } from '@/kernel/clock';
 import { presenceOf } from '../engine/people';
 
@@ -20,7 +19,6 @@ import { firstChannel, joinServer, memberCount, serverByInvite } from '../engine
 import { Button, IconButton, useShell } from './kit';
 import { Markup } from './markup';
 import { ServerIcon } from './user-bits';
-import type { MediaItem } from '@/contracts/common';
 import type { Embed, Server } from '../engine/types';
 
 function EmbedImage({
@@ -62,7 +60,12 @@ export function EmbedCard({
   onRemove?: () => void;
 }): React.JSX.Element {
   const { open } = useShell();
-  const view = (): void => open({ kind: 'image', urls: [embed.imageUrl ?? ''], index: 0 });
+  const view = (): void =>
+    open({
+      kind: 'image',
+      items: [{ url: embed.imageUrl ?? '', kind: 'image', alt: embed.title }],
+      index: 0
+    });
   if (embed.imageUrl && !embed.title && !embed.description && !embed.author)
     return (
       <EmbedImage
@@ -236,56 +239,3 @@ export const Counts = ({
     </span>
   </div>
 );
-
-/** One picture large, several as a mosaic; everything else as its own kind of card. */
-export function Attachments({ items }: { items: MediaItem[] }): React.JSX.Element {
-  const { open } = useShell();
-  const pictures = items.filter(({ kind }) => kind === 'image' || kind === 'gif' || kind === 'svg');
-  const rest = items.filter((item) => !pictures.includes(item));
-  const urls = pictures.map(({ url }) => url);
-  return (
-    <div className='grid justify-items-start gap-1'>
-      {pictures.length === 1 && (
-        <Media
-          item={pictures[0]}
-          className='max-h-[350px] max-w-[min(550px,100%)] cursor-pointer rounded-lg object-contain'
-          onClick={() => open({ kind: 'image', urls, index: 0, alt: pictures[0].alt })}
-        />
-      )}
-      {pictures.length > 1 && (
-        <div
-          className={cn(
-            'grid w-full max-w-[550px] gap-1 overflow-hidden rounded-lg',
-            pictures.length === 2 || pictures.length === 4 ? 'grid-cols-2' : 'grid-cols-3'
-          )}
-        >
-          {pictures.map((item, i) => (
-            <Media
-              key={item.id}
-              item={item}
-              className='aspect-square w-full cursor-pointer rounded-[4px] object-cover'
-              onClick={() => open({ kind: 'image', urls, index: i, alt: item.alt })}
-            />
-          ))}
-        </div>
-      )}
-      {rest.map((item) =>
-        item.kind === 'video' ? (
-          <Media
-            key={item.id}
-            item={item}
-            controls
-            className='max-h-[350px] max-w-[min(550px,100%)] rounded-lg'
-          />
-        ) : (
-          <Media
-            key={item.id}
-            item={item}
-            className='w-full max-w-[432px] rounded-lg border border-(--d-line) bg-(--d-high)'
-            onClick={item.url.startsWith('vfs:') ? undefined : () => openUrl(item.url)}
-          />
-        )
-      )}
-    </div>
-  );
-}

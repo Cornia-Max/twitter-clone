@@ -8,6 +8,7 @@ import { stripeId } from './ids';
 import { arrivalOf, availableAt, availableCents, planPayouts, totalCents } from './payout-plan';
 import { changeMerchant, emptyDay, flows, getMerchant } from './state';
 import { emitEvent } from './events';
+import type { Transit } from '@/world/pay';
 import type { Cents, Id, Ms } from '@/contracts/common';
 import type { DayTotal, Flows } from './state';
 import type { LedgerEntry, Merchant, Payout } from './types';
@@ -202,6 +203,18 @@ function arrive(now: Ms): void {
       });
   }
 }
+
+/** Payouts the bank does not have yet. */
+export const payoutsUnderway = (): Transit[] =>
+  flows
+    .get()
+    .payouts.filter((p) => p.live && p.status === 'in_transit' && p.amountCents > 0)
+    .map((p) => ({
+      accountId: p.bankAccountId,
+      cents: p.amountCents,
+      arrivesAt: p.arrivesAt,
+      from: 'Stripe'
+    }));
 
 /** Brings the balance up to `now`, whether or not anybody was looking. */
 export function settlePayouts(now: Ms): void {

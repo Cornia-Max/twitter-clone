@@ -83,8 +83,8 @@ def _os_open(path, flags, mode=0o777, *, dir_fd=None):
 # ----------------------------------------------------------------------------------------------------- threads
 
 _threads = []
-#: Watchers that loop until the program ends. Nothing depends on what they do.
-_ENDLESS = {'TMonitor'}
+#: Watchers that loop until the program ends: tqdm's and the one that redraws rich's live displays.
+_ENDLESS = {'TMonitor', '_RefreshThread'}
 
 
 def _start(self):

@@ -4,6 +4,7 @@ import { onTask, schedule } from '@/kernel/scheduler';
 import { currentAccount, restrictionOf } from '@/world/accounts';
 import { notify } from '@/world/comms';
 import { availableCents, charge, credit, debit, money, openAccount, resolveSource, usd } from '@/world/money';
+import { paid as arrived } from '@/world/pay';
 import { playerName } from '@/world/player';
 import { ending, isDeposit, nameOf } from './accounts';
 import { addBankingDays } from './calendar';
@@ -111,6 +112,14 @@ export function sendOnPayPal(input: {
   payPalMail({
     subject: `You sent ${usd(input.amountCents)} to ${input.to.name}`,
     text: `You sent ${usd(input.amountCents)} USD to ${input.to.name}.${input.note ? `\n\nYour note: ${input.note}` : ''}\n\nTransaction ID: ${payPalId(paid.txn.id)}\nDate: ${longDate(paid.txn.at)}\nFee: ${usd(quote.feeCents)}\nTotal: ${usd(quote.totalCents)}`
+  });
+  arrived({
+    id: `paypal:${paid.txn.id}`,
+    actorId: input.to.id,
+    cents: input.amountCents,
+    way: 'paypal',
+    note: input.note,
+    at: paid.txn.at
   });
   return { ok: true, txn: paid.txn, feeCents: quote.feeCents };
 }

@@ -100,10 +100,11 @@ export function tqdm(input: {
   const left = label ? `${label}: ` : '';
   const right = `| ${count(done)}/${count(total)} [${elapsed(seconds)}<${rate ? elapsed((total - done) / rate) : '?'}, ${speed}]`;
   const head = `${left}${String(Math.floor(fraction * 100)).padStart(3)}%|`;
-  const width = Math.max(4, Math.min(cols, 140) - head.length - right.length - 1);
+  const width = Math.max(1, Math.min(cols, 140) - head.length - right.length - 1);
   const eighths = Math.floor(fraction * width * 8);
   const bar = '█'.repeat(Math.floor(eighths / 8)) + (eighths % 8 ? ' ▏▎▍▌▋▊▉'[eighths % 8] : '');
-  return `${head}${bar.padEnd(width)}${right}`;
+  // Like tqdm itself: cut at the edge, or every step of it would leave a line behind on a narrow screen.
+  return `${head}${bar.padEnd(width)}${right}`.slice(0, cols - 1);
 }
 function siCount(n: number): string {
   let value = n;

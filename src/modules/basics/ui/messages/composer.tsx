@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
+import { WalletMinimal } from 'lucide-react';
 import { newId } from '@/kernel/ids';
 import { clock, HOUR, MINUTE } from '@/kernel/clock';
 import { toast } from '@/os/api';
@@ -8,6 +9,7 @@ import { EmojiPicker } from '@/ui/emoji-picker';
 import { pickFile } from '@/ui/file-picker';
 import { useLongPress } from '@/ui/gestures';
 import { Media } from '@/ui/media';
+import { openShareWallet, realNumberIn } from '@/ui/pay';
 import { getPlayer } from '@/world/player';
 import { canListen, listen } from '../../engine/calls/speech';
 import { allContacts } from '../../engine/contacts';
@@ -109,11 +111,15 @@ export function Composer({
   };
   const send = (): void => {
     if (!ready) return;
+    const real = realNumberIn(value);
+    if (real) return toast(real);
     onSend(value.trim(), media);
     clear();
   };
   const later = async (): Promise<void> => {
     if (!ready) return void toast('Write a message first');
+    const real = realNumberIn(value);
+    if (real) return toast(real);
     const at = await askWhen();
     if (!at) return;
     onLater(value.trim(), at, media);
@@ -200,6 +206,12 @@ export function Composer({
       );
   };
 
+  const sendWallet = async (): Promise<void> => {
+    setTray(false);
+    const url = await openShareWallet({ audience: 'Only the people in this chat will see it' });
+    if (url) insert(url);
+  };
+
   return (
     <div className='shrink-0 px-3 pt-1 pb-3'>
       <div className='flex items-end gap-2'>
@@ -271,6 +283,11 @@ export function Composer({
           <Extra icon='photo_library' label='Gallery' onClick={() => void attach('image/*,video/*')} />
           <Extra icon='location_on' label='Location' onClick={sendPlace} />
           <Extra icon='person' label='Contact' onClick={() => void sendContact()} />
+          <Extra
+            icon={<WalletMinimal className='size-6' />}
+            label='Share wallet'
+            onClick={() => void sendWallet()}
+          />
           <Extra icon='schedule_send' label='Schedule' onClick={() => void later()} />
         </div>
       )}
@@ -283,13 +300,13 @@ const Extra = ({
   label,
   onClick
 }: {
-  icon: IconName;
+  icon: IconName | React.JSX.Element;
   label: string;
   onClick: () => void;
 }): React.JSX.Element => (
   <button type='button' onClick={onClick} className='flex flex-col items-center gap-2 text-xs outline-none'>
     <span className={cn('grid size-14 place-items-center rounded-full bg-(--tint) text-(--on-tint)', TAP)}>
-      <Icon name={icon} />
+      {typeof icon === 'string' ? <Icon name={icon} /> : icon}
     </span>
     {label}
   </button>

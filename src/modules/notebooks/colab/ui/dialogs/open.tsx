@@ -292,7 +292,7 @@ export function OpenDialog(): React.JSX.Element {
   const recentRows = recents.map(({ key, title, at }) => ({
     key,
     title,
-    detail: `${drivePath(key) ? 'Drive' : 'GitHub'} · opened ${fullDate(at)}`
+    detail: `${drivePath(key) ? 'Drive' : key.startsWith('hf:') ? 'Hugging Face' : 'GitHub'} · opened ${fullDate(at)}`
   }));
   const exampleRows = EXAMPLES.map(({ id, title, summary }) => ({
     key: `gallery:${id}`,

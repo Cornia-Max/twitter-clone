@@ -58,10 +58,10 @@ export class Proc {
   }
   /** Who runs it: root under sudo. */
   get user(): string {
-    return this.env.SUDO_USER ? (this.env.USER ?? 'root') : this.host.user;
+    return this.shell.user;
   }
   get uid(): number {
-    return this.user === 'root' ? 0 : this.host.uid;
+    return this.shell.uid;
   }
   /** The terminal, when there is one to draw on. */
   get tty(): Tty | null {
@@ -150,9 +150,10 @@ export class Proc {
   /** Runs another command with this program's streams (xargs, sudo, time, env). */
   exec(
     argv: string[],
-    options: Partial<Streams> & { env?: Record<string, string>; cwd?: string } = {}
+    options: Partial<Streams> & { env?: Record<string, string>; cwd?: string; user?: string } = {}
   ): Promise<number> {
-    return this.shell.execute(
+    const { user } = options;
+    return (user && user !== this.user ? this.shell.as(user) : this.shell).execute(
       argv,
       { stdin: this.stdin, stdout: this.stdout, stderr: this.stderr, ...options },
       this.job,

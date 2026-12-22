@@ -222,7 +222,7 @@ export function Reader({
             <Spinner size={32} />
           </div>
         ) : (
-          <div className='mx-auto max-w-sm px-6 pt-20 text-center'>
+          <div data-unreachable className='mx-auto max-w-sm px-6 pt-20 text-center'>
             <p className='text-lg'>There is no article to read on this page.</p>
             <div className='mt-4 flex justify-center gap-4 text-sm font-medium' style={{ color: link }}>
               <button onClick={reload}>Try again</button>

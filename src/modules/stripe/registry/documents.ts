@@ -1,3 +1,4 @@
+import { baseFee } from './fees';
 import { AGENTS } from './register';
 import { pdfAttachment } from './pdf';
 import type { Company } from '@/contracts/company';
@@ -214,3 +215,18 @@ export const goodStanding = (company: Company, number: string, at: Ms) =>
     { text: `Authentication number ${number}` },
     ...footer
   ]);
+
+/** What the Company app charged for a formation: the state's fee and its own. */
+export const onlineReceipt = (filing: Filing, company: Company) => {
+  const state = baseFee('formation', filing.type);
+  return pdfAttachment('receipt.pdf', [
+    { text: 'RECEIPT', bold: true, size: 20 },
+    { text: `Paid ${day(filing.submittedAt)}. Submission ${filing.number}.` },
+    { text: `For ${filing.name}`, gap: 18, bold: true },
+    ...article('Delaware filing fee', usd(state)),
+    ...article('Service fee, registered agent for the first year included', usd(filing.costCents - state)),
+    ...article('Total paid', usd(filing.costCents)),
+    { text: `Billed to ${company.holders[0]?.name ?? company.legalName}`, gap: 18 },
+    ...footer
+  ]);
+};

@@ -21,6 +21,7 @@ import { CopyButton } from '@/ui/code-block';
 import { Dialog } from '@/ui/dialog';
 import { count } from '@/ui/format';
 import { SERVICE } from '../../engine/account';
+import { hideTokens } from '../../engine/hf-token';
 import { bills, instances, sshCommand } from '../../engine/instances';
 import { LOG, startup } from '../../engine/startup';
 import { operatorOf, regionName } from '../../engine/catalog';
@@ -249,7 +250,7 @@ function Overview({
             Output: <code className='font-mono text-[11px]'>{LOG}</code>
           </p>
           <pre className='mt-3 max-h-48 overflow-auto border border-(--hair) bg-(--inner) p-3 font-mono text-[11px] leading-4'>
-            {machine.startCommand}
+            {hideTokens(machine.startCommand)}
           </pre>
         </Group>
       )}

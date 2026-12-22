@@ -191,6 +191,13 @@ export interface SocialService {
    * name the account: with `accountId` one of their accounts takes that part, with null it stops.
    */
   companyAccount(companyId: Id, accountId?: Id | null): XAccount | undefined;
+  /** Opens an account for a company the player founded, unless it has one, under a handle nobody has. */
+  openCompanyAccount(input: {
+    companyId: Id;
+    name: string;
+    bio?: string;
+    avatarUrl?: string;
+  }): Promise<XAccount | undefined>;
   posts(ids: Id[]): XPost[];
   post(id: Id): XPost | undefined;
   /** What stands under a post, oldest first. */

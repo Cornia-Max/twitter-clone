@@ -9,13 +9,13 @@ import { mirror } from '@/mirror';
 import { findActor, getActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { settings } from '@/world/settings';
-import { accountOfActor, actorOfAccount } from './accounts';
+import { accountOfActor, actorOfAccount, audienceOf, isUnread, viewAccount } from './accounts';
 import { onClaudeTask } from './claude-task';
-import { hasAccount, seekAccount, withCounts } from './counts';
+import { hasAccount, seekAccount, wantCounts } from './counts';
 import { refillFeed } from './feed';
 import { castLine, pickCast } from './population';
 import { Attached, ATTACHING, findGifs, illustrate, seePictures, sketcherOf } from './pictures';
-import { bystanderWave, patchPost, postLine, putPosts, storedPost, writtenPost } from './posts';
+import { bystanderWave, postLine, putPosts, storedPost, writtenPost } from './posts';
 import { readersOf } from './react';
 import { addPulse } from './reputation';
 import { isMine, isOut, isSilenced, life, myId, posts, relationsOf, trendState, xInFront } from './state';
@@ -220,8 +220,9 @@ Write ${count} posts by different people from the cast.`,
       ...(target && (entry.kind === 'reply' ? { replyTo: target } : { quoteId: target.id }))
     });
     if (entry === sketcher) canvas = post.id;
+    if (actor.real && isUnread(accountOfActor(actor))) post.awaits = appeal;
     const wave = bystanderWave({
-      actor,
+      actor: { reach: audienceOf(actor) },
       appeal,
       at,
       crowd: entry.kind === 'reply' && target ? readersOf(target) : 0,
@@ -455,13 +456,14 @@ export function postAs(input: {
     card: input.card
   });
   const appeal = 0.25 + 0.6 * clamp(input.importance ?? 0.3, 0, 1);
-  putPosts([post]);
   // How many read it depends on how many really follow them.
-  void withCounts(author, ({ followers }) =>
-    patchPost(post.id, (draft) => {
-      draft.waves = [bystanderWave({ actor: { reach: followers }, appeal, at, seed: post.id })];
-    })
-  );
+  if (isUnread(author)) post.awaits = appeal;
+  else {
+    const reach = viewAccount(author).followers;
+    post.waves = [bystanderWave({ actor: { reach }, appeal, at, seed: post.id })];
+  }
+  putPosts([post]);
+  if (isUnread(author)) wantCounts([author.id]);
   illustrate(post.id, input.picture);
   refillFeed('foryou');
   return storedPost(post.id);

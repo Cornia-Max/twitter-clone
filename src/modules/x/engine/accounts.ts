@@ -51,7 +51,7 @@ export const isShell = ({ followers, posts }: Pick<StoredAccount, 'followers' | 
 /** How many people see what somebody posts. Of somebody real only what X says, never a guess. */
 export function audienceOf(actor: Actor): number {
   const account = actor.real && actor.handles.x ? findAccount(actor.handles.x) : undefined;
-  if (!actor.real || account?.isPlayer) return actor.reach;
+  if (!actor.real) return actor.reach;
   return account ? viewAccount(account).followers : 0;
 }
 

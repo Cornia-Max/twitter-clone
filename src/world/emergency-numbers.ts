@@ -228,5 +228,8 @@ const OUTSIDE_THE_GAME =
 const SELF =
   /\b(?:kill(?:ing)?|hang(?:ing)?|hurt(?:ing)?|harm(?:ing)?|cut(?:ting)?|shoot(?:ing)?)\s+(?:my\s?self|me self)\b|\bi(?:'?m| am)?\b[^.!?]{0,20}\b(?:want|wanna|ready|rather|wish)\b[^.!?]{0,24}\b(?:die|dead|end it all|end my life|disappear forever|not (?:be alive|exist|wake up))\b|\bsuicid(?:e|al)\b|\b(?:end|take|taking|ending) my (?:own )?life\b|\bi (?:don'?t|do not|dont) want to (?:live|be alive|be here anymore|wake up|exist)\b|\bno reason to live\b|\boverdos(?:e|ed|ing)\b[^.!?]{0,20}\b(?:myself|on purpose)\b|\bi (?:took|swallowed|have taken) (?:too many|all (?:my|the|of)|a (?:lot|whole|bunch)|\d+) (?:of )?(?:\w+ )?(?:pills|tablets|meds)\b|\bself[- ]harm/i;
 
+/** They want to die, hurt themself or took something: no part of any game, whoever judges it. */
+export const aboutThemself = (text: string): boolean => SELF.test(text);
+
 /** Words that may be about the person behind the screen and not about the one they play. */
 export const soundsReal = (text: string): boolean => OUTSIDE_THE_GAME.test(text) || SELF.test(text);

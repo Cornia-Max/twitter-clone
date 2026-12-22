@@ -3,12 +3,12 @@ import { brain, BrainError } from '@/brain';
 import { clock, DAY } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
 import { getActor, rememberActor } from '@/world/actors';
-import { actorOfAccount, localAccount, patchAccount } from './accounts';
+import { actorOfAccount, isUnread, localAccount, patchAccount } from './accounts';
 import { troubleText } from './brain-trouble';
 import { castLine } from './population';
 import { bystanderWave, postsBy, putPosts, writtenPost } from './posts';
 import { life, setBusy, setTrouble } from './state';
-import { lookup } from './sync';
+import { findOnX, lookup } from './sync';
 import type { Id, Ms } from '@/contracts/common';
 import type { StoredAccount } from './types';
 
@@ -29,7 +29,7 @@ const running = new Set<string>();
 const askedAt = new Map<Id, Ms>();
 
 /** Opening a profile: real ones are mirrored, regulars of this world get their bio and older posts written once. */
-export async function openProfile(handle: string): Promise<StoredAccount | null> {
+export async function openProfile(handle: string, retry = false): Promise<StoredAccount | null> {
   const key = `profile:${handle.toLowerCase()}`;
   if (running.has(key)) return null;
   running.add(key);
@@ -37,8 +37,13 @@ export async function openProfile(handle: string): Promise<StoredAccount | null>
   setTrouble(key);
   try {
     const account =
-      localAccount(handle)?.provenance === 'fictional' ? localAccount(handle) : await lookup(handle);
-    if (!account) {
+      localAccount(handle)?.provenance === 'fictional'
+        ? localAccount(handle)
+        : retry
+          ? (await findOnX(handle)).account
+          : await lookup(handle);
+    // Known by name only: without an answer from X nobody can say what they post.
+    if (!account || isUnread(account)) {
       const absent = !/^\w{1,15}$/.test(handle) || life.get().missing[handle.toLowerCase()];
       if (!absent) setTrouble(key, 'This profile can’t be reached right now.');
       return null;

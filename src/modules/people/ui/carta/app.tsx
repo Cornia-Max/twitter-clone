@@ -2,7 +2,7 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { Check, Mail } from 'lucide-react';
 import { MINUTE, useNow } from '@/kernel/clock';
-import { openApp, openUrl } from '@/os/api';
+import { openApp } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { Donut } from '@/ui/charts';
 import { Menu } from '@/ui/menu';
@@ -88,11 +88,9 @@ export default function Carta({ path, navigate, back }: SurfaceProps): React.JSX
               <Page title='Your company comes first'>
                 <Nothing
                   title='There are no shares yet'
-                  text='Shares exist once your company is incorporated. A Delaware C corporation takes a few days.'
+                  text='Shares exist once your company is incorporated. Found a Delaware corporation (Inc.) for that.'
                 >
-                  <Btn onClick={() => openUrl('https://stripe.com/atlas', { preferApp: true })}>
-                    Start a company
-                  </Btn>
+                  <Btn onClick={() => openApp('company')}>Start a company</Btn>
                 </Nothing>
               </Page>
             ) : (

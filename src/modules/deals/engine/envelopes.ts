@@ -113,6 +113,7 @@ const push = (
 const plannedNudges = (id: Id): string[] => [3, 1].map((days) => `nudge:${id}:${days}`);
 
 function onChange({ agreement, event }: { agreement: Agreement; event: AgreementEvent }): void {
+  if (agreement.handshake) return;
   const { id, title, counterpartyName: them, sentBy } = agreement;
   const at = agreement.log[agreement.log.length - 1]?.at ?? clock.now();
   const mine = sentBy === 'player';
@@ -204,7 +205,7 @@ export function decline(id: Id, reason: string): void {
 /** Waiting for the player's signature, newest first. */
 export const toSign = (): Agreement[] =>
   Object.values(agreements.get().items)
-    .filter(({ status, sentBy }) => status === 'offered' && sentBy !== 'player')
+    .filter(({ status, sentBy, handshake }) => status === 'offered' && sentBy !== 'player' && !handshake)
     .sort((a, b) => b.offeredAt - a.offeredAt);
 
 export function startEnvelopes(): Unsubscribe[] {

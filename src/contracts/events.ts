@@ -48,6 +48,8 @@ declare module '@/kernel/bus' {
     'company.changed': {
       company: Company;
       event: 'filed' | 'incorporated' | 'updated' | 'bankruptcy' | 'dissolved';
+      /** As it was before, for whoever shows its name or logo and has to change with it. */
+      previous?: Company;
     };
     'employee.joined': Employee;
     'employee.left': { employee: Employee; reason: 'resigned' | 'fired'; note?: string };

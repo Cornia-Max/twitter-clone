@@ -197,6 +197,11 @@ export async function request(
     if (answer) return answer;
     throw new NetProblem('ECONNREFUSED', url.hostname);
   }
+  if (/^(www\.)?(huggingface|hf)\.co$/.test(url.hostname)) {
+    const { askHub } = await import('../../python/stack');
+    const answer = await askHub(host, full);
+    if (answer) return answer;
+  }
   const net = tryService('net');
   if (!net) throw new NetProblem('ERR_INTERNET_DISCONNECTED', url.hostname);
   return net.fetch(full);

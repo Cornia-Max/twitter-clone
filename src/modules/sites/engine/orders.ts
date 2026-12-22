@@ -73,7 +73,11 @@ export function change(order: ChangeOrder): Promise<SiteChange | null> {
     const result = await onPage(order);
     if ('change' in result) return result.change;
     if (!CLOSED.test(result.error) || order.redo) return null;
-    const told = await announcePage({ ...order, heroUrl: undefined });
+    const told = await announcePage({
+      ...order,
+      brief: `${order.brief}\nThis page is itself the place where visitors see it: what is agreed above stands here from today, done and not planned. It names whom or what it is about and links there. What was paid for it and the terms of the contract are nobody's business and are left out.`,
+      heroUrl: undefined
+    });
     if ('error' in told) return null;
     const path = order.path && mayChange(order.byId, host, order.path) === true ? order.path : '/';
     return saveSiteChange({

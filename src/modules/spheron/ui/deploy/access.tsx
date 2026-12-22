@@ -9,7 +9,7 @@ import { Box } from '../kit/panel';
 import { rate } from '../labels';
 import { SshKeyForm } from '../ssh-key-form';
 import { Part, Pick } from './configure';
-import { draft, inHours, looksPerGpu, maxCents, patch } from './draft';
+import { chosenKey, draft, inHours, looksPerGpu, maxCents, patch } from './draft';
 import { StartupScript } from './script';
 import type { VmOffer } from '../../engine/catalog';
 import type { MaxPrice } from './draft';
@@ -23,7 +23,7 @@ const errorAt = (error: FieldError | null, ...fields: string[]): string | null =
 
 function Key({ error }: { error: FieldError | null }): React.JSX.Element {
   const keys = useSshKeys();
-  const keyId = draft.use((s) => s.keyId);
+  const chosen = draft.use((s) => chosenKey(s, keys));
   const [adding, setAdding] = useState(false);
   const problem = errorAt(error, 'sshKeyId');
   return (
@@ -33,7 +33,7 @@ function Key({ error }: { error: FieldError | null }): React.JSX.Element {
           <Select
             label='SSH key'
             placeholder='Select an SSH key'
-            value={keys.some((k) => k.id === keyId) ? keyId : null}
+            value={chosen?.id ?? null}
             onChange={(id) => patch({ keyId: id })}
             options={keys.map((k) => ({ value: k.id, label: k.name, detail: k.publicKey.split(' ')[0] }))}
           />

@@ -6,6 +6,7 @@ import { onTask, schedule, cancelTask } from '@/kernel/scheduler';
 import { charge } from '@/world/money';
 import { methodOnFile } from '@/world/methods';
 import { noteAbout } from '@/world/actors';
+import { noticeWallets } from '@/world/pay';
 import { accountById, actorOfAccount, meet, patchAccount, wordsOf } from './accounts';
 import { addFollowers, collectVotes, setFollower, undoFuture } from './consequences';
 import { learnTaste, prependOwn } from './feed';
@@ -154,6 +155,7 @@ export function createPost(input: NewXPost, accountId = myId(), at = clock.now()
     schedulePost(input, accountId, input.scheduledFor);
     return post;
   }
+  noticeWallets(text, { where: 'X, for everybody', public: true, actorIds: [] });
   putPosts([post]);
   if (!post.replyToId) prependOwn(id, accountId);
   learnTaste(parent ?? storedPost(input.quoteId) ?? post, 2, accountId);

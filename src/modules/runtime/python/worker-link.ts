@@ -99,6 +99,8 @@ export class WorkerLink {
         );
         return;
       case 'done':
+        // A phone cannot spare what a big model needed; a fresh interpreter starts in seconds.
+        if ((message.heap ?? 0) > 6e8) this.clean = false;
         void this.finish(message.id, message.result);
         return;
       case 'answer':
@@ -180,6 +182,7 @@ export class WorkerLink {
   ): Promise<PythonResult> {
     if (!request.fresh) this.clean = false;
     await this.disk?.settled();
+    const room = (await this.host?.disks())?.map(({ at, size, used }) => ({ at, free: size - used })) ?? [];
     if (this.dead) return { ok: false, error: this.dead };
     this.output = onOutput;
     this.readLine = readLine;
@@ -187,7 +190,7 @@ export class WorkerLink {
     const id = ++this.ids;
     const result = await new Promise<PythonResult>((resolve) => {
       this.runs.set(id, resolve);
-      this.send({ type: 'run', id, now: clock.now(), request });
+      this.send({ type: 'run', id, now: clock.now(), request, room });
     });
     this.output = this.readLine = undefined;
     if (request.fresh) this.runCleanups('exit');
@@ -260,6 +263,13 @@ export class WorkerLink {
   }
 }
 
+/** Browsers of phones end a page long before the 4 GB of WebAssembly are used up, iPhones first. */
+function modelBytes(): number {
+  const { userAgent, maxTouchPoints, deviceMemory = 8 } = navigator as Navigator & { deviceMemory?: number };
+  if (/iPhone|iPad/.test(userAgent) || (userAgent.includes('Macintosh') && maxTouchPoints > 1)) return 0.6e9;
+  return Math.min(8, deviceMemory) * (userAgent.includes('Android') ? 0.15e9 : 0.325e9);
+}
+
 function machineInfo(host: Host, cwd: string): MachineInfo {
   const { machine, sku } = host;
   // The driver's name for the card ('NVIDIA H100 80GB HBM3') is longer than the catalogue's.
@@ -286,7 +296,8 @@ function machineInfo(host: Host, cwd: string): MachineInfo {
       ram_gb: host.ramGb,
       kernel: host.kernel,
       arch: host.kind === 'phone' ? 'aarch64' : 'x86_64',
-      load: host.loadAverage()
+      load: host.loadAverage(),
+      page_bytes: modelBytes()
     }
   };
 }

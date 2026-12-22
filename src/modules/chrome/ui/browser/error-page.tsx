@@ -183,7 +183,10 @@ export function BlockedPage({
   const button =
     'h-10 rounded-full border border-[#dadce0] px-5 text-sm font-medium text-[#1a73e8] hover:bg-[#f6fafe] dark:border-[#5f6368] dark:text-[#8ab4f8] dark:hover:bg-white/5';
   return (
-    <div className='h-full overflow-y-auto bg-white font-sans text-[#5f6368] dark:bg-[#202124] dark:text-[#9aa0a6]'>
+    <div
+      data-unreachable
+      className='h-full overflow-y-auto bg-white font-sans text-[#5f6368] dark:bg-[#202124] dark:text-[#9aa0a6]'
+    >
       <div className='mx-auto w-full max-w-[600px] px-6 pt-[90px] pb-10'>
         <Icon name='cloud_off' size={64} />
         <h1 className='mt-8 text-[22.5px] leading-7 font-medium text-[#202124] dark:text-[#e8eaed]'>
@@ -200,7 +203,7 @@ export function BlockedPage({
           >
             Try again
           </button>
-          <button className={button} onClick={onReader}>
+          <button data-reader className={button} onClick={onReader}>
             Try reading mode
           </button>
           <button className={button} onClick={onSearch}>

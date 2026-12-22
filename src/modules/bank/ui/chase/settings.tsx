@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BellRing, FileText, LogOut, MapPin, Pencil, UserRound } from 'lucide-react';
 import { Avatar } from '@/ui/avatar';
+import { SharedWallets } from '@/ui/pay';
 import { SimMark } from '@/ui/sim-mark';
 import { currentAccount } from '@/world/accounts';
 import { playerName, usePlayer } from '@/world/player';
@@ -68,6 +69,10 @@ export function Profile(): React.JSX.Element {
           >
             Sign out
           </Row>
+        </Card>
+        <Card>
+          <Heading>Who can see your accounts</Heading>
+          <SharedWallets />
         </Card>
         {accounts.length > 0 && (
           <Card>

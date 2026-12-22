@@ -2,6 +2,7 @@ import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
 import { skipping } from '@/kernel/time';
 import { startDeeds } from '@/world/deeds';
+import { startHands } from '@/world/hands';
 import { startPace } from '@/world/pace';
 import { stir } from './attention';
 import { beatTick, missed, startBeats, worldPace } from './beat';
@@ -20,6 +21,7 @@ export function startAgency(): Unsubscribe[] {
   return [
     startPace(),
     ...startDeeds(),
+    ...startHands(),
     ...startGrants(),
     ...startChronicle(),
     ...startRipples(),

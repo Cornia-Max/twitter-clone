@@ -9,6 +9,76 @@ export interface FileAttr {
   time?: { at: Ms; base: Ms };
   /** Nominal size of something whose bytes are not kept (model weights). */
   size?: number;
+  /** Set by chown, install and useradd; everything else belongs to whoever its place belongs to. */
+  owner?: string;
+  group?: string;
+  /** Access control list entries beyond the mode: 'user:ubuntu:rwx'. */
+  acl?: string[];
+  /** chattr letters. */
+  flags?: string;
+}
+
+/** What is written on a disk, partition, array or loop device. */
+export interface DiskContent {
+  /** 'ext4', 'xfs', 'swap', 'linux_raid_member', 'LVM2_member', 'vfat' */
+  type: string;
+  uuid: string;
+  label?: string;
+  /** vfs volume with the files of a file system. */
+  volume?: string;
+}
+export interface Partition {
+  disk: string;
+  number: number;
+  start: number;
+  size: number;
+  name?: string;
+  flags?: string[];
+}
+export interface RaidArray {
+  name: string;
+  level: string;
+  members: string[];
+  chunkKb: number;
+  uuid: string;
+  createdAt: Ms;
+}
+export interface MountEntry {
+  device: string;
+  at: string;
+  type: string;
+  options: string[];
+  volume: string;
+  /** Directory of the volume that shows, for bind mounts. */
+  root?: string;
+  /** tmpfs: bytes. */
+  size?: number;
+}
+/** Disks as mdadm, parted, mkfs and mount left them. */
+export interface StorageRecord {
+  content: Record<string, DiskContent>;
+  partitions: Partition[];
+  /** Disks with a partition table: 'gpt' or 'dos'. */
+  tables: Record<string, string>;
+  arrays: RaidArray[];
+  loops: { number: number; file: string; size: number }[];
+  groups: { name: string; devices: string[]; uuid: string }[];
+  logical: { group: string; name: string; size: number }[];
+  mounts: MountEntry[];
+  swaps: { device: string; size: number; priority: number }[];
+}
+
+/** A unit systemd was asked to run. */
+export interface UnitRecord {
+  active: 'active' | 'inactive' | 'failed' | 'activating' | 'deactivating';
+  since: Ms;
+  pid?: number;
+  /** 'exited 1', 'signal TERM' */
+  result?: string;
+  startedAt?: Ms;
+  restarts?: number;
+  /** Timers: when they fired last. */
+  firedAt?: Ms;
 }
 
 /** A server that keeps going without a terminal and comes back after the browser was closed. */
@@ -51,6 +121,19 @@ export interface HostRecord {
   aptUpdated?: boolean;
   /** Packages the player asked for by name; the rest came along as dependencies. */
   manual?: string[];
+  /** Set up as the Ubuntu server it is. Disks from before that keep the Python packages their image had. */
+  server?: boolean;
+  storage?: StorageRecord;
+  units?: Record<string, UnitRecord>;
+  /** Values written to /proc/sys and /sys, by path. Gone after a restart. */
+  kernel?: Record<string, string>;
+  modules?: string[];
+  /** Jobs of at(1). */
+  queue?: { id: number; at: Ms; user: string; cwd: string; script: string }[];
+  /** The minute cron looked at last. */
+  cronAt?: Ms;
+  /** nvidia-smi settings that stay until the driver is loaded again: '0.power.limit'. */
+  gpuSettings?: Record<string, string>;
 }
 
 export const shellState = createSlice('shell', () => ({

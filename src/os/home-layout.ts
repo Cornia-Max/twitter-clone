@@ -127,6 +127,18 @@ function place(layout: HomeLayout, id: string, from = Math.min(1, layout.pages.l
 export const addToHome = (layout: HomeLayout, id: string, from?: number): HomeLayout =>
   findSpot(layout, id) || folderOf(layout, id) ? layout : tidy(place(layout, id, from));
 
+/**
+ * For an app the world gets later and that belongs in sight: the main page, right above what is already at the bottom
+ * there, so nothing has to move. A full page sends it to where other new icons go.
+ */
+export function addToMain(layout: HomeLayout, id: string): HomeLayout {
+  if (findSpot(layout, id) || folderOf(layout, id)) return layout;
+  for (let row = ROWS - 1; row >= 0; row -= 1)
+    for (let cell = row * COLUMNS; cell < (row + 1) * COLUMNS; cell += 1)
+      if (fits(layout, id, 0, cell)) return tidy({ ...layout, pages: withCell(layout.pages, 0, cell, id) });
+  return addToHome(layout, id);
+}
+
 /** Drops something. An icon that is already there swaps places with it, or moves to the nearest free cell. */
 export function moveOnHome(layout: HomeLayout, id: string, to: Spot): HomeLayout {
   const from = findSpot(layout, id);

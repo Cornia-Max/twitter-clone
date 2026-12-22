@@ -1,4 +1,5 @@
 import type { Id, Ms } from './common';
+import type { Place } from './hands';
 
 export type Platform = 'x' | 'email' | 'discord' | 'linkedin' | 'github' | 'huggingface' | 'phone';
 
@@ -97,6 +98,11 @@ export interface Ability {
   what: string;
   /** True, or why it cannot be done. Asked before anything is promised. */
   allow?: (args: AbilityArgs) => true | string;
+  /**
+   * Words that belong to it and go out as a message of their own, right behind what they say: an account number, a link.
+   * Code writes them, because a model would invent them.
+   */
+  adds?: (args: AbilityArgs, where: { channel: Channel }) => string;
   /** Does it. Returns one factual sentence about the result. */
   run: (args: AbilityArgs) => string | Promise<string>;
 }
@@ -126,6 +132,11 @@ export interface ConverseRequest {
   theirJob?: boolean;
   /** For matters that run over several letters: they weigh where it stands before they decide. Nobody gets to read it. */
   weigh?: boolean;
+  /**
+   * Where this is said, when a room is open for it (`src/world/hands/rooms.ts`). Whoever agrees to something can then really
+   * do it at their computer and comes back here with what came out.
+   */
+  place?: Place;
   /**
    * What they can really do because of this conversation. For companies use `askDesk` from src/world/desks.ts. What they
    * can do anyway (src/world/powers.ts) is added and carried out by `converse` itself.

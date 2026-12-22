@@ -5,13 +5,14 @@ import { tryService } from '@/kernel/services';
 import { actorCard, rememberActor } from '@/world/actors';
 import { meetObligation, receivingAccount } from '@/world/agreements';
 import { worldBrief } from '@/world/brief';
-import { deliverEmail, notify } from '@/world/comms';
+import { deliverEmail, notify, receiveSms } from '@/world/comms';
 import { holdingOf, setHolding } from '@/world/holdings';
 import { credit, money, usd } from '@/world/money';
+import { talkWith } from '@/world/partners';
 import { persona } from '@/world/personas';
 import { playerName } from '@/world/player';
 import { z } from 'zod';
-import { companyOf, hostOf, partyName, playerFacts, providerName, writesFrom } from './parties';
+import { companyOf, hostOf, partyName, playerFacts, providerName, stateOf, writesFrom } from './parties';
 import { deals } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Agreement, Obligation } from '@/contracts/agreements';
@@ -86,7 +87,7 @@ async function changeSite(actor: Actor, agreement: Agreement, duty: Obligation):
   return change
     ? {
         done: `${host} changed: ${change.summary}`,
-        evidence: `https://${host}${change.path === '*' ? '/' : change.path}`
+        evidence: change.pageUrl ?? `https://${host}${change.path === '*' ? '/' : change.path}`
       }
     : { wait: 'the web team could not do it' };
 }
@@ -256,6 +257,49 @@ function transferShares(actor: Actor, agreement: Agreement, duty: Obligation, at
   return { done: `${actor.name} transferred ${Math.round(share * 1000) / 10}% of the company to you` };
 }
 
+/** What they have to say about a contract: in the letters it came with, or where the two of them have always talked. */
+export function say(actor: Actor, agreement: Agreement, text: string, at: Ms): void {
+  const talk = agreement.handshake ? talkWith(actor.id) : undefined;
+  const phone = actor.handles.phone;
+  if (phone && talk?.channel === 'sms')
+    receiveSms({ thread: phone, threadName: actor.name, body: text, actorId: actor.id, at });
+  else
+    deliverEmail({
+      from: { name: agreement.counterpartyName, email: agreement.counterpartyEmail ?? writesFrom(actor) },
+      actorId: actor.id,
+      subject: agreement.title,
+      text,
+      provenance: 'simulated',
+      at
+    });
+}
+
+const PART = `Somebody now does what they promised a partner. Decide what exactly they did: as big or small, as careful or careless as they really are, and nothing that was not promised.
+did: what they did, as somebody who was there would report it. One or two factual sentences in the past tense with the place, the number or the name that matters.
+says: the short message they send the player about it, in their own words, or null when there is nothing to say.`;
+
+/** A promise that is neither money nor a post nor a page: a shelf is cleared, a discount is given, a room is open. */
+async function doPart(actor: Actor, agreement: Agreement, duty: Obligation, at: Ms): Promise<Delivery> {
+  const { did, says } = await brain.json({
+    task: 'deals.part',
+    lane: 'react',
+    system: PART,
+    prompt: [
+      worldBrief({ news: 0 }),
+      `<who>\n${actorCard(actor)}\n</who>`,
+      `<partner>\n${playerFacts(agreement.companyId)}\n</partner>`,
+      `<contract>\n${stateOf(agreement)}\n</contract>`,
+      `They do now: ${duty.text}`,
+      duty.done && `They have done it ${duty.done} times before; something is different this time.`
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    schema: z.object({ did: z.string(), says: z.string().nullable() })
+  });
+  if (says?.trim()) say(actor, agreement, says.trim(), at);
+  return { done: did.trim() || `${actor.name}: ${duty.text}` };
+}
+
 /** Does what they promised, in the world. Throws a BrainError when it needs words and Claude is not available. */
 export async function deliver(
   actor: Actor,
@@ -289,6 +333,8 @@ export async function deliver(
       return introduce(actor, agreement, duty, at);
     case 'shares':
       return transferShares(actor, agreement, duty, at);
+    case undefined:
+      return doPart(actor, agreement, duty, at);
     default:
       return { impossible: 'nothing that can be done here' };
   }

@@ -83,7 +83,9 @@ export const life = createSlice('x.life', () => ({
   /** Real accounts nobody could be found for, so they are not asked for again all the time. */
   missing: {} as Record<string, Ms>,
   /** Real organisations whose account was looked for, by actor, and when. */
-  sought: {} as Record<Id, Ms>
+  sought: {} as Record<Id, Ms>,
+  /** What Claude said their handles are, so that a source which did not answer is not a reason to ask again. */
+  guessed: {} as Record<Id, { at: Ms; handles: string[] }>
 }));
 export const searches = createSlice(
   'x.searches',
@@ -315,6 +317,7 @@ export function tidy(): void {
     s.stories = s.stories.filter(({ at }) => now - at < 3 * DAY).slice(-60);
     for (const [id, { at }] of Object.entries(s.threads)) if (now - at > 14 * DAY) delete s.threads[id];
     for (const [handle, at] of Object.entries(s.missing)) if (now - at > DAY) delete s.missing[handle];
+    for (const [id, { at }] of Object.entries(s.guessed)) if (now - at > 60 * DAY) delete s.guessed[id];
   });
 }
 

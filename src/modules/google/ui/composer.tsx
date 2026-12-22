@@ -18,7 +18,8 @@ import {
   Strikethrough,
   Trash2,
   Underline,
-  X
+  X,
+  WalletMinimal
 } from 'lucide-react';
 import { clock } from '@/kernel/clock';
 import { isOnline, openApp } from '@/os/api';
@@ -26,6 +27,7 @@ import { bytes } from '@/ui/format';
 import { EmojiPicker } from '@/ui/emoji-picker';
 import { filesFromDrop, importToPhone, pickFiles } from '@/ui/file-picker';
 import { Menu } from '@/ui/menu';
+import { openShareWallet, realNumberIn } from '@/ui/pay';
 import { Spinner } from '@/ui/spinner';
 import { getDraftAccount, useDraft } from './use-draft';
 import {
@@ -182,6 +184,8 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
       flush();
       const now = getMail(draftId);
       if (!now) return;
+      const real = realNumberIn(now.text);
+      if (real) return setAlert({ kind: 'error', text: real });
       const hasPeople = now.to.length || now.cc?.length || now.bcc?.length;
       if (hasPeople && !now.subject.trim() && !now.text.trim() && !now.attachments?.length)
         return setAlert({ kind: 'empty', at });
@@ -588,6 +592,19 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
                 </IconButton>
               }
             />
+            <IconButton
+              label='Share wallet'
+              size={36}
+              onClick={() =>
+                void openShareWallet({ audience: 'Whoever gets this mail will see it' }).then((url) => {
+                  if (!url) return;
+                  restore();
+                  format('insertText', url);
+                })
+              }
+            >
+              <WalletMinimal size={18} />
+            </IconButton>
             <IconButton label='Discard draft' size={36} className={cn('ml-auto', QUIET)} onClick={discard}>
               <Trash2 size={18} />
             </IconButton>

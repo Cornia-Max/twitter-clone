@@ -32,6 +32,8 @@ export const locality: LocalityService = {
   townHall: () => office('town', 'City of Austin'),
   bank: () => office('bank', 'Test Bank'),
   cutHome: () => undefined,
+  levy: () => undefined,
+  neighbours: () => [],
   home: () => place
 };
 export const spot: Spot = {

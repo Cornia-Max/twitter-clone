@@ -9,7 +9,7 @@ import { deliverEmail } from '@/world/comms';
 import { enact } from '@/world/deeds';
 import { recall, record } from '@/world/journal';
 import { z } from 'zod';
-import { fulfil } from './deliver';
+import { fulfil, say } from './deliver';
 import { DEALS, stateOf, writesFrom } from './parties';
 import type { Actor } from '@/contracts/actors';
 import type { Agreement, Obligation } from '@/contracts/agreements';
@@ -160,15 +160,7 @@ async function onDecide(
     mine: false,
     at
   });
-  if (choice.mail?.trim())
-    deliverEmail({
-      from: { name: agreement.counterpartyName, email: agreement.counterpartyEmail ?? writesFrom(actor) },
-      actorId: actor.id,
-      subject: agreement.title,
-      text: choice.mail.trim(),
-      provenance: 'simulated',
-      at: Math.max(at, now - HOUR)
-    });
+  if (choice.mail?.trim()) say(actor, agreement, choice.mail.trim(), Math.max(at, now - HOUR));
   if (choice.instead?.trim()) await enact(actor.id, choice.instead.trim(), { because: choice.why, at });
 }
 

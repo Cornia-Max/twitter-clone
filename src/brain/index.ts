@@ -5,6 +5,7 @@ import { secrets, settings } from '@/world/settings';
 import { backgroundAsked, backgroundMay } from './background';
 import { costUsd, DEFAULT_MODEL, priceOf } from './models';
 import { WORLD_RULES } from './rules';
+import { mask } from '@/world/hands/doors';
 import { clean, recase, turnsOf } from './wire';
 import type { Anthropic } from '@anthropic-ai/sdk';
 import type { z } from 'zod';
@@ -495,7 +496,7 @@ async function ask(
   if (signal?.aborted) throw new BrainError('aborted', 'Canceled');
   const patience = writingLimit(params.max_tokens);
   const { Anthropic: kinds } = await loadSdk();
-  const stream = (await api(key)).messages.stream(clean(params), {
+  const stream = (await api(key)).messages.stream(clean(params, mask), {
     signal,
     timeout: CONNECT_LIMIT + patience
   });

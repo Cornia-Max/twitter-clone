@@ -22,7 +22,7 @@ export interface Room {
 export interface Look {
   /** Same seed, same person. */
   seed: string;
-  outfit: 'casual' | 'smart' | 'suit' | 'robe' | 'apron' | 'hi_vis' | 'uniform' | 'lab';
+  outfit: 'casual' | 'smart' | 'suit' | 'robe' | 'apron' | 'hi_vis' | 'medic' | 'police' | 'uniform' | 'lab';
   presents: 'feminine' | 'masculine' | 'neutral';
   age: 'young' | 'middle' | 'older';
 }

@@ -1,20 +1,26 @@
 import { bus } from '@/kernel/bus';
 import { DAY, MINUTE } from '@/kernel/clock';
 import { cancelTask, onTask, schedule, waitedFor } from '@/kernel/scheduler';
-import { joinAccount, leaveAccount } from '@/world/accounts';
+import { accountsOf, currentAccount, joinAccount, leaveAccount, switchAccount } from '@/world/accounts';
 import { getActor } from '@/world/actors';
 import { controls, holdings } from '@/world/holdings';
 import {
   accountOfActor,
   accountOfCompany,
+  checkHandle,
   findAccount,
   isBrought,
+  openPlayerAccount,
   patchAccount,
-  playerAccounts
+  playerAccounts,
+  suggestHandles,
+  updateProfile
 } from './accounts';
+import { newId } from '@/kernel/ids';
 import { actions, emptyActions, emptyRelations, relations } from './state';
 import { lookup } from './sync';
 import type { Id, Unsubscribe } from '@/contracts/common';
+import type { Company } from '@/contracts/company';
 import type { StoredAccount } from './types';
 
 declare module '@/kernel/scheduler' {
@@ -83,6 +89,65 @@ export function companyAccount(companyId: Id, accountId?: Id | null): StoredAcco
   return accountOfCompany(companyId);
 }
 
+/** What a founder tries first: the name itself, then what others add when it is gone. */
+async function freeHandle(name: string): Promise<string> {
+  const base = name.normalize('NFKD').replace(/[^A-Za-z0-9_]+/g, '');
+  const wishes = [base, `${base}HQ`, `get${base}`, `${base}_co`, `try${base}`, `${base}App`];
+  for (const wish of wishes)
+    if (wish.length <= 15 && (await checkHandle(wish).catch(() => ({ ok: false }))).ok) return wish;
+  return suggestHandles(name, 1)[0];
+}
+
+const opening = new Map<Id, Promise<StoredAccount | undefined>>();
+export function openCompanyAccount(input: {
+  companyId: Id;
+  name: string;
+  bio?: string;
+  avatarUrl?: string;
+}): Promise<StoredAccount | undefined> {
+  const known = accountOfCompany(input.companyId);
+  if (known) return Promise.resolve(known);
+  const running = opening.get(input.companyId);
+  if (running) return running;
+  const work = freeHandle(input.name)
+    .then((username) => {
+      const again = accountOfCompany(input.companyId);
+      if (again) return again;
+      const id = newId('acc');
+      joinAccount({
+        id,
+        service: 'x',
+        displayName: input.name.slice(0, 50),
+        username,
+        avatarUrl: input.avatarUrl,
+        data: { bio: (input.bio ?? '').slice(0, 160) }
+      });
+      openPlayerAccount(accountsOf('x').find((login) => login.id === id)!);
+      patchAccount(id, (a) => void (a.companyId = input.companyId));
+      // Without an account of their own this is the one that X opens with.
+      if (!currentAccount('x')) switchAccount(id);
+      return accountOfCompany(input.companyId);
+    })
+    .finally(() => opening.delete(input.companyId));
+  opening.set(input.companyId, work);
+  return work;
+}
+
+/** A new logo or name shows on X too, unless the account was given another one there. */
+function follow({ company, previous }: { company: Company; previous?: Company }): void {
+  const account = previous && accountOfCompany(company.id);
+  if (!account || isBrought(account)) return;
+  const patch: Parameters<typeof updateProfile>[0] = {};
+  if (
+    company.logoUrl &&
+    company.logoUrl !== previous.logoUrl &&
+    account.avatarUrl === (previous.logoUrl ?? '')
+  )
+    patch.avatarUrl = company.logoUrl;
+  if (company.name !== previous.name && account.name === previous.name) patch.name = company.name;
+  if (Object.keys(patch).length) updateProfile(patch, account.id);
+}
+
 export function startCompanies(): Unsubscribe[] {
   for (const { companyId, control } of Object.values(holdings.get().items))
     if (control && !accountOfCompany(companyId)) claim(companyId);
@@ -93,6 +158,7 @@ export function startCompanies(): Unsubscribe[] {
       const waited = waitedFor(task);
       if (!(await takeOver(companyId)) && waited < 3 * DAY) return { retryIn: Math.max(MINUTE, waited / 2) };
     }),
+    bus.on('company.changed', follow),
     bus.on('holding.changed', ({ holding: { companyId, control, share } }) => {
       const account = accountOfCompany(companyId);
       if (control && share > 0) {

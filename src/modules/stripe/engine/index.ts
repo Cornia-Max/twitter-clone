@@ -9,7 +9,7 @@ import { startChat } from './chat';
 import { startDesk } from './desk';
 import { startDisputes } from './disputes';
 import { startWebhooks } from './events';
-import { settlePayouts } from './ledger';
+import { payoutsUnderway, settlePayouts } from './ledger';
 import { startRecipients } from './recipients';
 import { startRisk, watchRisk } from './risk';
 import { announceSale } from './payments';
@@ -17,7 +17,9 @@ import { SALES_EVERY, settlePosts, startSales } from './sales';
 import { provideBilling } from './service';
 import { settleSubscriptions } from './subscriptions';
 import { startFilings } from '../registry/filings';
+import { startOnline } from '../registry/online';
 import { startTaxes } from '../registry/taxes';
+import { reportTransit } from '@/world/pay';
 import type { ModuleDef } from '@/contracts/module';
 
 /** Everything that happens over time by itself. Safe to call for any moment, as often as wanted. */
@@ -31,6 +33,7 @@ export function settle(now = clock.now()): void {
 export function startStripe(): (() => void)[] {
   provideBilling();
   return [
+    reportTransit('stripe', payoutsUnderway),
     startWebhooks(),
     startReviews(),
     startRisk(),
@@ -42,6 +45,7 @@ export function startStripe(): (() => void)[] {
     ...startChat(),
     ...startApi(),
     ...startFilings(),
+    ...startOnline(),
     ...startTaxes(),
     // The website reports its sales itself; the phone should still ring.
     bus.on('billing.collected', ({ ref, at }) => {

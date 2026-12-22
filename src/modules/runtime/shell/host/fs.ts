@@ -2,8 +2,9 @@ import { clock } from '@/kernel/clock';
 import { basename, dirname, normalizePath, vfs } from '@/kernel/vfs';
 import { attrsOf, dropAttrs, setAttr } from './state';
 import { FsError } from './errors';
-import { concat, toBytes } from './streams';
+import { concat, toBytes, toText } from './streams';
 import type { Ms } from '@/contracts/common';
+import type { FileAttr } from './state';
 import type { Chunk } from './streams';
 
 export { basename, dirname, normalizePath };
@@ -18,6 +19,7 @@ export interface Stat {
   mtime: Ms;
   mode: number;
   owner: string;
+  group: string;
   link?: string;
   /** 'major, minor' of a device. */
   device?: string;
@@ -26,6 +28,9 @@ export interface Stat {
 export interface Mount {
   at: string;
   volume: string;
+  /** Directory of the volume that shows here (mount --bind). */
+  root?: string;
+  readOnly?: boolean;
 }
 
 /** Files the system makes up on the fly: /proc, /dev, /usr/bin. */
@@ -39,32 +44,45 @@ export interface SyntheticFile {
   device?: string;
   /** Devices swallow writes. */
   sink?: boolean;
+  /** Settings of the kernel under /proc/sys and /sys. Throws an FsError for a value it does not take. */
+  write?: (text: string) => void;
 }
 
 /** One machine's directory tree: volumes mounted into a container disk, plus synthetic system files. */
 export class Fs {
   constructor(
-    readonly mounts: Mount[],
+    mounts: Mount[],
     private readonly synthetic: { get(path: string): SyntheticFile | undefined; list(dir: string): string[] },
     private readonly options: {
-      owner: string;
+      /** Whom a path belongs to when nobody changed that. */
+      owner: (path: string) => string;
       bootedAt: () => Ms;
       /** Size a file claims to have (weights recorded by the ML engine). */
       nominal?: (volume: string, path: string) => number | undefined;
     }
   ) {
-    this.mounts = [...mounts].sort((a, b) => b.at.length - a.at.length);
+    this.fixed = mounts;
+    this.setMounts([]);
+  }
+  private readonly fixed: Mount[];
+  mounts: Mount[] = [];
+  /** Volumes mounted while the machine runs, on top of its own. The last one at a place hides the earlier ones. */
+  setMounts(extra: Mount[]): void {
+    const all = [...this.fixed, ...extra].filter((m, i, list) => !list.slice(i + 1).some((o) => o.at === m.at));
+    this.mounts = all.sort((a, b) => b.at.length - a.at.length);
   }
 
   /** Which volume holds a path (no symlink resolution). */
   locate(path: string): { volume: string; path: string; mount: Mount } {
     for (const mount of this.mounts)
-      if (mount.at === '/' || path === mount.at || path.startsWith(`${mount.at}/`))
+      if (mount.at === '/' || path === mount.at || path.startsWith(`${mount.at}/`)) {
+        const inner = mount.at === '/' ? path : path.slice(mount.at.length) || '/';
         return {
           volume: mount.volume,
-          path: mount.at === '/' ? path : path.slice(mount.at.length) || '/',
+          path: mount.root ? `${mount.root}${inner === '/' ? '' : inner}` : inner,
           mount
         };
+      }
     throw new FsError('ENOENT', path);
   }
 
@@ -114,7 +132,8 @@ export class Fs {
         stored: size,
         mtime: attr?.time?.base === mtime ? attr.time.at : mtime,
         mode: attr?.link !== undefined ? 0o777 : (attr?.mode ?? defaultMode(real, type)),
-        owner: this.options.owner,
+        owner: attr?.owner ?? this.options.owner(real),
+        group: attr?.group ?? attr?.owner ?? this.options.owner(real),
         link: attr?.link
       };
     }
@@ -136,6 +155,7 @@ export class Fs {
       mtime: found?.mtime ?? this.options.bootedAt(),
       mode: made?.mode ?? (type === 'link' ? 0o777 : 0o755),
       owner: 'root',
+      group: 'root',
       link: made?.link,
       device: made?.device
     };
@@ -197,15 +217,26 @@ export class Fs {
     if (!parent) throw new FsError('ENOENT', path);
     if (parent.type !== 'dir') throw new FsError('ENOTDIR', path);
     if (/^\/(proc|sys)(\/|$)/.test(real)) throw new FsError(existing ? 'EACCES' : 'ENOENT', path);
-    return { ...this.locate(real), real };
+    const place = this.locate(real);
+    if (place.mount.readOnly) throw new FsError('EROFS', path);
+    return { ...place, real };
   }
 
   isSink(path: string): boolean {
     return !!this.synthetic.get(this.real(path))?.sink;
   }
 
+  /** Hands a value to the kernel when the path is one of its settings. */
+  private setting(path: string, data: Chunk): boolean {
+    const made = this.synthetic.get(this.real(path));
+    if (!made?.write) return false;
+    const text = toText(data);
+    if (text) made.write(text);
+    return true;
+  }
+
   async write(path: string, data: Chunk): Promise<void> {
-    if (this.isSink(path)) return;
+    if (this.isSink(path) || this.setting(path, data)) return;
     const { volume, path: inner } = await this.target(path);
     const attr = attrsOf(volume)[inner];
     if (attr?.size !== undefined) setAttr(volume, inner, { size: undefined });
@@ -219,7 +250,7 @@ export class Fs {
   }
 
   async append(path: string, data: Chunk): Promise<void> {
-    if (this.isSink(path)) return;
+    if (this.isSink(path) || this.setting(path, data)) return;
     const { volume, path: inner } = await this.target(path);
     if (!(await vfs.exists(volume, inner))) return vfs.write(volume, inner, data);
     const before = await vfs.raw(volume, inner);
@@ -282,6 +313,8 @@ export class Fs {
     if (source.mode !== defaultMode(real, 'file')) setAttr(volume, path, { mode: source.mode });
     if (source.size !== source.stored) setAttr(volume, path, { size: source.size });
     if (preserve) setAttr(volume, path, { time: { at: source.mtime, base: made.mtime } });
+    if (preserve && source.owner !== this.options.owner(real))
+      setAttr(volume, path, { owner: source.owner, group: source.group });
   }
 
   async rename(from: string, to: string): Promise<void> {
@@ -309,6 +342,18 @@ export class Fs {
     if (!(await vfs.exists(volume, inner)))
       throw new FsError((await this.exists(real)) ? 'EPERM' : 'ENOENT', path);
     setAttr(volume, inner, { mode });
+  }
+
+  /** What chown, setfacl and chattr note down about a file. False when there is no such file on a disk. */
+  async note(path: string, patch: Partial<FileAttr>, follow = true): Promise<boolean> {
+    const { volume, path: inner } = this.locate(this.real(path, follow));
+    if (!(await vfs.exists(volume, inner))) return false;
+    setAttr(volume, inner, patch);
+    return true;
+  }
+  noted(path: string): FileAttr {
+    const { volume, path: inner } = this.locate(this.real(path));
+    return attrsOf(volume)[inner] ?? {};
   }
 
   async utimes(path: string, at: Ms): Promise<void> {
@@ -344,6 +389,12 @@ export class Fs {
   watch(path: string, listener: () => void): () => void {
     const { volume, path: inner } = this.locate(this.real(path));
     return vfs.watch(volume, (paths) => paths.includes(inner) && listener());
+  }
+
+  /** Changes to files of the main disk whose path matches. */
+  watchTree(pattern: RegExp, listener: () => void): () => void {
+    const { volume } = this.fixed.find((m) => m.at === '/') as Mount;
+    return vfs.watch(volume, (paths) => paths.some((path) => pattern.test(path)) && listener());
   }
 
   now = (): Ms => clock.now();

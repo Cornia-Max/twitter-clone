@@ -314,8 +314,8 @@ export const Offline = ({ retry, what }: { retry: () => void; what: string }): R
       </Button>
     }
   >
-    {what} is read live from the real GitHub, which answers only sixty requests an hour without a key.
-    Everything that lives in this world keeps working.
+    <span data-unreachable>{what}</span> is read live from the real GitHub, which answers only sixty requests
+    an hour without a key. Everything that lives in this world keeps working.
   </Blank>
 );
 

@@ -1,3 +1,4 @@
+import { frameAgent } from '@/world/hands/eyes/agent';
 import { EDIT_SCRIPT } from './edit-script';
 
 /**
@@ -200,4 +201,6 @@ export const PAGE_SCRIPT = `(() => {
   };
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', start);
   else start();
-})();`;
+})();
+// Somebody else in this world looks at the page, too, and takes a picture of it.
+${frameAgent()}`;

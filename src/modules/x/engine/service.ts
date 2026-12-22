@@ -1,6 +1,6 @@
 import { accountById, localAccount, me, playerAccounts } from './accounts';
 import { postAs } from './ambient';
-import { companyAccount } from './companies';
+import { companyAccount, openCompanyAccount } from './companies';
 import { sendMessage } from './dms';
 import { mentionsOf, repliesTo, storedPost, viewPost } from './posts';
 import * as publish from './publish';
@@ -18,6 +18,7 @@ export const social: SocialService = {
   lookup,
   mine: playerAccounts,
   companyAccount,
+  openCompanyAccount,
   posts: (ids) => ids.map((id) => social.post(id)).filter((p): p is XPost => !!p),
   post: (id) => {
     const post = storedPost(id);

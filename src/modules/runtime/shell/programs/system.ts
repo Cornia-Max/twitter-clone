@@ -18,23 +18,6 @@ import type { Proc, Program } from '../host/proc';
 
 export const whoami: Program = (p) => p.line(p.user);
 
-export const id: Program = (p) => {
-  const { opts } = options(p, 'ugnG', { user: 'u', group: 'g', name: 'n', groups: 'G' });
-  const { uid, user } = p;
-  if (opts.u || opts.g || opts.G) return p.line(opts.n ? user : String(uid));
-  const extra =
-    uid === 0
-      ? ''
-      : p.host.kind === 'owned'
-        ? ',4(adm),24(cdrom),27(sudo),30(dip),44(video),46(plugdev),992(render)'
-        : p.host.kind === 'phone'
-          ? ',3003(inet),9997(everybody),20287(u0_a287_cache),50287(all_a287)'
-          : '';
-  p.line(`uid=${uid}(${user}) gid=${uid}(${user}) groups=${uid}(${user})${extra}`);
-};
-export const groups: Program = (p) =>
-  p.line(p.uid && p.host.kind === 'owned' ? `${p.user} adm cdrom sudo dip video plugdev render` : p.user);
-
 export const hostname: Program = (p) => {
   const { opts, rest } = options(p, 'fiIsd', {
     fqdn: 'f',
@@ -962,73 +945,6 @@ export const bash: Program = async (p) => {
   return p.shell.runFile(text, p.name, [], { ...io, stdin: new TextReader('') }, p.job, p.env);
 };
 
-export const sudo: Program = async (p) => {
-  const { opts, rest } = options(
-    p,
-    'u:EHiskSnbv',
-    { 'user:': 'u', 'preserve-env': 'E', login: 'i', version: 'version' },
-    { stopAtFirst: true }
-  );
-  if (opts.version) return p.line('Sudo version 1.9.15p5\nSudoers policy plugin version 1.9.15p5');
-  if (opts.k) return 0;
-  while (/^[A-Za-z_]\w*=/.test(rest[0] ?? '')) {
-    const [name, ...value] = (rest.shift() as string).split('=');
-    p.env[name] = value.join('=');
-  }
-  const target = typeof opts.u === 'string' ? opts.u : 'root';
-  if (target !== 'root' && target !== p.host.user) {
-    p.err(`sudo: unknown user ${target}\nsudo: error initializing audit plugin sudoers_audit\n`);
-    return 1;
-  }
-  if (opts.i || opts.s || !rest.length) {
-    if (!opts.i && !opts.s)
-      throw new Fatal('usage: sudo -h | -K | -k | -V\nusage: sudo [-u user] command [arg ...]', 1, false);
-    if (rest.length) rest.splice(0, rest.length, 'bash', '-c', rest.join(' '));
-    else rest.push('bash');
-  }
-  const found = await p.shell.which(rest[0], p.env.PATH);
-  if (!found) {
-    p.err(`sudo: ${rest[0]}: command not found\n`);
-    return 1;
-  }
-  const home = p.shell.homeOf(target) ?? p.host.home;
-  return p.exec(rest, {
-    env: {
-      ...p.env,
-      USER: target,
-      LOGNAME: target,
-      HOME: opts.E ? p.env.HOME : home,
-      SUDO_USER: p.user,
-      SUDO_UID: String(p.uid),
-      SUDO_GID: String(p.uid),
-      SUDO_COMMAND: [found, ...rest.slice(1)].join(' ')
-    },
-    ...(opts.i ? { cwd: home } : {})
-  });
-};
-export const su: Program = async (p) => {
-  const target = p.args.filter((a) => !a.startsWith('-'))[0] ?? 'root';
-  if (target !== 'root' && target !== p.host.user)
-    throw new Fatal(
-      `user ${target} does not exist or the user entry does not contain all the required fields`
-    );
-  if (p.uid !== 0 && target === 'root') {
-    await p.ask('Password: ', { secret: true });
-    await p.sleep(1500);
-    throw new Fatal('Authentication failure');
-  }
-  if (target === p.user) return p.exec(['bash']);
-  return p.exec(['bash'], {
-    env: {
-      ...p.env,
-      USER: target,
-      LOGNAME: target,
-      HOME: p.shell.homeOf(target) ?? p.host.home,
-      SUDO_USER: p.user
-    }
-  });
-};
-
 export const env: Program = (p) => {
   const { opts, all, rest } = options(
     p,
@@ -1483,17 +1399,6 @@ export const journalctl: Program = async (p) => {
   for (const [t, whoText, text] of shown)
     p.line(`${stamp(p.host, '%b %d %H:%M:%S', boot + t)} ${p.host.name} ${whoText}: ${text}`);
   if (opts.f) await p.sleep(2 ** 31 - 1);
-};
-export const docker: Program = (p) => {
-  if (p.args[0] === '--version' || p.args[0] === '-v')
-    return p.line('Docker version 28.2.2, build 28.2.2-0ubuntu1~24.04.1');
-  if (!p.args.length)
-    return p.line('Usage:  docker [OPTIONS] COMMAND\n\nA self-sufficient runtime for containers');
-  // GPU pods are containers themselves; owned servers have the client but no daemon until one is set up.
-  p.err(
-    'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n'
-  );
-  return 1;
 };
 export const crontab: Program = async (p) => {
   const path = `/var/spool/cron/crontabs/${p.user}`;
@@ -1995,15 +1900,4 @@ export const reboot: Program = (p) => {
       ? "Failed to talk to init daemon: use the machine's own page to restart it."
       : "System has not been booted with systemd as init system (PID 1). Can't operate."
   );
-};
-export const useradd: Program = (p) => {
-  if (p.uid) throw new Fatal('Permission denied.\nuseradd: cannot lock /etc/passwd; try again later.');
-  const name = p.args.filter((a) => !a.startsWith('-')).at(-1);
-  if (!name) throw new Fatal('Usage: useradd [options] LOGIN', 2, false);
-  return p.fs
-    .append(
-      '/etc/passwd',
-      `${name}:x:${1001 + (hash(name) % 60)}:${1001 + (hash(name) % 60)}::/home/${name}:/bin/sh\n`
-    )
-    .then(() => p.fs.mkdir(`/home/${name}`, { parents: true }));
 };

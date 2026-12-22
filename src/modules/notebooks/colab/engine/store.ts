@@ -100,6 +100,7 @@ export function routeOf(key: string): string {
   const [kind, rest] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
   if (kind === 'drive') return `/notebook${encodeURI(rest)}`;
   if (kind === 'gallery') return rest === 'welcome' ? '/' : `/notebooks/${rest}.ipynb`;
+  if (kind === 'hf') return `/#fileId=${encodeURIComponent(`https://huggingface.co/${rest}.ipynb`)}`;
   const [owner, repo, ref, ...path] = rest.split('/');
   return `/github/${owner}/${repo}/blob/${ref}/${encodeURI(path.join('/'))}`;
 }

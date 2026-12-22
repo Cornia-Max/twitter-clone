@@ -8,6 +8,7 @@ import { openPlayerAccount, wakeCompanies } from './accounts';
 import { ambient, startAmbient } from './ambient';
 import { startCompanies } from './companies';
 import { startConsequences } from './consequences';
+import { askAgain, correctHandles } from './counts';
 import { startDms } from './dms';
 import { refillFeed } from './feed';
 import { hastenReactions } from './hasten';
@@ -28,6 +29,7 @@ import type { Unsubscribe } from '@/contracts/common';
 export function startX(): Unsubscribe[] {
   worldSeed();
   wakeCompanies();
+  correctHandles();
   provide('social', social);
   contributeBrief('x', xBrief);
   for (const login of accountsOf('x')) openPlayerAccount(login);
@@ -64,5 +66,6 @@ export const xTicks: NonNullable<ModuleDef['ticks']> = [
     }
   },
   { everyMs: 5 * MINUTE, run: () => void (xInFront() && quietly(refreshTrends())) },
+  { everyMs: 5 * MINUTE, run: askAgain },
   { everyMs: 15 * MINUTE, run: tidy }
 ];

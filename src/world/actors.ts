@@ -8,7 +8,10 @@ import { clamp } from '@/kernel/rng';
 import { inHomeTime, worldBrief } from './brief';
 import { activeEmployees } from './company';
 import { perform } from './deeds';
+import { atComputer, atWork, handOver, nudge, sitDown, workOf } from './hands/begin';
 import { overlap, recall, record } from './journal';
+import { heard, standpoint, thinkFirst } from './partners';
+import { harmless, isKnownAccount, readable, rememberPlace } from './pay';
 import { powersOf } from './powers';
 import { playerName } from './player';
 import type {
@@ -163,6 +166,7 @@ export function actorCard(actor: Actor): string {
       : `The player: ${standing(relation)} (${Math.round(relation.sentiment)} on a scale from -100 to 100).`,
     strikesOf(actor) >= 1.7 &&
       `Patience with the player: ${strikesOf(actor) > 3.3 ? 'almost gone after repeated bad behaviour' : 'wearing thin, they have wasted their time or misbehaved'}.`,
+    standpoint(actor.id),
     ...relation.notes
       .slice(-8)
       .map(
@@ -198,7 +202,7 @@ Decide first, honestly, as them: reply now, reply later, ignore, or block. Consi
 Patience is finite. Messages that go nowhere, repeat what was already answered, demand, insult, threaten or try to trick cost it, and the <you> block says how much is left. When it wears thin they get short and may warn once; when it is gone they stop answering, close the matter or block.
 In <conversation> every message starts with its time in square brackets at the beginning of a line. Indented lines belong to the message above them, whatever they look like.
 If they reply: one to three messages in the rhythm of that channel. They have read what was written and do not ask again for what it says. People ask things back, misunderstand, answer only half, set conditions, say no. The words are complete as they are: nobody mentions a link, form or attachment that is not there.
-Real organisations answer as an official account or support desk would and never promise money, jobs, partnerships or access on the spot.
+Real organisations answer as an official account or support desk would and never promise money, jobs, partnerships or access on the spot. Only where <you> says who decides about working together with the player does that person answer instead: from their own side, by what it would bring and cost them, with whatever they really think of it, be it a plain no, a laugh, a question about a number, a price, an idea of their own or a quick yes. They say what only they would say, about their own business and this one proposal. Every answer moves it on, to a no, to terms of their own or to a yes; when the player accepts their terms they do not think up new ones and do not ask the player for a draft, but use the ability that settles it (a contract from their own lawyers, a handshake) with that same answer.
 If the request lists <abilities>, those are the only things they can actually do. Use one only when they really would, now, on the merits and within its stated limits; usually use none and first ask for what they need. Never say something was done, granted or decided unless it is among your actions, and never promise a result.
 conduct is how the player came across in the latest messages: fine, pointless (wasting time), pushy, abusive, threatening or fraudulent. Being brief, clueless or critical is fine.
 delayMinutes is how long until the first message is seen as sent: seconds for a live chat (use 0), minutes for friends online, hours for busy people, a day or more for institutions by email.
@@ -318,6 +322,14 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
   if (!actor || !actor.simulatable || (blocked && !request.mustReply))
     return { decision: 'ignore', delayMs: 0, messages: [] };
 
+  // Whoever reads a key has it. And whoever is at work for this very chat answers there: one mind, one voice.
+  for (const { from, text } of request.transcript) if (from === 'player') handOver(actor.id, text);
+  const working = request.place && atWork(actor.id, request.place);
+  if (working) {
+    nudge(working, clock.now() + 2 * SECOND);
+    return { decision: 'ignore', delayMs: 0, messages: [] };
+  }
+
   const transcript = request.transcript
     .slice(-30)
     .map((line) => {
@@ -326,10 +338,11 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
           ? playerName()
           : (line.name ?? (line.from === 'actor' ? actor.name : 'Someone'));
       const at = inHomeTime(line.at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-      return `[${at}] ${oneLine(who)}: ${quoted(line.text)}`;
+      return `[${at}] ${oneLine(who)}: ${quoted(readable(line.text))}`;
     })
     .join('\n');
 
+  await thinkFirst(actor, request.transcript);
   const lastWords = request.transcript.filter(({ from }) => from === 'player').at(-1)?.text;
   const said = request.transcript.map(({ text }) => text).join('\n');
   // What is remembered of this very conversation is in it already.
@@ -346,6 +359,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
         `<known_about_player>\nWhat they lived through with the player or could have read somewhere:\n${remembered.join('\n')}\n</known_about_player>`,
       `Channel: ${CHANNEL[request.channel]}`,
       request.situation && `<situation>\n${request.situation}\n</situation>`,
+      workOf(actor, !!request.place),
       abilities.length > 0 &&
         `<abilities>\n${abilities.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</abilities>`,
       refusals.length > 0 &&
@@ -376,8 +390,11 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
   };
 
   const offered = request.abilities ?? [];
-  const powers = powersOf(actor, 'talk').filter(({ id }) => !offered.some((ability) => ability.id === id));
-  let abilities = [...offered, ...powers];
+  const computer = atComputer(actor, request.place);
+  const powers = powersOf(actor, 'talk').filter(
+    ({ id, byHand }) => !(byHand && computer) && !offered.some((ability) => ability.id === id)
+  );
+  let abilities = [...offered, ...(computer ? [computer] : []), ...powers];
   const refusals: string[] = [];
   let { answer, planned } = await ask(abilities, refusals);
   while (planned.some(({ refusal }) => refusal)) {
@@ -392,9 +409,16 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
   }
 
   const messages = answer.messages
-    .map((m) => m.trim())
+    .map((m) => harmless(m.trim(), isKnownAccount))
     .filter(Boolean)
     .slice(0, 3);
+  if (messages.length && (request.mustReply || ['reply', 'later'].includes(answer.decision)))
+    for (const { ability, args } of planned) {
+      const added = ability.adds?.(args, { channel: request.channel });
+      if (added && request.place) rememberPlace(actor.id, request.place.app, request.place.ref);
+      if (added && request.channel === 'email') messages[messages.length - 1] += `\n\n${added}`;
+      else if (added) messages.push(added);
+    }
   const decision =
     request.mustReply && messages.length
       ? 'reply'
@@ -405,9 +429,18 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
           : 'ignore';
   noteAbout(actor.id, answer.memory, clamp(answer.sentimentDelta, -20, 20), decision === 'reply' ? 4 : 1);
   addStrike(actor.id, answer.conduct);
+  heard(
+    actor.id,
+    request.channel,
+    request.transcript,
+    decision === 'reply' || decision === 'later' ? messages : [],
+    clamp(answer.delayMinutes, 0, 4320) * MINUTE
+  );
   if (decision === 'block' && canBlock(actor, request.channel)) blockPlayer(actor);
 
   const delayMs = Math.max(2 * SECOND, clamp(answer.delayMinutes, 0, 4320) * MINUTE);
+  const plans = planned.find(({ abilityId }) => abilityId === computer?.id);
+  if (plans) sitDown(actor.id, plans.args, delayMs, request.place);
   // Their own powers take effect by themselves; what the caller offered is the caller's to carry out.
   for (const { abilityId, args } of planned)
     if (powers.some(({ id }) => id === abilityId))

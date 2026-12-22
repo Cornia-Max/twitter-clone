@@ -112,7 +112,10 @@ export function verifiable(at: Ms): string[] {
         ({ startedAt, endedAt, cause }) =>
           `${notices.day(startedAt)}: power outage of ${(((endedAt ?? at) - startedAt) / HOUR).toFixed(1)} hours, cause ${cause}`
       ),
-    ...damaged()
+    ...damaged(),
+    ...(tryService('emergency')?.reports() ?? [])
+      .filter((report) => at - report.at < 60 * DAY)
+      .map((report) => `${notices.day(report.at)}: police or fire report ${report.ref}: ${report.text}`)
   ];
 }
 

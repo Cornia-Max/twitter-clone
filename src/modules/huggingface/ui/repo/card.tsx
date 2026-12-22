@@ -378,7 +378,7 @@ function Providers({ repo }: { repo: RepoView }): React.JSX.Element | null {
         <p className='rounded-lg bg-linear-to-r from-gray-50 to-transparent py-2 pl-2 text-sm text-gray-400 dark:from-gray-900'>
           {`This model isn't deployed by any Inference Provider.`}
           {repo.record &&
-            ' The widget needs an engine that runs models, and there is none in this world yet: load the files yourself on rented hardware.'}
+            ' To talk to it, open it in a notebook from "Use this model", make a Space with it, or load it on your own machine.'}
         </p>
       )}
       <hr className={divider} />

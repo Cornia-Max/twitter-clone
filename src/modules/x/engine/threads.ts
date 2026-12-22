@@ -6,7 +6,7 @@ import { mirror } from '@/mirror';
 import { actors } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { secrets } from '@/world/settings';
-import { accountById, accountOfActor, actorOfAccount } from './accounts';
+import { accountById, accountOfActor, actorOfAccount, audienceOf } from './accounts';
 import { troubleText } from './brain-trouble';
 import { finalMetrics } from './metrics';
 import { Attached, ATTACHING, findGifs, illustrate, seePictures, sketcherOf } from './pictures';
@@ -212,7 +212,7 @@ export function arrange(
     });
     reply.waves = [
       bystanderWave({
-        actor,
+        actor: { reach: audienceOf(actor) },
         appeal: clamp(entry.appeal / 10, 0, 1),
         at: createdAt,
         crowd: parent === post ? crowd : crowd * 0.15,

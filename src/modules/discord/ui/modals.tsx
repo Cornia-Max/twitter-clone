@@ -3,7 +3,6 @@ import cn from 'clsx';
 import { Camera, Search } from 'lucide-react';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { copyText } from '@/ui/code-block';
-import { Media } from '@/ui/media';
 import { pickFiles } from '@/ui/file-picker';
 import { useMediaUrl } from '@/ui/media-url';
 import { EmojiPicker } from '@/ui/emoji-picker';
@@ -66,6 +65,7 @@ import { ServerIcon, UserAvatar, UserName } from './user-bits';
 import { ServerSettings } from './server-settings';
 import { ChannelSettings } from './channel-settings';
 import { UserSettings } from './user-settings';
+import { PictureViewer } from './viewer';
 import type { ModalState } from './kit';
 import type { Me, NotifyLevel, ServerChannelKind, UserId } from '../engine/types';
 import type { Template } from '../engine/templates';
@@ -121,7 +121,7 @@ export function ModalHost({
     case 'thread':
       return <NewThread {...modal} onClose={onClose} />;
     case 'image':
-      return <ImageViewer {...modal} onClose={onClose} />;
+      return <PictureViewer items={modal.items} index={modal.index} onClose={onClose} />;
     case 'delete-message':
       return <DeleteMessage {...modal} onClose={onClose} />;
     case 'confirm':
@@ -1251,62 +1251,6 @@ function DeleteMessage({ channelId, messageId, onClose }: Of<'delete-message'>):
           Delete
         </Button>
       </ModalFooter>
-    </Modal>
-  );
-}
-
-function ImageViewer({ urls, index, alt, onClose }: Of<'image'>): React.JSX.Element {
-  const [at, setAt] = useState(index);
-  const arrow =
-    'absolute top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/60 text-[26px] leading-none text-white hover:bg-black/80';
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      label={alt || 'Image'}
-      className='border-0! bg-transparent! shadow-none!'
-      backdropClassName='bg-black/85'
-    >
-      <div
-        className='relative grid place-items-center'
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowRight') setAt(Math.min(urls.length - 1, at + 1));
-          if (event.key === 'ArrowLeft') setAt(Math.max(0, at - 1));
-        }}
-      >
-        <Media
-          item={{ id: urls[at], kind: 'image', url: urls[at], alt, provenance: 'player' }}
-          className='max-h-[80cqh] max-w-full rounded-[4px] object-contain'
-        />
-        {at > 0 && (
-          <button
-            type='button'
-            aria-label='Previous'
-            className={cn(arrow, 'left-2')}
-            onClick={() => setAt(at - 1)}
-          >
-            ‹
-          </button>
-        )}
-        {at < urls.length - 1 && (
-          <button
-            type='button'
-            aria-label='Next'
-            className={cn(arrow, 'right-2')}
-            onClick={() => setAt(at + 1)}
-          >
-            ›
-          </button>
-        )}
-        <button
-          type='button'
-          aria-label='Close'
-          className='absolute top-2 right-2 grid size-10 place-items-center rounded-full bg-black/60 text-[22px] leading-none text-white'
-          onClick={onClose}
-        >
-          ×
-        </button>
-      </div>
     </Modal>
   );
 }

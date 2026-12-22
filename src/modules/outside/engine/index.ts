@@ -1,11 +1,13 @@
 import { clock } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
 import { holdTime } from '@/kernel/time';
+import { around, arrive, takeAlong } from './arrivals';
 import { startContact } from './contact';
 import { maybeSomething } from './encounters';
 import { settleHome } from './home';
-import { nearest } from './places';
-import { settleScene, wakeScene } from './scene';
+import { nearest, placesOf, searchPlaces } from './places';
+import { streetsBetween } from './routes';
+import { enterVisit, settleScene, wakeScene } from './scene';
 import { currentPlace, outside } from './state';
 import { onArrival, settleTrip, startTrips, travelTime } from './trips';
 import { arrange, cancel, outcomes, settleVisits, visitAt, visits } from './visits';
@@ -37,8 +39,17 @@ export function startOutside(): Unsubscribe[] {
         ...(trip && trip.arriveAt > clock.now() && { travellingTo: trip.to, arrivesAt: trip.arriveAt })
       };
     },
+    arrive,
+    takeAlong,
+    around,
     travelTime,
     nearest,
+    find: async (tag, near, radius, limit) => (await placesOf(tag, near, radius, limit)) ?? [],
+    search: async (query) => (await searchPlaces(query)) ?? [],
+    drive: async (from, to) => {
+      const { driveMs, path } = await streetsBetween(from, to);
+      return { driveMs, path };
+    },
     outcomes
   });
   wakeScene();
@@ -64,6 +75,11 @@ export function startOutside(): Unsubscribe[] {
     ...startContact(),
     onArrival((place, at) => {
       const visit = visitAt(place, at);
+      // Whoever is brought somewhere does not decide when to go in.
+      if (visit?.arrival) {
+        enterVisit(visit.id);
+        return visit.arrival.sign;
+      }
       return visit && `${visit.title}. Go in when you are ready.`;
     })
   ];

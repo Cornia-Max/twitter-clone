@@ -4,6 +4,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { startAccount } from './account';
 import { checkTrending, startCommunity } from './community';
 import { startGrants } from './grants';
+import { startHubHands } from './hands';
 import { lastMonth, totalAt } from './growth';
 import { me } from './me';
 import { startReleases } from './releases';
@@ -26,7 +27,7 @@ export function start(): Unsubscribe[] {
       )
       .join(', ')}${open.length > 4 ? ` and ${open.length - 4} more public repos` : ''}.`;
   });
-  return [...startCommunity(), ...startAccount(), ...startGrants(), ...startReleases()];
+  return [...startCommunity(), ...startAccount(), ...startGrants(), ...startReleases(), ...startHubHands()];
 }
 
 export const ticks = [{ everyMs: DAY / 6, run: (): void => void checkTrending().catch(() => undefined) }];

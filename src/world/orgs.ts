@@ -52,7 +52,7 @@ export const ORGS: Org[] = [
      qwen.ai|Alibaba_Qwen|Qwen|CN|BABA
      moonshot.ai|Kimi_Moonshot|Moonshot AI|CN
      z.ai|Zai_org|Z.ai|CN
-     minimax.io|MiniMax_AI|MiniMax|CN
+     minimax.io|MiniMax__AI|MiniMax|CN
      cohere.com|cohere|Cohere|CA
      perplexity.ai|perplexity_ai|Perplexity|US
      huggingface.co|huggingface|Hugging Face|US

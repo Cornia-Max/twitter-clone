@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { ArrowLeft, Search } from 'lucide-react';
 import { openApp } from '@/os/api';
@@ -6,12 +6,14 @@ import { useNow, MINUTE } from '@/kernel/clock';
 import { count } from '@/ui/format';
 import { found, joinPublic, membersNow, onlineNow, serverIcon } from '../engine/catalogue';
 import { discover, searchPublic } from '../engine/discover';
+import { readServers, realServers, searchReal } from '../engine/real';
 import { firstChannel } from '../engine/servers';
 import { useMyServers } from '../engine/state';
 import { CheckBadgeIcon, CompassIcon } from './icons';
 import { Button, Empty, IconButton, SCROLL, useShell } from './kit';
 import { troubleText } from './trouble';
 import type { PublicServer } from '../engine/catalogue';
+import type { RealServer } from '../engine/real';
 
 const CATEGORIES = ['Science & Tech', 'Education', 'Entertainment', 'Gaming', 'Local'] as const;
 
@@ -23,6 +25,12 @@ export function Discover({ onBack }: { onBack?: () => void }): React.JSX.Element
   const now = useNow(MINUTE);
   const joined = useMyServers();
   found.use((s) => s);
+  useEffect(() => void readServers(), []);
+  const real = searchReal(
+    realServers.use((s) => s.byCode),
+    query,
+    category
+  );
   const list = searchPublic(query, category).sort((a, b) => membersNow(b, now) - membersNow(a, now));
   const look = async (): Promise<void> => {
     if (!query.trim() || state === 'busy') return;
@@ -94,6 +102,23 @@ export function Discover({ onBack }: { onBack?: () => void }): React.JSX.Element
             />
           </form>
         </div>
+        {real.length > 0 && (
+          <section aria-label='Servers of the real Discord'>
+            <h2 className='mt-6 text-[20px] font-bold text-(--d-strong)'>On the real Discord</h2>
+            <p className='mt-1 mb-4 text-[14px] text-(--d-subtle)'>
+              Real servers and how many are in them now. Nobody can enter them from inside this world.
+            </p>
+            <div className='-mx-5 flex gap-4 overflow-x-auto px-5 pb-1 [scrollbar-width:none] @max-[44rem]:-mx-3 @max-[44rem]:px-3'>
+              {real.map((server) => (
+                <RealCard
+                  key={server.code}
+                  server={server}
+                  onClick={() => shell.go(`/invite/${server.code}`)}
+                />
+              ))}
+            </div>
+          </section>
+        )}
         <h2 className='mt-6 mb-4 text-[20px] font-bold text-(--d-strong)'>
           {query
             ? `${list.length} ${list.length === 1 ? 'community' : 'communities'} for "${query}"`
@@ -135,6 +160,69 @@ export function Discover({ onBack }: { onBack?: () => void }): React.JSX.Element
         )}
       </div>
     </section>
+  );
+}
+
+function RealCard({ server, onClick }: { server: RealServer; onClick: () => void }): React.JSX.Element {
+  return (
+    <button
+      type='button'
+      className='flex w-[248px] shrink-0 flex-col overflow-hidden rounded-lg border border-(--d-line-muted) bg-(--d-high) text-left hover:shadow-[0_8px_16px_rgb(0_0_0/.24)]'
+      onClick={onClick}
+    >
+      <span className='block h-[110px] w-full overflow-hidden bg-(--d-selected)'>
+        {server.splash && (
+          <img
+            src={server.splash}
+            alt=''
+            loading='lazy'
+            referrerPolicy='no-referrer'
+            className='size-full object-cover'
+            onError={(event) => (event.currentTarget.style.display = 'none')}
+          />
+        )}
+      </span>
+      <span className='relative flex w-full flex-1 flex-col px-4 pt-8 pb-4'>
+        {server.icon && (
+          <img
+            src={server.icon}
+            alt=''
+            loading='lazy'
+            referrerPolicy='no-referrer'
+            className='absolute -top-6 left-3 size-12 rounded-[14px] border-4 border-(--d-high) bg-(--d-high)'
+          />
+        )}
+        <span className='truncate text-[16px] font-semibold text-(--d-strong)'>{server.name}</span>
+        <span className='mt-1 line-clamp-2 flex-1 text-[14px] leading-[18px] text-(--d-subtle)'>
+          {server.description}
+        </span>
+        <Counts online={server.online} members={server.members} className='mt-3' />
+      </span>
+    </button>
+  );
+}
+
+function Counts({
+  online,
+  members,
+  className,
+  children
+}: {
+  online: number;
+  members: number;
+  className?: string;
+  children?: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <span className={cn('flex items-center gap-3 text-[12px] text-(--d-muted)', className)}>
+      <span className='flex items-center gap-1'>
+        <span className='size-2 rounded-full bg-(--d-online)' /> {count(online)} Online
+      </span>
+      <span className='flex items-center gap-1'>
+        <span className='size-2 rounded-full bg-(--d-muted)' /> {count(members)} Members
+      </span>
+      {children}
+    </span>
   );
 }
 
@@ -182,15 +270,9 @@ function Card({
         <span className='mt-1 line-clamp-4 flex-1 text-[14px] leading-[18px] text-(--d-subtle)'>
           {entry.description}
         </span>
-        <span className='mt-4 flex items-center gap-3 text-[12px] text-(--d-muted)'>
-          <span className='flex items-center gap-1'>
-            <span className='size-2 rounded-full bg-(--d-online)' /> {count(onlineNow(entry, now))} Online
-          </span>
-          <span className='flex items-center gap-1'>
-            <span className='size-2 rounded-full bg-(--d-muted)' /> {count(membersNow(entry, now))} Members
-          </span>
+        <Counts online={onlineNow(entry, now)} members={membersNow(entry, now)} className='mt-4'>
           {inside && <span className='ml-auto font-semibold text-(--d-positive)'>Joined</span>}
-        </span>
+        </Counts>
       </span>
     </button>
   );

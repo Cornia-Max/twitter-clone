@@ -13,10 +13,13 @@ import type { ComponentProps, ReactNode, Ref } from 'react';
 import type { DialogProps } from '@/ui/dialog';
 import type { MenuEntry } from '@/ui/menu';
 import type { PopoverProps } from '@/ui/popover';
-import type { Id } from '@/contracts/common';
+import type { Id, MediaItem } from '@/contracts/common';
 import type { Theme } from '../engine/types';
 
 /* ------------------------------------------------------ shared ---------------------------------------------------- */
+
+/** What the viewer needs of a picture; attachments have all of it. */
+export type Picture = Pick<MediaItem, 'url' | 'kind' | 'name' | 'alt'>;
 
 export type ModalState =
   | { kind: 'create-server' }
@@ -37,7 +40,7 @@ export type ModalState =
   | { kind: 'nickname'; serverId: Id; userId: Id }
   | { kind: 'new-group'; channelId?: Id }
   | { kind: 'thread'; channelId: Id; messageId?: Id }
-  | { kind: 'image'; urls: string[]; index: number; alt?: string }
+  | { kind: 'image'; items: Picture[]; index: number }
   | { kind: 'delete-message'; channelId: Id; messageId: Id }
   | { kind: 'confirm'; title: string; text: ReactNode; action: string; danger?: boolean; run: () => void };
 

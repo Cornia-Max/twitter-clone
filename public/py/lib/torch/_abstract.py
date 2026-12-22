@@ -7,6 +7,7 @@ before renting something bigger. What a computation would have produced is unkno
 reading such a value raises NotComputedError.
 """
 import math
+import os
 import sys
 import time
 
@@ -39,6 +40,11 @@ def not_computed(t):
 
 def notice(text):
     print(f'[mirrorworld] {text}', file=sys.stderr, flush=True)
+
+
+# The settings nanoGPT's README gives for computers without a GPU.
+NANO = (' With the small settings from the README every step takes well under a second: --eval_iters=20 --block_size=64 '
+        '--batch_size=12 --n_layer=4 --n_head=4 --n_embd=128 --max_iters=2000 --lr_decay_iters=2000 --dropout=0.0')
 
 
 # -- running and recording ------------------------------------------------------------------------------------------------------------
@@ -226,7 +232,8 @@ def realise(t):
 # The part of the matrix kernels' speed that remains in a whole training step.
 WHOLE_STEP = 0.45
 _rate = [0.0]
-# Bytes a model may take: WebAssembly memory ends at 4 GB, and Python, the data and temporary results need room too.
+# Bytes a model may take on a computer: WebAssembly memory ends at 4 GB, and Python, the data and temporary results need room
+# too. A phone has less.
 REAL_BYTES = 2.6e9
 # A step longer than this is not worth waiting for.
 REAL_SECONDS = 900
@@ -308,9 +315,24 @@ def enter(module, args, kwargs):
     signature = tuple([t._s for t in inputs]), G.grad
     known = module.__dict__.get('_mw')
     if known is None or known[0] != signature:
-        known = signature, decide(module, inputs)
+        known = signature, decide(module, inputs), on_the_card(module, inputs)
         object.__setattr__(module, '_mw', known)
+    if known[2] and not known[1]:
+        gpu, seconds = known[2]
+        gpu.busy += seconds
     return known[1]
+
+
+def on_the_card(module, inputs):
+    """The GPU a small model lies on, and what one pass of it would take there: arithmetic, and a launch for every kernel."""
+    first = next(module.parameters(), None)
+    if first is None or first.device.type != 'cuda':
+        return None
+    training = G.grad and any(p._rg for p in module.parameters())
+    gpu = _sim.on(first.device)
+    layers = sum(1 for m in module.modules() if not m._modules)
+    work = step_cost(module, inputs)[0] / gpu.flops + layers * 24 * gpu.op_seconds
+    return gpu, work * (1 if training else 0.3)
 
 
 def elements(p):
@@ -331,7 +353,8 @@ def decide(module, inputs):
     if training:
         memory += 12 * sum(p.numel() for p in params if p._rg) + kept
     seconds = flops / rate() * (1 if training else 0.35)
-    big = FORCE[0] if FORCE[0] is not None else memory > REAL_BYTES or seconds > REAL_SECONDS
+    room = min(REAL_BYTES, _sim.machine().get('page_bytes', REAL_BYTES))
+    big = FORCE[0] if FORCE[0] is not None else memory > room or seconds > REAL_SECONDS
     was = any(p._abs for p in params)
     if not big:
         if was and any(p._lz is None and p._abs for p in params):
@@ -343,15 +366,21 @@ def decide(module, inputs):
             object.__setattr__(module, '_told', True)
             notice(f'One {"training step" if training else "forward pass"} of {type(module).__name__} is about '
                    f'{flops * (1 if training else 0.35) / 1e12:.2g} trillion operations. The browser really computes them, '
-                   f'which takes about {spoken(seconds)}, longer than the GPU would. A smaller batch, context or model is faster.')
+                   f'which takes about {spoken(seconds)}, longer than the GPU would. A smaller batch, context or model is faster.'
+                   + smaller(module))
         return False
     LARGE[0] = type(module).__name__, total
     if not was:
         make_abstract(module)
         if FORCE[0] is None:
-            notice(f'{type(module).__name__} ({total / 1e6:,.1f}M parameters) is too big to be computed in a browser. Shapes, '
-                   'GPU memory and step times are worked out; losses and outputs are not available.')
+            place = 'in the browser of this phone, but not of a computer' if room < memory < REAL_BYTES else 'in a browser'
+            notice(f'{type(module).__name__} ({total / 1e6:,.1f}M parameters) is too big to be computed {place}. Shapes, GPU memory '
+                   'and step times are worked out; losses and outputs are not available.' + smaller(module))
     return True
+
+
+def smaller(module):
+    return NANO if type(module).__name__ == 'GPT' and os.path.exists('config/train_shakespeare_char.py') else ''
 
 
 def spoken(seconds):

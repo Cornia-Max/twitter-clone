@@ -2,11 +2,18 @@ import { clock, HOUR } from '@/kernel/clock';
 import { hash, rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
-import { containerVolume } from '@/contracts/runtime';
+import { containerVolume, PERSONAL } from '@/contracts/runtime';
 import { getPlayer } from '@/world/player';
 import { Fs } from './fs';
-import { shellState } from './state';
+import { Accounts } from './accounts';
+import { Journal } from './journal';
+import { Kernel } from './kernel';
+import { SEED_MODES } from './server-files';
+import { setAttr, shellState } from './state';
+import { Storage } from './storage';
+import { Units } from './units';
 import { APT, COMMAND_PACKAGE, PIP_COMMANDS, PREINSTALLED, TOOL_COMMANDS } from './packages';
+import { loadSettings } from './settings';
 import { seedFiles, systemFiles } from './system-files';
 import { BOOTSTRAP, commandNotFound, packageOf } from '../programs/termux/repo';
 import type { GpuSku, Machine } from '@/contracts/compute';
@@ -49,6 +56,13 @@ const CPUS = [
   { model: 'AMD EPYC 7443 24-Core Processor', mhz: 2850, vendor: 'AuthenticAMD', cache: 512 }
 ];
 
+const LAPTOPS = [
+  { model: 'AMD Ryzen 7 7840U w/ Radeon 780M Graphics', mhz: 3300, vendor: 'AuthenticAMD', cache: 1024 },
+  { model: '12th Gen Intel(R) Core(TM) i7-1260P', mhz: 2100, vendor: 'GenuineIntel', cache: 1280 },
+  { model: '13th Gen Intel(R) Core(TM) i5-1340P', mhz: 1900, vendor: 'GenuineIntel', cache: 1280 },
+  { model: 'AMD Ryzen 5 5600X 6-Core Processor', mhz: 3700, vendor: 'AuthenticAMD', cache: 512 }
+];
+
 const hosts = new Map<Id, Host>();
 export const allHosts = (): Host[] => [...hosts.values()];
 
@@ -85,6 +99,11 @@ export class Host {
   readonly name: string;
   readonly home: string;
   readonly fs: Fs;
+  readonly accounts = new Accounts(this);
+  readonly storage = new Storage(this);
+  readonly tuning = new Kernel(this);
+  readonly journal = new Journal(this);
+  readonly units = new Units(this);
   readonly jobs = new Set<Job>();
   private readonly processes = new Map<number, ProcessEntry>();
   private pids: number;
@@ -97,10 +116,14 @@ export class Host {
     this.machineId = spec.machineId;
     this.volume = spec.volume;
     const { machine } = this;
-    this.kind = machine?.kind ?? (spec.volume === 'phone' ? 'phone' : spec.machineId ? 'pod' : 'workspace');
+    // A rented virtual machine is a whole server, not a container. So is somebody's own computer.
+    this.kind =
+      machine?.vm || this.personal
+        ? 'owned'
+        : (machine?.kind ?? (spec.volume === 'phone' ? 'phone' : spec.machineId ? 'pod' : 'workspace'));
     this.user = this.kind === 'phone' ? 'u0_a287' : spec.user || 'root';
     // Containers are named after their id and servers after what the player called them, whatever address was used.
-    const named = machine ? (this.kind === 'owned' || machine.vm ? machine.name : '') : spec.host;
+    const named = machine ? (this.kind === 'owned' ? machine.name : '') : spec.host;
     this.name = this.kind === 'phone' ? 'localhost' : slug(named) || containerId(key);
     this.home =
       this.kind === 'phone'
@@ -115,22 +138,28 @@ export class Host {
         { at: '/', volume: this.containerVolume },
         ...(this.kind === 'phone'
           ? [{ at: '/storage/emulated/0', volume: data }]
-          : [
-              { at: '/workspace', volume: data },
-              ...(this.kind === 'notebook' ? [{ at: '/content', volume: data }] : [])
-            ])
+          : this.personal
+            ? []
+            : [
+                { at: '/workspace', volume: data },
+                ...(this.kind === 'notebook' ? [{ at: '/content', volume: data }] : [])
+              ])
       ],
       systemFiles(this),
       {
-        owner: this.user,
+        owner: (path) => this.ownerOf(path),
         bootedAt: () => this.bootedAt,
         nominal: (volume, path) => this.nominalSize(volume, path)
       }
     );
   }
 
+  /** Somebody else's own computer, see `src/world/hands/desk.ts`: one disk, and everything that is usually installed. */
+  get personal(): boolean {
+    return this.volume.startsWith(PERSONAL);
+  }
   get containerVolume(): string {
-    return containerVolume(this.key);
+    return this.personal ? this.volume : containerVolume(this.key);
   }
   get machine(): Machine | undefined {
     return this.machineId ? tryService('compute')?.machine(this.machineId) : undefined;
@@ -177,13 +206,14 @@ export class Host {
     return machine?.startedAt ?? machine?.createdAt ?? (this.record.bootedAt || clock.now());
   }
   get vcpus(): number {
-    return this.machine?.vcpus ?? (this.kind === 'phone' ? 8 : 4);
+    return this.machine?.vcpus ?? (this.kind === 'phone' || this.personal ? 8 : 4);
   }
   get ramGb(): number {
     return this.machine?.ramGb ?? (this.kind === 'phone' ? 12 : 16);
   }
   get cpu(): (typeof CPUS)[number] {
-    return CPUS[hash(this.machine?.datacenterId ?? this.key) % CPUS.length];
+    const list = this.personal ? LAPTOPS : CPUS;
+    return list[hash(this.machine?.datacenterId ?? this.key) % list.length];
   }
   get kernel(): string {
     if (this.kind === 'phone') return '6.6.77-android15-8-g3f1c5ab2d9e4-ab13396122-4k';
@@ -203,26 +233,54 @@ export class Host {
   }
   private async boot(): Promise<void> {
     const { record, machine } = this;
-    const restarted =
-      this.kind !== 'owned' &&
-      !machine?.vm &&
-      !!machine?.startedAt &&
-      machine.startedAt > record.bootedAt + 1000;
-    if (record.seeded && !restarted) return;
-    if (restarted && record.seeded) await vfs.removeVolume(this.containerVolume);
-    shellState.set(
-      (s) =>
-        void (s.hosts[this.key] = {
-          ...emptyRecord(),
-          seeded: true,
-          bootedAt: this.machine?.startedAt ?? clock.now()
-        })
-    );
+    const restarted = !!machine?.startedAt && machine.startedAt > record.bootedAt + 1000;
+    if (record.seeded && !restarted) return this.settle();
+    // A container is made anew at every start; a server only boots again.
+    const kept = record.seeded && this.kind === 'owned';
+    if (record.seeded && !kept) await vfs.removeVolume(this.containerVolume);
+    shellState.set((s) => {
+      const before = s.hosts[this.key];
+      s.hosts[this.key] = {
+        ...(kept ? { ...before, kernel: keptSettings(before.kernel), modules: undefined, gpuSettings: undefined } : emptyRecord()),
+        ...(this.kind === 'owned' && !kept ? { server: true } : {}),
+        seeded: true,
+        bootedAt: this.machine?.startedAt ?? clock.now()
+      };
+    });
+    await this.seed();
+    await this.settle();
+    if (this.kind !== 'owned') return;
+    if (kept) await this.storage.reboot();
+    await loadSettings(this);
+    await this.units.boot();
+  }
+  private async seed(): Promise<void> {
     for (const [path, content] of Object.entries(seedFiles(this))) {
       if (await vfs.exists(this.containerVolume, path)) continue;
       if (content === null) await vfs.mkdir(this.containerVolume, path);
       else await vfs.write(this.containerVolume, path, content);
+      if (this.kind === 'owned' && SEED_MODES[path]) setAttr(this.containerVolume, path, { mode: SEED_MODES[path] });
     }
+  }
+
+  private settled = false;
+  /** What this page has to know about a machine that is up. */
+  private async settle(): Promise<void> {
+    if (this.settled) return;
+    this.settled = true;
+    this.storage.show();
+    // Disks from before servers had accounts, units and an fstab.
+    if (this.kind === 'owned' && this.record.seeded && !(await this.fs.exists('/etc/sudoers'))) await this.seed();
+    await this.accounts.load();
+    if (this.kind === 'owned') await this.units.resume();
+  }
+
+  /** Whom a file belongs to when nobody changed it. */
+  private ownerOf(path: string): string {
+    if (this.kind === 'phone' || this.personal) return this.user;
+    const home = /^\/home\/([^/]+)/.exec(path)?.[1];
+    if (home) return this.accounts.users.some((u) => u.name === home) ? home : 'root';
+    return /^\/(tmp|workspace)\/./.test(path) || path === '/workspace' ? this.user : 'root';
   }
 
   environment(): Record<string, string> {
@@ -302,7 +360,11 @@ export class Host {
   }
   hasPackage(name: string): boolean {
     return (
-      (this.kind === 'phone' ? name in BOOTSTRAP : PREINSTALLED[this.kind].has(name)) ||
+      (this.kind === 'phone'
+        ? name in BOOTSTRAP
+        : PREINSTALLED[this.personal ? 'workspace' : this.kind].has(name)) ||
+      // People who work with containers all day have it on their own machine.
+      (this.personal && name === 'docker.io') ||
       name in this.record.packages
     );
   }
@@ -313,9 +375,9 @@ export class Host {
     const base =
       this.kind === 'phone'
         ? BASE_PIP.phone
-        : this.kind === 'owned'
+        : this.kind === 'owned' && !this.personal && (!this.machine?.vm || this.record.server)
           ? BASE_PIP.minimal
-          : this.kind === 'notebook'
+          : this.kind === 'notebook' || this.personal
             ? { ...BASE_PIP.image, ...BASE_PIP.notebook }
             : BASE_PIP.image;
     const out: Record<string, string> = {};
@@ -366,7 +428,7 @@ export class Host {
   register(proc: Proc): ProcessEntry {
     const entry: ProcessEntry = {
       pid: proc.pid,
-      user: this.user,
+      user: proc.user,
       command: proc.argv.join(' '),
       tty: proc.tty?.name ?? '?',
       startedAt: clock.now(),
@@ -380,6 +442,10 @@ export class Host {
   }
   unregister(entry: ProcessEntry): void {
     this.processes.delete(entry.pid);
+  }
+  /** The first process of a job. */
+  processOf(job: Job): ProcessEntry | undefined {
+    return [...this.processes.values()].find((p) => p.job === job);
   }
   /** A process that is not a running program object: login shells, tmux server. */
   addProcess(entry: Partial<ProcessEntry> & { command: string }): ProcessEntry {
@@ -553,6 +619,10 @@ export class Host {
   }
 }
 
+/** What was enabled stays enabled; values under /proc and /sys start anew. */
+const keptSettings = (kernel: HostRecord['kernel']): HostRecord['kernel'] =>
+  Object.fromEntries(Object.entries(kernel ?? {}).filter(([key]) => key.startsWith('unit:')));
+
 function systemBinary(host: Host, path: string): boolean {
   return !!systemFiles(host).get(path)?.binary;
 }
@@ -596,7 +666,7 @@ const SYSTEM_PROCESSES: Record<HostKind, [number, string, number, string?][]> = 
       '/usr/bin/python3 /usr/local/bin/jupyter-notebook -y --no-window-size --port=9000 --FileContentsManager.root_dir=/',
       121
     ],
-    [42, '/usr/bin/python3 -m colab_kernel_launcher -f /root/.local/share/jupyter/runtime/kernel.json', 410]
+    [42, '/usr/bin/python3 -m colab_tuninglauncher -f /root/.local/share/jupyter/runtime/kernel.json', 410]
   ],
   owned: [
     [1, '/sbin/init', 13],

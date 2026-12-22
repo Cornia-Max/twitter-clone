@@ -18,6 +18,7 @@ export const filesOf = (repo: RepoView): string[] =>
 export function UseMenu({ repo }: { repo: RepoView }): React.JSX.Element {
   const [open, setOpen] = useState<Snippet | null>(null);
   const { navigate } = useNav();
+  const follow = useFollow();
   const snippets = snippetsOf(repo, filesOf(repo));
   const head = 'px-3 py-1.5 text-sm text-gray-500';
   const row =
@@ -40,7 +41,7 @@ export function UseMenu({ repo }: { repo: RepoView }): React.JSX.Element {
       >
         {(close) => (
           <>
-            {(['Libraries', 'Local Apps', 'Download'] as const).map((group) => {
+            {(['Libraries', 'Notebooks', 'Local Apps', 'Download'] as const).map((group) => {
               const list = snippets.filter((snippet) => snippet.group === group);
               if (!list.length) return null;
               return (
@@ -53,7 +54,8 @@ export function UseMenu({ repo }: { repo: RepoView }): React.JSX.Element {
                       className={row}
                       onClick={() => {
                         close();
-                        setOpen(snippet);
+                        if (snippet.to) follow(snippet.to);
+                        else setOpen(snippet);
                       }}
                     >
                       <Icon name={snippet.icon} className='mr-1.5' />
@@ -123,18 +125,30 @@ const PARTNERS: [label: string, to: string][][] = [
   ]
 ];
 
-export function DeployMenu(): React.JSX.Element {
+export function DeployMenu({ repo }: { repo: RepoView }): React.JSX.Element {
   const follow = useFollow();
+  const { navigate } = useNav();
+  const runs = repo.task === 'text-generation' && repo.library !== 'peft';
   return (
     <Drop
       label='Deploy'
-      items={PARTNERS.flatMap((list, i) => [
-        i > 0 && ('divider' as const),
-        ...list.map(([label, to]) => ({
-          label,
-          onSelect: () => follow(to)
-        }))
-      ])}
+      items={[
+        runs && {
+          label: 'Spaces',
+          onSelect: () =>
+            navigate(
+              `/new-space?sdk=gradio&template=${repo.chatTemplate ? 'chatbot' : 'text'}&model=${encodeURIComponent(repo.id)}`
+            )
+        },
+        runs && ('divider' as const),
+        ...PARTNERS.flatMap((list, i) => [
+          i > 0 && ('divider' as const),
+          ...list.map(([label, to]) => ({
+            label,
+            onSelect: () => follow(to)
+          }))
+        ])
+      ]}
       trigger={
         <button type='button' className={cn(btn, 'text-sm')}>
           <Icon name='deploy' className='mr-1' />

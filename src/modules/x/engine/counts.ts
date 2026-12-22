@@ -4,9 +4,10 @@ import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { mirror } from '@/mirror';
 import { actors, getActor } from '@/world/actors';
 import { ownHost } from '@/world/desks';
-import { orgOf } from '@/world/orgs';
-import { accountById, cleanHandle, isReal, isUnread, realAccountId, saveTop } from './accounts';
+import { ORGS, orgOf } from '@/world/orgs';
+import { accountOfActor, cleanHandle, isReal, isShell, isUnread, realAccountId, saveTop } from './accounts';
 import { CATALOGUE } from './catalogue';
+import { countReaders } from './posts';
 import { accounts, dms, life, posts, relations, session, xNotifications } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms } from '@/contracts/common';
@@ -59,7 +60,7 @@ async function readNext(): Promise<void> {
       const handles = [...waiting].slice(-AT_ONCE);
       const now = clock.now();
       const { profiles, missing } = await mirror.xCounts(handles);
-      for (const profile of profiles) saveTop(profile);
+      for (const profile of profiles) countReaders(saveTop(profile));
       const answered = new Set([...profiles.map(({ handle }) => cleanHandle(handle)), ...missing]);
       for (const handle of handles) {
         waiting.delete(handle);
@@ -69,12 +70,19 @@ async function readNext(): Promise<void> {
         for (const handle of handles) delete s.busy[busyKey(handle)];
       });
       if (missing.length) life.set((s) => missing.forEach((handle) => void (s.missing[handle] = now)));
-      for (const handle of missing) void replace(handle);
+      for (const handle of [...missing, ...profiles.filter(isShell).map((one) => cleanHandle(one.handle))])
+        void replace(handle);
       if (waiting.size) await new Promise((resolve) => setTimeout(resolve, 1.5 * SECOND));
     }
   } finally {
     working = false;
   }
+}
+
+/** What real organisations posted while X did not answer still waits for its readers: their numbers are asked for again. */
+export function askAgain(): void {
+  const waiting = Object.values(posts.get().byId).filter(({ awaits }) => awaits !== undefined);
+  if (waiting.length) wantCounts([...new Set(waiting.map(({ authorId }) => authorId))]);
 }
 
 /* ------------------------------------------------- whose account ------------------------------------------------- */
@@ -85,6 +93,8 @@ const Guess = z.object({
     .describe('0 to 3 usernames without @, the most likely first; empty when unsure')
 });
 const seeking = new Map<Id, Promise<StoredAccount | undefined>>();
+/** Whose account could not be looked for lately, because a source did not answer. */
+const failedAt = new Map<Id, Ms>();
 
 /** Whether somebody can be on X at all: a real one only with an account that is known to be theirs. */
 export const hasAccount = (actor: Actor): boolean => !actor.real || !!actor.handles.x;
@@ -97,8 +107,9 @@ export function seekAccount(actor: Actor): Promise<StoredAccount | undefined> {
   if (!actor.real || !actor.simulatable) return Promise.resolve(undefined);
   const now = clock.now();
   const known = actor.handles.x ? accounts.get().byId[realAccountId(actor.handles.x)] : undefined;
-  if (known && !isUnread(known)) return Promise.resolve(known);
+  if (known && !isUnread(known) && !isShell(known)) return Promise.resolve(known);
   if (now - (life.get().sought[actor.id] ?? -Infinity) < 5 * DAY) return Promise.resolve(undefined);
+  if (now - (failedAt.get(actor.id) ?? -Infinity) < HOUR) return Promise.resolve(undefined);
   let work = seeking.get(actor.id);
   if (!work) {
     work = seek(actor)
@@ -109,6 +120,30 @@ export function seekAccount(actor: Actor): Promise<StoredAccount | undefined> {
   return work;
 }
 
+/** The handles Claude knows for somebody, asked once: what a company is called on X hardly ever changes. */
+async function guessHandles({ id, name, bio }: Actor, site: string | undefined): Promise<string[]> {
+  const known = life.get().guessed[id];
+  if (known && clock.now() - known.at < 30 * DAY) return known.handles;
+  if (!brainAvailable('ambient')) return [];
+  try {
+    const answer = await brain.json({
+      task: 'x.handle',
+      lane: 'ambient',
+      system:
+        'You know which accounts on X (Twitter) belong to which real organisations and public figures. Give the username they use now. Never build one from the name: leave the list empty when you do not know it.',
+      prompt: `<who>\n${name}${site ? `, ${site}` : ''}${bio ? `: ${bio.slice(0, 200)}` : ''}\n</who>`,
+      schema: Guess,
+      maxTokens: 200
+    });
+    const handles = answer.handles.map(cleanHandle).slice(0, 3);
+    life.set((s) => void (s.guessed[id] = { at: clock.now(), handles }));
+    return handles;
+  } catch (error) {
+    if (!(error instanceof BrainError)) throw error;
+    return [];
+  }
+}
+
 async function seek(actor: Actor): Promise<StoredAccount | undefined> {
   const site = actor.website ? ownHost(actor.website) : actor.handles.email?.split('@').pop();
   const { name } = actor;
@@ -117,29 +152,27 @@ async function seek(actor: Actor): Promise<StoredAccount | undefined> {
     (handle): handle is string => !!handle
   );
   let answer = await mirror.xFind({ name, site, guesses });
-  if (!answer.profile && brainAvailable('ambient'))
-    try {
-      const { handles } = await brain.json({
-        task: 'x.handle',
-        lane: 'ambient',
-        system:
-          'You know which accounts on X (Twitter) belong to which real organisations and public figures. Give the username they use now. Never build one from the name: leave the list empty when you do not know it.',
-        prompt: `<who>\n${name}${site ? `, ${site}` : ''}${actor.bio ? `: ${actor.bio.slice(0, 200)}` : ''}\n</who>`,
-        schema: Guess,
-        maxTokens: 200
-      });
-      const fresh = handles
-        .map(cleanHandle)
-        .filter((one) => !guesses.some((old) => cleanHandle(old) === one));
-      if (fresh.length) answer = await mirror.xFind({ name, site, guesses: fresh.slice(0, 3) });
-    } catch (error) {
-      if (!(error instanceof BrainError)) throw error;
-    }
+  if (!answer.profile) {
+    const fresh = (await guessHandles(actor, site)).filter(
+      (one) => !guesses.some((old) => cleanHandle(old) === one)
+    );
+    if (fresh.length) answer = await mirror.xFind({ name, site, guesses: fresh });
+  }
   const { profile, failed } = answer;
-  if (!profile && failed) return undefined;
+  if (!profile && failed) {
+    failedAt.set(actor.id, clock.now());
+    return undefined;
+  }
   life.set((s) => void (s.sought[actor.id] = clock.now()));
   const before = getActor(actor.id)?.handles.x;
-  if (!profile) return undefined;
+  if (!profile) {
+    if (before && isDead(before))
+      actors.set((s) => {
+        const target = s.byId[actor.id];
+        if (target) delete target.handles.x;
+      });
+    return undefined;
+  }
   actors.set((s) => {
     const target = s.byId[actor.id];
     if (target) target.handles.x = profile.handle;
@@ -147,21 +180,62 @@ async function seek(actor: Actor): Promise<StoredAccount | undefined> {
   const account = saveTop(profile, actor.id);
   if (before && cleanHandle(before) !== cleanHandle(profile.handle))
     moveAccount(realAccountId(before), account.id);
+  countReaders(account);
   return account;
 }
 
-/** The handle somebody real was filed under does not exist: they renamed themselves, or it was never theirs. */
-async function replace(handle: string): Promise<void> {
+/** Nobody is there: X does not know the handle, or only its empty shell is left. */
+function isDead(handle: string): boolean {
+  const account = accounts.get().byId[realAccountId(handle)];
+  return (
+    life.get().missing[cleanHandle(handle)] !== undefined ||
+    (!!account && !isUnread(account) && isShell(account))
+  );
+}
+
+/**
+ * Nobody posts under the handle a company was filed under: it renamed itself and at best left an empty shell behind, or
+ * the handle was never theirs.
+ */
+export async function replace(handle: string): Promise<void> {
   const actor = Object.values(actors.get().byId).find(
     (one) => one.real && one.handles.x && cleanHandle(one.handles.x) === handle
   );
   if (actor?.kind === 'org') await seekAccount(actor);
 }
 
+/**
+ * Worlds saved with a handle that the directory has corrected since. Whatever was found by a search, or has somebody
+ * behind it, stays.
+ */
+export function correctHandles(): void {
+  for (const { domain, x } of ORGS) {
+    if (!x) continue;
+    const all = Object.values(actors.get().byId);
+    const actor = all.find(
+      ({ real, id, handles }) => real && (id === `org:${domain}` || handles.email === domain)
+    );
+    const before = actor?.handles.x;
+    if (!actor || !before || cleanHandle(before) === cleanHandle(x) || life.get().sought[actor.id]) continue;
+    const old = accounts.get().byId[realAccountId(before)];
+    if (old && (old.isPlayer || !(isUnread(old) || isShell(old)))) continue;
+    actors.set((s) => {
+      // The right account may have been met by itself before anybody knew whose it is. One company is one mind.
+      for (const { id, real, handles } of all)
+        if (real && id !== actor.id && handles.x && cleanHandle(handles.x) === cleanHandle(x))
+          delete s.byId[id].handles.x;
+      s.byId[actor.id].handles.x = x;
+    });
+    const { id } = accountOfActor(getActor(actor.id) ?? actor);
+    accounts.set((s) => void (s.byId[id].actorId = actor.id));
+    moveAccount(realAccountId(before), id);
+  }
+}
+
 /** What was posted, followed and written under a handle that was wrong belongs to the right account. */
 function moveAccount(from: Id, to: Id): void {
   const old = accounts.get().byId[from];
-  if (!old || from === to || !isUnread(old) || old.isPlayer) return;
+  if (!old || from === to || !(isUnread(old) || isShell(old)) || old.isPlayer) return;
   posts.set((s) => {
     for (const post of Object.values(s.byId)) if (post.authorId === from) post.authorId = to;
   });
@@ -190,12 +264,4 @@ function moveAccount(from: Id, to: Id): void {
     for (const item of s.items) if (item.actorIds.includes(from)) item.actorIds = swap(item.actorIds);
   });
   accounts.set((s) => void delete s.byId[from]);
-}
-
-/** Runs once the real numbers of an account are known, or at once when they are. */
-export async function withCounts(account: StoredAccount, run: (known: StoredAccount) => void): Promise<void> {
-  const now = accountById(account.id);
-  if (now && !now.unread) return run(now);
-  const { profiles } = await mirror.xCounts([realHandle(account)]);
-  if (profiles[0]) run(saveTop(profiles[0]));
 }

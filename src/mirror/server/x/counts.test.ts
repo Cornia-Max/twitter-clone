@@ -79,6 +79,11 @@ describe('whose account', () => {
     await expect(xFind('Fresh', 'fresh.dev', ['fresh'])).rejects.toThrow();
   });
 
+  it('is sure without a company site that turns programs away', async () => {
+    vi.mocked(requestPage).mockRejectedValue(new MirrorError('unreachable', 'go away'));
+    expect(await xFind('Acme', 'acme.dev', ['acme'])).toEqual({ profile: null });
+  });
+
   it('does not take a namesake for somebody known', async () => {
     expect((await xFind('Ada Star', '', ['famous'])).profile?.handle).toBe('famous');
     expect((await xFind('Bob Star', '', ['namesake'])).profile).toBeNull();

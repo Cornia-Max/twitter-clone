@@ -9,6 +9,7 @@ import { flows, getMerchant, stripe, useMerchant } from '../../engine/state';
 import { NavProvider, parsePath, useNav } from '../kit/nav';
 import { CheckoutView } from './checkout-view';
 import { PoweredBy } from './order-summary';
+import { isTheirs, TheirLink } from './theirs';
 import type { ReactNode } from 'react';
 import type { Session } from '../../engine/types';
 import type { SurfaceProps } from '@/contracts/module';
@@ -146,7 +147,9 @@ export default function Checkout(props: SurfaceProps): React.JSX.Element {
   const { parts, query } = parsePath(props.path.split('#')[0]);
   return (
     <NavProvider surface={props}>
-      {props.host === 'buy.stripe.com' ? (
+      {props.host === 'buy.stripe.com' && isTheirs(parts[0] ?? '') ? (
+        <TheirLink slug={parts[0]} />
+      ) : props.host === 'buy.stripe.com' ? (
         <LinkVisit key={parts[0]} slug={parts[0] ?? ''} query={query} />
       ) : (
         <Page sessionId={parts.at(-1) ?? ''} />

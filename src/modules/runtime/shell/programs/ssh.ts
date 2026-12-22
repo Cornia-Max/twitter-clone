@@ -2,6 +2,7 @@ import { Fatal, options } from '../host/proc';
 import { Job } from '../host/job';
 import { SIGNALS } from '../host/errors';
 import { TextReader } from '../host/streams';
+import { loginEnvironment } from '../host/login';
 import { roundTrip, listen, request } from '../host/network';
 import { connect, isPodProxy, targetFor, versionText } from './openssh/connect';
 import { fromHome } from './openssh/config';
@@ -163,6 +164,7 @@ export const ssh: Program = async (p) => {
         parent: connection,
         login: true,
         env: {
+          ...(await loginEnvironment(remote)),
           SSH_CONNECTION: `100.64.0.23 51812 ${target.host} 22`,
           SSH_CLIENT: '100.64.0.23 51812 22',
           SSH_TTY: `/dev/${tty.name}`
@@ -198,6 +200,7 @@ async function run(
   const { parse } = await import('../lang/parser');
   const shell = new Shell(remote, {
     cwd: remote.home,
+    env: await loginEnvironment(remote),
     tty: wantsTty ? p.tty : null,
     size: { cols: p.cols, rows: p.rows }
   });

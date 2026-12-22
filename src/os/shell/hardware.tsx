@@ -1,13 +1,15 @@
 import { useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { LockKeyhole, Power, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { Asterisk, LockKeyhole, Power, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { SECOND } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { slices } from '@/kernel/slice';
 import { vfs } from '@/kernel/vfs';
 import { os, osUi, sleep } from '../api';
 import { useMetrics } from './metrics';
 import { Slider } from './slider';
 import { playSound } from './sound';
+import type {} from '@/contracts/emergency';
 
 const showVolume = (): void => osUi.set((s) => void (s.volumeUntil = Date.now() + 2.5 * SECOND));
 
@@ -89,7 +91,17 @@ export function VolumePanel(): React.JSX.Element {
 export function PowerMenu(): React.JSX.Element {
   const open = osUi.use((s) => s.powerMenu);
   const close = (): void => osUi.set((s) => void (s.powerMenu = false));
+  const emergency = tryService('emergency');
   const items = [
+    ...(emergency
+      ? [
+          {
+            label: 'Emergency',
+            icon: <Asterisk size={26} className='text-[#ff8a80]' />,
+            run: emergency.openDialler
+          }
+        ]
+      : []),
     {
       label: 'Lockdown',
       icon: <LockKeyhole size={24} />,
@@ -121,7 +133,7 @@ export function PowerMenu(): React.JSX.Element {
           onClick={close}
         >
           <div
-            className='flex gap-6 rounded-[32px] bg-[#1e1f24] p-7 text-white'
+            className='grid grid-cols-2 gap-x-8 gap-y-6 rounded-[32px] bg-[#1e1f24] p-7 text-white'
             onClick={(e) => e.stopPropagation()}
           >
             {items.map(({ label, icon, run }, i) => (

@@ -845,7 +845,8 @@ async function requirementsOf(
   return { reqs, local };
 }
 
-const managed = (p: Proc): boolean => p.host.kind === 'owned' && !p.env.VIRTUAL_ENV && !p.env.CONDA_PREFIX;
+const managed = (p: Proc): boolean =>
+  p.host.kind === 'owned' && !p.host.personal && !p.env.VIRTUAL_ENV && !p.env.CONDA_PREFIX;
 const EXTERNALLY_MANAGED = `error: externally-managed-environment
 
 × This environment is externally managed

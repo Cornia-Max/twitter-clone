@@ -1,6 +1,7 @@
 import { DRIVE, HOME } from './store';
 import { NotebookDocument, keepDocument, loadDrive, openDocument, storeNotebook } from './document';
 import { openFromGitHub } from './github';
+import { hubModelOf, openFromHub } from './hub';
 import { parseNotebook, serializeNotebook } from './nbformat';
 import { vfs } from '@/kernel/vfs';
 import { example } from '../gallery';
@@ -12,6 +13,8 @@ export type Place =
   { kind: 'notebook'; key: string } | { kind: 'new' } | { kind: 'signup' } | { kind: 'unknown' };
 
 export function placeOf(path: string): Place {
+  const model = hubModelOf(path);
+  if (model) return { kind: 'notebook', key: `hf:${model}` };
   const [pathname] = path.split(/[?#]/);
   let plain: string;
   try {
@@ -43,6 +46,7 @@ export async function openByKey(key: string): Promise<NotebookDocument> {
     return loadDrive(rest);
   }
   if (key.startsWith('github:')) return openFromGitHub(rest);
+  if (key.startsWith('hf:')) return openFromHub(rest);
   const found = example(rest);
   if (!found) throw new NotFoundError('There is no such example.');
   const file = found.file();

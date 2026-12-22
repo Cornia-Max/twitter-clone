@@ -2,6 +2,7 @@ import { getActor } from '@/world/actors';
 import { companies, currentCompany } from '@/world/company';
 import { money } from '@/world/money';
 import { orgOf } from '@/world/orgs';
+import { talkWith } from '@/world/partners';
 import { playerName } from '@/world/player';
 import { mayChange, placeOf } from '@/world/sites';
 import { tryService } from '@/kernel/services';
@@ -107,6 +108,7 @@ export function meansOf(actor: Actor, companyId?: Id): Means {
     playerHasShares: !!companyOf(companyId),
     theyHaveShares: org && sector !== 'government' && sector !== 'regulator',
     providers: creditProviders(),
+    partners: !!talkWith(actor.id),
     skus: (tryService('compute')?.skus() ?? []).map(({ id, msrpUsd }) => ({ id, msrpUsd }))
   };
 }

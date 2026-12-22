@@ -7,7 +7,8 @@ import { provide, tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { record } from '@/world/journal';
 import { playerName } from '@/world/player';
-import { cutKinds, editAccount } from './billing';
+import { cutKinds, editAccount, published } from './billing';
+import { levy } from './civic';
 import { dayKey, meanC, rentLevel, spaceLevel, usualC } from './home';
 import { currencyOf, perUsd, refreshRates, signOf } from './money';
 import * as notices from './notices';
@@ -280,5 +281,10 @@ provide('locality', {
   bank: (place) => officeOf(businessBankAt(place)),
   cutHome: ({ cause, hours, at }) =>
     void schedule('local.outage', { cause, hours }, { at: at ?? clock.now(), key: 'local:street' }),
-  home: () => local.get().dwelling?.place
+  home: () => local.get().dwelling?.place,
+  levy: ({ kind, label, dollars, at = clock.now(), days }) => {
+    const bill = levy(kind, label, dollars, at, days);
+    return bill && published(bill);
+  },
+  neighbours: () => local.get().town.people
 });

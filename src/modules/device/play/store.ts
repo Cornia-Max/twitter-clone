@@ -193,7 +193,7 @@ export async function writeReviews(app: StoreApp): Promise<void> {
       task: 'play.reviews',
       lane: 'live',
       system: SYSTEM,
-      prompt: `${worldBrief({ news: 0 })}\n\n<app>\nName: ${app.name}\nCategory: ${app.store.category}\nAverage rating: ${app.store.rating} of 5\nStore text: ${app.store.summary}\n${app.store.description}\n</app>`,
+      prompt: `${worldBrief({ news: 0 })}\n\n<app>\nName: ${app.name}\nCategory: ${app.store.category}\n${app.store.rating ? `Average rating: ${app.store.rating} of 5\n` : ''}Store text: ${app.store.summary}\n${app.store.description}\n</app>`,
       schema,
       maxTokens: 2200
     });

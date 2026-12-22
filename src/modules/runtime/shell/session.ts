@@ -1,6 +1,7 @@
 import { bus } from '@/kernel/bus';
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
+import { loginEnvironment } from './host/login';
 import { interact, whenDown } from './interactive';
 import { Job } from './host/job';
 import { SIGNALS } from './host/errors';
@@ -25,6 +26,7 @@ let ptys = 0;
 
 /** Where a session starts, from the path a caller gave: inside the volume, or anywhere on the machine. */
 export async function startDirectory(host: Host, cwd: string): Promise<string> {
+  if (host.personal) return cwd !== '/' && (await host.fs.isDir(cwd)) ? cwd : host.home;
   const data = host.kind === 'phone' ? '/storage/emulated/0' : '/workspace';
   if (!cwd || cwd === '/') return host.kind === 'phone' ? host.home : data;
   if (cwd === '~') return host.home;
@@ -162,6 +164,7 @@ class Session implements TerminalSession {
               cwd,
               parent: connection,
               login: true,
+              env: await loginEnvironment(machine),
               failsafe: this.options.failsafe,
               command,
               onShell: (sh) => {

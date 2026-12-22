@@ -8,6 +8,7 @@ import { useNav } from '../core/nav';
 import { internalPath, to } from '../core/routes';
 import { NameBadges, XAvatar } from '../parts/avatar';
 import { IconButton } from '../parts/button';
+import { hasPayCards, PayCards } from '@/ui/pay';
 import { HoverCard } from '../parts/hover-card';
 import { XLink } from '../parts/link';
 import { PostText } from '../parts/post-text';
@@ -54,7 +55,11 @@ export function PostContent({
   const [expanded, setExpanded] = useState(false);
   const card = post.card?.title && !post.media.length && !post.quoteId ? post.card : undefined;
   const body = post.replyToId ? splitReplyNames(post.text).rest : post.text;
-  const text = dropLastLink(body, (url) => (post.quoteId ? !!internalPath(url) : !!card)).trimEnd();
+  const writer = author.isPlayer ? undefined : (author.actorId ?? author.id);
+  const payable = hasPayCards(body, writer);
+  const text = dropLastLink(body, (url) =>
+    post.quoteId ? !!internalPath(url) : !!card || payable
+  ).trimEnd();
   const cut = full || expanded ? null : cutText(text);
   return (
     <>
@@ -101,6 +106,7 @@ export function PostContent({
           <LinkCard card={card} />
         </div>
       )}
+      {payable && <PayCards text={body} authorId={writer} look='x' className='mt-3' />}
       {post.quoteId && (
         <div className='mt-3'>
           <QuoteCard id={post.quoteId} />

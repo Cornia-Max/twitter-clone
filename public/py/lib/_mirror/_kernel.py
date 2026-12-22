@@ -83,8 +83,10 @@ def bind(config):
     os.makedirs(host['env'].get('HOME', '/root'), exist_ok=True)
     os.makedirs('/tmp', exist_ok=True)
     _enter(host['cwd'])
-    sys.executable = sys._base_executable = '/usr/bin/python3'
-    sys.prefix = sys.exec_prefix = sys.base_prefix = sys.base_exec_prefix = '/usr'
+    # Termux keeps everything below its own directory and says so in PREFIX.
+    prefix = host['env'].get('PREFIX', '/usr')
+    sys.executable = sys._base_executable = f'{prefix}/bin/python3'
+    sys.prefix = sys.exec_prefix = sys.base_prefix = sys.base_exec_prefix = prefix
     _finder.set_packages(host['pip'])
     _fresh_main()
 
@@ -211,6 +213,7 @@ def _streams(tty):
 
 _STDLIB = '/lib/python314.zip/'
 _PACKAGES = '/lib/python3.14/site-packages/'
+_SITE = '/usr/local/lib/python3.14/dist-packages/'
 
 
 #: The C library of this build counts its errors differently from Linux.
@@ -227,11 +230,15 @@ def linux_errno(text):
 
 def ordinary_path(text):
     """Where these files are on a Linux machine."""
-    return text.replace(_STDLIB, '/usr/lib/python3.14/').replace(' ' + _PACKAGES, ' /usr/local/lib/python3.14/dist-packages/')
+    text = text.replace(_STDLIB, '/usr/lib/python3.14/').replace(' ' + _PACKAGES, f' {_SITE}')
+    if sys.prefix == '/usr':
+        return text
+    lib = f'{sys.prefix}/lib/python3.14/'
+    return text.replace(_SITE, f'{lib}site-packages/').replace(' /usr/lib/python3.14/', f' {lib}')
 
 
 def _hidden(filename):
-    if '/_mirror/' in filename or filename.startswith(_STDLIB + '_pyodide') or '/pyodide/' in filename:
+    if '/_mirror/' in filename or '/_stack/' in filename or filename.startswith(_STDLIB + '_pyodide') or '/pyodide/' in filename:
         return True
     head, _, tail = filename.rpartition('/')
     return '/dist-packages/torch' in head and tail.startswith('_') and tail != '__init__.py'

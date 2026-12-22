@@ -36,9 +36,14 @@ const PACKAGES: Record<string, string> = {
   robinhood: 'com.robinhood.android',
   linkedin: 'com.linkedin.android',
   amazon: 'com.amazon.mShop.android.shopping',
+  gofundme: 'com.GoFundMe.GoFundMe',
+  clio: 'com.themis.clientmobile',
+  gusto: 'com.gusto.money',
+  carta: 'com.esharesinc.android',
   stripe: 'com.stripe.android.dashboard',
   terminal: 'com.termux',
-  x: 'com.twitter.android'
+  x: 'com.twitter.android',
+  safety: 'com.google.android.apps.safetyhub'
 };
 
 type Counted = Pick<MirrorPlayApp, 'downloads' | 'rating' | 'ratings' | 'stars'> & { at: Ms };
@@ -47,17 +52,21 @@ export const counted = createSlice('device_play_counted', () => ({ byApp: {} as 
 const short = (n: number): string =>
   new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 }).format(n);
 
-/** An app with the numbers its page in the real store shows; before they are read, those it came with. */
+/**
+ * An app with the numbers its page in the real store shows, and without any as long as nobody has read them or when the
+ * real store does not have it.
+ */
 export function withCounts(app: StoreApp, byApp = counted.get().byApp): StoreApp {
   const now = byApp[app.id];
-  if (!now?.rating) return app;
   return {
     ...app,
+    about: app.store.downloads,
     store: {
       ...app.store,
-      rating: Math.round(now.rating * 10) / 10,
-      reviews: now.ratings ? `${short(now.ratings)} reviews` : app.store.reviews,
-      downloads: now.downloads ?? app.store.downloads
+      rating: now?.rating && Math.round(now.rating * 10) / 10,
+      reviews: now?.ratings ? `${short(now.ratings)} reviews` : undefined,
+      // Google writes '1+' for apps that come with its own phones and are never downloaded.
+      downloads: now?.downloads === '1+' ? undefined : now?.downloads
     }
   };
 }

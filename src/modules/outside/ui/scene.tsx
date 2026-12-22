@@ -1,6 +1,16 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
-import { ArrowUp, DoorOpen, FileText, LogOut, MicOff, RotateCw, Users, VideoOff } from 'lucide-react';
+import {
+  ArrowUp,
+  DoorOpen,
+  FileText,
+  LogOut,
+  MicOff,
+  RotateCw,
+  Users,
+  VideoOff,
+  VolumeX
+} from 'lucide-react';
 import { clock, MINUTE, useNow } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { onBack } from '@/os/api';
@@ -17,18 +27,22 @@ import { playerLook } from '../engine/cast';
 import { KIND_LABEL } from '../engine/kinds';
 import {
   dismiss,
+  keepQuiet,
   leave,
   loadRoom,
+  moveDoor,
   payBill,
   refuseBill,
   retry,
   silence,
   speak,
-  standAt
+  standAt,
+  stepBack
 } from '../engine/scene';
 import { looks } from '../engine/state';
 import { visitOf } from '../engine/visits';
 import { skyFrom } from '../engine/weather';
+import { FrontDoor } from './front-door';
 import { FOCUS, LINE, Pill, Round, SOFT, SURFACE, provenanceOf } from './kit';
 import { useSkyAt } from './use-sky';
 import type { OwnedNode } from '@/contracts/compute';
@@ -120,7 +134,7 @@ function Beat({
         onClick={() => onPerson(line.by)}
         className={cn('flex max-w-full items-center gap-1.5 text-[12.5px] font-medium', SOFT, FOCUS)}
       >
-        <span className='truncate'>{line.name}</span>
+        <span className='truncate first-letter:uppercase'>{line.name}</span>
         {provenance && <SimMark provenance={provenance} />}
       </button>
       {line.say && (
@@ -218,7 +232,8 @@ const ENDS = {
   over: 'That was it',
   left: 'You left',
   thrown_out: 'You were thrown out',
-  faded: 'They went on without you'
+  faded: 'They went on without you',
+  taken: 'You are going with them'
 };
 
 /** People in a room, live. What the player says is theirs; everything else is played by the others. */
@@ -236,6 +251,7 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
   const weather = useSkyAt(scene.place);
   const lines = useReveal(scene.lines, style.textOnly);
   const live = scene.status === 'live';
+  const shut = scene.door === 'shut' && scene.status !== 'over';
   const over = scene.status === 'over' && lines.length === scene.lines.length;
   const last = lines.at(-1);
   const speaking = last?.say && last.by !== 'player' && scene.status !== 'over' ? last.by : undefined;
@@ -258,10 +274,11 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
     () =>
       onBack(() => {
         if (scene.status === 'over') dismiss();
+        else if (shut) stepBack();
         else setLeaving(true);
         return true;
       }),
-    [scene.status]
+    [scene.status, shut]
   );
 
   const shownIds = lines.map(({ id }) => id).join();
@@ -326,11 +343,11 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
       {scene.status !== 'over' && (
         <button
           type='button'
-          onClick={() => setLeaving(true)}
+          onClick={() => (shut ? stepBack() : setLeaving(true))}
           className='pointer-events-auto flex h-10 items-center gap-2 rounded-full bg-black/45 px-4 text-[14px] font-medium outline-none hover:bg-black/60 focus-visible:ring-2 focus-visible:ring-white'
         >
           {scene.byVideo ? <VideoOff size={17} /> : <LogOut size={17} />}{' '}
-          {scene.byVideo ? 'Hang up' : 'Leave'}
+          {scene.byVideo ? 'Hang up' : shut ? 'Step away' : 'Leave'}
         </button>
       )}
     </div>
@@ -347,11 +364,13 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
       <div
         className={cn(
           'relative shrink-0 overflow-hidden bg-[#1d2126]',
-          wide ? 'h-full min-w-0 flex-1' : pictures || scene.byVideo ? 'h-[46%]' : 'h-[72px]'
+          wide ? 'h-full min-w-0 flex-1' : pictures || scene.byVideo || shut ? 'h-[46%]' : 'h-[72px]'
         )}
       >
         {scene.byVideo ? (
           <Call scene={scene} speaking={speaking} />
+        ) : shut ? (
+          <FrontDoor scene={scene} dark={altitude < -4} />
         ) : pictures ? (
           <Suspense
             fallback={
@@ -434,7 +453,15 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
                 icon={scene.byVideo ? undefined : <DoorOpen size={18} />}
                 onClick={dismiss}
               >
-                {scene.byVideo ? 'Close' : scene.passing ? 'Go on' : 'Go outside'}
+                {scene.byVideo
+                  ? 'Close'
+                  : scene.end.how === 'taken'
+                    ? 'Go with them'
+                    : scene.place.kind === 'home'
+                      ? 'Done'
+                      : scene.passing || scene.place.kind === 'street'
+                        ? 'Go on'
+                        : 'Go outside'}
               </Pill>
             </section>
           )}
@@ -460,6 +487,29 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
                 ))}
               </div>
             )}
+            {scene.door && live && (
+              <div className='mb-2.5 flex gap-2 px-4'>
+                <Pill
+                  tone={shut ? 'primary' : 'outline'}
+                  className='flex-1'
+                  icon={<DoorOpen size={18} />}
+                  disabled={scene.thinking}
+                  onClick={() => moveDoor(shut)}
+                >
+                  {shut ? 'Open the door' : 'Shut the door'}
+                </Pill>
+                {shut && (
+                  <Pill
+                    className='flex-1'
+                    icon={<VolumeX size={18} />}
+                    disabled={scene.thinking}
+                    onClick={keepQuiet}
+                  >
+                    Keep quiet
+                  </Pill>
+                )}
+              </div>
+            )}
             <div className='flex items-center gap-1.5 px-4 pb-1.5'>
               {here.length > 1 && (
                 <>
@@ -469,7 +519,10 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
                     aria-label='Speak to'
                     className='no-scrollbar flex gap-1 overflow-x-auto'
                   >
-                    {[{ id: undefined, name: 'Everybody' }, ...here].map(({ id, name }) => (
+                    {[
+                      { id: undefined, name: 'Everybody' },
+                      ...here.map(({ id, name, role }) => ({ id, name: shut ? role : name }))
+                    ].map(({ id, name }) => (
                       <button
                         key={id ?? 'all'}
                         type='button'
@@ -511,7 +564,13 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
                   event.preventDefault();
                   say(text);
                 }}
-                placeholder={target ? `Say something to ${target.name.split(' ')[0]}` : 'Say or do anything'}
+                placeholder={
+                  shut
+                    ? 'Say something through the door'
+                    : target
+                      ? `Say something to ${target.name.split(' ')[0]}`
+                      : 'Say or do anything'
+                }
                 aria-label='What you say or do'
                 className='field-sizing-content max-h-28 min-h-12 min-w-0 flex-1 resize-none rounded-[24px] bg-[#eff1f3] px-5 py-3 text-[15px] leading-6 outline-none focus-visible:ring-2 focus-visible:ring-[#007b8b] disabled:opacity-60 dark:bg-[#2a323a]'
               />

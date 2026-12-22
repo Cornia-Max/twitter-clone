@@ -52,7 +52,7 @@ export const NIGHT_LIMIT = 45;
 export const permitFor = (kind: Permit['kind']): Permit | undefined =>
   local.get().permits.findLast((permit) => permit.kind === kind && permit.status === 'granted');
 
-function councilAccount(kind: 'tax' | 'fine', at: Ms): Account | undefined {
+function councilAccount(kind: 'tax' | 'fine' | 'other', at: Ms): Account | undefined {
   const city = hall();
   const { dwelling } = local.get();
   if (!city || !dwelling) return undefined;
@@ -72,7 +72,7 @@ function councilAccount(kind: 'tax' | 'fine', at: Ms): Account | undefined {
 
 /** A bill from the city: a fee, a tax or a penalty, in dollars of today turned into local money. */
 export function levy(
-  kind: 'tax' | 'fine',
+  kind: 'tax' | 'fine' | 'other',
   label: string,
   dollars: number,
   at: Ms,
@@ -87,7 +87,11 @@ export function levy(
     from: at,
     to: at,
     lines: [
-      { section: kind === 'fine' ? 'Penalty' : 'Assessment', label, amount: Math.round(raw / step) * step }
+      {
+        section: kind === 'fine' ? 'Penalty' : kind === 'tax' ? 'Assessment' : 'Services',
+        label,
+        amount: Math.round(raw / step) * step
+      }
     ],
     dueAt: at + days * DAY
   });

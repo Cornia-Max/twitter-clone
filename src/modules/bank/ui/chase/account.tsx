@@ -16,6 +16,7 @@ import {
 import { openSheet, toast } from '@/os/api';
 import { availableCents, usd } from '@/world/money';
 import { Menu } from '@/ui/menu';
+import { shareAccount } from '@/ui/pay';
 import {
   cardsOf,
   depositProduct,
@@ -445,6 +446,8 @@ export function Account({ id }: { id: string }): React.JSX.Element {
                     onSelect: () => navigate(`/transfer/card/${id}?autopay=1`)
                   },
                 credit && { label: 'Rewards', onSelect: () => navigate('/benefits') },
+                deposit &&
+                  !closed && { label: 'Share account details', onSelect: () => void shareAccount(id) },
                 deposit && !closed && { label: 'Direct deposit form', onSelect: () => void depositForm() },
                 { label: 'Rename', onSelect: () => void rename() },
                 { label: 'Alerts', onSelect: () => navigate('/profile/alerts') },

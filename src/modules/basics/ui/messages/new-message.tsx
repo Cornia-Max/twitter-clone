@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
 import { newId } from '@/kernel/ids';
+import { tryService } from '@/kernel/services';
 import { parseVfsUrl } from '@/ui/media';
 import { mimeOf } from '@/ui/mime';
 import { findContacts, useContacts } from '../../engine/contacts';
@@ -17,13 +18,16 @@ import { sendLater, sendText } from '../../engine/texting';
 import { allThreads } from '../../engine/threads';
 import { Alert, Btn, Face, Icon, IconBtn, TAP } from '../kit';
 import { Composer } from './composer';
+import type {} from '@/contracts/emergency';
 import type { SurfaceProps } from '@/contracts/module';
 import type { MediaItem } from '@/contracts/common';
 
 /** Why a number cannot be written to from this phone. */
 export function refusal(number: string): { title: string; text: string } | null {
   const kind = kindOfNumber(number);
-  if (kind === 'emergency') return { title: 'Emergency number', text: EMERGENCY_NUMBER };
+  const emergency = tryService('emergency');
+  if (kind === 'emergency' && !emergency?.line(number))
+    return { title: 'This number does not work here', text: emergency?.refusal(number) ?? EMERGENCY_NUMBER };
   if (kind === 'real') return { title: 'Can’t reach this number', text: REAL_NUMBER };
   if (kind === 'partial') return { title: 'Check the number', text: 'Enter a complete phone number.' };
   if (isOwnNumber(number)) return { title: 'That’s you', text: 'This is your own number.' };

@@ -39,6 +39,7 @@ export const BRANDS = {
   phone: b('Phone', 'phone', '#1A73E8'),
   contacts: b('Contacts', 'contacts.google.com', '#1A73E8'),
   clock: b('Clock', 'clock', '#4285F4'),
+  safety: b('Safety', 'safety', '#1A73E8'),
   calculator: b('Calculator', 'calculator', '#4285F4'),
   notes: b('Keep Notes', 'keep.google.com', '#FBBC04'),
   drive: b('Drive', 'drive.google.com', '#1967D2'),
@@ -47,6 +48,8 @@ export const BRANDS = {
   weather: b('Weather', 'weather', '#FBBC04', { tile: '#4A90E2' }),
   outside: b('Outside', 'outside', '#0B6B5F', { tile: '#0B6B5F', glyph: '#ffffff' }),
   settings: b('Settings', 'settings', '#5F6368', { tile: '#E8EAED' }),
+  partners: b('Partnerships', 'partners', '#1F6F54', { tile: '#1F6F54', glyph: '#FFFFFF' }),
+  company: b('Company', 'company', '#2A4BD7', { tile: '#EEF1FB', glyph: '#2A4BD7' }),
   admin: b('Admin', 'admin', '#1F2937', { tile: '#1F2937', glyph: '#FFFFFF' }),
   discord: b('Discord', 'discord.com', '#5865F2', { icon: 'discord', tile: '#5865F2', glyph: '#ffffff' }),
   huggingface: b('Hugging Face', 'huggingface.co', '#FFD21E', {

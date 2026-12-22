@@ -3,7 +3,7 @@ import { PayWith } from '@/ui/pay-with';
 import { useNow } from '@/kernel/clock';
 import { companies } from '@/world/company';
 import { usd } from '@/world/money';
-import { SPEEDS, speedFee } from '../../registry/fees';
+import { SPEEDS, speedFee, speedLabel } from '../../registry/fees';
 import { correctFiling, fileChange, filingCost } from '../../registry/filings';
 import { registry } from '../../registry/state';
 import { owedOn } from '../../registry/taxes';
@@ -128,7 +128,7 @@ export function FilingPage({ id }: { id: string }): React.JSX.Element {
     ['Submission number', filing.number],
     ['Document', KINDS[filing.kind]],
     ['Entity name', filing.name],
-    ['Service', SPEEDS[filing.speed].label],
+    ['Service', speedLabel(filing.speed)],
     ['Received', dayTime(filing.submittedAt)],
     [filing.status === 'pending' ? 'Expected by' : 'Reviewed', dayTime(filing.decidedAt ?? filing.decidesAt)],
     ['Amount paid', usd(filing.costCents)],

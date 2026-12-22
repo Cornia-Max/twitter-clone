@@ -3,8 +3,11 @@ import { tryService } from '@/kernel/services';
 import { toBase64 } from '../bytes';
 import { registerPythonHost } from '../hosts';
 import { commitOf, commitsOf, infoOf, isLfs, pathsOf, refsOf, blobOf, routeOf, treeOf } from './hub-api';
-import type { HubRepo, RepoType } from '@/contracts/hub';
+import type { HubRepo, HubService, RepoType } from '@/contracts/hub';
 import type { Unsubscribe } from '@/contracts/common';
+import type { SimRequest, SimResponse } from '@/contracts/web';
+import type { Host } from '../../shell/host/host';
+import type { PythonCaller } from '../hosts';
 
 interface Asked {
   url: string;
@@ -41,8 +44,7 @@ const notThere = (signedIn: boolean): Answer =>
 
 /** Real repos hardly change while a program runs. */
 const real = new Map<string, Promise<HubRepo | null>>();
-function find(id: string, type: RepoType): Promise<HubRepo | null> {
-  const hub = tryService('hub');
+function find(hub: HubService | undefined, id: string, type: RepoType): Promise<HubRepo | null> {
   if (!hub) return Promise.resolve(null);
   if (hub.repos({ type }).some((repo) => repo.id.toLowerCase() === id.toLowerCase()))
     return hub.repo(id, type);
@@ -58,8 +60,13 @@ function find(id: string, type: RepoType): Promise<HubRepo | null> {
 
 const isOurs = (repo: HubRepo): boolean => !!repo.volume || repo.provenance !== 'mirrored';
 
-async function answer({ url, method, token, body }: Asked): Promise<Answer> {
-  const hub = tryService('hub');
+async function answer(
+  { url, method, token, body }: Asked,
+  { host }: Pick<PythonCaller, 'host'>
+): Promise<Answer> {
+  const service = tryService('hub');
+  // The token says who asks, not whoever is signed in on the player's phone.
+  const hub = service?.as?.(token, { volume: host.volume }) ?? service;
   const route = routeOf(url);
   const user = token ? (hub?.verifyToken(token) ?? null) : null;
   if (token && !user) return problem(401, 'Invalid username or password.');
@@ -100,7 +107,8 @@ async function answer({ url, method, token, body }: Asked): Promise<Answer> {
     const type = asked.type ?? 'model';
     const id = asked.name.includes('/') ? asked.name : `${asked.organization ?? user.username}/${asked.name}`;
     const page = `https://huggingface.co/${type === 'model' ? '' : `${type}s/`}${id}`;
-    if (await find(id, type)) return json(409, { error: `You already created this ${type} repo`, url: page });
+    if (await find(hub, id, type))
+      return json(409, { error: `You already created this ${type} repo`, url: page });
     const made = hub.createRepo({ id, type, private: asked.private ?? asked.visibility === 'private' });
     if (!made.ok)
       return problem(/^40[13]/.test(made.error) ? Number(made.error.slice(0, 3)) : 400, made.error);
@@ -111,10 +119,15 @@ async function answer({ url, method, token, body }: Asked): Promise<Answer> {
     const author = route.author?.toLowerCase();
     const me = hub?.whoami();
     const own = [user?.username, ...(user?.username === me?.username ? (me?.orgs ?? []) : [])];
+    const player = service?.whoami();
     const repos = (hub?.repos({ type: route.type }) ?? []).filter(
       (repo) => isOurs(repo) && repo.owner.toLowerCase() === author
     );
-    if (!repos.length && !own.some((name) => name?.toLowerCase() === author)) return { direct: true };
+    if (
+      !repos.length &&
+      ![...own, player?.username, ...(player?.orgs ?? [])].some((name) => name?.toLowerCase() === author)
+    )
+      return { direct: true };
     return json(
       200,
       repos
@@ -129,10 +142,10 @@ async function answer({ url, method, token, body }: Asked): Promise<Answer> {
       : problem(403, 'This page of the Hub cannot be changed from here.');
 
   const { id, type } = route;
-  const repo = await find(id, type);
+  const repo = await find(hub, id, type);
   if (!repo) {
     // Not in this world. The real Hub may know it, unless the name belongs to an account of this world.
-    const me = hub?.whoami();
+    const me = service?.whoami();
     const owner = id.split('/')[0].toLowerCase();
     const mine = [me?.username, user?.username, ...(me?.orgs ?? [])].some((n) => n?.toLowerCase() === owner);
     return mine || (!/^(GET|HEAD)$/.test(method) && route.kind !== 'paths')
@@ -220,10 +233,32 @@ async function answer({ url, method, token, body }: Asked): Promise<Answer> {
   }
 }
 
+/** The same for curl, wget and git: what the Hub of this world knows about. null: the real one answers. */
+export async function askHub(host: Host, request: SimRequest): Promise<SimResponse | null> {
+  const signed = Object.entries(request.headers).find(
+    ([name]) => name.toLowerCase() === 'authorization'
+  )?.[1];
+  const token = /^Bearer\s+(\S+)/i.exec(signed ?? '')?.[1] ?? null;
+  const found = await answer(
+    { url: request.url, method: request.method, token, body: request.body },
+    { host }
+  );
+  if ('direct' in found) return null;
+  const { status, headers = {}, json: value, body = '' } = found;
+  return value === undefined
+    ? { status, headers, body, ...(body && { encoding: 'base64' as const }) }
+    : { status, headers, body: JSON.stringify(value) };
+}
+
 /** What Python needs from the page to talk to the Hub. The interpreter reads real files itself. */
 export function startPythonStack(): Unsubscribe[] {
   return [
     registerPythonHost<Asked>('hub.route', answer),
+    ...(['launch', 'next', 'emit', 'done', 'toast'] as const).map((name) =>
+      registerPythonHost(`gradio.${name}`, (payload: unknown, { host, onEnd }) =>
+        tryService('hub')?.gradio?.(name, payload, { volume: host.volume, onEnd })
+      )
+    ),
     registerPythonHost<{
       repoId: string;
       type: RepoType;
@@ -233,7 +268,8 @@ export function startPythonStack(): Unsubscribe[] {
       sizes: Record<string, number>;
       files: string[];
     }>('hub.upload', async ({ repoId, type, dir, message, token, sizes, files }, { host, settled }) => {
-      const hub = tryService('hub');
+      const service = tryService('hub');
+      const hub = service?.as?.(token, { volume: host.volume }) ?? service;
       const user = token ? hub?.verifyToken(token) : null;
       if (!hub || !user) throw new Error('401 Invalid username or password.');
       if (user.role === 'read')
@@ -249,7 +285,8 @@ export function startPythonStack(): Unsubscribe[] {
             throw new Error(`413 [mirrorworld] ${file} is too large for the storage of this browser.`);
         const done = await hub.uploadFolder({ repoId, type, volume, dir: path, message, sizes });
         if (!done.ok) throw new Error(/^\d{3} /.test(done.error) ? done.error : `400 ${done.error}`);
-        return done.commit;
+        // The address of the commit ends with its hash, which is what the library builds its own address from.
+        return done.commit.split('/').at(-1);
       } finally {
         await vfs.rm(volume, path).catch(() => undefined);
       }

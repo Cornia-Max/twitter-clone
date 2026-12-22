@@ -142,7 +142,17 @@ class _Pickler(pickle.Pickler):
         return ref, offset, t._s, tuple(s // a.itemsize for s in a.strides)
 
 
-def save(obj, f, pickle_module=pickle, pickle_protocol=2, _use_new_zipfile_serialization=True, **_):
+def save(obj, f, *args, **options):
+    try:
+        _save(obj, f, *args, **options)
+    except OSError as error:
+        if 'No space left' not in str(error):
+            raise
+        raise RuntimeError('[enforce fail at inline_container.cc:778] . PytorchStreamWriter failed writing file data/0: file '
+                           'write failed') from None
+
+
+def _save(obj, f, pickle_module=pickle, pickle_protocol=2, _use_new_zipfile_serialization=True, **_):
     path = os.fspath(f) if isinstance(f, (str, os.PathLike)) else None
     if path is not None:
         folder = os.path.dirname(path)

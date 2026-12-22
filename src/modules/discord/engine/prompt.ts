@@ -8,6 +8,7 @@ import { canSee } from './servers';
 import { channelOf, messagesIn, myId } from './state';
 import { othersIn } from './dms';
 import { workChannel } from './templates';
+import { readable } from '@/world/pay';
 import { getPlayer } from '@/world/player';
 import type { Channel, Message, Server, UserId } from './types';
 import type { Actor } from '@/contracts/actors';
@@ -134,11 +135,13 @@ export function personLine(actor: Actor, server: Server | undefined, now: Ms): s
 }
 
 export function lineText(message: Message, server: Server | undefined): string {
-  const text = plainText(message.text, {
-    user: (id) => (id === myId() ? playerHandle() : userOf(id).username),
-    role: (id) => server?.roles.find((role) => role.id === id)?.name ?? 'role',
-    channel: (id) => channelOf(id)?.name ?? 'channel'
-  });
+  const text = readable(
+    plainText(message.text, {
+      user: (id) => (id === myId() ? playerHandle() : userOf(id).username),
+      role: (id) => server?.roles.find((role) => role.id === id)?.name ?? 'role',
+      channel: (id) => channelOf(id)?.name ?? 'channel'
+    })
+  );
   const extras = [
     ...(message.attachments ?? []).map(
       (file) =>

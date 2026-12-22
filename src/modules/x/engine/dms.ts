@@ -9,6 +9,8 @@ import { tryService } from '@/kernel/services';
 import { converse, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { dismissNotifications, notify } from '@/world/comms';
+import { inTalks } from '@/world/partners';
+import { noticeWallets, openPayRoom } from '@/world/pay';
 import { look, shown } from '@/world/pictures';
 import { accountById, accountOfActor, actorOfAccount, meet, playerLine } from './accounts';
 import { hasAccount, seekAccount } from './counts';
@@ -148,6 +150,15 @@ export async function sendMessage(input: OutgoingMessage): Promise<void> {
     replyToId: input.replyToId,
     at: now
   });
+  const reading = others(conversation).map((id) => actorOfAccount(accountById(id))?.id ?? id);
+  noticeWallets(text, {
+    where: `X chat with ${others(conversation)
+      .map((id) => accountById(id)?.name)
+      .join(', ')}`,
+    public: false,
+    actorIds: reading,
+    place: { app: 'x_dm', ref: conversation.id }
+  });
   dms.set((s) => {
     s.conversations[conversation.id].request = false;
     s.conversations[conversation.id].lastReadAt = now;
@@ -216,21 +227,21 @@ function holdBack(id: Id, unsent = unsentIn(id)): { firstAt: Ms; putBack: () => 
 
 const thinking = new Set<Id>();
 
-async function answer(id: Id, at: Ms): Promise<void | { retryIn: Ms }> {
+async function answer(id: Id, at: Ms, happened?: string): Promise<void | { retryIn: Ms }> {
   if (thinking.has(id)) return { retryIn: 5 * SECOND };
   thinking.add(id);
   try {
-    await decideAnswer(id, at);
+    await decideAnswer(id, at, happened);
   } finally {
     thinking.delete(id);
   }
 }
 
-async function decideAnswer(id: Id, at: Ms): Promise<void> {
+async function decideAnswer(id: Id, at: Ms, happened?: string): Promise<void> {
   const conversation = conversationOf(id);
   const history = messagesOf(id);
   const last = history.at(-1);
-  if (!conversation || !last || !isMine(last.fromId)) return;
+  if (!conversation || !last || (!isMine(last.fromId) && !happened)) return;
   if (conversation.memberIds.length > 2) return answerInGroup(conversation, history, at);
 
   const account = accountById(others(conversation)[0]);
@@ -252,7 +263,8 @@ async function decideAnswer(id: Id, at: Ms): Promise<void> {
   });
   const unsent = unsentIn(id);
   // It stays an unopened request, the way most messages to famous accounts do.
-  if (!unsent.length && !chaos.chance(chance)) return;
+  // A proposal lies on the desk of whoever decides about such things, and they say themselves whether it is worth a word.
+  if (!happened && !unsent.length && !inTalks(actor.id) && !chaos.chance(chance)) return;
 
   const recent = postsBy(author.id).slice(0, 3);
   const draft = unsent.length
@@ -267,8 +279,9 @@ async function decideAnswer(id: Id, at: Ms): Promise<void> {
       actorId: actor.id,
       channel: 'x_dm',
       transcript,
+      place: { app: 'x_dm', ref: id },
       abilities: dealIn(actor.id, transcript),
-      situation: `${accepted ? 'You two have written before.' : 'This is a message request from someone you have never written with.'} Their X profile: ${playerLine(author)}.${recent.length ? ` Their latest posts: ${recent.map((p) => `"${p.text.replace(/\s+/g, ' ').slice(0, 120)}"`).join(' / ')}` : ''}${draft}`
+      situation: `${happened ? `${happened} ` : ''}${accepted ? 'You two have written before.' : 'This is a message request from someone you have never written with.'} Their X profile: ${playerLine(author)}.${recent.length ? ` Their latest posts: ${recent.map((p) => `"${p.text.replace(/\s+/g, ' ').slice(0, 120)}"`).join(' / ')}` : ''}${draft}`
     });
   } catch (error) {
     putBack();
@@ -451,6 +464,9 @@ function announce(conversation: XConversation, fromId: Id, body: string, at: Ms)
 
 export const startDms = (): Unsubscribe[] => [
   bus.on('x.stranger', ({ accountId, actorId, text, at }) => writeToPlayer(accountId, actorId, text, at)),
+  openPayRoom('x_dm', async ({ ref, happened }) => {
+    await answer(ref, clock.now(), happened);
+  }),
   onClaudeTask('x.dm.answer', ({ conversationId: id }, at) => answer(id, at)),
   onTask('x.dm.act', async ({ conversationId: id, actorId, action }) => {
     const conversation = conversationOf(id);

@@ -5,7 +5,9 @@ export interface Snippet {
   id: string;
   label: string;
   icon: IconName;
-  group: 'Libraries' | 'Local Apps' | 'Download';
+  group: 'Libraries' | 'Notebooks' | 'Local Apps' | 'Download';
+  /** Leads there instead of showing code. */
+  to?: string;
   blocks: { title?: string; code: string; language: string }[];
 }
 
@@ -141,6 +143,15 @@ export function snippetsOf(repo: RepoView, files: string[]): Snippet[] {
           code: `# pip install --upgrade mlx-lm\nfrom mlx_lm import load, generate\n\nmodel, tokenizer = load("${id}")\nprint(generate(model, tokenizer, prompt="Once upon a time in", verbose=True))`
         }
       ]
+    });
+  if (out.some(({ id: one }) => one === 'transformers' || one === 'peft'))
+    out.push({
+      id: 'colab',
+      label: 'Google Colab',
+      icon: 'colab',
+      group: 'Notebooks',
+      to: `https://colab.research.google.com/#fileId=${encodeURIComponent(`https://huggingface.co/${id}.ipynb`)}`,
+      blocks: []
     });
   const generates = task === 'text-generation' || task === 'image-text-to-text';
   if (gguf.length) {

@@ -2,6 +2,7 @@ import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { mirror } from '@/mirror';
 import { freshnessOf } from '@/mirror/store';
+import { readable } from '@/world/pay';
 import { shown } from '@/world/pictures/look';
 import { cleanHandle, makeWay, realAccountId, wordsOf } from './accounts';
 import { finalMetrics, metricsAt, movedOn, noMetrics, progress } from './metrics';
@@ -385,6 +386,23 @@ export function bystanderWave(options: {
   };
 }
 
+/** Now that X has said how many follow somebody, what they posted in the meantime has its readers since it went up. */
+export function countReaders({ id, followers }: StoredAccount): void {
+  const { byId } = posts.get();
+  for (const postId of postIndex().byAuthor.get(id) ?? []) {
+    const appeal = byId[postId].awaits;
+    if (appeal === undefined) continue;
+    patchPost(postId, (post) => {
+      const at = post.createdAt;
+      post.waves = [
+        ...(post.waves ?? []),
+        bystanderWave({ actor: { reach: followers }, appeal, at, seed: postId })
+      ];
+      delete post.awaits;
+    });
+  }
+}
+
 /** Everyone who has written in a conversation, by handle; for "@" resolution in what Claude returns. */
 export const mentionsIn = (text: string): string[] => [
   ...new Set([...text.matchAll(/(?:^|[^\w@/])@(\w{1,15})/g)].map((m) => cleanHandle(m[1])))
@@ -411,7 +429,7 @@ export function postLine(post: XPost, options: { numbers?: boolean; limit?: numb
   const poll = post.poll ? ` [poll: ${post.poll.options.map(({ label }) => label).join(' / ')}]` : '';
   const { likes, views } = finalMetrics(post);
   const numbers = options.numbers ? ` (${likes} likes, ${views} views)` : '';
-  return `@${author?.handle ?? 'unknown'}${author?.isPlayer ? ' [THE PLAYER]' : ''}: ${post.text.slice(0, options.limit ?? 600)}${media}${link}${article}${poll}${numbers}`;
+  return `@${author?.handle ?? 'unknown'}${author?.isPlayer ? ' [THE PLAYER]' : ''}: ${readable(post.text.slice(0, options.limit ?? 600))}${media}${link}${article}${poll}${numbers}`;
 }
 
 /** The posts above one, root first. */

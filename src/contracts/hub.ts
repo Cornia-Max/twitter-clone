@@ -72,7 +72,18 @@ export interface HubExposure {
   at: Ms;
 }
 
+/**
+ * A Gradio app in a Space talks to its page: `launch` shows it, `next` waits for what a visitor does there, `emit` and
+ * `done` answer. Null when no Space runs from this volume.
+ */
+export type GradioCall = (
+  name: 'launch' | 'next' | 'emit' | 'done' | 'toast',
+  payload: unknown,
+  from: { volume: string; onEnd: (kind: 'interrupt' | 'exit', cleanup: () => void) => () => void }
+) => unknown;
+
 export interface HubService {
+  gradio?: GradioCall;
   /** Signed-in Hub user, or null. */
   whoami(): { username: string; orgs: string[] } | null;
   /** Access tokens created in Settings > Access Tokens; what `huggingface-cli login` checks. */
@@ -102,5 +113,23 @@ export interface HubService {
     artifactId?: Id;
     /** Real sizes of files whose bytes are not kept ('model.safetensors': 4_976_698_672), by path below `dir`. */
     sizes?: Record<string, number>;
+  }): Promise<{ ok: true; commit: string } | { ok: false; error: string }>;
+  /**
+   * The same Hub for whoever sends this token, whoever is signed in on the player's phone: what they see, may change, and
+   * whose name stands on it. Null: a stranger, who sees what is public. `volume` is the disk it is done from.
+   */
+  as?(token: string | null, from?: { volume?: string }): HubService;
+  /** What was committed there, newest first. Repos of this world only. */
+  commits?(id: string, type: RepoType): { sha: string; title: string; author: string; at: Ms }[];
+  /** One commit with files added, changed and removed: what a `git push` leaves. */
+  commit?(input: {
+    repoId: string;
+    type: RepoType;
+    title: string;
+    body?: string;
+    add: { path: string; content: Uint8Array }[];
+    remove: string[];
+    /** git worked it out already. */
+    sha?: string;
   }): Promise<{ ok: true; commit: string } | { ok: false; error: string }>;
 }

@@ -21,7 +21,8 @@ _ALIASES = {
     'magic': 'python-magic', 'docx': 'python-docx', 'pptx': 'python-pptx', 'telegram': 'python-telegram-bot',
     'discord': 'discord-py', 'slugify': 'python-slugify', 'Levenshtein': 'levenshtein', 'pkg_resources': 'setuptools',
     'huggingface_hub': 'huggingface-hub', 'rouge': 'rouge-score', 'lm_eval': 'lm-eval', 'umap': 'umap-learn',
-    'attr': 'attrs', 'OpenSSL': 'pyopenssl', 'flash_attn': 'flash-attn', 'google': 'protobuf',
+    'markdown_it': 'markdown-it-py', 'attr': 'attrs', 'OpenSSL': 'pyopenssl', 'flash_attn': 'flash-attn',
+    'google': 'protobuf',
 }
 _FAMILIES = {'opencv-python': ('opencv-python-headless', 'opencv-contrib-python', 'opencv-contrib-python-headless'),
              'psycopg': ('psycopg-binary',)}

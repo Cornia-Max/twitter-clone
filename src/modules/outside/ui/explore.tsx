@@ -29,6 +29,7 @@ import { metresBetween } from '../engine/geo';
 import { hoursText } from '../engine/hours';
 import { timeOf } from '../engine/localtime';
 import { placeFromMap, placesOf, searchPlaces, spotPlace } from '../engine/places';
+import { callerHere } from '../engine/arrivals';
 import { placeOnTheWay } from '../engine/encounters';
 import { answerEncounter, enterPlace, enterVisit, lookAround } from '../engine/scene';
 import { currentPlace, currentSpot, homePlace, looks, outside } from '../engine/state';
@@ -54,6 +55,7 @@ import {
 import { isHere, OpenLine, PlaceSheet } from './place-sheet';
 import { VisitSheet } from './plans';
 import { goPath, placeIn, placePath } from './routes';
+import { useUnits } from './units';
 import { PlaceLine, SearchBar } from './search';
 import { StreetView } from './street-view';
 import { useSkyAt } from './use-sky';
@@ -138,7 +140,11 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
       setCentre((known) => ({ at: chosen, zoom: Math.max(15.5, known?.zoom ?? 16), n: (known?.n ?? 0) + 1 }));
   }, [chosen, page]);
 
-  const appointments = visits().filter(({ status, byVideo }) => status === 'open' && !byVideo);
+  const coming = useUnits();
+  const caller = callerHere();
+  const appointments = visits().filter(
+    ({ status, byVideo, arrival }) => status === 'open' && !byVideo && !arrival
+  );
   const markers: MapMarker[] = [
     { ...homePlace(), id: 'home', look: 'place', icon: 'home', onClick: () => open(homePlace()) },
     ...appointments.map((visit): MapMarker => ({
@@ -157,6 +163,7 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
       onClick: () => open(hit)
     })),
     ...(chosen ? [{ ...chosen, id: 'chosen', look: 'pin' as const, label: chosen.name }] : []),
+    ...coming,
     { id: 'me', ...spot, look: 'dot', heading: spot.heading }
   ];
 
@@ -275,6 +282,24 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
           Turn to it
         </Pill>
       </div>
+    </div>
+  ) : caller ? (
+    <div className={cn(pill, SURFACE)} role='alert'>
+      <span className='min-w-0 flex-1'>
+        <span className='block truncate text-[15.5px] font-medium'>
+          {caller.place.kind === 'home' && indoors ? 'Someone is at the door' : caller.title}
+        </span>
+        <span className={cn('block text-[13px] leading-snug', SOFT)}>{caller.arrival?.sign}</span>
+      </span>
+      <Pill
+        tone='primary'
+        onClick={() => {
+          const problem = enterVisit(caller.id);
+          if (problem) toast(problem);
+        }}
+      >
+        {caller.place.kind === 'home' && indoors ? 'Go to the door' : 'Turn to them'}
+      </Pill>
     </div>
   ) : waiting ? (
     <div className={cn(pill, SURFACE)}>

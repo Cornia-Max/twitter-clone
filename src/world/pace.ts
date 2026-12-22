@@ -32,7 +32,8 @@ const STEPS: (keyof TaskMap)[] = [
   'spheron.support.ask',
   'web.support.ask',
   'stripe.chatAsk',
-  'local.chat.ask'
+  'local.chat.ask',
+  'hands.step'
 ];
 
 /** Words that are written and on their way to the player. */
@@ -55,7 +56,8 @@ const MESSAGES: (keyof TaskMap)[] = [
   'github.comment',
   'huggingface.comment',
   'chrome.press.answer',
-  'takedowns.mail'
+  'takedowns.mail',
+  'emergency.paper'
 ];
 
 /** What others do or decide because of something the player asked for. Nothing here may have a date of its own. */
@@ -78,6 +80,8 @@ const DECISIONS: (keyof TaskMap)[] = [
   'discord.friend',
   'deals.consider',
   'deals.draft',
+  'deals.handshake',
+  'deals.inside',
   'deals.respond',
   'market.answer',
   'market.approve',
@@ -105,6 +109,7 @@ const DECISIONS: (keyof TaskMap)[] = [
   'shopping.business',
   'local.permit',
   'property.contract',
+  'emergency.detective',
   'law.inbox',
   'law.revise',
   'law.registry',

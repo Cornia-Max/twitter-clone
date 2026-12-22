@@ -146,6 +146,7 @@ export interface ProfileView {
   /** Nobody here nor on the real X has this handle (or the mirror cannot be reached: see `trouble`). */
   missing: boolean;
   trouble?: string;
+  retry: () => void;
 }
 export function useProfile(handle: string): ProfileView {
   useXVisible();
@@ -178,7 +179,8 @@ export function useProfile(handle: string): ProfileView {
     messaging,
     loading: !known && !absent && !trouble,
     missing: !known && !busy && absent,
-    trouble
+    trouble,
+    retry: useCallback(() => void openProfile(wanted, true), [wanted])
   };
 }
 

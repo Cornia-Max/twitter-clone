@@ -198,7 +198,9 @@ export function RepoSettings({ repo }: { repo: RepoView }): React.JSX.Element {
           <Notice>
             {repo.meta.sdk === 'static'
               ? 'Static Spaces need no hardware: visitors run them in their own browser.'
-              : 'Gradio and Docker Spaces are not executed in this world, so there is no hardware to choose and nothing to pay for.'}
+              : repo.meta.sdk === 'docker'
+                ? 'Docker Spaces are not started in this world, so there is no hardware to choose and nothing to pay for.'
+                : 'This Space runs on the device that opens it, so there is no hardware to choose and nothing to pay for. It falls asleep a while after the last visitor has left.'}
           </Notice>
         </Section>
       )}

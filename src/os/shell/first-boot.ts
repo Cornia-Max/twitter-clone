@@ -1,5 +1,5 @@
 import { current } from 'immer';
-import { addToHome, firstLayout, isFolder, isWidget, removeFromHome } from '../home-layout';
+import { addToHome, addToMain, firstLayout, isFolder, isWidget, removeFromHome } from '../home-layout';
 import { allApps, os } from '../api';
 import type { HomeLayout } from '../home-layout';
 
@@ -11,6 +11,7 @@ const FAVOURITES = [
   'linkedin',
   'huggingface',
   'bank',
+  'company',
   'colab',
   'terminal',
   'claude',
@@ -26,6 +27,8 @@ const FAVOURITES = [
   'news',
   'weather'
 ];
+/** These come with an update and still go on the main page, where there is room. */
+const ON_MAIN = new Set(['company']);
 const DOCK_ORDER = ['phone', 'messages', 'x', 'chrome', 'play', 'camera', 'gmail', 'discord'];
 
 const byRank =
@@ -79,7 +82,7 @@ export function prepareHome(): void {
     for (const id of onHome)
       if (id && !isFolder(id) && !isWidget(id) && !s.installed.includes(id) && !s.installing[id])
         layout = removeFromHome(layout, id);
-    for (const app of visible) layout = addToHome(layout, app.id);
+    for (const { id } of visible) layout = (ON_MAIN.has(id) ? addToMain : addToHome)(layout, id);
     Object.assign(s, layout);
   });
 }

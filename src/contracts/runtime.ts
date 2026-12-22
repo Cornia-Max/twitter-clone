@@ -99,6 +99,8 @@ export interface RuntimeService {
  * Paths on a machine: /workspace (and /content on notebook VMs, /storage/emulated/0 on the phone) is the machine's
  * volume. Everything else (/root, /tmp, /etc) is its container disk, this volume; a pod loses it when it is stopped.
  */
+/** Volumes that begin like this are the whole disk of somebody else's own computer. */
+export const PERSONAL = 'desk_';
 export const containerVolume = (machineId: Id): string => `sys_${machineId}`;
 
 /** What a terminal draws on, normally xterm.js. */

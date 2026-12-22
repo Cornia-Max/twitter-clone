@@ -3,12 +3,16 @@ import json
 
 
 class Part:
-    """Fields named in FIELDS (name, default) are both the arguments and the JSON form."""
+    """
+    Fields named in FIELDS (name, default) are both the arguments and the JSON form. RENAMED holds the arguments that the
+    real package calls differently from its own JSON.
+    """
     FIELDS = ()
+    RENAMED = {}
 
     def __init__(self, *args, **kwargs):
         names = [name for name, *_ in self.FIELDS]
-        given = dict(zip(names, args), **kwargs)
+        given = dict(zip(names, args), **{self.RENAMED.get(name, name): value for name, value in kwargs.items()})
         for name, *default in self.FIELDS:
             if name in given:
                 setattr(self, name, given.pop(name))

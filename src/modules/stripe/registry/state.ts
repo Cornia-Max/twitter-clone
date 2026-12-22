@@ -39,12 +39,12 @@ export interface AtlasDraft {
 export interface Filing {
   id: Id;
   kind: FilingKind;
-  via: 'atlas' | 'state';
+  via: 'atlas' | 'state' | 'company';
   companyId: Id;
   /** Name asked for: the new one for an amendment. */
   name: string;
   type: Company['type'];
-  speed: Speed;
+  speed: Speed | 'online';
   submittedAt: Ms;
   decidesAt: Ms;
   status: 'pending' | 'approved' | 'rejected';
@@ -57,7 +57,8 @@ export interface Filing {
 
 export interface CompanyPapers {
   companyId: Id;
-  via: 'atlas' | 'state';
+  /** 'company' is the app of that name, whose filings are decided at once. */
+  via: 'atlas' | 'state' | 'company';
   registeredAgent: string;
   issuedAt?: Ms;
   /** C corporations: the 30 days in which an 83(b) election can be made. */
@@ -66,6 +67,8 @@ export interface CompanyPapers {
   parCents: number;
   officers?: string[];
   signedAt?: Ms;
+  /** The name typed under the certificate. */
+  signature?: string;
 }
 
 export interface FranchiseTax {

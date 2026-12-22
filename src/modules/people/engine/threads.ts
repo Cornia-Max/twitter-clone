@@ -5,6 +5,7 @@ import { chaos } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
 import { converse, getActor, noteAbout } from '@/world/actors';
 import { notify } from '@/world/comms';
+import { noticeWallets, openPayRoom } from '@/world/pay';
 import { isInstalled, os } from '@/os/api';
 import { situationOf } from './situation';
 import { applicationOf, employeeOf, linkedin, memberOf, threads } from './state';
@@ -120,6 +121,12 @@ export function send(
     if (options.subject) t.subject = options.subject;
     if (way === 'inmail') t.inmail = true;
   });
+  noticeWallets(body, {
+    where: `LinkedIn chat with ${getActor(actorId)?.name ?? 'somebody'}`,
+    public: false,
+    actorIds: [actorId],
+    place: { app: 'linkedin', ref: actorId }
+  });
   if (!options.quiet) askToRead(actorId, options.cue);
   return { ok: true };
 }
@@ -142,6 +149,7 @@ export const transcriptOf = (actorId: Id): TranscriptLine[] =>
   }));
 
 export const startThreads = (): Unsubscribe[] => [
+  openPayRoom('linkedin', ({ actorId, happened }) => askToRead(actorId, happened)),
   onTask('people.read', async ({ actorId, cue, mustReply }, task) => {
     const actor = getActor(actorId);
     if (!actor || (!threadOf(actorId) && !cue)) return;
@@ -150,6 +158,7 @@ export const startThreads = (): Unsubscribe[] => [
       const { decision, delayMs, messages, reaction } = await converse({
         actorId,
         channel: 'linkedin',
+        place: { app: 'linkedin', ref: actorId },
         transcript: transcriptOf(actorId),
         situation: [situationOf(actor), cue].filter(Boolean).join('\n'),
         mustReply

@@ -8,12 +8,15 @@ import { cancelTask, onTask, pendingTasks, schedule, squeeze } from '@/kernel/sc
 import { tryService } from '@/kernel/services';
 import { getActor, noteAbout } from '@/world/actors';
 import { keepPace } from '@/world/pace';
+import { askForMoney, canBePaid, harmless, isKnownAccount, rememberPlace, waysOf } from '@/world/pay';
+import { hasHands, jobNow, WHAT_HANDS_DO } from '@/world/hands';
 import { settings } from '@/world/settings';
 import { runPlannedAct } from './acts';
 import { planBurst, takeDue } from './burst';
 import { markOlder } from './catalogue';
 import { factsFor, newsEmbed, newsFor } from './facts';
 import { addEmbeds, deleteMessage, insertMessages, receive, showTyping, toggleReaction } from './messages';
+import { workingIn } from './hands';
 import { employeeOf, isAround, keepActor, userOf } from './people';
 import { permissionsIn } from './permissions';
 import { CHAT_SYSTEM, HISTORY_SYSTEM, personLine, placeText, speakersFor, transcriptOf } from './prompt';
@@ -171,7 +174,7 @@ const workPart = (handles: string[]) => ({
       })
     )
     .describe(
-      'usually empty. One entry for each person who in their message above agrees to a concrete piece of work the player asked for just now. Not for small talk, questions they answer on the spot, or work already listed in <work>.'
+      'usually empty. One entry for each person who in their message above agrees to a concrete piece of work the player asked for just now. Only for larger work of the coming hours or days that ends in a document; what is done at a computer in one sitting goes into computer. Not for small talk, questions they answer on the spot, or work already listed in <work>.'
     )
 });
 const moderationPart = (moderators: string[]) => ({
@@ -200,6 +203,42 @@ const deedPart = (handles: string[]) => ({
     )
 });
 
+const computerPart = (handles: string[]) => ({
+  computer: z
+    .array(
+      z.object({
+        by: z.enum(some(handles)),
+        what: z
+          .string()
+          .describe(
+            'what exactly they set out to do, with every name, address and wish from the chat that it takes'
+          )
+      })
+    )
+    .describe(
+      `usually empty, hardly ever more than one. Somebody who now goes to ${WHAT_HANDS_DO}. Anybody present can: whoever feels addressed, knows the thing, or wants to show off.`
+    )
+});
+
+const payPart = (sellers: Actor[]) => ({
+  pay: z
+    .array(
+      z.object({
+        by: z.enum(some(sellers.map(({ id }) => userOf(id).username))),
+        way: z.enum(['zelle', 'paypal', 'bank', 'link', 'invoice']),
+        amount: z.number().describe('US dollars they want, 0 when the other side decides'),
+        what: z.string().describe('what it is for, 1 to 8 words')
+      })
+    )
+    .describe(
+      `usually empty. Somebody who wants the player to pay them and is fine with telling where, in front of everybody here. The details are added as a message of theirs by themselves, so nobody ever types an address, number or link. Ways they have: ${sellers
+        .map((actor) => `${userOf(actor.id).username}: ${waysOf(actor).join(', ')}`)
+        .join('; ')}.`
+    )
+});
+
+type Pay = z.infer<z.ZodObject<ReturnType<typeof payPart>>>['pay'];
+type Computer = z.infer<z.ZodObject<ReturnType<typeof computerPart>>>['computer'];
 type Deeds = z.infer<z.ZodObject<ReturnType<typeof deedPart>>>['deeds'];
 type Work = z.infer<z.ZodObject<ReturnType<typeof workPart>>>['work'];
 type Moderation = z.infer<z.ZodObject<ReturnType<typeof moderationPart>>>['moderation'];
@@ -229,11 +268,13 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
   if (!channel) return 0;
   const server = serverOf(channel.serverId);
   const now = clock.now();
+  // Whoever is doing something for this channel answers from there: one mind, one voice.
+  const atWork = workingIn(channelId);
   const people = speakersFor(channel, server, {
     about: request.about,
     limit: server?.kind === 'company' ? 14 : 11,
     now
-  });
+  }).filter(({ id }) => !atWork.includes(id));
   if (!people.length) return 0;
   const byHandle = new Map(people.map((actor) => [userOf(actor.id).username, actor]));
   const handles = [...byHandle.keys()];
@@ -247,10 +288,25 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
     server?.kind === 'company' && !!tryService('workforce')
       ? handles.filter((h) => employeeOf(byHandle.get(h)!.id))
       : [];
+  const free =
+    request.lane === 'react'
+      ? handles.filter((h) => hasHands(byHandle.get(h)!) && !jobNow(byHandle.get(h)!.id))
+      : [];
+  // Only where money is the subject; otherwise nobody needs to be told how it goes.
+  const sellers = /\$|\bpay|\bpaid|price|charge|money|zelle|invoice|\bsend\b|\bowe|cash|tip\b/i.test(
+    [...numbers.values()]
+      .slice(-6)
+      .map((message) => message.text)
+      .join(' ')
+  )
+    ? people.filter((actor) => canBePaid(actor) && waysOf(actor).length).slice(0, 8)
+    : [];
   const max = request.max ?? 6;
   const schema = z.object({
     ...base(handles, `0 to ${max} messages`),
     ...(request.lane === 'react' ? deedPart(handles) : {}),
+    ...(free.length ? computerPart(free) : {}),
+    ...(request.lane === 'react' && sellers.length ? payPart(sellers) : {}),
     ...(staff.length ? workPart(staff) : {}),
     ...(moderators.length && server?.kind !== 'company' ? moderationPart(moderators) : {})
   });
@@ -265,11 +321,16 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
       `<place>\n${placeText(channel, server)}\n</place>`,
       `<people>\n${people.map((actor) => personLine(actor, server, now)).join('\n')}\n</people>`,
       `<messages>\n${text}\n</messages>`,
+      atWork.length
+        ? `At their computer right now, because of something asked here. They will come back with it themselves, so nobody speaks for them or says how it went:\n${atWork
+            .map((id) => `- ${userOf(id).username}: ${jobNow(id)?.goal.split('\n')[0].slice(0, 200)}`)
+            .join('\n')}`
+        : '',
       `<next>${next}</next>`,
       request.cause ? `What makes them talk now: ${request.cause}` : 'React to the latest messages.'
     ].join('\n'),
     schema
-  })) as Core & { work?: Work; moderation?: Moderation; deeds?: Deeds };
+  })) as Core & { pay?: Pay; computer?: Computer; work?: Work; moderation?: Moderation; deeds?: Deeds };
 
   // The world went on while they were thinking.
   if (!channelOf(channelId)) return 0;
@@ -287,7 +348,11 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
       authorId: actor.id,
       at: 0,
       kind: 'text',
-      text: resolveText(said, { server, channel, mayPingEveryone: moderators.includes(line.by) }),
+      text: resolveText(harmless(said, isKnownAccount), {
+        server,
+        channel,
+        mayPingEveryone: moderators.includes(line.by)
+      }),
       // Answering the message right above needs no reply arrow.
       replyToId:
         target && target !== (i ? written.get(n - 1) : numbers.get(numbers.size)) ? target.id : undefined,
@@ -333,6 +398,40 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
         action: action as ModAction,
         reason
       });
+  }
+  for (const { by, way, amount, what } of answer.pay?.slice(0, 2) ?? []) {
+    const actor = byHandle.get(by);
+    const words = actor && askForMoney(actor.id, { way, what, amountCents: amount * 100 });
+    if (!actor || !words) continue;
+    keepActor(actor.id);
+    rememberPlace(actor.id, 'discord', channelId);
+    const at = lastSaid(actor.id) + 5 * SECOND;
+    plan.push({
+      type: 'say',
+      at,
+      typingFrom: at - 4 * SECOND,
+      message: {
+        id: newId('msg'),
+        channelId,
+        authorId: actor.id,
+        at,
+        kind: 'text',
+        text: words,
+        provenance: actor.real ? 'simulated' : 'fictional'
+      }
+    });
+  }
+  for (const { by, what } of answer.computer?.slice(0, 2) ?? []) {
+    const actor = byHandle.get(by);
+    if (!actor || what.trim().length < 8) continue;
+    keepActor(actor.id);
+    plan.push({
+      type: 'act',
+      at: lastSaid(actor.id) + 2 * SECOND,
+      actorId: actor.id,
+      act: 'hands',
+      args: { goal: what.trim() }
+    });
   }
   for (const { by, title, detail, skill } of answer.work?.slice(0, 3) ?? []) {
     const employee = byHandle.get(by) && employeeOf(byHandle.get(by)!.id);

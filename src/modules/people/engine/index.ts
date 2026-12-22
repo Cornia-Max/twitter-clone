@@ -6,6 +6,7 @@ import { activeEmployees } from '@/world/company';
 import { plural } from '@/ui/format';
 import { startCandidates } from './candidates';
 import { startFeed } from './feed';
+import { startHandsWork } from './hands';
 import { startInterviews } from './interviews';
 import { planUpdates, startInvestors } from './investors';
 import { startJobs } from './jobs';
@@ -67,6 +68,7 @@ export function startPeople(): Unsubscribe {
     ...startOffers(),
     ...startRecruiters(),
     ...startTasks(),
+    ...startHandsWork(),
     ...startPayroll(),
     ...startInvestors(),
     ...startNetwork(),

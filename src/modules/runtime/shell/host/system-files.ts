@@ -3,6 +3,7 @@ import { rng } from '@/kernel/rng';
 import { getPlayer } from '@/world/player';
 import { PROGRAM_NAMES } from '../programs/registry';
 import { termuxFiles } from '../programs/termux/files';
+import { serverFiles } from './server-files';
 import type { Host } from './host';
 import type { SyntheticFile } from './fs';
 
@@ -25,8 +26,15 @@ export function systemFiles(host: Host): SystemTree {
   return tree;
 }
 
+/** Programs for administrators live in /usr/sbin. */
+const SBIN = new Set(
+  'service useradd usermod userdel groupadd groupdel groupmod groupmems adduser addgroup deluser delgroup chpasswd visudo nologin nginx sshd reboot shutdown poweroff halt sysctl modprobe insmod rmmod lsmod depmod modinfo mkfs mkfs.ext4 mkfs.ext3 mkfs.ext2 mke2fs mkfs.xfs mkfs.vfat mkfs.btrfs tune2fs resize2fs e2fsck fsck fsck.ext4 e2label dumpe2fs xfs_growfs xfs_repair xfs_info xfs_admin blkid wipefs blockdev parted partprobe fdisk sfdisk sgdisk gdisk mdadm pvcreate pvs pvdisplay pvremove vgcreate vgs vgdisplay vgextend vgremove vgchange lvcreate lvs lvdisplay lvextend lvremove losetup swapon swapoff mkswap nvme fstrim update-initramfs update-grub grub-install locale-gen update-locale netplan ethtool ufw iptables ip6tables iptables-save iptables-restore iptables-legacy nft ldconfig runuser chroot tc sysctl cron logrotate dcgmi arp route growpart hdparm smartctl iotop dmidecode aa-status update-ca-certificates add-shell invoke-rc.d update-rc.d policy-rc.d'.split(
+    ' '
+  )
+);
+
 const LOCAL =
-  /^(accelerate|hf|huggingface-cli|vllm|wandb|uv|uvx|ipython|jupyter|jupyter-lab|torchrun|tensorboard|nvitop|gpustat|deepspeed|vercel|vc|pnpm|yarn|ollama|stripe|conda|mamba|tqdm)$/;
+  /^(accelerate|trl|transformers|lm_eval|lm-eval|datasets-cli|hf|huggingface-cli|vllm|wandb|uv|uvx|ipython|jupyter|jupyter-lab|torchrun|tensorboard|nvitop|gpustat|deepspeed|vercel|vc|pnpm|yarn|ollama|stripe|conda|mamba|tqdm)$/;
 
 function build(host: Host): SystemTree {
   const phone = (): boolean => host.kind === 'phone';
@@ -130,7 +138,7 @@ function build(host: Host): SystemTree {
         ? `/usr/local/cuda-${host.cudaVersion}/bin`
         : LOCAL.test(name)
           ? '/usr/local/bin'
-          : /^(service|useradd|nginx|sshd|reboot|shutdown)$/.test(name)
+          : SBIN.has(name)
             ? '/usr/sbin'
             : '/usr/bin';
   const binary = (path: string): Node | undefined => {
@@ -152,7 +160,7 @@ function build(host: Host): SystemTree {
   };
 
   return {
-    get: (path) => fixed[path]?.() ?? binary(path),
+    get: (path) => fixed[path]?.() ?? host.tuning.get(path) ?? binary(path),
     list(path) {
       const prefix = path === '/' ? '/' : `${path}/`;
       const names = Object.keys(fixed)
@@ -162,7 +170,7 @@ function build(host: Host): SystemTree {
         .map((p) => p.slice(prefix.length));
       if (/bin$/.test(path))
         for (const name of PROGRAM_NAMES) if (binDir(name) === path && host.provides(name)) names.push(name);
-      return names;
+      return [...new Set([...names, ...host.tuning.list(path)])];
     }
   };
 }
@@ -323,7 +331,7 @@ export function seedFiles(host: Host): Record<string, string | null> {
     '/etc/timezone': 'Etc/UTC\n',
     '/etc/shells':
       '# /etc/shells: valid login shells\n/bin/sh\n/usr/bin/sh\n/bin/bash\n/usr/bin/bash\n/bin/rbash\n/usr/bin/rbash\n/usr/bin/dash\n/usr/bin/tmux\n/usr/bin/screen\n',
-    '/etc/passwd': `root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin\nsys:x:3:3:sys:/dev:/usr/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\nsshd:x:101:65534::/run/sshd:/usr/sbin/nologin\n${user === 'root' ? '' : `${user}:x:1000:1000:${playerLabel()}:/home/${user}:/bin/bash\n`}`,
+    '/etc/passwd': `root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin\nsys:x:3:3:sys:/dev:/usr/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\nsshd:x:101:65534::/run/sshd:/usr/sbin/nologin\n${user === 'root' ? '' : `${user}:x:1000:1000:${host.personal ? `${user},,,` : playerLabel()}:/home/${user}:/bin/bash\n`}`,
     '/etc/group': `root:x:0:\ndaemon:x:1:\nadm:x:4:${user === 'root' ? '' : user}\nsudo:x:27:${user === 'root' ? '' : user}\nwww-data:x:33:\n${user === 'root' ? '' : `${user}:x:1000:\n`}`,
     '/etc/ssh/sshd_config':
       'Include /etc/ssh/sshd_config.d/*.conf\n\nPort 22\nPermitRootLogin prohibit-password\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM yes\nX11Forwarding yes\nPrintMotd no\nAcceptEnv LANG LC_*\nSubsystem\tsftp\t/usr/lib/openssh/sftp-server\n',
@@ -355,6 +363,8 @@ export function seedFiles(host: Host): Record<string, string | null> {
       `[I ${new Date(host.bootedAt || clock.now()).toISOString().replace('T', ' ').slice(0, 23)} ServerApp] Jupyter Server 2.17.0 is running at:\n`;
   }
   if (host.kind === 'notebook') files['/root/.config'] = null;
+  if (host.kind === 'owned')
+    Object.assign(files, serverFiles(host, { bashrc: files[`${home}/.bashrc`] ?? ROOT_BASHRC, profile: PROFILE }));
   return files;
 }
 

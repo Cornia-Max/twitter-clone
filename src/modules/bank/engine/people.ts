@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { brain, brainAvailable, BrainError } from '@/brain';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
-import { chaos, clamp, rng } from '@/kernel/rng';
+import { chaos, clamp } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { actorCard, actors, getActor, noteAbout, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
@@ -10,6 +10,7 @@ import { notify } from '@/world/comms';
 import { deskFor } from '@/world/desks';
 import { recall, record } from '@/world/journal';
 import { credit, usd } from '@/world/money';
+import { isEnrolled, ownerOf } from '@/world/pay';
 import { persona } from '@/world/personas';
 import { getPlayer, playerName } from '@/world/player';
 import { mainAccount } from './accounts';
@@ -55,9 +56,10 @@ export function personBehind(handle: string, name: string): Actor | string {
   if (!email && !digits) return 'Enter a valid U.S. mobile number or email address.';
   if (digits && samePhone(me?.phone, digits)) return 'You cannot send money to yourself.';
   if (email && deskFor(email)) return 'This address belongs to a company that is not enrolled.';
-  const known = Object.values(actors.get().byId).find((a) =>
-    email ? a.handles.email?.toLowerCase() === email : samePhone(a.handles.phone, digits!)
-  );
+  const known =
+    Object.values(actors.get().byId).find((a) =>
+      email ? a.handles.email?.toLowerCase() === email : samePhone(a.handles.phone, digits!)
+    ) ?? ownerOf('zelle', email ?? digits!);
   if (known)
     return known.kind === 'persona' ? known : 'This address belongs to a company that is not enrolled.';
   const person = persona(email ? `mail:${email}` : `phone:${digits}`);
@@ -69,8 +71,7 @@ export function personBehind(handle: string, name: string): Actor | string {
   });
 }
 
-/** Nine out of ten people who have a US bank account can receive Zelle right away. */
-export const isEnrolled = (actor: Actor): boolean => rng(`zelle:${actor.id}`).chance(0.9);
+export { isEnrolled };
 
 /* ----------------------------------------------------- requests -------------------------------------------------- */
 

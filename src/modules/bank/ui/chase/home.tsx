@@ -26,6 +26,7 @@ import { snapshot } from '../../engine/insights';
 import { midDate } from '../../engine/notice';
 import { creditScore, scoreWord } from '../../engine/score';
 import { bank } from '../../engine/state';
+import { CashTotal } from './cash';
 import { Button, Note, title, useNav } from './kit';
 import type { ReactNode } from 'react';
 import type { MoneyAccount } from '@/contracts/money';
@@ -394,7 +395,7 @@ export function Home({ side, current }: { side?: boolean; current?: string }): R
   if (surface === 'web')
     return (
       <div className='h-full overflow-y-auto'>
-        <div className={cn('bg-[#005eb8] pt-5 text-white', card ? 'pb-16' : 'pb-5')}>
+        <div className={cn('bg-[#005eb8] pt-5 text-white', 'pb-16')}>
           <div className='mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4'>
             {hello}
             {chips}
@@ -403,10 +404,11 @@ export function Home({ side, current }: { side?: boolean; current?: string }): R
         <div
           className={cn(
             'mx-auto grid max-w-6xl items-start gap-5 px-4 pb-10 @3xl:grid-cols-[minmax(0,1fr)_340px]',
-            card ? '-mt-11' : 'pt-5'
+            '-mt-11'
           )}
         >
           <div className='space-y-4'>
+            <CashTotal />
             {card}
             <Notices />
             {groups}
@@ -417,12 +419,7 @@ export function Home({ side, current }: { side?: boolean; current?: string }): R
     );
   return (
     <div className='relative h-full overflow-y-auto bg-[#f5f7f8]'>
-      <div
-        className={cn(
-          'absolute inset-x-0 top-0 bg-linear-to-b from-[#004b95] to-[#005eb8]',
-          card ? 'h-52' : 'h-[150px]'
-        )}
-      />
+      <div className={cn('absolute inset-x-0 top-0 bg-linear-to-b from-[#004b95] to-[#005eb8]', 'h-52')} />
       <div className='relative'>
         <div className='flex h-13 items-center justify-between px-2 text-white'>
           <button
@@ -452,6 +449,7 @@ export function Home({ side, current }: { side?: boolean; current?: string }): R
           {chips}
         </div>
         <div className='space-y-4 px-4 pt-5 pb-8'>
+          <CashTotal />
           {card}
           <Notices />
           {groups}

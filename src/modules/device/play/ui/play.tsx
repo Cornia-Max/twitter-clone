@@ -161,7 +161,7 @@ export default function Play({ path, surface, navigate, back }: SurfaceProps): R
 
 const ICON_SHADOW =
   'rounded-[20%]! shadow-[0_1px_2px_rgb(60_64_67/0.3),0_1px_3px_1px_rgb(60_64_67/0.15)] dark:shadow-none';
-const rating = (app: StoreApp): string => app.store.rating.toFixed(1);
+const rating = (app: StoreApp): string => (app.store.rating ?? 0).toFixed(1);
 
 /** New apps have no rating yet. */
 function Rating({ app }: { app: StoreApp }): React.JSX.Element | null {
@@ -1048,7 +1048,7 @@ function AppFacts({ app }: { app: StoreApp }): React.JSX.Element {
   const rows: [string, string][] = [
     ['Offered by', app.store.developer],
     ['Category', categoryOf(app)],
-    ['Downloads', app.store.downloads],
+    ...(app.store.downloads ? [['Downloads', app.store.downloads] as [string, string]] : []),
     ['Download size', bytes(app.store.sizeMb * 1e6)],
     ['Content rating', app.store.contentRating ?? 'Everyone'],
     ...(isInstalled(app.id) && edition
@@ -1172,7 +1172,7 @@ function DetailsPage({
   const similar = topApps(apps, categoryOf(app)).filter(
     (other) => other.id !== app.id && !sameMaker.includes(other)
   );
-  const reviews = app.store.reviews.replace(/ratings?/i, 'reviews');
+  const reviews = (app.store.reviews ?? '').replace(/ratings?/i, 'reviews');
   const facts: [React.ReactNode, string][] = [
     ...(app.store.rating
       ? ([
@@ -1185,7 +1185,7 @@ function DetailsPage({
           ]
         ] as [React.ReactNode, string][])
       : []),
-    [app.store.downloads, 'Downloads'],
+    ...(app.store.downloads ? [[app.store.downloads, 'Downloads'] as [React.ReactNode, string]] : []),
     [<Icon key='age' name='verified_user' size={20} />, app.store.contentRating ?? 'Everyone']
   ];
   return (
@@ -1474,7 +1474,7 @@ function Reviews({
   return (
     <>
       <div className='flex items-center gap-8'>
-        {app.store.rating > 0 ? (
+        {app.store.rating ? (
           <div className='text-center'>
             <p className='font-google text-[56px] leading-16'>{rating(app)}</p>
             <Stars value={app.store.rating} />

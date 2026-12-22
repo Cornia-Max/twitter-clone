@@ -1,9 +1,13 @@
+import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { os, isOnline } from '@/os/api';
 import { HtmlFrame } from '@/ui/html-frame';
 import { LivePage } from '@/ui/live-page';
+import { Spinner } from '@/ui/spinner';
+import { readable, startSpace, stopSpace, useApp, visit } from '../../engine/running';
 import { gradientOf, stageOf } from '../cards';
 import { A, btn, Icon, line, link, Notice, useFollow, Waiting, wrap } from '../kit';
+import { GradioPage } from './gradio';
 import { useStaticSite } from './static-site';
 import type { ReactNode } from 'react';
 import type { RepoView } from './view';
@@ -66,16 +70,90 @@ function OwnSpace({ repo }: { repo: RepoView }): React.JSX.Element {
         )}
       </Stage>
     );
+  if (sdk !== 'docker') return <RunningSpace key={repo.key} repo={repo} />;
   return (
-    <Stage repo={repo} title={`${sdk === 'docker' ? 'Docker' : 'Gradio'} Spaces are not started here`}>
+    <Stage repo={repo} title='Docker Spaces are not started here'>
       <p>
-        {`The files are published and everybody can read them, but this world has no servers for ${sdk === 'docker' ? 'containers' : 'Python apps'} on the Hub. To see it run, start it on a machine you rent; for a Space that runs right here, use the static SDK.`}
+        The files are published and everybody can read them, but this world has no servers for containers on
+        the Hub. To see it run, start it on a machine you rent; for a Space that runs right here, use Gradio
+        or the static SDK.
       </p>
       <p>
         <A to={`${repo.path}/tree/main`} className={cn(btn, 'mt-3')}>
           See the files
         </A>
       </p>
+    </Stage>
+  );
+}
+
+/** A Python app: built and started when somebody opens the page, by the Python of this browser. */
+function RunningSpace({ repo }: { repo: RepoView }): React.JSX.Element {
+  const { key } = repo;
+  const head = repo.record?.head;
+  const app = useApp(key);
+  const [logs, setLogs] = useState(false);
+  useEffect(() => visit(key), [key, head]);
+  const stage = app?.stage ?? 'stopped';
+  const log = readable(app?.log ?? '');
+  const again = (): void => {
+    if (!repo.record) return;
+    stopSpace(key);
+    startSpace(repo.record);
+  };
+  const lines = (
+    <pre
+      aria-label='Container logs'
+      className='max-h-72 w-full overflow-auto rounded-lg bg-gray-950 p-3 text-left font-mono text-xs leading-5 whitespace-pre-wrap text-gray-200'
+    >
+      {log.trim().split('\n').slice(-200).join('\n') || 'Waiting for the container'}
+    </pre>
+  );
+  if (app?.page && stage === 'running')
+    return (
+      <div className='flex flex-1 flex-col'>
+        <GradioPage space={key} app={app} />
+        {repo.mine && (
+          <div className={cn('border-t px-4 py-2 text-sm', line)}>
+            <span className='mr-3 text-gray-500'>
+              <span className='mr-1.5 inline-block size-2 rounded-full bg-green-500' />
+              Running on this device
+            </span>
+            <button type='button' className={cn(link, 'mr-3 cursor-pointer')} onClick={() => setLogs(!logs)}>
+              Logs
+            </button>
+            <button type='button' className={cn(link, 'cursor-pointer')} onClick={again}>
+              Restart
+            </button>
+            {logs && <div className='mt-2'>{lines}</div>}
+          </div>
+        )}
+      </div>
+    );
+  const failed = stage === 'failed' || stage === 'stopped';
+  return (
+    <Stage
+      repo={repo}
+      title={
+        failed ? (app?.error?.split('\n')[0] ?? 'Sleeping') : stage === 'building' ? 'Building' : 'Starting'
+      }
+    >
+      {failed ? (
+        <p className='whitespace-pre-line'>{app?.error?.split('\n').slice(1).join('\n')}</p>
+      ) : (
+        <p className='flex items-center justify-center gap-2'>
+          <Spinner size={18} label={stage === 'building' ? 'Building' : 'Starting'} />
+          {stage === 'building'
+            ? 'Installing what requirements.txt asks for.'
+            : 'The app starts and loads its model. The page appears when it calls launch().'}
+        </p>
+      )}
+      {log && <div className='mt-5 w-full max-w-[min(32rem,88vw)]'>{lines}</div>}
+      {failed && (
+        <button type='button' className={cn(btn, 'mt-4')} onClick={again}>
+          Restart this Space
+        </button>
+      )}
     </Stage>
   );
 }

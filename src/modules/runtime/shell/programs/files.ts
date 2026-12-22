@@ -119,14 +119,16 @@ export const ls: Program = async (p) => {
             ? 2 + (await p.fs.list(stat.path).catch(() => [])).filter((c) => c.type === 'dir').length
             : 1;
         const target = stat.link === undefined ? null : await p.fs.stat(stat.path).catch(() => null);
-        const owner = opts.n ? String(stat.owner === 'root' ? 0 : p.host.uid) : stat.owner;
+        const { accounts } = p.host;
+        const owner = opts.n ? String(accounts.user(stat.owner)?.uid ?? stat.owner) : stat.owner;
+        const group = opts.n ? String(accounts.group(stat.group)?.gid ?? stat.group) : stat.group;
         return {
           cells: [
             ...(opts.s ? [String(blocks(stat))] : []),
             modeString(stat.mode, stat.type),
             String(links),
             ...(opts.g ? [] : [owner]),
-            ...(opts.G || opts.o ? [] : [owner]),
+            ...(opts.G || opts.o ? [] : [group]),
             size(stat),
             when(stat)
           ],
@@ -654,22 +656,6 @@ export const chmod: Program = async (p) => {
   return status;
 };
 
-export const chown: Program = async (p) => {
-  const { rest } = options(p, 'Rvfh', { recursive: 'R', verbose: 'v' });
-  const [owner, ...files] = rest;
-  if (!files.length)
-    throw new Fatal(`${p.name}: missing operand\nTry '${p.name} --help' for more information.`, 1, false);
-  const user = owner.split(':')[0];
-  if (
-    user &&
-    !/^\d+$/.test(user) &&
-    !(await p.fs.readText('/etc/passwd').catch(() => '')).includes(`${user}:`)
-  )
-    throw new Fatal(`invalid user: '${owner}'`);
-  for (const file of files) await p.statOf(file);
-  if (p.uid && user !== p.user)
-    throw new Fatal(`changing ownership of '${files[0]}': Operation not permitted`);
-};
 
 /* ----------------------------------------------------- inspection -------------------------------------------------- */
 
@@ -694,7 +680,8 @@ export const stat: Program = async (p) => {
     }[s.type];
     const inode = [...s.path].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 90_000_000;
     const octal = s.mode.toString(8).padStart(4, '0');
-    const id = s.owner === 'root' ? 0 : p.host.uid;
+    const id = p.host.accounts.user(s.owner)?.uid ?? Number(s.owner) ?? 0;
+    const gid = p.host.accounts.group(s.group)?.gid ?? id;
     const format = opts.c ?? opts.printf;
     if (typeof format === 'string') {
       const values: Record<string, string> = {
@@ -704,9 +691,9 @@ export const stat: Program = async (p) => {
         a: s.mode.toString(8),
         A: modeString(s.mode, s.type),
         U: s.owner,
-        G: s.owner,
+        G: s.group,
         u: String(id),
-        g: String(id),
+        g: String(gid),
         F: kind,
         i: String(inode),
         h: '1',
@@ -730,7 +717,7 @@ export const stat: Program = async (p) => {
     );
     p.line(`Device: 0,57\tInode: ${String(inode).padEnd(12)}Links: ${s.type === 'dir' ? 2 : 1}`);
     p.line(
-      `Access: (${octal}/${modeString(s.mode, s.type)})  Uid: (${String(id).padStart(5)}/${s.owner.padStart(8)})   Gid: (${String(id).padStart(5)}/${s.owner.padStart(8)})`
+      `Access: (${octal}/${modeString(s.mode, s.type)})  Uid: (${String(id).padStart(5)}/${s.owner.padStart(8)})   Gid: (${String(gid).padStart(5)}/${s.group.padStart(8)})`
     );
     p.line(`Access: ${time}\nModify: ${time}\nChange: ${time}\n Birth: ${time}`);
   }

@@ -9,6 +9,7 @@ import { restrictAccount } from '@/world/accounts';
 import { actorCard, actors, converse, getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { notify } from '@/world/comms';
+import { openPayRoom } from '@/world/pay';
 import { dmAbilities, dmTranscript } from './acts';
 import { planBurst } from './burst';
 import { dmWith, othersIn, relationTo, setRelation, sharedServers, takesDms } from './dms';
@@ -16,7 +17,8 @@ import { clyde, showTyping } from './messages';
 import { actorOf, employeeOf, isAround, keepActor, onShift, presenceOf, userOf } from './people';
 import { playerHandle } from './prompt';
 import { account, channelOf, guilds, me, messagesIn, myId, serverOf, setMe } from './state';
-import { dropUnsaid, emojiOnly, enqueue } from './talk';
+import { dropUnsaid, emojiOnly, enqueue, talkSoon } from './talk';
+import type { PayRoom } from '@/world/pay';
 import type { Message, UserId } from './types';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 
@@ -87,13 +89,14 @@ function situation(actorId: UserId): string {
     .join(' ');
 }
 
-async function answerDm(channelId: Id): Promise<void> {
+/** `happened`: what they just found out, when it is not the player's message that makes them write. */
+async function answerDm(channelId: Id, happened?: string): Promise<void> {
   const channel = channelOf(channelId);
   if (!channel) return;
   const [actorId] = othersIn(channel);
   const transcript = dmTranscript(channelId);
   const last = messagesIn(channelId).findLast(({ authorId }) => authorId === myId());
-  if (!last) return;
+  if (!last && !happened) return;
   const now = clock.now();
   const live = messagesIn(channelId).some(
     ({ authorId, at }) => authorId === actorId && now - at < 8 * MINUTE
@@ -105,8 +108,11 @@ async function answerDm(channelId: Id): Promise<void> {
     actorId,
     channel: 'discord_dm',
     transcript,
-    situation: situation(actorId),
-    mustReply: !!employee,
+    situation: happened
+      ? `${situation(actorId)}\n${happened}\nWhether you write anything about it now is up to you. What was said before was answered already.`
+      : situation(actorId),
+    mustReply: !!employee && !happened,
+    place: { app: 'discord', ref: channelId },
     abilities: dmAbilities(actorId, channelId)
   });
   // Someone in the middle of a chat with you answers now, whatever they had planned.
@@ -131,9 +137,9 @@ async function answerDm(channelId: Id): Promise<void> {
         provenance: getActor(actorId)?.real ? ('simulated' as const) : ('fictional' as const)
       }
     })),
-    reactions: reaction ? [{ messageId: last.id, byId: actorId, emoji: reaction }] : [],
+    reactions: reaction && last ? [{ messageId: last.id, byId: actorId, emoji: reaction }] : [],
     start,
-    sentAt: () => last.at
+    sentAt: () => last?.at ?? 0
   });
   const end = plan.at(-1)?.at ?? start;
   for (const { abilityId, args } of result.actions ?? [])
@@ -244,8 +250,20 @@ export function say(actorId: UserId, text: string, at: Ms = clock.now()): Id {
   return channel.id;
 }
 
+/** Money arrived, or something else a person learns by themselves: they may write about it where it was talked about. */
+const onMoney: PayRoom = ({ actorId, ref, happened }) => {
+  const channel = channelOf(ref);
+  if (!channel) return;
+  if (channel.kind === 'dm') return answerDm(ref, happened);
+  talkSoon(ref, {
+    about: [actorId],
+    cause: `Only ${userOf(actorId).username} knows this, from their own phone: ${happened} They may say something about it here, or not.`
+  });
+};
+
 export function startDms(): Unsubscribe[] {
   return [
+    openPayRoom('discord', onMoney),
     bus.on('discord.message', (message) => {
       if (message.authorId === myId() && message.kind === 'text') onPlayerDm(message);
     }),

@@ -7,15 +7,18 @@ type Turn = { role: 'user' | 'assistant'; content: string };
 /** A text that was cut in the middle of an emoji ends in half a character, and one of those spoils the whole request. */
 export const whole = (text: string): string => text.replace(/\p{Surrogate}/gu, '');
 
-/** The same for all texts of a request. The data of pictures is long and has none. */
-export function clean<T>(value: T): T {
-  if (typeof value === 'string') return whole(value) as T;
-  if (Array.isArray(value)) return value.map(clean) as T;
+/**
+ * The same for all texts of a request. The data of pictures is long and has none. `hide` takes out what nobody outside may
+ * read: the tokens and passwords of this world, and real ones that were pasted by mistake.
+ */
+export function clean<T>(value: T, hide: (text: string) => string = (text) => text): T {
+  if (typeof value === 'string') return whole(hide(value)) as T;
+  if (Array.isArray(value)) return value.map((part: unknown) => clean(part, hide)) as T;
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, part]) => [
       key,
-      key === 'data' && typeof part === 'string' ? part : clean(part)
+      key === 'data' && typeof part === 'string' ? part : clean(part, hide)
     ])
   ) as T;
 }

@@ -82,7 +82,13 @@ const definition: ModuleDef = {
       component: Chase,
       appId: 'bank'
     },
-    { hosts: ['paypal.com'], title: 'PayPal', brand: 'paypal', component: PayPal, appId: 'paypal' },
+    {
+      hosts: ['paypal.com', 'paypal.me'],
+      title: 'PayPal',
+      brand: 'paypal',
+      component: PayPal,
+      appId: 'paypal'
+    },
     {
       hosts: ['pay.google.com', 'wallet.google.com'],
       title: 'Google Wallet',

@@ -23,6 +23,9 @@ export interface Sitting {
   after: number;
   /** Seconds of walking instead of standing. */
   walk: number;
+  /** These people, in this order. */
+  looks?: Look[];
+  background?: string;
 }
 
 /** Puts people side by side in even light: to judge faces, clothes and poses without a room around them. */
@@ -38,13 +41,13 @@ export function photograph(canvas: HTMLCanvasElement, o: Sitting): () => void {
   room.resize(width, height, 1);
   while (room.work(1000));
   for (const child of room.scene.children) child.visible = child instanceof THREE.Light;
-  room.scene.background = new THREE.Color('#cfcac1');
+  room.scene.background = new THREE.Color(o.background ?? '#cfcac1');
   const props = makeProps();
   const r = rng(`studio:${o.seed}`);
   const turn = (o.turn * Math.PI) / 180;
   const people = Array.from({ length: o.count }, (_, i) => {
     const x = (i - (o.count - 1) / 2) * (0.78 / Math.sqrt(o.zoom));
-    const look: Look = {
+    const look: Look = o.looks?.[i] ?? {
       seed: `${o.seed}-${i}`,
       outfit: o.outfit ?? r.pick(['casual', 'smart', 'suit', 'robe', 'apron', 'hi_vis', 'uniform', 'lab']),
       presents: o.presents ?? r.pick(['feminine', 'masculine', 'neutral']),

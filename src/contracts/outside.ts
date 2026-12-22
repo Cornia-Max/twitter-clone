@@ -1,6 +1,8 @@
 import type { Ability } from './actors';
 import type { GeoPlace, Id, Ms, Unsubscribe } from './common';
 
+type GeoPoint = Pick<GeoPlace, 'lat' | 'lon'>;
+
 export type PlaceKind =
   | 'home'
   | 'office'
@@ -46,12 +48,46 @@ export interface Visit {
   ref?: Id;
   /** The other side is fine with a video call: the player can join from wherever they are. */
   byVideo?: boolean;
+  /** They come to the player: nobody was invited, and at home a door is between them first. */
+  arrival?: Arrival;
   status: 'open' | 'here' | 'done' | 'missed' | 'cancelled';
+}
+
+/** Somebody comes to where the player is: the police at the door, paramedics in a café. */
+export interface Arrival {
+  /** What is heard or seen before a word is said: 'Three hard knocks.' */
+  sign: string;
+  /** The first words, and whose they are. */
+  says: string;
+  by: Id;
+  /** How they come, by actor. */
+  people: Record<
+    Id,
+    {
+      /** What one would call them at a glance: 'the police officer'. */
+      role: string;
+      /** What they want right now and would not say. */
+      agenda: string;
+      presents: 'feminine' | 'masculine' | 'neutral';
+      age: 'young' | 'middle' | 'older';
+      outfit: 'uniform' | 'police' | 'hi_vis' | 'medic' | 'suit' | 'smart' | 'casual' | 'lab';
+    }
+  >;
+  suggestions: string[];
 }
 
 /** The world outside the phone: places, travel in real time, and scenes the player acts out. */
 export interface OutsideService {
   arrange(visit: Omit<Visit, 'id' | 'status'>): Visit;
+  /**
+   * Somebody arrives at a place now. If the player is in the middle of something there, they walk in on it; at home they
+   * knock. They wait until `until`, then the visit ends as missed.
+   */
+  arrive(visit: Omit<Visit, 'id' | 'status'> & { arrival: Arrival }): Visit;
+  /** The player is taken somewhere when the scene is over: in a police car, in an ambulance. */
+  takeAlong(to: Place, by: string): void;
+  /** What is going on around the player right now, for somebody who hears about it. Undefined when they are alone. */
+  around(): { place: Place; text: string } | undefined;
   cancel(id: Id, reason: string): void;
   visits(): Visit[];
   /** While travelling, `place` is where they left from. */
@@ -60,6 +96,12 @@ export interface OutsideService {
   travelTime(place: GeoPlace): Ms;
   /** The nearest real place of that kind (courthouse, bank branch, café), to arrange something there. */
   nearest(kind: PlaceKind, near?: GeoPlace): Promise<Place>;
+  /** Real places by OpenStreetMap tag ('[amenity=police]'), nearest first. Empty when the map cannot be asked. */
+  find(tag: string, near: GeoPlace, radius?: number, limit?: number): Promise<Place[]>;
+  /** Real places by name or kind ('Patty King', 'bakery'), those nearby first. Empty when the map cannot be asked. */
+  search(query: string): Promise<Place[]>;
+  /** The way along the streets, on empty roads. */
+  drive(from: GeoPoint, to: GeoPoint): Promise<{ driveMs: Ms; path: [number, number][] }>;
   /** What people in a visit of this kind can really do. Register in `start()`. */
   outcomes(kind: string, abilities: (visit: Visit) => Ability[]): Unsubscribe;
 }

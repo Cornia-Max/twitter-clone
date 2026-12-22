@@ -96,6 +96,8 @@ export interface Means {
   theyHaveShares: boolean;
   providers: string[];
   skus: { id: string; msrpUsd: number }[];
+  /** The two work together: whatever else they really do for each other can be promised too, and is judged by eye. */
+  partners?: boolean;
 }
 
 export type ReadTerms = Pick<
@@ -188,7 +190,7 @@ function readCheck(raw: Raw, means: Means): { check?: ObligationCheck } | { prob
     case 'report':
       return { check: { kind: 'report' } };
     case 'other':
-      return mine
+      return mine || means.partners
         ? {}
         : {
             problem: `"${raw.text}" is nothing they can be held to here; use one of the other kinds or leave it out`

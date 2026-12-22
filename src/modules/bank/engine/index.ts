@@ -2,6 +2,7 @@ import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { handleSmsTo } from '@/world/comms';
 import { contributeBrief } from '@/world/brief';
+import { reportTransit, startPay } from '@/world/pay';
 import { watchMoney } from './alerts';
 import { watchMeetings } from './bankruptcy/course';
 import './bankruptcy/petition';
@@ -15,7 +16,7 @@ import { onFraudReply } from './fraud';
 import { watchSolvency } from './insolvency';
 import { loansPart } from './loans';
 import { CHASE_FRAUD_SMS } from './notice';
-import './payments';
+import { underway } from './payments';
 import { grantBankPowers } from './powers';
 import { scorePart } from './score';
 import { postPending } from './settle';
@@ -56,6 +57,8 @@ export function startBank(): Unsubscribe[] {
     return `${last.name} ${last.closedAt ? 'went through' : 'is in'} a chapter ${last.chapter} bankruptcy (case ${last.number}, ${last.stage}).`;
   });
   return [
+    ...startPay(),
+    reportTransit('bank', underway),
     ...watchMoney(),
     ...openDesks(),
     watchSuits(),

@@ -366,7 +366,7 @@ const clone = async (p: Proc, args: string[]): Promise<number | void> => {
     const clean = url.replace(/^(https?:\/\/)[^@/]*@/, '$1');
     const got = await fetchRemote(p, repo, remote, url);
     await repo.configure(
-      (c) => void (c[`remote.${remote}`] = { url: clean, fetch: `+refs/heads/*:refs/remotes/${remote}/*` })
+      (c) => void (c[`remote.${remote}`] = { url, fetch: `+refs/heads/*:refs/remotes/${remote}/*` })
     );
     if (!got.length) {
       p.err('warning: You appear to have cloned an empty repository.\n');

@@ -45,6 +45,8 @@ def set_machine(info):
     global _machine, _cuda_context
     _machine = info and {'gpus': [], 'vcpus': 4, 'ram_gb': 16, **info}
     _gpus.clear()
+    _steps[0] = 0
+    _seen[:] = time.perf_counter(), {}
     _cuda_context = False
     from . import _dtypes
     for key in [k for k in _dtypes._devices if k != 'cpu']:
@@ -176,7 +178,7 @@ def on(device):
     return found
 
 
-_seen = [0.0, 0.0]
+_seen = [0.0, {}]
 
 
 def usage():
@@ -184,11 +186,40 @@ def usage():
     gpus = [g for key, g in _gpus.items() if key >= 0]
     if not gpus:
         return None
-    now, busy = time.perf_counter(), sum(g.busy for g in gpus) / len(visible_gpus())
-    share = (busy - _seen[1]) / max(now - _seen[0], 1e-3) if busy >= _seen[1] else 0
-    _seen[:] = now, busy
-    return {'vramGb': round(sum(g.reserved + g.context for g in gpus) / GIB, 3),
-            'utilization': round(min(1, max(0, share)), 3)}
+    now, before = time.perf_counter(), _seen[1]
+    passed = max(now - _seen[0], 1e-3)
+    everything, visible = machine()['gpus'], visible_gpus()
+    each = [{'index': next(i for i, one in enumerate(everything) if one is visible[g.index]), 'vramGb': round((g.reserved + g.context) / GIB, 3),
+             'util': round(min(1, max(0, g.busy - before.get(g.index, 0)) / passed), 3)} for g in gpus]
+    _seen[:] = now, {g.index: g.busy for g in gpus}
+    count = len(everything)
+    total = {'vramGb': round(sum(g['vramGb'] for g in each), 3),
+             'utilization': round(sum(g['util'] for g in each) / count, 3)}
+    return total if len(each) == count else {**total, 'gpus': each}
+
+
+_steps = [0, 0.0, 0.0]
+
+
+def stepped():
+    """After every optimizer step. Once it is clear how long one takes, says whose time that is."""
+    _steps[0] += 1
+    if _steps[0] not in (2, 5) or -1 in _gpus or not _gpus:
+        return
+    gpu = next(iter(_gpus.values()))
+    now = time.perf_counter()
+    if _steps[0] == 2:
+        _steps[1:] = now, gpu.busy
+        return
+    here, there = (now - _steps[1]) / 3, (gpu.busy - _steps[2]) / 3
+    if there and here > 1.5 * there:
+        from ._abstract import notice
+        notice(f'This model is small enough to be computed for real, and the device you are holding does it: about {span(here)} '
+               f'a step. The {gpu.name} would take about {span(there)}. The machine is billed for the time it takes here.')
+
+
+def span(seconds):
+    return f'{seconds:.1f} s' if seconds >= 1 else f'{seconds * 1000:.0f} ms' if seconds >= 0.01 else f'{seconds * 1000:.1f} ms'
 
 
 def sync_all():

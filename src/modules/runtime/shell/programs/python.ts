@@ -160,7 +160,7 @@ export const python: Program = async (p) => {
           2,
           false
         );
-      if (p.host.kind === 'owned' && !p.host.hasPackage('python3-venv'))
+      if (p.host.kind === 'owned' && !['python3-venv', 'python3.14-venv'].some((n) => p.host.hasPackage(n)))
         throw new Fatal(
           `The virtual environment was not created successfully because ensurepip is not\navailable.  On Debian/Ubuntu systems, you need to install the python3-venv\npackage using the following command.\n\n    apt install python3.14-venv\n\nYou may need to use sudo with that command.  After installing the python3-venv\npackage, recreate your virtual environment.\n\nFailing command: ${p.path(dir)}/bin/python3`,
           1,
@@ -423,6 +423,43 @@ export const jupyter: Program = async (p) => {
   return 0;
 };
 
+/** What pip puts into bin/ for a package with commands: which function of which module they call. */
+const CONSOLE_SCRIPTS: Record<string, [module: string, main: string]> = {
+  trl: ['trl.cli', 'main'],
+  transformers: ['transformers.cli.transformers', 'main'],
+  lm_eval: ['lm_eval.__main__', 'cli_evaluate'],
+  'lm-eval': ['lm_eval.__main__', 'cli_evaluate'],
+  'datasets-cli': ['datasets.commands.datasets_cli', 'main']
+};
+export const consoleScript: Program = async (p) => {
+  const [module, main] = CONSOLE_SCRIPTS[p.name];
+  const path = (await p.shell.which(p.name, p.env.PATH)) ?? `/usr/local/bin/${p.name}`;
+  const interpreter = new Interpreter(p);
+  try {
+    return await interpreter.run(
+      `import sys\nfrom ${module} import ${main}\nif __name__ == '__main__':\n    sys.exit(${main}())\n`,
+      { filename: path, fresh: true, argv: [path, ...p.args] }
+    );
+  } finally {
+    interpreter.close();
+  }
+};
+
+/** trl's own command starts a second Python for the training script. Here that would mean loading everything twice. */
+export const trl: Program = async (p) => {
+  const [verb, ...args] = p.args;
+  if (!/^(sft|dpo|grpo|kto|reward|rloo)$/.test(verb ?? '')) return consoleScript(p);
+  const gpus = p.host.machine?.gpuCount ?? 0;
+  const script = ['-m', `trl.scripts.${verb}`];
+  const at = args.findIndex((a) => /^--(nproc[_-]per[_-]node|num_processes)(=|$)/.test(a));
+  const asked = at < 0 ? '' : args[at].includes('=') ? args[at].split('=')[1] : args[at + 1];
+  if (at >= 0) args.splice(at, args[at].includes('=') ? 1 : 2);
+  const processes = asked || String(Math.max(1, gpus));
+  return processes === '1'
+    ? p.exec(['python3', ...script, ...args])
+    : p.exec(['torchrun', '--nproc_per_node', processes, ...script, ...args]);
+};
+
 /* ------------------------------------------------------ launchers ------------------------------------------------- */
 
 interface Launch {
@@ -441,7 +478,7 @@ async function launchScript(p: Proc, script: string[], launch: Launch): Promise<
     );
   const gpus = p.host.machine?.gpuCount ?? 0;
   const path = p.path(script[0]);
-  if (!(await p.fs.exists(path))) {
+  if (script[0] !== '-m' && !(await p.fs.exists(path))) {
     p.err(`/usr/bin/python3: can't open file '${path}': [Errno 2] No such file or directory\n`);
     p.err(failureReport(p, script[0], 2));
     return 1;
@@ -477,32 +514,32 @@ function failureReport(p: Proc, script: string, code: number, rank = 0): string 
   return `E${glog(p)}.${String(clock.now() % 1000).padStart(3, '0')}000 ${p.pid} torch/distributed/elastic/multiprocessing/api.py:874] failed (exitcode: ${code}) local_rank: ${rank} (pid: ${pid}) of binary: /usr/bin/python3\ntorch.distributed.elastic.multiprocessing.errors.ChildFailedError: \n============================================================\n${script} FAILED\n------------------------------------------------------------\nFailures:\n  <NO_OTHER_FAILURES>\n------------------------------------------------------------\nRoot Cause (first observed failure):\n[0]:\n  time      : ${stamp(p.host, '%Y-%m-%d_%H:%M:%S', clock.now())}\n  host      : ${p.host.name}\n  rank      : ${rank} (local_rank: ${rank})\n  exitcode  : ${code} (pid: ${pid})\n  error_file: <N/A>\n  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html\n============================================================\n`;
 }
 
+/** torchrun takes its own options with hyphens or underscores; those of the script are none of its business. */
+const TORCHRUN = Object.fromEntries(
+  Object.entries({
+    'nproc-per-node:': 'n',
+    'nnodes:': 'nodes',
+    'node-rank:': 'rank',
+    'master-addr:': 'addr',
+    'master-port:': 'port',
+    standalone: 'standalone',
+    'rdzv-backend:': 'rb',
+    'rdzv-endpoint:': 're',
+    'rdzv-id:': 'ri',
+    'rdzv-conf:': 'rc',
+    'max-restarts:': 'restarts',
+    'log-dir:': 'logs',
+    'tee:': 'tee',
+    'redirects:': 'redirects',
+    module: 'm'
+  }).flatMap(([name, key]) => [
+    [name, key],
+    [name.replaceAll('-', '_'), key]
+  ])
+);
+
 export const torchrun: Program = async (p) => {
-  const args = p.args.map((a) =>
-    a.startsWith('--') ? a.replace(/^(--[a-z_-]+)/, (m) => m.replace(/(?<=\w)_(?=\w)/g, '-')) : a
-  );
-  const { opts, rest } = options(
-    p,
-    'm',
-    {
-      'nproc-per-node:': 'n',
-      'nnodes:': 'nodes',
-      'node-rank:': 'rank',
-      'master-addr:': 'addr',
-      'master-port:': 'port',
-      standalone: 'standalone',
-      'rdzv-backend:': 'rb',
-      'rdzv-endpoint:': 're',
-      'rdzv-id:': 'ri',
-      'rdzv-conf:': 'rc',
-      'max-restarts:': 'restarts',
-      'log-dir:': 'logs',
-      'tee:': 'tee',
-      'redirects:': 'redirects',
-      module: 'm'
-    },
-    { args, stopAtFirst: true, status: 2 }
-  );
+  const { opts, rest } = options(p, 'm', TORCHRUN, { stopAtFirst: true, status: 2 });
   const gpus = p.host.machine?.gpuCount ?? 0;
   const asked = typeof opts.n === 'string' ? opts.n : '1';
   const processes = asked === 'gpu' || asked === 'auto' ? Math.max(1, gpus) : Number(asked);

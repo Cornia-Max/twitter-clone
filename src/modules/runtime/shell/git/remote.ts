@@ -4,6 +4,7 @@ import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { failureCode, request, resolveHost } from '../host/network';
 import { Fatal } from '../host/proc';
+import { fetchHub, isHub, pushHub } from './huggingface';
 import { bytesOf, volumeFiles } from './objects';
 import { Refs, Repo } from './repo';
 import type { Proc } from '../host/proc';
@@ -184,17 +185,22 @@ export async function fetchRemote(
     source = other;
   } else {
     await reach(p, address);
-    const hosted = await hostedRepo(address.repo);
+    const hosted = isHub(address) ? null : await hostedRepo(address.repo);
     if (hosted) {
       if (hosted.private) await signIn(p, repo, address);
       await adopt(hosted, hosted.fullName.split('/')[0]);
       source = hosted.refs;
-    } else if (/(^|\.)github\.com$/.test(address.host)) {
+    } else if (isHub(address)) source = repo;
+    else if (/(^|\.)github\.com$/.test(address.host)) {
       real = address.repo;
       source = repo;
     } else throw new Fatal(`fatal: repository '${plainUrl(address)}/' not found`, 128, false);
   }
-  const branches = real ? [await importReal(p, repo, real, address, name)] : await source.branches();
+  const branches = real
+    ? [await importReal(p, repo, real, address, name)]
+    : isHub(address)
+      ? await fetchHub(p, repo, address, name)
+      : await source.branches();
   const moved: { branch: string; from: string | null; to: string }[] = [];
   let count = 0;
   let bytes = 0;
@@ -342,6 +348,7 @@ export async function pushRemote(
     target = other;
   } else {
     await reach(p, address);
+    if (isHub(address)) return { from: await pushHub(p, repo, address, input), address };
     const who = await signIn(p, repo, address);
     hosted = await hostedRepo(address.repo);
     if (!hosted) {

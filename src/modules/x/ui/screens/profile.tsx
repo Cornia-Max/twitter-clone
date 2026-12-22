@@ -45,7 +45,10 @@ function Banner({ account }: { account: XAccount }): React.JSX.Element {
   const sized =
     url && /pbs\.twimg\.com\/profile_banners/.test(url) && !/\/\d+x\d+$/.test(url) ? `${url}/1500x500` : url;
   return (
-    <div className='aspect-[3/1] w-full overflow-hidden bg-(--x-line-strong)/60'>
+    <div
+      data-page-title={`${account.name} (@${account.handle}) / X`}
+      className='aspect-[3/1] w-full overflow-hidden bg-(--x-line-strong)/60'
+    >
       {sized && !failed && (
         <img
           src={sized}
@@ -338,7 +341,21 @@ function ProfilePosts({
     );
   }
   if (view.loading || older.loading) return <Loading />;
-  if (view.trouble) return <Trouble text={view.trouble} />;
+  if (view.trouble)
+    return (
+      <Trouble
+        text={account.unread ? `@${account.handle} couldn’t be loaded from X right now.` : view.trouble}
+        retry={view.retry}
+      />
+    );
+  // Whether they have posted anything is not known yet.
+  if (account.unread) return <Loading />;
+  if (account.protected && account.provenance === 'mirrored' && !mine)
+    return (
+      <Empty title='These posts are protected'>
+        Only approved followers can see @{account.handle}’s posts. To request access, click Follow.
+      </Empty>
+    );
   if (older.trouble) return <Trouble text={older.trouble} retry={older.more} />;
   if (!older.end && account.posts > 0) return <FirstPage more={older.more} />;
   return <Nothing tab={tab} mine={mine} handle={account.handle} />;
@@ -365,7 +382,7 @@ function Nothing({
 
 export function Profile({ handle, tab }: { handle: string; tab: XProfileTab }): React.JSX.Element {
   const view = useProfile(handle);
-  const { account, relation, loading, missing, trouble } = view;
+  const { account, relation, loading, missing, trouble, retry } = view;
   const { navigate } = useNav();
   const [peek, setPeek] = useState(false);
   const mine = !!account && account.id === myId();
@@ -385,7 +402,7 @@ export function Profile({ handle, tab }: { handle: string; tab: XProfileTab }): 
           ) : missing ? (
             <Empty title='This account doesn’t exist'>Try searching for another.</Empty>
           ) : trouble ? (
-            <Trouble text={`@${handle} couldn’t be loaded from X. ${trouble}`} />
+            <Trouble text={`@${handle} couldn’t be loaded from X. ${trouble}`} retry={retry} />
           ) : (
             loading && <Loading />
           )}
@@ -457,7 +474,7 @@ export function Profile({ handle, tab }: { handle: string; tab: XProfileTab }): 
         )}
         <Facts account={account} />
         <FollowStats account={account} className='mt-3' />
-        {account.provenance === 'mirrored' && (
+        {account.provenance === 'mirrored' && !account.unread && (
           <p className='mt-3 flex flex-wrap items-center gap-x-1 text-[13px] leading-4 text-(--x-dim)'>
             Real profile, read from X
             {account.mirroredAt ? ` ${timeAgo(account.mirroredAt, { now: clock.now(), style: 'long' })}` : ''}{' '}

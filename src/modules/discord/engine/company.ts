@@ -240,13 +240,14 @@ export function startCompany(): Unsubscribe[] {
     }),
     bus.on('work.done', onWork),
     bus.on('machine.status', onMachine),
-    bus.on('company.changed', ({ company, event }) => {
+    bus.on('company.changed', ({ company, event, previous }) => {
       for (const server of companyServers()) {
         if (server.companyId && server.companyId !== company.id) continue;
         setServer(server.id, (s) => {
           s.companyId = company.id;
           if (event !== 'updated' && s.name.endsWith("'s team")) s.name = company.name;
-          s.iconUrl ??= company.logoUrl;
+          if (previous && s.name === previous.name) s.name = company.name;
+          if (!s.iconUrl || s.iconUrl === previous?.logoUrl) s.iconUrl = company.logoUrl ?? s.iconUrl;
         });
         if (event === 'bankruptcy' || event === 'dissolved') {
           const general = channelNamed(server, 'general');

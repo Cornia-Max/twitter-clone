@@ -188,8 +188,26 @@ let applying = 0;
 let lastPush = 0;
 /** Files bigger than this wait until the program closes them before they are copied to the disk. */
 const PATIENCE = 4e6;
-/** IndexedDB refuses values of 133 MB and more. Such a file lives as long as the interpreter. */
-const STORABLE = 128e6;
+/** The page keeps big files as blobs. Beyond this a tab runs out of memory on the way there: the file lives as long as the interpreter. */
+const STORABLE = 700e6;
+
+/** Bytes left on the disks of the machine, the innermost mount first. */
+let rooms = [];
+const roomOf = (path) => rooms.find(({ at }) => at === '/' || path === at || path.startsWith(`${at}/`));
+/** The write fails like on a full disk when a file cannot grow to this size. */
+function claim(node, size) {
+  const more = size - node.usedBytes;
+  if (applying || !rooms.length || !(more > 0)) return;
+  const path = FS.getPath(node);
+  const room = PRIVATE.test(path) ? undefined : roomOf(path);
+  if (!room) return;
+  if (room.free < more) throw new FS.ErrnoError(51);
+  room.free -= more;
+}
+function release(path, node) {
+  const room = FS.isFile(node.mode) && !PRIVATE.test(path) && roomOf(path);
+  if (room) room.free += node.blob?.size ?? node.usedBytes;
+}
 
 const mark = (node) => {
   if (!applying) dirty.add(FS.getPath(node));
@@ -229,7 +247,11 @@ function watchFiles() {
   });
   for (const name of ['unlink', 'rmdir'])
     wrap(dirOps, name, (real) => (parent, child) => {
-      if (!applying) dirty.add(`${FS.getPath(parent)}/${child}`.replace('//', '/'));
+      if (!applying) {
+        const path = `${FS.getPath(parent)}/${child}`.replace('//', '/');
+        dirty.add(path);
+        if (parent.contents[child]) release(path, parent.contents[child]);
+      }
       return real(parent, child);
     });
   wrap(dirOps, 'rename', (real) => (node, dir, name) => {
@@ -257,10 +279,11 @@ function watchFiles() {
     if (stream.node.blob) materialise(stream.node);
     return real(stream, ...rest);
   });
-  wrap(streamOps, 'write', (real) => (stream, ...rest) => {
+  wrap(streamOps, 'write', (real) => (stream, buffer, offset, length, position, ...rest) => {
     if (stream.node.blob) materialise(stream.node);
+    claim(stream.node, position + length);
     mark(stream.node);
-    return real(stream, ...rest);
+    return real(stream, buffer, offset, length, position, ...rest);
   });
 }
 
@@ -546,7 +569,8 @@ function setClock(now) {
   Date.now = () => start + performance.now();
 }
 
-async function run({ id, request }) {
+async function run({ id, request, room }) {
+  rooms = room.sort((a, b) => b.at.length - a.at.length);
   if (!useJspi) {
     const names = kernel.wanted(request.code, request.cwd ?? '').toJs();
     if (names.length) {
@@ -577,7 +601,7 @@ async function run({ id, request }) {
   } catch {
     dirty.clear();
   }
-  post({ type: 'done', id, result });
+  post({ type: 'done', id, result, heap: py._module.HEAPU8.length });
 }
 
 let queue = Promise.resolve();

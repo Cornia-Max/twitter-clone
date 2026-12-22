@@ -454,7 +454,7 @@ export const SUBCOMMANDS: Record<string, string[]> = {
     ' '
   ),
   systemctl: 'disable enable is-active list-units reload restart start status stop'.split(' '),
-  docker: 'build compose exec images info logs ps pull run stop version'.split(' '),
+  docker: 'history images info ps pull rm rmi run version'.split(' '),
   hf: 'auth cache download repo upload version'.split(' '),
   'huggingface-cli': 'delete-cache download login logout repo scan-cache upload whoami'.split(' '),
   ollama: 'cp create list ps pull push rm run serve show stop'.split(' '),

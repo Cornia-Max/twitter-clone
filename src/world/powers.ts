@@ -18,6 +18,8 @@ export interface Power extends Ability {
   toPlayer?: boolean;
   /** Outsiders can see that it was done. The sentence `run` returns then becomes public knowledge. */
   public?: boolean;
+  /** Something one does at a computer: not offered where they can sit down at theirs and really do it, see `converse`. */
+  byHand?: boolean;
   /** How memorable it is, 0..1. Default 0.3. */
   weight?: number;
   /**
@@ -68,6 +70,9 @@ export function powersOf(actor: Actor, when?: 'talk' | 'alone'): Power[] {
     } catch (error) {
       console.error(`[powers] ${id}`, error);
     }
+  // Whoever can sit down at a computer does there what others only claim to have done: they see what is really the matter.
+  if (when === 'alone' && hands.flat().some(({ id }) => id === 'own_project'))
+    for (const [i, hand] of hands.entries()) hands[i] = hand.filter(({ byHand }) => !byHand);
   if (!when) return [...hands.flat(), ...pinned];
   // When there is too much, every part of reality keeps its first few instead of the first module taking it all.
   const room = Math.max(0, MOST - pinned.length);

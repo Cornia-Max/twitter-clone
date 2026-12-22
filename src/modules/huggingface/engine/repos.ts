@@ -46,7 +46,8 @@ export const newSha = (): string =>
 /* ------------------------------------------------------ reading ----------------------------------------------------- */
 
 /** Private repos are invisible to everybody else; to the player they simply do not exist when signed out. */
-export const canSee = (repo: RepoRecord): boolean => !repo.private || owns(repo.owner);
+export const canSee = (repo: RepoRecord, account = me()): boolean =>
+  !repo.private || owns(repo.owner, account);
 
 export const usedBytes = (list: { size: number }[]): number => list.reduce((sum, { size }) => sum + size, 0);
 export const privateLimit = (): number => (isPro() ? 1000 : 100) * GB + hub.get().storageGrantGb * GB;
@@ -178,9 +179,13 @@ export interface NewRepo {
     colorTo: string;
     short?: string;
     hardware?: string;
+    /** The app of a template. */
+    files?: { path: string; content: string }[];
   };
   /** For repos of other people in this world. */
   by?: { provenance: 'fictional' | 'simulated'; actorId?: Id; person: Person };
+  /** Whose token is used, when it is not whoever is signed in on the phone. */
+  as?: ReturnType<typeof me>;
   at?: Ms;
 }
 
@@ -189,9 +194,11 @@ export function createRepo(input: NewRepo): Outcome<{ repo: RepoRecord }> {
   if (problem) return no(problem);
   const [owner, name] = input.id.split('/');
   const key = keyOf(input.type, input.id);
+  const account = input.as === undefined ? me() : input.as;
   if (!input.by) {
-    if (!me()) return no('401 Client Error: Unauthorized for url: https://huggingface.co/api/repos/create');
-    if (!owns(owner))
+    if (!account)
+      return no('401 Client Error: Unauthorized for url: https://huggingface.co/api/repos/create');
+    if (!owns(owner, account))
       return no(
         `403 Forbidden: You don't have the rights to create a ${nounOf(input.type).toLowerCase()} under the namespace "${owner}".`
       );
@@ -244,12 +251,13 @@ export function createRepo(input: NewRepo): Outcome<{ repo: RepoRecord }> {
       path: 'README.md',
       content: `${readme}\nCheck out the configuration reference at https://huggingface.co/docs/hub/spaces-config-reference\n`
     });
+    add.push(...(input.space.files ?? []));
     if (sdk === 'static')
       add.push({ path: 'index.html', content: STATIC_PAGE }, { path: 'style.css', content: STATIC_CSS });
   } else if (input.license) add.push({ path: 'README.md', content: setMeta('', { license: input.license }) });
   void commit(key, {
     title: 'initial commit',
-    author: input.by?.person ?? asPerson(),
+    author: input.by?.person ?? asPerson(account),
     add,
     sha,
     quiet: true,
@@ -616,13 +624,15 @@ export async function uploadFolder(input: {
   message: string;
   artifactId?: Id;
   sizes?: Record<string, number>;
+  as?: ReturnType<typeof me>;
 }): Promise<{ ok: true; commit: string } | { ok: false; error: string }> {
+  const account = input.as === undefined ? me() : input.as;
   const repo = findRepo(input.type, input.repoId);
   if (!repo)
     return no(
       `404 Client Error: Not Found for url: https://huggingface.co/api/${input.type}s/${input.repoId}/preupload/main`
     );
-  if (!owns(repo.owner))
+  if (!owns(repo.owner, account))
     return no(
       `403 Forbidden: Authorization error.\nCannot access content at: https://huggingface.co/api/${input.type}s/${repo.id}/commit/main.\nMake sure your token has the correct permissions.`
     );
@@ -638,7 +648,12 @@ export async function uploadFolder(input: {
       return { path, from: { volume: input.volume, path: file.path }, size: input.sizes?.[path] };
     })
     .filter(({ path }) => !/^(\.git|\.cache)\//.test(path));
-  const done = await commit(repo.key, { title: input.message, add, artifactId: input.artifactId });
+  const done = await commit(repo.key, {
+    title: input.message,
+    add,
+    author: asPerson(account),
+    artifactId: input.artifactId
+  });
   return done.ok
     ? { ok: true, commit: `https://huggingface.co${pathOf(repo.type, repo.id)}/commit/${done.sha}` }
     : done;

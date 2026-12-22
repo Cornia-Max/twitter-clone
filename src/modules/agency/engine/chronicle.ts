@@ -8,7 +8,7 @@ import { liquidCents, usd } from '@/world/money';
 import { findOrg, orgActor, ORGS } from '@/world/orgs';
 import { playerName } from '@/world/player';
 import { stir } from './attention';
-import { wasPaid } from './grants';
+import { cancelAsk, toldOnArrival, wasPaid } from './grants';
 import { agency } from './state';
 import type {} from '@/contracts/events';
 import type { Actor } from '@/contracts/actors';
@@ -129,6 +129,11 @@ function onTxn(txn: Txn): void {
   if (txn.status === 'declined') return;
   const cents = Math.abs(txn.amountCents);
   const payee = txn.amountCents < 0 ? payeeIn(txn.merchant) : undefined;
+  // Whoever is paid on a rail between people writes it down when it arrives.
+  if (toldOnArrival(txn.ref) && (payee || txn.ref?.startsWith('stripe-page:'))) {
+    if (payee) cancelAsk(payee.id);
+    return;
+  }
   if (payee) wasPaid(payee, cents);
   // Moving one's own money around is nobody's business.
   else if (txn.category === 'transfer') return;

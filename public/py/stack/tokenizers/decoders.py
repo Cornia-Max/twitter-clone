@@ -77,6 +77,7 @@ class Fuse(Decoder):
 
 class Strip(Decoder):
     FIELDS = (('content', ' '), ('start', 0), ('stop', 0))
+    RENAMED = {'left': 'start', 'right': 'stop'}
 
     def chain(self, tokens):
         out = []

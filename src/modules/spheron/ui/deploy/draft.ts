@@ -1,7 +1,7 @@
 import { createSlice } from '@/kernel/slice';
 import { HOUR } from '@/kernel/clock';
 import { isSpot, perGpu } from '../../engine/filters';
-import type { VmTimerInput } from '@/contracts/compute';
+import type { SshKey, VmTimerInput } from '@/contracts/compute';
 import type { Id, Ms } from '@/contracts/common';
 import type { GpuGroup, VmOffer } from '../../engine/catalog';
 
@@ -59,6 +59,10 @@ export function pick(offer: VmOffer): void {
     ...(!offer.vm.liveSpotPrice && { max: 'none' as const })
   }));
 }
+
+/** The key that was picked, or the only one there is. */
+export const chosenKey = (d: Draft, keys: SshKey[]): SshKey | undefined =>
+  keys.find((k) => k.id === d.keyId) ?? (keys.length === 1 ? keys[0] : undefined);
 
 export interface Choice {
   spot: boolean;

@@ -271,8 +271,8 @@ export function InfoDialog(): React.JSX.Element {
       'Owner',
       path
         ? (account?.displayName ?? '')
-        : doc.key.startsWith('github:')
-          ? doc.key.slice(7).split('/')[0]
+        : /^(github|hf):/.test(doc.key)
+          ? doc.key.slice(doc.key.indexOf(':') + 1).split('/')[0]
           : 'Google Colab examples'
     ],
     ['Location', path ? `My Drive${path}` : linkOf(doc.key)],

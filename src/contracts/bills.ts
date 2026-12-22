@@ -85,6 +85,16 @@ export interface LocalityService {
   /** A power cut in the street where the player lives. */
   cutHome(input: { cause: string; hours: number; at?: Ms }): void;
   home(): GeoPlace | undefined;
+  /** A bill from the city that can be paid and goes to collections when it is not: a penalty, or an ambulance ride. */
+  levy(input: {
+    kind: 'fine' | 'other';
+    label: string;
+    dollars: number;
+    at?: Ms;
+    days?: number;
+  }): Bill | undefined;
+  /** People who live and work around the player's home. */
+  neighbours(): { id: Id; role: string }[];
 }
 export interface LocalOffice {
   id: string;

@@ -99,7 +99,12 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
     };
     const done = setTimeout(() => patchPage(id, { loading: false }), 350);
     const reads = [500, 1500, 4000].map((ms) => setTimeout(read, ms));
-    return () => [done, ...reads].forEach(clearTimeout);
+    // A screenshot does not wait for the clock (world/hands/eyes).
+    window.addEventListener('pagesettled', read);
+    return () => {
+      [done, ...reads].forEach(clearTimeout);
+      window.removeEventListener('pagesettled', read);
+    };
   }, [id, kind, url, turn, siteTitle, title]);
 
   useEffect(

@@ -322,9 +322,9 @@ describe('payments', () => {
     expect(balance(checking)).toBe(495_000);
   });
 
-  it('checks routing numbers', () => {
-    expect(isRoutingNumber('021000021')).toBe(true);
-    expect(isRoutingNumber('021000022')).toBe(false);
+  it('takes routing numbers of this world only', () => {
+    expect(isRoutingNumber(checking.routing)).toBe(true);
+    expect(isRoutingNumber('021000021')).toBe(false);
   });
 });
 

@@ -56,6 +56,11 @@ export const COMMAND_PACKAGE: Record<string, string> = {
 /** Python distributions that install a command. */
 export const PIP_COMMANDS: Record<string, string> = {
   accelerate: 'accelerate',
+  trl: 'trl',
+  transformers: 'transformers',
+  lm_eval: 'lm_eval',
+  'lm-eval': 'lm_eval',
+  'datasets-cli': 'datasets',
   hf: 'huggingface_hub',
   'huggingface-cli': 'huggingface_hub',
   vllm: 'vllm',

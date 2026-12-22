@@ -68,6 +68,11 @@ export interface StoredPost extends XPost {
   judgedAt?: Ms;
   /** Real posts: when their numbers were last read. */
   mirroredAt?: Ms;
+  /**
+   * How well it lands (0..1) with the followers of somebody real, while nobody knows yet how many there are: X did not
+   * answer. They read it as soon as the number is there.
+   */
+  awaits?: number;
 }
 
 export interface StoredAccount extends XAccount {
