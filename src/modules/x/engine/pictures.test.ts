@@ -46,7 +46,9 @@ beforeEach(() => {
   secrets.set((s) => void (s.anthropicKey = 'test'));
   worldSeed();
   post = writtenPost({ author: accountOfActor(allPeople()[0]), text: 'We measured it.', at: now });
-  post.waves = [{ at: now, tau: HOUR, likes: 5, reposts: 0, replies: 0, views: 100 }];
+  post.waves = [
+    { at: now, tau: HOUR, likes: 5, reposts: 0, replies: 0, quotes: 0, bookmarks: 0, views: 100 }
+  ];
   putPosts([post]);
 });
 
