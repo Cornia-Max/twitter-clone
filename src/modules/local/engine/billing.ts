@@ -7,7 +7,7 @@ import { tryService } from '@/kernel/services';
 import { getAgreement, payObligation } from '@/world/agreements';
 import { noteAbout } from '@/world/actors';
 import { charge } from '@/world/money';
-import { round, toCents } from './money';
+import { cash, round, toCents } from './money';
 import * as notices from './notices';
 import {
   accountById,
@@ -26,7 +26,7 @@ import {
 } from './state';
 import { sum } from './tariffs';
 import { measured } from './usage';
-import type { Bill } from '@/contracts/bills';
+import type { Arrears, Bill, ComingBill } from '@/contracts/bills';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { ChargeResult, PaySource } from '@/contracts/money';
 import type { Account, LocalBill } from './state';
@@ -201,12 +201,7 @@ export function issue({
     to,
     amountCents: toCents(amount, account.currency, rate),
     issuedAt: to,
-    dueAt:
-      dueAt ??
-      // Rent for a month is due on its first day.
-      (kind === 'rent' || kind === 'mortgage'
-        ? cycleEnd({ day: 1 }, to)
-        : to + (tariff?.dueDays ?? 21) * DAY),
+    dueAt: dueAt ?? dueAfter(kind, to, tariff?.dueDays),
     status: paidAt ? 'paid' : 'open',
     paidAt,
     local: { currency: account.currency, amount },
@@ -356,6 +351,84 @@ declare module '@/kernel/bus' {
   interface WorldEvents {
     /** Something at home was cut off or came back. */
     'local.supply': { at: Ms };
+  }
+}
+
+/** When a bill for a period is due. Rent for a month is due on its first day. */
+const dueAfter = (kind: Bill['kind'], issuedAt: Ms, dueDays = 21): Ms =>
+  kind === 'rent' || kind === 'mortgage' ? cycleEnd({ day: 1 }, issuedAt) : issuedAt + dueDays * DAY;
+
+const openAccounts = (): Account[] =>
+  Object.values(local.get().accounts).filter(({ status }) => status !== 'closed');
+
+export function coming(until: Ms, now: Ms = clock.now()): ComingBill[] {
+  const found: ComingBill[] = [];
+  for (const account of openAccounts()) {
+    const bills = billsOf(account.id).filter(({ replaced }) => !replaced);
+    const entry = (kind: Bill['kind'], amount: number, dueAt: Ms): void =>
+      void found.push({
+        issuer: account.issuer,
+        kind,
+        dueAt,
+        amountCents: toCents(amount, account.currency, rateFor(account)),
+        price: cash(amount, account.currency),
+        autopay: !!account.autopay
+      });
+    for (const { status, kind, local: printed, dueAt } of bills)
+      if (status === 'open' && dueAt <= until) entry(kind, printed?.amount ?? 0, dueAt);
+    // The first rent of the game has no bill before it, but it is known.
+    const usual = account.fixed?.amount ?? bills.find(({ part }) => !part)?.local?.amount;
+    // A dead line is not billed; whoever rents out the walls goes on.
+    if (!usual || (account.status === 'cut' && isUtility(account.kind))) continue;
+    const dueDays = tariffFor(account)?.dueDays;
+    for (let at = cycleEnd(account, now); ; at = cycleEnd(account, at + HOUR)) {
+      const dueAt = dueAfter(account.kind, at, dueDays);
+      if (dueAt > until) break;
+      entry(account.kind, usual, dueAt);
+    }
+  }
+  return found.sort((a, b) => a.dueAt - b.dueAt);
+}
+
+export function arrears(now: Ms = clock.now()): Arrears[] {
+  return openAccounts()
+    .flatMap((account): Arrears[] => {
+      const oldest = owedOn(account.id)
+        .filter(({ status }) => status !== 'open')
+        .at(-1);
+      if (!oldest) return [];
+      const patience = patienceFor(oldest.kind);
+      const cutAt = oldest.dueAt + patience.cut * DAY;
+      const cut = account.status === 'cut';
+      // A lease has deadlines of its own, and an authority does not cut anything off.
+      const warned =
+        now >= oldest.dueAt + patience.final * DAY &&
+        !account.agreementId &&
+        oldest.kind !== 'tax' &&
+        oldest.kind !== 'fine';
+      return [
+        {
+          billId: oldest.id,
+          issuer: account.issuer,
+          kind: oldest.kind,
+          price: cash(oldest.local?.amount ?? 0, oldest.currency),
+          dueAt: oldest.dueAt,
+          stage: cut ? 'cut' : oldest.status === 'collections' ? 'collections' : warned ? 'final' : 'late',
+          ...(cut ? { at: account.since } : warned && { at: cutAt })
+        }
+      ];
+    })
+    .sort((a, b) => a.dueAt - b.dueAt);
+}
+
+export function payByItself(source: PaySource): void {
+  const now = clock.now();
+  for (const account of openAccounts()) {
+    if (!account.autopay) editAccount(account.id, (draft) => void (draft.autopay = source));
+    // Their day has passed: nobody would collect them any more. What the player disputes is left alone.
+    for (const bill of owedOn(account.id).reverse())
+      if ((bill.status !== 'open' || bill.dueAt <= now) && (bill.holdUntil ?? 0) <= now)
+        pay(bill.id, source, now);
   }
 }
 

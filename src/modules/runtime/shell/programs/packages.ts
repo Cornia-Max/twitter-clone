@@ -2,16 +2,14 @@ import { clock } from '@/kernel/clock';
 import { hash } from '@/kernel/rng';
 import { request } from '../host/network';
 import { normalizeDist } from '../host/host';
-import { APT, PREINSTALLED } from '../host/packages';
+import { PIP_COMMANDS } from '../host/packages';
 import { Fatal, options } from '../host/proc';
 import { reason } from '../host/errors';
 import { runScript } from './node';
 import { stamp } from './util';
-import type { Host } from '../host/host';
 import type { Proc, Program } from '../host/proc';
 import type { SimResponse } from '@/contracts/web';
 
-const preinstalled = (host: Host): Iterable<string> => (host.kind === 'phone' ? [] : PREINSTALLED[host.kind]);
 const isRoot = (p: Proc): boolean => p.uid === 0 || p.host.kind === 'phone';
 /** Bytes per second of the machine's line. */
 const lineSpeed = (p: Proc): number =>
@@ -27,393 +25,6 @@ async function json<T>(p: Proc, url: string): Promise<T | null | 'offline'> {
     return 'offline';
   }
 }
-
-/* ---------------------------------------------------------- apt ---------------------------------------------------- */
-
-interface Archive {
-  version: string;
-  kb: number;
-  about: string;
-  needs?: string[];
-}
-const codename = (p: Proc): string => ({ '22.04': 'jammy', '20.04': 'focal' })[p.host.ubuntu] ?? 'noble';
-
-/** A package of the archive: from the table, or asked from Launchpad, which knows them all. */
-async function archive(p: Proc, name: string): Promise<Archive | null> {
-  if (APT[name]) return APT[name];
-  if (!/^[a-z0-9][a-z0-9+.-]+$/.test(name)) return null;
-  const series = `https://api.launchpad.net/1.0/ubuntu/${codename(p)}/amd64`;
-  const found = await json<{
-    entries: {
-      source_package_name: string;
-      binary_package_version?: string;
-      source_package_version: string;
-    }[];
-  }>(
-    p,
-    `https://api.launchpad.net/1.0/ubuntu/+archive/primary?ws.op=getPublishedBinaries&binary_name=${name}&exact_match=true&status=Published&distro_arch_series=${series}`
-  );
-  if (!found || found === 'offline' || !found.entries.length) return null;
-  const [entry] = found.entries;
-  return {
-    version: entry.binary_package_version ?? entry.source_package_version,
-    kb: 120 + (hash(name) % 4000),
-    about: `package from ${entry.source_package_name}`
-  };
-}
-
-export const apt: Program = async (p) => {
-  if (p.host.kind === 'phone') return (await import('./termux/apt')).termuxApt(p);
-  const { opts, rest } = options(
-    p,
-    'yqfmVst:o:',
-    {
-      yes: 'y',
-      'assume-yes': 'y',
-      quiet: 'q',
-      'no-install-recommends': 'R',
-      'fix-missing': 'm',
-      'fix-broken': 'f',
-      installed: 'installed',
-      upgradable: 'upgradable',
-      'only-upgrade': 'only',
-      reinstall: 'reinstall',
-      purge: 'purge',
-      'allow-unauthenticated': 'allow',
-      version: 'v',
-      'dry-run': 's',
-      'no-cache': 'nc',
-      autoremove: 'ar'
-    },
-    { status: 100, args: p.args.map((a) => (a === '-qq' ? '-q' : a)) }
-  );
-  const { host } = p;
-  const [verb, ...names] = rest;
-  if (opts.v) return p.line('apt 2.7.14 (amd64)');
-  if (p.name === 'apt' && !p.isTty)
-    p.err('\nWARNING: apt does not have a stable CLI interface. Use with caution in scripts.\n\n');
-  const needRoot = (): void => {
-    if (!isRoot(p))
-      throw new Fatal(
-        verb === 'update'
-          ? 'E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)\nE: Unable to lock directory /var/lib/apt/lists/'
-          : 'E: Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied)\nE: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), are you root?',
-        100,
-        false
-      );
-  };
-  const reading = (): void =>
-    p.out(
-      `Reading package lists... Done\nBuilding dependency tree... Done\nReading state information... Done\n`
-    );
-  const installed = (name: string): boolean => host.hasPackage(name);
-  const fresh = host.record.aptUpdated || host.kind === 'owned' || host.kind === 'notebook';
-  const label = (name: string, version: string): string => `${name}/${codename(p)}-updates ${version} amd64`;
-
-  switch (verb) {
-    case 'update': {
-      needRoot();
-      const suite = codename(p);
-      const sources = [
-        `http://archive.ubuntu.com/ubuntu ${suite}`,
-        `http://security.ubuntu.com/ubuntu ${suite}-security`,
-        `http://archive.ubuntu.com/ubuntu ${suite}-updates`,
-        `http://archive.ubuntu.com/ubuntu ${suite}-backports`
-      ];
-      if (!(await online(p))) {
-        const bad = sources[0].split('/')[2];
-        p.err(
-          `${sources.map((s, i) => `Err:${i + 1} ${s} InRelease\n  Temporary failure resolving '${bad}'`).join('\n')}\nReading package lists... Done\nW: Failed to fetch ${sources[0].replace(' ', '/dists/')}/InRelease  Temporary failure resolving '${bad}'\nW: Some index files failed to download. They have been ignored, or old ones used instead.\n`
-        );
-        return 0;
-      }
-      const again = host.record.aptUpdated;
-      let n = 1;
-      let kb = 0;
-      const get = async (text: string, size: number): Promise<void> => {
-        if (p.isTty)
-          p.out(
-            `\r\x1b[K${Math.min(99, n * 12)}% [${n} ${text.split(' ')[0]} ${Math.round(size / 3)} kB/${size} kB]`
-          );
-        await p.sleep(Math.min(900, 60 + ((size * 1000) / lineSpeed(p)) * 1000));
-        p.out(
-          `${p.isTty ? '\r\x1b[K' : ''}Get:${n++} ${text} [${size > 1000 ? `${(size / 1000).toFixed(size > 10_000 ? 1 : 0)} ${size > 1000 ? 'MB' : 'kB'}` : `${size} kB`}]\n`
-        );
-        kb += size;
-      };
-      const began = performance.now();
-      for (const [i, s] of sources.entries()) {
-        if (again && !i) p.line(`Hit:${n++} ${s} InRelease`);
-        else await get(`${s} InRelease`, [256, 126, 126, 126][i]);
-      }
-      if (!again)
-        for (const [s, size] of [
-          [`${sources[0]}/universe amd64 Packages`, 19300],
-          [`${sources[0]}/main amd64 Packages`, 1808],
-          [`${sources[1]}/main amd64 Packages`, 1754],
-          [`${sources[2]}/main amd64 Packages`, 2120],
-          [`${sources[2]}/universe amd64 Packages`, 1960]
-        ] as const)
-          await get(s, size);
-      p.line(
-        `Fetched ${kb > 1000 ? `${(kb / 1000).toFixed(1)} MB` : `${kb} kB`} in ${Math.max(1, Math.round((performance.now() - began) / 1000))}s (${Math.round(kb / Math.max(1, (performance.now() - began) / 1000)).toLocaleString('en-US')} kB/s)`
-      );
-      host.update((r) => void (r.aptUpdated = true));
-      p.out('Reading package lists... Done\n');
-      if (p.name === 'apt')
-        p.out(
-          'Building dependency tree... Done\nReading state information... Done\nAll packages are up to date.\n'
-        );
-      return 0;
-    }
-    case 'upgrade':
-    case 'dist-upgrade':
-    case 'full-upgrade':
-      needRoot();
-      reading();
-      return p.line(
-        'Calculating upgrade... Done\n0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.'
-      );
-    case 'install':
-    case 'reinstall': {
-      needRoot();
-      reading();
-      const wanted: string[] = [];
-      const missing: string[] = [];
-      for (const raw of names) {
-        if (raw.startsWith('.') || raw.startsWith('/') || raw.endsWith('.deb'))
-          throw new Fatal(`E: Unsupported file ${raw} given on commandline`, 100, false);
-        const name = raw.split('=')[0].replace(/:amd64$/, '');
-        if (installed(name))
-          p.line(
-            `${name} is already the newest version (${host.record.packages[name] ?? APT[name]?.version ?? '1.0-1'}).`
-          );
-        else if (!fresh || !(await archive(p, name))) missing.push(name);
-        else wanted.push(name);
-      }
-      if (missing.length)
-        throw new Fatal(missing.map((m) => `E: Unable to locate package ${m}`).join('\n'), 100, false);
-      const packages = new Map<string, Archive>();
-      for (const name of wanted) {
-        const entry = (await archive(p, name)) as Archive;
-        packages.set(name, entry);
-        for (const need of entry.needs ?? [])
-          if (!installed(need))
-            packages.set(
-              need,
-              APT[need] ?? {
-                version: entry.version,
-                kb: Math.round(entry.kb * 0.35) + (hash(need) % 90),
-                about: ''
-              }
-            );
-      }
-      if (!packages.size) return p.line('0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.');
-      const extra = [...packages.keys()].filter((n) => !wanted.includes(n));
-      const wrapped = (list: string[]): string =>
-        list
-          .sort()
-          .join(' ')
-          .replace(new RegExp(`(.{1,${Math.max(20, p.cols - 4)}})( |$)`, 'g'), '  $1\n');
-      if (extra.length) p.out(`The following additional packages will be installed:\n${wrapped(extra)}`);
-      p.out(`The following NEW packages will be installed:\n${wrapped([...packages.keys()])}`);
-      const kb = [...packages.values()].reduce((sum, e) => sum + e.kb, 0);
-      const download = Math.round(kb * 0.28);
-      const size = (n: number): string =>
-        n >= 10_000
-          ? `${(n / 1000).toFixed(1)} MB`
-          : n >= 1000
-            ? `${n.toLocaleString('en-US')} kB`
-            : `${n} kB`;
-      p.line(
-        `0 upgraded, ${packages.size} newly installed, 0 to remove and 0 not upgraded.\nNeed to get ${size(download)} of archives.\nAfter this operation, ${size(kb)} of additional disk space will be used.`
-      );
-      if (opts.s) return 0;
-      if (extra.length && !opts.y) {
-        const answer = await p.ask('Do you want to continue? [Y/n] ');
-        if (answer === null || (answer.trim() && !/^y/i.test(answer.trim())))
-          throw new Fatal('Abort.', 1, false);
-      }
-      if (!(await online(p)))
-        throw new Fatal(
-          `E: Failed to fetch http://archive.ubuntu.com/ubuntu/pool/main/  Temporary failure resolving 'archive.ubuntu.com'\nE: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?`,
-          100,
-          false
-        );
-      const base = `http://archive.ubuntu.com/ubuntu ${codename(p)}-updates/main amd64`;
-      let i = 0;
-      const began = performance.now();
-      for (const [name, entry] of packages) {
-        await p.sleep(Math.max(30, ((entry.kb * 280) / lineSpeed(p)) * 1000));
-        p.line(`Get:${++i} ${base} ${name} amd64 ${entry.version} [${size(Math.round(entry.kb * 0.28))}]`);
-      }
-      const seconds = Math.max(1, Math.round((performance.now() - began) / 1000));
-      p.line(
-        `Fetched ${size(download)} in ${seconds}s (${Math.round(download / seconds).toLocaleString('en-US')} kB/s)`
-      );
-      p.err('debconf: delaying package configuration, since apt-utils is not installed\n');
-      const progress = (done: number): void => {
-        if (!p.isTty || opts.q) return;
-        const width = Math.max(10, p.cols - 20);
-        p.out(
-          `\x1b[42;30mProgress: [${String(Math.round(done * 100)).padStart(3)}%]\x1b[0m [${'#'.repeat(Math.round(done * width)).padEnd(width, '.')}]\r`
-        );
-      };
-      let step = 0;
-      const files = 14_000 + (hash(host.key) % 9000);
-      for (const [name, entry] of packages) {
-        p.line(
-          `${p.isTty ? '\x1b[K' : ''}Selecting previously unselected package ${name}.${step ? '' : `\n(Reading database ... ${files} files and directories currently installed.)`}\nPreparing to unpack .../${name}_${entry.version.replace(/^\d+:/, '')}_amd64.deb ...\nUnpacking ${name} (${entry.version}) ...`
-        );
-        progress(++step / (packages.size * 2));
-        await p.sleep(40 + entry.kb / 60);
-      }
-      for (const [name, entry] of packages) {
-        p.line(`${p.isTty ? '\x1b[K' : ''}Setting up ${name} (${entry.version}) ...`);
-        progress(++step / (packages.size * 2));
-        await p.sleep(40 + entry.kb / 120);
-      }
-      if (p.isTty) p.out('\x1b[K');
-      p.line('Processing triggers for libc-bin (2.39-0ubuntu8.6) ...');
-      host.update((r) => {
-        for (const [name, entry] of packages) r.packages[name] = entry.version;
-      });
-      return 0;
-    }
-    case 'remove':
-    case 'purge': {
-      needRoot();
-      reading();
-      const gone = names.filter(installed);
-      for (const name of names.filter((n) => !installed(n)))
-        p.line(`Package '${name}' is not installed, so not removed`);
-      if (!gone.length) return p.line('0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.');
-      const base = gone.filter((n) => !(n in host.record.packages));
-      if (base.length)
-        throw new Fatal(
-          `E: Removing essential system-critical packages is not permitted: ${base.join(' ')}`,
-          100,
-          false
-        );
-      p.line(
-        `The following packages will be REMOVED:\n  ${gone.join(' ')}\n0 upgraded, 0 newly installed, ${gone.length} to remove and 0 not upgraded.`
-      );
-      if (!opts.y) {
-        const answer = await p.ask('Do you want to continue? [Y/n] ');
-        if (answer === null || (answer.trim() && !/^y/i.test(answer.trim())))
-          throw new Fatal('Abort.', 1, false);
-      }
-      for (const name of gone) {
-        await p.sleep(150);
-        p.line(`Removing ${name} (${host.record.packages[name]}) ...`);
-      }
-      host.update((r) => {
-        for (const name of gone) delete r.packages[name];
-      });
-      return 0;
-    }
-    case 'autoremove':
-    case 'autoclean':
-    case 'clean':
-      needRoot();
-      if (verb === 'clean') return 0;
-      reading();
-      return p.line('0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.');
-    case 'list':
-    case 'list-installed': {
-      p.out('Listing... Done\n');
-      if (opts.upgradable) return 0;
-      const all = [...preinstalled(host), ...Object.keys(host.record.packages)];
-      for (const name of (opts.installed || verb === 'list-installed' ? all : Object.keys(APT)).sort())
-        if (!names.length || names.some((n) => name.includes(n.replace(/\*/g, ''))))
-          p.line(
-            `${label(name, host.record.packages[name] ?? APT[name]?.version ?? '')}${installed(name) ? ' [installed]' : ''}`
-          );
-      return 0;
-    }
-    case 'search': {
-      const words = names.map((n) => n.toLowerCase());
-      if (!words.length) throw new Fatal('E: You must give at least one search pattern', 100, false);
-      if (p.name !== 'apt-cache') p.out('Sorting... Done\nFull Text Search... Done\n');
-      for (const [name, entry] of Object.entries(APT))
-        if (words.every((w) => `${name} ${entry.about}`.toLowerCase().includes(w)))
-          p.out(
-            p.name === 'apt-cache'
-              ? `${name} - ${entry.about}\n`
-              : `${p.isTty ? `\x1b[32m${name}\x1b[0m` : name}${label(name, entry.version).slice(name.length)}${installed(name) ? ' [installed]' : ''}\n  ${entry.about}\n\n`
-          );
-      return 0;
-    }
-    case 'show':
-    case 'policy': {
-      for (const name of names) {
-        const entry = fresh || APT[name] ? await archive(p, name) : null;
-        if (!entry)
-          throw new Fatal(
-            verb === 'show'
-              ? `N: Unable to locate package ${name}\nE: No packages found`
-              : `N: Unable to locate package ${name}`,
-            100,
-            false
-          );
-        if (verb === 'policy')
-          p.line(
-            `${name}:\n  Installed: ${installed(name) ? entry.version : '(none)'}\n  Candidate: ${entry.version}\n  Version table:\n     ${entry.version} 500\n        500 http://archive.ubuntu.com/ubuntu ${codename(p)}-updates/main amd64 Packages`
-          );
-        else
-          p.line(
-            `Package: ${name}\nVersion: ${entry.version}\nPriority: optional\nSection: utils\nInstalled-Size: ${entry.kb.toLocaleString('en-US')} kB\n${entry.needs ? `Depends: ${entry.needs.join(', ')}\n` : ''}Download-Size: ${Math.round(entry.kb * 0.28)} kB\nAPT-Sources: http://archive.ubuntu.com/ubuntu ${codename(p)}-updates/main amd64 Packages\nDescription: ${entry.about}\n`
-          );
-      }
-      return 0;
-    }
-    case undefined:
-      return p.line(
-        'apt 2.7.14 (amd64)\nUsage: apt [options] command\n\napt is a commandline package manager and provides commands for\nsearching and managing as well as querying information about packages.\n\nMost used commands:\n  list - list packages based on package names\n  search - search in package descriptions\n  show - show package details\n  install - install packages\n  remove - remove packages\n  update - update list of available packages\n  upgrade - upgrade the system by installing/upgrading packages'
-      );
-    default:
-      throw new Fatal(`E: Invalid operation ${verb}`, 100, false);
-  }
-};
-
-const online = async (p: Proc): Promise<boolean> => {
-  const { lookupDns } = await import('../host/network');
-  return (await p.race(lookupDns('archive.ubuntu.com', 'A'))) !== null;
-};
-
-export const dpkg: Program = async (p) => {
-  if (p.host.kind === 'phone') return (await import('./termux/apt')).termuxDpkg(p);
-  const [flag, ...names] = p.args;
-  const all = [...new Set([...preinstalled(p.host), ...Object.keys(p.host.record.packages)])].sort();
-  const arch = 'amd64';
-  if (flag === '--print-architecture') return p.line(arch);
-  if (flag === '-l' || flag === '--list') {
-    p.line(
-      `Desired=Unknown/Install/Remove/Purge/Hold\n| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend\n|/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)\n||/ ${'Name'.padEnd(22)} ${'Version'.padEnd(30)} ${'Architecture'.padEnd(12)} Description\n+++-${'='.repeat(22)}-${'='.repeat(30)}-${'='.repeat(12)}-${'='.repeat(40)}`
-    );
-    for (const name of all)
-      if (!names.length || names.some((n) => name.includes(n.replace(/\*/g, ''))))
-        p.line(
-          `ii  ${name.padEnd(22)} ${(p.host.record.packages[name] ?? APT[name]?.version ?? '').padEnd(30)} ${arch.padEnd(12)} ${APT[name]?.about ?? ''}`
-        );
-    return 0;
-  }
-  if (flag === '-s') {
-    if (!all.includes(names[0]))
-      throw new Fatal(`package '${names[0]}' is not installed and no information is available`);
-    return p.line(
-      `Package: ${names[0]}\nStatus: install ok installed\nPriority: optional\nArchitecture: ${arch}\nVersion: ${p.host.record.packages[names[0]] ?? APT[names[0]]?.version}\nDescription: ${APT[names[0]]?.about ?? ''}`
-    );
-  }
-  if (flag === '-i')
-    throw new Fatal(
-      `error processing archive ${names[0]} (--install):\n cannot access archive: No such file or directory\nErrors were encountered while processing:\n ${names[0]}`
-    );
-  throw new Fatal(
-    "error: need an action option\n\nType dpkg --help for help about installing and deinstalling packages [*];\nUse 'apt' or 'aptitude' for user-friendly package management.",
-    2
-  );
-};
 
 /* ---------------------------------------------------------- pip ---------------------------------------------------- */
 
@@ -831,7 +442,7 @@ async function requirementsOf(
     if (markerApplies(req.marker, [])) reqs.push(req);
   };
   const file = async (path: string): Promise<void> => {
-    const text = await p.fs.readText(p.path(path)).catch(() => {
+    const text = await p.textOf(path).catch(() => {
       throw new Fatal(
         `ERROR: Could not open requirements file: [Errno 2] No such file or directory: '${path}'`,
         1,
@@ -908,6 +519,8 @@ export const pip: Program = async (p) => {
     { status: 2 }
   );
   const [verb, ...names] = rest;
+  const venv = await venvOf(p);
+  if (venv) p.env.VIRTUAL_ENV = venv;
   const installed = host.pipPackages();
   const site = p.env.VIRTUAL_ENV
     ? `${p.env.VIRTUAL_ENV}/lib/python3.14/site-packages`
@@ -1001,6 +614,7 @@ export const pip: Program = async (p) => {
         for (const c of fresh) r.pip[normalizeDist(c.name)] = c.version;
         for (const l of local) r.pip[normalizeDist(l.name)] = l.version;
       });
+      await linkCommands(p, venv);
       say(
         `Successfully installed ${[...fresh, ...local]
           .map((c) => `${c.name}-${c.version}`)
@@ -1039,6 +653,7 @@ export const pip: Program = async (p) => {
         host.update((r) => void (r.pip[key] = ''));
         p.line(`  Successfully uninstalled ${name}-${version}`);
       }
+      await linkCommands(p, venv);
       return 0;
     }
     case 'freeze':
@@ -1104,6 +719,26 @@ export const pip: Program = async (p) => {
   }
 };
 
+/** The virtual environment a command belongs to: the active one, or the one it was called from by path. */
+export async function venvOf(p: Proc): Promise<string | null> {
+  const [name] = p.argv;
+  if (name.includes('/')) {
+    const root = p.path(name).replace(/\/bin\/[^/]+$/, '');
+    if (await p.fs.exists(`${root}/pyvenv.cfg`)) return root;
+  }
+  return p.env.VIRTUAL_ENV || null;
+}
+/** Commands of the installed distributions appear in and disappear from bin/ of the environment. */
+async function linkCommands(p: Proc, root: string | null): Promise<void> {
+  if (!root || !(await p.fs.exists(`${root}/pyvenv.cfg`))) return;
+  for (const [command, dist] of Object.entries(PIP_COMMANDS)) {
+    const at = `${root}/bin/${command}`;
+    const there = await p.fs.stat(at, { follow: false }).catch(() => null);
+    if (p.host.hasPip(dist) && !there && (await p.fs.exists(`/usr/local/bin/${command}`))) await p.fs.symlink(`/usr/local/bin/${command}`, at);
+    else if (!p.host.hasPip(dist) && there?.type === 'link') await p.fs.rm(at);
+  }
+}
+
 /** Files of a virtual environment, as venv and uv create them. */
 export async function createVenv(p: Proc, dir: string): Promise<void> {
   const root = p.path(dir);
@@ -1122,6 +757,7 @@ export async function createVenv(p: Proc, dir: string): Promise<void> {
   for (const tool of ['python', 'python3', 'pip', 'pip3'])
     if (!(await p.fs.exists(`${root}/bin/${tool}`)))
       await p.fs.symlink(`${bin}/${tool.startsWith('python') ? 'python3' : 'pip3'}`, `${root}/bin/${tool}`);
+  await linkCommands(p, root);
 }
 
 /* ---------------------------------------------------------- uv ----------------------------------------------------- */
@@ -1146,6 +782,13 @@ export const uv: Program = async (p) => {
           args[i - 1] ?? ''
         )
     );
+    const at = args.indexOf('--python') >= 0 ? args.indexOf('--python') : args.indexOf('-p');
+    const python = at >= 0 && args[at + 1]?.includes('/') ? p.path(args[at + 1]).replace(/\/bin\/python[\d.]*$/, '') : null;
+    for (const root of [python, p.env.VIRTUAL_ENV, p.path('.venv')])
+      if (root && !args.includes('--system') && (await p.fs.exists(`${root}/pyvenv.cfg`))) {
+        p.env.VIRTUAL_ENV = root;
+        break;
+      }
     if (managed(p) && !args.includes('--system') && !args.includes('--break-system-packages'))
       throw new Fatal(
         'error: No virtual environment found; run `uv venv` to create an environment, or pass `--system` to install into a non-virtual environment',
@@ -1181,6 +824,7 @@ export const uv: Program = async (p) => {
     p.host.update((r) => {
       for (const c of [...fresh, ...local]) r.pip[normalizeDist(c.name)] = c.version;
     });
+    await linkCommands(p, p.env.VIRTUAL_ENV ?? null);
     return 0;
   };
   const project = async (): Promise<string> =>

@@ -245,8 +245,8 @@ export interface Me {
   theme: Theme | 'device';
   density: 'cozy' | 'compact';
   showMembers: boolean;
-  /** Read voice captions aloud with the browser's voices. */
-  speech: boolean;
+  /** Voice channels only as captions, without the voices. */
+  quietVoice: boolean;
   developer: boolean;
   /** When strangers were written to, for the spam rules. */
   coldDms: Ms[];

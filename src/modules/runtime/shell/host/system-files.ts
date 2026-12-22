@@ -105,6 +105,8 @@ function build(host: Host): SystemTree {
     '/bin': () => (phone() ? { type: 'link', link: '/system/bin' } : { type: 'link', link: 'usr/bin' }),
     '/sbin': () => (phone() ? undefined : { type: 'link', link: 'usr/sbin' }),
     '/lib': () => (phone() ? undefined : { type: 'link', link: 'usr/lib' }),
+    '/var/lock': () => (phone() ? undefined : { type: 'link', link: '/run/lock' }),
+    '/var/run': () => (phone() ? undefined : { type: 'link', link: '/run' }),
     '/lib64': () => (phone() ? undefined : { type: 'link', link: 'usr/lib64' }),
     '/boot': () => (phone() ? undefined : dir),
     '/media': () => (phone() ? undefined : dir),

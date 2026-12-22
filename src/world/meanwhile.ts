@@ -9,6 +9,7 @@ import { notifications } from './comms';
 import { money } from './money';
 import type { OsNotification } from '@/contracts/comms';
 import type { DeliveredOrder } from '@/contracts/system';
+import type { Bill } from '@/contracts/bills';
 import type { Cents, Ms } from '@/contracts/common';
 import type { TaskMap } from '@/kernel/scheduler';
 
@@ -23,7 +24,7 @@ export interface Due {
   at: Ms;
 }
 
-/** Only what stands on some screen of the player already. Nobody is told about the storm beforehand. */
+/** Only what stands on some screen of the player already, without the bills of the home: see `homeBills`. */
 export function comingUp(from: Ms, to: Ms): Due[] {
   const inside = (at: Ms | undefined): at is Ms => at !== undefined && at > from && at <= to;
   const found: Due[] = [];
@@ -36,8 +37,6 @@ export function comingUp(from: Ms, to: Ms): Due[] {
     if (visit.status === 'open') add('appointment', visit.title, visit.at ?? visit.until);
   for (const event of tryService('calendar')?.events({ from, to }) ?? [])
     add('appointment', event.title, event.startsAt);
-  for (const bill of tryService('local')?.bills() ?? [])
-    if (bill.status === 'open') add('bill', bill.issuer, bill.dueAt);
   for (const sub of Object.values(money.get().subscriptions))
     if (sub.status !== 'canceled') add('bill', `${sub.merchant} ${sub.plan}`.trim(), sub.nextAt);
   for (const agreement of Object.values(agreements.get().items))
@@ -73,6 +72,58 @@ export function dueInWords(due: Due[]): string {
     .join(', ');
 }
 
+const BILL_NAMES: Partial<Record<Bill['kind'], (issuer: string) => string>> = {
+  rent: (issuer) => `rent to ${issuer}`,
+  mortgage: (issuer) => `mortgage, ${issuer}`,
+  tax: (issuer) => `tax, ${issuer}`,
+  fine: (issuer) => `fine from ${issuer}`,
+  mobile: (issuer) => `mobile phone, ${issuer}`,
+  other: (issuer) => issuer
+};
+const billName = ({ kind, issuer }: Pick<Bill, 'kind' | 'issuer'>): string =>
+  BILL_NAMES[kind]?.(issuer) ?? `${kind} from ${issuer}`;
+
+export interface HomeBills {
+  /** 'rent to Ruth W. (J$136,000.00), electricity from JPS (2 times about J$15,603.50) and 3 more' */
+  words: string;
+  count: number;
+  cents: Cents;
+  /** Everything of it is paid without the player. */
+  autopay: boolean;
+}
+/** What living there will cost until then. Null when nothing comes due. */
+export function homeBills(to: Ms): HomeBills | null {
+  const bills = tryService('local')?.coming(to) ?? [];
+  if (!bills.length) return null;
+  const groups = new Map<string, { price: string; cents: Cents; times: number }>();
+  for (const bill of bills) {
+    const name = billName(bill);
+    const known = groups.get(name);
+    if (known) Object.assign(known, { times: known.times + 1, cents: known.cents + bill.amountCents });
+    else groups.set(name, { price: bill.price, cents: bill.amountCents, times: 1 });
+  }
+  const named = [...groups].sort(([, a], [, b]) => b.cents - a.cents);
+  const most = named.length > 4 ? 3 : 4;
+  const words = named
+    .slice(0, most)
+    .map(([name, { price, times }]) => `${name} (${times > 1 ? `${times} times about ` : ''}${price})`);
+  return {
+    words: joined(named.length > most ? [...words, `${named.length - most} more`] : words),
+    count: bills.length,
+    cents: bills.reduce((sum, { amountCents }) => sum + amountCents, 0),
+    autopay: bills.every(({ autopay }) => autopay)
+  };
+}
+const joined = (words: string[]): string =>
+  words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
+
+/** Police, fire engines and ambulances that are on their way because of the player. */
+export const helpUnderWay = (from: Ms, to: Ms): { name: string; at: Ms }[] =>
+  (tryService('emergency')?.units() ?? [])
+    .filter(({ arrivesAt }) => arrivesAt > from && arrivesAt <= to)
+    .map(({ name, arrivesAt }) => ({ name, at: arrivesAt }))
+    .sort((a, b) => a.at - b.at);
+
 /* ------------------------------------------------------- while ---------------------------------------------------- */
 
 const parcels = createSlice('meanwhile', () => ({ arrived: [] as DeliveredOrder[] }), { persist: false });
@@ -99,6 +150,8 @@ export interface AppNews {
   count: number;
   /** The newest one, which is also where a tap leads. */
   newest: OsNotification;
+  /** All of them say the same: an alarm that rang every morning. */
+  same: boolean;
 }
 export interface MoneyNews {
   inCents: Cents;
@@ -107,6 +160,13 @@ export interface MoneyNews {
   biggest: { name: string; cents: Cents }[];
   declined: number;
 }
+/** What gets worse by itself until the player does something about it. */
+export interface Trouble {
+  title: string;
+  detail: string;
+  appId: string;
+  path: string;
+}
 export interface Missed {
   title: string;
   at: Ms;
@@ -114,6 +174,7 @@ export interface Missed {
   path: string;
 }
 export interface Recap {
+  trouble: Trouble[];
   apps: AppNews[];
   money: MoneyNews | null;
   deliveries: { title: string; at: Ms }[];
@@ -140,14 +201,61 @@ export function moneyBetween(from: Ms, to: Ms): MoneyNews | null {
   return news;
 }
 
+const dayOf = (at: Ms): string => new Date(at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+function troubles(from: Ms, to: Ms): Trouble[] {
+  const found: Trouble[] = [];
+  for (const one of tryService('local')?.arrears() ?? []) {
+    const home = one.kind === 'rent' || one.kind === 'mortgage';
+    const owed = `${one.price} was due on ${dayOf(one.dueAt)}`;
+    const next =
+      one.stage === 'cut'
+        ? home
+          ? `The locks were changed on ${dayOf(one.at ?? to)}`
+          : `Cut off since ${dayOf(one.at ?? to)}`
+        : one.stage === 'final'
+          ? home
+            ? `Pay before ${dayOf(one.at ?? to)} or leave`
+            : `Will be cut off on ${dayOf(one.at ?? to)}`
+          : one.stage === 'collections'
+            ? 'With a debt collector'
+            : '';
+    found.push({
+      title: `${capital(billName(one))} not paid`,
+      detail: [next, owed].filter(Boolean).join('. '),
+      appId: 'bank',
+      path: `/transfer/bills/${encodeURIComponent(`bill:${one.billId}`)}`
+    });
+  }
+  for (const agreement of Object.values(agreements.get().items))
+    for (const duty of agreement.obligations)
+      if (
+        duty.by === 'player' &&
+        duty.status === 'missed' &&
+        duty.dueAt &&
+        duty.dueAt > from &&
+        duty.dueAt <= to
+      )
+        found.push({
+          title: `Not done for ${agreement.counterpartyName}`,
+          detail: `${duty.text}. It was due on ${dayOf(duty.dueAt)}`,
+          ...(agreement.handshake
+            ? { appId: 'partners', path: `/with/${encodeURIComponent(agreement.counterpartyId)}` }
+            : { appId: 'docusign', path: `/agreements/${agreement.id}` })
+        });
+  return found;
+}
+
 export function recap(from: Ms, to: Ms = clock.now()): Recap {
   const apps = new Map<string, AppNews>();
   for (const item of notifications.get().items) {
     if (item.at <= from || item.at > to || item.read) continue;
     const known = apps.get(item.appId);
-    if (!known) apps.set(item.appId, { appId: item.appId, count: 1, newest: item });
+    if (!known) apps.set(item.appId, { appId: item.appId, count: 1, newest: item, same: true });
     else {
       known.count++;
+      known.same &&= item.title === known.newest.title;
       if (item.at > known.newest.at) known.newest = item;
     }
   }
@@ -159,7 +267,8 @@ export function recap(from: Ms, to: Ms = clock.now()): Recap {
   for (const visit of tryService('outside')?.visits() ?? [])
     if (visit.status === 'missed')
       miss({
-        title: visit.title,
+        // Whoever came unasked had no appointment.
+        title: visit.arrival ? visit.title.replace(/ (is|are) here$/, ' $1 gone again') : visit.title,
         at: visit.at ?? visit.until ?? 0,
         appId: 'outside',
         path: `/visit/${visit.id}`
@@ -174,6 +283,7 @@ export function recap(from: Ms, to: Ms = clock.now()): Recap {
         path: `/event/${event.id.replace('@', '/')}`
       });
   return {
+    trouble: troubles(from, to),
     apps: [...apps.values()].sort((a, b) => b.count - a.count || b.newest.at - a.newest.at),
     money: moneyBetween(from, to),
     deliveries: parcels

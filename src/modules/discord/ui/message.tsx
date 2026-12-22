@@ -6,7 +6,7 @@ import { EmojiPicker } from '@/ui/emoji-picker';
 import { useLongPress } from '@/ui/gestures';
 import { hasPayCards, PayCards } from '@/ui/pay';
 import { Popover } from '@/ui/popover';
-import { findPayables, saysOnly } from '@/world/pay';
+import { findPayables, onlyWallet, saysOnly } from '@/world/pay';
 import { timeOfDay } from '@/ui/format';
 import {
   deleteMessage,
@@ -343,7 +343,9 @@ function Plain({
   const payable = hasPayCards(message.text, author.isPlayer ? undefined : message.authorId);
   // The card already says all of it.
   const cardOnly =
-    payable && !author.isPlayer && saysOnly(message.text, findPayables(message.text, message.authorId));
+    payable &&
+    (onlyWallet(message.text) ||
+      (!author.isPlayer && saysOnly(message.text, findPayables(message.text, message.authorId))));
   const edited = message.editedAt && (
     <Tip text={fullStamp(message.editedAt)}>
       <span className='ml-1 text-[10px] text-(--d-muted) select-none'>(edited)</span>

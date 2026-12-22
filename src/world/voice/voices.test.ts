@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ANDROID, IPHONE, MAC, PIXEL, WINDOWS } from './devices.fixture';
+import { languageOf } from './language';
 import { genderOfVoice, soundOf } from './voices';
 import { accentsOf, genderOfName, nameSaid } from './who';
 import type { Speaker } from './who';
@@ -57,13 +58,33 @@ describe('voices', () => {
         const { voice } = soundOf(person, voices);
         expect(voice && (genderOfVoice(voice) ?? person.gender)).toBe(person.gender);
       }
-    // An iPhone has one American voice, a woman. A man is lower.
-    const [man, woman] = [soundOf(who(), IPHONE), soundOf(who({ gender: 'female' }), IPHONE)];
-    expect(woman.voice?.name).toBe('Samantha');
-    if (genderOfVoice(man.voice!) === 'female') expect(man.pitch).toBeLessThan(0.85);
+    // An iPhone has one American voice, a woman. A man rather comes from London than sounds like her.
+    expect(soundOf(who({ gender: 'female' }), IPHONE).voice?.name).toBe('Samantha');
+    expect(soundOf(who(), IPHONE).voice?.name).toBe('Daniel');
     expect(
       genderOfVoice({ name: 'Google UK English Female', lang: '', voiceURI: '', localService: false })
     ).toBe('female');
+  });
+
+  it('never makes an American sound Indian, or a man like the one voice of Google', () => {
+    for (const [device, voices] of Object.entries(DEVICES))
+      for (const { seed } of people) {
+        const { voice } = soundOf(who({ seed }), voices);
+        expect(voice?.lang.replace('_', '-'), device).toMatch(/^en-(US|GB)/);
+        expect(voice?.name).not.toBe('Google US English');
+        if (voices !== ANDROID) expect(genderOfVoice(voice!), `${device} ${voice?.name}`).toBe('male');
+      }
+  });
+
+  it('reads every line in its own language', () => {
+    expect(languageOf('Hi, this is Priya with Chase, how can I help?', 'de')).toBe('en');
+    expect(languageOf('Hello?', 'de')).toBe('en');
+    expect(languageOf('Guten Tag, hier ist Priya von Chase. Wie kann ich helfen?', 'de')).toBe('de');
+    expect(languageOf('Claro, ¿quién habla?', 'es')).toBe('es');
+    expect(languageOf('Ja?', 'de')).toBe('de');
+    expect(languageOf('Priya Nair.', 'fr')).toBe('fr');
+    expect(languageOf('はい、もしもし。', 'ja')).toBe('ja');
+    expect(languageOf('The die is cast, hier und da.')).toBe('en');
   });
 
   it('gives everybody in a room a voice of their own', () => {

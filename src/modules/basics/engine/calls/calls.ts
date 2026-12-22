@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { brain, brainAvailable, BrainError } from '@/brain';
+import { quoted } from '@/brain/quote';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
@@ -18,11 +19,13 @@ import {
   afterTalk,
   agentSpeaker,
   askForMicrophone,
-  closeEar,
   earState,
-  enterRoom,
   holdFloor,
   hush,
+  inRoom,
+  heardOf,
+  joinRoom,
+  leaveRoom,
   machineSpeaker,
   nameSaid,
   openEar,
@@ -33,8 +36,11 @@ import {
   sentencesOf,
   speakable,
   speakerOf,
+  takeWords,
   talk,
-  unlockVoices
+  unlockVoices,
+  voiceSettings,
+  canListen
 } from '@/world/voice';
 import { findOrg, localTime, zoneOf } from '@/world/orgs';
 import { getPlayer, playerName } from '@/world/player';
@@ -50,7 +56,7 @@ import type {} from '@/contracts/emergency';
 import type { Ability, Actor, ConverseResult, PlannedAction, TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { DeskAction } from '@/world/desks';
-import type { Speaker } from '@/world/voice';
+import type { EarHandlers, Speaker } from '@/world/voice';
 import type { Party } from '../directory';
 import type { Call, CallEvent, CallLine, EndReason, Stage } from './machine';
 import type { PhoneMenu } from './state';
@@ -100,7 +106,8 @@ function send(id: Id, event: CallEvent): boolean {
   if (event.type !== 'mute') logCall(next, clock.now());
   if (next.phase === 'ringing') sounds('ringback');
   else if (next.phase === 'incoming') sounds(next.stage === 'screening' ? null : 'ringtone');
-  else if (next.stage === 'queue' && !next.heldAt) sounds(calls.get().holdMusic ? 'hold' : null);
+  // The announcement comes first, then the music.
+  else if (next.stage === 'queue' && !next.heldAt) sounds(calls.get().holdMusic && !speech ? 'hold' : null);
   else sounds(null);
   lineOpen(next.phase === 'connected' && !next.heldAt);
   return true;
@@ -131,8 +138,14 @@ function begin(call: Call): void {
   deeds = [];
   agent = null;
   talkedTo = undefined;
-  enterRoom();
-  callNow.set(() => ({ call, minimized: false, thinking: false, speaking: null }));
+  typed = '';
+  callNow.set(() => ({
+    call,
+    minimized: false,
+    thinking: false,
+    speaking: null,
+    typing: !canListen() || !voiceSettings.get().microphone
+  }));
   logCall(call, clock.now());
   openCallScreen();
   // People talk in real time, however fast the clock was running.
@@ -143,7 +156,7 @@ function end(id: Id, reason: EndReason): void {
   if (current()?.id === id) cutShort();
   if (!send(id, { type: 'end', at: clock.now(), reason })) return;
   stopTalking();
-  closeEar();
+  leaveRoom('phone');
   const call = current();
   if (call) settle(call);
   setTimeout(
@@ -220,7 +233,10 @@ let voiceTimer: ReturnType<typeof setTimeout> | undefined;
 let quietTimer: ReturnType<typeof setTimeout> | undefined;
 let thinkTimer: ReturnType<typeof setTimeout> | undefined;
 let holdTimer: ReturnType<typeof setTimeout> | undefined;
+let keyTimer: ReturnType<typeof setTimeout> | undefined;
 let silences = 0;
+/** Keys pressed to somebody who asked for a number, until there is a pause. */
+let typed = '';
 /** Who took the call at a company this time. */
 let agent: Speaker | null = null;
 let talkedTo: Id | undefined;
@@ -231,8 +247,9 @@ function stopTalking(): void {
   thought?.stop.abort();
   thought = null;
   speech = null;
-  hush();
-  for (const timer of [voiceTimer, quietTimer, thinkTimer, holdTimer]) clearTimeout(timer);
+  // While it only rings, whoever else is being listened to goes on.
+  if (inRoom('phone')) hush();
+  for (const timer of [voiceTimer, quietTimer, thinkTimer, holdTimer, keyTimer]) clearTimeout(timer);
   callNow.set((s) => {
     s.speaking = null;
     s.thinking = false;
@@ -323,7 +340,7 @@ function cutShort(): void {
   const { speaking } = callNow.get();
   const mine = speech;
   speech = null;
-  hush();
+  if (inRoom('phone')) hush();
   if (!mine) return;
   callNow.set((s) => void (s.speaking = null));
   const text = current()?.lines.find(({ id }) => id === (speaking?.id ?? mine.line))?.text;
@@ -343,17 +360,24 @@ function interrupt(): void {
   cutShort();
 }
 
-/** The part of a line that has been heard, in whole words. */
-export function heardOf(text: string, chars: number): string {
-  if (chars >= text.length) return text;
-  const end = text.slice(chars).search(/\s/);
-  return end < 0 ? text : text.slice(0, chars + end).trimEnd();
-}
-
 /** The player is writing what they want to say: that is no silence. */
 export function typing(): void {
   const call = current();
   if (call && call.stage === 'person' && !speech && !thought) listenForSilence(call.id);
+}
+
+/** With the keyboard open nobody listens to what is said in the room. */
+export function setTyping(on: boolean): void {
+  if (callNow.get().typing === on) return;
+  callNow.set((s) => void (s.typing = on));
+  const call = current();
+  if (call?.phase !== 'connected' || call.muted || call.heldAt || call.stage === 'queue') return;
+  if (on) {
+    const words = takeWords();
+    pauseEar();
+    if (words) say(words, true);
+  } else resumeEar();
+  typing();
 }
 
 const MUTE_PATIENCE = [38, 45, 45];
@@ -361,8 +385,10 @@ const VOICE_PATIENCE = [7.5, 9, 10];
 function listenForSilence(id: Id): void {
   clearTimeout(quietTimer);
   if (current()?.stage !== 'person') return;
-  // Whoever has to type needs longer than somebody who only has to open their mouth.
-  const patience = earState.get().status === 'on' ? VOICE_PATIENCE : MUTE_PATIENCE;
+  // Whoever has to type needs longer than somebody who only has to open their mouth. On a phone the microphone is still
+  // closed at this moment, because somebody has just been speaking.
+  const talks = !callNow.get().typing && ['on', 'waiting'].includes(earState.get().status);
+  const patience = talks ? VOICE_PATIENCE : MUTE_PATIENCE;
   const call = current();
   // A control room does not wait for anybody to find their words.
   const most = call && isRescue(call) ? 15 : Infinity;
@@ -370,6 +396,7 @@ function listenForSilence(id: Id): void {
   quietTimer = setTimeout(() => {
     const call = current();
     if (!isLive(id) || call?.stage !== 'person' || call.heldAt || speech || thought) return;
+    if (earState.get().words) return listenForSilence(id);
     silences++;
     void answer(
       id,
@@ -419,7 +446,8 @@ export function placeCall(input: string): string | null {
     lines: [],
     digits: ''
   };
-  // Both need the tap that started this call.
+  // All of it needs the tap that started this call.
+  joinRoom({ id: 'phone' });
   wakeSound();
   unlockVoices();
   askForMicrophone();
@@ -475,7 +503,8 @@ const PROBLEM: Partial<Record<BrainError['problem'], string>> = {
   no_key: 'Nobody can pick up while Claude is not connected. Add a key in Settings.',
   bad_key: 'Nobody can pick up: Anthropic rejected the Claude key in Settings.',
   budget: 'Nobody can pick up: the daily budget for Claude is used up.',
-  no_credit: 'Nobody can pick up: the Anthropic account is out of credit.'
+  no_credit: 'Nobody can pick up: the Anthropic account is out of credit.',
+  rate_limited: 'The line is dead: Claude is getting too many requests from your key. Try again in a minute.'
 };
 function unreachable(id: Id, error?: unknown): void {
   const problem = error instanceof BrainError ? error.problem : 'no_key';
@@ -513,7 +542,7 @@ function habit({ id, traits, relation }: Actor): string {
   if (relation.familiarity >= 12)
     return 'It is somebody they know: they pick up, unless they really cannot right now, and then text back why not.';
   return hash(`picks-up:${id}`) % 100 < 65 + traits.warmth * 35 - traits.skepticism * 15
-    ? 'They pick up numbers they hardly know whenever they are awake and have a hand free: it could be a delivery, a customer or the school.'
+    ? 'They are one of those who pick up numbers they hardly know, because it could be a delivery, a customer or the school. So they do, unless they are asleep, driving, or in the middle of something they really cannot leave.'
     : 'They let numbers they hardly know ring nearly always, and listen to the voicemail later.';
 }
 
@@ -583,9 +612,18 @@ async function voicemailBox(id: Id): Promise<void> {
         sounds(null);
         listenToPlayer();
       }, 600);
-      quietTimer = setTimeout(() => isLive(id) && end(id, 'remote'), 2 * MINUTE);
+      recordUntil(id, 2 * MINUTE);
     }
   );
+}
+/** A voicemail box ends the recording when nothing more comes. */
+function recordUntil(id: Id, silence: Ms): void {
+  clearTimeout(quietTimer);
+  quietTimer = setTimeout(() => {
+    if (!isLive(id)) return;
+    if (earState.get().words) recordUntil(id, silence);
+    else end(id, 'remote');
+  }, silence);
 }
 
 /** What they talked about last time, when that was not long ago. */
@@ -670,9 +708,10 @@ async function reachBusiness(id: Id, party: Party): Promise<void> {
     return;
   }
   if (!isLive(id) || !send(id, { type: 'connect', at: clock.now(), stage: 'menu' })) return;
-  listenToPlayer();
+  // This recording listens to nobody.
   if (!isOpen(menu, party))
     return speakOut(id, 'line', [menu.greeting, menu.closed], () => end(id, 'remote'));
+  listenToPlayer();
   speakOut(id, 'line', [menu.greeting, choices(menu)], () => repeatMenu(id, menu, 1));
 }
 
@@ -682,6 +721,7 @@ const choices = (menu: PhoneMenu): string =>
 function repeatMenu(id: Id, menu: PhoneMenu, times: number): void {
   quietTimer = setTimeout(() => {
     if (!isLive(id) || current()?.stage !== 'menu') return;
+    if (earState.get().words) return repeatMenu(id, menu, times);
     if (times > 2)
       return speakOut(id, 'line', ["We didn't receive a response. Goodbye."], () => end(id, 'remote'));
     speakOut(id, 'line', [choices(menu)], () => repeatMenu(id, menu, times + 1));
@@ -693,6 +733,12 @@ export function pressKey(key: string): void {
   const call = current();
   if (!call || !send(call.id, { type: 'digit', digit: key })) return;
   if (call.stage === 'menu') choose(call, key);
+  else if (call.stage === 'person' && !isRescue(call)) {
+    typed += key;
+    clearTimeout(quietTimer);
+    clearTimeout(keyTimer);
+    keyTimer = setTimeout(() => keysDone(call.id), 1500);
+  }
   // The way to answer for somebody who cannot speak.
   else if (call.stage === 'person' && isRescue(call)) {
     clearTimeout(quietTimer);
@@ -701,9 +747,19 @@ export function pressKey(key: string): void {
   }
 }
 
+/** "Please enter the last four digits": somebody reads them off their screen, once they have said what they are saying. */
+function keysDone(id: Id): void {
+  if (!isLive(id) || !typed) return;
+  if (speech || thought) return void (keyTimer = setTimeout(() => keysDone(id), 500));
+  add(id, 'player', `Keypad: ${typed}`);
+  typed = '';
+  silences = 0;
+  void answer(id);
+}
+
 function choose(call: Call, key: string): void {
   const menu = calls.get().menus[call.party];
-  if (!menu) return;
+  if (!menu || !isOpen(menu, partyNow(call))) return;
   if (key === '*') {
     interrupt();
     clearTimeout(quietTimer);
@@ -742,10 +798,44 @@ export function menuChoice(options: { label: string }[], text: string): string |
   const digit = /\b(\d)\b/.exec(said)?.[1] ?? DIGITS.findIndex((name) => words.includes(name));
   return digit === -1 ? null : String(digit);
 }
-function menuHears(call: Call, text: string): void {
+
+const MEANT_SYSTEM = `You are the part of a phone menu that understands what callers say, in any language and in their own words ("I lost my wallet", "it's about that bill"). Which of the choices do they want? "person" when they ask for somebody to talk to, "repeat" when they want to hear the choices again, "none" when it is not clear.`;
+/** What the words alone do not tell. Null when it cannot be told. */
+async function menuMeant({ options }: PhoneMenu, text: string): Promise<string | number | null> {
+  try {
+    const { meant } = await brain.json({
+      task: 'phone.menu.hears',
+      lane: 'live',
+      atOnce: true,
+      maxTokens: 60,
+      system: MEANT_SYSTEM,
+      prompt: `<choices>\n${options.map(({ label }, i) => `${i + 1}: ${label}`).join('\n')}\n</choices>\nThe caller says: ${quoted(text.slice(0, 300))}`,
+      schema: z.object({
+        meant: z.enum([...options.map((_, i) => String(i + 1)), 'person', 'repeat', 'none'])
+      })
+    });
+    if (meant === 'person') return '0';
+    if (meant === 'repeat') return '*';
+    return meant === 'none' ? null : Number(meant) - 1;
+  } catch (error) {
+    if (error instanceof BrainError) return null;
+    throw error;
+  }
+}
+
+async function menuHears(call: Call, text: string): Promise<void> {
   const menu = calls.get().menus[call.party];
   if (!menu) return;
-  const choice = menuChoice(menu.options, text);
+  let choice = menuChoice(menu.options, text);
+  if (choice === null) {
+    callNow.set((s) => void (s.thinking = true));
+    choice = await menuMeant(menu, text);
+    const now = current();
+    // They have said something else meanwhile, or pressed a key.
+    if (now?.id !== call.id || now.stage !== 'menu' || speech) return;
+    if (now.lines.findLast(({ from }) => from === 'player')?.text !== text || earState.get().words) return;
+    callNow.set((s) => void (s.thinking = false));
+  }
   if (typeof choice === 'number') return void queueUp(call, menu.options[choice]);
   if (choice !== null) return choose(call, choice);
   clearTimeout(quietTimer);
@@ -757,7 +847,8 @@ function menuHears(call: Call, text: string): void {
 async function queueUp(call: Call, option: PhoneMenu['options'][number] | null): Promise<void> {
   const { id } = call;
   interrupt();
-  clearTimeout(quietTimer);
+  // From here on nobody listens until somebody picks up.
+  pauseEar();
   const { hour, weekday } = localTime(getPlayer()?.home.timezone ?? 'UTC', clock.now());
   const busy = weekday > 0 && weekday < 6 && hour >= 9 && hour < 17 ? 1 : 0.45;
   // The same for everybody who calls within ten minutes.
@@ -775,8 +866,7 @@ async function queueUp(call: Call, option: PhoneMenu['options'][number] | null):
       `Please hold for the next available representative. Your estimated wait time is ${seconds < 60 ? 'less than one minute' : 'less than two minutes'}. This call may be recorded for quality and training purposes.`
     ],
     () => {
-      send(id, { type: 'stage', stage: 'queue' });
-      pauseEar();
+      if (calls.get().holdMusic) sounds('hold');
       setTimeout(
         () => {
           if (!isLive(id) || current()?.stage !== 'queue') return;
@@ -791,6 +881,7 @@ async function queueUp(call: Call, option: PhoneMenu['options'][number] | null):
       );
     }
   );
+  send(id, { type: 'stage', stage: 'queue' });
 }
 
 /* --------------------------------------------------- the conversation --------------------------------------------- */
@@ -806,10 +897,9 @@ export function say(text: string, spoken = false): void {
   const ready = spoken && thought?.to && sameWords(thought.to, words) && !thought.failed ? thought : null;
   if (!ready) interrupt();
   add(call.id, 'player', words);
-  if (call.stage === 'menu') return menuHears(call, words);
+  if (call.stage === 'menu') return void menuHears(call, words);
   if (call.stage === 'voicemail') {
-    quietTimer = setTimeout(() => isLive(call.id) && end(call.id, 'remote'), MINUTE);
-    return;
+    return recordUntil(call.id, MINUTE);
   }
   if (call.stage !== 'person') return;
   if (ready) return voice(ready);
@@ -833,10 +923,16 @@ const sameWords = (a: string, b: string): boolean => {
 function listenToPlayer(): void {
   const call = current();
   if (!call || call.muted) return;
-  openEar({
+  const hear: EarHandlers = {
     onSpeech: () => {
-      clearTimeout(quietTimer);
       interrupt();
+      const now = current();
+      const menu = now && calls.get().menus[now.party];
+      if (!now) return;
+      // It may have been a tap, a cough, or a thought that was not said after all. Then the line does not stay dead.
+      if (now.stage === 'person') listenForSilence(now.id);
+      else if (now.stage === 'menu' && menu) repeatMenu(now.id, menu, 1);
+      else if (now.stage === 'voicemail') recordUntil(now.id, 2 * MINUTE);
     },
     onPause: (text) => {
       const now = current();
@@ -846,7 +942,8 @@ function listenToPlayer(): void {
       thought = think(now, { words: text });
     },
     onTurn: (text) => say(text, true)
-  });
+  };
+  openEar(hear, !callNow.get().typing);
 }
 
 const HANG_UP: Ability = {
@@ -1058,19 +1155,34 @@ export function hangUp(): void {
   const call = current();
   if (!call) return;
   if (call.phase === 'incoming') return decline();
+  keepLastWords(call);
   end(call.id, call.phase === 'connected' ? 'hung_up' : 'cancelled');
+}
+
+/** What was said right before a button was pressed has been heard at the other end. */
+function keepLastWords({ id, stage, muted, heldAt }: Call): void {
+  if (muted || heldAt || (stage !== 'person' && stage !== 'voicemail')) return;
+  const words = takeWords();
+  if (words) add(id, 'player', words);
 }
 
 export function setMuted(on: boolean): void {
   const call = current();
-  if (!call || !send(call.id, { type: 'mute', on })) return;
-  if (on) pauseEar();
-  else if (!call.heldAt && call.stage !== 'queue') resumeEar();
+  if (call?.phase !== 'connected' || call.muted === on) return;
+  if (on) {
+    const words = takeWords();
+    pauseEar();
+    if (words) say(words, true);
+  }
+  send(call.id, { type: 'mute', on });
+  if (!on && !call.heldAt && call.stage !== 'queue' && !callNow.get().typing) resumeEar();
 }
 
 export function setHeld(on: boolean): void {
   const call = current();
-  if (!call || !send(call.id, { type: 'hold', at: on ? clock.now() : null })) return;
+  if (!call) return;
+  if (on) keepLastWords(call);
+  if (!send(call.id, { type: 'hold', at: on ? clock.now() : null })) return;
   clearTimeout(holdTimer);
   if (on) {
     pauseEar();
@@ -1080,7 +1192,7 @@ export function setHeld(on: boolean): void {
       holdTimer = setTimeout(() => end(call.id, 'remote'), (6 - 4 * temper) * MINUTE);
     return;
   }
-  if (!call.muted) resumeEar();
+  if (!call.muted && !callNow.get().typing) resumeEar();
   const seconds = Math.round((clock.now() - (call.heldAt ?? clock.now())) / SECOND);
   const menu = calls.get().menus[call.party];
   if (call.stage === 'person')
@@ -1160,6 +1272,7 @@ export function pickUp(): void {
   if (call?.phase !== 'incoming') return;
   const screened = call.lines.some(({ from }) => from === 'them');
   // The tap that takes the call also lets the other side be heard, and opens the microphone.
+  joinRoom({ id: 'phone' });
   wakeSound();
   unlockVoices();
   askForMicrophone();
@@ -1442,7 +1555,7 @@ export function startCalls(): Unsubscribe[] {
     onTask('basics.call.heard', (payload, task) => hearVoicemail(payload, waitedFor(task))),
     () => {
       stopTalking();
-      closeEar();
+      leaveRoom('phone');
       sounds(null);
       lineOpen(false);
       callNow.set((s) => void (s.call = null));

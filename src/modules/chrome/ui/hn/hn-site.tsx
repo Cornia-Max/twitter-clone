@@ -239,7 +239,7 @@ function RealTree({ comments, go }: { comments: RealComment[]; go: PageProps['go
           <Node
             key={comment.id}
             by={comment.author ?? ''}
-            at={clock.fromReal(comment.created_at_i * 1000)}
+            at={clock.sameAge(comment.created_at_i * 1000)}
             below={<RealTree comments={comment.children} go={go} />}
           >
             <RealText html={comment.text ?? ''} onOpen={go} />
@@ -287,7 +287,7 @@ function RealThread({ id, ...props }: PageProps & { id: string }): React.JSX.Ele
             points: data.points ?? 1,
             author: data.author,
             comments: count(data.children),
-            at: clock.fromReal(data.created_at_i * 1000)
+            at: clock.sameAge(data.created_at_i * 1000)
           }}
           {...props}
         />

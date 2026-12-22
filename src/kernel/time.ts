@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { clock } from './clock';
 import { createSlice } from './slice';
 import type { Stretch } from './clock';
@@ -26,6 +26,10 @@ export interface Hold {
   offer?: string;
   /** The clock may still run faster: a train ride. */
   mayRunFast?: boolean;
+  /** Only the clock must not run faster: the player is reading or deciding something. */
+  maySkip?: boolean;
+  /** Where the player deals with it: the door somebody is knocking at. */
+  open?: { appId: string; path: string };
 }
 const holds = new Map<string, () => Hold | null | undefined>();
 
@@ -35,12 +39,25 @@ export function holdTime(id: string, ask: () => Hold | null | undefined): Unsubs
   return () => void holds.delete(id);
 }
 
-export function heldBy(): Hold | null {
+/** What keeps the player from skipping now. `except`: what they have decided to sit through, by its `why`. */
+export function heldBy(except?: string): Hold | null {
   for (const ask of holds.values()) {
     const hold = ask();
-    if (hold) return hold;
+    if (hold && !hold.maySkip && hold.why !== except) return hold;
   }
   return null;
+}
+
+/** A second is a second while this is on the screen: nobody can read a question whose answer changes meanwhile. */
+export function useRealTime(why: string): void {
+  useEffect(() => {
+    const stop = holdTime(`screen:${why}`, () => ({ why, maySkip: true }));
+    followSpeed();
+    return () => {
+      stop();
+      followSpeed();
+    };
+  }, [why]);
 }
 
 /** A program of the player that really computes on this device. It takes as long as it takes. */

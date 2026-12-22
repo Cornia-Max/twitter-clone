@@ -134,6 +134,47 @@ describe('skipping time', () => {
     expect(clock.now() - from).toBeLessThan(6 * HOUR);
   });
 
+  it('stops at a knock on the door, says why, and can be told to sit it out', async () => {
+    const { clock, time, tasks, skips, go } = await start();
+    const from = clock.now();
+    let door: { why: string; until: Ms } | null = null;
+    time.holdTime('door', () => (door && door.until > clock.now() ? door : null));
+    tasks.onTask(
+      't.bill',
+      () => void (door = { why: 'The police are here', until: clock.now() + 25 * MINUTE })
+    );
+    tasks.schedule('t.bill', { name: 'knock' }, { in: 20 * MINUTE });
+    await go(skips.skipTo(from + 5 * HOUR));
+    expect(clock.now() - from).toBeLessThan(22 * MINUTE);
+    expect(skips.skip.get().now).toMatchObject({ stage: 'over', heldBy: { why: 'The police are here' } });
+    skips.closeSkip();
+    const { until } = door as unknown as { until: Ms };
+    // Sitting this one out does not mean sitting out what comes next.
+    let call: { why: string } | null = null;
+    time.holdTime('call', () => call);
+    tasks.onTask('t.slow', () => void (call = { why: 'You are on the phone' }));
+    tasks.schedule('t.slow', { name: 'call' }, { in: 10 * MINUTE });
+    await go(skips.skipTo(until, { evenIfHeld: true }));
+    expect(until - clock.now()).toBeGreaterThan(10 * MINUTE);
+    expect(skips.skip.get().now?.heldBy?.why).toBe('You are on the phone');
+    call = null;
+    await go(skips.skipTo(until, { evenIfHeld: true }));
+    expect(clock.now()).toBeGreaterThanOrEqual(until);
+    expect(skips.skip.get().now?.heldBy).toBeUndefined();
+  });
+
+  it('does not let those who wait for Claude ask a thousand times, and lets them ask again soon after', async () => {
+    const { clock, tasks, skips, go } = await start();
+    const from = clock.now();
+    let tries = 0;
+    tasks.onTask('t.bill', () => (tries++, { retryIn: 10 * MINUTE }));
+    tasks.schedule('t.bill', { name: 'x' }, { in: HOUR });
+    await go(skips.skipTo(from + 30 * DAY));
+    expect(tries).toBeGreaterThan(100);
+    expect(tries).toBeLessThanOrEqual(200);
+    expect(tasks.pendingTasks('t.bill')[0].at - clock.now()).toBeLessThanOrEqual(10 * MINUTE);
+  });
+
   it('is saved: the next start goes on from the moment it had reached', async () => {
     const first = await start();
     const from = first.clock.now();
@@ -181,6 +222,17 @@ describe('a faster clock', () => {
     call = null;
     await vi.advanceTimersByTimeAsync(1000);
     expect(clock.speed()).toBe(60);
+  });
+
+  it('lets the player read what a skip brought in real time', async () => {
+    const { clock, time, skips, go } = await start();
+    time.chooseSpeed(600);
+    expect(clock.speed()).toBe(600);
+    await go(skips.skipTo(clock.now() + DAY));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect([clock.speed(), time.heldBy()]).toEqual([1, null]);
+    skips.closeSkip();
+    expect(clock.speed()).toBe(600);
   });
 
   it('does not run fast behind the player’s back', async () => {

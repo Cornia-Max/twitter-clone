@@ -1,10 +1,12 @@
 import { bus } from '@/kernel/bus';
-import { clock, HOUR, MINUTE } from '@/kernel/clock';
+import { brainAvailable, BrainError } from '@/brain';
+import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { rng } from '@/kernel/rng';
-import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
+import { cancelTask, onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
-import { converse, noteAbout } from '@/world/actors';
+import { noteAbout } from '@/world/actors';
+import { afterTalk, talk } from '@/world/voice';
 import { notify } from '@/world/comms';
 import { currentCompany } from '@/world/company';
 import { record } from '@/world/journal';
@@ -12,7 +14,7 @@ import { playerName } from '@/world/player';
 import { logOn, moveTo } from './candidates';
 import { candidateText, whenText } from './situation';
 import { candidateOf, editCandidate, hiring, jobOf, nameOf } from './state';
-import { askToRead, send } from './threads';
+import { askToRead, receive, send } from './threads';
 import { dayAt, homeZone, momentOf, workdayFrom, addDays } from './worktime';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Candidate, Interview } from './types';
@@ -21,6 +23,8 @@ declare module '@/kernel/scheduler' {
   interface TaskMap {
     'people.interviewSoon': { candidateId: Id; interviewId: Id };
     'people.interviewMissed': { candidateId: Id; interviewId: Id };
+    /** The call is over. What does the applicant keep from it? */
+    'people.interviewAfter': { candidateId: Id; interviewId: Id };
   }
 }
 declare module '@/kernel/bus' {
@@ -156,34 +160,45 @@ export function joinInterview(candidateId: Id, interviewId: Id): void {
   });
 }
 
-/** The next turn of the candidate. Empty at first: then they greet. */
-export async function hearCandidate(candidateId: Id, interviewId: Id): Promise<string[]> {
+/**
+ * The next turn of the candidate, sentence by sentence as it is written. Empty at first: then they greet. What was really
+ * said, and how far they got, is noted with `candidateSaid`.
+ */
+export async function hearCandidate(
+  candidateId: Id,
+  interviewId: Id,
+  { hear, signal, silent }: { hear: (sentence: string) => void; signal: AbortSignal; silent?: boolean }
+): Promise<void> {
   const c = candidateOf(candidateId);
   const interview = c?.interviews.find(({ id }) => id === interviewId);
-  if (!c || interview?.status !== 'live') return [];
+  if (!c || interview?.status !== 'live') return;
   const late = Math.round(((interview.startedAt ?? interview.at) - interview.at) / MINUTE);
   const running = Math.round((clock.now() - (interview.startedAt ?? clock.now())) / MINUTE);
-  const { messages } = await converse(
+  await talk(
     {
       actorId: c.actorId,
       channel: 'interview',
       mustReply: true,
       transcript: interview.transcript,
+      hear,
+      signal,
       situation: [
         ON_CALL,
         candidateText(c),
         interview.transcript.length
           ? `The call has been running for ${running} of ${interview.minutes} minutes.`
-          : `The call has just started and nobody has said anything yet${late > 4 ? `; the player is ${late} minutes late` : ''}. They say hello.`
-      ].join('\n')
+          : `The call has just started and nobody has said anything yet${late > 4 ? `; the player is ${late} minutes late` : ''}. They say hello.`,
+        silent && 'Nobody has said a word for a while, but the connection is fine.'
+      ]
+        .filter(Boolean)
+        .join('\n')
     },
     'live'
   );
-  const at = clock.now();
-  edit(candidateId, interviewId, (i) => {
-    for (const text of messages) i.transcript.push({ from: 'actor', text, at });
-  });
-  return messages;
+}
+export function candidateSaid(candidateId: Id, interviewId: Id, text: string): void {
+  if (text)
+    edit(candidateId, interviewId, (i) => void i.transcript.push({ from: 'actor', text, at: clock.now() }));
 }
 export function speak(candidateId: Id, interviewId: Id, text: string): void {
   const words = text.trim();
@@ -216,6 +231,11 @@ export function endInterview(candidateId: Id, interviewId: Id): void {
   const minutes = Math.max(1, Math.round((now - (interview.startedAt ?? now)) / MINUTE));
   logOn(candidateId, `Interviewed for ${minutes} minutes`);
   noteAbout(c.actorId, `I had a ${minutes}-minute interview with ${playerName()}.`, 0, 8);
+  schedule(
+    'people.interviewAfter',
+    { candidateId, interviewId },
+    { in: 2 * SECOND, key: `after:${interviewId}` }
+  );
   record({
     text: `${playerName()} interviewed ${nameOf(c.actorId)} for ${jobOf(c.jobId)?.title ?? 'a job'} at ${currentCompany()?.name ?? 'the company'}.`,
     who: [c.actorId],
@@ -225,7 +245,30 @@ export function endInterview(candidateId: Id, interviewId: Id): void {
   bus.emit('people.interviewed', { candidateId });
 }
 
+/** What the applicant takes away from the talk: a memory, a mood, and what they do because of it. */
+async function afterInterview(candidateId: Id, interviewId: Id, waited: Ms): Promise<void | { retryIn: Ms }> {
+  const c = candidateOf(candidateId);
+  const interview = c?.interviews.find(({ id }) => id === interviewId);
+  if (!c || !interview?.transcript.length || waited > 24 * HOUR) return;
+  if (!brainAvailable('react')) return { retryIn: 10 * MINUTE };
+  try {
+    const { text } = await afterTalk({
+      actorId: c.actorId,
+      channel: 'interview',
+      situation: candidateText(c),
+      transcript: interview.transcript
+    });
+    if (text) receive(c.actorId, text);
+  } catch (error) {
+    if (!(error instanceof BrainError)) throw error;
+    if (error.problem !== 'refused') return { retryIn: 10 * MINUTE };
+  }
+}
+
 export const startInterviews = (): Unsubscribe[] => [
+  onTask('people.interviewAfter', ({ candidateId, interviewId }, task) =>
+    afterInterview(candidateId, interviewId, waitedFor(task))
+  ),
   onTask('people.interviewSoon', ({ candidateId, interviewId }) => {
     const c = candidateOf(candidateId);
     const interview = c?.interviews.find(({ id }) => id === interviewId);

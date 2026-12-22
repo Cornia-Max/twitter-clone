@@ -137,6 +137,26 @@ export function nextTaskAt(): Ms {
 }
 export const unfinishedTasks = (): number => running.size;
 
+/** While time is skipped, tries lie at least this far apart. 0: as far as their handlers want. */
+let leastApart: Ms = 0;
+/** Tries that were put off further than their handlers asked for, and when those would have come. */
+const putOff = new Map<Id, Ms>();
+/**
+ * Whoever waits for Claude or the network asks again every few minutes, by this world's clock. In a month that passes
+ * within seconds that would be thousands of vain tries; `spaceTries(0)` brings them back to when they wanted to come.
+ */
+export function spaceTries(least: Ms): void {
+  leastApart = least;
+  if (least) return;
+  const early = [...putOff].filter(([id]) => slice.get().tasks[id]);
+  putOff.clear();
+  if (!early.length) return;
+  const now = clock.now();
+  slice.set((draft) => {
+    for (const [id, wait] of early) draft.tasks[id].at = Math.min(draft.tasks[id].at, now + wait);
+  });
+}
+
 const isOneOf = (types: (keyof TaskMap)[], type: string): boolean => (types as string[]).includes(type);
 
 /** How many tasks of these kinds are waiting. */
@@ -158,11 +178,20 @@ async function run(task: Task): Promise<void> {
   const now = clock.now();
   // Three weeks of the player's life: a month skipped in ten seconds has not given anybody a fair chance.
   const triedAt = task.triedAt ?? Date.now();
+  if (again !== null && again < leastApart) putOff.set(task.id, again);
+  else putOff.delete(task.id);
   slice.set((draft) => {
     // Cancelled in the meantime.
     if (!draft.tasks[task.id]) return;
     if (again === null || Date.now() - triedAt > GIVE_UP) delete draft.tasks[task.id];
-    else draft.tasks[task.id] = { ...task, at: now + again, since: task.since ?? task.at, starts, triedAt };
+    else
+      draft.tasks[task.id] = {
+        ...task,
+        at: now + Math.max(again, leastApart),
+        since: task.since ?? task.at,
+        starts,
+        triedAt
+      };
   });
 }
 

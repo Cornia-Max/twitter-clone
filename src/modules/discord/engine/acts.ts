@@ -1,4 +1,4 @@
-import { clock, SECOND } from '@/kernel/clock';
+import { clock, MINUTE, SECOND } from '@/kernel/clock';
 import { schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
@@ -73,7 +73,7 @@ export async function runPlannedAct(channelId: Id, item: Extract<Planned, { type
       actorId,
       goal: String(args.goal),
       place: { app: 'discord', ref: channelId },
-      at: clock.now() + 3 * SECOND
+      at: clock.now() + 3 * SECOND + (Number(args.minutes) || 0) * MINUTE
     });
   else if (act === 'deed') schedule('actor.act', { actorId, powerId: 'own_idea', args: { text } }, { in: 0 });
   else {

@@ -5,7 +5,7 @@ import { currentCompany } from '@/world/company';
 import { openDesk, askDesk, carryOut } from '@/world/desks';
 import { liftRestriction, currentAccount } from '@/world/accounts';
 import { money, usd } from '@/world/money';
-import { playerName } from '@/world/player';
+import { getPlayer, playerName } from '@/world/player';
 import { chaseAccounts, ending, give, isDeposit, nameOf, setAccount, setCard, txnsOf } from './accounts';
 import { DISPUTE_REASONS, openDispute, canDispute } from './disputes';
 import { isCreditCard, settingsOf } from './credit-card';
@@ -32,8 +32,11 @@ function chaseFacts(): string {
   const { loans, applications, disputes, overdrafts } = bank.get();
   const accounts = chaseAccounts();
   const company = currentCompany();
+  const player = getPlayer();
   return [
     `Customer ${playerName()}${company ? `, owner of ${company.legalName} (${company.status})` : ''}. Credit score ${creditScore()}.`,
+    player &&
+      `On file to check who is calling by phone (in the app they are signed in): born ${player.birthday}, phone ${player.phone}, lives in ${player.home.city}. Ask for the full name and ONE of these, or the last four digits of a card, before you say or change anything about an account. What they answer has to match what stands here (a date may be said in any way); if it does not, say that it does not match, and after the second time that you cannot go on. Never ask for anything that is not on file, and never read out what stands here.`,
     ...accounts.map((a) => {
       const last = txnsOf(a.id).slice(0, 4).map(line).join('; ');
       return `${nameOf(a)} ${ending(a)}: balance ${usd(a.balanceCents)}, ${a.status}${isCreditCard(a) ? `, limit ${usd(a.creditLimitCents ?? 0)}, APR ${(a.aprBps ?? 0) / 100}%, autopay ${settingsOf(a.id).autopay}` : ''}${overdrafts[a.id] ? `, overdrawn since ${longDate(overdrafts[a.id].since)}` : ''}. Last: ${last || 'nothing'}`;
@@ -53,7 +56,9 @@ function chaseFacts(): string {
       ),
     ...applications.slice(0, 2).map((a) => `Loan application over ${usd(a.amountCents)}: ${a.status}`),
     ...disputes.slice(0, 3).map((d) => `Dispute over ${usd(d.amountCents)} at ${d.merchant}: ${d.status}`)
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 const refundableFees = (): Txn[] => {

@@ -12,6 +12,7 @@ import { recall } from '../journal';
 import { playerName } from '../player';
 import { powersOf } from '../powers';
 import { sentencesOf, speakable } from './sentences';
+import { foreignLanguage } from './settings';
 import type { Lane } from '@/brain';
 import type {
   Ability,
@@ -110,6 +111,7 @@ export async function talk(request: TalkRequest, lane: Lane = 'live'): Promise<C
     .map(({ text }) => text)
     .join(' ');
   const known = context(actor, about);
+  const foreign = foreignLanguage();
   const spoken: string[] = [];
   const refusals: string[] = [];
   let abilities = request.abilities ?? [];
@@ -159,6 +161,8 @@ export async function talk(request: TalkRequest, lane: Lane = 'live'): Promise<C
           known,
           `They are talking to the player ${PLACE[request.channel] ?? 'on the phone'}.`,
           request.situation && `<situation>\n${request.situation}\n</situation>`,
+          foreign &&
+            `The player speaks ${foreign}. Somebody who really speaks it answers in it. Whoever does not says so in English, or gets by with the few words they know.`,
           offered.length > 0 &&
             `<abilities>\n${offered.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</abilities>`,
           refusals.length > 0 &&

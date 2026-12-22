@@ -32,6 +32,16 @@ export interface HostSpec {
   host: string;
 }
 
+export interface DiskUse {
+  device: string;
+  type: string;
+  at: string;
+  size: number;
+  used: number;
+  /** Kept back for root by ext4. */
+  reserved?: number;
+}
+
 export interface ProcessEntry {
   pid: number;
   user: string;
@@ -253,6 +263,7 @@ export class Host {
     if (kept) await this.storage.reboot();
     await loadSettings(this);
     await this.units.boot();
+    void import('./schedule').then((m) => m.bootJobs(this));
   }
   private async seed(): Promise<void> {
     for (const [path, content] of Object.entries(seedFiles(this))) {
@@ -561,7 +572,35 @@ export class Host {
     const used = Math.min(total * 0.97, telemetry ? telemetry.ramUsedGb * 1024 : 600 + processes);
     return { total, used: Math.round(used), cache: Math.round((total - used) * 0.21), shared: 24 };
   }
-  async disks(): Promise<{ device: string; type: string; at: string; size: number; used: number }[]> {
+  /** Every mounted disk with how full it is, the way df counts. */
+  async disks(): Promise<DiskUse[]> {
+    const own = await this.ownDisks();
+    if (this.kind !== 'owned') return own;
+    const boot = this.storage
+      .mounts()
+      .filter((m) => /^\/boot/.test(m.at) && !own.some((d) => d.at === m.at))
+      .map((m): DiskUse => {
+        const size = this.storage.find(m.device)?.size ?? 0;
+        return { device: m.device, type: m.type, at: m.at, size, used: m.type === 'vfat' ? 6.3e6 : 1.2e8 };
+      });
+    const added: DiskUse[] = [];
+    for (const m of this.storage.record.mounts) {
+      if (m.root || !this.fs.mounts.some((x) => x.at === m.at)) continue;
+      const { size, own: overhead, reserved } = this.storage.capacity(m);
+      added.push({
+        device: m.device,
+        type: m.type,
+        at: m.at,
+        size,
+        used: Math.min(size, overhead + (await this.fs.usage(m.at))),
+        reserved
+      });
+    }
+    // The last one mounted on a directory is the one that shows.
+    return [...own, ...boot, ...added].filter((d, i, all) => !all.slice(i + 1).some((o) => o.at === d.at));
+  }
+  /** The disks the machine came with. */
+  private async ownDisks(): Promise<DiskUse[]> {
     const { machine } = this;
     const gib = 1024 ** 3;
     const [container, data] = await Promise.all([
@@ -583,7 +622,7 @@ export class Host {
     if (this.kind === 'owned')
       return [
         {
-          device: '/dev/nvme0n1p2',
+          device: machine?.vm ? '/dev/vda1' : '/dev/nvme0n1p2',
           type: 'ext4',
           at: '/',
           size: (machine?.diskGb ?? 960) * gib,
@@ -621,7 +660,7 @@ export class Host {
 
 /** What was enabled stays enabled; values under /proc and /sys start anew. */
 const keptSettings = (kernel: HostRecord['kernel']): HostRecord['kernel'] =>
-  Object.fromEntries(Object.entries(kernel ?? {}).filter(([key]) => key.startsWith('unit:')));
+  Object.fromEntries(Object.entries(kernel ?? {}).filter(([key]) => /^(unit|apt|dpkg):/.test(key)));
 
 function systemBinary(host: Host, path: string): boolean {
   return !!systemFiles(host).get(path)?.binary;

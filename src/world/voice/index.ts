@@ -16,7 +16,8 @@ export {
   resumeEar,
   retryEar,
   speechService,
-  switchEarOff
+  switchEarOff,
+  takeWords
 } from './ear';
 export type { EarHandlers, EarStatus } from './ear';
 export {
@@ -32,8 +33,12 @@ export {
 } from './mouth';
 export type { Saying, Spoken } from './mouth';
 export { isNod } from './hearing';
-export { sentencesOf, speakable } from './sentences';
-export { LANGUAGES, spokenLanguage, voiceSettings } from './settings';
+export { inRoom, isAway, joinRoom, leaveRoom, openMicrophone, peopleIn } from './room';
+export type { Room } from './room';
+export { heardOf, sentencesOf, speakable } from './sentences';
+export { foreignLanguage, LANGUAGES, spokenLanguage, voiceSettings } from './settings';
+export type { MicrophoneLine } from './status';
+export { useMicrophoneLine, whereItGoes } from './status';
 export { afterTalk, talk } from './talk';
 export type { TalkRequest } from './talk';
 export { agentSpeaker, genderOfName, machineSpeaker, nameSaid, speakerOf } from './who';

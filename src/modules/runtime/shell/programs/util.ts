@@ -1,3 +1,4 @@
+import { clock } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { strftime } from '../lang/printf';
 import type { Host } from '../host/host';
@@ -37,7 +38,7 @@ export function modeString(mode: number, type: string): string {
   return out;
 }
 
-export const stamp = (host: Host, format: string, at: Ms): string =>
+export const stamp = (host: Host, format: string, at: Ms = clock.now()): string =>
   strftime(format, new Date(at), host.zone);
 
 export const elapsed = (seconds: number): string => {

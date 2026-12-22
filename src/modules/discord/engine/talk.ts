@@ -9,7 +9,7 @@ import { tryService } from '@/kernel/services';
 import { getActor, noteAbout } from '@/world/actors';
 import { keepPace } from '@/world/pace';
 import { askForMoney, canBePaid, harmless, isKnownAccount, rememberPlace, waysOf } from '@/world/pay';
-import { hasHands, jobNow, WHAT_HANDS_DO } from '@/world/hands';
+import { atComputer, jobNow, WHAT_HANDS_DO } from '@/world/hands';
 import { settings } from '@/world/settings';
 import { runPlannedAct } from './acts';
 import { planBurst, takeDue } from './burst';
@@ -212,11 +212,16 @@ const computerPart = (handles: string[]) => ({
           .string()
           .describe(
             'what exactly they set out to do, with every name, address and wish from the chat that it takes'
+          ),
+        minutes: z
+          .number()
+          .describe(
+            'in how many minutes they start: 0 for right away, more if they say above that they do it later'
           )
       })
     )
     .describe(
-      `usually empty, hardly ever more than one. Somebody who now goes to ${WHAT_HANDS_DO}. Anybody present can: whoever feels addressed, knows the thing, or wants to show off.`
+      `empty in ordinary chat, hardly ever more than one. Somebody who now goes to ${WHAT_HANDS_DO}. Anybody present can: whoever feels addressed, knows the thing, or wants to show off. When the player asks the channel to test, look at or fix something and says where it is, one of them who has a reason to simply goes and does it instead of asking back; if none of them has a reason, nobody does.`
     )
 });
 
@@ -290,7 +295,7 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
       : [];
   const free =
     request.lane === 'react'
-      ? handles.filter((h) => hasHands(byHandle.get(h)!) && !jobNow(byHandle.get(h)!.id))
+      ? handles.filter((h) => atComputer(byHandle.get(h)!, { app: 'discord', ref: channelId }))
       : [];
   // Only where money is the subject; otherwise nobody needs to be told how it goes.
   const sellers = /\$|\bpay|\bpaid|price|charge|money|zelle|invoice|\bsend\b|\bowe|cash|tip\b/i.test(
@@ -421,7 +426,7 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
       }
     });
   }
-  for (const { by, what } of answer.computer?.slice(0, 2) ?? []) {
+  for (const { by, what, minutes } of answer.computer?.slice(0, 2) ?? []) {
     const actor = byHandle.get(by);
     if (!actor || what.trim().length < 8) continue;
     keepActor(actor.id);
@@ -430,7 +435,7 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
       at: lastSaid(actor.id) + 2 * SECOND,
       actorId: actor.id,
       act: 'hands',
-      args: { goal: what.trim() }
+      args: { goal: what.trim(), minutes: clamp(minutes || 0, 0, 24 * 60) }
     });
   }
   for (const { by, title, detail, skill } of answer.work?.slice(0, 3) ?? []) {

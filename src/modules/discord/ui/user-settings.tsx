@@ -13,6 +13,7 @@ import {
   useAccount
 } from '@/world/accounts';
 import { freeBoosts } from '../engine/nitro';
+import { canListen, canSpeak, hush, retryEar, switchEarOff, voiceSettings, whereItGoes } from '@/world/voice';
 import { guilds, myId, SERVICE, setMe, useMe } from '../engine/state';
 import {
   Area,
@@ -582,19 +583,31 @@ function Appearance(): React.JSX.Element {
 }
 
 function Voice(): React.JSX.Element {
-  const { speech } = useMe();
+  const { quietVoice } = useMe();
+  const { microphone } = voiceSettings.use();
   return (
     <div className='max-w-[640px]'>
       <p className='text-[15px] text-(--d-subtle)'>
-        People in voice channels talk as live captions, and you answer by typing what you say. Your microphone
-        is never used.
+        In voice channels and calls you just talk, and everybody answers with a voice of their own. What they
+        say is written down as live captions, too.
       </p>
-      <SettingRow title='Read captions aloud' text='Uses the voices your browser comes with. Costs nothing.'>
+      <SettingRow title='Voices' text='Hear people talk. Off: you only read the captions.'>
         <Toggle
-          label='Read captions aloud'
-          on={speech}
-          disabled={!('speechSynthesis' in globalThis)}
-          onChange={(on) => setMe((m) => void (m.speech = on))}
+          label='Voices'
+          on={!quietVoice && canSpeak()}
+          disabled={!canSpeak()}
+          onChange={(on) => {
+            setMe((m) => void (m.quietVoice = !on));
+            if (!on) hush();
+          }}
+        />
+      </SettingRow>
+      <SettingRow title='Microphone' text={`${whereItGoes()} Off: you type what you want to say.`}>
+        <Toggle
+          label='Microphone'
+          on={microphone && canListen()}
+          disabled={!canListen()}
+          onChange={(on) => (on ? retryEar() : switchEarOff())}
         />
       </SettingRow>
     </div>

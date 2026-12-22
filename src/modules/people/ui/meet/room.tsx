@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import cn from 'clsx';
 import {
   Captions,
@@ -14,7 +14,7 @@ import {
   X
 } from 'lucide-react';
 import { brainAvailable } from '@/brain';
-import { clock, MINUTE, SECOND, useNow } from '@/kernel/clock';
+import { MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { openApp } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { duration } from '@/ui/format';
@@ -23,10 +23,12 @@ import { useAccount } from '@/world/accounts';
 import { useActor } from '@/world/actors';
 import { inHomeTime } from '@/world/brief';
 import { usePlayer } from '@/world/player';
+import { askForMicrophone, unlockVoices, useMicrophoneLine } from '@/world/voice';
 import { addNote } from '../../engine/candidates';
-import { endInterview, hearCandidate, interviewByCode, joinInterview, speak } from '../../engine/interviews';
+import { endInterview, interviewByCode, joinInterview } from '../../engine/interviews';
 import { whenText } from '../../engine/situation';
 import { hiring, linkedin } from '../../engine/state';
+import { useInterviewTalk } from './talk';
 import type { Ms } from '@/contracts/common';
 import type { SurfaceProps } from '@/contracts/module';
 import type { Candidate, Interview, Job } from '../../engine/types';
@@ -274,7 +276,12 @@ function GreenRoom({
             type='button'
             disabled={!waiting || !brainAvailable('live')}
             className={cn(BLUE, 'mt-6 h-14 px-8')}
-            onClick={() => joinInterview(c.id, interview.id)}
+            onClick={() => {
+              // The tap that leads in opens the loudspeaker and the microphone.
+              unlockVoices();
+              askForMicrophone();
+              joinInterview(c.id, interview.id);
+            }}
           >
             Join now
           </button>
@@ -357,40 +364,29 @@ function Call({
   const [captions, setCaptions] = useState(true);
   const [side, setSide] = useState<'transcript' | 'notes' | null>(null);
   const [text, setText] = useState('');
-  const [state, setState] = useState<'idle' | 'thinking' | 'failed'>('idle');
-  const [said, setSaid] = useState<{ words: string; at: number }>();
-  const asked = useRef(false);
   const { transcript } = interview;
   const last = transcript.at(-1);
-  const talking = !!said && now - said.at < Math.min(14, 1.5 + said.words.length / 16) * SECOND;
-
-  const listen = useCallback(async (): Promise<void> => {
-    setState('thinking');
-    try {
-      const words = (await hearCandidate(c.id, interview.id)).join(' ');
-      setSaid({ words, at: clock.now() });
-      setState('idle');
-    } catch {
-      setState('failed');
-    }
-  }, [c.id, interview.id]);
-  // They say hello first, and answer what was said before the page was left.
-  useEffect(() => {
-    if (asked.current) return;
-    asked.current = true;
-    if (!last || last.from === 'player') void listen();
-  }, [last, listen]);
+  const talk = useInterviewTalk(
+    { candidateId: c.id, interviewId: interview.id, actorId: c.actorId },
+    { muted: !mic, waiting: !last || last.from === 'player' }
+  );
+  const { state } = talk;
+  const microphone = useMicrophoneLine(!mic);
+  const talking = state === 'talking';
 
   const say = (): void => {
-    if (!text.trim() || state === 'thinking') return;
-    speak(c.id, interview.id, text);
+    if (!text.trim() || !mic) return;
+    talk.tell(text);
     setText('');
-    void listen();
   };
-  // Everything they have said since the player spoke.
-  const turn = transcript.slice(transcript.findLastIndex((t) => t.from !== last?.from) + 1);
-  const caption =
-    state === 'thinking' || !last ? null : { from: last.from, text: turn.map((t) => t.text).join(' ') };
+  // Whoever has said something last, up to the word that is being said.
+  const caption = microphone.words
+    ? { from: 'player', text: microphone.words }
+    : talking
+      ? { from: 'actor', text: talk.caption }
+      : last && (state === 'idle' || last.from === 'player')
+        ? last
+        : null;
   return (
     <div style={FONT} className='@container relative flex h-full flex-col bg-[#131314] text-[#e3e3e3]'>
       <div className='flex min-h-0 flex-1 gap-3 p-3'>
@@ -487,7 +483,7 @@ function Call({
           {state === 'failed' ? (
             <p>
               The connection was interrupted.{' '}
-              <button type='button' className='font-medium text-[#a8c7fa]' onClick={() => void listen()}>
+              <button type='button' className='font-medium text-[#a8c7fa]' onClick={talk.retry}>
                 Try again
               </button>
             </p>
@@ -503,6 +499,29 @@ function Call({
           )}
         </div>
       )}
+      {microphone.onTap ? (
+        <button
+          type='button'
+          onClick={microphone.onTap}
+          className='mx-auto mt-1 min-h-10 max-w-[860px] rounded-full bg-[#282a2c] px-5 text-[14px] text-[#a8c7fa]'
+        >
+          {microphone.text}
+        </button>
+      ) : (
+        <p
+          role='status'
+          className='mx-auto mt-1 flex w-full max-w-[860px] items-center gap-2 px-5 text-[13px] leading-[18px] text-[#c4c7c5]'
+        >
+          <span
+            aria-hidden
+            className={cn(
+              'size-2 shrink-0 rounded-full',
+              microphone.open ? 'animate-pulse bg-[#6dd58c]' : 'bg-[#8e918f]'
+            )}
+          />
+          {microphone.text}
+        </p>
+      )}
       <form
         className='mx-auto mt-2 flex w-full max-w-[860px] items-end gap-2 px-3'
         onSubmit={(event) => {
@@ -512,11 +531,10 @@ function Call({
       >
         <textarea
           rows={1}
-          autoFocus
           value={text}
           disabled={!mic}
           aria-label='What you say'
-          placeholder={mic ? `Say something to ${actor?.name.split(' ')[0]}` : 'You are muted'}
+          placeholder={mic ? 'Just talk, or type here' : 'You are muted'}
           className='field-sizing-content max-h-32 min-h-12 min-w-0 flex-1 resize-none rounded-3xl bg-[#282a2c] px-5 py-3 text-[16px] leading-6 outline-none placeholder:text-[#8e918f]'
           onChange={({ target }) => setText(target.value)}
           onKeyDown={(event) => {
@@ -528,7 +546,7 @@ function Call({
         <button
           type='submit'
           aria-label='Say it'
-          disabled={!text.trim() || state === 'thinking' || !mic}
+          disabled={!text.trim() || !mic}
           className='grid size-12 shrink-0 place-items-center rounded-full bg-[#a8c7fa] text-[#062e6f] disabled:bg-[#282a2c] disabled:text-[#8e918f]'
         >
           <SendHorizontal size={22} />
@@ -560,7 +578,15 @@ function Call({
           >
             {captions ? <Captions size={22} /> : <CaptionsOff size={22} />}
           </Round>
-          <Round on red label='Leave call' onClick={() => endInterview(c.id, interview.id)}>
+          <Round
+            on
+            red
+            label='Leave call'
+            onClick={() => {
+              talk.finish();
+              endInterview(c.id, interview.id);
+            }}
+          >
             <Phone size={24} className='rotate-[135deg]' />
           </Round>
         </span>

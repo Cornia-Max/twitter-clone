@@ -3,6 +3,7 @@ import cn from 'clsx';
 import { ArrowLeft, SendHorizontal } from 'lucide-react';
 import { openApp } from '@/os/api';
 import { MINUTE, useNow } from '@/kernel/clock';
+import { canSpeak, hush, useMicrophoneLine } from '@/world/voice';
 import { dmName } from '../engine/dms';
 import { nameIn, useUser } from '../engine/people';
 import { permissionsIn } from '../engine/permissions';
@@ -12,6 +13,7 @@ import { HangUpIcon, HeadphonesIcon, HeadphonesOffIcon, MicIcon, MicOffIcon, Spe
 import { Button, SCROLL, Tip, Toggle, useShell } from './kit';
 import { troubleText, useSilence } from './trouble';
 import { UserAvatar, UserName } from './user-bits';
+import type { MicrophoneLine } from '@/world/voice';
 import type { VoiceState } from '../engine/state';
 import type { Channel, Server, UserId } from '../engine/types';
 
@@ -113,7 +115,8 @@ function Room({
   sideBySide?: boolean;
 }): React.JSX.Element {
   const { narrow } = useShell();
-  const { speech } = useMe();
+  const { quietVoice } = useMe();
+  const microphone = useMicrophoneLine(voice.muted);
   const now = useNow(250);
   const most = narrow ? 2 : 4;
   const columns = Math.min(
@@ -166,7 +169,13 @@ function Room({
             {line.text}
           </p>
         ))}
-        {!said.length && !trouble && (
+        {microphone.words && (
+          <p className='text-white/70'>
+            <b className='font-semibold'>{nameIn(server, myId())}: </b>
+            {microphone.words}
+          </p>
+        )}
+        {!said.length && !trouble && !microphone.words && (
           <p className='text-white/50'>
             {voice.deafened
               ? 'You are deafened: no captions either.'
@@ -189,6 +198,7 @@ function Room({
         )}
       </div>
       <footer className='flex shrink-0 flex-wrap items-center justify-center gap-2 bg-[#0e0e10] px-3 pt-1 pb-4'>
+        {voice.call !== 'ringing' && <MicrophoneBar line={microphone} />}
         <form
           className='flex min-w-[220px] flex-1 items-center rounded-lg bg-white/10 pr-1'
           onSubmit={(event) => {
@@ -227,13 +237,16 @@ function Room({
         >
           {voice.deafened ? <HeadphonesOffIcon /> : <HeadphonesIcon />}
         </RoundButton>
-        {'speechSynthesis' in globalThis && (
+        {canSpeak() && (
           <label className='flex h-11 items-center gap-2 rounded-lg bg-white/10 px-3 text-[13px]'>
-            Read aloud
+            Voices
             <Toggle
-              label='Read captions aloud'
-              on={speech}
-              onChange={(on) => setMe((m) => void (m.speech = on))}
+              label='Voices'
+              on={!quietVoice}
+              onChange={(on) => {
+                setMe((m) => void (m.quietVoice = !on));
+                if (!on) hush();
+              }}
             />
           </label>
         )}
@@ -249,6 +262,39 @@ function Room({
         </Tip>
       </footer>
     </>
+  );
+}
+/** Whether the player is heard, and on a phone the way to interrupt. */
+function MicrophoneBar({
+  line: { text, onTap, open, trouble }
+}: {
+  line: MicrophoneLine;
+}): React.JSX.Element {
+  const inside = (
+    <>
+      <span
+        aria-hidden
+        className={cn(
+          'size-2 shrink-0 rounded-full',
+          open ? 'animate-pulse bg-[#3ba55c]' : trouble ? 'bg-[#f0b232]' : 'bg-white/40'
+        )}
+      />
+      {text}
+    </>
+  );
+  const look = 'flex w-full items-center gap-2 px-1 text-left text-[13px] leading-[17px] text-white/75';
+  return onTap ? (
+    <button
+      type='button'
+      onClick={onTap}
+      className={cn(look, 'min-h-9 rounded-lg bg-white/10 px-3 text-white')}
+    >
+      {inside}
+    </button>
+  ) : (
+    <p role='status' className={look}>
+      {inside}
+    </p>
   );
 }
 const RoundButton = ({

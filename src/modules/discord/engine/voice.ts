@@ -4,7 +4,24 @@ import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp, hash } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
-import { agentSpeaker, canSpeak, hush, say as sayAloud, speakable, speakerOf } from '@/world/voice';
+import {
+  agentSpeaker,
+  askForMicrophone,
+  canSpeak,
+  earState,
+  heardOf,
+  holdFloor,
+  hush,
+  inRoom,
+  joinRoom,
+  leaveRoom,
+  openMicrophone,
+  peopleIn,
+  say as sayAloud,
+  speakable,
+  speakerOf,
+  unlockVoices
+} from '@/world/voice';
 import { factsFor } from './facts';
 import { othersIn } from './dms';
 import { clyde, receive } from './messages';
@@ -15,6 +32,7 @@ import { channelOf, live, me, myId, serverOf } from './state';
 import type { Channel, Server, UserId } from './types';
 import type { VoiceLine, VoiceState } from './state';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Speaker, Spoken } from '@/world/voice';
 
 const SLOT = 25 * MINUTE;
 
@@ -55,6 +73,26 @@ const change = (recipe: (voice: VoiceState) => void): void =>
     if (s.voice) recipe(s.voice);
   });
 
+const soundOf = (id: UserId): Speaker => {
+  const actor = actorOf(id);
+  return actor ? speakerOf(actor) : agentSpeaker(id);
+};
+const others = (ids: UserId[]): Speaker[] => ids.filter((id) => id !== myId()).map(soundOf);
+
+/** Opens the loudspeaker and the microphone. Both need the tap that leads here. */
+function listenAndTalk(): void {
+  const { voice } = live.get();
+  if (!voice) return;
+  unlockVoices();
+  if (!voice.muted) askForMicrophone();
+  joinRoom({
+    id: 'discord',
+    people: others(voice.memberIds),
+    open: !voice.muted && voice.call !== 'ringing',
+    hear: { onSpeech: giveWay, onTurn: speak }
+  });
+}
+
 export function joinVoice(channelId: Id): void {
   if (live.get().voice?.channelId === channelId) return;
   leaveVoice();
@@ -69,22 +107,29 @@ export function joinVoice(channelId: Id): void {
       thinking: false
     };
   });
+  listenAndTalk();
   startLoop();
 }
 export function leaveVoice(): void {
   const { voice } = live.get();
   if (!voice) return;
   stopLoop();
-  hush();
+  leaveRoom('discord');
   live.set((s) => void (s.voice = null));
 }
 /** Also works before joining: the choice is taken along. */
 function setMic(muted: boolean, deafened: boolean): void {
+  // What was being said when the player mutes themselves has still been heard.
+  if (muted) openMicrophone('discord', false);
   live.set((s) => {
     s.mic = { muted, deafened };
     if (s.voice) Object.assign(s.voice, s.mic);
   });
-  if (deafened) hush();
+  if (!muted && live.get().voice && live.get().voice?.call !== 'ringing') {
+    askForMicrophone();
+    openMicrophone('discord', true);
+  }
+  if (deafened) silence();
 }
 export function toggleMute(): void {
   const { muted, deafened } = live.get().mic;
@@ -120,7 +165,7 @@ The player is in the channel. When the player said something, someone reacts to 
 const CALL_SYSTEM = `Someone gets a voice call from the player on Discord. Decide as that person whether they pick up, given how they know the player, what they are doing and what time it is where they live. If they do, write what they say, as live captions of spontaneous speech: short, no formatting, no stage directions.
 If words of the player are given, react to exactly those. ends is true when the call is over after these words because they have to go or everything is said.`;
 
-async function nextLines(state: VoiceState): Promise<void> {
+async function nextLines(state: VoiceState, wanted: () => boolean): Promise<void> {
   const channel = channelOf(state.channelId);
   if (!channel) return;
   const now = clock.now();
@@ -152,6 +197,8 @@ async function nextLines(state: VoiceState): Promise<void> {
         .describe('3 to 8 turns')
     })
   });
+  // The player has begun to talk meanwhile.
+  if (!wanted()) return;
   say(
     state.channelId,
     lines.flatMap(({ by, text }) =>
@@ -160,6 +207,50 @@ async function nextLines(state: VoiceState): Promise<void> {
         : []
     )
   );
+}
+
+/* The clock lays out who speaks when. Real voices are slower or faster than that, so the one who is speaking decides when
+   the next one begins. */
+let aloud: { id: Id; spoken: Spoken; heard: number } | null = null;
+
+function silence(): void {
+  aloud = null;
+  holdFloor(false);
+  if (inRoom('discord')) hush();
+}
+/** The line `id` ends at `end`, and everybody after it moves along. */
+function endLine(id: Id, end: Ms): void {
+  change((voice) => {
+    const at = voice.lines.findIndex((line) => line.id === id);
+    if (at < 0) return;
+    const shift = end - voice.lines[at].endsAt;
+    voice.lines = voice.lines.map((line, i) =>
+      i < at
+        ? line
+        : i === at
+          ? { ...line, endsAt: end }
+          : { ...line, at: line.at + shift, endsAt: line.endsAt + shift }
+    );
+  });
+}
+
+/** The player begins to talk: whoever is speaking stops where they are, and those who were about to talk let them. */
+function giveWay(): void {
+  const now = clock.now();
+  const cut = aloud;
+  change((v) => {
+    v.lines = v.lines
+      .filter(({ at }) => at <= now)
+      .map((line) => {
+        if (line.endsAt <= now) return line;
+        const said = cut?.id === line.id ? heardOf(line.text, cut.heard) : line.text;
+        return { ...line, endsAt: now, text: said.length < line.text.length ? `${said} —`.trim() : said };
+      });
+  });
+  silence();
+  round++;
+  asked = now;
+  change((v) => void (v.thinking = false));
 }
 
 /** Appends lines, unless the player left in the meantime. */
@@ -176,24 +267,20 @@ export function speak(text: string): void {
   const { voice } = live.get();
   const words = text.trim().slice(0, 500);
   if (!voice || voice.muted || !words) return;
+  giveWay();
+  silences = 0;
   const now = clock.now();
   change((v) => {
-    v.lines = v.lines
-      .filter(({ at }) => at <= now)
-      .map((line) => ({ ...line, endsAt: Math.min(line.endsAt, now) }));
-    v.lines.push({
-      id: newId('vl'),
-      userId: myId(),
-      text: words,
-      at: now,
-      endsAt: now + Math.min(spokenMs(words), 5 * SECOND)
-    });
+    // It has been said already, or typed.
+    v.lines.push({ id: newId('vl'), userId: myId(), text: words, at: now, endsAt: now + 400 });
     v.problem = undefined;
   });
   void think();
 }
 
 let round = 0;
+/** How often in a row nobody has said anything in a call. */
+let silences = 0;
 let heard = new Set<Id>();
 let asked = 0;
 
@@ -207,8 +294,8 @@ async function think(): Promise<void> {
   change((v) => void (v.thinking = true));
   asked = clock.now();
   try {
-    if (voice.call) await callTurn(voice);
-    else await nextLines(voice);
+    if (voice.call) await callTurn(voice, () => own === round);
+    else await nextLines(voice, () => own === round);
   } catch (error) {
     if (own === round)
       change((v) => void (v.problem = error instanceof BrainError ? error.problem : 'error'));
@@ -218,26 +305,59 @@ async function think(): Promise<void> {
 }
 
 function speakAloud(line: VoiceLine): void {
-  if (!canSpeak() || !me().speech || live.get().voice?.deafened || line.userId === myId()) return;
-  const actor = actorOf(line.userId);
-  sayAloud({ text: speakable(line.text), who: actor ? speakerOf(actor) : agentSpeaker(line.userId) });
+  const { voice } = live.get();
+  if (line.userId === myId() || !canSpeak() || me().quietVoice || voice?.deafened || !inRoom('discord'))
+    return;
+  const text = speakable(line.text);
+  if (!text) return;
+  const mine = { id: line.id, heard: 0 } as NonNullable<typeof aloud>;
+  aloud = mine;
+  // No gap in which a microphone that takes turns would open for half a second.
+  holdFloor(!!voice?.lines.some(({ at }) => at > line.at));
+  mine.spoken = sayAloud({
+    text,
+    who: soundOf(line.userId),
+    onProgress: (chars) => void (mine.heard = chars),
+    onEnd: () => {
+      if (aloud !== mine) return;
+      aloud = null;
+      const now = clock.now();
+      endLine(line.id, now);
+      holdFloor(!!live.get().voice?.lines.some(({ at }) => at > now));
+    }
+  });
 }
 
 let timer: ReturnType<typeof setInterval> | undefined;
 function startLoop(): void {
   stopLoop();
   heard = new Set();
-  asked = 0;
+  asked = silences = 0;
   timer = setInterval(() => {
     const { voice } = live.get();
     if (!voice) return stopLoop();
     const now = clock.now();
-    for (const line of voice.lines)
+    // The voices were switched off, or a phone call has silenced them.
+    if (aloud && (me().quietVoice || !inRoom('discord'))) aloud = null;
+    // They are not done yet, whatever the clock says.
+    const slow = aloud && voice.lines.find(({ id }) => id === aloud?.id);
+    if (slow && slow.endsAt < now + 900) endLine(slow.id, now + 1500);
+    for (const line of live.get().voice?.lines ?? [])
       if (line.at <= now && !heard.has(line.id)) {
         heard.add(line.id);
         speakAloud(line);
       }
-    if (voice.call) return;
+    if (voice.call) {
+      const quiet = now - (voice.lines.at(-1)?.endsAt ?? now);
+      // Whoever types needs longer.
+      const most = (['on', 'waiting'].includes(earState.get().status) ? 9 : 40) * (silences + 1) * SECOND;
+      if (voice.call === 'connected' && !voice.thinking && !voice.problem && quiet > most && silences < 3)
+        if (inRoom('discord') && !earState.get().words && !document.hidden) {
+          silences++;
+          void think();
+        }
+      return;
+    }
     const inside = occupantsOf(voice.channelId, now);
     // Whoever is in the middle of a conversation stays a little longer.
     const talking = new Set(
@@ -246,7 +366,10 @@ function startLoop(): void {
     const next = [
       ...new Set([...voice.memberIds.filter((id) => talking.has(id) && id !== myId()), ...inside])
     ];
-    if (next.join() !== voice.memberIds.join()) change((v) => void (v.memberIds = next));
+    if (next.join() !== voice.memberIds.join()) {
+      change((v) => void (v.memberIds = next));
+      peopleIn('discord', others(next));
+    }
     const spokenLast = voice.lines.findLast(({ userId }) => userId === myId())?.at ?? voice.since;
     const quiet = now - (voice.lines.at(-1)?.endsAt ?? voice.since);
     // They keep talking while the player listens, with longer pauses the longer the player says nothing.
@@ -254,6 +377,9 @@ function startLoop(): void {
     if (
       next.length &&
       !voice.thinking &&
+      // The player has gone to the phone, or is in the middle of a sentence.
+      inRoom('discord') &&
+      !earState.get().words &&
       !voice.problem &&
       quiet > pause &&
       now - asked > 15 * SECOND &&
@@ -286,6 +412,7 @@ export function call(channel: Channel): void {
     };
   });
   schedule('discord.call', { channelId: channel.id }, { in: 45 * SECOND, key: 'discord:call' });
+  listenAndTalk();
   startLoop();
   const [callee] = othersIn(channel);
   if (!isAround(callee) || !brainAvailable('live')) {
@@ -303,7 +430,7 @@ export function call(channel: Channel): void {
     );
 }
 
-async function callTurn(state: VoiceState): Promise<void> {
+async function callTurn(state: VoiceState, wanted = (): boolean => true): Promise<void> {
   const channel = channelOf(state.channelId);
   const [callee] = channel ? othersIn(channel) : [];
   const actor = callee ? keepActor(callee) : undefined;
@@ -324,7 +451,9 @@ async function callTurn(state: VoiceState): Promise<void> {
         : `<said>\n${state.lines
             .slice(-14)
             .map(({ userId, text }) => `${userId === myId() ? 'player' : 'you'}: ${text}`)
-            .join('\n')}\n</said>`
+            .join(
+              '\n'
+            )}${silences ? '\n(nobody has said a word for a while, but the line is open)' : ''}\n</said>`
     ].join('\n'),
     schema: z.object({
       answers: z.boolean(),
@@ -333,9 +462,12 @@ async function callTurn(state: VoiceState): Promise<void> {
     })
   });
   const { voice } = live.get();
-  if (voice?.channelId !== channel.id || voice.since !== state.since) return;
+  if (voice?.channelId !== channel.id || voice.since !== state.since || !wanted()) return;
   if (ringing && !answers) return;
-  if (ringing) change((v) => void (v.call = 'connected'));
+  if (ringing) {
+    change((v) => void (v.call = 'connected'));
+    if (!voice.muted) openMicrophone('discord', true);
+  }
   say(
     channel.id,
     lines

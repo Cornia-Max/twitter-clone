@@ -50,11 +50,41 @@ export interface PowerOutage {
   cause: string;
 }
 
+/** A household bill that will have to be paid: printed already, or as high as the last one of its kind. */
+export interface ComingBill {
+  issuer: string;
+  kind: Bill['kind'];
+  dueAt: Ms;
+  amountCents: Cents;
+  /** In the money of the place: 'J$136,000.00'. */
+  price: string;
+  /** Taken from the player's account by itself. */
+  autopay: boolean;
+}
+/** What was not paid, and how far it has gone. */
+export interface Arrears {
+  billId: Id;
+  issuer: string;
+  kind: Bill['kind'];
+  price: string;
+  dueAt: Ms;
+  /** late: reminded; final: the last notice is out; cut: the line is dead or the locks are changed. */
+  stage: 'late' | 'final' | 'cut' | 'collections';
+  /** Of `final`: when it is cut. Of `cut`: since when. */
+  at?: Ms;
+}
+
 export interface LocalService {
   /** Without those that were replaced by a payment arrangement. */
   bills(): Bill[];
   /** `at`: the moment a scheduled payment was meant for. */
   pay(billId: Id, source: PaySource, at?: Ms): ChargeResult;
+  /** Everything the home and rented rooms will want to be paid for until then, by due date. */
+  coming(until: Ms): ComingBill[];
+  /** One per account: the oldest bill nobody has paid in time. */
+  arrears(): Arrears[];
+  /** Turns AutoPay on wherever it is off, and pays what is overdue. */
+  payByItself(source: PaySource): void;
   /** What is cut off right now at the player's home, for whatever reason. Without electricity the router is off too. */
   cutOff(): Bill['kind'][];
   outage(): PowerOutage | undefined;

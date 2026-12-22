@@ -310,7 +310,7 @@ def _forget_program():
         origin = getattr(module, '__file__', None) or getattr(getattr(module, '__spec__', None), 'origin', None)
         if origin is None:
             paths = list(getattr(module, '__path__', []) or [])
-            origin = paths[0] if paths else '/lib/'
+            origin = paths[0] if paths else 'built-in'  # Made by a library, like the empty corners of torch.
         if not str(PurePosixPath(origin)).startswith(libraries):
             del sys.modules[name]
     warnings.filters[:] = _baseline_warnings

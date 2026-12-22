@@ -107,7 +107,7 @@ export const DEFAULT_ME: Me = {
   theme: 'dark',
   density: 'cozy',
   showMembers: true,
-  speech: false,
+  quietVoice: false,
   developer: false,
   coldDms: []
 };

@@ -35,6 +35,15 @@ test('what was posted before a skip keeps its date, what is posted after it is a
   expect(posts[1].createdAt).toBe(START + 6 * MINUTE);
 });
 
+test('a front page of today is as old as it really is, also after a week was skipped', () => {
+  const list = [{ id: '1', at: START - 2 * HOUR }];
+  clock.advance(7 * DAY);
+  const [first] = worldDates('hackerNews', 'hackernews', list);
+  expect(clock.now() - first.at).toBe(2 * HOUR);
+  clock.advance(DAY);
+  expect(clock.now() - worldDates('hackerNews', 'hackernews', list)[0].at).toBe(2 * HOUR);
+});
+
 test('dates written as text move too, other words stay', () => {
   clock.advance(DAY);
   vi.setSystemTime(START + HOUR);

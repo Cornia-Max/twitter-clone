@@ -1,4 +1,5 @@
 import { basename, dirname, normalizePath } from '@/kernel/vfs';
+import type { DiskUse } from '../host/host';
 import { globToRegex } from '../lang/glob';
 import { FsError, reason } from '../host/errors';
 import { Fatal, options } from '../host/proc';
@@ -774,62 +775,109 @@ export const du: Program = async (p) => {
 };
 
 export const df: Program = async (p) => {
-  const { opts, rest } = options(p, 'haTilPkmx:t:', {
+  const { opts, all, rest } = options(p, 'haHTilPkmx:t:B:', {
     'human-readable': 'h',
+    si: 'H',
     'print-type': 'T',
     all: 'a',
     total: 'total',
-    inodes: 'i'
+    inodes: 'i',
+    local: 'l',
+    portability: 'P',
+    'type:': 't',
+    'exclude-type:': 'x',
+    'block-size:': 'B',
+    'output?': 'output',
+    sync: 'sync'
   });
-  let disks = await p.host.disks();
-  const where = rest.length ? p.path(rest[0]) : null;
-  if (where) {
-    if (!(await p.fs.exists(where))) throw new Fatal(`${rest[0]}: No such file or directory`);
-    disks = [
-      disks
-        .filter((d) => d.at === '/' || where === d.at || where.startsWith(`${d.at}/`))
-        .sort((a, b) => b.at.length - a.at.length)[0] ?? disks[0]
-    ];
-  } else if (p.host.kind !== 'phone') {
-    const gib = 1024 ** 3;
-    disks.push(
-      { device: 'tmpfs', type: 'tmpfs', at: '/dev', size: 64 * 1024 ** 2, used: 0 },
-      {
-        device: 'shm',
-        type: 'tmpfs',
-        at: '/dev/shm',
-        size: Math.max(64 * 1024 ** 2, (p.host.ramGb * gib) / 2),
-        used: 0
-      }
+  const gib = 1024 ** 3;
+  const known: DiskUse[] = await p.host.disks();
+  const half = Math.max(64 * 1024 ** 2, (p.host.ramGb * gib) / 2);
+  if (p.host.kind === 'owned')
+    known.push(
+      { device: 'tmpfs', type: 'tmpfs', at: '/run', size: (p.host.ramGb * gib) / 10, used: 1.4e6 },
+      { device: 'tmpfs', type: 'tmpfs', at: '/dev/shm', size: p.host.storage.memorySize(p.host.record.kernel?.['mount:/dev/shm']?.match(/size=([^,]+)/)?.[1] ?? '50%'), used: 0 },
+      { device: 'tmpfs', type: 'tmpfs', at: '/run/lock', size: 5 * 1024 ** 2, used: 0 }
     );
+  else if (p.host.kind !== 'phone')
+    known.push(
+      { device: 'tmpfs', type: 'tmpfs', at: '/dev', size: 64 * 1024 ** 2, used: 0 },
+      { device: 'shm', type: 'tmpfs', at: '/dev/shm', size: half, used: 0 }
+    );
+  let status = 0;
+  let disks = known.filter((d, i) => !known.slice(i + 1).some((o) => o.at === d.at));
+  if (rest.length) {
+    disks = [];
+    for (const name of rest) {
+      const path = p.path(name);
+      const block = p.host.kind === 'owned' ? p.host.storage.find(p.fs.real(path)) : undefined;
+      const mounted = block && known.find((d) => d.device === block.path);
+      if (mounted) {
+        disks.push(mounted);
+        continue;
+      }
+      if (!(await p.fs.exists(path))) {
+        p.err(`df: ${name}: No such file or directory\n`);
+        status = 1;
+        continue;
+      }
+      const real = p.fs.real(path);
+      const over = known
+        .filter((d) => d.at === '/' || real === d.at || real.startsWith(`${d.at}/`))
+        .sort((a, b) => b.at.length - a.at.length)[0];
+      disks.push(over ?? known[0]);
+    }
+    if (!disks.length) return status;
+  }
+  if (all.t) disks = disks.filter((d) => all.t.some((t) => t.split(',').includes(d.type)));
+  if (all.x) disks = disks.filter((d) => !all.x.some((t) => t.split(',').includes(d.type)));
+  if (!disks.length) throw new Fatal('no file systems processed');
+  const free = (d: DiskUse): number => Math.max(0, d.size - d.used - (d.reserved ?? 0));
+  if (opts.total) {
+    const add = (get: (d: DiskUse) => number): number => disks.reduce((n, d) => n + get(d), 0);
+    disks = [...disks, { device: 'total', type: '-', at: '-', size: add((d) => d.size), used: add((d) => d.used), reserved: add((d) => d.reserved ?? 0) }];
+  }
+  let unit = opts.m ? 1024 ** 2 : 1024;
+  let letter = '';
+  if (typeof opts.B === 'string') {
+    const m = /^(\d*)([KMGTP]?)(i?B)?$/i.exec(opts.B);
+    if (!m) throw new Fatal(`invalid --block-size argument '${opts.B}'`);
+    unit = Number(m[1] || 1) * (m[3] === 'B' ? 1000 : 1024) ** ' KMGTP'.indexOf(m[2].toUpperCase() || ' ');
+    if (!m[1]) letter = `${m[2].toUpperCase()}${m[3] ?? ''}`;
   }
   const size = (bytes: number): string =>
-    opts.h ? human(bytes) : opts.m ? String(Math.ceil(bytes / 1048576)) : String(Math.ceil(bytes / 1024));
-  const rows = disks.map((d) => [
-    d.device,
-    ...(opts.T ? [d.type] : []),
-    size(d.size),
-    d.used ? size(d.used) : '0',
-    size(Math.max(0, d.size - d.used)),
-    `${Math.min(100, Math.ceil((d.used / d.size) * 100))}%`,
-    d.at
-  ]);
-  const head = [
-    'Filesystem',
-    ...(opts.T ? ['Type'] : []),
-    opts.h ? 'Size' : opts.m ? '1M-blocks' : '1K-blocks',
-    'Used',
-    opts.h ? 'Avail' : 'Available',
-    'Use%',
-    'Mounted on'
-  ];
-  const shift = opts.T ? 1 : 0;
+    opts.h || opts.H ? (bytes ? human(bytes, opts.H ? 1000 : 1024) : '0') : `${Math.ceil(bytes / unit)}${letter}`;
+  const percent = (part: number, whole: number): string => (whole ? `${Math.min(100, Math.ceil((part / whole) * 100))}%` : '-');
+  const inodes = (d: DiskUse): number => (d.type === 'vfat' ? 0 : Math.floor(d.size / 16384));
+  const nodesUsed = (d: DiskUse): number => (d.type === 'vfat' ? 0 : d.at === '/' ? 214_000 : d.type === 'tmpfs' ? 1 : 3);
+  const block = opts.h || opts.H ? 'Size' : opts.P && unit === 1024 ? '1024-blocks' : `${unit === 1024 && !letter ? '1K' : unit === 1024 ** 2 && !letter ? '1M' : letter ? `1${letter}` : unit}-blocks`;
+  const fields: Record<string, [string, (d: DiskUse) => string]> = {
+    source: ['Filesystem', (d) => d.device],
+    fstype: ['Type', (d) => d.type],
+    itotal: ['Inodes', (d) => String(inodes(d))],
+    iused: ['IUsed', (d) => String(nodesUsed(d))],
+    iavail: ['IFree', (d) => String(inodes(d) - nodesUsed(d))],
+    ipcent: ['IUse%', (d) => percent(nodesUsed(d), inodes(d))],
+    size: [block, (d) => size(d.size)],
+    used: ['Used', (d) => size(d.used)],
+    avail: [opts.h || opts.H || opts.output ? 'Avail' : 'Available', (d) => size(free(d))],
+    pcent: [opts.P ? 'Capacity' : 'Use%', (d) => percent(d.used, d.used + free(d))],
+    file: ['File', (d) => rest[disks.indexOf(d)] ?? '-'],
+    target: ['Mounted on', (d) => d.at]
+  };
+  let names = opts.i ? ['source', 'itotal', 'iused', 'iavail', 'ipcent', 'target'] : ['source', ...(opts.T ? ['fstype'] : []), 'size', 'used', 'avail', 'pcent', 'target'];
+  if (typeof opts.output === 'string') {
+    names = opts.output.split(',');
+    const bad = names.find((n) => !fields[n]);
+    if (bad) throw new Fatal(`option --output: field '${bad}' unknown\nTry 'df --help' for more information.`);
+  } else if (opts.output) names = Object.keys(fields);
   p.out(
     table(
-      [head, ...rows],
-      [1, 2, 3, 4].map((i) => i + shift)
+      [names.map((n) => fields[n][0]), ...disks.map((d) => names.map((n) => fields[n][1](d)))],
+      names.flatMap((n, i) => (/^(source|fstype|target|file)$/.test(n) ? [] : [i]))
     )
   );
+  return status;
 };
 
 const MAGIC: [RegExp, string][] = [

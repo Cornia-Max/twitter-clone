@@ -106,7 +106,9 @@ export async function ambient(now: Ms): Promise<void> {
   life.set((s) => void (s.lastAmbientAt = now));
   try {
     await peopleKnown();
-    const count = xInFront() ? 8 : 5;
+    // Coming back after a while: the time in between was lived, not skipped.
+    const gap = lastAmbientAt ? now - lastAmbientAt : 5 * HOUR;
+    const count = gap > DAY / 2 ? 12 : xInFront() ? 8 : 5;
     const subjects = await currentSubjects();
     const timeline = lately(now);
     const cast = pickCast({
@@ -115,10 +117,8 @@ export async function ambient(now: Ms): Promise<void> {
       include: chaos.sample(Object.keys(relationsOf(myId()).following), 3),
       random: chaos
     }).filter((actor) => !actor.real);
-    // Coming back after a while: the last hours were lived, not skipped.
-    const gap = lastAmbientAt ? now - lastAmbientAt : 5 * HOUR;
     const [from, to] =
-      gap > 3 * every ? [now - Math.min(gap, 5 * HOUR), now + every * 0.5] : [now, now + every];
+      gap > 3 * every ? [now - Math.min(gap, 2 * DAY), now + every * 0.5] : [now, now + every];
     await write({
       system: AMBIENT_SYSTEM,
       task: 'x.ambient',
@@ -126,7 +126,8 @@ export async function ambient(now: Ms): Promise<void> {
       count,
       timeline,
       body: `<subjects>\n${subjects.map((s) => `- ${s}`).join('\n') || '- (a quiet day)'}\n</subjects>`,
-      times: (i, n) => from + ((i + chaos.next()) / n) * (to - from)
+      // Most of what one finds is from the last hours.
+      times: (i, n) => to - (1 - (i + chaos.next()) / n) ** (to - from > DAY / 2 ? 2.2 : 1) * (to - from)
     });
   } catch (error) {
     if (!(error instanceof BrainError)) throw error;

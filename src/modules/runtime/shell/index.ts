@@ -120,5 +120,7 @@ export function startShell(): Unsubscribe[] {
   provide('terminals', terminals);
   // Servers left running in tmux or with nohup outlive the page they were started from.
   const timer = setInterval(() => void import('./programs/serve').then((m) => m.tendDaemons()), 15_000);
-  return [watchMachines(), () => clearInterval(timer)];
+  // Timers, cron and services of the servers that are up.
+  const ticker = setInterval(() => void import('./host/schedule').then((m) => m.tickServers()), 5000);
+  return [watchMachines(), () => clearInterval(timer), () => clearInterval(ticker)];
 }

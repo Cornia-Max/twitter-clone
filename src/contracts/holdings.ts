@@ -41,6 +41,8 @@ export interface Holding {
   agreementId?: Id;
   /** Invented companies only; for real ones there are public facts. */
   business?: BusinessFacts;
+  /** The player was put in charge by the board and did not buy it. `since` is the first day in the chair. */
+  seat?: { title: string; since: Ms };
 }
 
 /** An attempt to buy a company or a part of it, from the first question to the closing or the last no. */

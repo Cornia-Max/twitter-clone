@@ -14,6 +14,12 @@ export const voiceSettings = createSlice('voice', () => ({
   told: false
 }));
 
+/** What it is called, when it is not English. */
+export function foreignLanguage(): string | undefined {
+  const tag = spokenLanguage();
+  return /^en\b/i.test(tag) ? undefined : LANGUAGES.find(([known]) => known === tag)?.[1];
+}
+
 /** The world speaks English, so that is what is listened for, in the player's own kind of it. */
 export function spokenLanguage(): string {
   const chosen = voiceSettings.get().language;

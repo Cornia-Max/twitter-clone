@@ -8,7 +8,24 @@ import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
-import { agentSpeaker, canSpeak, hush, say, speakable, speakerOf } from '@/world/voice';
+import {
+  agentSpeaker,
+  askForMicrophone,
+  canSpeak,
+  earState,
+  heardOf,
+  hush,
+  inRoom,
+  isAway,
+  joinRoom,
+  leaveRoom,
+  openMicrophone,
+  peopleIn,
+  say,
+  speakable,
+  speakerOf,
+  unlockVoices
+} from '@/world/voice';
 import {
   accountById,
   accountOfActor,
@@ -27,6 +44,7 @@ import { troubleText } from '../../engine/brain-trouble';
 import { poisson } from '../../engine/impact';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Speaker } from '@/world/voice';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -60,7 +78,9 @@ export const spaces = createSlice('x.spaces', () => ({
   /** The one the player is in. */
   joined: null as Id | null,
   /** Captions only. */
-  silent: false
+  silent: false,
+  /** On the stage, but with the microphone closed. */
+  muted: false
 }));
 
 export const spaceOf = (id: Id | null | undefined): Space | undefined =>
@@ -164,11 +184,40 @@ export function joinSpace(id: Id): void {
   if (spaces.get().joined === id) return;
   leaveSpace();
   spaces.set((s) => void (s.joined = id));
+  sitDown(id);
+}
+const soundOf = (by: Id): Speaker => {
+  const actor = getActor(accountById(by)?.actorId ?? by);
+  return actor ? speakerOf(actor) : agentSpeaker(by);
+};
+const voicesOf = ({ hostId, speakerIds }: Space): Speaker[] =>
+  [hostId, ...speakerIds].filter((by) => !isMine(by)).map(soundOf);
+/** The host and whoever was called up may talk. */
+export const onStage = (space: Space): boolean => isMine(space.hostId) || space.hand === 'up';
+
+/** Everybody gets a voice of their own, and the player is heard as soon as they are on the stage. */
+export function sitDown(id: Id): void {
+  const space = spaceOf(id);
+  if (!space) return;
+  joinRoom({
+    id: 'space',
+    people: voicesOf(space),
+    open: onStage(space) && !spaces.get().muted,
+    hear: { onSpeech: () => giveWay(id), onTurn: (text) => speak(id, text) }
+  });
+}
+/** X is closed: nobody listens to the player any more. They are back as soon as it is open again. */
+export const stepOut = (): void => leaveRoom('space');
+export function setMuted(on: boolean): void {
+  if (!on) askForMicrophone();
+  // Before the state changes: what was just being said still counts.
+  openMicrophone('space', !on);
+  spaces.set((s) => void (s.muted = on));
 }
 export function leaveSpace(): void {
   const space = spaceOf(spaces.get().joined);
   spaces.set((s) => void (s.joined = null));
-  hush();
+  leaveRoom('space');
   if (!space) return;
   cancelTask(`x.space.hand:${space.id}`);
   if (isMine(space.hostId)) return endSpace(space.id);
@@ -208,7 +257,12 @@ export function hostSpace(title: string): Space | string {
   spaces.set((s) => {
     s.byId[space.id] = space;
     s.joined = space.id;
+    s.muted = false;
   });
+  // The tap that starts it opens the loudspeaker and the microphone.
+  unlockVoices();
+  askForMicrophone();
+  sitDown(space.id);
   const guests = pickCast({
     text: name,
     count: Math.min(3, space.audience),
@@ -228,6 +282,8 @@ export function hostSpace(title: string): Space | string {
 export function raiseHand(id: Id): void {
   const space = spaceOf(id);
   if (!space || space.hand === 'asked' || space.hand === 'up') return;
+  unlockVoices();
+  askForMicrophone();
   edit(id, (s) => void (s.hand = 'asked'));
   schedule('x.space.hand', { spaceId: id }, { in: chaos.float(6, 30) * SECOND, key: `x.space.hand:${id}` });
 }
@@ -240,6 +296,7 @@ function answerHand(id: Id): void {
     s.hand = up ? 'up' : 'passed';
     if (up) s.speakerIds.push(me);
   });
+  if (up && !spaces.get().muted) openMicrophone('space', true);
 }
 
 /** The player says something: whoever had a sentence ready takes it up instead. */
@@ -249,10 +306,9 @@ export function speak(id: Id, text: string): void {
   const said = text.trim().slice(0, 500);
   if (!space || !me || !said || !isLive(space) || (space.hostId !== me && !space.speakerIds.includes(me)))
     return;
+  giveWay(id);
   const now = clock.now();
-  edit(id, (s) => {
-    s.lines = [...s.lines.filter(({ at }) => at <= now), { at: now, by: me, text: said }];
-  });
+  edit(id, (s) => void s.lines.push({ at: now, by: me, text: said }));
   for (const by of [space.hostId, ...space.speakerIds]) {
     const actor = !isMine(by) && getActor(accountById(by)?.actorId ?? by);
     if (actor) noteAbout(actor.id, null, 0.4, 1.5);
@@ -260,11 +316,62 @@ export function speak(id: Id, text: string): void {
   void keepTalking(id, true);
 }
 
+/** The line that is being said, and how much of it has been heard. */
+let aloud: { at: Ms; heard: number } | null = null;
+/** Counts how often the player took the floor: what others had thought out before that is stale. */
+let turns = 0;
+
+/** Everything after the line at `at` moves, so that the next one begins at `from`. */
+function next(id: Id, at: Ms, from: Ms): void {
+  edit(id, (s) => {
+    const first = s.lines.find((line) => line.at > at);
+    if (!first) return;
+    const shift = from - first.at;
+    for (const line of s.lines) if (line.at > at) line.at += shift;
+  });
+}
+/** Real voices are slower than the clock that lays the lines out: whoever is speaking is let finish. */
+export function waitForVoice(id: Id): void {
+  if (aloud && (!inRoom('space') || spaces.get().silent)) aloud = null;
+  if (!aloud) return;
+  const now = clock.now();
+  const { at } = aloud;
+  const coming = spaceOf(id)?.lines.find((line) => line.at > at);
+  if (coming && coming.at < now + 1500) next(id, at, now + 2500);
+}
 /** Reads a line out in the voice of its speaker. */
-export function sayAloud({ by, text }: SpaceLine): void {
-  if (!canSpeak() || isMine(by) || spaces.get().silent) return;
-  const actor = getActor(accountById(by)?.actorId ?? by);
-  say({ text: speakable(text), who: actor ? speakerOf(actor) : agentSpeaker(by) });
+export function sayAloud(id: Id, { by, text, at }: SpaceLine): void {
+  if (!canSpeak() || isMine(by) || spaces.get().silent || !inRoom('space')) return;
+  const space = spaceOf(id);
+  if (space) peopleIn('space', voicesOf(space));
+  const mine = { at, heard: 0 };
+  aloud = mine;
+  say({
+    text: speakable(text),
+    who: soundOf(by),
+    onProgress: (chars) => void (mine.heard = chars),
+    onEnd: () => {
+      if (aloud !== mine) return;
+      aloud = null;
+      next(id, at, clock.now() + 300);
+    }
+  });
+}
+/** The player begins to talk: whoever is speaking breaks off, and nobody goes on with what they had in mind. */
+function giveWay(id: Id): void {
+  const now = clock.now();
+  const cut = aloud;
+  aloud = null;
+  turns++;
+  if (inRoom('space')) hush();
+  edit(id, (s) => {
+    s.lines = s.lines
+      .filter(({ at }) => at <= now)
+      .map((line) => {
+        const said = cut?.at === line.at ? heardOf(line.text, cut.heard) : line.text;
+        return said.length < line.text.length ? { ...line, text: `${said} —`.trim() } : line;
+      });
+  });
 }
 export { hush };
 
@@ -276,6 +383,9 @@ export async function keepTalking(id: Id, answered = false): Promise<void> {
   if (!space || !isLive(space, now) || talking.has(id)) return;
   const last = space.lines.at(-1);
   if (last && last.at > now + 12 * SECOND) return;
+  // The player is in the middle of a sentence, or on the phone.
+  if (!answered && (earState.get().words || isAway('space'))) return;
+  const turn = turns;
   const speakers = [space.hostId, ...space.speakerIds].filter((by) => !isMine(by));
   const people = speakers
     .map((by) => personOf(accountById(by)?.actorId ?? by))
@@ -310,6 +420,7 @@ export async function keepTalking(id: Id, answered = false): Promise<void> {
       }),
       maxTokens: 1500
     });
+    if (turn !== turns) return;
     const start = Math.max(clock.now() + 400, last ? last.at + speakingTime(last.text) : 0);
     let at = start;
     edit(id, (s) => {

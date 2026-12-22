@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { whileSeen } from './rest';
 import type { Ms } from '@/contracts/common';
 
 /**
@@ -105,6 +106,11 @@ export const clock = {
     }
     return Math.min(world, now());
   },
+  /**
+   * As long ago in this world as it really is, whatever was skipped in between. For what shows the real world as it is
+   * this minute: a front page is not a week old because the player skipped a week.
+   */
+  sameAge: (moment: Ms): Ms => moment + clock.ahead(),
   /** By how much the world is ahead of the real date. */
   ahead: (): Ms => now() - Date.now(),
   history: (): Stretch[] => stretches,
@@ -161,7 +167,7 @@ export function useNow(everyMs: Ms = SECOND): Ms {
       plan();
     };
     plan();
-    const stop = clock.subscribe(tick);
+    const stop = whileSeen('clock', clock.subscribe, tick);
     return () => {
       stop();
       clearTimeout(timer);

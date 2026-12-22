@@ -6,6 +6,7 @@ import { formatNumber } from '../lang/printf';
 import { CLASSES } from '../lang/glob';
 import { padEnd, textWidth } from '../tty/width';
 import { parseSize } from './util';
+import type { Reader } from '../host/streams';
 import type { Program } from '../host/proc';
 
 export const cat: Program = async (p) => {
@@ -60,8 +61,8 @@ export const rev: Program = async (p) => {
 export const head: Program = async (p) => {
   const { opts, rest } = options(
     p,
-    'n:c:qv',
-    { 'lines:': 'n', 'bytes:': 'c', quiet: 'q', silent: 'q', verbose: 'v' },
+    'n:c:qvz',
+    { 'zero-terminated': 'z', 'lines:': 'n', 'bytes:': 'c', quiet: 'q', silent: 'q', verbose: 'v' },
     { numeric: 'n' }
   );
   const count = opts.n === undefined ? 10 : Number(opts.n);
@@ -89,8 +90,8 @@ export const head: Program = async (p) => {
     } else {
       let left = count;
       if (left > 0)
-        for await (const line of reader.lines()) {
-          p.line(line);
+        for await (const line of opts.z ? zeroLines(reader) : reader.lines()) {
+          p.out(line + (opts.z ? '\0' : '\n'));
           if (--left <= 0) break;
         }
     }
@@ -101,8 +102,9 @@ export const head: Program = async (p) => {
 export const tail: Program = async (p) => {
   const { opts, rest } = options(
     p,
-    'n:c:fFqvs:',
+    'n:c:fFqvs:z',
     {
+      'zero-terminated': 'z',
       'lines:': 'n',
       'bytes:': 'c',
       'follow?': 'f',
@@ -119,14 +121,15 @@ export const tail: Program = async (p) => {
       const c = String(opts.c);
       return c.startsWith('+') ? text.slice(Number(c) - 1) : text.slice(-parseSize(c));
     }
-    const ended = text.endsWith('\n');
-    const lines = (ended ? text.slice(0, -1) : text).split('\n');
+    const end = opts.z ? '\0' : '\n';
+    const ended = text.endsWith(end);
+    const lines = (ended ? text.slice(0, -1) : text).split(end);
     const kept = spec.startsWith('+')
       ? lines.slice(Math.max(0, Number(spec) - 1))
       : Number(spec) === 0
         ? []
         : lines.slice(-Math.abs(Number(spec)));
-    return kept.length ? kept.join('\n') + (ended ? '\n' : '') : '';
+    return kept.length ? kept.join(end) + (ended ? end : '') : '';
   };
   const headed = rest.length > 1 && !opts.q;
   let first = true;
@@ -204,7 +207,17 @@ export const wc: Program = async (p) => {
 /* ----------------------------------------------------- order and sets ---------------------------------------------- */
 
 export const sort: Program = async (p) => {
-  const { opts, all, rest } = options(p, 'nruk:t:hfbVgsMRzco:C', {
+  const { opts, all, rest } = options(p, 'nruk:t:hfbVgsMRzco:CdimS:T:', {
+    'zero-terminated': 'z',
+    'dictionary-order': 'd',
+    'ignore-leading-blanks': 'b',
+    'ignore-nonprinting': 'i',
+    'month-sort': 'M',
+    merge: 'm',
+    'buffer-size:': 'S',
+    'temporary-directory:': 'T',
+    'parallel:': 'parallel',
+    'batch-size:': 'batch',
     'numeric-sort': 'n',
     reverse: 'r',
     unique: 'u',
@@ -219,10 +232,11 @@ export const sort: Program = async (p) => {
     stable: 's',
     check: 'c'
   });
+  const end = opts.z ? '\0' : '\n';
   const lines: string[] = [];
   for await (const { reader } of p.inputs(rest)) {
     const text = await p.race(reader.text());
-    if (text) lines.push(...text.replace(/\n$/, '').split('\n'));
+    if (text) for (const line of (text.endsWith(end) ? text.slice(0, -1) : text).split(end)) lines.push(line);
   }
   const separator = typeof opts.t === 'string' ? unescapeAnsi(opts.t) : null;
   const keys = (all.k ?? []).map((spec) => {
@@ -241,6 +255,7 @@ export const sort: Program = async (p) => {
     separator === null ? (line.match(/\s*\S+/g) ?? []) : line.split(separator);
   const compare = (a: string, b: string, flags: string): number => {
     if (/b/.test(flags) || /[nhgM]/.test(flags)) [a, b] = [a.trimStart(), b.trimStart()];
+    if (/d/.test(flags)) [a, b] = [a.replace(/[^\w\s]|_/g, ''), b.replace(/[^\w\s]|_/g, '')];
     if (/f/.test(flags)) [a, b] = [a.toUpperCase(), b.toUpperCase()];
     if (/[ng]/.test(flags)) return (parseFloat(a) || 0) - (parseFloat(b) || 0);
     if (/h/.test(flags)) return humanValue(a) - humanValue(b);
@@ -273,7 +288,7 @@ export const sort: Program = async (p) => {
     ? shuffled(lines)
     : lines.sort((a, b) => total(a, b) || (opts.s || opts.u ? 0 : a < b ? -1 : a > b ? 1 : 0));
   if (opts.u) sorted = sorted.filter((l, i) => i === 0 || total(sorted[i - 1], l) !== 0);
-  const out = sorted.length ? `${sorted.join('\n')}\n` : '';
+  const out = sorted.length ? `${sorted.join(end)}${end}` : '';
   if (typeof opts.o === 'string') await p.fs.write(p.path(opts.o), out);
   else p.out(out);
 };
@@ -304,8 +319,17 @@ export const shuf: Program = async (p) => {
     p.line(line);
 };
 
+async function* zeroLines(reader: Reader): AsyncGenerator<string> {
+  const text = await reader.text();
+  if (text) yield* (text.endsWith('\0') ? text.slice(0, -1) : text).split('\0');
+}
+
 export const uniq: Program = async (p) => {
-  const { opts, rest } = options(p, 'cduif:s:w:', {
+  const { opts, rest } = options(p, 'cduif:s:w:zD', {
+    'zero-terminated': 'z',
+    'all-repeated?': 'D',
+    'skip-chars:': 's',
+    'check-chars:': 'w',
     count: 'c',
     repeated: 'd',
     unique: 'u',
@@ -322,13 +346,15 @@ export const uniq: Program = async (p) => {
   let current: string | null = null;
   let count = 0;
   const flush = (): void => {
-    if (current === null || (opts.d && count < 2) || (opts.u && count > 1)) return;
-    p.line(opts.c ? `${String(count).padStart(7)} ${current}` : current);
+    if (current === null || opts.D || (opts.d && count < 2) || (opts.u && count > 1)) return;
+    p.out(`${opts.c ? `${String(count).padStart(7)} ` : ''}${current}${opts.z ? '\0' : '\n'}`);
   };
   for await (const { reader } of p.inputs(rest.slice(0, 1)))
-    for await (const line of reader.lines()) {
-      if (current !== null && key(line) === key(current)) count++;
-      else {
+    for await (const line of opts.z ? zeroLines(reader) : reader.lines()) {
+      if (current !== null && key(line) === key(current)) {
+        count++;
+        if (opts.D) p.line(count === 2 ? `${current}\n${line}` : line);
+      } else {
         flush();
         current = line;
         count = 1;
@@ -379,7 +405,8 @@ function ranges(spec: string): { has: (n: number) => boolean; open: boolean } {
 }
 
 export const cut: Program = async (p) => {
-  const { opts, rest } = options(p, 'd:f:c:b:sn', {
+  const { opts, rest } = options(p, 'd:f:c:b:snz', {
+    'zero-terminated': 'z',
     'delimiter:': 'd',
     'fields:': 'f',
     'characters:': 'c',
@@ -400,13 +427,14 @@ export const cut: Program = async (p) => {
   const delimiter = typeof opts.d === 'string' ? opts.d : '\t';
   if ([...delimiter].length !== 1) throw new Fatal('the delimiter must be a single character');
   const joiner = typeof opts.out === 'string' ? opts.out : delimiter;
+  const put = (line: string): void => p.out(line + (opts.z ? '\0' : '\n'));
   for await (const { reader } of p.inputs(rest))
-    for await (const line of reader.lines()) {
-      if (!opts.f) p.line([...line].filter((_, i) => has(i + 1)).join(''));
+    for await (const line of opts.z ? zeroLines(reader) : reader.lines()) {
+      if (!opts.f) put([...line].filter((_, i) => has(i + 1)).join(''));
       else if (!line.includes(delimiter)) {
-        if (!opts.s) p.line(line);
+        if (!opts.s) put(line);
       } else
-        p.line(
+        put(
           line
             .split(delimiter)
             .filter((_, i) => has(i + 1))
@@ -714,7 +742,7 @@ export const yes: Program = async (p) => {
 const hex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
 const digestCommand =
-  (algorithm: 'SHA-1' | 'SHA-256' | 'SHA-512' | 'MD5'): Program =>
+  (algorithm: 'SHA-1' | 'SHA-256' | 'SHA-384' | 'SHA-512' | 'MD5'): Program =>
   async (p) => {
     const { opts, rest } = options(p, 'cbt', { check: 'c', status: 'status', tag: 'tag', quiet: 'quiet' });
     const digest = async (data: Uint8Array): Promise<string> =>
@@ -742,6 +770,7 @@ const digestCommand =
 export const md5sum = digestCommand('MD5');
 export const sha1sum = digestCommand('SHA-1');
 export const sha256sum = digestCommand('SHA-256');
+export const sha384sum = digestCommand('SHA-384');
 export const sha512sum = digestCommand('SHA-512');
 
 export function md5(data: Uint8Array): string {

@@ -21,6 +21,10 @@ export const newSlug = (length: number): string =>
 export const walletUrl = (slug: string): string => `https://wallet.google.com/share/${slug}`;
 export const walletsIn = (text: string): string[] => [...text.matchAll(WALLET)].map(([, slug]) => slug);
 
+/** Nothing but the link: the card says it all. */
+export const onlyWallet = (text: string): boolean =>
+  /^\s*(?:https?:\/\/)?wallet\.google\.com\/share\/\w+\s*$/.test(text);
+
 export function shareWallet(
   input: Pick<SharedWallet, 'accountIds' | 'owner' | 'withBalance' | 'askCents' | 'what'>
 ): SharedWallet {

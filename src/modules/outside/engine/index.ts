@@ -1,7 +1,7 @@
-import { clock } from '@/kernel/clock';
+import { clock, SECOND } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
-import { holdTime } from '@/kernel/time';
-import { around, arrive, takeAlong } from './arrivals';
+import { followSpeed, holdTime } from '@/kernel/time';
+import { around, arrive, callerHere, takeAlong } from './arrivals';
 import { startContact } from './contact';
 import { maybeSomething } from './encounters';
 import { settleHome } from './home';
@@ -10,7 +10,7 @@ import { streetsBetween } from './routes';
 import { enterVisit, settleScene, wakeScene } from './scene';
 import { currentPlace, outside } from './state';
 import { onArrival, settleTrip, startTrips, travelTime } from './trips';
-import { arrange, cancel, outcomes, settleVisits, visitAt, visits } from './visits';
+import { arrange, cancel, deadlineOf, outcomes, settleVisits, visitAt, visits } from './visits';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 
 /** Journeys first: somebody who arrived while nobody looked did not miss the appointment there. */
@@ -39,7 +39,12 @@ export function startOutside(): Unsubscribe[] {
         ...(trip && trip.arriveAt > clock.now() && { travellingTo: trip.to, arrivesAt: trip.arriveAt })
       };
     },
-    arrive,
+    arrive: (visit) => {
+      const here = arrive(visit);
+      // They wait as long as people really wait, not as long as a fast clock says.
+      followSpeed();
+      return here;
+    },
     takeAlong,
     around,
     travelTime,
@@ -59,6 +64,17 @@ export function startOutside(): Unsubscribe[] {
       if (!scene || scene.status === 'over') return null;
       return {
         why: scene.byVideo ? 'You are in a video call' : `You are with people at ${scene.place.name}`
+      };
+    }),
+    holdTime('door', () => {
+      const visit = callerHere();
+      const until = visit && deadlineOf(visit);
+      if (!visit || until === undefined || until < clock.now()) return null;
+      return {
+        why: visit.title,
+        until: until + SECOND,
+        offer: visit.place.kind === 'home' ? 'Do not open until they leave' : 'Ignore them until they leave',
+        open: { appId: 'outside', path: `/visit/${visit.id}` }
       };
     }),
     holdTime('trip', () => {

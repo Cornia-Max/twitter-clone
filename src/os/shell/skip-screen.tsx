@@ -1,8 +1,17 @@
 import { useEffect, useMemo, useRef } from 'react';
 import cn from 'clsx';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowDownLeft, ArrowUpRight, CalendarX2, ChevronRight, Package } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  CalendarX2,
+  ChevronRight,
+  DoorOpen,
+  Package,
+  TriangleAlert
+} from 'lucide-react';
 import { MINUTE } from '@/kernel/clock';
+import { restScreens } from '@/kernel/rest';
 import { unfinishedTasks } from '@/kernel/scheduler';
 import { closeSkip, skip, stopSkip } from '@/kernel/skip';
 import { notifications } from '@/world/comms';
@@ -69,7 +78,11 @@ function Arrival({ item }: { item: OsNotification }): React.JSX.Element {
   );
 }
 
+/** What this screen shows itself. */
+const SHOWN = [skip.name, notifications.name, os.name];
+
 function Running({ now }: { now: Skip }): React.JSX.Element {
+  useEffect(() => restScreens(SHOWN), []);
   const arrivals = useArrivals(now.from + 1, 4);
   const share = (now.at - now.from) / (now.to - now.from);
   const stopping = now.stage === 'stopping';
@@ -128,20 +141,31 @@ function Line({
   title,
   detail,
   end,
+  full,
   onClick
 }: {
   icon: React.ReactNode;
   title: string;
   detail?: string;
   end?: React.ReactNode;
+  /** Too important to be cut short. */
+  full?: boolean;
   onClick?: () => void;
 }): React.JSX.Element {
   const body = (
     <>
       <span className='grid w-9 shrink-0 place-items-center'>{icon}</span>
       <span className='min-w-0 flex-1'>
-        <span className='block truncate text-[15px] leading-5 font-medium'>{title}</span>
-        {detail && <span className='block truncate text-[13px] leading-[18px] opacity-80'>{detail}</span>}
+        <span className={cn('block text-[15px] leading-5 font-medium', full ? 'line-clamp-2' : 'truncate')}>
+          {title}
+        </span>
+        {detail && (
+          <span
+            className={cn('block text-[13px] leading-[18px] opacity-80', full ? 'line-clamp-3' : 'truncate')}
+          >
+            {detail}
+          </span>
+        )}
       </span>
       {end && <span className='shrink-0 text-[14px] font-medium tabular-nums'>{end}</span>}
       {onClick && <ChevronRight size={18} className='-mr-1 shrink-0 opacity-60' />}
@@ -206,8 +230,9 @@ function Over({ now }: { now: Skip }): React.JSX.Element {
   // Late answers still come in while the player is reading.
   const items = notifications.use((s) => s.items);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- read again whenever something else arrives
-  const { apps, money, deliveries, missed } = useMemo(() => recap(now.from, now.at), [now, items]);
-  const empty = !apps.length && !money && !deliveries.length && !missed.length;
+  const { trouble, apps, money, deliveries, missed } = useMemo(() => recap(now.from, now.at), [now, items]);
+  const { heldBy } = now;
+  const empty = !heldBy && !trouble.length && !apps.length && !money && !deliveries.length && !missed.length;
   // To the minute: between the tap and the start lie a few seconds.
   const later = Math.max(1, Math.round((now.at - now.from) / MINUTE)) * MINUTE;
   return (
@@ -216,7 +241,7 @@ function Over({ now }: { now: Skip }): React.JSX.Element {
         <BigTime at={now.at} small />
         <p className='mt-1.5 text-center text-[14px] opacity-80'>
           {duration(later, 'long')} later
-          {now.at < now.to && ', where you stopped'}
+          {now.at < now.to && (heldBy ? ', because you are needed' : ', where you stopped')}
         </p>
       </div>
       <div className='thin-scrollbar mt-6 min-h-0 w-full max-w-[440px] flex-1 overflow-y-auto'>
@@ -226,8 +251,33 @@ function Over({ now }: { now: Skip }): React.JSX.Element {
               A quiet time. Nothing that concerns you has happened.
             </p>
           )}
+          {heldBy && (
+            <Section title='Now'>
+              <Line
+                full
+                icon={<DoorOpen size={22} />}
+                title={heldBy.why}
+                detail={heldBy.open && 'Tap to go there'}
+                onClick={heldBy.open && (() => heldBy.open && go(heldBy.open.appId, heldBy.open.path))}
+              />
+            </Section>
+          )}
+          {trouble.length > 0 && (
+            <Section title='Needs you'>
+              {trouble.slice(0, 6).map((one) => (
+                <Line
+                  key={one.title + one.path}
+                  full
+                  icon={<TriangleAlert size={22} />}
+                  title={one.title}
+                  detail={one.detail}
+                  onClick={isInstalled(one.appId) ? () => go(one.appId, one.path) : undefined}
+                />
+              ))}
+            </Section>
+          )}
           {missed.length > 0 && (
-            <Section title='You were not there'>
+            <Section title='Missed'>
               {missed.slice(0, 6).map((one) => (
                 <Line
                   key={one.title + one.at}
@@ -255,7 +305,7 @@ function Over({ now }: { now: Skip }): React.JSX.Element {
           )}
           {apps.length > 0 && (
             <Section title='New for you'>
-              {apps.slice(0, 10).map(({ appId, count, newest }) => {
+              {apps.slice(0, 10).map(({ appId, count, newest, same }) => {
                 const app = getApp(appId);
                 return (
                   <Line
@@ -268,9 +318,15 @@ function Over({ now }: { now: Skip }): React.JSX.Element {
                         className='rounded-full!'
                       />
                     }
-                    title={count === 1 ? newest.title : `${app?.name ?? appId}: ${count} new`}
+                    title={
+                      count === 1
+                        ? newest.title
+                        : same
+                          ? `${newest.title}, ${count} times`
+                          : `${app?.name ?? appId}: ${count} new`
+                    }
                     detail={
-                      count === 1 || newest.body.startsWith(newest.title)
+                      count === 1 || same || newest.body.startsWith(newest.title)
                         ? newest.body
                         : [newest.title, newest.body].filter(Boolean).join(': ')
                     }

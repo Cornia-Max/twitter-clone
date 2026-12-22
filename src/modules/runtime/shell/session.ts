@@ -276,6 +276,7 @@ export function watchMachines(): () => void {
   return bus.on('machine.status', ({ machine: { id } }) => {
     const machine = allHosts().find((h) => h.machineId === id);
     if (!machine?.trouble) return;
+    machine.units.down();
     for (const job of [...machine.jobs]) job.kill(SIGNALS.KILL);
     if (machine.record.mux.length) void import('./programs/mux-server').then((m) => m.dropServers(machine));
     machine.update((r) => {

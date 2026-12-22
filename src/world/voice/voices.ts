@@ -30,6 +30,8 @@ const MEN =
 export const genderOfVoice = ({ name, voiceURI }: DeviceVoice): Speaker['gender'] | undefined => {
   // 'female' contains 'male', so it is asked first.
   const text = `${name} ${voiceURI.replace(/[._-]/g, ' ')}`;
+  // It does not say so, but it is.
+  if (/^google us english$/i.test(name)) return 'female';
   if (
     WOMEN.test(text) ||
     /#female|-x-(sfg|tpc|tpf|iob|iog|iol|gba|gbc|gbg|fis|ena|enc|aua|auc)\b/i.test(voiceURI)
@@ -62,6 +64,10 @@ function quality({ name, voiceURI, localService }: DeviceVoice): number {
   return localService ? 14 : 18;
 }
 
+/** Accents one takes for each other on a bad line. An Indian from Ohio is noticed at once, a Briton or Australian later. */
+const WESTERN = /^en-(US|CA|GB|AU|NZ|IE|SCOTLAND)$/;
+const kin = (a: string, b: string): boolean => WESTERN.test(a) && WESTERN.test(b);
+
 /** Language first, then the accent, then how human it is, then whether it is a man or a woman. */
 function fit(voice: DeviceVoice, who: Speaker, language: string): number {
   const accent = accentOf(voice);
@@ -70,7 +76,7 @@ function fit(voice: DeviceVoice, who: Speaker, language: string): number {
   const wanted = language === 'en' ? who.accents : [];
   const rank = wanted.indexOf(accent);
   // English of the wrong place is still better than a robot from the right one.
-  const near = wanted.length ? (rank < 0 ? 0 : 42 - rank * 11) : 20;
+  const near = !wanted.length ? 20 : rank >= 0 ? 42 - rank * 11 : kin(wanted[0], accent) ? 14 : -10;
   const gender = genderOfVoice(voice);
   const same = gender === who.gender ? 30 : gender ? -12 : 14;
   // A recording is one voice for all, and rather a flat one.
@@ -107,7 +113,8 @@ export function soundOf<V extends DeviceVoice>(
   const wobble = (key: string): number => (hash(`${key}:${who.seed}`) % 101) / 100 - 0.5;
   const gender = voice && genderOfVoice(voice);
   const age = who.age ?? 38;
-  let pitch = 1 + wobble('pitch') * 0.16;
+  // Where all of them share one voice they are told apart by how high it is.
+  let pitch = 1 + wobble('pitch') * (pool.length > 1 ? 0.16 : 0.26);
   // Without a man or a woman of that accent, the other one is moved as far as it still sounds human.
   if (gender === 'female' && who.gender === 'male') pitch -= 0.3;
   else if (gender === 'male' && who.gender === 'female') pitch += 0.32;

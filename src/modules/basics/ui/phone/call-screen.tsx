@@ -13,6 +13,7 @@ import {
   canListen,
   cutIn,
   earState,
+  heardOf,
   LANGUAGES,
   mouthState,
   retryEar,
@@ -33,14 +34,14 @@ import {
   setHoldMusic,
   setMuted,
   setSpeaker,
-  heardOf,
+  setTyping,
   typing
 } from '../../engine/calls/calls';
 import { talkTime } from '../../engine/calls/machine';
 import { callNow, calls } from '../../engine/calls/state';
 import { shownAt } from '../../engine/directory';
 import { prettyNumber } from '../../engine/numbers';
-import { choose, Face, Icon, IconBtn, More, TAP } from '../kit';
+import { Face, Icon, IconBtn, More, TAP } from '../kit';
 import { Keys } from './dial-pad';
 import type { Call } from '../../engine/calls/machine';
 import type { IconName } from '../kit';
@@ -390,7 +391,7 @@ function status(call: Call, now: number): string {
 }
 
 function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): React.JSX.Element {
-  const { speaking, thinking } = callNow.use();
+  const { speaking, thinking, typing: writing } = callNow.use();
   const { speaker, holdMusic } = calls.use();
   const { captions, interrupt, microphone } = voiceSettings.use();
   const { words, status: ear } = earState.use();
@@ -398,7 +399,7 @@ function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): 
   const now = useNow(SECOND / 2);
   const shown = shownAt(call.number);
   const [keypad, setKeypad] = useState(false);
-  const [writing, setWriting] = useState(!canListen() || !microphone);
+  const [languages, setLanguages] = useState(false);
   const live = call.phase === 'connected';
   const spoken = call.lines.filter(({ from }) => from !== 'screen' || call.lines.length < 4);
   // Without them only what the phone itself has to say is on the screen.
@@ -416,13 +417,8 @@ function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): 
     [call.muted ? 'mic_off_fill' : 'mic_off', 'Mute', call.muted, () => setMuted(!call.muted)],
     [speaker ? 'volume_up_fill' : 'volume_up', 'Speaker', speaker, () => setSpeaker(!speaker)]
   ];
-  const pickLanguage = async (): Promise<void> => {
-    const language = await choose({
-      title: 'What do you speak?',
-      options: LANGUAGES.map(([value, label]) => ({ value, label })),
-      value: spokenLanguage()
-    });
-    if (!language) return;
+  const pickLanguage = (language: string): void => {
+    setLanguages(false);
     voiceSettings.set((s) => void (s.language = language));
     if (microphone && ear === 'on') retryEar();
   };
@@ -544,12 +540,12 @@ function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): 
         <div className='mx-auto max-w-[30rem]'>
           {!keypad &&
             (talking && writing ? (
-              <Write call={call} onTalk={() => setWriting(false)} />
+              <Write call={call} />
             ) : (
               call.phase !== 'ended' &&
               call.stage !== 'queue' &&
               call.stage !== 'announcement' && (
-                <Talk call={call} talking={talking} onWrite={() => setWriting(true)} />
+                <Talk call={call} talking={talking} onWrite={() => setTyping(true)} />
               )
             ))}
           {keypad && (
@@ -609,7 +605,7 @@ function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): 
                 canListen() && {
                   label: 'Your language',
                   icon: <Icon name='language' />,
-                  onSelect: () => void pickLanguage()
+                  onSelect: () => setLanguages(true)
                 },
                 canListen() && {
                   label: 'Talk over them (headphones)',
@@ -649,6 +645,65 @@ function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): 
           >
             <Icon name='call_end_fill' size={34} />
           </button>
+        </div>
+      </div>
+      {languages && <Languages onPick={pickLanguage} onClose={() => setLanguages(false)} />}
+    </div>
+  );
+}
+
+/** Inside the call, because the call lies over every other dialog of the phone. */
+function Languages({
+  onPick,
+  onClose
+}: {
+  onPick: (language: string) => void;
+  onClose: () => void;
+}): React.JSX.Element {
+  const mine = spokenLanguage();
+  return (
+    <div
+      className='absolute inset-0 z-20 flex items-end justify-center bg-black/50'
+      onClick={onClose}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return;
+        event.stopPropagation();
+        onClose();
+      }}
+    >
+      <div
+        role='dialog'
+        aria-label='What do you speak?'
+        onClick={(event) => event.stopPropagation()}
+        className='flex max-h-[80%] w-full max-w-[34rem] flex-col rounded-t-[28px] bg-[#221A1F] pt-6 pb-8'
+      >
+        <h2 className='px-7 text-2xl'>What do you speak?</h2>
+        <p className='px-7 pt-1 pb-3 text-sm leading-5 text-white/70'>
+          Not everybody you call speaks it, too.
+        </p>
+        <div role='radiogroup' className='min-h-0 overflow-y-auto px-2'>
+          {LANGUAGES.map(([value, label]) => (
+            <button
+              key={value}
+              type='button'
+              role='radio'
+              autoFocus={value === mine}
+              aria-checked={value === mine}
+              onClick={() => onPick(value)}
+              className={cn('flex min-h-12 w-full items-center gap-4 rounded-2xl px-5 text-left', TAP)}
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  'grid size-5 place-items-center rounded-full border-2',
+                  value === mine ? 'border-[#FFB0D8]' : 'border-white/50'
+                )}
+              >
+                {value === mine && <span className='size-2.5 rounded-full bg-[#FFB0D8]' />}
+              </span>
+              {label}
+            </button>
+          ))}
         </div>
       </div>
     </div>
@@ -735,6 +790,11 @@ function Talk({
   else if (ear === 'asking') line = `Allow the microphone, then just talk. ${where}`;
   else if (!talking) line = explain ? `Just talk when they pick up. ${where}` : 'Just talk when they pick up';
   else if (ear === 'waiting') [line, icon, onTap] = ['Tap to interrupt', 'graphic_eq', cutIn];
+  else if (ear === 'off')
+    [line, icon] = [
+      call.stage === 'voicemail' ? 'Talk after the beep' : 'A recording is playing',
+      'graphic_eq'
+    ];
   else
     line =
       (!captions && words) ||
@@ -783,7 +843,7 @@ function Talk({
 }
 
 /** The same with the keyboard. */
-function Write({ call, onTalk }: { call: Call; onTalk: () => void }): React.JSX.Element {
+function Write({ call }: { call: Call }): React.JSX.Element {
   const [text, setText] = useState('');
   const { status: ear } = earState.use();
   const field = useRef<HTMLInputElement>(null);
@@ -803,6 +863,11 @@ function Write({ call, onTalk }: { call: Call; onTalk: () => void }): React.JSX.
       {deaf && (
         <p className='mb-2 px-2 text-[13px] leading-[17px] text-white/70'>
           This browser cannot understand speech, so type what you want to say. Chrome, Edge and Safari can.
+        </p>
+      )}
+      {!deaf && !off && (
+        <p className='mb-2 px-2 text-[13px] leading-[17px] text-white/70'>
+          The microphone is off while you type.
         </p>
       )}
       <div className='flex items-center gap-2'>
@@ -844,8 +909,8 @@ function Write({ call, onTalk }: { call: Call; onTalk: () => void }): React.JSX.
             aria-label='Talk'
             onClick={() => {
               unlockVoices();
-              if (ear !== 'on') retryEar();
-              onTalk();
+              setTyping(false);
+              if (!voiceSettings.get().microphone || ear !== 'off') retryEar();
             }}
             className={cn(ROUND, 'bg-[#432E3A] text-[#FFB0D8]', TAP)}
           >

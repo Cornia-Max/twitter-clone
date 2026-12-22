@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { compact } from '@/ui/format';
+import { mouthState, unlockVoices, useMicrophoneLine } from '@/world/voice';
 import { accountById, isMine, session, useMe, viewAccount } from '../../../engine';
 import {
   AvatarImage,
@@ -27,7 +28,9 @@ import {
   leaveSpace,
   listenersAt,
   hush,
+  onStage as mayTalk,
   raiseHand,
+  setMuted,
   spaces,
   speak,
   speakingTime,
@@ -71,7 +74,10 @@ export default function Spaces(): React.JSX.Element {
             <button
               key={space.id}
               type='button'
-              onClick={() => navigate(`${to.spaces}/${space.id}`)}
+              onClick={() => {
+                unlockVoices();
+                navigate(`${to.spaces}/${space.id}`);
+              }}
               className='rounded-2xl p-4 text-left text-white transition-opacity hover:opacity-95'
               style={{ background: PURPLE }}
             >
@@ -129,8 +135,8 @@ export default function Spaces(): React.JSX.Element {
             error={error}
           />
           <p className='text-[13px] text-(--x-dim)'>
-            Your followers can come in and speak. You talk by typing; what everybody says is captioned and
-            read aloud.
+            Your followers can come in and speak. Just talk: everybody hears you, and you hear them. What is
+            said is captioned, too.
           </p>
           <XButton type='submit' look='accent' size='lg' disabled={!title.trim()}>
             Start now
@@ -159,7 +165,9 @@ export function Room({ path }: MoreScreenProps): React.JSX.Element {
   const { toast, confirm } = useActions();
   const id = path.split('/')[3]?.split('?')[0] ?? '';
   const space = spaces.use((s) => ({ v: s.byId[id] })).v;
-  const silent = spaces.use((s) => s.silent);
+  const { silent, muted } = spaces.use((s) => ({ silent: s.silent, muted: s.muted }));
+  const microphone = useMicrophoneLine(muted);
+  const { blocked } = mouthState.use();
   const me = useMe();
   const now = useTime(500);
   const [text, setText] = useState('');
@@ -192,7 +200,7 @@ export function Room({ path }: MoreScreenProps): React.JSX.Element {
   const last = said.at(-1);
   const talkingNow = last && now < last.at + speakingTime(last.text) ? last.by : undefined;
   const hosting = isMine(space.hostId);
-  const onStage = hosting || space.hand === 'up';
+  const onStage = mayTalk(space);
   const leave = (): void => {
     const go = (): void => {
       leaveSpace();
@@ -283,7 +291,14 @@ export function Room({ path }: MoreScreenProps): React.JSX.Element {
             {line.text}
           </p>
         ))}
+        {onStage && microphone.words && (
+          <p className='mb-3 text-(--x-dim)'>
+            <b className='mr-1.5 text-(--x-text)'>{me?.name}</b>
+            {microphone.words}
+          </p>
+        )}
         {!said.length &&
+          !microphone.words &&
           (state.trouble ? (
             <p className='text-(--x-dim)'>{state.trouble}</p>
           ) : hosting ? (
@@ -298,6 +313,45 @@ export function Room({ path }: MoreScreenProps): React.JSX.Element {
         <div ref={end} />
       </div>
       <div className='shrink-0 border-t border-(--x-line) px-4 py-3'>
+        {!onStage && blocked && !silent && (
+          <button
+            type='button'
+            onClick={unlockVoices}
+            className='mb-2 min-h-11 w-full text-left text-[14px] font-bold text-[#7856ff]'
+          >
+            Tap to turn the sound on
+          </button>
+        )}
+        {onStage && (
+          <div className='mb-2 flex items-center gap-3 text-[14px] leading-[18px]'>
+            <button
+              type='button'
+              aria-label={muted ? 'Unmute' : 'Mute'}
+              aria-pressed={!muted}
+              onClick={() => setMuted(!muted)}
+              className={cn(
+                'relative grid size-11 shrink-0 place-items-center rounded-full border border-[#7856ff]',
+                muted ? 'text-[#7856ff]' : 'bg-[#7856ff] text-white'
+              )}
+            >
+              <Icon name='mic' />
+              {muted && <span aria-hidden className='absolute h-7 w-0.5 rotate-45 rounded-full bg-current' />}
+            </button>
+            {microphone.onTap ? (
+              <button
+                type='button'
+                onClick={microphone.onTap}
+                className='min-h-11 text-left font-bold text-[#7856ff]'
+              >
+                {microphone.text}
+              </button>
+            ) : (
+              <p role='status' className='text-(--x-dim)'>
+                {microphone.text}
+              </p>
+            )}
+          </div>
+        )}
         {onStage ? (
           <form
             className='flex items-center gap-2'
@@ -311,7 +365,7 @@ export function Room({ path }: MoreScreenProps): React.JSX.Element {
               value={text}
               onChange={(event) => setText(event.target.value)}
               aria-label='Say something'
-              placeholder='Say something'
+              placeholder='Or type it'
               maxLength={500}
               className='h-11 min-w-0 flex-1 rounded-full bg-(--x-field) px-4 outline-none placeholder:text-(--x-dim)'
             />
@@ -321,7 +375,7 @@ export function Room({ path }: MoreScreenProps): React.JSX.Element {
               disabled={!text.trim()}
               className='grid size-11 place-items-center rounded-full bg-[#7856ff] text-white disabled:opacity-50'
             >
-              <Icon name='mic' />
+              <Icon name='up' />
             </button>
           </form>
         ) : (

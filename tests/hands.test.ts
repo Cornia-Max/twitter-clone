@@ -322,11 +322,12 @@ describe('the work', () => {
     expect((await run('cat log.txt')).output).toBe('one\ntwo');
   });
   it('waits for an answer, and hears it', async () => {
-    lines.push({ from: 'player', text: 'do it', at: clock.now() - 1000 });
+    lines.push({ from: 'player', text: `do it with hf_${'Ab'.repeat(17)}`, at: clock.now() - 1000 });
     const job = startJob({ actorId: ann.id, goal: 'do it', place: { app: 'test', ref: 'c' } });
     json.mockResolvedValueOnce({ thinks: '', says: 'which repo?', files: [], does: [], then: 'wait' });
     runDueTasks(clock.now() + 9e9);
     await vi.waitFor(() => expect(hands.get().jobs[job.id].status).toBe('asking'), { timeout: 8000 });
+    expect(json.mock.calls[0][0].prompt).toContain('hf_…AbAb, which stands in the chat');
     lines.push({ from: 'player', text: 'stop, forget it', at: clock.now() + 5000 });
     json.mockResolvedValueOnce({ thinks: '', says: 'ok', files: [], does: [], then: 'drop' });
     nudge(job);

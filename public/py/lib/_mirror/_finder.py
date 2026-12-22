@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import time
 import zipfile
 
 import _mirror
@@ -105,6 +106,10 @@ class Gate(importlib.metadata.DistributionFinder):
         if dist and not _installed(dist) and not _asked_by_library():
             raise ModuleNotFoundError(f'No module named {name!r}', name=name)
         if name in _STACK:
+            # These take a while to import. The terminal keeps the last name to tell what it waits for.
+            import _mirror_js
+            _mirror_js.progress(f'Loading {name}')
+            _mirror_js.progress('')
             import _stack
             _stack.install()  # Its finder takes the place behind this one, so it sees this very import.
         return None
@@ -214,7 +219,7 @@ def load(names):
             url = _lock[name]['file']
             if '://' not in url:
                 url = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/' + url
-            _unpack(_mirror_js.downloadBlocking(url).to_bytes(), '/lib/python3.14/site-packages')
+            _unpack(_download(url), '/lib/python3.14/site-packages')
     _fetched.update(names)
     importlib.invalidate_caches()
 
@@ -259,6 +264,19 @@ def _fitting(info, specifiers):
     return str(max(found)) if found else None
 
 
+def _download(url):
+    """Mobile connections drop now and then. One lost file must not look like a library that is not installed."""
+    import _mirror_js
+    for wait in (0.5, 2, None):
+        try:
+            return _mirror_js.downloadBlocking(url).to_bytes()
+        except Exception as error:
+            # An answer such as 404 will be the same the next time.
+            if wait is None or re.search(r': 4\d\d$', str(error).strip()):
+                raise
+            time.sleep(wait)
+
+
 def _wheel(dist):
     """Installs a pure-Python wheel from PyPI. Compiled ones cannot run in a browser."""
     import _mirror_js
@@ -272,10 +290,10 @@ def _wheel(dist):
     _mirror_js.progress(f'Loading {dist}')
     try:
         path = f'{dist}/{version}/json' if version else f'{dist}/json'
-        info = json.loads(_mirror_js.downloadBlocking(f'https://pypi.org/pypi/{path}').to_bytes())
+        info = json.loads(_download(f'https://pypi.org/pypi/{path}'))
         older = '' if version else _fitting(info, _required.get(dist, ''))
         if older and older != info['info']['version']:
-            info = json.loads(_mirror_js.downloadBlocking(f'https://pypi.org/pypi/{dist}/{older}/json').to_bytes())
+            info = json.loads(_download(f'https://pypi.org/pypi/{dist}/{older}/json'))
         wheels = [f for f in info['urls'] if f['packagetype'] == 'bdist_wheel']
         fits = [f for f in wheels if re.search(r'-(py3|py2\.py3|py3\d*|cp3\d+)-none-any\.whl$', f['filename']) or
                 'cp314-pyemscripten_2026_0_wasm32' in f['filename']]
@@ -291,10 +309,11 @@ def _wheel(dist):
                 print(f'[mirrorworld] {dist} {version} contains compiled code and cannot be imported in the browser.',
                       file=sys.stderr)
             return False
-        _unpack(_mirror_js.downloadBlocking(fits[0]['url']).to_bytes(), SITE)
+        _unpack(_download(fits[0]['url']), SITE)
     except Exception as error:
         reason = 'pypi.org cannot be reached' if 'XMLHttpRequest' in str(error) else error
-        if not quiet:
+        # What is installed on the machine is there: the reason has to be told, whoever asked for it.
+        if not quiet or dist in _pip:
             print(f'[mirrorworld] {dist} {version} could not be loaded: {reason}', file=sys.stderr)
         return False
     finally:

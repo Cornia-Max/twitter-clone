@@ -65,6 +65,8 @@ export const callNow = createSlice(
     call: null as Call | null,
     /** The player went back to other apps; the call goes on. */
     minimized: false,
+    /** The player writes what they say. The microphone is closed meanwhile. */
+    typing: false,
     /** The other side is thinking about what to say. */
     thinking: false,
     /** The line being spoken, and how many of its characters have been heard. */

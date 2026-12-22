@@ -6,8 +6,14 @@ import type { Host } from '../shell/host/host';
  * ones are kept for the next program of the same machine, and no more than a handful live at once.
  */
 const IDLE_MS = 4 * 60_000;
+/** Safari does not tell how much memory there is, and an iPhone closes a page long before a computer would. */
+const handheld = (): boolean =>
+  /iPhone|iPad|Android|Mobile/.test(navigator.userAgent) ||
+  (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1);
 const memory =
-  typeof navigator === 'undefined' ? 8 : ((navigator as { deviceMemory?: number }).deviceMemory ?? 8);
+  typeof navigator === 'undefined'
+    ? 8
+    : ((navigator as { deviceMemory?: number }).deviceMemory ?? (handheld() ? 4 : 8));
 export const LIMIT = memory <= 4 ? 3 : 6;
 
 let spare: WorkerLink | null = null;
@@ -42,6 +48,8 @@ export async function take(host: Host, cwd: string, isWanted: () => boolean): Pr
       ready.updatePackages();
       return ready;
     }
+    // Work goes on elsewhere: what an earlier machine left loaded is worth less than its hundreds of megabytes.
+    for (const link of [...parked.keys()]) if (link.host !== host) retire(link);
     if (spare?.dead) spare = null;
     if (spare || count() < LIMIT || parked.size) break;
     await new Promise<void>((resolve) => queue.push(resolve));

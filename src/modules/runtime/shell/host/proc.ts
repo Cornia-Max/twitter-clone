@@ -42,7 +42,7 @@ export class Proc {
     readonly host: Host,
     readonly shell: Shell,
     readonly job: Job,
-    io: Streams,
+    readonly io: Streams,
     readonly env: Record<string, string>,
     readonly cwd: string
   ) {
@@ -176,7 +176,7 @@ export interface Options {
 
 /**
  * getopt_long. `short`: letters, those followed by ':' take a value. `long`: name to the letter (or key) it stands for;
- * a trailing ':' takes a value, '?' an optional one after '='.
+ * a trailing ':' takes a value, '?' an optional one after '='. In `short`, '::' marks an optional value.
  */
 export function options(
   p: Proc,
@@ -232,6 +232,11 @@ export function options(
       for (let k = 1; k < arg.length; k++) {
         const letter = arg[k];
         if (letter === ':' || !short.includes(letter)) throw usage(`invalid option -- '${letter}'`);
+        // 'n::' takes a value only when it is attached: -n20.
+        if (short.startsWith('::', short.indexOf(letter) + 1)) {
+          put(letter, arg.slice(k + 1) || true);
+          break;
+        }
         if (takes(letter)) {
           const value = arg.slice(k + 1) || args[++i];
           if (value === undefined) throw usage(`option requires an argument -- '${letter}'`);

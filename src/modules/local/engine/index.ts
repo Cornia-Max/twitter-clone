@@ -3,7 +3,7 @@ import { provide } from '@/kernel/services';
 import { contributeBrief } from '@/world/brief';
 import { player } from '@/world/player';
 import { grantPowers } from '@/world/powers';
-import { followLeases, pay, published } from './billing';
+import { arrears, coming, followLeases, pay, payByItself, published } from './billing';
 import { followCompany } from './civic';
 import { openDesks } from './desk';
 import { settleIn } from './dwelling';
@@ -40,6 +40,9 @@ export function startLocal(): Unsubscribe[] {
         .map(published)
         .sort((a, b) => b.issuedAt - a.issuedAt),
     pay,
+    coming: (until) => coming(until),
+    arrears: () => arrears(),
+    payByItself,
     cutOff,
     outage,
     premises: () => local.get().premises,

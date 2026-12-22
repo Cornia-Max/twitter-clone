@@ -986,8 +986,10 @@ export const chown: Program = async (p) => {
     group = found?.name ?? groupText;
   }
   let status = 0;
-  const change = async (path: string, shown: string): Promise<void> => {
-    const stat = await p.fs.stat(path, { follow: !opts.h });
+  const change = async (path: string, shown: string, inside = false): Promise<void> => {
+    // Below a directory the links themselves change hands, not what they point to.
+    const follow = !opts.h && !inside;
+    const stat = await p.fs.stat(path, { follow });
     if (!stat) {
       if (!opts.f) p.err(`${p.name}: cannot access '${shown}': No such file or directory\n`);
       status = 1;
@@ -999,11 +1001,11 @@ export const chown: Program = async (p) => {
       return;
     }
     const moved = (owner && owner !== stat.owner) || (group && group !== stat.group);
-    if (moved) await p.fs.note(path, { owner: owner ?? stat.owner, group: group ?? stat.group }, !opts.h);
+    if (moved) await p.fs.note(path, { owner: owner ?? stat.owner, group: group ?? stat.group }, follow);
     if (opts.v || (opts.c && moved))
       p.line(moved ? `changed ownership of '${shown}' from ${stat.owner}:${stat.group} to ${owner ?? ''}${group ? `:${group}` : ''}` : `ownership of '${shown}' retained as ${stat.owner}`);
     if (opts.R && stat.type === 'dir')
-      for (const child of await p.fs.list(path)) if (!/^\/(proc|sys|dev)$/.test(child.path)) await change(child.path, `${shown.replace(/\/$/, '')}/${child.name}`);
+      for (const child of await p.fs.list(path)) if (!/^\/(proc|sys|dev)$/.test(child.path)) await change(child.path, `${shown.replace(/\/$/, '')}/${child.name}`, true);
   };
   for (const name of rest) await change(p.path(name), name);
   return status;

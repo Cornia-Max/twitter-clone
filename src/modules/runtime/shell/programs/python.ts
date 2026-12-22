@@ -6,19 +6,57 @@ import { SIGNALS } from '../host/errors';
 import { listen } from '../host/network';
 import { Fatal, options } from '../host/proc';
 import { readline } from '../tty/readline';
-import { createVenv } from './packages';
+import { createVenv, venvOf } from './packages';
 import { serveDirectory } from './deploy';
 import { stamp } from './util';
 import type { Proc, Program } from '../host/proc';
 import type { PythonExecOptions, PythonOutput, PythonSession } from '@/contracts/runtime';
 
 const VERSION = '3.14.2';
+/** What a session says while its interpreter comes up. */
+const STARTING = 'Starting Python';
+
+/**
+ * Real Python says nothing while it imports, for a second or two. On a phone the same libraries take much longer, and a
+ * dark screen looks like a program that hangs: one line tells what is being waited for, until the program prints.
+ */
+class Waiting {
+  private loading = '';
+  private drawn = false;
+  private readonly timer?: ReturnType<typeof setInterval>;
+  private readonly off?: () => void;
+  constructor(
+    private readonly p: Proc,
+    session: PythonSession
+  ) {
+    if (!p.stdout.isTty || !p.stderr.isTty) return;
+    const started = performance.now();
+    this.loading = session.progress;
+    this.off = session.subscribe(() => {
+      if (session.progress || this.loading === STARTING) this.loading = session.progress;
+    });
+    this.timer = setInterval(() => {
+      const seconds = Math.round((performance.now() - started) / 1000);
+      if (seconds < 4 || !this.loading) return;
+      const line = `[mirrorworld] ${this.loading}, ${seconds} s`;
+      this.drawn = true;
+      p.stderr.write(`\r\x1b[K\x1b[2m${line.slice(0, p.cols - 1)}\x1b[0m`);
+    }, 1000);
+  }
+  over(): void {
+    clearInterval(this.timer);
+    this.off?.();
+    if (this.drawn) this.p.stderr.write('\r\x1b[K');
+    this.drawn = false;
+  }
+}
 
 /** One interpreter process: a session of the Python runtime wired to this program's streams. */
 class Interpreter {
   readonly session: PythonSession;
   private unlisten: (() => void)[] = [];
   private failure = '';
+  private waiting?: Waiting;
   /** IPython labels what a statement returns. */
   label = '';
   constructor(private readonly p: Proc) {
@@ -35,6 +73,7 @@ class Interpreter {
     const text = o.text ?? '';
     if (o.kind === 'error') this.failure = text;
     p.job.whenRunning(() => {
+      this.waiting?.over();
       if (o.kind === 'stdout') p.stdout.write(text);
       else if (o.kind === 'stderr') p.stderr.write(text);
       else if (o.kind === 'error') p.stderr.write(text.endsWith('\n') ? text : `${text}\n`);
@@ -52,10 +91,16 @@ class Interpreter {
       env: p.env,
       tty: p.stdout.isTty ? { cols: p.cols, rows: p.rows } : undefined,
       onOutput: this.output,
-      readLine: (prompt, o) => input.line(prompt, o),
+      readLine: (prompt, o) => {
+        this.waiting?.over();
+        return input.line(prompt, o);
+      },
       ...extra
     };
-    const { ok, error = '' } = await p.race(this.session.exec(code, opts));
+    this.waiting = new Waiting(p, this.session);
+    const { ok, error = '' } = await p
+      .race(this.session.exec(code, opts))
+      .finally(() => this.waiting?.over());
     if (ok) return 0;
     const exit = /^SystemExit(?::\s*(.*))?$/m.exec(error);
     if (exit) {
@@ -160,7 +205,7 @@ export const python: Program = async (p) => {
           2,
           false
         );
-      if (p.host.kind === 'owned' && !['python3-venv', 'python3.14-venv'].some((n) => p.host.hasPackage(n)))
+      if (p.host.kind === 'owned' && !Object.keys(p.host.record.packages).some((n) => /^python3(\.\d+)?-(venv|full)$/.test(n)) && !p.host.hasPackage('python3-venv'))
         throw new Fatal(
           `The virtual environment was not created successfully because ensurepip is not\navailable.  On Debian/Ubuntu systems, you need to install the python3-venv\npackage using the following command.\n\n    apt install python3.14-venv\n\nYou may need to use sudo with that command.  After installing the python3-venv\npackage, recreate your virtual environment.\n\nFailing command: ${p.path(dir)}/bin/python3`,
           1,
@@ -172,7 +217,10 @@ export const python: Program = async (p) => {
     if (name === 'http.server') return httpServer(p, args);
     const command = MODULES[name]?.(args);
     if (command) {
-      if (await p.shell.which(command[0], p.env.PATH)) return p.exec(command);
+      if (await p.shell.which(command[0], p.env.PATH)) {
+        const venv = await venvOf(p);
+        return p.exec(command, venv ? { env: { ...p.env, VIRTUAL_ENV: venv } } : {});
+      }
       throw new Fatal(`/usr/bin/python3: No module named ${name.split('.')[0]}`, 1, false);
     }
   }

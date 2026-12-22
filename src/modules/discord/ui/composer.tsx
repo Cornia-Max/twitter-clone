@@ -246,10 +246,13 @@ export function Composer({
       everybody: !!server
     });
     if (!url) return;
-    const draft = { text: url, attachments: [] };
+    // Words that were already typed belong to it.
+    const words = realNumberIn(text) ? '' : text.trim();
+    const draft = { text: words ? `${words}\n${url}` : url, attachments: [] };
     if (whyNotSend(channelOf(channel.id) ?? channel, draft))
       return setProblem('You do not have permission to send this here.');
     send(channel.id, draft);
+    if (words) setText('');
     onSent();
   };
 

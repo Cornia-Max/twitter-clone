@@ -1,7 +1,8 @@
 import { createSlice } from '@/kernel/slice';
-import { Hearing, isNod, patience, withoutEcho } from './hearing';
-import { hush, inTheAir, isSpeaking, mouthState } from './mouth';
+import { Hearing, isNod, ownWords, patience } from './hearing';
+import { heardSince, hush, isSpeaking, mouthState } from './mouth';
 import { spokenLanguage, voiceSettings } from './settings';
+import type { Echoes } from './hearing';
 
 /**
  * The player's side of every spoken conversation: the microphone stays open, a pause ends a sentence, nobody presses a
@@ -104,14 +105,18 @@ async function lookForHeadset(): Promise<void> {
       ({ kind, label }) =>
         kind !== 'videoinput' && /head(set|phone)|airpods|buds|bluetooth|hands-?free/i.test(label)
     );
-    if (headset !== earState.get().headset) earState.set((s) => void (s.headset = headset));
+    if (headset === earState.get().headset) return;
+    earState.set((s) => void (s.headset = headset));
+    echoes = 'unknown';
   } catch {
     // Not every browser tells.
   }
 }
 
 export interface EarHandlers {
-  /** The player has begun to say something that is not just a nod. */
+  /**
+   * The player has begun to say something that is not just a nod, or tapped to get a word in: then nothing may follow.
+   */
   onSpeech?: () => void;
   /** A short pause: they are probably done. What answers can already think about it. */
   onPause?: (text: string) => void;
@@ -120,6 +125,8 @@ export interface EarHandlers {
 }
 
 const PROBABLY = 340;
+/** An echo that has gone on for so long without another word is none. */
+const SETTLED = 600;
 let handlers: EarHandlers | null = null;
 let wanted = false;
 let running: Recognition | null = null;
@@ -128,6 +135,19 @@ let hearing = new Hearing();
 let talking = false;
 let last = '';
 let final = false;
+/** Words since when it is known what is the player's: whatever was said aloud after it may be in `hearing` as well. */
+let cleanAt = 0;
+/** What `hearing` holds, when the last word of it came, and what the others had said and for how long been quiet then. */
+let raw = '';
+let rawAt = 0;
+let rawAir = { said: '', quiet: 0 };
+let echoes: Echoes = 'unknown';
+/** That many of the player's words were only nods, and are done with. */
+let nodded = 0;
+/** How often an answer has been thought about already in this turn. */
+let guesses = 0;
+let settleTimer: ReturnType<typeof setTimeout> | undefined;
+let overTimer: ReturnType<typeof setTimeout> | undefined;
 /** When the current sentence counts as finished, unless more comes. */
 let dueAt = 0;
 let thinkTimer: ReturnType<typeof setTimeout> | undefined;
@@ -139,16 +159,30 @@ let startedAt = 0;
 let vain = 0;
 let granted = false;
 
-/** Opens the microphone. The first time it has to come from a tap, because the browser asks the player then. */
-export function openEar(next: EarHandlers): void {
+/**
+ * Opens the microphone. The first time it has to come from a tap, because the browser asks the player then. With
+ * `open` false it stays closed until `resumeEar`: the player is muted, or typing.
+ */
+export function openEar(next: EarHandlers, open = true): void {
   handlers = next;
-  wanted = true;
+  wanted = open;
   vain = 0;
-  reset();
+  // It may be running already, with words in it that somebody else has heard.
+  done();
   watchDevice();
-  if (!voiceSettings.get().microphone) return setStatus('off');
+  if (!open || !voiceSettings.get().microphone) return setStatus('off');
   void lookForHeadset();
   listen();
+}
+/**
+ * What the player has said and nobody has answered yet, for whoever is about to close the microphone. People hang up and
+ * mute the moment they are done, long before a pause has shown that they are.
+ */
+export function takeWords(): string {
+  if (!handlers || !wanted) return '';
+  const words = last || (isSpeaking() ? '' : own(true));
+  done();
+  return words;
 }
 /** Muted, on hold: the conversation goes on, the microphone does not. */
 export function pauseEar(): void {
@@ -161,6 +195,7 @@ export function resumeEar(): void {
   if (!handlers || wanted) return;
   wanted = true;
   vain = 0;
+  reset();
   listen();
 }
 export function closeEar(): void {
@@ -224,11 +259,18 @@ const hopeless = (): boolean => ['denied', 'missing', 'silent'].includes(earStat
 
 function reset(): void {
   hearing = new Hearing();
+  done();
+}
+/** Everything heard so far is dealt with. */
+function done(): void {
+  hearing.take();
   talking = false;
-  last = '';
+  last = raw = '';
   final = false;
-  clearTimeout(thinkTimer);
-  clearTimeout(turnTimer);
+  rawAir = { said: '', quiet: 0 };
+  nodded = guesses = 0;
+  cleanAt = Date.now();
+  for (const timer of [thinkTimer, turnTimer, settleTimer, overTimer]) clearTimeout(timer);
   setWords('');
 }
 
@@ -317,13 +359,32 @@ function watch(mine: Recognition): void {
   }, 45_000);
 }
 
-function heard(isFinal: boolean): void {
+/** What of the words heard so far comes from the player. */
+function own(settled = false): string {
+  const { text } = hearing;
+  // Once the player speaks the others fall silent, and only the end of what they said can still arrive.
+  const { said } = talking ? heardSince(cleanAt) : rawAir;
+  const { own: words, echo } = ownWords(text, { said, quiet: rawAir.quiet, echoes, settled });
+  if (echo) echoes = 'yes';
+  return nodded ? words.split(' ').slice(nodded).join(' ') : words;
+}
+
+function heard(isFinal: boolean, settled = false): void {
   if (!handlers) return;
-  // Only what can be echo is looked at for echo: the player may well repeat what they have just been told.
-  const air = talking && !isSpeaking() ? '' : inTheAir(isSpeaking() ? 1500 : 900);
-  const text = air ? withoutEcho(hearing.text, air) : hearing.text;
-  if (!text) return;
-  if (isSpeaking() && isNod(text)) return;
+  const { text: now } = hearing;
+  if (!now) return;
+  if (now !== raw) {
+    raw = now;
+    rawAt = Date.now();
+    if (!talking) rawAir = heardSince(cleanAt);
+  }
+  const text = own(settled);
+  const nod = !!text && !talking && isSpeaking() && isNod(text);
+  clearTimeout(settleTimer);
+  if (nod && settled) nodded += text.split(' ').length;
+  // An echo goes on and a nod does not. Whoever says "yes" into the last word of a question has answered it.
+  else if ((nod || !text) && !settled) settleTimer = setTimeout(() => heard(isFinal, true), SETTLED);
+  if (nod || !text) return;
   if (!talking) {
     talking = true;
     handlers.onSpeech?.();
@@ -341,17 +402,20 @@ function heard(isFinal: boolean): void {
   // Spelling that is put right afterwards is no new thought.
   if (sameWords && isFinal) return;
   clearTimeout(thinkTimer);
-  if (wait < 1000) thinkTimer = setTimeout(() => handlers?.onPause?.(last), Math.min(PROBABLY, wait));
+  // Whoever makes a pause after every word would otherwise be thought about after every word.
+  if (wait < 1000 && guesses < 2)
+    thinkTimer = setTimeout(
+      () => {
+        guesses++;
+        handlers?.onPause?.(last);
+      },
+      Math.min(guesses ? 600 : PROBABLY, wait)
+    );
 }
 
 function finishTurn(): void {
-  clearTimeout(thinkTimer);
   const text = last;
-  hearing.take();
-  talking = false;
-  last = '';
-  final = false;
-  setWords('');
+  done();
   if (text) handlers?.onTurn(text);
 }
 
@@ -366,10 +430,24 @@ mouthState.subscribe(({ speaking }, before) => {
     session('playback');
     return;
   }
-  // What came back through the loudspeaker is not the beginning of an answer.
-  if (!talking) hearing.take();
+  if (!talking) {
+    // A nod into the last words is an answer to them.
+    if (raw && Date.now() - rawAt < 1500 && isNod(own())) heard(final);
+    clearTimeout(overTimer);
+    overTimer = setTimeout(over, 1300);
+  }
   listen();
 });
+/** Nobody speaks, and what came back of it has arrived by now. */
+function over(): void {
+  if (talking || isSpeaking() || !handlers) return;
+  const wait = SETTLED + 50 - (Date.now() - rawAt);
+  if (raw && wait > 0) return void (overTimer = setTimeout(over, wait));
+  const { said } = heardSince(cleanAt);
+  if (!raw && earState.get().status === 'on' && startedAt < cleanAt && said.split(' ').length >= 8)
+    echoes = 'no';
+  done();
+}
 
 let watching = false;
 /** The screen was off or another app in front: the browser has ended it meanwhile. */

@@ -40,3 +40,10 @@ export const speakable = (text: string): string =>
     .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
+
+/** The part of a line that has been heard, in whole words. */
+export function heardOf(text: string, chars: number): string {
+  if (chars >= text.length) return text;
+  const end = text.slice(chars).search(/\s/);
+  return end < 0 ? text : text.slice(0, chars + end).trimEnd();
+}

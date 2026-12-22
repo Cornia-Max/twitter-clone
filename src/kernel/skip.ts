@@ -1,9 +1,10 @@
 import { bus } from './bus';
 import { clock, DAY, HOUR, SECOND } from './clock';
-import { nextTaskAt, runDueTasks, unfinishedTasks } from './scheduler';
+import { nextTaskAt, runDueTasks, spaceTries, unfinishedTasks } from './scheduler';
 import { createSlice } from './slice';
-import { heldBy, moveByHand, skipping } from './time';
+import { followSpeed, heldBy, holdTime, moveByHand, skipping } from './time';
 import { flush, runtimeState, settle, world } from './world';
+import type { Hold } from './time';
 import type { Ms } from '@/contracts/common';
 
 declare module './bus' {
@@ -23,13 +24,22 @@ export interface Skip {
   stage: 'running' | 'stopping' | 'over';
   /** Somebody is thinking about what they do; the clock waits for them. */
   waiting: boolean;
+  /** Why it went no further: somebody is at the door. */
+  heldBy?: Hold;
 }
 export const skip = createSlice('skip', () => ({ now: null as Skip | null }), { persist: false });
 
 /** Asks the skip to stop at the moment the world has reached. */
 export const stopSkip = (): void =>
   skip.set((s) => void (s.now?.stage === 'running' && (s.now.stage = 'stopping')));
-export const closeSkip = (): void => skip.set((s) => void (s.now?.stage === 'over' && (s.now = null)));
+export function closeSkip(): void {
+  if (skip.get().now?.stage !== 'over') return;
+  skip.set((s) => void (s.now = null));
+  followSpeed();
+}
+holdTime('recap', () =>
+  skip.get().now ? { why: 'You are reading what has happened', maySkip: true } : null
+);
 
 export const LONGEST_SKIP: Ms = 366 * DAY;
 
@@ -42,7 +52,7 @@ const grainOf = (span: Ms): Ms => Math.max(SECOND, span / 1500);
 const SHOW_FOR: Ms = 1800;
 const SMOOTH = 60;
 /** How long the clock stands still for people who are thinking: per moment, altogether, and at the end. */
-const PATIENCE = { moment: 6 * SECOND, all: 30 * SECOND, end: 12 * SECOND };
+const PATIENCE = { moment: 6 * SECOND, all: 20 * SECOND, end: 8 * SECOND };
 const SAVE_EVERY: Ms = 2 * SECOND;
 
 const pause = (ms: Ms): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -79,8 +89,9 @@ async function live(patience: Ms): Promise<Ms> {
 export async function skipTo(target: Ms, { evenIfHeld = false } = {}): Promise<boolean> {
   const from = clock.now();
   const to = Math.min(target, from + LONGEST_SKIP);
-  if (skipping() || to <= from || runtimeState.get().phase !== 'running' || (!evenIfHeld && heldBy()))
-    return false;
+  // Sitting through one thing does not mean sitting through the next.
+  const accepted = evenIfHeld ? heldBy()?.why : undefined;
+  if (skipping() || to <= from || runtimeState.get().phase !== 'running' || heldBy(accepted)) return false;
 
   skip.set((s) => void (s.now = { from, to, at: from, stage: 'running', waiting: false }));
   moveByHand(true);
@@ -91,7 +102,9 @@ export async function skipTo(target: Ms, { evenIfHeld = false } = {}): Promise<b
   let settledAt = Math.min(world.get().lastTickAt || from, from);
   let patience = PATIENCE.all;
   let savedAt = began;
+  let stoppedBy: Hold | null = null;
   try {
+    spaceTries(span / 200);
     bus.emit('world.skipping', { from, to });
     patience -= await live(PATIENCE.moment);
     while (goesOn() && clock.now() < to) {
@@ -112,15 +125,17 @@ export async function skipTo(target: Ms, { evenIfHeld = false } = {}): Promise<b
         await flush();
         savedAt = performance.now();
       }
-      // Something on the way needs the player: somebody rang and was picked up, a journey began.
-      if (!evenIfHeld && heldBy()) break;
+      // Something on the way needs the player: somebody is at the door, a journey began.
+      stoppedBy = heldBy(accepted);
+      if (stoppedBy) break;
     }
     // Stopped between two rounds: rent and power up to here.
     if (runtimeState.get().phase === 'running' && settledAt < clock.now())
       await settle(settledAt, clock.now(), { quietly: true });
-    await live(PATIENCE.end);
-    if (goesOn()) await letThemThink(PATIENCE.end);
+    const waited = await live(PATIENCE.end);
+    if (goesOn() && !stoppedBy) await letThemThink(PATIENCE.end - waited);
   } finally {
+    spaceTries(0);
     const at = clock.now();
     if (runtimeState.get().phase === 'running') {
       moveByHand(false);
@@ -129,7 +144,18 @@ export async function skipTo(target: Ms, { evenIfHeld = false } = {}): Promise<b
       bus.emit('world.caughtUp', { from, to: at });
       void flush();
     }
-    skip.set((s) => void (s.now = { from, to, at, stage: 'over', waiting: false }));
+    stoppedBy ??= at < to ? heldBy(accepted) : null;
+    skip.set(
+      (s) =>
+        void (s.now = {
+          from,
+          to,
+          at,
+          stage: 'over',
+          waiting: false,
+          ...(stoppedBy && { heldBy: stoppedBy })
+        })
+    );
   }
   return true;
 }

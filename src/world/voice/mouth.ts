@@ -1,6 +1,7 @@
 import { createSlice } from '@/kernel/slice';
 import { clamp } from '@/kernel/rng';
 import { spokenLanguage } from './settings';
+import { languageOf } from './language';
 import { soundOf } from './voices';
 import type { Ms } from '@/contracts/common';
 import type { Speaker } from './who';
@@ -61,9 +62,11 @@ if (typeof window !== 'undefined') loadVoices();
 
 /** Those who are in a room together, so that no two of them sound the same. */
 let room = new Map<string, string>();
-export function enterRoom(people: Speaker[] = []): void {
-  room = new Map();
+export function enterRoom(people: Speaker[] = [], stay = false): void {
+  const before = stay ? room : new Map<string, string>();
+  room = new Map(people.flatMap(({ seed }) => (before.has(seed) ? [[seed, before.get(seed)!]] : [])));
   for (const who of people) {
+    if (room.has(who.seed)) continue;
     const { voice } = soundOf(who, voices, { taken: [...room.values()] });
     if (voice) room.set(who.seed, voice.voiceURI);
   }
@@ -85,13 +88,14 @@ interface Job extends Saying {
   begun?: number;
   heard: number;
   over: boolean;
+  air?: (typeof air)[number];
   utterance?: SpeechSynthesisUtterance;
   timers: ReturnType<typeof setTimeout>[];
 }
 const queue: Job[] = [];
 let current: Job | undefined;
-/** Words that were in the air lately: the microphone may hear them again. */
-let air: { text: string; until: number }[] = [];
+/** What was audible lately, and how much of it: the microphone may hear it again. */
+let air: { text: string; chars: number; until: number }[] = [];
 /** A voice that never began. After two of them in a row nobody waits for a third. */
 let mute = 0;
 
@@ -103,12 +107,15 @@ export function holdFloor(on: boolean): void {
   floor = on;
   if (!on && !current) next();
 }
-/** What has been audible during the last moments, for whoever has to tell it from the player's own words. */
-export const inTheAir = (within: Ms = 1500): string =>
-  air
-    .filter(({ until }) => until > Date.now() - within)
-    .map(({ text }) => text)
-    .join(' ');
+/** What has been audible since `from`, up to this word, for whoever has to tell it from the player's own words. */
+export function heardSince(from: number): { said: string; quiet: Ms } {
+  const mine = air.filter(({ until, chars }) => until >= from && chars > 0);
+  const last = mine.at(-1);
+  return {
+    said: mine.map(({ text, chars }) => text.slice(0, chars)).join(' '),
+    quiet: !last || last.until === Infinity ? 0 : Date.now() - last.until
+  };
+}
 
 export function say(saying: Saying): Spoken {
   const job: Job = { ...saying, text: saying.text.trim(), heard: 0, over: false, timers: [] };
@@ -139,16 +146,14 @@ export function hush(): void {
 
 function finish(job: Job): void {
   job.over = true;
+  if (job.air) job.air.until = Date.now();
   for (const timer of job.timers) clearTimeout(timer);
 }
 function drop(job: Job): void {
   finish(job);
   const at = queue.indexOf(job);
   if (at >= 0) queue.splice(at, 1);
-  if (current === job) {
-    note(job);
-    current = undefined;
-  }
+  if (current === job) current = undefined;
 }
 let cancelledAt = 0;
 function silence(): void {
@@ -158,8 +163,11 @@ function silence(): void {
   s.cancel();
 }
 
-function note(job: Job): void {
-  air = [...air.filter(({ until }) => until > Date.now() - 8000), { text: job.text, until: Date.now() }];
+/** How many characters of it have been heard by now. */
+function progress(job: Job, chars: number): void {
+  job.heard = chars;
+  if (job.air) job.air.chars = chars;
+  job.onProgress?.(chars);
 }
 
 function next(): void {
@@ -169,8 +177,6 @@ function next(): void {
     return;
   }
   current = job;
-  // While it is being said, all of it may come back through the microphone.
-  air = [...air.slice(-6), { text: job.text, until: Date.now() + 60_000 }];
   if (!mouthState.get().speaking) mouthState.set((s) => void (s.speaking = true));
   const s = synth();
   if (!job.text || job.silent || !s || mute > 1) return pretend(job);
@@ -182,12 +188,9 @@ function next(): void {
 
 function done(job: Job): void {
   if (job.over) return;
-  job.heard = job.text.length;
-  job.onProgress?.(job.heard);
+  progress(job, job.text.length);
   finish(job);
   if (current === job) current = undefined;
-  air = air.filter(({ text, until }) => text !== job.text || until < Date.now());
-  note(job);
   // The next sentence goes out before anybody learns that this one has ended, so that there is no gap between them.
   const more = queue.length > 0;
   if (more) next();
@@ -201,10 +204,7 @@ function follow(job: Job, ms: Ms): void {
     if (job.over || job.begun === undefined) return;
     const share = clamp((Date.now() - job.begun) / ms, 0, 1);
     const chars = Math.floor(share * job.text.length);
-    if (chars > job.heard) {
-      job.heard = chars;
-      job.onProgress?.(chars);
-    }
+    if (chars > job.heard) progress(job, chars);
     job.timers.push(setTimeout(tick, 90));
   };
   tick();
@@ -226,10 +226,9 @@ function pretend(job: Job): void {
 
 function aloud(job: Job, s: SpeechSynthesis): void {
   if (!voices.length) refresh();
-  const language = spokenLanguage().split('-')[0].toLowerCase();
-  // Somebody who is answered in Spanish answers in Spanish.
+  const language = languageOf(job.text, spokenLanguage().split('-')[0].toLowerCase());
   const own = room.get(job.who.seed);
-  const mine = own ? voices.filter(({ voiceURI }) => voiceURI === own) : [];
+  const mine = voices.filter((v) => v.voiceURI === own && v.lang.toLowerCase().startsWith(language));
   const sound = soundOf(job.who, mine.length ? mine : voices, {
     language: voices.some(({ lang }) => lang.toLowerCase().startsWith(language)) ? language : 'en'
   });
@@ -239,7 +238,8 @@ function aloud(job: Job, s: SpeechSynthesis): void {
   if (sound.voice) {
     words.voice = sound.voice;
     words.lang = sound.voice.lang;
-  } else words.lang = job.who.accents[0]?.replace(/-SCOTLAND$/, '-GB') ?? 'en-US';
+  } else
+    words.lang = language !== 'en' ? language : (job.who.accents[0]?.replace(/-SCOTLAND$/, '-GB') ?? 'en-US');
   words.pitch = sound.pitch;
   words.rate = sound.rate;
   words.volume = clamp(job.volume ?? 1, 0.05, 1);
@@ -250,6 +250,8 @@ function aloud(job: Job, s: SpeechSynthesis): void {
     if (job.over || job.begun !== undefined) return;
     mute = 0;
     if (mouthState.get().blocked) mouthState.set((state) => void (state.blocked = false));
+    job.air = { text: job.text, chars: 0, until: Infinity };
+    air = [...air.slice(-30), job.air];
     begin(job);
     follow(job, expected);
     // Some never say that they are done.
@@ -270,9 +272,7 @@ function aloud(job: Job, s: SpeechSynthesis): void {
     started();
     const end = job.text.slice(charIndex).search(/\s/);
     const chars = end < 0 ? job.text.length : charIndex + end;
-    if (chars <= job.heard) return;
-    job.heard = chars;
-    job.onProgress?.(chars);
+    if (chars > job.heard) progress(job, chars);
   };
   words.onend = () => {
     if (job.begun !== undefined && job.text.length > 25) {

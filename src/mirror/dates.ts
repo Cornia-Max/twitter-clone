@@ -33,22 +33,22 @@ function moved(value: unknown): unknown {
   );
 }
 
+const later = <T extends { at: number }>(list: T[]): T[] =>
+  list.map((one) => ({ ...one, at: clock.sameAge(one.at) }));
+
 /** Prices of one trading day belong together: they are moved as a whole, or a skip would tear a hole into the chart. */
 function chart(data: { bars: { at: number }[] } & object): unknown {
-  const ahead = clock.ahead();
-  const later = <T extends { at: number }>(list: T[]): T[] =>
-    list.map((one) => ({ ...one, at: one.at + ahead }));
   return { ...(moved(data) as object), bars: later(data.bars) };
 }
 
 export function worldDates<T>(kind: Kind, path: string, data: T): T {
   if (!data || typeof data !== 'object' || !clock.history().length) return data;
   if (kind === 'weather' && 'hourly' in data) return weatherHere(data as unknown as WeatherNow) as T;
-  if (!seen.has(data)) {
-    const oneDay =
-      path === 'quotes/history' && 'range' in data && (data.range === '1D' || data.range === '1W');
-    seen.set(data, oneDay ? chart(data as never) : moved(data));
-  }
+  // The front page of Hacker News is what is on it right now, and everything there is as old as it really is.
+  if (kind === 'hackerNews' && Array.isArray(data)) return later(data) as T;
+  if (path === 'quotes/history' && 'range' in data && (data.range === '1D' || data.range === '1W'))
+    return chart(data as never) as T;
+  if (!seen.has(data)) seen.set(data, moved(data));
   return seen.get(data) as T;
 }
 

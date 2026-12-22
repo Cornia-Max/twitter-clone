@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { heardOf, menuChoice } from './calls';
+import { heardOf } from '@/world/voice';
+import { menuChoice } from './calls';
 
 const MENU = ['card and account questions', 'payments and transfers', 'loans and mortgages'].map((label) => ({
   label

@@ -5,7 +5,7 @@ import { inHomeTime, worldBrief } from '../brief';
 import { activeEmployees } from '../company';
 import { recall } from '../journal';
 import { playerName } from '../player';
-import { rightsOf } from './doors';
+import { rightsOf, strangeKeys } from './doors';
 import { jobsOf } from './jobs';
 import { roomOf } from './rooms';
 import type { TranscriptLine } from '@/contracts/actors';
@@ -152,6 +152,15 @@ export function brief(worker: Worker, tools: Tool[]): string {
     .filter((other) => other.id !== job.id && other.did.length)
     .slice(0, 3)
     .map(({ did, startedAt }) => `- ${day(startedAt)}: ${did.map(oneLine).join('; ')}`);
+  // Such a token never gets onto their machine, so what they would see with it is told here.
+  const refused = [
+    ...new Map(
+      (room ? lines : []).flatMap(({ text }) => strangeKeys(text)).map((key) => [key.shown, key.service])
+    )
+  ].map(
+    ([shown, service]) =>
+      `${shown}, which stands in the chat, is on this machine and was tried just now: ${service} answers 401 "Invalid username or password" to it. It opens nothing, so whatever needs a key fails, and only the player can send another one.`
+  );
   const insider = activeEmployees().some(({ actorId }) => actorId === actor.id);
   return [
     worldBrief({ insider, news: 2 }),
@@ -162,8 +171,8 @@ export function brief(worker: Worker, tools: Tool[]): string {
     `<machine>\nTheir own computer. Folder: ${desk.cwd}\n${
       rights.length
         ? `What they were given or may do, beyond what everybody can:\n${rights.map((right) => `- ${oneLine(right)}`).join('\n')}`
-        : 'They hold no key and no special rights anywhere: only what is public is open to them.'
-    }\n</machine>`,
+        : 'They hold no key that opens anything and no special rights anywhere: only what is public is open to them.'
+    }${refused.length ? `\n${refused.join('\n')}` : ''}\n</machine>`,
     `<tools>\n${tools.map(({ name, what, input }) => `${name}: ${what} Fields: ${fieldsOf(input) || 'none'}`).join('\n')}\n</tools>`,
     room
       ? `<chat>\nThe player and they talk here: ${room.where?.({ actorId: actor.id, ref: job.place!.ref }) ?? job.place!.app}. What was said last:\n${conversation(lines, actor.name)}\n</chat>`

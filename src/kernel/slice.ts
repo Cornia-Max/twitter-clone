@@ -3,6 +3,7 @@ import { clear as idbClear, entries as idbEntries, keys as idbKeys } from 'idb-k
 import { produce, setAutoFreeze } from 'immer';
 import { clock, SECOND } from './clock';
 import { DISKS_KEY, stateStore } from './db';
+import { whileSeen } from './rest';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 
 setAutoFreeze(false);
@@ -194,6 +195,7 @@ export function createSlice<T extends object>(
     adopted = true;
   };
 
+  const watch = (redraw: () => void): Unsubscribe => whileSeen(name, slice.subscribe, redraw);
   const slice: Slice<T> = {
     name,
     get: () => state,
@@ -210,7 +212,7 @@ export function createSlice<T extends object>(
         cache.current = { of: state, by: selector, value: same ? last.value : value };
         return cache.current.value;
       };
-      return useSyncExternalStore(slice.subscribe, read, read) as T & U;
+      return useSyncExternalStore(watch, read, read) as T & U;
     },
     subscribe(listener) {
       listeners.add(listener);

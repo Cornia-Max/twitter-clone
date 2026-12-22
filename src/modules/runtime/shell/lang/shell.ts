@@ -1261,6 +1261,8 @@ export const quoteIfNeeded = (text: string): string =>
 /** Writes to a file as output arrives, in small batches so `tail -f` can follow. */
 class FileWriter implements Writer {
   isTty = false;
+  /** Locks taken through this descriptor end with it. */
+  closed = false;
   private pending: Chunk[] = [];
   private timer?: ReturnType<typeof setTimeout>;
   private last: Promise<void> = Promise.resolve();
@@ -1286,6 +1288,7 @@ class FileWriter implements Writer {
     return this.last;
   }
   close(): Promise<void> {
+    this.closed = true;
     return this.flush();
   }
 }

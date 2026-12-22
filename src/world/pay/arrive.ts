@@ -80,7 +80,7 @@ export function paid(arrival: Arrival): void {
         ? `You had asked for ${wanted ? usd(wanted) : 'money'}${ask.what ? ` for ${ask.what}` : ''} ${daysAgo(ask.at)}, and that was already paid.`
         : wanted
           ? wanted === cents
-            ? `That is exactly what you asked for${ask.what ? ` for ${ask.what}` : ''}.`
+            ? `That is exactly the sum you asked for${ask.what ? ` (${ask.what})` : ''}.`
             : `You had asked for ${usd(wanted)}${ask.what ? ` for ${ask.what}` : ''}, so this is ${usd(Math.abs(cents - wanted))} ${cents > wanted ? 'more' : 'less'}.`
           : `You had given them your details${ask.what ? ` for ${ask.what}` : ''}, without naming an amount.`
       : 'You had not asked for money and do not know more about it than what you two talked about.'

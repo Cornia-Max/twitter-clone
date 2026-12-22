@@ -201,6 +201,37 @@ describe('billing cycles', () => {
     expect(paid.length).toBeGreaterThanOrEqual(2);
     for (const bill of paid) expect(spentOn(bill)).toBe(1);
   });
+  it('knows what a month will cost, and pays all of it once it is told to', async () => {
+    const until = clock.now() + 62 * DAY;
+    const { coming, payByItself, arrears } = service('local');
+    const ahead = coming(until);
+    expect(ahead.filter(({ kind }) => kind === 'rent').length).toBeGreaterThanOrEqual(1);
+    for (const { kind } of ahead) expect(ahead.filter((b) => b.kind === kind).length).toBeLessThanOrEqual(3);
+    expect(ahead.every(({ autopay, dueAt }) => !autopay && dueAt <= until)).toBe(true);
+    payByItself(source);
+    expect(coming(until).every(({ autopay }) => autopay)).toBe(true);
+    await away(62 * DAY);
+    expect(arrears()).toEqual([]);
+    const paid = local.get().bills.filter(({ id }) => spentOn({ id } as LocalBill));
+    // Everything that was foretold was printed and paid, on its day and at about that price.
+    expect(paid.map(({ kind, dueAt }) => `${kind} ${dueAt}`).sort()).toEqual(
+      ahead.map(({ kind, dueAt }) => `${kind} ${dueAt}`).sort()
+    );
+  });
+  it('tells how far an unpaid bill has gone, and payment by itself settles that too', async () => {
+    const { arrears, payByItself, cutOff: dead } = service('local');
+    await away(40 * DAY);
+    const late = arrears();
+    expect(late.length).toBeGreaterThan(1);
+    expect(late.find(({ kind }) => kind === 'rent')?.stage).toMatch(/late|final/);
+    expect(late.find(({ kind }) => kind === 'electricity')?.stage).toMatch(/final|cut/);
+    await away(20 * DAY);
+    expect(arrears().find(({ kind }) => kind === 'electricity')).toMatchObject({ stage: 'cut' });
+    payByItself(source);
+    expect(arrears()).toEqual([]);
+    await away(5 * DAY);
+    expect(dead()).toEqual([]);
+  });
   it('takes the money for a bill only once', () => {
     const bill = newest(electricity());
     expect(pay(bill.id, source).ok).toBe(true);

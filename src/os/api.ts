@@ -3,6 +3,7 @@ import { bus } from '@/kernel/bus';
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { tryService } from '@/kernel/services';
+import { closeSkip, skip } from '@/kernel/skip';
 import { createSlice } from '@/kernel/slice';
 import { addToHome, removeFromHome } from './home-layout';
 import type { Folder } from './home-layout';
@@ -264,6 +265,8 @@ function closeAppOverlay(appId: string): boolean {
 
 /** Android's Back: closes the topmost thing, then goes back inside the app, then home. */
 export function systemBack(): void {
+  // Nothing behind a skip may move. Once it is over, Back leaves what it tells.
+  if (skip.get().now) return closeSkip();
   const ui = osUi.get();
   if (ui.powerMenu) return osUi.set((s) => void (s.powerMenu = false));
   const sheet = ui.sheets.at(-1);

@@ -26,6 +26,7 @@ export {
   accountLabel,
   endWallet,
   noticeWallets,
+  onlyWallet,
   readable,
   shareWallet,
   walletAccounts,

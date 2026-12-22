@@ -1,16 +1,23 @@
 import { useState } from 'react';
-import { CalendarClock, FastForward, History, Sunrise } from 'lucide-react';
+import { CalendarClock, DoorOpen, FastForward, History, Sunrise } from 'lucide-react';
 import { clock, DAY, HOUR, MINUTE, useNow, useRealNow } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { LONGEST_SKIP, skipTo } from '@/kernel/skip';
-import { chooseSpeed, heldBy, runningPrograms, SPEEDS, useSpeed } from '@/kernel/time';
-import { comingUp, dueInWords } from '@/world/meanwhile';
+import { chooseSpeed, heldBy, runningPrograms, SPEEDS, useRealTime, useSpeed } from '@/kernel/time';
+import { openApp } from '@/os/api';
+import { comingUp, dueInWords, helpUnderWay, homeBills } from '@/world/meanwhile';
+import { usd } from '@/world/money';
 import { duration } from '@/ui/format';
-import { Button, MaterialDialog, TextField } from '../../shared/controls';
+import { listPaymentSources } from '@/ui/payment-sources';
+import { Button, FOCUS, MaterialDialog, TextField, Toggle } from '../../shared/controls';
 import { Group, Line, RadioRow, Row } from '../kit';
+import type { PaymentSource } from '@/ui/payment-sources';
 
+const clockText = (at: number): string =>
+  new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 /** 'Thu, Dec 24, 9:00 AM', without the day while it is still today. */
 function momentText(at: number, now: number): string {
-  const time = new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const time = clockText(at);
   if (new Date(at).toDateString() === new Date(now).toDateString()) return `Today, ${time}`;
   const year = new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : ('numeric' as const);
   return `${new Date(at).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year })}, ${time}`;
@@ -44,6 +51,14 @@ const JUMPS: Jump[] = [
   { title: '1 month', to: inAMonth }
 ];
 
+/** Whether the player should hear something before that much time is gone. */
+const isWorthAsking = (from: number, to: number): boolean =>
+  to - from >= DAY / 2 ||
+  comingUp(from, to).length > 0 ||
+  helpUnderWay(from, to).length > 0 ||
+  runningPrograms().length > 0 ||
+  homeBills(to)?.autopay === false;
+
 export function SkipSection(): React.JSX.Element {
   const now = useNow(MINUTE);
   const [asked, setAsked] = useState<Jump | null>(null);
@@ -53,10 +68,9 @@ export function SkipSection(): React.JSX.Element {
   const start = (jump: Jump): void => {
     const from = clock.now();
     const to = jump.to(from);
-    const span = to - from;
     // An hour in which nothing waits needs no question.
-    if (span < DAY / 2 && !comingUp(from, to).length && !runningPrograms().length) void skipTo(to);
-    else setAsked(jump);
+    if (isWorthAsking(from, to)) setAsked(jump);
+    else void skipTo(to);
   };
 
   return (
@@ -66,9 +80,17 @@ export function SkipSection(): React.JSX.Element {
         note={
           hold
             ? `${hold.why}. You can skip ahead when that is over.`
-            : 'The world lives through that time: people answer, bills are paid, parcels arrive. You can stop on the way, but there is no way back.'
+            : 'The world lives through that time: people answer, parcels arrive, bills come due. You can stop on the way, but there is no way back.'
         }
       >
+        {hold?.open && (
+          <Row
+            icon={<Line>{<DoorOpen />}</Line>}
+            title='Go there'
+            detail={hold.why}
+            onClick={() => hold.open && openApp(hold.open.appId, hold.open.path)}
+          />
+        )}
         {hold?.until && hold.offer && (
           <Row
             icon={<Line>{<FastForward />}</Line>}
@@ -109,15 +131,76 @@ export function SkipSection(): React.JSX.Element {
   );
 }
 
+/** The account the household is paid from: the first with enough money in it, else the fullest. Never on credit. */
+function householdAccount(cents: number): PaymentSource | undefined {
+  const accounts = listPaymentSources().filter(({ card, disabled }) => !card && !disabled);
+  return (
+    accounts.find(({ availableCents }) => availableCents >= cents) ??
+    accounts.sort((a, b) => b.availableCents - a.availableCents)[0]
+  );
+}
+/** A name can end in a full stop of its own: 'rent to Ruth W.' */
+const stop = (text: string): string => (text.endsWith('.') ? text : `${text}.`);
+
+function PayOnTime({
+  source,
+  on,
+  onChange
+}: {
+  source: PaymentSource;
+  on: boolean;
+  onChange: (on: boolean) => void;
+}): React.JSX.Element {
+  return (
+    <button
+      role='switch'
+      aria-checked={on}
+      className={`flex min-h-14 w-full items-center gap-4 rounded-2xl bg-(--m-text)/6 px-4 py-3 text-left ${FOCUS}`}
+      onClick={() => onChange(!on)}
+    >
+      <span className='min-w-0 flex-1'>
+        <span className='block font-medium text-(--m-text)'>Pay them on time</span>
+        <span className='block text-[13px] leading-[18px]'>
+          {on
+            ? `From ${source.title}. This turns AutoPay on, and it stays on.`
+            : 'Off: first come reminders, then they cut you off, and in the end you lose your home.'}
+        </span>
+      </span>
+      <Toggle on={on} />
+    </button>
+  );
+}
+
 /** What the player should know before it is too late to turn back. */
 function AskDialog({ jump, onClose }: { jump: Jump; onClose: () => void }): React.JSX.Element {
-  const [{ from, to, due, programs }] = useState(() => {
+  const [{ from, to, due, programs, help, home, account }] = useState(() => {
     const now = clock.now();
     const until = jump.to(now);
-    return { from: now, to: until, due: comingUp(now, until), programs: runningPrograms() };
+    const bills = homeBills(until);
+    return {
+      from: now,
+      to: until,
+      due: comingUp(now, until),
+      programs: runningPrograms(),
+      help: helpUnderWay(now, until),
+      home: bills,
+      account: bills?.autopay === false ? householdAccount(bills.cents) : undefined
+    };
   });
+  const [paying, setPaying] = useState(!!home && !!account && account.availableCents >= home.cents);
+  const [late, setLate] = useState(false);
+  useRealTime('You are choosing how far to skip');
+  useNow(5000);
   const hold = heldBy();
   const [program] = programs;
+  const start = (): void => {
+    // Nothing is stopped and nothing is paid for a skip that cannot begin.
+    if (to <= clock.now()) return setLate(true);
+    for (const { stop: end } of programs) end();
+    if (paying && account) tryService('local')?.payByItself(account.source);
+    onClose();
+    void skipTo(to);
+  };
   return (
     <MaterialDialog
       open
@@ -128,15 +211,7 @@ function AskDialog({ jump, onClose }: { jump: Jump; onClose: () => void }): Reac
           <Button look='text' size='s' onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            size='s'
-            disabled={!!hold}
-            onClick={() => {
-              for (const { stop } of programs) stop();
-              onClose();
-              void skipTo(to);
-            }}
-          >
+          <Button size='s' disabled={!!hold || late} onClick={start}>
             {program ? 'Stop it and skip' : 'Skip'}
           </Button>
         </>
@@ -152,11 +227,30 @@ function AskDialog({ jump, onClose }: { jump: Jump; onClose: () => void }): Reac
             closed the page. Rented machines go on costing money.
           </p>
         )}
-        <p>
-          {due.length
-            ? `Comes due until then: ${dueInWords(due)}.`
-            : `${duration(Math.round((to - from) / MINUTE) * MINUTE, 'long')} will pass. Nothing you know of comes due.`}
-        </p>
+        {help.length > 0 && (
+          <p>
+            {help.map(({ name, at }) => `${name} on the way, there about ${clockText(at)}.`).join(' ')} The
+            skip stops when they are where you are.
+          </p>
+        )}
+        {due.length > 0 && <p>{stop(`Comes due until then: ${dueInWords(due)}`)}</p>}
+        {home && (
+          <p>
+            {stop(`${home.count === 1 ? 'A bill' : `${home.count} bills`} for your home: ${home.words}`)}{' '}
+            {home.cents > 0 && `About ${usd(home.cents)} altogether.`}{' '}
+            {home.autopay
+              ? 'AutoPay takes care of it.'
+              : !account && 'You have no bank account they could be paid from.'}
+          </p>
+        )}
+        {account && <PayOnTime source={account} on={paying} onChange={setPaying} />}
+        {account && home && account.availableCents < home.cents && (
+          <p>{`There is only ${usd(Math.max(0, account.availableCents))} in ${account.title}.`}</p>
+        )}
+        {!due.length && !home && !help.length && (
+          <p>{`${duration(Math.round((to - from) / MINUTE) * MINUTE, 'long')} will pass. Nothing you know of comes due.`}</p>
+        )}
+        {late && <p role='alert'>This moment has passed while you were reading. Go back and choose again.</p>}
         {hold && <p>{hold.why}. You can skip ahead when that is over.</p>}
       </div>
     </MaterialDialog>
@@ -173,6 +267,7 @@ function PickDialog({
   onClose: () => void;
   onPick: (at: number) => void;
 }): React.JSX.Element {
+  useRealTime('You are choosing how far to skip');
   const [first] = useState(() => new Date(clock.now() + DAY));
   const [day, setDay] = useState(dateValue(first));
   const [time, setTime] = useState(`${two(first.getHours())}:${two(first.getMinutes())}`);

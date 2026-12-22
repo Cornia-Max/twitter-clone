@@ -2,11 +2,22 @@ import { useEffect, useRef } from 'react';
 import { clock, useNow } from '@/kernel/clock';
 import cn from 'clsx';
 import { compact } from '@/ui/format';
+import { inRoom, isAway } from '@/world/voice';
 import { Icon } from '../../../ui/core/icons';
 import { useNav } from '../../../ui/core/nav';
 import { XLink } from '../../../ui/parts/link';
 import { IconButton } from '../../../ui/parts/button';
-import { isLive, keepTalking, leaveSpace, listenersAt, sayAloud, useMySpace } from '../../engine/spaces';
+import {
+  isLive,
+  keepTalking,
+  leaveSpace,
+  listenersAt,
+  sayAloud,
+  sitDown,
+  stepOut,
+  useMySpace,
+  waitForVoice
+} from '../../engine/spaces';
 
 /** Keeps the room going while the player is anywhere in X, and shows the way back to it. */
 export function SpaceDock({ path }: { path: string }): React.JSX.Element | null {
@@ -20,17 +31,23 @@ export function SpaceDock({ path }: { path: string }): React.JSX.Element | null 
 
   useEffect(() => {
     if (!id || !live) return;
+    // After a reload, or when X was closed in between, they are still in it.
+    if (!inRoom('space') && !isAway('space')) sitDown(id);
     heard.current = clock.now();
     const timer = setInterval(() => void keepTalking(id), 3000);
     void keepTalking(id);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      stepOut();
+    };
   }, [id, live]);
   useEffect(() => {
     if (!space || !live) return;
+    waitForVoice(space.id);
     for (const line of space.lines)
       if (line.at > heard.current && line.at <= now) {
         heard.current = line.at;
-        sayAloud(line);
+        sayAloud(space.id, line);
       }
   }, [space, live, now]);
 
