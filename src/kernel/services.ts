@@ -5,6 +5,7 @@
  *   declare module '@/kernel/services' { interface Services { myThing: MyThingService } }
  */
 import type { ComponentType } from 'react';
+import type { DealsService } from '@/contracts/agreements';
 import type { BillingService } from '@/contracts/billing';
 import type { ComputeService } from '@/contracts/compute';
 import type { HubService } from '@/contracts/hub';
@@ -34,6 +35,7 @@ export interface Services {
   calls: CallsService;
   calendar: CalendarService;
   outside: OutsideService;
+  deals: DealsService;
   /** Component that runs one of the player's deployed sites; the simulated Chrome renders it. */
   deploymentView: ComponentType<DeploymentViewProps>;
 }

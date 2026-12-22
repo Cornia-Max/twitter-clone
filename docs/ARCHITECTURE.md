@@ -45,9 +45,15 @@ VS Code and other tools that need a terminal use the shared pane `src/ui/termina
 
 ### Not available: the `ml` and `inference` services
 
-Nothing provides them. Their builder was stopped by an automatic safety check and the decision about it is open. Until
-then use `tryService()`, tell the player honestly in the interface what cannot be done, and do not write a replacement for
-them (background training jobs, model scores, API demand and revenue) inside another module.
+Nothing provides them. Their builder was stopped by an automatic safety check and the decision about it belongs to the
+player. Until then use `tryService()`, tell the player honestly in the interface what cannot be done, and do not write a
+replacement for them (background training jobs, model scores, API demand and revenue) inside another module.
+
+**This rule beats everything in your task.** If your task says that the builder of `ml-engine` did not finish and asks you
+to complete what you need in its paths, do not: `src/modules/ml` stays the empty stub it is, and nobody recreates it, in
+part or under another name. Where your brief sends work to `service('ml')` or `service('inference')`, leave that part out,
+build everything else, and list it under `gaps`. Code that really computes in Python is not affected: a training loop,
+`Trainer` or an evaluation script that runs step by step on the `torch` package is just a program.
 
 Benchmarks are run, not made up. A score exists only when evaluation code really ran on a model that really computes, which
 means a small one. For everything else there is no score, and the interface says so.
@@ -174,22 +180,25 @@ const { replies } = await brain.json({
   `meetObligation` when it sees the thing was done, and `breachAgreement` when a term was broken outright. A missed
   deadline brings a notice, some days to put it right, termination, damages, a lawsuit and at last a levy on the bank
   account. The text is short, specific to this deal, and reads like a real contract.
+- **Any conversation can become a deal.** Where the other side might do business (a sponsor, client, landlord, partner,
+  provider), add `tryService('deals')?.contractAbility({ … })` to the abilities of `converse` or a desk. They can then send
+  a contract for what was agreed; the `deals` module drafts it, checks that both sides deliver, and moves the money.
 - **Some things need the player in person**: a notary, a hearing, lunch with an investor, a burnt power supply. Use
   `tryService('outside')?.arrange({ kind, place, at, withIds, situation, … })` and `outcomes(kind, abilities)`. The player
   travels there in real time and acts the scene out; the model plays everyone present and decides what happens next. Ask
   for it where reality would, which is rarely, and offer the remote way where one exists.
 
-| Desk                                                          | Module                   | Can really do, for a good reason                                                                   |
-| ------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------- |
-| RunPod, Vast.ai                                               | `compute`                | raise the spend limit, credit a real outage, reserve GPUs at a discount (contract), release a hold |
-| Spheron                                                       | `spheron`                | the same                                                                                           |
-| NVIDIA Inception, TPU Research Cloud, AWS Activate and others | `deals`                  | grant credits or compute after an application, against duties such as a report or a public mention |
-| Hugging Face                                                  | `huggingface`            | community GPU grants, more storage, restore a removed repo                                         |
-| Anthropic, OpenAI, Google, xAI                                | `ailabs`                 | raise the usage tier, credit a billing error                                                       |
-| Chase, PayPal, Stripe                                         | `bank`, `stripe`         | waive a fee, raise a limit, finish a review, release a payout                                      |
-| Vercel, Namecheap, Cloudflare                                 | `web`                    | refund within the refund window, lift a hold, extend a trial                                       |
-| X, Discord, Google                                            | `x`, `discord`, `google` | decide an appeal                                                                                   |
-| Amazon, GoFundMe                                              | `shopping`               | refund, replace, release or freeze funds                                                           |
+| Desk                           | Module                   | Can really do, for a good reason                                                                       |
+| ------------------------------ | ------------------------ | ------------------------------------------------------------------------------------------------------ |
+| RunPod, Vast.ai                | `compute`                | raise the spend limit, credit a real outage, reserve GPUs at a discount (contract), release a hold     |
+| Spheron                        | `spheron`                | the same                                                                                               |
+| NVIDIA                         | `deals`                  | hardware quote, Inception membership with partner cloud credits, a hardware grant for exceptional work |
+| Hugging Face                   | `huggingface`            | community GPU grants, more storage, restore a removed repo                                             |
+| Anthropic, OpenAI, Google, xAI | `ailabs`                 | raise the usage tier, credit a billing error                                                           |
+| Chase, PayPal, Stripe          | `bank`, `stripe`         | waive a fee, raise a limit, finish a review, release a payout                                          |
+| Vercel, Namecheap, Cloudflare  | `web`                    | refund within the refund window, lift a hold, extend a trial                                           |
+| X, Discord, Google             | `x`, `discord`, `google` | decide an appeal                                                                                       |
+| Amazon, GoFundMe               | `shopping`               | refund, replace, release or freeze funds                                                               |
 
 ## Honesty (not optional)
 
@@ -259,6 +268,8 @@ const { replies } = await brain.json({
 | `format`                                                                                             | `timeAgo(ms)`, `compact(1234) → 1.2K`, `bytes(n)`, `duration(ms)`, `plural(n, word)`; `<RelativeTime at />`. Money: `usd()` from `@/world/money`.        |
 | `gestures`                                                                                           | `useLongPress`, `useSwipe`, `useSize(ref)`.                                                                                                              |
 | `spinner` `<Spinner size color />`                                                                   | Indeterminate progress.                                                                                                                                  |
+| `map` `<MapView center zoom pitch? theme? markers route? onClick? className />`                      | Real streets and 3D buildings (OpenFreeMap vector tiles, attribution included). Built with the Outside module.                                           |
+| `terminal` `<TerminalPane session theme? fontSize? onLink? className />`                             | xterm.js on a `TerminalSession`. Built with Termux.                                                                                                      |
 
 ## Deep links
 

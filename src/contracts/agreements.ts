@@ -1,3 +1,4 @@
+import type { Ability, TranscriptLine } from './actors';
 import type { Cents, Id, Ms } from './common';
 
 /** One thing a side has to do under a contract. */
@@ -10,6 +11,14 @@ export interface Obligation {
   /** Comes back after it was met: monthly payments, weekly reports. */
   everyMs?: Ms;
   status: 'open' | 'met' | 'missed' | 'waived';
+  /** How code can tell that it was done. Without it the other side judges what the player reports. */
+  check?:
+    | { kind: 'x_post'; mentions: string[] }
+    | { kind: 'payment'; amountCents: Cents }
+    | { kind: 'credits'; provider: string; amountCents: Cents }
+    | { kind: 'hardware'; skuId: string; quantity: number }
+    | { kind: 'hub_repo'; name?: string }
+    | { kind: 'report' };
 }
 
 /** What a broken contract costs, from the demand letter to the levy. */
@@ -85,3 +94,19 @@ export type AgreementEvent =
   | 'claim_closed'
   | 'completed'
   | 'terminated';
+
+/** Turns an understanding between people into a contract, watches it and settles it. */
+export interface DealsService {
+  /**
+   * For any conversation that can turn into business (mail, chat, a table in a restaurant): lets the other side send a
+   * contract once terms are really agreed. It is drafted from what was said, arrives through DocuSign, and only promises
+   * what this world can deliver: money, cloud credits, hardware, a public mention, an introduction.
+   */
+  contractAbility(input: {
+    actorId: Id;
+    email?: string;
+    /** When the player acts for a company. */
+    companyId?: Id;
+    transcript: TranscriptLine[];
+  }): Ability;
+}

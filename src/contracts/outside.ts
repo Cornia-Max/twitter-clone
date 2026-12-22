@@ -52,6 +52,8 @@ export interface OutsideService {
   visits(): Visit[];
   /** While travelling, `place` is where they left from. */
   whereabouts(): { place: Place; since: Ms; travellingTo?: Place; arrivesAt?: Ms };
+  /** The nearest real place of that kind (courthouse, bank branch, café), to arrange something there. */
+  nearest(kind: PlaceKind, near?: GeoPlace): Promise<Place>;
   /** What people in a visit of this kind can really do. Register in `start()`. */
   outcomes(kind: string, abilities: (visit: Visit) => Ability[]): Unsubscribe;
 }
