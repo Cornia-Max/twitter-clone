@@ -95,6 +95,16 @@ export interface VisitBucket {
   referrers: Record<string, number>;
 }
 
+/** Props of the component provided as service 'deploymentView'. */
+export interface DeploymentViewProps {
+  projectId: Id;
+  /** Full address being shown, including path, query and hash. */
+  url: string;
+  /** The page navigated (link, form, history API) to an absolute URL. */
+  onNavigate: (url: string, opts?: { replace?: boolean }) => void;
+  onTitle?: (title: string) => void;
+}
+
 export interface WebService {
   resolve(url: string): Resolution;
   /** Real-world registration data (RDAP) combined with domains owned in this world. */

@@ -37,8 +37,8 @@ called straight from the browser; the key never reaches our server.
 
 ## Modules
 
-A module may contribute apps, sites, background work and services. Keep logic and UI apart: headless logic is imported
-eagerly by `module.tsx`; every screen is behind `lazy()`, so boot stays fast.
+A module may contribute apps, sites, background work and services. Keep logic and UI apart (`engine/` and `ui/` in larger
+modules): headless logic is imported eagerly by `module.tsx`; every screen is behind `lazy()`, so boot stays fast.
 
 ```tsx
 // src/modules/gmail/module.tsx
@@ -167,6 +167,27 @@ const { replies } = await brain.json({
 - Every list has a loading, an empty and an error state. Every button does something real. If something is out of scope,
   leave it out instead of rendering a dead control.
 - Keyboard and screen-reader basics: real `<button>`/`<a>`/`<label>`, visible focus, `aria-label` on icon buttons.
+
+### Shared building blocks (`src/ui`)
+
+| Import                                                                                               | What                                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `brand-logo` `<BrandLogo brand size variant='glyph'\|'tile' mono />`                                 | Any brand mark.                                                                                                                                          |
+| `avatar` `<Avatar src name size square />`, `sim-mark` `<SimMark provenance />`                      | People, and the label that keeps simulated words apart from real ones.                                                                                   |
+| `dialog` `<Dialog open onClose className label>`                                                     | Modal inside the current app (Overlay, focus trap, Esc, backdrop). Style the panel yourself.                                                             |
+| `menu` `<Menu trigger items align className />`                                                      | Popover menu anchored to its trigger, inside the app. `items: { label, icon?, onSelect, danger?, disabled? }[]` or children.                             |
+| `markdown` `<Markdown text resolveUrl? className components? />`                                     | GFM with sanitised HTML and highlighted code.                                                                                                            |
+| `code-editor` `<CodeEditor value onChange language theme readOnly onSave />`, `languageOf(path)`     | CodeMirror. `code-block` `<CodeBlock code language />` for static snippets.                                                                              |
+| `safe-svg` `<SafeSvg svg alt className />`, `svgDataUrl(svg)`                                        | Drawings written by Claude.                                                                                                                              |
+| `html-frame` `<HtmlFrame html title autoHeight? scripts? onMessage? />`                              | Untrusted HTML in a sandbox.                                                                                                                             |
+| `media` `<Media item className controls />`, `useMediaUrl(url)`                                      | Any `MediaItem`; resolves `vfs:<volume>:<path>` to a blob URL.                                                                                           |
+| `file-picker` `pickFiles({ accept, multiple })`                                                      | Files from the simulated phone, or imported from the player's real device. Resolves `{ volume, path, name, mime, sizeBytes, url }[]` (`url` is `vfs:…`). |
+| `pay-with` `<PayWith value onChange allowAccounts? />`, `<CardForm onCard />`, `usePaymentSources()` | The only ways to choose or enter a payment method. `@/world/methods` keeps the one on file per service.                                                  |
+| `emoji-picker` `<EmojiPicker onPick />`                                                              | Full emoji set with search.                                                                                                                              |
+| `charts` `<LineChart series … />`, `<BarChart … />`, `<Donut … />`, `<Sparkline values … />`         | Responsive SVG charts with crosshair and tooltip. `series: { name, color, points: { x, y }[] }[]`.                                                       |
+| `format`                                                                                             | `timeAgo(ms)`, `compact(1234) → 1.2K`, `bytes(n)`, `duration(ms)`, `plural(n, word)`; `<RelativeTime at />`. Money: `usd()` from `@/world/money`.        |
+| `gestures`                                                                                           | `useLongPress`, `useSwipe`, `useSize(ref)`.                                                                                                              |
+| `spinner` `<Spinner size color />`                                                                   | Indeterminate progress.                                                                                                                                  |
 
 ## Deep links
 

@@ -10,6 +10,7 @@ import type { Endpoint, ModelArtifact, TrainJob } from './ml';
 import type { SimArticle } from './press';
 import type { LabModel } from './race';
 import type { XPost } from './social';
+import type { DeliveredOrder } from './system';
 import type { Deployment, DomainRecord, HostingProject } from './web';
 import type { WorkItem } from './workforce';
 
@@ -45,6 +46,8 @@ declare module '@/kernel/bus' {
     'employee.joined': Employee;
     'employee.left': { employee: Employee; reason: 'resigned' | 'fired'; note?: string };
     'work.done': WorkItem;
+    /* shopping */
+    'order.delivered': DeliveredOrder;
     /* ai labs */
     'race.release': LabModel;
     /* press */

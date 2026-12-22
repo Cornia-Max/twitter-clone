@@ -162,6 +162,11 @@ export interface MirrorApi {
   ): Promise<
     { id: string; title: string; url: string; points: number; author: string; comments: number; at: Ms }[]
   >;
+  /** Real web results for the simulated Google. */
+  webSearch(
+    query: string,
+    page?: number
+  ): Promise<{ title: string; url: string; snippet: string; site: string }[]>;
   article(url: string): Promise<ArticleView | null>;
   /** URL of a script-free snapshot of a real page, for a sandboxed iframe. */
   pageUrl(url: string): string;

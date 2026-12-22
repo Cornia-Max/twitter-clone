@@ -4,6 +4,7 @@
  *
  *   declare module '@/kernel/services' { interface Services { myThing: MyThingService } }
  */
+import type { ComponentType } from 'react';
 import type { BillingService } from '@/contracts/billing';
 import type { ComputeService } from '@/contracts/compute';
 import type { HubService } from '@/contracts/hub';
@@ -12,7 +13,8 @@ import type { PressService } from '@/contracts/press';
 import type { RaceService } from '@/contracts/race';
 import type { RuntimeService } from '@/contracts/runtime';
 import type { SocialService } from '@/contracts/social';
-import type { NetService, WebService } from '@/contracts/web';
+import type { CalendarService, CallsService } from '@/contracts/system';
+import type { DeploymentViewProps, NetService, WebService } from '@/contracts/web';
 import type { WorkforceService } from '@/contracts/workforce';
 
 export interface Services {
@@ -28,6 +30,10 @@ export interface Services {
   race: RaceService;
   press: PressService;
   workforce: WorkforceService;
+  calls: CallsService;
+  calendar: CalendarService;
+  /** Component that runs one of the player's deployed sites; the simulated Chrome renders it. */
+  deploymentView: ComponentType<DeploymentViewProps>;
 }
 
 const registry = new Map<string, unknown>();

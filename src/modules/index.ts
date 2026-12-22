@@ -2,13 +2,11 @@ import ailabs from './ailabs/module';
 import bank from './bank/module';
 import basics from './basics/module';
 import chrome from './chrome/module';
-import cloud from './cloud/module';
 import code from './code/module';
 import compute from './compute/module';
 import device from './device/module';
 import discord from './discord/module';
 import google from './google/module';
-import hosting from './hosting/module';
 import huggingface from './huggingface/module';
 import ml from './ml/module';
 import notebooks from './notebooks/module';
@@ -32,10 +30,8 @@ export const MODULES: ModuleDef[] = [
   chrome,
   discord,
   huggingface,
-  cloud,
   notebooks,
   code,
-  hosting,
   bank,
   stripe,
   shopping,
