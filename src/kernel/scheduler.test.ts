@@ -10,8 +10,10 @@ declare module './scheduler' {
   }
 }
 
-const saved = (): { type: string }[] =>
-  Object.values((slices.exportAll().scheduler as { tasks: Record<string, { type: string }> }).tasks);
+const saved = (): { id: string; type: string }[] =>
+  Object.values(
+    (slices.exportAll().scheduler as { tasks: Record<string, { id: string; type: string }> }).tasks
+  );
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 /** What the next page finds: the saved tasks, and no handler still at work. */
 async function reload(): Promise<typeof SchedulerModule> {
