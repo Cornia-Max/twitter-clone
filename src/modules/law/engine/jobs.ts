@@ -42,7 +42,7 @@ export function closeJob(id: Id): void {
   });
 }
 
-const BIDDING = `Lawyers on a marketplace read a job somebody posted. Each decides alone whether to bid: is it their field, is it worth their time, does the client sound like trouble. Two to four usually do; nobody has to.
+const BIDDING = `Lawyers on a marketplace read a job somebody posted. They live from matters like these and are paid up front, so a lost cause is work too. Each decides alone whether to bid: is it their field, is it worth their time, does the client sound like trouble. Two to four usually do.
 - text: the proposal as that lawyer writes it, 50 to 110 words, about this matter and not about lawyers in general. How good and how honest they are shows in what they say, what they leave out and what they promise.
 - retainerUsd and estimateUsd: up front, and for the whole matter as they see it at their rate. contingencyPercent only for claims for money where they would take a share instead, otherwise null.`;
 
@@ -74,7 +74,7 @@ async function bid(job: Job, at: Ms): Promise<void> {
     schema: z.object({
       bids: z.array(
         z.object({
-          lawyer: z.string(),
+          lawyer: z.string().describe('L1, L2 ...'),
           text: z.string(),
           retainerUsd: z.number(),
           estimateUsd: z.number(),
@@ -84,7 +84,8 @@ async function bid(job: Job, at: Ms): Promise<void> {
     })
   });
   const proposals = bids.flatMap((b) => {
-    const lawyer = asked[Number(b.lawyer.replace(/\D/g, '')) - 1];
+    const number = /^\W*L?(\d+)\b/i.exec(b.lawyer)?.[1];
+    const lawyer = number ? asked[Number(number) - 1] : asked.find(({ name }) => b.lawyer.includes(name));
     if (!lawyer || !b.text.trim()) return [];
     const limit = lawyer.hourlyCents * 400;
     return [

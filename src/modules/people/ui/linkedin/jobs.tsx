@@ -27,7 +27,7 @@ import {
   useDark,
   useNav
 } from './kit';
-import { age } from './post';
+import { since } from './post';
 import type { RealJob } from '../../engine/boards';
 import type { Job } from '../../engine/types';
 
@@ -115,7 +115,7 @@ export function JobRows({ jobs }: { jobs: RealJob[] }): React.JSX.Element {
               <span className='line-clamp-1 text-[14px] leading-5 text-(--li-soft)'>{job.location}</span>
               <Small className='mt-1'>
                 {applied[job.id] ? <span className='text-(--li-green)'>Applied · </span> : null}
-                {job.at ? `${age(job.at, now)} ago` : ''}
+                {job.at ? since(job.at, now) : ''}
               </Small>
             </span>
           </Go>
@@ -303,7 +303,7 @@ function OwnJob({ job }: { job: Job }): React.JSX.Element {
         <Facts
           items={[
             job.location || company?.address,
-            `${age(job.postedAt, now)}${age(job.postedAt, now) === 'now' ? '' : ' ago'}`,
+            since(job.postedAt, now),
             <span key='n' className={applicants < 10 ? 'font-semibold text-(--li-green)' : undefined}>
               {plural(applicants, 'applicant')}
             </span>
@@ -406,11 +406,10 @@ function Real({ id }: { id: string }): React.JSX.Element {
           {job.company}
         </div>
         <h1 className='mt-3 text-[24px] leading-[30px] font-semibold'>{job.title}</h1>
-        <Facts items={[job.location, job.at ? `${age(job.at, now)} ago` : '']} />
+        <Facts items={[job.location, job.at ? since(job.at, now) : '']} />
         {applied ? (
           <p className='mt-4 flex items-center gap-2 text-[14px] text-(--li-green)'>
-            <Check size={18} /> Applied {age(applied.at, now)}
-            {age(applied.at, now) !== 'now' && ' ago'}
+            <Check size={18} /> Applied {since(applied.at, now)}
           </p>
         ) : (
           <div className='mt-4 flex flex-wrap gap-2'>

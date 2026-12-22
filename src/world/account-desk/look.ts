@@ -23,7 +23,8 @@ export function siteNamedIn(text: string, not: string[]): string | undefined {
   const own = mine.find((host) => lower.includes(host));
   if (own) return own;
   const mails = new Set([...lower.matchAll(/@([a-z0-9.-]+\.[a-z]{2,})/g)].map(([, host]) => host));
-  const named = [...text.matchAll(HOST)]
+  // 'rivera.alex' in an address is a person and not a site.
+  const named = [...text.replace(/[\w.+-]+@[\w.-]+/g, ' ').matchAll(HOST)]
     .map(([, host]) => host.toLowerCase().replace(/^www\./, ''))
     .find(
       (host) =>

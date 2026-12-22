@@ -1,11 +1,12 @@
 import { BrainError } from '@/brain';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
-import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
+import { cancelTask, onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
 import { converse, getActor } from '@/world/actors';
 import { deliverEmail, handleMailTo, playerEmail, sendEmail } from '@/world/comms';
 import { change, deals, getPursuit, isRunning, percent, urlOf } from './state';
-import { situationOf } from './situation';
+import { listedActor } from '../engine/register';
+import { deskOf, situationOf } from './situation';
 import type { Line, Pursuit } from './state';
 import type { Email } from '@/contracts/comms';
 import type { TranscriptLine } from '@/contracts/actors';
@@ -58,10 +59,17 @@ const transcriptOf = (p: Pursuit): TranscriptLine[] =>
     at: line.at
   }));
 
+const thinking = new Set<Id>();
+/** What they had written and not sent yet when the player wrote again. */
+const drafts = new Map<Id, string>();
+const lastWord = (p?: Pursuit): Ms => p?.messages.findLast(({ from }) => from === 'player')?.at ?? 0;
+
 async function answer(id: Id, about?: string, sure?: boolean): Promise<void> {
   const p = getPursuit(id);
   if (!p || (!isRunning(p) && !about)) return;
   const transcript = transcriptOf(p);
+  const heard = lastWord(p);
+  const draft = drafts.get(id);
   const result = await converse({
     actorId: p.companyId,
     channel: p.listingId ? 'support_chat' : 'email',
@@ -70,17 +78,27 @@ async function answer(id: Id, about?: string, sure?: boolean): Promise<void> {
       : [{ from: 'other', name: 'Event', text: about ?? '', at: clock.now() }],
     situation: [
       situationOf(p),
-      about && `What happened just now, and what the next message is about: ${about}`
+      deskOf(p),
+      about && `What happened just now, and what the next message is about: ${about}`,
+      draft &&
+        `You had this written and not sent when the buyer's last message came: "${draft}" It is thrown away. You answer where things stand now.`
     ]
       .filter(Boolean)
       .join('\n'),
-    mustReply: sure
+    mustReply: sure || !!draft
   });
+  drafts.delete(id);
+  const overtaken = lastWord(getPursuit(id)) > heard;
   if (result.messages.length)
     schedule(
       'market.deliver',
       { id, messages: result.messages },
-      { in: p.listingId ? Math.min(result.delayMs, 6 * HOUR) : result.delayMs }
+      {
+        in: Math.max(
+          p.listingId ? Math.min(result.delayMs, 6 * HOUR) : result.delayMs,
+          overtaken ? 3 * MINUTE : 0
+        )
+      }
     );
 }
 
@@ -143,15 +161,31 @@ export const checkLater = (id: Id, wait: Ms = PATIENCE): void =>
   void schedule('market.check', { id }, { in: wait, key: `check:${id}` });
 
 export const startTalk = (): Unsubscribe[] => {
-  for (const p of Object.values(deals.get().items)) if (isRunning(p)) listen(p);
+  for (const p of Object.values(deals.get().items))
+    if (isRunning(p)) {
+      listedActor(p.companyId);
+      listen(p);
+    }
   return [
     onTask('market.answer', async ({ id, about, sure }, task) => {
+      // One mind: they think about one thing at a time. What they have written already goes out first,
+      // unless the buyer has said something new since.
+      if (thinking.has(id)) return { retryIn: MINUTE };
+      const written = pendingTasks('market.deliver').find(({ payload }) => payload.id === id);
+      if (written && about) return { retryIn: Math.max(MINUTE, written.at - clock.now() + MINUTE) };
+      if (written) {
+        drafts.set(id, written.payload.messages.join('\n\n'));
+        cancelTask(written.id);
+      }
+      thinking.add(id);
       try {
         await answer(id, about, sure);
       } catch (error) {
         if (error instanceof BrainError)
           return waitedFor(task) > 5 * DAY ? undefined : { retryIn: 15 * MINUTE };
         throw error;
+      } finally {
+        thinking.delete(id);
       }
     }),
     onTask('market.deliver', ({ id, messages }, task) => deliver(id, messages, task.at)),

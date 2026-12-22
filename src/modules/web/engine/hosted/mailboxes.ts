@@ -8,6 +8,7 @@ import { deliverEmail, greeting, mail, setMailGate } from '@/world/comms';
 import { cancelSubscription, charge, subscribe, usd } from '@/world/money';
 import { dig, dnsAnswers, ownedDomain, removeDns, setDns } from '../domains';
 import { recordsFor } from '../dns';
+import { isLost } from '../names/forwards';
 import { TERM } from './plans';
 import { accounts, editAccount } from './state';
 import { dkimKey, isHostingNs, saveRecord } from './zone';
@@ -472,7 +473,7 @@ function planNotices(id: Id): void {
 export function startMailboxes(): Unsubscribe[] {
   setMailGate((address) => {
     const box = boxAt(address);
-    return !box || !boxTrouble(box);
+    return box ? !boxTrouble(box) : !isLost(address);
   });
   return [
     () => setMailGate(() => true),

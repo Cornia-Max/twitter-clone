@@ -6,7 +6,7 @@ import type { Ability, AbilityArgs } from '@/contracts/actors';
 
 export const SEND_CONTRACT: Pick<Ability, 'id' | 'what'> = {
   id: 'send_contract',
-  what: 'have your lawyers send the player a real contract to sign through DocuSign. Only once both of you want this and the essentials are settled (who does what, for how much, by when), or to put a concrete offer of your own on the table; never as a polite gesture. Whatever it promises you will really have to do. text: all terms as agreed, with every amount, date, duty and condition on both sides. amount: days until it is sent (0 = today, absent = as long as it takes).'
+  what: 'send the player a real contract to sign through DocuSign: the lawyers of a company draw it up, somebody who works alone fills in their usual page. Only once both of you want this and the essentials are settled (who does what, for how much, by when), or to put a concrete offer of your own on the table; never as a polite gesture. Whatever it promises you will really have to do. text: all terms as agreed, with every amount, date, duty and condition on both sides. amount: days until it is sent (0 = today, absent = as long as it takes).'
 };
 
 export const allowContract = ({ text }: AbilityArgs): true | string =>

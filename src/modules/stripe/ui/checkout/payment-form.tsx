@@ -289,7 +289,7 @@ export function PaymentForm({
         onClose={() => setBankPage(null)}
         label='3D Secure'
         backdropClassName='bg-black/50'
-        className='light w-[min(400px,calc(100%-32px))] rounded-lg bg-white p-6 font-sans text-[#1a1a1a] shadow-2xl'
+        className='light w-[min(400px,calc(100%-32px))] rounded-lg bg-white p-6 font-roboto text-[#1a1a1a] shadow-2xl'
       >
         <h2 className='text-[18px] font-semibold'>3D Secure 2 Test Page</h2>
         <p className='mt-2 text-[14px] leading-5 text-[#1a1a1a]/70'>

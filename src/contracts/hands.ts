@@ -40,6 +40,8 @@ export interface Room {
   say(input: { actorId: Id; ref: Id; text: string; files: DeskFile[]; at: Ms }): boolean | Promise<boolean>;
   /** Whether they may attach files there. Left out: yes. */
   canAttach?(input: { actorId: Id; ref: Id }): boolean;
+  /** Why this one file cannot go along there: too big, not a picture. Left out or null: it can. */
+  refuses?(file: DeskFile): string | null;
   /** What was said there after `after`, oldest first: somebody at work notices "stop" and "one more thing". */
   heard(input: { actorId: Id; ref: Id; after: Ms }): TranscriptLine[];
   /** Files the player sent there after `after`: they land in the Downloads folder of whoever works for this chat. */

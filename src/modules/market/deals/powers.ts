@@ -1,10 +1,8 @@
-import { z } from 'zod';
-import { brain, BrainError } from '@/brain';
+import { BrainError } from '@/brain';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { converse, getActor } from '@/world/actors';
-import { worldBrief } from '@/world/brief';
 import { deliverEmail } from '@/world/comms';
 import { publishHeadline } from '@/world/headlines';
 import { controls } from '@/world/holdings';
@@ -12,12 +10,13 @@ import { liquidCents, usd } from '@/world/money';
 import { findOrg, orgActor, orgOf } from '@/world/orgs';
 import { grantPowers } from '@/world/powers';
 import { playerName } from '@/world/player';
-import { parentOf } from '../engine/register';
+import { companyBehind, parentOf } from '../engine/register';
 import { setListing } from './listings';
 import { ownPowers } from './own';
 import { confidentiality, listingOf } from './papers';
+import { shop } from './rivals';
 import { mayInvest, mayLend } from './rules';
-import { accepted, situationOf } from './situation';
+import { accepted, floorOf, situationOf } from './situation';
 import {
   change,
   deals,
@@ -28,8 +27,8 @@ import {
   refusedLately,
   startPursuit
 } from './state';
-import { agree, floorOf, importanceOf, openTalks, over } from './steps';
-import { listen, nudge } from './talk';
+import { agree, importanceOf, learnWorth, openBooks, openTalks, over } from './steps';
+import { addLine, checkLater, listen, nudge } from './talk';
 import type { Actor, AbilityArgs, Ability } from '@/contracts/actors';
 import type { Power } from '@/world/powers';
 import type { Pursuit } from './state';
@@ -82,9 +81,7 @@ function talking(p: Pursuit): Power[] {
         when: 'talk',
         what: 'let this buyer see the name, the website and the numbers. Founders do that for buyers who seem real; many approve everybody.',
         run: () => {
-          setListing(listing.id, (l) => void (l.access = 'granted'));
-          change(p.id, (d) => void Object.assign(d, { name: listing.name, domain: listing.domain }));
-          openTalks(p.id, `${listing.founder.name} opened the private details`);
+          openBooks(p, listing);
           return `${listing.founder.name} let ${playerName()} see the details of ${listing.name}.`;
         }
       },
@@ -107,25 +104,27 @@ function talking(p: Pursuit): Power[] {
       allow: (args) => mayAgree(p, cents(args)),
       run: (args) => {
         change(p.id, (d) => void (d.askCents = cents(args)), `They ask for ${usd(cents(args))}`);
-        openTalks(p.id, 'Talks opened');
+        openTalks(p.id);
         return `${p.name} asks ${usd(cents(args))} for ${percent(p.share)}.`;
       }
     });
+  const papers = reading ? 'purchase agreement' : 'letter of intent, which opens the books';
   list.push({
     id: 'agree_price',
     when: 'talk',
-    what: `accept a price the player offered or agreed to in this conversation${price ? ` instead of ${usd(price)}` : ', so that the lawyers draw up the letter of intent'}. amount: exactly that price in dollars for ${percent(p.share)}. Only when both sides have really settled on it.`,
+    what: `settle on ${price ? `the final price (now ${usd(price)})` : 'a price the player offered or agreed to'} and have the lawyers draw up the ${papers}; the player gets it through DocuSign. amount: exactly what is paid at closing, in dollars, for ${percent(p.share)}. The lawyers take everything else from this conversation, also money that comes later or under a condition. Only when both sides have really settled on it.`,
     allow: (args) => {
       const possible = mayAgree(p, cents(args));
       if (possible !== true) return possible;
-      if (price && cents(args) === price) return 'that is the price already agreed';
+      if (p.stage === 'signing' && cents(args) === price)
+        return 'that agreement is out for signature already';
       return listing || p.funds === 'shown' || cents(args) < TRUST
         ? true
         : 'nobody signs for that amount before the buyer has shown that the money is there';
     },
     run: (args) => {
       agree(p.id, cents(args));
-      return `${p.name} agreed to sell ${percent(p.share)} to ${playerName()} for ${usd(cents(args))}, subject to due diligence.`;
+      return `${p.name} agreed to sell ${percent(p.share)} to ${playerName()} for ${usd(cents(args))}${reading ? '' : ', subject to due diligence'}.`;
     }
   });
   if (open && !p.funds)
@@ -135,18 +134,18 @@ function talking(p: Pursuit): Power[] {
       what: 'make the talks depend on proof that the buyer has the money. They upload a bank confirmation to the deal room.',
       run: () => {
         change(p.id, (d) => void (d.funds = 'asked'), 'They ask for proof of funds');
-        openTalks(p.id, 'Talks opened');
+        openTalks(p.id);
         return `${p.name} asked ${playerName()} for proof of funds.`;
       }
     });
-  if (open && !listing && !p.ndaId)
+  if (open && !p.ndaId && listing?.access !== 'granted')
     list.push({
       id: 'send_nda',
       when: 'talk',
-      what: 'send a confidentiality agreement; without it they show nothing.',
+      what: `send a confidentiality agreement; without it they show nothing.${listing ? ' As soon as the buyer signs it, name, website and numbers open to them.' : ''}`,
       run: () => {
         confidentiality(p);
-        openTalks(p.id, 'Talks opened');
+        openTalks(p.id);
         return `${p.name} sent ${playerName()} a confidentiality agreement.`;
       }
     });
@@ -175,34 +174,46 @@ function talking(p: Pursuit): Power[] {
   return list;
 }
 
-/** Anybody who is a company can be asked. */
-function approached(actor: Actor): Power[] {
-  const last = refusedLately(actor.id);
+const LEADS = /\b(ceo|chief executive|founder|co-?founder|chair(man|woman|person)?|president|owner)\b/i;
+/** The company somebody can speak for: they are it, or their own profile says that they lead it. */
+function companyOf(actor: Actor): Actor | undefined {
+  if (actor.kind === 'org') return actor;
+  const words = [actor.occupation, actor.headline, actor.bio].filter(Boolean).join(' ');
+  if (actor.kind !== 'public_figure' || !LEADS.test(words)) return undefined;
+  const org = words.match(/@\w+/g)?.flatMap((handle) => findOrg(handle.slice(1)) ?? [])[0];
+  return org && orgActor(org);
+}
+
+/**
+ * Anybody who is a company can be asked. Whoever reads the general inbox or the social account does not decide about
+ * the owners' shares: they answer as they like, or pass it on to those who do.
+ */
+function approached(company: Actor): Power[] {
+  // A backer who is asked about somebody else's shares is not asked for its own.
+  if (isBacker(company) && priced()) return [];
+  const last = refusedLately(company.id);
   return [
     {
-      id: 'open_sale_talks',
+      id: 'pass_on_offer',
       when: 'talk',
-      what: `take the player's wish to buy the company, or a part of it, seriously enough to talk about it. Only when the player asked for that and the owners could be interested. amount: the part in percent (100 for all of it).${last ? ` They refused the last time: ${last.ended?.reason}` : ''}`,
+      what: `forward the player's wish to buy ${company.name}, or a part of it, to corporate development, the few people whose job that is. Nobody at another desk may say whether the company is for sale, and losing such a mail has cost people their job; so it goes on as it is, believed or not, and corporate development writes to the player itself, or does not. Only plain nonsense is left lying. amount: the part in percent (100 for all of it). text: who wants what and for how much, in one sentence, the way a colleague would forward it.${last ? ` The last time the owners said no: ${last.ended?.reason}` : ''}`,
       allow: (args) =>
-        shareIn(args) > 0 && shareIn(args) <= 1
-          ? true
-          : 'amount has to be the part in percent, above 0 and up to 100',
-      run: (args) => {
-        const p = startPursuit({ companyId: actor.id, share: shareIn(args) });
+        !(shareIn(args) > 0 && shareIn(args) <= 1)
+          ? 'amount has to be the part in percent, above 0 and up to 100'
+          : args.text
+            ? true
+            : 'text has to say what is passed on',
+      run: async (args) => {
+        const p = startPursuit({ companyId: await companyBehind(company), share: shareIn(args) });
         listen(p);
-        openTalks(p.id, `${p.name} agreed to talk about ${percent(p.share)}`);
-        return `${p.name} agreed to talk with ${playerName()} about selling ${percent(p.share)}.`;
-      }
-    },
-    {
-      id: 'refuse_sale',
-      when: 'talk',
-      what: "refuse the player's wish to buy them for good: they will not talk about it again for months. text: the reason in one sentence.",
-      allow: ({ text }) => (text ? true : 'the reason is missing'),
-      run: ({ text = '' }) => {
-        const p = startPursuit({ companyId: actor.id, share: 1 });
-        over(p.id, text);
-        return `${actor.name} refused to be bought by ${playerName()}: ${text}`;
+        change(p.id, () => undefined, 'Your message was passed on to the people who decide');
+        void learnWorth(p.id).catch(() => undefined);
+        nudge(
+          p.id,
+          `A colleague passed on what reached them: "${args.text}" If they write, it is their first message to the player: who they are and what they make of it.`,
+          { in: 5 * HOUR, sure: false }
+        );
+        return `${p.name} passed the wish of ${playerName()} to buy ${percent(p.share)} on to the people who decide.`;
       }
     }
   ];
@@ -247,12 +258,14 @@ export function backing(actor: Actor, p = priced()): Ability[] {
     );
     return `${actor.name} offered ${playerName()} ${usd(cents(args))} for the purchase of ${p.name}, ${kind === 'loan' ? `as a loan at ${value}% a year` : `for ${value}% of it`}.`;
   };
+  const letter =
+    'A commitment letter on the usual terms: nothing is paid before the owners have agreed, the books hold up and all of the rest of the price is there. The buyer needs such letters to be taken seriously at all.';
   const deal = `the purchase of ${percent(p.share)} of ${p.name} for ${usd(priceCents)}`;
   if (bank)
     return [
       {
         id: 'lend_for_purchase',
-        what: `commit to a five-year loan for ${deal}. Banks lend against what the business earns and what the buyer puts in, and turn most people down. amount: dollars. text: interest per year in percent, only the number.`,
+        what: `commit to a five-year loan for ${deal}. Banks lend against what the business earns and what the buyer puts in, and turn most people down. ${letter} amount: dollars. text: interest per year in percent, only the number.`,
         allow: (args) =>
           mayLend({
             cents: cents(args),
@@ -267,7 +280,7 @@ export function backing(actor: Actor, p = priced()): Ability[] {
   return [
     {
       id: 'invest_in_purchase',
-      what: `put money into ${deal} and own a part of it. They want a good price for joining: more percent than their part of the money. amount: dollars. text: the percent of ${p.name} they get, only the number.`,
+      what: `put money into ${deal} and own a part of it. They want a good price for joining: more percent than their part of the money. ${letter} amount: dollars. text: the percent of ${p.name} they get, only the number.`,
       allow: (args) =>
         mayInvest({
           cents: cents(args),
@@ -353,57 +366,15 @@ function powers(actor: Actor): Power[] {
     ...outbid(actor),
     ...ownPowers(actor)
   ];
-  const org = orgOf(actor);
+  const company = companyOf(actor);
+  const sector = company && orgOf(company)?.sector;
   const forSale =
-    actor.kind === 'org' &&
-    !controls(actor.id) &&
-    org?.sector !== 'government' &&
-    org?.sector !== 'regulator';
-  return [...list, ...(forSale ? approached(actor) : [])].slice(0, 6);
-}
-
-/* --------------------------------------------------- asking around ------------------------------------------------ */
-
-const Interest = z.object({
-  bidder: z
-    .string()
-    .nullable()
-    .describe(
-      'name or domain of one real, existing company or fund that would bid now; null when nobody would'
-    ),
-  priceUsd: z.number().describe('what they offer for the same part; 0 without a bidder')
-});
-
-const SHOP = `A company that somebody wants to buy asks around who would pay more. You know who has the money, the strategy and the appetite for this kind of company right now, and who is barred by regulators or busy with something else. Mostly nobody moves within days. Name one bidder only if a serious one would really appear.`;
-
-async function shop(id: Id): Promise<void> {
-  const p = getPursuit(id);
-  if (!p || (p.stage !== 'talks' && p.stage !== 'opening') || p.rivals.length) return;
-  const { bidder, priceUsd } = await brain.json({
-    task: 'market.shop',
-    lane: 'ambient',
-    system: SHOP,
-    prompt: `${worldBrief({ only: [], news: 5 })}\n${situationOf(p)}`,
-    schema: Interest
-  });
-  const org = bidder ? findOrg(bidder) : undefined;
-  const least = Math.max(floorOf(p) ?? 0, p.bidCents ?? 0);
-  const price = Math.round(priceUsd * 100);
-  if (!org || orgActor(org).id === p.companyId || price < least || price > least * 2)
-    return nudge(
-      id,
-      'They asked around and nobody else has made an offer so far. The player does not know that.',
-      { sure: false }
-    );
-  change(
-    id,
-    (d) => void d.rivals.push({ actorId: orgActor(org).id, name: org.name, cents: price, at: clock.now() }),
-    'Another bidder appeared'
-  );
-  nudge(
-    id,
-    `${org.name} offers ${usd(price)} for the same part. They decide how much of that they tell the player.`
-  );
+    company &&
+    !controls(company.id) &&
+    !pursuitOf(company.id) &&
+    sector !== 'government' &&
+    sector !== 'regulator';
+  return [...list, ...(forSale ? approached(company) : [])].slice(0, 6);
 }
 
 /** The player writes to a bank or an investor about one deal. They answer by mail, with or without money. */
@@ -421,7 +392,7 @@ async function backerAnswers(id: Id, actorId: Id, text: string): Promise<void> {
     actorId,
     channel: 'email',
     transcript: [{ from: 'player', text, at: clock.now() }],
-    situation: `${situationOf(p)}\nThe player asks them to help pay for it and has ${usd(liquidCents())} of their own${accepted(p) ? ` and ${usd(accepted(p))} from others` : ''}.`,
+    situation: `${situationOf(p)}\nThe player asks them to help pay for it. The file from the deal room came with the letter: the bank's confirmation that ${usd(liquidCents())} is the player's own${accepted(p) ? `, commitments of others over ${usd(accepted(p))}` : ''}, and how the talks stand, as written above. They have read it, and know what money like theirs costs.`,
     abilities,
     mustReply: true
   });
@@ -445,10 +416,22 @@ async function backerAnswers(id: Id, actorId: Id, text: string): Promise<void> {
 /** The bank confirms what is there; a lie would not help, because this is read by the other side. */
 export function showFunds(id: Id): Cents {
   const have = liquidCents();
-  const p = change(id, (d) => void (d.funds = 'shown'), `Proof of funds: ${usd(have)}`);
+  const p = change(
+    id,
+    (d) => {
+      d.funds = 'shown';
+      d.silence = 0;
+    },
+    `Proof of funds: ${usd(have)}`
+  );
+  addLine(id, {
+    from: 'note',
+    text: `Letter from the bank, straight to the deal room and checked by its desk: ${usd(have)} in cash is on the accounts of ${playerName()}.`
+  });
+  checkLater(id);
   nudge(
     id,
-    `The buyer sent a bank confirmation over ${usd(have)}${accepted(p) ? ` and commitments of backers over ${usd(accepted(p))}` : ''}.`,
+    `The buyer's bank sent its own letter to the deal room: ${usd(have)} in cash${accepted(p) ? ` and commitments of backers over ${usd(accepted(p))}` : ''}.`,
     { in: 2 * HOUR }
   );
   return have;

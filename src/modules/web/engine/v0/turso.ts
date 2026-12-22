@@ -14,9 +14,9 @@ import type { Database, SqlValue } from './sqlite';
  */
 export interface TursoDb {
   id: Id;
-  /** 'kestrel' */
+  /** 'larkfield' */
   name: string;
-  /** 'kestrel-alexr.turso.io' */
+  /** 'larkfield-alexr.turso.io' */
   host: string;
   createdAt: Ms;
   /** Keys that open it. Taken back ones are gone from here. */

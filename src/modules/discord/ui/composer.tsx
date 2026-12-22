@@ -8,7 +8,7 @@ import {
   useState
 } from 'react';
 import cn from 'clsx';
-import { File as FileIcon, Trash2, Wallet, X } from 'lucide-react';
+import { File as FileIcon, Keyboard, Trash2, Wallet, X } from 'lucide-react';
 import { SECOND, useNow } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { vfs } from '@/kernel/vfs';
@@ -16,14 +16,16 @@ import { EmojiPicker } from '@/ui/emoji-picker';
 import { importToPhone, pickFiles } from '@/ui/file-picker';
 import { bytes } from '@/ui/format';
 import { Media } from '@/ui/media';
+import { HelperPanel, Mark, useHelperOn } from '@/ui/helper';
 import { openShareWallet, realNumberIn } from '@/ui/pay';
+import { openGap } from '@/world/helper';
 import { commandsFor, runCommand } from '../engine/commands';
 import { dmWith, othersIn, relationTo } from '../engine/dms';
 import { lengthLimit, send, slowmodeLeft, uploadLimit, whyNotSend } from '../engine/messages';
 import { nameIn, userOf } from '../engine/people';
 import { permissionsIn } from '../engine/permissions';
 import { resolveText } from '../engine/resolve-text';
-import { channelOf, live, myId, talk, useMessages } from '../engine/state';
+import { channelOf, live, messagesIn, myId, talk, useMessages } from '../engine/state';
 import { typingAt } from '../engine/burst';
 import { SuggestionList, triggerAt, useSuggestions } from './autocomplete';
 import { GifPicker } from './gif-picker';
@@ -94,8 +96,12 @@ export function Composer({
   const [active, setActive] = useState(0);
   const [ping, setPing] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
+  const helps = useHelperOn();
+  const [helping, setHelping] = useState(false);
   const [slash, setSlash] = useState<{ command: Command; values: Record<string, string> } | null>(null);
   const [gifs, setGifs] = useState<{ anchor: Element; query: string } | null>(null);
+  /** On a phone emoji and GIFs open where the keyboard was. */
+  const [panel, setPanel] = useState<'emoji' | 'gif' | null>(null);
   const commands = useMemo(() => commandsFor(server, channel), [server, channel]);
   const suggestions = useSuggestions(trigger, server, channel, commands);
 
@@ -110,6 +116,9 @@ export function Composer({
   useEffect(() => {
     if (!shell.narrow) field.current?.focus({ preventScroll: true });
   }, [shell.narrow, replyTo]);
+
+  const openGifs = (anchor: Element): void =>
+    shell.narrow ? setPanel('gif') : setGifs({ anchor, query: '' });
 
   const limit = uploadLimit(server);
   const add = useCallback(
@@ -147,6 +156,7 @@ export function Composer({
     const el = field.current;
     const at = el?.selectionStart ?? text.length;
     setText(text.slice(0, at) + value + text.slice(el?.selectionEnd ?? at));
+    if (panel) return;
     requestAnimationFrame(() => {
       el?.focus();
       el?.setSelectionRange(at + value.length, at + value.length);
@@ -156,8 +166,7 @@ export function Composer({
     setText('');
     close();
     if (command.name === 'poll' && !command.appId) shell.open({ kind: 'poll', channelId: channel.id });
-    else if (command.name === 'gif' && !command.appId)
-      setGifs({ anchor: anchor ?? (field.current as Element), query: '' });
+    else if (command.name === 'gif' && !command.appId) openGifs(anchor ?? (field.current as Element));
     else if (!command.options.length) void runCommand(command, channel, {});
     else setSlash({ command, values: {} });
   };
@@ -191,7 +200,7 @@ export function Composer({
       } else start(command);
       return;
     }
-    const real = !extra && realNumberIn(text);
+    const real = !extra && (realNumberIn(text) || openGap(text));
     if (real) return setProblem(real);
     const mayPingEveryone = !server || permissionsIn(server, myId(), channel).has('mention_everyone');
     const draft = {
@@ -360,6 +369,18 @@ export function Composer({
           </button>
         </div>
       )}
+      {helping && helps && (
+        <HelperPanel
+          app='discord'
+          talk={channel.id}
+          version={messagesIn(channel.id).at(-1)?.id}
+          tone='[--ai:#5865f2] [--ai-on:#fff] dark:[--ai:#949cf7] dark:[--ai-on:#1a1a1e]'
+          text={text}
+          write={setText}
+          onClose={() => setHelping(false)}
+          className='mb-2 max-h-[52cqh] overflow-y-auto rounded-lg bg-(--d-low) px-4 py-3'
+        />
+      )}
       {slash ? (
         <SlashForm
           key={slash.command.name}
@@ -435,6 +456,11 @@ export function Composer({
                   icon: <Wallet size={18} />,
                   onSelect: () => void showWallet()
                 },
+                helps && {
+                  label: 'Write with AI',
+                  icon: <Mark size={18} />,
+                  onSelect: () => setHelping(true)
+                },
                 {
                   label: 'Use Commands',
                   hint: '/',
@@ -478,6 +504,7 @@ export function Composer({
                   setText(event.target.value);
                   look(event.target.value, event.target.selectionStart);
                 }}
+                onPointerDown={() => setPanel(null)}
                 onSelect={(event) => look(event.currentTarget.value, event.currentTarget.selectionStart)}
                 onBlur={() => setTimeout(close, 120)}
                 onKeyDown={onKeyDown}
@@ -506,27 +533,38 @@ export function Composer({
                   shell.narrow ? 'h-10 pr-1' : 'h-[54px] gap-1 pr-2'
                 )}
               >
-                <IconButton
-                  label='GIF'
-                  onClick={(event) => setGifs({ anchor: event.currentTarget, query: '' })}
-                >
-                  <GifIcon size={shell.narrow ? 22 : 24} />
-                </IconButton>
-                <EmojiPicker
-                  side='top'
-                  align='end'
-                  keepOpen
-                  onPick={insert}
-                  trigger={
-                    <button
-                      type='button'
-                      aria-label='Emoji'
-                      className='grid size-8 place-items-center rounded-lg text-(--d-subtle) hover:bg-(--d-hover) hover:text-(--d-strong)'
-                    >
-                      <SmileIcon size={shell.narrow ? 22 : 24} />
-                    </button>
-                  }
-                />
+                {shell.narrow ? (
+                  <IconButton
+                    label={panel ? 'Keyboard' : 'Emoji and GIFs'}
+                    onClick={() => {
+                      setPanel(panel ? null : 'emoji');
+                      if (panel) field.current?.focus();
+                    }}
+                  >
+                    {panel ? <Keyboard size={22} /> : <SmileIcon size={22} />}
+                  </IconButton>
+                ) : (
+                  <>
+                    <IconButton label='GIF' onClick={(event) => openGifs(event.currentTarget)}>
+                      <GifIcon size={24} />
+                    </IconButton>
+                    <EmojiPicker
+                      side='top'
+                      align='end'
+                      keepOpen
+                      onPick={insert}
+                      trigger={
+                        <button
+                          type='button'
+                          aria-label='Emoji'
+                          className='grid size-8 place-items-center rounded-lg text-(--d-subtle) hover:bg-(--d-hover) hover:text-(--d-strong)'
+                        >
+                          <SmileIcon size={24} />
+                        </button>
+                      }
+                    />
+                  </>
+                )}
               </div>
             </div>
             {shell.narrow && canSend && (
@@ -544,6 +582,42 @@ export function Composer({
         </div>
       )}
       <Status channel={channel} server={server} />
+      {shell.narrow && panel && (
+        <div className='-mx-2 -mb-2 flex h-[min(336px,46cqh)] flex-col border-t border-(--d-line) bg-(--d-low)'>
+          <div className='mx-3 mt-2.5 flex rounded-lg bg-(--d-active) p-0.5' role='tablist'>
+            {(['emoji', 'gif'] as const).map((id) => (
+              <button
+                key={id}
+                type='button'
+                role='tab'
+                aria-selected={panel === id}
+                className='h-8 flex-1 rounded-md text-[14px] font-semibold text-(--d-subtle) aria-selected:bg-[#97979f]/30 aria-selected:text-(--d-strong)'
+                onClick={() => setPanel(id)}
+              >
+                {id === 'emoji' ? 'Emoji' : 'GIFs'}
+              </button>
+            ))}
+          </div>
+          <div className='min-h-0 flex-1'>
+            {panel === 'emoji' ? (
+              <EmojiPicker
+                cell={44}
+                placeholder='Find the perfect emoji'
+                className='h-full! w-full! rounded-none! border-0! bg-transparent! text-(--d-text)!'
+                onPick={insert}
+              />
+            ) : (
+              <GifPicker
+                fill
+                onPick={(item) => {
+                  setPanel(null);
+                  submit(item);
+                }}
+              />
+            )}
+          </div>
+        </div>
+      )}
       <Pop
         open={gifs !== null}
         anchor={gifs?.anchor ?? null}

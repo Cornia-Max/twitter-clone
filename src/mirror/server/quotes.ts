@@ -34,6 +34,18 @@ export async function inTurn<T>(work: () => Promise<T>): Promise<T> {
   return mine;
 }
 
+/** An answer of the chart service. Turned away once, it is asked again after a moment. */
+async function fromYahoo<T>(path: string): Promise<T> {
+  const ask = (): Promise<T> => getJson<T>(YAHOO + path);
+  return inTurn(() =>
+    ask().catch(async (error: unknown) => {
+      if (!(error instanceof MirrorError) || error.status !== 429) throw error;
+      await new Promise((done) => setTimeout(done, 3500));
+      return ask();
+    })
+  );
+}
+
 interface Meta {
   symbol?: string;
   currency?: string;
@@ -119,10 +131,8 @@ const latest = new Lru<MarketQuote>(1500);
 
 export async function quotes(symbols: string[]): Promise<MarketQuote[]> {
   try {
-    const answer = await inTurn(() =>
-      getJson<{ spark?: { result?: { response?: Chart[] }[] | null } }>(
-        `${YAHOO}/v7/finance/spark?symbols=${symbols.map(encodeURIComponent).join(',')}&range=1d&interval=5m&includePrePost=true`
-      )
+    const answer = await fromYahoo<{ spark?: { result?: { response?: Chart[] }[] | null } }>(
+      `/v7/finance/spark?symbols=${symbols.map(encodeURIComponent).join(',')}&range=1d&interval=5m&includePrePost=true`
     );
     return (answer.spark?.result ?? []).flatMap(({ response }) => {
       const quote = response?.[0] && quoteFrom(response[0]);
@@ -173,10 +183,8 @@ const keep = (symbol: string, range: QuoteRange, chart: Chart): MarketHistory =>
 
 async function oneHistory(symbol: string, range: QuoteRange): Promise<MarketHistory | null> {
   const { range: span, interval, early } = RANGES[range];
-  const answer = await inTurn(() =>
-    getJson<{ chart?: { result?: Chart[] | null } }>(
-      `${YAHOO}/v8/finance/chart/${encodeURIComponent(symbol)}?range=${span}&interval=${interval}&includePrePost=${early}&events=div%2Csplits`
-    )
+  const answer = await fromYahoo<{ chart?: { result?: Chart[] | null } }>(
+    `/v8/finance/chart/${encodeURIComponent(symbol)}?range=${span}&interval=${interval}&includePrePost=${early}&events=div%2Csplits`
   );
   const chart = answer.chart?.result?.[0];
   return chart ? keep(symbol, range, chart) : null;
@@ -185,10 +193,8 @@ async function oneHistory(symbol: string, range: QuoteRange): Promise<MarketHist
 /** Closing prices of up to twenty symbols with a single request. */
 async function manyHistories(symbols: string[], range: QuoteRange): Promise<Map<string, MarketHistory>> {
   const { range: span, interval, early } = RANGES[range];
-  const answer = await inTurn(() =>
-    getJson<{ spark?: { result?: { symbol: string; response?: Chart[] }[] | null } }>(
-      `${YAHOO}/v7/finance/spark?symbols=${symbols.map(encodeURIComponent).join(',')}&range=${span}&interval=${interval}&includePrePost=${early}`
-    )
+  const answer = await fromYahoo<{ spark?: { result?: { symbol: string; response?: Chart[] }[] | null } }>(
+    `/v7/finance/spark?symbols=${symbols.map(encodeURIComponent).join(',')}&range=${span}&interval=${interval}&includePrePost=${early}`
   );
   return new Map(
     (answer.spark?.result ?? []).flatMap(({ symbol, response }) =>
@@ -331,6 +337,25 @@ const NUMBERS =
   'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen'.split(
     ' '
   );
+/** The same for well-known receipts of which the exchange does not say it, from the terms of their depositary banks. */
+const PER_RECEIPT: Record<string, number> = {
+  ARM: 1,
+  BABA: 8,
+  BIDU: 8,
+  BP: 6,
+  DEO: 4,
+  GSK: 2,
+  HSBC: 5,
+  JD: 2,
+  NTES: 5,
+  NVO: 1,
+  PDD: 4,
+  SAP: 1,
+  SHEL: 2,
+  SONY: 1,
+  TSM: 5
+};
+
 /** How many ordinary shares one depositary receipt stands for, if the exchange says so in its name. */
 export function ordinaryPerReceipt(security: string): number | undefined {
   if (/preferred|\bunits?\b|\bevery\b|\beach two\b/i.test(security)) return undefined;
@@ -347,7 +372,13 @@ export function ordinaryPerReceipt(security: string): number | undefined {
  * traded as receipts for several of them. Without knowing how many, the number is left out: a wrong one makes the
  * company several times too expensive.
  */
-function tradedShares(ordinary: number, currency: string, security: string): number | undefined {
+function tradedShares(
+  ordinary: number,
+  currency: string,
+  security: string,
+  symbol: string
+): number | undefined {
+  if (PER_RECEIPT[symbol]) return ordinary / PER_RECEIPT[symbol];
   if (RECEIPT.test(security)) {
     const each = ordinaryPerReceipt(security);
     return each && ordinary / each;
@@ -360,7 +391,7 @@ function tradedShares(ordinary: number, currency: string, security: string): num
 }
 
 /** `security` is the full name in the directory. All of it is listed in the United States and quoted in dollars. */
-export function accountsFrom(answer: Series, security = ''): Partial<ListedCompany> {
+export function accountsFrom(answer: Series, security = '', symbol = ''): Partial<ListedCompany> {
   const series = (type: string): { asOfDate: string; currency: string; value: number }[] =>
     (answer.timeseries?.result ?? [])
       .flatMap((r) => (r.meta.type[0] === type ? (r[type] ?? []) : []))
@@ -377,7 +408,7 @@ export function accountsFrom(answer: Series, security = ''): Partial<ListedCompa
   };
   const ordinary = series('quarterlyOrdinarySharesNumber').at(-1);
   return {
-    sharesOutstanding: ordinary && tradedShares(ordinary.value, ordinary.currency, security),
+    sharesOutstanding: ordinary && tradedShares(ordinary.value, ordinary.currency, security, symbol),
     netIncome: year('quarterlyNetIncome'),
     revenue: year('quarterlyOperatingRevenue'),
     asOf: series('quarterlyNetIncome').at(-1)?.asOfDate
@@ -471,10 +502,8 @@ export async function listedCompany(
     ','
   );
   const [accounts, wiki, directory] = await Promise.allSettled([
-    inTurn(() =>
-      getJson<Series>(
-        `${YAHOO}/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(symbol)}?symbol=${encodeURIComponent(symbol)}&type=${types}&period1=${now - 2 * 365 * 86_400}&period2=${now}`
-      )
+    fromYahoo<Series>(
+      `/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(symbol)}?symbol=${encodeURIComponent(symbol)}&type=${types}&period1=${now - 2 * 365 * 86_400}&period2=${now}`
     ),
     encyclopedia(symbol, name),
     listed()
@@ -485,7 +514,7 @@ export async function listedCompany(
   return {
     company: {
       symbol,
-      ...(accounts.status === 'fulfilled' && accountsFrom(accounts.value, security)),
+      ...(accounts.status === 'fulfilled' && accountsFrom(accounts.value, security, symbol)),
       ...about
     },
     complete: accounts.status === 'fulfilled' && wiki.status === 'fulfilled'

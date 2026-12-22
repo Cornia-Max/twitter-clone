@@ -11,7 +11,8 @@ import {
   RefreshCcw,
   SlidersHorizontal,
   Smartphone,
-  Trash2
+  Trash2,
+  TrendingUp
 } from 'lucide-react';
 import { openApp, toast } from '@/os/api';
 import { clock } from '@/kernel/clock';
@@ -222,6 +223,19 @@ export function CardScreen({ id }: { id: string }): React.JSX.Element {
           >
             Monthly spending limit
           </Row>
+          {card.kind === 'credit' && (
+            <Row
+              icon={<TrendingUp strokeWidth={1.5} />}
+              detail={`${usd(account.creditLimitCents ?? 0)} now`}
+              onClick={() =>
+                navigate(
+                  `/support/chat?about=${encodeURIComponent(`I would like a higher credit limit on my card ending in ${card.last4}. `)}`
+                )
+              }
+            >
+              Request a credit limit increase
+            </Row>
+          )}
           {card.kind !== 'virtual' && (
             <Row
               icon={<RefreshCcw strokeWidth={1.5} />}

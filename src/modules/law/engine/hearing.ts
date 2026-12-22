@@ -9,6 +9,7 @@ import { isCriminal, notInCourt, trialDirection, trialOutcomes, trialText } from
 import { defence } from './defence';
 import { closeCase, dropVisit, enterJudgment } from './judgment';
 import { levy } from './money';
+import { touchables } from './orders';
 import { recordOf } from './minds';
 import { postNotice } from './post';
 import { acceptOffer, makeOffer } from './settle';
@@ -148,11 +149,12 @@ export function hearingOutcomes(visit: Visit): Ability[] {
   const undecided = (): true | string => (caseOf(file.id)?.judgment ? 'the case is already decided' : true);
   const max = file.demandCents / 100;
   const contempt = contemptOf(file);
+  const things = touchables(file);
   if (isCriminal(file)) return trialOutcomes(file, visit, [contempt]);
   return [
     {
       id: 'rule_from_the_bench',
-      what: `The judge decides the case now, after both sides have been heard. amount: dollars the defendant has to pay (0 = the claim is dismissed, at most ${max}). text: the reasons and any order besides money, 40 to 120 words.`,
+      what: `The judge decides the case now, after both sides have been heard. amount: dollars the defendant has to pay, at most ${max}. text: "the reasons, 40 to 120 words | what the defendant has to do or stop besides money, or nothing". 0 and nothing = the claim is dismissed.${things.length ? ` Such an order can be about: ${things.map(({ ref, what }) => `${ref} ${what}`).join('; ')}. Name its number.` : ''}`,
       allow: ({ amount, text }) =>
         amount === undefined || amount < 0 || amount > max
           ? `the amount must be between 0 and ${max}`
@@ -160,14 +162,24 @@ export function hearingOutcomes(visit: Visit): Ability[] {
             ? 'a ruling needs reasons'
             : undecided(),
       run: ({ amount = 0, text = '' }) => {
-        const wins =
-          amount > 0 || /\border(s|ed)? (the )?defendant|enjoin|shall (remove|stop|cease)/i.test(text);
+        const [reasons, ...rest] = text.split('|');
+        const order = rest.join(' ').trim();
+        const ordered = order.length > 6 && !/^(nothing|none|no order)\b/i.test(order);
+        const wins = amount > 0 || ordered;
         enterJudgment(file.id, {
           winner: wins ? 'plaintiff' : 'defendant',
           amountCents: Math.round(amount * 100),
           costsCents: 0,
-          orders: [],
-          reasons: text
+          orders: ordered
+            ? [
+                {
+                  text: order.replace(/^\s*t\d\s*[:,-]?\s*/, ''),
+                  days: 14,
+                  touches: things.find(({ ref }) => new RegExp(`\\b${ref}\\b`).test(order))?.touches
+                }
+              ]
+            : [],
+          reasons: reasons.trim()
         });
         return `${file.judge?.name ?? 'The judge'} ruled in ${file.title}: ${amount ? `${file.defendant.name} pays ${usd(Math.round(amount * 100))}` : wins ? 'the claimant prevails' : 'the claim is dismissed'}.`;
       }

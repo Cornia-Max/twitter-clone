@@ -42,6 +42,11 @@ export interface Site {
   ssl: SslMode;
   starred: boolean;
   purgedAt?: Ms;
+  alwaysHttps?: boolean;
+  /** Under Attack mode: every visitor is checked first. */
+  underAttack?: boolean;
+  /** Requests one visitor may make to this path in ten seconds. */
+  rateLimit?: { path: string; requests: number };
 }
 
 export interface AuditEntry {

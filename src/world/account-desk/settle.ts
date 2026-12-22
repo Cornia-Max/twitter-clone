@@ -8,6 +8,7 @@ import { inHomeTime } from '../brief';
 import { deliverEmail, mail, notify } from '../comms';
 import { record } from '../journal';
 import { charge, refund, usd } from '../money';
+import { planWith } from '../ringing';
 import { changeFile, complete, fileOf, homeOf, openFile } from './files';
 import { inDays, matterOf, requirementAt, within } from './work';
 import type { CustomerFile, CustomerInvoice } from '@/contracts/account-desk';
@@ -25,6 +26,8 @@ declare module '@/kernel/scheduler' {
     /** Something happened that whoever looks after the customer has to look at. `silent`: they do not write about it. */
     'account.event': { actorId: Id; happened: string; silent?: boolean };
     'account.promise': { actorId: Id; promiseId: Id };
+    /** The same on its day, when quick replies could not bring it forward: it waits for something. */
+    'account.promise.day': { actorId: Id; promiseId: Id };
     'account.overdue': { actorId: Id; invoiceId: Id; reminded: boolean };
   }
 }
@@ -206,6 +209,8 @@ export function matchPayment(memo: string, amountCents: Cents, files: CustomerFi
 }
 
 const USUAL_REVIEW_DAYS = 3;
+/** "You hear from us within three days": kept by the decision itself. */
+const ABOUT_DECISION = /decid|decision|review|check|verif|answer|reply/i;
 
 /** Puts a decision into effect: in the record, in the app, in mails of the system. `mine` are abilities to run here. */
 export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Promise<void> {
@@ -285,10 +290,8 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
           f.review = { startedAt: at, dueAt: inDays(decision.reviewDays ?? USUAL_REVIEW_DAYS, at) };
         if (['approved', 'declined', 'closed'].includes(decision.status)) {
           f.decidedAt = at;
-          // "You hear from us within three days" is kept with this.
           for (const one of f.promises)
-            if (one.status === 'open' && /decid|decision|review|check|verif|answer|reply/i.test(one.text))
-              one.status = 'done';
+            if (one.status === 'open' && ABOUT_DECISION.test(one.text)) one.status = 'done';
         }
         f.log.push({
           at,
@@ -316,7 +319,13 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
       dueAt: inDays(Math.min(90, Math.max(1, dueDays)), at),
       at
     });
+  const calls = decision.changes.some(({ abilityId }) => abilityId === 'ring_player');
+  const reviewed = file.status === 'review' || (file.status === 'open' && complete(file));
   for (const { text, days } of decision.promises) {
+    // An agreed call has its own place: as a promise it would ring a second time.
+    if (/\b(ring|call|phone)s?\b/i.test(text) && (calls || planWith(actorId))) continue;
+    // A review ends in a decision by itself. Kept beside it, the same promise would decide a second time, and otherwise.
+    if (reviewed && ABOUT_DECISION.test(text)) continue;
     const promise = {
       id: newId('prm'),
       text: text.trim().slice(0, 240),

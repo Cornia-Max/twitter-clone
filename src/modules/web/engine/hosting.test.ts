@@ -80,7 +80,9 @@ describe('domains', () => {
     expect(quote).toMatchObject({ available: true, minYears: 2 });
     expect(quote.priceCents).toBe(priceOf('kittenwheels.ai').first);
     const domain = await buy('kittenwheels.ai');
-    expect(domain.expiresAt - domain.registeredAt).toBe(2 * 365 * DAY);
+    const [from, to] = [new Date(domain.registeredAt), new Date(domain.expiresAt)];
+    expect(to.getUTCFullYear() - from.getUTCFullYear()).toBe(2);
+    expect(to.getUTCDate()).toBe(from.getUTCDate());
     expect((await checkDomain('kittenwheels.ai')).available).toBe(false);
     await expect(buy('kittenwheels.ai')).rejects.toThrow();
   });
@@ -320,6 +322,14 @@ describe('deployments', () => {
     promote(project.id, first.id);
     expect(await live()).toContain('One');
     expect(seen).toEqual(['first', 'try', 'second', 'first']);
+
+    // After a rollback nothing new goes live by itself.
+    await vfs.write(project.volume, '/index.html', '<h1>Three</h1>');
+    const third = await deploy(project.id, 'third');
+    expect(await live()).toContain('One');
+    promote(project.id, third.id);
+    expect(await live()).toContain('Three');
+    expect(now(project.id).rolledBack).toBeUndefined();
     stop();
   });
 

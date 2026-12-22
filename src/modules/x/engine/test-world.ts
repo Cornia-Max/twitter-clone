@@ -5,6 +5,7 @@ import { clock } from '@/kernel/clock';
 import { slices } from '@/kernel/slice';
 import { fastForward } from '@/kernel/world';
 import { createAccount } from '@/world/accounts';
+import { AMERICA, isAmerican } from '@/world/names';
 import { crowd, persona } from '@/world/personas';
 import { secrets } from '@/world/settings';
 import { startX } from './start';
@@ -29,6 +30,8 @@ interface TestWorld {
 
 /** `saved` is what an earlier page left behind; without it the world is new. */
 export async function openTestWorld(saved?: Record<string, unknown>): Promise<void> {
+  // Whoever looks something up on the real X waits for the disk. It must not be read in the middle of a test.
+  await slices.hydrateAll();
   slices.importAll(saved ?? blank);
   secrets.set((s) => void (s.anthropicKey = 'sk-ant-test'));
   world.answer = () => verdict();
@@ -52,7 +55,8 @@ function populate(): void {
         interests,
         voice: voice ?? 'short',
         bio: '',
-        picture: 'none'
+        picture: 'none',
+        country: isAmerican(location ?? '') ? AMERICA : 'elsewhere'
       };
   });
 }
@@ -98,6 +102,8 @@ export const verdict = (patch: object = {}): object => ({
   reporters: [],
   dm: null,
   pollShares: [],
+  newcomers: [],
+  comments: [],
   ...patch
 });
 

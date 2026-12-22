@@ -1,13 +1,21 @@
 import { provide } from '@/kernel/services';
+import { checkoutPage, giveCard, intervalOf, pay } from './buyers';
 import { collect } from './collect';
-import { getMerchant, linkUrl, stripe } from './state';
-import type { BillingPrice, BillingService } from '@/contracts/billing';
-import type { Price } from './types';
+import { comeToBuy, isFromSite } from './shops';
+import { flows, getMerchant, linkUrl, stripe } from './state';
+import type { BillingService } from '@/contracts/billing';
+import type { Id } from '@/contracts/common';
 
-const intervalOf = (price: Price): BillingPrice['interval'] =>
-  price.interval === 'year' || price.interval === 'metered' || price.interval === 'one_time'
-    ? price.interval
-    : 'month';
+/** Hosts whose code made a session for a price. */
+function sites(): Map<Id, string[]> {
+  const found = new Map<Id, Set<string>>();
+  for (const { live, successUrl, items } of Object.values(flows.get().sessions)) {
+    const host = live && successUrl ? /^https:\/\/([^/?#]+)/.exec(successUrl)?.[1] : undefined;
+    if (host)
+      for (const { priceId } of items) found.set(priceId, (found.get(priceId) ?? new Set()).add(host));
+  }
+  return new Map([...found].map(([id, hosts]) => [id, [...hosts]]));
+}
 
 const billing: BillingService = {
   ready: () => {
@@ -16,6 +24,7 @@ const billing: BillingService = {
   },
   products: () => {
     const { products, prices } = stripe.get();
+    const soldAt = sites();
     return Object.values(products)
       .filter(({ live }) => live)
       .map(({ id, name, description, active }) => ({
@@ -25,7 +34,12 @@ const billing: BillingService = {
         active,
         prices: Object.values(prices)
           .filter((p) => p.productId === id && p.active)
-          .map((p) => ({ id: p.id, amountCents: p.amountCents, interval: intervalOf(p) }))
+          .map((p) => ({
+            id: p.id,
+            amountCents: p.amountCents,
+            interval: intervalOf(p),
+            soldAt: soldAt.get(p.id)
+          }))
       }));
   },
   paymentLinks: () => {
@@ -40,7 +54,14 @@ const billing: BillingService = {
         active: link.active
       }));
   },
-  collect
+  checkout: checkoutPage,
+  pay,
+  cardOf: giveCard,
+  collect: (sale) => {
+    if (!isFromSite(sale.ref)) return collect(sale);
+    comeToBuy(sale);
+    return false;
+  }
 };
 
 export const provideBilling = (): void => provide('billing', billing);

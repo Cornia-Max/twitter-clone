@@ -7,6 +7,7 @@ import { net } from '../../../engine';
 import { refundAbility } from '../../shared/refunds';
 import { startHelp } from '../../shared/support';
 import { handleApi } from './api';
+import { startConnect } from './connect';
 import { balanceOf, exact, openrouter, SERVICE } from './state';
 import type { PaySource } from '@/contracts/money';
 import type { Cents, Unsubscribe } from '@/contracts/common';
@@ -85,6 +86,7 @@ function facts(): string {
 
 export const startOpenRouter = (): Unsubscribe[] => [
   net.handle('openrouter.ai', handleApi),
+  ...startConnect(),
   startHelp({
     desk: {
       id: SUPPORT,

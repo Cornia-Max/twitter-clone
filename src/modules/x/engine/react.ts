@@ -4,41 +4,43 @@ import { bus } from '@/kernel/bus';
 import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
 import { schedule } from '@/kernel/scheduler';
-import { converse, getActor, rememberActor } from '@/world/actors';
+import { getActor, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
-import { accountById, accountOfActor, actorOfAccount, findAccount, meet, playerLine } from './accounts';
+import { lookUp } from '@/world/lookup';
+import { accountById, playerLine } from './accounts';
+import { audienceOfPost, keepWatching } from './audience';
+import { circleOf } from './circles';
 import { onClaudeTask } from './claude-task';
 import { addReplies, announceLikes, collectVotes, moveFollowers } from './consequences';
+import {
+  commentFields,
+  COMMENTING,
+  furnish,
+  Newcomers,
+  sceneOf,
+  sceneText,
+  select,
+  settle,
+  wishes
+} from './crowd';
+import { callReal, inviteGuests } from './famous';
 import { impactOf, luckOf, plainViews, roomForReplies } from './impact';
-import { addWave, finalMetrics } from './metrics';
+import { addWave } from './metrics';
 import { AUTOMATED, fileReport } from './moderation';
 import { RULES } from './moderation-rules';
-import { Attached, findGifs, seePictures, withPictures } from './pictures';
-import { castLine, peopleKnown, personOf, pickCast } from './population';
-import {
-  ancestorsOf,
-  bystanderWave,
-  mentionsIn,
-  patchPost,
-  postLine,
-  postsBy,
-  putPosts,
-  storedPost,
-  writtenPost
-} from './posts';
-import { circleOf } from './circles';
+import { seePictures } from './pictures';
+import { ancestorsOf, patchPost, postLine, readersOf, storedPost } from './posts';
 import { addPulse, pulseWeight, standingOf } from './reputation';
-import { isMine, relationsOf } from './state';
-import type { Actor, TranscriptLine } from '@/contracts/actors';
+import { crowdBeyond, planCrowd } from './waves';
+import type { Actor } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { ReportReason } from '@/contracts/social';
 import type { Stage } from './impact';
-import type { RuleId, StoredAccount, StoredPost } from './types';
+import type { RuleId, StoredPost } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     'x.judge': { postId: Id };
-    'x.real': { postId: Id; realId: Id };
   }
 }
 declare module '@/kernel/bus' {
@@ -50,11 +52,6 @@ declare module '@/kernel/bus' {
   }
 }
 
-/** How many people read the place a reply is posted in. Real posts do not always say, but likes do. */
-export function readersOf(post: StoredPost): number {
-  const { views, likes } = finalMetrics(post);
-  return Math.max(views, likes * 45);
-}
 function stageOf(post: StoredPost): Stage | undefined {
   const parent = storedPost(post.replyToId);
   // A community reads its own posts far more closely than strangers read replies.
@@ -77,11 +74,7 @@ export function launchPost(post: StoredPost): void {
   const views = plainViews(post.id, standingOf(post.authorId), stageOf(post));
   patchPost(post.id, (p) => addWave(p, { at, tau: 25 * MINUTE, views }, at));
   schedule('x.judge', { postId: post.id }, { in: chaos.float(4, 11) * SECOND, key: `x.judge:${post.id}` });
-  for (const real of realTargets(post)) {
-    const actor = actorOfAccount(real);
-    if (actor && chaos.chance(chanceOfAnswer(actor, post)))
-      schedule('x.real', { postId: post.id, realId: real.id }, { in: chaos.float(20, 90) * SECOND });
-  }
+  callReal(post);
 }
 
 /* ------------------------------------------------------- judge ---------------------------------------------------- */
@@ -92,10 +85,11 @@ Judge honestly, as a crowd of busy strangers would. Typical posts score 2 to 4 o
 - mood: how people feel about the player after reading it, -10 hostile to 10 delighted.
 - rule and severity: which X rule it breaks, if any. Rude opinions, swearing, criticism, jokes and self-promotion break nothing.
 - misleading: a factual claim that is wrong or missing essential context, important enough for a Community Note. note: that note in one or two dry sentences, else null.
-- replies: only people from the list, each at most twice, as themselves, reacting to the actual words of the post. Respect the limit on how many may answer; fewer or none is normal. Someone the post is addressed to usually answers. People may answer each other. kind "quote" means they quote the post to their own followers with a comment.
-- gif: "" almost always; now and then somebody answers with a reaction GIF, with a word or no text: the search words they would type.
+- replies: what people write about it, as described below. <situation> says how many. Someone the post is addressed to usually answers. kind "quote" means they show the post to their own followers with a comment above it. feeling: -5 to 5, how this person feels about the player afterwards.
 - likers, followers, unfollowers, reporters: handles from the list who would really do that. Usually short or empty. Reporters only when someone would honestly report it.
-- dm: only when someone from the list has a concrete reason to write privately, else null.`;
+- dm: only when someone from the list has a concrete reason to write privately, else null.
+
+${COMMENTING}`;
 
 const REPORTABLE: Partial<Record<RuleId, ReportReason>> = {
   abuse: 'abuse',
@@ -122,48 +116,11 @@ async function judge(postId: Id, at: Ms): Promise<void> {
   const stage = stageOf(post);
   const luck = luckOf(post.id);
   const room = roomForReplies(standing, luck, stage);
-  const own = relationsOf(author.id);
   const above = ancestorsOf(post);
   const quoted = storedPost(post.quoteId);
-
-  const addressed = [
-    storedPost(post.replyToId)?.authorId,
-    quoted?.authorId,
-    ...mentionsIn(post.text).map((handle) => findAccount(handle)?.id)
-  ].filter((id): id is Id => !!id && !isMine(id));
-  const inThread = above.map((p) => p.authorId).filter((id) => !isMine(id));
-  const fans = chaos.sample(Object.keys(own.followers), 5);
-  // Real organisations and public figures answer through 'x.real', rarely; here everybody is invented.
-  const invented = (id: Id): boolean => {
-    const actor = actorOfAccount(accountById(id)) ?? personOf(id);
-    return !!actor && !actor.real;
-  };
-  const mayReply = (actor: Actor): boolean => {
-    if (post.whoCanReply === 'everyone') return true;
-    const account = accountOfActor(actor);
-    if (post.whoCanReply === 'following') return !!own.following[account.id];
-    if (post.whoCanReply === 'verified') return account.verified !== 'none';
-    return mentionsIn(post.text).includes(account.handle.toLowerCase());
-  };
-  await peopleKnown();
-  // What is protected or said in a community is only read there.
-  const circle = author.protected ? Object.keys(own.followers) : circleOf(post.communityId)?.ids;
-  const cast = (
-    circle
-      ? circle.map(personOf).filter((a): a is Actor => !!a?.simulatable)
-      : pickCast({
-          text: [quoted?.text, ...above.slice(-2).map((p) => p.text), post.text, post.article?.title].join(
-            ' '
-          ),
-          count: 20,
-          include: [...addressed, ...inThread, ...fans].filter(invented),
-          exclude: Object.keys(own.blocked),
-          preferFamiliar: true,
-          random: chaos
-        })
-  ).slice(0, 22);
-  if (!cast.length) return patchPost(post.id, (p) => void (p.judgedAt = at));
-  const people = new Map(cast.map((actor) => [accountOfActor(actor).handle, actor]));
+  const audience = await audienceOfPost(post, author, { count: 20 });
+  const { people, mayReply } = audience;
+  if (!people.size) return patchPost(post.id, (p) => void (p.judgedAt = at));
   const handles = [...people.keys()] as [string, ...string[]];
   const who = z.enum(handles);
 
@@ -178,19 +135,9 @@ async function judge(postId: Id, at: Ms): Promise<void> {
     severity: z.number().describe('0 to 3: 0 fine, 1 borderline, 2 clear violation, 3 severe'),
     misleading: z.boolean(),
     note: z.string().nullable(),
+    newcomers: Newcomers,
     replies: z
-      .array(
-        z.object({
-          by: who,
-          kind: z.enum(['reply', 'quote']),
-          to: z.number().describe('0 for the player’s post, n for the n-th entry of this list'),
-          text: z.string(),
-          appeal: z.number().describe('0 to 10, how much others like this reply'),
-          minutes: z.number().describe('1 to 600, how long after the post'),
-          feeling: z.number().describe('-5 to 5, how this person feels about the player afterwards'),
-          gif: Attached.gif
-        })
-      )
+      .array(z.object({ ...commentFields(handles), kind: z.enum(['reply', 'quote']), feeling: z.number() }))
       .describe(`0 to ${room} entries`),
     likers: z.array(who).describe('0 to 8 handles'),
     followers: z.array(who).describe('0 to 3 handles'),
@@ -203,37 +150,39 @@ async function judge(postId: Id, at: Ms): Promise<void> {
   });
 
   await seePictures([post, above.at(-1), quoted]);
-  const recent = postsBy(author.id)
-    .filter((p) => p.id !== post.id && !p.repostOfId)
-    .slice(0, 5)
-    .map((p) => `- ${postLine(p, { numbers: true, limit: 160 })}`);
+  const scene = await sceneOf(post, author);
+  const strangers = standing.followers > 1500 || standing.buzz > 0.2 ? 3 : 1;
   const situation = post.replyToId
     ? `It is a reply. The conversation above it:\n${above.map((p, i) => `${i + 1}. ${postLine(p, { limit: 400, numbers: i === 0 })}`).join('\n')}`
     : 'It is a post of its own.';
   const prompt = `${worldBrief()}
 <author>
 ${playerLine(author)}
-Their last posts:
-${recent.join('\n') || '- none, this is their first'}
 </author>
+${sceneText(scene, at)}
 <situation>
 ${situation}
 ${quoted ? `It quotes: ${postLine(quoted, { limit: 400 })}` : ''}
-Who can reply: ${post.whoCanReply}. At most ${room} ${room === 1 ? 'person answers' : 'people answer'}${room < 3 ? '; often nobody does' : ''}.
+Who can reply: ${post.whoCanReply}. ${wishes(room, strangers, scene)}
 </situation>
 <post>
 ${postLine(post, { limit: 4000 })}
 </post>
 <people>
-${[...people].map(([handle, actor]) => `${castLine(actor, handle)}${own.followers[actor.id] ? '; FOLLOWS the player' : ''}${addressed.includes(actor.id) ? '; ADDRESSED by this post' : ''}${mayReply(actor) ? '' : '; CAN NOT REPLY, may quote'}`).join('\n')}
+${audience.lines}
 </people>`;
 
+  const facts = await lookUp({
+    who: { name: 'People on X', about: 'those who come across this post and may answer it', isPublic: true },
+    talk: above[0]?.id ?? post.id,
+    transcript: [{ from: 'player', text: post.text }]
+  });
   // Nobody around to react: the post keeps its few plain views and is judged when people are back.
   const verdict = await brain.json({
     task: 'x.judge',
     lane: 'react',
     system: JUDGE_SYSTEM,
-    prompt,
+    prompt: facts ? `${prompt}\n${facts}` : prompt,
     schema: Verdict
   });
   const current = storedPost(postId);
@@ -252,6 +201,10 @@ ${[...people].map(([handle, actor]) => `${castLine(actor, handle)}${own.follower
   // Nobody likes what they are angry about in their own answer.
   const angry = new Set(verdict.replies.flatMap(({ by, feeling }) => (feeling < 0 ? [by] : [])));
   const likers = [...new Set(verdict.likers)].filter((handle) => !angry.has(handle));
+  const crowd = impact.replies;
+  impact.replies = crowdBeyond(crowd);
+  // A handful of quotes can be opened and read: only those that are written count.
+  if (impact.quotes < 15) impact.quotes = 0;
   // Whoever is known to like it does, also where the odds alone say that nobody would.
   impact.likes = Math.max(impact.likes, likers.length);
   const mood = clamp(verdict.mood / 10, -1, 1);
@@ -262,19 +215,40 @@ ${[...people].map(([handle, actor]) => `${castLine(actor, handle)}${own.follower
   });
   addPulse({ at: start, weight: pulseWeight(impact.views), mood });
 
-  const replies = verdict.replies.slice(0, room + 1).map((reply) => {
-    const actor = people.get(reply.by);
-    return actor && (reply.kind === 'quote' || mayReply(actor)) ? reply : { ...reply, text: '', gif: '' };
-  });
-  const gifs = await findGifs(replies);
-  addReplies({
+  const fresh = settle(verdict.newcomers.slice(0, strangers));
+  for (const [ref, { actor }] of fresh) people.set(ref, actor);
+  const replies = select(
+    verdict.replies.slice(0, room + 2).map((reply) => {
+      const actor = people.get(reply.by);
+      return actor && (reply.kind === 'quote' || mayReply(actor)) ? reply : { ...reply, text: '', what: '' };
+    })
+  );
+  const extras = await furnish(replies, scene);
+  const written = addReplies({
     post,
-    replies: replies.map((reply, i) => ({ ...reply, media: gifs[i] })),
+    replies: replies.map((reply, i) => reply && { ...reply, ...extras[i], spam: fresh.get(reply.by)?.spam }),
     people,
     start,
+    // Most answers come while the post is fresh; those who find it later have their own bunch.
+    tau: Math.min(impact.tau * 0.4, 50 * MINUTE),
+    soon: true,
     views: impact.views,
     now: at
   });
+  keepWatching(
+    [...fresh.values()].filter(({ spam }) => !spam).map(({ actor }) => actor.id),
+    at
+  );
+  const direct = written.filter(({ replyToId, status }) => replyToId === post.id && status === 'live').length;
+  if (post.whoCanReply === 'everyone')
+    planCrowd(post, { expected: crowd, written: direct, views: impact.views, start, tau: impact.tau });
+  if (!author.protected)
+    inviteGuests(post, {
+      views: impact.views,
+      start,
+      tau: impact.tau,
+      pull: Math.max(judgement.hook, judgement.controversy)
+    });
   announceLikes(
     post,
     impact,
@@ -344,84 +318,6 @@ ${[...people].map(([handle, actor]) => `${castLine(actor, handle)}${own.follower
   bus.emit('x.judged', { postId: post.id, quality: judgement.quality, mood, finalViews: impact.views });
 }
 
-/* ---------------------------------------------------- real identities ------------------------------------------------ */
-
-/** Real organisations and public figures a post talks to. */
-function realTargets(post: StoredPost): StoredAccount[] {
-  const ids = [
-    storedPost(post.replyToId)?.authorId,
-    storedPost(post.quoteId)?.authorId,
-    ...mentionsIn(post.text).map((handle) => findAccount(handle)?.id)
-  ];
-  return [...new Set(ids)]
-    .map((id) => accountById(id))
-    .filter((a): a is StoredAccount => !!a && !a.isPlayer)
-    .filter((account) => {
-      const actor = actorOfAccount(account);
-      return !!actor?.real && actor.simulatable;
-    });
-}
-
-/** They get thousands of mentions. Being known to them, being known at all and being talked about are what helps. */
-export function chanceOfAnswer(actor: Pick<Actor, 'kind' | 'reach' | 'relation'>, post: StoredPost): number {
-  const { followers, buzz: talk } = standingOf(post.authorId);
-  const { familiarity, sentiment } = actor.relation;
-  const crowd = clamp(1.6 - Math.log10(actor.reach + 10) * 0.16, 0.3, 1);
-  const chance =
-    0.012 +
-    (actor.kind === 'org' ? 0.015 : 0) +
-    Math.min(0.2, Math.log10(followers + 1) ** 2 * 0.007) +
-    familiarity * 0.006 +
-    talk * 0.25;
-  return clamp(chance * crowd * (sentiment < -30 ? 0.2 : 1), 0, 0.85);
-}
-
-async function answerAsReal(postId: Id, realId: Id, at: Ms): Promise<void> {
-  const post = storedPost(postId);
-  const author = accountById(post?.authorId);
-  const real = accountById(realId);
-  const actor = real && meet(real);
-  if (!post || !author || !real || !actor || post.status !== 'live') return;
-  const line = (p: StoredPost): TranscriptLine => ({
-    from: isMine(p.authorId) ? 'player' : p.authorId === real.id ? 'actor' : 'other',
-    name: accountById(p.authorId)?.name,
-    text: withPictures(p),
-    at: p.createdAt
-  });
-  const said = [...ancestorsOf(post), post];
-  await seePictures(said.slice(-3));
-  const answer = await converse({
-    actorId: actor.id,
-    channel: 'x_public',
-    transcript: said.map(line),
-    situation: `${playerLine(author)} is talking to you in public on X. Anything you answer is one public post of at most 280 characters from your own account, seen by all your followers. Not answering is what usually happens.`
-  });
-  const text = answer.messages[0];
-  if (answer.decision !== 'reply' || !text || storedPost(postId)?.status !== 'live') return;
-  const when = Math.max(at, clock.now()) + Math.min(answer.delayMs, 36 * HOUR);
-  const reply = writtenPost({ author: real, text, at: when, replyTo: post });
-  reply.waves = [
-    bystanderWave({
-      actor: { reach: real.followers },
-      appeal: 0.4,
-      at: when,
-      crowd: readersOf(post),
-      seed: reply.id
-    })
-  ];
-  putPosts([reply]);
-  schedule('x.arrive', { accountId: author.id, postId: reply.id, kind: 'reply' }, { at: when });
-  // Their followers now see the player's post too.
-  const views = Math.round(real.followers * chaos.float(0.0015, 0.008));
-  const wave = { at: when, tau: 3 * HOUR, views, likes: Math.round(views * chaos.float(0.004, 0.015)) };
-  patchPost(post.id, (p) => {
-    addWave(p, wave, at);
-    collectVotes(p, wave);
-  });
-  addPulse({ at: when, weight: pulseWeight(views), mood: 0.2 });
-}
-
 export const startReactions = (): Unsubscribe[] => [
-  onClaudeTask('x.judge', ({ postId }, at) => judge(postId, Math.max(at, clock.now() - HOUR))),
-  onClaudeTask('x.real', ({ postId, realId }, at) => answerAsReal(postId, realId, at))
+  onClaudeTask('x.judge', ({ postId }, at) => judge(postId, Math.max(at, clock.now() - HOUR)))
 ];

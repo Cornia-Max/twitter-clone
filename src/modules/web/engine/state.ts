@@ -1,4 +1,5 @@
 import { createSlice } from '@/kernel/slice';
+import { healed } from './traffic-math';
 import type { Deployment, DnsRecord, DomainRecord, HostingProject, RuntimeLog } from '@/contracts/web';
 import type { Cents, Id, Ms } from '@/contracts/common';
 
@@ -88,8 +89,11 @@ export interface TrafficBucket {
   pageviews: number;
   bounces: number;
   signups: number;
-  purchases: number;
-  revenueCents: Cents;
+  /** Requests of machines that flood the site: answered, and stopped by what stands in front of it. */
+  bots?: number;
+  denied?: number;
+  /** Stopped by a proxy before the host ever saw them. */
+  filtered?: number;
   referrers: Record<string, number>;
   countries: Record<string, number>;
   pages: Record<string, number>;
@@ -103,6 +107,10 @@ export interface Burst {
   tau: Ms;
   /** The address they follow; they are lost when it does not answer. */
   host: string;
+  /** What they had read or seen before they followed it. */
+  why?: string;
+  /** Not people: that many requests. */
+  bots?: true;
 }
 
 /** What a machine can tell about a deployment by opening it. */
@@ -118,6 +126,8 @@ export interface SiteFacts {
   priceIds: Id[];
   canSignUp: boolean;
   hasMessageField: boolean;
+  /** The box and the button the page is for, when it is there to be used and not only to be read. */
+  tool?: { path: string; label: string; button: string };
   errors: string[];
   /** Set after a visitor's submission went nowhere or was answered with an error. */
   formBroken?: string;
@@ -141,22 +151,14 @@ export interface Judgement {
   monthlySearches: number;
   /** One sentence on what visitors take away. */
   summary: string;
-  /** What visitors would write into a message box, in their own words. Each is sent once. */
-  enquiries: string[];
-}
-
-/** People who pay every month or year. */
-export interface PayingCohort {
-  priceId: Id;
-  count: number;
-  amountCents: Cents;
-  interval: 'month' | 'year';
-  nextAt: Ms;
-  description: string;
+  /** What it looks like, for people who only read about it. */
+  look?: string;
 }
 
 export interface SiteTraffic {
   settledUntil: Ms;
+  /** When the player last looked at it. */
+  ownAt?: Ms;
   /** First day the site answered: search engines start counting here. */
   liveSince?: Ms;
   bursts: Burst[];
@@ -165,14 +167,30 @@ export interface SiteTraffic {
   posts: Record<Id, { views: number; at: Ms }>;
   facts?: SiteFacts;
   judgement?: Judgement;
-  cohorts: PayingCohort[];
-  /** Visitors since the last time somebody wrote in. */
-  sinceLetter: number;
-  /** Fingerprint of the version somebody already complained about. */
-  complained?: string;
-  /** Submissions made through the site's own form, to keep them to a handful a day. */
+  /** When people used the site's own form, to keep that to a handful a day. */
   submittedAt: Ms[];
+  /** What visitors have written, newest first, so that nobody asks the same again. */
+  letters?: { at: Ms; text: string }[];
   launched?: boolean;
+  /** What happened when one of the visitors used what the page is for. */
+  trial?: {
+    deploymentId: Id;
+    at?: Ms;
+    label: string;
+    typed: string;
+    button: string;
+    saw: string;
+    ok: boolean;
+  };
 }
 
-export const traffic = createSlice('web_traffic', () => ({ byProject: {} as Record<Id, SiteTraffic> }));
+type Traffic = { byProject: Record<Id, SiteTraffic> };
+export const traffic = createSlice('web_traffic', (): Traffic => ({ byProject: {} }), {
+  version: 2,
+  migrate: (old) => {
+    const { byProject } = old as Traffic;
+    for (const site of Object.values(byProject))
+      for (const [at, bucket] of Object.entries(site.buckets)) site.buckets[Number(at)] = healed(bucket);
+    return { byProject };
+  }
+});

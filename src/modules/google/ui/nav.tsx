@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import cn from 'clsx';
 import {
-  Bookmark,
+  createLucideIcon,
   CalendarClock,
   ChevronDown,
   ChevronUp,
@@ -29,10 +29,15 @@ import { usePrefs } from '../engine/state';
 import { threadsIn } from '../engine/threads';
 import { StorageBar, useStorage } from './storage';
 import { LabelForm } from './dialogs';
-import { HOVER, INK, labelPath, LINE, LINK, QUIET, useMailSource } from './shared';
+import { HOVER, INK, LabelMark, labelPath, LINE, LINK, QUIET, useMailSource } from './shared';
 import type { LucideIcon } from 'lucide-react';
 import type { SimAccount } from '@/contracts/identity';
 import type { Box } from './shared';
+
+/** Gmail's importance marker as an outline, for the folder. */
+const ImportantIcon = createLucideIcon('important', [
+  ['path', { d: 'M4 18h10.2c.7 0 1.3-.3 1.7-.9L20 12l-4.1-5.1c-.4-.6-1-.9-1.7-.9H4l4 6z', key: 'marker' }]
+]);
 
 interface Entry {
   path: string;
@@ -87,7 +92,7 @@ function Rows({
             className={cn(
               'flex w-full items-center text-left text-[14px]',
               wide
-                ? 'h-8 gap-[18px] rounded-r-full pr-3 pl-[26px]'
+                ? 'h-8 gap-[18px] rounded-full pr-3 pl-[18px]'
                 : 'h-14 gap-3 rounded-full pr-6 pl-4 font-medium',
               on
                 ? 'bg-[#d3e3fd] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff]'
@@ -165,7 +170,7 @@ export function Nav({ account, accounts, box, active, go, compose, wide }: NavPr
   const system: Entry[] = [
     { path: '/starred', label: 'Starred', icon: Star },
     { path: '/snoozed', label: 'Snoozed', icon: Clock },
-    ...(wide ? [] : [{ path: '/important', label: 'Important', icon: Bookmark }]),
+    { path: '/important', label: 'Important', icon: ImportantIcon },
     { path: '/sent', label: 'Sent', icon: Send },
     ...(wide
       ? []
@@ -174,10 +179,7 @@ export function Nav({ account, accounts, box, active, go, compose, wide }: NavPr
   ];
   const rest: Entry[] = [
     ...(wide
-      ? [
-          { path: '/important', label: 'Important', icon: Bookmark },
-          { path: '/scheduled', label: 'Scheduled', icon: CalendarClock, count: counts.scheduled }
-        ]
+      ? [{ path: '/scheduled', label: 'Scheduled', icon: CalendarClock, count: counts.scheduled }]
       : []),
     { path: '/all', label: 'All mail', icon: Mail },
     { path: '/spam', label: 'Spam', icon: OctagonAlert, count: counts.spam },
@@ -187,8 +189,8 @@ export function Nav({ account, accounts, box, active, go, compose, wide }: NavPr
   const own: Entry[] = labels.map(({ name, color }) => ({
     path: labelPath(name),
     label: name,
-    icon: Tag,
-    colour: color,
+    icon: LabelMark,
+    colour: color ?? '#5f6368',
     count: counts[labelPath(name)],
     strong: true
   }));
@@ -202,10 +204,10 @@ export function Nav({ account, accounts, box, active, go, compose, wide }: NavPr
   return (
     <nav
       aria-label='Mailboxes'
-      className={cn('no-scrollbar h-full overflow-y-auto pb-4', INK, wide ? 'w-64 shrink-0 pr-4' : 'px-3')}
+      className={cn('no-scrollbar h-full overflow-y-auto pb-4', INK, wide ? 'w-64 shrink-0 px-4' : 'px-3')}
     >
       {wide ? (
-        <div className='py-2 pl-2'>
+        <div className='pb-4'>
           <button
             type='button'
             onClick={compose}
@@ -230,7 +232,7 @@ export function Nav({ account, accounts, box, active, go, compose, wide }: NavPr
             onClick={() => setMore(!more)}
             aria-expanded={more}
             className={cn(
-              'flex h-8 w-full items-center gap-[18px] rounded-r-full pl-[26px] text-[14px]',
+              'flex h-8 w-full items-center gap-[18px] rounded-full pl-[18px] text-[14px]',
               HOVER
             )}
           >
@@ -241,7 +243,7 @@ export function Nav({ account, accounts, box, active, go, compose, wide }: NavPr
         {(more || rest.some(({ path }) => path === active)) && rows(rest)}
         {wide && accounts.length > 1 && rows([{ path: '/all-inboxes', label: 'All inboxes', icon: Layers }])}
         {wide ? (
-          <p className='mt-4 flex h-9 items-center pr-1 pl-[26px] text-[16px]'>
+          <p className='mt-4 flex h-9 items-center pr-1 pl-[18px] text-[16px]'>
             Labels
             <button
               type='button'
@@ -284,14 +286,14 @@ export function Nav({ account, accounts, box, active, go, compose, wide }: NavPr
           </>
         )}
       </div>
-      <div className={cn('mt-6', wide ? 'pr-4 pl-[26px]' : 'px-4')}>
+      <div className={cn('mt-6', wide ? 'px-[18px]' : 'px-4')}>
         <StorageBar used={used} limit={limit} />
         <p className={cn('mt-2 text-[12px] leading-4', QUIET)}>
           {bytes(used)} of {bytes(limit)} used
           <button
             type='button'
             className={cn('ml-2 hover:underline', LINK)}
-            onClick={() => openApp('google', '/data-and-privacy')}
+            onClick={() => openApp('google', '/storage')}
           >
             Manage
           </button>

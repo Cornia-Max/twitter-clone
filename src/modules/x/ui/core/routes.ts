@@ -13,6 +13,7 @@ export const to = {
   post: (handle: string, id: Id): string => `/${handle}/status/${id}`,
   photo: (handle: string, id: Id, index: number): string => `/${handle}/status/${id}/photo/${index + 1}`,
   engagements: (handle: string, id: Id): string => `/${handle}/status/${id}/quotes`,
+  hiddenReplies: (handle: string, id: Id): string => `/${handle}/status/${id}/hidden`,
   compose: (
     options: { replyTo?: Id; quote?: Id; draft?: Id; edit?: Id; text?: string; url?: string } = {}
   ): string => {
@@ -73,6 +74,7 @@ export type Route =
   | { screen: 'post'; handle: string; id: Id }
   | { screen: 'photo'; handle: string; id: Id; index: number }
   | { screen: 'engagements'; handle: string; id: Id; tab: 'quotes' | 'reposts' }
+  | { screen: 'hidden'; handle: string; id: Id }
   | {
       screen: 'compose';
       replyTo?: Id;
@@ -203,6 +205,7 @@ export function parseRoute(path: string): Route {
       return { screen: 'photo', handle, id: third, index: Math.max(0, Number(fifth ?? 1) - 1 || 0) };
     if (fourth === 'quotes' || fourth === 'reposts' || fourth === 'retweets')
       return { screen: 'engagements', handle, id: third, tab: fourth === 'quotes' ? 'quotes' : 'reposts' };
+    if (fourth === 'hidden') return { screen: 'hidden', handle, id: third };
     return fourth ? { screen: 'missing' } : { screen: 'post', handle, id: third };
   }
   if (second === 'followers' || second === 'following' || second === 'verified_followers')

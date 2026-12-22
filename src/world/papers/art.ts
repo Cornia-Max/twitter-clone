@@ -165,7 +165,7 @@ export async function idCards(company: Company): Promise<Picture & { words: stri
   const words = people
     .map(
       (p) =>
-        `Identity card of ${p.name}\nName: ${p.name}\nDate of birth: ${p.born}\nAddress: ${p.address}\nCard number: ${p.number}\nPhoto: portrait of the holder, clearly visible`
+        `Scan in colour, front of a plastic identity card, sharp, all four corners visible\nOn the card, left: photo of the holder, face from the front, clearly visible\nPrinted on the card:\nName: ${p.name}\nDate of birth: ${p.born}\nAddress: ${p.address}\nCard number: ${p.number}`
     )
     .join('\n');
   if (!canDraw()) return { jpeg: new Uint8Array(), width: W, height: H, words };

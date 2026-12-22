@@ -68,6 +68,12 @@ export function SourceIcon({
   );
 }
 
+function whyNothing(sources: PaymentSource[], accounts: boolean): string {
+  if (!sources.length) return `You have no cards${accounts ? ' or bank accounts' : ''} yet.`;
+  if (sources.every(({ disabled }) => disabled === 'Locked')) return 'Your cards are locked.';
+  return 'None of these can be used right now.';
+}
+
 /** Choose a payment method: the player's cards and accounts, or details typed in from a card. */
 export function PayWith({
   value,
@@ -172,15 +178,15 @@ export function PayWith({
           <Plus size={18} aria-hidden /> Add a card
         </button>
       )}
-      {!sources.length && (
+      {!first && !adding && (
         <div className='px-3 py-3 text-sm'>
-          <p className='opacity-75'>You have no cards or bank accounts yet.</p>
+          <p className='opacity-75'>{whyNothing(sources, allowAccounts)}</p>
           <button
             type='button'
             className='mt-1 font-medium text-blue-600 dark:text-blue-400'
             onClick={() => openApp('bank')}
           >
-            Open a bank account
+            {sources.length ? 'Go to your bank' : 'Open a bank account'}
           </button>
         </div>
       )}

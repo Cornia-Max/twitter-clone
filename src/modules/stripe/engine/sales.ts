@@ -3,18 +3,18 @@ import { clock, DAY, HOUR } from '@/kernel/clock';
 import { chaos, clamp, rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { persona } from '@/world/personas';
-import { personaCard } from './cards';
-import { completeSession, linkByUrl, sessionForLink } from './checkout';
+import { payAt } from './buyers';
+import { linkByUrl } from './checkout';
 import { conversion, offerOf } from './offers';
-import { announceSale } from './payments';
-import { getMerchant, stripe } from './state';
+import { sold } from './sold';
+import { getMerchant, linkUrl, stripe } from './state';
 import type { Ms } from '@/contracts/common';
 import type { XPost } from '@/contracts/social';
 import type { Link, Payment } from './types';
 
 /**
- * Sales through payment links the player shares. Views of a post become clicks, clicks become buyers. (Sales on the
- * player's own website are the website's business: it knows its visitors, and reports them through `collect`.)
+ * Sales through payment links the player shares. Views of a post become clicks, clicks become buyers. Who buys on the
+ * player's own site is in shops.ts.
  */
 
 const LINKS = /https:\/\/buy\.stripe\.com\/[\w]+/g;
@@ -70,45 +70,19 @@ export function visitLink(link: Link, visits: number, now: Ms, random: () => num
   const paid: Payment[] = [];
   for (let i = 0; i < buyers; i++) {
     const seed = `${link.id}:${now}:${i}:${Math.floor(random() * 1e9)}`;
-    const r = rng(seed);
-    const who = persona(seed);
-    const country = r.weighted([
-      { item: 'US', weight: 60 },
-      { item: 'GB', weight: 9 },
-      { item: 'CA', weight: 8 },
-      { item: 'DE', weight: 7 },
-      { item: 'AU', weight: 5 },
-      { item: 'IN', weight: 5 },
-      { item: 'NL', weight: 3 },
-      { item: 'BR', weight: 3 }
-    ]);
-    const session = sessionForLink(link);
-    const payer = {
-      name: who.name,
-      email: who.handles.email ?? '',
-      card: personaCard(seed, country, new Date(now).getFullYear()),
-      country
-    };
-    // One card in twenty is refused; half of those people try another one.
-    if (r.chance(0.05)) {
-      completeSession(session.id, { ...payer, outcome: r.pick(['insufficient_funds', 'declined', 'cvc']) });
-      if (r.chance(0.5)) continue;
-    }
-    const result = completeSession(session.id, payer);
-    if (result.ok && result.payment) paid.push(result.payment);
+    const { name, handles } = persona(seed);
+    const buyer = { seed, name, email: handles.email ?? '', via: 'a post on X' };
+    const { payment } = payAt(linkUrl(link), buyer, now);
+    if (payment) paid.push(payment);
   }
-  if (paid.length) {
-    announceSale(paid);
-    const totalCents = paid.reduce((sum, p) => sum + p.amountCents, 0);
-    bus.emit('stripe.batch', { payments: paid, count: paid.length, totalCents, at: now });
-    bus.emit('billing.collected', {
-      amountCents: totalCents,
-      payments: paid.length,
+  if (paid.length)
+    sold(paid, {
+      count: paid.length,
+      totalCents: paid.reduce((sum, p) => sum + p.amountCents, 0),
       description: paid[0].description,
       ref: `link:${link.id}:${now}`,
       at: now
     });
-  }
   return paid;
 }
 

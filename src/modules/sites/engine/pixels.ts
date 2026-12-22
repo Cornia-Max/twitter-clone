@@ -125,6 +125,19 @@ export const rgbOf = (css: string): Rgb | null => {
   const parts = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(css);
   return parts ? [Number(parts[1]), Number(parts[2]), Number(parts[3])] : null;
 };
+
+const lightOf = (color: string): number => {
+  const [r, g, b] = rgbOf(color) ?? [255, 255, 255];
+  return (r * 299 + g * 587 + b * 114) / 1000;
+};
+/** The colour of the page's text where it can be read on this ground, else plain white or black. */
+export const inkOn = (ground: string, text: string): string =>
+  Math.abs(lightOf(text) - lightOf(ground)) >= 90
+    ? text
+    : lightOf(ground) < 128
+      ? 'rgb(255, 255, 255)'
+      : 'rgb(17, 17, 17)';
+
 export const median = (values: number[]): number => {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[sorted.length >> 1] ?? 0;

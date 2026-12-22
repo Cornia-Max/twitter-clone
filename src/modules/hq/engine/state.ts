@@ -178,6 +178,9 @@ export interface Firm {
 
 const keep = <T>(items: T[], n: number): T[] => (items.length > n ? items.slice(0, n) : items);
 
+/** The phone is known after the first code: nobody is sent out of their own company every other week. */
+export const SESSION: Ms = 365 * DAY;
+
 export const hq = createSlice('hq', () => ({ firms: {} as Record<Id, Firm> }), {
   compact: (s) => ({
     firms: Object.fromEntries(

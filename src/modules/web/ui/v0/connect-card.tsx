@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import { ArrowUpRight, Check, CircleAlert, Plug, Sparkles } from 'lucide-react';
 import { SECOND, useNow } from '@/kernel/clock';
 import { openUrl } from '@/os/api';
-import { attach, attachByHand, connectorOf, detach, needsOf, setAuto, useWiring } from '@/world/connect';
+import { attach, attachByHand, connectorOf, detach, due, needsOf, setAuto, useWiring } from '@/world/connect';
 import { BrandLogo } from '@/ui/brand-logo';
 import { Spinner } from '@/ui/spinner';
 import { Button, Input, Switch, TextLink } from '../vercel/kit/controls';
@@ -64,7 +64,8 @@ function Fields({ need, site, onDone }: { need: Need; site: Site; onDone: () => 
     const problems = Object.fromEntries(
       need.keys.map(({ name, optional }) => [
         name,
-        check(name) ?? (!optional && !typed[name] && !site.env[name] ? 'This one is needed.' : null)
+        check(name) ??
+          (!need.own && !optional && !typed[name] && !site.env[name] ? 'This one is needed.' : null)
       ])
     );
     setWrong(problems);
@@ -172,6 +173,7 @@ function Row({
   const there = attached[need.service];
   const account = connector?.account(site);
   const done = need.met && !!there;
+  const missing = need.keys.filter(({ name, optional }) => !optional && !site.env[name]);
   const wrong = error ?? (done ? there.trouble : undefined);
   const run = async (work: () => Promise<unknown>): Promise<void> => {
     setMine(true);
@@ -204,6 +206,19 @@ function Row({
                 ? 'You filled this in yourself.'
                 : need.what}
           </p>
+          {there && !need.met && (
+            <p className='mt-1 text-[13px] leading-5 wrap-break-word text-(--amber-ink)'>
+              Connected, but the code also wants {missing.map(({ name }) => name).join(', ')}.{' '}
+              {missing[0].where && (
+                <TextLink
+                  className='underline'
+                  onClick={() => openUrl(missing[0].where!, { preferApp: true })}
+                >
+                  Open {need.name}
+                </TextLink>
+              )}
+            </p>
+          )}
           {done && there.limit && (
             <p className='mt-1 flex gap-1.5 text-[13px] leading-5 text-(--amber-ink)'>
               <CircleAlert size={14} className='mt-0.75 shrink-0' />
@@ -300,13 +315,13 @@ export function ConnectCard({
   onAuto: () => void;
   title?: string;
 }): React.JSX.Element | null {
-  const { auto, attached, off } = useWiring(site.projectId);
+  const { auto, attached } = useWiring(site.projectId);
   const needs = useMemo(() => needsOf(site), [site, attached]); // eslint-disable-line react-hooks/exhaustive-deps
   const now = useNow(2 * SECOND);
-  const open = needs.filter(({ met, service }) => !met || !attached[service]);
-  // An account the player opened a moment ago in another app. Asked now and then: services tell nobody.
-  const ready = open
-    .filter(({ service, met }) => !met && !off?.includes(service) && connectorOf(service)?.account(site))
+  // An account the player opened a moment ago in another app, or one that takes live payments since. Asked now and
+  // then: services tell nobody.
+  const ready = needs
+    .filter((need) => due(site, need))
     .map(({ service }) => service)
     .join(' ');
   useEffect(() => {

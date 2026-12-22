@@ -81,7 +81,7 @@ export function Auth({
               <BrandLogo brand='google' size={17} /> {fresh ? 'Sign up' : 'Log in'} with Google
             </Button>
             <Button className='mt-3 h-10 w-full' onClick={() => void auth.github()}>
-              <BrandLogo brand='github' size={17} /> {fresh ? 'Sign up' : 'Log in'} with GitHub
+              <BrandLogo brand='github' size={17} mono /> {fresh ? 'Sign up' : 'Log in'} with GitHub
             </Button>
             <p className='my-5 flex items-center gap-3 text-(--muted)'>
               <span className='h-px flex-1 bg-(--line)' /> or <span className='h-px flex-1 bg-(--line)' />

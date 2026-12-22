@@ -53,7 +53,15 @@ function areasOf({ location = '' }: Actor): string[] {
 /** Everybody has one number for life, from the range that can never ring anywhere, and nobody shares one. */
 export function numberOf(actor: Actor): string {
   const given = getActor(actor.id)?.handles.phone ?? actor.handles.phone;
-  if (given) return given;
+  // The number on their bills is the one they ring from.
+  const domain = isPerson(actor) ? undefined : domainOf(actor);
+  const printed = domain ? deskFor(domain)?.phone : undefined;
+  if (printed && printed !== given)
+    actors.set((s) => {
+      const target = s.byId[actor.id];
+      if (target) target.handles.phone = printed;
+    });
+  if (printed ?? given) return (printed ?? given)!;
   const taken = phoneBook();
   const areas = areasOf(actor);
   let number = '';
@@ -163,6 +171,13 @@ const isStranger = ({ id, handles }: Actor): boolean =>
   !!handles.phone && id === personaId(`number:${numberKey(handles.phone)}`);
 
 /** `said` is the name the sender gave itself (a service's sender name). */
+/** A display shows the name people say, not the one in the register of companies. */
+export const brandOf = (name: string): string =>
+  name.replace(
+    /(?:,?\s+(?:company|co\.?|limited|ltd\.?|inc\.?|incorporated|llc|l\.l\.c\.|plc|corp\.?|corporation|gmbh|ag|s\.a\.?|n\.v\.?))+$/i,
+    ''
+  ) || name;
+
 export function shownAt(number: string, said?: string): Shown {
   const { own, removed } = contactsState.get();
   if (kindOfNumber(number) === 'emergency')
@@ -194,12 +209,18 @@ export function shownAt(number: string, said?: string): Shown {
   if (line)
     return {
       ...base,
-      name: line.name,
+      name: brandOf(line.name),
       known: true,
       avatarUrl: actor?.avatarUrl || mirror.faviconUrl(line.domain, 128)
     };
   if (actor && !removed.includes(actor.id) && (business || knows(actor)))
-    return { ...base, name: actor.name, known: true, avatarUrl: pictureOf({ actor }), contactId: actor.id };
+    return {
+      ...base,
+      name: business ? brandOf(actor.name) : actor.name,
+      known: true,
+      avatarUrl: pictureOf({ actor }),
+      contactId: actor.id
+    };
   // Senders can be words: 'JPS'.
   if (said && !isNumber(said))
     return { ...base, name: said, known: true, avatarUrl: pictureOf({ name: said, actor }) };

@@ -5,6 +5,7 @@ import {
   ClipboardList,
   FileSignature,
   Mail,
+  MapPin,
   MessageSquareText,
   PhoneCall,
   ThumbsDown,
@@ -29,7 +30,7 @@ import {
   removeNote,
   STAGE_NAME
 } from '../../../engine/candidates';
-import { cancelInterview, confirmInterview, meetUrl } from '../../../engine/interviews';
+import { cancelInterview, confirmInterview, meetUrl, whereText } from '../../../engine/interviews';
 import { offerBlock, retractOffer } from '../../../engine/offers';
 import { whenText } from '../../../engine/situation';
 import { hiring, useMember } from '../../../engine/state';
@@ -50,9 +51,10 @@ import {
   SubBar,
   Trouble,
   useNav,
-  useWho
+  useWho,
+  useLoad
 } from '../kit';
-import { age, Dots } from '../post';
+import { age, Dots, since } from '../post';
 import { InterviewDialog, OfferDialog, RejectDialog, TakeHomeDialog } from './dialogs';
 import type { Id } from '@/contracts/common';
 import type { Candidate, Interview, Job } from '../../../engine/types';
@@ -66,27 +68,21 @@ const SOURCE = {
 };
 
 /** One applicant: who they are, what was said, and everything that can be done next. */
+/** How long it was planned to be, and afterwards how long it really was. */
+const lengthOf = ({ minutes, startedAt, endedAt }: Interview): number =>
+  startedAt && endedAt ? Math.max(1, Math.round((endedAt - startedAt) / MINUTE)) : minutes;
+
 export function CandidateView({ id, job }: { id: Id; job: Job }): React.JSX.Element | null {
   const c = hiring.use((s) => s.candidates[id]);
   const [open, setOpen] = useState<Open>();
-  const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle');
   const { navigate } = useNav();
   const now = useNow(MINUTE);
   const actor = useActor(c?.actorId);
   const member = useMember(c?.actorId);
   const who = useWho(c?.actorId ?? '');
   const go = useWayOut();
-  const load = (): void => {
-    setState('loading');
-    void openApplication(id).then(
-      () => setState('idle'),
-      () => setState('failed')
-    );
-  };
-  useEffect(() => {
-    markSeen(id);
-    load();
-  }, [id]);
+  const [state, load] = useLoad(id, () => openApplication(id));
+  useEffect(() => markSeen(id), [id]);
   if (!c) return null;
   const active = isOpenCandidate(c);
   const resume = member?.resume;
@@ -115,8 +111,7 @@ export function CandidateView({ id, job }: { id: Id; job: Job }): React.JSX.Elem
               <p className='text-[14px] leading-5'>{c.current}</p>
               <p className='text-[14px] leading-5 text-(--li-soft)'>{actor?.location}</p>
               <Small className='mt-1'>
-                {SOURCE[c.source]} ·{' '}
-                {age(c.appliedAt, now) === 'now' ? 'just now' : `${age(c.appliedAt, now)} ago`}
+                {SOURCE[c.source]} · {since(c.appliedAt, now)}
                 {c.feePart ? ` · Fee ${Math.round(c.feePart * 100)}% of the first year` : ''}
               </Small>
             </div>
@@ -308,11 +303,7 @@ function Next({
 }): React.JSX.Element {
   const met = c.interviews.some(({ status }) => status === 'done');
   if (upcoming && (upcoming.status === 'confirmed' || upcoming.status === 'live'))
-    return (
-      <Button onClick={() => openUrl(meetUrl(upcoming))}>
-        <Video size={16} /> Join interview
-      </Button>
-    );
+    return <JoinButton interview={upcoming}>Join interview</JoinButton>;
   if (met || c.stage === 'takehome' || c.stage === 'references')
     return c.offer?.status === 'sent' ? (
       <Button disabled>Offer sent</Button>
@@ -322,6 +313,28 @@ function Next({
   return (
     <Button disabled={!!upcoming} onClick={() => onOpen('interview')}>
       {upcoming ? 'Waiting for an answer' : 'Schedule interview'}
+    </Button>
+  );
+}
+
+/** Into the video room, or to the directions when it is face to face. */
+function JoinButton({
+  interview,
+  look,
+  children
+}: {
+  interview: Interview;
+  look?: 'line';
+  children: string;
+}): React.JSX.Element {
+  const { visitId } = interview;
+  return visitId ? (
+    <Button look={look} onClick={() => openApp('outside', `/visit/${visitId}`)}>
+      <MapPin size={16} /> Directions
+    </Button>
+  ) : (
+    <Button look={look} onClick={() => openUrl(meetUrl(interview))}>
+      <Video size={16} /> {children}
     </Button>
   );
 }
@@ -365,7 +378,7 @@ function Interviews({
               <span className='min-w-0 flex-1 basis-52'>
                 <b className='block'>{whenText(i.at)}</b>
                 <Small>
-                  {IS[i.status]} · {i.minutes} minutes · Google Meet
+                  {IS[i.status]} · {plural(lengthOf(i), 'minute')} · {whereText(i)}
                 </Small>
                 {i.status === 'countered' && i.counterAt && (
                   <p className='mt-1'>Suggests {whenText(i.counterAt)}</p>
@@ -380,9 +393,9 @@ function Interviews({
                 </>
               )}
               {(i.status === 'confirmed' || i.status === 'live') && (
-                <Button look='line' onClick={() => openUrl(meetUrl(i))}>
-                  <Video size={16} /> Join
-                </Button>
+                <JoinButton interview={i} look='line'>
+                  Join
+                </JoinButton>
               )}
               {(i.status === 'confirmed' || i.status === 'proposed') && isOpenCandidate(c) && (
                 <Button look='text' onClick={() => cancelInterview(c.id, i.id)}>
@@ -399,6 +412,7 @@ function Interviews({
                 </Button>
               )}
             </div>
+            {i.summary && <p className='mt-2'>{i.summary}</p>}
             {shown === i.id && (
               <ol className='mt-3 space-y-2 rounded-lg bg-(--li-box) p-3'>
                 {i.transcript.map((t, n) => (
@@ -509,7 +523,9 @@ function OfferCard({
       </p>
       {offer.counter && offer.status === 'countered' && (
         <p className='mt-1 rounded-lg bg-(--li-box) px-3 py-2 text-[14px] leading-5'>
-          {offer.counter.salaryCents ? `Asks for ${usd(offer.counter.salaryCents)} a year. ` : ''}
+          {offer.counter.salaryCents && !/\d/.test(offer.counter.text)
+            ? `Asks for ${usd(offer.counter.salaryCents)} a year. `
+            : ''}
           {offer.counter.text}
         </p>
       )}

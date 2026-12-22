@@ -1,9 +1,16 @@
 import { clock, DAY } from '@/kernel/clock';
+import { getActor } from '@/world/actors';
+import { holdings } from '@/world/holdings';
 import { liquidCents, usd } from '@/world/money';
-import { playerName } from '@/world/player';
+import { player, playerName } from '@/world/player';
+import { getAgreement } from '@/world/agreements';
+import { connectsPayments } from './books';
+import { floorCents } from './rules';
 import { listings } from './listings';
-import { ownedBefore, percent } from './state';
+import { ownedBefore, percent, refusedBefore } from './state';
+import { publicFacts } from './worth';
 import type { Pursuit } from './state';
+import type { Cents, Id } from '@/contracts/common';
 
 const day = (at: number): string =>
   new Date(at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
@@ -21,13 +28,32 @@ const STAGE: Record<Pursuit['stage'], string> = {
   over: 'The talks are over.'
 };
 
+/** The least they can take for this part, whatever is said. What the buyer found, the next one would find as well. */
+export function floorOf(p: Pursuit): Cents | null {
+  const listing = p.listingId ? listings.get().items[p.listingId] : undefined;
+  if (!listing && !p.worthCents) return null;
+  const known = p.findings.reduce((sum, { costCents }) => sum + costCents, 0);
+  const least = listing
+    ? listing.truth.floorCents * p.share
+    : floorCents({ worthCents: p.worthCents ?? 0, share: p.share, listed: !!p.ticker });
+  return Math.max(0, Math.round(least - known * p.share));
+}
+
+/** Who writes for a company that has not put itself on sale. A founder with a listing is described there. */
+export const deskOf = (p: Pursuit): string | undefined =>
+  p.listingId
+    ? undefined
+    : `The person answering is one of the few who handle offers for ${p.name} itself, and talked with the owners before writing: what stands in this mail is what the owners want. They know what the company is worth to them, and a serious buyer costs them time as well. Support, sales and the other mailboxes are other desks; what those wrote was their answer, not the owners'. Most approaches are not serious; the owners have their own plans. They are free to ignore it, laugh, refuse for good, ask who is behind it and for proof of funds, name their price, talk, play bidders against each other or let the press know.`;
+
 /** What the seller knows about this deal: for conversations and for every decision they take. */
 export function situationOf(p: Pursuit): string {
   const listing = p.listingId ? listings.get().items[p.listingId] : undefined;
   const cash = p.agreedCents ?? p.bidCents;
+  const refused = refusedBefore(p);
+  const nda = p.ndaId ? getAgreement(p.ndaId) : undefined;
   const funds =
     p.funds === 'shown'
-      ? `Proof of funds shown: ${usd(liquidCents(), { compact: true })} in cash${accepted(p) ? `, ${usd(accepted(p), { compact: true })} promised by backers` : ''}.`
+      ? `Proof of funds shown: the letter came from the buyer's bank straight to the deal room, whose desk checked it with the bank. Account holder ${playerName()}, ${usd(liquidCents(), { compact: true })} in cash${cash && liquidCents() >= cash ? ', which covers the whole price' : ''}${accepted(p) ? `, ${usd(accepted(p), { compact: true })} promised by backers` : ''}.`
       : p.funds === 'asked'
         ? 'They asked for proof of funds and have not got it.'
         : 'Nobody has seen proof that the buyer has the money.';
@@ -35,15 +61,15 @@ export function situationOf(p: Pursuit): string {
     `<deal>`,
     `${playerName()} wants to buy ${percent(p.share)} of ${p.name}${ownedBefore(p) ? ` and owns ${percent(ownedBefore(p))} already` : ''}.`,
     STAGE[p.stage],
+    refused?.ended && `The last attempt ended on ${day(refused.ended.at)}: ${refused.ended.reason}`,
     listing
       ? `This is a small business that the person answering founded and put on sale. ${listing.founder.role}. Listing: ${listing.description} They ask ${usd(listing.askCents)}, claim ${usd(listing.revenueCents)} revenue and ${usd(listing.profitCents)} profit in twelve months, ${listing.customers} customers. Reason to sell: ${listing.reason}
-Only they know: real recurring revenue ${usd(listing.truth.revenueCents)}, profit ${usd(listing.truth.profitCents)}; ${listing.truth.problems.join('; ') || 'nothing is hidden'}. The least they would take: ${usd(listing.truth.floorCents)}. They ${listing.truth.honesty > 0.6 ? 'answer straight questions honestly' : listing.truth.honesty > 0.35 ? 'dodge awkward questions, and admit things only when asked precisely' : 'talk around problems and get irritated by precise questions'}.
-The buyer ${listing.access === 'granted' ? 'has access to name and numbers' : listing.access === 'requested' ? 'asked for access to the private details; decide who gets it' : 'sees only the public listing'}.`
+Only they know: real recurring revenue ${usd(listing.truth.revenueCents)}, profit ${usd(listing.truth.profitCents)}; ${listing.truth.problems.join('; ') || 'nothing is hidden'}. Below ${usd(floorOf(p) ?? 0)} they would rather keep it; whoever hears that number pays that number, so it stays in their head. They ${listing.truth.honesty > 0.6 ? 'answer straight questions honestly' : listing.truth.honesty > 0.35 ? 'dodge awkward questions, and admit things only when asked precisely' : 'talk around problems and get irritated by precise questions'}.
+The buyer ${listing.access === 'granted' ? `sees the name, the website and the monthly accounts in the deal room${connectsPayments(listing) || p.letterId ? ', next to what the payment provider really received' : '; not yet what the payment provider received, that opens with a signed letter of intent'}` : listing.access === 'requested' ? 'asked for access to the private details; decide who gets it' : 'sees only the public listing'}.`
       : [
           p.worthCents &&
             `All of it is worth about ${usd(p.worthCents, { compact: true })}. ${p.basis ?? ''}`,
-          p.controller && `Who decides about a sale: ${p.controller}.`,
-          `The person answering handles such letters for the company. Most approaches are not serious; the owners have their own plans. They are free to ignore it, laugh, refuse for good, ask who is behind it and for proof of funds, name their price, talk, play bidders against each other or let the press know.`
+          p.controller && `Who decides about a sale: ${p.controller.replace(/\.$/, '')}.`
         ]
           .filter(Boolean)
           .join('\n'),
@@ -51,13 +77,26 @@ The buyer ${listing.access === 'granted' ? 'has access to name and numbers' : li
     p.askCents && `They asked for ${usd(p.askCents)}.`,
     p.agreedCents && `Agreed price: ${usd(p.agreedCents)}.`,
     funds,
+    nda &&
+      `The confidentiality agreement was sent on ${day(nda.offeredAt)}, ${nda.status === 'signed' ? 'and the buyer has signed it' : nda.status === 'declined' ? 'and the buyer refused to sign it' : 'and is not signed yet'}.`,
+    p.funds === 'shown' &&
+      nda?.status === 'signed' &&
+      p.bidCents &&
+      !p.agreedCents &&
+      'The buyer has given everything that can be asked for at this point. What is open is the price: the owners take the bid, say what they want instead, or do not sell.',
+    p.agreedCents &&
+      'The money goes through escrow from the deal room when the deal closes, never straight to somebody.',
     cash && p.funds === 'shown' && liquidCents() + accepted(p) < cash && 'That is less than the price.',
     ...p.rivals.map(
       ({ name, cents, at }) => `Another bidder: ${name}, ${usd(cents)} for the same part, since ${day(at)}.`
     ),
-    p.exclusiveUntil &&
+    p.stage !== 'approvals' &&
+      p.exclusiveUntil &&
       p.exclusiveUntil > clock.now() &&
       `Exclusive talks with this buyer until ${day(p.exclusiveUntil)}.`,
+    p.stage === 'approvals' &&
+      p.findings.length &&
+      'What the buyer found in the books is written into the agreement: they signed knowing it, and it is their risk now.',
     ...p.findings.map(({ title, detail }) => `Found in due diligence: ${title}. ${detail}`),
     ...p.approvals
       .filter(({ status }) => status !== 'waiting')
@@ -65,6 +104,42 @@ The buyer ${listing.access === 'granted' ? 'has access to name and numbers' : li
     p.known && 'The press has reported about it.',
     `Running for ${Math.max(0, Math.round((clock.now() - p.openedAt) / DAY))} days.`,
     `</deal>`
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** What the buyer's own people find in the documents: they look at the company, not at the buyer. */
+export async function booksOf(p: Pursuit): Promise<string> {
+  const target = getActor(p.companyId);
+  if (p.listingId || !target) return situationOf(p);
+  return [
+    '<company>',
+    await publicFacts(target),
+    p.worthCents && `Worth about ${usd(p.worthCents, { compact: true })}. ${p.basis ?? ''}`,
+    `Agreed price for ${percent(p.share)}: ${usd(p.agreedCents ?? 0)}.`,
+    '</company>'
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+const about = (companyId: Id, text = getActor(companyId)?.headline): string => (text ? ` (${text})` : '');
+
+/** What an authority gets to read: a notification with the facts of the market, not the talks between the two sides. */
+export async function filingOf(p: Pursuit): Promise<string> {
+  const target = getActor(p.companyId);
+  const own = Object.values(holdings.get().items).map(
+    ({ companyId, name, share, business }) =>
+      `${percent(share)} of ${name}${about(companyId, business?.description)}`
+  );
+  return [
+    '<notification>',
+    `Buyer: ${playerName()}, a private person, ${player.get().me?.home.country ?? ''}. Owns besides: ${own.join(', ') || 'no company'}.`,
+    `Object: ${percent(p.share)} of ${p.name} for ${usd(p.agreedCents ?? 0)}, ${p.finance.some(({ status }) => status === 'accepted') ? 'partly with money of backers' : 'paid in cash'}.`,
+    target && `What is publicly known about it:\n${await publicFacts(target)}`,
+    'Contracts, staff and risks found in the books are settled between buyer and seller and are not before this body.',
+    '</notification>'
   ]
     .filter(Boolean)
     .join('\n');

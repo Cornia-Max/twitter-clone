@@ -4,6 +4,7 @@ import { allSites } from '@/os/api';
 import { isParkingTarget, isVercelTarget, stageAt } from './dns';
 import { isRegistered, ownedDomain, route } from './domains';
 import { fromBase64 } from './files';
+import { through } from './front';
 import { handle, handlerFor, hasHandler } from './handlers';
 import { certificateReadyAt, hostingFor, isOffline, parseUrl } from './resolve';
 import { latency, notFound, serve } from './routes';
@@ -43,20 +44,26 @@ export async function fetchFrom(input: Partial<SimRequest> & { url: string }): P
   if (!url || !/^https?:$/.test(url.protocol)) throw netFailure('ERR_INVALID_URL', input.url);
   url.hash = '';
   const host = url.hostname.toLowerCase();
-  const port = url.port || (url.protocol === 'http:' ? '80' : '443');
   const request: SimRequest = {
     url: url.href,
     method: (input.method ?? 'GET').toUpperCase(),
     headers: input.headers ?? {},
     body: input.body ?? null,
     ...(input.encoding && { encoding: input.encoding }),
-    origin: input.origin ?? 'app'
+    origin: input.origin ?? 'app',
+    ...(input.quiet && { quiet: true })
   };
 
   const onDevice = request.origin === 'site' || request.origin === 'app';
   if (onDevice && isOffline()) throw netFailure('ERR_INTERNET_DISCONNECTED', host);
   if (request.origin !== 'visitor') await wait(latency(host));
+  return through(request, answer);
+}
 
+async function answer(request: SimRequest): Promise<SimResponse> {
+  const url = new URL(request.url);
+  const host = url.hostname.toLowerCase();
+  const port = url.port || (url.protocol === 'http:' ? '80' : '443');
   const handler = handlerFor(url.host);
   if (handler) return handler(request);
 

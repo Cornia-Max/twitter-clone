@@ -10,6 +10,7 @@ import { pickFile } from '@/ui/file-picker';
 import { useLongPress } from '@/ui/gestures';
 import { Media } from '@/ui/media';
 import { openShareWallet, realNumberIn } from '@/ui/pay';
+import { openGap } from '@/world/helper';
 import { getPlayer } from '@/world/player';
 import { canListen, listen } from '../../engine/calls/speech';
 import { allContacts } from '../../engine/contacts';
@@ -85,7 +86,8 @@ export function Composer({
   onSend,
   onLater,
   initialMedia,
-  autoFocus
+  autoFocus,
+  help
 }: {
   placeholder: string;
   value: string;
@@ -94,6 +96,8 @@ export function Composer({
   onLater: (text: string, at: number, media?: MediaItem) => void;
   initialMedia?: MediaItem;
   autoFocus?: boolean;
+  /** Suggested answers above the field. */
+  help?: React.ReactNode;
 }): React.JSX.Element {
   const [media, setMedia] = useState<MediaItem | undefined>(initialMedia);
   const [tray, setTray] = useState(false);
@@ -111,14 +115,14 @@ export function Composer({
   };
   const send = (): void => {
     if (!ready) return;
-    const real = realNumberIn(value);
+    const real = realNumberIn(value) || openGap(value);
     if (real) return toast(real);
     onSend(value.trim(), media);
     clear();
   };
   const later = async (): Promise<void> => {
     if (!ready) return void toast('Write a message first');
-    const real = realNumberIn(value);
+    const real = realNumberIn(value) || openGap(value);
     if (real) return toast(real);
     const at = await askWhen();
     if (!at) return;
@@ -214,6 +218,7 @@ export function Composer({
 
   return (
     <div className='shrink-0 px-3 pt-1 pb-3'>
+      {help}
       <div className='flex items-end gap-2'>
         <div className='min-w-0 flex-1 rounded-[28px] bg-(--page) dark:bg-(--high)'>
           {media && (

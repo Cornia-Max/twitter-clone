@@ -6,6 +6,7 @@ import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp, rng } from '@/kernel/rng';
 import { cancelTask, onTask, schedule, waitedFor } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { overlap, record } from '@/world/journal';
 import { actorCard, getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
@@ -106,12 +107,12 @@ export function drop(workId: Id): void {
   if (!item || !isOpen(item)) return;
   cancelTask(`plan:${workId}`);
   cancelTask(`finish:${workId}`);
-  if (item.jobId) callOff(item.jobId);
   const wasted = item.startedAt ? hoursBetween(item.startedAt, clock.now()) : 0;
   edit(workId, (w) => {
     w.status = 'dropped';
     w.doneAt = clock.now();
   });
+  if (item.jobId) callOff(item.jobId);
   if (wasted > 4)
     shock(
       item.employeeId,
@@ -155,10 +156,8 @@ async function plan(item: WorkItem, at: Ms): Promise<void> {
       w.result = question.trim();
       if (decision === 'refuse') w.doneAt = at;
     });
-    const now = workById(item.id)!;
-    mailAbout(e, now, at);
-    if (decision === 'ask') bus.emit('work.done', now);
-    else
+    report(e, workById(item.id)!, at);
+    if (decision === 'refuse')
       record({
         text: `${actor.name} refused to do "${item.title}": ${oneLine(question)}`,
         who: [actor.id],
@@ -176,7 +175,8 @@ async function plan(item: WorkItem, at: Ms): Promise<void> {
     return next(e.id, at);
   }
   // Unhappy or weak people need longer for the same thing.
-  const real = clamp(hours, 0.4, 80) / efficiency(e.morale, skillIn(e, item.skill));
+  const slow = (fileOf(e.id)?.slowUntil ?? 0) > at ? 2.2 : 1;
+  const real = (clamp(hours, 0.4, 80) * slow) / efficiency(e.morale, skillIn(e, item.skill));
   edit(item.id, (w) => {
     w.hours = Math.round(clamp(real, 0.3, 160) * 10) / 10;
     w.quality = clamp(clarity, 0, 1);
@@ -232,8 +232,14 @@ export function progressOf(w: WorkItem, now: Ms): number {
 
 /* ------------------------------------------------------- done ---------------------------------------------------- */
 
-/** The complete message of somebody at work, by mail, unless there is no mailbox yet. `empty`: nothing came of it. */
-export function mailAbout(e: Employee, w: WorkItem, at: Ms, empty = false): void {
+/** They come back with it: where the team talks, or by mail as long as there is no such place. */
+export function report(e: Employee, w: WorkItem, at: Ms, empty = false): void {
+  bus.emit('work.done', w);
+  if (!tryService('teamRoom')?.roomFor(e.id, w.skill)) mailAbout(e, w, at, empty);
+}
+
+/** The complete message of somebody at work, unless there is no mailbox yet. `empty`: nothing came of it. */
+function mailAbout(e: Employee, w: WorkItem, at: Ms, empty = false): void {
   const actor = getActor(e.actorId);
   if (!actor || !playerEmail()) return;
   deliverEmail({
@@ -266,12 +272,12 @@ async function finish(item: WorkItem, at: Ms): Promise<void> {
     clarity: item.quality ?? 0.5,
     luck: clamp(rng(`${item.id}:luck`).gauss(0, 0.5), -1, 1)
   });
-  const { report, files } = await deliver({ employee: e, actor, item, quality, at });
+  const { report: words, files } = await deliver({ employee: e, actor, item, quality, at });
   edit(item.id, (w) => {
     w.status = 'done';
     w.doneAt = at;
     w.quality = quality;
-    w.result = report;
+    w.result = words;
     if (files.length) w.files = files;
   });
   // People get better at what they do, most of all from hard work that went well.
@@ -287,8 +293,7 @@ async function finish(item: WorkItem, at: Ms): Promise<void> {
     mine: true,
     at
   });
-  bus.emit('work.done', done);
-  mailAbout(e, done, at);
+  report(e, done, at);
   next(e.id, at);
 }
 
@@ -304,13 +309,13 @@ function onAway(employeeId: Id, until: Ms): void {
 function onLeft({ id }: Employee): void {
   for (const w of workOf(id))
     if (isOpen(w)) {
-      if (w.jobId) callOff(w.jobId);
       cancelTask(`plan:${w.id}`);
       cancelTask(`finish:${w.id}`);
       edit(w.id, (d) => {
         d.status = 'dropped';
         d.doneAt = clock.now();
       });
+      if (w.jobId) callOff(w.jobId);
     }
 }
 

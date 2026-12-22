@@ -6,10 +6,23 @@ import { race } from '../race/state';
 import { anthropicApi } from './anthropic-api';
 import { geminiApi } from './gemini-api';
 import { openaiApi } from './openai-api';
-import { createKey, dev, edit, openOrg, spentMicro, tierOf } from './orgs';
+import { check, modelsOf } from './answer';
+import {
+  archiveProject,
+  book,
+  createKey,
+  dev,
+  edit,
+  findKey,
+  openOrg,
+  projectsOf,
+  saveProject,
+  spentMicro,
+  tierOf
+} from './orgs';
 import type { LabModel } from '@/contracts/race';
 import type { SimRequest, SimResponse } from '@/contracts/web';
-import type { Vendor } from './orgs';
+import type { ApiKey, Vendor } from './orgs';
 
 const model = (id: string, labId: string, name: string, price: number): LabModel => ({
   id,
@@ -95,6 +108,16 @@ afterEach(() => {
 });
 
 describe('api.anthropic.com', () => {
+  it('takes the key as a bearer token too, the way its Python package sends it', async () => {
+    const response = await anthropicApi(
+      request(
+        'https://api.anthropic.com/v1/messages',
+        { Authorization: `Bearer ${await customer('anthropic')}`, 'anthropic-version': '2026-10-21' },
+        hello
+      )
+    );
+    expect(response.status).toBe(200);
+  });
   it('answers in the shape of the Messages API and bills by the token', async () => {
     const key = await customer('anthropic');
     expect(key).toMatch(/^sk-ant-api03-[\w-]{90,}$/);
@@ -358,5 +381,31 @@ describe('usage tiers', () => {
     );
     edit(org.id, (draft) => void (draft.usage[0].hour -= 40 * DAY));
     expect((await claude(key, hello)).status).toBe(200);
+  });
+
+  it('stops the keys of a project once its budget is used up, and only those', async () => {
+    const free = await customer('anthropic');
+    const org = openOrg('anthropic')!;
+    saveProject(org.id, { id: '', name: 'Bot', limitCents: 100 });
+    const [, bot] = projectsOf(openOrg('anthropic')!);
+    const secret = await createKey(org.id, 'bot', undefined, bot.id);
+    const { key } = (await findKey('anthropic', secret))!;
+    book(org.id, { keyId: key.id, modelId: 'm', status: 200, tokensIn: 1, tokensOut: 1, micro: 2e6, ms: 1 });
+    const model = modelsOf('anthropic')[0];
+    const ask = (holder: ApiKey): unknown =>
+      check(openOrg('anthropic')!, holder, model, {
+        system: '',
+        turns: [{ role: 'user', content: 'hi' }],
+        maxTokens: 10,
+        stops: [],
+        tools: [],
+        toolChoice: 'auto',
+        json: null
+      });
+    expect(() => ask(key)).toThrow('spend_limit');
+    expect(() => ask(openOrg('anthropic')!.keys.at(-1)!)).not.toThrow();
+    archiveProject(org.id, bot.id);
+    expect(await findKey('anthropic', secret)).toBeNull();
+    expect(await findKey('anthropic', free)).not.toBeNull();
   });
 });

@@ -50,6 +50,7 @@ const chat = (patch: object = {}): object => ({
   reaction: null,
   memory: null,
   sentimentDelta: 0,
+  actions: [],
   ...patch
 });
 /** A chat somebody has answered in before, so they read what comes next. */
@@ -281,9 +282,10 @@ describe('the store when it is full', () => {
     });
     putPosts([post]);
     world.answer = ({ prompt }) => ({
+      newcomers: [],
       replies: handlesIn(prompt)
         .slice(0, 5)
-        .map((by) => ({ by, to: 0, text: 'so true', appeal: 2 }))
+        .map((by, i) => ({ by, to: 0, text: `so true ${i}`, appeal: 2 }))
     });
     await enliven(post.id);
     clock.advance(2 * DAY);

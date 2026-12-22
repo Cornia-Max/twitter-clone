@@ -1,43 +1,37 @@
 import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { vfs } from '@/kernel/vfs';
+import { money } from '@/world/money';
 import { mail } from '@/world/comms';
-import { mailSize } from '../engine/search';
-import { addressesOf, storageLimit } from '../engine/state';
-import { belongsTo } from '../engine/threads';
+import { driveBytes, mailBytes, type Allowance } from '../engine/storage';
+import { gmail, storageLimit, useGoogle } from '../engine/state';
 import type { SimAccount } from '@/contracts/identity';
 
-export interface Storage {
-  used: number;
-  mailBytes: number;
-  driveBytes: number;
-  limit: number;
-}
-
 /** Mail and Drive share one allowance. */
-export function useStorage(account: SimAccount): Storage {
-  const items = mail.use((s) => s.items);
-  const [driveBytes, setDriveBytes] = useState(0);
+export function useStorage(account: SimAccount | null): Allowance {
+  mail.use((s) => s.items);
+  gmail.use((s) => s.workspaces);
+  money.use((s) => s.subscriptions);
+  const [drive, setDrive] = useState(0);
   useEffect(() => {
     let alive = true;
     const load = (): void =>
-      void vfs.usage('drive').then(
-        (size) => alive && setDriveBytes(size),
+      void driveBytes().then(
+        (size) => alive && setDrive(size),
         () => undefined
       );
     load();
-    const stop = vfs.watch('drive', load);
+    const stops = ['drive', 'trash'].map((volume) => vfs.watch(volume, load));
     return () => {
       alive = false;
-      stop();
+      stops.forEach((stop) => stop());
     };
   }, []);
-  const owner = { id: account.id, addresses: addressesOf(account) };
-  const mailBytes = items
-    .filter((item) => belongsTo(item, owner))
-    .reduce((sum, item) => sum + mailSize(item), 0);
-  return { used: mailBytes + driveBytes, mailBytes, driveBytes, limit: storageLimit(account) };
+  const mails = mailBytes(account);
+  return { used: mails + drive, mailBytes: mails, driveBytes: drive, limit: storageLimit(account) };
 }
+/** For Drive, which shows the allowance of whoever is signed in. */
+export const useCurrentStorage = (): Allowance => useStorage(useGoogle());
 
 export function StorageBar({ used, limit }: { used: number; limit: number }): React.JSX.Element {
   const share = Math.min(1, used / limit);

@@ -160,6 +160,8 @@ export const names = createSlice(
     sales: {} as Record<string, Sale>,
     /** By host name: where Namecheap's redirect server sends whoever opens it. */
     redirects: {} as Record<string, { to: string; permanent: boolean }>,
+    /** By address, `*@` for all others: where Namecheap sends mail on to. */
+    forwards: {} as Record<string, string>,
     /** The address behind the player's names at Namecheap, and until when it has to be confirmed. */
     contact: null as { email: string; dueAt: Ms; done: boolean } | null,
     /** Namecheap's API for programs. */

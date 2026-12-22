@@ -7,6 +7,8 @@ export interface Posting {
   title: string;
   department: string;
   workplace: 'On-site' | 'Hybrid' | 'Remote';
+  /** Pay is good or bad only for a place. */
+  location?: string;
   /** 0 when the posting does not say. */
   salaryMinCents: Cents;
   salaryMaxCents: Cents;
@@ -45,7 +47,7 @@ const LONG_TAIL = 0.08;
 /** Applications a day while the posting is new. */
 export function pull(job: Posting, { reputation, buzz, appeal }: Climate): number {
   const mid = (job.salaryMinCents + job.salaryMaxCents) / 2;
-  const pay = mid ? clamp((mid / goingRate(job.title, job.department)) ** 2.4, 0.03, 3.2) : 0.7;
+  const pay = mid ? clamp((mid / goingRate(job.title, job.department, job.location)) ** 2.4, 0.03, 3.2) : 0.7;
   const place = job.workplace === 'Remote' ? 2.3 : job.workplace === 'Hybrid' ? 1 : 0.8;
   const ads = 1 + 2.6 * (1 - Math.exp(-job.dailyBudgetCents / 4000));
   const words = clamp(job.description.trim().length / 500, 0.35, 1);
@@ -93,6 +95,6 @@ export const viewsFor = (applications: number, appeal: number): number =>
 export function drawFit(seed: string, job: Posting, reputation: number): number {
   const r = rng(seed);
   const mid = (job.salaryMinCents + job.salaryMaxCents) / 2;
-  const pay = mid ? clamp(mid / goingRate(job.title, job.department), 0.3, 1.8) : 0.9;
+  const pay = mid ? clamp(mid / goingRate(job.title, job.department, job.location), 0.3, 1.8) : 0.9;
   return clamp(r.gauss(0.18 + 0.26 * pay + 0.18 * reputation, 0.21), 0.03, 0.97);
 }

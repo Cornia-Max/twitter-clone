@@ -1,6 +1,7 @@
 import { normalizePath } from '@/kernel/vfs';
 import { extension, isText, mimeOf } from '../files';
 import { esbuild } from './esbuild';
+import { asInNode, NODE_CRYPTO } from './node-crypto';
 import { fetchModule, moduleUrl, splitSpecifier } from './packages';
 import { BuildError } from './source';
 import { compileTailwind, usesTailwind } from './tailwind';
@@ -118,6 +119,7 @@ export function projectPlugin(options: BundleOptions): EsbuildPlugin {
       const plain = args.path.replace(/^node:/, '');
       if (target === 'function' && /^fs(\/promises)?$/.test(plain))
         return { path: plain, namespace: 'node-fs' };
+      if (target === 'function' && plain === 'crypto') return { path: plain, namespace: 'node-crypto' };
       if (target === 'browser' && args.namespace === 'app')
         throw new BuildError(`"${args.path}" is a Node.js module and cannot be used in the browser`, [
           `Module "${args.path}" has been externalized for browser compatibility, imported by "/vercel/path0/${at(args)}".`,
@@ -148,6 +150,7 @@ export function projectPlugin(options: BundleOptions): EsbuildPlugin {
         if (args.namespace === 'http' || args.namespace === 'http-cjs') {
           const from = args.importer.replace(/^http(-cjs)?:(?=https?:)/, '');
           if (args.kind === 'url-token') return { path: new URL(args.path, from).href, external: true };
+          if (args.path === '/node/crypto.mjs') return resolvePackage({ ...args, path: 'crypto' });
           if (/^(https?:|[./])/.test(args.path))
             return { path: new URL(args.path, from).href, namespace: 'http' };
           return resolvePackage(args);
@@ -255,10 +258,17 @@ export function projectPlugin(options: BundleOptions): EsbuildPlugin {
             : `import fs from 'fs'; export const { readFile, writeFile, appendFile, mkdir, unlink, readdir, stat, access } = fs.promises; export default fs.promises;`,
         loader: 'js'
       }));
+      build.onLoad({ filter: /.*/, namespace: 'node-crypto' }, () => ({
+        contents: NODE_CRYPTO,
+        loader: 'js'
+      }));
       build.onLoad({ filter: /.*/, namespace: 'http' }, async ({ path }) => {
         try {
           const { text, type } = await fetchModule(path);
-          return { contents: text, loader: /css/.test(type) ? 'css' : /json/.test(type) ? 'json' : 'js' };
+          return {
+            contents: target === 'function' ? asInNode(path, text) : text,
+            loader: /css/.test(type) ? 'css' : /json/.test(type) ? 'json' : 'js'
+          };
         } catch (error) {
           if (error instanceof BuildError) throw error;
           return {

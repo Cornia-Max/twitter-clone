@@ -3,6 +3,7 @@ import cn from 'clsx';
 import {
   Archive,
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -22,11 +23,11 @@ import {
   Users,
   WifiOff
 } from 'lucide-react';
-import { isOnline, onBack, os } from '@/os/api';
+import { isOnline, onBack, openApp, os } from '@/os/api';
 import { Menu } from '@/ui/menu';
 import { Spinner } from '@/ui/spinner';
 import { deleteForever, star } from '../engine/actions';
-import { inboundTick } from '../engine/inbound';
+import { spamTick } from '../engine/spam';
 import { setPrefs, usePrefs } from '../engine/state';
 import { threadsIn } from '../engine/threads';
 import { bulk } from './bulk';
@@ -47,6 +48,8 @@ import {
   useStable,
   VIEW_NAMES
 } from './shared';
+import { Silence } from './silence';
+import { useStorage } from './storage';
 import { clock } from '@/kernel/clock';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -59,23 +62,46 @@ import type { Thread, View } from '../engine/threads';
 import type { SwipeAction } from '../engine/types';
 
 const PAGE = 50;
-const TABS: { category: EmailCategory; path: string; label: string; icon: LucideIcon; badge: string }[] = [
-  { category: 'primary', path: '/', label: 'Primary', icon: Inbox, badge: 'bg-[#0b57d0]' },
+const TABS: {
+  category: EmailCategory;
+  path: string;
+  label: string;
+  icon: LucideIcon;
+  tint: string;
+  badge: string;
+}[] = [
+  { category: 'primary', path: '/', label: 'Primary', icon: Inbox, tint: '', badge: '' },
   {
     category: 'promotions',
     path: '/category/promotions',
     label: 'Promotions',
     icon: Tag,
-    badge: 'bg-[#188038]'
+    tint: 'text-[#146c2e] dark:text-[#6dd58c]',
+    badge: 'bg-[#6dd58c]'
   },
-  { category: 'social', path: '/category/social', label: 'Social', icon: Users, badge: 'bg-[#1a73e8]' },
-  { category: 'updates', path: '/category/updates', label: 'Updates', icon: Info, badge: 'bg-[#e8710a]' },
+  {
+    category: 'social',
+    path: '/category/social',
+    label: 'Social',
+    icon: Users,
+    tint: 'text-[#0b57d0] dark:text-[#a8c7fa]',
+    badge: 'bg-[#a8c7fa]'
+  },
+  {
+    category: 'updates',
+    path: '/category/updates',
+    label: 'Updates',
+    icon: Info,
+    tint: 'text-[#e86e00] dark:text-[#ffb47e]',
+    badge: 'bg-[#fcbd00]'
+  },
   {
     category: 'forums',
     path: '/category/forums',
     label: 'Forums',
     icon: MessagesSquare,
-    badge: 'bg-[#7c4dff]'
+    tint: 'text-[#8430ce] dark:text-[#d0a8ff]',
+    badge: 'bg-[#c494fb]'
   }
 ];
 const EMPTY: Record<string, [string, string]> = {
@@ -138,6 +164,7 @@ export function Mailbox({
   const prefs = usePrefs(account.id);
   const online = os.use((s) => isOnline(s));
   const counts = useCounts(box);
+  const storage = useStorage(account);
   const [selected, setSelected] = useState<ReadonlySet<Id>>(new Set());
   const [page, setPage] = useState(0);
   const [shown, setShown] = useState(PAGE);
@@ -200,7 +227,7 @@ export function Mailbox({
   const refresh = (): void => {
     setRefreshing(true);
     void Promise.allSettled([
-      online ? inboundTick(clock.now()) : null,
+      online ? spamTick(clock.now()) : null,
       new Promise((done) => setTimeout(done, 700))
     ]).then(() => setRefreshing(false));
   };
@@ -307,6 +334,23 @@ export function Mailbox({
         <p className={cn('flex items-center gap-3 px-4 py-3 text-[14px]', QUIET)}>
           <WifiOff size={18} className='shrink-0' aria-hidden /> You&rsquo;re offline. Messages are sent when
           the connection is back.
+        </p>
+      )}
+      {['inbox', 'sent', 'all-inboxes'].includes(view.kind) && <Silence className='m-2' />}
+      {storage.used > 0.9 * storage.limit && (
+        <p className='m-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-[#f9dedc] px-4 py-3 text-[14px] leading-5 text-[#410e0b] dark:bg-[#8c1d18] dark:text-[#f9dedc]'>
+          <span className='min-w-0 flex-1 basis-60'>
+            {storage.used >= storage.limit
+              ? 'You\u2019re out of storage space and can\u2019t send or receive emails until you free up space or get more storage.'
+              : `You have used ${Math.floor((100 * storage.used) / storage.limit)}% of your storage. If you run out, you can\u2019t send or receive emails.`}
+          </span>
+          <button
+            type='button'
+            className='font-medium underline'
+            onClick={() => openApp('google', '/storage')}
+          >
+            Get more storage
+          </button>
         </p>
       )}
       {account.restriction?.kind === 'limited' && (
@@ -456,7 +500,7 @@ export function Mailbox({
           {banners}
           {bundles.length > 0 && (
             <div className='mx-2 mb-2 flex shrink-0 flex-col gap-0.5'>
-              {bundles.map(({ path: to, label, icon: Icon, badge, count, names }) => (
+              {bundles.map(({ path: to, label, icon: Icon, tint, badge, count, names }) => (
                 <button
                   key={to}
                   type='button'
@@ -467,15 +511,15 @@ export function Mailbox({
                   )}
                 >
                   <span className='grid w-10 shrink-0 place-items-center'>
-                    <Icon size={22} className={QUIET} strokeWidth={1.8} aria-hidden />
+                    <Icon size={22} className={tint} strokeWidth={1.8} aria-hidden />
                   </span>
                   <span className='min-w-0 flex-1'>
                     <span className='block text-[16px] leading-6 font-medium'>{label}</span>
-                    <span className={cn('block truncate text-[14px]', QUIET)}>{names}</span>
+                    <span className='block truncate text-[14px] font-medium'>{names}</span>
                   </span>
                   <span
                     className={cn(
-                      'shrink-0 rounded-full px-2 py-0.5 text-[12px] font-medium text-white',
+                      'shrink-0 rounded-full px-2 py-0.5 text-[12px] font-medium text-[#1f1f1f]',
                       badge
                     )}
                   >
@@ -516,12 +560,63 @@ export function Mailbox({
             <Square size={18} strokeWidth={1.7} />
           )}
         </IconButton>
+        <Menu
+          align='start'
+          className={MENU}
+          itemClassName={MENU_ITEM}
+          items={(
+            [
+              ['All', () => true],
+              ['None', () => false],
+              ['Read', ({ unread }) => !unread],
+              ['Unread', ({ unread }) => unread],
+              ['Starred', ({ starred }) => starred],
+              ['Unstarred', ({ starred }) => !starred]
+            ] as [string, (thread: Thread) => boolean][]
+          ).map(([label, test]) => ({
+            label,
+            onSelect: () => setSelected(new Set(visible.filter(test).map(({ id }) => id)))
+          }))}
+          trigger={
+            <button
+              type='button'
+              aria-label='Select'
+              disabled={!visible.length}
+              className={cn('grid h-8 w-5 place-items-center rounded disabled:opacity-40', HOVER)}
+            >
+              <ChevronDown size={14} />
+            </button>
+          }
+        />
         {selecting ? (
           <div className='ml-2 flex'>{actions}</div>
         ) : (
-          <IconButton label='Refresh' onClick={refresh} disabled={refreshing} className={cn('ml-2', QUIET)}>
-            {refreshing ? <Spinner size={18} /> : <RefreshCw size={18} />}
-          </IconButton>
+          <>
+            <IconButton label='Refresh' onClick={refresh} disabled={refreshing} className={cn('ml-2', QUIET)}>
+              {refreshing ? <Spinner size={18} /> : <RefreshCw size={18} />}
+            </IconButton>
+            <Menu
+              align='start'
+              className={MENU}
+              itemClassName={MENU_ITEM}
+              items={[
+                {
+                  label: 'Mark all as read',
+                  disabled: !threads.some(({ unread }) => unread),
+                  onSelect: () =>
+                    bulk.read(
+                      threads.filter(({ unread }) => unread).map(({ id }) => id),
+                      true
+                    )
+                }
+              ]}
+              trigger={
+                <IconButton label='More' className={QUIET}>
+                  <EllipsisVertical size={18} />
+                </IconButton>
+              }
+            />
+          </>
         )}
         {view.kind !== 'inbox' && !selecting && <h1 className='ml-3 truncate text-[16px]'>{heading}</h1>}
         {threads.length > 0 && (
@@ -562,7 +657,7 @@ export function Mailbox({
                   {count > 0 && (
                     <span
                       className={cn(
-                        'shrink-0 rounded-full px-2 py-0.5 text-[12px] leading-4 font-medium text-white',
+                        'shrink-0 rounded-full px-2 py-0.5 text-[12px] leading-4 font-medium text-[#1f1f1f]',
                         badge
                       )}
                     >

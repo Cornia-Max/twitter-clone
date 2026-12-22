@@ -82,7 +82,7 @@ export default function DealRooms({ path, navigate }: SurfaceProps): React.JSX.E
                 <Sale />
               </div>
             </>
-          ) : area ? (
+          ) : area && area !== 'deals' ? (
             <>
               <Head>This page does not exist</Head>
               <Btn onClick={() => navigate('/')}>Back to your deals</Btn>

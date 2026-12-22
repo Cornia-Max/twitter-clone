@@ -13,8 +13,8 @@ import { learnTaste, prependOwn } from './feed';
 import { poisson, promotedWave } from './impact';
 import { addWave, noMetrics } from './metrics';
 import { fileReport, postingBlock } from './moderation';
-import { systemNote } from './notify';
-import { patchPost, postsBy, putPosts, storedPost, viewPost } from './posts';
+import { clearGone, systemNote } from './notify';
+import { mentionsIn, patchPost, postsBy, putPosts, storedPost, viewPost } from './posts';
 import { launchPost } from './react';
 import {
   actions,
@@ -191,6 +191,55 @@ export function editPost(id: Id, text: string): ActResult {
   return { ok: true };
 }
 
+/** "Hide reply" in the player's own conversation, and back. X tells nobody, but whoever wrote it comes to look. */
+export function hideReply(id: Id): void {
+  requireMe();
+  const post = storedPost(id);
+  const root = storedPost(post?.rootId);
+  if (!post || !root || !isMine(root.authorId) || isMine(post.authorId)) return;
+  const hide = !post.hiddenAt;
+  patchPost(id, (p) => {
+    if (hide) p.hiddenAt = clock.now();
+    else delete p.hiddenAt;
+  });
+  const account = accountById(post.authorId);
+  const actor = account && actorOfAccount(account);
+  if (!hide || !account || !actor || actor.real) return;
+  const known = meet(account);
+  if (known && post.status === 'live')
+    noteAbout(known.id, `the player hid their reply "${post.text.slice(0, 80)}" on X`, -6, 1);
+}
+
+/** Who may answer from now on. What is there stays; whoever is not let in any more has nothing to say later either. */
+export function setWhoCanReply(id: Id, who: XPost['whoCanReply']): void {
+  requireMe();
+  const post = storedPost(id);
+  if (!post || !isMine(post.authorId)) return;
+  patchPost(id, (p) => void (p.whoCanReply = who));
+  if (who === 'everyone') return;
+  const { following } = relationsOf(post.authorId);
+  unsay((reply) => {
+    if (!reply.replyToId || reply.rootId !== post.rootId) return false;
+    const account = accountById(reply.authorId);
+    if (who === 'following') return !following[reply.authorId];
+    if (who === 'verified') return (account?.verified ?? 'none') === 'none';
+    return !mentionsIn(post.text).includes(account?.handle.toLowerCase() ?? '');
+  });
+}
+
+/** Words that are written for later and that nobody has seen are never said. */
+function unsay(which: (post: StoredPost) => boolean): void {
+  const now = clock.now();
+  const gone = Object.values(posts.get().byId).filter(
+    (post) => post.createdAt > now && !isMine(post.authorId) && which(post)
+  );
+  if (!gone.length) return;
+  const ids = new Set(gone.map(({ id }) => id));
+  posts.set((s) => {
+    for (const id of ids) delete s.byId[id];
+  });
+}
+
 export function deletePost(id: Id): void {
   const post = storedPost(id);
   if (!post || !isMine(post.authorId)) return;
@@ -202,6 +251,7 @@ export function deletePost(id: Id): void {
   });
   if (accountById(post.authorId)?.pinnedPostId === id)
     patchAccount(post.authorId, (a) => void delete a.pinnedPostId);
+  clearGone();
 }
 
 /* ------------------------------------------------------- toggles -------------------------------------------------- */
@@ -372,8 +422,12 @@ export function block(targetId: Id, as?: Id): void {
     const known = meet(account);
     if (known) noteAbout(known.id, 'the player blocked them on X', -12, 2);
   }
+  unsay((post) => post.authorId === targetId);
+  clearGone();
 }
-export const mute = (targetId: Id): void => void toggleRelation('muted', targetId);
+export function mute(targetId: Id): void {
+  if (toggleRelation('muted', targetId)) clearGone();
+}
 /** The bell on a profile. */
 export const toggleAlerts = (targetId: Id): void => void toggleRelation('alerts', targetId);
 /** "Remove this follower". */

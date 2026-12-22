@@ -1,5 +1,6 @@
 import type { Cents, Id, Ms, Unsubscribe } from './common';
 import type { PaySource } from './money';
+import type { BillingPrice, Buyer } from './billing';
 import type { SiteManifest } from './module';
 
 /** A request on the simulated internet: from the player's site, curl, python-requests or a simulated visitor. */
@@ -12,6 +13,8 @@ export interface SimRequest {
   encoding?: 'utf8' | 'base64';
   /** 'function' is the player's own server-side code (api/*.js). */
   origin: 'site' | 'terminal' | 'python' | 'visitor' | 'app' | 'function';
+  /** The world looks for itself, nobody visits: leaves nothing in the logs. */
+  quiet?: boolean;
 }
 
 export interface SimResponse {
@@ -167,6 +170,8 @@ export interface RuntimeLog {
   id: Id;
   at: Ms;
   level: 'info' | 'warning' | 'error';
+  /** What one request printed, and its answer, belong together. */
+  requestId?: string;
   source: 'function' | 'edge' | 'browser';
   method?: string;
   path: string;
@@ -175,6 +180,8 @@ export interface RuntimeLog {
   message: string;
   deploymentId: Id;
 }
+
+export type EnvTarget = 'production' | 'preview' | 'development';
 
 export interface HostingProject {
   id: Id;
@@ -191,7 +198,11 @@ export interface HostingProject {
   deployments: Deployment[];
   /** The deployment production domains point at. */
   productionId?: Id;
+  /** Production went back to an older deployment: new ones stay off the domains until that is undone. */
+  rolledBack?: true;
   env: Record<string, string>;
+  /** Where the other environments differ from `env`: another value, or null for a variable they do not get. */
+  envBy?: Partial<Record<Exclude<EnvTarget, 'production'>, Record<string, string | null>>>;
   createdAt: Ms;
   framework: string;
 }
@@ -207,8 +218,11 @@ export interface VisitBucket {
   pages?: Record<string, number>;
   /** Visitors who left without a second page or action. */
   bounces?: number;
-  purchases?: number;
-  revenueCents?: Cents;
+  /** Requests of machines that flood the site: answered by it, and stopped by what stands in front of it. */
+  bots?: number;
+  denied?: number;
+  /** Stopped by a proxy before the host ever saw them. */
+  filtered?: number;
 }
 
 /** Props of the component provided as service 'deploymentView'. */
@@ -271,8 +285,12 @@ export interface WebService {
   createProject(input: { name: string; volume: string; root?: string; framework?: string }): HostingProject;
   updateProject(
     projectId: Id,
-    patch: Partial<Pick<HostingProject, 'name' | 'root' | 'framework' | 'env'>>
+    patch: Partial<Pick<HostingProject, 'name' | 'root' | 'framework' | 'env' | 'envBy'>>
   ): void;
+  /** The variables of one environment, as its next deployment gets them (or `vercel env pull`, for development). */
+  envOf(projectId: Id, target: EnvTarget): Record<string, string>;
+  /** Sets a variable in some environments (all without `targets`), or removes it there without a `value`. */
+  setEnv(projectId: Id, change: { key: string; value?: string; targets?: EnvTarget[] }): void;
   removeProject(projectId: Id): Promise<void>;
   /** Resolves when the build has finished, successfully or not. Follow `project(id).deployments[0].log` meanwhile. */
   deploy(
@@ -283,6 +301,8 @@ export interface WebService {
       commit?: string;
       branch?: string;
       redeployOf?: Id;
+      /** What to deploy instead of the project's folder as it is now, by path from the top of the repository. */
+      files?: Map<string, Uint8Array>;
       /** Who did it, when it was not the player. */
       by?: string;
     }
@@ -297,7 +317,52 @@ export interface WebService {
   runtimeLogs(projectId: Id): RuntimeLog[];
   /**
    * People who will follow a link over time: ads, newsletters, a mention somewhere. Ignored when the URL is not one of
-   * the player's sites.
+   * the player's sites. `why`: what they had read or seen when they did, for what they write to the player. `bots`: no
+   * people but that many requests of machines.
    */
-  sendVisitors(url: string, burst: { source: string; visitors: number; overMs: Ms; at?: Ms }): void;
+  sendVisitors(
+    url: string,
+    burst: { source: string; visitors: number; overMs: Ms; at?: Ms; why?: string; bots?: boolean }
+  ): void;
+  /**
+   * What can really be bought on a site: somebody presses its buttons out of sight until they stand in front of a payment
+   * page, and leaves again. `problem` is what they ran into instead. Null: the site has nothing to do with payments, or
+   * cannot be opened now.
+   */
+  tills(projectId: Id): Promise<{ deploymentId: Id; list: Till[]; problem?: string } | null>;
+  /** Somebody buys there, through the player's own code. */
+  buyAt(projectId: Id, till: Till, buyer: Buyer, at: Ms): Promise<Purchase | null>;
+}
+
+/** How a buyer gets from the site to the payment: an address for all, a request the page makes, or on foot. */
+export type TillWay =
+  | { kind: 'link'; url: string }
+  | { kind: 'request'; request: Partial<SimRequest> & { url: string } }
+  | { kind: 'walk'; card?: boolean };
+
+/** Something that can be bought on a site of the player's. */
+export interface Till {
+  /** The button that leads there. */
+  label: string;
+  /** What the payment page calls it. */
+  name: string;
+  priceId?: Id;
+  amountCents: Cents;
+  interval: BillingPrice['interval'];
+  /** The page with the button, and which one it is there. */
+  from: string;
+  nth: number;
+  way: TillWay;
+}
+
+export interface Purchase {
+  /** 0 when it did not come to a sale. */
+  amountCents: Cents;
+  problem?: string;
+  /** The payment behind a form on the page itself. */
+  intent?: Id;
+  /** Text of the page the buyer comes back to. */
+  after?: string;
+  /** Whose fault that was: the site's code, or the buyer's card. */
+  fault?: 'site' | 'card';
 }

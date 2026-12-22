@@ -17,11 +17,14 @@ import { openUrl, toast } from '@/os/api';
 import { EmojiPicker } from '@/ui/emoji-picker';
 import { pickFiles } from '@/ui/file-picker';
 import { bytes, timeAgo, timeOfDay } from '@/ui/format';
-import { FileChip } from '@/ui/media';
+import { Media } from '@/ui/media';
+import { mimeOf } from '@/ui/mime';
 import { Menu } from '@/ui/menu';
+import { HelperPanel, Mark, useHelperOn } from '@/ui/helper';
 import { openShareWallet, PayCards, realNumberIn } from '@/ui/pay';
 import { SimMark } from '@/ui/sim-mark';
 import { getActor } from '@/world/actors';
+import { openGap } from '@/world/helper';
 import { applicationOf, linkedin, ME, memberOf, threads } from '../../engine/state';
 import { deleteThread, markRead, reachable, send, unreadIn, updateThread } from '../../engine/threads';
 import { searchPeople } from '../../engine/network';
@@ -391,12 +394,14 @@ function Bubble({
             className='my-1.5'
           />
           {m.files?.map((f) => (
-            <FileChip
+            <Media
               key={f.url}
-              className='mt-1'
+              className={
+                mimeOf(f.name).startsWith('image/') ? 'mt-1.5 max-h-72 max-w-full rounded-lg' : 'mt-1'
+              }
               item={{
                 id: f.url,
-                kind: 'file',
+                kind: mimeOf(f.name).startsWith('image/') ? 'image' : 'file',
                 url: f.url,
                 name: f.name,
                 sizeBytes: f.sizeBytes,
@@ -417,9 +422,12 @@ function Writer({ id, inmail }: { id: Id; inmail: boolean }): React.JSX.Element 
   const [files, setFiles] = useState<NonNullable<Message['files']>>([]);
   const credits = linkedin.use((s) => s.premium?.inmails ?? 0);
   const { navigate } = useNav();
+  const helps = useHelperOn();
+  const [helping, setHelping] = useState(false);
+  const { last } = threads.use((s) => ({ last: s.byId[id]?.messages.at(-1)?.id }));
   const submit = (): void => {
     if (!text.trim() && !files.length) return;
-    const real = realNumberIn(text);
+    const real = realNumberIn(text) || openGap(text);
     if (real) return toast(real);
     const result = send(id, text, { ...(inmail && subject.trim() && { subject: subject.trim() }), files });
     if (!result.ok) return navigate('/premium');
@@ -428,96 +436,122 @@ function Writer({ id, inmail }: { id: Id; inmail: boolean }): React.JSX.Element 
   };
   const tool = 'grid size-9 place-items-center rounded-full text-(--li-button) hover:bg-(--li-hover)';
   return (
-    <form
-      className='shrink-0 border-t border-(--li-line) bg-(--li-bar)'
-      onSubmit={(event) => {
-        event.preventDefault();
-        submit();
-      }}
-    >
-      {inmail && (
-        <div className='flex items-center gap-2 border-b border-(--li-line) px-3 py-2 text-[14px]'>
-          <input
-            value={subject}
-            aria-label='Subject'
-            placeholder='Subject (optional)'
-            className='min-w-0 flex-1 bg-transparent outline-none'
-            onChange={({ target }) => setSubject(target.value)}
-          />
-          <Small className='shrink-0'>Uses 1 of {credits} InMail credits</Small>
-        </div>
-      )}
-      <div className='p-3 pb-1'>
-        <textarea
-          rows={2}
-          value={text}
-          aria-label='Write a message'
-          placeholder='Write a message…'
-          className='field-sizing-content max-h-52 min-h-[60px] w-full resize-none rounded-[8px] bg-(--li-field) px-3 py-2 text-[14px] leading-5 outline-none placeholder:text-(--li-soft)'
-          onChange={({ target }) => setText(target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.shiftKey || matchMedia('(pointer: coarse)').matches) return;
-            event.preventDefault();
-            submit();
-          }}
+    <>
+      {helping && helps && (
+        <HelperPanel
+          app='linkedin'
+          talk={id}
+          version={last}
+          tone='[--ai:var(--li-blue)] [--ai-on:var(--li-on-blue)]'
+          text={text}
+          write={setText}
+          onClose={() => setHelping(false)}
+          className='max-h-[52cqh] shrink-0 overflow-y-auto border-t border-(--li-line) bg-(--li-bar) px-4 pt-3 pb-2'
         />
-        {files.map((f) => (
-          <p key={f.url} className='mt-1 flex items-center gap-2 rounded bg-(--li-box) px-2 py-1 text-[12px]'>
-            <Paperclip size={14} /> <span className='min-w-0 flex-1 truncate'>{f.name}</span>
-            {f.sizeBytes ? bytes(f.sizeBytes) : ''}
+      )}
+      <form
+        className='shrink-0 border-t border-(--li-line) bg-(--li-bar)'
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        {inmail && (
+          <div className='flex items-center gap-2 border-b border-(--li-line) px-3 py-2 text-[14px]'>
+            <input
+              value={subject}
+              aria-label='Subject'
+              placeholder='Subject (optional)'
+              className='min-w-0 flex-1 bg-transparent outline-none'
+              onChange={({ target }) => setSubject(target.value)}
+            />
+            <Small className='shrink-0'>Uses 1 of {credits} InMail credits</Small>
+          </div>
+        )}
+        <div className='p-3 pb-1'>
+          <textarea
+            rows={2}
+            value={text}
+            aria-label='Write a message'
+            placeholder='Write a message…'
+            className='field-sizing-content max-h-52 min-h-[60px] w-full resize-none rounded-[8px] bg-(--li-field) px-3 py-2 text-[14px] leading-5 outline-none placeholder:text-(--li-soft)'
+            onChange={({ target }) => setText(target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.shiftKey || matchMedia('(pointer: coarse)').matches) return;
+              event.preventDefault();
+              submit();
+            }}
+          />
+          {files.map((f) => (
+            <p
+              key={f.url}
+              className='mt-1 flex items-center gap-2 rounded bg-(--li-box) px-2 py-1 text-[12px]'
+            >
+              <Paperclip size={14} /> <span className='min-w-0 flex-1 truncate'>{f.name}</span>
+              {f.sizeBytes ? bytes(f.sizeBytes) : ''}
+              <button
+                type='button'
+                aria-label={`Remove ${f.name}`}
+                onClick={() => setFiles(files.filter((x) => x !== f))}
+              >
+                <X size={16} />
+              </button>
+            </p>
+          ))}
+        </div>
+        <div className='flex items-center px-2 pb-2'>
+          <button
+            type='button'
+            aria-label='Attach a file'
+            className={tool}
+            onClick={() =>
+              void pickFiles({ multiple: true, title: 'Attach a file' }).then((picked) =>
+                setFiles((old) => [
+                  ...old,
+                  ...picked.map(({ name, url, sizeBytes }) => ({ name, url, sizeBytes }))
+                ])
+              )
+            }
+          >
+            <Paperclip size={20} />
+          </button>
+          <button
+            type='button'
+            aria-label='Share wallet'
+            className={tool}
+            onClick={() =>
+              void openShareWallet({ audience: 'Only the people in this chat will see it' }).then(
+                (url) => url && setText((now) => (now.trim() ? `${now.trimEnd()} ${url}` : url))
+              )
+            }
+          >
+            <WalletMinimal size={20} />
+          </button>
+          <EmojiPicker
+            keepOpen
+            align='start'
+            trigger={
+              <button type='button' aria-label='Open emoji keyboard' className={tool}>
+                <Smile size={20} />
+              </button>
+            }
+            onPick={(emoji) => setText((t) => t + emoji)}
+          />
+          {helps && (
             <button
               type='button'
-              aria-label={`Remove ${f.name}`}
-              onClick={() => setFiles(files.filter((x) => x !== f))}
+              className='ml-1 inline-flex h-9 items-center gap-1.5 rounded-full px-2.5 text-[14px] font-semibold text-(--li-button) hover:bg-(--li-hover)'
+              onClick={() => setHelping(!helping)}
             >
-              <X size={16} />
+              <Mark size={17} /> {text.trim() ? 'Rewrite with AI' : 'Write with AI'}
             </button>
-          </p>
-        ))}
-      </div>
-      <div className='flex items-center px-2 pb-2'>
-        <button
-          type='button'
-          aria-label='Attach a file'
-          className={tool}
-          onClick={() =>
-            void pickFiles({ multiple: true, title: 'Attach a file' }).then((picked) =>
-              setFiles((old) => [
-                ...old,
-                ...picked.map(({ name, url, sizeBytes }) => ({ name, url, sizeBytes }))
-              ])
-            )
-          }
-        >
-          <Paperclip size={20} />
-        </button>
-        <button
-          type='button'
-          aria-label='Share wallet'
-          className={tool}
-          onClick={() =>
-            void openShareWallet({ audience: 'Only the people in this chat will see it' }).then(
-              (url) => url && setText((now) => (now.trim() ? `${now.trimEnd()} ${url}` : url))
-            )
-          }
-        >
-          <WalletMinimal size={20} />
-        </button>
-        <EmojiPicker
-          keepOpen
-          align='start'
-          trigger={
-            <button type='button' aria-label='Open emoji keyboard' className={tool}>
-              <Smile size={20} />
-            </button>
-          }
-          onPick={(emoji) => setText((t) => t + emoji)}
-        />
-        <Button type='submit' className='ml-auto' disabled={!text.trim() && !files.length}>
-          Send
-        </Button>
-      </div>
-    </form>
+          )}
+          <Button type='submit' className='ml-auto' disabled={!text.trim() && !files.length}>
+            Send
+          </Button>
+        </div>
+      </form>
+    </>
   );
 }
 

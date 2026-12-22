@@ -5,7 +5,8 @@ import { dismissNotifications, mail, mailArrives, notify } from '@/world/comms';
 import { domainOf, isUnattended, sameMailbox } from './addresses';
 import { change } from './actions';
 import { matches, parseQuery } from './search';
-import { addressesOf, currentGoogle, gmail, googleAccounts, prefsOf } from './state';
+import { isFull } from './storage';
+import { addressesOf, currentGoogle, gmail, googleAccounts, prefsOf, workspaceOf } from './state';
 import type { Email, EmailAddress } from '@/contracts/comms';
 import type { SimAccount } from '@/contracts/identity';
 import type { Unsubscribe } from '@/contracts/common';
@@ -42,7 +43,9 @@ export const accountAt = (address: string): SimAccount | undefined =>
 /** Puts a message into the mailbox it is addressed to, whichever account happens to be open. */
 export function receive(input: Incoming): Email | null {
   const account = accountAt(input.to.email);
-  if (!account || !mailArrives(input.to.email)) return null;
+  // A company that stopped paying has no mailbox to deliver to.
+  if (!account || (account.restriction?.kind === 'suspended' && workspaceOf(account))) return null;
+  if (!mailArrives(input.to.email)) return null;
   const { to, spam, ...rest } = input;
   const id = newId('mail');
   const item: Email = {
@@ -116,6 +119,15 @@ export function sortIncoming(item: Email): void {
     accountAt(item.to[0]?.email ?? '') ??
     currentGoogle();
   if (!account) return;
+  const silence = (): void =>
+    queueMicrotask(() =>
+      dismissNotifications((n) => n.path === `/thread/${item.threadId}` && n.at === item.at)
+    );
+  // The server turns away what does not fit any more.
+  if (isFull(account)) {
+    mail.set((s) => void (s.items = s.items.filter(({ id }) => id !== item.id)));
+    return silence();
+  }
   const prefs = prefsOf(account.id);
   const context = { now: clock.now(), me: addressesOf(account) };
   const hits = prefs.filters.filter(({ query }) => matches(parseQuery(query), item, context));
@@ -142,10 +154,7 @@ export function sortIncoming(item: Email): void {
   );
   const sorted = mail.get().items.find(({ id }) => id === item.id);
   // deliverEmail() announces after this event; take the banner back when a rule put the message away.
-  if (sorted && (sorted.folder !== 'inbox' || sorted.read || !worthNotifying(sorted, account)))
-    queueMicrotask(() =>
-      dismissNotifications((n) => n.path === `/thread/${item.threadId}` && n.at === item.at)
-    );
+  if (sorted && (sorted.folder !== 'inbox' || sorted.read || !worthNotifying(sorted, account))) silence();
 }
 
 export const startReceiving = (): Unsubscribe => bus.on('mail.received', sortIncoming);

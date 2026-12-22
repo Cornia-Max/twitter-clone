@@ -5,6 +5,7 @@ import { share, toast } from '@/os/api';
 import { copyText } from '@/ui/code-block';
 import { fullDate } from '@/ui/format';
 import { branch, chats, editDesk } from '../../engine/chat/store';
+import { others } from '../../engine/people';
 import { useApp } from './app';
 import { Disclaimer } from './conversation';
 import { AppDialog, FIELD, Main, Outline } from './kit';
@@ -76,11 +77,13 @@ export function ShareDialog({
 export function SharedChat({ id }: { id: Id }): React.JSX.Element {
   const { product, skin, go } = useApp();
   const opened = view.use((s) => s.open);
-  const { chat } = chats.use((s) => ({
-    chat: Object.entries(s.desks).find(
+  const { own } = chats.use((s) => ({
+    own: Object.entries(s.desks).find(
       ([key, desk]) => key.startsWith(`${product.id}:`) && desk.chats[id]?.sharedAt
     )?.[1].chats[id]
   }));
+  const theirs = others.use((s) => (s.shared[id]?.productId === product.id ? s.shared[id] : undefined));
+  const chat = own ?? theirs;
   if (!chat)
     return (
       <div className='grid h-full flex-1 place-items-center p-6 text-center'>
@@ -104,7 +107,8 @@ export function SharedChat({ id }: { id: Id }): React.JSX.Element {
             <div className='min-w-0'>
               <h1 className='text-2xl leading-8 font-semibold'>{chat.title}</h1>
               <p className='text-[13px] text-(--soft)'>
-                Shared chat, {fullDate(chat.sharedAt ?? chat.updatedAt)}
+                {theirs && !own ? `Shared by ${theirs.by}` : 'Shared chat'},{' '}
+                {fullDate(chat.sharedAt ?? chat.updatedAt)}
               </p>
             </div>
             <Outline onClick={() => go('home')}>{skin.words.newChat}</Outline>

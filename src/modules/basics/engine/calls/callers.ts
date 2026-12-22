@@ -34,9 +34,10 @@ export const dealtWith = (actor: Actor): boolean =>
   /the account the player has|an email the player sent|gave it to you/.test(howTheyKnowPhone(actor) ?? '');
 
 /** What the player set in the Phone app. An agreed call is never held back. */
-export function getsThrough(actor: Actor, { expected, matter }: IncomingCall): boolean {
+export function getsThrough(actor: Actor, { expected, matter, spam }: IncomingCall): boolean {
   const { whoRings } = calls.get();
-  if (expected || matter || !whoRings || whoRings === 'everyone') return true;
+  // What a real office has at stake with the player gets through, a stranger's story about it does not.
+  if (expected || (matter && !spam) || !whoRings || whoRings === 'everyone') return true;
   return whoRings === 'contacts' ? inContacts(actor) : dealtWith(actor);
 }
 
@@ -80,6 +81,21 @@ export function spoke(actorId: Id): string {
   }. What was said there holds as if it had been written:\n${lines.join('\n')}`;
 }
 
+/** They tried to reach the player by phone, and what for: whoever is written to now knows what they want. */
+export function tried(actorId: Id): string {
+  const last = calls.get().log.find((e) => e.actorId === actorId);
+  if (last?.direction !== 'in' || !last.situation || clock.now() - last.at > 3 * DAY) return '';
+  const how =
+    last.outcome === 'declined'
+      ? 'the call was declined'
+      : last.outcome === 'missed'
+        ? 'nobody picked up'
+        : last.broke && 'the line went dead';
+  return how
+    ? `${last.as ? `${last.as.name} (${last.as.role})` : 'They'} rang ${playerName()} ${inHomeTime(last.at, { weekday: 'long', hour: 'numeric', minute: '2-digit' })} and ${how}. Why they rang: ${last.situation}\nThat is what they want from ${playerName()} and, unless it was settled in writing since, whoever writes now writes about exactly this and says what it is.`
+    : '';
+}
+
 /** The part of the prompt that says who is on the line, why, and what they have in front of them. */
 export function callersSide(call: Call, actor: Actor | undefined): string[] {
   const me = playerName();
@@ -107,6 +123,8 @@ export function callersSide(call: Call, actor: Actor | undefined): string[] {
     written && `<written_before>\n${written}\n</written_before>`,
     office &&
       'What they agree to on the phone is put into effect right after the call, and they say it like that. They do not decide what is not theirs to decide: then they say who does and by when.',
+    office &&
+      'The call is about what the player wants to talk about, and that is where it begins. A list that stands in a mail (papers, conditions) is never read out on the phone: half a sentence points to it once ("the papers from my mail"), and it is opened again only when the player asks. They answer what they are asked, as somebody who has done this for years: with an opinion, a rough range, how such things usually go and how long they take. Where the exact price or the yes is not theirs they still say what they would expect ("for that size people end up somewhere around ...", from the prices they have in front of them) and call it a guess, not an offer. Prices are said so that nobody mishears them: "three dollars fifty", not "three fifty".',
     'It is a phone call, so it goes somewhere: they come to their point early, ask one thing, listen, and react to what they get. They hear when it is a bad moment and offer to ring later. They end the call themselves once the thing is settled.'
   ].filter((part): part is string => !!part);
 }

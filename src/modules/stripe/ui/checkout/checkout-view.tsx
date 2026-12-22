@@ -45,7 +45,7 @@ export function CheckoutView({
           ? 'Subscribe'
           : 'Pay';
   return (
-    <div className='light @container/checkout h-full overflow-y-auto bg-white font-sans' inert={preview}>
+    <div className='light @container/checkout h-full overflow-y-auto bg-white font-roboto' inert={preview}>
       <div className='flex min-h-full flex-col @3xl/checkout:flex-row'>
         <div
           className='flex justify-center px-4 pt-6 pb-8 @3xl/checkout:w-1/2 @3xl/checkout:justify-end @3xl/checkout:px-[84px] @3xl/checkout:pt-[52px] @3xl/checkout:pb-10'

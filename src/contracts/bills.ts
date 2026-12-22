@@ -79,6 +79,8 @@ export interface LocalService {
   bills(): Bill[];
   /** `at`: the moment a scheduled payment was meant for. */
   pay(billId: Id, source: PaySource, at?: Ms): ChargeResult;
+  /** Nothing is owed on it any more, without money coming here: an agency was paid for it, or a court wiped it out. */
+  close(billId: Id, how: 'paid' | 'discharged', at: Ms): void;
   /** Everything the home and rented rooms will want to be paid for until then, by due date. */
   coming(until: Ms): ComingBill[];
   /** One per account: the oldest bill nobody has paid in time. */
@@ -89,6 +91,8 @@ export interface LocalService {
   cutOff(): Bill['kind'][];
   outage(): PowerOutage | undefined;
   premises(): Premises[];
+  /** The flat is given up: its contracts end, last bills are printed. The next home is found when the player's town is another. */
+  moveOut(): void;
   /** Who supplies the home. */
   provider(kind: Bill['kind']): { name: string; website: string; phone: string; email: string } | undefined;
   /** Meter at home, kWh, everything behind it included. */
@@ -135,8 +139,15 @@ export interface LocalOffice {
   colour: string;
 }
 
+/** Bankruptcy of the player or their company, for whoever wants money from them. Implemented by src/modules/bank. */
+export interface InsolvencyService {
+  /** Whether a debt from that day may still be collected: not while a case runs, and never again after the discharge. */
+  shield(debtor: 'person' | 'company', since: Ms): 'stayed' | 'discharged' | undefined;
+}
+
 declare module '@/kernel/services' {
   interface Services {
+    insolvency: InsolvencyService;
     locality: LocalityService;
   }
 }

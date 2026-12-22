@@ -60,7 +60,7 @@ const fold = (edit: PageEdit, group: string): PageEdit => ({ ...edit, group });
 function salvage(plan: Plan, done: boolean[]): PageEdit[] {
   const kept = plan.edits.filter((_, n) => done[n]);
   const carries = kept.some(
-    ({ op, value }) => /^(copy|bar|after|image)$/.test(op) || (op === 'text' && value)
+    ({ op, value }) => /^(copy|bar|after|image|style)$/.test(op) || (op === 'text' && value)
   );
   return carries || kept.length === plan.edits.length ? kept : [];
 }

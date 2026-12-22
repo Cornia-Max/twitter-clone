@@ -10,7 +10,7 @@ import {
   signOut
 } from './accounts';
 import { actors, addStrike, getActor, strikesOf } from './actors';
-import { askDesk, carryOut, deskFor, openDesk } from './desks';
+import { actorAtDesk, askDesk, carryOut, deskFor, openDesk } from './desks';
 import type { Desk } from './desks';
 import type { Conduct } from '@/contracts/actors';
 import type { Restriction, SimAccount } from '@/contracts/identity';
@@ -217,6 +217,18 @@ describe('the account of a case', () => {
     await carryOut([{ deskId: desk.id, abilityId: 'restore_account', args: {} }]);
     expect(restrictionOn(alex)).toBeUndefined();
   });
+});
+
+it('is the company of the directory, also when its service has another address', () => {
+  const close = openDesk({
+    id: 'other-address',
+    org: 'Spheron',
+    addresses: ['support@spheron.ai', 'spheron.ai'],
+    policy: '',
+    records: () => ''
+  } as never);
+  expect(actorAtDesk('support@spheron.ai')?.id).toBe('org:spheron.network');
+  close();
 });
 
 it('forgives with time', async () => {

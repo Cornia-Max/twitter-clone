@@ -11,6 +11,7 @@ import { useApp } from './app';
 import { FIELD, Main } from './kit';
 import { ChatRows, Empty, Page } from './projects';
 import { openArtifact, worksOf } from './view';
+import type { ProductId } from '../../engine/chat/products';
 import type { Chat, Message } from '../../engine/chat/store';
 
 export function Recents(): React.JSX.Element {
@@ -58,7 +59,7 @@ export function Artifacts(): React.JSX.Element {
       {all.length ? (
         <ul className='grid gap-3 @2xl/app:grid-cols-2'>
           {all.map(({ chat, work, artifact }) => (
-            <li key={`${chat.id}${work.id}`}>
+            <li key={`${chat.id}${work.id}`} className='min-w-0'>
               <button
                 type='button'
                 onClick={() => {
@@ -133,22 +134,49 @@ export function PictureGrid(): React.JSX.Element | null {
 }
 
 export const drawingOf = (text: string): string => `Create an image: ${text}`;
-const IDEAS = [
-  'A quiet harbour at dawn, flat colours, seen from above',
-  'An isometric desk of a developer who works at night',
-  'A poster for a jazz concert in a small club',
-  'A friendly robot watering plants on a balcony'
-];
+/** What each app offers to draw, in its own taste. */
+const IDEAS: Partial<Record<ProductId, string[]>> = {
+  chatgpt: [
+    'A quiet harbour at dawn, flat colours, seen from above',
+    'My week as a hand-drawn comic strip',
+    'A clean product shot of a ceramic mug on linen'
+  ],
+  gemini: [
+    'The water cycle as a cutaway drawing with labels',
+    'A tiny city built inside a glass jar',
+    'A travel poster for a town by the sea, 1950s style'
+  ],
+  grok: [
+    'A rusty rover finds a beach on Mars',
+    'A cat running a hot dog stand at night',
+    'A chrome dragon over a storm'
+  ]
+};
 /** The page of an app that only makes pictures. */
 export function Images(): React.JSX.Element {
-  const { skin, product } = useApp();
+  const { skin, product, surface } = useApp();
+  const grok = product.id === 'grok';
+  const composer = (
+    <skin.Composer placeholder={grok ? 'Type to Imagine' : 'Describe a new image'} autoFocus drawing />
+  );
+  // Grok's app has its pictures above and the box at the thumb.
+  if (grok && surface === 'app')
+    return (
+      <div className='flex min-h-0 flex-1 flex-col'>
+        <div className='min-h-0 flex-1 overflow-y-auto px-4 pt-20 pb-4'>
+          <h1 className='mb-3 text-[15px] font-semibold'>My images</h1>
+          <PictureGrid />
+          <NoPictures />
+        </div>
+        <div className='shrink-0 px-3 pb-3'>
+          <Ideas />
+          <div className='mt-3'>{composer}</div>
+        </div>
+      </div>
+    );
   return (
-    <Page title={product.id === 'grok' ? 'Imagine' : 'Images'}>
-      <skin.Composer
-        placeholder={product.id === 'grok' ? 'Type to imagine' : 'Describe a new image'}
-        autoFocus
-        drawing
-      />
+    <Page title={grok ? 'Imagine' : 'Images'}>
+      {composer}
       <Ideas />
       <h2 className='mt-8 mb-3 text-[15px] font-medium'>My images</h2>
       <PictureGrid />
@@ -166,7 +194,7 @@ function Ideas(): React.JSX.Element {
   const { product, go, desk } = useApp();
   return (
     <ul className='mt-4 flex flex-wrap gap-2'>
-      {IDEAS.map((idea) => (
+      {IDEAS[product.id]?.map((idea) => (
         <li key={idea}>
           <button
             type='button'

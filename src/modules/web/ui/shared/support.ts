@@ -89,7 +89,11 @@ async function ask(id: string): Promise<{ retryIn: number } | void> {
       situation: help.situation(now),
       mustReply: true
     });
-    if (!answer.messages.length) return;
+    if (!answer.messages.length) {
+      // Nobody has looked at it yet. A question is never left without an answer.
+      change(id, (t) => void (t.waiting = true));
+      return { retryIn: 20 * MINUTE };
+    }
     const [least, most] = help.delay(now);
     const delay = Math.min(Math.max(answer.delayMs, least), most);
     change(id, (t) => {

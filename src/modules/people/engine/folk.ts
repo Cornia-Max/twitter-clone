@@ -53,15 +53,30 @@ export const stateIn = (place: string): string => US_STATE.exec(place)?.[1] ?? '
 
 const line = (text: string, max: number): string => text.replace(/\s+/g, ' ').trim().slice(0, max);
 
+const sameName = (a: string, b: string): boolean => letters(a) === letters(b);
+/** The last ones who came here: whoever is thought of next is somebody else. */
+export const namesTaken = (count = 60): string[] =>
+  Object.values(members.get().byId)
+    .sort((a, b) => b.addedAt - a.addedAt)
+    .slice(0, count)
+    .flatMap(({ id }) => getActor(id)?.name ?? []);
+/** Two people with one name are told apart the way they do it themselves: by the initial in the middle. */
+function ownName(name: string, id: string): string {
+  const [first, ...rest] = name.split(' ');
+  if (!rest.length || !Object.values(actors.get().byId).some((other) => sameName(other.name, name)))
+    return name;
+  return `${first} ${rng(`middle:${id}`).pick([...'ABCDEFGHJKLMNPRSTVW'])}. ${rest.at(-1)}`;
+}
+
 /** Puts an invented person into the world, with a LinkedIn profile. */
 export function introduce(
   sketch: Sketch,
   extra: Partial<Omit<Member, 'id' | 'headline' | 'addedAt'>> & { email?: string; reach?: number } = {}
 ): { actor: Actor; member: Member } | null {
-  const name = line(sketch.name, 60);
+  const id = newId('li');
+  const name = ownName(line(sketch.name, 60), id);
   if (!name) return null;
   const { email, reach, ...profile } = extra;
-  const id = newId('li');
   const r = rng(id);
   const trait = (mean: number): number => clamp(r.gauss(mean, 0.18), 0.03, 0.97);
   const traits: Traits = {

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { brain, brainAvailable, BrainError } from '@/brain';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
-import { clamp } from '@/kernel/rng';
+import { chaos, clamp } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { worldBrief } from '@/world/brief';
 import { currentCompany } from '@/world/company';
@@ -21,7 +21,7 @@ import {
   take
 } from './accounts';
 import { affordablePrincipal, monthInterest, monthlyPayment } from './amortize';
-import { addBankingDays, monthsLater } from './calendar';
+import { addBankingDays, dayOf, isBankingDay, monthsLater } from './calendar';
 import { earliest } from './clockwork';
 import { sendToCollections } from './collections';
 import { longDate, secureMessage } from './notice';
@@ -136,7 +136,7 @@ export function applyForLoan(
     'bank.underwrite',
     { applicationId: application.id },
     {
-      at: Math.max(now + 90 * MINUTE, addBankingDays(now, 1, 10) - 4 * HOUR),
+      at: addBankingDays(now, 1, 10) + chaos.float(0, 6) * HOUR,
       key: `underwrite:${application.id}`
     }
   );
@@ -150,7 +150,13 @@ export function answerOfficer(applicationId: Id, text: string): void {
     a.thread.push({ from: 'player', text, at: now });
     a.status = 'review';
   });
-  schedule('bank.underwrite', { applicationId }, { in: 2 * HOUR, key: `underwrite:${applicationId}` });
+  const { hour } = dayOf(now);
+  const at = isBankingDay(now) && hour >= 9 && hour < 15 ? now : addBankingDays(now, 1, 9);
+  schedule(
+    'bank.underwrite',
+    { applicationId },
+    { at: at + chaos.float(1, 3) * HOUR, key: `underwrite:${applicationId}` }
+  );
 }
 export const withdrawApplication = (id: Id): void =>
   changeApplication(id, (a) => void (a.status = 'withdrawn'));
@@ -158,7 +164,7 @@ export const withdrawApplication = (id: Id): void =>
 const OFFICER = `You are a business loan officer at a large American bank. You decide one application on the merits, the way a careful lender does: is there cash flow to repay it, what stands behind it, does the purpose make sense, does the story match the books.
 The books are what the bank sees in the accounts. Trust them over anything the applicant claims. Never go above the policy limit.
 decision: "offer" when you would lend, also less than asked or on other terms; "ask" when one concrete answer would decide it (never twice the same question, never more than two rounds); "decline" when it does not hold up. New businesses without revenue are normally declined unless cash secures the loan.
-letter is what the applicant reads: three to six plain sentences with the real reasons and numbers, no marketing. For "ask" it is the question.
+letter is what the applicant reads: three to six plain sentences with the real reasons and numbers, no marketing. For "ask" it is the question. The terms are signed in the app, so an offer needs no reply.
 aprPercent reflects the risk: 7.5 for the safest cash-secured loan up to 16 for a young business. minimumCashDollars is a covenant: the least they must keep in the bank, or 0. guarantee is whether the owner has to stand behind it personally.`;
 const Verdict = z.object({
   decision: z.enum(['offer', 'ask', 'decline']),
@@ -214,7 +220,8 @@ Collateral: ${pledged ? `cash in ${nameOf(pledged)}, ${usd(pledgedCents)}` : app
 ${application.thread.length ? `<correspondence>\n${application.thread.map((m) => `${m.from === 'bank' ? 'You' : 'Applicant'}: ${m.text}`).join('\n')}\n</correspondence>` : ''}
 Policy limit for this application: ${usd(limit)}.`
     });
-    const at = clock.now();
+    // During a skip the clock is ahead of the day this belongs to.
+    const { at } = task;
     if (verdict.decision === 'ask' && application.thread.filter((m) => m.from === 'bank').length < 2) {
       changeApplication(applicationId, (a) => {
         a.status = 'question';
@@ -240,7 +247,7 @@ Policy limit for this application: ${usd(limit)}.`
         paymentCents: payment,
         minimumCashCents:
           verdict.minimumCashDollars > 0
-            ? Math.min(cents, Math.round(verdict.minimumCashDollars * 100))
+            ? Math.min(books.cashCents + cents, Math.round(verdict.minimumCashDollars * 100))
             : undefined,
         guarantee: verdict.guarantee,
         expiresAt: at + 14 * DAY

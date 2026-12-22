@@ -1,4 +1,4 @@
-import { clock, DAY } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { companies, saveCompany } from '@/world/company';
 import { deliverEmail } from '@/world/comms';
@@ -6,6 +6,7 @@ import { record } from '@/world/journal';
 import { charge, money, usd } from '@/world/money';
 import { taxReceipt } from './documents';
 import { assumedParTax, authorizedSharesTax, lateCharges, LLC_TAX, REPORT_FEE, taxDueAt } from './fees';
+import { fromEastern, isBusinessDay, toEastern } from '../engine/business-days';
 import { registry } from './state';
 import type { Cents, Id, Ms } from '@/contracts/common';
 import type { Company } from '@/contracts/company';
@@ -26,12 +27,27 @@ const STATE = { name: 'Delaware Division of Corporations', email: 'dosdoc_ftax@d
 const noticeAt = (type: Company['type'], year: number): Ms =>
   isLlc(type) ? Date.UTC(year + 1, 3, 20, 15) : Date.UTC(year, 11, 14, 15);
 
+/** The Division writes on working days, in the morning. */
+function officeDay(at: Ms): Ms {
+  let wall = toEastern(at);
+  while (!isBusinessDay(wall)) wall += DAY;
+  return fromEastern(Math.floor(wall / DAY) * DAY + 10 * HOUR + 12 * MINUTE);
+}
+
+/** The part of a year in which the corporation existed. */
+export const shareOf = ({ filedAt }: Company, year: number): number => {
+  const begins = Date.UTC(year, 0, 1);
+  const ends = Date.UTC(year + 1, 0, 1);
+  const since = Math.max(begins, Math.floor(toEastern(filedAt ?? begins) / DAY) * DAY);
+  return Math.min(1, Math.max(1, (ends - since) / DAY) / ((ends - begins) / DAY));
+};
+
 /** Every year in which the company existed for at least a day costs tax. */
 export function scheduleTaxes(company: Company, from: Ms): void {
   if (company.type === 'Sole Proprietorship') return;
   let year = new Date(from).getUTCFullYear();
   if (registry.get().taxes[`${company.id}:${year}`]) year++;
-  const at = Math.max(noticeAt(company.type, year), from + 2 * DAY);
+  const at = officeDay(Math.max(noticeAt(company.type, year), from + 9 * DAY));
   schedule('stripe.taxNotice', { companyId: company.id, year }, { at, key: `stripe.tax:${company.id}` });
 }
 
@@ -47,12 +63,15 @@ export function recalculate(taxId: Id, issued: number, assetsCents: Cents): void
   if (!company || tax.status !== 'open' || isLlc(tax.type)) return;
   const cents = Math.min(
     tax.assessedCents,
-    assumedParTax({
-      authorized: company.sharesAuthorized,
-      issued,
-      grossAssetsCents: assetsCents,
-      parCents: registry.get().papers[company.id]?.parCents ?? 0.001
-    })
+    Math.round(
+      (tax.share ?? 1) *
+        assumedParTax({
+          authorized: company.sharesAuthorized,
+          issued,
+          grossAssetsCents: assetsCents,
+          parCents: registry.get().papers[company.id]?.parCents ?? 0.001
+        })
+    )
   );
   registry.set((s) => void (s.taxes[taxId].taxCents = cents));
 }
@@ -100,7 +119,10 @@ function sendNotice(companyId: Id, year: number, at: Ms): void {
   if (!company || company.status === 'dissolved') return;
   const id = `${companyId}:${year}`;
   if (!registry.get().taxes[id]) {
-    const assessed = isLlc(company.type) ? LLC_TAX : authorizedSharesTax(company.sharesAuthorized);
+    const share = isLlc(company.type) ? 1 : shareOf(company, year);
+    const assessed = isLlc(company.type)
+      ? LLC_TAX
+      : Math.round(share * authorizedSharesTax(company.sharesAuthorized));
     const dueAt = Math.max(taxDueAt(company.type, year), at + 30 * DAY);
     registry.set(
       (s) =>
@@ -109,6 +131,7 @@ function sendNotice(companyId: Id, year: number, at: Ms): void {
           companyId,
           year,
           type: company.type,
+          share,
           assessedCents: assessed,
           taxCents: assessed,
           reportCents: isLlc(company.type) ? 0 : REPORT_FEE,
@@ -127,7 +150,7 @@ function sendNotice(companyId: Id, year: number, at: Ms): void {
         '',
         isLlc(company.type)
           ? `The annual tax of ${usd(assessed)} is due no later than ${due}.`
-          : `The annual report and franchise tax are due no later than ${due}. Tax calculated by the authorized shares method: ${usd(assessed)}, plus a ${usd(REPORT_FEE)} filing fee.`,
+          : `The annual report and franchise tax are due no later than ${due}. Tax calculated by the authorized shares method${share < 1 ? ', prorated for the days the corporation existed' : ''}: ${usd(assessed)}, plus a ${usd(REPORT_FEE)} filing fee.`,
         ...(assessed > 1_000_000
           ? [
               '',
@@ -148,7 +171,10 @@ function sendNotice(companyId: Id, year: number, at: Ms): void {
   schedule(
     'stripe.taxNotice',
     { companyId, year: year + 1 },
-    { at: Math.max(noticeAt(company.type, year + 1), at + 30 * DAY), key: `stripe.tax:${companyId}` }
+    {
+      at: officeDay(Math.max(noticeAt(company.type, year + 1), at + 30 * DAY)),
+      key: `stripe.tax:${companyId}`
+    }
   );
 }
 

@@ -5,7 +5,7 @@ import { isByline, namesPeople } from './authors';
 import { standsThere } from './change';
 import { labelOf, PageView } from './dom';
 import { outlineOf } from './outline';
-import { inOneColour, rgbOf, tone, withoutBackdrop } from './pixels';
+import { inOneColour, rgbOf, tone, withoutBackdrop, inkOn } from './pixels';
 import { drownsOn } from './pictures';
 import { planOf } from './plan';
 import { selectorOf } from './selectors';
@@ -181,6 +181,19 @@ describe('edits', () => {
     expect(doc.querySelector('h2 em')).not.toBeNull();
   });
 
+  it('give an element another look when that was asked for, down to the words inside', () => {
+    const { doc, editor } = open(
+      '<html><body><a class="b" href="/x"><span style="color: black; font-size: 20px">Try it</span></a></body></html>'
+    );
+    const look = 'background-color: #ff6a00; color: #fff; font-size: 150%; position: fixed';
+    expect(editor.edit([{ selector: 'a.b', op: 'style', value: look, force: true }])).toEqual([true]);
+    const [button, words] = [doc.querySelector('a')!, doc.querySelector('span')!];
+    expect(button.style.getPropertyPriority('background-color')).toBe('important');
+    expect(button.style.position).toBe('');
+    expect(words.style.fontSize).toBe('30px');
+    expect(words.style.color).not.toBe('black');
+  });
+
   it('copy a card with its own words and leave no copy with something of the original in the way', () => {
     const { doc, editor } = open(HOME);
     const copy: PageEdit = {
@@ -320,6 +333,22 @@ describe('a strip for partners', () => {
     );
   });
 
+  it('stands below logos that run through the picture, not among them', () => {
+    const { view } = open(
+      HOME.replace(
+        '<h2>Latest news</h2>',
+        '<div class="row"><div class="track" data-box="-300 100 4000 40"><ul><li><img alt="Globex" src="https://acme.dev/g.svg" data-box="40 100 90 24"></li><li><img alt="Initech" src="https://acme.dev/i.svg" data-box="160 100 90 24"></li></ul><ul><li>Hooli</li></ul></div></div><h2>Latest news</h2>'
+      )
+    );
+    const context = contextOf(view, { imageIds: ['A'] });
+    const partners = { below: refOf(context.outline.text, 'Globex'), text: 'Partners', images: ['A'] };
+    const [edit] = planOf({ ...draftOf([]), partners }, context).edits;
+    expect(view.body.querySelector(edit.selector)?.className).toBe('row');
+    const card = { ...partners, below: refOf(context.outline.text, 'Two new cards') };
+    const [below] = planOf({ ...draftOf([]), partners: card }, context).edits;
+    expect(view.body.querySelector(below.selector)?.className).toBe('cards');
+  });
+
   it('does not say the name twice when the line is only the name', () => {
     const { view } = open(HOME);
     const context = contextOf(view, { imageIds: ['A'] });
@@ -328,6 +357,12 @@ describe('a strip for partners', () => {
     const plan = planOf({ ...draftOf([]), partners }, context);
     plan.jobs[0].put('data:image/png;base64,AA', [120, 40], 'Northwind');
     expect(plan.edits[0].value).toContain('>Partner<');
+  });
+
+  it('never writes black on black', () => {
+    expect(inkOn('rgb(0, 0, 0)', 'rgb(0, 0, 0)')).toBe('rgb(255, 255, 255)');
+    expect(inkOn('rgb(250, 250, 250)', 'rgb(255, 255, 255)')).toBe('rgb(17, 17, 17)');
+    expect(inkOn('rgb(255, 255, 255)', 'rgb(40, 30, 90)')).toBe('rgb(40, 30, 90)');
   });
 
   it('gives a colourful mark its own ground when half of it would vanish', () => {

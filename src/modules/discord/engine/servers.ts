@@ -166,6 +166,8 @@ export function updateServer(
       | 'community'
       | 'rules'
       | 'blockedWords'
+      | 'verification'
+      | 'invitesPaused'
       | 'vanity'
     >
   >
@@ -183,7 +185,9 @@ const humanKey = (key: string): string =>
     bannerUrl: 'the banner',
     systemChannelId: 'the system messages channel',
     notifyDefault: 'the default notification settings',
-    blockedWords: 'the blocked words'
+    blockedWords: 'the blocked words',
+    verification: 'the verification level',
+    invitesPaused: 'whether invites are paused'
   })[key] ?? `the ${key}`;
 
 export function deleteServer(id: Id): void {
@@ -342,7 +346,10 @@ export function moderate(
       // Out of the server: it is gone from the rail. The ban stays on record so the invite no longer works.
       setServer(serverId, (s) => void delete s.members[targetId]);
       setMe((m) => void (m.servers = m.servers.filter((id) => id !== serverId)));
-    } else removeMember(serverId, targetId);
+    } else {
+      removeMember(serverId, targetId);
+      setServer(serverId, (s) => void (s.thrownOut = [...(s.thrownOut ?? []), targetId].slice(-100)));
+    }
   }
   const verb = {
     kick: `kicked **${name}**`,
@@ -720,6 +727,7 @@ export const revokeInvite = (serverId: Id, wanted: string): void => {
   audit(serverId, 'delete', `revoked the invite **${wanted}**`);
 };
 export function inviteWorks(server: Server, wanted: string, now: Ms = clock.now()): boolean {
+  if (server.invitesPaused) return false;
   if (server.vanity && server.vanity.toLowerCase() === wanted.toLowerCase()) return true;
   const invite = server.invites.find((i) => i.code === wanted);
   return (

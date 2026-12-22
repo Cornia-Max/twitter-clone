@@ -6,9 +6,11 @@ import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp, rng } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { castPeople } from '@/world/casting';
 import { notify } from '@/world/comms';
 import { persona } from '@/world/personas';
+import { findPublished } from '@/world/published';
 import { markdownText } from '../search/corpus';
 import { finalPoints, hn } from './state';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -61,7 +63,23 @@ export function submit(input: { title: string; url: string; text?: string; by: s
     0,
     1
   );
-  return open({ ...input, mine: true, at: clock.now(), appeal, facts: '' });
+  const thread = open({
+    ...input,
+    mine: true,
+    at: clock.now(),
+    appeal,
+    facts: input.url ? (findPublished(input.url)?.shows ?? '') : ''
+  });
+  const points = finalPoints(thread);
+  if (input.url)
+    tryService('web')?.sendVisitors(input.url, {
+      source: 'news.ycombinator.com',
+      // The "new" page alone brings a handful; the front page brings some forty readers for each point.
+      visitors: points > 5 ? points * 40 : points * 5,
+      overMs: DAY,
+      why: `A post on Hacker News: "${input.title}"${input.text ? ` ${input.text.slice(0, 300)}` : ''}`
+    });
+  return thread;
 }
 
 export function reply(threadId: Id, text: string, by: string, parentId?: Id): void {

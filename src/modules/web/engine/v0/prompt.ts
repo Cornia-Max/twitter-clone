@@ -26,7 +26,7 @@ In an answer with tags: at most one short sentence before the tags about what yo
 
 TAGS FOR FILES
 <title>Short project title</title> (first answer only)
-<site name="Kestrel" tagline="A few words"/> (first answer only: what the site is called)
+<site name="Larkfield" tagline="A few words"/> (first answer only: what the site is called)
 <use kits="auth billing"/> (ready parts, see below; only what the request needs)
 <look body="Inter" display="Fraunces">
 --background: #0b0d10;

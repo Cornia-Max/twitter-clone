@@ -24,7 +24,7 @@ import { hostOf } from '@/world/employers';
 import { book, cashOf } from './books';
 import { isTooClose, mailName } from './opening';
 import { later } from './talk';
-import { edit, FINANCE, getFirm, logged, runs, whoLeads } from './state';
+import { edit, FINANCE, getFirm, logged, runs, SESSION, whoLeads } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Agreement } from '@/contracts/agreements';
 import type { Cents, Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -98,7 +98,7 @@ export function takeSeat(companyId: Id): Done {
   for (const app of ['admin', 'slack', 'docusign'])
     if (getApp(app) && !isInstalled(app)) completeInstall(app);
   // The badge opens the doors: whoever was just appointed does not have to sign in first.
-  edit(companyId, (f) => void (f.signedInUntil = at + 14 * DAY));
+  edit(companyId, (f) => void (f.signedInUntil = at + SESSION));
   record({
     text: `The board of ${actor.name} made ${playerName()} its new chief executive.`,
     who: [companyId],
@@ -543,7 +543,7 @@ export function takeBack(companyId: Id): Done {
   edit(companyId, (f) => {
     delete f.endedAt;
     delete f.endReason;
-    f.signedInUntil = clock.now() + 14 * DAY;
+    f.signedInUntil = clock.now() + SESSION;
   });
   setHolding({
     ...had,

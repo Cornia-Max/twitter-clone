@@ -132,3 +132,29 @@ export function trueNumbers(): string {
     .filter(Boolean)
     .join(' ');
 }
+
+/**
+ * What the business consists of today, for those who work in it. It says what there is none of as well: people who are
+ * told nothing about customers make some up.
+ */
+export function whatThereIs(waiting: number): string {
+  const { revenueCents } = traction();
+  const list = (names: string[]): string =>
+    names.length > 4 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} more` : names.join(', ');
+  const code = (tryService('github')?.mine() ?? []).map(({ fullName }) => fullName);
+  const models = (tryService('hub')?.repos({ mine: true }) ?? []).map(({ id }) => id);
+  const sites = (tryService('web')?.projects() ?? []).map(({ name }) => name);
+  return `All the company has today: ${[
+    code.length ? `code on GitHub in ${list(code)}` : 'no repository on GitHub yet',
+    models.length > 0 && `on Hugging Face ${list(models)}`,
+    sites.length ? `websites ${list(sites)}` : 'no website',
+    revenueCents > 0
+      ? `customers who paid ${usd(revenueCents)} in the last 30 days`
+      : 'no paying customer yet',
+    waiting
+      ? `${plural(waiting, 'unanswered mail')} from outside`
+      : 'no mail or ticket from any customer waiting'
+  ]
+    .filter(Boolean)
+    .join('; ')}. Whatever is not in this list, nobody has seen.`;
+}

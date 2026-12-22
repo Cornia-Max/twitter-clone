@@ -35,6 +35,8 @@ export function selfEmploymentTax(profit: Cents): Cents {
 export interface TaxResult {
   profitCents: Cents;
   selfEmploymentCents: Cents;
+  /** Of losses from earlier years. */
+  lossUsedCents: Cents;
   taxableCents: Cents;
   incomeTaxCents: Cents;
   totalCents: Cents;
@@ -46,17 +48,23 @@ export function personalTax(profit: Cents): TaxResult {
   return {
     profitCents: profit,
     selfEmploymentCents,
+    lossUsedCents: 0,
     taxableCents,
     incomeTaxCents,
     totalCents: incomeTaxCents + selfEmploymentCents
   };
 }
-export function corporateTax(profit: Cents): TaxResult {
-  const taxableCents = Math.max(0, profit);
+/** Losses of earlier years take away at most 80% of a year's profit. What is left of them waits for the next year. */
+export const lossUsed = (carried: Cents, profit: Cents): Cents =>
+  Math.min(carried, Math.max(0, Math.round(profit * 0.8)));
+export function corporateTax(profit: Cents, carried: Cents = 0): TaxResult {
+  const lossUsedCents = lossUsed(carried, profit);
+  const taxableCents = Math.max(0, profit) - lossUsedCents;
   const incomeTaxCents = Math.round(taxableCents * CORPORATE_RATE);
   return {
     profitCents: profit,
     selfEmploymentCents: 0,
+    lossUsedCents,
     taxableCents,
     incomeTaxCents,
     totalCents: incomeTaxCents

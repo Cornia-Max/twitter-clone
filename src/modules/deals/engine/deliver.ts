@@ -390,7 +390,7 @@ export function say(actor: Actor, agreement: Agreement, text: string, at: Ms): v
       actorId: actor.id,
       subject: agreement.title,
       text,
-      provenance: 'simulated',
+      provenance: actor.real ? 'simulated' : 'fictional',
       at
     });
 }

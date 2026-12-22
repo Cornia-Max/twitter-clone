@@ -124,6 +124,7 @@ export async function complete({
   question,
   lane = 'live',
   streamed,
+  app,
   id = generationId(),
   onText,
   signal
@@ -135,6 +136,7 @@ export async function complete({
   question: Question;
   lane?: 'live' | 'react';
   streamed: boolean;
+  app?: string;
   /** Known before the answer when it is streamed: every piece carries it. */
   id?: Id;
   onText?: (delta: string) => void;
@@ -198,7 +200,8 @@ export async function complete({
         costUsd: costOf(model, tokensIn, tokensOut),
         ms: clock.now() - startedAt,
         finish,
-        streamed
+        streamed,
+        ...(app && { app })
       })
     };
   };

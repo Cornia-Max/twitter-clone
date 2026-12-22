@@ -5,20 +5,46 @@ import { errorPage, plainDocument, unreachablePage } from './pages';
 import { hostingFor } from './resolve';
 import { cookieHeader, localData, saveCookies } from './storage';
 import type { AssembledPage } from './html';
-import type { ShimConfig, VisitorForm } from './shim';
+import type { ShimConfig, Shopper, VisitorForm } from './shim';
 import type { SimRequest, SimResponse } from '@/contracts/web';
 
 /** The browser side of the simulated web: requests with cookies and redirects, and loading a document. */
 
-const MAX_REDIRECTS = 20;
+export const MAX_REDIRECTS = 20;
 
 const headerOf = (response: SimResponse, name: string): string | undefined =>
   Object.entries(response.headers).find(([key]) => key.toLowerCase() === name)?.[1];
 
+/** Cookies of somebody else's browser, by host and name. */
+export type Jar = Map<string, Map<string, string>>;
+
+const jarHeader = (jar: Jar, host: string): string =>
+  [...(jar.get(host) ?? [])].map(([name, value]) => `${name}=${value}`).join('; ');
+
+/** Somebody else's browser: the player's cookies stay out of it. */
+async function sendAsVisitor(
+  request: Partial<SimRequest> & { url: string },
+  jar?: Jar
+): Promise<SimResponse> {
+  if (!jar) return fetchFrom(request);
+  const { hostname } = new URL(request.url);
+  const cookie = jarHeader(jar, hostname);
+  const response = await fetchFrom({
+    ...request,
+    headers: { ...(cookie && { cookie }), ...request.headers }
+  });
+  for (const line of headerOf(response, 'set-cookie')?.split('\n') ?? []) {
+    const [pair] = line.split(';');
+    const cut = pair.indexOf('=');
+    if (!jar.has(hostname)) jar.set(hostname, new Map());
+    if (cut > 0) jar.get(hostname)!.set(pair.slice(0, cut).trim(), pair.slice(cut + 1).trim());
+  }
+  return response;
+}
+
 /** Sends cookies along and stores the ones that come back. */
-async function send(request: Partial<SimRequest> & { url: string }): Promise<SimResponse> {
-  // Somebody else's browser: the player's cookies stay out of it.
-  if (request.origin === 'visitor') return fetchFrom(request);
+async function send(request: Partial<SimRequest> & { url: string }, jar?: Jar): Promise<SimResponse> {
+  if (request.origin === 'visitor') return sendAsVisitor(request, jar);
   const url = new URL(request.url);
   const cookie = cookieHeader(url.hostname, url.pathname);
   const response = await fetchFrom({
@@ -38,10 +64,13 @@ export interface FollowedResponse {
 }
 
 /** fetch() as a page sees it: redirects are followed. */
-export async function request(input: Partial<SimRequest> & { url: string }): Promise<FollowedResponse> {
+export async function request(
+  input: Partial<SimRequest> & { url: string },
+  jar?: Jar
+): Promise<FollowedResponse> {
   let current = input;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const response = await send(current);
+    const response = await send(current, jar);
     const location = headerOf(response, 'location');
     if (![301, 302, 303, 307, 308].includes(response.status) || !location)
       return { response, url: current.url };
@@ -53,7 +82,8 @@ export async function request(input: Partial<SimRequest> & { url: string }): Pro
 }
 
 export type LoadedDocument =
-  | ({ kind: 'page'; url: string; status: number } & AssembledPage)
+  /** `failure`: Chrome's name for why there was no answer. */
+  | ({ kind: 'page'; url: string; status: number; failure?: string } & AssembledPage)
   | { kind: 'redirect'; url: string }
   | { kind: 'download'; url: string; response: SimResponse };
 
@@ -64,9 +94,25 @@ export interface DocumentOptions {
   onProblem?: (message: string) => void;
   probe?: boolean;
   form?: VisitorForm;
+  trial?: string;
   /** Read the page as a visitor: no cookies, no latency. */
   visitor?: boolean;
+  /** What the visitor's own browser has kept from the pages before. */
+  jar?: Jar;
+  local?: Record<string, string>;
+  shopper?: Shopper;
+  /** How often the tab was sent on already on its way here. */
+  hops?: number;
 }
+
+const unreachable = ({ href, hostname }: URL, failure: string): LoadedDocument => ({
+  kind: 'page',
+  url: href,
+  status: 0,
+  srcdoc: unreachablePage(hostname, failure),
+  title: hostname,
+  failure
+});
 
 /** Loads an address the way a tab does and prepares it for the frame. */
 export async function loadDocument(
@@ -77,7 +123,7 @@ export async function loadDocument(
   let response: SimResponse;
   try {
     response = options.visitor
-      ? await fetchFrom({ ...input, origin: 'visitor' })
+      ? await sendAsVisitor({ ...input, origin: 'visitor' }, options.jar)
       : await send({
           ...input,
           headers: {
@@ -88,12 +134,13 @@ export async function loadDocument(
           }
         });
   } catch (error) {
-    const srcdoc = unreachablePage(url.hostname, chromeError(error));
-    return { kind: 'page', url: input.url, status: 0, srcdoc, title: url.hostname };
+    return unreachable(url, chromeError(error));
   }
   const location = headerOf(response, 'location');
   if (response.status >= 300 && response.status < 400 && location)
-    return { kind: 'redirect', url: new URL(location, url).href };
+    return (options.hops ?? 0) >= MAX_REDIRECTS
+      ? unreachable(url, 'ERR_TOO_MANY_REDIRECTS')
+      : { kind: 'redirect', url: new URL(location, url).href };
 
   if (response.stream) {
     let body = '';
@@ -112,12 +159,16 @@ export async function loadDocument(
   const config: Omit<ShimConfig, 'assets' | 'hosts'> = {
     url: url.href,
     referrer: options.referrer ?? '',
-    storage: options.visitor ? {} : localData(url.origin),
+    storage: options.visitor ? (options.local ?? {}) : localData(url.origin),
     session: options.session ?? {},
-    cookies: options.visitor ? '' : cookieHeader(url.hostname, url.pathname, { script: true }),
+    cookies: options.visitor
+      ? jarHeader(options.jar ?? new Map(), url.hostname)
+      : cookieHeader(url.hostname, url.pathname, { script: true }),
     state: options.state ?? null,
     probe: options.probe,
-    form: options.form
+    form: options.form,
+    trial: options.trial,
+    shopper: options.shopper
   };
   const { assemblePage } = await import('./html');
   const page = await assemblePage(response.body || errorPage(response.status, 'NO_RESPONSE', ''), config, {
@@ -157,15 +208,19 @@ export async function bridge(
   input: Partial<SimRequest> & { url: string },
   page: string,
   reply: (message: Record<string, unknown>) => void,
-  signal: { aborted: boolean }
+  signal: { aborted: boolean },
+  jar?: Jar
 ): Promise<void> {
   const { 'x-mw-dest': destination, ...headers } = input.headers ?? {};
   try {
-    const { response, url } = await request({
-      ...input,
-      headers: { ...headers, origin: new URL(page).origin, referer: page },
-      origin: input.origin ?? 'site'
-    });
+    const { response, url } = await request(
+      {
+        ...input,
+        headers: { ...headers, origin: new URL(page).origin, referer: page },
+        origin: input.origin ?? 'site'
+      },
+      jar
+    );
     if (signal.aborted) return;
     const { stream, ...rest } = response;
     const body = destination === 'script' ? (await import('./html')).pageScript(rest.body) : rest.body;

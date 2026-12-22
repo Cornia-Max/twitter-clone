@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { service } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { toast } from '@/os/api';
+import { DEFAULT_SECONDS } from '../../../engine';
 import { bringBack, takeOffline } from '../engine/offline';
 import { isOwnCopy } from '../engine/sources';
 import { vercel } from '../engine/state';
@@ -177,6 +178,14 @@ function Functions({ project }: { project: HostingProject }): React.JSX.Element 
             <code>app/api/…/route.ts</code>.
           </p>
         )}
+      </Setting>
+      <Setting
+        title='Function Max Duration'
+        text='How long a function may run before Vercel stops it with a 504. Set maxDuration in the function or in vercel.json to change it.'
+      >
+        <p className='flex h-9 max-w-80 items-center justify-between rounded-md bg-(--hover) px-3'>
+          Default Max Duration <Pill>{DEFAULT_SECONDS} seconds</Pill>
+        </p>
       </Setting>
       <Setting
         title='Function Region'

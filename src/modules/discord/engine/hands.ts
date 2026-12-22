@@ -80,7 +80,7 @@ function inMessages(text: string): string[] {
 const said = (channelId: Id, after: number): Message[] =>
   messagesIn(channelId).filter(({ at, kind, ephemeral }) => at > after && kind === 'text' && !ephemeral);
 
-const room: Room = {
+export const room: Room = {
   app: 'discord',
   where: ({ actorId, ref }) => {
     const channel = channelOf(ref);

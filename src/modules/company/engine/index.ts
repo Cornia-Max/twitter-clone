@@ -229,6 +229,11 @@ const slug = (name: string): string =>
   plainName(name)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '');
+/** Whether a domain was plainly bought for this company. */
+const isNameOf = (domain: string, company: Company): boolean => {
+  const word = slug(company.name);
+  return word.length > 2 && domain.replace(/[^a-z0-9]/g, '').includes(word);
+};
 export const wantedDomain = (company: Company): string => `${slug(company.name) || 'company'}.com`;
 
 /** Papers from the time before this app are in the mail; the app keeps a set of its own for what it files. */
@@ -255,6 +260,12 @@ export function startCompany(): Unsubscribe[] {
         if (now?.id !== id && (now?.status !== 'active' || !activeEmployees().length)) actFor(id);
         settleIn(id);
       }
+      if (event === 'incorporated' && !company.domain) {
+        const own = tryService('web')
+          ?.domains()
+          .find(({ name }) => isNameOf(name, company));
+        if (own) saveCompany({ ...(companies.get().items[id] ?? company), domain: own.name });
+      }
       if (event === 'dissolved') {
         const next = Object.values(companies.get().items).find((c) => c.status === 'active');
         if (companies.get().currentId === id && next) actFor(next.id);
@@ -264,9 +275,7 @@ export function startCompany(): Unsubscribe[] {
     }),
     bus.on('domain.registered', ({ name }) => {
       const company = currentCompany();
-      const word = company ? slug(company.name) : '';
-      if (company && !company.domain && word.length > 2 && name.replace(/[^a-z0-9]/g, '').includes(word))
-        saveCompany({ ...company, domain: name });
+      if (company && !company.domain && isNameOf(name, company)) saveCompany({ ...company, domain: name });
     }),
     onTask('company.settleIn', async ({ companyId }) => {
       const company = companies.get().items[companyId];

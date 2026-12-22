@@ -121,7 +121,7 @@ const screenshot: Tool<z.infer<typeof SHOT>> = {
       );
       const file = await keep(worker, canvas, as, `Screenshot of ${url}`);
       return {
-        text: `Saved as ${file.path} (${canvas.width}x${canvas.height}, ${bytes(file.sizeBytes)}).${found ? '' : ` "${words}" is not on that page, so this is the top of it.`}`,
+        text: `Saved as ${file.path} (${canvas.width}x${canvas.height}, ${bytes(file.sizeBytes)}). Nobody else has it yet.${found ? '' : ` "${words}" is not on that page, so this is the top of it.`}`,
         sights: seenIn(canvas, `Your screenshot of ${url}`),
         files: [file],
         did: `took a screenshot of ${url} (${file.name})`,
@@ -151,7 +151,7 @@ async function shootTerminal(
     });
     const file = await keep(worker, canvas, as, 'Screenshot of a terminal');
     return {
-      text: `Saved as ${file.path} (${canvas.width}x${canvas.height}, ${bytes(file.sizeBytes)}).${found ? '' : ` "${at}" is not in the terminal, so these are the last lines.`}`,
+      text: `Saved as ${file.path} (${canvas.width}x${canvas.height}, ${bytes(file.sizeBytes)}). Nobody else has it yet.${found ? '' : ` "${at}" is not in the terminal, so these are the last lines.`}`,
       sights: seenIn(canvas, 'Your screenshot of the terminal'),
       files: [file],
       did: `took a screenshot of their terminal (${file.name})`,

@@ -112,6 +112,17 @@ describe('companies', () => {
     });
   });
 
+  it('counts receipts instead of ordinary shares where one stands for several', () => {
+    const shares = {
+      meta: { type: ['quarterlyOrdinarySharesNumber'] },
+      quarterlyOrdinarySharesNumber: [
+        { asOfDate: '2026-06-30', currencyCode: 'TWD', reportedValue: { raw: 25_000 } }
+      ]
+    };
+    const answer = { timeseries: { result: [shares] } } as never;
+    expect(accountsFrom(answer, 'Taiwan Semiconductor Manufacturing', 'TSM').sharesOutstanding).toBe(5000);
+  });
+
   it('reads the facts of an infobox', () => {
     expect(
       infoboxFrom(`{{Infobox company

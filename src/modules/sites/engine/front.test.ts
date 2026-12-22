@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { frontFrom, saidBy, sloganIn } from './front';
+import { frontFrom, saidBy, saidInSearch, sloganIn } from './front';
 
 vi.mock('@/mirror', () => ({ mirror: {} }));
 
@@ -30,6 +30,24 @@ describe('a front page for a site that cannot be shown', () => {
   it('finds the slogan next to the name', () => {
     expect(sloganIn('Acme - Clouds for everybody', 'Acme')).toBe('Clouds for everybody');
     expect(sloganIn('Home | Acme', 'Acme')).toBe('');
+  });
+
+  it('quotes a search engine where the site turns visitors away, but no stranger for a star', () => {
+    const hits = [
+      { url: 'https://news.dev/acme', title: 'About Acme', snippet: 'Acme did it again.' },
+      {
+        url: 'https://www.acme.dev/',
+        title: 'Acme University',
+        snippet: 'We teach. We do research. And we also ...'
+      }
+    ];
+    expect(saidInSearch(hits, 'acme.dev')).toEqual({
+      title: 'Acme University',
+      description: 'We teach. We do research.',
+      menu: []
+    });
+    expect(saidInSearch(hits, 'acme.dev', 'Some Star')).toBeUndefined();
+    expect(saidInSearch(hits, 'other.dev')).toBeUndefined();
   });
 
   it('says nothing that nobody said, and lets nothing of it run', () => {

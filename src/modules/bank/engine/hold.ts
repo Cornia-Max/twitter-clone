@@ -15,6 +15,7 @@ import { accountOf, ending } from './accounts';
 import { CHASE_FRAUD_SMS, longDate, secureMessage } from './notice';
 import { cancelPayment, paymentOf, releasePayment } from './payments';
 import { bank } from './state';
+import type { Ability } from '@/contracts/actors';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { Payment } from './types';
 
@@ -143,30 +144,43 @@ function facts(ref: string): string {
     to &&
       `What public records say about the recipient: ${[to.headline, to.occupation, to.location].filter(Boolean).join(', ') || 'nothing'}.`,
     `State now: ${heldNow(ref) ? 'on hold, the money is still in the account' : p.status === 'canceled' ? 'stopped' : 'released'}.`,
-    "How the desk works: they say who they are and which payment it is about, and make sure they have the account holder (full name and the last four digits of the account, which the customer has to say and they never say first; never a password, a code or a card number). Somebody who made the payment themselves is asked one plain question about the recipient, because people are talked into such payments every day. Then they decide. The customer's word counts: it is their money."
+    "How the desk works: they say who they are and which payment it is about, and make sure they have the account holder (full name and the last four digits of the account, which the customer has to say and they never say first; never a password, a code or a card number). Somebody who made the payment themselves is asked one plain question about the recipient, because people are talked into such payments every day. One question, not two: an answer that cuts it short is an answer, and somebody who says who the recipient is and wants it sent has decided. Then the caller decides in the same breath and does it. The customer's word counts: it is their money."
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+const decisions = (ref: string): Ability[] => [
+  {
+    id: 'release_payment',
+    what: 'let the held payment go. Only once the person on the phone has said that they made it and it sounds like they know whom they pay. It cannot be undone.',
+    allow: () => (heldNow(ref) ? true : 'the payment is no longer on hold'),
+    run: () => answerHold(ref, true)
+  },
+  {
+    id: 'stop_payment',
+    what: 'cancel the held payment for good: they say it was not them, they were tricked, or they changed their mind. The money stays in the account.',
+    allow: () => (heldNow(ref) ? true : 'the payment is no longer on hold'),
+    run: () => answerHold(ref, false)
+  }
+];
+
+/** Whoever hangs up on the bank's caller and rings the number on the card finds the same payment there. */
+export function heldAtDesk(): { facts: string; abilities: Ability[] } | undefined {
+  const p = waiting();
+  return (
+    p && {
+      facts: `ON HOLD, waiting for a word of the customer; the fraud desk has tried or is about to ring them about it, and this line can settle it just as well:\n${facts(p.id)}`,
+      abilities: decisions(p.id)
+    }
+  );
 }
 
 export const watchHolds = (): Unsubscribe => {
   const stops = [
     callKind(KIND, {
       facts,
-      abilities: (ref) => [
-        {
-          id: 'release_payment',
-          what: 'let the held payment go. Only once the person on the phone has said that they made it and it sounds like they know whom they pay. It cannot be undone.',
-          allow: () => (heldNow(ref) ? true : 'the payment is no longer on hold'),
-          run: () => answerHold(ref, true)
-        },
-        {
-          id: 'stop_payment',
-          what: 'cancel the held payment for good: they say it was not them, they were tricked, or they changed their mind. The money stays in the account.',
-          allow: () => (heldNow(ref) ? true : 'the payment is no longer on hold'),
-          run: () => answerHold(ref, false)
-        }
-      ],
+      abilities: decisions,
       over: (ref, { met }) => {
         const p = heldNow(ref);
         if (p)

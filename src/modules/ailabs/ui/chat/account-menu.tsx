@@ -1,6 +1,8 @@
-import { CircleHelp, Gem, LogOut, Settings } from 'lucide-react';
+import { CircleHelp, Gem, LogOut, Newspaper, Settings } from 'lucide-react';
 import { openUrl } from '@/os/api';
 import { signOut } from '@/world/accounts';
+import { notesUrl } from '../../engine/inside/build';
+import { useInApp } from '../../engine/inside/features';
 import { useApp } from './app';
 import { AppMenu } from './kit';
 import type { ReactNode } from 'react';
@@ -20,6 +22,7 @@ export function AccountMenu({
   side?: 'top' | 'bottom';
 }): React.JSX.Element {
   const { product, account, open, go } = useApp();
+  const notes = useInApp(product.labId).some(({ stage }) => stage === 'out') && notesUrl(product.labId);
   const size = { size: 17, strokeWidth: 1.6 };
   return (
     <AppMenu
@@ -41,6 +44,11 @@ export function AccountMenu({
         },
         { label: 'Upgrade plan', icon: <Gem {...size} />, onSelect: () => go('upgrade') },
         { label: 'Get help', icon: <CircleHelp {...size} />, onSelect: () => openUrl(HELP[product.id]) },
+        !!notes && {
+          label: 'Release notes',
+          icon: <Newspaper {...size} />,
+          onSelect: () => openUrl(notes)
+        },
         'divider',
         {
           label: 'Log out',

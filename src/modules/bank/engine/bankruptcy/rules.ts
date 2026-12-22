@@ -13,6 +13,9 @@ export const MEDIAN_INCOME: Cents = 6_900_000;
 /** For how long nobody can get a second chapter 7 discharge. */
 export const YEARS_BETWEEN_DISCHARGES = 8;
 
+/** 150% of the yearly poverty guideline for one person: below it a court may do without the chapter 7 fee. */
+export const WAIVER_INCOME: Cents = 2_394_000;
+
 export type MeansTest = { passed: true } | { passed: false; leftCents: Cents };
 export function meansTest(
   schedules: Pick<Schedules, 'incomeCents' | 'expensesCents' | 'creditors'>

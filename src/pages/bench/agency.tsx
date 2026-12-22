@@ -108,6 +108,7 @@ function Round({ beat }: { beat: LoggedBeat }): React.JSX.Element {
                   </span>
                 </summary>
                 <div className='grid gap-3 py-2 pl-4'>
+                  <Lines title='Busy with' items={seat.now ? [seat.now] : []} />
                   <Lines title='Just heard' items={seat.heard} />
                   <Lines title='Remembered' items={seat.knew} />
                   <Lines title='Will keep in mind' items={seat.remembers ? [seat.remembers] : []} />
@@ -363,7 +364,7 @@ const bench: ModuleDef = {
   apps: [{ id: 'agency-bench', name: 'Free will', brand: 'claude', component: Workbench, preinstalled: true }]
 };
 
-const modules = [compute, web, x, google, discord, agencyModule, bench];
+const modules = [bench, compute, web, x, google, discord, agencyModule];
 
 /** What everybody knew, decided and did. For us; nothing of this is ever shown to the player. */
 export default function AgencyBench(): React.JSX.Element {

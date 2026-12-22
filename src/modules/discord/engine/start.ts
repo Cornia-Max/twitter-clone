@@ -1,4 +1,6 @@
+import { keepAfoot, startAfoot } from './afoot';
 import './events';
+import { startHelping } from './helper';
 import { bus } from '@/kernel/bus';
 import { HOUR, MINUTE } from '@/kernel/clock';
 import { contributeBrief } from '@/world/brief';
@@ -11,7 +13,7 @@ import { communityServers } from './facts';
 import { startGrants } from './grants';
 import { startHandsRoom } from './hands';
 import { memberCount } from './servers';
-import { live, lockedOut, SERVICE, talk } from './state';
+import { account, live, lockedOut, SERVICE, talk } from './state';
 import { chatter, startTalk } from './talk';
 import { leaveVoice, startVoice } from './voice';
 import { startNitro } from './nitro';
@@ -30,10 +32,12 @@ export function startDiscord(): Unsubscribe[] {
   // Seen once the world is up: hires from before the player had an account.
   bringEveryoneIn();
   return [
+    startHelping(),
     ...startTalk(),
     ...startDms(),
     ...startCompany(),
     ...startCommunity(),
+    ...startAfoot(),
     ...startNitro(),
     ...startPlaces(),
     ...startVoice(),
@@ -50,6 +54,8 @@ export function tick(now: Ms): void {
   if (!lockedOut()) chatter(now);
   const { settledAt } = talk.get();
   if (now - settledAt < 4 * MINUTE) return;
+  keepAfoot();
+  if (account()) bringEveryoneIn();
   talk.set((s) => {
     s.settledAt = now;
     // Channels nobody looked at for a month need no clock.

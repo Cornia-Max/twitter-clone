@@ -163,7 +163,7 @@ function SignIn({
           <>
             <div className='mt-6 grid grid-cols-2 gap-2'>
               <Button className='h-9' onClick={() => void auth.github()}>
-                <BrandLogo brand='github' size={16} /> GitHub
+                <BrandLogo brand='github' size={16} mono /> GitHub
               </Button>
               <Button className='h-9' busy={auth.busy === 'google'} onClick={() => void auth.google()}>
                 <BrandLogo brand='google' size={16} /> Google

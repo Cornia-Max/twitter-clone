@@ -14,7 +14,7 @@ import {
 import { brainAvailable } from '@/brain';
 import { DAY, SECOND, useNow } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
-import { isInstalled, openApp, openUrl, toast } from '@/os/api';
+import { openApp, openUrl, toast } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { plural, timeAgo } from '@/ui/format';
 import { PayWith } from '@/ui/pay-with';
@@ -42,7 +42,8 @@ import {
   problemText,
   QUIET,
   Row,
-  useConsole
+  useConsole,
+  openPapers
 } from '../kit';
 import type { Agreement, Obligation } from '@/contracts/agreements';
 import type { Id } from '@/contracts/common';
@@ -527,6 +528,11 @@ function Duty({
           )}
         </span>
       )}
+      {!mine && kind === 'website' && duty.status === 'met' && !!duty.evidence?.startsWith('https://') && (
+        <Button className='shrink-0' onClick={() => openUrl(duty.evidence!)}>
+          See it
+        </Button>
+      )}
       {duty.check?.kind === 'payment' && (
         <Modal
           open={paying}
@@ -549,13 +555,6 @@ function Duty({
       )}
     </Row>
   );
-}
-
-/** Like the link in the mail: the app when it is there, otherwise the website. */
-function openPapers({ id, status }: Agreement): void {
-  const path = `/${status === 'offered' ? 'sign' : 'agreements'}/${id}`;
-  if (isInstalled('docusign')) openApp('docusign', path);
-  else openUrl(`https://account.docusign.com${path}`);
 }
 
 function Contract({ agreement, onTell }: { agreement: Agreement; onTell: () => void }): React.JSX.Element {

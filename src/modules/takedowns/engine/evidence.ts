@@ -10,14 +10,14 @@ import { findOrg, orgActor, ORGS } from '@/world/orgs';
 import { currentCompany } from '@/world/company';
 import { placeOf, sites } from '@/world/sites';
 import { credits, pictureDistance, readable, SAME_PICTURE, sameFiles, sameText } from './compare';
-import { platforms, published } from './houses';
+import { allPlatforms, publishedByPlayer } from '@/world/published';
+import type { Located } from '@/world/published';
 import { brokenBy, licenceOf } from './licences';
 import { takedowns } from './state';
 import { hashOf, picturesOf, readFiles, versionOf, volumeOf } from './things';
 import type { Id } from '@/contracts/common';
 import type { Evidence } from '@/contracts/takedowns';
 import type { FileMatch, SourceFile } from './compare';
-import type { Located } from './houses';
 
 /*
  * What somebody could hold against a thing the player published, found by comparing it with where it can have come from.
@@ -69,7 +69,7 @@ export const ownerOfFolder = (name: string): { ownerId?: Id; ownerName: string }
   ownerFor(ALIASES[name.toLowerCase()] ?? name);
 
 const mineToo = (): Set<string> => {
-  const names = published().flatMap(({ url }) => {
+  const names = publishedByPlayer().flatMap(({ url }) => {
     const [first] = placeOf(url)
       .path.slice(1)
       .replace(/^(?:datasets|spaces)\//, '')
@@ -84,7 +84,7 @@ const mineToo = (): Set<string> => {
 export async function downloaded(): Promise<Source[]> {
   const own = mineToo();
   const out: Source[] = [];
-  const online = new Set(published().map(volumeOf));
+  const online = new Set(publishedByPlayer().map(volumeOf));
   for (const volume of await vfs.volumes()) {
     if (online.has(volume)) continue;
     const entries = await vfs.tree(volume).catch(() => []);
@@ -352,7 +352,7 @@ async function fromPages(item: Located, mine: SourceFile[]): Promise<Finding | n
 /* ------------------------------------------------------- posts ---------------------------------------------------- */
 
 const others = (): Located[] =>
-  platforms().flatMap((platform) =>
+  allPlatforms().flatMap((platform) =>
     (platform.others?.() ?? []).map((item) => ({ ...item, platform: platform.id }))
   );
 
@@ -506,7 +506,7 @@ export async function lookAround(limit = 3): Promise<Evidence[]> {
   try {
     const { looked } = takedowns.get();
     const fresh: { item: Located; version: string }[] = [];
-    for (const item of published()) {
+    for (const item of publishedByPlayer()) {
       const version = await versionOf(item);
       if (looked[`${item.platform}:${item.ref}`] !== version) fresh.push({ item, version });
       if (fresh.length >= limit) break;

@@ -30,6 +30,8 @@ export interface Message {
   at: Ms;
   modelId?: string;
   files?: ChatFile[];
+  /** Said aloud in voice mode, and the answer is read out. */
+  spoken?: boolean;
   thoughtMs?: Ms;
   searched?: { query: string; sources: Source[] };
   picture?: MediaItem;
@@ -69,6 +71,8 @@ export interface Prefs {
   thinking: 'instant' | 'medium' | 'high';
   modelId?: string;
   artifacts: boolean;
+  /** Features the lab added in this world that are switched on, by id. Missing in older worlds. */
+  on?: string[];
 }
 export interface Desk {
   chats: Record<Id, Chat>;

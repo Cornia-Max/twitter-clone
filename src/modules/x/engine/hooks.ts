@@ -42,7 +42,8 @@ import {
   xSettings
 } from './state';
 import { fillFeed, fillTopic } from './sync';
-import { enliven } from './threads';
+import { enliven, showMore } from './threads';
+import { mayShowMore } from './waves';
 import { openTimeline, partOf, readOn } from './timeline';
 import { mixTrends, refreshTrends, worldTrends } from './trends';
 import type { Id, MediaItem } from '@/contracts/common';
@@ -389,10 +390,12 @@ export interface ThreadState extends ThreadView {
   missing: boolean;
   /** Puts everything in its order again, with what was `waiting`. */
   showNew: () => void;
+  /** "Show more replies": whether the number under the post promises more than stands here, and how to get them. */
+  more: { left: boolean; busy: boolean; trouble?: string; show: () => void };
   /** Asks X for the post once more. */
   retry: () => void;
 }
-const NOTHING: ThreadView = { ancestors: [], groups: [], hidden: [], waiting: 0 };
+const NOTHING: ThreadView = { ancestors: [], groups: [], hidden: [], concealed: [], waiting: 0 };
 export function useThread(id: Id, order: ReplyOrder = 'relevant'): ThreadState {
   useXVisible();
   const post = usePost(id);
@@ -420,6 +423,10 @@ export function useThread(id: Id, order: ReplyOrder = 'relevant'): ThreadState {
     [byId, id, order, round, now, own, mine]
   );
   if (page.view !== view || !shown) setPage({ id, order, round, view });
+  const more = useBusy(`more:${id}`);
+  const answers = view.groups.length + view.hidden.length + view.concealed.length;
+  const opened = life.use((s) => s.more[id] ?? 0);
+  const left = !!post && answers > 0 && post.metrics.replies > answers && mayShowMore(opened);
   return {
     ...view,
     post,
@@ -428,6 +435,7 @@ export function useThread(id: Id, order: ReplyOrder = 'relevant'): ThreadState {
     absence: post ? undefined : absence,
     missing: !post && absence === GONE,
     showNew: useCallback(() => setRound((n) => n + 1), []),
+    more: { ...more, left, show: useCallback(() => void showMore(id), [id]) },
     retry: useCallback(() => void fetchPost(id, undefined, true), [id])
   };
 }
@@ -470,7 +478,15 @@ export const useDrafts = (): { drafts: XDraft[]; scheduled: XDraft[] } => {
 export function useXNotifications(tab: XNotificationTab = 'all'): { items: XNotification[]; unread: number } {
   const my = useMyId();
   const now = useNow(5 * SECOND);
-  const items = xNotifications.use((s) => notificationsFor(my, tab, now, s.items));
+  const all = xNotifications.use((s) => s.items);
+  // What they are about changes too: likes are added, posts deleted, people blocked.
+  const byId = posts.use((s) => s.byId);
+  const own = relations.use((s) => s.byAccount);
+  const items = useMemo(
+    () => notificationsFor(my, tab, now, all),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [my, tab, now, all, byId, own]
+  );
   return { items, unread: items.filter((n) => !n.read).length };
 }
 

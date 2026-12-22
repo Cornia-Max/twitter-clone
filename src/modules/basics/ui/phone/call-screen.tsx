@@ -132,6 +132,8 @@ function Incoming({ call }: { call: Call }): React.JSX.Element {
   const { thinking } = callNow.use((s) => ({ thinking: s.thinking }));
   const [texting, setTexting] = useState(false);
   const [quiet, setQuiet] = useState(false);
+  // Most accounts have a picture of a few hundred pixels: sharp as a face, mush over a whole screen.
+  const [small, setSmall] = useState(false);
   const screening = call.stage === 'screening';
   const hue = call.spam ? 4 : cardHue(call.party);
   // Only a line that belongs to a real company can be checked. A name somebody gives for themselves cannot.
@@ -143,21 +145,27 @@ function Incoming({ call }: { call: Call }): React.JSX.Element {
         background: `radial-gradient(120% 80% at 20% 0%, hsl(${hue} 45% 34%), transparent 70%), radial-gradient(100% 70% at 100% 100%, hsl(${(hue + 50) % 360} 42% 28%), transparent 70%), hsl(${hue} 30% 14%)`
       }}
     >
-      {picture && !screening && (
+      {picture && !screening && !small && (
         <>
           <img
             src={picture}
             alt=''
             draggable={false}
+            onLoad={({ currentTarget }) => setSmall(currentTarget.naturalWidth < 640)}
             className='absolute inset-0 size-full scale-105 object-cover'
           />
           <div className='absolute inset-0 bg-linear-to-b from-black/55 via-black/5 to-black/45' />
         </>
       )}
       <div className={cn('relative px-6 text-center', screening ? 'pt-14' : 'pt-[12cqh]')}>
-        {verified && !screening && (
-          <span className='mx-auto mb-4 grid w-fit rounded-full bg-white p-1'>
-            <Face name={shown.name} src={shown.avatarUrl} size={84} business />
+        {(verified || (picture && small)) && !screening && (
+          <span className={cn('mx-auto mb-4 grid w-fit rounded-full', verified && 'bg-white p-1')}>
+            <Face
+              name={shown.name}
+              src={shown.avatarUrl}
+              size={verified ? 84 : 112}
+              business={shown.business}
+            />
           </span>
         )}
         {call.spam ? (
@@ -170,7 +178,11 @@ function Incoming({ call }: { call: Call }): React.JSX.Element {
         <h1
           className={cn(
             'mt-2 font-bold tracking-tight break-words [font-stretch:125%]',
-            screening ? 'text-3xl' : 'text-[44px] leading-13'
+            screening
+              ? 'text-3xl'
+              : shown.name.length > 18
+                ? 'text-[32px] leading-10 text-balance'
+                : 'text-[44px] leading-13'
           )}
           style={{ color: `hsl(${(hue + 330) % 360} 85% 84%)` }}
         >

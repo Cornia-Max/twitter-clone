@@ -27,12 +27,12 @@ import { findOrg, orgActor, orgOf } from '@/world/orgs';
 import { playerName } from '@/world/player';
 import { addBusinessDays } from '../engine/calendar';
 import { quoteNow } from '../engine/book';
-import { disclose, knownFacts, listedOrg } from '../engine/register';
+import { disclose, knownFacts, listedActor, listedOrg, tickerOf } from '../engine/register';
 import { addJump } from '../engine/jumps';
 import { setListing } from './listings';
-import { drawUp, listingOf } from './papers';
-import { diligenceTime, floorCents, monthlyPayment, requirements, tendered } from './rules';
-import { accepted, situationOf } from './situation';
+import { drawUp, listingOf, watchTerms } from './papers';
+import { diligenceTime, monthlyPayment, requirements, tendered } from './rules';
+import { accepted, booksOf, filingOf, situationOf } from './situation';
 import {
   change,
   DEAL_ROOM,
@@ -46,6 +46,7 @@ import {
 } from './state';
 import { addLine, checkLater, nudge } from './talk';
 import { worthOf } from './worth';
+import type { Listing } from './listings';
 import type { Approval, Finance, Pursuit } from './state';
 import type { ChargeResult } from '@/contracts/money';
 import type { Cents, Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -93,23 +94,19 @@ export async function learnWorth(id: Id): Promise<void> {
     });
 }
 
-/** The least they can take for this part, whatever is said. */
-export function floorOf(p: Pursuit): Cents | null {
-  const listing = listingOf(p);
-  if (listing) return Math.round(listing.truth.floorCents * p.share);
-  if (!p.worthCents) return null;
-  const known = p.findings.reduce((sum, f) => sum + f.costCents, 0);
-  return Math.max(
-    0,
-    floorCents({ worthCents: p.worthCents, share: p.share, listed: !!p.ticker }) - Math.round(known * p.share)
-  );
-}
-
-export function openTalks(id: Id, line: string): void {
-  const p = change(id, (d) => void (d.stage = d.stage === 'opening' ? 'talks' : d.stage), line);
+export function openTalks(id: Id, line?: string): void {
+  const first = getPursuit(id)?.stage === 'opening' ? 'Talks opened' : undefined;
+  const p = change(id, (d) => void (d.stage = first ? 'talks' : d.stage), line ?? first);
   if (!p.worthCents) schedule('market.worth', { id }, { in: 0, key: `worth:${id}` });
   checkLater(id);
-  if (!p.listingId && !p.messages.some(({ from }) => from === 'note')) invite(p);
+  if (!p.listingId && first) invite(p);
+}
+
+/** The founder of a small company lets the buyer see who they are and what is in the books. */
+export function openBooks(p: Pursuit, listing: Listing): void {
+  setListing(listing.id, (l) => void (l.access = 'granted'));
+  change(p.id, (d) => void Object.assign(d, { name: listing.name, domain: listing.domain }));
+  openTalks(p.id, `${listing.founder.name} opened the private details`);
 }
 
 /** The adviser's deal room keeps the papers of every larger deal. */
@@ -129,10 +126,7 @@ export function agree(id: Id, cents: Cents): void {
   if (!p) return;
   const later = p.stage === 'diligence' || p.stage === 'signing';
   change(id, (d) => void (d.agreedCents = cents), `Price agreed: ${usd(cents)} for ${percent(p.share)}`);
-  if (later) {
-    const open = getAgreement(p.contractId ?? '');
-    if (p.stage === 'signing' && open?.status === 'offered') drawUp(id, 'contract');
-  } else drawUp(id, 'letter', p.listingId ? HOUR : 5 * HOUR);
+  drawUp(id, later ? 'contract' : 'letter', p.listingId ? HOUR : 5 * HOUR);
   checkLater(id, 9 * DAY);
 }
 
@@ -217,9 +211,11 @@ async function investigate(id: Id): Promise<void> {
     task: 'market.diligence',
     lane: 'react',
     system: DILIGENCE,
-    prompt: `${worldBrief({ only: [], news: 4 })}\n${situationOf(p)}\nFindings go to ${playerName()}, who wants to buy ${percent(p.share)}.`,
+    prompt: `${worldBrief({ only: [], news: 4 })}\n${await booksOf(p)}\nFindings go to ${playerName()}, who wants to buy ${percent(p.share)}.`,
     schema: Findings
   });
+  // The end of the reading time may have asked for the same report while this one was written.
+  if (getPursuit(id)?.findings.length) return;
   const most = (p.agreedCents ?? 0) * 0.3;
   const at = now();
   change(
@@ -351,7 +347,9 @@ async function decide(id: Id, approvalId: Id, at: Ms): Promise<void> {
       prompt: [
         worldBrief(),
         `<body>\n${approval.body}. Why it is asked: ${approval.why}.\n${actor ? actorCard(actor) : ''}\n</body>`,
-        situationOf(p),
+        approval.kind === 'competition' || approval.kind === 'investment'
+          ? await filingOf(p)
+          : situationOf({ ...p, approvals: [] }),
         approval.extended
           ? 'This is the second, deeper look: it ends now with a decision, "longer" is not possible.'
           : ''
@@ -451,7 +449,7 @@ export function goPublic(id: Id, at: Ms = now()): void {
     facts: `The purchase agreement covers ${percent(p.share)} of ${p.name}${cents ? ` for ${usd(cents)}` : ''}. Still needed: ${p.approvals.map(({ body }) => body).join(', ') || 'nothing but the money'}.`,
     kind: 'other',
     about: 'player',
-    actorId: p.companyId.startsWith('stock:') ? undefined : p.companyId,
+    actorId: p.companyId,
     importance: importanceOf(cents ?? 0),
     // The effect on the share is known exactly, nobody needs to judge it.
     tags: ['takeover', 'market'],
@@ -652,6 +650,7 @@ export function complete(id: Id, at: Ms): void {
   );
   if (listing) setListing(listing.id, (l) => void (l.status = 'sold'));
   for (const f of p.finance) if (f.status === 'funded' && f.kind === 'loan') startLoan(p, f, at);
+  watchTerms(p);
   noteAbout(
     p.companyId,
     `The player closed the purchase of ${percent(p.share)} of ${p.name} for ${usd(price)}.`,
@@ -667,7 +666,7 @@ export function complete(id: Id, at: Ms): void {
     facts: `${playerName()} paid ${usd(price)} for ${percent(p.share)} of ${p.name}${p.domain ? ` (${p.domain})` : ''} and now owns ${percent(after)}.${partners.length ? ` Partners: ${partners.map((f) => `${f.name} with ${f.percent}%`).join(', ')}.` : ''}${after > 0.5 ? ' The new owner decides about the company from now on.' : ''}`,
     kind: 'milestone',
     about: 'player',
-    actorId: companyId.startsWith('stock:') ? undefined : companyId,
+    actorId: companyId,
     importance: importanceOf(price),
     url: p.domain ? `https://${p.domain}` : undefined,
     tags: ['takeover', 'market'],
@@ -721,9 +720,9 @@ export function launchTender(input: {
   perShare: number;
 }): { ok: true; id: Id } | { ok: false; message: string } {
   const { companyId, share, perShare } = input;
-  const actor = getActor(companyId);
+  const actor = listedActor(companyId);
   const org = actor && orgOf(actor);
-  const ticker = companyId.startsWith('stock:') ? companyId.slice(6) : org?.ticker;
+  const ticker = actor && tickerOf(actor);
   const shares = ticker && knownFacts(ticker)?.sharesOutstanding;
   const quote = ticker && quoteNow(ticker);
   if (!ticker || !shares || !quote)
@@ -741,7 +740,7 @@ export function launchTender(input: {
     share,
     stage: 'tender',
     bidCents: cost,
-    name: org?.name ?? quote.name
+    name: org?.name ?? actor.name
   });
   change(
     p.id,
@@ -760,7 +759,7 @@ export function launchTender(input: {
     facts: `${playerName()} offers holders of ${p.name} (${ticker}) $${perShare.toFixed(2)} in cash per share, ${Math.abs(premium * 100).toFixed(0)}% ${premium >= 0 ? 'above' : 'below'} the last price of $${quote.price.toFixed(2)}, for up to ${percent(share)} of the company. The offer runs for ${TENDER_DAYS} business days.${share > 0.5 ? ' It lapses if less than half of the shares are tendered.' : ''}`,
     kind: 'other',
     about: 'player',
-    actorId: getActor(companyId) ? companyId : undefined,
+    actorId: companyId,
     importance: importanceOf(cost),
     tags: ['takeover', 'market']
   });
@@ -769,8 +768,7 @@ export function launchTender(input: {
     Math.round(shares * Math.max(share, 0.51) * perShare * 100),
     at
   );
-  if (getActor(companyId))
-    schedule('market.board', { id: p.id }, { in: (2 + 5 * rng(p.id).next()) * DAY, key: `board:${p.id}` });
+  schedule('market.board', { id: p.id }, { in: (2 + 5 * rng(p.id).next()) * DAY, key: `board:${p.id}` });
   schedule('market.tender', { id: p.id }, { at: addBusinessDays(at, TENDER_DAYS), key: `tender:${p.id}` });
   return { ok: true, id: p.id };
 }
@@ -891,7 +889,11 @@ function onAgreement(at: Ms, id: Id, agreementId: Id, event: string): void {
   if (!p) return;
   if (agreementId === p.ndaId) {
     if (event === 'signed') {
-      change(id, () => undefined, 'Confidentiality agreement signed', at);
+      change(id, (d) => void (d.silence = 0), 'Confidentiality agreement signed', at);
+      addLine(id, { from: 'note', text: `${playerName()} signed the confidentiality agreement.`, at });
+      checkLater(id);
+      const listing = listingOf(p);
+      if (listing && listing.access !== 'granted') openBooks(p, listing);
       nudge(id, 'The buyer signed the confidentiality agreement.', { in: 6 * HOUR });
     }
     if (event === 'declined')
@@ -957,7 +959,7 @@ function onAgreement(at: Ms, id: Id, agreementId: Id, event: string): void {
       facts: `The purchase of ${percent(p.share)} of ${p.name} for ${usd(p.agreedCents ?? 0)} collapsed because the money did not arrive. A termination fee is due.`,
       kind: 'controversy',
       about: 'player',
-      actorId: p.companyId.startsWith('stock:') ? undefined : p.companyId,
+      actorId: p.companyId,
       importance: importanceOf(p.agreedCents ?? 0),
       tags: ['takeover', 'market'],
       at
@@ -998,6 +1000,9 @@ function check(id: Id): void {
   if (p.stage === 'diligence' && (p.diligenceEndsAt ?? 0) > now()) return;
   const last = p.messages.findLast(({ from }) => from !== 'note');
   if (last?.from === 'player') return checkLater(id);
+  // Four quiet days count from the last word, whoever set this clock.
+  const quiet = now() - (last?.at ?? 0);
+  if (last && quiet < 4 * DAY - HOUR) return checkLater(id, 4 * DAY - quiet);
   if (p.silence >= 2) {
     noteAbout(p.companyId, `The player asked about buying ${p.name}, then stopped answering.`, -5);
     return over(id, `${p.name} stopped waiting for an answer.`);

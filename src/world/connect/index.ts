@@ -205,6 +205,20 @@ export async function detach(site: Site, service: string): Promise<void> {
   });
 }
 
+/**
+ * Whether connecting a service by itself would change something: never what the player typed or took off, and what is
+ * there already only when it no longer fits or lost a value. What the account cannot give is not asked for again.
+ */
+export function due(site: Site, { service, keys }: Need): boolean {
+  const connector = offers.get(service);
+  const { attached, off } = wiringOf(site.projectId);
+  const there = attached[service];
+  if (!connector || there?.byHand || off?.includes(service) || !connector.account(site)) return false;
+  const missing = keys.filter(({ name, optional }) => !optional && !site.env[name]);
+  if (!there) return missing.length > 0;
+  return !!connector.stale?.(site, there) || missing.some(({ name }) => there.env.includes(name));
+}
+
 /** What a connection in progress is shown as. */
 export interface Progress {
   (connector: Connector): (made?: Attachment, error?: string) => void;
@@ -221,17 +235,13 @@ export function connectMissing(site: Site, tell?: Progress): Promise<boolean> {
   if (known) return known;
   const mine = (async () => {
     let changed = false;
-    for (const { service, keys } of needsOf(site)) {
-      const own = wiringOf(site.projectId);
-      if (!own.auto) break;
+    for (const need of needsOf(site)) {
+      const { auto, attached } = wiringOf(site.projectId);
+      if (!auto) break;
+      const { service } = need;
       const now = fresh(site);
       const connector = offers.get(service);
-      const there = own.attached[service];
-      if (!connector || there?.byHand || own.off?.includes(service)) continue;
-      const complete = keys.every(({ name, optional }) => optional || now.env[name]);
-      // Values somebody typed are not replaced, and what is set up already is only touched when it no longer fits.
-      if (complete && (!there || (!there.trouble && !connector.stale?.(now, there)))) continue;
-      if (!connector.account(now)) continue;
+      if (!connector || !(due(now, need) || (attached[service]?.trouble && connector.account(now)))) continue;
       const done = tell?.(connector);
       changed = true;
       try {

@@ -67,6 +67,34 @@ export function saidBy(html: string, url: string): Said {
   };
 }
 
+const bareHost = (url: string): string => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * What a search engine shows of the front page of a site that turned us away. With `star`, only when it speaks of them:
+ * an address with the name of a star in it may belong to anybody.
+ */
+export function saidInSearch(
+  results: { url: string; title: string; snippet: string }[],
+  host: string,
+  star?: string
+): Said | undefined {
+  const hit = results.find(
+    ({ url }) => bareHost(url) === bareHost(`https://${host}`) && /^\/?$/.test(new URL(url).pathname)
+  );
+  if (!hit || (star && !`${hit.title} ${hit.snippet}`.toLowerCase().includes(star.toLowerCase())))
+    return undefined;
+  // A snippet is cut off somewhere; what is left are its whole sentences.
+  const cut = hit.snippet.replace(/\s*(\.{2,}|…)\s*$/, '');
+  const whole = cut === hit.snippet ? cut : (/^[\s\S]*[.!?](?=\s)/.exec(cut)?.[0] ?? cut);
+  return { title: hit.title, description: whole.trim(), menu: [] };
+}
+
 /** Drawings are sharp at every size, a touch icon is large, the rest is made for a tab. */
 const rank = (icon: Element): number =>
   /svg/.test(`${icon.getAttribute('type')} ${icon.getAttribute('href')}`)
@@ -187,18 +215,22 @@ const hex = (rgb: number[]): string =>
  */
 export async function makeFront(host: string, byId: string, refused: boolean): Promise<SiteFront> {
   const known = frontOf(host);
-  if (known) return known;
+  // One that says nothing was made while nobody answered, so it gets another chance.
+  if (known && /<p>/.test(known.main)) return known;
   const { host: place } = placeOf(host);
   const actor = getActor(byId);
   const name = actor?.name ?? place;
   const url = `https://${place}/`;
   const answer = refused ? null : await mirror.raw(url);
-  const said =
-    answer?.status === 200 && !answer.encoding ? saidBy(answer.body, answer.url ?? url) : undefined;
-  const wiki = await mirror.wikiSummary(name);
+  const star = actor?.kind === 'public_figure' && actor.real ? actor : undefined;
+  let said = answer?.status === 200 && !answer.encoding ? saidBy(answer.body, answer.url ?? url) : undefined;
+  if (!said?.description) {
+    const found = saidInSearch(await mirror.webSearch(place).catch(() => []), place, star?.name);
+    said = said ? { ...said, description: found?.description ?? '' } : found;
+  }
+  const wiki = await mirror.wikiSummary(name.replace(/\s*\([^)]*\)$/, ''));
   // The encyclopedia knows many things of one name; only an article about somebody like this is about them.
   const about = wiki?.extract.toLowerCase().includes(name.toLowerCase().split(' ')[0]) ? wiki : undefined;
-  const star = actor?.kind === 'public_figure' && actor.real ? actor : undefined;
   const face = star?.avatarUrl;
   const iconSource =
     (said?.icon && (await dataUrl(said.icon))) ||

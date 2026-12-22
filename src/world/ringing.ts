@@ -17,6 +17,7 @@ import { hurried } from './pace';
 import { howTheyKnowPhone } from './phone-number';
 import { getPlayer, playerName } from './player';
 import { grantPowers } from './powers';
+import { activeSeat } from './seats';
 import type { Ability, Actor, Channel, TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { IncomingCall } from '@/contracts/system';
@@ -108,6 +109,13 @@ export interface CallKind {
   over?: (ref: string, call: CallOver) => void;
   /** They leave no voicemail, because `over` sends something else. */
   quiet?: boolean;
+  /** A machine that rings: it plays its own fixed wording and understands keys and a few words. Nobody is asked. */
+  recording?: (ref: string, heard: 'start' | 'silence' | MachineHears) => { says: string[]; over?: boolean };
+}
+
+/** What the player said or typed last. */
+export interface MachineHears {
+  said: string;
 }
 
 const kinds = new Map<string, CallKind>();
@@ -122,7 +130,7 @@ export const kindOfCall = (matter?: IncomingCall['matter']): CallKind | undefine
 
 /* ----------------------------------------------------- when it rings ----------------------------------------------- */
 
-const homeZone = (): string => getPlayer()?.home.timezone ?? 'UTC';
+export const homeZone = (): string => getPlayer()?.home.timezone ?? 'UTC';
 /** Nobody rings strangers, customers or friends between nine in the evening and eight in the morning. */
 const decent = (at: Ms): boolean => {
   const { hour } = localTime(homeZone(), at);
@@ -145,19 +153,20 @@ export function properTime(actor: Actor, at: Ms): Ms {
   return at;
 }
 
-/** Calls out of the blue that one day brings: few for somebody unknown, more for who stands in the news. */
-function mostToday(): number {
+/** How often the player or their company stood in the news within a week. */
+export function inTheNews(): number {
   const company = currentCompany()?.name.toLowerCase();
   const me = playerName().toLowerCase();
-  const seen = headlines
+  return headlines
     .get()
     .items.filter(
       ({ at, title }) =>
         clock.now() - at < 7 * DAY &&
         ((company && title.toLowerCase().includes(company)) || title.toLowerCase().includes(me))
     ).length;
-  return 3 + Math.min(5, seen);
 }
+/** Calls out of the blue that one day brings: few for somebody unknown, more for who stands in the news or leads a house. */
+const mostToday = (): number => 3 + Math.min(5, inTheNews()) + (activeSeat(currentCompany()?.id) ? 2 : 0);
 
 const keyOf = ({ actorId, matter }: Pick<RingRequest, 'actorId' | 'matter'>): string =>
   `ring:${actorId}${matter ? `:${matter.kind}` : ''}`;
@@ -185,9 +194,11 @@ export function ringPlayer(request: RingRequest): void {
   if (!actor?.simulatable) return;
   const now = clock.now();
   dropRing(request.actorId, request.matter?.kind);
-  const wanted = Math.max(now, request.at ?? now + chaos.float(10, 50) * SECOND);
-  const at =
-    request.expected || request.urgent || hurried() || skipping() ? wanted : properTime(actor, wanted);
+  // Something that fell into an absence rang back then, and is in the list of calls.
+  const past = request.at !== undefined && now - request.at > MISSED_AFTER;
+  const wanted = past ? request.at! : Math.max(now, request.at ?? now + chaos.float(10, 50) * SECOND);
+  // Quick answers are no permission to ring at night.
+  const at = request.expected || request.urgent ? wanted : properTime(actor, wanted);
   const plan: Plan = { ...request, id: newId('ring'), at, madeAt: now };
   // Something for which one has to be there stands in the calendar.
   if (request.expected && at - now > 20 * MINUTE)
@@ -209,6 +220,8 @@ export function ringPlayer(request: RingRequest): void {
   );
 }
 
+/** What should have rung longer ago than this did ring, and nobody was there. */
+const MISSED_AFTER = 12 * MINUTE;
 /** How long somebody tries who has something to say, when the line cannot be made. */
 const PATIENCE = 6 * HOUR;
 
@@ -223,13 +236,15 @@ function goOff({ planId }: { planId: Id }, due: Ms): void | { retryIn: Ms } {
   if (calls.talkedSince?.(actor.id, Math.max(plan.madeAt, plan.at - (playerRings ? HOUR : 20 * MINUTE))))
     if (playerRings || expected) return forget(plan);
   const late = now - due;
-  const missed = !skipping() && late > 12 * MINUTE;
+  const missed = !skipping() && late > MISSED_AFTER;
   if (!missed && !skipping()) {
     if (calls.busy?.() && !urgent && !expected) return { retryIn: chaos.float(3, 7) * MINUTE };
-    if (!brainAvailable('live') && now - plan.at < PATIENCE) return { retryIn: 10 * MINUTE };
+    const machine = kindOfCall(plan.matter)?.recording;
+    if (!machine && !brainAvailable('live') && now - plan.at < PATIENCE) return { retryIn: 10 * MINUTE };
   }
   if (!expected && !urgent) {
-    const today = ringing.get().unasked.filter((at) => now - at < DAY && at <= now).length;
+    const then = missed ? due : now;
+    const today = ringing.get().unasked.filter((at) => Math.abs(then - at) < DAY / 2).length;
     if (today >= mostToday()) {
       forget(plan);
       // Enough has rung today. Whoever has something to say writes it.
@@ -239,7 +254,7 @@ function goOff({ planId }: { planId: Id }, due: Ms): void | { retryIn: Ms } {
         within: HOUR
       });
     }
-    ringing.set((s) => void s.unasked.push(now));
+    ringing.set((s) => void s.unasked.push(then));
   }
   forget(plan);
   const { as, subject, matter, number, spam } = plan;
@@ -329,12 +344,15 @@ export function writtenBefore(actor: Actor, most = 3200): string {
 }
 
 /** For whoever writes to the player after a call: what was said on the phone counts as much as what was written. */
-export const lastCall = (actorId: Id): string => tryService('calls')?.spoke?.(actorId) ?? '';
+export const lastCall = (actorId: Id): string => {
+  const calls = tryService('calls');
+  return [calls?.spoke?.(actorId), calls?.tried?.(actorId)].filter(Boolean).join('\n');
+};
 
 /* ------------------------------------------------------ the choice ------------------------------------------------- */
 
 /** 'YYYY-MM-DD HH:MM' on the player's clock. */
-function atHome(day: string, hour: number, minute: number): Ms {
+export function atHome(day: string, hour: number, minute: number): Ms {
   const [y, m, d] = day.split('-').map(Number);
   const asked = Date.UTC(y, m - 1, d, hour, minute);
   let at = asked;

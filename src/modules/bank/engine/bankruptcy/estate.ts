@@ -6,8 +6,9 @@ import { holdings } from '@/world/holdings';
 import { money } from '@/world/money';
 import { isDeposit, nameOf } from '../accounts';
 import { dayOf } from '../calendar';
-import { openDebts } from '../collections';
+import { isWithAgency, openDebts } from '../collections';
 import { isCreditCard } from '../credit-card';
+import { longDate } from '../notice';
 import { bank } from '../state';
 import { taxEntities, taxPosition } from '../taxes';
 import { EXEMPTION } from './rules';
@@ -28,7 +29,7 @@ export async function assetsOf(debtor: Debtor): Promise<Asset[]> {
   const list: Asset[] = Object.values(money.get().accounts)
     .filter(
       (a) =>
-        (isDeposit(a) || a.kind === 'wallet' || a.kind === 'merchant') &&
+        (isDeposit(a) || a.kind === 'wallet' || a.kind === 'merchant' || a.institution === 'robinhood') &&
         (both || a.owner === owner) &&
         a.balanceCents > 0 &&
         a.status !== 'closed'
@@ -82,14 +83,17 @@ export async function assetsOf(debtor: Debtor): Promise<Asset[]> {
       ref: company.id
     });
   }
-  if (debtor === 'person') {
-    let protectedCents = EXEMPTION;
-    for (const asset of list) {
-      asset.exemptCents = Math.min(asset.cents, protectedCents);
-      protectedCents -= asset.exemptCents;
-    }
-  }
-  return list;
+  return protect(debtor, list);
+}
+
+/** What the law leaves a person, in the order of the list. A company keeps nothing. */
+export function protect(debtor: Debtor, assets: Asset[]): Asset[] {
+  let left = debtor === 'person' ? EXEMPTION : 0;
+  return assets.map((asset) => {
+    const exemptCents = Math.min(asset.cents, left);
+    left -= exemptCents;
+    return { ...asset, exemptCents };
+  });
 }
 
 export function creditorsOf(debtor: Debtor, now: Ms = clock.now()): Creditor[] {
@@ -159,15 +163,32 @@ export function creditorsOf(debtor: Debtor, now: Ms = clock.now()): Creditor[] {
         cents: a.claim.amountCents,
         rank: 'unsecured'
       });
+  const inCollections = new Set(openDebts().map((debt) => debt.caseId));
+  for (const { id, title, docket, playerIs, companyId, judgment, plaintiff, defendant, track } of tryService(
+    'law'
+  )?.cases() ?? []) {
+    if (!judgment || judgment.winner === playerIs || inCollections.has(id)) continue;
+    if (!mine(companyId ? 'business' : 'personal')) continue;
+    const winner = playerIs === 'plaintiff' ? defendant : plaintiff;
+    add({
+      kind: 'judgment',
+      ref: id,
+      name: winner.name,
+      actorId: winner.actorId,
+      basis: `Judgment in ${title}, ${docket}`,
+      cents: judgment.amountCents + judgment.costsCents - judgment.paidCents,
+      rank: track === 'authority' ? 'priority' : 'unsecured'
+    });
+  }
   if (debtor === 'person' || both)
     for (const bill of tryService('local')?.bills() ?? [])
-      if (bill.status !== 'paid' && bill.dueAt < now)
+      if (bill.status !== 'paid' && bill.dueAt < now && !isWithAgency(bill.id))
         add({
           kind: 'bill',
           ref: bill.id,
           name: bill.issuer,
           actorId: bill.issuerId,
-          basis: `Unpaid ${bill.kind} bill`,
+          basis: `Unpaid ${bill.kind} bill, due ${longDate(bill.dueAt)}`,
           cents: bill.amountCents,
           rank: bill.kind === 'tax' || bill.kind === 'fine' ? 'priority' : 'unsecured'
         });

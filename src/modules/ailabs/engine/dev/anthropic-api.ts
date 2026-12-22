@@ -2,9 +2,12 @@ import { clock } from '@/kernel/clock';
 import { apiId } from '../race/names';
 import {
   ApiProblem,
-  admit,
+  bearer,
+  check,
+  findModel,
   generate,
   header,
+  holderOf,
   isRecord,
   modelsOf,
   pipe,
@@ -13,7 +16,6 @@ import {
   token,
   tokensOf
 } from './answer';
-import { findKey } from './orgs';
 import type { SimRequest, SimResponse } from '@/contracts/web';
 import type { LabModel } from '@/contracts/race';
 import type { Question, Refusal, Reply } from './answer';
@@ -202,10 +204,13 @@ const describe = (model: LabModel): Record<string, unknown> => ({
 const event = (type: string, data: Record<string, unknown>): string =>
   `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
 
-async function messages(request: SimRequest, body: Record<string, unknown>): Promise<SimResponse> {
+async function messages(
+  request: SimRequest,
+  body: Record<string, unknown>,
+  { org, key }: Awaited<ReturnType<typeof holderOf>>
+): Promise<SimResponse> {
   const question = readQuestion(body);
-  const secret = header(request.headers, 'x-api-key') ?? '';
-  const admission = await admit('anthropic', secret, String(body.model), question);
+  const admission = check(org, key, findModel('anthropic', String(body.model)), question);
   const id = `msg_01${token(22)}`;
   const requested = requestId();
   const { limit, remaining, resetAt } = rateHeaders(admission);
@@ -316,11 +321,10 @@ export async function anthropicApi(request: SimRequest): Promise<SimResponse> {
   try {
     if (request.method === 'OPTIONS')
       return { status: 204, headers: { 'access-control-allow-origin': '*' }, body: '' };
-    const secret = header(request.headers, 'x-api-key') ?? '';
+    const secret = header(request.headers, 'x-api-key') || bearer(request);
     if (path.startsWith('/v1/models')) {
       if (request.method !== 'GET') return methodNotAllowed();
-      if (!secret) throw new ApiProblem({ kind: 'no_key' });
-      if (!(await findKey('anthropic', secret))) throw new ApiProblem({ kind: 'bad_key' });
+      await holderOf('anthropic', secret);
       const all = modelsOf('anthropic').map(describe);
       const wanted = path.slice('/v1/models/'.length);
       if (wanted) {
@@ -341,16 +345,14 @@ export async function anthropicApi(request: SimRequest): Promise<SimResponse> {
         request_id: requestId()
       });
     if (request.method !== 'POST') return methodNotAllowed();
+    const holder = await holderOf('anthropic', secret);
     if (!header(request.headers, 'anthropic-version'))
       throw new ApiProblem({ kind: 'invalid', message: 'anthropic-version: header is required' });
     const body = parsed(request.body);
     if (!body) throw new ApiProblem({ kind: 'invalid', message: 'The request body is not valid JSON' });
-    if (path.endsWith('count_tokens')) {
-      if (!secret) throw new ApiProblem({ kind: 'no_key' });
-      if (!(await findKey('anthropic', secret))) throw new ApiProblem({ kind: 'bad_key' });
+    if (path.endsWith('count_tokens'))
       return reply(200, { input_tokens: tokensOf(readQuestion(body, true)) });
-    }
-    return await messages(request, body);
+    return await messages(request, body, holder);
   } catch (error) {
     if (error instanceof ApiProblem) return failure(error.refusal);
     throw error;

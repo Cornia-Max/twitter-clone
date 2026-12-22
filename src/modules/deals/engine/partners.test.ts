@@ -22,7 +22,15 @@ vi.mock('@/brain', () => ({
   brainAvailable: () => true,
   BrainError: class extends Error {}
 }));
-vi.mock('@/mirror', () => ({ mirror: { faviconUrl: () => '', domain: async () => null } }));
+const web = vi.hoisted(() => vi.fn());
+vi.mock('@/mirror', () => ({
+  mirror: {
+    faviconUrl: () => '',
+    domain: async () => null,
+    wikiSearch: async () => [],
+    webSearch: web
+  }
+}));
 
 interface Request {
   task: string;
@@ -376,5 +384,23 @@ describe('partners', () => {
       at: clock.now()
     });
     expect(partners.rows()).toMatchObject([{ actorId: baker.id, by: 'them', stage: 'answered' }]);
+  });
+
+  it('writes to a star at the site that is theirs, not at whatever has their name', async () => {
+    const star = rememberActor({
+      ...persona('star'),
+      id: 'x_star',
+      kind: 'public_figure',
+      name: 'Star Man',
+      real: true,
+      handles: { x: 'starman' }
+    });
+    web.mockResolvedValue([
+      { url: 'https://starman.com/', title: 'Salesforce training', snippet: 'We teach teams.', site: '' },
+      { url: 'https://starman.store/', title: 'The shop of Star Man', snippet: 'Shirts.', site: '' }
+    ]);
+    const [hit] = await partners.find('Star Man');
+    expect(await hit.pick()).toBe(star.id);
+    expect(getActor(star.id)?.handles.email).toBe('business@starman.store');
   });
 });

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { bus } from '@/kernel/bus';
 import { hash } from '@/kernel/rng';
 import { provide } from '@/kernel/services';
+import { PERSONAL } from '@/contracts/runtime';
 import { forgetHosts, getHost } from '../../host/host';
 import { testShell, testTerminal } from '../../harness';
 import { fingerprint, parsePublic, publicLine, readPrivate } from './keys';
@@ -129,6 +130,26 @@ describe('ssh', () => {
     expect((await $(`scp -o StrictHostKeyChecking=no ~/.ssh/id_ed25519.pub ${door}:`)).err).toContain(
       'scp: Connection closed'
     );
+  });
+
+  it('lets somebody in with a password once the machine allows it, shows them there, and shuts again', async () => {
+    const owner = phone();
+    await owner.$('ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519');
+    keys.push((await owner.$('cat ~/.ssh/id_ed25519.pub')).out);
+    await owner.$(
+      `${login} "sudo useradd -m -s /bin/bash imke; echo 'imke:tide-table-88' | sudo chpasswd; sudo sed -i -E 's/^#?PasswordAuthentication .*/PasswordAuthentication yes/' /etc/ssh/sshd_config; grep Pass /etc/ssh/sshd_config"`
+    );
+    const theirs = login.replace('ubuntu@', 'imke@');
+    const { $ } = testShell({ volume: `${PERSONAL}imke-${Math.random()}` });
+    expect((await $(`sshpass -p wrong ${theirs} whoami`)).err).toContain('Permission denied');
+    expect((await $(`sshpass -p tide-table-88 ${theirs} "whoami; echo hi > note"`)).out).toBe('imke\n');
+    const seen = (await owner.$(`${login} "last; sudo cat /var/log/auth.log; sudo cat /home/imke/note"`)).out;
+    expect(seen).toMatch(/imke +pts/);
+    expect(seen).toContain('Failed password for imke');
+    expect(seen).toContain('Accepted password for imke');
+    expect(seen).toContain('hi\n');
+    await owner.$(`${login} sudo userdel imke`);
+    expect((await $(`sshpass -p tide-table-88 ${theirs} whoami`)).status).not.toBe(0);
   });
 
   it('is refused while the machine starts and waits in vain for one that is gone', async () => {

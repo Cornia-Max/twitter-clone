@@ -2,10 +2,11 @@ import { apiId } from '../race/names';
 import { nowSeconds, parsed } from './anthropic-api';
 import {
   ApiProblem,
-  admit,
+  check,
   bearer,
   findModel,
   generate,
+  holderOf,
   isRecord,
   modelsOf,
   pipe,
@@ -13,7 +14,6 @@ import {
   sightOf,
   token
 } from './answer';
-import { findKey } from './orgs';
 import type { SimRequest, SimResponse } from '@/contracts/web';
 import type { LabModel } from '@/contracts/race';
 import type { Admission, Question, Refusal, Reply } from './answer';
@@ -25,7 +25,7 @@ const reply = (status: number, body: unknown, headers: Record<string, string> = 
     'x-request-id': `req_${token(32).toLowerCase()}`,
     ...headers
   },
-  body: JSON.stringify(body)
+  body: JSON.stringify(body, null, status >= 400 ? 4 : 2)
 });
 
 export function explain(
@@ -110,8 +110,12 @@ export function explain(
   }
 }
 const failure = (refusal: Refusal, secret?: string): SimResponse => {
-  const { status, retryAfter, ...error } = explain(refusal, secret);
-  return reply(status, { error }, retryAfter ? { 'retry-after': String(retryAfter) } : {});
+  const { status, retryAfter, message, type, param, code } = explain(refusal, secret);
+  return reply(
+    status,
+    { error: { message, type, param, code } },
+    retryAfter ? { 'retry-after': String(retryAfter) } : {}
+  );
 };
 const bad = (message: string): never => {
   throw new ApiProblem({ kind: 'invalid', message });
@@ -467,8 +471,7 @@ export async function openaiApi(request: SimRequest): Promise<SimResponse> {
   const secret = bearer(request);
   try {
     if (path === '/v1/models' || path.startsWith('/v1/models/')) {
-      if (!secret) throw new ApiProblem({ kind: 'no_key' });
-      if (!(await findKey('openai', secret))) throw new ApiProblem({ kind: 'bad_key' });
+      await holderOf('openai', secret);
       const wanted = decodeURIComponent(path.slice('/v1/models/'.length));
       return wanted
         ? reply(200, describe(findModel('openai', wanted)))
@@ -493,14 +496,14 @@ export async function openaiApi(request: SimRequest): Promise<SimResponse> {
           code: 'method_not_supported'
         }
       });
-    if (!secret) throw new ApiProblem({ kind: 'no_key' });
+    const { org, key } = await holderOf('openai', secret);
     const body = parsed(request.body);
     if (!body)
       return bad(
         'We could not parse the JSON body of your request. (HINT: This likely means you aren’t using your HTTP library correctly. The OpenAI API expects a JSON payload, but what was sent was not valid JSON.)'
       );
     const question = readQuestion(body, kind);
-    const admission = await admit('openai', secret, String(body.model), question);
+    const admission = check(org, key, findModel('openai', String(body.model)), question);
     return await (kind === 'chat' ? chat : responses)(request, body, admission, question);
   } catch (error) {
     if (error instanceof ApiProblem) return failure(error.refusal, secret);

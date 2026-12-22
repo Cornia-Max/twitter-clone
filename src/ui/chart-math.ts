@@ -47,6 +47,12 @@ export function niceDomain(min: number, max: number, count: number, fromZero: bo
   return [tidy(low * step), tidy(high * step)];
 }
 
+/** Fewer lines for few whole things: nobody counts 0.4 visitors. */
+export const wholeRows = (rows: number, highest: number, values: Iterable<number | null>): number => {
+  for (const value of values) if (value !== null && !Number.isInteger(value)) return rows;
+  return Math.max(1, Math.min(rows, Math.ceil(highest)));
+};
+
 /** Decades, with 2 and 5 in between when the range is short. */
 export function logTicks(min: number, max: number, count: number): number[] {
   const [lo, hi] = [Math.floor(Math.log10(min) + 1e-9), Math.ceil(Math.log10(max) - 1e-9)];
@@ -80,6 +86,7 @@ const STEPS = [
   12 * H,
   D,
   2 * D,
+  3 * D,
   7 * D,
   14 * D
 ];

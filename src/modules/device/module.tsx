@@ -1,5 +1,6 @@
 import { lazy } from 'react';
 import { HOUR } from '@/kernel/clock';
+import { provideDrive } from './drive/drive';
 import { emptyExpired } from './files/trash';
 import { startPlay } from './play/store';
 import './shared/marks';
@@ -155,7 +156,10 @@ const definition: ModuleDef = {
       appId: 'photos'
     }
   ],
-  start: () => startPlay(),
+  start: () => {
+    provideDrive();
+    return startPlay();
+  },
   ticks: [{ everyMs: HOUR, run: (now) => void emptyExpired(now) }]
 };
 export default definition;

@@ -4,26 +4,22 @@ import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { hash, rng } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
-import { rememberActor } from '@/world/actors';
-import { deliverEmail, playerEmail } from '@/world/comms';
-import { persona } from '@/world/personas';
 import { getPlayer } from '@/world/player';
-import { acceptsMail, renewalDue } from './domains';
+import { renewalDue } from './domains';
 import { hostedProject, hostedProjects } from './hosted/hook';
-import { complaint, judge } from './judge';
-import { fillInForm, inspect, siteUrl } from './probe';
-import { hostingFor, productionOf } from './resolve';
+import { judge } from './judge';
+import { planLetters, startLetters } from './letters';
+import { inspect } from './probe';
+import { hostingFor, productionOf, siteHost } from './resolve';
 import { traffic, web } from './state';
 import {
   addBucket,
   behaviour,
   binomial,
   burstBetween,
-  churn,
   compactBuckets,
   emptyBucket,
   newsVisitors,
-  poisson,
   POST_CLICKS,
   priceFit,
   rhythm,
@@ -31,30 +27,24 @@ import {
   simulateWindow,
   STRAY_PER_DAY
 } from './traffic-math';
-import type { Burst, PayingCohort, SiteTraffic, TrafficBucket } from './state';
+import { planTrial, startTrials, versionOf } from './trial';
+import type { Burst, SiteTraffic, TrafficBucket } from './state';
 import type {} from '@/contracts/events';
 import type { BillingPrice, BillingProduct } from '@/contracts/billing';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
-import type { HostingProject, VisitBucket } from '@/contracts/web';
+import type { HostingProject, SimRequest, VisitBucket, WebService } from '@/contracts/web';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     'web.inspect': { projectId: Id };
-    'web.submit': { projectId: Id; seed: string };
-    'web.complain': { projectId: Id; fingerprint: string };
   }
 }
-
-/** The site's own form is filled in for real this often a day; everyone beyond that is only counted. */
-const SUBMISSIONS_PER_DAY = 6;
 
 const newTraffic = (at: Ms): SiteTraffic => ({
   settledUntil: at,
   bursts: [],
   buckets: {},
   posts: {},
-  cohorts: [],
-  sinceLetter: 0,
   submittedAt: []
 });
 
@@ -86,7 +76,7 @@ function mainSite(): { project: HostingProject; host: string } | null {
   const own = everySite()
     .filter((project) => productionOf(project) && project.domains.some(({ verified }) => verified))
     .sort((a, b) => b.createdAt - a.createdAt)[0];
-  return own ? { project: own, host: new URL(siteUrl(own)).host } : null;
+  return own ? { project: own, host: siteHost(own) } : null;
 }
 
 function addBurst(projectId: Id, burst: Burst): void {
@@ -94,15 +84,24 @@ function addBurst(projectId: Id, burst: Burst): void {
   change(projectId, (site) => void site.bursts.push(burst));
 }
 
-/** People arriving because of something that happened elsewhere: an ad, a launch, an article. */
-export function sendVisitors(
-  url: string,
-  { source, visitors, overMs, at = clock.now() }: { source: string; visitors: number; overMs: Ms; at?: Ms }
-): void {
+/** People arriving because of something that happened elsewhere: an ad, a launch, an article. Or machines. */
+export const sendVisitors: WebService['sendVisitors'] = (
+  url,
+  { source, visitors, overMs, at = clock.now(), why, bots }
+) => {
   const { host } = new URL(/^https?:/.test(url) ? url : `https://${url}`);
   const hosting = hostingFor(host);
-  if (hosting) addBurst(hosting.project.id, { at, source, visitors, tau: Math.max(overMs / 3, 1), host });
-}
+  if (hosting)
+    addBurst(hosting.project.id, {
+      at,
+      source,
+      visitors,
+      tau: Math.max(overMs / 3, 1),
+      host,
+      ...(why && { why }),
+      ...(bots && { bots })
+    });
+};
 
 /* -------------------------------------------------------- settling --------------------------------------------------- */
 
@@ -127,17 +126,17 @@ function offersOf(site: SiteTraffic): Offer[] {
     .filter(({ price }) => site.facts!.priceIds.includes(price.id));
 }
 
-/** Turns part of the people of a window into customers, and takes their money through the player's Stripe account. */
+/** Part of the people of a window go to the till. Stripe finds out who they are and whether the way there works. */
 function sell(
   site: SiteTraffic,
   project: HostingProject,
-  bucket: TrafficBucket,
+  { visitors }: TrafficBucket,
   seed: string,
   at: Ms
-): PayingCohort[] {
+): void {
   const { judgement, facts } = site;
-  const offers = judgement && facts && bucket.visitors ? offersOf(site) : [];
-  if (!offers.length) return [];
+  const offers = judgement && facts && visitors ? offersOf(site) : [];
+  if (!offers.length) return;
   const r = rng(`${seed}:buy`);
   // A yearly plan is weighed as twelve cheaper months.
   const fits = offers.map(({ price }) =>
@@ -147,39 +146,82 @@ function sell(
     )
   );
   const best = Math.max(...fits);
-  const buyers = binomial(r, bucket.visitors, Math.min(0.2, behaviour(facts!, judgement).purchase * best));
-  const cohorts: PayingCohort[] = [];
+  const buyers = binomial(r, visitors, Math.min(0.2, behaviour(facts!, judgement).purchase * best));
+  const chosen = new Map<Offer, number>();
   for (let i = 0; i < buyers; i++) {
-    const { product, price } = r.weighted(offers.map((item, n) => ({ item, weight: fits[n] + 1e-6 })));
-    const known = cohorts.find(({ priceId }) => priceId === price.id);
-    if (known) known.count++;
-    else
-      cohorts.push({
-        priceId: price.id,
-        count: 1,
-        amountCents: price.amountCents,
-        interval: price.interval === 'year' ? 'year' : 'month',
-        nextAt: price.interval === 'month' ? at + 30 * DAY : price.interval === 'year' ? at + 365 * DAY : 0,
-        description: product.name
-      });
+    const offer = r.weighted(offers.map((item, n) => ({ item, weight: fits[n] + 1e-6 })));
+    chosen.set(offer, (chosen.get(offer) ?? 0) + 1);
   }
-  const paid = cohorts.filter(({ priceId, count, amountCents, description }) =>
-    collect({ amountCents, payments: count, description, ref: `web:${project.id}:${priceId}:${at}`, at })
-  );
-  bucket.purchases += paid.reduce((sum, { count }) => sum + count, 0);
-  bucket.revenueCents += paid.reduce((sum, { count, amountCents }) => sum + count * amountCents, 0);
-  return paid.filter(({ nextAt }) => nextAt);
+  for (const [{ product, price }, payments] of chosen)
+    if (price.amountCents > 0)
+      tryService('billing')?.collect({
+        amountCents: price.amountCents * payments,
+        payments,
+        description: product.name,
+        ref: `web:${project.id}:${price.id}:${at}`,
+        at
+      });
 }
 
-const collect = (sale: {
-  amountCents: number;
-  payments: number;
-  description: string;
-  ref: string;
-  at: Ms;
-}): boolean =>
-  sale.amountCents > 0 &&
-  !!tryService('billing')?.collect({ ...sale, amountCents: sale.amountCents * sale.payments });
+/** What the host's own protection lets through of a flood that nothing else stops. */
+const SLIPS_THROUGH = 0.08;
+
+/** Requests of machines in a window, and what became of them. */
+function besiege(
+  { bursts }: SiteTraffic,
+  from: Ms,
+  to: Ms
+): Pick<TrafficBucket, 'bots' | 'denied' | 'filtered'> | null {
+  let [bots, denied, filtered] = [0, 0, 0];
+  for (const burst of bursts) {
+    if (!burst.bots) continue;
+    const count = burstBetween(burst, from, to);
+    const { proxy, rateLimit, challengeUntil = 0 } = tryService('security')?.shieldOf(burst.host) ?? {};
+    if (proxy) {
+      filtered += count;
+      continue;
+    }
+    const through = rateLimit || challengeUntil > from ? 0 : count * SLIPS_THROUGH;
+    denied += count - through;
+    if (answers(burst.host, to)) bots += through;
+  }
+  if (bots + denied + filtered < 1) return null;
+  return { bots: Math.round(bots), denied: Math.round(denied), filtered: Math.round(filtered) };
+}
+
+const keep = (site: SiteTraffic, at: Ms, bucket: TrafficBucket): void => {
+  const slot = Math.floor(at / HOUR) * HOUR;
+  const merged = emptyBucket();
+  if (site.buckets[slot]) addBucket(merged, site.buckets[slot]);
+  addBucket(merged, bucket);
+  site.buckets[slot] = merged;
+};
+
+/** The player looks at the own site. It counts like everybody else: one visitor a day, and every page. */
+export function countOwnVisit({ hostname, pathname }: URL): void {
+  const hosting = hostingFor(hostname);
+  if (!hosting?.deployment || hosting.deployment.id !== hosting.project.productionId) return;
+  const now = clock.now();
+  change(hosting.project.id, (site) => {
+    const known = new Date(site.ownAt ?? 0).toDateString() === new Date(now).toDateString();
+    const visitors = known ? 0 : 1;
+    site.ownAt = now;
+    keep(site, now, {
+      ...emptyBucket(),
+      visitors,
+      pageviews: 1,
+      referrers: known ? {} : { direct: 1 },
+      countries: known ? {} : { [getPlayer()?.home.countryCode.toUpperCase() ?? 'US']: 1 },
+      pages: { [pathname]: 1 }
+    });
+  });
+}
+
+/** A request was stopped before it reached the site: by the firewall of the host, or by the proxy in front of it. */
+export function countStopped({ url, quiet }: SimRequest, by: 'denied' | 'filtered'): void {
+  const hosting = quiet ? null : hostingFor(new URL(url).hostname);
+  if (hosting) change(hosting.project.id, (site) => keep(site, clock.now(), { ...emptyBucket(), [by]: 1 }));
+}
 
 function settleSite(project: HostingProject, now: Ms): void {
   const before = traffic.get().byProject[project.id] ?? newTraffic(project.createdAt);
@@ -189,17 +231,26 @@ function settleSite(project: HostingProject, now: Ms): void {
   const site: SiteTraffic = {
     ...before,
     buckets: { ...before.buckets },
-    posts: { ...before.posts },
-    cohorts: before.cohorts.map((c) => ({ ...c }))
+    posts: { ...before.posts }
   };
   if (production && !site.liveSince) site.liveSince = production.readyAt ?? now;
 
-  const home = new URL(siteUrl(project)).host;
+  const home = siteHost(project);
   const ownDomain = home !== project.defaultHost;
   const buzz = tryService('social')?.buzz() ?? 0;
   const curious = mainSite()?.project.id === project.id ? 400 * buzz ** 2 : 0;
-  let signups = 0;
-  let sales: PayingCohort[] = [];
+  const wave = { signups: 0, visitors: 0, sources: {} as Record<string, number> };
+
+  let newViews = 0;
+  if (site.facts)
+    for (const [id, seen] of Object.entries(site.posts)) {
+      const views = tryService('social')?.post(id)?.metrics.views;
+      if (views === undefined || now - seen.at > 14 * DAY) delete site.posts[id];
+      else if (views > seen.views) {
+        newViews += views - seen.views;
+        site.posts[id] = { ...seen, views };
+      }
+    }
 
   for (let from = site.settledUntil; from < now;) {
     const to = Math.min(now, (Math.floor(from / HOUR) + 1) * HOUR);
@@ -217,75 +268,37 @@ function settleSite(project: HostingProject, now: Ms): void {
     }
     if (site.facts)
       for (const burst of site.bursts) {
+        if (burst.bots) continue;
         const count = burstBetween(burst, from, to);
         if (count > 0.0005 && answers(burst.host, to)) add(burst.source, count);
       }
-    if (to === now && site.facts)
-      for (const [id, seen] of Object.entries(site.posts)) {
-        const views = tryService('social')?.post(id)?.metrics.views;
-        if (views === undefined || now - seen.at > 14 * DAY) delete site.posts[id];
-        else if (views > seen.views) {
-          if (answers(home, to)) add('t.co', (views - seen.views) * POST_CLICKS);
-          site.posts[id] = { ...seen, views };
-        }
-      }
+    if (site.facts && answers(home, to))
+      add('t.co', newViews * POST_CLICKS * ((to - from) / (now - site.settledUntil)));
     if (site.facts && Object.keys(expected).length) {
       const seed = `${project.id}:${from}`;
       const bucket = simulateWindow(rng(seed), expected, site.facts, site.judgement);
       if (bucket.visitors) {
-        sales = [...sales, ...sell(site, project, bucket, seed, to)];
-        const slot = Math.floor(from / HOUR) * HOUR;
-        const merged = emptyBucket();
-        if (site.buckets[slot]) addBucket(merged, site.buckets[slot]);
-        addBucket(merged, bucket);
-        site.buckets[slot] = merged;
-        site.sinceLetter += bucket.visitors;
-        signups += bucket.signups;
+        sell(site, project, bucket, seed, to);
+        keep(site, from, bucket);
+        wave.visitors += bucket.visitors;
+        wave.signups += bucket.signups;
+        for (const [source, n] of Object.entries(bucket.referrers))
+          wave.sources[source] = (wave.sources[source] ?? 0) + n;
         if (bucket.signups) bus.emit('site.signups', { project, count: bucket.signups, at: to });
       }
     }
+    const siege = besiege(site, from, to);
+    if (siege) keep(site, from, { ...emptyBucket(), ...siege });
     from = to;
   }
 
-  renew(site, project, now, !!production);
-  site.cohorts = mergeCohorts([...site.cohorts, ...sales]);
   site.bursts = site.bursts.filter(({ at, tau }) => now - at < 12 * tau + HOUR);
   site.settledUntil = now;
   if (Object.keys(site.buckets).some((at) => now - Number(at) > 61 * DAY && Number(at) % DAY))
     site.buckets = compactBuckets(site.buckets, now);
-  planSubmissions(site, project, signups, now);
-  planComplaint(site, project, now);
+  planLetters(site, project, wave, now);
+  planTrial(site, project.id, wave.visitors, now);
   traffic.set((s) => void (s.byProject[project.id] = site));
-}
-
-function renew(site: SiteTraffic, project: HostingProject, now: Ms, online: boolean): void {
-  for (const cohort of site.cohorts)
-    while (cohort.nextAt <= now && cohort.count) {
-      const r = rng(`${project.id}:${cohort.priceId}:${cohort.nextAt}`);
-      cohort.count -= binomial(r, cohort.count, online ? churn(site.judgement?.usefulness ?? 0.3) : 0.6);
-      const { count, amountCents, description, nextAt: at } = cohort;
-      const ref = `web:${project.id}:${cohort.priceId}:${at}`;
-      if (count && collect({ amountCents, payments: count, description, ref, at })) {
-        const slot = Math.floor(at / HOUR) * HOUR;
-        const bucket = emptyBucket();
-        if (site.buckets[slot]) addBucket(bucket, site.buckets[slot]);
-        bucket.revenueCents += count * amountCents;
-        site.buckets[slot] = bucket;
-      }
-      cohort.nextAt += cohort.interval === 'year' ? 365 * DAY : 30 * DAY;
-    }
-}
-
-/** Customers of the same plan who started on the same day renew together. */
-function mergeCohorts(cohorts: PayingCohort[]): PayingCohort[] {
-  const out = new Map<string, PayingCohort>();
-  for (const cohort of cohorts) {
-    if (!cohort.count) continue;
-    const key = `${cohort.priceId}:${cohort.amountCents}:${Math.floor(cohort.nextAt / DAY)}`;
-    const known = out.get(key);
-    out.set(key, known ? { ...known, count: known.count + cohort.count } : cohort);
-  }
-  return [...out.values()];
 }
 
 /** Whether a domain is still online after its last day is only known once its renewal was charged. */
@@ -294,43 +307,6 @@ const knownUntil = (project: HostingProject, now: Ms): Ms =>
 
 export function settleTraffic(now: Ms): void {
   for (const project of everySite()) settleSite(project, knownUntil(project, now));
-}
-
-/* ------------------------------------------------- people who do something ------------------------------------------- */
-
-function planSubmissions(site: SiteTraffic, project: HostingProject, signups: number, now: Ms): void {
-  site.submittedAt = site.submittedAt.filter((at) => now - at < DAY);
-  let room = SUBMISSIONS_PER_DAY - site.submittedAt.length;
-  if (site.facts?.hasMessageField) room = Math.min(room, site.judgement?.enquiries.length ?? 0);
-  for (let i = 0; i < Math.min(signups, room); i++) {
-    const seed = `${project.id}:${now}:${i}`;
-    schedule('web.submit', { projectId: project.id, seed }, { in: i * 2 * MINUTE });
-    site.submittedAt = [...site.submittedAt, now];
-  }
-}
-
-/** The first address on the page that reaches the player. */
-function contactAddress(site: SiteTraffic): string | undefined {
-  const own = playerEmail()?.email.toLowerCase();
-  return site.facts?.emails.find((email) => email === own || acceptsMail(email.split('@')[1]));
-}
-
-/** One in some two hundred visitors who run into a problem bothers to write, if there is an address. */
-function planComplaint(site: SiteTraffic, project: HostingProject, now: Ms): void {
-  const { facts } = site;
-  const seen = site.sinceLetter;
-  site.sinceLetter = 0;
-  if (!facts || !seen || site.complained === facts.fingerprint) return;
-  if (!facts.formBroken && !facts.errors.length) return;
-  if (!contactAddress(site)) return;
-  const r = rng(`${project.id}:letter:${now}`);
-  if (!poisson(r, seen / 200)) return;
-  site.complained = facts.fingerprint;
-  schedule(
-    'web.complain',
-    { projectId: project.id, fingerprint: facts.fingerprint },
-    { in: r.int(5, 90) * MINUTE, key: `web.complain:${project.id}` }
-  );
 }
 
 /* -------------------------------------------------------- analytics -------------------------------------------------- */
@@ -361,7 +337,13 @@ export function siteTotals(projectId: Id, range: { from: Ms; to: Ms }): VisitBuc
 const askForInspection = (projectId: Id, delay = 20_000): void =>
   void schedule('web.inspect', { projectId }, { in: delay, key: `web.inspect:${projectId}` });
 
-let inspecting = false;
+let looking = false;
+/** One page at a time is opened out of sight. Null when another one is. */
+function alone<T>(work: () => Promise<T>): Promise<T> | null {
+  if (looking) return null;
+  looking = true;
+  return work().finally(() => (looking = false));
+}
 
 export function startVisitors(): Unsubscribe[] {
   return [
@@ -400,8 +382,24 @@ export function startVisitors(): Unsubscribe[] {
           source: article.outletDomain,
           visitors: 60 + (hash(article.id) % 400),
           tau: DAY,
-          host: hit.host
+          host: hit.host,
+          why: `An article on ${article.outletDomain}: "${article.title}"`
         });
+    }),
+    // People who paid here and feel cheated stop paying, and whoever reads about it thinks twice.
+    bus.on('public.turned', ({ host, share, at }) => {
+      const project = everySite().find(
+        ({ domains, defaultHost }) => defaultHost === host || domains.some(({ name }) => name === host)
+      );
+      if (!project || !traffic.get().byProject[project.id]) return;
+      const r = rng(`turned:${project.id}:${at}`);
+      change(project.id, (s) => {
+        // A site that was never sold anything on keeps no list of who pays.
+        if ('cohorts' in s)
+          for (const cohort of s.cohorts as { count: number }[])
+            cohort.count -= binomial(r, cohort.count, share);
+        if (s.judgement) s.judgement.trust *= 1 - share;
+      });
     }),
     bus.on('headline', ({ about, title, facts, url, importance, kind, at }) => {
       const linked = mentioned(`${title} ${facts} ${url ?? ''}`);
@@ -421,81 +419,48 @@ export function startVisitors(): Unsubscribe[] {
             ['google.com', 0.2, 2 * DAY]
           ];
       for (const [source, part, tau] of parts)
-        addBurst(hit.project.id, { at, source, visitors: people * part, tau, host: hit.host });
+        addBurst(hit.project.id, {
+          at,
+          source,
+          visitors: people * part,
+          tau,
+          host: hit.host,
+          why: `Talk about this story: ${title}`
+        });
     }),
 
     onTask('web.inspect', async ({ projectId }) => {
       const project = siteById(projectId);
       if (!project || !productionOf(project)) return;
-      if (inspecting) return { retryIn: 20_000 };
-      inspecting = true;
       try {
-        const facts = await inspect(project);
+        const looked = alone(() => inspect(project));
+        if (!looked) return { retryIn: 20_000 };
+        const { facts, picture } = (await looked) ?? {};
         if (!facts) return;
         change(projectId, (s) => {
           // The same page keeps what was learned about its form unless its code changed too.
           const same = s.facts?.deploymentId === facts.deploymentId;
           s.facts = { ...facts, ...(same && s.facts?.formBroken && { formBroken: s.facts.formBroken }) };
         });
-        if (traffic.get().byProject[projectId].judgement?.fingerprint === facts.fingerprint) return;
+        const site = traffic.get().byProject[projectId];
+        if (site.judgement?.fingerprint === versionOf(site)) return;
         if (!brainAvailable('ambient')) return { retryIn: 30 * MINUTE };
-        const judgement = await judge(facts);
+        const judgement = await judge(site, picture);
         change(projectId, (s) => void (s.judgement = judgement));
       } catch (error) {
         if (error instanceof BrainError)
           return { retryIn: error.problem === 'bad_output' ? 6 * HOUR : 20 * MINUTE };
         throw error;
-      } finally {
-        inspecting = false;
       }
     }),
-
-    onTask('web.submit', async ({ projectId, seed }) => {
-      const project = siteById(projectId);
-      const site = traffic.get().byProject[projectId];
-      if (!project || !site?.facts || site.facts.formBroken) return;
-      if (inspecting) return { retryIn: 15_000 };
-      let message = '';
-      if (site.facts.hasMessageField) {
-        const next = site.judgement?.enquiries[0];
-        if (!next) return;
-        message = next;
-        change(projectId, (s) => void s.judgement?.enquiries.shift());
-      }
-      inspecting = true;
-      try {
-        const visitor = persona(`visitor:${seed}`);
-        const problem = await fillInForm(project, site.facts, {
-          name: visitor.name,
-          email: visitor.handles.email ?? 'visitor@example.com',
-          message
-        });
-        if (problem) change(projectId, (s) => void (s.facts && (s.facts.formBroken = problem)));
-      } finally {
-        inspecting = false;
-      }
+    // Whoever stops a flood stops its requests as well.
+    bus.on('security.incident', ({ incident, event }) => {
+      if (incident.kind !== 'flood' || event !== 'ended') return;
+      const project = hostingFor(incident.target)?.project;
+      if (project) change(project.id, (s) => void (s.bursts = s.bursts.filter(({ bots }) => !bots)));
     }),
-
-    onTask('web.complain', async ({ projectId, fingerprint }, task) => {
-      const project = siteById(projectId);
-      const site = traffic.get().byProject[projectId];
-      if (!project || site?.facts?.fingerprint !== fingerprint || !contactAddress(site)) return;
-      if (!brainAvailable('ambient')) return { retryIn: HOUR };
-      const { from, subject, text } = await complaint(
-        site.facts,
-        new URL(siteUrl(project)).host,
-        `writer:${task.id}`
-      );
-      rememberActor(from);
-      deliverEmail({
-        from: { name: from.name, email: from.handles.email ?? 'visitor@example.com' },
-        subject,
-        text,
-        actorId: from.id,
-        provenance: 'simulated',
-        at: Math.max(task.at, clock.now() - MINUTE)
-      });
-    })
+    ...startLetters(alone),
+    startTrials(alone, askForInspection)
   ];
 }
 
@@ -511,8 +476,9 @@ export function describeSites(): string[] {
       const { visitors } = siteTotals(project.id, { from: week, to: clock.now() });
       const size =
         visitors < 50
-          ? 'almost nobody visits it'
-          : `about ${visitors.toLocaleString('en-US')} visitors this week`;
-      return `The player's website ${new URL(siteUrl(project)).host}: ${judgement?.summary ?? project.name}. ${size}.`;
+          ? 'almost nobody visited it'
+          : `it had about ${visitors.toLocaleString('en-US')} visitors`;
+      const what = (judgement?.summary ?? project.name).replace(/\.$/, '');
+      return `The player's website ${siteHost(project)}: ${what}. This week ${size}.`;
     });
 }

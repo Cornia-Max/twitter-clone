@@ -107,6 +107,33 @@ const PLACES: [RegExp, BankingPlace][] = [
   [/norway|oslo/i, place('Norway', 'iban', [['DNB', 'DNBANOK']], { iban: ['NO', 11] })],
   [/greece|athens/i, place('Greece', 'iban', [['Alpha Bank', 'CRBAGRA']], { iban: ['GR', 23] })],
   [/romania|bucharest/i, place('Romania', 'iban', [['Banca Transilvania', 'BTRLRO2']], { iban: ['RO', 20] })],
+  [/croatia|zagreb/i, place('Croatia', 'iban', [['Zagrebačka banka', 'ZABAHR2']], { iban: ['HR', 17] })],
+  [/austria|vienna/i, place('Austria', 'iban', [['Erste Bank', 'GIBAATW']], { iban: ['AT', 16] })],
+  [/belgium|brussels|antwerp|ghent/i, place('Belgium', 'iban', [['KBC', 'KREDBEB']], { iban: ['BE', 12] })],
+  [
+    /switzerland|zurich|zürich|geneva|lausanne/i,
+    place('Switzerland', 'iban', [['UBS', 'UBSWCHZ']], { iban: ['CH', 17] })
+  ],
+  [/denmark|copenhagen/i, place('Denmark', 'iban', [['Danske Bank', 'DABADKK']], { iban: ['DK', 14] })],
+  [/finland|helsinki/i, place('Finland', 'iban', [['Nordea', 'NDEAFIH']], { iban: ['FI', 14] })],
+  [/czech|prague|brno/i, place('Czechia', 'iban', [['Česká spořitelna', 'GIBACZP']], { iban: ['CZ', 20] })],
+  [/hungary|budapest/i, place('Hungary', 'iban', [['OTP Bank', 'OTPVHUH']], { iban: ['HU', 24] })],
+  [
+    /serbia|belgrade/i,
+    place('Serbia', 'iban', [['Banca Intesa Beograd', 'DBDBRSB']], { iban: ['RS', 18], stripe: false })
+  ],
+  [/slovenia|ljubljana/i, place('Slovenia', 'iban', [['NLB', 'LJBASI2']], { iban: ['SI', 15] })],
+  [/slovakia|bratislava/i, place('Slovakia', 'iban', [['Tatra banka', 'TATRSKB']], { iban: ['SK', 20] })],
+  [/estonia|tallinn/i, place('Estonia', 'iban', [['Swedbank', 'HABAEE2']], { iban: ['EE', 16] })],
+  [/lithuania|vilnius/i, place('Lithuania', 'iban', [['Swedbank', 'HABALT2']], { iban: ['LT', 16] })],
+  [
+    /emirates|dubai|abu dhabi/i,
+    place('United Arab Emirates', 'iban', [['Emirates NBD', 'EBILAEA']], { iban: ['AE', 19] })
+  ],
+  [
+    /israel|tel aviv/i,
+    place('Israel', 'iban', [['Bank Hapoalim', 'POALILI']], { iban: ['IL', 19], stripe: false })
+  ],
   [
     /turkey|türkiye|istanbul|ankara/i,
     place('Turkey', 'iban', [['Garanti BBVA', 'TGBATRI']], { iban: ['TR', 22], payPal: false, stripe: false })
@@ -166,6 +193,20 @@ const PLACES: [RegExp, BankingPlace][] = [
   [/japan|tokyo|osaka/i, place('Japan', 'swift', [['MUFG Bank', 'BOTKJPJ']], { digits: 7 })],
   [/korea|seoul/i, place('South Korea', 'swift', [['KB Kookmin Bank', 'CZNBKRS']], { stripe: false })],
   [
+    /\bchina\b|beijing|shanghai|shenzhen|hangzhou/i,
+    place('China', 'swift', [['ICBC', 'ICBKCNB']], { digits: 19, payPal: false, stripe: false })
+  ],
+  [/hong kong/i, place('Hong Kong', 'swift', [['HSBC Hong Kong', 'HSBCHKH']], { digits: 12 })],
+  [/taiwan|taipei/i, place('Taiwan', 'swift', [['CTBC Bank', 'CTCBTWT']], { digits: 12, stripe: false })],
+  [
+    /new zealand|auckland|wellington/i,
+    place('New Zealand', 'swift', [['ANZ Bank New Zealand', 'ANZBNZ2']], { digits: 15 })
+  ],
+  [
+    /trinidad|port of spain/i,
+    place('Trinidad and Tobago', 'swift', [['Republic Bank', 'RBNKTTP']], { digits: 12, stripe: false })
+  ],
+  [
     /australia|melbourne|sydney/i,
     place('Australia', 'swift', [['Commonwealth Bank', 'CTBAAU2']], { digits: 9 })
   ],
@@ -201,3 +242,9 @@ const US = place('United States', 'us', [
 /** Where somebody banks. Whoever says nothing about where they live banks where most of them do. */
 export const bankingPlace = (actor: Pick<Actor, 'location'>): BankingPlace =>
   PLACES.find(([where]) => where.test(actor.location ?? ''))?.[1] ?? US;
+
+/** Every country somebody here can have a bank in, home first. */
+export const BANKING_COUNTRIES: string[] = [
+  US.country,
+  ...PLACES.map(([, { country }]) => country).sort((a, b) => a.localeCompare(b))
+];

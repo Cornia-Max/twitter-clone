@@ -19,7 +19,7 @@ const numbers = createSlice(
   'phone_number',
   () => ({
     /** Told in person, in whatever app. */
-    given: {} as Record<Id, { at: Ms; where: string }>
+    given: {} as Record<Id, { at: Ms; where: string; /** `where` is the whole sentence. */ told?: true }>
   }),
   {
     compact: (s) => ({
@@ -52,7 +52,9 @@ export function leavesNumber(text: string, own = bare(getPlayer()?.phone ?? '').
 }
 
 /** For whoever reads a message in which the player wants to be rung: easily read over between everything else. */
-export function wishForCall(text = ''): string {
+export function wishForCall(text = '', of?: { actorId: Id; at: Ms }): string {
+  // They have been on the phone since: the wish is granted.
+  if (of && tryService('calls')?.talkedSince?.(of.actorId, of.at)) return '';
   return /\b(call|ring|phone)\s+(me|us|my\b)|\bgive (me|us) a (call|ring)|\b(hop|get|jump) on a (quick )?(call|phone)|\b(prefer|rather)\b[^.!?]{0,40}\b(talk|call|phone)|\b(ruf|rufen sie) (mich|uns)|\bllám[ae]me|\bappele[zr]?[- ]moi/i.test(
     text
   ) && !/\b(don'?t|do not|never|stop) (call|ring|phone)/i.test(text)
@@ -91,6 +93,18 @@ export function alsoKnowsPhone(id: string, source: Source): Unsubscribe {
   return () => void sources.delete(id);
 }
 
+/** Another place they have it from, such as the account of the player's home. Not what anybody could find. */
+export function inTheirBooks(actor: Actor): string | null {
+  for (const [id, source] of sources) {
+    const from = id === PUBLIC ? null : source(actor);
+    if (from) return from;
+  }
+  return null;
+}
+/** The source that speaks for everybody: where the number stands for anybody to read. */
+export const PUBLIC = 'public';
+export const publicNumber = (anybody: Actor): string | null => sources.get(PUBLIC)?.(anybody) ?? null;
+
 const isPerson = ({ kind }: Actor): boolean => kind === 'persona' || kind === 'public_figure';
 
 const domainOf = (address: string): string => address.toLowerCase().split('@').pop() ?? '';
@@ -124,11 +138,16 @@ function wroteIt(actor: Actor): boolean {
     );
 }
 
+/** Somebody came by the number in another way than from the player: a register, a friend, a list that was sold. */
+export function cameByNumber(actorId: Id, how: string): void {
+  numbers.set((s) => void (s.given[actorId] = { at: clock.now(), where: how, told: true }));
+}
+
 /** How they come to have the player's number, or null when they do not have it. */
 export function howTheyKnowPhone(actor: Actor): string | null {
   if (!getPlayer()?.phone) return null;
   const given = numbers.get().given[actor.id];
-  if (given) return `the player gave it to you ${given.where}`;
+  if (given) return given.told ? given.where : `the player gave it to you ${given.where}`;
   if (sms.get().messages.some(({ actorId }) => actorId === actor.id)) return 'you have texted before';
   if (tryService('calls')?.spoke?.(actor.id)) return 'you have been on the phone before';
   if (activeEmployees().some(({ actorId }) => actorId === actor.id)) return 'you work together';

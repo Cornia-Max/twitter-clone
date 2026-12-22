@@ -30,8 +30,9 @@ import { carryOut, markDone, stillThere, touchables } from './orders';
 import { report } from './news';
 import { postNotice } from './post';
 import { lodge, serve } from './open';
-import { advise, rescue } from './counsel';
+import { advise, openMarket, rescue } from './counsel';
 import { caseOf, courtOf } from './state';
+import { discharge, shieldOf } from './stay';
 import { plan, planned, setDate } from './steps';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Deadline, LegalCase } from '@/contracts/law';
@@ -42,6 +43,20 @@ import type { Step } from './steps';
 /** Without Claude nobody can make up their mind. Papers that only repeat the facts are written from a form instead. */
 const PATIENCE = 3 * DAY;
 const RETRY = 5 * HOUR;
+/** How often somebody looks whether a bankruptcy still holds everything up. */
+const STAY = 15 * DAY;
+/** What nobody may do against a debtor meanwhile. */
+const HELD = new Set<Step>([
+  'letter',
+  'file',
+  'serve',
+  'plan',
+  'turn',
+  'rule',
+  'hearing',
+  'decide',
+  'collect'
+]);
 
 interface Job {
   caseId: Id;
@@ -247,7 +262,7 @@ async function rule(file: LegalCase, entryId: Id | undefined, at: Ms): Promise<v
         text: ruling.order.replace(/[#*]/g, '').slice(0, 240),
         side: other(by),
         by: at + Math.min(span, 5 * DAY),
-        touches: things.find(({ ref }) => ref === ruling.ref)?.touches
+        touches: ruling.touches
       };
       change(file.id, (d) => void d.orders.push(order), 'moved');
       setDate(file.id, {
@@ -427,7 +442,12 @@ function collect(file: LegalCase, at: Ms): void {
 const RUN: Record<Step, (file: LegalCase, job: Job, at: Ms, since: Ms) => Promise<void> | void> = {
   letter: (file, _, at, since) => letter(file, at, since),
   file: (file, _, at, since) => fileTheirs(file, at, since),
-  serve: (file, _, at) => serve(file.id, at),
+  serve: async (file, _, at) => {
+    await serve(file.id, at);
+    // Whoever is sued looks for a lawyer next, and Google should know the ones in town.
+    if (file.playerIs === 'defendant')
+      await openMarket().catch((error: unknown) => console.warn('[law] lawyers', error));
+  },
   plan: (file, _, at) => schedulingOrder(file, at),
   turn: (file, { why = 'Something has moved.' }, at) => turn(file, why, at),
   rule: (file, { entryId }, at) => rule(file, entryId, at),
@@ -457,6 +477,11 @@ function withoutThinking(file: LegalCase, step: Step, at: Ms): boolean {
 async function runStep(job: Job, at: Ms): Promise<void> {
   const file = caseOf(job.caseId);
   if (!file) return;
+  if (HELD.has(job.step)) {
+    const shield = shieldOf(file);
+    if (shield === 'discharged') return discharge(file, at);
+    if (shield) return plan(job.caseId, job.step, at + STAY, { entryId: job.entryId, why: job.why });
+  }
   const since = job.since ?? at;
   try {
     await RUN[job.step](file, job, at, since);
@@ -533,12 +558,12 @@ async function enforceOrder(file: LegalCase, d: Deadline, at: Ms): Promise<void>
     markDone(file.id, order.id, `${file[d.side].name} reported compliance.`, at);
     return maybeClose(file.id, at);
   }
-  const there = order.touches ? await stillThere(order.touches) : null;
+  const there = order.touches ? stillThere(order.touches) : null;
   if (there === false) {
     markDone(file.id, order.id, 'Done by the party.', at);
     return maybeClose(file.id, at);
   }
-  const forced = there && order.touches ? await carryOut(order.touches) : null;
+  const forced = there && order.touches ? await carryOut(file, order.touches, at) : null;
   if (forced) markDone(file.id, order.id, forced, at);
   if (there === null) {
     // Nobody can see it from outside. The other side will complain if it was not done.
@@ -576,6 +601,7 @@ export function startCourse(): Unsubscribe[] {
       const file = caseOf(caseId);
       const d = file?.deadlines.find(({ id }) => id === deadlineId);
       if (!file || !d || d.metAt || d.missedAt || file.stage === 'closed') return;
+      if (shieldOf(file) === 'stayed') return postpone(caseId, deadlineId, task.at + STAY);
       await passed(file, d, task.at);
     })
   ];

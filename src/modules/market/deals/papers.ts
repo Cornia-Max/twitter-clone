@@ -9,7 +9,7 @@ import { playerName } from '@/world/player';
 import { listings } from './listings';
 import { breakFee, requirements } from './rules';
 import { change, factsOf, getPursuit, isRunning, percent } from './state';
-import { officeOf } from './talk';
+import { nudge, officeOf } from './talk';
 import type { Pursuit } from './state';
 import type { Id, Unsubscribe } from '@/contracts/common';
 
@@ -18,22 +18,30 @@ import type { Id, Unsubscribe } from '@/contracts/common';
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     'market.paper': { id: Id; kind: 'letter' | 'contract' };
+    'market.due': { id: Id; text: string };
   }
 }
 
 const Terms = z.object({
   terms: z
-    .array(z.string())
-    .describe(
-      '0 to 6 special terms, each one plain sentence for the contract; empty when nothing special was agreed'
+    .array(
+      z.object({
+        text: z
+          .string()
+          .describe('one plain sentence that names who of the two owes what to the other, and when'),
+        dueInDays: z.number().nullable().describe('days from today until it falls due; null without a day')
+      })
     )
+    .describe('0 to 6 special terms; empty when nothing special was agreed')
 });
 
 const SYSTEM = `You are the lawyer who writes down what two sides of a company sale agreed on beyond price and dates: who stays and how long, what happens to staff, name, product or data, what the seller must fix first, what has to stay secret.
-Use only what both sides clearly said in the conversation. Never add usual clauses, never decide an open point, leave out price, percentages and deadlines.`;
+Use only what both sides clearly said in the conversation. The price at closing and the dates stand elsewhere in the document; money that comes later or under a condition is a term, with its amount and its date. In a sale money flows from the buyer to the seller: a part of the price that is held back or comes later is still the buyer's to pay. How the papers and the closing itself go is no term. Never add usual clauses, never decide an open point.`;
 
-async function specialTerms(p: Pursuit): Promise<string[]> {
-  if (p.messages.length < 3 || !brainAvailable('react')) return [];
+type Term = NonNullable<Pursuit['terms']>[number];
+
+async function specialTerms(p: Pursuit): Promise<Term[]> {
+  if (p.messages.length < 2 || !brainAvailable('react')) return [];
   try {
     const { terms } = await brain.json({
       task: 'market.terms',
@@ -45,13 +53,18 @@ async function specialTerms(p: Pursuit): Promise<string[]> {
           ({ from, text }) => `${from === 'player' ? 'Buyer' : from === 'them' ? 'Seller' : 'Event'}: ${text}`
         )
         .join('\n')
-        .slice(-9000)}\n</conversation>\nBuyer: ${playerName()}. Company: ${p.name}.`,
+        .slice(
+          -9000
+        )}\n</conversation>\nBuyer: ${playerName()}. Seller: ${sellerOf(p)}. Company: ${p.name}. Written down already: the buyer pays the seller ${usd(p.agreedCents ?? 0)} at closing. Today: ${date(clock.now())}.`,
       schema: Terms
     });
     return terms
-      .map((t) => t.trim())
-      .filter(Boolean)
-      .slice(0, 6);
+      .filter(({ text }) => text.trim())
+      .slice(0, 6)
+      .map(({ text, dueInDays }) => ({
+        text: text.trim(),
+        ...(dueInDays && dueInDays > 0 && { dueAt: clock.now() + Math.min(dueInDays, 1500) * DAY })
+      }));
   } catch (error) {
     // The document still says what binds; only the extras are missing.
     if (error instanceof BrainError) return [];
@@ -67,9 +80,9 @@ const sellerOf = (p: Pursuit): string =>
 export function letterText(p: Pursuit, terms: string[], days: number): string {
   return `# Letter of Intent
 
-**Buyer:** ${playerName()}
-**Seller:** ${sellerOf(p)}
-**Company:** ${p.name}
+**Buyer:** ${playerName()}  
+**Seller:** ${sellerOf(p)}  
+**Company:** ${p.name}  
 **Date:** ${date(clock.now())}
 
 The buyer intends to acquire ${percent(p.share)} of ${p.name} for **${usd(p.agreedCents ?? 0)}**, in cash at closing.
@@ -104,10 +117,11 @@ const conditionsText = (p: Pursuit): string => {
 
 export function contractText(p: Pursuit, terms: string[]): string {
   const price = p.agreedCents ?? 0;
+  const direct = !requirements(factsOf(p)).length;
   return `# ${p.share > 0.5 ? 'Purchase Agreement' : 'Share Purchase Agreement'}
 
-**Buyer:** ${playerName()}
-**Seller:** ${sellerOf(p)}
+**Buyer:** ${playerName()}  
+**Seller:** ${sellerOf(p)}  
 **Company:** ${p.name}
 
 ## 1. Sale
@@ -120,13 +134,11 @@ The seller sells and the buyer buys ${percent(p.share)} of ${p.name}${p.listingI
 
 ## 3. Conditions
 
-${conditionsText(p)}
-
-If an approval is refused for good, this agreement ends and neither side owes the other anything.
+${conditionsText(p)}${direct ? '' : '\n\nIf an approval is refused for good, this agreement ends and neither side owes the other anything.'}
 
 ## 4. Closing
 
-The price is due five days after the last condition is met${requirements(factsOf(p)).length ? '' : ', counted from signature'}. Ownership passes when it has arrived.
+The price is due five days after ${direct ? 'signature' : 'the last condition is met'}. Ownership passes when it has arrived.
 
 ## 5. If the buyer does not pay
 
@@ -142,7 +154,8 @@ export const EXCLUSIVE_DAYS = 45;
 async function draw(id: Id, kind: 'letter' | 'contract'): Promise<void> {
   const p = getPursuit(id);
   if (!p?.agreedCents || !isRunning(p)) return;
-  const terms = await specialTerms(p);
+  const special = await specialTerms(p);
+  const terms = special.map(({ text }) => text);
   const price = p.agreedCents;
   const office = officeOf(p);
   const small = !!p.listingId;
@@ -205,13 +218,15 @@ async function draw(id: Id, kind: 'letter' | 'contract'): Promise<void> {
     (d) => {
       d.stage = 'signing';
       d.contractId = agreement.id;
+      d.terms = special;
     },
     'Purchase agreement sent for signature'
   );
 }
 
+export const paperKey = (id: Id, kind: 'letter' | 'contract'): string => `paper:${id}:${kind}`;
 export const drawUp = (id: Id, kind: 'letter' | 'contract', after = 3 * 3_600_000): void =>
-  void schedule('market.paper', { id, kind }, { in: after, key: `paper:${id}:${kind}` });
+  void schedule('market.paper', { id, kind }, { in: after, key: paperKey(id, kind) });
 
 export function confidentiality(p: Pursuit): void {
   const office = officeOf(p);
@@ -244,4 +259,21 @@ const ndaPenalty = (p: Pursuit): number =>
 export const listingOf = (p: Pursuit | undefined) =>
   p?.listingId ? listings.get().items[p.listingId] : undefined;
 
-export const startPapers = (): Unsubscribe[] => [onTask('market.paper', ({ id, kind }) => draw(id, kind))];
+/** What the contract leaves for later comes up again on its day. */
+export function watchTerms(p: Pursuit): void {
+  p.terms?.forEach(({ text, dueAt }, i) => {
+    if (dueAt) schedule('market.due', { id: p.id, text }, { at: dueAt, key: `due:${p.id}:${i}` });
+  });
+}
+
+export const startPapers = (): Unsubscribe[] => [
+  onTask('market.paper', ({ id, kind }) => draw(id, kind)),
+  onTask('market.due', ({ id, text }) => {
+    if (getPursuit(id)?.stage !== 'owned') return;
+    nudge(
+      id,
+      `Today this from the signed purchase agreement falls due: "${text}" The company is the buyer's by now. How things stand with it you know only as far as it was said here.`,
+      { in: 2 * 3_600_000 }
+    );
+  })
+];

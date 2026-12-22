@@ -65,8 +65,11 @@ export function esbuild(): Promise<Esbuild> {
       try {
         const api = (await import(
           /* webpackIgnore: true */ /* turbopackIgnore: true */ /* @vite-ignore */ `${cdn}/esm/browser.min.js`
-        )) as Esbuild & { initialize(options: { wasmURL: string }): Promise<void> };
-        await api.initialize({ wasmURL: `${cdn}/esbuild.wasm` });
+        )) as Esbuild & { initialize(options: { wasmModule: WebAssembly.Module }): Promise<void> };
+        // A transfer that hangs must not hold up the build for good.
+        const file = await fetch(`${cdn}/esbuild.wasm`, { signal: AbortSignal.timeout(60_000) });
+        if (!file.ok) throw new Error(String(file.status));
+        await api.initialize({ wasmModule: await WebAssembly.compile(await file.arrayBuffer()) });
         return api;
       } catch (error) {
         console.warn(`[web] esbuild from ${cdn}`, error);

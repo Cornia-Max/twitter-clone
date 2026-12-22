@@ -1,5 +1,4 @@
-import { bus } from '@/kernel/bus';
-import { clock, DAY } from '@/kernel/clock';
+import { DAY } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { persona } from '@/world/personas';
 import { apiCharge, apiIntent, apiSession, apiSubscription } from './api-objects';
@@ -7,21 +6,16 @@ import { FAILURES, personaCard } from './cards';
 import { newCustomer } from './customers';
 import { emitEvent } from './events';
 import { feeOf } from './fees';
+import { offerOf } from './offers';
 import { newPayment } from './payments';
 import { addToDay, book, ledgerEntry, saleAvailableAt } from './ledger';
 import { changeMerchant, flows, getMerchant, stripe } from './state';
 import { stripeId } from './ids';
-import { cancelSubscription } from './subscriptions';
+import { sold } from './sold';
+import { periodEnd } from './subscriptions';
 import type { BillingService } from '@/contracts/billing';
 import type { Cents, Ms } from '@/contracts/common';
 import type { Customer, Method, Payment, Price, Session, SubscriptionRow } from './types';
-
-declare module '@/kernel/bus' {
-  interface WorldEvents {
-    /** Money of many customers at once. `payments` holds those that were written down one by one. */
-    'stripe.batch': { payments: Payment[]; count: number; totalCents: Cents; at: Ms };
-  }
-}
 
 /** Beyond this many in one batch, payments only count in the totals. */
 const MOST_ROWS = 300;
@@ -63,39 +57,23 @@ interface Batch {
   sessions: Session[];
 }
 
-const DAY_ROUND = (at: Ms): number => Math.floor(at / DAY);
-
-/** Subscriptions bought through the website that end exactly now: this batch is their next payment. */
-const dueNow = (price: Price, amountCents: Cents, at: Ms): SubscriptionRow[] =>
-  Object.values(flows.get().subscriptions).filter(
-    (s) =>
-      s.external &&
-      s.live &&
-      s.priceId === price.id &&
-      s.status !== 'canceled' &&
-      DAY_ROUND(s.periodEnd) === DAY_ROUND(at) &&
-      s.startedAt < at - DAY &&
-      price.amountCents === amountCents
-  );
-
-const externalPeriod = (price: Price): Ms => (price.interval === 'year' ? 365 * DAY : 30 * DAY);
-
 function buildSale(
   seed: string,
   input: { amountCents: Cents; description: string; ref: string; at: Ms },
   price: Price | undefined,
-  batch: Batch,
-  renewing?: SubscriptionRow
+  batch: Batch
 ): void {
   const merchant = getMerchant();
-  const known = renewing && flows.get().customers[renewing.customerId];
   const r = rng(seed);
-  const country = known?.country ?? r.weighted(COUNTRIES);
+  const country = r.weighted(COUNTRIES);
   const who = persona(seed);
-  const customer =
-    known ?? newCustomer(true, { name: who.name, email: who.handles.email ?? '', country }, input.at);
+  const customer = newCustomer(
+    true,
+    { name: who.name, email: who.handles.email ?? '', country, seed },
+    input.at
+  );
   const year = new Date(input.at).getFullYear();
-  const method: Method = (renewing?.methodId && flows.get().methods[renewing.methodId]) || {
+  const method: Method = {
     id: stripeId('pm_1'),
     live: true,
     card: personaCard(seed, country, year),
@@ -104,17 +82,15 @@ function buildSale(
     name: customer.name,
     email: customer.email
   };
-  if (!known) {
-    customer.methodId = method.id;
-    batch.customers.push(customer);
-    batch.methods.push(method);
-  }
+  customer.methodId = method.id;
+  batch.customers.push(customer);
+  batch.methods.push(method);
   const recurring = !!price && price.interval !== 'one_time';
   const payment = newPayment(
     {
       live: true,
       amountCents: input.amountCents,
-      description: renewing ? 'Subscription update' : recurring ? 'Subscription creation' : input.description,
+      description: recurring ? 'Subscription creation' : input.description,
       name: customer.name,
       email: customer.email,
       customerId: customer.id,
@@ -133,7 +109,7 @@ function buildSale(
     percentBps: merchant?.percentBps
   });
   batch.payments.push(payment);
-  if (renewing || !price) return;
+  if (!price) return;
   if (recurring) {
     const sub: SubscriptionRow = {
       id: stripeId('sub_1'),
@@ -144,12 +120,11 @@ function buildSale(
       status: 'active',
       startedAt: input.at,
       periodStart: input.at,
-      periodEnd: input.at + externalPeriod(price),
+      periodEnd: periodEnd(input.at, price),
       cancelAtPeriodEnd: false,
       failedAttempts: 0,
       methodId: method.id,
-      metadata: {},
-      external: input.ref.split(':').slice(0, 2).join(':')
+      metadata: {}
     };
     batch.subscriptions.push(sub);
   }
@@ -172,7 +147,7 @@ function buildSale(
   });
 }
 
-/** Cards that were turned away before the sales of a batch worked. Seen by the player, never by the website. */
+/** Cards that were turned away before the sales of a batch worked. */
 function addFailures(
   batch: Batch,
   input: { amountCents: Cents; description: string; at: Ms; ref: string }
@@ -223,25 +198,18 @@ export const collect: BillingService['collect'] = ({
 }) => {
   const merchant = getMerchant();
   if (merchant?.status !== 'active' || merchant.hold?.charges || amountCents <= 0 || count <= 0) return false;
-  if (flows.get().seenRefs.includes(ref)) return true;
+  const done = `${ref}@${at}`;
+  if (flows.get().seenRefs.includes(done)) return true;
   const each = Math.round(amountCents / count);
   const price = priceInRef(ref);
   const batch: Batch = { payments: [], customers: [], methods: [], subscriptions: [], sessions: [] };
   const rows = Math.min(count, MOST_ROWS);
-  const due = price ? dueNow(price, each, at) : [];
-  const renewing = due.slice(0, rows);
   for (let i = 0; i < rows; i++)
-    buildSale(
-      `${ref}:${i}`,
-      { amountCents: each, description, ref, at: at - (due.length ? 0 : i * 7000) },
-      price,
-      batch,
-      renewing[i]
-    );
-  const sold = batch.payments.length;
+    buildSale(`${ref}:${i}`, { amountCents: each, description, ref, at: at - i * 7000 }, price, batch);
+  const rowsPaid = batch.payments.length;
   addFailures(batch, { amountCents: each, description, at, ref });
-  const paid = batch.payments.slice(0, sold);
-  const extra = count - sold;
+  const paid = batch.payments.slice(0, rowsPaid);
+  const extra = count - rowsPaid;
   const extraFee =
     extra *
     feeOf({
@@ -259,20 +227,16 @@ export const collect: BillingService['collect'] = ({
     for (const method of batch.methods) s.methods[method.id] = method;
     for (const sub of batch.subscriptions) s.subscriptions[sub.id] = sub;
     for (const session of batch.sessions) s.sessions[session.id] = session;
-    for (const sub of renewing) {
-      const target = s.subscriptions[sub.id];
-      target.periodStart = target.periodEnd;
-      target.periodEnd = target.periodStart + externalPeriod(price!);
-      target.status = 'active';
-    }
+    if (extra && price && price.interval !== 'one_time')
+      s.crowds.push({ priceId: price.id, amountCents: each, count: extra, nextAt: periodEnd(at, price) });
     addToDay(s, at, true, {
       grossCents: amountCents,
       netCents: amountCents - fees,
       payments: count,
-      failed: batch.payments.length - sold,
-      customers: batch.customers.length + (renewing.length ? 0 : extra)
+      failed: batch.payments.length - rowsPaid,
+      customers: batch.customers.length + extra
     });
-    s.seenRefs.push(ref);
+    s.seenRefs.push(done);
   });
   book(
     [
@@ -293,7 +257,7 @@ export const collect: BillingService['collect'] = ({
             ledgerEntry({
               live: true,
               type: 'charge',
-              amountCents: amountCents - each * sold,
+              amountCents: amountCents - each * rowsPaid,
               feeCents: extraFee,
               at,
               availableAt: saleAvailableAt(at),
@@ -306,11 +270,8 @@ export const collect: BillingService['collect'] = ({
     description
   );
   changeMerchant((m) => void (m.firstPaymentAt ??= at));
-  // Whoever was due and did not pay has left.
-  for (const sub of due.slice(rows)) cancelSubscription(sub.id, 'now', 'cancellation_requested', at);
   announce(batch, paid);
-  bus.emit('billing.collected', { amountCents, payments: count, description, ref, at });
-  bus.emit('stripe.batch', { payments: paid, count, totalCents: amountCents, at });
+  sold(paid, { count, totalCents: amountCents, description, ref, at });
   return true;
 };
 
@@ -325,9 +286,38 @@ function announce(batch: Batch, paid: Payment[]): void {
     emitEvent(true, 'checkout.session.completed', apiSession(session), session.createdAt);
 }
 
-/** Website customers whose renewal never came: they left while nobody was looking. */
-export function endLapsed(now: Ms = clock.now()): void {
-  for (const sub of Object.values(flows.get().subscriptions))
-    if (sub.external && sub.status === 'active' && sub.periodEnd < now - 2 * DAY)
-      cancelSubscription(sub.id, 'now', 'cancellation_requested', sub.periodEnd);
+/** Subscribers of whom only the number is known pay again, or do not. */
+export function settleCrowds(now: Ms): void {
+  if (!flows.get().crowds.some(({ nextAt }) => nextAt <= now)) return;
+  for (const crowd of flows.get().crowds) {
+    const price = stripe.get().prices[crowd.priceId];
+    let { count, nextAt } = crowd;
+    while (nextAt <= now && count > 0 && price) {
+      const at = nextAt;
+      const months = price.interval === 'year' ? 12 : 1;
+      const stay = Math.pow(1 - offerOf(price.productId).monthlyChurn, months);
+      count = Math.round(count * stay);
+      if (count) bookCrowd(count, crowd.amountCents, price, at);
+      nextAt = periodEnd(at, price);
+    }
+    const left = price ? count : 0;
+    flows.set((s) => {
+      const target = s.crowds.find((c) => c.priceId === crowd.priceId && c.nextAt === crowd.nextAt);
+      if (target) Object.assign(target, { count: left, nextAt });
+    });
+  }
+  flows.set((s) => void (s.crowds = s.crowds.filter(({ count }) => count > 0)));
+}
+
+function bookCrowd(count: number, each: Cents, price: Price, at: Ms): void {
+  const amountCents = count * each;
+  const feeCents =
+    count * feeOf({ amountCents: each, percentBps: getMerchant()?.percentBps, product: 'billing' });
+  flows.set((s) =>
+    addToDay(s, at, true, { grossCents: amountCents, netCents: amountCents - feeCents, payments: count })
+  );
+  const name = stripe.get().products[price.productId]?.name ?? 'Subscription';
+  const description = `${count.toLocaleString('en-US')} × ${name}`;
+  const entry = { live: true, type: 'charge' as const, amountCents, feeCents, at, description };
+  book([ledgerEntry({ ...entry, availableAt: saleAvailableAt(at), sourceId: `renewals:${price.id}` })], name);
 }

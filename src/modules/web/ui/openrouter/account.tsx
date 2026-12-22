@@ -454,6 +454,7 @@ export function ActivityPage({ path, go }: Props): React.JSX.Element {
         'model',
         'provider',
         'api_key',
+        'app',
         'tokens_prompt',
         'tokens_completion',
         'cost_usd'
@@ -464,6 +465,7 @@ export function ActivityPage({ path, go }: Props): React.JSX.Element {
         g.modelId,
         g.provider,
         g.keyId ? (keys.find((k) => k.id === g.keyId)?.name ?? '') : 'Chat',
+        g.app ?? '',
         g.tokensIn,
         g.tokensOut,
         g.costUsd
@@ -547,7 +549,7 @@ export function ActivityPage({ path, go }: Props): React.JSX.Element {
                       {model ? fullName(model) : g.modelId}
                     </button>
                   </td>
-                  <td>{g.keyId ? (keys.find((k) => k.id === g.keyId)?.name ?? 'Deleted key') : 'Chat'}</td>
+                  <td>{g.app ?? (g.keyId ? 'Unknown' : 'OpenRouter: Chat')}</td>
                   <td className='text-right whitespace-nowrap tabular-nums'>
                     {count(g.tokensIn)} → {count(g.tokensOut)}
                   </td>

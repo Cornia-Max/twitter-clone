@@ -2,11 +2,12 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { clock } from '@/kernel/clock';
 import { openApp } from '@/os/api';
+import { getActor } from '@/world/actors';
 import { getAgreement, useAgreements } from '@/world/agreements';
 import { useHoldings } from '@/world/holdings';
 import { usd } from '@/world/money';
 import { shortDate, timeAgo } from '@/ui/format';
-import { levelsNow } from '../../engine/books';
+import { levelsNow, setPlatform } from '../../engine/books';
 import {
   acceptBid,
   callOffWindDown,
@@ -20,7 +21,7 @@ import {
 } from '../../engine/exit';
 import { askPerks } from '../../engine/life';
 import { takePerk } from '../../engine/perks';
-import { companyFor, edit, getFirm, holdingFor, nameOf, playersPart, runs } from '../../engine/state';
+import { companyFor, getFirm, holdingFor, nameOf, playersPart, runs } from '../../engine/state';
 import {
   Area,
   Badge,
@@ -36,7 +37,8 @@ import {
   QUIET,
   Row,
   day,
-  useConsole
+  useConsole,
+  openPapers
 } from '../kit';
 import type { Bid, Perk } from '../../engine/state';
 
@@ -111,6 +113,7 @@ function BidCard({ bid }: { bid: Bid }): React.JSX.Element {
   // Signing happens in DocuSign.
   useAgreements();
   const contract = bid.agreementId ? getAgreement(bid.agreementId) : undefined;
+  const email = bid.actorId && getActor(bid.actorId)?.handles.email;
   const part = playersPart(firm);
   const over = bid.status === 'open' && bid.until < clock.now();
   return (
@@ -130,11 +133,23 @@ function BidCard({ bid }: { bid: Bid }): React.JSX.Element {
               look='main'
               onClick={() => {
                 const agreement = acceptBid(firm.id, bid.id);
-                if (agreement) openApp('docusign', `/sign/${agreement.id}`);
+                if (agreement) openPapers(agreement);
               }}
             >
               {contract?.status === 'offered' ? 'Open the contract' : 'Accept'}
             </Button>
+            {email && (
+              <Button
+                onClick={() =>
+                  openApp(
+                    'gmail',
+                    `/compose?to=${encodeURIComponent(email)}&subject=${encodeURIComponent(`Your offer for ${firm.name}`)}`
+                  )
+                }
+              >
+                Write
+              </Button>
+            )}
             <Button onClick={() => refuseBid(firm.id, bid.id)}>Refuse</Button>
             <span className={QUIET}>stands until {shortDate(bid.until)}</span>
           </>
@@ -405,8 +420,7 @@ export function Ownership(): React.JSX.Element {
               label='Kind of product'
               value={firm.platform ?? 'none'}
               onChange={(value) =>
-                runs(firm.id) &&
-                edit(firm.id, (f) => void (f.platform = value === 'ai' || value === 'content' ? value : null))
+                runs(firm.id) && setPlatform(firm.id, value === 'ai' || value === 'content' ? value : null)
               }
               options={[
                 { value: 'none', label: 'Nothing that needs review' },
@@ -416,6 +430,8 @@ export function Ownership(): React.JSX.Element {
             />
             <p className={cn('mt-2 text-[12px]', QUIET)}>
               Turns the review queue, accounts and policy on or off.
+              {firm.business?.flat &&
+                ' How many people use a model and what that earns is not available in this world, so revenue stays at the last known figure.'}
             </p>
           </Block>
           {held ? (

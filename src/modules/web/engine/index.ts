@@ -10,6 +10,7 @@ import {
   promote,
   removeDomain,
   removeProject,
+  setEnv,
   updateProject
 } from './deploy';
 import { stageAt } from './dns';
@@ -24,11 +25,15 @@ import {
   setNameservers,
   updateDomain
 } from './domains';
+import { envFor } from './env';
+import { hiddenBehind } from './front';
 import { hostedProject, hostedProjects, proceedTo, takeDown } from './hosted/hook';
 import { mailTrouble, mailTrusted } from './hosted/mailboxes';
 import { inspect } from './probe';
 import { domainConfig, hostingFor, lookup, resolve } from './resolve';
+import { buyAt, tills } from './shopper';
 import { registrations, runtimeLogs, traffic as trafficSlice, web } from './state';
+import { shownBy } from './trial';
 import { sendVisitors, siteTotals, trafficBuckets } from './visitors';
 import type {
   DomainConfig,
@@ -50,7 +55,8 @@ export const webService: WebService = {
   lookup,
   read: async (url) => {
     const hosting = hostingFor(new URL(url).hostname);
-    return hosting ? ((await inspect(hosting.project))?.digest ?? null) : null;
+    const facts = hosting && (await inspect(hosting.project))?.facts;
+    return facts ? shownBy({ facts, trial: trafficSlice.get().byProject[hosting.project.id]?.trial }) : null;
   },
   checkDomain,
   domains: () => Object.values(web.get().domains),
@@ -61,7 +67,11 @@ export const webService: WebService = {
   setDns,
   removeDns,
   setNameservers,
-  dig: (host, type) => dig(host, type),
+  dig: (host, type) => {
+    const hidden = /^(A|AAAA|CNAME)$/.test(type) ? hiddenBehind(host.toLowerCase()) : null;
+    if (!hidden) return dig(host, type);
+    return type === 'A' ? hidden.map((value) => ({ name: host, type: 'A', value, ttl: 300 })) : [];
+  },
   proceedTo,
   mailTrouble,
   mailTrusted,
@@ -70,6 +80,8 @@ export const webService: WebService = {
   project: (id) => web.get().projects[id] ?? hostedProject(id),
   createProject,
   updateProject,
+  envOf: (id, target) => envFor(web.get().projects[id] ?? fail(id), target),
+  setEnv,
   removeProject: async (id) => (takeDown(id) ? undefined : removeProject(id)),
   deploy,
   cancelDeployment,
@@ -79,7 +91,9 @@ export const webService: WebService = {
   domainConfig: (id, domain) => domainConfig(web.get().projects[id] ?? fail(id), domain),
   traffic: trafficBuckets,
   runtimeLogs: (id) => runtimeLogs.get().byProject[id] ?? [],
-  sendVisitors
+  sendVisitors,
+  tills,
+  buyAt
 };
 
 /* ------------------------------------------------- hooks for the UI ----------------------------------------------- */
@@ -151,6 +165,7 @@ export { DeploymentView } from './view';
 export { connectDomain, pointHere } from './point';
 export { net } from './net';
 export { TLDS, cleanDomain, domainProblem, priceOf, relatedNames } from './tlds';
+export { DEFAULT_SECONDS } from './builder/duration';
 export { detectFramework } from './builder/frameworks';
 export { SourceTree } from './builder/source';
 export { web, runtimeLogs, trafficSlice };

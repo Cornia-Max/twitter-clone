@@ -7,7 +7,8 @@ import { rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { criminalLaw, lawText } from '@/world/criminal-law';
 import { usd } from '@/world/money';
-import { persona } from '@/world/personas';
+import { localName } from '@/world/local-names';
+import { fullName } from '@/world/personas';
 import { playerName } from '@/world/player';
 import { homeOf, judgeFor, lawyerActor } from './cast';
 import { citation, courtFor, courtTitle, docketNumber } from './courts';
@@ -57,7 +58,7 @@ function prosecutor(court: Court, caseId: Id): { firm: string; lawyer: string; a
   const { prosecution } = criminalLaw(court.country);
   const seat = rng(`prosecutor:${caseId}`).int(1, 3);
   const seed = `prosecutor:${court.id}:${seat}`;
-  const { name } = persona(seed);
+  const name = localName(seed, court.country)?.name ?? fullName(seed);
   const actor = lawyerActor({
     id: `prosecutor_${rng(seed)
       .int(1, 2 ** 40)
@@ -200,7 +201,8 @@ export function trialDirection(file: LegalCase, visit: Visit, so: SceneSoFar): D
             : 'Everything has been said. The judge decides NOW and says why.';
   return {
     text: `THE HEARING, exchange ${turns + 1} of about ten. ${stage} After a guilty plea there is no need for witnesses: the prosecution reads out what happened, with the player's own words; the defence says what speaks for the accused; the judge asks the accused themselves why they did it and what is different now, and does not let a rehearsed sorry pass; then the sentence. Somebody speaks in every beat; only one at a time.
-- The judge leads: gives and takes the word, stops speeches, repeats a question that was dodged ("That was not my question"), rules on every objection at once with one word and at most one reason, and does not forget an insult or an interruption (a line that breaks off with a dash was cut off by the player). Contempt after one warning costs money.
+- The judge leads: gives and takes the word, stops speeches, repeats a question that was dodged ("That was not my question"), rules on every objection at once with one word and at most one reason, and does not forget an insult or an interruption (a line that breaks off with a dash was cut off by the player). Contempt costs money, and only for shouting, insults or defying an order after a clear warning; somebody who speaks out of turn without knowing the rules is told how it goes, not fined.
+- It is the player's day in court: whoever politely wants to ask or say something gets the word at the next moment, also with a lawyer. A question to a witness is put by the judge or by counsel right away and the witness answers it. A plea that does not fit what the player says is cleared up with one question and changed on the spot, not in another week.
 - They do not know whether the accused is a man or a woman: "the accused" or the whole name, never Mr, Ms, sir or madam.
 - What counts is the record: only what was said here or stands in a paper. The player's own earlier words, on the calls and at the station, are quoted against them.
 - Nobody in the room is on the player's side out of kindness, and the judge is not against them either: doubt has to be a real one, a good point changes minds, a lie that a paper disproves makes everything worse.
@@ -286,7 +288,7 @@ export function decided(file: LegalCase, result: Result, amount: number, reasons
     kind: 'court',
     ref: file.docket,
     by: file.judge?.name ?? court.name,
-    text: `${court.name}, ${file.cause}: ${sentence}. ${reasons.replace(/\s+/g, ' ').slice(0, 260)}`,
+    text: `${court.name}, ${file.cause}: ${sentence}. ${reasons.replace(/\s+/g, ' ').match(/^.{40,300}?[.!?](?=\s|$)/)?.[0] ?? reasons.slice(0, 260)}`,
     at
   });
   if (result === 'prison') justice?.jail({ days: Math.round(amount), caseId: file.id, why: file.cause });
@@ -346,8 +348,13 @@ export function trialOutcomes(file: LegalCase, visit: Visit, contempt: Ability[]
     ...counsel,
     {
       id: 'adjourn',
-      what: 'The judge stops for today and sets another day, for a good reason only: a missing witness or paper, a lawyer who needs time. amount: days from now, 3 to 45. text: the reason.',
-      allow: ({ amount = 0 }) => (amount < 3 || amount > 45 ? 'between 3 and 45 days' : undecided(file)),
+      what: 'The judge stops for today and sets another day, only when it cannot go on at all: a witness or a paper that decides the case is missing, or a lawyer who came this minute. Not for taking instructions, that takes a minute in the room. amount: days from now, 3 to 45. text: the reason.',
+      allow: ({ amount = 0 }) =>
+        file.entries.some(({ kind, title }) => kind === 'minutes' && title.endsWith('held'))
+          ? 'it was adjourned once already and has to be decided today'
+          : amount < 3 || amount > 45
+            ? 'between 3 and 45 days'
+            : undecided(file),
       run: ({ amount = 14, text = '' }) => {
         setHearing(file.id, clock.now() + amount * DAY, clock.now(), text);
         return `The hearing in ${file.title} was adjourned.`;
@@ -358,7 +365,7 @@ export function trialOutcomes(file: LegalCase, visit: Visit, contempt: Ability[]
 }
 
 const VERDICT = `You are the judge named in the record, in a simulated world, and decide a criminal case after the hearing: by the law and the habits of that country, on what stands in the record and what was said, not on sympathy. Doubt that a careful person would have goes to the accused. A lawyer who found a real weakness has found it. For a first small matter courts are mild; for somebody with a file they are not.
-- result and amount as listed. reasons: 60 to 150 words, as a judge of that country writes them: what is established, what decided it, why this sentence.`;
+- result and amount as listed. This is no claim for money: a sum in the record is the highest fine the law allows, and is not mentioned. reasons: 60 to 150 words, as a judge of that country writes them: what is established, what decided it, why this sentence.`;
 
 /** When the hearing ended without a decision, the judge writes it. */
 export async function writeVerdict(file: LegalCase, why: string | undefined, at: Ms): Promise<void> {

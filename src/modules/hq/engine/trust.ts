@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { brain, brainAvailable } from '@/brain';
 import { oneLine } from '@/brain/quote';
+import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp, hash } from '@/kernel/rng';
@@ -198,7 +199,8 @@ export function decisionsLine(firmId: Id, days = 14): string {
   const count = (test: (c: TrustCase) => boolean): number => closed.filter(test).length;
   const hard = (c: TrustCase): boolean => /ban|limit/i.test(c.decision ?? '');
   if (!closed.length) return `Nothing was decided in ${days} days; ${waiting.length} cases wait.`;
-  return `${closed.length} cases in ${days} days: ${count((c) => c.nature === 'misuse' && hard(c))} of ${count((c) => c.nature === 'misuse')} misuse cases ended with a ban or limits, ${count((c) => c.nature !== 'misuse' && hard(c))} of ${count((c) => c.nature !== 'misuse')} harmless ones too. ${waiting.length} wait${waiting.length ? `, the oldest ${daysAgo(Math.min(...waiting.map(({ at }) => at)))}` : ''}. ${accountsIn(firmId).filter(({ status }) => status === 'banned').length} accounts are banned.`;
+  const banned = accountsIn(firmId).filter(({ status }) => status === 'banned').length;
+  return `${closed.length} ${closed.length === 1 ? 'case' : 'cases'} decided in ${days} days: ${count((c) => c.nature === 'misuse' && hard(c))} of ${count((c) => c.nature === 'misuse')} misuse cases ended with a ban or limits, ${count((c) => c.nature !== 'misuse' && hard(c))} of ${count((c) => c.nature !== 'misuse')} harmless ones too. ${waiting.length} still open${waiting.length ? `, the oldest ${daysAgo(Math.min(...waiting.map(({ at }) => at)))}` : ''}. ${banned} ${banned === 1 ? 'account is' : 'accounts are'} banned.`;
 }
 
 /* ------------------------------------------------------ decisions -------------------------------------------------- */
@@ -467,6 +469,16 @@ export async function changePolicy(firmId: Id, text: string): Promise<void> {
   const before = firm.policy[0]?.text ?? '';
   edit(firmId, (f) => void f.policy.unshift({ text: next, at: now, by: playerName() }));
   logged(firmId, playerName(), 'Changed the policy for users');
+  // Users keep the old text and compare.
+  if (firm.domain)
+    bus.emit('public.rewritten', {
+      by: firmId,
+      name: firm.name,
+      host: firm.domain,
+      before,
+      now: next,
+      at: now
+    });
   // The next cases are flagged by the new rules.
   trust.set((s) => void delete s.filledAt[firmId]);
   record({

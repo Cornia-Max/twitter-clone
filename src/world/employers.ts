@@ -8,6 +8,8 @@ export interface Employer {
   name: string;
   domain: string;
   about?: string;
+  /** One true line that says what it is, for the shelf the player reads first. */
+  line?: string;
 }
 
 /** A shelf to browse, nothing more: whatever is not on it is found by search and works the same. */
@@ -15,14 +17,14 @@ export const SHELVES: { title: string; items: Employer[] }[] = [
   {
     title: 'AI labs',
     items: [
-      { name: 'Anthropic', domain: 'anthropic.com' },
-      { name: 'OpenAI', domain: 'openai.com' },
-      { name: 'xAI', domain: 'x.ai' },
-      { name: 'Google DeepMind', domain: 'deepmind.google' },
-      { name: 'Mistral AI', domain: 'mistral.ai' },
-      { name: 'DeepSeek', domain: 'deepseek.com' },
-      { name: 'Perplexity', domain: 'perplexity.ai' },
-      { name: 'Hugging Face', domain: 'huggingface.co' }
+      { name: 'Anthropic', domain: 'anthropic.com', line: 'Makes Claude. San Francisco.' },
+      { name: 'OpenAI', domain: 'openai.com', line: 'Makes ChatGPT. San Francisco.' },
+      { name: 'xAI', domain: 'x.ai', line: 'Makes Grok. Palo Alto.' },
+      { name: 'Google DeepMind', domain: 'deepmind.google', line: 'Makes Gemini, inside Google. London.' },
+      { name: 'Mistral AI', domain: 'mistral.ai', line: 'Open models and Le Chat. Paris.' },
+      { name: 'DeepSeek', domain: 'deepseek.com', line: 'Open models at a low price. Hangzhou.' },
+      { name: 'Perplexity', domain: 'perplexity.ai', line: 'Answers with sources. San Francisco.' },
+      { name: 'Hugging Face', domain: 'huggingface.co', line: 'Where models and data are shared. New York.' }
     ]
   },
   {

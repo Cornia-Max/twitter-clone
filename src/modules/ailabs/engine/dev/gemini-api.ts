@@ -2,17 +2,17 @@ import { apiId } from '../race/names';
 import { parsed } from './anthropic-api';
 import {
   ApiProblem,
-  admit,
+  check,
   findModel,
   generate,
   header,
+  holderOf,
   isRecord,
   modelsOf,
   pipe,
   sightOf,
   tokensOf
 } from './answer';
-import { findKey } from './orgs';
 import type { SimRequest, SimResponse } from '@/contracts/web';
 import type { LabModel } from '@/contracts/race';
 import type { Question, Refusal, Reply } from './answer';
@@ -211,8 +211,7 @@ export async function geminiApi(request: SimRequest): Promise<SimResponse> {
         headers: { 'content-type': 'text/html; charset=UTF-8' },
         body: '<!DOCTYPE html><title>Error 404 (Not Found)!!1</title><p><b>404.</b> That’s an error.<p>The requested URL was not found on this server.'
       };
-    if (!secret) throw new ApiProblem({ kind: 'no_key' });
-    if (!(await findKey('google', secret))) throw new ApiProblem({ kind: 'bad_key' });
+    const { org, key } = await holderOf('google', secret);
     if (!method)
       return name
         ? reply(200, describe(findModel('google', name)))
@@ -223,7 +222,7 @@ export async function geminiApi(request: SimRequest): Promise<SimResponse> {
     if (method === 'countTokens') return reply(200, { totalTokens: tokensOf(question) });
     if (method !== 'generateContent' && method !== 'streamGenerateContent')
       return failure({ kind: 'no_model', model: `${name}:${method}` });
-    const admission = await admit('google', secret, name ?? '', question);
+    const admission = check(org, key, findModel('google', name ?? ''), question);
     const chunk = (parts: unknown[], answer?: Reply): Record<string, unknown> => ({
       candidates: [
         {

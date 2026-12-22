@@ -1,4 +1,5 @@
 import cn from 'clsx';
+import { X } from 'lucide-react';
 import { Dialog } from '@/ui/dialog';
 import { Menu } from '@/ui/menu';
 import { useApp } from './app';
@@ -123,7 +124,16 @@ export function AppDialog({
         className
       )}
     >
-      {title && <h2 className='mb-3 text-lg leading-6 font-semibold'>{title}</h2>}
+      {title && (
+        <div className='mb-3 flex items-start gap-3'>
+          <h2 className='min-w-0 flex-1 text-lg leading-6 font-semibold'>{title}</h2>
+          {props.dismissable !== false && (
+            <IconButton label='Close' className='-mt-1 -mr-2' onClick={props.onClose}>
+              <X size={19} />
+            </IconButton>
+          )}
+        </div>
+      )}
       {children}
     </Dialog>
   );

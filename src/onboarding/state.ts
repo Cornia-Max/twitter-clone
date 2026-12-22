@@ -27,6 +27,10 @@ export const setup = createSlice('setup', () => ({
   /** Somebody of their own, or whoever a board puts at the top of a company that exists. */
   role: 'self' as 'self' | 'head',
   companyId: null as Id | null,
+  /** Where they said they live, when they move to where the company is. */
+  from: null as GeoPlace | null,
+  /** They were asked whether they want to live where the company is. */
+  stays: false,
   capitalCents: 100_000_000 as Cents,
   phone: '',
   carrier: 'Mirror Mobile'

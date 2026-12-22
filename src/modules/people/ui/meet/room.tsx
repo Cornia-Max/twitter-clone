@@ -106,7 +106,7 @@ function Landing({ onOpen }: { onOpen: (code: string) => void }): React.JSX.Elem
   const next = hiring.use((s) =>
     Object.values(s.candidates)
       .flatMap((c) => c.interviews.map((i) => ({ i, c, title: s.jobs[c.jobId]?.title ?? 'Interview' })))
-      .filter(({ i }) => i.status === 'confirmed' || i.status === 'live')
+      .filter(({ i }) => !i.place && (i.status === 'confirmed' || i.status === 'live'))
       .sort((a, b) => a.i.at - b.i.at)
   );
   return (

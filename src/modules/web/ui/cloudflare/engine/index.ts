@@ -9,6 +9,7 @@ import { addZoneKeeper } from '../../../engine/point';
 import { refundAbility } from '../../shared/refunds';
 import { startHelp } from '../../shared/support';
 import { AUTO, cloudflare, REGISTRAR, SERVICE } from './state';
+import { startEdge } from './edge';
 import { ownDomain, removeRecords, saveRecord, settleZones } from './zones';
 import type { Unsubscribe } from '@/contracts/common';
 
@@ -32,7 +33,7 @@ function facts(): string {
         const live = domain
           ? nameserversAt(domain, clock.now()).join(' ')
           : 'unknown, the domain is not theirs';
-        return `Site ${s.name}: plan ${s.plan}, status ${s.status}, our nameservers ${s.nameservers.join(' ')}, nameservers at the registry now ${live}${domain?.nameserversLiveAt && domain.nameserversLiveAt > clock.now() ? ' (a change is on its way)' : ''}, SSL mode ${s.ssl}, records ${s.records.map((r) => `${r.type} ${r.name} ${r.content} ${r.proxied ? 'proxied' : 'DNS only'}`).join('; ') || 'none'}`;
+        return `Site ${s.name}: plan ${s.plan}, status ${s.status}, our nameservers ${s.nameservers.join(' ')}, nameservers at the registry now ${live}${domain?.nameserversLiveAt && domain.nameserversLiveAt > clock.now() ? ' (a change is on its way)' : ''}, SSL mode ${s.ssl}${s.underAttack ? ', Under Attack mode on' : ''}${s.rateLimit ? `, rate limiting ${s.rateLimit.requests} requests per 10 seconds on ${s.rateLimit.path}` : ''}, records ${s.records.map((r) => `${r.type} ${r.name} ${r.content} ${r.proxied ? 'proxied' : 'DNS only'}`).join('; ') || 'none'}`;
       }),
     ...Object.values(web.get().domains)
       .filter((d) => d.registrar === REGISTRAR && !d.releasedAt)
@@ -71,6 +72,7 @@ const active = (name: string): ReturnType<typeof mySites>[number] | undefined =>
 
 export const startCloudflare = (): Unsubscribe[] => [
   desk(),
+  startEdge(),
   addZoneKeeper({
     name: 'Cloudflare',
     keeps: ({ name }) => !!active(name),

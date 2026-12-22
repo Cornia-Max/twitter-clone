@@ -15,7 +15,9 @@ import { grantPowers } from '@/world/powers';
 import { ownerOf, publishPage } from '@/world/sites';
 import { sameText } from './compare';
 import { submit, withdraw } from './flow';
-import { HOUSES, locate, platforms, published, type Located } from './houses';
+import { findPublished, allPlatforms, publishedByPlayer } from '@/world/published';
+import type { Located } from '@/world/published';
+import { HOUSES } from './houses';
 import { formFor, mayAct, offerLicence, retire, sue, submitFor } from './people';
 import { allCases, isOver, move, openCaseOn, takedowns, type Copy } from './state';
 import type { Actor } from '@/contracts/actors';
@@ -47,7 +49,7 @@ export const isCopier = (actor: Actor): boolean =>
   rng(`copier:${actor.id}`).next() < 0.22 - 0.2 * actor.traits.warmth;
 
 async function copy(actor: Actor, text: string, at: Ms): Promise<string> {
-  const things = published().filter(({ shows }) => shows.length > 60);
+  const things = publishedByPlayer().filter(({ shows }) => shows.length > 60);
   const named = things.find(
     ({ url, title }) => text.includes(url) || text.toLowerCase().includes(title.toLowerCase())
   );
@@ -75,7 +77,7 @@ async function copy(actor: Actor, text: string, at: Ms): Promise<string> {
       importance: 0.25
     });
     if (!post) return '';
-    url = locate(post.id)?.url ?? `https://x.com/${actor.handles.x}/status/${post.id}`;
+    url = findPublished(post.id)?.url ?? `https://x.com/${actor.handles.x}/status/${post.id}`;
   } else {
     const slug =
       page.slug
@@ -118,7 +120,7 @@ function tip(made: Copy, text: string, at: Ms): void {
   const social = tryService('social');
   const me = social?.me();
   if (!social || !me) return;
-  const post = locate(made.url)?.platform === 'x' ? locate(made.url)?.ref : undefined;
+  const post = findPublished(made.url)?.platform === 'x' ? findPublished(made.url)?.ref : undefined;
   const who = rememberActor(persona(`tip:${made.id}`));
   social.postAs({
     actorId: who.id,
@@ -183,7 +185,7 @@ function asClaimant(actor: Actor, item: TakedownCase): Power[] {
 }
 
 function reportPlayer(actor: Actor, url: string, claim: string, at: Ms): Id | null {
-  const item = locate(url);
+  const item = findPublished(url);
   if (!item) return null;
   const sent = submit({
     platform: item.platform,
@@ -200,7 +202,7 @@ function hostile(actor: Actor): Power[] {
   const names = [actor.name, actor.handles.x && `@${actor.handles.x}`].filter(
     (n): n is string => !!n && n.length > 3
   );
-  const about = published().find(
+  const about = publishedByPlayer().find(
     ({ kind, shows, platform, ref }) =>
       (kind === 'post' || kind === 'website') &&
       names.some((name) => shows.toLowerCase().includes(name.toLowerCase())) &&
@@ -296,7 +298,7 @@ function byOthers(): Located[] {
   if (now - known.at > 60_000)
     known = {
       at: now,
-      items: platforms().flatMap((platform) =>
+      items: allPlatforms().flatMap((platform) =>
         (platform.others?.() ?? [])
           .slice(0, 150)
           .filter(({ byId }) => byId && getActor(byId)?.real === false)
@@ -356,7 +358,7 @@ const powersOf = (actor: Actor): Power[] => {
   const claim = claimsOf(actor)[0];
   const out = [...(claim ? asClaimant(actor, claim) : []), ...asCopier(actor), ...hostile(actor)];
   if (!claim && isCopier(actor) && !takedowns.get().copies.some((c) => c.byId === actor.id)) {
-    const things = published()
+    const things = publishedByPlayer()
       .filter(({ shows }) => shows.length > 60)
       .slice(0, 5);
     if (things.length)

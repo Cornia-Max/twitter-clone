@@ -87,7 +87,7 @@ export function spendingIn(month: Pick<Month, 'from' | 'to'>, owner?: 'personal'
       continue;
     if (t.category === 'transfer' || (t.category === 'loan' && t.amountCents > 0)) continue;
     if (t.amountCents > 0) {
-      if (!cards.has(t.accountId)) inCents += t.amountCents;
+      if (!cards.has(t.accountId) && t.category !== 'refund') inCents += t.amountCents;
       continue;
     }
     if (NOT_SPENDING.includes(t.category)) continue;

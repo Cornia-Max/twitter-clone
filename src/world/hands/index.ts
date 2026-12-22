@@ -16,7 +16,7 @@ export {
   strangeKeys
 } from './doors';
 export { bringNews, hands, isPlan, jobNow, jobsOf, nudge, plansOf, startJob, witnessed } from './jobs';
-export { deskOf, deskVolume } from './desk';
+export { deskOf, deskVolume, folderOf } from './desk';
 export {
   AT_COMPUTER,
   atComputer,
@@ -27,4 +27,6 @@ export {
   WHAT_HANDS_DO,
   workOf
 } from './begin';
+export { asMarkdown, parcel } from './parcel';
+export { realHome, warnOfKeys } from './foreign';
 export { startHands } from './loop';

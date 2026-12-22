@@ -17,6 +17,8 @@ export interface Invocation {
   /** Values of [dynamic] route segments. */
   params: Record<string, string>;
   timeoutMs: number;
+  /** What errors call the file. */
+  file: string;
   onLog(level: 'info' | 'warning' | 'error', text: string): void;
   onFetch(request: Partial<SimRequest> & { url: string }): Promise<SimResponse>;
 }
@@ -32,7 +34,13 @@ const nativePost = self.postMessage.bind(self);
 const MAX_LINES = 256;
 let handler, loadError, fetches = 0, logged = 0;
 const waiting = new Map();
-const show = (v) => { if (typeof v === 'string') return v; if (v instanceof Error) return v.stack || String(v); try { return typeof v === 'object' && v ? JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? String(x) : x), 2) : String(v); } catch { return String(v); } };
+const home = self.location?.href || 'none';
+/** The lines of the player's own files only. Safari leaves out what went wrong. */
+const trace = (error) => {
+  const lines = String(error.stack || '').split('\n').filter((line) => line.trim() && !line.includes(home));
+  return (lines.join('\n').includes(error.message) ? [] : [String(error)]).concat(lines).join('\n');
+};
+const show = (v) => { if (typeof v === 'string') return v; if (v instanceof Error) return trace(v); try { return typeof v === 'object' && v ? JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? String(x) : x), 2) : String(v); } catch { return String(v); } };
 for (const [name, level] of [['log', 'info'], ['info', 'info'], ['debug', 'info'], ['warn', 'warning'], ['error', 'error']])
   console[name] = (...args) => {
     if (logged > MAX_LINES) return;
@@ -84,7 +92,7 @@ for (const name of ['XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts
 
 function load(code, env) {
   const started = Date.now();
-  self.process = { env: { ...env, NODE_ENV: 'production', VERCEL: '1', VERCEL_ENV: 'production', VERCEL_REGION: 'iad1', NOW_REGION: 'iad1' }, version: 'v22.18.0', versions: { node: '22.18.0' }, platform: 'linux', arch: 'x64', argv: [], pid: 4, browser: false, cwd: () => '/var/task', uptime: () => (Date.now() - started) / 1000, hrtime: Object.assign(() => [0, 0], { bigint: () => 0n }), memoryUsage: () => ({ rss: 9e7, heapUsed: 4e7, heapTotal: 6e7 }), nextTick: (f, ...a) => queueMicrotask(() => f(...a)), on() {}, once() {}, off() {}, emit() {}, exit(code) { throw new Error('Process exited with ' + code); }, stdout: { write: (t) => console.log(String(t).replace(/\n$/, '')) }, stderr: { write: (t) => console.error(String(t).replace(/\n$/, '')) } };
+  self.process = { env: { ...env, NODE_ENV: 'production', VERCEL: '1', VERCEL_REGION: 'iad1', NOW_REGION: 'iad1' }, version: 'v22.18.0', versions: { node: '22.18.0' }, platform: 'linux', arch: 'x64', argv: [], pid: 4, browser: false, cwd: () => '/var/task', uptime: () => (Date.now() - started) / 1000, hrtime: Object.assign(() => [0, 0], { bigint: () => 0n }), memoryUsage: () => ({ rss: 9e7, heapUsed: 4e7, heapTotal: 6e7 }), nextTick: (f, ...a) => queueMicrotask(() => f(...a)), on() {}, once() {}, off() {}, emit() {}, exit(code) { throw new Error('Process exited with ' + code); }, stdout: { write: (t) => console.log(String(t).replace(/\n$/, '')) }, stderr: { write: (t) => console.error(String(t).replace(/\n$/, '')) } };
   self.global = self;
   self.setImmediate ??= (f, ...a) => setTimeout(f, 0, ...a);
   if (!self.Buffer) {
@@ -197,10 +205,11 @@ async function run(id, req, params) {
 
 self.onmessage = async ({ data }) => {
   if (data.type === 'load') return load(data.code, data.env);
+  if (data.type === 'ping') return nativePost({ type: 'pong', id: data.id });
   if (data.type === 'invoke') {
     logged = 0;
     try { await run(data.id, data.request, data.params); }
-    catch (error) { if (error?.statusCode === 400) nativePost({ id: data.id, type: 'done', response: { status: 400, headers: { 'content-type': 'text/plain' }, body: error.message } }); else nativePost({ id: data.id, type: 'crash', message: error?.stack || String(error) }); }
+    catch (error) { if (error?.statusCode === 400) nativePost({ id: data.id, type: 'done', response: { status: 400, headers: { 'content-type': 'text/plain' }, body: error.message } }); else nativePost({ id: data.id, type: 'crash', message: error instanceof Error ? trace(error) : String(error) }); }
     return;
   }
   const call = waiting.get(data.id);
@@ -240,6 +249,8 @@ interface Instance {
 
 const instances = new Map<string, Instance>();
 const WARM_MS = 5 * 60_000;
+/** A function that gives no sign for so long hangs in a loop: it would burn the player's battery until its limit. */
+const SIGN_MS = 20_000;
 let host: Promise<Window> | undefined;
 let nextCall = 1;
 
@@ -278,7 +289,10 @@ function receive(key: string, message: Message): void {
   const instance = instances.get(key);
   if (!instance) return;
   if (message.type === 'log')
-    instance.busy.onLog(message.level as 'info' | 'warning' | 'error', String(message.text));
+    instance.busy.onLog(
+      message.level as 'info' | 'warning' | 'error',
+      named(String(message.text), instance.busy.file)
+    );
   else if (message.type === 'fetch') void relayFetch(instance, message.id!, message.request as SimRequest);
   else instance.calls.get(message.id!)?.(message);
 }
@@ -296,6 +310,9 @@ async function relayFetch(instance: Instance, id: number, request: SimRequest): 
     await post(instance.key, { type: 'fetchFailed', id, code: code ?? 'ECONNRESET', message });
   }
 }
+
+/** Errors name the file the way the host does, not the place this machine keeps the code in. */
+const named = (text: string, file: string): string => text.replace(/blob:[\w:/.-]*?[\da-f-]{36}/g, file);
 
 export async function invoke(call: Invocation): Promise<InvocationResult> {
   const now = clock.now();
@@ -319,23 +336,34 @@ export async function invoke(call: Invocation): Promise<InvocationResult> {
     let ended = false;
     let streaming: SimResponse | undefined;
     const finish = (result: InvocationResult): void => {
-      clearTimeout(timer);
+      stop();
       calls.delete(id);
       resolve(result);
     };
-    const timer = setTimeout(() => {
+    const giveUp = (): void => {
       void stopInstance(call.instance);
       ended = true;
       wake?.();
       finish({ kind: 'timeout' });
-    }, call.timeoutMs);
+    };
+    let missed = 0;
+    const timer = setTimeout(giveUp, call.timeoutMs);
+    const pulse = setInterval(() => {
+      if (missed++ > 2) return giveUp();
+      void post(call.instance, { type: 'ping', id });
+    }, SIGN_MS);
+    const stop = (): void => {
+      clearTimeout(timer);
+      clearInterval(pulse);
+    };
     calls.set(id, (message) => {
-      if (message.type === 'done')
+      if (message.type === 'pong') missed = 0;
+      else if (message.type === 'done')
         finish({ kind: 'response', response: message.response as SimResponse, cold });
       else if (message.type === 'crash') {
         ended = true;
         wake?.();
-        finish({ kind: 'crash', message: String(message.message) });
+        finish({ kind: 'crash', message: named(String(message.message), call.file) });
       } else if (message.type === 'head') {
         const all: string[] = [];
         streaming = {
@@ -361,7 +389,7 @@ export async function invoke(call: Invocation): Promise<InvocationResult> {
         wake?.();
       } else if (message.type === 'end') {
         ended = true;
-        clearTimeout(timer);
+        stop();
         calls.delete(id);
         wake?.();
       }

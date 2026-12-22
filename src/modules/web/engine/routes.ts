@@ -2,6 +2,8 @@ import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { hash, rng } from '@/kernel/rng';
 import { vfs } from '@/kernel/vfs';
+import { systemEnv } from './env';
+import { DEFAULT_SECONDS } from './builder/duration';
 import { MANIFEST } from './builder/output';
 import { mimeOf, readBody } from './files';
 import { logRuntime } from './logs';
@@ -98,24 +100,21 @@ async function callFunction(
   deployment: Deployment,
   fn: Manifest['functions'][number],
   params: Record<string, string>,
-  request: SimRequest,
-  manifest: Manifest
+  request: SimRequest
 ): Promise<SimResponse> {
   const url = new URL(request.url);
   const started = clock.now();
+  const token = newId('call');
+  const log = request.quiet ? () => {} : logRuntime;
   const base = {
     deploymentId: deployment.id,
+    requestId: token,
     method: request.method,
     path: url.pathname,
     source: 'function' as const
   };
   const code = await vfs.readText(deployment.volume, fn.file);
-  const limits = manifest.config.functions ?? {};
-  const maxDuration = Object.entries(limits).find(([glob]) =>
-    new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*+/g, '.*')}$`).test(
-      `${fn.route.slice(1)}.js`
-    )
-  )?.[1].maxDuration;
+  const seconds = fn.maxDuration ?? DEFAULT_SECONDS;
   const headers: Record<string, string> = {
     host: url.host,
     'x-forwarded-host': url.host,
@@ -127,35 +126,35 @@ async function callFunction(
   // A function that keeps calling itself would never end on this machine; hosts cut such loops off as well.
   const loop = request.origin === 'function' && inFlight.size > 12;
   if (loop) return notFound('INFINITE_LOOP_DETECTED', 508);
-  const token = newId('call');
   inFlight.add(token);
   const result = await invoke({
-    instance: `${deployment.id}:${fn.route}`,
+    instance: `${deployment.id}:${deployment.target}:${fn.route}`,
     code,
-    env: web.get().deployedEnv[deployment.id] ?? {},
+    file: `/var/task${fn.route}.js`,
+    env: { ...web.get().deployedEnv[deployment.id], ...systemEnv(project, deployment) },
     request: { ...request, headers },
     params,
-    timeoutMs: Math.min(60, Math.max(1, maxDuration ?? 15)) * 1000,
-    onLog: (level, message) => logRuntime(project.id, { ...base, level, message }),
-    onFetch: (inner) => fetchFrom({ ...inner, origin: 'function' })
+    timeoutMs: seconds * 1000,
+    onLog: (level, message) => log(project.id, { ...base, level, message }),
+    onFetch: (inner) => fetchFrom({ ...inner, origin: 'function', quiet: request.quiet })
   }).finally(() => inFlight.delete(token));
   const durationMs = clock.now() - started;
   if (result.kind === 'timeout') {
-    logRuntime(project.id, {
+    log(project.id, {
       ...base,
       level: 'error',
       status: 504,
-      durationMs,
-      message: `Vercel Runtime Timeout Error: Task timed out after ${Math.round(durationMs / 1000)} seconds`
+      durationMs: seconds * 1000,
+      message: `Vercel Runtime Timeout Error: Task timed out after ${seconds} seconds`
     });
     return notFound('FUNCTION_INVOCATION_TIMEOUT', 504);
   }
   if (result.kind === 'crash') {
-    logRuntime(project.id, { ...base, level: 'error', status: 500, durationMs, message: result.message });
+    log(project.id, { ...base, level: 'error', status: 500, durationMs, message: result.message });
     return notFound('FUNCTION_INVOCATION_FAILED', 500);
   }
   const { response } = result;
-  logRuntime(project.id, {
+  log(project.id, {
     ...base,
     level: response.status >= 500 ? 'error' : response.status >= 400 ? 'warning' : 'info',
     status: response.status,
@@ -219,7 +218,7 @@ export async function serve(
       .map((entry) => ({ entry, params: matchPattern(filePattern(entry.route), target) }))
       .filter(({ params }) => params)
       .sort((a, b) => Number(a.entry.route.includes('[')) - Number(b.entry.route.includes('[')))[0];
-    if (fn) return callFunction(project, deployment, fn.entry, fn.params!, request, manifest);
+    if (fn) return callFunction(project, deployment, fn.entry, fn.params!, request);
     const file = await findFile(volume, target, { cleanUrls: config.cleanUrls || next });
     if (file)
       return request.method === 'GET' || request.method === 'HEAD'

@@ -10,7 +10,7 @@ import { getActor } from '@/world/actors';
 import { endAgreement, offerAgreement } from '@/world/agreements';
 import { notify } from '@/world/comms';
 import { currentCompany } from '@/world/company';
-import { actorAtDesk } from '@/world/desks';
+import { actorAtDesk, actorOfDomain } from '@/world/desks';
 import { refund, usd } from '@/world/money';
 import { SERVICE } from './account';
 import type { Ability } from '@/contracts/actors';
@@ -50,6 +50,8 @@ export interface ClusterReservation {
   paidMonths: number;
   endReason?: string;
   depositPaid?: boolean;
+  /** Signed before and still without its deposit: it falls away when this one is signed. */
+  replaces?: Id;
 }
 
 export const reservations = createSlice('spheron_reservations', () => ({
@@ -63,7 +65,14 @@ const HOURS = MONTH / HOUR;
 /** Switched off a week after an invoice was due, and gone a week later. */
 const PATIENCE = 7 * DAY;
 
-export const spheronActor = (): Id | undefined => actorAtDesk('support@spheron.ai')?.id;
+/** Older worlds know Spheron twice, by its console and by its website. The console shows what was settled last. */
+export function spheronActor(): Id | undefined {
+  const desk = actorAtDesk('support@spheron.ai')?.id;
+  const [last] = [desk, actorOfDomain('spheron.network')?.id]
+    .flatMap((id) => (id && fileOf(id)) || [])
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  return last?.actorId ?? desk;
+}
 export const monthly = ({
   hourlyCents,
   gpuCount
@@ -157,6 +166,7 @@ async function sendContract(terms: Terms, hourlyCents: number): Promise<string> 
   const count = terms.gpuCount.toLocaleString('en-US');
   const fee = monthly({ hourlyCents, gpuCount: terms.gpuCount });
   const old = byStart(reservations.get().items).find(({ status }) => status === 'contract');
+  const waiting = byStart(reservations.get().items).find(({ status }) => status === 'deposit');
   const agreement = offerAgreement({
     kind: 'service',
     title: `Spheron reserved cluster: ${count}x ${gpuName}`,
@@ -165,7 +175,7 @@ async function sendContract(terms: Terms, hourlyCents: number): Promise<string> 
     counterpartyEmail: 'support@spheron.ai',
     companyId: currentCompany()?.id,
     owner: SERVICE,
-    previousId: old?.agreementId,
+    previousId: old?.agreementId ?? waiting?.agreementId,
     expiresAt: Math.min(clock.now() + 14 * DAY, Math.max(terms.startsAt, clock.now() + DAY)),
     penaltyCents: fee,
     text: [
@@ -203,7 +213,8 @@ async function sendContract(terms: Terms, hourlyCents: number): Promise<string> 
       hourlyCents,
       endsAt,
       status: 'contract',
-      paidMonths: 0
+      paidMonths: 0,
+      replaces: waiting?.id
     };
   });
   return `A contract for ${count}x ${gpuName} from ${date(terms.startsAt)} at ${usd(Math.round(hourlyCents))} per GPU and hour was sent through DocuSign${terms.depositCents ? `, deposit ${usd(terms.depositCents)}` : ''}.`;
@@ -219,7 +230,7 @@ export function reservationChanges(): Ability[] {
   return [
     {
       id: 'send_reservation_contract',
-      what: `send the contract for a reserved cluster to the player through DocuSign. The one way to reserve many GPUs: signature, deposit invoice, capacity held and handover on the start date follow from it by themselves, so issue no invoice and book nothing for it. Only when their business is approved, before or with this very decision, and they named GPU, number, start and term. amount: US dollars per GPU and hour (15% to 40% below the list price for a big long order; never below half of it). text: exactly like "1024x h100-sxm, start 2027-01-12, 12 months, deposit $1200000, notice 30 days". The deposit is usually up to one month of the price for a young company. List prices per GPU and hour: ${prices || 'not available'}. For another GPU name a price you can stand for. Today is ${new Date(clock.now()).toISOString().slice(0, 10)}.`,
+      what: `send the contract for a reserved cluster to the player through DocuSign. The one way to reserve many GPUs: signature, deposit invoice, capacity held and handover on the start date follow from it by themselves, so issue no invoice and book nothing for it. Only when their business is approved, before or with this very decision, and they named GPU, number, start and term. amount: US dollars per GPU and hour (15% to 40% below the list price for a big long order; never below half of it). text: exactly like "1024x h100-sxm, start 2027-01-12, 12 months, deposit $1200000, notice 30 days". A new contract takes the place of one that still waits for its signature or deposit. The deposit is usually up to one month of the price for a young company. List prices per GPU and hour: ${prices || 'not available'}. For another GPU name a price you can stand for. Today is ${new Date(clock.now()).toISOString().slice(0, 10)}.`,
       allow: ({ amount = 0, text = '' }) => {
         const terms = readReservation(text);
         if (typeof terms === 'string') return terms;
@@ -228,9 +239,14 @@ export function reservationChanges(): Ability[] {
         const list = listPrice(terms.skuId);
         if (list && amount * 100 < list * 0.45)
           return `that is below cost: the list price is $${(list / 100).toFixed(2)} per GPU and hour`;
-        return byStart(reservations.get().items).some(({ status }) => status === 'deposit')
-          ? 'a contract is signed already and waits for its deposit'
-          : true;
+        const twin = byStart(reservations.get().items).find(
+          (r) =>
+            r.status === 'deposit' &&
+            r.skuId === terms.skuId &&
+            r.gpuCount === terms.gpuCount &&
+            r.months === terms.months
+        );
+        return twin ? 'this very contract is signed already and waits for its deposit' : true;
       },
       run: async ({ amount = 0, text = '' }) => {
         const terms = readReservation(text);
@@ -259,6 +275,13 @@ const get = (id: Id): ClusterReservation | undefined => reservations.get().items
 function signed(r: ClusterReservation): void {
   const actorId = spheronActor()!;
   openFile(actorId, `${r.gpuCount.toLocaleString('en-US')}x ${r.gpuName}`);
+  if (r.replaces && get(r.replaces)?.status === 'deposit') {
+    const ref = `reservation:${r.replaces}:deposit`;
+    change(r.replaces, { status: 'ended', endReason: 'replaced by a new agreement', endsAt: clock.now() });
+    changeFile(actorId, (file) => {
+      for (const one of file.invoices) if (one.ref === ref && one.status === 'open') one.status = 'cancelled';
+    });
+  }
   if (!r.depositCents) return hold(r);
   change(r.id, { status: 'deposit' });
   issueInvoice(actorId, {

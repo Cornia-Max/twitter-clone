@@ -3,6 +3,7 @@ import cn from 'clsx';
 import { BellRing, ChartPie, ChevronDown, ChevronUp, Gauge, Scale, TrendingDown, Wallet } from 'lucide-react';
 import { openUrl } from '@/os/api';
 import { BarChart, Donut, LineChart } from '@/ui/charts';
+import { plural } from '@/ui/format';
 import { useNow } from '@/kernel/clock';
 import { inHomeTime } from '@/world/brief';
 import { useCompany } from '@/world/company';
@@ -393,7 +394,7 @@ export function CreditJourney(): React.JSX.Element {
   const [tab, setTab] = useState<'credit' | 'alerts'>('credit');
   const [open, setOpen] = useState<string>();
   const { score, factors } = rateFile(fileOf(now), now);
-  const before = scores.at(-1);
+  const before = scores.findLast((s) => midDate(s.at) !== midDate(now));
   const history = [...scores.slice(-12).map((s) => ({ x: s.at, y: s.score })), { x: now, y: score }];
   return (
     <Screen title='Credit Journey'>
@@ -411,7 +412,7 @@ export function CreditJourney(): React.JSX.Element {
             <Dial score={score} />
             <p className='pt-1 text-center text-[13px] text-[#5c5f61]'>
               {before && before.score !== score
-                ? `${Math.abs(score - before.score)} points ${score > before.score ? 'up' : 'down'} since ${midDate(before.at)}`
+                ? `${plural(Math.abs(score - before.score), 'point')} ${score > before.score ? 'up' : 'down'} since ${midDate(before.at)}`
                 : `As of ${midDate(now)}`}
             </p>
           </div>

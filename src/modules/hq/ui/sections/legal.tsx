@@ -1,13 +1,13 @@
 import cn from 'clsx';
 import { tryService } from '@/kernel/services';
 import { clock } from '@/kernel/clock';
-import { openApp, openUrl } from '@/os/api';
+import { openUrl } from '@/os/api';
 import { useAgreements } from '@/world/agreements';
 import { usd } from '@/world/money';
 import { fullDate, shortDate } from '@/ui/format';
 import { getActor } from '@/world/actors';
-import { whoLeads } from '../../engine/state';
-import { Badge, Block, Button, Empty, Page, QUIET, Row, useConsole } from '../kit';
+import { holdingFor, whoLeads } from '../../engine/state';
+import { Badge, Block, Button, Empty, openPapers, Page, QUIET, Row, useConsole } from '../kit';
 
 export function Legal(): React.JSX.Element {
   const { firm, go } = useConsole();
@@ -18,10 +18,12 @@ export function Legal(): React.JSX.Element {
       c.defendant.actorId === firm.id ||
       `${c.title} ${c.facts}`.includes(firm.name)
   );
+  const holding = holdingFor(firm);
   const contracts = useAgreements().filter(
     (a) =>
       a.counterpartyId === firm.id ||
       a.companyId === firm.id ||
+      a.id === holding?.agreementId ||
       (a.owner === 'hq' && a.ref?.startsWith(firm.id))
   );
   const counsel = whoLeads(firm, /legal|counsel|law|complian/i);
@@ -71,7 +73,7 @@ export function Legal(): React.JSX.Element {
         </Block>
         <Block title='Contracts' flush>
           {contracts.map((a) => (
-            <Row key={a.id} onClick={() => openApp('docusign', `/sign/${a.id}`)}>
+            <Row key={a.id} onClick={() => openPapers(a)}>
               <span className='min-w-0 flex-1'>
                 <span className='block truncate font-medium'>{a.title}</span>
                 <span className={cn('block truncate text-[12px]', QUIET)}>

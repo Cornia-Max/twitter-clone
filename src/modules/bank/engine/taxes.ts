@@ -13,7 +13,7 @@ import { isStayed } from './bankruptcy/state';
 import { earliest } from './clockwork';
 import { longDate } from './notice';
 import { bank } from './state';
-import { corporateTax, latePenalty, personalTax } from './tax-math';
+import { corporateTax, latePenalty, lossUsed, personalTax } from './tax-math';
 import type { Due } from './clockwork';
 import type { Cents, Ms } from '@/contracts/common';
 import type { ChargeResult, TxnCategory } from '@/contracts/money';
@@ -103,8 +103,10 @@ export function quarters(year: number, entity: TaxEntity): Quarter[] {
   }));
 }
 
-export const computeTax = (entity: TaxEntity, books: TaxBooks): TaxResult =>
-  (entity === 'corporation' ? corporateTax : personalTax)(books.incomeCents - books.deductionsCents);
+export function computeTax(entity: TaxEntity, books: TaxBooks, carried: Cents = 0): TaxResult {
+  const profit = books.incomeCents - books.deductionsCents;
+  return entity === 'corporation' ? corporateTax(profit, carried) : personalTax(profit);
+}
 
 export const paidFor = (entity: TaxEntity, year: number): Cents =>
   bank
@@ -113,6 +115,20 @@ export const paidFor = (entity: TaxEntity, year: number): Cents =>
     .reduce((s, p) => s + p.amountCents, 0);
 export const returnOf = (entity: TaxEntity, year: number): TaxReturn | undefined =>
   bank.get().taxReturns.find((r) => r.entity === entity && r.year === year);
+
+/** What a corporation lost in the years before and has not set against a profit yet. */
+function lossesBefore(entity: TaxEntity, year: number): Cents {
+  if (entity !== 'corporation') return 0;
+  const first = Math.min(year, ...bank.get().taxReturns.map((r) => r.year), dayOf(firstTxnAt()).year);
+  let carried = 0;
+  for (let y = first; y < year; y++) {
+    const books = returnOf(entity, y) ?? taxBooks(entity, yearStart(y), yearStart(y + 1));
+    const profit = books.incomeCents - books.deductionsCents;
+    carried = profit < 0 ? carried - profit : carried - lossUsed(carried, profit);
+  }
+  return carried;
+}
+const firstTxnAt = (): Ms => money.get().txns.reduce((at, t) => Math.min(at, t.at), clock.now());
 
 export interface TaxPosition {
   entity: TaxEntity;
@@ -127,7 +143,7 @@ export interface TaxPosition {
 }
 export function taxPosition(entity: TaxEntity, year: number, now: Ms = clock.now()): TaxPosition {
   const books = taxBooks(entity, yearStart(year), Math.min(now + 1, yearStart(year + 1)));
-  const result = computeTax(entity, books);
+  const result = computeTax(entity, books, lossesBefore(entity, year));
   const filed = returnOf(entity, year);
   const paidCents = paidFor(entity, year);
   const penaltyCents = bank.get().taxYears[`${entity}:${year}`]?.penaltyCents ?? 0;
@@ -154,7 +170,7 @@ export function estimateDue(
   const quarter = all.find((q) => q.dueAt >= now);
   if (!quarter) return null;
   const share = quarter.number / 4;
-  const soFar = computeTax(entity, taxBooks(entity, yearStart(year), Math.min(now, quarter.to)));
+  const carried = lossesBefore(entity, year);
   const elapsed = Math.max(
     0.05,
     (Math.min(now, quarter.to) - yearStart(year)) / (yearStart(year + 1) - yearStart(year))
@@ -163,11 +179,12 @@ export function estimateDue(
   const books = taxBooks(entity, yearStart(year), Math.min(now, quarter.to));
   const whole =
     now >= yearStart(year + 1)
-      ? soFar
-      : computeTax(entity, {
-          incomeCents: books.incomeCents / elapsed,
-          deductionsCents: books.deductionsCents / elapsed
-        });
+      ? computeTax(entity, books, carried)
+      : computeTax(
+          entity,
+          { incomeCents: books.incomeCents / elapsed, deductionsCents: books.deductionsCents / elapsed },
+          carried
+        );
   return { quarter, cents: Math.max(0, Math.round(whole.totalCents * share) - paidFor(entity, year)) };
 }
 
@@ -187,7 +204,7 @@ export function fileReturn(entity: TaxEntity, year: number): TaxReturn | null {
   const paid = paidFor(entity, year);
   letter(
     `Your ${year} return was accepted`,
-    `We accepted the ${year} ${entity === 'corporation' ? 'Form 1120' : 'Form 1040'} of ${entityName(entity)}.\n\nTotal tax: ${usd(filing.taxCents)}\nPayments: ${usd(paid)}\n${paid > filing.taxCents ? `Refund: ${usd(paid - filing.taxCents)}, by direct deposit within 21 days` : `Amount you owe: ${usd(filing.taxCents - paid)}`}`,
+    `We accepted the ${year} ${entity === 'corporation' ? 'Form 1120' : 'Form 1040'} of ${entityName(entity).replace(/\.$/, '')}.\n\nTotal tax: ${usd(filing.taxCents)}\nPayments: ${usd(paid)}\n${paid > filing.taxCents ? `Refund: ${usd(paid - filing.taxCents)}, by direct deposit within 21 days` : `Amount you owe: ${usd(filing.taxCents - paid)}`}`,
     filing.filedAt
   );
   record({

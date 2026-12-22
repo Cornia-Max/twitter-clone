@@ -33,6 +33,8 @@ export interface CallsService {
   busy?(): boolean;
   /** What was said on the phone with them lately, for a prompt; '' when nothing was. */
   spoke?(actorId: Id): string;
+  /** They rang lately and did not reach the player: what they wanted, for a prompt; '' otherwise. */
+  tried?(actorId: Id): string;
   /** Whether the two have been on the phone since then, whoever rang. */
   talkedSince?(actorId: Id, since: Ms): boolean;
   /** Dials a number as if the player had, and opens the call. Returns why not, when the phone refuses. */

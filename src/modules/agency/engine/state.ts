@@ -8,6 +8,8 @@ export interface Stir {
   about: string[];
   /** When they come round to thinking about it. */
   noticeAt: Ms;
+  /** The headline it was. */
+  because?: Id;
 }
 
 /** How one party stands with another, the player left out. Learned from what they did to each other. */
@@ -106,6 +108,8 @@ export interface LoggedDeed {
   amount?: number;
   text?: string;
   because: string;
+  /** The headline that made them do it. */
+  cause?: Id;
   at: Ms;
   status: DeedStatus;
   outcome?: string;

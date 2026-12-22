@@ -87,7 +87,7 @@ group(
   () => import('./net'),
   'curl wget ping dig nslookup host=hostCommand traceroute nc nc.openbsd=nc ping4=ping ping6=ping'
 );
-group(() => import('./ssh'), 'ssh ssh-copy-id=sshCopyId');
+group(() => import('./ssh'), 'ssh ssh-copy-id=sshCopyId sshpass');
 group(() => import('./openssh/keygen'), 'ssh-keygen=sshKeygen ssh-keyscan=sshKeyscan');
 group(() => import('./openssh/agent'), 'ssh-agent=sshAgent ssh-add=sshAdd');
 group(() => import('./openssh/copy'), 'scp sftp rsync');

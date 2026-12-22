@@ -3,7 +3,7 @@ import { mimeOf } from '@/ui/mime';
 import { parseVfsUrl } from '@/ui/media-url';
 import { cleanSvg } from '@/ui/safe-svg';
 import { vfs } from '@/kernel/vfs';
-import { backdrop, bounds, inOneColour, median, rgbOf, tone, withoutBackdrop } from './pixels';
+import { backdrop, bounds, inkOn, inOneColour, median, rgbOf, tone, withoutBackdrop } from './pixels';
 import type { PageView } from './dom';
 import type { PictureJob } from './plan';
 import type { Pixels, Rgb } from './pixels';
@@ -396,7 +396,10 @@ export async function makePictures(
 ): Promise<void> {
   for (const job of jobs) {
     const given = job.image === null ? undefined : images.get(job.image);
-    const made = await (job.kind === 'cover' ? cover : logo)(job, given, view, job.look ?? look);
+    // The part of the page it goes on may be black while the page is white, or the other way round.
+    const background = view.ground(job.target);
+    const there = job.look ?? { ...look, background, text: inkOn(background, look.text) };
+    const made = await (job.kind === 'cover' ? cover : logo)(job, given, view, there);
     if (made) job.put(made.url, made.size, made.alt);
   }
 }

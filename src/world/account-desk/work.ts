@@ -9,9 +9,11 @@ import { inHomeTime, worldBrief } from '../brief';
 import { currentCompany } from '../company';
 import { customerDesk } from '../desks';
 import { recall } from '../journal';
+import { knownBy } from '../lookup';
 import { lastCall, ringPowers } from '../ringing';
 import { usd } from '../money';
 import { hurried } from '../pace';
+import { TOGETHER } from '../partners';
 import { wishForCall } from '../phone-number';
 import { getPlayer, playerName } from '../player';
 import { areaAddress } from './address';
@@ -245,6 +247,7 @@ export async function decide(matter: Matter, occasion: Occasion, lane: Lane): Pr
   const { actor, product, account, possible } = matter;
   const { transcript = [], situation, happened, letter } = occasion;
   const file = fileOf(actor.id);
+  const asked = transcript.findLast(({ from }) => from === 'player');
   const said = transcript
     .filter(({ from }) => from === 'player')
     .map(({ text }) => text)
@@ -275,13 +278,20 @@ export async function decide(matter: Matter, occasion: Occasion, lane: Lane): Pr
     }\n</remembered>`,
     lastCall(actor.id) && `<last_phone_call>\n${lastCall(actor.id)}\n</last_phone_call>`,
     situation && `<situation>\n${situation.slice(0, 5000)}\n</situation>`,
+    // Looked up before this began: whoever sells something knows its price and its name of today.
+    knownBy(actor.id, said.slice(-3000)),
     transcript.length > 0 && `<conversation>\n${talkOf(actor, transcript)}\n</conversation>`,
     happened && `<happened>\n${quoted(happened)}\n</happened>`,
     possible.length > 0 &&
       `<possible>\n${possible.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</possible>`,
     !file?.contact && `On duty at this desk, if nobody has signed yet: ${rng(actor.id).pick(ON_DUTY)}.`,
     possible.some(({ id }) => id === 'ring_player') &&
-      wishForCall(transcript.findLast(({ from }) => from === 'player')?.text),
+      wishForCall(asked?.text, asked && { actorId: actor.id, at: asked.at }),
+    // Who asks for machines and proposes a partnership in one mail hears something about both.
+    !happened &&
+      !!asked &&
+      TOGETHER.test(asked.text) &&
+      'Their message also speaks of working together. That is agreed in a contract of its own and never here: tell says in one plain sentence what your organisation makes of it, and that they should write about it in a mail of its own.',
     file?.listedAt && 'The list is final: ask stays empty.',
     file &&
       complete(file) &&

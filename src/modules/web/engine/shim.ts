@@ -20,12 +20,23 @@ export interface ShimConfig {
   probe?: boolean;
   /** With `probe`: fill in the first form that asks for an email address, and submit it. */
   form?: VisitorForm;
+  /** With `probe`: type this into the thing the page is for, and press its button. */
+  trial?: string;
+  /** With `probe`: somebody who came to buy presses the button for it. */
+  shopper?: Shopper;
 }
 
 export interface VisitorForm {
   name: string;
   email: string;
   message: string;
+}
+
+export interface Shopper extends VisitorForm {
+  /** Which of the page's offers, from the top. */
+  nth: number;
+  /** A card for a form on the page itself, as Stripe's own field would hand it over. */
+  card?: string;
 }
 
 const SHIM = String.raw`(() => {
@@ -40,8 +51,8 @@ const fmt = (args) => { args = [...args]; if (typeof args[0] === 'string' && /%[
 const second = { at: 0, lines: 0 };
 const line = (level, text) => { const at = performance.now(); if (at - second.at > 1000) { second.at = at; second.lines = 0; } if (++second.lines <= 200) post('log', { level, text: text() }); };
 for (const [name, level] of [['log', 'info'], ['info', 'info'], ['debug', 'info'], ['warn', 'warning'], ['error', 'error']]) { const own = console[name].bind(console); console[name] = (...a) => { line(level, () => fmt(a)); if (name !== 'error' && name !== 'warn') own(...a); }; }
-// Lines of this script in front of the page's own.
-const extra = document.currentScript.textContent.split('\n').length - 1;
+// Lines of this script, and of one before it, in front of the page's own.
+const extra = [...document.scripts].reduce((n, s) => n + s.textContent.split('\n').length - 1, 0);
 // Missing outside of secure addresses, there on every real site.
 crypto.randomUUID ??= () => { const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128; return [...b].map((x) => x.toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-'); };
 const clean = (s) => String(s).replace(/data:text\/javascript[^\s):]*/g, 'module').replace(/about:srcdoc:(\d+)/g, (m, line) => cfg.url + ':' + Math.max(1, line - extra)).replace(/about:srcdoc/g, cfg.url).slice(0, 2000);
@@ -208,7 +219,7 @@ addEventListener('submit', onSubmit);
 HTMLFormElement.prototype.submit = function () { submit(this); };
 window.open = (url, target) => { if (!url) return null; const u = abs(url).href; if (target === '_self' || target === '_top') go(u); else post('open', { url: u }); return null; };
 window.print = () => {}; window.close = () => post('go', { delta: -1 });
-if (cfg.probe) { window.alert = () => {}; window.confirm = () => false; window.prompt = () => null; }
+if (cfg.probe) { window.alert = () => {}; window.confirm = () => !!cfg.shopper; window.prompt = () => null; }
 
 /* answers from outside */
 window.addEventListener('message', (event) => {
@@ -226,12 +237,19 @@ new MutationObserver((records) => { for (const r of records) for (const n of r.a
 document.addEventListener('error', (e) => { const el = e.target; const at = el instanceof HTMLImageElement ? el.getAttribute('src') : ''; if (!at?.startsWith('data:,#')) return; const url = at.slice(7); e.stopImmediatePropagation(); setAttribute.call(el, 'src', 'data:,'); void fetch(url).then(async (r) => { if (!r.ok) throw new Error(r.status); const bytes = await r.blob(); if (el.getAttribute('src') === 'data:,') setAttribute.call(el, 'src', URL.createObjectURL(bytes)); }).catch((error) => { console.error('GET ' + url + ' ' + error.message); el.dispatchEvent(new Event('error')); }); }, true);
 addEventListener('DOMContentLoaded', () => { document.getElementById('mw-shim')?.remove(); tell(); });
 addEventListener('load', () => { post('loaded', {}); scrollToHash(); if (cfg.refresh) setTimeout(() => go(cfg.refresh.url, true), cfg.refresh.after * 1000); });
-if (cfg.probe) addEventListener('load', () => setTimeout(() => { if (!cfg.form) return measure(false); const ok = fillIn(cfg.form); setTimeout(() => measure(ok), ok ? 3500 : 0); }, 1600));
+if (cfg.shopper) { window.__shopper = cfg.shopper; addEventListener('load', () => setTimeout(() => shop(0), 1200)); }
+else if (cfg.trial) addEventListener('load', () => setTimeout(() => tryOut(cfg.trial), 1600));
+else if (cfg.probe) addEventListener('load', () => setTimeout(() => { if (!cfg.form) return measure(false); const ok = fillIn(cfg.form); setTimeout(() => measure(ok), ok ? 3500 : 0); }, 1600));
+const isMail = (i) => i.type === 'email' || /e-?mail/i.test(i.name + ' ' + i.id + ' ' + (i.placeholder ?? ''));
+const put = (el, value) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, value); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
 function fillIn(person) {
-  const isMail = (i) => i.type === 'email' || /e-?mail/i.test(i.name + ' ' + i.id + ' ' + (i.placeholder ?? ''));
   const field = [...document.querySelectorAll('input')].find(isMail); if (!field) return false;
   const scope = field.form ?? field.parentElement.parentElement ?? document.body;
-  const put = (el, value) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, value); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+  complete(scope, person);
+  setTimeout(() => { const button = scope.querySelector('button:not([type=button]),input[type=submit]') ?? scope.querySelector('button'); if (button) button.click(); else field.form?.requestSubmit(); }, 150);
+  return true;
+}
+function complete(scope, person) {
   const [first, ...last] = person.name.split(' ');
   for (const el of scope.querySelectorAll('input,textarea,select')) {
     const hint = (el.name + ' ' + el.id + ' ' + (el.placeholder ?? '') + ' ' + (el.labels?.[0]?.innerText ?? '')).toLowerCase();
@@ -243,17 +261,60 @@ function fillIn(person) {
     else if (el.tagName === 'TEXTAREA') put(el, person.message); else if (/first/.test(hint)) put(el, first); else if (/last|surname/.test(hint)) put(el, last.join(' ') || first);
     else if (/name/.test(hint)) put(el, person.name); else if (el.type === 'number' || el.type === 'range') { if (!el.value) put(el, el.min || '1'); } else if (el.required && !el.value) put(el, el.type === 'url' ? 'https://example.com' : el.type === 'tel' ? '+1 212 555 0134' : el.type === 'date' ? '2027-01-15' : person.name);
   }
-  setTimeout(() => { const button = scope.querySelector('button:not([type=button]),input[type=submit]') ?? scope.querySelector('button'); if (button) button.click(); else field.form?.requestSubmit(); }, 150);
-  return true;
 }
-function measure(submitted) {
-  const seen = (el) => { const b = el.getBoundingClientRect(); const s = getComputedStyle(el); return b.width > 0 && b.height > 0 && s.visibility !== 'hidden' && +s.opacity > 0.05; };
-  const all = (q) => [...document.querySelectorAll(q)].filter(seen); const words = (el) => (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+const visible = (el) => { const b = el.getBoundingClientRect(); const s = getComputedStyle(el); return b.width > 0 && b.height > 0 && s.visibility !== 'hidden' && +s.opacity > 0.05; };
+const caption = (el) => (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+/* Somebody who has decided to buy looks for the way to pay, one step after the other. */
+function shop(round) {
+  const controls = () => [...document.querySelectorAll('button,a[href],input[type=submit],[role=button]')].filter((el) => !el.disabled && visible(el));
+  const rank = (el) => { const text = caption(el).toLowerCase(); const to = String(el.href ?? '');
+    if (/\b(buy|checkout|donate|book)\.stripe\.com/.test(to)) return 4;
+    if (/\b(buy|subscribe|check ?out|purchase|upgrade|pay|order|donate)\b/.test(text)) return 3;
+    if (/\b(start|try|get|join|choose|select|continue|unlock|go pro|sign up|register|create|trial)\b/.test(text) && !/^(https?:)?\/\/(?!checkout)/.test(el.getAttribute('href') ?? '')) return 2;
+    return /pric|plan/.test(text + to.toLowerCase()) ? 1 : 0; };
+  const field = document.querySelector('.StripeElement'); const paying = field && (field.closest('form') ?? field.parentElement?.parentElement);
+  const list = controls().map((el, i) => ({ el, i, rank: rank(el) })).filter((c) => c.rank).sort((a, b) => b.rank - a.rank || a.i - b.i);
+  const offers = list.filter((c) => c.rank > 2);
+  post('shopfront', { labels: offers.map((c) => caption(c.el)) });
+  const pick = paying ? [...paying.querySelectorAll('button,input[type=submit]')].find((el) => !el.disabled && visible(el)) : round ? (offers[0] ?? list[0])?.el : (offers.length ? offers[cfg.shopper.nth] : cfg.shopper.nth ? undefined : list[0])?.el;
+  if (!pick) return post('stuck', { text: '' });
+  const form = pick.form ?? pick.closest('form') ?? paying; const loose = !form && [...document.querySelectorAll('input[type=email]')].find((i) => !i.form && visible(i));
+  if (form) complete(form, cfg.shopper); else if (loose) complete(loose.parentElement.parentElement ?? document.body, cfg.shopper);
+  const before = controls().map(caption).join('|'); const frames = document.querySelectorAll('.StripeElement').length;
+  setTimeout(() => { pick.click(); let quiet = 0; let waited = 0;
+    const timer = setInterval(() => { waited += 300; quiet = pending.size ? 0 : quiet + 300; if (quiet < 1500 && waited < 20000) return; clearInterval(timer);
+      const changed = controls().map(caption).join('|') !== before || document.querySelectorAll('.StripeElement').length !== frames;
+      if (changed && round < 4 && !paying) return shop(round + 1);
+      const lines = (document.body.innerText || '').split('\n').map((l) => l.trim()); post('stuck', { text: lines.find((l) => l.length < 200 && /error|fail|wrong|invalid|unable|sorry|declined|try again/i.test(l)) ?? '', paid: !!paying }); }, 300);
+  }, 200);
+}
+/* What the page is for, when that is a box to put something in and a button: not the contact form, not a search field. */
+function toolHere() {
+  for (const el of document.querySelectorAll('textarea,input:not([type]),input[type=text],input[type=url],input[type=number]')) {
+    const label = [el.labels?.[0]?.innerText, el.getAttribute('aria-label'), el.placeholder, el.name].filter(Boolean).join(', ').replace(/\s+/g, ' ').slice(0, 160);
+    if (!visible(el) || el.disabled || el.readOnly || isMail(el) || /^name\b|\b(your|full|first|last|user)[ _-]?name\b|phone|coupon|password|search/i.test(label)) continue;
+    const after = (box) => [...box.querySelectorAll('button,input[type=submit]')].filter((b) => visible(b) && el.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    let box = el.form ?? el.parentElement; while (!el.form && box !== document.body && !after(box).length) box = box.parentElement;
+    const button = (el.form && after(box).find((b) => b.type === 'submit')) || after(box)[0];
+    if (button && ![...box.querySelectorAll('input')].some(isMail)) return { el, box, button, label };
+  }
+}
+function tryOut(text) {
+  const tool = toolHere(); if (!tool) return measure(false);
+  const lines = () => (document.body.innerText || '').split('\n').map((l) => l.trim()).filter(Boolean); const before = new Set(lines());
+  complete(tool.box, { name: 'Sam Lee', email: '', message: text }); put(tool.el, text);
+  setTimeout(() => { tool.button.click(); let quiet = 0; let waited = 0;
+    const timer = setInterval(() => { waited += 300; quiet = pending.size ? 0 : quiet + 300; if (quiet < 1500 && waited < 50000) return; clearInterval(timer);
+      measure(true, lines().filter((l) => !before.has(l)).join('\n').slice(0, 1500)); }, 300);
+  }, 200);
+}
+function measure(submitted, appeared) {
+  const all = (q) => [...document.querySelectorAll(q)].filter(visible); const tool = toolHere();
   const body = getComputedStyle(document.body);
   const fields = (f) => [...f.elements].filter((i) => i.name || i.type !== 'submit').map((i) => ({ name: i.name || i.id, type: i.type, required: !!i.required, options: i.options ? [...i.options].map((o) => o.value).slice(0, 8) : undefined })).filter((i) => i.type !== 'submit' && i.type !== 'button').slice(0, 14);
   post('measured', { page: {
-    submitted, title: document.title, text: (document.body.innerText || '').replace(/\n{3,}/g, '\n\n').slice(0, 6000), description: document.querySelector('meta[name=description]')?.content ?? '',
-    headings: all('h1,h2,h3').map(words).slice(0, 14), buttons: all('button,a[role=button],input[type=submit]').map(words).filter(Boolean).slice(0, 16),
+    submitted, appeared, tool: tool && { label: tool.label, button: caption(tool.button) }, title: document.title, text: (document.body.innerText || '').replace(/\n{3,}/g, '\n\n').slice(0, 6000), description: document.querySelector('meta[name=description]')?.content ?? '',
+    headings: all('h1,h2,h3').map(caption).slice(0, 14), buttons: all('button,a[role=button],input[type=submit]').map(caption).filter(Boolean).slice(0, 16),
     links: [...new Set([...document.querySelectorAll('a[href]')].map((a) => a.href))].slice(0, 60),
     forms: [...document.forms].map((f) => ({ action: f.getAttribute('action') ? abs(f.getAttribute('action')).href : '', method: (f.getAttribute('method') ?? 'get').toUpperCase(), fields: fields(f) })).concat((() => { const loose = [...document.querySelectorAll('input,textarea,select')].filter((i) => !i.form); return loose.length ? [{ action: '', method: '', fields: fields({ elements: loose }) }] : []; })()).slice(0, 5),
     inputs: all('input:not([type=hidden]),textarea,select').length, images: document.images.length, brokenImages: [...document.images].filter((i) => i.complete && !i.naturalWidth).length,
@@ -273,6 +334,10 @@ export const shimScript = (config: ShimConfig): string => SHIM.replace('__CONFIG
 /** What a hidden run of the page found out. */
 export interface PageMeasure {
   submitted: boolean;
+  /** Lines that were not there before somebody tried it out. */
+  appeared?: string;
+  /** The box and the button the page is for, unless it is only there to be read. */
+  tool?: { label: string; button: string };
   title: string;
   text: string;
   description: string;

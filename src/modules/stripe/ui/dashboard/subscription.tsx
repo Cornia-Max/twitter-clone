@@ -224,6 +224,7 @@ export default function SubscriptionPage({ id }: { id: string }): React.JSX.Elem
                 'Canceled',
                 `${sub.canceledAt ? dayTime(sub.canceledAt) : ''}${sub.cancelReason ? `, ${sub.cancelReason.replace(/_/g, ' ')}` : ''}`
               ],
+              !!sub.cancelComment && ['Cancellation comment', sub.cancelComment],
               ['MRR', usd(monthlyOf(sub))],
               ['Payment method', method ? <CardLabel key='m' card={method.card} /> : '—']
             ]}

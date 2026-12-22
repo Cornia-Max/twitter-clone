@@ -6,12 +6,14 @@ import { tickHosting } from './engine/hosted/watch';
 import { settleTraffic } from './engine/visitors';
 import { startV0 } from './engine/v0';
 import { startCloudflare } from './ui/cloudflare/engine';
+import { syncShields } from './ui/cloudflare/engine/edge';
 import { settleZones } from './ui/cloudflare/engine/zones';
 import { startSupportDesk as startNamecheap } from './ui/namecheap/engine/support';
 import { startOpenRouter } from './ui/openrouter/engine/credits';
 import { startSupport } from './ui/shared/support';
 import { startTransfers } from './ui/shared/transfer';
 import { startVercel, tickVercel } from './ui/vercel/engine';
+import { syncFirewall } from './ui/vercel/engine/firewall';
 import type { ModuleDef } from '@/contracts/module';
 
 const Cloudflare = lazy(() => import('./ui/cloudflare'));
@@ -104,6 +106,8 @@ const definition: ModuleDef = {
         connectWaiting();
         refreshDomains();
         settleZones(now);
+        syncShields();
+        syncFirewall();
       }
     },
     {
@@ -121,6 +125,8 @@ const definition: ModuleDef = {
   catchUp(_from, to) {
     refreshDomains();
     settleZones(to);
+    syncShields();
+    syncFirewall();
     settleTraffic(to);
     tickVercel(to);
   }

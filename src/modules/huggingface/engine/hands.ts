@@ -1,18 +1,18 @@
 import { z } from 'zod';
 import { createSlice } from '@/kernel/slice';
 import { getActor, rememberActor } from '@/world/actors';
-import { offerTools, openDoor } from '@/world/hands';
+import { asMarkdown, offerTools, openDoor, openRoom, parcel } from '@/world/hands';
 import { getHub } from '../data/client';
 import { apiOf } from '../data/api';
 import { personOf, proposeChange } from './community';
 import { accountNamed, colleagues, myOrgs } from './me';
 import { receiveLike, settled } from './repos';
 import { findRepo, hub, keyOf, threads } from './state';
-import { addEvent, openThread, setStatus } from './threads';
+import { addEvent, openThread, repoIdOf, setStatus } from './threads';
 import { canWrite, findToken } from './tokens';
 import type { Actor } from '@/contracts/actors';
 import type { Unsubscribe } from '@/contracts/common';
-import type { Key, Tool, ToolResult } from '@/contracts/hands';
+import type { Key, Room, Tool, ToolResult } from '@/contracts/hands';
 import type { RepoType } from '@/contracts/hub';
 import type { RepoRecord } from './types';
 
@@ -220,8 +220,43 @@ const like: Tool<Spot> = {
   }
 };
 
+/* ------------------------------------------------- where they come back -------------------------------------------- */
+
+/** The Community tab: what they found out or changed they say there, where everybody reads it. */
+const room: Room = {
+  app: 'hf',
+  where: ({ actorId, ref }) => {
+    const thread = threads.get().byId[ref];
+    const actor = getActor(actorId);
+    return thread
+      ? `the public ${thread.pull ? 'pull request' : 'discussion'} #${thread.num} "${thread.title}" on ${repoIdOf(thread.key)} on Hugging Face, where everybody reads along, in Markdown; their name there is ${actor ? personOf(actor).name : 'their own'}. A comment, not a chat: one that says it all`
+      : 'a discussion on Hugging Face';
+  },
+  refuses: ({ mime }) => (/^image\//.test(mime) ? null : 'only pictures can go into a comment'),
+  say: async ({ actorId, ref, text, files, at }) => {
+    const thread = threads.get().byId[ref];
+    const actor = getActor(actorId);
+    if (!thread || thread.locked || !actor) return false;
+    const pictures = await Promise.all(files.map((file) => parcel(file, 'hf_uploads')));
+    const said = [text.trim(), ...pictures.map(asMarkdown)].filter(Boolean).join('\n\n');
+    if (!said) return false;
+    addEvent(ref, { kind: 'comment', author: personOf(actor), text: said, at });
+    return true;
+  },
+  heard: ({ actorId, ref, after }) =>
+    (threads.get().byId[ref]?.events ?? [])
+      .filter(({ kind, hidden, at }) => kind === 'comment' && !hidden && at > after)
+      .map(({ author, text, at }) => ({
+        from: author.provenance === 'player' ? 'player' : author.actorId === actorId ? 'actor' : 'other',
+        name: author.name,
+        text,
+        at
+      }))
+};
+
 export const startHubHands = (): Unsubscribe[] => [
   openTheDoor(),
+  openRoom(room),
   // Whoever has nothing to do with models has no account there either.
   offerTools('huggingface', ({ actor, job, keys }) =>
     actor.traits.techSavvy >= 0.5 || /hugging|\bhf\b/i.test(job.goal) || keys('huggingface').length

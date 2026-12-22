@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY } from '@/kernel/clock';
-import { provide } from '@/kernel/services';
+import { provide, tryService } from '@/kernel/services';
 import { runDueTasks } from '@/kernel/scheduler';
 import { slices } from '@/kernel/slice';
 import { actors } from '@/world/actors';
@@ -246,9 +246,28 @@ describe('a case', () => {
     if (typeof filed === 'string') throw new Error(filed);
   }
 
+  it('may do without the fee for somebody poor who files alone', async () => {
+    changePetition({ debtor: 'person', chapter: 7, reason: 'The rent and the card were more than I had.' });
+    startCounseling({ accountId: checking.id });
+    await live(1);
+    expect(await filePetition(null)).toMatch(/filing fee/);
+    changePetition({ waiveFee: true });
+    const filed = await filePetition(null);
+    if (typeof filed === 'string') throw new Error(filed);
+    expect(
+      theCase()
+        .docket.map(({ title }) => title)
+        .join()
+    ).toContain('Waive the Chapter 7 Filing Fee');
+  });
+
   it('discharges a person who tells the truth', async () => {
     const before = creditScore();
+    const owedSince = clock.now();
+    clock.advance(DAY);
+    const shield = (since: number): string | undefined => tryService('insolvency')!.shield('person', since);
     await fileAsPerson();
+    expect(shield(owedSince)).toBe('stayed');
     const cash = (): number => money.get().accounts[checking.id].balanceCents;
     expect(cash()).toBeLessThan(1_800_000);
     expect(cash()).toBeGreaterThan(1_700_000);
@@ -261,11 +280,28 @@ describe('a case', () => {
     expect(theCase().stage).toBe('liquidation');
     await live(95);
     expect(theCase().stage).toBe('discharged');
+    expect(shield(owedSince)).toBe('discharged');
+    expect(shield(clock.now())).toBeUndefined();
     expect(theCase().estateCents).toBe(0);
     expect(theCase().schedules.creditors.every((c) => c.receivedCents > 0)).toBe(true);
     expect(Object.values(bank.get().debts)[0].stage).toBe('discharged');
     changePetition({ debtor: 'person', chapter: 7, reason: 'Once more, because it went so well.' });
     expect((await obstacles(court.get().petition!)).join(' ')).toMatch(/eight years/);
+  });
+
+  it('sells what turns up at the meeting beyond what the law leaves', async () => {
+    await fileAsPerson();
+    await live(30);
+    const before = theCase().estateCents;
+    const add = abilities(visits.at(-1)!).find((a) => a.id === 'add_property')!;
+    expect(add.allow!({ text: 'Two workstations' })).toMatch(/value/);
+    expect(await add.run({ text: 'Two workstations', amount: 9_000 })).toMatch(/goes to the creditors/);
+    attend();
+    await live(40);
+    expect(theCase().docket.find((d) => d.title === 'Report of Sale by Trustee')?.text).toMatch(
+      /workstations/
+    );
+    expect(before).toBeGreaterThan(0);
   });
 
   it('gives no discharge to somebody who hides something', async () => {

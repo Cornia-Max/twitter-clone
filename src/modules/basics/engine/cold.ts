@@ -58,7 +58,7 @@ What reaches such a number, among much else:
 How it reads:
 - People write as they do write to somebody they know: short, no introduction, own spelling, often the language or slang of where the number is from. Machines write like machines. Never explain the joke, no placeholders.
 - Nobody gives a web address, a payment code or another phone number: whoever wants an answer gets it at the number they write from.
-- how: mostly text. call only when such people really call.`;
+- how: about every third is a call, the rest texts: old people, offices, sellers and whoever misdialled ring; parcels and job offers write.`;
 
 /** Between this long and three times this long passes until the next one. */
 const PAUSE = 26 * HOUR;

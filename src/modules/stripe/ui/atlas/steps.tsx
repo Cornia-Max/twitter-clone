@@ -84,11 +84,11 @@ export function AddressStep({ draft }: StepProps): React.JSX.Element {
         value={{
           line1: draft.line1,
           city: draft.city,
-          state: draft.state || 'CA',
+          state: draft.state,
           zip: draft.zip,
-          country: 'US'
+          country: draft.country ?? 'US'
         }}
-        onChange={({ line1, city, state, zip }) => changeDraft({ line1, city, state, zip })}
+        onChange={changeDraft}
       />
       <Field label='Phone number'>
         <Input type='tel' value={draft.phone} onChange={(phone) => changeDraft({ phone })} />

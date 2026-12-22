@@ -170,7 +170,7 @@ export function playerFacts(companyId?: Id): string {
   const me = tryService('social')?.me();
   return [
     company
-      ? `The player signs for ${company.legalName || company.name}, a ${company.state} ${company.type}. ${company.description}`
+      ? `The player signs for ${company.legalName || company.name}, a ${company.state} ${company.type}${company.fileNumber ? `, file number ${company.fileNumber}` : ''}. ${company.description}`
       : `The player signs personally as ${playerName()}.`,
     sites.length > 0 && `Websites of the player that are online: ${sites.slice(0, 4).join(', ')}.`,
     me && `On X: @${me.handle}, ${me.followers.toLocaleString('en-US')} followers.`,

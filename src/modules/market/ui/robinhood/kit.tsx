@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import cn from 'clsx';
 import { ArrowLeft, ChevronsUpDown } from 'lucide-react';
-import { clock, MINUTE } from '@/kernel/clock';
+import { clock, HOUR, MINUTE } from '@/kernel/clock';
 import { os } from '@/os/api';
 import { mirror } from '@/mirror';
 import { usd } from '@/world/money';
@@ -113,14 +113,6 @@ export const day = (at: number): string =>
   });
 export const moment = (at: number): string =>
   `${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}, ${new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
-export const shortName = (name: string): string =>
-  name
-    .replace(
-      /,? (common stock|class [a-c]( common stock)?|ordinary shares?|american depositary shares?|capital stock).*$/i,
-      ''
-    )
-    .replace(/,? (Inc|Corp|Corporation|Incorporated|Ltd|Limited|plc|Co|N\.V|S\.A)\.?$/i, '')
-    .replace(/,$/, '');
 
 /* ------------------------------------------------------- parts ---------------------------------------------------- */
 
@@ -384,8 +376,13 @@ export const RANGES: { id: QuoteRange; words: string }[] = [
 const cache = new Map<string, { at: number; history: MarketHistory }>();
 const fresh = (range: QuoteRange): number => (range === '1D' ? MINUTE : 20 * MINUTE);
 
+/** Bars carry this world's dates, so they do not outlive a skip. */
+const aheadNow = (): number => Math.round(clock.ahead() / HOUR);
+const keyOf = (symbol: string, range: QuoteRange, ahead = aheadNow()): string =>
+  `${symbol}:${range}:${ahead}`;
+
 export function loadHistory(symbol: string, range: QuoteRange): Promise<MarketHistory | null> {
-  const key = `${symbol}:${range}`;
+  const key = keyOf(symbol, range);
   const known = cache.get(key);
   if (known && Date.now() - known.at < fresh(range)) return Promise.resolve(known.history);
   return mirror.priceHistory(symbol, range).then((history) => {
@@ -402,6 +399,7 @@ export function useHistories(
   const key = symbols.join(',');
   const [loaded, setLoaded] = useState<Record<string, MarketHistory | null>>({});
   const items = jumps.use((s) => s.items);
+  const ahead = aheadNow();
   useEffect(() => {
     let alive = true;
     const run = (): void => {
@@ -409,9 +407,9 @@ export function useHistories(
         void loadHistory(symbol, range).then((history) => {
           if (alive)
             setLoaded((all) =>
-              all[`${symbol}:${range}`] === history && history !== null
+              all[keyOf(symbol, range)] === history && history !== null
                 ? all
-                : { ...all, [`${symbol}:${range}`]: history }
+                : { ...all, [keyOf(symbol, range)]: history }
             );
         });
     };
@@ -421,18 +419,18 @@ export function useHistories(
       alive = false;
       clearInterval(timer);
     };
-  }, [key, range]);
+  }, [key, range, ahead]);
   return useMemo(
     () =>
       Object.fromEntries(
         (key ? key.split(',') : []).map((symbol) => {
           const history =
-            loaded[`${symbol}:${range}`] ??
-            cache.get(`${symbol}:${range}`)?.history ??
-            loaded[`${symbol}:${range}`];
+            loaded[keyOf(symbol, range, ahead)] ??
+            cache.get(keyOf(symbol, range, ahead))?.history ??
+            loaded[keyOf(symbol, range, ahead)];
           return [symbol, history && inWorld(history, items)];
         })
       ),
-    [key, range, loaded, items]
+    [key, range, ahead, loaded, items]
   );
 }

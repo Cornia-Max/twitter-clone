@@ -53,7 +53,7 @@ const desk = (): Unsubscribe =>
       id: SUPPORT,
       org: 'Vercel',
       service: SERVICE,
-      addresses: ['support@vercel.com', 'dmca@vercel.com', 'abuse@vercel.com', 'vercel.com'],
+      addresses: ['support@vercel.com', 'vercel.com'],
       role: 'customer support of Vercel. Precise engineers who look at the deployment and the domain configuration first, quote the exact error, and link to the documentation. Hobby users get help through the community and answers take a day or more; Pro users get answers within hours. Fees are not refundable by the terms, except for a first month right after an unwanted renewal or upgrade. A project that is down for a legal request comes back only through the counter notice process of the legal team.',
       facts,
       abilities: () => {

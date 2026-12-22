@@ -45,22 +45,23 @@ const Estimate = z.object({
   controller: z
     .string()
     .describe(
-      'who really decides about a sale: founder with majority, parent, fund, foundation, state. Name them.'
+      'who signs when it is sold: their names or, when nobody published them, just what they are (founders, parent, fund, foundation, state). At most 12 words, nothing about sources'
     ),
   stance: z
     .string()
     .describe('one sentence: how those owners think about selling all or a part, from what is known')
 });
 
-const SYSTEM = `You value companies for a buyer. You get public facts about one company and say what all of it is worth today in dollars, who really controls it and what they think about selling.
-Take the newest valuation in the facts and move it for what happened since. When there is none, use revenue and comparable companies. Stay with what is known; never invent a round. A company nobody has heard of with a handful of customers is worth thousands to a few million, not billions.`;
+const SYSTEM = `You value companies for a buyer. You have read up on one company and say what all of it is worth today in dollars, who really controls it and what they think about selling.
+What somebody really paid counts: take the newest priced round or sale you read about and move it for what happened since. What the owners hope for, like the target of a planned listing or of talks that go on, belongs to their stance, not to the value. When nobody has paid a known price, use revenue and comparable companies. Stay with what is known; never invent a round. A company nobody has heard of with a handful of customers is worth thousands to a few million, not billions.
+The buyer reads your sentences as an adviser's note about the company.`;
 
 const FRESH = 21 * DAY;
 
 export const isUnlisted = (actor: Actor): boolean => !tickerOf(actor);
 export const knownWorth = (companyId: Id): Worth | undefined => worths.get().byId[companyId];
 
-async function publicFacts(actor: Actor): Promise<string> {
+export async function publicFacts(actor: Actor): Promise<string> {
   const [dossier, wiki, search] = await Promise.all([
     tryService('agency')
       ?.dossier(actor.id)
@@ -103,7 +104,7 @@ export async function worthOf(companyId: Id): Promise<Worth | null> {
     effort: 'medium',
     prompt: [
       worldBrief({ only: ['market'], news: 5 }),
-      `<facts>\n${await publicFacts(actor)}\n</facts>`,
+      `<read>\n${await publicFacts(actor)}\n</read>`,
       parent && `It is a part of ${parent.name}, which alone can sell it.`,
       known &&
         `Its value was put at ${usd(known.cents, { compact: true })} on ${new Date(known.at).toDateString()}.`

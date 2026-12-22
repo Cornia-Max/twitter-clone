@@ -1,8 +1,10 @@
+import { bus } from '@/kernel/bus';
 import { service, tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { toast } from '@/os/api';
 import { vercel } from './state';
 import type { Id, Unsubscribe } from '@/contracts/common';
+import type {} from '@/contracts/events';
 import type { Deployment } from '@/contracts/web';
 
 const text = new TextDecoder();
@@ -58,6 +60,26 @@ async function check(projectId: Id): Promise<void> {
     branch: link.branch
   });
 }
+
+/** A push to any other branch becomes a preview with an address of its own. */
+export const watchBranches = (): Unsubscribe =>
+  bus.on('github.pushed', ({ fullName, branch, isDefault, sha, commits }) => {
+    if (isDefault) return;
+    for (const [projectId, link] of Object.entries(vercel.get().repos)) {
+      if (link.fullName !== fullName || branch === link.branch) continue;
+      launch(
+        (async () => {
+          const files = await service('github').filesAt(fullName, sha);
+          await service('web').deploy(projectId, commits[0]?.message.split('\n')[0] ?? `Update ${branch}`, {
+            target: 'preview',
+            commit: sha,
+            branch,
+            files
+          });
+        })()
+      );
+    }
+  });
 
 /** Listens to the repositories of all linked projects. A push writes many files, so it waits for the last one. */
 export function watchRepos(): void {

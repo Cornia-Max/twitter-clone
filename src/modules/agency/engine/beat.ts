@@ -8,7 +8,9 @@ import { cancelTask, onTask, pendingTasks, schedule, waitedFor } from '@/kernel/
 import { actorCard, getActor, noteAbout } from '@/world/actors';
 import { customerFile } from '@/world/desks';
 import { inHomeTime, worldBrief } from '@/world/brief';
+import { led } from '@/world/buzz';
 import { enact, isAboutPlayer, OWN_IDEA, perform, whoIsCalled } from '@/world/deeds';
+import { movedBy } from '@/world/headlines';
 import { controls, standing } from '@/world/holdings';
 import { recall } from '@/world/journal';
 import { localTime, orgOf } from '@/world/orgs';
@@ -54,6 +56,8 @@ declare module '@/kernel/scheduler' {
       powerId: string;
       args: AbilityArgs;
       because: string;
+      /** The headline they had heard, if it was one. */
+      cause?: Id;
       /** When they decided, by the real clock: a skipped week is long for the world and short for the deed. */
       askedAt?: Ms;
     };
@@ -189,6 +193,7 @@ function Round(lives: string[], heard: string[], powers: string[]): z.ZodType<An
 interface Invited {
   actor: Actor;
   heard: string[];
+  because?: Id;
   /** Where the day comes from, for those who did not hear anything. */
   fate?: string;
 }
@@ -207,7 +212,7 @@ const feeling = (mood: number): string =>
   mood <= -50 ? 'hates' : mood < -10 ? 'is at odds with' : mood > 50 ? 'relies on' : 'gets on with';
 
 async function seat(
-  { actor, heard, fate }: Invited,
+  { actor, heard, because, fate }: Invited,
   index: number,
   at: Ms
 ): Promise<Seat & { block: string }> {
@@ -246,7 +251,7 @@ async function seat(
   ]
     .filter(Boolean)
     .join('\n');
-  return { ref, actor, heard, fate, knew, powers, block };
+  return { ref, actor, heard, because, fate, knew, powers, block };
 }
 
 /** Descriptions once for everybody who shares them; what differs from person to person is said per person. */
@@ -277,7 +282,11 @@ async function round(at: Ms, why: string, random: Rng): Promise<boolean> {
   const stirred = dueStirs(at, HEARD);
   const ids = new Set(stirred.map(({ actorId }) => actorId));
   const cast: Invited[] = [
-    ...stirred.map(({ actorId, about }) => ({ actor: getActor(actorId) as Actor, heard: about })),
+    ...stirred.map(({ actorId, about, because }) => ({
+      actor: getActor(actorId) as Actor,
+      heard: about,
+      because
+    })),
     ...pickSome(
       candidates(at).filter(({ key }) => !ids.has(key)),
       Math.min(OTHERS, ROUND - stirred.length),
@@ -379,6 +388,7 @@ async function round(at: Ms, why: string, random: Rng): Promise<boolean> {
         powerId: does,
         ...args,
         because: because.trim().slice(0, 200),
+        ...(who.because && { cause: who.because }),
         // Never two things in the same second: the world is not a queue being emptied.
         at: at + clamp(hours, 0, 72) * HOUR + random.float(0.2, 9) * MINUTE,
         status: 'waiting'
@@ -392,6 +402,7 @@ async function round(at: Ms, why: string, random: Rng): Promise<boolean> {
           powerId: does,
           args,
           because: [turn.happens?.trim(), deed.because].filter(Boolean).join(' '),
+          ...(who.because && { cause: who.because }),
           askedAt: Date.now()
         },
         { at: deed.at, key: `agency:${deed.id}` }
@@ -477,24 +488,36 @@ function nextMissed(): void {
 const TOO_LATE = 3 * DAY;
 
 async function carryOut(
-  payload: { deedId: Id; actorId: Id; powerId: string; args: AbilityArgs; because: string },
+  payload: { deedId: Id; actorId: Id; powerId: string; args: AbilityArgs; because: string; cause?: Id },
   at: Ms
 ): Promise<void> {
-  const { deedId, actorId, powerId, args, because } = payload;
+  const { deedId, actorId, powerId, args, because, cause } = payload;
   if (powerId === OWN_IDEA) {
-    const outcome = await enact(actorId, args.text ?? '', { because, lane: 'ambient', at });
+    const outcome = await movedBy(actorId, cause, () =>
+      enact(actorId, args.text ?? '', { because, lane: 'ambient', at })
+    );
     if (!outcome) return logDeed(deedId, { status: 'dropped', outcome: 'Nothing new came of it.' });
     logDeed(deedId, { status: outcome.happened ? 'done' : 'failed', outcome: outcome.text });
+    // What nobody outside can know does not show up as something everybody can follow back.
+    if (outcome.happened && outcome.public) led(cause, actorId, outcome.text, at);
     if (outcome.happened && outcome.public)
       sayLater({ actorId, did: outcome.text, because, importance: outcome.importance ?? 0.2, at });
     return;
   }
-  const result = await perform(actorId, powerId, args, at);
+  const result = await movedBy(actorId, cause, () => perform(actorId, powerId, args, at));
   if ('refused' in result) return logDeed(deedId, { status: 'dropped', outcome: result.refused });
   logDeed(deedId, { status: 'done', outcome: result.done || undefined });
+  if (result.public || isToPlayer(actorId, powerId))
+    led(cause, actorId, result.done || (args.text ?? ''), at);
   if (result.done && result.public && !result.announces)
     sayLater({ actorId, did: result.done, because, importance: 0.25, at });
 }
+
+/** The player got it, so the player may know why. */
+const isToPlayer = (actorId: Id, powerId: string): boolean => {
+  const actor = getActor(actorId);
+  return !!actor && powersOf(actor).some(({ id, toPlayer }) => id === powerId && toPlayer);
+};
 
 export const startBeats = (): Unsubscribe[] => [
   bus.on('world.caughtUp', nextMissed),

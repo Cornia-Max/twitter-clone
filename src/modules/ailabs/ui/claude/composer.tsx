@@ -1,12 +1,14 @@
 import { useEffect, useRef } from 'react';
 import { ChevronDown, Plus, PenTool } from 'lucide-react';
 import cn from 'clsx';
+import { ModesOn, useAddedModes } from '../chat/added';
 import { useApp } from '../chat/app';
 import { Field, Files, useDraft } from '../chat/draft';
 import { AppMenu, IconButton, RING } from '../chat/kit';
 import { modelItems, useModels } from '../chat/models';
 import { DictateButton, DropHint, SendButton } from '../chat/pill-composer';
 import { addFiles, styles, think, toProjects, webSearch } from '../chat/plus';
+import { useVoice, VoiceBar } from '../chat/voice';
 import type { ComposerProps } from '../chat/app';
 
 export function ModelButton({ className }: { className?: string }): React.JSX.Element {
@@ -44,6 +46,7 @@ export function Composer({ projectId, placeholder, autoFocus }: ComposerProps): 
   const app = useApp();
   const { place, chat, desk } = app;
   const draft = useDraft({ projectId, temporary: place.page === 'home' && place.temporary });
+  const added = useAddedModes();
   const { setText } = draft;
   const query = place.page === 'home' ? place.query : undefined;
   const written = useRef('');
@@ -53,6 +56,8 @@ export function Composer({ projectId, placeholder, autoFocus }: ComposerProps): 
     setText(query);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per question in the address
   }, [query]);
+  const talking = useVoice();
+  if (talking) return <VoiceBar model={<ModelButton className='h-11 rounded-full! px-4' />} />;
   const hint = chat ? 'Reply to Claude…' : 'How can I help you today?';
   return (
     <div
@@ -61,6 +66,7 @@ export function Composer({ projectId, placeholder, autoFocus }: ComposerProps): 
     >
       <DropHint draft={draft} />
       <Files draft={draft} className='px-3.5 pt-3.5' />
+      <ModesOn />
       <Field
         key={chat?.id ?? 'new'}
         draft={draft}
@@ -84,7 +90,8 @@ export function Composer({ projectId, placeholder, autoFocus }: ComposerProps): 
             toProjects(app),
             'divider',
             webSearch(app),
-            think(app, 'Extended thinking')
+            think(app, 'Extended thinking'),
+            ...added
           ]}
         />
         <AppMenu
@@ -112,6 +119,7 @@ export function Composer({ projectId, placeholder, autoFocus }: ComposerProps): 
         <DictateButton draft={draft} />
         <SendButton
           draft={draft}
+          talk
           className={cn('ml-1 size-8!', !draft.busy && 'rounded-lg! @max-3xl/app:rounded-full!')}
         />
       </div>

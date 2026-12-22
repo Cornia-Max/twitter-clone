@@ -10,6 +10,7 @@ import { approve, askAgain, daysOf, drop, giveOrder } from '../../engine/talk';
 import { answered } from '../../engine/desk';
 import { nameOf, talks, unread, usePeople, useThread } from '../../engine/state';
 import { Chat } from '../chat';
+import { Counsel } from '../counsel';
 import { Area, Badge, Block, Button, Choice, Empty, LINE, Page, QUIET, Row, Tabs, useConsole } from '../kit';
 import type { Thread } from '../../engine/state';
 import type { Tone } from '../kit';
@@ -117,13 +118,7 @@ function Detail({ thread }: { thread: Thread }): React.JSX.Element {
             className='h-full'
             thread={thread}
             placeholder={actor ? `Message ${actor.name.split(' ')[0]}` : 'Waiting for an answer'}
-            locked={
-              left
-                ? `${actor?.name} no longer works here.`
-                : !actor
-                  ? 'Looking for whoever is responsible.'
-                  : undefined
-            }
+            locked={left ? `${actor?.name} no longer works here.` : !actor ? `${search(thread)}.` : undefined}
             after={
               stage === 'proposed' &&
               plan && (
@@ -158,6 +153,7 @@ function Detail({ thread }: { thread: Thread }): React.JSX.Element {
                     </Button>
                     <Button onClick={() => drop(thread.id)}>Do not do it</Button>
                   </div>
+                  <Counsel threadId={thread.id} className='mt-3' />
                 </div>
               )
             }
@@ -191,6 +187,7 @@ function Detail({ thread }: { thread: Thread }): React.JSX.Element {
             {order.asked && stage === 'talking' && (
               <p className={cn('mt-3 leading-[1.45]', QUIET)}>Without an answer: {order.asked.otherwise}</p>
             )}
+            {order.asked && stage === 'talking' && <Counsel threadId={thread.id} className='mt-3' />}
             <div className='mt-3 flex flex-wrap gap-2 empty:hidden'>
               {stage === 'talking' && !actor && thread.waiting && (
                 <Button onClick={() => askAgain(thread.id)}>Ask again</Button>
@@ -213,6 +210,9 @@ function Detail({ thread }: { thread: Thread }): React.JSX.Element {
   );
 }
 
+const search = ({ waiting }: Thread): string =>
+  waiting ? 'Nobody has it yet' : 'Looking for whoever is responsible';
+
 export function RequestRow({ thread }: { thread: Thread }): React.JSX.Element {
   const { go } = useConsole();
   const actor = useActor(thread.withId || undefined);
@@ -224,7 +224,7 @@ export function RequestRow({ thread }: { thread: Thread }): React.JSX.Element {
           {thread.title}
         </span>
         <span className={cn('block truncate text-[12px]', QUIET)}>
-          {actor?.name ?? 'Looking for whoever is responsible'} · {timeAgo(thread.movedAt, { style: 'long' })}
+          {actor?.name ?? search(thread)} · {timeAgo(thread.movedAt, { style: 'long' })}
         </span>
       </span>
       {!!thread.order?.plan?.cents && (

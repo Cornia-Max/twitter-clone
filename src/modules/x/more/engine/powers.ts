@@ -15,6 +15,7 @@ import {
   postsBy,
   proposeNote
 } from '../../engine';
+import { lentTo } from '../../engine/delegates';
 import { setFollower } from '../../engine/consequences';
 import { fileReport } from '../../engine/moderation';
 import { REPORT_REASONS } from '../../engine/moderation-rules';
@@ -60,7 +61,7 @@ export function xPowers(actor: Actor): Power[] {
   const powers: Power[] = [
     {
       id: 'post_on_x',
-      what: `say something in public on X, to all your followers. text: the post, at most 280 characters, in your own words.${actor.kind === 'org' ? ' If it needs a picture, end with a new line "picture:" and what it shows; it is made in your usual style.' : ''}`,
+      what: `say something in public on X with your own account, to all your followers.${lentTo(actor.id).length ? " It does not post with the player's account: for that, with or without a picture, you sit down at the computer." : ''} text: the post, at most 280 characters, in your own words.${actor.kind === 'org' ? ' If it needs a picture, end with a new line "picture:" and what it shows; it is made in your usual style.' : ''}`,
       public: true,
       announces: true,
       weight: 0.2,

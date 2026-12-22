@@ -3,10 +3,12 @@ import cn from 'clsx';
 import { WalletMinimal } from 'lucide-react';
 import { filesFromDrop, pickFiles } from '@/ui/file-picker';
 import { EmojiPicker } from '@/ui/emoji-picker';
+import { HelperPanel, useHelperOn } from '@/ui/helper';
 import { openShareWallet, realNumberIn } from '@/ui/pay';
+import { openGap } from '@/world/helper';
 import { lengthLimit, postLength, useMe } from '../../engine';
 import { useActions } from '../core/act';
-import { Icon } from '../core/icons';
+import { GrokIcon, Icon } from '../core/icons';
 import { useNav } from '../core/nav';
 import { useXClass } from '../core/theme';
 import { XAvatar } from '../parts/avatar';
@@ -14,6 +16,7 @@ import { IconButton, XButton } from '../parts/button';
 import { XMenu } from '../parts/menu';
 import { QuoteCard } from '../post/quote-card';
 import { MediaTray, PollEditor } from './attached';
+import { AUDIENCES } from './audiences';
 import { ACCEPT, fromDevice, toMedia } from './files';
 import { GifPicker } from './gif-picker';
 import { isEmpty, MAX_MEDIA, overflowAt } from './model';
@@ -27,13 +30,6 @@ import type { MediaItem } from '@/contracts/common';
 import type { Audience, Composer } from './model';
 import type { TextFieldHandle } from './text-field';
 import type { IconName } from '../core/icons';
-
-const AUDIENCES: Record<Audience, { icon: IconName; label: string; note: string }> = {
-  everyone: { icon: 'globe', label: 'Everyone', note: 'Everyone can reply' },
-  following: { icon: 'userPlus', label: 'Accounts you follow', note: 'Accounts you follow can reply' },
-  verified: { icon: 'premium', label: 'Verified accounts', note: 'Only Verified accounts can reply' },
-  mentioned: { icon: 'at', label: 'Only accounts you mention', note: 'Only accounts you mention can reply' }
-};
 
 function AudiencePicker({
   value,
@@ -86,6 +82,8 @@ export function ComposerForm({
   const [planning, setPlanning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dropping, setDropping] = useState(false);
+  const helps = useHelperOn();
+  const [assisting, setAssisting] = useState(false);
   const field = useRef<TextFieldHandle>(null);
   const { segments, active, change, replyTo, quote, audience } = composer;
   const current = segments[active];
@@ -116,7 +114,8 @@ export function ComposerForm({
     onSent?.(posts);
   });
   const submit = (): void => {
-    const real = realNumberIn(segments.map(({ text }) => text).join('\n'));
+    const said = segments.map(({ text }) => text).join('\n');
+    const real = realNumberIn(said) || openGap(said);
     if (real) return toast(real);
     if (!busy) send();
   };
@@ -259,6 +258,17 @@ export function ComposerForm({
               <AudiencePicker value={audience} onChange={composer.setAudience} />
             </div>
           )}
+          {assisting && helps && (
+            <HelperPanel
+              app='x'
+              talk={replyTo ?? 'new'}
+              tone='[--ai:var(--x-accent)] [--ai-on:var(--x-on-accent)]'
+              text={current.text}
+              write={(text) => change(active, { text })}
+              onClose={() => setAssisting(false)}
+              className='border-t border-(--x-line) py-3'
+            />
+          )}
           <div className='flex items-center justify-between gap-2 py-2'>
             <div className='-ml-2 flex min-w-0 items-center'>
               {tool(
@@ -301,6 +311,15 @@ export function ComposerForm({
               >
                 <WalletMinimal className='size-5' strokeWidth={1.8} />
               </IconButton>
+              {helps && (
+                <IconButton
+                  label={reply ? 'Write a reply with Grok' : 'Write with Grok'}
+                  tone='accent'
+                  onClick={() => setAssisting(!assisting)}
+                >
+                  <GrokIcon size={19} />
+                </IconButton>
+              )}
               {!reply && tool('schedule', 'Schedule post', () => setPlanning(true), segments.length > 1)}
             </div>
             <div className='flex shrink-0 items-center gap-3'>

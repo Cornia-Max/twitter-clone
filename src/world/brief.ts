@@ -9,8 +9,8 @@ import type { Ms } from '@/contracts/common';
 export const inHomeTime = (at: Ms, format: Intl.DateTimeFormatOptions): string =>
   new Date(at).toLocaleString('en-US', { ...format, timeZone: getPlayer()?.home.timezone });
 
-/** Corners that describe the inside of the player's business: machines, credits, revenue. */
-const CONFIDENTIAL = new Set(['compute', 'stripe']);
+/** Corners that describe the inside of the player's business: machines, credits, revenue, wages owed. */
+const CONFIDENTIAL = new Set(['compute', 'stripe', 'workplace']);
 
 type Contributor = () => string | string[] | null | undefined;
 const contributors = new Map<string, Contributor>();

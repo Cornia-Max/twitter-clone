@@ -13,6 +13,7 @@ import { bank } from './state';
 import type { Id } from '@/contracts/common';
 import type { SmsMessage } from '@/contracts/comms';
 import type { PaymentCard, Txn } from '@/contracts/money';
+import type { FraudCheck } from './types';
 
 /**
  * Does a charge look out of the ordinary? A shop where the card was never used, for a sum far above anything the card
@@ -33,6 +34,10 @@ export function isUnusual(txn: Txn, history: Txn[]): boolean {
   const largest = Math.max(0, ...before.map((t) => -t.amountCents));
   return -txn.amountCents >= Math.max(150_000, largest * 3);
 }
+
+/** The alert that still wants an answer. After two weeks the charge has posted and is a matter for a dispute. */
+export const openAlert = (now: number = clock.now()): FraudCheck | undefined =>
+  bank.get().fraud.find((f) => f.status === 'waiting' && now - f.at < 14 * DAY);
 
 const say = (body: string, at?: number): void =>
   void receiveSms({ thread: CHASE_FRAUD_SMS, threadName: 'Chase Fraud', body, at });
@@ -128,7 +133,7 @@ export function answerFraud(checkId: Id, mine: boolean): void {
 }
 
 export function onFraudReply(message: SmsMessage): void {
-  const check = bank.get().fraud.find((f) => f.status === 'waiting' && clock.now() - f.at < 14 * DAY);
+  const check = openAlert();
   const word = message.body
     .trim()
     .toLowerCase()

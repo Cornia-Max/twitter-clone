@@ -35,7 +35,8 @@ import { setMethodOnFile, useMethodOnFile } from '@/world/methods';
 import { cancelSubscription, money, usd } from '@/world/money';
 import { isAddress, showAddress } from '../engine/addresses';
 import { createAlert, mailings, unsubscribeFrom } from '../engine/alerts';
-import { addressesOf, google, recentEvents, recordEvent } from '../engine/state';
+import { joinOne, membership, ONE_PLANS } from '../engine/one';
+import { addressesOf, gmail, google, recentEvents, recordEvent } from '../engine/state';
 import { belongsTo } from '../engine/threads';
 import { StorageBar, useStorage } from '../ui/storage';
 import {
@@ -64,6 +65,8 @@ import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { SimAccount } from '@/contracts/identity';
 import type { SurfaceProps } from '@/contracts/module';
+import type { PaySource } from '@/contracts/money';
+import type { OnePlan } from '../engine/one';
 
 const TABS: [path: string, label: string, icon: LucideIcon][] = [
   ['/', 'Home', House],
@@ -83,6 +86,7 @@ const PAGES: [path: string, label: string, tab: string][] = [
   ['/two-step', '2-Step Verification', '/security'],
   ['/notifications', 'Recent security activity', '/security'],
   ['/device-activity', 'Your devices', '/security'],
+  ['/storage', 'Storage', '/data-and-privacy'],
   ['/alerts', 'Google Alerts', '/data-and-privacy'],
   ['/download', 'Download your data', '/data-and-privacy']
 ];
@@ -286,7 +290,7 @@ function Home({ account, go }: { account: SimAccount; go: Go }): React.JSX.Eleme
         <Section
           title='Account storage'
           text='Your storage is shared across Drive, Gmail and Photos.'
-          action={<TextButton onClick={() => go('/data-and-privacy')}>Manage storage</TextButton>}
+          action={<TextButton onClick={() => go('/storage')}>Manage storage</TextButton>}
         >
           <div className='px-5 pt-2 pb-5 @2xl:px-6'>
             <StorageBar used={used} limit={limit} />
@@ -708,6 +712,112 @@ function Payments({ account }: { account: SimAccount }): React.JSX.Element {
   );
 }
 
+/** /storage and one.google.com: what takes up space, and more of it. */
+function Storage({ account }: { account: SimAccount }): React.JSX.Element {
+  const { used, limit, mailBytes, driveBytes } = useStorage(account);
+  const workspace = gmail.use((s) => Object.values(s.workspaces).find((w) => w.accountId === account.id));
+  const saved = useMethodOnFile('google');
+  const [plan, setPlan] = useState<OnePlan | null>(null);
+  const [source, setSource] = useState<PaySource | null>(saved);
+  const [error, setError] = useState('');
+  const mine = membership();
+  return (
+    <>
+      <h1 className='text-[28px]'>Storage</h1>
+      <p className={cn('mt-1 text-[14px]', QUIET)}>Shared across Gmail, Google Drive and Google Photos</p>
+      <Section title={`${bytes(used)} of ${bytes(limit)} used`}>
+        <div className='px-5 pt-1 pb-4 @2xl:px-6'>
+          <StorageBar used={used} limit={limit} />
+        </div>
+        <Row
+          icon={<BrandLogo brand='gmail' size={20} />}
+          label='Gmail'
+          value={bytes(mailBytes)}
+          onClick={() => openApp('gmail', '/search?q=larger%3A1M')}
+        />
+        <Row
+          icon={<BrandLogo brand='drive' size={20} />}
+          label='Google Drive'
+          value={bytes(driveBytes)}
+          onClick={() => openUrl('https://drive.google.com/', { preferApp: true })}
+        />
+      </Section>
+      {workspace ? (
+        <Section
+          title='Get more storage'
+          text={`${workspace.organisation} pays for this account. A larger plan or another user adds storage.`}
+          action={
+            <TextButton onClick={() => openUrl('https://admin.google.com/billing')}>Open billing</TextButton>
+          }
+        />
+      ) : (
+        <Section
+          title='Google One'
+          text={
+            mine
+              ? `You have ${mine.plan.name}. Cancel it under Payments & subscriptions.`
+              : 'More room for your mail and files. Cancel anytime.'
+          }
+        >
+          {ONE_PLANS.filter(({ storageGb }) => storageGb > (mine?.plan.storageGb ?? 0)).map((offer) => (
+            <Row
+              key={offer.name}
+              label={
+                <>
+                  <span className='block text-[16px] font-medium'>
+                    {offer.storageGb < 1000 ? `${offer.storageGb} GB` : `${offer.storageGb / 1000} TB`}
+                  </span>
+                  <span className={QUIET}>{offer.name}</span>
+                </>
+              }
+              value={`${usd(offer.monthlyCents)} per month`}
+              end={
+                <TextButton
+                  aria-label={offer.withGemini ? undefined : `Get Google One ${offer.name}`}
+                  onClick={() => {
+                    if (offer.withGemini) return openUrl('https://gemini.google.com/upgrade');
+                    setError('');
+                    setPlan(offer);
+                  }}
+                >
+                  {offer.withGemini ? 'See in Gemini' : 'Get it'}
+                </TextButton>
+              }
+            />
+          ))}
+          {plan && (
+            <div className='border-t border-[#e1e3e1] p-5 @2xl:px-6 dark:border-[#37393b]'>
+              <p className='mb-4 text-[16px]'>
+                {plan.name}, {usd(plan.monthlyCents)} per month, charged today
+              </p>
+              <PayWith value={source} onChange={(next) => (setSource(next), setError(''))} autoSelect />
+              {error && (
+                <p role='alert' className='mt-3 text-[14px] text-[#b3261e] dark:text-[#f2b8b5]'>
+                  {error}
+                </p>
+              )}
+              <div className='mt-4 flex justify-end gap-2'>
+                <TextButton onClick={() => setPlan(null)}>Cancel</TextButton>
+                <PrimaryButton
+                  disabled={!source}
+                  onClick={() => {
+                    const problem = joinOne(plan, source!);
+                    if (problem) return setError(problem);
+                    setPlan(null);
+                    toast('Your storage has grown');
+                  }}
+                >
+                  Subscribe
+                </PrimaryButton>
+              </div>
+            </div>
+          )}
+        </Section>
+      )}
+    </>
+  );
+}
+
 function Page({ page, account, go }: { page: string; account: SimAccount; go: Go }): React.JSX.Element {
   const profile = profileOf(account);
   const events = recentEvents(google.use((s) => s.events[account.id]) ?? [], clock.now());
@@ -730,6 +840,8 @@ function Page({ page, account, go }: { page: string; account: SimAccount; go: Go
       return <TwoStep account={account} go={go} />;
     case '/alerts':
       return <Alerts account={account} />;
+    case '/storage':
+      return <Storage account={account} />;
     case '/payments-and-subscriptions':
       return <Payments account={account} />;
     case '/personal-info':
@@ -950,21 +1062,14 @@ function Page({ page, account, go }: { page: string; account: SimAccount; go: Go
           <p className={cn('mt-1 text-[14px]', QUIET)}>
             Key privacy options to help you choose the data saved in your account
           </p>
-          <Section title='Account storage' text={`${bytes(storage.used)} of ${bytes(storage.limit)} used`}>
+          <Section
+            title='Account storage'
+            text={`${bytes(storage.used)} of ${bytes(storage.limit)} used`}
+            action={<TextButton onClick={() => go('/storage')}>Manage storage</TextButton>}
+          >
             <div className='px-5 pt-1 pb-4 @2xl:px-6'>
               <StorageBar used={storage.used} limit={storage.limit} />
             </div>
-            <Row
-              icon={<BrandLogo brand='gmail' size={20} />}
-              label='Gmail'
-              value={bytes(storage.mailBytes)}
-              onClick={() => openApp('gmail', '/search?q=larger%3A1M')}
-            />
-            <Row
-              icon={<BrandLogo brand='drive' size={20} />}
-              label='Google Drive'
-              value={bytes(storage.driveBytes)}
-            />
           </Section>
           <Section title='Apps and services' text='Your Google services and what they send you'>
             <Row

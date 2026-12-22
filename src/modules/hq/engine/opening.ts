@@ -91,6 +91,14 @@ export function settleFacts(firm: Firm, facts: Facts, sources: Source[], at: Ms)
           { label: LABEL[key], value: shown[key], basis: 'From the books at the sale.', kind: 'books' }
         ];
       const url = n && cite(n.source);
+      // Only what somebody published is said about the use of a model.
+      if (
+        !books &&
+        facts.platform === 'ai_model' &&
+        (key === 'customers' || key === 'growthPercent') &&
+        !(n?.kind === 'public' && url)
+      )
+        return [];
       return [
         {
           label: LABEL[key],
@@ -113,7 +121,7 @@ export function settleFacts(firm: Firm, facts: Facts, sources: Source[], at: Ms)
         value: o.value,
         basis: o.basis,
         url,
-        kind: o.kind === 'public' && url ? 'public' : 'estimate'
+        kind: o.kind === 'public' && url ? 'public' : books ? 'books' : 'estimate'
       };
     })
   ];
@@ -158,7 +166,8 @@ export function settleFacts(firm: Firm, facts: Facts, sources: Source[], at: Ms)
       fixedCents: Math.max(0, rest - payroll),
       cashCents: cash,
       reputation: 0.6,
-      mood: 0.55
+      mood: 0.55,
+      ...(facts.platform === 'ai_model' && !books && { flat: true })
     }
   };
 }

@@ -2,7 +2,7 @@ import { usd } from '@/world/money';
 import { getPlayer, player } from '@/world/player';
 import { emptyDraft, registry } from '../../registry/state';
 import { nameProblem } from '../../registry/names';
-import { stateCode } from '../dashboard/states';
+import { addressProblem, homeAddress } from '../../engine/address';
 import type { AtlasDraft, FounderDraft } from '../../registry/state';
 
 export const STEPS = [
@@ -37,8 +37,7 @@ export function newDraft(
     step: 'Company',
     legalName,
     structure,
-    city: me?.home.city ?? '',
-    state: stateCode(me?.home.region ?? ''),
+    ...homeAddress(),
     phone: me?.phone ?? '',
     birthday: me?.birthday ?? '',
     founders: [founder],
@@ -68,9 +67,10 @@ export function problemOf(step: Step, d: AtlasDraft): string | null {
             : null)
       );
     case 'Address':
-      if (!d.line1.trim() || !d.city.trim() || !d.state || !/^\d{5}$/.test(d.zip))
-        return 'Enter a complete US address with a 5-digit ZIP code.';
-      return d.phone.replace(/\D/g, '').length >= 10 ? null : 'Enter a US phone number with area code.';
+      return (
+        addressProblem({ ...d, country: d.country ?? 'US' }) ??
+        (d.phone.replace(/\D/g, '').length >= 7 ? null : 'Enter a phone number with area code.')
+      );
     case 'Founders': {
       if (d.founders.some((f) => f.name.trim().split(/\s+/).length < 2))
         return 'Enter the full legal name of every founder.';

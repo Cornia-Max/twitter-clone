@@ -8,7 +8,7 @@ import { compact } from '@/ui/format';
 import { change, defaultGrain, periodOf, RANGES, today } from '../../engine/period';
 import { balance, nextPayout } from '../../engine/ledger';
 import { flows, stripe } from '../../engine/state';
-import { Button, Checkbox, Radio, Select } from '../kit/controls';
+import { Button, Checkbox, Radio } from '../kit/controls';
 import { day, time, utcDay } from '../kit/format';
 import { Banner, Empty, FilterChip, Modal } from '../kit/layout';
 import { A } from '../kit/nav';
@@ -457,12 +457,19 @@ function Notes(): React.JSX.Element | null {
   );
 }
 
+type Grain = 'day' | 'week' | 'month';
+const GRAINS: { id: Grain; label: string }[] = [
+  { id: 'day', label: 'Daily' },
+  { id: 'week', label: 'Weekly' },
+  { id: 'month', label: 'Monthly' }
+];
+
 export default function Home(): React.JSX.Element {
   const { live, merchant } = useDashboard();
   const now = useNow(MINUTE);
   const [range, setRange] = useState<RangeId>('7d');
   const [compare, setCompare] = useState(true);
-  const [grain, setGrain] = useState<'day' | 'week' | 'month'>('day');
+  const [grain, setGrain] = useState<Grain>('day');
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState<string[] | null>(null);
   const { widgets } = stripe.use((s) => ({ widgets: s.widgets }));
@@ -507,19 +514,21 @@ export default function Home(): React.JSX.Element {
             </div>
           )}
         </FilterChip>
-        <span className='inline-flex h-[22px] items-center'>
-          <Select
-            value={grain}
-            onChange={setGrain}
-            aria-label='Interval'
-            className='h-[22px] rounded-full pr-6 text-[12px] font-semibold'
-            options={[
-              { value: 'day', label: 'Daily' },
-              { value: 'week', label: 'Weekly' },
-              { value: 'month', label: 'Monthly' }
-            ]}
-          />
-        </span>
+        <FilterChip value={GRAINS.find((g) => g.id === grain)!.label} width='w-40'>
+          {(close) => (
+            <div className='space-y-2.5'>
+              {GRAINS.map((g) => (
+                <Radio
+                  key={g.id}
+                  name='grain'
+                  checked={g.id === grain}
+                  label={g.label}
+                  onSelect={() => (setGrain(g.id), close())}
+                />
+              ))}
+            </div>
+          )}
+        </FilterChip>
         <FilterChip label='Compare' value={compare ? 'Previous period' : 'No comparison'}>
           {(close) => (
             <div className='space-y-2.5'>

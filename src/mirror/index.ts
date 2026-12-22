@@ -1,8 +1,11 @@
 import { secrets } from '@/world/settings';
 import { best, subjectOf } from './archive';
 import { commons } from './commons';
+import { filledUp } from './open-search';
+import { layered } from './layers';
 import { ask } from './store';
 import type { MirrorApi } from '@/contracts/mirror';
+import type { WebResult } from './server/relevance';
 
 export { useMirror } from './use-mirror';
 export type { MirrorState } from './use-mirror';
@@ -21,8 +24,8 @@ const coordinates = (lat: number, lon: number): { lat: string; lon: string } => 
 const symbolOf = (symbol: string): string => symbol.trim().toUpperCase().replace('.', '-');
 const REPO = /^[\w.-]+(\/[\w.-]+)?$/;
 
-/** Read-only windows onto the real world. Nothing here throws: no answer is null or []. */
-export const mirror: MirrorApi = {
+/** The real world as it is, without what was changed in this one. Only for the module that shows both. */
+export const untouched: MirrorApi = {
   xProfile: async (handle) =>
     isHandle(cleanHandle(handle))
       ? ask('x.profile', 'x/profile', { handle: cleanHandle(handle) }, null, xToken())
@@ -63,8 +66,12 @@ export const mirror: MirrorApi = {
     ask('news', 'news', { query, topic, country: countryCode, lang, limit }, []),
   hackerNews: (kind, limit) => ask('hackerNews', 'hackernews', { kind, limit }, []),
   discordInvite: (code) => ask('discord', 'discord/invite', { code }, null),
-  webSearch: async (query, page) =>
-    query.trim() ? ask('search', 'search', { q: query.trim(), page }, []) : [],
+  webSearch: async (query, page = 1) => {
+    const q = query.trim();
+    if (!q) return [];
+    const results = await ask<WebResult[]>('search', 'search', { q, page }, []);
+    return page === 1 ? filledUp(q, results) : results;
+  },
   suggest: async (query) =>
     query.trim() ? ask('search', 'suggest', { q: query.trim().toLowerCase() }, []) : [],
   article: (url) => ask('article', 'article', { url }, null),
@@ -110,6 +117,9 @@ export const mirror: MirrorApi = {
   githubRepo: async (repo) => (REPO.test(repo) ? ask('github', 'github/repo', { repo }, null) : null),
   githubTree: async (repo, limit) =>
     REPO.test(repo) ? ask('github', 'github/tree', { repo, limit }, []) : [],
+  pypiProject: (name) => ask('github', 'pypi/project', { name }, null),
+  pypiOlder: (name) => ask('domain', 'pypi/older', { name }, []),
+  pypiRelease: (name, version) => ask('article', 'pypi/release', { name, version }, null),
   playApp: (id) => ask('domain', 'play/app', { id }, null),
   youtubeVideo: (id) => ask('github', 'youtube/video', { id }, null),
   youtubeChannel: (path) => ask('github', 'youtube/channel', { channel: path }, null),
@@ -136,3 +146,6 @@ export const mirror: MirrorApi = {
     query.trim() ? ask('search', 'quotes/search', { q: query.trim().toLowerCase() }, []) : [],
   listedCompany: (symbol, name) => ask('wiki', 'quotes/company', { symbol: symbolOf(symbol), name }, null)
 };
+
+/** Read-only windows onto the real world. Nothing here throws: no answer is null or []. */
+export const mirror: MirrorApi = layered(untouched);

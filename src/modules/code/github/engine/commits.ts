@@ -1,11 +1,13 @@
 import { bus } from '@/kernel/bus';
 import { clock } from '@/kernel/clock';
 import { vfs } from '@/kernel/vfs';
+import { getActor } from '@/world/actors';
 import { deliverEmail } from '@/world/comms';
 import { ancestorsOf, commitDiff, historyOf } from '../../git/history';
 import { gitStore } from '../../git/store';
 import { adoptFiles, commitTree, inTurn, publishFiles, withChanges } from '../../git/write';
 import { asPerson, isMyEmail, me, noreply, signature } from './account';
+import { personOf } from './people';
 import { findSecrets } from './secrets';
 import { findRepo, fullNameOf, github, patchRepo, patchThread, tell, threads, threadsOf } from './state';
 import { addEvent, closeMentioned } from './threads';
@@ -13,7 +15,7 @@ import { deleteToken, findToken } from './tokens';
 import { startPublic } from './repos';
 import type { Commit, GitStore, Person as GitPerson } from '../../git/store';
 import type { FileInput } from '../../git/write';
-import type { Outcome, RepoKey, RepoRecord } from './types';
+import type { Outcome, Person, RepoKey, RepoRecord } from './types';
 
 declare module '@/kernel/bus' {
   interface WorldEvents {
@@ -64,6 +66,8 @@ export async function commitFiles(
     /** The tip the page was showing. When somebody pushed in between, nothing is overwritten. */
     expected?: string | null;
     author?: GitPerson;
+    /** The account it was made with, when that is not the player's. */
+    by?: Person;
     at?: number;
   }
 ): Promise<Outcome<{ sha: string }>> {
@@ -105,7 +109,7 @@ export async function commitFiles(
   });
   if (!done.ok) return done;
   if (done.first && branch !== repo.defaultBranch) patchRepo(key, (r) => void (r.defaultBranch = branch));
-  await arrived(key, branch, [await store.commit(done.sha)], input.at);
+  await arrived(key, branch, [await store.commit(done.sha)], input.at, input.by);
   return { ok: true, sha: done.sha };
 }
 
@@ -114,7 +118,8 @@ export async function arrived(
   key: RepoKey,
   branch: string,
   commits: Commit[],
-  at = clock.now()
+  at = clock.now(),
+  by = asPerson()
 ): Promise<void> {
   const repo = github.get().repos[key];
   const tip = commits[0];
@@ -124,7 +129,6 @@ export async function arrived(
     r.pushedAt = Math.max(r.pushedAt, at);
     r.pushes[branch] = at;
   });
-  const by = asPerson();
   for (const pull of threadsOf(key))
     if (pull.pull?.head === branch && !pull.pull.fork && pull.state === 'open' && pull.pull.sha !== tip.sha) {
       const sha = tip.sha;
@@ -269,6 +273,8 @@ export async function onPushed(push: {
   fullName: string;
   branch: string;
   commits: { sha: string }[];
+  /** The account that did it. Left out: the player's. */
+  by?: string;
 }): Promise<void> {
   const repo = findRepo(push.fullName);
   if (!repo) return;
@@ -277,7 +283,10 @@ export async function onPushed(push: {
   const branches = await store.branches();
   if (branches.length === 1 && branches[0].name !== repo.defaultBranch)
     patchRepo(repo.key, (r) => void (r.defaultBranch = branches[0].name));
-  if (commits.length) await arrived(repo.key, push.branch, commits);
+  const colleague = repo.collaborators?.find(({ login }) => login === push.by);
+  const actor = colleague && getActor(colleague.actorId);
+  if (commits.length)
+    await arrived(repo.key, push.branch, commits, undefined, actor ? personOf(actor) : undefined);
 }
 
 /** Days on which the player committed, as counted on their profile: default branches and commits under their address. */

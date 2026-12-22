@@ -13,7 +13,7 @@ import { record } from '@/world/journal';
 import { charge } from '@/world/money';
 import { playerName } from '@/world/player';
 import { idCards, logoFor } from './art';
-import { businessAddress, longDay, ownersOf, signerOf } from './facts';
+import { businessAddress, homeAddress, longDay, ownersOf, signerOf } from './facts';
 import { kindOf } from './kinds';
 import { printPaper } from './print';
 import { answerTo, cabinet, keepPaper, signatureOf } from './state';
@@ -69,16 +69,17 @@ const stampOf = (company: Company, kind: Kind | undefined): string =>
   String(
     hash(
       JSON.stringify(
-        kind?.print && kind.id !== 'owner_id'
-          ? kind.print(company, 0).blocks
-          : [
-              company.legalName,
-              company.type,
-              company.ein,
-              businessAddress(company),
-              kind?.group === 'customers' ? company.description : '',
-              kind?.id === 'owner_id' ? ownersOf(company) : ''
-            ]
+        kind?.id === 'owner_id'
+          ? ['scan', ownersOf(company), homeAddress()]
+          : kind?.print
+            ? kind.print(company, 0).blocks
+            : [
+                company.legalName,
+                company.type,
+                company.ein,
+                businessAddress(company),
+                kind?.group === 'customers' ? company.description : ''
+              ]
       )
     )
   );
@@ -232,10 +233,9 @@ export const makePaper = (companyId: Id, wish: Wish): Promise<Paper> =>
     let title = kind?.title(company) ?? wish.title ?? 'Document';
     if (kind?.id === 'owner_id') {
       const picture = await idCards(company);
+      // A bare scan: a card on the company's letterhead passes for something they typed themselves.
       doc = {
         ...kind.print!(company, at),
-        from: await letterhead(company),
-        date: longDay(at),
         blocks: picture.jpeg.length ? [] : [{ text: picture.words }],
         ...(picture.jpeg.length > 0 && { picture })
       };

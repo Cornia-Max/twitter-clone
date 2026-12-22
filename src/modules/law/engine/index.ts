@@ -18,7 +18,8 @@ import { closeCase } from './judgment';
 import { open, startService } from './open';
 import { startPowers } from './powers';
 import { startSettlements } from './settle';
-import { allCases, law } from './state';
+import { allCases } from './state';
+import { startStays } from './stay';
 import type { Agreement } from '@/contracts/agreements';
 import type { Unsubscribe } from '@/contracts/common';
 
@@ -26,7 +27,7 @@ import type { Unsubscribe } from '@/contracts/common';
 function takeOver(agreement: Agreement): void {
   const { claim, id } = agreement;
   if (claim?.status !== 'sued') return;
-  const file = open({
+  open({
     kind: 'civil',
     cause: 'breach of contract',
     facts: [
@@ -43,9 +44,6 @@ function takeOver(agreement: Agreement): void {
     immediately: true,
     at: agreement.log.at(-1)?.at
   });
-  if (file.agreementId !== id) return;
-  // agreements.ts plans its own judgment right after it has told everybody.
-  queueMicrotask(() => cancelTask(`judgment:${id}`));
 }
 
 export function startLaw(): Unsubscribe[] {
@@ -82,6 +80,7 @@ export function startLaw(): Unsubscribe[] {
     ...startCounsel(),
     ...startClerk(),
     startPowers(),
+    startStays(),
     startJobs(),
     bus.on('agreement.changed', ({ agreement, event }) => {
       if (event === 'sued') takeOver(agreement);
@@ -99,11 +98,6 @@ export function startLaw(): Unsubscribe[] {
           },
           agreement.log.at(-1)?.at
         );
-    }),
-    bus.on('x.posted', ({ id, text }) =>
-      law.set((s) => {
-        s.posts = [{ id, text: text.slice(0, 300) }, ...s.posts].slice(0, 150);
-      })
-    )
+    })
   ];
 }

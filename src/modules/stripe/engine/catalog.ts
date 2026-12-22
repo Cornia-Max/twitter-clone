@@ -50,6 +50,22 @@ export function updateProduct(id: Id, patch: Partial<Omit<Product, 'id' | 'live'
   if (!quiet) emitEvent(before.live, 'product.updated', apiProduct(stripe.get().products[id]));
 }
 
+/** The same product with its prices for real customers. Everything gets new ids, as at Stripe. */
+export function copyToLive(id: Id): Product | undefined {
+  const { products, prices } = stripe.get();
+  const product = products[id];
+  if (!product || product.live) return undefined;
+  const { name, description, imageUrl, metadata, defaultPriceId } = product;
+  const copy = createProduct(true, { name, description, imageUrl, metadata });
+  const mine = Object.values(prices).filter((p) => p.productId === id && p.active);
+  for (const { id: old, live: _, productId: __, active: ___, createdAt: ____, meterId, ...rest } of mine) {
+    if (meterId) continue;
+    const price = createPrice(true, copy.id, rest);
+    if (old === defaultPriceId) updateProduct(copy.id, { defaultPriceId: price.id }, true);
+  }
+  return stripe.get().products[copy.id];
+}
+
 /** Products with prices can only be archived, as in the real API. */
 export function deleteProduct(id: Id): boolean {
   const product = stripe.get().products[id];

@@ -18,6 +18,7 @@ import { inService, isOwnNumber, partyAt, strangerAt } from './directory';
 import { isNumber, kindOfNumber, storedNumber, threadKey } from './numbers';
 import { threadsState } from './threads-state';
 import { changeThread, folderOf, markRead, threadOf } from './threads';
+import { whoIsThere } from '@/world/newcomer';
 import type { Actor, TranscriptLine } from '@/contracts/actors';
 import type { WorldEvents } from '@/kernel/bus';
 import type { Id, MediaItem, Unsubscribe } from '@/contracts/common';
@@ -27,7 +28,13 @@ import type { DeskAction } from '@/world/desks';
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     'basics.text.think': { thread: string };
-    'basics.text.say': { thread: string; actorId: Id; body: string; actions?: DeskAction[] };
+    'basics.text.say': {
+      thread: string;
+      actorId: Id;
+      body: string;
+      media?: MediaItem;
+      actions?: DeskAction[];
+    };
     'basics.text.react': { messageId: Id; emoji: string };
     'basics.text.send': { pendingId: Id };
   }
@@ -89,7 +96,7 @@ export function cancelLater(pendingId: Id): void {
 /* --------------------------------------------------- the other side ----------------------------------------------- */
 
 /** What the player reacted with, or sent as a picture, in the words of the transcript. */
-function lineOf(message: SmsMessage): TranscriptLine {
+export function lineOf(message: SmsMessage): TranscriptLine {
   const { media, reactions } = threadsState.get();
   const picture = media[message.id];
   const mine = reactions[message.id]?.mine;
@@ -197,11 +204,12 @@ async function think(thread: string, waited: number, happened?: string): Promise
     const situation = reason
       ? `They themselves wrote to this number first, out of nowhere; the owner of the number only answers. ${reason} They go on being exactly that person: whoever is after something keeps at it, adapts, and drops people who waste their time; whoever got the wrong number notices, may be embarrassed or short, and is done.`
       : stranger
-        ? `A text from a number they do not have saved. They have never heard of ${playerName()} and see only the number. ${mood(actor)}`
+        ? `A text from a number they do not have saved. They see only the number, not who it is. ${mood(actor)}`
         : actor?.relation.familiarity && actor.relation.familiarity >= 12
           ? undefined
           : `They see ${playerName()}'s number on their phone.`;
-    const now = [situation, happened].filter(Boolean).join(' ') || undefined;
+    const unmet = stranger && !reason ? whoIsThere(actor, transcript, thread) : null;
+    const now = [situation, unmet?.situation, happened].filter(Boolean).join(' ') || undefined;
     const result = party.desk
       ? await askDesk(party.desk, { channel: 'sms', transcript, situation: now })
       : actor &&
@@ -210,9 +218,14 @@ async function think(thread: string, waited: number, happened?: string): Promise
           channel: 'sms',
           transcript,
           situation: now,
+          abilities: unmet?.abilities,
           place: { app: 'sms', ref: thread }
+        }).catch((error: unknown) => {
+          unmet?.settle();
+          throw error;
         }));
     if (!result) return;
+    if ('actions' in result) unmet?.settle(result.actions);
     const { decision, delayMs, reaction } = result;
     if (decision !== 'later')
       threadsState.set((s) => {
@@ -243,7 +256,7 @@ async function think(thread: string, waited: number, happened?: string): Promise
 }
 
 /** Two thumbs, about 40 words a minute, and never a full minute for one message. */
-const typingTime = (body: string): number => Math.min(45, 1.5 + body.length * 0.09) * SECOND;
+export const typingTime = (body: string): number => Math.min(45, 1.5 + body.length * 0.09) * SECOND;
 
 /** Somebody is typing right now: their next message is due within the time it takes to type it. */
 export function isTyping(key: string, now: number): boolean {
@@ -286,6 +299,8 @@ function finishNotification(message: SmsMessage): void {
     );
     if (!item) return;
     item.title = shown.name;
+    // A picture without words.
+    if (!item.body) item.body = 'Picture';
     if (shown.avatarUrl) item.avatarUrl ??= shown.avatarUrl;
     if (meta.muted) item.silent = true;
     item.actions = actions;
@@ -314,19 +329,20 @@ export function startTexting(): Unsubscribe[] {
     }),
     openPayRoom('sms', ({ ref, happened, waited }) => think(ref, waited, happened)),
     onTask('basics.text.think', ({ thread }, task) => think(thread, waitedFor(task))),
-    onTask('basics.text.say', async ({ thread, actorId, body, actions }, task) => {
+    onTask('basics.text.say', async ({ thread, actorId, body, media, actions }, task) => {
       // Whoever answers has read what was there, also when the answer was sped up.
       const read = sms.get().messages.filter((m) => threadKey(m.thread) === threadKey(thread));
       threadsState.set((s) => {
         for (const { id } of read) if (s.seen[id] > task.at) s.seen[id] = task.at;
       });
-      receiveSms({
+      const { id } = receiveSms({
         thread,
         threadName: threadOf(thread).shown.name,
         body,
         at: task.at,
         ...(actorId && { actorId })
       });
+      if (media) threadsState.set((s) => void (s.media[id] = media));
       if (actions?.length) await carryOut(actions);
     }),
     onTask('basics.text.react', ({ messageId, emoji }) => {

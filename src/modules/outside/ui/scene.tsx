@@ -272,6 +272,8 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
   const speaking = talking !== 'player' && scene.status !== 'over' ? talking : undefined;
   const custody = scene.status === 'live' ? directionOf(scene)?.stay : undefined;
   const extra = scene.status === 'live' ? panelOf(scene) : undefined;
+  // Police, courts, crews: real institutions, played.
+  const official = !!directionOf(scene);
   const here = scene.people.filter(({ present }) => present);
   const target = here.find(({ id }) => id === to);
 
@@ -378,7 +380,7 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
       )}
       {scene.status !== 'over' && custody && (
         <span className='flex h-10 items-center gap-2 rounded-full bg-black/45 px-4 text-[14px] font-medium'>
-          <Lock size={15} /> Held
+          <Lock size={15} /> {scene.place.kind === 'court' ? 'On trial' : 'Held'}
         </span>
       )}
       {scene.status !== 'over' && !custody && (
@@ -444,6 +446,11 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
           aria-live='polite'
           aria-label='What is happening'
         >
+          {official && (
+            <p className={cn('text-[12.5px]', SOFT)}>
+              A simulation: these people are invented and nobody real is told.
+            </p>
+          )}
           {scene.setting && <p className='text-[14.5px] leading-snug'>{scene.setting}</p>}
           {!pictures && room && !scene.byVideo && (
             <p className={cn('text-[13.5px]', SOFT)}>{room.description}</p>

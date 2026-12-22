@@ -6,8 +6,9 @@ import { isStuck, noted } from './attempts';
 import { bridge, loadDocument } from './browser';
 import { isText, mimeOf } from './files';
 import { logRuntime } from './logs';
-import { productionOf } from './resolve';
+import { productionOf, siteHost } from './resolve';
 import { web } from './state';
+import type { Sight } from '@/brain';
 import type { PageMeasure, VisitorForm } from './shim';
 import type { SiteFacts } from './state';
 import type { Deployment, HostingProject, SimRequest } from '@/contracts/web';
@@ -17,9 +18,12 @@ import type { BillingProduct } from '@/contracts/billing';
 
 interface Visit {
   page: PageMeasure | null;
+  picture?: Sight;
   errors: string[];
   /** Requests the page's scripts made, with the status they got. */
   requests: { method: string; url: string; status: number }[];
+  /** Where the page wanted to go when it was used. */
+  went?: string;
 }
 
 interface FrameMessage {
@@ -34,33 +38,47 @@ interface FrameMessage {
 }
 
 const TIMEOUT = 15_000;
+/** Whoever tries something waits for its answer, and models think. */
+const PATIENCE = 60_000;
 
 const HUNG = 'The page stopped responding';
 
-const visit = (deployment: Deployment, url: string, form?: VisitorForm): Promise<Visit> =>
+interface Errand {
+  form?: VisitorForm;
+  /** Also take a picture of what is in view. */
+  see?: boolean;
+  /** What to type into the thing the page is for. */
+  trial?: string;
+}
+
+const visit = (deployment: Deployment, url: string, errand: Errand = {}): Promise<Visit> =>
   isStuck(deployment.id)
     ? Promise.resolve({ page: null, errors: [HUNG], requests: [] })
-    : noted(deployment.id, () => open(url, form));
+    : noted(deployment.id, () => open(url, errand));
 
 /** One look at a page without anybody watching: what it shows and what went wrong. */
 export const peek = (deployment: Deployment, url: string): Promise<Visit> => visit(deployment, url);
 
-async function open(url: string, form?: VisitorForm): Promise<Visit> {
+async function open(url: string, { form, see, trial }: Errand): Promise<Visit> {
   const errors: string[] = [];
   const requests: Visit['requests'] = [];
+  // Somebody who uses the page is a visitor. Everything else is only a look.
+  const quiet = !form && trial === undefined;
   let loaded = await loadDocument(
-    { url },
-    { visitor: true, probe: true, form, onProblem: (text) => errors.push(text) }
+    { url, quiet },
+    { visitor: true, probe: true, form, trial, onProblem: (text) => errors.push(text) }
   );
-  for (let hop = 0; loaded.kind === 'redirect' && hop < 5; hop++)
+  for (let hops = 1; loaded.kind === 'redirect'; hops++)
     loaded = await loadDocument(
-      { url: loaded.url },
-      { visitor: true, probe: true, form, onProblem: (text) => errors.push(text) }
+      { url: loaded.url, quiet },
+      { visitor: true, probe: true, form, trial, hops, onProblem: (text) => errors.push(text) }
     );
   if (loaded.kind !== 'page') return { page: null, errors, requests };
-  if (loaded.status >= 400 || !loaded.status) errors.push(`GET ${loaded.url} ${loaded.status}`);
+  if (loaded.failure) return { page: null, errors: [`${loaded.url} ${loaded.failure}`], requests };
+  if (loaded.status >= 400) errors.push(`GET ${loaded.url} ${loaded.status}`);
   const address = loaded.url;
-  const { srcdoc } = loaded;
+  const eyes = see ? await import('./picture') : null;
+  const srcdoc = eyes ? eyes.withEyes(loaded.srcdoc) : loaded.srcdoc;
 
   return new Promise((resolve) => {
     const frame = document.createElement('iframe');
@@ -74,12 +92,13 @@ async function open(url: string, form?: VisitorForm): Promise<Visit> {
     const post = (message: Record<string, unknown>): void =>
       frame.contentWindow?.postMessage({ mw: 1, ...message }, '*');
     const abort = { aborted: false };
-    const done = (page: PageMeasure | null): void => {
+    const done = async (page: PageMeasure | null, went?: string): Promise<void> => {
       clearTimeout(timer);
+      const picture = page && (await eyes?.pictureOf(frame));
       abort.aborted = true;
       window.removeEventListener('message', listen);
       frame.remove();
-      resolve({ page, errors, requests });
+      resolve({ page, errors, requests, ...(picture && { picture }), ...(went && { went }) });
     };
     const track =
       (method: string, target: string) =>
@@ -94,31 +113,28 @@ async function open(url: string, form?: VisitorForm): Promise<Visit> {
       const message = event.data;
       if (message.type === 'log' && message.level === 'error' && message.text)
         errors.push(message.text.split('\n')[0]);
-      else if (message.type === 'measured') done(message.page ?? null);
+      else if (message.type === 'measured') void done(message.page ?? null);
+      else if (message.type === 'navigate' && trial !== undefined) void done(null, message.url);
       else if ((message.type === 'fetch' || message.type === 'submit') && message.request) {
         const { request } = message;
         const method = (request.method ?? 'GET').toUpperCase();
         void bridge(
           message.id ?? 0,
-          { ...request, origin: 'visitor' },
+          { ...request, origin: 'visitor', quiet },
           address,
           track(method, request.url),
           abort
         );
       }
     };
-    const timer = setTimeout(() => done(null), TIMEOUT);
+    const timer = setTimeout(() => void done(null), trial === undefined ? TIMEOUT : PATIENCE);
     window.addEventListener('message', listen);
     frame.srcdoc = srcdoc;
     document.body.append(frame);
   });
 }
 
-/** The address visitors use: the first custom domain that works, else the *.vercel.app one. */
-export function siteUrl(project: HostingProject): string {
-  const domain = project.domains.find(({ verified, redirect }) => verified && !redirect);
-  return `https://${domain?.name ?? project.defaultHost}/`;
-}
+export const siteUrl = (project: HostingProject): string => `https://${siteHost(project)}/`;
 
 async function sourceText(volume: string, root: string): Promise<string> {
   let text = '';
@@ -133,6 +149,14 @@ async function sourceText(volume: string, root: string): Promise<string> {
   return text;
 }
 
+/** Another design is another page, even with the same words. */
+async function styleOf(volume: string): Promise<string> {
+  const sheets = (await vfs.tree(volume, '/')).filter(
+    ({ type, path }) => type === 'file' && /\.css$/.test(path)
+  );
+  return (await Promise.all(sheets.map(({ path }) => vfs.readText(volume, path)))).join('\n');
+}
+
 /** Which of the player's own prices the site sells: by payment link, or by price id in code or environment. */
 function pricesIn(text: string): string[] {
   const billing = tryService('billing');
@@ -144,16 +168,21 @@ function pricesIn(text: string): string[] {
     .products()
     .filter(({ active }) => active)
     .flatMap(({ prices }: BillingProduct) => prices)
-    .filter(({ id, interval }) => interval !== 'metered' && text.includes(id));
+    .filter(
+      ({ id, interval, soldAt }) =>
+        interval !== 'metered' && (text.includes(id) || soldAt?.some((site) => text.includes(site)))
+    );
   return [...new Set([...links.map(({ priceId }) => priceId), ...byId.map(({ id }) => id)])];
 }
 
-export async function inspect(project: HostingProject): Promise<SiteFacts | null> {
+export async function inspect(
+  project: HostingProject
+): Promise<{ facts: SiteFacts; picture?: Sight } | null> {
   const deployment = productionOf(project);
   if (!deployment) return null;
   const home = siteUrl(project);
   const { host } = new URL(home);
-  const first = await visit(deployment, home);
+  const first = await visit(deployment, home, { see: true });
   const inner = (first.page?.links ?? [])
     .map((link) => new URL(link))
     .filter(
@@ -168,13 +197,16 @@ export async function inspect(project: HostingProject): Promise<SiteFacts | null
   const next = second ? await visit(deployment, new URL(second, home).href) : null;
   const pages = [first.page, next?.page].filter((page) => !!page);
   const forms = pages.flatMap(({ forms: list }) => list);
-  const fields = forms.flatMap((form) => form.fields);
+  const isMail = ({ type, name }: { type: string; name: string }): boolean =>
+    type === 'email' || /e-?mail/i.test(name);
+  const contact = forms.filter((form) => form.fields.some(isMail)).flatMap((form) => form.fields);
   const text = await sourceText(deployment.volume, project.provider ? project.root : '/');
   const env = Object.values(web.get().deployedEnv[deployment.id] ?? {}).join('\n');
   const { page } = first;
+  const tool = first.page?.tool ?? next?.page?.tool;
   const errors = [...new Set([...first.errors, ...(next?.errors ?? [])])].slice(0, 6);
   const words = pages.reduce((sum, p) => sum + p.text.split(/\s+/).filter(Boolean).length, 0);
-  const priceIds = pricesIn(`${text}\n${env}`);
+  const priceIds = pricesIn(`${text}\n${env}\n${host}`);
   const digest = page
     ? [
         `Address: ${host}`,
@@ -191,23 +223,28 @@ export async function inspect(project: HostingProject): Promise<SiteFacts | null
         .filter(Boolean)
         .join('\n')
     : `Address: ${host}\n${errors.includes(HUNG) ? HUNG : 'The page shows nothing'}.`;
-  return {
+  const facts: SiteFacts = {
     deploymentId: deployment.id,
-    fingerprint: hash(digest + priceIds.join()).toString(36),
+    fingerprint: hash(digest + priceIds.join() + (await styleOf(deployment.volume))).toString(36),
     title: page?.title || project.name,
     words,
     paths,
     emails: [
       ...new Set(
-        [...text.matchAll(/mailto:([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/g)].map(([, email]) => email.toLowerCase())
+        [
+          ...text.matchAll(/mailto:([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/g),
+          ...pages.flatMap((p) => [...p.text.matchAll(/([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/g)])
+        ].map(([, email]) => email.toLowerCase())
       )
     ].slice(0, 5),
     priceIds,
-    canSignUp: fields.some(({ type, name }) => type === 'email' || /e-?mail/i.test(name)),
-    hasMessageField: fields.some(({ type }) => type === 'textarea'),
+    canSignUp: contact.length > 0,
+    hasMessageField: contact.some(({ type }) => type === 'textarea'),
+    ...(tool && { tool: { ...tool, path: first.page?.tool ? '/' : second! } }),
     errors,
     digest
   };
+  return { facts, ...(first.picture && { picture: first.picture }) };
 }
 
 /**
@@ -227,7 +264,7 @@ export async function fillInForm(
     ...facts.paths.filter((path) => /sign|start|contact|order|join|wait|pric/i.test(path))
   ].slice(0, 3);
   for (const path of candidates) {
-    const { page, requests, errors } = await visit(deployment, new URL(path, home).href, form);
+    const { page, requests, errors } = await visit(deployment, new URL(path, home).href, { form });
     if (!page?.submitted) continue;
     const sent = requests.filter(({ method }) => method !== 'GET');
     const failed = sent.find(({ status }) => status === 0 || status >= 400);
@@ -245,4 +282,33 @@ export async function fillInForm(
     return problem ?? null;
   }
   return 'no form with an email field could be submitted';
+}
+
+/** One visitor uses what the page is for. Null when that could not be found any more. */
+export async function tryTool(
+  project: HostingProject,
+  path: string,
+  typed: string
+): Promise<{ saw: string; ok: boolean } | null> {
+  const deployment = productionOf(project);
+  if (!deployment) return null;
+  const { href, host } = new URL(path, siteUrl(project));
+  const { page, requests, errors, went } = await visit(deployment, href, { trial: typed });
+  if (went) {
+    const there = new URL(went);
+    if (there.host !== host) return { ok: true, saw: `It led to ${there.host}.` };
+    const next = await visit(deployment, went);
+    return next.page
+      ? { ok: !next.errors.length, saw: `It opened ${there.pathname}: "${next.page.text.slice(0, 900)}"` }
+      : { ok: false, saw: `It opened ${there.pathname}, which shows nothing.` };
+  }
+  if (page && !page.submitted) return null;
+  const failed = requests.find(({ status }) => status === 0 || status >= 400);
+  const broken = failed
+    ? `${failed.method} ${new URL(failed.url, href).pathname} answered ${failed.status || 'nothing'}`
+    : errors.find((text) => /^Uncaught/.test(text));
+  const shown = page?.appeared
+    ? `It showed: "${page.appeared.slice(0, 900)}"`
+    : 'Nothing happened on the page.';
+  return { ok: !broken && !!page?.appeared, saw: broken ? `${shown} (${broken})` : shown };
 }

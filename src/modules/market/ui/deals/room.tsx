@@ -2,19 +2,25 @@ import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { ArrowUp, Check, Clock, FileText, Landmark, TriangleAlert } from 'lucide-react';
 import { clock, MINUTE, useNow } from '@/kernel/clock';
+import { isScheduled } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { brainAvailable } from '@/brain';
 import { isInstalled, openApp, openUrl } from '@/os/api';
 import { actors, getActor } from '@/world/actors';
 import { useAgreement } from '@/world/agreements';
+import { holdings } from '@/world/holdings';
 import { liquidCents, money, usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { orgActor, orgsIn, findOrg } from '@/world/orgs';
 import { Avatar } from '@/ui/avatar';
 import { compact, timeAgo } from '@/ui/format';
 import { askBacker, lenders, showFunds } from '../../deals/powers';
+import { paperKey } from '../../deals/papers';
 import { accepted } from '../../deals/situation';
+import { booksOf, connectsPayments } from '../../deals/books';
 import { listings } from '../../deals/listings';
-import { change, isRunning, percent, priceOf } from '../../deals/state';
+import { bid } from '../../deals/rivals';
+import { isRunning, percent, priceOf } from '../../deals/state';
 import { acceptFinance, askForContract, payPrice, walkAway } from '../../deals/steps';
 import { nudge, say } from '../../deals/talk';
 import { Area, Btn, Card, Chip, Fact, Field, Label, readMoney } from './look';
@@ -88,11 +94,12 @@ export function DealRoom({ deal: p, headline }: { deal: Pursuit; headline?: stri
           ))}
         </ol>
       )}
-      <div className='grid items-start gap-5 @4xl:grid-cols-[minmax(0,1fr)_400px]'>
+      <div className='grid grid-cols-1 items-start gap-5 @4xl:grid-cols-[minmax(0,1fr)_400px]'>
         <div className='contents @4xl:block @4xl:space-y-5'>
           <div className='order-first'>
             <Next p={p} />
           </div>
+          <Books p={p} />
           <Findings p={p} />
           <Approvals p={p} />
           <Card title='Terms'>
@@ -171,6 +178,7 @@ function Next({ p }: { p: Pursuit }): React.JSX.Element {
     return (
       <Card title={p.share >= 0.999 ? `${p.name} is yours` : `You own ${percent(p.share)} of ${p.name}`}>
         <p>The shares were transferred and the price was paid. The signed papers stay available below.</p>
+        <Inside p={p} />
       </Card>
     );
   if (unsignedNda)
@@ -186,6 +194,15 @@ function Next({ p }: { p: Pursuit }): React.JSX.Element {
         <p>
           Your message went out on {date(p.openedAt)}. They decide whether they want to talk at all; many
           never answer. You can add something in the conversation.
+        </p>
+      </Card>
+    );
+  if (p.stage === 'talks' && p.agreedCents && isScheduled(paperKey(p.id, 'letter')))
+    return (
+      <Card title={`You agree on ${usd(p.agreedCents)}`}>
+        <p>
+          The lawyers put it into a letter of intent. It arrives by mail and here within hours. Nothing binds
+          anybody before it is signed.
         </p>
       </Card>
     );
@@ -228,14 +245,26 @@ function Next({ p }: { p: Pursuit }): React.JSX.Element {
       </Card>
     );
   }
+  if (p.stage === 'diligence' && isScheduled(paperKey(p.id, 'contract')))
+    return (
+      <Card title='The purchase agreement is being drawn up'>
+        <p>
+          For {usd(p.agreedCents ?? 0)} at closing, with everything else both sides settled in the
+          conversation. It arrives by mail and here.
+        </p>
+      </Card>
+    );
   if (p.stage === 'diligence') {
-    const reading = !p.findings.length && (p.diligenceEndsAt ?? 0) > now;
+    const late = (p.diligenceEndsAt ?? 0) <= now;
+    const reading = !p.findings.length && (!late || isScheduled(`findings:${p.id}`));
     return (
       <Card title={reading ? 'Your people read the documents' : 'You have seen the books'}>
         <p className='mb-4'>
           {reading
-            ? `Contracts, accounts, code and lawsuits. The report should be here by ${date(p.diligenceEndsAt ?? now)}.`
-            : 'Use what they found to renegotiate in the conversation, or ask for the final contract.'}
+            ? `Contracts, accounts, code and lawsuits. ${late ? 'The last pages of the report are being written.' : `The report should be here by ${date(p.diligenceEndsAt ?? now)}.`}`
+            : p.findings.length
+              ? 'Use what they found to renegotiate in the conversation, or ask for the final contract.'
+              : 'Your people have nothing to report. Name a new price in the conversation, or ask for the final contract.'}
         </p>
         {message && (
           <p role='alert' className='mb-3 text-(--d-bad)'>
@@ -296,13 +325,29 @@ function Next({ p }: { p: Pursuit }): React.JSX.Element {
   return <Pay p={p} />;
 }
 
+/** Whoever owns a company gets into its console. */
+function Inside({ p }: { p: Pursuit }): React.JSX.Element | null {
+  const held = holdings.use((s) => s.items);
+  const id = Object.values(held).find(
+    (h) => h.control && (h.companyId === p.companyId || (!!p.domain && h.domain === p.domain))
+  )?.companyId;
+  const console = tryService('hq')
+    ?.firms()
+    .find((firm) => firm.id === id);
+  return console ? (
+    <Btn className='mt-4' onClick={() => openUrl(console.url)}>
+      Open {new URL(console.url).host}
+    </Btn>
+  ) : null;
+}
+
 function Offer({ p, again }: { p: Pursuit; again?: boolean }): React.JSX.Element {
   const [amount, setAmount] = useState('');
   const [text, setText] = useState('');
   const cents = readMoney(amount);
   const send = (): void => {
     if (!cents) return;
-    change(p.id, (d) => void (d.bidCents = cents), `You offered ${usd(cents)}`);
+    bid(p.id, cents);
     say(
       p.id,
       `${text.trim() ? `${text.trim()}\n\n` : ''}My offer: ${usd(cents)} for ${percent(p.share)} of ${p.name}.`,
@@ -440,6 +485,54 @@ function WalkAway({ p }: { p: Pursuit }): React.JSX.Element {
 }
 
 /* --------------------------------------------------------- lists -------------------------------------------------- */
+
+/** What a founder shows of the last year. Whoever compares the two columns sees what does not add up. */
+function Books({ p }: { p: Pursuit }): React.JSX.Element | null {
+  const l = listings.use((s) => s.items[p.listingId ?? '']);
+  const letter = useAgreement(p.letterId ?? '');
+  if (!l || l.access !== 'granted') return null;
+  const months = booksOf(l);
+  const connected = connectsPayments(l) || !!letter?.signedAt;
+  const sum = (key: 'statedCents' | 'receivedCents'): string =>
+    usd(months.reduce((all, m) => all + m[key], 0));
+  const cell = 'py-1.5 text-right tabular-nums';
+  return (
+    <Card title='Books of the last twelve months'>
+      <table className='w-full text-[13px] leading-5'>
+        <thead>
+          <tr className='border-b border-(--d-line) text-(--d-muted)'>
+            <th className='pb-2 text-left font-medium'>Month</th>
+            <th className='pb-2 text-right font-medium'>Revenue, stated</th>
+            {connected && <th className='pb-2 text-right font-medium'>Payments received</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {months.map((m) => (
+            <tr key={m.at}>
+              <td className='py-1.5'>
+                {new Date(m.at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
+              </td>
+              <td className={cell}>{usd(m.statedCents)}</td>
+              {connected && <td className={cell}>{usd(m.receivedCents)}</td>}
+            </tr>
+          ))}
+        </tbody>
+        <tfoot className='border-t border-(--d-line) font-bold text-(--d-ink)'>
+          <tr>
+            <td className='pt-2'>Total</td>
+            <td className='pt-2 text-right tabular-nums'>{sum('statedCents')}</td>
+            {connected && <td className='pt-2 text-right tabular-nums'>{sum('receivedCents')}</td>}
+          </tr>
+        </tfoot>
+      </table>
+      <p className='mt-4 text-[12px] leading-[18px] text-(--d-muted)'>
+        {connected
+          ? 'Payments received come straight from the payment provider. Stated revenue is what the seller entered.'
+          : 'Entered by the seller. The payment account is opened to you with a signed letter of intent.'}
+      </p>
+    </Card>
+  );
+}
 
 function Findings({ p }: { p: Pursuit }): React.JSX.Element | null {
   if (!p.findings.length) return null;

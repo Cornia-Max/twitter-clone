@@ -54,10 +54,11 @@ import {
   SubBar,
   Trouble,
   useNav,
-  useWho
+  useWho,
+  useLoad
 } from './kit';
 import { ConnectButton, Page } from './network';
-import { age, Dots, Mini, PostCard } from './post';
+import { Dots, Mini, PostCard, since } from './post';
 import type { Id } from '@/contracts/common';
 import type { Me, Position, Resume, School } from '../../engine/types';
 
@@ -106,7 +107,6 @@ function Theirs({ id }: { id: Id }): React.JSX.Element {
   const who = useWho(id);
   const actor = useActor(id);
   const member = useMember(id);
-  const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle');
   const [recruiting, setRecruiting] = useState(false);
   const { connected, following } = linkedin.use((s) => ({
     connected: !!s.connections[id],
@@ -115,15 +115,7 @@ function Theirs({ id }: { id: Id }): React.JSX.Element {
   const open = hiring.use((s) => Object.values(s.jobs).some((j) => j.status === 'open'));
   const employee = employeeOf(id);
   const application = applicationOf(id);
-  const load = (): void => {
-    if (member?.resume) return;
-    setState('loading');
-    void openProfile(id).then(
-      () => setState('idle'),
-      () => setState('failed')
-    );
-  };
-  useEffect(load, [id]);
+  const [state, load] = useLoad(id, () => (member?.resume ? undefined : openProfile(id)));
   if (actor?.kind === 'org') return <OrgHint path={who.path} />;
   const resume = member?.resume;
   const now = resume?.experience.find((p) => !p.to);
@@ -1024,7 +1016,7 @@ export function Viewers(): React.JSX.Element {
       </p>
       <ul>
         {list.slice(0, premium ? 60 : 1).map((v) => (
-          <Viewer key={`${v.actorId}${v.at}`} id={v.actorId} when={age(v.at, now)} />
+          <Viewer key={`${v.actorId}${v.at}`} id={v.actorId} when={since(v.at, now)} />
         ))}
       </ul>
       {!premium && list.length > 1 && (
@@ -1060,7 +1052,7 @@ function Viewer({ id, when }: { id: Id; when: string }): React.JSX.Element {
           {who.name}
         </Go>
         <p className='line-clamp-2 text-(--li-soft)'>{who.headline}</p>
-        <Small>Viewed {when === 'now' ? 'just now' : `${when} ago`}</Small>
+        <Small>Viewed {when}</Small>
       </div>
       <ConnectButton id={id} />
     </li>

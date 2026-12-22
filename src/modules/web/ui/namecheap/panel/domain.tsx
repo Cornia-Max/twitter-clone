@@ -20,6 +20,7 @@ import {
 import { REGISTRAR, SERVICE } from '../engine/state';
 import { Button, focus, Input, Modal, Notice, Select, SHOP, Switch, Tag } from '../kit';
 import { ConnectSite } from './connect-site';
+import { RedirectEmail } from './forwards';
 import { Renew, shortDay } from './pages';
 import { RedirectDomain } from './tools';
 import type { ReactNode } from 'react';
@@ -234,6 +235,12 @@ function DomainTab({ domain, go }: { domain: DomainRecord; go: Go }): React.JSX.
         help={`${HELP}article.aspx/385/2237/how-to-redirect-a-url-for-a-domain/`}
       >
         <RedirectDomain domain={domain} />
+      </Section>
+      <Section
+        tag='Redirect Email'
+        help={`${HELP}article.aspx/308/2214/how-to-set-up-free-email-forwarding/`}
+      >
+        <RedirectEmail domain={domain} />
       </Section>
       <Section tag='Sell Domain'>
         <Button onClick={() => go(`${SHOP}/market/sell/?domain=${domain.name}`)}>List on the market</Button>

@@ -5,7 +5,7 @@ import { getActor } from '@/world/actors';
 import { holdingOf } from '@/world/holdings';
 import { orgOf } from '@/world/orgs';
 import { getPlayer } from '@/world/player';
-import { tickerOf } from '../engine/register';
+import { listedActor, tickerOf } from '../engine/register';
 import { knownWorth } from './worth';
 import type { DealFacts, Requirement } from './rules';
 import type { PursuitView } from '@/contracts/holdings';
@@ -92,6 +92,8 @@ export interface Pursuit {
   findings: Finding[];
   approvals: Approval[];
   finance: Finance[];
+  /** What was agreed beside the price, and when it falls due. */
+  terms?: { text: string; dueAt?: Ms }[];
   /** Tender offers: dollars per share, and how it ended. */
   tender?: { perShare: number; endsAt: Ms; board?: 'for' | 'against'; statement?: string; tendered?: number };
   /** The world knows. */
@@ -155,15 +157,15 @@ export function startPursuit(input: {
       if (p.stage === 'opening' || p.stage === 'talks') p.share = share;
       if (bidCents) p.bidCents = bidCents;
     });
-  const actor = getActor(companyId);
+  const actor = listedActor(companyId);
   const org = actor && orgOf(actor);
   const worth = knownWorth(companyId);
   const pursuit: Pursuit = {
     id: newId('deal'),
     companyId,
-    name: input.name ?? org?.name ?? actor?.name ?? companyId.replace('stock:', ''),
+    name: input.name ?? org?.name ?? actor?.name ?? companyId,
     domain: org?.domain ?? actor?.website?.replace(/^https?:\/\/(www\.)?/, '').split('/')[0],
-    ticker: companyId.startsWith('stock:') ? companyId.slice(6) : actor && tickerOf(actor),
+    ticker: actor && tickerOf(actor),
     listingId,
     share,
     stage,
@@ -217,6 +219,12 @@ export const viewOf = (p: Pursuit): PursuitView => ({
   openedAt: p.openedAt,
   url: urlOf(p)
 });
+
+/** How the attempt before this one ended. */
+export const refusedBefore = (p: Pursuit): Pursuit | undefined =>
+  Object.values(deals.get().items)
+    .filter((d) => d.companyId === p.companyId && d.id !== p.id && d.ended && d.openedAt <= p.openedAt)
+    .sort((a, b) => b.openedAt - a.openedAt)[0];
 
 /** After a clear no they do not want to hear about it again for a while. */
 export const COOLING = 60 * DAY;

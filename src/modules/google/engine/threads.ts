@@ -157,7 +157,9 @@ export function threadOf(id: Id, items: Email[], muted: Id[] = gmail.get().muted
   const all = items.filter(({ threadId }) => threadId === id);
   if (!all.length) return null;
   const outside = all.filter(({ folder }) => folder !== 'trash' && folder !== 'spam');
-  return toThread(id, outside.length ? outside : all, new Set(muted));
+  // An answer begun to a message in the bin does not hide that message.
+  const kept = outside.some(({ folder }) => folder !== 'drafts') || outside.length === all.length;
+  return toThread(id, kept ? outside : all, new Set(muted));
 }
 
 /** 'me, Ann, Bob (4)': who took part, as the list shows it. Unread names are bold. */

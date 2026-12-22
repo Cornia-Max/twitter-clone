@@ -26,11 +26,45 @@ export interface Offline {
   productionId?: Id;
 }
 
+/** Only one rule of this kind is part of every plan: how often one visitor may ask, for paths that begin with `path`. */
+export interface RateLimit {
+  path: string;
+  requests: number;
+  windowS: number;
+}
+
+export interface Firewall {
+  /** Attack Challenge Mode: every visitor is checked first, until then. */
+  challengeUntil?: Ms;
+  limit?: RateLimit;
+}
+
 export interface TeamInvite {
   id: Id;
   email: string;
   role: 'Member' | 'Developer' | 'Billing' | 'Viewer';
   at: Ms;
+}
+
+export interface TeamMember {
+  actorId: Id;
+  name: string;
+  email: string;
+  role: TeamInvite['role'];
+  at: Ms;
+}
+
+/** An access token for the command line and the API. */
+export interface VercelToken {
+  id: Id;
+  name: string;
+  hash: string;
+  /** The last four characters, to tell them apart. */
+  end: string;
+  createdAt: Ms;
+  expiresAt?: Ms;
+  lastUsedAt?: Ms;
+  deletedAt?: Ms;
 }
 
 export const vercel = createSlice('vercel', () => ({
@@ -45,8 +79,15 @@ export const vercel = createSlice('vercel', () => ({
   /** What the host itself does not keep: which values may never be shown again, and when they were set. */
   env: {} as Record<Id, Record<string, { sensitive: boolean; at: Ms }>>,
   offline: {} as Record<Id, Offline>,
+  firewall: {} as Record<Id, Firewall>,
   invites: [] as TeamInvite[],
+  members: [] as TeamMember[],
+  /** Taken out by the player although they work for the company. */
+  barred: [] as Id[],
+  tokens: [] as VercelToken[],
   seen: 0 as Ms,
+  /** Warnings about usage that went out, each with the start of its billing period. */
+  warned: [] as string[],
   recentSearches: [] as string[]
 }));
 

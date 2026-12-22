@@ -255,7 +255,7 @@ function Backdrop(): React.JSX.Element {
     />
   );
   return (
-    <div aria-hidden className='absolute inset-0 overflow-hidden bg-[#d3d8e0]'>
+    <div aria-hidden className='absolute inset-0 -z-10 overflow-hidden bg-[#d3d8e0]'>
       <div className='h-full w-[1280px] opacity-50 blur-[5px]'>
         {block(20, 18, 26, 24, '#a9aefa')}
         {block(52, 24, 98, 12)}
@@ -308,9 +308,9 @@ export function Register(): React.JSX.Element {
   };
   const text = 'text-[14px] leading-5 font-medium text-[#1a1b25]';
   return (
-    <div className='light @container relative h-full overflow-y-auto font-sans'>
-      <Backdrop />
-      <div className='relative flex min-h-full flex-col items-center px-3 pt-8 pb-6 @3xl:pt-[123px]'>
+    <div className='light @container h-full overflow-y-auto font-sans'>
+      <div className='relative isolate flex min-h-full flex-col items-center px-3 pt-8 pb-6 @3xl:pt-[123px]'>
+        <Backdrop />
         <form
           className='w-full max-w-[540px] rounded-lg bg-white px-5 pt-9 pb-7 shadow-[0_15px_35px_#30313d40] @xl:px-12 @xl:pt-[48px]'
           onSubmit={(event) => {

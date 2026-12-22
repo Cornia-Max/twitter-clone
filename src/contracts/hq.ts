@@ -4,7 +4,17 @@ import type { Cents, Id, Ms } from './common';
  * What an effect changes. `revenue`, `customers` and `costs` are relative (0.1 = ten percent more), `growth` is per month,
  * `reputation` and `mood` are points between 0 and 1, `spend` is cents a month and `people` is heads.
  */
-export type Lever = 'revenue' | 'customers' | 'costs' | 'growth' | 'reputation' | 'mood' | 'spend' | 'people';
+export type Lever =
+  | 'revenue'
+  | 'customers'
+  | 'costs'
+  | 'growth'
+  | 'reputation'
+  | 'mood'
+  /** Cents a month: what is paid to staff, and everything else. */
+  | 'payroll'
+  | 'spend'
+  | 'people';
 
 /** Something that moved the business, with its cause. */
 export interface Effect {
@@ -38,6 +48,8 @@ export interface Business {
   cashCents: Cents;
   reputation: number;
   mood: number;
+  /** Its product is a model. How many people use one and what that earns is not simulated: revenue stays as it was. */
+  flat?: boolean;
 }
 
 /** Money that moved once: a project, a dividend, a settlement. Signed, from the company's point of view. */
@@ -147,6 +159,11 @@ export interface HqService {
   /** Asks the company to do something, in the player's words. Somebody there answers for it. */
   order(companyId: Id, text: string): Id | null;
   inside(companyId: Id): FirmInside | null;
+  /**
+   * The conversation between the player and somebody who works there: in the company's Slack once there is one, in the
+   * console until then. `text` is what the player says in it now. Null when they do not work there.
+   */
+  reach(companyId: Id, actorId: Id, text?: string): { app: string; path: string } | null;
   /** The company from the inside, as lines for a prompt that only its own people see. */
   facts(companyId: Id): string;
   /** Somebody who works there, for a prompt: job, boss, what they think of the owner, what they keep to themselves. */

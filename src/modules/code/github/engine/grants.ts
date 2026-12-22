@@ -111,7 +111,8 @@ const toPublished = (repo: RepoRecord): Published => ({
     repo.releases.length > 0 && `Releases: ${repo.releases.map(({ tag }) => tag).join(', ')}.`
   ]
     .filter(Boolean)
-    .join(' ')
+    .join(' '),
+  volume: repo.volume
 });
 
 function byRefOrUrl(refOrUrl: string): RepoRecord | undefined {
@@ -127,7 +128,7 @@ const host = (): Unsubscribe =>
     id: 'github',
     name: 'GitHub',
     copyrightMail: 'copyright@github.com',
-    copyrightUrl: 'https://support.github.com/contact/dmca-takedown',
+    copyrightUrl: 'https://github.com/contact/dmca',
     mine: () => visible().map(toPublished),
     find: (refOrUrl) => {
       const repo = byRefOrUrl(refOrUrl);

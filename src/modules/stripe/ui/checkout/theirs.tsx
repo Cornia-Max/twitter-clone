@@ -62,7 +62,7 @@ export function TheirLink({ slug }: { slug: string }): React.JSX.Element | null 
   const cents = ask.amountCents ?? 0;
   if (ask.paid)
     return (
-      <div className='light grid h-full place-items-center overflow-y-auto bg-white p-6 font-sans text-[#1a1a1a]'>
+      <div className='light grid h-full place-items-center overflow-y-auto bg-white p-6 font-roboto text-[#1a1a1a]'>
         <div className='flex max-w-[420px] flex-col items-center text-center'>
           <CircleCheck size={56} strokeWidth={1.6} className='text-[#24b47e]' />
           <h1 className='mt-5 text-[24px] leading-8 font-bold'>Thanks for your payment</h1>
@@ -80,7 +80,7 @@ export function TheirLink({ slug }: { slug: string }): React.JSX.Element | null 
       </div>
     );
   return (
-    <div className='light @container/checkout h-full overflow-y-auto bg-white font-sans'>
+    <div className='light @container/checkout h-full overflow-y-auto bg-white font-roboto'>
       <div className='flex min-h-full flex-col @3xl/checkout:flex-row'>
         <div className='flex justify-center bg-white px-4 pt-6 pb-8 @3xl/checkout:w-1/2 @3xl/checkout:justify-end @3xl/checkout:px-[84px] @3xl/checkout:pt-[52px]'>
           <div className='w-full max-w-[380px]'>
@@ -123,7 +123,7 @@ export function TheirInvoice({ slug }: { slug: string }): React.JSX.Element | nu
   const cents = ask.amountCents ?? 0;
   const what = ask.what || 'Services';
   return (
-    <div className='light h-full overflow-y-auto bg-[#f2f3fa] font-sans text-[#1a1a1a]/90'>
+    <div className='light h-full overflow-y-auto bg-[#f2f3fa] font-roboto text-[#1a1a1a]/90'>
       <div className='mx-auto flex min-h-full max-w-[487px] flex-col px-4 pt-8 pb-8'>
         <div className='mb-5 flex items-center justify-center gap-2 text-[16px] font-semibold'>
           <Avatar src={actor.avatarUrl} name={name} size={30} />

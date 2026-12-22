@@ -1,9 +1,9 @@
 import { BrainError } from '@/brain';
 import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
-import { actors, converse, getActor, noteAbout, rememberActor } from '@/world/actors';
+import { acquaintances, findAcquaintance } from '@/world/acquaintances';
+import { converse, getActor, noteAbout, rememberActor } from '@/world/actors';
 import { deliverEmail } from '@/world/comms';
-import { activeEmployees } from '@/world/company';
 import { bringNews, handOver } from '@/world/hands';
 import { playerName } from '@/world/player';
 import { personOf } from './community';
@@ -36,29 +36,9 @@ const edit = (org: string, recipe: (org: HubOrg) => void): void =>
   });
 const orgCalled = (name: string): HubOrg | undefined => hub.get().orgs[name.toLowerCase()];
 
-/** Whom the player knows well enough to think of them: the team first, then who they talked with lately. */
-export function acquaintances(): Actor[] {
-  const team = activeEmployees().map(({ actorId }) => actorId);
-  const known = Object.values(actors.get().byId)
-    .filter(
-      ({ id, kind, simulatable, relation }) =>
-        simulatable && kind !== 'org' && kind !== 'service' && !team.includes(id) && relation.familiarity > 0
-    )
-    .sort((a, b) => b.relation.familiarity - a.relation.familiarity)
-    .map(({ id }) => id);
-  return [...team, ...known].flatMap((id) => getActor(id) ?? []);
-}
-
-export function findPerson(text: string): Actor | undefined {
-  const wanted = text.trim().replace(/^@/, '').toLowerCase();
-  if (!wanted) return undefined;
-  return acquaintances().find(
-    (actor) =>
-      [actor.name, personOf(actor).name, ...Object.values(actor.handles)].some(
-        (name) => name?.replace(/^@/, '').toLowerCase() === wanted
-      ) || actor.id === wanted
-  );
-}
+export { acquaintances };
+export const findPerson = (text: string): Actor | undefined =>
+  findAcquaintance(text, (actor) => personOf(actor).name);
 
 export function invite(org: string, who: string, role: OrgRole): string | null {
   const found = orgCalled(org);

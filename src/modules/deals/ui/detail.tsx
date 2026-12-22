@@ -2,7 +2,8 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { ArrowLeft, Download, EllipsisVertical, FileText } from 'lucide-react';
 import { useNow } from '@/kernel/clock';
-import { getApp, openApp, toast } from '@/os/api';
+import { tryService } from '@/kernel/services';
+import { openApp, openUrl, toast } from '@/os/api';
 import { Dialog } from '@/ui/dialog';
 import { SimMark } from '@/ui/sim-mark';
 import { useActor } from '@/world/actors';
@@ -186,6 +187,7 @@ export function Detail({
               : `Their claim: ${CLAIM[claim.status]}`
           }
           claim={claim}
+          agreementId={id}
         >
           {isOpen(claim) && (
             <Button look='dark' small onClick={() => setDialog('claim')}>
@@ -200,6 +202,7 @@ export function Detail({
             isOpen(owed) ? `${them} owes you ${usd(owed.amountCents)}` : `Your claim: ${CLAIM[owed.status]}`
           }
           claim={owed}
+          agreementId={id}
         >
           {isOpen(owed) && (
             <>
@@ -357,7 +360,7 @@ export function Detail({
       <Ask
         open={dialog === 'sue'}
         title={`Take ${them} to court?`}
-        text={`You claim ${usd(owed?.amountCents ?? 0)}. A judge decides, and both sides are heard.${getApp('law') ? '' : ' Letters about the case arrive by email.'}`}
+        text={`You claim ${usd(owed?.amountCents ?? 0)}. A judge decides, and both sides are heard. Letters about the case arrive by email.`}
         action='File Case'
         onClose={close}
         onYes={goToCourt}
@@ -366,36 +369,56 @@ export function Detail({
   );
 }
 
-const Dispute = ({
+/** Where the case about this contract stands, as the court has it. */
+function inCourt(agreementId: string): { text: string; url?: string } {
+  const file = tryService('law')
+    ?.cases()
+    .find((c) => c.agreementId === agreementId && c.stage !== 'closed');
+  if (!file) return { text: 'Before the court' };
+  return {
+    text: `${file.docket ? `${file.court}, ${file.docket}` : file.court}${file.next ? `. ${file.next.what}: ${longDate(file.next.dueAt)}` : ''}`,
+    url: file.host && file.filedAt ? `https://${file.host}/case/${file.id}` : undefined
+  };
+}
+
+function Dispute({
   title,
   claim,
+  agreementId,
   children
 }: {
   title: string;
   claim: Claim;
+  agreementId: string;
   children: ReactNode;
-}): React.JSX.Element => (
-  <section
-    className={cn(
-      'mt-5 rounded-[8px] border px-5 py-4',
-      isOpen(claim) ? 'border-[#c70547] bg-[#fef0f7]' : 'border-[#19182326] bg-white'
-    )}
-  >
-    <h2 className='text-[18px] leading-6'>{title}</h2>
-    <p className='mt-1 text-[14px] leading-[21px]'>{claim.reason}</p>
-    {isOpen(claim) && (
-      <p className='mt-1 text-[13px] text-[#130032b3]'>
-        {claim.status === 'sued'
-          ? claim.hearingAt
-            ? `Before the court. Hearing on ${longDate(claim.hearingAt)}`
-            : 'Before the court'
-          : `Payment due ${longDate(claim.dueAt)}`}
-        {claim.settleForCents ? `. Settlement offered: ${usd(claim.settleForCents)}` : ''}
-      </p>
-    )}
-    <div className='mt-3 flex flex-wrap gap-2 empty:hidden'>{children}</div>
-  </section>
-);
+}): React.JSX.Element {
+  const court = claim.status === 'sued' ? inCourt(agreementId) : undefined;
+  return (
+    <section
+      className={cn(
+        'mt-5 rounded-[8px] border px-5 py-4',
+        isOpen(claim) ? 'border-[#c70547] bg-[#fef0f7]' : 'border-[#19182326] bg-white'
+      )}
+    >
+      <h2 className='text-[18px] leading-6'>{title}</h2>
+      <p className='mt-1 text-[14px] leading-[21px]'>{claim.reason}</p>
+      {isOpen(claim) && (
+        <p className='mt-1 text-[13px] text-[#130032b3]'>
+          {court ? court.text : `Payment due ${longDate(claim.dueAt)}`}
+          {claim.settleForCents ? `. Settlement offered: ${usd(claim.settleForCents)}` : ''}
+        </p>
+      )}
+      <div className='mt-3 flex flex-wrap gap-2 empty:hidden'>
+        {children}
+        {court?.url && (
+          <Button look='outline' small onClick={() => openUrl(court.url ?? '')}>
+            Court Record
+          </Button>
+        )}
+      </div>
+    </section>
+  );
+}
 
 export const Ask = ({
   open,

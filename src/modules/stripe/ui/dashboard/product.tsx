@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { copyText } from '@/ui/code-block';
 import { usd } from '@/world/money';
-import { deleteProduct, updatePrice, updateProduct } from '../../engine/catalog';
-import { flows, linkUrl, pricesOf, stripe } from '../../engine/state';
+import { copyToLive, deleteProduct, updatePrice, updateProduct } from '../../engine/catalog';
+import { changeMerchant, flows, getMerchant, linkUrl, pricesOf, stripe } from '../../engine/state';
 import { Badge, Button } from '../kit/controls';
 import { day, dayTime, priceLabel } from '../kit/format';
 import { CopyId, Details, Empty, MoreMenu, PageHead, Panel, Table } from '../kit/layout';
@@ -61,6 +62,16 @@ export default function ProductPage({ id }: { id: string }): React.JSX.Element {
                   disabled: !product.active || !active.length,
                   onSelect: () => go(`/payment-links/create?price=${active[0].id}`)
                 },
+                !product.live && {
+                  label: 'Copy to live mode',
+                  disabled: getMerchant()?.status !== 'active',
+                  onSelect: () => {
+                    const copy = copyToLive(product.id);
+                    if (!copy) return;
+                    changeMerchant((m) => void (m.liveView = true));
+                    go(`/products/${copy.id}`);
+                  }
+                },
                 'divider',
                 {
                   label: product.active ? 'Archive product' : 'Unarchive product',
@@ -84,7 +95,6 @@ export default function ProductPage({ id }: { id: string }): React.JSX.Element {
           >
             <Table
               rows={mine}
-              onOpen={(p) => go(`/payment-links/create?price=${p.id}`)}
               columns={[
                 {
                   head: 'Price',
@@ -96,6 +106,7 @@ export default function ProductPage({ id }: { id: string }): React.JSX.Element {
                     </span>
                   )
                 },
+                { head: 'API ID', cell: (p) => <CopyId id={p.id} className='max-w-[180px]' /> },
                 { head: 'Description', cell: (p) => p.nickname ?? '—', wide: true },
                 {
                   head: 'Subscriptions',
@@ -105,6 +116,7 @@ export default function ProductPage({ id }: { id: string }): React.JSX.Element {
                 { head: 'Created', cell: (p) => day(p.createdAt), align: 'right', wide: true }
               ]}
               menu={(p) => [
+                { label: 'Copy price ID', onSelect: () => void copyText(p.id) },
                 {
                   label: 'Create payment link',
                   disabled: !p.active,

@@ -5,7 +5,7 @@ import { clock, MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { mirror, useMirror } from '@/mirror';
 import { compact } from '@/ui/format';
 import { usd } from '@/world/money';
-import { useQuote } from '../../engine/book';
+import { pulse, shortName, useQuote } from '../../engine/book';
 import { broker, setAlert, toggleWatch } from '../../engine/broker';
 import { inNewYork, newYorkTime } from '../../engine/calendar';
 import { jumpsOf, useJumps } from '../../engine/jumps';
@@ -23,7 +23,6 @@ import {
   Screen,
   shares,
   Sheet,
-  shortName,
   signedCents,
   Title,
   Tone,
@@ -37,6 +36,7 @@ import { OrderRow } from './history';
 import { NewsList } from './news';
 import { OrderPanel, OrderScreen, Panel } from './ticket';
 import { SESSION } from './home';
+import { asLastSession, shifted } from '../../engine/session';
 import { todayOf, useDays } from './portfolio';
 import type { Quote } from '../../engine/book';
 import type { Brokerage } from '../../engine/broker';
@@ -84,28 +84,7 @@ export function StockPage({
 }): React.JSX.Element {
   const quote = useQuote(symbol);
   const { back, navigate } = useNav();
-  const now = useNow(20 * SECOND);
-  const [since] = useState(() => clock.now());
-  if (!quote)
-    return (
-      <Screen title={symbol}>
-        <div className='pt-24 text-center'>
-          {now - since < 14 * SECOND ? (
-            <div className='mx-auto h-px w-40 animate-pulse bg-(--rh-text)' />
-          ) : (
-            <>
-              <p className='text-[20px]'>We can’t load {symbol} right now</p>
-              <p className='mt-2 mb-6 text-[13px] text-(--rh-muted)'>
-                The symbol may be wrong, or the price source does not answer.
-              </p>
-              <Pill tone='plain' className='mx-auto' onClick={back}>
-                Go back
-              </Pill>
-            </>
-          )}
-        </div>
-      </Screen>
-    );
+  if (!quote) return <Waiting symbol={symbol} back={back} />;
   if (trade && own?.status === 'active')
     return (
       <Tone up={quote.price >= quote.previousClose} className='h-full'>
@@ -113,6 +92,40 @@ export function StockPage({
       </Tone>
     );
   return <Loaded quote={quote} own={own} navigate={navigate} />;
+}
+
+function Waiting({ symbol, back }: { symbol: string; back: () => void }): React.JSX.Element {
+  const now = useNow(SECOND);
+  const [since, setSince] = useState(() => clock.now());
+  return (
+    <Screen title={symbol}>
+      <div className='pt-24 text-center'>
+        {now - since < 12 * SECOND ? (
+          <div className='mx-auto h-px w-40 animate-pulse bg-(--rh-text)' />
+        ) : (
+          <>
+            <p className='text-[20px]'>We can’t load {symbol} right now</p>
+            <p className='mt-2 mb-6 px-6 text-[13px] text-(--rh-muted)'>
+              The symbol may be wrong, or the price source does not answer.
+            </p>
+            <div className='flex justify-center gap-3'>
+              <Pill
+                onClick={() => {
+                  setSince(clock.now());
+                  pulse([symbol], true);
+                }}
+              >
+                Try again
+              </Pill>
+              <Pill tone='plain' onClick={back}>
+                Go back
+              </Pill>
+            </div>
+          </>
+        )}
+      </div>
+    </Screen>
+  );
 }
 
 function Loaded({
@@ -135,7 +148,8 @@ function Loaded({
   const history = useHistories([symbol], range)[symbol];
   const lists = broker.use((s) => s.lists);
   const watched = lists.some((l) => l.symbols.includes(symbol));
-  const bars = history?.bars ?? (range === '1D' ? quote.day : []);
+  const bars =
+    range !== '1D' ? (history?.bars ?? []) : history ? asLastSession(history.bars, now, shifted) : quote.day;
   const day = useDays(range === '1D' ? { [symbol]: bars } : {}, now)[symbol];
   const points: Spot[] = (day ?? bars).map(({ at, price }) => ({ at, price }));
   if (range === '1D' && points.length && quote.fetchedAt > points[points.length - 1].at)
@@ -568,7 +582,7 @@ function Yours({
             <div className='space-y-3'>
               <Line
                 label='Today’s return'
-                value={`${signedCents(today)} (${rate(value - today > 0 ? today / (value - today) : 0)})`}
+                value={`${signedCents(today.cents)} (${rate(today.from > 0 ? today.cents / today.from : 0)})`}
               />
               <Line
                 label='Total return'

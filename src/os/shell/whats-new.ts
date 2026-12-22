@@ -1,8 +1,9 @@
 import {
-  Banknote,
   BadgeCheck,
+  Banknote,
   ChartNoAxesColumn,
   FastForward,
+  Gavel,
   GitBranch,
   Globe,
   HardDriveDownload,
@@ -12,6 +13,7 @@ import {
   RefreshCw,
   Siren,
   Sparkles,
+  UserPlus,
   Users
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -38,6 +40,70 @@ export interface WhatsNew {
 }
 
 export const WHATS_NEW: WhatsNew[] = [
+  {
+    id: 'help-me-answer',
+    at: '2026-12-22T22:40Z',
+    title: 'Answers in your own voice',
+    text: 'Open a message and tap one of three short answers, or say it in your words: "no too expensive". "What should I do?" thinks an offer through with you. It can also answer for you, within your limits.',
+    icon: Sparkles,
+    open: { label: 'See writing help', app: 'settings', path: '/helper' }
+  },
+  {
+    id: 'comments-of-their-own',
+    at: '2026-12-22T22:40Z',
+    title: 'People say what they really think',
+    text: 'Under your posts on X everybody has a comment of their own, with GIFs, pictures, old posts of yours held against you, and bait. More come over days. Hide a reply or change who may answer with the three dots.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x', path: '/notifications' }
+  },
+  {
+    id: 'run-the-lab',
+    at: '2026-12-22T22:40Z',
+    title: 'Really run an AI company',
+    text: 'Tell an engineer what the app should do and it arrives in a few days. Read what users did, plan which model comes when, and change the website with one sentence. You can move to where the company is.',
+    app: 'company',
+    open: { label: 'Open Company', app: 'company' }
+  },
+  {
+    id: 'the-public-watches',
+    at: '2026-12-22T22:40Z',
+    title: 'People hold you to your word',
+    text: 'They notice when your site changes, a promise breaks or something is down. In public shows who says what, and lets you answer.',
+    app: 'inpublic',
+    open: { label: 'Open In public', app: 'inpublic' }
+  },
+  {
+    id: 'police-and-court',
+    at: '2026-12-22T22:40Z',
+    title: 'Police, lawyers and court',
+    text: 'Waste the time of the police and they come: siren, arrest, station. Call a lawyer, free or $495 an hour, and speak for yourself at the hearing.',
+    icon: Gavel,
+    open: { label: 'Open Outside', app: 'outside' }
+  },
+  {
+    id: 'they-look-it-up',
+    at: '2026-12-22T22:40Z',
+    title: 'People look things up first',
+    text: 'Ask anybody about a new AI model, a price or a law. Whoever is the kind to check looks it up before they answer you.',
+    app: 'gmail',
+    open: { label: 'Open Gmail', app: 'gmail' }
+  },
+  {
+    id: 'let-people-in',
+    at: '2026-12-22T22:40Z',
+    title: 'Let people work in your accounts',
+    text: 'Give a freelancer or a friend access to your GitHub repository, your site on Vercel, your X account or a server. They really do the work and write back. One tap takes it away again.',
+    icon: UserPlus,
+    open: { label: 'Open GitHub', url: 'https://github.com' }
+  },
+  {
+    id: 'rivals-bid',
+    at: '2026-12-22T22:40Z',
+    title: 'Others want the company too',
+    text: 'When you make an offer for a company, rivals can outbid you, and staff you ignore can leave. A company that cannot pay can go to court and come back with a plan.',
+    icon: ChartNoAxesColumn,
+    open: { label: 'Open Company', app: 'company' }
+  },
   {
     id: 'staff-run-accounts',
     at: '2026-12-22T21:20Z',

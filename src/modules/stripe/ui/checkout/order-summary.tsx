@@ -131,7 +131,7 @@ export function OrderSummary({
             strong
           )}
         >
-          {trial ? `${trial} days free` : usd(recurring ? dueCents : dueCents)}
+          {trial ? `${trial} days free` : usd(dueCents)}
           {recurring && !trial && (
             <span className={cn('text-left text-[14px] leading-4 font-medium', soft)}>
               {first.intervalCount > 1 ? 'every' : 'per'}
@@ -142,6 +142,9 @@ export function OrderSummary({
             </span>
           )}
         </p>
+        {single && product?.description && (
+          <p className={cn('mt-1 text-[14px] leading-5', soft)}>{product.description}</p>
+        )}
         {trial > 0 && recurring && (
           <p className={cn('text-[14px] leading-5 font-medium', soft)}>
             Then {usd(subtotalCents - discountCents)} per {every} starting{' '}

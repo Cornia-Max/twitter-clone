@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { openApp, share, toast, isOnline, continueWithGoogle } from '@/os/api';
+import { tryService } from '@/kernel/services';
 import { basename, dirname, useDir, vfs } from '@/kernel/vfs';
 import { Dialog } from '@/ui/dialog';
 import { bytes, plural } from '@/ui/format';
@@ -34,6 +35,14 @@ import type { VolumeInfo } from '../volumes';
 
 /** 15 GB come with every Google account. */
 export const DRIVE_LIMIT = 15e9;
+/** Bytes left for Drive. Mail and what lies in the trash take their part. */
+export async function roomInDrive(): Promise<number> {
+  const { used, limit } = (await tryService('googleStorage')?.now()) ?? {
+    used: await vfs.usage('drive'),
+    limit: DRIVE_LIMIT
+  };
+  return limit - used;
+}
 
 type Task =
   | { kind: 'rename' | 'info' | 'open' | 'extract'; item: FileRef }
@@ -64,8 +73,7 @@ export async function backUp(items: FileRef[]): Promise<void> {
     return;
   try {
     const size = (await Promise.all(items.map(measure))).reduce((sum, item) => sum + item.size, 0);
-    if ((await vfs.usage('drive')) + size > DRIVE_LIMIT)
-      return toast('Not enough storage in your Google Drive');
+    if (size > (await roomInDrive())) return toast('Not enough storage in your Google Drive');
     const [first] = await transfer(items, { volume: 'drive', dir: '/' }, 'copy');
     toast(`${named(items)} backed up to Google Drive`, {
       label: 'Open',

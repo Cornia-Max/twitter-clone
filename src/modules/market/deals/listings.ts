@@ -9,7 +9,8 @@ import { rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { notify } from '@/world/comms';
 import { usd } from '@/world/money';
-import { persona } from '@/world/personas';
+import { COUNTRIES } from '@/world/names';
+import { persona, personaAvatar } from '@/world/personas';
 import type { Actor } from '@/contracts/actors';
 import type { Cents, Id, Ms, Unsubscribe } from '@/contracts/common';
 
@@ -88,13 +89,16 @@ export const TYPES = [
   'Shopify app'
 ];
 
+/** How the real marketplaces are made up, roughly. */
+const MIX = [40, 12, 14, 9, 4, 4, 5, 6, 1, 5].map((weight, i) => ({ item: TYPES[i], weight }));
+
 const Fresh = z.object({
   name: z.string().describe('invented; must not be a company that exists'),
   headline: z.string().describe('how the seller sums it up without the name, at most 110 characters'),
   description: z
     .string()
     .describe(
-      'three to five sentences by the seller: what it does, for whom, how it gets customers, what a buyer could do with it'
+      'three to five sentences by the seller, who keeps the name to themselves here: what it does, for whom, how it gets customers, what a buyer could do with it'
     ),
   type: z.enum(TYPES as [string, ...string[]]),
   country: z.string(),
@@ -115,6 +119,10 @@ const Fresh = z.object({
     .array(z.string())
     .describe('0 to 4 things the seller knows and does not mention, concrete, with numbers'),
   lowestUsd: z.number().describe('the least they would really take'),
+  founderName: z
+    .string()
+    .describe('invented first and last name of the founder, ordinary for that country; nobody known'),
+  founderPicture: z.enum(['man', 'woman', 'none']).describe('what their profile picture shows'),
   founderRole: z.string().describe('their role and temper in a few words, e.g. "solo founder, tired, blunt"')
 });
 
@@ -142,18 +150,19 @@ const EVERY = 20 * HOUR;
 
 export const founderId = (listingId: Id): Id => `founder:${listingId}`;
 
-function founderOf(id: Id, role: string, name: string): Actor {
-  // Names come from the persona pool, never from the model, so nobody real is hit by accident.
-  let base = persona(`founder:${id}`);
-  for (let i = 1; !base.name.includes(' ') || /[_\d]/.test(base.name); i++)
-    base = persona(`founder:${id}:${i}`);
+function founderOf(id: Id, domain: string, fresh: z.infer<typeof Fresh>): Actor {
+  const base = persona(`founder:${id}`);
+  const name = fresh.founderName.trim() || base.name;
   return rememberActor({
     ...base,
     id: founderId(id),
-    occupation: `Founder of ${name}, for sale on Acquire.com`,
-    headline: `Founder of ${name}. ${role}`,
+    name,
+    avatarUrl: personaAvatar(`founder:${id}`, fresh.founderPicture),
+    location: fresh.country.trim(),
+    occupation: `Founder of ${fresh.name}, for sale on Acquire.com`,
+    headline: `Founder of ${fresh.name}. ${fresh.founderRole}`,
     voice: `${base.voice}; writes to a possible buyer: short, concrete, a little guarded`,
-    handles: {}
+    handles: { email: `${slug(name.split(' ')[0].normalize('NFKD'))}@${domain}` }
   });
 }
 
@@ -166,11 +175,12 @@ export function toListing(fresh: z.infer<typeof Fresh>, at: Ms): Listing {
   const revenue = Math.max(0, fresh.revenueUsd);
   const ask = clamp(fresh.askUsd, 5000, 40_000_000);
   const real = clamp(fresh.realRevenueShare, 0.2, 1);
-  const founder = founderOf(id, fresh.founderRole, fresh.name);
+  const domain = `${slug(fresh.name)}.${r.pick(['com', 'io', 'app', 'co', 'so'])}`;
+  const founder = founderOf(id, domain, fresh);
   return {
     id,
     name: fresh.name.trim(),
-    domain: `${slug(fresh.name)}.${r.pick(['com', 'io', 'app', 'co', 'so'])}`,
+    domain,
     headline: fresh.headline.trim(),
     description: fresh.description.trim(),
     type: fresh.type,
@@ -201,6 +211,14 @@ export function toListing(fresh: z.infer<typeof Fresh>, at: Ms): Listing {
   };
 }
 
+/** What the page may say before the founder let the player in: sellers forget that their own name is a secret. */
+export const publicText = (l: Listing, text: string): string =>
+  l.access === 'granted' || l.status === 'sold'
+    ? text
+    : text
+        .replace(new RegExp(l.domain.replace(/\./g, '\\.'), 'gi'), 'our website')
+        .replace(new RegExp(l.name.replace(/[^\p{L}\p{N} ]/gu, '.'), 'gi'), 'The company');
+
 const line = (l: Listing): string =>
   `${l.id}: ${l.name}, ${l.type}, asks ${usd(l.askCents)}, claims ${usd(l.revenueCents)} revenue, listed ${Math.round((clock.now() - l.postedAt) / DAY)} days ago, ${l.status}`;
 
@@ -209,6 +227,12 @@ const busy = (l: Listing, taken: Id[]): boolean => taken.includes(l.id);
 
 let inHand: () => Id[] = () => [];
 export const setInHand = (ids: () => Id[]): void => void (inHand = ids);
+
+/** What the next sellers built and where they live. Left to itself, Haiku always thinks of the same few. */
+const sellers = (count: number): string => {
+  const r = rng(`sellers:${listings.get().updatedAt}:${clock.now()}`);
+  return Array.from({ length: count }, () => `${r.weighted(MIX)} from ${r.weighted(COUNTRIES)}`).join('; ');
+};
 
 export async function updateListings(lane: 'live' | 'ambient' = 'ambient'): Promise<void> {
   if (listings.get().loading) return;
@@ -224,7 +248,7 @@ export async function updateListings(lane: 'live' | 'ambient' = 'ambient'): Prom
     );
     const open = live.filter((l) => !busy(l, taken));
     const days = listings.get().updatedAt ? (now - listings.get().updatedAt) / DAY : 0;
-    const wanted = clamp(LIVE - live.length, live.length ? 1 : 9, 9);
+    const wanted = clamp(Math.max(LIVE - live.length, Math.round(days / 4)), live.length ? 1 : 9, 9);
     const { updates, listings: added } = await brain.json({
       task: 'market.listings',
       lane,
@@ -234,7 +258,7 @@ export async function updateListings(lane: 'live' | 'ambient' = 'ambient'): Prom
         worldBrief({ only: [], news: 3 }),
         open.length > 0 &&
           `<live_listings>\n${open.map(line).join('\n')}\n</live_listings>\nSince the last look ${days.toFixed(1)} days went by. Use their ids in updates.`,
-        `Add ${wanted} new listings, posted during that time.`
+        `Add ${wanted} new listings, posted during that time. What they are and where the founder lives: ${sellers(wanted)}. Most sell worldwide or to the largest market of their language; where somebody lives is rarely what the business is about. Each does something else than the ones above.`
       ]
         .filter(Boolean)
         .join('\n'),

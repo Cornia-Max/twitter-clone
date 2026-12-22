@@ -1,3 +1,4 @@
+import { startHelping } from './helper';
 import { bus } from '@/kernel/bus';
 import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { pendingTasks, onTask, schedule } from '@/kernel/scheduler';
@@ -10,11 +11,13 @@ import { holdings } from '@/world/holdings';
 import { grantPowers } from '@/world/powers';
 import { activeSeat } from '@/world/seats';
 import { startBoard, watchBoards } from './board';
-import { affect, book, cashOf } from './books';
+import { affect, book, cashOf, setPlatform } from './books';
 import { startCrew } from './crew';
 import { startDesk } from './desk';
 import { endFirm, onHolding, startExit } from './exit';
+import { settleFront } from './front';
 import { lookAround, ownerBrief, settleFirms, startLife, startMonths } from './life';
+import { keepOffices } from './office';
 import { openFirm } from './opening';
 import { insidePowers } from './powers';
 import { seatService, startSeat } from './seat';
@@ -150,12 +153,16 @@ export function retry(firmId: string): void {
 function comeBy(now: Ms): void {
   lookAround(now);
   watchBoards(now);
+  keepOffices(now);
   for (const firm of Object.values(hq.get().firms))
     if (firm.stage === 'opening' && !firm.endedAt && runs(firm.id)) retry(firm.id);
 }
 
 export function startHq(): Unsubscribe[] {
   sync();
+  settleFront();
+  for (const { id, platform } of Object.values(hq.get().firms))
+    if (platform === 'ai') setPlatform(id, platform);
   provide('hq', {
     firms: () =>
       Object.values(hq.get().firms)
@@ -184,6 +191,7 @@ export function startHq(): Unsubscribe[] {
   });
   contributeBrief('hq', ownerBrief);
   return [
+    startHelping(),
     grantPowers('hq', insidePowers),
     bus.on('holding.changed', ({ holding }) => {
       if (holding.control) admit(holding);

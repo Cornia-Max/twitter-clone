@@ -7,6 +7,7 @@ import { usd } from '@/world/money';
 import { describeSource } from '@/ui/payment-sources';
 import { STYLES } from '../../engine/chat/persona';
 import { editDesk, setPrefs } from '../../engine/chat/store';
+import { AddedSwitches } from './added';
 import { useApp } from './app';
 import { AppDialog, FIELD, IconButton, Main, Outline, Switch } from './kit';
 import { useInvoices, usePlan, whenFree } from './money';
@@ -161,6 +162,7 @@ function Capabilities(): React.JSX.Element {
           onChange={(thinking) => setPrefs(key, { thinking })}
         />
       </Row>
+      <AddedSwitches />
     </>
   );
 }

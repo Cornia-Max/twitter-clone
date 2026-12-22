@@ -11,6 +11,7 @@ import { provide, tryService } from '@/kernel/services';
 import { hasMobile, openApp, os, osUi, toast } from '@/os/api';
 import { converse, getActor } from '@/world/actors';
 import { inHomeTime, worldBrief } from '@/world/brief';
+import { lookAhead } from '@/world/lookup';
 import { hurried } from '@/world/pace';
 import { mail, notify, sendSms, sms } from '@/world/comms';
 import { askDesk, carryOut } from '@/world/desks';
@@ -39,6 +40,7 @@ import {
   takeWords,
   talk,
   unlockVoices,
+  untitled,
   voiceSettings,
   canListen
 } from '@/world/voice';
@@ -48,6 +50,7 @@ import { inTalks, heard as partnerHears, talkWith } from '@/world/partners';
 import { fileOf } from '@/world/account-desk/files';
 import { tellDesk, writeTo } from '@/world/account-desk/settle';
 import { kindOfCall, startRinging, writtenBefore } from '@/world/ringing';
+import { startRingingDay } from '@/world/ringing-day';
 import { contactsState } from '../contacts-state';
 import { isBlocked } from '../contacts';
 import { isOwnNumber, isPerson, numberOf, partyAt, partyOfActor, shownAt, strangerAt } from '../directory';
@@ -62,7 +65,8 @@ import {
   looksLikeSpam,
   openFrom,
   spoke,
-  talkedSince
+  talkedSince,
+  tried
 } from './callers';
 import { step } from './machine';
 import type {} from '@/contracts/emergency';
@@ -89,6 +93,8 @@ declare module '@/kernel/scheduler' {
     'basics.call.heard': { actorId: Id; text: string; leftAt: Ms };
     /** The line is dead. What do they keep from it, and what do they do about it? */
     'basics.call.after': { callId: Id; actorId: Id; situation?: string; done: string[] };
+    /** The page was closed while it rang or somebody talked. What does the other side make of it? */
+    'basics.call.cut': { callId: Id; rang: boolean };
   }
 }
 
@@ -184,7 +190,7 @@ function end(id: Id, reason: EndReason): void {
   // Whoever was knocking during the call gets through now.
   setTimeout(() => {
     const { waiting } = callNow.get();
-    if (waiting && !current()) takeWaiting('ring');
+    if (waiting && (!current() || current()?.phase === 'ended')) takeWaiting('ring');
   }, 2400);
   setTimeout(
     () => {
@@ -216,7 +222,8 @@ function settle(call: Call): void {
       mine: true
     });
     const actorId = talkedTo ?? call.actorId;
-    if (actorId && said.length)
+    // A machine keeps nothing.
+    if (actorId && said.length && !kindOfCall(call.matter)?.recording)
       schedule(
         'basics.call.after',
         { callId: call.id, actorId, situation: call.situation, done: deeds },
@@ -238,8 +245,10 @@ function settle(call: Call): void {
     );
   }
   const kind = kindOfCall(call.matter);
+  const message = excuse;
+  excuse = undefined;
   if (call.direction === 'in' && (call.end === 'missed' || call.end === 'declined') && actor)
-    unanswered(call, actor, call.end === 'declined');
+    unanswered(call, actor, call.end === 'declined', message);
   else if (kind && call.matter && call.connectedAt !== undefined)
     kind.over?.(call.matter.ref, { actorId: call.actorId ?? '', met: true, lines: transcript(call) });
 }
@@ -272,6 +281,8 @@ let agent: Speaker | null = null;
 let talkedTo: Id | undefined;
 /** What was really done during this call, in one sentence each. */
 let deeds: string[] = [];
+/** What the player wrote instead of picking up. */
+let excuse: string | undefined;
 
 function stopTalking(): void {
   thought?.stop.abort();
@@ -635,7 +646,12 @@ async function reachPerson(id: Id, actor: Actor, stranger: boolean): Promise<voi
     talkedTo = actor.id;
     listenToPlayer();
     await wait(350);
-    if (isLive(id) && !speech && !thought) speakOut(id, 'them', result.messages.slice(0, 1).map(speakable));
+    if (isLive(id) && !speech && !thought)
+      speakOut(
+        id,
+        'them',
+        result.messages.slice(0, 1).map((text) => untitled(speakable(text)))
+      );
     return;
   }
   if (result.decision === 'later')
@@ -808,7 +824,9 @@ export function pressKey(key: string): void {
 /** "Please enter the last four digits": somebody reads them off their screen, once they have said what they are saying. */
 function keysDone(id: Id): void {
   if (!isLive(id) || !typed) return;
-  if (speech || thought) return void (keyTimer = setTimeout(() => keysDone(id), 500));
+  // A person finishes their sentence, a machine stops at the first key.
+  if ((speech || thought) && !kindOfCall(current()?.matter)?.recording)
+    return void (keyTimer = setTimeout(() => keysDone(id), 500));
   add(id, 'player', `Keypad: ${typed}`);
   typed = '';
   silences = 0;
@@ -994,6 +1012,7 @@ function listenToPlayer(): void {
     },
     onPause: (text) => {
       const now = current();
+      if (kindOfCall(now?.matter)?.recording) return;
       if (now?.stage !== 'person' || now.heldAt || now.muted || (thought?.to && sameWords(thought.to, text)))
         return;
       thought?.stop.abort();
@@ -1123,7 +1142,8 @@ function think(
     hear: (sentence: string) => {
       mine.sentences.push(sentence);
       if (mine.out) utterFirst(mine, mine.out);
-    }
+    },
+    found: () => tellFound(mine, call.id, saidSoFar(call.id))
   };
   const leave = stay ? [] : [HANG_UP];
   const own = (kind && call.matter && kind.abilities?.(call.matter.ref, lines)) ?? [];
@@ -1156,6 +1176,26 @@ function think(
     }
   );
   return mine;
+}
+
+const saidSoFar = (id: Id): number => {
+  const call = current();
+  return call?.id === id ? call.lines.filter(({ from }) => from === 'player').length : -1;
+};
+
+/** They have what they were looking up. If nobody has gone on to something else, they say it as soon as it is quiet. */
+function tellFound(mine: Thought, id: Id, said: number, patience = 40): void {
+  const call = current();
+  if (!isLive(id) || call?.stage !== 'person' || call.heldAt || !patience || saidSoFar(id) !== said) return;
+  // Whoever has said goodbye does not come back for it.
+  if (mine.actions.some(({ abilityId }) => abilityId === 'hang_up')) return;
+  if (speech || thought || earState.get().words)
+    return void setTimeout(() => tellFound(mine, id, said, patience - 1), 400);
+  void answer(
+    id,
+    'What they were looking up while they talked is on their screen now. They say it, short.',
+    'stay'
+  );
 }
 
 /** Hands over what is written by now, and everything that still comes. */
@@ -1215,10 +1255,23 @@ async function answer(id: Id, moment?: string, then?: 'stay' | 'leave'): Promise
   const call = current();
   if (!call || !isLive(id)) return;
   interrupt();
+  if (kindOfCall(call.matter)?.recording) return play(call, then === 'leave');
   const mine = think(call, { moment, stay: then === 'stay' });
   voice(mine);
   if (then === 'leave' && mine.out)
     mine.out.then = () => void (voiceTimer = setTimeout(() => end(id, 'remote'), 650));
+}
+
+/** A machine is on the line: it says its next recording, whatever it was told. */
+function play(call: Call, enough: boolean): void {
+  const recording = kindOfCall(call.matter)?.recording;
+  if (!recording || !call.matter) return;
+  const last = call.lines.findLast(({ from }) => from !== 'note');
+  const { says, over } = recording(
+    call.matter.ref,
+    last?.from === 'player' ? { said: last.text } : last ? 'silence' : 'start'
+  );
+  speakOut(call.id, 'line', says, over || enough ? () => end(call.id, 'remote') : undefined);
 }
 
 /* ----------------------------------------------------- buttons ---------------------------------------------------- */
@@ -1332,26 +1385,38 @@ function ring(input: IncomingCall): void {
   const { number } = call;
   if (isBlocked(number)) return;
   const sos = kindOfNumber(number) === 'emergency';
+  if (!sos && call.situation) lookAhead(actor, call.situation);
   // Without a signal the phone hears nothing of it; the caller is sent to the voicemail by the network.
-  if (!inReach() && !sos) return awaitVoicemail(call, actor, false);
+  if (!inReach() && !sos)
+    return calls.set((s) => {
+      s.unreached = [...(s.unreached ?? []), { input, at: input.at ?? now }].slice(-20);
+    });
   const running = current();
-  const picksUp = !!getPlayer()?.setupComplete && brainAvailable('live') && !skipping();
+  // A recording needs nobody behind it.
+  const speaks = brainAvailable('live') || !!kindOfCall(matter)?.recording;
+  const picksUp = !!getPlayer()?.setupComplete && speaks && !skipping();
   // Two at once: the second one knocks, if it is somebody the player waits for or something with a deadline.
   if (
     running &&
-    running.phase === 'connected' &&
+    running.phase !== 'ended' &&
     picksUp &&
-    (input.expected || matter) &&
+    (input.expected || (matter && !input.spam)) &&
     !callNow.get().waiting
   ) {
     callNow.set((s) => void (s.waiting = { input, number, at: now }));
-    sounds('knock');
-    setTimeout(() => {
-      if (sound?.name === 'knock') sounds(null);
-    }, 6 * SECOND);
-    setTimeout(() => {
-      if (callNow.get().waiting?.at === now) takeWaiting('miss');
-    }, RING_FOR);
+    if (running.phase === 'connected') {
+      sounds('knock');
+      setTimeout(() => {
+        if (sound?.name === 'knock') sounds(null);
+      }, 6 * SECOND);
+    }
+    // While the first one is still ringing the second hears the free line and stays on it a little longer.
+    setTimeout(
+      () => {
+        if (callNow.get().waiting?.at === now) takeWaiting('miss');
+      },
+      RING_FOR * (running.phase === 'connected' ? 1 : 1.5)
+    );
     return;
   }
   const reachable =
@@ -1360,7 +1425,7 @@ function ring(input: IncomingCall): void {
     getsThrough(actor, input) &&
     picksUp &&
     input.at === undefined &&
-    !running;
+    (!running || running.phase === 'ended');
   if (!reachable) {
     logCall({ ...call, phase: 'ended', end: 'missed', endedAt: call.startedAt }, call.startedAt);
     if (isRescue(call)) return tryService('emergency')?.hungUp(forRescue(call), { by: 'player', met: false });
@@ -1424,6 +1489,7 @@ export function pickUp(): void {
   talkedTo = call.actorId;
   listenToPlayer();
   const { opening } = call;
+  if (kindOfCall(call.matter)?.recording) return void setTimeout(() => void answer(call.id), 900);
   if (opening && !screened) return void setTimeout(() => sayFirst(call.id, () => opening), 700);
   const now = current();
   if (!now) return;
@@ -1453,7 +1519,9 @@ const sayFirst = (id: Id, what: () => string): void => {
 export function decline(message?: string): void {
   const call = current();
   if (!call) return;
+  excuse = message;
   end(call.id, 'declined');
+  excuse = undefined;
   if (message) sendSms(call.number, message, shownAt(call.number).name);
 }
 
@@ -1466,6 +1534,9 @@ export async function screenCall(question?: string): Promise<void> {
   if (call?.phase !== 'incoming') return;
   send(call.id, { type: 'stage', stage: 'screening' });
   add(call.id, 'screen', question ?? SCREEN_LINE);
+  const machine = kindOfCall(call.matter)?.recording;
+  if (machine && call.matter)
+    return void add(call.id, 'them', machine(call.matter.ref, 'start').says.slice(0, 2).join(' '));
   callNow.set((s) => void (s.thinking = true));
   const party = partyNow(call);
   const situation = `They called ${playerName()}. Why: ${call.situation}\nAn automatic assistant answered instead and asked who it is. They say what a person would say to such a machine, in one or two sentences, or hang up.`;
@@ -1483,7 +1554,7 @@ export async function screenCall(question?: string): Promise<void> {
     if (!isLive(call.id) || current()?.phase !== 'incoming') return;
     callNow.set((s) => void (s.thinking = false));
     if (!result.messages.length) return end(call.id, 'missed');
-    add(call.id, 'them', result.messages.join(' '));
+    add(call.id, 'them', result.messages.map((text) => untitled(text)).join(' '));
     // Nobody waits for ever for a machine.
     setTimeout(() => {
       const later = current();
@@ -1495,8 +1566,13 @@ export async function screenCall(question?: string): Promise<void> {
   }
 }
 
+type Tried = Pick<
+  Call,
+  'id' | 'startedAt' | 'number' | 'spam' | 'subject' | 'as' | 'matter' | 'situation' | 'opening'
+>;
+
 /** Nobody picked up. The missed call shows at once; whether they leave a message is up to them. */
-function unanswered(call: Call, actor: Actor, declined: boolean): void {
+function unanswered(call: Tried, actor: Actor, declined: boolean, message?: string): void {
   const at = call.startedAt;
   const { name } = shownAt(call.number);
   if (!declined)
@@ -1524,10 +1600,25 @@ function unanswered(call: Call, actor: Actor, declined: boolean): void {
   });
   const kind = kindOfCall(call.matter);
   if (call.matter) kind?.over?.(call.matter.ref, { actorId: actor.id, met: false, lines: [] });
-  if (!kind?.quiet) awaitVoicemail(call, actor, declined);
+  // Whoever was told in writing that it is a bad moment answers in writing.
+  if (!kind?.quiet && !message) awaitVoicemail(call, actor, declined);
 }
 
-const awaitVoicemail = (call: Call, actor: Actor, declined: boolean): void =>
+/** The signal is back, and with it the news of who rang meanwhile. */
+function tellUnreached(): void {
+  const { unreached = [] } = calls.get();
+  if (!unreached.length || !inReach()) return;
+  calls.set((s) => void (s.unreached = []));
+  for (const { input, at } of unreached) {
+    const actor = getActor(input.actorId);
+    if (!actor) continue;
+    const call = incoming(input, actor, at);
+    logCall({ ...call, phase: 'ended', end: 'missed', endedAt: at }, at);
+    unanswered(call, actor, false);
+  }
+}
+
+const awaitVoicemail = (call: Tried, actor: Actor, declined: boolean): void =>
   void schedule(
     'basics.call.voicemail',
     { actorId: actor.id, situation: call.situation ?? '', opening: call.opening, declined, callId: call.id },
@@ -1560,7 +1651,7 @@ async function leaveVoicemail(
       situation: `They called ${playerName()}. Why: ${situation}\n${as ? `The one on the phone is ${as.name}, ${as.role} there.\n` : ''}${before ? `<written_before>\n${before}\n</written_before>\n` : ''}Nobody picked up${declined ? ' (the call was declined)' : ''} and they hear: "Please leave a message after the tone." decision "reply" with one message: what they say on the voicemail, as spoken words, with their name if the player may not know the voice, what it is about and what should happen now, short, the way one talks to a machine; no number is read out, it is on the display. "ignore": they hang up without a word, as most people do when it is not important.`,
       transcript: [{ from: 'other', name: 'Voicemail', text: 'Please leave a message after the tone.', at }]
     });
-    const text = messages.join(' ');
+    const text = untitled(messages.join(' '));
     // By now they are on the phone with each other, or have been.
     if (!text || callNow.get().call?.actorId === actorId || talkedSince(actorId, at + SECOND)) return;
     const number = entry?.number ?? numberOf(actor);
@@ -1661,6 +1752,7 @@ async function afterCall(
       situation: [
         as && `The one who spoke is ${as.name}, ${as.role} there.`,
         situation && `They were the one who called. Why: ${situation}`,
+        'Amounts were spoken: keep them as they were meant, "three fifty an hour" is $3.50.',
         onRecord &&
           'What was agreed is put into the record by a colleague right now, who also writes the letter about it.'
       ]
@@ -1668,6 +1760,17 @@ async function afterCall(
         .join('\n'),
       transcript: said,
       done,
+      // What they do for the player afterwards they tell where the two write to each other.
+      place: matter
+        ? undefined
+        : mails
+          ? { app: 'email', ref: mail.get().items.find((m) => m.actorId === actorId)!.threadId }
+          : {
+              app: 'sms',
+              ref:
+                sms.get().messages.findLast((m) => m.actorId === actorId)?.thread ??
+                storedNumber(entry.number)
+            },
       mails: mails && !onRecord && !matter,
       without: onRecord ? ['customer_account', 'mail_player'] : matter ? ['customer_account'] : []
     });
@@ -1681,7 +1784,7 @@ async function afterCall(
           .join('\n')
           .slice(
             -4200
-          )}\nPut into effect what your side agreed to there, exactly that and with these numbers. letter: the mail ${as ? `${as.name} sends` : 'that is sent'} after such a call: what was agreed, what happens next and by when, in a few lines; null when nothing was agreed or promised.`,
+          )}\nPut into effect what your side agreed to there, exactly that and with these numbers, as they were meant ("three fifty an hour" for one GPU is $3.50). letter: the mail ${as ? `${as.name} sends` : 'that is sent'} after such a call: what was agreed, what happens next and by when, in a few lines; null when nothing was agreed or promised.`,
         hurried() ? 4 * SECOND : chaos.float(3, 12) * MINUTE
       );
     if (letter) writeTo(actor, { ...letter, at: clock.now() });
@@ -1699,20 +1802,24 @@ async function afterCall(
 
 /** The page was closed in the middle of a call: the line went dead for them, and they remember what was said till then. */
 function closeOpenCalls(): void {
-  const cut = calls.get().log.filter(({ open }) => open);
+  const cut = calls.get().log.filter(({ open, rings }) => open || rings);
   if (!cut.length) return;
   calls.set((s) => {
     for (const entry of s.log)
       if (entry.open) {
         delete entry.open;
         entry.broke = true;
-      }
+      } else delete entry.rings;
   });
-  for (const { id, number, actorId = partyAt(number).actorId, situation, lines = [], direction } of cut)
+  // Whoever has something at stake in it may not have started yet.
+  for (const { id, matter, rings } of cut)
+    if (rings || matter)
+      schedule('basics.call.cut', { callId: id, rang: !!rings }, { in: 3 * SECOND, key: `call.cut:${id}` });
+  for (const { id, number, actorId = partyAt(number).actorId, situation, lines = [], ...entry } of cut)
     if (kindOfNumber(number) === 'emergency')
       tryService('emergency')?.hungUp(
-        { id, number, direction, lines: transcript({ lines }) },
-        { by: 'player', met: true }
+        { id, number, direction: entry.direction, lines: transcript({ lines }) },
+        { by: 'player', met: !entry.rings }
       );
     else if (actorId && lines.some(({ from }) => from === 'player'))
       schedule(
@@ -1722,11 +1829,25 @@ function closeOpenCalls(): void {
       );
 }
 
+function wasCut({ callId, rang }: { callId: Id; rang: boolean }): void {
+  const entry = calls.get().log.find(({ id }) => id === callId);
+  const actor = entry?.actorId ? getActor(entry.actorId) : undefined;
+  if (!entry || !actor || kindOfNumber(entry.number) === 'emergency') return;
+  if (rang) return unanswered({ ...entry, startedAt: entry.at }, actor, false);
+  if (entry.matter)
+    kindOfCall(entry.matter)?.over?.(entry.matter.ref, {
+      actorId: actor.id,
+      met: true,
+      lines: transcript({ lines: entry.lines ?? [] })
+    });
+}
+
 export function startCalls(): Unsubscribe[] {
   provide('calls', {
     ring,
     busy: () => !!current() && current()?.phase !== 'ended',
     spoke,
+    tried,
     talkedSince,
     dial: placeCall,
     show: openCallScreen,
@@ -1735,8 +1856,10 @@ export function startCalls(): Unsubscribe[] {
     }
   });
   closeOpenCalls();
+  tellUnreached();
   return [
     ...startRinging(),
+    ...startRingingDay(),
     onTask('basics.call.after', (payload, task) => afterCall(payload, waitedFor(task))),
     bus.on('notification.action', ({ item, action }) => {
       if (item.appId !== 'phone') return;
@@ -1747,7 +1870,10 @@ export function startCalls(): Unsubscribe[] {
       const problem = callActor(actor.id);
       if (problem) toast(problem);
     }),
+    onTask('basics.call.cut', (payload) => wasCut(payload)),
+    osUi.subscribe(tellUnreached),
     os.subscribe((now) => {
+      tellUnreached();
       const call = current();
       if (!call || call.phase === 'ended' || hasMobile(now) || isRescue(call)) return;
       add(call.id, 'note', 'The connection was lost.');

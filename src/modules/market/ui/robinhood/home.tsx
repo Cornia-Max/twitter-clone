@@ -4,7 +4,7 @@ import { ChevronRight, Info, Plus, Settings2 } from 'lucide-react';
 import { SECOND, useNow } from '@/kernel/clock';
 import { usd } from '@/world/money';
 import { Sparkline } from '@/ui/charts';
-import { useQuotes } from '../../engine/book';
+import { useQuotes, shortName } from '../../engine/book';
 import { broker } from '../../engine/broker';
 import { nextOpen, sessionAt } from '../../engine/calendar';
 import { isLive } from '../../engine/orders';
@@ -15,7 +15,6 @@ import {
   price,
   RANGES,
   shares,
-  shortName,
   signedCents,
   rate,
   Title,
@@ -23,7 +22,8 @@ import {
   useNav
 } from './kit';
 import { PriceChart, Ranges } from './chart';
-import { today, usePortfolio, usePortfolioLine } from './portfolio';
+import { today } from '../../engine/session';
+import { usePortfolio, usePortfolioLine } from './portfolio';
 import { NewsList } from './news';
 import type { Brokerage } from '../../engine/broker';
 import type { Quote } from '../../engine/book';
@@ -163,7 +163,7 @@ export function Home({ own }: { own: Brokerage }): React.JSX.Element {
             range={range}
             height={230}
             loading={loading && !points.length}
-            until={range === '1D' ? Math.max(now, today(now).until) : undefined}
+            until={range === '1D' ? today(now).until : undefined}
             onScrub={setSpot}
           />
         </div>

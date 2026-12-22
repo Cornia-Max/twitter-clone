@@ -339,7 +339,7 @@ describe('living network', () => {
     };
     const post = createPost({ text: 'I trained a small model on my own laptop, here is the script' });
     expect(repliesTo(post.id)).toHaveLength(0);
-    await pass(30 * MINUTE);
+    await pass(12 * HOUR);
     const [reply] = repliesTo(post.id);
     expect(reply.text).toBe('how much did it cost');
     expect(repliesTo(reply.id).map((r) => r.text)).toEqual(['asking the real question']);
@@ -503,6 +503,7 @@ describe('living network', () => {
       asked();
       const cast = handlesIn(prompt);
       return {
+        newcomers: [],
         replies: Array.from({ length: 10 }, (_, i) => ({
           by: cast[i],
           to: i === 4 ? 1 : 0,
@@ -532,7 +533,8 @@ describe('living network', () => {
             messages: ['hey', 'who is this'],
             reaction: null,
             memory: 'They said hi.',
-            sentimentDelta: 2
+            sentimentDelta: 2,
+            actions: []
           }
         : verdict();
     const input = { accountId: me()!.id, toId: account.id };

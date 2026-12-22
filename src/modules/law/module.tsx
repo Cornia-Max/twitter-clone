@@ -1,5 +1,6 @@
 import { lazy } from 'react';
 import { startLaw } from './engine';
+import { homeOf } from './engine/cast';
 import { DISTRICT_HOSTS, PORTAL_HOSTS } from './engine/courts';
 import type { ModuleDef, SurfaceComponent, SurfaceProps } from '@/contracts/module';
 
@@ -81,8 +82,11 @@ const definition: ModuleDef = {
     {
       hosts: ['www.upcounsel.com', 'upcounsel.com'],
       title: 'UpCounsel',
-      about:
-        'Hire a lawyer online. Post what you need for free, get proposals from attorneys near you, compare them and choose: contracts, disputes, business, employment, intellectual property.',
+      // Its pages are made for the search somebody types who needs a lawyer in this very city.
+      get about() {
+        const { city, country } = homeOf();
+        return `Best ${city} attorneys and lawyers in ${country}. Post what you need for free, get proposals from lawyers near you, compare them and hire one: contracts, contract dispute, lawsuit, business, company, employment, copyright, trademark.`;
+      },
       brand: 'upcounsel',
       component: pages(() => import('./ui/upcounsel'))
     }

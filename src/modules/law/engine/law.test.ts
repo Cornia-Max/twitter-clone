@@ -13,6 +13,7 @@ import { money, openAccount } from '@/world/money';
 import { persona } from '@/world/personas';
 import { player } from '@/world/player';
 import { powersOf } from '@/world/powers';
+import { hostContent } from '@/world/published';
 import { applyForEnforcement, filePaper, payJudgment, startClaim } from './actions';
 import { authorityFor, openInquiry, authorityActor } from './authorities';
 import { approveDraft, openMarket, proposeEngagement, signEngagement } from './counsel';
@@ -29,6 +30,8 @@ import type { Ability, Actor } from '@/contracts/actors';
 import type { Id } from '@/contracts/common';
 import type { LegalCase } from '@/contracts/law';
 import type { Visit } from '@/contracts/outside';
+import type { BankruptcyCase } from '@/modules/bank/engine/bankruptcy/types';
+import type { Removal } from '@/world/published';
 
 const brain = vi.hoisted(() => ({
   key: true,
@@ -341,6 +344,44 @@ describe('being sued', () => {
     expect(payJudgment(id, { accountId: account.id })).toEqual({ ok: true });
     expect(money.get().accounts[account.id].balanceCents).toBe(before - 540_000);
     expect(file(id)).toMatchObject({ stage: 'closed', outcome: { result: 'lost', amountCents: 540_000 } });
+  });
+
+  it('lets the platform take something down when the order was not followed', async () => {
+    let removal: Removal | undefined;
+    const item = {
+      kind: 'code' as const,
+      ref: 'code:alex/northwind',
+      url: 'https://github.com/alex/northwind',
+      title: 'alex/northwind',
+      shows: 'A copy.',
+      owner: 'alex',
+      at: 0
+    };
+    const stop = hostContent({
+      id: 'github',
+      name: 'GitHub',
+      copyrightMail: 'copyright@github.com',
+      mine: () => [item],
+      find: (refOrUrl) => ([item.ref, item.url].includes(refOrUrl) && !removal ? item : null),
+      takeDown: (_, why) => !!(removal = why),
+      putBack: () => false
+    });
+    brain.answers['law.judgment'] = (prompt) =>
+      verdict({
+        orders: [
+          { text: 'Take the repository down.', days: 7, ref: /(t\d+)[^\n]*alex\/northwind/.exec(prompt)?.[1] }
+        ]
+      });
+    const { id } = suit({ facts: 'Alex Rivera copied the code of Ann Lee into alex/northwind.' });
+    await live(9);
+    filePaper(id, { type: 'answer', title: 'Answer', text: 'I deny it.' });
+    for (let i = 0; i < 110 && !file(id).judgment; i++) await live(1);
+    expect(removal).toBeUndefined();
+    await live(12);
+    stop();
+    expect(file(id).orders[0]).toMatchObject({ touches: { kind: 'repo', ref: item.ref } });
+    expect(removal).toMatchObject({ reason: 'court' });
+    expect(removal?.noticeUrl).toContain(id);
   });
 
   it('never awards more than was demanded', async () => {
@@ -778,5 +819,39 @@ describe('a lawyer', () => {
     await live(36);
     expect(file(id).judgment).toBeUndefined();
     expect(file(id).entries.some((e) => e.kind === 'answer')).toBe(true);
+  });
+});
+
+describe('a bankruptcy', () => {
+  const petition = (): BankruptcyCase =>
+    ({
+      debtor: 'person',
+      number: '26-10412',
+      court: 'U.S. Bankruptcy Court',
+      filedAt: clock.now(),
+      docket: [{ at: clock.now() }]
+    }) as unknown as BankruptcyCase;
+
+  it('holds a suit up, lets it go on when it is dismissed, and ends it with the discharge', async () => {
+    let shield: 'stayed' | 'discharged' | undefined;
+    provide('insolvency', { shield: () => shield });
+    const { id } = suit();
+    await live(3);
+    const filed = petition();
+    shield = 'stayed';
+    bus.emit('bank.bankruptcy', { case: filed, event: 'filed' });
+    await live(90);
+    expect(file(id).entries.some(({ title }) => title === 'Notice of automatic stay')).toBe(true);
+    expect(file(id).judgment).toBeUndefined();
+
+    shield = undefined;
+    bus.emit('bank.bankruptcy', { case: filed, event: 'dismissed' });
+    for (let i = 0; i < 60 && !file(id).judgment; i++) await live(1);
+    expect(file(id).judgment).toMatchObject({ byDefault: true, paidCents: 0 });
+
+    shield = 'discharged';
+    bus.emit('bank.bankruptcy', { case: filed, event: 'discharged' });
+    expect(file(id).stage).toBe('closed');
+    expect(balance()).toBe(10_000_000);
   });
 });

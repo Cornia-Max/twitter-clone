@@ -20,7 +20,8 @@ import {
   ShieldAlert,
   UserRoundX,
   Users,
-  UsersRound
+  UsersRound,
+  WandSparkles
 } from 'lucide-react';
 import { findOrg } from '@/world/orgs';
 import { playerName, getPlayer } from '@/world/player';
@@ -39,6 +40,7 @@ import { Opening } from './opening';
 import { Board } from './sections/board';
 import { Brand } from './sections/brand';
 import { Finance } from './sections/finance';
+import { Front } from './sections/front';
 import { Home } from './sections/home';
 import { Legal } from './sections/legal';
 import { Partners, usePartnerRows } from './sections/partners';
@@ -63,7 +65,7 @@ interface Section {
   icon: LucideIcon;
   page: ComponentType;
   group: string;
-  only?: 'platform' | 'seat' | 'owner';
+  only?: 'platform' | 'seat' | 'owner' | 'held';
 }
 export const SECTIONS: Section[] = [
   { id: '', label: 'Home', icon: House, page: Home, group: '' },
@@ -81,6 +83,14 @@ export const SECTIONS: Section[] = [
   },
   { id: 'board', label: 'Board', icon: UsersRound, page: Board, group: 'Company', only: 'seat' },
   { id: 'roadmap', label: 'Roadmap', icon: MapIcon, page: Roadmap, group: 'Product' },
+  {
+    id: 'front',
+    label: 'Change the website',
+    icon: WandSparkles,
+    page: Front,
+    group: 'Product',
+    only: 'held'
+  },
   { id: 'brand', label: 'Website and brand', icon: PanelsTopLeft, page: Brand, group: 'Product' },
   { id: 'social', label: 'X account', icon: AtSign, page: Social, group: 'Product' },
   { id: 'review', label: 'Review queue', icon: Flag, page: Review, group: 'Users', only: 'platform' },
@@ -91,7 +101,11 @@ export const SECTIONS: Section[] = [
 ];
 export const sectionsOf = (firm: Firm): Section[] =>
   SECTIONS.filter(({ only }) =>
-    only === 'platform' ? firm.platform : !only || (only === 'seat') === !!activeSeat(firm.id)
+    only === 'platform'
+      ? firm.platform
+      : only === 'held'
+        ? firm.kind === 'held'
+        : !only || (only === 'seat') === !!activeSeat(firm.id)
   );
 
 function useCounts(firm: Firm): Record<string, number> {
@@ -268,7 +282,7 @@ export function Shell({
           </aside>
           <main key={parts.join('/')} className='min-w-0 flex-1 overflow-y-auto'>
             <Suspense>
-              {firm.stage === 'opening' ? (
+              {firm.stage === 'opening' && section?.id !== 'front' ? (
                 <Opening />
               ) : SectionPage ? (
                 <SectionPage />

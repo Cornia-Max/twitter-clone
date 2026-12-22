@@ -88,7 +88,7 @@ export function DeploymentDialogs({
         title={ask === 'rollback' ? 'Instant Rollback' : 'Promote to Production'}
         text={
           ask === 'rollback'
-            ? 'Production traffic goes back to this earlier Deployment at once, without a new build. Environment Variables stay as they were when it was built.'
+            ? 'Production traffic goes back to this earlier Deployment at once, without a new build. Environment Variables stay as they were when it was built, and new Deployments are not assigned to your Production Domains until you undo it.'
             : 'This Deployment becomes the one your Production Domains serve.'
         }
         action={ask === 'rollback' ? 'Roll Back' : 'Promote to Production'}
@@ -215,6 +215,7 @@ export const Origin = ({ deployment }: { deployment: Deployment }): React.JSX.El
     <span className='flex min-w-0 items-center gap-1.5 text-[13px] text-(--muted)'>
       <Upload size={14} className='shrink-0' />
       <span className='truncate'>{deployment.message}</span>
+      {deployment.by && <span className='shrink-0 @3xl:hidden'>by {deployment.by}</span>}
     </span>
   );
 
@@ -258,10 +259,18 @@ export function DeploymentRow({
         </span>
         <span className='col-span-full min-w-0 @3xl:col-span-1'>
           <Origin deployment={deployment} />
+          <span className='mt-1.5 flex items-center gap-1.5 text-[13px] text-(--muted) @3xl:hidden'>
+            <Orb seed={scope.account.id} src={scope.account.avatarUrl} size={16} />
+            <RelativeTime at={deployment.createdAt} />
+          </span>
         </span>
         <span className='hidden min-w-0 items-center justify-end gap-2 text-[13px] whitespace-nowrap text-(--muted) @3xl:flex'>
-          <RelativeTime at={deployment.createdAt} /> by {scope.account.username ?? scope.account.displayName}
-          <Orb seed={scope.account.id} src={scope.account.avatarUrl} />
+          <RelativeTime at={deployment.createdAt} /> by{' '}
+          {deployment.by ?? scope.account.username ?? scope.account.displayName}
+          <Orb
+            seed={deployment.by ?? scope.account.id}
+            src={deployment.by ? undefined : scope.account.avatarUrl}
+          />
         </span>
       </button>
       <DeploymentMenu project={project} deployment={deployment} />

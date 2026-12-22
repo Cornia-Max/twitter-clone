@@ -98,7 +98,7 @@ async function read(mailId: Id, courtId: string, at: Ms): Promise<void> {
     return respond(
       `${answer.reply}\n\nAn appeal is only registered with its fee. It can be filed and paid${court.host ? ` at ${court.host}` : ' at the counter of the registry'}.`
     );
-  const target = due.find(({ id }) => id === answer.ref)?.entryId;
+  const target = due.find(({ id }) => answer.ref?.includes(id))?.entryId;
   submit(file.id, file.playerIs, { type, title: answer.title, text, replyTo: target, exhibits, at });
   if (courtOf(file).system !== 'ecf') respond(answer.reply);
 }

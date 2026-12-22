@@ -1,16 +1,7 @@
+import cn from 'clsx';
+import { COUNTRIES, STATES } from '../../engine/address';
 import { Field, FIELD, Select } from '../kit/controls';
-import { STATES } from './states';
 import type { Address } from '../../engine/types';
-
-export const emptyAddress = (state = 'CA', city = ''): Address => ({
-  line1: '',
-  city,
-  state,
-  zip: '',
-  country: 'US'
-});
-export const goodAddress = (a?: Address): boolean =>
-  !!a?.line1.trim() && !!a.city.trim() && /^\d{5}$/.test(a.zip);
 
 export function AddressFields({
   label,
@@ -21,13 +12,17 @@ export function AddressFields({
   value: Address;
   onChange: (address: Address) => void;
 }): React.JSX.Element {
-  const input = (key: 'line1' | 'line2' | 'city' | 'zip', placeholder: string): React.JSX.Element => (
+  const us = value.country === 'US';
+  const input = (
+    key: 'line1' | 'line2' | 'city' | 'state' | 'zip',
+    placeholder: string
+  ): React.JSX.Element => (
     <input
       aria-label={`${label}: ${placeholder}`}
       autoComplete='off'
       placeholder={placeholder}
-      inputMode={key === 'zip' ? 'numeric' : undefined}
-      maxLength={key === 'zip' ? 5 : 100}
+      inputMode={us && key === 'zip' ? 'numeric' : undefined}
+      maxLength={key === 'zip' ? (us ? 5 : 10) : 100}
       value={value[key] ?? ''}
       onChange={(e) => onChange({ ...value, [key]: e.target.value })}
       className={`${FIELD} h-8`}
@@ -36,17 +31,29 @@ export function AddressFields({
   return (
     <Field label={label}>
       <span className='block space-y-2'>
+        <Select
+          aria-label={`${label}: Country`}
+          value={value.country}
+          onChange={(country) =>
+            onChange({ ...value, country, state: country === 'US' ? 'CA' : '', zip: '' })
+          }
+          options={COUNTRIES}
+        />
         {input('line1', 'Address line 1')}
         {input('line2', 'Address line 2')}
-        <span className='grid grid-cols-[1fr_1.1fr_72px] gap-2'>
+        <span className={cn('grid gap-2', us ? 'grid-cols-[1fr_1.1fr_72px]' : 'grid-cols-[1fr_1fr_104px]')}>
           {input('city', 'City')}
-          <Select
-            aria-label={`${label}: State`}
-            value={value.state}
-            onChange={(state) => onChange({ ...value, state })}
-            options={STATES.map(([code, name]) => ({ value: code, label: name }))}
-          />
-          {input('zip', 'ZIP')}
+          {us ? (
+            <Select
+              aria-label={`${label}: State`}
+              value={value.state}
+              onChange={(state) => onChange({ ...value, state })}
+              options={STATES.map(([code, name]) => ({ value: code, label: name }))}
+            />
+          ) : (
+            input('state', 'State or region')
+          )}
+          {input('zip', us ? 'ZIP' : 'Postal code')}
         </span>
       </span>
     </Field>

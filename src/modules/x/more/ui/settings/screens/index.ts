@@ -11,7 +11,7 @@ import {
 import { About, Accessibility, Autoplay, Display, Languages } from './display';
 import { NotificationFilters, NotificationHome, NotificationPreferences } from './notifications';
 import { Audience, Blocked, Interests, MuteAndBlock, Muted, MutedWords, PrivacyHome } from './privacy';
-import { AccessHome, TwoFactor } from './security';
+import { AccessHome, Delegates, TwoFactor } from './security';
 import { MonetizationHome } from './monetization';
 import { DmRules } from '../../messages/settings';
 import { PlanPanel } from '../../premium';
@@ -59,6 +59,11 @@ export const SCREENS: Record<string, SettingsScreen> = {
     title: 'Two-factor authentication',
     words: '2fa code sms security',
     body: TwoFactor
+  },
+  'security_and_account_access/delegate': {
+    title: 'Delegate',
+    words: 'team share members post together',
+    body: Delegates
   },
   'security_and_account_access/sessions': {
     title: 'Accounts and sessions',

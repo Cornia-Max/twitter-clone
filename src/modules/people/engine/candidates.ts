@@ -6,7 +6,7 @@ import { newId } from '@/kernel/ids';
 import { rng } from '@/kernel/rng';
 import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { actorCard, getActor, noteAbout } from '@/world/actors';
-import { worldBrief } from '@/world/brief';
+import { inHomeTime, worldBrief } from '@/world/brief';
 import { currentCompany } from '@/world/company';
 import { keepMember, tidy } from './folk';
 import { notice } from './notices';
@@ -170,7 +170,7 @@ export function sendTakeHome(id: Id, brief: string, days: number): void {
   moveTo(id, 'takehome', 'Take-home task sent');
   send(
     c.actorId,
-    `We would like you to work on a small task. You have until ${new Date(dueAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}.\n\n${text}`,
+    `We would like you to work on a small task. You have until ${inHomeTime(dueAt, { weekday: 'long', month: 'long', day: 'numeric' })}.\n\n${text}`,
     {
       cue: 'The player has just sent a take-home task. If it is unpaid and far too much work, or insulting, they say so or refuse; otherwise they confirm briefly and start. They do not solve it in this message.'
     }

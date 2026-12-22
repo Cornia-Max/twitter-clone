@@ -1,7 +1,16 @@
 import type { Vendor } from '../../engine/dev/orgs';
 
 export type Page =
-  'home' | 'playground' | 'keys' | 'logs' | 'usage' | 'billing' | 'limits' | 'settings' | 'status';
+  | 'home'
+  | 'playground'
+  | 'keys'
+  | 'projects'
+  | 'logs'
+  | 'usage'
+  | 'billing'
+  | 'limits'
+  | 'settings'
+  | 'status';
 
 /** What the three consoles call their pages and where they keep them. Older addresses lead there as well. */
 export const PATHS: Record<Vendor, Partial<Record<Page, string[]>>> = {
@@ -10,6 +19,7 @@ export const PATHS: Record<Vendor, Partial<Record<Page, string[]>>> = {
     playground: ['/playground', '/workbench'],
     logs: ['/logs'],
     keys: ['/settings/keys', '/api-keys', '/keys'],
+    projects: ['/settings/workspaces'],
     usage: ['/usage', '/spending/usage', '/spending', '/cost'],
     billing: ['/settings/billing', '/billing', '/spending/billing'],
     limits: ['/spending/rate-limits', '/spending/spend-limits', '/settings/limits', '/limits'],
@@ -20,6 +30,7 @@ export const PATHS: Record<Vendor, Partial<Record<Page, string[]>>> = {
     playground: ['/chat', '/playground', '/chat/edit'],
     logs: ['/logs'],
     keys: ['/api-keys', '/settings/organization/api-keys', '/account/api-keys'],
+    projects: ['/settings/organization/projects'],
     usage: ['/usage'],
     billing: [
       '/settings/organization/billing',
@@ -32,6 +43,7 @@ export const PATHS: Record<Vendor, Partial<Record<Page, string[]>>> = {
   google: {
     playground: ['/prompts/new_chat', '/', '/app/prompts/new_chat', '/live'],
     keys: ['/api-keys', '/apikey', '/app/apikey', '/app/api-keys'],
+    projects: ['/projects', '/app/projects'],
     logs: ['/logs', '/app/logs'],
     usage: ['/usage', '/app/usage'],
     billing: ['/billing', '/app/billing', '/plan_information'],
@@ -46,6 +58,7 @@ export const NAMES: Record<Vendor, Record<Page, string>> = {
     playground: 'Playground',
     logs: 'Logs',
     keys: 'API keys',
+    projects: 'Workspaces',
     usage: 'Usage',
     billing: 'Billing',
     limits: 'Rate limits',
@@ -57,6 +70,7 @@ export const NAMES: Record<Vendor, Record<Page, string>> = {
     playground: 'Chat',
     logs: 'Logs',
     keys: 'API keys',
+    projects: 'Projects',
     usage: 'Usage',
     billing: 'Billing',
     limits: 'Limits',
@@ -68,6 +82,7 @@ export const NAMES: Record<Vendor, Record<Page, string>> = {
     playground: 'Playground',
     logs: 'Logs',
     keys: 'API keys',
+    projects: 'Projects',
     usage: 'Usage',
     billing: 'Billing',
     limits: 'Rate limits',
@@ -80,17 +95,17 @@ export const GROUPS: Record<Vendor, [string, Page[]][]> = {
   anthropic: [
     ['', ['home']],
     ['Build', ['playground', 'logs']],
-    ['Organization', ['keys', 'usage', 'billing', 'limits', 'settings']]
+    ['Organization', ['keys', 'projects', 'usage', 'billing', 'limits', 'settings']]
   ],
   openai: [
     ['', ['home']],
     ['Create', ['playground']],
     ['Manage', ['usage', 'keys', 'logs']],
-    ['Organization', ['settings', 'billing', 'limits']]
+    ['Organization', ['settings', 'projects', 'billing', 'limits']]
   ],
   google: [
     ['', ['playground']],
-    ['Dashboard', ['keys', 'usage', 'limits', 'billing', 'logs', 'status']],
+    ['Dashboard', ['keys', 'projects', 'usage', 'limits', 'billing', 'logs', 'status']],
     ['Account', ['settings']]
   ]
 };

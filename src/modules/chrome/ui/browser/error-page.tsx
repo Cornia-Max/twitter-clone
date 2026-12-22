@@ -218,33 +218,40 @@ export function BlockedPage({
   );
 }
 
+/** What a registrar shows at a name that leads nowhere yet, or whose owner has not paid. */
 export function ParkedPage({
   domain,
-  mine,
+  registrar,
+  expired,
   onOpen
 }: {
   domain: string;
-  mine: boolean;
+  registrar: string;
+  expired: boolean;
   onOpen: () => void;
 }): React.JSX.Element {
+  const seller = registrar.replace(/,? Inc\.?$/, '');
   return (
-    <div data-page-title={domain} className='h-full overflow-y-auto bg-[#f7f8fa] font-sans text-[#2b3440]'>
-      <div className='mx-auto flex min-h-full max-w-[720px] flex-col items-center justify-center px-6 py-16 text-center'>
-        <p className='text-sm tracking-wide text-[#6b7684]'>This domain is parked</p>
-        <h1 className='mt-3 text-[30px] leading-9 font-semibold break-all @2xl:text-[44px] @2xl:leading-[52px]'>
+    <div data-page-title={domain} className='h-full overflow-y-auto bg-white font-sans text-[#4a4a4a]'>
+      <div className='mx-auto flex min-h-full max-w-[720px] flex-col items-center px-6 pt-20 pb-10 text-center'>
+        <h1 className='text-[30px] leading-9 font-semibold break-all text-[#2f2f2f] @2xl:text-[44px] @2xl:leading-[52px]'>
           {domain}
         </h1>
-        <p className='mt-4 max-w-md text-[15px] leading-6 text-[#566270]'>
-          The name is registered, but it does not point to a website yet.
+        <p className='mt-3 text-[17px]'>{expired ? 'This domain has expired' : `Registered at ${seller}`}</p>
+        <p className='mt-8 max-w-md text-[15px] leading-6 text-[#6d6e70]'>
+          {expired
+            ? `If you are its owner, you can still renew it at ${seller}.`
+            : `This domain was recently registered at ${seller}. Please check back later!`}
         </p>
-        {mine && (
-          <button
-            className='mt-7 h-11 rounded-md bg-[#2b3440] px-6 text-sm font-medium text-white hover:bg-black'
-            onClick={onOpen}
-          >
-            Connect it to a project
-          </button>
-        )}
+        <button
+          className='mt-8 flex h-11 items-center gap-2 rounded-xs border border-[#d9d9d9] px-5 text-sm font-semibold text-[#4a4a4a] hover:bg-[#f7f7f7]'
+          onClick={onOpen}
+        >
+          {expired ? 'Renew this domain' : `Go to ${seller}`}
+        </button>
+        <p className='mt-auto pt-16 text-xs text-[#8a8a8a]'>
+          The registrar places this page at names that do not lead to a website.
+        </p>
       </div>
     </div>
   );

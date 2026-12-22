@@ -310,7 +310,9 @@ function Profile({ person }: { person: Person }): React.JSX.Element {
           <span className='min-w-0'>
             <span className='block'>{actor?.name}</span>
             <span className={cn('block text-[13px] font-normal tracking-normal', QUIET)}>
-              {person.title}, {person.department}
+              {person.title}
+              {!person.title.toLowerCase().includes(person.department.toLowerCase()) &&
+                `, ${person.department}`}
             </span>
           </span>
         </span>

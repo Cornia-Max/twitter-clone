@@ -17,6 +17,8 @@ export interface LogEntry extends Pick<IncomingCall, 'as' | 'subject' | 'matter'
   lines?: Pick<CallLine, 'from' | 'text' | 'at'>[];
   /** Somebody was still talking when this was written. Found at the next start, the page was closed in the middle. */
   open?: boolean;
+  /** It was still ringing when this was written: closing the page then is not picking up. */
+  rings?: boolean;
   /** Why they called. */
   situation?: string;
   /** The line went dead before it was over. */
@@ -54,7 +56,9 @@ export const calls = createSlice(
     holdMusic: false,
     keypadTones: true,
     /** Whose calls make the phone ring. The others are missed calls and may leave a message. */
-    whoRings: 'everyone' as 'everyone' | 'dealt' | 'contacts'
+    whoRings: 'everyone' as 'everyone' | 'dealt' | 'contacts',
+    /** Rang while the phone had no signal. The network tells about them once it is back. */
+    unreached: [] as { input: IncomingCall; at: Ms }[]
   }),
   {
     compact: (s) => ({
@@ -102,6 +106,7 @@ export function logCall(call: Call, now: Ms): void {
     actorId: call.actorId,
     seen: call.direction === 'out' || outcome !== 'missed',
     ...(call.phase === 'connected' && call.stage === 'person' && { open: true }),
+    ...(call.phase === 'incoming' && { rings: true }),
     ...(call.situation && { situation: call.situation }),
     ...(call.as && { as: call.as }),
     ...(call.subject && { subject: call.subject }),

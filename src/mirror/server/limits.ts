@@ -18,6 +18,10 @@ const RATES: Record<string, { burst: number; perSecond: number }> = {
   'datasets-server.huggingface.co': { burst: 8, perSecond: 2 },
   'api.github.com': { burst: 10, perSecond: 1 },
   'codeload.github.com': { burst: 3, perSecond: 0.3 },
+  // One `pip install` asks for the versions of forty projects, and for a few names of each file. Both live behind a
+  // content network made for every pip there is.
+  'pypi.org': { burst: 60, perSecond: 12 },
+  'files.pythonhosted.org': { burst: 200, perSecond: 50 },
   // One search is fifteen questions here; they ask for less than 80 a second.
   'collectionapi.metmuseum.org': { burst: 60, perSecond: 30 },
   'en.wikipedia.org': { burst: 6, perSecond: 2 },

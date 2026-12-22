@@ -5,9 +5,11 @@ import { hash, rng } from '@/kernel/rng';
 import { vfs } from '@/kernel/vfs';
 import { deliverEmail } from '@/world/comms';
 import { currentAccount } from '@/world/accounts';
+import { money } from '@/world/money';
 import type {} from '@/contracts/events';
 import { BuildLog, outputSize } from './builder/output';
 import { BuildError, SourceTree } from './builder/source';
+import { changedEnv, envFor, systemEnv } from './env';
 import { forgetManifest } from './routes';
 import { runtimeLogs, siteStorage, traffic, web } from './state';
 import { cleanDomain } from './tlds';
@@ -74,8 +76,14 @@ export function createProject(input: {
 export function updateProject(id: Id, patch: Parameters<WebService['updateProject']>[1]): void {
   web.set((s) => {
     const project = s.projects[id];
-    if (project) Object.assign(project, patch, patch.name ? { name: slug(patch.name) } : {});
+    if (!project) return;
+    Object.assign(project, patch, patch.name ? { name: slug(patch.name) } : {});
   });
+}
+
+export function setEnv(id: Id, change: Parameters<WebService['setEnv']>[1]): void {
+  const project = web.get().projects[id];
+  if (project) updateProject(id, changedEnv(project, change));
 }
 
 export async function removeProject(id: Id): Promise<void> {
@@ -165,7 +173,9 @@ export async function deploy(
   const again = opts.redeployOf ? find(projectId, opts.redeployOf) : undefined;
   const sourceVolume = `src_${id}`;
   const from = again?.sourceVolume;
-  const tree = await SourceTree.load(from ?? project.volume, from ? '/' : project.root);
+  const tree = opts.files
+    ? SourceTree.of(opts.files, project.root)
+    : await SourceTree.load(from ?? project.volume, from ? '/' : project.root);
   await tree.save(sourceVolume);
 
   const deployment: Deployment = {
@@ -184,7 +194,7 @@ export async function deploy(
   };
   web.set((s) => {
     s.projects[projectId]?.deployments.unshift(deployment);
-    s.deployedEnv[id] = { ...project.env };
+    s.deployedEnv[id] = envFor(project, deployment.target);
   });
   const dropped = web.get().projects[projectId]?.deployments.slice(KEEP_DEPLOYMENTS) ?? [];
   if (dropped.length) {
@@ -214,6 +224,12 @@ function build(projectId: Id, id: Id): Promise<Deployment> {
   return mine;
 }
 
+/** What the player pays Vercel for right now. */
+const planNow = (): 'hobby' | 'pro' =>
+  Object.values(money.get().subscriptions).some((s) => s.ref === 'vercel:pro' && s.status !== 'canceled')
+    ? 'pro'
+    : 'hobby';
+
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /**
@@ -239,7 +255,10 @@ async function runDeployment(projectId: Id, id: Id): Promise<Deployment> {
   });
 
   const source = await SourceTree.load(deployment.sourceVolume!);
-  const env = web.get().deployedEnv[id] ?? {};
+  const env = {
+    ...web.get().deployedEnv[id],
+    ...systemEnv(web.get().projects[projectId], deployment)
+  };
   push(0, 'Running build in Washington, D.C., USA (East) – iad1');
   push(20, 'Build machine configuration: 2 cores, 8 GB');
   if (deployment.by) push(10, `Deployment created by ${deployment.by}`);
@@ -265,7 +284,7 @@ async function runDeployment(projectId: Id, id: Id): Promise<Deployment> {
       // With a parser for JavaScript and TypeScript in it, too much to load for a phone that never deploys anything.
       const { runBuild } = await import('./builder/build');
       const output = await runBuild(
-        { tree: source, framework: web.get().projects[projectId]?.framework, env, seed: id },
+        { tree: source, framework: web.get().projects[projectId]?.framework, env, plan: planNow(), seed: id },
         new BuildLog(push)
       );
       const ms = cursor - begin;
@@ -336,7 +355,7 @@ function settle(
     d.readyAt = at;
     d.output = { ...outputSize(output), functions: output.manifest.functions.map(({ route }) => route) };
     project.framework = output.manifest.framework;
-    if (d.target === 'production') {
+    if (d.target === 'production' && !project.rolledBack) {
       for (const other of project.deployments)
         if (other.id !== id && other.target === 'production' && other.status === 'ready')
           other.status = 'superseded';
@@ -381,8 +400,13 @@ export function promote(projectId: Id, id: Id): void {
       if (other.status === 'ready' && other.target === 'production') other.status = 'superseded';
     d.status = 'ready';
     d.target = 'production';
+    const now = project.deployments.find((one) => one.id === project.productionId);
+    if (now && d.createdAt < now.createdAt) project.rolledBack = true;
+    else delete project.rolledBack;
     project.productionId = id;
   });
+  if (target.target === 'preview')
+    web.set((s) => void (s.deployedEnv[id] = envFor(s.projects[projectId], 'production')));
   bus.emit('site.deployed', { project: web.get().projects[projectId], deployment: find(projectId, id)! });
 }
 

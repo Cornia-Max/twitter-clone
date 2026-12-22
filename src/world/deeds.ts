@@ -115,11 +115,17 @@ export function whoIsCalled(name: string): Actor | undefined {
   return known ?? (house && orgActor(house));
 }
 
-/** Whether a sentence is about the player or their company. */
+/** A sentence that only says somebody is not in it: 'Nothing about Larkfield is included.' */
+const LEAVES_OUT =
+  /\bnothing (?:about|on|from)\b|\bno (?:word|mention) (?:of|about)\b|\b(?:is|are|was|were) not (?:mentioned|named|included)\b|\b(?:does|did|do)(?: not|n['’]t) (?:mention|name)\b|\bwithout (?:naming|mentioning)\b/i;
+
+/** Whether a text is about the player or their company. */
 export function isAboutPlayer(text: string): boolean {
   const me = getPlayer();
   const names = [me && playerName(), currentCompany()?.name].filter((n): n is string => !!n && n.length > 2);
-  return names.some((name) => text.includes(name));
+  return text
+    .split(/(?<=[.!?])\s+/)
+    .some((sentence) => names.some((name) => sentence.includes(name)) && !LEAVES_OUT.test(sentence));
 }
 
 /**

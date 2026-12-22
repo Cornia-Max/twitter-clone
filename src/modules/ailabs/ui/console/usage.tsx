@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Download } from 'lucide-react';
 import { clock, DAY } from '@/kernel/clock';
 import { BarChart } from '@/ui/charts';
 import { compact, count } from '@/ui/format';
-import { dollars, keyName, monthStart, nextMonth } from '../../engine/dev/orgs';
+import { dollars, keyName, monthStart, nextMonth, projectsOf } from '../../engine/dev/orgs';
 import { modelById } from '../../engine/race/state';
 import { saveFile } from '../chat/files';
 import { IconButton, Outline } from '../chat/kit';
@@ -31,15 +31,18 @@ export function Usage(): React.JSX.Element {
   const thisMonth = monthStart();
   const [from, setFrom] = useState(thisMonth);
   const [metric, setMetric] = useState<keyof typeof METRICS>('micro');
-  const [keyId, setKeyId] = useState('all');
+  /** A key, or everything of a project. */
+  const [whose, setWhose] = useState('all');
   const to = nextMonth(from);
   const month = new Date(from).toLocaleDateString('en-US', {
     month: 'long',
     year: 'numeric',
     timeZone: 'UTC'
   });
+  const projects = projectsOf(org);
   const rows = org.usage.filter(
-    ({ hour, keyId: used }) => hour >= from && hour < to && (keyId === 'all' || used === keyId)
+    ({ hour, keyId, projectId = projects[0].id }) =>
+      hour >= from && hour < to && ['all', keyId, `project:${projectId}`].includes(whose)
   );
   const models = [...new Set(rows.map(({ modelId }) => modelId))].sort(
     (a, b) =>
@@ -100,10 +103,13 @@ export function Usage(): React.JSX.Element {
         </div>
         <Select
           label='API key'
-          value={keyId}
-          onChange={setKeyId}
+          value={whose}
+          onChange={setWhose}
           options={[
             ['all', 'All API keys'],
+            ...(projects.length > 1
+              ? projects.map(({ id, name }): [string, string] => [`project:${id}`, name])
+              : []),
             ...usedKeys.map((id): [string, string] => [id, keyName(org, id)])
           ]}
         />

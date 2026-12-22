@@ -59,7 +59,12 @@ export function verifyToken(token: string): { login: string } | null {
 }
 
 export const deleteToken = (id: Id): void =>
-  github.set((s) => void (s.tokens = s.tokens.filter((token) => token.id !== id)));
+  github.set((s) => {
+    const gone = s.tokens.find((token) => token.id === id);
+    if (gone) s.spent = [...s.spent, gone.hash].slice(-100);
+    s.tokens = s.tokens.filter((token) => token.id !== id);
+  });
+export const wasDeleted = (token: string): boolean => github.get().spent.includes(fingerprint(token.trim()));
 
 export function regenerateToken(id: Id): string | null {
   const old = github.get().tokens.find((token) => token.id === id);

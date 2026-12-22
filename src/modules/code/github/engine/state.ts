@@ -10,6 +10,8 @@ import type { AccessToken, InboxItem, RepoKey, RepoRecord, Thread } from './type
 export const github = createSlice('github', () => ({
   repos: {} as Record<RepoKey, RepoRecord>,
   tokens: [] as AccessToken[],
+  /** Fingerprints of tokens that were taken back: whoever still has one gets a 401, and it is no key from outside. */
+  spent: [] as string[],
   /** Repositories the player starred, by full name. */
   stars: {} as Record<string, Ms>,
   watching: {} as Record<string, true>,

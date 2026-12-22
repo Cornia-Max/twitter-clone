@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
 import { continueWithGoogle, getApp, isInstalled, isOnline, openApp, openUrl, share, toast } from '@/os/api';
 import { useNow } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { basename, dirname, normalizePath, useDir, vfs } from '@/kernel/vfs';
 import { BrandLogo } from '@/ui/brand-logo';
 import { bytes, plural, shortDate, timeOfDay } from '@/ui/format';
@@ -26,7 +27,7 @@ import { daysLeft, deleteForever, pathInTrash, restore, trash, TRASH } from '../
 import { useTree } from '../../files/volumes';
 import { openersFor } from '../../files/open';
 import { exportToDevice, transfer } from '../../files/ops';
-import { DRIVE_LIMIT, useFileActions } from '../../files/ui/actions';
+import { DRIVE_LIMIT, roomInDrive, useFileActions } from '../../files/ui/actions';
 import { iconOf, isPicture } from '../../files/ui/look';
 import { FilePreview } from '../../files/ui/preview';
 import { Thumb } from '../../shared/thumb';
@@ -345,6 +346,11 @@ const driveUsed = (tree: VStat[] | undefined, binned: { size: number }[]): numbe
     (sum, { size }) => sum + size,
     0
   );
+/** Mail counts as well: Google gives one allowance for both. */
+const useAllowance = (drive: number): { used: number; mailBytes: number; limit: number } => {
+  const { mailBytes, limit } = tryService('googleStorage')?.use() ?? { mailBytes: 0, limit: DRIVE_LIMIT };
+  return { used: drive + mailBytes, mailBytes, limit };
+};
 const useBinned = (): ReturnType<typeof trash.get>['items'][string][] => {
   const items = trash.use((s) => s.items);
   return useMemo(
@@ -373,7 +379,7 @@ function Side({
 }): React.JSX.Element {
   const [open, setOpenTree] = useState(false);
   const top = useDir(VOLUME, '/');
-  const used = driveUsed(useTree(VOLUME), useBinned());
+  const { used, limit } = useAllowance(driveUsed(useTree(VOLUME), useBinned()));
   const row = (id: string, label: string, icon: IconName, to = `/drive/${id}`): React.JSX.Element => {
     const on = page === id;
     return (
@@ -447,7 +453,7 @@ function Side({
         {row('quota', 'Storage', 'cloud')}
       </div>
       <p className='pt-3 pl-3 text-xs text-(--sub)'>
-        {bytes(used)} of {bytes(DRIVE_LIMIT)} used
+        {bytes(used)} of {bytes(limit)} used
       </p>
     </aside>
   );
@@ -470,10 +476,7 @@ function Uploads({
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState<{ done: number; of: number } | null>(null);
   const [picking, setPicking] = useState(false);
-  const free = async (): Promise<number> =>
-    DRIVE_LIMIT -
-    (await vfs.usage(VOLUME)) -
-    Object.values(trash.get().items).reduce((sum, item) => sum + (item.volume === VOLUME ? item.size : 0), 0);
+  const free = roomInDrive;
   const show = { label: 'Show', run: () => go(folderPath(dir)) };
   const send = async (sources: SourceFile[]): Promise<void> => {
     if (!sources.length) return;
@@ -1432,7 +1435,8 @@ function Storage({ go, actions }: { go: Go; actions: FileActions }): React.JSX.E
   const tree = useTree(VOLUME);
   const binned = useBinned();
   const inTrash = binned.reduce((sum, { size }) => sum + size, 0);
-  const used = driveUsed(tree, binned);
+  const inDrive = driveUsed(tree, binned);
+  const { used, mailBytes, limit } = useAllowance(inDrive);
   const largest = tree
     ?.filter((entry) => entry.type === 'file')
     .sort((a, b) => b.size - a.size)
@@ -1442,25 +1446,35 @@ function Storage({ go, actions }: { go: Go; actions: FileActions }): React.JSX.E
       <Title text='Storage' />
       <div className='px-4 pb-4 @3xl:px-6'>
         <p className='pt-2 text-sm text-(--sub)'>
-          <span className='text-[32px] leading-10 text-(--text)'>{bytes(used)}</span> of {bytes(DRIVE_LIMIT)}{' '}
-          used by Drive
+          <span className='text-[32px] leading-10 text-(--text)'>{bytes(used)}</span> of {bytes(limit)} used
         </p>
         <div
           role='meter'
-          aria-label='Storage used by Drive'
+          aria-label='Storage used'
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-valuenow={Math.round((used / DRIVE_LIMIT) * 100)}
+          aria-valuenow={Math.round((used / limit) * 100)}
           className='mt-3 flex h-2 max-w-xl overflow-hidden rounded-full bg-(--high)'
         >
           <span
             className='bg-[#4285F4]'
-            style={{ width: `${((used - inTrash) / DRIVE_LIMIT) * 100}%`, minWidth: used > inTrash ? 4 : 0 }}
+            style={{ width: `${((inDrive - inTrash) / limit) * 100}%`, minWidth: inDrive > inTrash ? 4 : 0 }}
           />
-          <span className='bg-[#FBBC04]' style={{ width: `${(inTrash / DRIVE_LIMIT) * 100}%` }} />
+          <span
+            className='bg-[#EA4335]'
+            style={{ width: `${(mailBytes / limit) * 100}%`, minWidth: mailBytes ? 4 : 0 }}
+          />
+          <span className='bg-[#FBBC04]' style={{ width: `${(inTrash / limit) * 100}%` }} />
         </div>
         <p className='flex gap-4 pt-3 text-xs text-(--sub)'>
-          <span>Files {bytes(used - inTrash)}</span>
+          <span>Drive {bytes(inDrive - inTrash)}</span>
+          <button
+            type='button'
+            onClick={() => openApp('gmail', '/search?q=larger%3A1M')}
+            className='text-(--primary)'
+          >
+            Gmail {bytes(mailBytes)}
+          </button>
           <button type='button' onClick={() => go('/drive/trash')} className='text-(--primary)'>
             Trash {bytes(inTrash)}
           </button>

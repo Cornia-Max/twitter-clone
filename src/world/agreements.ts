@@ -2,6 +2,7 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { cancelTask, isScheduled, onTask, schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
 import { noteAbout } from './actors';
 import { deliverEmail } from './comms';
@@ -352,6 +353,7 @@ function declareDefault(agreement: Agreement, obligation: Obligation, at: Ms, wh
   const { id, cureMs = CURE, penaltyCents, title, counterpartyId } = agreement;
   const cureBy = at + cureMs;
   noteAbout(counterpartyId, `The player missed a contract deadline: ${obligation.text}`, -8, 0);
+  agreements.set((s) => changeDuty(s.items[id], obligation.id, (o) => void (o.cureBy = cureBy)));
   letter(agreement, at, `Notice of default: ${title}`, [
     what,
     `You have until ${day(cureBy)} to put this right. If it is not, the agreement ends for breach${penaltyCents ? ` and damages of ${usd(penaltyCents)} become payable` : ''}.`
@@ -743,6 +745,11 @@ onTask('agreements.claim', ({ id }, task) => {
     draft.claim.status = 'sued';
     draft.claim.hearingAt = hearingAt;
   });
+  // Where there are real courts the papers are served and the dates are theirs.
+  if (tryService('law')) {
+    agreements.set((s) => void delete s.items[id].claim?.hearingAt);
+    return;
+  }
   letter(sued, task.at, `Summons: ${agreement.counterpartyName} v. ${agreement.signedName ?? 'you'}`, [
     `We have filed a claim for ${usd(agreement.claim.amountCents)} plus costs. The hearing is on ${day(hearingAt)}. If nobody appears for you, the court can decide without you.`,
     'You can still pay or offer a settlement before that date.'

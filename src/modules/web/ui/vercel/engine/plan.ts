@@ -6,7 +6,7 @@ import { setMethodOnFile } from '@/world/methods';
 import { cancelSubscription, charge, money, nextRenewal, subscribe, usd } from '@/world/money';
 import { runtimeLogs, web } from '../../../engine';
 import { invocations, vercel } from './state';
-import { addUp, exhausted, overageCents, PRO_PRICE, weigh } from './usage';
+import { addUp, exhausted, overageCents, PRO_PRICE, warningFor, weigh } from './usage';
 import type {} from '@/contracts/events';
 import type { PaySource, Subscription, Txn } from '@/contracts/money';
 import type { Cents, Id, Ms } from '@/contracts/common';
@@ -134,9 +134,12 @@ const callsBetween = (projectId: Id, from: Ms, to: Ms): number => {
 
 export function projectUsage(project: HostingProject, from: Ms, to: Ms): Amounts {
   const [traffic] = tryService('web')?.traffic(project.id, { from, to, buckets: 1 }) ?? [];
+  const crowd = weigh(project, traffic ?? { visitors: 0, pageviews: 0, signups: 0 });
+  const calls = callsBetween(project.id, from, to);
   return {
-    ...weigh(project, traffic ?? { visitors: 0, pageviews: 0 }),
-    invocations: callsBetween(project.id, from, to),
+    ...crowd,
+    requests: crowd.requests + calls,
+    invocations: crowd.invocations + calls,
     builds: project.deployments
       .filter(({ createdAt }) => createdAt >= from && createdAt < to)
       .reduce((sum, { log }) => sum + Math.max(0, (log.at(-1)?.at ?? 0) - (log[0]?.at ?? 0)), 0)
@@ -189,6 +192,26 @@ export const startPlan = (): (() => void) =>
       vercel.set((s) => void (s.proSince = until));
     } else if (event === 'canceled') vercel.set((s) => void (s.proSince = null));
   });
+
+/** Tells the owner once per billing period how far the usage has come. */
+export function warnOfUsage(now: Ms): void {
+  const { from } = billingPeriod(now);
+  const warning = warningFor(currentPlan(), teamUsage(from, now));
+  const key = `${from}:${warning?.id}`;
+  if (!warning || vercel.get().warned.includes(key)) return;
+  vercel.set((s) => void (s.warned = [key, ...s.warned].slice(0, 20)));
+  deliverEmail({
+    from: { name: 'Vercel', email: 'notifications@vercel.com' },
+    brand: 'vercel',
+    subject: warning.subject,
+    text: `${warning.text}
+
+See the usage of each project: https://vercel.com/dashboard/usage`,
+    category: 'updates',
+    important: true,
+    at: now
+  });
+}
 
 /** The limit a Hobby account has used up in this month, if any. */
 export const reachedLimit = (now: Ms): string | undefined =>

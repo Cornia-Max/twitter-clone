@@ -36,6 +36,7 @@ export { isNod } from './hearing';
 export { inRoom, isAway, joinRoom, leaveRoom, openMicrophone, peopleIn } from './room';
 export type { Room } from './room';
 export { heardOf, sentencesOf, speakable } from './sentences';
+export { untitled } from './untitled';
 export { foreignLanguage, LANGUAGES, spokenLanguage, voiceSettings } from './settings';
 export type { MicrophoneLine } from './status';
 export { useMicrophoneLine, whereItGoes } from './status';

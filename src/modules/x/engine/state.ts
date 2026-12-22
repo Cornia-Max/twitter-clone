@@ -82,6 +82,10 @@ export const life = createSlice('x.life', () => ({
   stories: [] as { at: Ms; title: string; phrase: string; importance: number }[],
   /** Real accounts nobody could be found for, so they are not asked for again all the time. */
   missing: {} as Record<string, Ms>,
+  /** How often somebody scrolled on under a post ("Show more replies"). */
+  more: {} as Record<Id, number>,
+  /** People who first came because of something the player did, and when. */
+  watchers: {} as Record<Id, Ms>,
   /** Real organisations whose account was looked for, by actor, and when. */
   sought: {} as Record<Id, Ms>,
   /** What Claude said their handles are, so that a source which did not answer is not a reason to ask again. */
@@ -207,7 +211,7 @@ export function postIndex(byId = posts.get().byId): PostIndex {
 
 /** Posts can be written ahead of time; nobody sees them before their moment. */
 export const isOut = (post: StoredPost | undefined, now = clock.now()): post is StoredPost =>
-  !!post && post.createdAt <= now && post.status !== 'deleted' && post.status !== 'removed';
+  !!post && post.createdAt <= now && !post.making && post.status !== 'deleted' && post.status !== 'removed';
 
 /* ------------------------------------------------------ bounds ---------------------------------------------------- */
 
@@ -316,6 +320,8 @@ export function tidy(): void {
     s.pulses = s.pulses.filter(({ at }) => now - at < 45 * DAY).slice(-300);
     s.stories = s.stories.filter(({ at }) => now - at < 3 * DAY).slice(-60);
     for (const [id, { at }] of Object.entries(s.threads)) if (now - at > 14 * DAY) delete s.threads[id];
+    for (const id of Object.keys(s.more)) if (!s.threads[id] && !posts.get().byId[id]) delete s.more[id];
+    for (const [id, at] of Object.entries(s.watchers)) if (now - at > 90 * DAY) delete s.watchers[id];
     for (const [handle, at] of Object.entries(s.missing)) if (now - at > DAY) delete s.missing[handle];
     for (const [id, { at }] of Object.entries(s.guessed)) if (now - at > 60 * DAY) delete s.guessed[id];
   });

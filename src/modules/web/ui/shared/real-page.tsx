@@ -1,10 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { openUrl, os, toast } from '@/os/api';
 import { LivePage } from '@/ui/live-page';
 import type { ReactNode } from 'react';
-
-/** A page that has not said a word by now did not arrive: a failed request sends no message. */
-const PATIENCE = 20_000;
 
 const BLOCKED: Record<string, string> = {
   'sign-in': 'Sign in from our own pages, not from this copy of the real one',
@@ -31,12 +28,6 @@ export function RealPage({
   const theme = os.use((s) => s.theme);
   const [answer, setAnswer] = useState<{ url: string; ok: boolean }>();
   const state = answer?.url === url ? answer : undefined;
-
-  useEffect(() => {
-    if (state) return;
-    const timer = setTimeout(() => setAnswer({ url, ok: false }), PATIENCE);
-    return () => clearTimeout(timer);
-  }, [url, state]);
 
   return (
     <div className='relative h-full'>

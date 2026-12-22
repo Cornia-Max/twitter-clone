@@ -3,6 +3,7 @@ import { clock, DAY, MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { createSlice } from '@/kernel/slice';
 import { mirror } from '@/mirror';
 import { sessionAt, tradingDay } from './calendar';
+import { asLastSession, scattered } from './session';
 import { factorOf, jumps, worldFactor } from './jumps';
 import type { Session } from './calendar';
 import type { Jump } from './jumps';
@@ -67,7 +68,10 @@ export function toWorld(quote: Known, items: Jump[], now: Ms): Quote {
   const previousClose = quote.previousClose * factor(previousDay(quote.at));
   const scaled = (value: number | undefined, at: Ms): number | undefined =>
     value === undefined ? undefined : value * factor(at);
-  const day = quote.day.map((p) => ({ at: p.at, price: p.price * factor(p.at) }));
+  const day = asLastSession(quote.day, now, scattered).map((p) => ({
+    at: p.at,
+    price: p.price * factor(p.at)
+  }));
   const high = Math.max(scaled(quote.dayHigh, quote.at) ?? 0, session === 'regular' ? price : 0);
   const low = Math.min(scaled(quote.dayLow, quote.at) ?? Infinity, session === 'regular' ? price : Infinity);
   return {
@@ -229,3 +233,13 @@ export async function printsBetween(symbol: string, from: Ms, to: Ms): Promise<P
     });
   return prints;
 }
+
+/** The company's name without its legal form and the class of its shares. */
+export const shortName = (name: string): string =>
+  name
+    .replace(
+      /,? (common stock|class [a-c]( common stock)?|ordinary shares?|american depositary shares?|capital stock).*$/i,
+      ''
+    )
+    .replace(/,? (Inc|Corp|Corporation|Incorporated|Ltd|Limited|plc|Co|N\.V|S\.A)\.?$/i, '')
+    .replace(/,$/, '');

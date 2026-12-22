@@ -10,7 +10,7 @@ import { debit, usd } from '@/world/money';
 import { orgOf } from '@/world/orgs';
 import { persona } from '@/world/personas';
 import { playerName } from '@/world/player';
-import { actorBase, homeOf, judgeFor } from './cast';
+import { actorBase, homeOf, judgeFor, nameIn } from './cast';
 import { arbitratorIn, citation, courtFor, courtTitle, docketNumber, termsOf } from './courts';
 import { prosecute } from './criminal';
 import { change, enter, opponentOf } from './docket';
@@ -221,7 +221,7 @@ export async function serve(id: Id, at: Ms): Promise<void> {
     ...actorBase(who.id),
     id: `srv_${who.id}`,
     kind: 'persona',
-    name: who.name,
+    name: nameIn(who.id, courtOf(file).country),
     real: false,
     simulatable: true,
     handles: {},
@@ -268,9 +268,7 @@ export function served(id: Id, at: Ms, how: string): void {
       Math.min(days || 9, 9) * 0.7
     );
   }
-  const claimDate = file.agreementId ? getAgreement(file.agreementId)?.claim?.hearingAt : undefined;
-  if (claimDate && file.playerIs === 'defendant') setHearing(id, Math.max(claimDate, at + 5 * DAY), at);
-  else if (file.track === 'urgent') setHearing(id, at + 7 * DAY, at);
+  if (file.track === 'urgent') setHearing(id, at + 7 * DAY, at);
   else if (file.track === 'small') setHearing(id, at + rng(`hearing:${id}`).int(32, 52) * DAY, at);
 }
 

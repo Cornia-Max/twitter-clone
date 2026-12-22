@@ -9,6 +9,8 @@ import { tryService } from '@/kernel/services';
 import { converse, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { dismissNotifications, notify } from '@/world/comms';
+import { warnOfKeys } from '@/world/hands';
+import { lookUp } from '@/world/lookup';
 import { inTalks } from '@/world/partners';
 import { noticeWallets, openPayRoom } from '@/world/pay';
 import { look, shown } from '@/world/pictures';
@@ -22,7 +24,7 @@ import { chanceOfRead } from './dm-rules';
 import { buzz } from './reputation';
 import { dms, isMine, isSilenced, relationsOf, xSettings } from './state';
 import type { Ability, PlannedAction, TranscriptLine } from '@/contracts/actors';
-import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Id, MediaItem, Ms, Unsubscribe } from '@/contracts/common';
 import type { XConversation } from '@/contracts/social';
 import type { Task, TaskMap } from '@/kernel/scheduler';
 import type { ActResult, OutgoingMessage, StoredMessage } from './types';
@@ -32,7 +34,14 @@ declare module '@/kernel/scheduler' {
     'x.dm.answer': { conversationId: Id };
     'x.dm.seen': { conversationId: Id };
     'x.dm.typing': { conversationId: Id; byId: Id };
-    'x.dm.deliver': { conversationId: Id; fromId: Id; text: string; reactTo?: Id; emoji?: string };
+    'x.dm.deliver': {
+      conversationId: Id;
+      fromId: Id;
+      text: string;
+      media?: MediaItem[];
+      reactTo?: Id;
+      emoji?: string;
+    };
     'x.dm.act': { conversationId: Id; actorId: Id; action: PlannedAction };
   }
 }
@@ -150,6 +159,7 @@ export async function sendMessage(input: OutgoingMessage): Promise<void> {
     replyToId: input.replyToId,
     at: now
   });
+  warnOfKeys(text);
   const reading = others(conversation).map((id) => actorOfAccount(accountById(id))?.id ?? id);
   noticeWallets(text, {
     where: `X chat with ${others(conversation)
@@ -186,7 +196,7 @@ const seeChat = (history: StoredMessage[]): Promise<void> => {
   ]).then(() => undefined);
 };
 
-const lineOf = (message: StoredMessage, conversation: XConversation): TranscriptLine => {
+export const lineOf = (message: StoredMessage, conversation: XConversation): TranscriptLine => {
   const shared = storedPost(message.sharedPostId);
   const answered = message.replyToId && dms.get().messages.find(({ id }) => id === message.replyToId);
   const extras = [
@@ -319,13 +329,15 @@ async function decideAnswer(id: Id, at: Ms, happened?: string, knows?: Id): Prom
 }
 
 /** Types, sends, types again: every message takes as long as a thumb needs. */
-function deliver(id: Id, fromId: Id, messages: string[], start: Ms): void {
+export function deliver(id: Id, fromId: Id, messages: string[], start: Ms, media?: MediaItem[]): void {
   let at = start;
-  for (const text of messages) {
+  for (const [i, text] of messages.entries()) {
     const typing = clamp(text.length * 55, 1800, 14_000);
     if (at > start) at += typing;
     schedule('x.dm.typing', { conversationId: id, byId: fromId }, { at: at - typing });
-    schedule('x.dm.deliver', { conversationId: id, fromId, text }, { at });
+    // Pictures come with the last words.
+    const last = i === messages.length - 1 && media?.length ? { media } : {};
+    schedule('x.dm.deliver', { conversationId: id, fromId, text, ...last }, { at });
     at += 1500;
   }
 }
@@ -359,6 +371,11 @@ async function answerInGroup(
       .describe('0 to 4 messages')
   });
   await seeChat(history);
+  const facts = await lookUp({
+    who: { name: 'A group chat on X', about: `${people.size} people who know each other` },
+    talk: conversation.id,
+    transcript: history.slice(-6).map((m) => lineOf(m, conversation))
+  });
   const unsent = unsentIn(conversation.id);
   const { putBack } = holdBack(conversation.id, unsent);
   let reply: z.infer<typeof Chat>;
@@ -373,7 +390,7 @@ async function answerInGroup(
         .map((line) => `${line.from === 'player' ? `${line.name} [THE PLAYER]` : line.name}: ${line.text}`)
         .join(
           '\n'
-        )}\n</chat>${unsent.length ? `\n<being_typed>\nNot sent yet; what you write is sent in its place.\n${unsent.map(({ payload }) => `${accountById(payload.fromId)?.name}: ${payload.text}`).join('\n')}\n</being_typed>` : ''}${happened && `\n<happened>\n${happened}\n</happened>`}`,
+        )}\n</chat>${unsent.length ? `\n<being_typed>\nNot sent yet; what you write is sent in its place.\n${unsent.map(({ payload }) => `${accountById(payload.fromId)?.name}: ${payload.text}`).join('\n')}\n</being_typed>` : ''}${happened && `\n<happened>\n${happened}\n</happened>`}${facts && `\n${facts}`}`,
       schema: Chat,
       maxTokens: 2500
     });
@@ -501,7 +518,7 @@ export const startDms = (): Unsubscribe[] => [
       if (s.conversations[id]) s.conversations[id].typingId = byId;
     })
   ),
-  onTask('x.dm.deliver', ({ conversationId: id, fromId, text, reactTo, emoji }, task) => {
+  onTask('x.dm.deliver', ({ conversationId: id, fromId, text, media, reactTo, emoji }, task) => {
     const conversation = conversationOf(id);
     if (!conversation || relationsOf(conversation.accountId).blocked[fromId]) return;
     if (reactTo && emoji) {
@@ -515,7 +532,8 @@ export const startDms = (): Unsubscribe[] => [
         if (m.conversationId === id && m.fromId === conversation.accountId && m.at <= task.at)
           m.seenAt ??= task.at;
     });
-    addMessage({ conversationId: id, fromId, text, at: task.at });
-    announce(conversation, fromId, text, task.at);
+    addMessage({ conversationId: id, fromId, text, ...(media && { media }), at: task.at });
+    announce(conversation, fromId, text || 'Sent a photo', task.at);
+    bus.emit('x.dm.received', { conversationId: id });
   })
 ];

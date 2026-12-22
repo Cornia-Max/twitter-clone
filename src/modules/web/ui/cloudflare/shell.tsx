@@ -16,6 +16,7 @@ import {
   ReceiptText,
   ScrollText,
   Search,
+  ShieldCheck,
   Star,
   User
 } from 'lucide-react';
@@ -77,6 +78,7 @@ const siteMenu = (name: string): Item[] => [
       { label: 'Edge Certificates', to: `/${name}/ssl-tls/edge-certificates` }
     ]
   },
+  { label: 'Security', to: `/${name}/security`, icon: ShieldCheck },
   { label: 'Caching', to: `/${name}/caching/configuration`, icon: Database }
 ];
 

@@ -33,6 +33,7 @@ import { MenuItems } from '@/ui/menu';
 import { useThreads } from './app';
 import { Composer, laterText } from './composer';
 import { CopyCode } from './list';
+import { WritingHelp } from './writing-help';
 import type { SmsMessage } from '@/contracts/comms';
 import type { MediaItem } from '@/contracts/common';
 import type { SurfaceProps } from '@/contracts/module';
@@ -482,6 +483,7 @@ export function Conversation({
               onSend={(text, item) => sendText(thread.address, text, item)}
               onLater={(text, at, item) => sendLater(thread.address, text, at, item)}
               autoFocus={matchMedia('(pointer: fine)').matches}
+              help={<WritingHelp talk={key} version={messages.at(-1)?.id} text={draft} write={setDraft} />}
             />
           </>
         )}

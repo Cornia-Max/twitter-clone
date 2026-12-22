@@ -397,19 +397,22 @@ function AddAddress({ account, done }: { account: SimAccount; done: () => void }
           if (!isAddress(email)) return setError('Enter a valid email address.');
           if (sendersOf(account).some((sender) => sender.email === email))
             return setError('You already send mail as this address.');
+          const owner = accountAt(email);
+          if (!owner)
+            return setError(
+              `${email} is not a mailbox of yours, so its code would not reach you. Create the address first: as a Google Account, or at your own domain in Google Workspace.`
+            );
           const next = String((crypto.getRandomValues(new Uint32Array(1))[0] % 900_000_000) + 100_000_000);
           setCode(next);
           setError('');
-          const owner = accountAt(email);
-          if (owner)
-            receive({
-              from: { name: 'Gmail Team', email: 'mail-noreply@google.com' },
-              brand: 'gmail',
-              to: { name: owner.displayName, email },
-              subject: `Gmail Confirmation - Send Mail as ${email}`,
-              text: `You have requested to add ${email} to your Gmail account.\n\nConfirmation code: ${next}\n\nBefore you can send mail from ${email} using your Gmail account (${account.email}), please enter the confirmation code in the Gmail settings.\n\nThanks for using Gmail!\n\nIf you did not make this request, you can safely ignore this email.`,
-              category: 'updates'
-            });
+          receive({
+            from: { name: 'Gmail Team', email: 'mail-noreply@google.com' },
+            brand: 'gmail',
+            to: { name: owner.displayName, email },
+            subject: `Gmail Confirmation - Send Mail as ${email}`,
+            text: `You have requested to add ${email} to your Gmail account.\n\nConfirmation code: ${next}\n\nBefore you can send mail from ${email} using your Gmail account (${account.email}), please enter the confirmation code in the Gmail settings.\n\nThanks for using Gmail!\n\nIf you did not make this request, you can safely ignore this email.`,
+            category: 'updates'
+          });
           return;
         }
         if (typed.replace(/\D/g, '') !== code)

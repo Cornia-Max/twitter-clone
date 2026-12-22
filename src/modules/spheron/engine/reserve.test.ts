@@ -107,6 +107,22 @@ describe('a reserved cluster', () => {
     expect(the().status).toBe('running');
   });
 
+  it('makes room for a bigger contract while the deposit is still open', async () => {
+    signAgreement(the().agreementId, 'Alex Rivera');
+    const [send] = reservationChanges();
+    const same = `1024x h100-sxm, start ${start(10)}, 3 months, deposit $1200000`;
+    expect(send.allow?.({ amount: 2, text: same })).toContain('signed already');
+    const bigger = { amount: 2, text: `2048x h100-sxm, start ${start(12)}, 3 months, deposit $2000000` };
+    expect(send.allow?.(bigger)).toBe(true);
+    await send.run(bigger);
+    const next = Object.values(reservations.get().items).find((r) => r.gpuCount === 2048)!;
+    expect(the().status).toBe('deposit');
+    signAgreement(next.agreementId, 'Alex Rivera');
+    expect(the().status).toBe('ended');
+    const invoices = fileOf(spheronActor()!)!.invoices;
+    expect(invoices.map(({ status }) => status)).toEqual(['cancelled', 'open']);
+  });
+
   it('ends for good after two weeks and keeps the deposit', async () => {
     signAgreement(the().agreementId, 'Alex Rivera');
     const actorId = spheronActor()!;

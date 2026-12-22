@@ -1,0 +1,167 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { brain } from '@/brain';
+import { clock, DAY } from '@/kernel/clock';
+import { runDueTasks, unfinishedTasks } from '@/kernel/scheduler';
+import { headlines } from '@/world/headlines';
+import { holdings } from '@/world/holdings';
+import { liveModels, race } from '../race/state';
+import { startLaunches } from './launch';
+import { moveLaunch, plannedOf, sayLineup, startLineup, table, talkOf } from './lineup';
+import { inside } from './state';
+import { handOver, meetUsers, needsDay, people, treat, userById, usersOf } from './users';
+import type { InternalModel } from './state';
+
+const ID = 'internal/anthropic/tern-1';
+const model = (at: number): InternalModel =>
+  ({
+    id: ID,
+    labId: 'anthropic',
+    codename: 'Tern',
+    purpose: 'Long documents.',
+    keeper: { name: 'Ada Quill', title: 'Product manager' },
+    manner: 'Dry.',
+    better: 'Reads slowly.',
+    odd: 'Counts things.',
+    rough: [],
+    candidate: { labId: 'anthropic', basedOn: 'anthropic/a', readyAt: at, gain: 2, seed: 's1', name: 'X' },
+    at,
+    state: 'inside'
+  }) as unknown as InternalModel;
+
+describe('the head of a lab', () => {
+  let stop: (() => void)[] = [];
+  let now = 0;
+  beforeEach(() => {
+    for (const slice of [holdings, headlines, inside, table, people, race]) slice.reset();
+    now = clock.now();
+    vi.spyOn(clock, 'now').mockImplementation(() => now);
+    holdings.set((s) => {
+      s.items['org:anthropic.com'] = {
+        companyId: 'org:anthropic.com',
+        name: 'Anthropic',
+        domain: 'anthropic.com',
+        share: 0.0005,
+        costCents: 0,
+        since: now - DAY,
+        control: true
+      };
+    });
+    race.set((s) => {
+      s.real = [
+        {
+          id: 'anthropic/a',
+          labId: 'anthropic',
+          name: 'Claude A',
+          releasedAt: now - 30 * DAY,
+          capability: {
+            reasoning: 80,
+            coding: 80,
+            math: 80,
+            knowledge: 80,
+            writing: 80,
+            chat: 80,
+            safety: 80,
+            multilingual: 80
+          },
+          contextLength: 200_000,
+          inputPerMUsd: 3,
+          outputPerMUsd: 15,
+          openWeights: false,
+          blurb: '',
+          provenance: 'mirrored'
+        }
+      ];
+    });
+    inside.set((s) => void (s.models[ID] = model(now)));
+    stop = [startLaunches(), startLineup()];
+  });
+  afterEach(() => {
+    for (const end of stop) end();
+    vi.restoreAllMocks();
+  });
+  const pass = async (days: number): Promise<void> => {
+    now += days * DAY;
+    runDueTasks(now);
+    await vi.waitFor(() => expect(unfinishedTasks()).toBe(0));
+  };
+
+  it('plans in plain words, moves the day, and the model comes out on it', async () => {
+    const date = new Date(now + 20 * DAY).toLocaleDateString('en-CA');
+    vi.spyOn(brain, 'json').mockResolvedValue({
+      plans: [
+        {
+          codename: 'tern',
+          name: 'Claude Tern',
+          date,
+          preview: false,
+          plans_in_app: ['pro', 'no-such-plan'],
+          price_in: 0,
+          price_out: 0,
+          replaces: 'claude a',
+          stress: ''
+        },
+        { codename: 'Nobody', name: 'X', date, preview: false, plans_in_app: [], replaces: '', stress: '' }
+      ],
+      call_off: [],
+      says: [{ name: 'Ada Quill', title: 'Product manager', text: 'Three weeks is short.' }]
+    } as never);
+    await sayLineup('anthropic', 'Tern in three weeks');
+    const [planned] = plannedOf('anthropic');
+    expect(planned.launch).toMatchObject({
+      name: 'Claude Tern',
+      planIds: ['pro'],
+      replaces: 'anthropic/a',
+      inputPerMUsd: 3
+    });
+    expect(talkOf('anthropic', table.get().said).map(({ text }) => text)).toEqual([
+      'Tern in three weeks',
+      'Three weeks is short.'
+    ]);
+    expect(moveLaunch(ID, now + 5 * DAY)).toBeNull();
+    await pass(4);
+    expect(plannedOf('anthropic')).toHaveLength(1);
+    vi.spyOn(brain, 'json').mockResolvedValue({ blurb: 'Reads long papers.', facts: 'It is out.' } as never);
+    await pass(1.1);
+    expect(plannedOf('anthropic')).toHaveLength(0);
+    expect(liveModels().some(({ name }) => name === 'Claude Tern')).toBe(true);
+  });
+
+  it('meets single users once a day and hears what they say to an answer', async () => {
+    expect(needsDay('anthropic')).toBe(true);
+    const ask = vi.spyOn(brain, 'json').mockResolvedValue({
+      people: [
+        {
+          name: 'Denise Okoro',
+          handle: 'denise_o',
+          picture: 'woman',
+          work: 'nurse',
+          city: 'Columbus, Ohio',
+          voice: 'plain',
+          plan: 'Pro',
+          did: 'Rewrote a discharge letter, and the dose was wrong.',
+          feels: 'angry',
+          sign: 'support ticket',
+          words: 'the dose was WRONG',
+          stars: 0,
+          wish: 'mark every number it changed'
+        },
+        { name: '', did: '' }
+      ],
+      worries: ['People trust numbers too quickly.'],
+      loved: 'Drafts.',
+      hated: 'Numbers.'
+    } as never);
+    await meetUsers('anthropic');
+    expect(needsDay('anthropic')).toBe(false);
+    const [user] = usersOf('anthropic', people.get().users);
+    expect(user).toMatchObject({ name: 'Denise Okoro', who: 'nurse, Columbus, Ohio', feels: 'angry' });
+    expect(handOver(user)).toContain('mark every number');
+    ask.mockResolvedValue({ found: '', reply: 'ok.', feels: 'mixed', settled: false, post: '' } as never);
+    await treat(user.id, 'answer', 'We are sorry, and here is what we do.');
+    await treat(user.id, 'suspend');
+    expect(userById(user.id)).toMatchObject({ feels: 'mixed', suspended: true });
+    expect(userById(user.id)?.talk.map(({ by }) => by)).toEqual(['us', 'them', 'note', 'them']);
+    now += 1.1 * DAY;
+    expect(needsDay('anthropic')).toBe(true);
+  });
+});

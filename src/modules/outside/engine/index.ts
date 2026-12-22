@@ -1,4 +1,5 @@
 import { clock, SECOND } from '@/kernel/clock';
+import { player } from '@/world/player';
 import { provide } from '@/kernel/services';
 import { followSpeed, holdTime } from '@/kernel/time';
 import { around, arrive, callerHere, takeAlong } from './arrivals';
@@ -9,7 +10,7 @@ import { settleHome } from './home';
 import { nearest, placesOf, searchPlaces } from './places';
 import { streetsBetween } from './routes';
 import { enterVisit, settleScene, wakeScene } from './scene';
-import { currentPlace, homePlace, outside } from './state';
+import { currentPlace, homePlace, outside, sameTown } from './state';
 import { onArrival, settleTrip, startTrips, travelTime } from './trips';
 import { arrange, cancel, deadlineOf, outcomes, settleVisits, visitAt, visits } from './visits';
 import type { Ms, Unsubscribe } from '@/contracts/common';
@@ -63,6 +64,15 @@ export function startOutside(): Unsubscribe[] {
   });
   wakeScene();
   return [
+    // Whoever has moved to another town wakes up there, not in the street they last stood in.
+    player.subscribe((state, before) => {
+      if (!state.me || !before.me || sameTown(state.me.home, before.me.home)) return;
+      outside.set((s) => {
+        Object.assign(s, { home: null, place: null, spot: null, trip: null, encounter: null, indoors: true });
+        s.since = clock.now();
+        s.recent = [];
+      });
+    }),
     holdTime('meeting', () => {
       const { scene } = outside.get();
       if (!scene || scene.status === 'over') return null;

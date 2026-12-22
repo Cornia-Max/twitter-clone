@@ -1,30 +1,28 @@
 import { z } from 'zod';
 import { brain } from '@/brain';
 import { oneLine, quoted } from '@/brain/quote';
-import { clock, DAY } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { basename, vfs } from '@/kernel/vfs';
 import { actorCard } from '@/world/actors';
 import { agreements } from '@/world/agreements';
 import { worldBrief } from '@/world/brief';
-import { mail, sendEmail } from '@/world/comms';
-import { currentCompany } from '@/world/company';
 import { clean, CleaningStep, describeTable, readTable, sayReport, writeTable } from './cleaning';
 import { publicFacts, trueNumbers } from './facts';
 import { saveFiles } from './papers';
+import { answerMail } from './support';
 import type { Actor } from '@/contracts/actors';
-import type { Email } from '@/contracts/comms';
 import type { Employee } from '@/contracts/company';
 import type { Ms } from '@/contracts/common';
 import type { WorkItem } from '@/contracts/workforce';
 
-interface Job {
+export interface Job {
   employee: Employee;
   actor: Actor;
   item: WorkItem;
   quality: number;
   at: Ms;
 }
-interface Delivery {
+export interface Delivery {
   report: string;
   files: { name: string; url: string }[];
 }
@@ -55,7 +53,7 @@ const TRADES: Record<string, string> = {
 
 const RESULT = `Somebody on the team has finished a piece of work for their boss. You do the work as they would and write how they hand it over.
 quality (0 to 1) decides how good it is. Above 0.75: thoughtful, complete, one thing better than asked. Around 0.5: solid, with a gap they mention. Below 0.35: careless, thin or partly wrong, handed over as if it were fine. Never talk about the quality number.
-report: what they write to the boss, 2 to 7 sentences in their own voice: what they did, what came out, what the boss has to decide or do next. Not a summary of the files.
+report: what they write when they hand it over, one to six sentences in their own voice, the way people write in <place>: what it is, what came out, what they are unsure about, what the boss has to decide. The boss gave them more than one thing to do, so it is clear which one this is. Not a summary of the files.
 files: the work itself, complete and usable, not described. None when there is nothing to hand over but words. At most 3 files and 220 lines in all.
 Only facts from the prompt and from general knowledge. No invented measurements, customers, results or links: something they could not have measured is a plan or an estimate and called that.`;
 
@@ -99,14 +97,17 @@ export async function deliver(job: Job): Promise<Delivery> {
 
 const folderOf = ({ actor, item }: Job): string => `${actor.name}/${item.title.slice(0, 60)}`;
 
-const opening = ({ employee, actor, item, quality }: Job): string =>
-  [
+export const opening = ({ employee, actor, item, quality }: Job): string => {
+  const room = tryService('teamRoom')?.roomFor(employee.id, item.skill);
+  return [
     worldBrief({ insider: true, news: 1 }),
     `<person>\n${actorCard(actor)}\n${employee.title}, ${employee.department}\n</person>`,
     `<trade>\n${TRADES[item.skill] ?? TRADES.operations}\n</trade>`,
     `<task>\n${oneLine(item.title)}\n${quoted(item.detail)}\n</task>`,
+    `<place>${room ? `${room} in the chat of the team, where the others read along` : 'a mail to the boss'}</place>`,
     `<quality>${quality.toFixed(2)}</quality>`
   ].join('\n');
+};
 
 /** What such a person would have in front of them: the file, the contracts, the books. */
 async function material(item: WorkItem, file: DataFile | null): Promise<string> {
@@ -188,71 +189,4 @@ async function cleanFile(job: Job, file: DataFile): Promise<Delivery | null> {
     maxTokens: 400
   });
   return { report: text.trim(), files: saved };
-}
-
-/* ------------------------------------------------------ support --------------------------------------------------- */
-
-const SUPPORT = `Somebody from the team answers mail that customers and others wrote to the company. Each answer is finished and ready to send, in the voice of a small company's support: it deals with what was asked, promises nothing the company has not decided, and says honestly when something is not possible or has to be checked by the founder.
-skip a mail that only the founder can answer (investors, press, legal, job offers, friends) or that needs no answer; say in the report which ones and why.`;
-
-const waitingMail = (): Email[] => {
-  const all = mail.get().items;
-  const domain = currentCompany()?.domain;
-  return all
-    .filter(
-      (m) =>
-        m.folder === 'inbox' &&
-        clock.now() - m.at < 14 * DAY &&
-        (m.provenance === 'fictional' ||
-          (!!domain && m.to.some(({ email }) => email.endsWith(`@${domain}`)))) &&
-        m.category !== 'promotions' &&
-        !all.some((o) => o.threadId === m.threadId && o.at > m.at)
-    )
-    .slice(0, 8);
-};
-
-async function answerMail(job: Job): Promise<Delivery | null> {
-  const { item, actor } = job;
-  if (!/mail|inbox|customer|ticket|answer|repl/i.test(`${item.title} ${item.detail}`)) return null;
-  const team = new Set(
-    mail
-      .get()
-      .items.filter((m) => m.from.email === actor.handles.email)
-      .map(({ id }) => id)
-  );
-  const waiting = waitingMail().filter(({ id }) => !team.has(id));
-  if (!waiting.length) return null;
-  const refs = waiting.map((_, i) => `m${i + 1}`) as [string, ...string[]];
-  const { report, answers } = await brain.json({
-    task: 'people.support',
-    lane: 'react',
-    system: SUPPORT,
-    prompt: [
-      opening(job),
-      `<company>\n${publicFacts()}\n</company>`,
-      ...waiting.map(
-        (m, i) =>
-          `<${refs[i]} from="${oneLine(m.from.name)}" subject="${oneLine(m.subject)}">\n${quoted(m.text.slice(0, 1500))}\n</${refs[i]}>`
-      )
-    ].join('\n'),
-    schema: z.object({
-      answers: z.array(z.object({ ref: z.enum(refs), text: z.string() })),
-      report: z
-        .string()
-        .describe('to the boss, 2 to 5 sentences: what was in the inbox, what they answered, what is left')
-    }),
-    maxTokens: 3500
-  });
-  const signature = `${actor.name}\n${currentCompany()?.name ?? ''}`.trim();
-  for (const { ref, text } of answers) {
-    const to = waiting[refs.indexOf(ref)];
-    if (to && text.trim())
-      sendEmail({
-        to: [to.from],
-        subject: /^re:/i.test(to.subject) ? to.subject : `Re: ${to.subject}`,
-        text: `${text.trim()}\n\n${signature}`,
-        threadId: to.threadId
-      });
-  }
-  return { report: report.trim(), files: [] };
 }

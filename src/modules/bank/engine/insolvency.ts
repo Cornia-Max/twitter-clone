@@ -6,7 +6,7 @@ import { deliverEmail } from '@/world/comms';
 import { record } from '@/world/journal';
 import { liquidCents, money, owedCents, usd } from '@/world/money';
 import { playerName } from '@/world/player';
-import { openDebts } from './collections';
+import { isWithAgency, openDebts } from './collections';
 import { amountDue, isCreditCard } from './credit-card';
 import { longDate, secureMessage } from './notice';
 import { bank } from './state';
@@ -62,7 +62,8 @@ export function obligations(now: Ms = clock.now()): Obligation[] {
   for (const debt of openDebts())
     list.push({ name: debt.collector, cents: debt.amountCents, dueAt: debt.since });
   for (const bill of tryService('local')?.bills() ?? [])
-    if (bill.status !== 'paid') list.push({ name: bill.issuer, cents: bill.amountCents, dueAt: bill.dueAt });
+    if (bill.status !== 'paid' && !isWithAgency(bill.id))
+      list.push({ name: bill.issuer, cents: bill.amountCents, dueAt: bill.dueAt });
   for (const a of Object.values(agreements.get().items))
     if (a.claim && isOpen(a.claim))
       list.push({ name: a.counterpartyName, cents: a.claim.amountCents, dueAt: a.claim.dueAt });
@@ -87,11 +88,8 @@ export function financialPosition(now: Ms = clock.now()): Position {
   const { txns, accounts, subscriptions } = money.get();
   const due = obligations(now);
   const cash = liquidCents();
-  // Real moves of the last 30 days, or of as long as there is anything to look at.
-  const first = Math.max(
-    now - 30 * DAY,
-    Math.min(...Object.values(accounts).map((a) => a.openedAt), now - DAY)
-  );
+  const opened = Math.min(now, ...Object.values(accounts).map((a) => a.openedAt));
+  const first = Math.max(now - 30 * DAY, opened);
   let net = 0;
   for (const t of txns)
     if (
@@ -102,7 +100,8 @@ export function financialPosition(now: Ms = clock.now()): Position {
       t.category !== 'investment'
     )
       net += t.amountCents;
-  const perMonth = (-net / Math.max(DAY * 3, now - first)) * 30 * DAY;
+  // The first purchases of a new customer say nothing about how much goes out in a month.
+  const perMonth = now - opened < 21 * DAY ? 0 : (-net / (now - first)) * 30 * DAY;
   const fixed = Object.values(subscriptions)
     .filter((s) => s.status !== 'canceled')
     .reduce((sum, s) => sum + s.amountCents * PER_MONTH[s.interval], 0);
@@ -120,13 +119,13 @@ export function financialPosition(now: Ms = clock.now()): Position {
 const sum = (list: Obligation[]): Cents => list.reduce((s, o) => s + o.cents, 0);
 
 /**
- * 0 fine, 1 the money lasts less than two months, 2 less than two weeks or the bills of this month are not covered,
+ * 0 fine, 1 the money lasts less than two months, 2 the bills of this month are not covered,
  * 3 insolvent: what is overdue cannot be paid.
  */
 export function distress(p: Position): 0 | 1 | 2 | 3 {
   const overdue = sum(p.overdue);
   if (overdue > 0 && overdue > p.liquidCents) return 3;
-  if (sum(p.upcoming) + overdue > p.liquidCents || p.runwayDays < 14) return 2;
+  if (sum(p.upcoming) + overdue > p.liquidCents) return 2;
   if (p.runwayDays < 60) return 1;
   return 0;
 }
@@ -156,7 +155,7 @@ export function watchSolvency(now: Ms = clock.now()): void {
   if (level === 2)
     return secureMessage({
       subject: 'Your upcoming payments are more than your balance',
-      text: `You have ${usd(position.liquidCents)} and these payments are coming up:\n\n${list([...position.overdue, ...position.upcoming]) || `about ${usd(position.burnCents)} of regular spending a month`}\n\nPayments without cover are declined. Overdraft and returned item fees may apply.`,
+      text: `You have ${usd(position.liquidCents)} and these payments are coming up:\n\n${list([...position.overdue, ...position.upcoming])}\n\nPayments without cover are declined. Overdraft and returned item fees may apply.`,
       at: now,
       mail: true,
       important: true

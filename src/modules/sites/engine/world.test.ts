@@ -52,6 +52,7 @@ vi.mock('@/brain', () => ({
 vi.mock('@/mirror', () => ({
   mirror: {
     raw: () => Promise.resolve(null),
+    webSearch: async () => [],
     wikiSummary: () => Promise.resolve(null),
     faviconUrl: () => '',
     domain: (name: string) => Promise.resolve({ name, registered: name.endsWith('.com') }),

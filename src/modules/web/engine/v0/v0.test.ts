@@ -22,8 +22,8 @@ vi.mock('../builder/packages', async (original) => ({
 }));
 
 const ANSWER = `I'll build it.
-<title>Kestrel site</title>
-<site name="Kestrel" tagline="Wind forecasts"/>
+<title>Larkfield site</title>
+<site name="Larkfield" tagline="Wind forecasts"/>
 <use kits="auth billing"/>
 <look body="Inter" display="Fraunces">
 --background: #0b0d10;
@@ -71,12 +71,12 @@ describe('the ready parts', () => {
   const look = { body: 'Inter', display: 'Fraunces', tokens: {} };
   const kits = withParts(['billing', 'admin']);
   const files = {
-    ...frame('kestrel', { name: 'Kestrel', tagline: 'Wind' }, look),
+    ...frame('larkfield', { name: 'Larkfield', tagline: 'Wind' }, look),
     ...parts(kits, 'Ada@Example.com'),
     // Tailwind comes from the network.
     '/app/globals.css': 'body { margin: 0 }',
     '/lib/plans.json': '{"plans":[]}',
-    '/app/page.tsx': 'export default function Page() { return <h1>Kestrel</h1>; }',
+    '/app/page.tsx': 'export default function Page() { return <h1>Larkfield</h1>; }',
     '/components/site-header.tsx': 'export function SiteHeader() { return null; }',
     '/components/site-footer.tsx': 'export function SiteFooter() { return null; }'
   };

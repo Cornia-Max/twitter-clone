@@ -1,5 +1,5 @@
 import { mirror } from '@/mirror';
-import { ownHost } from '@/world/desks';
+import { actorOfDomain, ownHost } from '@/world/desks';
 import { findOrg } from '@/world/orgs';
 import type { Actor } from '@/contracts/actors';
 
@@ -24,6 +24,13 @@ function homeOf(who: { name?: string; address?: string; actor?: Actor }): string
  */
 export function pictureOf(who: { name?: string; address?: string; actor?: Actor }): string | undefined {
   if (who.actor?.avatarUrl) return who.actor.avatarUrl;
-  const home = homeOf(who);
+  let home = homeOf(who);
+  // Only an address is known, as in the line "To": whoever answers there is known by it.
+  const host = who.address?.split('@').pop()?.toLowerCase();
+  if (!home && !who.actor && host && !SHARED.test(host)) {
+    const actor = actorOfDomain(host);
+    if (actor?.avatarUrl) return actor.avatarUrl;
+    home = actor && homeOf({ ...who, actor });
+  }
   return home && mirror.faviconUrl(home, 128);
 }

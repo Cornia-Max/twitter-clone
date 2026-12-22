@@ -171,6 +171,28 @@ function overdraftStep(account: MoneyAccount, step: number, at: Ms): void {
       mail: true,
       important: step === 2
     });
+  // A bank does not write off what the same customer has with it in another account.
+  const other = Object.values(money.get().accounts).find(
+    (a) =>
+      isDeposit(a) &&
+      a.id !== account.id &&
+      a.owner === account.owner &&
+      a.institution === account.institution &&
+      a.status === 'active' &&
+      balanceAt(a.id, at) >= owed
+  );
+  if (other) {
+    const memo = `For ${name}`;
+    take(other.id, { amountCents: owed, merchant: 'RIGHT OF SETOFF', memo, category: 'transfer', at });
+    give(account.id, { amountCents: owed, merchant: 'RIGHT OF SETOFF', category: 'transfer', at });
+    return secureMessage({
+      subject: 'We covered your overdraft from another account',
+      text: `${name} was overdrawn for 60 days. As your account agreement allows, we took the ${usd(owed)} from ${nameOf(other)} ${ending(other)}. The account stays open.`,
+      at,
+      mail: true,
+      important: true
+    });
+  }
   give(account.id, { amountCents: owed, merchant: 'ACCOUNT CHARGED OFF', category: 'other', at });
   setAccount(account.id, { status: 'closed' });
   for (const card of cardsOf(account.id)) setCard(card.id, { frozen: true });

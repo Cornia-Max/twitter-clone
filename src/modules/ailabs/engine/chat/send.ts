@@ -20,7 +20,7 @@ import type { LabModel } from '@/contracts/race';
 import type { Chat, ChatFile, Failure, Live, Message } from './store';
 import type { ProductId } from './products';
 
-const running = new Map<Id, AbortController>();
+const running = new Map<Id, { control: AbortController; since: number }>();
 export const isBusy = (chatId: Id): boolean => running.has(chatId);
 
 const setLive = (chatId: Id, patch: Partial<Live> | null): void =>
@@ -32,6 +32,7 @@ const setLive = (chatId: Id, patch: Partial<Live> | null): void =>
 export interface Draft {
   text: string;
   files: ChatFile[];
+  spoken?: boolean;
 }
 
 /** Opens a chat with its first message. The answer begins at once. */
@@ -59,7 +60,7 @@ export function startChat(
 }
 
 /** Adds a message to the branch on screen and has it answered. */
-export function say(product: ProductId, chatId: Id, { text, files }: Draft): void {
+export function say(product: ProductId, chatId: Id, { text, files, spoken }: Draft): void {
   const key = deskKey(product);
   const chat = deskOf(key).chats[chatId];
   if (!chat || isBusy(chatId)) return;
@@ -67,7 +68,8 @@ export function say(product: ProductId, chatId: Id, { text, files }: Draft): voi
     parentId: chat.leaf,
     role: 'user',
     text: text.trim(),
-    files: files.length ? files : undefined
+    files: files.length ? files : undefined,
+    spoken
   });
   void answer(product, key, chatId);
 }
@@ -95,7 +97,18 @@ export function again(product: ProductId, chatId: Id, messageId: Id, modelId?: s
   void answer(product, key, chatId);
 }
 
-export const stop = (chatId: Id): void => running.get(chatId)?.abort();
+export const stop = (chatId: Id): void => running.get(chatId)?.control.abort();
+/** The second tap of a double tap on Send lands on Stop, which has taken its place by then, and does not mean it. */
+export const stopByHand = (chatId: Id): void => {
+  if (performance.now() - (running.get(chatId)?.since ?? 0) > 600) stop(chatId);
+};
+
+/** Goes on where the page was closed or reloaded before the answer was there. */
+export function resume(product: ProductId, chatId: Id): void {
+  const key = deskKey(product);
+  const chat = deskOf(key).chats[chatId];
+  if (chat && !isBusy(chatId) && branch(chat).at(-1)?.role === 'user') void answer(product, key, chatId);
+}
 
 const FAILURES: Partial<Record<BrainError['problem'], Failure>> = {
   no_key: 'no_key',
@@ -145,7 +158,7 @@ const costOf = (model: LabModel | undefined, chars: { read: number; written: num
 
 async function answer(product: ProductId, key: string, chatId: Id): Promise<void> {
   const control = new AbortController();
-  running.set(chatId, control);
+  running.set(chatId, { control, since: performance.now() });
   const { labId, statusPart, drawsPictures } = productOf(product);
   const desk = deskOf(key);
   const chat: Chat = desk.chats[chatId];

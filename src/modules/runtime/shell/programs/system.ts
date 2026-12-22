@@ -10,6 +10,7 @@ import { decodeKeys, press } from '../tty/keys';
 import { clip, padEnd, stripAnsi } from '../tty/width';
 import { parseDate } from './dates';
 import { allHelp, helpFor, helpText } from './help';
+import { visitsTo } from './openssh/logins';
 import { elapsed, human, stamp } from './util';
 import type { ProcessEntry } from '../host/host';
 import type { Proc, Program } from '../host/proc';
@@ -124,6 +125,8 @@ export const uptime: Program = (p) => {
   }
   p.line(` ${uptimeLine(p)}`);
 };
+/** Other people who are on this machine over SSH right now. */
+const others = (p: Proc): ReturnType<typeof visitsTo> => visitsTo(p.host).filter(({ open }) => open);
 export const w: Program = (p) => {
   p.line(` ${uptimeLine(p)}`);
   p.line('USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT');
@@ -131,10 +134,16 @@ export const w: Program = (p) => {
     p.line(
       `${e.user.padEnd(8)} ${e.tty.padEnd(8)} ${privateIp(p).replace(/\d+$/, '1').padEnd(16)} ${stamp(p.host, '%H:%M', e.startedAt)}    0.00s  0.02s  0.00s w`
     );
+  for (const [i, { user, from, at, what }] of others(p).entries())
+    p.line(
+      `${user.padEnd(8)} ${`pts/${i + 5}`.padEnd(8)} ${from.padEnd(16)} ${stamp(p.host, '%H:%M', at)}    1:12   0.03s  0.01s ${what.slice(0, 60)}`
+    );
 };
 export const who: Program = (p) => {
   for (const e of p.host.processList().filter((e) => /^pts/.test(e.tty) && /^-?bash/.test(e.command)))
     p.line(`${e.user.padEnd(8)} ${e.tty.padEnd(12)} ${stamp(p.host, '%Y-%m-%d %H:%M', e.startedAt)}`);
+  for (const [i, { user, from, at }] of others(p).entries())
+    p.line(`${user.padEnd(8)} ${`pts/${i + 5}`.padEnd(12)} ${stamp(p.host, '%Y-%m-%d %H:%M', at)} (${from})`);
 };
 export const ttyName: Program = (p) => {
   if (!p.stdin.isTty) {

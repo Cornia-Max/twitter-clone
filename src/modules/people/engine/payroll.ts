@@ -23,6 +23,7 @@ import {
   daysBetween,
   dayKey,
   dayText,
+  holidayOn,
   isWorkday,
   momentOf,
   parseDay,
@@ -79,6 +80,7 @@ export function firstPaydays(now: Ms = clock.now(), count = 4): string[] {
   for (let day = addDays(dayAt(now), 1), i = 0; out.length < count && i < 60; day = addDays(day, 1), i++)
     if (
       new Date(Date.UTC(day.year, day.month - 1, day.day)).getUTCDay() === 5 &&
+      !holidayOn(day) &&
       deadlineFor(day) > now + 20 * HOUR
     )
       out.push(dayKey(day));
@@ -452,21 +454,24 @@ export function unpaidWages(): { cents: Cents; since?: Ms; people: number } {
   };
 }
 
-/** Nobody works for free: first the shock, then letters, then the labor commissioner and a lawyer. */
+/** Days until they think about it again, as long as nothing has come. */
+const PATIENCE = [3, 4, 5, 7, 10, 14];
+
+/** Nobody works for free. What each of them does about it (`src/modules/law`, a notice, a word in the chat) is up to them. */
 function unpaid(run: PayrollRun, round: number, at: Ms): void {
   const people = run.rows.flatMap((r) => {
     const e = companies.get().employees[r.employeeId];
     return e ? [{ e, r }] : [];
   });
-  const total = usd(owed(run));
   const company = currentCompany()?.name ?? 'The company';
+  const period = `${dayText(parseDay(run.from)!)} to ${dayText(parseDay(run.to)!)}`;
   if (round === 0) {
     for (const { e, r } of people) {
       shock(e.id, -0.35, 30, 'payday came and the pay did not', at);
       noteAbout(e.actorId, `${company} did not pay my salary (${usd(r.netCents)}) on payday.`, -28);
     }
     record({
-      text: `${company} did not pay its ${plural(people.length, 'employee')} on payday; ${total} is owed.`,
+      text: `${company} did not pay its ${plural(people.length, 'employee')} on payday; ${usd(owed(run))} is owed.`,
       who: people.map(({ e }) => e.actorId),
       weight: 0.6,
       mine: true,
@@ -474,42 +479,19 @@ function unpaid(run: PayrollRun, round: number, at: Ms): void {
     });
   }
   const days = Math.max(0, daysBetween(dayAt(run.owedSince!), dayAt(at)));
-  tryService('agency')?.stir({
-    actorIds: people.slice(0, 5).map(({ e }) => e.actorId),
-    about: `${company} has not paid their salary${days ? ` for ${plural(days, 'day')} now` : ''}. Rent and bills are due.`,
-    within: 10 * HOUR
-  });
-  if (round === 2) {
-    const [first] = people;
-    if (first && isEmployed(first.e))
-      tryService('law')?.complain({
-        byId: first.e.actorId,
-        about: `${company} owes its employees wages of ${total} since ${inHomeTime(run.owedSince!, { month: 'long', day: 'numeric' })}.`,
-        authority: 'Labor Commissioner'
-      });
-  }
-  if (round === 3 && people.length) {
-    const { e } = people[0];
-    tryService('law')?.open({
-      kind: 'employment',
-      cause: 'unpaid wages',
-      facts: `${company} did not pay the wages for ${dayText(parseDay(run.from)!)} to ${dayText(parseDay(run.to)!, { year: true })}: ${total} for ${plural(people.length, 'employee')}.`,
-      // California Labor Code 203: a day's pay for every day, up to thirty.
-      demandCents:
-        owed(run) +
-        Math.round(run.rows.reduce((sum, r) => sum + r.salaryCents / 260, 0) * Math.min(30, days)),
-      playerIs: 'defendant',
-      companyId: run.companyId,
-      actorId: e.actorId,
-      at
+  for (const { e, r } of people.slice(0, 6))
+    tryService('agency')?.stir({
+      actorIds: [e.actorId],
+      about: `${company} has not paid them ${usd(r.netCents)} for ${period}. It was due ${days ? `${plural(days, 'day')} ago` : 'today'}${people.length > 1 ? `, and ${plural(people.length - 1, 'colleague is', 'colleagues are')} waiting as well` : ''}. Rent and bills do not wait.${isEmployed(e) ? '' : ' They no longer work there.'}`,
+      within: 10 * HOUR
     });
-    return;
-  }
-  schedule(
-    'people.wageClaim',
-    { runId: run.id, round: round + 1 },
-    { at: at + [3, 5, 8][round] * DAY, key: `wages:${run.id}` }
-  );
+  const wait = PATIENCE[round];
+  if (wait)
+    schedule(
+      'people.wageClaim',
+      { runId: run.id, round: round + 1 },
+      { at: at + wait * DAY, key: `wages:${run.id}` }
+    );
 }
 
 function land(run: PayrollRun, at: Ms): void {

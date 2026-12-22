@@ -5,7 +5,7 @@ import { activeEmployees, companies } from '@/world/company';
 import { hands, isPlan } from '@/world/hands';
 import { skillOf } from './pay';
 import { editEmployee, employeeById, work } from './state';
-import { edit, mailAbout, next, workById } from './tasks';
+import { edit, next, report, workById } from './tasks';
 import { hoursBetween } from './worktime';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { Job } from '@/contracts/hands';
@@ -73,10 +73,7 @@ function onEnded({ job }: { job: Job }): void {
   const e = employeeById(item.employeeId);
   const after = workById(id)!;
   // Whoever asked in a chat has heard it there already.
-  if (!job.place) {
-    if (done) bus.emit('work.done', after);
-    if (e) mailAbout(e, after, at, empty);
-  }
+  if (!job.place && e) report(e, after, at, empty);
   next(item.employeeId, at);
 }
 

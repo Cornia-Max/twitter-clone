@@ -1,10 +1,11 @@
-import { clock, HOUR, MINUTE } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
+import { tell } from './account';
 import { API_VERSION, apiEvent } from './api-objects';
 import { stripeId } from './ids';
 import { sign } from './signature';
-import { dev } from './state';
+import { dev, getMerchant } from './state';
 import type { Id, Ms } from '@/contracts/common';
 import type { JsonObject } from './api-objects';
 import type { Delivery, Endpoint, StripeEvent } from './types';
@@ -128,11 +129,65 @@ async function deliver(input: { eventId: Id; endpointId: Id; attempt: number }):
     s.deliveries.unshift(delivery);
     if (s.deliveries.length > 900) s.deliveries.length = 700;
   });
+  if (event.live) judge(endpoint.id, failed, at);
   if (again)
     schedule(
       'stripe.webhook',
       { ...input, attempt: input.attempt + 1 },
       { at: at + wait, key: `stripe.webhook:${event.id}:${endpoint.id}` }
+    );
+}
+
+const WARN_AFTER = 2 * DAY;
+const GIVE_UP_AFTER = 9 * DAY;
+
+/** An endpoint that never answers gets a warning first, and nothing at all a week later. */
+function judge(endpointId: Id, failed: boolean, at: Ms): void {
+  const before = dev.get().endpoints[endpointId];
+  if (!before) return;
+  if (!failed) {
+    if (before.failing) dev.set((s) => void delete s.endpoints[endpointId].failing);
+    return;
+  }
+  const { since, count, warned } = before.failing ?? { since: at, count: 0, warned: false };
+  const over = at - since > GIVE_UP_AFTER;
+  const warnNow = !warned && !over && at - since > WARN_AFTER;
+  dev.set((s) => {
+    const endpoint = s.endpoints[endpointId];
+    endpoint.failing = { since, count: count + 1, warned: warned || warnNow };
+    if (over) endpoint.enabled = false;
+  });
+  const day = (when: Ms): string =>
+    new Date(when).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+  if (over)
+    tell(
+      'Webhook endpoint disabled',
+      `We've disabled your webhook endpoint at ${before.url}`,
+      [
+        `We've been unable to send events in live mode to this endpoint since ${day(since)}, so we stopped trying.`,
+        '',
+        'Once it works again, enable it in Workbench. Events of the last 30 days can be sent again from there.'
+      ],
+      `/webhooks/${endpointId}`,
+      at
+    );
+  else if (warnNow)
+    tell(
+      'Webhook endpoint is failing',
+      `[Action required] We're having trouble sending requests in live mode to ${before.url}`,
+      [
+        `We've had some trouble sending requests in live mode to the following URL associated with your account ${getMerchant()?.name}:`,
+        '',
+        before.url,
+        '',
+        `We've tried ${count + 1} times since ${day(since)}, and none of our requests got an answer with a 2xx status.`,
+        '',
+        `If this endpoint is important to your Stripe integration, please try and fix the issue. We will stop sending events to it by ${day(since + GIVE_UP_AFTER)}. If it is not, you can remove it.`,
+        '',
+        'Deliveries and the answers of your server: https://dashboard.stripe.com/webhooks'
+      ],
+      `/webhooks/${endpointId}`,
+      at
     );
 }
 

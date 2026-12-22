@@ -3,7 +3,11 @@ import { brain, BrainError } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, MINUTE } from '@/kernel/clock';
 import { chaos } from '@/kernel/rng';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { isScheduled, onTask, schedule } from '@/kernel/scheduler';
+import { provide } from '@/kernel/services';
+import { vfs } from '@/kernel/vfs';
+import { mimeOf } from '@/ui/mime';
+import { parseVfsUrl } from '@/ui/media-url';
 import { activeEmployees, companies, currentCompany } from '@/world/company';
 import { deliverEmail } from '@/world/comms';
 import { actorCard } from '@/world/actors';
@@ -11,15 +15,27 @@ import { worldBrief } from '@/world/brief';
 import { playerName } from '@/world/player';
 import { addCause, companyServers } from './facts';
 import { receive } from './messages';
-import { addMember, channelsOf, createRole, createServer, inviteFor, removeMember } from './servers';
-import { account, guilds, myId, setServer, talk } from './state';
+import {
+  addMember,
+  channelsOf,
+  createChannel,
+  createRole,
+  createServer,
+  inviteFor,
+  moveChannel,
+  removeMember
+} from './servers';
+import { lineText, playerHandle } from './prompt';
+import { account, guilds, messagesIn, myId, setServer, talk } from './state';
+import { room as discordRoom } from './hands';
 import { talkSoon } from './talk';
-import { COMPANY, workChannel } from './templates';
+import { COMPANY, roomFor, workChannel } from './templates';
 import { userOf } from './people';
 import type { Channel, Server } from './types';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { Employee } from '@/contracts/company';
 import type { Machine, MachineStatus } from '@/contracts/compute';
+import type { DeskFile } from '@/contracts/hands';
 import type { WorkItem } from '@/contracts/workforce';
 
 export const channelNamed = (server: Server, name: string): Channel | undefined => {
@@ -44,6 +60,25 @@ export function companyServer(create = false): Server | undefined {
     companyId: company?.id,
     description: company?.description
   });
+}
+
+/** The channel for a kind of work. Who has none of its own talks in #general, support also where it used to be. */
+function workRoom(server: Server, skill: string): Channel | undefined {
+  const names = channelsOf(server.id).map(({ name }) => name);
+  const own = workChannel(skill);
+  return channelNamed(server, own === 'support' && !names.includes(own) ? 'growth' : own);
+}
+/** The first person of a department gets a place to talk about their work. */
+function openRoom(server: Server, department: string): void {
+  const room = roomFor(department);
+  if (!room || workRoom(server, department)?.name !== 'general') return;
+  let work = channelsOf(server.id).find(({ kind, name }) => kind === 'category' && name === 'Work');
+  if (!work) {
+    work = createChannel(server.id, { name: 'Work', kind: 'category' });
+    // Above the voice channels.
+    moveChannel(work.id, -1);
+  }
+  createChannel(server.id, { name: room.name, topic: room.topic, kind: 'text', parentId: work.id });
 }
 
 const DEPARTMENT_COLORS = [
@@ -99,6 +134,8 @@ async function onboard(employee: Employee): Promise<void> {
   const fresh = !companyServer();
   const server = companyServer(true);
   if (!server || server.members[employee.actorId]) return;
+  if (!server.roles.some(({ name }) => name.toLowerCase() === employee.department.trim().toLowerCase()))
+    openRoom(server, employee.department || employee.title);
   const roleId = departmentRole(server, employee.department);
   addMember(server.id, employee.actorId, { roleIds: roleId ? [roleId] : [] });
   const general = channelNamed(server, 'general');
@@ -114,40 +151,60 @@ async function onboard(employee: Employee): Promise<void> {
 /** Everybody on the payroll who is not in the server yet, for example because the player had no account before. */
 export function bringEveryoneIn(): void {
   const server = companyServer();
-  for (const employee of activeEmployees())
-    if (employee.startsAt <= clock.now() && !server?.members[employee.actorId])
-      schedule(
-        'discord.onboard',
-        { employeeId: employee.id },
-        { in: chaos.float(1, 6) * MINUTE, key: `discord:onboard:${employee.id}` }
-      );
+  for (const employee of activeEmployees()) {
+    const key = `discord:onboard:${employee.id}`;
+    if (employee.startsAt > clock.now() || isScheduled(key)) continue;
+    // Whoever the player threw out comes back with an invite only.
+    if (server?.members[employee.actorId] || server?.thrownOut?.includes(employee.actorId)) continue;
+    schedule('discord.onboard', { employeeId: employee.id }, { in: chaos.float(1, 6) * MINUTE, key });
+  }
 }
 
-function onWork(item: WorkItem): void {
+/** Where this person writes about work of that kind. Undefined for whoever is not in the server. */
+function roomOf(
+  employeeId: Id,
+  skill: string
+): { server: Server; channel: Channel; actorId: Id } | undefined {
   const server = companyServer();
-  const employee = companies.get().employees[item.employeeId];
-  if (!server || !employee || !server.members[employee.actorId]) return;
-  const channel = channelNamed(server, workChannel(item.skill));
-  if (!channel) return;
-  if (item.status === 'done' && item.result) {
-    const text = item.result.length > 1500 ? `${item.result.slice(0, 1500).trimEnd()} […]` : item.result;
-    const message = receive({
-      channelId: channel.id,
-      authorId: employee.actorId,
-      kind: 'text',
-      text: `**${item.title}** is done.\n${text}`,
-      provenance: 'fictional'
-    });
+  const actorId = companies.get().employees[employeeId]?.actorId;
+  if (!server || !actorId || !server.members[actorId]) return undefined;
+  const channel = workRoom(server, skill);
+  return channel && { server, channel, actorId };
+}
+
+async function asAttachment({ name, url }: { name: string; url: string }): Promise<DeskFile[]> {
+  const at = parseVfsUrl(url);
+  const stat = at && (await vfs.stat(at.volume, at.path).catch(() => null));
+  return at && stat ? [{ path: at.path, name, url, mime: mimeOf(name), sizeBytes: stat.size }] : [];
+}
+
+async function onWork(item: WorkItem): Promise<void> {
+  const room = roomOf(item.employeeId, item.skill);
+  if (!room || !item.result) return;
+  const { channel, actorId } = room;
+  const { username } = userOf(actorId);
+  if (item.status === 'done') {
+    const files = (await Promise.all((item.files ?? []).map(asAttachment))).flat();
+    // What they did at their computer is listed below their words. In a chat the words are enough.
+    const [words] = item.jobId ? item.result.split(/\n\n(?=- |Nothing was changed)/) : [item.result];
+    const at = item.doneAt ?? clock.now();
+    if (!(await discordRoom.say({ actorId, ref: channel.id, text: words, files, at }))) return;
     talkSoon(channel.id, {
-      in: chaos.float(30, 150) * 1000,
-      cause: `${userOf(employee.actorId).username} just posted the result of "${item.title}". Colleagues whose work it touches look at it with a critical eye.`,
-      about: [message.authorId]
+      in: chaos.float(40, 170) * 1000,
+      cause: `${username} just posted the result of "${item.title}". Colleagues whose work it touches look at it with a critical eye.`,
+      about: [actorId]
     });
   } else if (item.status === 'blocked')
     talkSoon(channel.id, {
       in: chaos.float(5, 40) * 1000,
-      about: [employee.actorId],
-      cause: `${userOf(employee.actorId).username} cannot continue with "${item.title}" (${item.detail})${item.result ? `: ${item.result}` : ''}. They say what is in the way and ask the player for the decision they need, with a mention.`
+      about: [actorId],
+      cause: `${username} cannot continue with "${item.title}" (${item.detail}): ${item.result}. They say what is in the way and ask the player for the decision they need, with a mention.`
+    });
+  else if (item.status === 'dropped')
+    talkSoon(channel.id, {
+      in: chaos.float(20, 90) * 1000,
+      about: [actorId],
+      cause: `${username} will not do "${item.title}", which the player asked for: ${item.result}. They tell the player, with a mention.`
     });
 }
 
@@ -162,7 +219,7 @@ function onMachine({
   reason?: string;
 }): void {
   const server = companyServer();
-  const channel = server && channelNamed(server, 'infra');
+  const channel = server && workRoom(server, 'infra');
   if (!server || !channel || !previous || previous === machine.status) return;
   // Stopping or deleting a machine by hand comes without a reason and is nobody's alarm.
   const failed =
@@ -204,6 +261,38 @@ function onMachine({
 }
 
 export function startCompany(): Unsubscribe[] {
+  provide('teamRoom', {
+    roomFor: (employeeId, skill) => {
+      const room = account() && roomOf(employeeId, skill);
+      return room ? `#${room.channel.name}` : null;
+    },
+    say: async (employeeId, skill, text, at) => {
+      const room = account() && roomOf(employeeId, skill);
+      return !!room && discordRoom.say({ actorId: room.actorId, ref: room.channel.id, text, files: [], at });
+    },
+    heard: (text, at) => {
+      const server = companyServer();
+      if (server) addCause(server.id, `week:${at}:${text.slice(0, 40)}`, text, at);
+    },
+    lately: (lines) => {
+      const server = companyServer();
+      if (!server) return '';
+      return channelsOf(server.id)
+        .flatMap((channel) =>
+          messagesIn(channel.id)
+            .slice(-lines)
+            .map((message) => ({ channel, message }))
+        )
+        .filter(({ message }) => message.kind === 'text' && !message.ephemeral)
+        .sort((a, b) => a.message.at - b.message.at)
+        .slice(-lines)
+        .map(
+          ({ channel, message }) =>
+            `#${channel.name} ${message.authorId === myId() ? `${playerHandle()} (the boss)` : userOf(message.authorId).name}: ${lineText(message, server).slice(0, 300)}`
+        )
+        .join('\n');
+    }
+  });
   return [
     bus.on('employee.joined', (employee) => {
       schedule(
@@ -238,7 +327,7 @@ export function startCompany(): Unsubscribe[] {
           });
       }
     }),
-    bus.on('work.done', onWork),
+    bus.on('work.done', (item) => void onWork(item)),
     bus.on('machine.status', onMachine),
     bus.on('company.changed', ({ company, event, previous }) => {
       for (const server of companyServers()) {

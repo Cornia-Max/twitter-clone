@@ -29,9 +29,17 @@ export const MenuButton = ({ className }: { className?: string }): React.JSX.Ele
   );
 };
 
+/** Claude's own sign for a new chat: a full bubble with a plus in it. */
+const BubblePlus = (): React.JSX.Element => (
+  <svg width={21} height={21} viewBox='0 0 24 24' aria-hidden>
+    <path d='M12 2.5a9.5 9.5 0 1 1-4.4 17.9L3 21.5l1.1-4.6A9.5 9.5 0 0 1 12 2.5Z' fill='currentColor' />
+    <path d='M12 8v8M8 12h8' stroke='var(--page)' strokeWidth={1.9} strokeLinecap='round' />
+  </svg>
+);
+
 /** New chat and the options of this one, in one pill. */
 export const PhonePill = ({ className }: { className?: string }): React.JSX.Element => {
-  const { chat, go } = useApp();
+  const { chat, go, product } = useApp();
   return (
     <div className={cn('flex h-11 items-center rounded-full px-1 @3xl/app:hidden', className)}>
       <IconButton
@@ -39,7 +47,7 @@ export const PhonePill = ({ className }: { className?: string }): React.JSX.Elem
         className='size-10! rounded-full! text-(--ink)!'
         onClick={() => go('home')}
       >
-        <SquarePen size={19} strokeWidth={1.7} />
+        {product.id === 'claude' ? <BubblePlus /> : <SquarePen size={19} strokeWidth={1.7} />}
       </IconButton>
       {chat && (
         <ChatMenu

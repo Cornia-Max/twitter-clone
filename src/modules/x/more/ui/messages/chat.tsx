@@ -7,7 +7,9 @@ import { EmojiPicker } from '@/ui/emoji-picker';
 import { fullDate, timeOfDay } from '@/ui/format';
 import { pickFiles } from '@/ui/file-picker';
 import { hasPayCards, openShareWallet, PayCards, realNumberIn } from '@/ui/pay';
+import { HelperPanel, useHelperOn } from '@/ui/helper';
 import { useActor } from '@/world/actors';
+import { openGap } from '@/world/helper';
 import {
   acceptRequest,
   block,
@@ -23,6 +25,7 @@ import {
   ACCEPT,
   AvatarImage,
   GifPicker,
+  GrokIcon,
   Icon,
   IconButton,
   MediaGrid,
@@ -220,6 +223,8 @@ export function Chat({ id, draft, postId }: { id: Id; draft?: string; postId?: I
             (answering.fromId === me.id ? 'yourself' : others.find((o) => o.id === answering.fromId)?.name)
           }
           onDrop={() => setAnswering(undefined)}
+          talk={id}
+          version={messages.at(-1)?.id}
           send={async (text, media, sharedPostId) => {
             atEnd.current = true;
             await send(text, { media, sharedPostId, replyToId: answering?.id });
@@ -479,7 +484,9 @@ function Writer({
   answering,
   answeringName,
   onDrop,
-  send
+  send,
+  talk,
+  version
 }: {
   start?: string;
   startPost?: Id;
@@ -487,6 +494,8 @@ function Writer({
   answeringName?: string;
   onDrop: () => void;
   send: (text: string, media?: MediaItem[], sharedPostId?: Id) => Promise<void>;
+  talk: Id;
+  version?: Id;
 }): React.JSX.Element {
   const { toast } = useActions();
   const [text, setText] = useState(start);
@@ -494,6 +503,8 @@ function Writer({
   const [post, setPost] = useState(startPost);
   const [gifs, setGifs] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const helps = useHelperOn();
+  const [assisting, setAssisting] = useState(false);
   const ready = !!text.trim() || media.length > 0 || !!post;
 
   useLayoutEffect(() => {
@@ -508,7 +519,7 @@ function Writer({
 
   const go = (): void => {
     if (!ready) return;
-    const real = realNumberIn(text);
+    const real = realNumberIn(text) || openGap(text);
     if (real) return toast(real);
     const what = [text, media.length ? media : undefined, post] as const;
     setText('');
@@ -550,6 +561,18 @@ function Writer({
           <MediaTray media={media} onChange={setMedia} />
         </div>
       )}
+      {assisting && helps && (
+        <HelperPanel
+          app='x_dm'
+          talk={talk}
+          version={version}
+          tone='[--ai:var(--x-accent)] [--ai-on:var(--x-on-accent)]'
+          text={text}
+          write={setText}
+          onClose={() => setAssisting(false)}
+          className='px-1 pt-2 pb-3'
+        />
+      )}
       <div className='flex items-end gap-1 rounded-[22px] bg-(--x-field) p-1'>
         <IconButton
           label='Add photos or video'
@@ -576,6 +599,11 @@ function Writer({
         >
           <WalletMinimal className='size-5' strokeWidth={1.9} />
         </IconButton>
+        {helps && (
+          <IconButton label='Write with Grok' onClick={() => setAssisting(!assisting)}>
+            <GrokIcon size={19} />
+          </IconButton>
+        )}
         <textarea
           ref={field}
           rows={1}

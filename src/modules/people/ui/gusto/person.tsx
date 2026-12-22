@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { MessageSquareText, Paperclip } from 'lucide-react';
 import { MINUTE, useNow } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { openApp, toast } from '@/os/api';
 import { plural, shortDate } from '@/ui/format';
 import { FileChip } from '@/ui/media';
@@ -192,6 +193,7 @@ function Overview({ e, file }: { e: Employee; file: StaffFile }): React.JSX.Elem
           ['Type', file.contractor ? 'Contractor abroad, paid without withholding' : 'Full-time, salaried']
         ]}
       />
+      <Accounts e={e} here={here} />
       <Title>Personal</Title>
       <Facts
         rows={[
@@ -217,6 +219,49 @@ function Overview({ e, file }: { e: Employee; file: StaffFile }): React.JSX.Elem
     </>
   );
 }
+
+/** What somebody can still get into, and whether they would notice a false mail. Both come from who guards the company. */
+function Accounts({ e, here }: { e: Employee; here: boolean }): React.JSX.Element | null {
+  const id = here ? `careless_staff:${e.actorId}` : `former_access:${e.id}`;
+  const [found, setFound] = useState<{ id: string; open: boolean }>();
+  const [done, setDone] = useState('');
+  useEffect(() => {
+    let alive = true;
+    void tryService('security')
+      ?.posture()
+      .then((list) => alive && setFound({ id, open: list.some((o) => o.id === id) }));
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+  if (!found?.open || found.id !== id) return null;
+  const name = nameOf(e.actorId).split(' ')[0];
+  return (
+    <Note
+      tone={done ? 'plain' : 'warn'}
+      action={
+        !done && (
+          <Btn
+            look='line'
+            onClick={() =>
+              void tryService('security')
+                ?.secure(id)
+                .then(({ text }) => setDone(text))
+            }
+          >
+            {here ? 'Assign training' : 'Close accounts'}
+          </Btn>
+        )
+      }
+    >
+      {done ||
+        (here
+          ? `${name} has not done the training on phishing and payment fraud.`
+          : `${name} can still sign in to the accounts of the company.`)}
+    </Note>
+  );
+}
+
 function RoleDialog({
   e,
   file,

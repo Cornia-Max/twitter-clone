@@ -1,3 +1,4 @@
+import { addressLine } from '../../engine/address';
 import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { Check, FileText, Lock } from 'lucide-react';
@@ -65,7 +66,7 @@ function documentsOf(d: AtlasDraft): { name: string; url: string }[] {
 function Sign({ draft }: { draft: AtlasDraft }): React.JSX.Element {
   const rows: [Step, string][] = [
     ['Company', `${draft.legalName}, a Delaware ${draft.structure === 'llc' ? 'LLC' : 'C corporation'}`],
-    ['Address', `${draft.line1}, ${draft.city}, ${draft.state} ${draft.zip}`],
+    ['Address', addressLine({ ...draft, country: draft.country ?? 'US' })],
     ['Founders', draft.founders.map((f) => f.name).join(', ')],
     [
       'Equity',

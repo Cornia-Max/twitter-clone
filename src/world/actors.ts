@@ -11,12 +11,14 @@ import { perform } from './deeds';
 import { deskWork } from './account-desk/hook';
 import { atComputer, atWork, handOver, leaveIt, nudge, PROMISED, sitDown, workOf } from './hands/begin';
 import { overlap, recall, record } from './journal';
+import { lookUp } from './lookup';
 import { heard, objectTo, standpoint, thinkFirst } from './partners';
 import { harmless, isKnownAccount, readable, rememberPlace, withoutCommand } from './pay';
 import { noticeNumber, wishForCall } from './phone-number';
 import { powersOf } from './powers';
 import { playerName } from './player';
 import { keepWords, lastCall } from './ringing';
+import { untitled } from './voice/untitled';
 import type {
   Ability,
   AbilityArgs,
@@ -160,7 +162,7 @@ export function actorCard(actor: Actor): string {
       `Profile: ${actor.headline || actor.bio}`,
     `Audience: ${actor.reach.toLocaleString('en-US')}`,
     actor.interests.length > 0 && `Into: ${actor.interests.join(', ')}`,
-    `Writes: ${actor.voice}`,
+    `How they write, a habit they do not notice themselves: ${actor.voice}`,
     actor.kind !== 'org' &&
       actor.kind !== 'service' &&
       `Temperament: ${describe(t.warmth, 'cold', 'neutral', 'warm')}, ${describe(t.skepticism, 'trusting', 'sensible', 'very skeptical')}, ${describe(t.temper, 'patient', 'normal temper', 'short fuse')}, ${describe(t.humor, 'serious', 'some humour', 'jokes constantly')}, ${describe(t.techSavvy, 'not technical', 'average with tech', 'very technical')}`,
@@ -347,11 +349,17 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     })
     .join('\n');
 
+  // Whether to pick up the phone is decided at once. Everybody else has the time to look something up before they write.
+  const facts = ['call', 'interview', 'in_person'].includes(request.channel)
+    ? ''
+    : await lookUp({ who: actor, transcript: request.transcript, channel: request.channel, lane });
   // Whoever has the player as a customer works in the record first and says afterwards what was done there.
   const desk = await deskWork(actor, request, lane);
   if (!desk?.engaged) await thinkFirst(actor, request.transcript);
-  const lastWords = request.transcript.filter(({ from }) => from === 'player').at(-1)?.text;
+  const lastLine = request.transcript.filter(({ from }) => from === 'player').at(-1);
+  const lastWords = lastLine?.text;
   const said = request.transcript.map(({ text }) => text).join('\n');
+  const told = spoken.map(({ text }) => text).join('\n');
   // What is remembered of this very conversation is in it already.
   const remembered = recall({ actorId: actor.id, about: lastWords, limit: 8 })
     .filter((line) => overlap(line, said) < 0.75)
@@ -370,12 +378,15 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
       request.situation && `<situation>\n${request.situation}\n</situation>`,
       desk?.block,
       workOf(actor, !!request.place),
+      facts,
       abilities.length > 0 &&
         `<abilities>\n${abilities.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</abilities>`,
       refusals.length > 0 &&
         `<not_possible>\nThey looked into this and it cannot be done, so the answer must not claim or promise it:\n${refusals.join('\n')}\n</not_possible>`,
       `<conversation>\n${transcript}\n</conversation>`,
-      request.channel !== 'call' && !desk && wishForCall(lastWords),
+      request.channel !== 'call' &&
+        !desk &&
+        wishForCall(lastWords, lastLine && { actorId: actor.id, at: lastLine.at }),
       request.mustReply || desk?.engaged
         ? 'They must answer: decision is "reply".'
         : request.theirJob
@@ -432,7 +443,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
   }
 
   const words = answer.messages
-    .map((m) => harmless(m.trim(), isKnownAccount))
+    .map((m) => untitled(harmless(m.trim(), isKnownAccount), told))
     .filter(Boolean)
     .slice(0, 3);
   // What stands in a command is on its card, and nobody says it a second time.
@@ -464,12 +475,14 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     : answer.memory;
   noteAbout(actor.id, memory, clamp(answer.sentimentDelta, -20, 20), decision === 'reply' ? 4 : 1);
   addStrike(actor.id, answer.conduct);
+  const thought = clamp(answer.delayMinutes, 0, 4320) * MINUTE;
+  const delayMs = Math.max(2 * SECOND, request.leaves?.(thought) ?? thought);
   heard(
     actor.id,
     request.channel,
     request.transcript,
     decision === 'reply' || decision === 'later' ? messages : [],
-    clamp(answer.delayMinutes, 0, 4320) * MINUTE
+    request.leaves ? delayMs : thought
   );
   keepWords(
     actor.id,
@@ -479,7 +492,6 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
   );
   if (decision === 'block' && canBlock(actor, request.channel)) blockPlayer(actor);
 
-  const delayMs = Math.max(2 * SECOND, clamp(answer.delayMinutes, 0, 4320) * MINUTE);
   if (letGo && planned.some(({ abilityId }) => abilityId === letGo.id)) letGo.run({});
   if (plans) sitDown(actor.id, plans.args, delayMs, request.place);
   // Their own powers take effect by themselves; what the caller offered is the caller's to carry out.

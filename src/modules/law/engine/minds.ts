@@ -8,12 +8,14 @@ import { usd } from '@/world/money';
 import { isPublic, openDeadlines, opponentOf, theirSide } from './docket';
 import { homeOf } from './cast';
 import { courtTitle } from './courts';
+import { touchedBy } from './orders';
 import { courtOf } from './state';
 import type { Lane } from '@/brain';
 import type { Actor } from '@/contracts/actors';
 import type { Cents, Id, Ms } from '@/contracts/common';
-import type { CaseEntry, LegalCase, Side } from '@/contracts/law';
+import type { CaseEntry, CourtOrder, LegalCase, Side } from '@/contracts/law';
 import type { Power } from '@/world/powers';
+import type { Touchable } from './orders';
 
 /* Everything Claude decides or writes for a case. Code supplies the record and keeps the numbers inside the law. */
 
@@ -173,7 +175,7 @@ export interface Decision {
   winner: Side;
   amountCents: Cents;
   costsCents: Cents;
-  orders: { text: string; days: number; ref?: string }[];
+  orders: { text: string; days: number; touches?: CourtOrder['touches'] }[];
   reasons: string;
   /** Criminal courts: the finding and the sentence in one line. */
   sentence?: string;
@@ -181,7 +183,7 @@ export interface Decision {
 
 export async function judge(
   file: LegalCase,
-  input: { question: string; hearing?: string; touchable: { ref: string; what: string }[]; words?: number }
+  input: { question: string; hearing?: string; touchable: Touchable[]; words?: number }
 ): Promise<Decision> {
   const answer = await brain.json({
     task: 'law.judgment',
@@ -221,7 +223,7 @@ export async function judge(
       ? answer.orders.slice(0, 3).map(({ text, days, ref }) => ({
           text: text.trim(),
           days: Math.min(120, Math.max(1, Math.round(days) || 14)),
-          ...(ref && input.touchable.some((t) => t.ref === ref) && { ref })
+          touches: touchedBy(input.touchable, ref)
         }))
       : [],
     reasons: answer.reasons.trim()
@@ -244,13 +246,13 @@ export type Effect = keyof typeof EFFECTS;
 export async function ruleOn(
   file: LegalCase,
   motion: CaseEntry,
-  touchable: { ref: string; what: string }[]
+  touchable: Touchable[]
 ): Promise<{
   granted: boolean;
   effect: Effect;
   days: number;
   amountCents: Cents;
-  ref?: string;
+  touches?: CourtOrder['touches'];
   order: string;
 }> {
   const answer = await brain.json({
@@ -284,7 +286,7 @@ export async function ruleOn(
     effect: answer.granted || answer.effect === 'pay_costs' ? answer.effect : 'none',
     days: Math.min(180, Math.max(1, Math.round(answer.days) || 14)),
     amountCents: Math.round(Math.max(0, Math.min(answer.amountUsd * 100, 2_500_000, file.demandCents))),
-    ...(touchable.some(({ ref }) => ref === answer.ref) && answer.ref && { ref: answer.ref }),
+    touches: touchedBy(touchable, answer.ref),
     order: answer.order.trim()
   };
 }

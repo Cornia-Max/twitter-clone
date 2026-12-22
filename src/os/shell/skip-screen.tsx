@@ -7,6 +7,7 @@ import {
   CalendarX2,
   ChevronRight,
   DoorOpen,
+  Newspaper,
   Package,
   TriangleAlert
 } from 'lucide-react';
@@ -16,11 +17,14 @@ import { unfinishedTasks } from '@/kernel/scheduler';
 import { closeSkip, skip, stopSkip } from '@/kernel/skip';
 import { heldBy as stillHeldBy } from '@/kernel/time';
 import { notifications } from '@/world/comms';
+import { headlines } from '@/world/headlines';
 import { recap, useArrivals } from '@/world/meanwhile';
 import { usd } from '@/world/money';
+import { useActor } from '@/world/actors';
+import { Avatar } from '@/ui/avatar';
 import { BrandLogo } from '@/ui/brand-logo';
 import { duration, plural } from '@/ui/format';
-import { getApp, isInstalled, openApp, os } from '../api';
+import { getApp, isInstalled, openApp, openUrl, os } from '../api';
 import { Wallpaper } from '../wallpapers';
 import { whenUnlocked } from './lock';
 import { openNotification } from './notifications';
@@ -189,6 +193,12 @@ function Line({
   );
 }
 
+/** Who made the news. A paper stands in for somebody the phone has no picture of. */
+function Maker({ actorId = '' }: { actorId?: string }): React.JSX.Element {
+  const actor = useActor(actorId);
+  return actor ? <Avatar src={actor.avatarUrl} name={actor.name} size={34} /> : <Newspaper size={22} />;
+}
+
 const Section = ({ title, children }: { title: string; children: React.ReactNode }): React.JSX.Element => (
   <section>
     <h2 className='px-4 pb-1.5 text-[13px] font-medium opacity-80'>{title}</h2>
@@ -237,12 +247,17 @@ function MoneySection({ money }: { money: NonNullable<Recap['money']> }): React.
 function Over({ now }: { now: Skip }): React.JSX.Element {
   // Late answers still come in while the player is reading.
   const items = notifications.use((s) => s.items);
+  const news = headlines.use((s) => s.items);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- read again whenever something else arrives
-  const { trouble, apps, money, deliveries, missed } = useMemo(() => recap(now.from, now.at), [now, items]);
+  const { industry, trouble, apps, money, deliveries, missed } = useMemo(
+    () => recap(now.from, now.at),
+    [now, items, news]
+  );
   useNow(SECOND);
   // The car stops first; who stands at the door comes a moment later, and then there is somewhere to go.
   const heldBy = now.heldBy && (stillHeldBy() ?? now.heldBy);
-  const empty = !heldBy && !trouble.length && !apps.length && !money && !deliveries.length && !missed.length;
+  const empty =
+    !heldBy && ![trouble, apps, deliveries, missed, industry].some((list) => list.length) && !money;
   // To the minute: between the tap and the start lie a few seconds.
   const passed = now.at - now.from;
   const unit = passed > 3 * DAY ? DAY : MINUTE;
@@ -297,6 +312,25 @@ function Over({ now }: { now: Skip }): React.JSX.Element {
                   title={one.title}
                   detail={shortLine(one.at)}
                   onClick={() => go(one.appId, one.path)}
+                />
+              ))}
+            </Section>
+          )}
+          {industry.length > 0 && (
+            <Section title='While you were away'>
+              {industry.slice(0, 8).map((one) => (
+                <Line
+                  key={one.title}
+                  full
+                  icon={<Maker actorId={one.actorId} />}
+                  title={one.title}
+                  detail={`${one.own ? 'Your company, ' : ''}${shortLine(one.at)}`}
+                  onClick={() => {
+                    const to = one.open;
+                    if ('appId' in to) return go(to.appId, to.path);
+                    closeSkip();
+                    whenUnlocked(() => openUrl(to.url));
+                  }}
                 />
               ))}
             </Section>

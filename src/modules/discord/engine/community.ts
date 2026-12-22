@@ -1,8 +1,11 @@
+import { brainAvailable } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, MINUTE } from '@/kernel/clock';
 import { chaos, hash } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
+import { castPeople } from '@/world/casting';
+import { personaId } from '@/world/personas';
 import { inviteCodesIn } from './embeds';
 import { addCause, communityServers, companyServers } from './facts';
 import { castMember, userOf } from './people';
@@ -33,20 +36,34 @@ export function arrive(serverId: Id, code: string, count: number, from: string, 
   const total = Math.min(count, room);
   if (!total) return;
   const named = Math.max(0, Math.min(total, 5, NAMED - Object.keys(server.members).length));
-  const ids: Id[] = [];
-  for (let n = 0; ids.length < named && n < 40; n++) {
-    const actor = castMember(`discord:${serverId}:guest:${memberCount(server) + ids.length + n * 1000}`);
-    if (server.members[actor.id] || server.bans.some(({ userId }) => userId === actor.id)) continue;
-    addMember(serverId, actor.id, { at: now - (named - ids.length) * chaos.float(1, 20) * 1000 });
-    ids.push(actor.id);
+  const seeds: string[] = [];
+  for (let n = 0; seeds.length < named && n < 40; n++) {
+    const seed = `discord:${serverId}:guest:${memberCount(server) + seeds.length + n * 1000}`;
+    const id = personaId(seed);
+    if (!server.members[id] && !server.bans.some(({ userId }) => userId === id)) seeds.push(seed);
   }
   setServer(serverId, (s) => {
-    s.extraMembers += total - ids.length;
+    s.extraMembers += total - seeds.length;
     const used = s.invites.find((i) => i.code === code);
     if (used) used.uses += total;
   });
-  const front = channelOf(server.systemChannelId);
-  if (!front || !ids.length) return;
+  if (seeds.length) void comeIn(serverId, seeds, from, now);
+}
+
+/** Who they are is worked out from how they got here; without Claude they are only sketched. */
+async function comeIn(serverId: Id, seeds: string[], from: string, now: Ms): Promise<void> {
+  const { name, description } = serverOf(serverId)!;
+  if (brainAvailable('ambient'))
+    await castPeople(seeds, 'ambient', {
+      where: `the Discord server "${name}"${description ? ` (${description})` : ''}; they came in through an invite ${from}`
+    }).catch(() => undefined);
+  const ids = seeds.map((seed, i) => {
+    const { id } = castMember(seed);
+    addMember(serverId, id, { at: now - (seeds.length - i) * chaos.float(1, 20) * 1000 });
+    return id;
+  });
+  const front = channelOf(serverOf(serverId)?.systemChannelId);
+  if (!front) return;
   talkUnprompted(front.id, {
     about: ids.slice(0, 3),
     in: chaos.float(20, 150) * 1000,

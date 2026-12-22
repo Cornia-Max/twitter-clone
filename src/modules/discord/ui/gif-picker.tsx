@@ -1,3 +1,4 @@
+import cn from 'clsx';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Search } from 'lucide-react';
 import { mirror } from '@/mirror';
@@ -16,9 +17,12 @@ interface Found {
 /** The GIF tab: what people look for today, and Tenor's search. */
 export function GifPicker({
   initial = '',
+  fill,
   onPick
 }: {
   initial?: string;
+  /** Take the room there is, without opening the keyboard: the panel of the phone. */
+  fill?: boolean;
   onPick: (item: MediaItem) => void;
 }): React.JSX.Element {
   const [query, setQuery] = useState(initial);
@@ -42,7 +46,7 @@ export function GifPicker({
 
   const busy = result.search !== search;
   return (
-    <div className='flex h-[420px] max-h-full w-[424px] max-w-full flex-col'>
+    <div className={cn('flex max-h-full max-w-full flex-col', fill ? 'size-full' : 'h-[420px] w-[424px]')}>
       <div className='flex items-center gap-1 p-3 pb-2'>
         {query && (
           <IconButton label='Back' onClick={() => setQuery('')}>
@@ -53,7 +57,7 @@ export function GifPicker({
           className='flex-1'
           aria-label='Search GIFs'
           placeholder='Search Tenor'
-          autoFocus
+          autoFocus={!fill}
           prefix={<Search size={18} />}
           value={query}
           onChange={(event) => setQuery(event.target.value)}

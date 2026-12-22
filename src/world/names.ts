@@ -62,6 +62,16 @@ export const COUNTRIES = Object.entries({
   'Trinidad and Tobago': 0.3,
   Jamaica: 0.5
 }).map(([item, weight]) => ({ item, weight }));
+/** The country a good half of the people one meets online live in. */
+export const AMERICA = 'the United States';
+
+const STATES =
+  /, ?(?:A[KLRZ]|C[AOT]|FL|GA|HI|I[AL]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY]|DC|D\.C\.|Georgia|USA?)\b|\b(?:Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|Wisconsin|Wyoming|USA|United States)\b/;
+const CITIES =
+  /^(?:the )?(?:Brooklyn|Queens|Bronx|Manhattan|Harlem|NYC|Los Angeles|LA|Chicago|Houston|Phoenix|Philadelphia|Philly|San Antonio|San Diego|Dallas|Austin|Fort Worth|San Jose|Jacksonville|Columbus|Charlotte|Indianapolis|San Francisco|SF|Oakland|Seattle|Tacoma|Denver|Nashville|El Paso|Boston|Las Vegas|Detroit|Memphis|Louisville|Baltimore|Milwaukee|Albuquerque|Tucson|Fresno|Sacramento|Atlanta|Omaha|Raleigh|Miami|Minneapolis|St\.? Paul|Tulsa|Tampa|New Orleans|Cleveland|Honolulu|Cincinnati|Pittsburgh|St\.? Louis|Orlando|Buffalo|Boise|Spokane|Salt Lake City|Duluth|Syracuse|Albany|Toledo|Dayton|Akron|Des Moines|Chattanooga|Knoxville|Reno|Savannah|Baton Rouge|Shreveport|Lubbock|Madison|Portland)$/i;
+/** Whether a place somebody gives in their profile is in the United States, as far as one can tell. */
+export const isAmerican = (place: string): boolean => STATES.test(place) || CITIES.test(place.trim());
+
 /** occupation | interests (comma separated) */
 export const LIVES = `backend engineer|databases,rust,climbing
 ML engineer|llms,gpus,papers

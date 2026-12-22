@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { brain, BrainError, brainAvailable } from '@/brain';
+import { clock } from '@/kernel/clock';
 import { companies } from '@/world/company';
 import { money, usd } from '@/world/money';
 import { recall } from '@/world/journal';
@@ -45,13 +46,20 @@ const describe = (merchant: Merchant): string => {
     });
   return [
     `<merchant>`,
-    `Type: ${a.businessType}. Legal name: ${a.legalName}. EIN: ${a.ein || 'none given'}.`,
+    `Type: ${a.businessType}. Legal name: ${a.legalName}; EIN: ${a.ein || 'none given'}.`,
     `Industry: ${a.industry}. Website: ${a.website || 'none'}.`,
     `Description: ${a.productDescription}`,
     `Statement descriptor: ${a.statementDescriptor}`,
     `Representative: ${a.firstName} ${a.lastName}, born ${a.birthday}`,
-    products.length ? `Products in the catalogue: ${products.join(' | ')}` : 'No products yet.',
-    ...answers.map(({ question, answer }) => `Asked: ${question}\nAnswered: ${answer}`),
+    products.length
+      ? `Products in the catalogue: ${products.join(' | ')}`
+      : 'Their product catalog at Stripe is still empty, as it normally is before activation.',
+    ...answers
+      .filter(({ question }) => question !== 'review')
+      .map(
+        ({ question, answer, at }) =>
+          `Asked before: ${question}\nAnswered on ${new Date(at).toDateString()}: ${answer}`
+      ),
     `</merchant>`,
     company
       ? `Company record: ${company.legalName}, ${company.type}, ${company.state}, ${company.status}, file number ${company.fileNumber ?? 'none'}, EIN on file ${company.ein ?? 'none'}.`
@@ -131,7 +139,7 @@ export async function judgeHold(merchant: Merchant): Promise<Verdict | 'later'> 
     [
       worldBrief({ only: [], news: 0 }),
       '',
-      `Payouts of this active merchant are paused. Reason: ${merchant.hold?.reason}`,
+      `Today is ${clock.date().toDateString()}. Payouts of this active merchant are paused. Reason: ${merchant.hold?.reason}`,
       `Asked: ${merchant.hold?.question ?? 'nothing'}`,
       `<merchant>Answer: ${merchant.hold?.answer ?? 'none yet'}</merchant>`,
       describe(merchant),

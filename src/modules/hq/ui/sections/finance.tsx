@@ -457,8 +457,14 @@ export function Finance(): React.JSX.Element {
                       {e.why}
                       <span className={cn('block text-[12px]', QUIET)}>{shortDate(e.at)}</span>
                     </span>
-                    <Badge tone={(e.on === 'costs' || e.on === 'spend' ? -e.by : e.by) > 0 ? 'good' : 'bad'}>
-                      {e.on === 'spend'
+                    <Badge
+                      tone={
+                        (e.on === 'costs' || e.on === 'spend' || e.on === 'payroll' ? -e.by : e.by) > 0
+                          ? 'good'
+                          : 'bad'
+                      }
+                    >
+                      {e.on === 'spend' || e.on === 'payroll'
                         ? `costs ${usd(e.by, { compact: true, sign: true })}`
                         : e.on === 'people'
                           ? `staff ${e.by > 0 ? '+' : ''}${Math.round(e.by)}`

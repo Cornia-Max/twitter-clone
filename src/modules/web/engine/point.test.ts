@@ -27,7 +27,7 @@ beforeEach(async () => {
   openAccount({ kind: 'checking', name: 'Checking', balanceCents: 100_000_00 } as Parameters<
     typeof openAccount
   >[0]);
-  project = await createProject({ name: 'kestrel-site', volume: 'src' });
+  project = await createProject({ name: 'larkfield-site', volume: 'src' });
   stops = startCloudflare();
 });
 afterEach(() => {
@@ -41,17 +41,17 @@ const list = (id: string): string[] =>
 const status = (host: string) => domainConfig(web.get().projects[project.id], host).status;
 
 it('connects a parked domain and www in one go, and the site is there within seconds', async () => {
-  const { id } = await own('kestrel.ai');
+  const { id } = await own('larkfield.ai');
   expect(list(id)).toEqual(['A @ 192.64.119.254', 'CNAME www parkingpage.namecheap.com.']);
-  const done = connectDomain(project.id, 'https://www.Kestrel.ai/');
+  const done = connectDomain(project.id, 'https://www.Larkfield.ai/');
   expect(done).toMatchObject({ ok: true });
-  expect(connectDomain(project.id, 'kestrel.ai')).toMatchObject({ ok: true });
+  expect(connectDomain(project.id, 'larkfield.ai')).toMatchObject({ ok: true });
   expect(list(id)).toEqual(['A @ 76.76.21.21', 'CNAME www cname.vercel-dns.com.']);
-  expect(status('kestrel.ai')).toBe('issuing_certificate');
+  expect(status('larkfield.ai')).toBe('issuing_certificate');
   clock.advance(5 * SECOND);
-  expect(status('kestrel.ai')).toBe('valid');
-  expect(status('www.kestrel.ai')).toBe('valid');
-  expect(connectDomain(project.id, 'kestrel.ai').did).toEqual([]);
+  expect(status('larkfield.ai')).toBe('valid');
+  expect(status('www.larkfield.ai')).toBe('valid');
+  expect(connectDomain(project.id, 'larkfield.ai').did).toEqual([]);
 });
 
 it('repairs what somebody typed by hand: half a nameserver in the list of records', async () => {

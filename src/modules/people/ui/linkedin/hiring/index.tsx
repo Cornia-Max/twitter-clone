@@ -25,7 +25,7 @@ import {
   Tabs,
   useNav
 } from '../kit';
-import { age, Dots } from '../post';
+import { Dots, since } from '../post';
 import { Applicants } from './applicants';
 import { JobForm } from './job-form';
 import type { Job } from '../../../engine/types';
@@ -132,8 +132,7 @@ function JobRow({ job }: { job: Job }): React.JSX.Element {
         </Go>
         <p className='text-(--li-soft)'>{[job.location, `(${job.workplace})`].filter(Boolean).join(' ')}</p>
         <Small className='mt-0.5'>
-          Posted {age(job.postedAt, now) === 'now' ? 'just now' : `${age(job.postedAt, now)} ago`} ·{' '}
-          {plural(job.views, 'view')}
+          Posted {since(job.postedAt, now)} · {plural(job.views, 'view')}
           {job.dailyBudgetCents > 0
             ? ` · Promoted, ${usd(job.dailyBudgetCents)} a day, ${usd(job.spentCents)} spent`
             : ' · Free'}

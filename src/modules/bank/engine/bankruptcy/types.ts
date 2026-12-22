@@ -3,7 +3,7 @@ import type { Cents, Id, Ms } from '@/contracts/common';
 export type Debtor = 'person' | 'company';
 export type Chapter = 7 | 11;
 
-export type CreditorKind = 'card' | 'overdraft' | 'loan' | 'debt' | 'claim' | 'tax' | 'bill';
+export type CreditorKind = 'card' | 'overdraft' | 'loan' | 'debt' | 'claim' | 'judgment' | 'tax' | 'bill';
 export interface Creditor {
   id: Id;
   name: string;
@@ -20,7 +20,8 @@ export interface Creditor {
 
 export interface Asset {
   id: Id;
-  kind: 'cash' | 'shares' | 'company';
+  /** `thing`: something they own that no account shows, as the trustee found out about it. */
+  kind: 'cash' | 'shares' | 'company' | 'thing';
   name: string;
   cents: Cents;
   /** Protected by law: nobody can take it. */
@@ -131,4 +132,6 @@ export interface Petition {
   reason: string;
   attorneyId?: Id;
   counseling?: { startedAt: Ms; certificate?: string };
+  /** Asks the court to do without its fee. */
+  waiveFee?: boolean;
 }

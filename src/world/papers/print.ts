@@ -31,8 +31,8 @@ export interface Signature {
 
 export interface PaperDoc {
   title: string;
-  /** Whose paper it is: printed on top. */
-  from: { name: string; lines?: string[]; logo?: Picture; colour?: string };
+  /** Whose paper it is: printed on top. A page without it is a bare scan. */
+  from?: { name: string; lines?: string[]; logo?: Picture; colour?: string };
   date?: string;
   ref?: string;
   to?: string;
@@ -163,34 +163,36 @@ export function printPaper(doc: PaperDoc): Uint8Array {
 
   /* Letterhead */
   newPage();
-  const { from } = doc;
-  const accent = from.colour ?? '#30363f';
   const pictures: { name: string; picture: Picture }[] = [];
   const show = (picture: Picture, x: number, at: number, width: number, height: number): void => {
     const name = `I${pictures.length + 1}`;
     pictures.push({ name, picture });
     put(`q ${width.toFixed(1)} 0 0 ${height.toFixed(1)} ${x.toFixed(1)} ${at.toFixed(1)} cm /${name} Do Q`);
   };
-  const top = PAGE.height - 48;
-  if (from.logo) show(from.logo, LEFT, top - 34, 34, 34);
-  const nameX = LEFT + (from.logo ? 44 : 0);
-  const headLines = (from.lines ?? []).filter(Boolean).slice(0, 4);
-  const nameRoom = FULL - (nameX - LEFT) - (headLines.length ? 190 : 0);
-  const nameSize = [15, 13, 11, 9.5].find((size) => widthOf(plain(from.name), size, true) <= nameRoom) ?? 9;
-  write(from.name, nameX, top - 21, { size: nameSize, font: 'F2', colour: accent });
-  headLines.forEach((line, i) => {
-    const text = wrap(line, 8, 186)[0] ?? '';
-    write(text, RIGHT - widthOf(text, 8), top - 8 - i * 11, { size: 8, colour: '#5b636e' });
-  });
-  y = top - Math.max(44, headLines.length * 11 + 10);
-  rule(y, accent, 1.2);
-  y -= 22;
+  if (doc.from) {
+    const { from } = doc;
+    const accent = from.colour ?? '#30363f';
+    const top = PAGE.height - 48;
+    if (from.logo) show(from.logo, LEFT, top - 34, 34, 34);
+    const nameX = LEFT + (from.logo ? 44 : 0);
+    const headLines = (from.lines ?? []).filter(Boolean).slice(0, 4);
+    const nameRoom = FULL - (nameX - LEFT) - (headLines.length ? 190 : 0);
+    const nameSize = [15, 13, 11, 9.5].find((size) => widthOf(plain(from.name), size, true) <= nameRoom) ?? 9;
+    write(from.name, nameX, top - 21, { size: nameSize, font: 'F2', colour: accent });
+    headLines.forEach((line, i) => {
+      const text = wrap(line, 8, 186)[0] ?? '';
+      write(text, RIGHT - widthOf(text, 8), top - 8 - i * 11, { size: 8, colour: '#5b636e' });
+    });
+    y = top - Math.max(44, headLines.length * 11 + 10);
+    rule(y, accent, 1.2);
+    y -= 22;
 
-  paragraph(doc.title, { size: 17, bold: true, after: 4 });
-  const under = [doc.date, doc.ref].filter(Boolean).join(', ');
-  if (under) paragraph(under, { size: 9, colour: '#5b636e', after: 8 });
-  if (doc.to) for (const line of doc.to.split('\n')) paragraph(line, { after: 1 });
-  y -= 8;
+    paragraph(doc.title, { size: 17, bold: true, after: 4 });
+    const under = [doc.date, doc.ref].filter(Boolean).join(', ');
+    if (under) paragraph(under, { size: 9, colour: '#5b636e', after: 8 });
+    if (doc.to) for (const line of doc.to.split('\n')) paragraph(line, { after: 1 });
+    y -= 8;
+  }
 
   if (doc.picture) {
     const width = Math.min(FULL, 440);

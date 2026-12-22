@@ -2,8 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { cancelTask, pendingTasks, runDueTasks, schedule } from '@/kernel/scheduler';
-import { provide } from '@/kernel/services';
-import { agreements, getAgreement, signAgreement } from '@/world/agreements';
+import { provide, tryService } from '@/kernel/services';
+import { agreements, getAgreement, offerAgreement, signAgreement } from '@/world/agreements';
 import { actors, getActor } from '@/world/actors';
 import { activeEmployees, companies, currentCompany, saveCompany } from '@/world/company';
 import { mail } from '@/world/comms';
@@ -194,7 +194,7 @@ const TASKS = [
 
 let account: string;
 let stop: (() => void) | undefined;
-const law = { open: vi.fn(), complain: vi.fn(), cases: () => [], grievances: () => [] };
+const agency = { stir: vi.fn() };
 
 function reset(balanceCents = 100_000_000): void {
   now = Date.UTC(2026, 3, 6, 17);
@@ -221,13 +221,12 @@ function reset(balanceCents = 100_000_000): void {
 }
 beforeAll(() => {
   json.mockImplementation(async (ask: Ask) => reply(ask));
-  provide('law', law as never);
+  provide('agency', agency as never);
 });
 beforeEach(() => {
   stop?.();
   reset();
-  law.open.mockClear();
-  law.complain.mockClear();
+  agency.stir.mockClear();
   stop = startPeople();
 });
 afterAll(() => stop?.());
@@ -372,10 +371,10 @@ describe('payroll', () => {
     expect(e.morale).toBeLessThan(0.45);
     expect(getActor(e.actorId)!.relation.sentiment).toBeLessThan(-20);
     await pass(20 * DAY, 12 * HOUR);
-    expect(law.complain).toHaveBeenCalled();
-    expect(law.open).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'employment', cause: 'unpaid wages' })
-    );
+    // What they do about it is up to them; they are reminded as long as nothing comes.
+    const reminded = agency.stir.mock.calls.filter(([{ about }]) => /has not paid them/.test(about));
+    expect(reminded.length).toBeGreaterThan(2);
+    expect(reminded[0][0].actorIds).toEqual([e.actorId]);
     expect(id).toBe(e.id);
   });
 
@@ -484,5 +483,40 @@ describe('investors', () => {
     expect(fullyDiluted(holders)).toBeLessThanOrEqual(currentCompany()!.sharesAuthorized);
     expect(funding.get().safes).toHaveLength(0);
     expect(pendingTasks('people.closing')).toHaveLength(0);
+
+    // Whoever holds preferred shares has a say when the whole company is sold, and is asked again until they answer.
+    const shareholders = tryService('shareholders')!;
+    const agreementId = offerAgreement({
+      kind: 'acquisition',
+      title: 'Sale of the company',
+      counterpartyId: seed,
+      counterpartyName: 'Coralstone',
+      text: 'All shares.',
+      obligations: [],
+      owner: 'market'
+    }).id;
+    const companyId = currentCompany()!.id;
+    shareholders.askForSale({
+      agreementId,
+      companyId,
+      buyer: 'Coralstone',
+      cents: 300_000_000,
+      at: clock.now()
+    });
+    expect(shareholders.consentTo(agreementId)).toEqual({ state: 'waiting' });
+    // Less than the round valued it at: they take the two million back before anybody else gets a cent.
+    expect(shareholders.split(companyId, 300_000_000)['Lumen Row 1']).toBe(200_000_000);
+    const say = (id: string) => powersOf(getActor(vc)!).find((p) => p.id === id);
+    expect(say('block_sale')?.allow?.({ text: '' })).toBe('say why');
+    await say('block_sale')!.run({ text: 'Too early, and far too cheap.' });
+    expect(shareholders.consentTo(agreementId)).toEqual({
+      state: 'refused',
+      by: 'Lumen Row 1',
+      why: 'Too early, and far too cheap.'
+    });
+    expect(pendingTasks('people.saleReminder')).toHaveLength(0);
+    await say('consent_to_sale')!.run({ text: 'Fine.' });
+    expect(shareholders.consentTo(agreementId)).toEqual({ state: 'free' });
+    expect(powersOf(getActor(seed)!).some((p) => p.id === 'block_sale')).toBe(false);
   });
 });

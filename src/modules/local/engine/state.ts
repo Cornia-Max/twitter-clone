@@ -1,5 +1,6 @@
 import { clock, DAY } from '@/kernel/clock';
 import { createSlice } from '@/kernel/slice';
+import { belongsToPlayer } from '@/world/lookup';
 import { getPlayer } from '@/world/player';
 import { perUsd } from './money';
 import { hallAt, PROVIDERS } from './providers';
@@ -162,6 +163,14 @@ export const local = createSlice(
       weather: Object.fromEntries(Object.entries(s.weather).slice(-420))
     })
   }
+);
+
+// Where the player lives, with and without the number, never becomes part of a search.
+belongsToPlayer('home', () =>
+  [local.get().dwelling, ...local.get().moves].flatMap((home) => {
+    const first = home?.address.split(',')[0].trim();
+    return first ? [first, first.replace(/^\d+\w?\s+/, '')] : [];
+  })
 );
 
 /** What the meter counted for servers at home, per day. `elsewhere`: circuits somebody else already bills. */

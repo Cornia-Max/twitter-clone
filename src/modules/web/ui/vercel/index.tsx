@@ -15,6 +15,7 @@ import { NavContext, useNav } from './nav';
 import { NewProject } from './new';
 import { AnalyticsPage } from './project/analytics';
 import { DeploymentPage } from './project/deployment';
+import { FirewallPage } from './project/firewall';
 import { LogsPage } from './project/logs';
 import { ProjectOverview } from './project/overview';
 import { ProjectSettings } from './settings/project';
@@ -78,6 +79,12 @@ function ProjectPage({
           <AnalyticsPage key={project.id} project={project} />
         </Shell>
       );
+    case 'firewall':
+      return (
+        <Shell project={project} active='firewall' title={`Firewall – ${project.name}`}>
+          <FirewallPage key={project.id} project={project} />
+        </Shell>
+      );
     case 'domains':
       return (
         <Shell project={project} active='domains' title={`Domains – ${project.name}`}>
@@ -92,7 +99,7 @@ function ProjectPage({
       );
     default: {
       const tab: DeploymentTab = sub === 'source' || sub === 'resources' ? sub : 'deployment';
-      const id = shortId(section);
+      const id = section.startsWith('dpl_') ? shortId(section) : section;
       return (
         <Shell
           project={project}

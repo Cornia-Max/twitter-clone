@@ -5,7 +5,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { openUrl, toast } from '@/os/api';
 import { copyText } from '@/ui/code-block';
 import { shortDate, timeAgo } from '@/ui/format';
-import { createKey, edit, isDead } from '../../engine/dev/orgs';
+import { createKey, edit, isDead, projectsOf } from '../../engine/dev/orgs';
 import { FIELD, IconButton, Main, Outline, TextLink } from '../chat/kit';
 import { ConsoleMenu, Empty, Modal, PageBody, Select, TH, useConsole } from './kit';
 import { DOCS } from './vendor';
@@ -20,16 +20,24 @@ const LIVES: [string, string][] = [
 ];
 const date = (at: number): string => new Date(at).toLocaleDateString('en-US', { dateStyle: 'medium' });
 
-function CreateKey({ onClose }: { onClose: () => void }): React.JSX.Element {
+export function CreateKey({
+  onClose,
+  projectId
+}: {
+  onClose: () => void;
+  projectId?: string;
+}): React.JSX.Element {
   const { org, vendor } = useConsole();
   const [name, setName] = useState('');
   const [life, setLife] = useState('0');
+  const [project, setProject] = useState(projectId ?? projectsOf(org)[0].id);
   const [secret, setSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const make = async (): Promise<void> => {
     setBusy(true);
-    setSecret(await createKey(org.id, name, Number(life) ? clock.now() + Number(life) * DAY : undefined));
+    const expiresAt = Number(life) ? clock.now() + Number(life) * DAY : undefined;
+    setSecret(await createKey(org.id, name, expiresAt, project));
     setBusy(false);
   };
   const copy = async (): Promise<void> => {
@@ -83,6 +91,15 @@ function CreateKey({ onClose }: { onClose: () => void }): React.JSX.Element {
             value={name}
             onChange={(event) => setName(event.target.value)}
             className={FIELD}
+          />
+        </label>
+        <label className='grid gap-1.5'>
+          <span className='font-medium'>{vendor === 'anthropic' ? 'Workspace' : 'Project'}</span>
+          <Select
+            label={vendor === 'anthropic' ? 'Workspace' : 'Project'}
+            value={project}
+            options={projectsOf(org).map(({ id, name }) => [id, name])}
+            onChange={setProject}
           />
         </label>
         <label className='grid gap-1.5'>
@@ -167,6 +184,7 @@ export function Keys(): React.JSX.Element {
     null
   );
   const close = (): void => setOpen(null);
+  const projects = projectsOf(org);
   const make = (
     <Main onClick={() => setOpen({ what: 'create' })}>
       <Plus size={16} />{' '}
@@ -214,6 +232,11 @@ export function Keys(): React.JSX.Element {
                     {key.disabled && ' (disabled)'}
                   </span>
                   <span className='block truncate font-mono text-[13px] text-(--faint)'>{key.hint}</span>
+                  {projects.length > 1 && (
+                    <span className='block truncate text-[13px] text-(--soft)'>
+                      {(projects.find(({ id }) => id === key.projectId) ?? projects[0]).name}
+                    </span>
+                  )}
                 </td>
                 <td className='hidden @3xl/app:table-cell'>{shortDate(key.createdAt)}</td>
                 <td className='hidden @2xl/app:table-cell'>

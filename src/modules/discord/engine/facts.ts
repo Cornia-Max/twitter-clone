@@ -114,7 +114,7 @@ export function factsFor(server: Server | undefined, now: Ms = clock.now()): str
       lines.push(
         `<the_player_and_the_organisation: its staff know this, others what was public>\n${past.map((line) => `- ${line}`).join('\n')}\n</the_player_and_the_organisation>`
       );
-  } else lines.push(worldBrief());
+  } else lines.push(worldBrief({ insider: server.kind === 'company' }));
 
   if (server) {
     const recent = server.causes.filter(({ at }) => now - at < 4 * DAY);

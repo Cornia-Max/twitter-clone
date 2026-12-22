@@ -57,7 +57,7 @@ export interface Asked {
   path: string;
   /** Nothing is asked for. */
   none?: boolean;
-  /** 'Spheron' */
+  /** Their short name. */
   who: string;
   companyId?: Id;
   needs: Need[];

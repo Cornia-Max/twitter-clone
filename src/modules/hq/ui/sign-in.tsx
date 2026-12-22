@@ -1,19 +1,17 @@
 import { useState } from 'react';
 import cn from 'clsx';
 import { ChevronRight, Lock } from 'lucide-react';
-import { clock, DAY } from '@/kernel/clock';
-import { checkCode, sendCode } from '@/world/accounts';
+import { clock } from '@/kernel/clock';
+import { checkCode, codeWaits, sendCode } from '@/world/accounts';
 import { getPlayer, playerName } from '@/world/player';
 import { getSeat } from '@/world/seats';
 import { timeAgo } from '@/ui/format';
 import { workAddress } from '../engine/opening';
-import { edit, keyOf, logged, playersPart, runs } from '../engine/state';
+import { edit, keyOf, logged, playersPart, runs, SESSION } from '../engine/state';
 import { FirmLogo } from './logo';
 import { accentOf, Button, Field, HOVER, LINE, QUIET } from './kit';
 import type { ReactNode } from 'react';
 import type { Firm } from '../engine/state';
-
-const SESSION = 14 * DAY;
 
 export function Frame({
   children,
@@ -42,11 +40,11 @@ const Card = ({ children }: { children: ReactNode }): React.JSX.Element => (
 
 /** Single sign-on: a work address, then a code on the owner's phone. There is no password anywhere. */
 export function SignIn({ firm }: { firm: Firm }): React.JSX.Element {
-  const [step, setStep] = useState<'who' | 'code'>('who');
+  const service = `hq:${firm.id}`;
+  const [step, setStep] = useState<'who' | 'code'>(codeWaits(service) ? 'code' : 'who');
   const [email, setEmail] = useState(workAddress(firm));
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
-  const service = `hq:${firm.id}`;
   const send = (): void => sendCode(service, { label: `${firm.name} SSO` });
 
   function who(event: React.FormEvent): void {

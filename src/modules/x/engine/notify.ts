@@ -1,9 +1,10 @@
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { dismissNotifications, notify } from '@/world/comms';
-import { accounts, myId, posts, relationsOf, xNotifications, xSettings } from './state';
+import { accounts, isOut, myId, posts, relationsOf, xNotifications, xSettings } from './state';
 import type { Id, Ms } from '@/contracts/common';
 import type { XNotification, XNotificationKind } from '@/contracts/social';
+import type { StoredPost } from './types';
 
 const GROUPED: XNotificationKind[] = ['like', 'repost', 'follow'];
 const KEEP_GROUPING = 24 * HOUR;
@@ -20,13 +21,17 @@ type NewNotification = Omit<XNotification, 'id' | 'read' | 'others'> & {
  */
 export function mergeNotification(items: XNotification[], input: NewNotification): XNotification[] {
   const { total = 0, ...fresh } = input;
-  const beyond = (named: number): number | undefined => Math.max(0, total - named) || undefined;
+  const alike = (n: XNotification): boolean =>
+    n.accountId === input.accountId && n.kind === input.kind && n.postId === input.postId;
+  /** `total` counts everybody. Whoever stands in another line about the same post is not counted twice. */
+  const beyond = (named: number, group?: XNotification): number | undefined => {
+    const elsewhere = items.filter((n) => n !== group && alike(n)).reduce((sum, n) => sum + peopleIn(n), 0);
+    return Math.max(0, total - elsewhere - named) || undefined;
+  };
   if (GROUPED.includes(input.kind)) {
     const index = items.findIndex(
       (n) =>
-        n.accountId === input.accountId &&
-        n.kind === input.kind &&
-        n.postId === input.postId &&
+        alike(n) &&
         input.at - n.at < (n.read ? REOPEN_WITHIN : KEEP_GROUPING) &&
         input.at >= n.at - KEEP_GROUPING
     );
@@ -38,7 +43,7 @@ export function mergeNotification(items: XNotification[], input: NewNotification
       const merged: XNotification = {
         ...group,
         actorIds: shown,
-        others: total ? beyond(shown.length) : unnamed || undefined,
+        others: total ? beyond(shown.length, group) : unnamed || undefined,
         at: Math.max(group.at, input.at),
         text: input.text ?? group.text,
         read: false
@@ -51,6 +56,8 @@ export function mergeNotification(items: XNotification[], input: NewNotification
   }
   return insert(items, { ...fresh, others: beyond(fresh.actorIds.length), id: newId('xn'), read: false });
 }
+
+export const peopleIn = ({ actorIds, others = 0 }: XNotification): number => actorIds.length + others;
 
 /** Newest first, also when something from the past is delivered late. */
 function insert(items: XNotification[], item: XNotification): XNotification[] {
@@ -126,13 +133,44 @@ export function tellPlayer(input: NewNotification): void {
   notify({
     appId: 'x',
     title: author ? title : 'X',
-    body: input.text ?? post?.text ?? (author ? `@${author.handle}` : ''),
+    body: input.text ?? (post ? bodyOf(post) : author ? `@${author.handle}` : ''),
     path: post && author ? pathOf(input, author.handle) : author ? `/${author.handle}` : '/notifications',
     avatarUrl: author?.avatarUrl || undefined,
     group: key,
     at: input.at,
     silent: GROUPED.includes(input.kind)
   });
+}
+
+/** What there is to read of a post in one line; a GIF or a photo without words says what it is. */
+function bodyOf({ text, media, poll }: StoredPost): string {
+  const kind = media[0]?.kind;
+  return text || (kind === 'gif' ? 'GIF' : kind === 'video' ? 'Video' : kind ? 'Photo' : poll ? 'Poll' : '');
+}
+
+/** Whether what a notification is about can still be opened, and who of those in it still counts. */
+export function standing(item: XNotification, now = clock.now()): XNotification | null {
+  const { byId } = posts.get();
+  const post = item.postId ? byId[item.postId] : undefined;
+  // The decision about a removed post and what X says itself stay readable.
+  if (!item.actorIds.length) return item;
+  if (item.postId && item.kind !== 'follow') {
+    if (!isOut(post, now) || post.status === 'limited') return null;
+    const above = post.replyToId ?? post.quoteId;
+    if (above && byId[above] && !isOut(byId[above], now)) return null;
+  }
+  const { blocked, muted } = relationsOf(item.accountId);
+  const actorIds = item.actorIds.filter((id) => !blocked[id] && !muted[id]);
+  if (!actorIds.length) return null;
+  return actorIds.length === item.actorIds.length ? item : { ...item, actorIds };
+}
+
+/** The shade forgets what was deleted, and people who were blocked or muted. */
+export function clearGone(): void {
+  const gone = new Set(
+    xNotifications.get().items.flatMap((n) => (standing(n) ? [] : [`x:${n.kind}:${n.postId ?? n.accountId}`]))
+  );
+  if (gone.size) dismissNotifications((n) => !!n.group && gone.has(n.group));
 }
 
 function pathOf(input: NewNotification, actorHandle: string): string {

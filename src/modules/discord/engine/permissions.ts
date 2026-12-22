@@ -1,3 +1,4 @@
+import { MINUTE } from '@/kernel/clock';
 import type { Channel, Server, UserId } from './types';
 import type { Id, Ms } from '@/contracts/common';
 
@@ -160,8 +161,8 @@ export const MODERATOR_PERMISSIONS: Permission[] = [
   'move_members'
 ];
 
-/** Someone in time out can only read. */
-const WHILE_TIMED_OUT: Permission[] = ['view', 'history'];
+/** What is left to somebody in time out, or before they are let in fully. */
+const ONLY_READING: Permission[] = ['view', 'history'];
 
 /**
  * Discord's algorithm: the owner and administrators can do everything; otherwise roles add up, then the channel's
@@ -169,7 +170,7 @@ const WHILE_TIMED_OUT: Permission[] = ['view', 'history'];
  * without overwrites of its own follows its category, a thread follows its channel.
  */
 export function permissionsIn(
-  server: Pick<Server, 'id' | 'ownerId' | 'roles' | 'members'>,
+  server: Pick<Server, 'id' | 'ownerId' | 'roles' | 'members' | 'verification'>,
   userId: UserId,
   channel?: Pick<Channel, 'overwrites'>,
   now: Ms = 0
@@ -197,8 +198,14 @@ export function permissionsIn(
 
   // Without seeing a channel nothing in it is possible.
   if (channel && !granted.has('view')) return new Set();
-  if (member?.timeoutUntil && member.timeoutUntil > now)
-    return new Set(WHILE_TIMED_OUT.filter((permission) => granted.has(permission)));
+  const justCame =
+    server.verification === 'high' &&
+    member &&
+    !member.roleIds.length &&
+    now >= member.joinedAt &&
+    now - member.joinedAt < 10 * MINUTE;
+  if (justCame || (member?.timeoutUntil && member.timeoutUntil > now))
+    return new Set(ONLY_READING.filter((permission) => granted.has(permission)));
   return granted;
 }
 

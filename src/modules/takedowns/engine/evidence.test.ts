@@ -4,7 +4,7 @@ import { persona } from '@/world/personas';
 import { hostContent } from '@/world/published';
 import { borrowedName, examine, lookAround, namedWorks, originOf, type Source } from './evidence';
 import { takedowns } from './state';
-import type { Located } from './houses';
+import type { Located } from '@/world/published';
 import type { SourceFile } from './compare';
 
 const world = vi.hoisted(() => ({

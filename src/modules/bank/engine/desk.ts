@@ -3,12 +3,14 @@ import { onTask, schedule } from '@/kernel/scheduler';
 import { brainAvailable } from '@/brain';
 import { currentCompany } from '@/world/company';
 import { openDesk, askDesk, carryOut } from '@/world/desks';
+import { openAccountDesk } from '@/world/account-desk/registry';
 import { liftRestriction, currentAccount } from '@/world/accounts';
-import { money, usd } from '@/world/money';
+import { availableCents, money, usd } from '@/world/money';
 import { getPlayer, playerName } from '@/world/player';
 import { chaseAccounts, ending, give, isDeposit, nameOf, setAccount, setCard, txnsOf } from './accounts';
 import { DISPUTE_REASONS, openDispute, canDispute } from './disputes';
 import { isCreditCard, settingsOf } from './credit-card';
+import { heldAtDesk } from './hold';
 import { dailyLimit } from './payments';
 import { chasePush, longDate } from './notice';
 import { creditScore, addScoreEvent } from './score';
@@ -19,7 +21,7 @@ import { openDebts } from './collections';
 import type { Ability, TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms } from '@/contracts/common';
 import type { Desk } from '@/world/desks';
-import type { Txn } from '@/contracts/money';
+import type { MoneyAccount, Txn } from '@/contracts/money';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -40,7 +42,7 @@ function chaseFacts(): string {
       `On file to check who is calling by phone (in the app they are signed in): born ${player.birthday}, phone ${player.phone}, lives in ${player.home.city}. Ask for the full name and ONE of these, or the last four digits of a card, before you say or change anything about an account. What they answer has to match what stands here (a date may be said in any way); if it does not, say that it does not match, and after the second time that you cannot go on. Once one thing matches they are who they say: do not ask for another. Which cards and accounts they have you see here yourself (somebody who has lost a card cannot read its digits to you), so ask which one only when there are several, by its kind. If what they talk about does not exist here, tell them so. Never read out what is on file to check them.`,
     ...accounts.map((a) => {
       const last = txnsOf(a.id).slice(0, 4).map(line).join('; ');
-      return `${nameOf(a)} ${ending(a)}: balance ${usd(a.balanceCents)}, ${a.status}${isCreditCard(a) ? `, limit ${usd(a.creditLimitCents ?? 0)}, APR ${(a.aprBps ?? 0) / 100}%, autopay ${settingsOf(a.id).autopay}` : ''}${overdrafts[a.id] ? `, overdrawn since ${longDate(overdrafts[a.id].since)}` : ''}. Last: ${last || 'nothing'}`;
+      return `${nameOf(a)} ${ending(a)}: balance ${usd(a.balanceCents)}, ${a.status}${isCreditCard(a) ? `, limit ${usd(a.creditLimitCents ?? 0)}, ${usd(availableCents(a))} still available to spend, APR ${(a.aprBps ?? 0) / 100}%, autopay ${settingsOf(a.id).autopay}${noLimitIncrease(a) ? `, a higher limit is not possible: ${noLimitIncrease(a)}` : ''}` : ''}${overdrafts[a.id] ? `, overdrawn since ${longDate(overdrafts[a.id].since)}` : ''}. Last: ${last || 'nothing'}`;
     }),
     // Callers know the digits on their card, not those of the account behind it.
     ...Object.values(money.get().cards)
@@ -56,7 +58,8 @@ function chaseFacts(): string {
           `${l.name}: ${l.status}, ${l.missed} missed, next payment ${usd(l.paymentCents)} on ${longDate(l.nextDueAt)}`
       ),
     ...applications.slice(0, 2).map((a) => `Loan application over ${usd(a.amountCents)}: ${a.status}`),
-    ...disputes.slice(0, 3).map((d) => `Dispute over ${usd(d.amountCents)} at ${d.merchant}: ${d.status}`)
+    ...disputes.slice(0, 3).map((d) => `Dispute over ${usd(d.amountCents)} at ${d.merchant}: ${d.status}`),
+    heldAtDesk()?.facts
   ]
     .filter(Boolean)
     .join('\n');
@@ -79,9 +82,20 @@ const refundableFees = (): Txn[] => {
     .slice(0, 5);
 };
 
+/** Why the bank does not raise the limit of a card now. */
+function noLimitIncrease(card: MoneyAccount): string | undefined {
+  const now = clock.now();
+  const asked = bank.get().scoreEvents.findLast((e) => e.text.includes('limit increase'));
+  if (now - card.openedAt < 60 * DAY)
+    return `the card is new, it can be reviewed from ${longDate(card.openedAt + 60 * DAY)}`;
+  if (asked && now - asked.at < 180 * DAY)
+    return `the last increase was on ${longDate(asked.at)}, one is possible every six months`;
+  if (creditScore() < 660) return 'the credit score is below 660';
+}
+
 function chaseAbilities(): Ability[] {
   const accounts = chaseAccounts();
-  const list: Ability[] = [];
+  const list: Ability[] = heldAtDesk()?.abilities ?? [];
   const now = clock.now();
   const fees = refundableFees();
   const goodwill = money
@@ -109,14 +123,11 @@ function chaseAbilities(): Ability[] {
   const [card] = cards;
   if (card) {
     const limit = card.creditLimitCents ?? 0;
-    const asked = bank
-      .get()
-      .scoreEvents.some((e) => e.text.includes('limit increase') && now - e.at < 180 * DAY);
     const most = Math.round((limit * (creditScore() >= 720 ? 1.5 : 1.2)) / 10_000) * 100;
-    if (!asked && creditScore() >= 660 && now - card.openedAt > 60 * DAY)
+    if (!noLimitIncrease(card))
       list.push({
         id: 'raise_card_limit',
-        what: `raise the limit of ${nameOf(card)} from ${usd(limit)} after a short review. amount: the new limit in dollars, at most ${most}. Only when they use the card well and name a reason.`,
+        what: `raise the limit of ${nameOf(card)} from ${usd(limit)} after a short review. amount: the new limit in dollars, at most ${most}. The review goes by the yearly income and the rent they state, how they use the card, and what the bank sees in the accounts. It is done at once in the conversation, without pay slips or other papers.`,
         allow: ({ amount = 0 }) =>
           amount * 100 > limit && amount <= most ? true : `between ${limit / 100} and ${most}`,
         run: ({ amount = 0 }) => {
@@ -265,6 +276,8 @@ export const payPalDesk: Desk = {
 
 /* ------------------------------------------- chat and secure messages --------------------------------------------- */
 
+const SIGNED_IN = 'The customer is signed in with their PIN, so it is certain who they are.';
+
 const transcriptOf = (messages: { from: 'bank' | 'player'; text: string; at: Ms }[]): TranscriptLine[] =>
   messages
     .slice(-14)
@@ -282,7 +295,12 @@ export async function answerChat(): Promise<boolean> {
   try {
     const answer = await askDesk(
       chaseDesk,
-      { channel: 'support_chat', transcript: transcriptOf(messages), mustReply: true },
+      {
+        channel: 'support_chat',
+        transcript: transcriptOf(messages),
+        situation: `Live chat inside the Chase app. ${SIGNED_IN}`,
+        mustReply: true
+      },
       'live'
     );
     await carryOut(answer.actions);
@@ -315,7 +333,7 @@ onTask('bank.secure', async ({ threadId }) => {
   const answer = await askDesk(chaseDesk, {
     channel: 'email',
     transcript: transcriptOf(thread.messages),
-    situation: `Secure message in the bank's app. Subject: ${thread.subject}. Sign with a first name.`,
+    situation: `Secure message in the bank's app. ${SIGNED_IN} Subject: ${thread.subject}. Sign with a first name.`,
     mustReply: true
   }).catch(() => null);
   if (!answer) return { retryIn: 30 * MINUTE };
@@ -330,4 +348,21 @@ onTask('bank.secure', async ({ threadId }) => {
   chasePush('Chase', `New secure message: ${thread.subject}`, `/messages/${threadId}`);
 });
 
-export const openDesks = (): (() => void)[] => [openDesk(chaseDesk), openDesk(payPalDesk)];
+export const openDesks = (): (() => void)[] => [
+  openDesk(chaseDesk),
+  openDesk(payPalDesk),
+  openAccountDesk({
+    service: 'chase',
+    domains: ['chase.com', 'jpmorgan.com'],
+    place: { appId: 'bank', path: '/', label: 'the Chase Mobile app', url: 'https://www.chase.com' },
+    asksFor:
+      'Who they are was checked when the account was opened. Cards, fees, limits, locked accounts and disputes are settled in the conversation, from what the bank sees in the accounts and what the customer states; no papers, no checklist. A higher wire limit: the invoice or contract behind the payment. Loans and new accounts: the application in the Chase app, nowhere else.'
+  }),
+  openAccountDesk({
+    service: 'paypal',
+    domains: ['paypal.com'],
+    place: { appId: 'paypal', path: '/', label: 'the PayPal app', url: 'https://www.paypal.com' },
+    asksFor:
+      'An account is confirmed by phone number and a linked bank or card. Only a limited account needs more: an explanation of the activity, and an invoice or proof of delivery for the payments in question.'
+  })
+];

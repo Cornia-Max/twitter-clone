@@ -20,12 +20,22 @@ import {
 } from '@/world/pay';
 import { usd } from '@/world/money';
 import { atComputer, didLately, jobNow, WHAT_HANDS_DO } from '@/world/hands';
+import { knownBy, lookUp } from '@/world/lookup';
 import { settings } from '@/world/settings';
 import { runPlannedAct } from './acts';
 import { planBurst, takeDue } from './burst';
 import { markOlder } from './catalogue';
 import { factsFor, newsEmbed, newsFor } from './facts';
-import { addEmbeds, deleteMessage, insertMessages, receive, showTyping, toggleReaction } from './messages';
+import { linksIn } from './markdown';
+import {
+  addEmbeds,
+  deleteMessage,
+  insertMessages,
+  isBlocked,
+  receive,
+  showTyping,
+  toggleReaction
+} from './messages';
 import { workingIn } from './hands';
 import { employeeOf, isAround, keepActor, userOf } from './people';
 import { permissionsIn } from './permissions';
@@ -117,6 +127,7 @@ function hasten(within: Ms): void {
 
 function carryOut(channelId: Id, item: Planned): void {
   if (item.type === 'say') {
+    if (isBlocked(item.message)) return;
     const message = receive(item.message);
     void addEmbeds(message);
   } else if (item.type === 'react') toggleReaction(channelId, item.messageId, item.emoji, item.byId, 'add');
@@ -334,6 +345,28 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
     ...(moderators.length && server?.kind !== 'company' ? moderationPart(moderators) : {})
   });
 
+  const facts =
+    request.lane === 'react'
+      ? await lookUp({
+          who: {
+            name: server?.name ?? 'A group of friends on Discord',
+            about: placeText(channel, server).slice(0, 500),
+            isPublic: server?.kind === 'public'
+          },
+          talk: channelId,
+          transcript: [...numbers.values()].slice(-6).map((message) => ({
+            from: message.authorId === myId() ? ('player' as const) : ('other' as const),
+            name: userOf(message.authorId).username,
+            text: message.text
+          }))
+        })
+      : knownBy(
+          channelId,
+          [...numbers.values()]
+            .slice(-3)
+            .map((message) => message.text)
+            .join('\n')
+        );
   const answer = (await brain.json({
     task: request.task,
     lane: request.lane,
@@ -344,6 +377,7 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
       `<place>\n${placeText(channel, server)}\n</place>`,
       `<people>\n${people.map((actor) => personLine(actor, server, now)).join('\n')}\n</people>`,
       `<at_their_computers>\n${touched.length ? `${touched.join('\n')}\nNobody else here has looked at, run or changed anything of the player's.` : "Nobody here has looked at, run or changed anything of the player's so far."}\n</at_their_computers>`,
+      facts,
       `<messages>\n${text}\n</messages>`,
       atWork.length
         ? `At their computer right now, because of something asked here. They will come back with it themselves, so nobody speaks for them or says how it went:\n${atWork
@@ -927,9 +961,23 @@ export function visit(channelId: Id): void {
     void fetchHistory(channelId, 'initial');
 }
 
+/** Some of those who read along open a link. The player's own sites count who comes. */
+function followLinks({ channelId, text }: Message): void {
+  const server = serverOf(channelOf(channelId)?.serverId);
+  const readers = server ? Object.keys(server.members).length + server.extraMembers : 2;
+  for (const url of new Set(linksIn(text)))
+    tryService('web')?.sendVisitors(url, {
+      source: 'discord.com',
+      visitors: Math.min(readers / 3, readers ** 0.7),
+      overMs: 12 * HOUR,
+      why: `A message on Discord${server ? ` in the server "${server.name}"` : ''}: "${text.slice(0, 400)}"`
+    });
+}
+
 export function startTalk(): Unsubscribe[] {
   return [
     bus.on('discord.message', (message) => {
+      if (message.kind === 'text') followLinks(message);
       if (message.authorId === myId() && message.kind === 'text') onPlayerMessage(message);
     }),
     keepPace(hasten),

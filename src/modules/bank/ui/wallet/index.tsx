@@ -80,25 +80,6 @@ const useCardTxns = (cardId?: string): Txn[] =>
     s.txns.filter((t) => t.cardId && (!cardId || t.cardId === cardId)).sort((a, b) => b.at - a.at)
   );
 
-const WalletMark = (): React.JSX.Element => (
-  <svg viewBox='0 0 34 30' width='34' height='30' role='img' aria-label='Google Wallet'>
-    <defs>
-      <clipPath id='wallet-mark'>
-        <rect width='34' height='30' rx='6' />
-      </clipPath>
-    </defs>
-    <g clipPath='url(#wallet-mark)'>
-      <rect width='34' height='30' fill='#34a853' />
-      <rect y='5' width='34' height='25' rx='4' fill='#fbbc04' />
-      <rect y='10' width='34' height='20' rx='4' fill='#ea4335' />
-      <path
-        d='M0 14.500c4 0 6 .4 9 1.600l8.500 3.500c3 1.200 5.400.7 7.700-1.100L34 13v17H0Z'
-        fill='#4285f4'
-      />
-    </g>
-  </svg>
-);
-
 const round =
   'flex size-11 shrink-0 items-center justify-center rounded-full hover:bg-black/8 dark:hover:bg-white/10';
 
@@ -175,7 +156,7 @@ function Home(): React.JSX.Element {
             surface === 'web' && 'border-b border-black/10 pb-4 dark:border-white/10'
           )}
         >
-          <WalletMark />
+          <BrandLogo brand='wallet' size={34} />
           {surface === 'web' && <span className='pl-3 text-[21px] text-(--muted)'>Google Wallet</span>}
           <button
             type='button'

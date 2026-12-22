@@ -464,7 +464,7 @@ export const apiSubscription = (s: SubscriptionRow): JsonObject => {
     cancel_at_period_end: s.cancelAtPeriodEnd,
     canceled_at: time(s.canceledAt),
     cancellation_details: {
-      comment: null,
+      comment: orNull(s.cancelComment),
       feedback: null,
       reason: s.canceledAt ? (s.cancelReason ?? 'cancellation_requested') : null
     },

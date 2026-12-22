@@ -4,6 +4,7 @@ import { accountsState } from '@/world/accounts';
 import { actors, getActor, rememberActor } from '@/world/actors';
 import { activeEmployees, companies } from '@/world/company';
 import { persona } from '@/world/personas';
+import { zoneOfPlace } from '@/world/zones';
 import { getPlayer } from '@/world/player';
 import { meOf, mine, SERVICE } from './state';
 import { APPS } from './apps';
@@ -145,35 +146,8 @@ export const colorIn = (
 
 /* ----------------------------------------------- where and when they live ---------------------------------------- */
 
-const ZONES: [RegExp, string][] = [
-  [/lagos|accra/i, 'Africa/Lagos'],
-  [/são paulo|sao paulo|brazil/i, 'America/Sao_Paulo'],
-  [/buenos aires/i, 'America/Argentina/Buenos_Aires'],
-  [/berlin|paris|madrid|milan|warsaw|stockholm|oslo|amsterdam|germany|france/i, 'Europe/Berlin'],
-  [/kyiv|cairo|cape town/i, 'Europe/Kyiv'],
-  [/istanbul|nairobi/i, 'Africa/Nairobi'],
-  [/london|leeds|dublin|lisbon|uk\b/i, 'Europe/London'],
-  [/bengaluru|pune|mumbai|delhi|hyderabad|india/i, 'Asia/Kolkata'],
-  [/karachi/i, 'Asia/Karachi'],
-  [/dhaka/i, 'Asia/Dhaka'],
-  [/jakarta|hanoi|bangkok/i, 'Asia/Jakarta'],
-  [/manila|singapore|taipei|shanghai|beijing/i, 'Asia/Singapore'],
-  [/seoul|tokyo/i, 'Asia/Tokyo'],
-  [/melbourne|sydney/i, 'Australia/Melbourne'],
-  [/vancouver|\bsf\b|san francisco|los angeles|seattle|portland|, ca\b/i, 'America/Los_Angeles'],
-  [/denver|phoenix|, co\b|, az\b/i, 'America/Denver'],
-  [/austin|houston|chicago|mexico city|midwest|, tx\b|, il\b/i, 'America/Chicago'],
-  [
-    /brooklyn|new york|toronto|montreal|atlanta|ohio|raleigh|detroit|tampa|bogot|boston|miami|, (ny|ga|fl|nc|ma)\b/i,
-    'America/New_York'
-  ]
-];
-const HOME = 'America/New_York';
-
 export const zoneOf = (actor: Pick<Actor, 'location'>): string =>
-  ZONES.find(([pattern]) => actor.location && pattern.test(actor.location))?.[1] ??
-  getPlayer()?.home.timezone ??
-  HOME;
+  zoneOfPlace(actor.location) ?? getPlayer()?.home.timezone ?? 'America/New_York';
 
 const formats = new Map<string, Intl.DateTimeFormat>();
 /** Hour with fraction (0..24) and weekday (0 Sunday) on their wall. */

@@ -7,8 +7,10 @@ import { getHost } from '../../host/host';
 import { findMachine, isAddress, isLocal, roundTrip, resolveHost } from '../../host/network';
 import { agentOf, tooOpen } from './agent';
 import { configFor, fromHome, parseOption } from './config';
+import { noteLogin, noteRefusal, takesPasswords } from './logins';
 import { fingerprint, parsePublic, publicLine, readPrivate, typeName } from './keys';
 import { toBase64 } from '../text';
+import { passwordFits } from '../users';
 import type { SshConfig } from './config';
 import type { Machine } from '@/contracts/compute';
 import type { Host } from '../../host/host';
@@ -32,10 +34,15 @@ export interface Login {
   identities?: string[];
   /** -o Name=value, in order. */
   options?: string[];
+  /** What is run there, for the list of who does what. */
+  command?: string;
   /** -F */
   file?: string | true;
   verbose?: boolean;
 }
+
+/** How sshpass hands a password on. */
+export const SSHPASS = '__SSHPASS';
 
 const DEFAULT_KEYS = ['id_rsa', 'id_ecdsa', 'id_ed25519'].map((name) => `~/.ssh/${name}`);
 
@@ -154,10 +161,15 @@ async function checkHostKey(p: Proc, target: Target, address: string, machineId:
 }
 
 /** Keys come from the provider's console, or from authorized_keys edited on the machine itself. */
-export async function acceptsKey(remote: Host, line: string): Promise<boolean> {
-  if (remote.machineId && tryService('cloud')?.acceptsKey(remote.machineId, line)) return true;
+export async function acceptsKey(remote: Host, line: string, user = remote.user): Promise<boolean> {
+  const own = user === remote.user;
+  if (own && remote.machineId && tryService('cloud')?.acceptsKey(remote.machineId, line)) return true;
   const body = line.split(/\s+/)[1];
-  const file = await remote.fs.readText(`${remote.home}/.ssh/authorized_keys`).catch(() => '');
+  const file = await remote.fs
+    .readText(
+      `${own ? remote.home : (remote.accounts.user(user)?.home ?? '/nonexistent')}/.ssh/authorized_keys`
+    )
+    .catch(() => '');
   return file.split('\n').some((l) => !/^\s*#/.test(l) && l.split(/\s+/).includes(body));
 }
 
@@ -230,12 +242,21 @@ export async function connect(p: Proc, target: Target, login: Login = {}): Promi
   await checkHostKey(p, target, address, proxied ? host : machine.id);
   await p.sleep(trip * 2);
 
-  const agreed = proxied || target.user === remote.user || target.user === machine.ssh.user;
+  await remote.ready();
+  /** Who they are on that machine: the login of the provider, or an account somebody made there. */
+  const as =
+    proxied || target.user === machine.ssh.user
+      ? remote.user
+      : remote.accounts.user(target.user)?.shell.endsWith('sh')
+        ? target.user
+        : null;
+  let how = 'publickey for';
   let allowed = false;
   const offer = async (line: string, from: string): Promise<boolean> => {
     say(`Offering public key: ${from}`);
     await p.sleep(trip);
-    if (!agreed || !(await acceptsKey(remote, line))) return false;
+    if (!as || !(await acceptsKey(remote, line, as))) return false;
+    how = `publickey for : ${from.split(' ').slice(1, 3).join(' ')}`;
     say(`Server accepts key: ${from}`);
     return true;
   };
@@ -287,8 +308,32 @@ export async function connect(p: Proc, target: Target, login: Login = {}): Promi
     break;
   }
   await p.sleep(trip);
-  if (!allowed) throw fail(`${target.user}@${host}: Permission denied (publickey).`);
-  say(`Authenticated to ${host} ([${address}]:${port}) using "publickey".`);
+  const passwords =
+    !allowed &&
+    !/^no$/i.test(target.config.passwordauthentication?.[0] ?? '') &&
+    (await takesPasswords(remote, target.user));
+  // sshpass types it for whoever has no terminal to type it into.
+  for (let tries = 0; passwords && !allowed && tries < 3; tries++) {
+    const typed = p.env[SSHPASS];
+    if (typed !== undefined && tries) break;
+    const given = typed ?? (await p.ask(`${target.user}@${host}'s password: `, { secret: true }));
+    if (given === null) break;
+    await p.sleep(trip);
+    allowed = !!as && (await passwordFits(remote, as, given));
+    if (allowed) how = 'password for ';
+    else {
+      await p.sleep(1200);
+      await noteRefusal(p.host, remote, target.user, 'Failed password');
+      if (tries < 2 && typed === undefined) p.err('Permission denied, please try again.\n');
+    }
+  }
+  if (!allowed) {
+    if (!passwords)
+      await noteRefusal(p.host, remote, target.user, 'Connection closed by authenticating user');
+    throw fail(`${target.user}@${host}: Permission denied (publickey${passwords ? ',password' : ''}).`);
+  }
+  say(`Authenticated to ${host} ([${address}]:${port}) using "${how.split(' ')[0]}".`);
+  await noteLogin(p.host, remote, { user: as ?? remote.user, how, what: login.command ?? 'bash' });
   await remote.ready();
   return remote;
 }

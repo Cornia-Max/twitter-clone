@@ -25,10 +25,15 @@ import {
 import type { NewJob } from '../../../engine/jobs';
 
 const BUDGETS = [0, 1500, 3000, 6000, 12000, 25000];
-const QUESTIONS = [
+/** Where the job is decides whose papers matter. */
+const countryOf = (location: string): string =>
+  !location || /,\s*[A-Z]{2}$|united states|^usa?$/i.test(location.trim())
+    ? 'the United States'
+    : location.split(',').at(-1)!.trim();
+const questionsFor = (location: string): string[] => [
   'How many years of experience do you have in this field?',
   'What is the piece of work you are most proud of, and what was your part in it?',
-  'Are you legally authorized to work in the United States?',
+  `Are you legally authorized to work in ${countryOf(location)}?`,
   'When could you start?'
 ];
 
@@ -45,7 +50,8 @@ export function JobForm({ jobId, copyOf }: { jobId?: string; copyOf?: string }):
     title: old?.title ?? '',
     department: old?.department ?? 'Engineering',
     workplace: old?.workplace ?? 'Remote',
-    location: old?.location ?? company?.address?.split(',').slice(-2).join(',').trim() ?? '',
+    // Somebody who works from home can live anywhere in the country the company is registered in.
+    location: old?.location ?? 'United States',
     type: old?.type ?? 'Full-time',
     salaryMinCents: old?.salaryMinCents ?? 0,
     salaryMaxCents: old?.salaryMaxCents ?? 0,
@@ -64,7 +70,7 @@ export function JobForm({ jobId, copyOf }: { jobId?: string; copyOf?: string }):
   const [writing, setWriting] = useState(false);
   const [announce, setAnnounce] = useState(!jobId);
   const change = (patch: Partial<NewJob>): void => setForm((f) => ({ ...f, ...patch }));
-  const usual = form.title.trim().length > 2 ? goingRate(form.title, form.department) : 0;
+  const usual = form.title.trim().length > 2 ? goingRate(form.title, form.department, form.location) : 0;
 
   if (jobId && !old)
     return (
@@ -180,7 +186,13 @@ export function JobForm({ jobId, copyOf }: { jobId?: string; copyOf?: string }):
                   label='Workplace type'
                   required
                   value={form.workplace}
-                  onChange={({ target }) => change({ workplace: target.value as NewJob['workplace'] })}
+                  onChange={({ target }) => {
+                    const workplace = target.value as NewJob['workplace'];
+                    const office = company?.address?.split(',').slice(-2).join(',').trim() ?? '';
+                    const [home, away] =
+                      workplace === 'Remote' ? ['United States', office] : [office, 'United States'];
+                    change({ workplace, location: form.location === away ? home : form.location });
+                  }}
                 >
                   {(['On-site', 'Hybrid', 'Remote'] as const).map((w) => (
                     <option key={w}>{w}</option>
@@ -285,7 +297,8 @@ export function JobForm({ jobId, copyOf }: { jobId?: string; copyOf?: string }):
               ))}
             </ul>
             <div className='mt-3 flex flex-wrap gap-2'>
-              {QUESTIONS.filter((q) => !form.questions.includes(q))
+              {questionsFor(form.location)
+                .filter((q) => !form.questions.includes(q))
                 .slice(0, 3)
                 .map((q) => (
                   <Button

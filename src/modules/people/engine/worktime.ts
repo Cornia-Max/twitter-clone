@@ -167,6 +167,15 @@ export const isOfficeTime = (at: Ms, zone = homeZone()): boolean => {
 export const nextOfficeTime = (at: Ms, zone = homeZone()): Ms =>
   isOfficeTime(at, zone) ? at : afterHours(at, 0.02, zone) + MINUTE;
 
+/** Nobody writes in the middle of their night what can wait: the same moment, or the next morning where they live. */
+export function awakeAt(at: Ms, zone = homeZone()): Ms {
+  const hour = hourAt(at, zone);
+  if (hour >= 7 && hour < 23.5) return at;
+  const day = dayAt(at, zone);
+  const minutes = Math.floor((at / MINUTE) % 97);
+  return momentOf(hour >= 23.5 ? addDays(day, 1) : day, 7.25, zone) + minutes * MINUTE;
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 /** 'Apr 4', 'Apr 4, 2026', 'Fri, Apr 4' */

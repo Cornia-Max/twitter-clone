@@ -84,8 +84,7 @@ function Disabled({ account, onSwitch }: { account: SimAccount; onSwitch: () => 
           </p>
           <p className={QUIET}>
             Disabled on {new Date(since).toLocaleDateString('en-US', { dateStyle: 'long' })}. While it is
-            disabled you can&rsquo;t sign in or use Google services with it, and mail sent to it is not
-            delivered.
+            disabled you can&rsquo;t sign in or use Google services with it.
           </p>
           {waiting && (
             <p className='rounded-lg bg-[#d3e3fd] p-4 text-[#041e49] dark:bg-[#0842a0] dark:text-[#d3e3fd]'>
@@ -215,8 +214,12 @@ export default function GooglePages({
     <MyAccount
       key={account.id}
       account={account}
-      path={path}
-      navigate={navigate}
+      path={host === 'one.google.com' ? '/storage' : path}
+      navigate={
+        host === 'one.google.com'
+          ? (to) => openUrl(`https://myaccount.google.com${to}`, { newTab: false })
+          : navigate
+      }
       back={back}
       surface={surface}
     />

@@ -5,7 +5,7 @@ import { createSlice } from '@/kernel/slice';
 import { bytes } from '@/ui/format';
 import { Media } from '@/ui/media';
 import { has } from '../../engine/chat/rules';
-import { say, startChat, stop } from '../../engine/chat/send';
+import { say, startChat, stopByHand } from '../../engine/chat/send';
 import { live } from '../../engine/chat/store';
 import { useApp } from './app';
 import { useDictation } from './dictation';
@@ -93,7 +93,7 @@ export function useDraft({
     busy,
     ready,
     send,
-    stop: () => chat && stop(chat.id),
+    stop: () => chat && stopByHand(chat.id),
     dropping,
     dropArea: {
       onDragOver: (event) => {

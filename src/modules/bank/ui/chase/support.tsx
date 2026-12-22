@@ -65,13 +65,15 @@ export function Support(): React.JSX.Element {
 function Composer({
   onSend,
   busy,
-  placeholder
+  placeholder,
+  draft = ''
 }: {
   onSend: (text: string) => void;
   busy?: boolean;
   placeholder: string;
+  draft?: string;
 }): React.JSX.Element {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(draft);
   const send = (): void => {
     if (!text.trim() || busy) return;
     onSend(text.trim());
@@ -112,7 +114,9 @@ function Composer({
   );
 }
 
+/** `?about=` is what somebody starts to write who comes from a charge or a card. */
 export function Chat(): React.JSX.Element {
+  const { path } = useNav();
   const messages = bank.use((s) => s.chat);
   const [state, setState] = useState<'idle' | 'busy' | 'away'>('idle');
   const end = useRef<HTMLDivElement>(null);
@@ -129,6 +133,7 @@ export function Chat(): React.JSX.Element {
       footer={
         <Composer
           placeholder='Type a message'
+          draft={new URLSearchParams(path.split('?')[1]).get('about') ?? ''}
           busy={state === 'busy'}
           onSend={(text) => void run(chat(text))}
         />

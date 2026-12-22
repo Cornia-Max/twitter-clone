@@ -104,6 +104,7 @@ describe('remotes', () => {
       repo: (name) =>
         name === 'ada/tool' ? { fullName: name, volume, defaultBranch: 'main', private: false } : null,
       mine: () => [],
+      filesAt: () => Promise.resolve(new Map()),
       pushed
     };
     provide('github', github);

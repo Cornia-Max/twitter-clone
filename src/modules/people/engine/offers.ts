@@ -161,7 +161,7 @@ export function makeOffer(candidateId: Id, terms: OfferTerms): { ok: true } | { 
     weight: 0.3,
     mine: true
   });
-  const usual = goingRate(job.title, job.department);
+  const usual = goingRate(job.title, job.department, getActor(c.actorId)?.location);
   send(
     c.actorId,
     `${terms.note.trim() || `We would like you to join ${company.name}.`}\n\nThe offer letter is in your DocuSign: ${job.title}, ${usd(terms.salaryCents)} a year${terms.equityBps ? `, ${(terms.equityBps / 100).toFixed(2)}% equity` : ''}, starting ${dayOf(startsAt)}.`,

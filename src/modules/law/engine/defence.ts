@@ -2,7 +2,8 @@ import { clock, HOUR, MINUTE } from '@/kernel/clock';
 import { clamp, hash, rng } from '@/kernel/rng';
 import { criminalLaw } from '@/world/criminal-law';
 import { rememberActor } from '@/world/actors';
-import { persona } from '@/world/personas';
+import { localName } from '@/world/local-names';
+import { fullName } from '@/world/personas';
 import { getPlayer, playerName } from '@/world/player';
 import { actorBase, homeOf, lawyerActor } from './cast';
 import { LEVEL, proposeEngagement, quality, signEngagement, work } from './counsel';
@@ -114,7 +115,7 @@ function lawyerAt(seat: Seat): Lawyer {
   const known = law.get().lawyers[id];
   if (known) return known;
   const r = rng(seed);
-  const { name } = persona(seed);
+  const name = localName(seed, home.countryCode)?.name ?? fullName(seed);
   const { aid } = criminalLaw(home.countryCode);
   const free = seat.key === 'duty';
   const last = name.split(' ').at(-1) ?? name;

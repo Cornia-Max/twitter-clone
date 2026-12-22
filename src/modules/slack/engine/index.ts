@@ -7,19 +7,29 @@ import { startHandsRoom } from './hands';
 import { startHuddles } from './huddle';
 import { userOf } from './people';
 import { startPlans } from './plan';
-import { startPlayer } from './player';
-import { startSetup, sync } from './setup';
+import { send, startPlayer } from './player';
+import { dmWith, startSetup, sync } from './setup';
 import { lookAround, startTalk } from './talk';
-import { open, slack, wsOf } from './state';
+import { editWs, open, pathOf, slack, wsOf } from './state';
 import type { ModuleDef } from '@/contracts/module';
 import type { Unsubscribe } from '@/contracts/common';
 
 export function startSlack(): Unsubscribe[] {
   provide('slack', {
     has: (id) => wsOf(id)?.stage === 'ready' && open(id),
-    path: (id) => {
+    path: (id, actorId) => {
       const ws = wsOf(id);
-      return ws ? `/client/${ws.key}` : '/';
+      if (!ws) return '/';
+      return actorId && ws.stage === 'ready' && userOf(ws, actorId).active
+        ? pathOf(dmWith(ws, actorId))
+        : `/client/${ws.key}`;
+    },
+    write: ({ companyId, actorId, text }) => {
+      const ws = wsOf(companyId);
+      if (ws?.stage !== 'ready' || !open(companyId) || !userOf(ws, actorId).active) return false;
+      // Whoever wrote from the console is in the middle of a talk and is not welcomed at the door.
+      editWs(ws.id, (w) => void (w.entered = true));
+      return !!send(dmWith(ws, actorId).id, { text });
     },
     dm: ({ companyId, actorId, text, at }) => {
       const ws = wsOf(companyId);

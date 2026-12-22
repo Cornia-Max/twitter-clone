@@ -53,7 +53,11 @@ const nameserversFor = (name: string): string[] =>
 export const ownDomain = (name: string): DomainRecord | undefined =>
   Object.values(web.get().domains).find((d) => d.name === name && stageAt(d, clock.now()) !== 'released');
 
+/** The registrar takes the nameservers of an expired domain for its own page. */
+export const isExpired = (domain: DomainRecord, at: Ms): boolean => stageAt(domain, at) !== 'active';
+
 const pointsHere = (site: Site, domain: DomainRecord, at: Ms): boolean => {
+  if (isExpired(domain, at)) return false;
   const live = nameserversAt(domain, at);
   return site.nameservers.every((ns) => live.includes(ns));
 };
@@ -217,7 +221,8 @@ export function settleZones(at: Ms): void {
     }
     const here = pointsHere(site, domain, at);
     // The registry's switch happened at a known moment, also when nobody was looking.
-    const since = Math.max(site.addedAt, Math.min(at, domain.nameserversLiveAt ?? at));
+    const changed = isExpired(domain, at) ? domain.expiresAt : domain.nameserversLiveAt;
+    const since = Math.max(site.addedAt, Math.min(at, changed ?? at));
     if (here && (site.status === 'pending' || site.status === 'moved')) activate(site.id, since);
     if (!here && site.status === 'active') leave(site, domain, since);
   }
@@ -321,7 +326,11 @@ export function removeRecords(siteId: Id, ids: Id[]): void {
 
 /* --------------------------------------------------- settings, plan ------------------------------------------------ */
 
-export function changeSite(siteId: Id, patch: Partial<Pick<Site, 'ssl' | 'starred'>>, note?: string): void {
+export function changeSite(
+  siteId: Id,
+  patch: Partial<Pick<Site, 'ssl' | 'starred' | 'alwaysHttps' | 'underAttack' | 'rateLimit'>>,
+  note?: string
+): void {
   const site = cloudflare.get().sites[siteId];
   if (!site) return;
   cloudflare.set((s) => void Object.assign(s.sites[siteId], patch));

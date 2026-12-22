@@ -7,8 +7,6 @@ import { tryService } from '@/kernel/services';
 import { actorCard, getActor, noteAbout } from '@/world/actors';
 import {
   claimBreach,
-  closeClaim,
-  closeOwed,
   demandPerformance,
   dueToPlayer,
   getAgreement,
@@ -282,30 +280,6 @@ export function startClaims(): Unsubscribe[] {
       } catch (error) {
         if (error instanceof BrainError) return { retryIn: 20 * MINUTE };
         throw error;
-      }
-    }),
-    // What a court decided. The money is moved by the `law` module.
-    bus.on('case.changed', ({ case: file, event }) => {
-      const agreement = event === 'closed' && file.agreementId ? getAgreement(file.agreementId) : undefined;
-      const { outcome, playerIs } = file;
-      if (!agreement || !outcome) return;
-      const note = `Court: ${outcome.result}${outcome.amountCents ? `, ${usd(outcome.amountCents)}` : ''}`;
-      if (playerIs === 'plaintiff') {
-        const won = outcome.result === 'won' || outcome.result === 'default';
-        closeOwed(
-          agreement.id,
-          outcome.result === 'settled' ? 'settled' : won ? 'levied' : 'dismissed',
-          note,
-          outcome.at
-        );
-      } else {
-        const lost = outcome.result === 'lost' || outcome.result === 'default';
-        closeClaim(
-          agreement.id,
-          outcome.result === 'settled' ? 'settled' : lost ? 'levied' : 'dismissed',
-          note,
-          outcome.at
-        );
       }
     })
   ];

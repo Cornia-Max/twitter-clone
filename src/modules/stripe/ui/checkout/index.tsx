@@ -24,7 +24,7 @@ function Notice({
   children: ReactNode;
 }): React.JSX.Element {
   return (
-    <div className='light grid h-full place-items-center overflow-y-auto bg-white p-6 font-sans text-[#1a1a1a]'>
+    <div className='light grid h-full place-items-center overflow-y-auto bg-white p-6 font-roboto text-[#1a1a1a]'>
       <div className='flex max-w-[420px] flex-col items-center text-center'>
         {icon}
         <h1 className='mt-5 text-[24px] leading-8 font-bold'>{title}</h1>

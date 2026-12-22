@@ -161,6 +161,13 @@ export interface Customer extends Mode {
   actorId?: Id;
   isPlayer?: boolean;
   note?: string;
+  /** Which person of this world it is. */
+  seed?: string;
+  /** Where they came from: 'news.ycombinator.com'. */
+  via?: string;
+  /** When they next give some thought to what they pay for, and when they did last. */
+  thinksAt?: Ms;
+  thoughtAt?: Ms;
 }
 
 export interface CardFacts {
@@ -309,7 +316,9 @@ export interface SubscriptionRow extends Mode {
   couponId?: Id;
   discountUntil?: Ms;
   metadata: Record<string, string>;
-  /** Renewals of these arrive through `collect`, decided where the customer uses the product. */
+  /** What they typed when they canceled. */
+  cancelComment?: string;
+  /** The site it was sold on, in worlds that counted renewals there. */
   external?: string;
 }
 
@@ -397,6 +406,8 @@ export interface Endpoint extends Mode {
   description?: string;
   createdAt: Ms;
   apiVersion: string;
+  /** Live events have not got through since then. */
+  failing?: { since: Ms; count: number; warned?: boolean };
 }
 
 export interface StripeEvent extends Mode {

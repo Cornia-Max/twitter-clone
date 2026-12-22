@@ -132,6 +132,8 @@ export interface ConverseRequest {
   theirJob?: boolean;
   /** For matters that run over several letters: they weigh where it stands before they decide. Nobody gets to read it. */
   weigh?: boolean;
+  /** When an answer decided on after `delayMs` is really on its way: offices close, people sleep. What they do waits for it. */
+  leaves?: (delayMs: Ms) => Ms;
   /**
    * Where this is said, when a room is open for it (`src/world/hands/rooms.ts`). Whoever agrees to something can then really
    * do it at their computer and comes back here with what came out.

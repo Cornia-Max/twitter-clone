@@ -1,8 +1,9 @@
 import { bus } from '@/kernel/bus';
-import { clock, DAY, MINUTE } from '@/kernel/clock';
-import { chaos } from '@/kernel/rng';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { chaos, rng } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { rememberActor } from '@/world/actors';
+import { inHomeTime } from '@/world/brief';
 import { money } from '@/world/money';
 import { hurried } from '@/world/pace';
 import { persona } from '@/world/personas';
@@ -12,11 +13,11 @@ import { emptyOut } from './deeds';
 import { begin } from './incidents';
 import { addressOf, strayCode } from './signals';
 import { threats } from './state';
-import type { TranscriptLine } from '@/contracts/actors';
 import type { Id, Unsubscribe } from '@/contracts/common';
+import type { MachineHears } from '@/world/ringing';
 
-/* Somebody rings and says they are the bank. They have a name, a number and a story, and they need one thing that only
-   the player can give them. What it costs depends on whether the player says it. */
+/* A machine rings and says it is the bank. It has a name, a number and a story, and it needs one thing that only the
+   player can give it. What it costs depends on whether they do. */
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -28,38 +29,130 @@ const KIND = 'threats.bank';
 const PAUSE = 9 * DAY;
 
 const DIGITS = 'zero one two three four five six seven eight nine'.split(' ');
-/** The digits in what the player said, also when they said them as words. */
-export const digitsSaid = (lines: TranscriptLine[]): string =>
-  lines
-    .filter(({ from }) => from === 'player')
-    .map(({ text }) =>
-      text
-        .toLowerCase()
-        .replace(/\boh\b/g, 'zero')
-        .replace(/[a-z]+/g, (word) => (DIGITS.includes(word) ? String(DIGITS.indexOf(word)) : ' '))
-        .replace(/\D/g, '')
-    )
-    .join(' ');
+/** The digits in what was said, also when they were said as words. */
+export const digitsIn = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/\boh\b/g, 'zero')
+    .replace(/[a-z]+/g, (word) => (DIGITS.includes(word) ? String(DIGITS.indexOf(word)) : ' '))
+    .replace(/\D/g, '');
 
-const codeOf = (actorId: Id): string | undefined => threats.get().codes?.[actorId];
+/** The payment that never was: another one for every call. */
+function payment(ref: Id): { sum: string; where: string; when: string } {
+  const r = rng(`invented:${ref}`);
+  return {
+    sum: `${r.int(3, 19) * 100 + r.int(11, 98)} dollars and ${r.int(11, 98)} cents`,
+    where: r.pick([
+      'an electronics store in Tukwila, Washington',
+      'a jewelry store in Henderson, Nevada',
+      'a tire shop in El Paso, Texas',
+      'an online shop for gift cards',
+      'a furniture outlet in Dayton, Ohio',
+      'a phone store in Hialeah, Florida'
+    ]),
+    when: inHomeTime((threats.get().rangAt || clock.now()) - r.int(6, 50) * MINUTE, {
+      hour: 'numeric',
+      minute: '2-digit'
+    })
+  };
+}
+
+const ASK_CODE =
+  'Please enter the six digit code we have just sent to this phone, using your keypad, or say it slowly.';
+
+/** What the machine says next. It knows only its own few words, and that is one of the ways to tell. */
+export function machineSays(
+  heard: 'start' | 'silence' | MachineHears,
+  {
+    code,
+    wrong,
+    ref
+  }: { /** The bank has sent one. */ code?: string; /** So often a wrong one came. */ wrong: number; ref: Id }
+): { says: string[]; over?: boolean; does?: 'send' | 'use' | 'miss' } {
+  const { sum, where, when } = payment(ref);
+  const story = [
+    `This is an automated call from the fraud prevention department of your bank, for ${playerName()}.`,
+    `At ${when} a payment of ${sum} was attempted at ${where}. If you made this payment, press 1. If you did not make this payment, press 2.`
+  ];
+  if (heard === 'start') return { says: story };
+  if (heard === 'silence')
+    return { says: code ? [`We did not receive your code. ${ASK_CODE}`] : story.slice(1) };
+  const { said } = heard;
+  const digits = digitsIn(said);
+  if (code) {
+    if (digits.includes(code))
+      return {
+        does: 'use',
+        over: true,
+        says: [
+          'Thank you. Your identity has been confirmed and the payment will be blocked.',
+          'For your protection, please do not sign in to your account for the next twenty four hours. Goodbye.'
+        ]
+      };
+    if (digits.length >= 4)
+      return wrong >= 2
+        ? { over: true, says: ['We were unable to verify your identity. Goodbye.'] }
+        : { does: 'miss', says: [`The code you have entered is not valid. ${ASK_CODE}`] };
+    return { says: [`Sorry, I did not understand. ${ASK_CODE}`] };
+  }
+  const no = digits === '2' || /\b(no|not|never|didn'?t|wasn'?t|stop|block)\b/i.test(said);
+  const yes = digits === '1' || /\b(yes|yeah|yep|correct|i did|that was me)\b/i.test(said);
+  if (no)
+    return {
+      does: 'send',
+      says: [
+        `Thank you. To block this payment we have to verify that you are the account holder. ${ASK_CODE}`
+      ]
+    };
+  if (yes) return { over: true, says: ['Thank you. No further action is required. Goodbye.'] };
+  return { says: ['Sorry, I did not understand.', ...story.slice(1)] };
+}
+
+const misses = new Map<Id, number>();
+
+function play(ref: Id, heard: 'start' | 'silence' | MachineHears): { says: string[]; over?: boolean } {
+  const code = threats.get().codes?.[ref];
+  const { says, over, does } = machineSays(heard, { code, wrong: misses.get(ref) ?? 0, ref });
+  if (does === 'send') {
+    const sent = strayCode('chase', clock.now());
+    threats.set((s) => void (s.codes = { ...s.codes, [ref]: sent }));
+  } else if (does === 'miss') misses.set(ref, (misses.get(ref) ?? 0) + 1);
+  else if (does === 'use') takeOver(ref);
+  return { says, over };
+}
+
+function takeOver(ref: Id): void {
+  const at = clock.now();
+  threats.set((s) => void delete s.codes?.[ref]);
+  const incident = begin({
+    kind: 'fraud',
+    actorId: ref,
+    ref: 'chase',
+    target: 'the Chase account',
+    at,
+    lastsMs: MINUTE,
+    hold: { service: 'chase' },
+    trace: `Signed in from ${addressOf(ref)} with a code that was given away on the phone.`
+  });
+  emptyOut(incident, at);
+}
+
+const hasBank = (): boolean =>
+  Object.values(money.get().accounts).some((a) => a.institution === 'chase' && a.balanceCents > 20_000);
 
 function ring(): void {
-  if (!Object.values(money.get().accounts).some((a) => a.institution === 'chase' && a.balanceCents > 20_000))
-    return;
+  if (!hasBank()) return;
   threats.set((s) => void (s.rangAt = clock.now()));
   const crook = rememberActor({
     ...persona(`bank-caller:${Math.floor(clock.now() / PAUSE)}`),
-    occupation: 'rings people all day and lives off those who believe them',
-    voice: 'smooth, calm, call-center English, a little too fast when somebody hesitates'
+    occupation: 'lets a machine ring thousands of numbers a day and lives off those who believe it'
   });
   ringPlayer({
     actorId: crook.id,
     number: `1-888-555-01${String(chaos.int(10, 99))}`,
     spam: true,
-    as: undefined,
-    why: `They are not from any bank. They say they are "Chase fraud prevention" under a made-up first name, with an alert they invented (a payment the player never made, in a city far away), and want the player to read out the code the bank texts, so that they can move money. They know only the name ${playerName()}, this number and that the account is with Chase; asked for more they bluff badly. They never admit what they are. Somebody who doubts, asks for the last digits of the account or wants to ring back gets hurried or threatened with a locked account, and when it is clear that nothing will come of it they just hang up.`,
+    why: 'A machine that says it is the bank and wants a code.',
     at: clock.now() + 5000,
-    urgent: false,
     matter: { kind: KIND, ref: crook.id }
   });
 }
@@ -68,52 +161,15 @@ export function startVishing(): Unsubscribe[] {
   return [
     callKind(KIND, {
       quiet: true,
-      facts: (ref) =>
-        codeOf(ref)
-          ? 'The bank has texted the player a code just now. They cannot see it: the player would have to read it out.'
-          : 'They have typed the name of the player into the sign-in page of the bank and can have a code sent to the player.',
-      abilities: (ref, lines) => [
-        {
-          id: 'have_code_sent',
-          what: 'make the real bank text the player a code, once the story is told and the player listens.',
-          allow: () => (codeOf(ref) ? 'a code was sent already' : true),
-          run: () => {
-            const code = strayCode('chase', clock.now());
-            threats.set((s) => void (s.codes = { ...s.codes, [ref]: code }));
-            return 'The bank has texted the player a code.';
-          }
-        },
-        {
-          id: 'use_code',
-          what: 'sign in with the code the player has just read out and send money from the account. Only when the player really said the six digits.',
-          allow: () => {
-            const code = codeOf(ref);
-            if (!code) return 'no code was sent yet';
-            return digitsSaid(lines).replace(/ /g, '').includes(code)
-              ? true
-              : 'the player has not said the right code';
-          },
-          run: () => {
-            const at = clock.now();
-            threats.set((s) => void delete s.codes?.[ref]);
-            const incident = begin({
-              kind: 'fraud',
-              actorId: ref,
-              ref: 'chase',
-              target: 'the Chase account',
-              at,
-              lastsMs: MINUTE,
-              hold: { service: 'chase' },
-              trace: `Signed in from ${addressOf(ref)} with a code that was read out on the phone.`
-            });
-            emptyOut(incident, at);
-            return 'They are in the account and have sent themselves money. Now they want to end the call politely before the player notices.';
-          }
-        }
-      ]
+      recording: play,
+      over: (ref) => {
+        misses.delete(ref);
+        // A code that was not given away is worth nothing afterwards.
+        threats.set((s) => void delete s.codes?.[ref]);
+      }
     }),
     onTask('threats.ring', (_, task) => {
-      if (clock.now() - task.at < DAY / 4) ring();
+      if (clock.now() - task.at < 6 * HOUR) ring();
     }),
     bus.on('money.txn', (txn) => {
       // Lists of people who move large sums are sold, too.

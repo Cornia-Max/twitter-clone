@@ -1,9 +1,11 @@
 import { createContext, use, useId } from 'react';
 import cn from 'clsx';
 import { ArrowLeft, X } from 'lucide-react';
+import { isInstalled, openApp, openUrl } from '@/os/api';
 import { Dialog } from '@/ui/dialog';
 import { Spinner } from '@/ui/spinner';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react';
+import type { Agreement } from '@/contracts/agreements';
 import type { Ms } from '@/contracts/common';
 import type { Firm } from '../engine/state';
 
@@ -52,7 +54,9 @@ export function Button({
         'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[5px] px-3 text-[13px] font-medium whitespace-nowrap',
         'transition-colors disabled:cursor-default disabled:opacity-45 @max-[40rem]/console:h-9',
         RING,
-        look === 'main' && 'bg-[var(--ac)] text-[var(--ac-on)] enabled:hover:brightness-110',
+        look === 'main' &&
+          // The hairline shows where the button is when the company's own colour is as dark as the page.
+          'border border-transparent bg-[var(--ac)] text-[var(--ac-on)] enabled:hover:brightness-110 dark:border-white/20',
         look === 'plain' &&
           'border border-[#cfd3d9] bg-white enabled:hover:bg-[#f4f5f7] dark:border-[#3a3e46] dark:bg-[#202227] dark:enabled:hover:bg-[#292c32]',
         look === 'danger' &&
@@ -415,3 +419,10 @@ export const problemText = (error: unknown): string => {
         ? 'Nobody wanted to answer that.'
         : 'No answer came through. Try again.';
 };
+
+/** Like the link in the mail: the app when it is there, otherwise the website. */
+export function openPapers({ id, status }: Pick<Agreement, 'id' | 'status'>): void {
+  const path = `/${status === 'offered' ? 'sign' : 'agreements'}/${id}`;
+  if (isInstalled('docusign')) openApp('docusign', path);
+  else openUrl(`https://account.docusign.com${path}`);
+}

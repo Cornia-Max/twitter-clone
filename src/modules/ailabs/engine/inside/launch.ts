@@ -3,7 +3,7 @@ import { brain, BrainError } from '@/brain';
 import { oneLine, quoted } from '@/brain/quote';
 import { clock, DAY, HOUR, SECOND } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
-import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
+import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { notify } from '@/world/comms';
 import { record } from '@/world/journal';
@@ -181,7 +181,8 @@ async function wordsFor(
   try {
     const words = await brain.json({
       task: 'ailabs.inside.words',
-      lane: 'react',
+      // The day has come and everybody looks at the site: this does not wait behind what goes on in the background.
+      lane: 'live',
       system: WORDS,
       prompt: `<lab>${lab}</lab>\n<name>${oneLine(launch.name)}</name>\n<who_gets_it>${who}</who_gets_it>\n<price>${priceTag(launch)}</price>\n<context>${launch.contextLength.toLocaleString('en-US')} tokens</context>\n${launch.openWeights ? '<weights>open for everybody to download</weights>\n' : ''}${launch.replaces ? `<takes_the_place_of>${oneLine(modelById(launch.replaces)?.name ?? '')}</takes_the_place_of>\n` : ''}<notes_about_it>${oneLine(internal.purpose)} ${oneLine(internal.better)} ${oneLine(internal.odd)}</notes_about_it>\n<stress>\n    ${quoted(launch.stress || 'nothing in particular')}\n</stress>`,
       schema: Words,
@@ -309,7 +310,17 @@ export function tellReady(labId: Id, seed: string): void {
   });
 }
 
-export const startLaunches = (): Unsubscribe =>
-  onTask('ailabs.launch', async ({ id }, task) => {
-    await letOut(id, Math.max(task.at, internalById(id)?.launch?.at ?? 0));
+export function startLaunches(): Unsubscribe {
+  // One that was cut off too often, as when the phone was put away each time, still has its day.
+  for (const { id, state, launch } of Object.values(inside.get().models))
+    if (
+      state === 'planned' &&
+      launch &&
+      !pendingTasks('ailabs.launch').some(({ payload }) => payload.id === id)
+    )
+      schedule('ailabs.launch', { id }, { at: Math.max(launch.at, clock.now() + SECOND), key: keyOf(id) });
+  return onTask('ailabs.launch', async ({ id }, task) => {
+    // On its day, however late somebody gets round to it.
+    await letOut(id, internalById(id)?.launch?.at ?? task.at);
   });
+}

@@ -1,15 +1,25 @@
 import { bus } from '@/kernel/bus';
 import { clock, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
+import { schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
-import { createAccount, liftRestriction, restrictAccount } from '@/world/accounts';
+import { actors, findActor } from '@/world/actors';
+import { createAccount, liftRestriction, restrictAccount, switchAccount } from '@/world/accounts';
 import { cancelSubscription, money, subscribe } from '@/world/money';
 import { setMethodOnFile } from '@/world/methods';
-import { gmail, GOOGLE, googleAccounts, planOf, WORKSPACE_PLANS } from './state';
-import { APPEALS } from './correspondence';
+import {
+  APPEALS,
+  currentGoogle,
+  gmail,
+  GOOGLE,
+  googleAccounts,
+  planOf,
+  seatsOf,
+  WORKSPACE_PLANS
+} from './state';
 import { accountAt, receive } from './receive';
 import type { PaySource } from '@/contracts/money';
-import type { Id, Unsubscribe } from '@/contracts/common';
+import type { Cents, Id, Unsubscribe } from '@/contracts/common';
 import type { Workspace, WorkspacePlan } from './types';
 
 const TRIAL = 14 * DAY;
@@ -22,6 +32,20 @@ export const mxPointsToGoogle = (domain: string): boolean =>
   (tryService('web')?.dig(domain, 'MX') ?? []).some(({ value }) =>
     /(^|[\s.])google(mail)?\.com\.?$/i.test(value.trim())
   );
+
+/** Where the records of the domain are edited. */
+export function dnsPage(domain: string): { registrar: string; url: string } | undefined {
+  const registrar = tryService('web')
+    ?.domains()
+    .find(({ name }) => name === domain)?.registrar;
+  if (registrar && /namecheap/i.test(registrar))
+    return {
+      registrar: 'Namecheap',
+      url: `https://ap.www.namecheap.com/Domains/DomainControlPanel/${domain}/advancedns`
+    };
+  if (registrar && /cloudflare/i.test(registrar))
+    return { registrar: 'Cloudflare', url: 'https://dash.cloudflare.com/' };
+}
 
 /** Domains of the player that have no Workspace yet. */
 export const eligibleDomains = (): string[] =>
@@ -39,7 +63,8 @@ export function companyUserProblem(username: string, domain: string): string | n
   if (!/^[a-z0-9._'-]{1,64}$/.test(name) || /^\.|\.$|\.\./.test(name))
     return "Usernames can contain letters (a-z), numbers (0-9), dashes (-), underscores (_), apostrophes ('), and periods (.).";
   if (/^(abuse|postmaster)$/.test(name)) return 'This username is reserved. Try another.';
-  if (accountAt(`${name}@${domain}`)) return 'This username is taken. Try another.';
+  const address = `${name}@${domain}`;
+  if (accountAt(address) || findActor('email', address)) return 'This username is taken. Try another.';
   return null;
 }
 
@@ -71,6 +96,7 @@ export async function startWorkspace(input: {
   if (!paid.ok) return { ok: false, error: paid.message };
   setMethodOnFile('google', input.source);
   const email = `${input.username.trim().toLowerCase()}@${domain}`;
+  const before = currentGoogle();
   const account = await createAccount({
     service: GOOGLE,
     displayName: `${input.firstName} ${input.lastName}`.trim(),
@@ -94,6 +120,8 @@ export async function startWorkspace(input: {
     createdAt: clock.now()
   };
   gmail.set((s) => void (s.workspaces[id] = workspace));
+  // The phone stays with the account it had; the new mailbox cannot be opened before the domain points to it.
+  if (before) switchAccount(before.id);
   if (mxPointsToGoogle(domain)) activateGmail(id);
   return { ok: true, workspace };
 }
@@ -122,15 +150,22 @@ export function cancelWorkspace(id: Id): void {
   const workspace = gmail.get().workspaces[id];
   if (workspace) cancelSubscription(workspace.subscriptionId);
 }
+
+const planName = (workspace: Workspace): string => {
+  const seats = seatsOf(workspace);
+  return `${planOf(workspace).name}, ${seats} ${seats === 1 ? 'user' : 'users'} (${workspace.domain})`;
+};
+export const monthlyCents = (workspace: Workspace): Cents =>
+  planOf(workspace).monthlyCents * seatsOf(workspace);
+
 /** Paying again after the plan ran out opens the account with the same mailbox. */
 export function renewWorkspace(id: Id, source: PaySource): { ok: true } | { ok: false; error: string } {
   const workspace = gmail.get().workspaces[id];
   if (!workspace) return { ok: false, error: 'This subscription no longer exists.' };
-  const plan = planOf(workspace);
   const paid = subscribe({
     merchant: 'Google Workspace',
-    plan: `${plan.name}, 1 user (${workspace.domain})`,
-    amountCents: plan.monthlyCents,
+    plan: planName(workspace),
+    amountCents: monthlyCents(workspace),
     interval: 'month',
     source,
     category: 'software',
@@ -138,9 +173,81 @@ export function renewWorkspace(id: Id, source: PaySource): { ok: true } | { ok: 
   });
   if (!paid.ok) return { ok: false, error: paid.message };
   gmail.set((s) => void (s.workspaces[id].subscriptionId = paid.subscription.id));
+  setMethodOnFile('google', source);
   liftRestriction(workspace.accountId);
   return { ok: true };
 }
+
+/** Another card or account pays from now on. What is overdue is tried again at once. */
+export function payWorkspaceWith(id: Id, source: PaySource): void {
+  const workspace = gmail.get().workspaces[id];
+  const subscription = workspace && subscriptionOf(workspace);
+  if (!subscription) return;
+  money.set((s) => void (s.subscriptions[subscription.id].source = source));
+  setMethodOnFile('google', source);
+  if (subscription.status === 'past_due')
+    schedule('money.renew', { subscriptionId: subscription.id }, { in: 0, key: `renew:${subscription.id}` });
+}
+
+/** The next bill follows the plan and the number of users. */
+function updateBill(id: Id): void {
+  const workspace = gmail.get().workspaces[id];
+  money.set((s) => {
+    const subscription = s.subscriptions[workspace.subscriptionId];
+    if (!subscription) return;
+    subscription.amountCents = monthlyCents(workspace);
+    subscription.plan = planName(workspace);
+  });
+}
+export function changePlan(id: Id, plan: WorkspacePlan['id']): void {
+  gmail.set((s) => void (s.workspaces[id].plan = plan));
+  updateBill(id);
+}
+
+/** A mailbox for somebody who works for the player. */
+export function addUser(id: Id, actorId: Id, username: string): string | null {
+  const { domain } = gmail.get().workspaces[id];
+  const problem = companyUserProblem(username, domain);
+  if (problem) return problem;
+  const email = `${username.trim().toLowerCase()}@${domain}`;
+  actors.set((s) => {
+    const actor = s.byId[actorId];
+    if (actor) actor.handles.email = email;
+  });
+  gmail.set((s) => {
+    const workspace = s.workspaces[id];
+    workspace.staff = [...(workspace.staff ?? []).filter((other) => other !== actorId), actorId];
+  });
+  updateBill(id);
+  return null;
+}
+export function removeUser(id: Id, actorId: Id): void {
+  const { domain } = gmail.get().workspaces[id];
+  actors.set((s) => {
+    const { handles } = s.byId[actorId] ?? {};
+    if (handles?.email?.endsWith(`@${domain}`)) delete handles.email;
+  });
+  gmail.set((s) => {
+    s.workspaces[id].staff = s.workspaces[id].staff?.filter((other) => other !== actorId);
+  });
+  updateBill(id);
+}
+
+export function addAlias(id: Id, username: string): string | null {
+  const { domain, aliases = [] } = gmail.get().workspaces[id];
+  const problem = companyUserProblem(username, domain);
+  if (problem) return problem;
+  if (aliases.length >= 30) return 'A user can have at most 30 alternate email addresses.';
+  gmail.set((s) => {
+    s.workspaces[id].aliases = [...aliases, `${username.trim().toLowerCase()}@${domain}`];
+  });
+  return null;
+}
+export const removeAlias = (id: Id, email: string): void =>
+  gmail.set((s) => {
+    s.workspaces[id].aliases = s.workspaces[id].aliases?.filter((other) => other !== email);
+  });
+
 export const subscriptionOf = (workspace: Workspace) => money.get().subscriptions[workspace.subscriptionId];
 
 export const startWorkspaces = (): Unsubscribe =>

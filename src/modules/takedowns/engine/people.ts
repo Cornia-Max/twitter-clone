@@ -19,7 +19,8 @@ import { playerName, simulatedPhoneNumber } from '@/world/player';
 import { pageAt, publishPage } from '@/world/sites';
 import { lookAround } from './evidence';
 import { courtAction, counter, partyOf, submit, withdraw, write } from './flow';
-import { houseOf, locate, platformBy, redraw, published } from './houses';
+import { findPublished, platformOf, publishedByPlayer } from '@/world/published';
+import { houseOf, redraw } from './houses';
 import { comparison } from './judge';
 import { counterText, noticeText, standing } from './papers';
 import { addCase, allCases, caseById, isOver, move, openCaseOn, takedowns } from './state';
@@ -57,7 +58,7 @@ export const mayAct = (actor: Actor | undefined): actor is Actor =>
   !!actor && actor.simulatable && !(actor.real && actor.kind === 'public_figure') && !controls(actor.id);
 
 /** Runs a call and tells apart "later" from "never". */
-async function ask<T>(call: () => Promise<T>, late: Ms): Promise<T | { retryIn: Ms } | null> {
+export async function ask<T>(call: () => Promise<T>, late: Ms): Promise<T | { retryIn: Ms } | null> {
   if (!brainAvailable('ambient')) return late < 7 * DAY ? { retryIn: 3 * HOUR } : null;
   try {
     return await call();
@@ -68,7 +69,7 @@ async function ask<T>(call: () => Promise<T>, late: Ms): Promise<T | { retryIn: 
       : { retryIn: HOUR };
   }
 }
-const isRetry = (value: object | null): value is { retryIn: Ms } => !!value && 'retryIn' in value;
+export const isRetry = (value: object | null): value is { retryIn: Ms } => !!value && 'retryIn' in value;
 
 /* --------------------------------------------------- somebody notices -------------------------------------------- */
 
@@ -94,7 +95,7 @@ const Owner = z.object({
 });
 
 const reachOf = (evidence: Evidence): string => {
-  const item = locate(evidence.item.ref);
+  const item = findPublished(evidence.item.ref);
   const post = evidence.item.platform === 'x' ? tryService('social')?.post(evidence.item.ref) : undefined;
   const repo =
     evidence.item.platform === 'huggingface'
@@ -181,6 +182,14 @@ export function formFor(
   };
 }
 
+/** One to two weeks: that is how long people give somebody to answer a letter. */
+export const followLater = (id: Id, at: Ms): void =>
+  void schedule(
+    'takedowns.follow',
+    { id },
+    { at: at + (7 + 7 * chaos.next()) * DAY, key: `takedowns.follow:${id}` }
+  );
+
 /** A letter to the player before or without any platform. It is a case, so that everybody remembers where it stands. */
 function writeToPlayer(input: {
   actor: Actor;
@@ -241,12 +250,13 @@ function writeToPlayer(input: {
     { id: created.id },
     { at: at + 60 * DAY, key: `takedowns.lapse:${created.id}` }
   );
+  followLater(created.id, at);
   return created;
 }
 
 async function ownerDecides(evidenceId: Id, at: Ms, late: Ms): Promise<void | { retryIn: Ms }> {
   const evidence = takedowns.get().evidence.find(({ id }) => id === evidenceId);
-  const item = evidence && locate(evidence.item.ref);
+  const item = evidence && findPublished(evidence.item.ref);
   const actor = evidence && ownerOf(evidence);
   if (!evidence || !item || !actor || openCaseOn(item.platform, item.ref)) return;
   const answer = await ask(
@@ -291,7 +301,7 @@ function ownerActs(
   const evidence = takedowns.get().evidence.find(({ id }) => id === evidenceId);
   const actor = getActor(actorId);
   // Whatever was changed or deleted before they got to it needs no letter any more.
-  const item = evidence && locate(evidence.item.ref);
+  const item = evidence && findPublished(evidence.item.ref);
   if (!evidence || !item || !mayAct(actor) || openCaseOn(item.platform, item.ref)) return;
   const newer = takedowns.get().looked[`${item.platform}:${item.ref}`];
   if (
@@ -462,7 +472,7 @@ const truth = (item: TakedownCase): string => {
     : 'As far as you know it is your own work, or you had a reason to use it. Look at the comparison and decide what is true.';
 };
 
-function mailPlayer(actor: Actor, subject: string, text: string, at: Ms): void {
+export function mailPlayer(actor: Actor, subject: string, text: string, at: Ms): void {
   if (!text.trim() || !playerEmail()) return;
   deliverEmail({
     from: { name: actor.name, email: contactOf(actor).email },
@@ -476,10 +486,10 @@ function mailPlayer(actor: Actor, subject: string, text: string, at: Ms): void {
 
 /** Takes a copy offline themselves: a page of their own site is emptied, a post goes. */
 export async function retire(copy: Copy, at: Ms = clock.now()): Promise<boolean> {
-  const place = locate(copy.url);
+  const place = findPublished(copy.url);
   if (!place || copy.goneAt) return false;
   if (place.platform === 'x')
-    await platformBy('x')?.takeDown(place.ref, { reason: 'rules', by: 'its author', at });
+    await platformOf('x')?.takeDown(place.ref, { reason: 'rules', by: 'its author', at });
   else {
     const page = pageAt(copy.url);
     if (page) {
@@ -670,7 +680,7 @@ const Troll = z.object({
 
 const NEWSY = ['product_launch', 'model_release', 'funding', 'milestone', 'crowdfunding'];
 function onHeadline({ about, kind, importance, title, at }: Headline): void {
-  if (about !== 'player' || importance < 0.15 || !NEWSY.includes(kind) || !published().length) return;
+  if (about !== 'player' || importance < 0.15 || !NEWSY.includes(kind) || !publishedByPlayer().length) return;
   const last = allCases().find(
     ({ stage, baseless, number }) => baseless && number.startsWith('DIRECT-') && stage
   );
@@ -683,7 +693,7 @@ function onHeadline({ about, kind, importance, title, at }: Headline): void {
 }
 
 async function trollThinks(headline: string, at: Ms, late: Ms): Promise<void | { retryIn: Ms }> {
-  const things = published().slice(0, 8);
+  const things = publishedByPlayer().slice(0, 8);
   if (!things.length) return;
   const answer = await ask(
     () =>

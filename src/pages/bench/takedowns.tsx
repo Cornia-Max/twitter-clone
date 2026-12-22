@@ -12,7 +12,7 @@ import sites from '@/modules/sites/module';
 import takedowns from '@/modules/takedowns/module';
 import * as flow from '@/modules/takedowns/engine/flow';
 import { lookAround } from '@/modules/takedowns/engine/evidence';
-import { platforms, published } from '@/modules/takedowns/engine/houses';
+import { allPlatforms, publishedByPlayer } from '@/world/published';
 import { formFor, noticeNew } from '@/modules/takedowns/engine/people';
 import { takedowns as state } from '@/modules/takedowns/engine/state';
 import x from '@/modules/x/module';
@@ -72,8 +72,8 @@ async function seed(): Promise<void> {
       state,
       noticeNew,
       lookAround,
-      published,
-      platforms,
+      publishedByPlayer,
+      allPlatforms,
       powersOf,
       vfs,
       formFor,
@@ -147,11 +147,11 @@ async function seed(): Promise<void> {
     byId: shop.id,
     publishedAt: now - 3 * DAY
   });
-  const repo = published().find(({ platform }) => platform === 'github');
+  const repo = publishedByPlayer().find(({ platform }) => platform === 'github');
   const notice = repo && {
     ...formFor(orla, {
       url: repo.url,
-      work: 'tidequeue, a job queue for Node.js that I have published since 2024 under the MIT license.',
+      work: 'tidequeue, a job queue for Node.js that I have publishedByPlayer since 2024 under the MIT license.',
       workUrl: 'https://github.com/orlafinch/tidequeue',
       claim:
         'lib/drain.js is src/drain.js of tidequeue, including my comment, without my copyright notice and without the license text. The MIT license allows the use only when both are included.'

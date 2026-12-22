@@ -6,6 +6,7 @@ import {
   CalendarClock,
   ChevronDown,
   Ellipsis,
+  ImageIcon,
   IndentIncrease,
   Italic,
   Link2,
@@ -14,9 +15,10 @@ import {
   Paperclip,
   Quote,
   RemoveFormatting,
-  SmilePlus,
+  Smile,
   Strikethrough,
   Trash2,
+  Triangle,
   Underline,
   X,
   WalletMinimal
@@ -25,20 +27,25 @@ import { clock } from '@/kernel/clock';
 import { isOnline, openApp } from '@/os/api';
 import { bytes } from '@/ui/format';
 import { EmojiPicker } from '@/ui/emoji-picker';
+import { parseVfsUrl } from '@/ui/media-url';
 import { filesFromDrop, importToPhone, pickFiles } from '@/ui/file-picker';
 import { Menu } from '@/ui/menu';
 import { openShareWallet, realNumberIn } from '@/ui/pay';
 import { Spinner } from '@/ui/spinner';
+import { openGap } from '@/world/helper';
 import { getDraftAccount, useDraft } from './use-draft';
 import {
   attach,
   cancelSend,
   discardDraft,
+  driveLink,
   getMail,
   isEmptyDraft,
+  NO_ROOM,
   saveDraft,
   send,
-  sendersOf
+  sendersOf,
+  shareFromDrive
 } from '../engine/compose';
 import { cleanHtml, escapeHtml, forwardHtml, quoteHtml } from '../engine/quote';
 import { prefsOf } from '../engine/state';
@@ -59,12 +66,15 @@ import {
   QUIET,
   snack
 } from './shared';
+import { WritingHelp } from './writing-help';
+import type { SharedFile } from '../engine/compose';
 import type { Ref } from 'react';
 import type { Id, Ms } from '@/contracts/common';
 
 export interface ComposerHandle {
   send: () => void;
   attach: () => void;
+  attachFromDrive: () => void;
   shareWallet: () => void;
   schedule: () => void;
   discard: () => void;
@@ -88,6 +98,48 @@ const PROMISES_FILE = /\b(attached|attachment|enclosed|see attach|i('ve| have) a
 
 type Alert = { kind: 'error'; text: string } | { kind: 'empty' | 'forgot'; at?: Ms } | null;
 
+/** Does not take the focus, so that the selection in the text stays. */
+const Tool = ({
+  label,
+  icon: Icon,
+  run,
+  on
+}: {
+  label: string;
+  icon: typeof Bold;
+  run: () => void;
+  /** For styles that are switched on and off. */
+  on?: boolean;
+}): React.JSX.Element => (
+  <IconButton
+    label={label}
+    size={34}
+    aria-pressed={on}
+    onMouseDown={(event) => event.preventDefault()}
+    onClick={run}
+    className={cn(
+      'rounded-md!',
+      on ? 'bg-[#d3e3fd] text-[#041e49] dark:bg-[#004a77] dark:text-[#c2e7ff]' : QUIET
+    )}
+  >
+    <Icon size={17} />
+  </IconButton>
+);
+
+const STYLES = [
+  'bold',
+  'italic',
+  'underline',
+  'strikeThrough',
+  'insertUnorderedList',
+  'insertOrderedList'
+] as const;
+/** The styles that apply where the cursor stands, as one word each. */
+const stylesAt = (element: HTMLElement | null): string =>
+  element?.contains(getSelection()?.anchorNode ?? null)
+    ? STYLES.filter((style) => document.queryCommandState(style)).join(' ')
+    : '';
+
 /** One draft being written. The parent draws the frame: a page on the phone, a window or a card in a wide layout. */
 export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props): React.JSX.Element | null {
   const draft = useDraft(draftId);
@@ -102,7 +154,14 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
   const [attaching, setAttaching] = useState(false);
   const [quoted, setQuoted] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [formatting, setFormatting] = useState(false);
   const [blank, setBlank] = useState(!draft?.text.trim());
+  const [styles, setStyles] = useState('');
+  useEffect(() => {
+    const look = (): void => setStyles(stylesAt(editor.current));
+    document.addEventListener('selectionchange', look);
+    return () => document.removeEventListener('selectionchange', look);
+  }, []);
 
   const flush = useCallback(
     (element: HTMLElement | null = editor.current) => {
@@ -130,23 +189,53 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
     clearTimeout(timer.current);
     timer.current = setTimeout(() => flush(), 500);
   };
+  const rewrite = (make: (html: string) => string): void => {
+    if (!editor.current) return;
+    editor.current.innerHTML = make(editor.current.innerHTML);
+    change();
+    flush();
+  };
   const format = (command: string, value?: string): void => {
     editor.current?.focus();
     document.execCommand(command, false, value);
+    setStyles(stylesAt(editor.current));
     change();
   };
+  const isOn = (style: (typeof STYLES)[number]): boolean => styles.split(' ').includes(style);
 
+  const insertLinks = (shared: SharedFile[]): void => {
+    if (!shared.length || !editor.current) return;
+    editor.current.insertAdjacentHTML('beforeend', shared.map(driveLink).join(''));
+    change();
+    snack('Anyone with the link can view files from Google Drive.');
+  };
+  /** Files from Drive go out as links, like with the real button. */
+  const addFromDrive = async (): Promise<void> => {
+    const files = await pickFiles({ multiple: true, title: 'Insert from Drive', start: 'drive' });
+    if (!files.length) return;
+    setAttaching(true);
+    const links = await Promise.all(
+      files.map(({ url, sizeBytes }) => {
+        const place = parseVfsUrl(url);
+        return place ? shareFromDrive(place.volume, place.path, sizeBytes) : null;
+      })
+    );
+    setAttaching(false);
+    insertLinks(links.filter((link) => !!link));
+    if (links.some((link) => !link)) setAlert({ kind: 'error', text: NO_ROOM });
+  };
   const addFiles = async (files: { url: string; name?: string; mime?: string }[]): Promise<void> => {
     if (!files.length) return;
     setAttaching(true);
     const before = getMail(draftId)?.attachments ?? [];
-    const { attachments, problem } = await attach(
+    const { attachments, shared, problem } = await attach(
       files,
       before.reduce((sum, { sizeBytes }) => sum + sizeBytes, 0)
     );
     setAttaching(false);
     if (attachments.length)
       saveDraft(draftId, { attachments: [...(getMail(draftId)?.attachments ?? []), ...attachments] });
+    insertLinks(shared);
     if (problem) setAlert({ kind: 'error', text: problem });
   };
 
@@ -185,7 +274,7 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
       flush();
       const now = getMail(draftId);
       if (!now) return;
-      const real = realNumberIn(now.text);
+      const real = realNumberIn(now.text) || openGap(now.text);
       if (real) return setAlert({ kind: 'error', text: real });
       const hasPeople = now.to.length || now.cc?.length || now.bcc?.length;
       if (hasPeople && !now.subject.trim() && !now.text.trim() && !now.attachments?.length)
@@ -214,6 +303,7 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
   useImperativeHandle(ref, () => ({
     send: () => trySend(),
     attach: () => void pickFiles({ multiple: true, title: 'Attach files' }).then(addFiles),
+    attachFromDrive: () => void addFromDrive(),
     shareWallet,
     schedule: () => setScheduling(true),
     discard,
@@ -233,27 +323,21 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
   const senders = account ? sendersOf(account) : [];
   const page = variant === 'page';
   const line = cn('border-b', LINE);
-  const tool = (label: string, Icon: typeof Bold, run: () => void): React.JSX.Element => (
-    <IconButton
-      key={label}
-      label={label}
-      size={34}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={run}
-    >
-      <Icon size={17} />
-    </IconButton>
-  );
   const toolbar = (
     <div
       className='no-scrollbar flex shrink-0 items-center overflow-x-auto'
       role='toolbar'
       aria-label='Formatting'
     >
-      {tool('Bold', Bold, () => format('bold'))}
-      {tool('Italic', Italic, () => format('italic'))}
-      {tool('Underline', Underline, () => format('underline'))}
-      {tool('Strikethrough', Strikethrough, () => format('strikeThrough'))}
+      <Tool label='Bold' icon={Bold} on={isOn('bold')} run={() => format('bold')} />
+      <Tool label='Italic' icon={Italic} on={isOn('italic')} run={() => format('italic')} />
+      <Tool label='Underline' icon={Underline} on={isOn('underline')} run={() => format('underline')} />
+      <Tool
+        label='Strikethrough'
+        icon={Strikethrough}
+        on={isOn('strikeThrough')}
+        run={() => format('strikeThrough')}
+      />
       <span onMouseDown={(event) => event.preventDefault()} className='contents'>
         <Menu
           label='Text color'
@@ -288,17 +372,27 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
           )}
         </Menu>
       </span>
-      {tool('Bulleted list', List, () => format('insertUnorderedList'))}
-      {tool('Numbered list', ListOrdered, () => format('insertOrderedList'))}
-      {tool('Indent', IndentIncrease, () => format('indent'))}
-      {tool('Quote', Quote, () => format('formatBlock', 'blockquote'))}
-      {tool('Insert link', Link2, () => {
-        remember();
-        setLinking('');
-      })}
-      {tool('Remove formatting', RemoveFormatting, () => format('removeFormat'))}
+      <Tool
+        label='Bulleted list'
+        icon={List}
+        on={isOn('insertUnorderedList')}
+        run={() => format('insertUnorderedList')}
+      />
+      <Tool
+        label='Numbered list'
+        icon={ListOrdered}
+        on={isOn('insertOrderedList')}
+        run={() => format('insertOrderedList')}
+      />
+      <Tool label='Indent' icon={IndentIncrease} run={() => format('indent')} />
+      <Tool label='Quote' icon={Quote} run={() => format('formatBlock', 'blockquote')} />
+      <Tool label='Remove formatting' icon={RemoveFormatting} run={() => format('removeFormat')} />
     </div>
   );
+  const insertLink = (): void => {
+    remember();
+    setLinking('');
+  };
   function remember(): void {
     const selection = getSelection();
     if (selection?.rangeCount && editor.current?.contains(selection.anchorNode))
@@ -424,7 +518,7 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
         <div className='relative'>
           {blank && (
             <span className={cn('pointer-events-none absolute top-3 text-[14px]', QUIET)}>
-              {page ? 'Compose email' : variant === 'inline' ? '' : 'Write something'}
+              {page && 'Compose email'}
             </span>
           )}
           <div
@@ -515,6 +609,8 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
         )}
       </div>
 
+      <WritingHelp draft={draft} save={() => flush()} replace={rewrite} />
+
       {linking !== null && (
         <form
           className={cn('flex shrink-0 items-center gap-1 border-t px-3 py-1.5', LINE)}
@@ -546,12 +642,19 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
       )}
 
       {page ? (
-        <div className={cn('flex shrink-0 items-center border-t px-2 py-1', LINE)}>{toolbar}</div>
+        <div className={cn('flex shrink-0 items-center border-t px-2 py-1', LINE)}>
+          <Tool label='Insert link' icon={Link2} run={insertLink} />
+          {toolbar}
+        </div>
       ) : (
         <div className='shrink-0 px-3 pt-1 pb-3'>
-          {toolbar}
-          <div className='mt-1.5 flex items-center gap-1'>
-            <div className='mr-1 flex h-9 overflow-hidden rounded-full bg-[#0b57d0] text-[14px] font-medium text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]'>
+          {formatting && (
+            <div className='mb-1 w-fit max-w-full rounded-full bg-[#f0f4f9] px-2 dark:bg-[#282a2c]'>
+              {toolbar}
+            </div>
+          )}
+          <div className='flex items-center'>
+            <div className='mr-3 flex h-9 overflow-hidden rounded-full bg-[#0b57d0] text-[14px] font-medium text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]'>
               <button
                 type='button'
                 className='pr-3 pl-5 hover:bg-white/10 dark:hover:bg-black/8'
@@ -583,11 +686,29 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
               />
             </div>
             <IconButton
+              label='Formatting options'
+              size={36}
+              aria-pressed={formatting}
+              className={cn(formatting && 'bg-[#d3e3fd] dark:bg-[#004a77]')}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setFormatting(!formatting)}
+            >
+              <Baseline size={18} />
+            </IconButton>
+            <IconButton
               label='Attach files'
               size={36}
               onClick={() => void pickFiles({ multiple: true, title: 'Attach files' }).then(addFiles)}
             >
               <Paperclip size={18} />
+            </IconButton>
+            <IconButton
+              label='Insert link'
+              size={36}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={insertLink}
+            >
+              <Link2 size={18} />
             </IconButton>
             <EmojiPicker
               side='top'
@@ -598,10 +719,22 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
               }}
               trigger={
                 <IconButton label='Insert emoji' size={36}>
-                  <SmilePlus size={18} />
+                  <Smile size={18} />
                 </IconButton>
               }
             />
+            <IconButton label='Insert files using Drive' size={36} onClick={() => void addFromDrive()}>
+              <Triangle size={17} />
+            </IconButton>
+            <IconButton
+              label='Insert photo'
+              size={36}
+              onClick={() =>
+                void pickFiles({ multiple: true, accept: 'image/*', title: 'Insert photo' }).then(addFiles)
+              }
+            >
+              <ImageIcon size={18} />
+            </IconButton>
             <IconButton label='Share wallet' size={36} onClick={shareWallet}>
               <WalletMinimal size={18} />
             </IconButton>

@@ -1,12 +1,23 @@
 import { oneLine } from '@/brain/quote';
 import { clock } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
+import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { activeEmployees } from '@/world/company';
 import { letGo } from './crew';
 import { isTooClose, join } from './opening';
-import { approve, companyActorId, drop, insideOf, orderFor, personLine, propose, shiftMood } from './talk';
-import { appPath, consoleUrl, getFirm, personOf, runs, talks } from './state';
+import {
+  approve,
+  companyActorId,
+  drop,
+  insideOf,
+  orderFor,
+  personLine,
+  propose,
+  say,
+  shiftMood
+} from './talk';
+import { appPath, consoleUrl, getFirm, personOf, personThread, runs, talks } from './state';
 import type { FirmRequest, HqService } from '@/contracts/hq';
 import type { Thread } from './state';
 
@@ -36,6 +47,7 @@ export const insideService: Pick<
   HqService,
   | 'mind'
   | 'inside'
+  | 'reach'
   | 'facts'
   | 'insider'
   | 'requests'
@@ -78,6 +90,19 @@ export const insideService: Pick<
         : firm.departments,
       headcount: own ? team.length : Math.round(firm.business?.headcount ?? 0)
     };
+  },
+  reach: (id, actorId, text = '') => {
+    const firm = getFirm(id);
+    const person = personOf(actorId);
+    if (!firm || !person || person.firmId !== id || person.status === 'left' || !runs(id)) return null;
+    const slack = tryService('slack');
+    if (slack?.has(id)) {
+      const said = !text.trim() || slack.write({ companyId: id, actorId, text });
+      if (said) return { app: 'slack', path: slack.path(id, actorId) };
+    }
+    const thread = personThread(firm, actorId);
+    if (text.trim()) say(thread.id, text);
+    return { app: 'admin', path: appPath(firm, `/people/${actorId}`) };
   },
   facts: (id) => {
     const firm = getFirm(id);

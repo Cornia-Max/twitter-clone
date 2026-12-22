@@ -1,4 +1,5 @@
 import { oneLine } from '@/brain/quote';
+import { clock } from '@/kernel/clock';
 import { inHomeTime } from '@/world/brief';
 import { currentCompany } from '@/world/company';
 import { playerName } from '@/world/player';
@@ -72,6 +73,7 @@ export function staffText(actorId: Id): string | null {
             .join('; ')}.`
         : ''
     }`,
+    (file?.slowUntil ?? 0) > clock.now() && 'They get little done these days, and know it.',
     file?.notice &&
       `They have given notice; last day ${whenText(file.notice.until)}. Reason: ${file.notice.reason}`,
     file?.request && `They asked for ${usd(file.request.cents)} a year and have no answer yet.`,

@@ -540,6 +540,36 @@ export interface Typeface {
   dataUrl: string;
 }
 
+/** A project on the Python Package Index. */
+export interface PypiProject {
+  name: string;
+  summary: string;
+  /** Oldest first. */
+  versions: string[];
+  /** There are older ones: see MirrorApi.pypiOlder. */
+  partial?: boolean;
+}
+/** The file pip installs on Linux for one version, read from the file itself. */
+export interface PypiRelease {
+  /** As the project writes it. */
+  name: string;
+  version: string;
+  filename: string;
+  url: string;
+  size: number;
+  /** Requires-Dist lines. Missing when only the source is there. */
+  requires?: string[];
+  requiresPython?: string;
+  summary?: string;
+  homepage?: string;
+  license?: string;
+  author?: string;
+  /** Commands it installs: name to "module:function". */
+  scripts?: Record<string, string>;
+  /** What can be imported once it is installed. */
+  modules?: string[];
+}
+
 export interface MirrorApi {
   xProfile(handle: string): Promise<MirrorXProfile | null>;
   /** Names, pictures and numbers of up to twenty accounts in one question. */
@@ -689,6 +719,10 @@ export interface MirrorApi {
     readme?: string;
   } | null>;
   githubTree(fullName: string, limitFiles?: number): Promise<{ path: string; content: string }[]>;
+  /** Names in the form pip compares: lower case with dashes. */
+  pypiProject(name: string): Promise<PypiProject | null>;
+  pypiOlder(name: string): Promise<string[]>;
+  pypiRelease(name: string, version: string): Promise<PypiRelease | null>;
   /** Null: no such app in the store, or it could not be asked. */
   playApp(id: string): Promise<MirrorPlayApp | null>;
   youtubeVideo(id: string): Promise<MirrorVideo | null>;

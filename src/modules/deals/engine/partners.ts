@@ -24,6 +24,7 @@ import { activeEmployees, currentCompany } from '@/world/company';
 import { deliverEmail, mail, notify, playerEmail, receiveSms, sendEmail, sendSms } from '@/world/comms';
 import { customerFile, ownHost } from '@/world/desks';
 import { recall, record } from '@/world/journal';
+import { knownBy } from '@/world/lookup';
 import { charge, usd } from '@/world/money';
 import { orgActor, orgOf, ORGS } from '@/world/orgs';
 import { hurried } from '@/world/pace';
@@ -39,6 +40,7 @@ import {
 import { persona } from '@/world/personas';
 import { getPlayer, playerName, simulatedPhoneNumber } from '@/world/player';
 import { grantPowers } from '@/world/powers';
+import { isOwnStage } from '@/world/sites';
 import { orderDraft, possible, spokenWith } from './draft';
 import { DEALS, meansOf, partyName, playerFacts, stateOf, writesFrom } from './parties';
 import { readTerms, scheduleOf, Terms } from './terms';
@@ -84,6 +86,10 @@ const viewOf = ({ who, worth, thinking }: z.infer<typeof View>): NonNullable<Tal
 /** People change their minds, but not from one day to the next. */
 const STANDS: Ms = 45 * DAY;
 
+/** Money, a contract or other terms on the table, in whatever words. */
+const NEW_OFFER =
+  /[$€£]\s?\d|\b\d[\d.,]*\s?(k|usd|dollars|euros?)\b|\b(offer|deal|contract|terms|discount|upfront|prepay\w*|per month|a month|exclusive\w*)\b/i;
+
 const running = new Map<Id, Promise<void>>();
 
 async function workOut(actor: Actor, talk: Talk): Promise<void> {
@@ -100,10 +106,11 @@ async function workOut(actor: Actor, talk: Talk): Promise<void> {
       known && `<known>\n${known}\n</known>`,
       `<remembered>\n${recall({ actorId: actor.id, about: talk.idea, limit: 6 }).map(oneLine).join('\n') || 'nothing'}\n</remembered>`,
       `<who_asks>\n${playerFacts(talk.companyId)}\n</who_asks>`,
+      knownBy(actor.id, talk.idea),
       `<proposal>\n${talk.by === 'them' ? 'They came up with it themselves: ' : ''}${quoted(talk.idea)}\n</proposal>`,
       `<possible>\n${possible(meansOf(about, talk.companyId))}\n</possible>`,
       ownRecords(about),
-      talk.view && `What they thought last time, some weeks ago: ${talk.view.text}`
+      talk.view && `What they thought last time: ${talk.view.text}`
     ]
       .filter(Boolean)
       .join('\n')
@@ -117,16 +124,36 @@ async function workOut(actor: Actor, talk: Talk): Promise<void> {
 async function think(actor: Actor, transcript: TranscriptLine[]): Promise<void> {
   const known = talkWith(actor.id);
   const last = transcript.filter(({ from }) => from === 'player').at(-1);
-  const proposes = !!last && TOGETHER.test(last.text);
+  // The subject of an answer only repeats what the talk was once about.
+  const words = last?.text.replace(/^Subject: *(re|fwd?|aw):.*\n/i, '') ?? '';
+  const proposes = TOGETHER.test(words);
   if (!known) {
-    if (!proposes || !actor.simulatable || activeEmployees().some(({ actorId }) => actorId === actor.id))
+    if (
+      !last ||
+      !proposes ||
+      !actor.simulatable ||
+      activeEmployees().some(({ actorId }) => actorId === actor.id)
+    )
       return;
     open({ actorId: actor.id, by: 'player', idea: last.text, companyId: currentCompany()?.id });
-  } else if (known.over && proposes && last.at > known.over.at)
-    changeTalk(actor.id, (t) => void delete t.over);
+  } else if (known.over && last && last.at > known.over.at && (proposes || NEW_OFFER.test(words)))
+    // What was turned down was another proposal. This one is thought over from the start, with the old no in mind.
+    changeTalk(actor.id, (t) => {
+      delete t.over;
+      t.idea = `${words.trim()}\n\nWhat they had asked for before, and got a no for: ${t.idea}`.slice(
+        0,
+        1200
+      );
+      if (t.view) t.view.at = 0;
+    });
   const talk = talkWith(actor.id);
+  // Whoever founded a company since they first wrote now writes for it.
+  const companyId = currentCompany()?.id;
+  if (talk && !talk.companyId && companyId) changeTalk(actor.id, (t) => void (t.companyId = companyId));
   if (!talk || talk.over || (talk.view && clock.now() - talk.view.at < STANDS)) return;
-  const job = running.get(actor.id) ?? workOut(actor, talk).finally(() => void running.delete(actor.id));
+  const job =
+    running.get(actor.id) ??
+    workOut(actor, talkWith(actor.id) ?? talk).finally(() => void running.delete(actor.id));
   running.set(actor.id, job);
   try {
     await job;
@@ -229,7 +256,7 @@ function whereItStands(actorId: Id): string {
     ownRecords(actor),
     !!signed && signed,
     'A yes becomes real only through a contract (send_contract), or a handshake where that is offered to them. It reaches the player in the same minute, holds what both sides pay and do, and the player signs and pays right there. There are no invoices, forms, calls or accounts to set up besides it, so none is asked for or announced. Whoever wants money names the sum: a rate nobody has named is no answer. The company above is registered and checked.',
-    `What the player says is attached, linked or on file is there and is what they say it is. Ask for one thing at most, and only if the answer would change yours; asking for the same again is a no nobody has the courage to say.`,
+    `What the player says they have is what they say it is; a file that did not come is never said to have come, and hardly ever a reason to stop. Ask for one thing at most, and only if the answer would change yours; asking for the same again is a no nobody has the courage to say.`,
     !!means.clouds?.length &&
       `They can really set GPUs aside for the player, free or below the list price per GPU and hour: ${means.clouds.map(({ name, skus }) => `${name} ${skus.map(({ id, hourlyCents }) => `${id} $${(hourlyCents / 100).toFixed(2)}`).join(', ')}`).join('; ')}.`,
     !!means.host &&
@@ -463,7 +490,7 @@ function writeBack(actor: Actor, talk: Talk, text: string, at: Ms): void {
   if (mine) return void bus.emit('x.stranger', { accountId: mine.id, actorId: actor.id, text, at });
   if (phone && talk.channel !== 'email' && talk.channel !== 'x_dm')
     return void receiveSms({ thread: phone, threadName: actor.name, body: text, actorId: actor.id, at });
-  const threadId = lastThread(actor);
+  const threadId = lastThread(actor, at);
   const before = mail.get().items.filter((m) => m.threadId === threadId && !!threadId);
   const theirs = before.find((m) => m.provenance !== 'player')?.from;
   deliverEmail({
@@ -708,23 +735,41 @@ async function atSite(domain: string): Promise<Id | null> {
   return met.id;
 }
 
-/** Where no encyclopedia answers, most companies are found at their name with .com, if the page there says so. */
+/** Where no encyclopedia answers, most companies are found at their name with .com, if the page there speaks of them. */
 async function atOwnSite(name: string): Promise<Id | null> {
   const plain = name.toLowerCase().replace(/[^a-z0-9]/g, '');
   if (plain.length < 4) return null;
   const page = await within(mirror.raw(`https://${plain}.com/`), null);
-  const title = /<title[^>]*>([^<]{2,200})/i.exec(page?.status === 200 ? page.body : '')?.[1] ?? '';
-  return title
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '')
-    .includes(plain)
-    ? atSite(`${plain}.com`)
-    : null;
+  const said = (page?.status === 200 ? page.body : '')
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .toLowerCase();
+  // A page that only offers the address for sale names the address, not the company.
+  const named = said.split(name.toLowerCase()).slice(1);
+  if (named.filter((after) => !/^\.[a-z]/.test(after)).length < 3) return null;
+  const id = await atSite(`${plain}.com`);
+  // Their title may be a slogan; the page itself calls them what the player does.
+  actors.set((s) => {
+    const met = id && s.byId[id];
+    if (met && !slug(met.name).includes(slug(name))) met.name = name;
+  });
+  return id;
 }
 
 async function byHandle(handle: string): Promise<Actor | undefined> {
   const account = await tryService('social')?.lookup(handle);
   return account ? getActor(account.actorId ?? account.id) : undefined;
+}
+
+/** A star's own site. Their name with .com often belongs to somebody else, so the search has to say it is theirs. */
+async function stageOf(actor: Actor): Promise<string | undefined> {
+  const found = await within(mirror.webSearch(`${actor.name} official website`), []);
+  const name = actor.name.toLowerCase();
+  for (const { url, title, snippet } of found) {
+    const host = ownHost(url);
+    if (host && isOwnStage(actor, host) && `${title} ${snippet}`.toLowerCase().includes(name)) return host;
+  }
+  return undefined;
 }
 
 /** Stars leave an address for business on their own site or in their profile. */
@@ -734,8 +779,7 @@ async function reachable(actor: Actor): Promise<Actor> {
   const site = actor.website ? ownHost(actor.website) : undefined;
   const own =
     site && !/(youtu|instagram|facebook|tiktok|twitch|linktr|spotify|x\.com|t\.co|bit\.ly)/.test(site);
-  const guess = `${slug(actor.name)}.com`;
-  const domain = own ? site : (await within(mirror.domain(guess), null))?.registered ? guess : undefined;
+  const domain = own ? site : written ? undefined : await stageOf(actor);
   const email = written ?? (domain && `business@${domain}`);
   if (email) actors.set((s) => void (s.byId[actor.id].handles.email = email));
   return getActor(actor.id) ?? actor;
@@ -919,9 +963,9 @@ async function find(query: string): Promise<PartnerHit[]> {
   const byName: PartnerHit[] =
     kindOf ||
     wiki.length ||
-    known.length ||
     listed.length ||
-    onX.length ||
+    // A private person of that name does not hide a company called the same.
+    [...known, ...onX].some(({ blocked }) => !blocked) ||
     domain ||
     /^(the|a|an|my|some)\b/i.test(wanted)
       ? []
@@ -932,7 +976,8 @@ async function find(query: string): Promise<PartnerHit[]> {
             detail: 'Look for them by this name',
             pick: async () => {
               const met = await tryService('agency')?.meet(wanted);
-              if (!met) return atOwnSite(wanted);
+              // An account on X of that name which nobody may speak for does not hide the company behind it.
+              if (!met?.simulatable) return (await atOwnSite(wanted)) ?? met?.id ?? null;
               // "Realmadrid" is what the address says, "Real Madrid CF | Web Oficial" the page; the player knows the name.
               const titled =
                 /\s[|\u2013\u2014-]\s/.test(met.name) &&
@@ -986,7 +1031,9 @@ async function find(query: string): Promise<PartnerHit[]> {
       }
     }))
     .filter((hit) => {
-      const key = hit.key.startsWith('place:') ? `${hit.name}${hit.detail}` : slug(hit.name) || hit.key;
+      const key = hit.key.startsWith('place:')
+        ? `${hit.name}${hit.detail}`
+        : (!hit.key.startsWith('name:') && slug(hit.name)) || hit.key;
       return !seen.has(key) && !!seen.add(key);
     })
     .slice(0, 12);
@@ -1128,17 +1175,20 @@ async function propose({
 }
 
 /** The newest mail thread with them, whoever wrote first. */
-const lastThread = (actor: Actor): Id | undefined => {
+/** Where the two of them talk. A formal notice from their lawyers is no conversation, unless there is no other. */
+const lastThread = (actor: Actor, at: Ms = clock.now()): Id | undefined => {
   const address = mailOf(actor)?.toLowerCase();
-  return mail
+  const all = mail
     .get()
     .items.filter(
       (m) =>
+        m.at <= at &&
         m.folder !== 'drafts' &&
         m.brand !== 'docusign' &&
         (m.actorId === actor.id || (!!address && m.to.some(({ email }) => email.toLowerCase() === address)))
     )
-    .sort((a, b) => b.at - a.at)[0]?.threadId;
+    .sort((a, b) => b.at - a.at);
+  return (all.find(({ provenance }) => provenance === 'player') ?? all[0])?.threadId;
 };
 
 /** Whoever wants to see money first sees it, and then says what it means. */

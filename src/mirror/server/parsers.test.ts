@@ -26,7 +26,8 @@ import {
   summaryFromWikipedia
 } from './knowledge';
 import { hostOf } from './text';
-import { coverage, rank, refocus } from './websearch';
+import { coverage, rank } from './relevance';
+import { refocus } from './websearch';
 import {
   bestVariant,
   cleanText,

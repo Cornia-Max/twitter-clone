@@ -256,7 +256,7 @@ export const loadedCost = (salaryCents: Cents): Cents =>
 
 /* ------------------------------------------------------ the going rate ------------------------------------------- */
 
-/** What the skills of the trade pay per year in the United States, mid level, remote. */
+/** What the skills of the trade pay per year in the United States, mid level. */
 const GOING_RATE: Record<string, number> = {
   'ml-research': 205_000,
   data: 152_000,
@@ -311,6 +311,34 @@ export function seniorityOf(title: string): number {
   const text = title.toLowerCase();
   return SENIORITY.find(([pattern]) => pattern.test(text))?.[1] ?? 1;
 }
-/** What a job like this usually pays per year. */
-export const goingRate = (title: string, department = ''): Cents =>
-  Math.round((GOING_RATE[skillOf(title, department)] * seniorityOf(title)) / 1000) * 100_000;
+
+/** Pay for skilled work next to what the same work brings in the United States, roughly. */
+const PAY_LEVEL = Object.fromEntries(
+  Object.entries({
+    1.05: 'Switzerland',
+    0.72: 'Australia|Israel|Denmark',
+    0.66: 'Canada|Ireland|Germany|Netherlands|The Netherlands|Norway|Singapore|Luxembourg',
+    0.6: 'United Kingdom|UK|England|Scotland|Wales|Belgium|Austria|Hong Kong|New Zealand|United Arab Emirates|UAE|Iceland',
+    0.54: 'France|Sweden|Finland|Qatar|Saudi Arabia',
+    0.42: 'Japan|South Korea|Italy|Spain|Kuwait|Bahrain',
+    0.35: 'China|Taiwan|Poland|Czechia|Czech Republic|Estonia|Slovenia|Portugal|Bahamas|The Bahamas|Cyprus|Malta',
+    0.28: 'Greece|Hungary|Romania|Croatia|Bulgaria|Slovakia|Lithuania|Latvia|Serbia|Chile|Uruguay|South Africa|Barbados|Cayman Islands',
+    0.23: 'Mexico|Costa Rica|Panama|Brazil|Argentina|Turkey|Türkiye|Malaysia|Russia|Ukraine|Trinidad and Tobago',
+    0.17: 'Jamaica|Thailand|Colombia|Peru|Dominican Republic|Ecuador|Belize|Guyana|Saint Lucia|Grenada|India|Vietnam|Morocco|Tunisia|Jordan|Georgia|Armenia',
+    0.12: 'Philippines|Indonesia|Kenya|Guatemala|Honduras|El Salvador|Bolivia|Egypt|Sri Lanka|Haiti',
+    0.09: 'Nigeria|Ghana|Pakistan|Bangladesh|Nepal|Ethiopia|Uganda|Tanzania|Cambodia|Senegal|Rwanda'
+  }).flatMap(([level, names]) => names.split('|').map((name) => [name.toLowerCase(), Number(level)]))
+);
+/** 'Kingston, Jamaica', 'Oakland, CA'. Without a country it is the United States, where most postings here are from. */
+export function payLevel(place = ''): number {
+  const parts = place.replace(/\(.*?\)/g, '').split(',');
+  const country = parts.at(-1)!.trim();
+  const known = PAY_LEVEL[country.toLowerCase()];
+  if (known) return known;
+  return parts.length < 2 || /^[A-Z]{2}$|united states|^usa?$/i.test(country) ? 1 : 0.3;
+}
+/** What a job like this usually pays per year, there. */
+export const goingRate = (title: string, department = '', place = ''): Cents => {
+  const dollars = GOING_RATE[skillOf(title, department)] * seniorityOf(title) * payLevel(place);
+  return Math.round(dollars / 500) * 50_000;
+};

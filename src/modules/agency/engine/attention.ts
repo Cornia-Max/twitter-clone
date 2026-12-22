@@ -266,7 +266,12 @@ const STALE = 5 * DAY;
 
 /** Tells somebody what happened. They will think about it when they get to it. */
 export function stir(
-  { actorIds, about, within = 6 * HOUR }: { actorIds: Id[]; about: string; within?: Ms },
+  {
+    actorIds,
+    about,
+    within = 6 * HOUR,
+    because
+  }: { actorIds: Id[]; about: string; within?: Ms; because?: Id },
   random: Rng = chaos
 ): void {
   const text = about.trim().replace(/\s+/g, ' ').slice(0, 500);
@@ -283,10 +288,12 @@ export function stir(
       const mine = s.stirs.find((x) => x.actorId === actorId);
       if (mine) {
         mine.about = [...mine.about, text].slice(-4);
-        mine.noticeAt = Math.min(mine.noticeAt, noticeAt);
+        // Never before it happened: somebody whose turn is overdue would act on something still to come.
+        mine.noticeAt = Math.max(now, Math.min(mine.noticeAt, noticeAt));
+        mine.because ??= because;
         return;
       }
-      s.stirs.push({ actorId, about: [text], noticeAt });
+      s.stirs.push({ actorId, about: [text], noticeAt, ...(because && { because }) });
       if (s.stirs.length > MOST_WAITING) s.stirs.splice(0, s.stirs.length - MOST_WAITING);
     });
   }

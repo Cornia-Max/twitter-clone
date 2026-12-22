@@ -74,7 +74,7 @@ type Plan = z.infer<typeof PLAN>;
 
 const CRITIQUE = z.object({
   tells: z.array(z.object({ seen: z.string(), instead: z.string(), example: z.number().int() })),
-  find: z.string(),
+  find: z.string().describe('name of the one thing to look up, one or two words, or empty'),
   passes: z.boolean()
 });
 
@@ -281,10 +281,10 @@ ${logos.length ? `<logos>${logos.map((key) => `logo:${key}`).join(', ')}</logos>
             : null;
         const heard = verdict && !verdict.passes ? verdict.tells.slice(0, 4) : [];
         if (!flaws.length && !heard.length) break;
-        if (heard.length && verdict?.find.trim() && material.length < 16)
-          material.push(
-            ...(await find([verdict.find], 'the art director asked for this', 4, { have: material }))
-          );
+        // A whole sentence is a remark, and no archive has anything under it.
+        const thing = verdict?.find.trim() ?? '';
+        if (heard.length && thing && thing.split(/\s+/).length <= 4 && material.length < 16)
+          material.push(...(await find([thing], 'the art director asked for this', 4, { have: material })));
         const again = await brain.text({
           ...call,
           history: [

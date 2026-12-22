@@ -24,8 +24,6 @@ const FONT = {
   fontVariationSettings: '"ROND" 40'
 };
 
-const SECTIONS = Array.from({ length: 14 }, (_, i) => `main > section:nth-of-type(${i + 1})`);
-
 const NAV = [
   { path: '/', name: 'Marketplace' },
   { path: '/deals', name: 'My deals' },
@@ -42,7 +40,6 @@ export default function Acquire({ host, path, navigate }: SurfaceProps): React.J
         path={path}
         hosts={['acquire.com', 'www.acquire.com']}
         theme='light'
-        hidden={SECTIONS}
         navigate={(to) =>
           /^\/(sign-?(in|up)|log-?in|register|join)/.test(to)
             ? openUrl(

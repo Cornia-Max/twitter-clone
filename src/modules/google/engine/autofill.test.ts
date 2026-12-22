@@ -76,8 +76,8 @@ beforeEach(async () => {
   companies.set((s) => {
     s.items.co = {
       id: 'co',
-      name: 'Kestrel',
-      legalName: 'Kestrel LLC',
+      name: 'Larkfield',
+      legalName: 'Larkfield LLC',
       type: 'LLC',
       state: 'Delaware',
       status: 'active',

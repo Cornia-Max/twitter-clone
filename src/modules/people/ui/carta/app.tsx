@@ -9,6 +9,7 @@ import { Menu } from '@/ui/menu';
 import { compact, shortDate, timeAgo } from '@/ui/format';
 import { signOut, useAccount } from '@/world/accounts';
 import { actors } from '@/world/actors';
+import { useAgreement } from '@/world/agreements';
 import { useCompany } from '@/world/company';
 import { fullyDiluted, priceRound } from '../../engine/captable';
 import { investable, stepsOf } from '../../engine/investors';
@@ -501,6 +502,7 @@ function Relations({ company }: { company: Company }): React.JSX.Element {
         </Btn>
       }
     >
+      <Consents company={company} />
       <ul className='divide-y divide-(--g-line) border-y border-(--g-line)'>
         {list.map(({ actor, member }) => {
           const heard = member.investor!.updatedAt;
@@ -522,5 +524,34 @@ function Relations({ company }: { company: Company }): React.JSX.Element {
         })}
       </ul>
     </Page>
+  );
+}
+
+/** The whole company is to be sold: who still has to sign, and who will not. */
+function Consents({ company }: { company: Company }): React.JSX.Element | null {
+  const sale = funding.use((s) => s).sales.findLast((s) => s.companyId === company.id);
+  const status = useAgreement(sale?.agreementId ?? '')?.status;
+  if (!sale || (status !== 'offered' && status !== 'signed')) return null;
+  return (
+    <Card className='mb-8 px-5 py-4'>
+      <h2 className='text-[18px] font-semibold'>Consent to the sale</h2>
+      <p className='mt-1 text-[14px] text-(--g-soft)'>
+        {sale.buyer} buys {company.name} for {usd(sale.cents)}. Preferred stockholders have to agree before
+        the shares change hands.
+      </p>
+      <ul className='mt-3 divide-y divide-(--g-line) border-t border-(--g-line)'>
+        {sale.votes.map((v) => (
+          <li key={v.investorId} className='flex flex-wrap items-start gap-3 py-3 text-[15px] leading-5'>
+            <span className='min-w-0 flex-1 basis-52'>
+              <b className='block font-semibold'>{v.name}</b>
+              {v.why && <span className='text-[14px] text-(--g-soft)'>{v.why}</span>}
+            </span>
+            <Pill tone={v.answer === 'yes' ? 'good' : v.answer === 'no' ? 'bad' : 'warn'}>
+              {v.answer === 'yes' ? 'Signed' : v.answer === 'no' ? 'Refused' : 'Awaiting signature'}
+            </Pill>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }

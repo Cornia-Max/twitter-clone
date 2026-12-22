@@ -2,6 +2,7 @@ import { clock } from '@/kernel/clock';
 import { allSites, findSite, os } from '@/os/api';
 import { certificateDelay, isParkingTarget, isVercelTarget, stageAt } from './dns';
 import { isRegistered, knownRegistration, ownedDomain, route } from './domains';
+import { hiddenBehind } from './front';
 import { hasHandler } from './handlers';
 import { certificateProblem, hostedSite } from './hosted/hook';
 import { web } from './state';
@@ -30,6 +31,10 @@ const isHost = (host: string): boolean => /^[a-z0-9_-]+(\.[a-z0-9_-]+)*\.[a-z][a
 
 export const productionOf = (project: HostingProject): Deployment | undefined =>
   project.deployments.find(({ id }) => id === project.productionId);
+
+/** The address visitors use: the first custom domain that works, else the *.vercel.app one. */
+export const siteHost = (project: HostingProject): string =>
+  project.domains.find(({ verified, redirect }) => verified && !redirect)?.name ?? project.defaultHost;
 
 /** The project and deployment answering for a host, by *.vercel.app address or by a domain that points here. */
 export function hostingFor(
@@ -126,14 +131,18 @@ export function resolve(input: string): Resolution {
   const hosting = hostingFor(host);
   if (hosting && !hosting.project.provider) {
     const { project } = hosting;
-    if (!host.endsWith('.vercel.app') && clock.now() < certificateReadyAt(project, host))
+    if (
+      !host.endsWith('.vercel.app') &&
+      clock.now() < certificateReadyAt(project, host) &&
+      !hiddenBehind(host)
+    )
       return { kind: 'offline', host, reason: 'ERR_SSL_PROTOCOL_ERROR' };
     return { kind: 'deployment', projectId: project.id, url };
   }
 
   const owned = ownedDomain(host);
   if (owned) {
-    if (hasHandler(host)) return { kind: 'deployment', projectId: '', url };
+    if (hasHandler(host) || hiddenBehind(host)) return { kind: 'deployment', projectId: '', url };
     if (stageAt(owned, clock.now()) !== 'active') return { kind: 'parked', domain: owned.name, url };
     const target = route(host)!;
     if (isVercelTarget(target)) return { kind: 'deployment', projectId: '', url };

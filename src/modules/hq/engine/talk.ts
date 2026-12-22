@@ -15,8 +15,9 @@ import { recall, record } from '@/world/journal';
 import { setHolding, standing } from '@/world/holdings';
 import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
+import { inventedSite, versionsOf } from '@/world/sites';
 import { activeSeat, forTheBoard } from '@/world/seats';
-import { affect, book, cashOf, changeHeads, numbersLine } from './books';
+import { affect, book, cashOf, changeHeads, levelsNow, numbersLine } from './books';
 import { leaves } from './opening';
 import { tell } from './tell';
 import {
@@ -29,6 +30,7 @@ import {
   employeeOf,
   getFirm,
   getThread,
+  logged,
   nameOf,
   openThread,
   peopleOf,
@@ -67,15 +69,21 @@ declare module '@/kernel/scheduler' {
 /* ------------------------------------------------------ prompts --------------------------------------------------- */
 
 /** The company from the inside, for its own people. */
-export function insideOf(firm: Firm): string {
+/** `over`: work that has just ended and is told about elsewhere. */
+export function insideOf(firm: Firm, over?: Id): string {
   const running = Object.values(talks.get().byId)
-    .filter((t) => t.firmId === firm.id && t.order?.stage === 'running')
+    .filter((t) => t.firmId === firm.id && t.id !== over && t.order?.stage === 'running')
     .map((t) => `${t.title} (${nameOf(t.withId)})`)
     .slice(0, 6);
   const lately = firm.log
     .filter(({ sensitive }) => !sensitive)
     .slice(0, 6)
     .map((l) => `${daysAgo(l.at)}: ${l.what}`);
+  const says = firm.domain && inventedSite(firm.domain)?.facts.slice(0, 10).join('; ');
+  const changed = versionsOf(firm.domain ?? '')
+    .filter(({ live }) => live)
+    .slice(0, 4)
+    .map(({ change }) => `${daysAgo(change.at)}: ${change.summary}`);
   return [
     `${firm.name}${firm.domain ? ` (${firm.domain})` : ''}: ${firm.about.description}`,
     firm.kind === 'held' &&
@@ -83,6 +91,8 @@ export function insideOf(firm: Firm): string {
         ? `The boss is ${playerName()}: ${standing(firm.id)} Everybody knows that.`
         : `The boss is ${playerName()}, who took the company over ${daysAgo(firm.since)}, owns it and decides there now. Everybody knows that.`),
     `Known inside: ${numbersLine(firm)}`,
+    says && `Its website said when it was written: ${says}`,
+    changed.length > 0 && `Changed on the website since: ${changed.join(' / ')}`,
     firm.budgets.length > 0 &&
       `Budgets a month: ${firm.budgets.map((b) => `${b.name} ${usd(b.cents)}`).join(', ')}.`,
     running.length > 0 && `Being worked on: ${running.join('; ')}.`,
@@ -228,11 +238,10 @@ export function orderFor(firm: Firm, actorId: Id, wanted: string): Thread {
 }
 
 export const titleOf = (text: string): string => {
-  const first = text
-    .trim()
-    .split(/(?<=[.!?])\s|\n/)[0]
-    .replace(/[.!]$/, '');
-  return first.length > 72 ? `${first.slice(0, 70).trimEnd()}…` : first;
+  const [start] = text.trim().split(/(?<=[.!?])\s|\n/);
+  // A greeting says nothing about the rest.
+  const first = (start.length < 12 ? oneLine(text) : start).replace(/[.!]$/, '');
+  return first.length > 72 ? `${first.slice(0, 70).replace(/\s+\S*$/, '')}…` : first;
 };
 
 export function propose(
@@ -660,11 +669,11 @@ export function applyEffects(
 }
 
 const OUTCOME = `A piece of work in a company is over. You decide how it turned out, honestly, from who did it, what it cost, how long they had, the state of the company, and plain luck. You have no interest in pleasing the boss. Much work ends up fine and unremarkable, some late, some different from what was asked, some badly, a little of it very well.
-What was ordered and approved is really carried out: at the end the thing itself is there, never a draft that waits for somebody's signature. If a colleague was against it, it happened all the same and the report says so.
+The plan is what the boss approved in the end, with its budget; it replaced whatever they asked for at first. It is really carried out: at the end the thing itself is there, never a draft that waits for somebody's signature. If a colleague was against it, it happened all the same and the report says so.
 result: what exists now that did not before, in one or two factual sentences with names, places and numbers of the work itself.
 report: what the person responsible writes to the boss in the company's chat: short, in their voice, including what went wrong or is still open. People play down their mistakes.
 deed: what the company thereby does in the outside world, as one instruction to it with every name, number and page that belongs to it: post on its X account, delete, pin or edit a post there, answer or follow somebody, change its profile, change a price, a limit or a banner in its app, put something on its website or a new logo in it (say what it looks like), open or close an incident on its status page, launch, publish, open, sponsor, hire a firm, stop selling. The words the boss ordered, exactly. It only comes true through this line: whenever result says that something outsiders can see is different now, deed says it too. Null when nobody outside would notice.
-extraCostUsd: what it cost beyond the plan, negative when money was left.
+extraCostUsd: the final bill against the budget in the plan: 0 when they match, more than 0 when it cost more, negative when some of that budget was left.
 staff: people it added to or removed from the payroll, usually 0.`;
 
 /** A company under a new name is the same company everywhere. The player's own one is renamed with the state. */
@@ -712,21 +721,22 @@ async function finish(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
     system: OUTCOME,
     prompt: [
       worldBrief({ news: 4 }),
-      `<company>\n${insideOf(firm)}\n</company>`,
+      `<company>\n${insideOf(firm, threadId)}\n</company>`,
       person &&
         actor &&
         `<responsible>\n${personLine(person)}\nMood ${Math.round(person.mood * 100)}/100\n${actorCard(actor)}\n</responsible>`,
       person?.status === 'left' && 'They left before it was finished; somebody else took over.',
       `<order>\n${oneLine(order.text)}\n</order>`,
-      `<plan>\n${order.plan!.text}\nBudget ${usd(order.plan!.cents)}, ${order.plan!.days} working days, over since ${new Date(at).toDateString()}\n</plan>`,
+      `<plan>\n${order.plan!.text}\nBudget ${usd(order.plan!.cents)}, ${order.plan!.days} working days. Agreed on ${new Date(order.startedAt ?? at).toDateString()}\n</plan>`,
       `<talk>\n${talk.join('\n')}\n</talk>`,
-      order.forCompanyId && `The work was for the boss's other company, ${currentCompany()?.name}.`
+      order.forCompanyId && `The work was for the boss's other company, ${currentCompany()?.name}.`,
+      `Today is ${new Date(at).toDateString()}. The time is up and the work is behind them: tell what came out of it.`
     ]
       .filter(Boolean)
       .join('\n'),
     schema: z.object({
-      result: z.string(),
-      report: z.string(),
+      result: z.string().describe('looking back, what is there today'),
+      report: z.string().describe('in the first person, looking back'),
       outside: z
         .boolean()
         .describe(
@@ -873,9 +883,9 @@ export function companyActorId(firm: Firm): Id {
 
 const ALL_HANDS = `The boss speaks to everybody in the company. You decide how the people listed take it, each from their own interest, history and mood, and what they write in the channel afterwards.
 Most of the staff says nothing. Some thank politely and mean nothing by it, somebody asks the question everybody has, somebody makes a joke, somebody is angry. Only those who would really write something are in the answer.
-mood is how far the speech moves that person, -20 to 20 points.
 does: what somebody does because of it outside this channel, in one sentence, when they really would: hand in notice, forward it to a reporter, start organising the others, work through the night on it. Nearly always null.
-house is what it does to the mood of everybody else, -15 to 15 points. A speech without news moves nothing.`;
+house is what it does to the mood of everybody else, -15 to 15 points. A speech without news moves nothing.
+pay: how the pay of everybody changes in percent, when the boss decided exactly that in this speech. Null for a plan, a threat or a wish, and when it is only about some of them.`;
 
 export async function allHands(firmId: Id, text: string): Promise<{ by: Id; text: string }[]> {
   const firm = getFirm(firmId);
@@ -884,7 +894,7 @@ export async function allHands(firmId: Id, text: string): Promise<{ by: Id; text
   const team = activePeople(firm);
   if (!team.length) return [];
   const refs = team.map((_, i) => `s${i + 1}`);
-  const { reactions, house } = await brain.json({
+  const { reactions, house, pay } = await brain.json({
     task: 'hq.allhands',
     lane: 'live',
     system: ALL_HANDS,
@@ -906,21 +916,27 @@ export async function allHands(firmId: Id, text: string): Promise<{ by: Id; text
           z.object({
             by: z.enum(refs as [string, ...string[]]),
             says: z.string().nullable(),
-            mood: z.number(),
+            moodChange: z.number().describe('how far the speech moves them, -20 to 20 points'),
             does: z.string().nullable()
           })
         )
         .describe('3 to 8'),
-      house: z.number()
+      house: z.number(),
+      pay: z.number().nullable()
     })
   });
   const now = clock.now();
   const said: { by: Id; text: string }[] = [];
-  for (const { by, says, mood, does } of reactions.slice(0, 10)) {
+  for (const { by, says, moodChange, does } of reactions.slice(0, 10)) {
     const person = team[refs.indexOf(by)];
     if (!person) continue;
-    shiftMood(person.id, clamp(mood, -20, 20) / 100);
-    noteAbout(person.id, `The boss told everybody: "${titleOf(words)}"`, clamp(mood, -20, 20) / 2, 1);
+    shiftMood(person.id, clamp(moodChange, -20, 20) / 100);
+    noteAbout(
+      person.id,
+      `The boss told everybody: "${oneLine(words).slice(0, 200)}"`,
+      clamp(moodChange, -20, 20) / 2,
+      1
+    );
     if (says?.trim()) said.push({ by: person.id, text: says.trim() });
     if (does?.trim())
       schedule(
@@ -929,6 +945,7 @@ export async function allHands(firmId: Id, text: string): Promise<{ by: Id; text
         { in: (2 + said.length * 5) * HOUR }
       );
   }
+  if (pay) payEverybody(firm, clamp(pay, -80, 100) / 100);
   affect(firmId, {
     on: 'mood',
     by: clamp(house, -15, 15) / 100,
@@ -952,6 +969,20 @@ export async function allHands(firmId: Id, text: string): Promise<{ by: Id; text
     team.map(({ id }) => id)
   );
   return said;
+}
+
+/** What the boss announced about everybody's pay is on the next payslip. */
+function payEverybody(firm: Firm, part: number): void {
+  const levels = firm.kind === 'held' && levelsNow(firm);
+  if (!levels) return;
+  staff.set((s) => {
+    for (const p of Object.values(s.byId))
+      if (p.firmId === firm.id && p.status === 'active')
+        p.salaryCents = Math.round(p.salaryCents * (1 + part));
+  });
+  const what = `Pay of everybody ${part < 0 ? 'cut' : 'raised'} by ${Math.abs(Math.round(part * 100))}%`;
+  affect(firm.id, { on: 'payroll', by: Math.round(levels.payroll * part), rampDays: 0, why: what });
+  logged(firm.id, playerName(), what);
 }
 
 export function shiftMood(actorId: Id, by: number): void {

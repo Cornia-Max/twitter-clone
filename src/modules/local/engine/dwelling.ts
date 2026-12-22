@@ -366,3 +366,17 @@ onTask('local.deposit', ({ landlordId, amountCents }, { at }) => {
     at
   });
 });
+
+/** Everything that belongs to the old flat ends. What was used until today is still billed. */
+export function moveOut(at: Ms = clock.now()): void {
+  if (!local.get().dwelling) return;
+  for (const { id } of homeAccounts()) closeAccount(id, at);
+  local.set((s) => {
+    s.dwelling = null;
+    // Measured and lived somewhere else.
+    s.weather = {};
+    s.warned = [];
+    s.moves = [];
+    s.town = { place: '', people: [], at: 0 };
+  });
+}

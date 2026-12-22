@@ -15,6 +15,7 @@ import { ConnectedPage, NetworkPage } from './pages/network';
 import { DndPage, HistoryPage, NotificationsPage } from './pages/notifications';
 import { MemoryPage } from './pages/memory';
 import { ServicesPage } from './pages/services';
+import { HelperPage } from './pages/helper';
 import { LocationPage } from './pages/location';
 import { SecurityPage } from './pages/security';
 import { SoundPage } from './pages/sound';
@@ -27,6 +28,7 @@ import type { SurfaceProps } from '@/contracts/module';
 const PAGES: Record<string, () => React.JSX.Element> = {
   '/claude': ClaudePage,
   '/time': TimePage,
+  '/helper': HelperPage,
   '/activity': ActivityPage,
   '/cash': CashPage,
   '/data': DataPage,

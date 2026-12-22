@@ -111,10 +111,19 @@ export interface ApiKey {
   /** Only the fingerprint is kept: the key itself is shown once. */
   hash: string;
   hint: string;
+  /** Without one it belongs to the project every organisation starts with. */
+  projectId?: Id;
   createdAt: Ms;
   lastUsedAt?: Ms;
   expiresAt?: Ms;
   disabled?: boolean;
+}
+/** Keys that belong together, with a budget of their own. Anthropic calls it a workspace. */
+export interface Project {
+  id: Id;
+  name: string;
+  createdAt: Ms;
+  limitCents: Cents | null;
 }
 export interface Purchase {
   id: Id;
@@ -127,6 +136,7 @@ export interface Purchase {
 export interface UsageRow {
   hour: Ms;
   keyId: Id;
+  projectId?: Id;
   modelId: string;
   requests: number;
   errors: number;
@@ -154,6 +164,8 @@ export interface DevOrg {
   name: string;
   createdAt: Ms;
   keys: ApiKey[];
+  /** Those made by the player, next to the first one. */
+  projects?: Project[];
   /** Millionths of a dollar left. */
   creditMicro: number;
   purchases: Purchase[];
@@ -239,7 +251,7 @@ const hintOf = (secret: string): string =>
   `${secret.slice(0, secret.startsWith('sk-ant') ? 17 : 11)}...${secret.slice(-4)}`;
 
 /** Makes a key and hands it out, once. */
-export async function createKey(orgId: Id, name: string, expiresAt?: Ms): Promise<string> {
+export async function createKey(orgId: Id, name: string, expiresAt?: Ms, projectId?: Id): Promise<string> {
   const secret = SECRETS[dev.get().orgs[orgId].vendor]();
   const hash = await fingerprint(secret);
   edit(orgId, ({ keys }) => {
@@ -248,6 +260,7 @@ export async function createKey(orgId: Id, name: string, expiresAt?: Ms): Promis
       name: name.trim() || 'My key',
       hash,
       hint: hintOf(secret),
+      projectId: projectId === FIRST ? undefined : projectId,
       createdAt: clock.now(),
       expiresAt
     });
@@ -270,6 +283,43 @@ export const keyName = (org: DevOrg, keyId: Id): string =>
   (keyId === PLAYGROUND.id ? PLAYGROUND : org.keys.find(({ id }) => id === keyId))?.name ?? 'Deleted key';
 export const isDead = ({ disabled, expiresAt }: ApiKey): boolean =>
   Boolean(disabled || (expiresAt && expiresAt <= clock.now()));
+
+/* ----------------------------------------------------- projects --------------------------------------------------- */
+
+const FIRST = 'default';
+const FIRST_NAME: Record<Vendor, string> = {
+  anthropic: 'Default',
+  openai: 'Default project',
+  google: 'Default Gemini Project'
+};
+const PROJECT_IDS: Record<Vendor, () => Id> = {
+  anthropic: () => newToken('wrkspc_01', 22),
+  openai: () => newToken('proj_', 24),
+  google: () => newToken('gen-lang-client-', 10)
+};
+/** The one everybody has, then those the player made. */
+export const projectsOf = (org: DevOrg): Project[] => [
+  { id: FIRST, name: FIRST_NAME[org.vendor], createdAt: org.createdAt, limitCents: null },
+  ...(org.projects ?? [])
+];
+export const isFirst = ({ id }: Project): boolean => id === FIRST;
+export const keysOf = (org: DevOrg, projectId: Id): ApiKey[] =>
+  org.keys.filter((key) => (key.projectId ?? FIRST) === projectId);
+
+export function saveProject(orgId: Id, { id, name, limitCents }: Omit<Project, 'createdAt'>): void {
+  edit(orgId, (org) => {
+    org.projects ??= [];
+    const project = org.projects.find((entry) => entry.id === id);
+    if (project) Object.assign(project, { name, limitCents });
+    else org.projects.push({ id: PROJECT_IDS[org.vendor](), name, limitCents, createdAt: clock.now() });
+  });
+}
+/** Its keys stop working at once. What it has used stays in the bill. */
+export const archiveProject = (orgId: Id, projectId: Id): void =>
+  edit(orgId, (org) => {
+    org.projects = org.projects?.filter(({ id }) => id !== projectId);
+    org.keys = org.keys.filter((key) => key.projectId !== projectId);
+  });
 
 /* ------------------------------------------------------ money ----------------------------------------------------- */
 
@@ -301,11 +351,18 @@ export const nextMonth = (at: Ms = clock.now()): Ms => {
   const date = new Date(at);
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
 };
-export const spentMicro = (org: DevOrg, from: Ms, to: Ms = Number.MAX_SAFE_INTEGER): number =>
-  org.usage.reduce((sum, row) => sum + (row.hour >= from && row.hour < to ? row.micro : 0), 0);
+export const spentMicro = (
+  org: DevOrg,
+  from: Ms,
+  { to = Infinity, projectId }: { to?: Ms; projectId?: Id } = {}
+): number =>
+  org.usage
+    .filter(({ hour }) => hour >= from && hour < to)
+    .filter((row) => !projectId || (row.projectId ?? FIRST) === projectId)
+    .reduce((sum, { micro }) => sum + micro, 0);
 export const dollars = (micro: number): string => {
   const value = micro / 1e6;
-  const digits = value !== 0 && Math.abs(value) < 0.01 ? 4 : 2;
+  const digits = Math.abs(value) >= 0.0001 && Math.abs(value) < 0.01 ? 4 : 2;
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 };
 
@@ -375,6 +432,7 @@ export function book(orgId: Id, call: Omit<Call, 'id' | 'at'>): void {
       row = {
         hour,
         keyId: call.keyId,
+        projectId: key?.projectId,
         modelId: call.modelId,
         requests: 0,
         errors: 0,

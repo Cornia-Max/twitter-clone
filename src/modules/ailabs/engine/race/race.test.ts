@@ -1,17 +1,21 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DAY, WEEK } from '@/kernel/clock';
+import { clock, DAY, MINUTE, WEEK } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
-import { failuresIn, PAGES } from '../status';
+import { actors } from '@/world/actors';
+import { headlines } from '@/world/headlines';
+import { announceTrouble, declareIncident, failuresIn, PAGES, startStatus, updateIncident } from '../status';
 import { estimateAll, indexOf, scoreOn, shifted, testCurves, toIndex, toScale } from './capability';
 import { afterVote, expected, margin, measured, ratingLine, votesAfter } from './elo';
 import { apiId, isSideline, lineOf, nameKey, slugOf } from './names';
 import { frontierPace, lineUp, nextCandidate, usualGap } from './pipeline';
 import { leaderboard } from './board';
+import { rivalsOf } from './newcomer';
 import { capabilityOf, importanceOf } from './releases';
 import { raceService } from './service';
 import { allModels, changeModel, liveModels, race } from './state';
 import type { AiBenchmarks, AiModelItem, ArenaBoard } from '@/contracts/mirror';
 import type { LabModel } from '@/contracts/race';
+import type { Headline } from '@/world/headlines';
 
 const NOW = Date.UTC(2026, 11, 22);
 const flat = (value: number): LabModel['capability'] => ({
@@ -304,5 +308,65 @@ describe('failures', () => {
     expect(weeks.filter(({ impact }) => impact === 'critical').length / weeks.length).toBeLessThan(0.08);
     for (const { from, to } of weeks) expect(to - from).toBeLessThan(WEEK / 7);
     expect(failuresIn(page, 2950)).toEqual(failuresIn(page, 2950));
+  });
+
+  it('are told once, and the news says when one is over', () => {
+    startStatus();
+    const host = 'status.openai.com';
+    const id = declareIncident(host, {
+      title: 'ChatGPT is unavailable',
+      impact: 'critical',
+      components: ['ChatGPT'],
+      text: 'We are looking into it.'
+    });
+    const start = clock.now();
+    const told = (): string[] =>
+      headlines
+        .get()
+        .items.filter(({ kind }) => kind === 'outage')
+        .map(({ title, facts }) => `${title}. ${facts}`);
+    announceTrouble(start + 20 * MINUTE);
+    expect(told()).toEqual([expect.stringContaining('it was still going on.')]);
+    updateIncident(id!, 'resolved', 'Fixed.');
+    announceTrouble(start + 60 * MINUTE);
+    announceTrouble(start + 90 * MINUTE);
+    expect(told()).toEqual([
+      expect.stringMatching(/^OpenAI works again after.*It was resolved after/),
+      expect.stringMatching(/^ChatGPT is unavailable, now resolved.*It was resolved after/)
+    ]);
+  });
+});
+
+describe('the player as a competitor', () => {
+  const news = (facts: string, importance: number): Headline => ({
+    id: 'n',
+    at: NOW,
+    title: 'Mangrove releases a speech model',
+    facts,
+    kind: 'model_release',
+    about: 'player',
+    importance,
+    tags: ['ai']
+  });
+  it('is noticed by those it beats, and hardly ever by anybody when it is small', () => {
+    const dice = rng(7);
+    const times = (headline: Headline): string[][] =>
+      Array.from({ length: 200 }, () => rivalsOf(headline, dice).map(({ id }) => id));
+    const big = times(news('It is better than the speech model of OpenAI.', 0.4));
+    expect(big.filter((ids) => ids.includes('openai')).length).toBeGreaterThan(180);
+    expect(Math.max(...big.map((ids) => ids.length))).toBeLessThanOrEqual(3);
+    const small = times(news('Files: 3.', 0.02));
+    expect(small.filter((ids) => ids.length > 0).length).toBeLessThan(30);
+  });
+  it('is not what a lab has to say about itself', () => {
+    actors.set(
+      (s) => void (s.byId.x_mistralai = { ...s.byId.player, id: 'x_mistralai', name: 'Mistral AI' })
+    );
+    expect(rivalsOf({ ...news('Ahead of OpenAI.', 1), actorId: 'x_mistralai' }, rng(7))).toEqual([]);
+  });
+  it('is no business of theirs outside of their field', () => {
+    expect(
+      rivalsOf({ ...news('Google Maps shows it.', 0.5), title: 'A bakery opens', tags: ['food'] })
+    ).toEqual([]);
   });
 });

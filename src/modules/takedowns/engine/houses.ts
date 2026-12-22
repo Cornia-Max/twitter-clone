@@ -1,9 +1,6 @@
 import { hash } from '@/kernel/rng';
-import { schedule } from '@/kernel/scheduler';
-import { tryService } from '@/kernel/services';
-import { carryOut } from '@/world/desks';
 import { getActor } from '@/world/actors';
-import { allPlatforms, platformOf } from '@/world/published';
+import { findPublished } from '@/world/published';
 import { inventedOwner, inventedWeb, pageAt, placeOf, publishPage } from '@/world/sites';
 import { takedowns } from './state';
 import type { Id, Ms } from '@/contracts/common';
@@ -148,64 +145,6 @@ export const caseNumber = (house: House | undefined, seed: string): string =>
 
 /* ------------------------------------------- what the modules do not host themselves --------------------------------- */
 
-/** Until the Hub registers itself: its repos through its own service, removal through its own content team. */
-const hub: Platform = {
-  id: 'huggingface',
-  name: 'Hugging Face',
-  copyrightMail: 'dmca@huggingface.co',
-  copyrightUrl: 'https://huggingface.co/private-report',
-  mine: () =>
-    (tryService('hub')?.repos({ mine: true }) ?? [])
-      .filter((repo) => !repo.private)
-      .map(({ type, id, createdAt, readme = '', license, files }) => ({
-        ref: `${type}:${id}`,
-        kind: type === 'space' ? 'app' : type,
-        title: id,
-        url: `https://huggingface.co/${type === 'model' ? '' : `${type}s/`}${id}`,
-        at: createdAt,
-        shows: `Licence: ${license ?? 'none given'}. Files: ${files
-          .slice(0, 12)
-          .map(({ path }) => path)
-          .join(', ')}. Card: ${readme
-          .replace(/^---[\s\S]*?\n---/, '')
-          .trim()
-          .slice(0, 500)}`
-      })),
-  find: (refOrUrl) => {
-    const path = /huggingface\.co\/((?:datasets\/|spaces\/)?[\w.-]+\/[\w.-]+)/.exec(refOrUrl)?.[1];
-    return (
-      hub
-        .mine()
-        .find(({ ref, url }) => ref === refOrUrl || (!!path && url === `https://huggingface.co/${path}`)) ??
-      null
-    );
-  },
-  takeDown: (ref, { by, reason }) => {
-    if (!hub.find(ref)) return false;
-    const colon = ref.indexOf(':');
-    schedule(
-      'huggingface.review',
-      {
-        key: `${ref.slice(0, colon) as 'model'}:${ref.slice(colon + 1).toLowerCase()}`,
-        claim: `Verified ${reason} notice. The legal team has checked it and disables the repository until a counter-notice.`,
-        by
-      },
-      { in: 0, key: `takedown:${ref}` }
-    );
-    return true;
-  },
-  putBack: async (ref) =>
-    (
-      await carryOut([
-        {
-          deskId: 'huggingface.support',
-          abilityId: 'restore_repo',
-          args: { text: ref.slice(ref.indexOf(':') + 1) }
-        }
-      ])
-    ).length > 0
-};
-
 /** cPanel, which shared hosting runs on, shows this for a site that was switched off. */
 const SUSPENDED = {
   title: 'Account Suspended',
@@ -235,7 +174,7 @@ export const redraw = (url: string): void => {
 };
 
 /** Websites of invented people: ordinary shared hosting, with Namecheap as the company behind it. */
-const shared: Platform = {
+export const sharedHosting: Platform = {
   id: 'namecheap',
   name: 'Namecheap',
   copyrightMail: 'dmca@namecheap.com',
@@ -267,30 +206,6 @@ const shared: Platform = {
   }
 };
 
-/** Whoever really hosts it registered itself; these two stand in where nobody did. */
-export const platforms = (): Platform[] => [
-  ...allPlatforms(),
-  ...(platformOf('huggingface') ? [] : [hub]),
-  ...(platformOf('namecheap') ? [] : [shared])
-];
-export const platformBy = (id: string): Platform | undefined => platforms().find((p) => p.id === id);
-
-export type Located = Published & { platform: string };
-
-export function locate(refOrUrl: string): Located | null {
-  for (const platform of platforms()) {
-    const item = platform.find(refOrUrl);
-    if (item) return { ...item, platform: platform.id };
-  }
-  return null;
-}
-
-/** Everything the player has online, Hugging Face included. */
-export const published = (): Located[] =>
-  platforms()
-    .flatMap((platform) => platform.mine().map((item) => ({ ...item, platform: platform.id })))
-    .sort((a, b) => b.at - a.at);
-
 const HOSTS: Record<string, RegExp> = {
   x: /(?:^|\.)(?:x|twitter)\.com$/,
   github: /(?:^|\.)(?:github\.com|githubusercontent\.com|github\.io|npmjs\.com)$/,
@@ -302,7 +217,7 @@ const HOSTS: Record<string, RegExp> = {
 export function isAbout(house: House, url: string): boolean {
   const { host } = placeOf(url);
   if (HOSTS[house.id]?.test(host)) return true;
-  const item = locate(url);
+  const item = findPublished(url);
   if (item) return item.platform === house.id || house.id === 'cloudflare';
   // Hosting companies have customers with any name.
   return !HOSTS[house.id] && !Object.values(HOSTS).some((known) => known.test(host)) && host.includes('.');

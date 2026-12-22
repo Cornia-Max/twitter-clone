@@ -45,21 +45,26 @@ export function plainDocument(body: string, type: string, encoding?: string): st
 /** Chrome's own page for an address that gives no answer. */
 export function unreachablePage(host: string, code: string): string {
   const [title, text] =
-    code === 'ERR_INTERNET_DISCONNECTED'
+    code === 'ERR_TOO_MANY_REDIRECTS'
       ? [
-          'No internet',
-          'Try:<ul><li>Turning off airplane mode</li><li>Turning on mobile data or Wi-Fi</li><li>Checking the signal in your area</li></ul>'
+          "This page isn't working",
+          `<b>${escape(host)}</b> redirected you too many times.<p>Try deleting your cookies.</p>`
         ]
-      : [
-          "This site can't be reached",
-          code === 'ERR_NAME_NOT_RESOLVED'
-            ? `Check if there is a typo in <b>${escape(host)}</b>.`
-            : code === 'ERR_CONNECTION_REFUSED'
-              ? `<b>${escape(host)}</b> refused to connect.`
-              : code === 'ERR_SSL_PROTOCOL_ERROR'
-                ? `<b>${escape(host)}</b> sent an invalid response.`
-                : `<b>${escape(host)}</b> took too long to respond.`
-        ];
+      : code === 'ERR_INTERNET_DISCONNECTED'
+        ? [
+            'No internet',
+            'Try:<ul><li>Turning off airplane mode</li><li>Turning on mobile data or Wi-Fi</li><li>Checking the signal in your area</li></ul>'
+          ]
+        : [
+            "This site can't be reached",
+            code === 'ERR_NAME_NOT_RESOLVED'
+              ? `Check if there is a typo in <b>${escape(host)}</b>.`
+              : code === 'ERR_CONNECTION_REFUSED'
+                ? `<b>${escape(host)}</b> refused to connect.`
+                : code === 'ERR_SSL_PROTOCOL_ERROR'
+                  ? `<b>${escape(host)}</b> sent an invalid response.`
+                  : `<b>${escape(host)}</b> took too long to respond.`
+          ];
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(host)}</title><style>
 body{margin:0;background:#fff;color:#5f6368;font:15px/1.6 Roboto,"Segoe UI",system-ui,sans-serif}main{max-width:600px;margin:14vh auto 0;padding:0 24px}h1{color:#202124;font-size:24px;font-weight:500;line-height:1.3;margin:24px 0 16px}b{color:#202124;font-weight:500}small{display:block;margin-top:16px;font-size:12px}ul{margin:8px 0;padding-left:24px}
 @media (prefers-color-scheme:dark){body{background:#202124;color:#9aa0a6}h1,b{color:#e8eaed}}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DAY, HOUR } from '@/kernel/clock';
-import { forfeit, fullyDiluted, grantOptions, priceRound, shareOf, vestedPart } from './captable';
+import { forfeit, fullyDiluted, grantOptions, priceRound, shareOf, vestedPart, waterfall } from './captable';
 import { countOf, drawFit, expectedBetween, pull } from './demand';
 import { moraleAt, qualityOf, restingMorale, settleMood } from './morale';
 import { goingRate, loadedCost, paycheck, skillOf, sumLines } from './pay';
@@ -219,6 +219,19 @@ describe('cap table', () => {
     expect(down.downRound).toBe(true);
     expect(down.antiDilution.Early).toBeGreaterThan(0);
     expect(shareOf(down.holders, 'Alex')).toBeLessThan(0.8 * (2 / 3));
+  });
+  it('pays investors back first when a sale brings little', () => {
+    const round = priceRound(founders, [], {
+      investor: 'Fund',
+      investedCents: 200_000_000,
+      preMoneyCents: 800_000_000
+    });
+    const low = waterfall(round.holders, [], 300_000_000);
+    expect(low.Fund).toBe(200_000_000);
+    expect(Object.values(low).reduce((sum, cents) => sum + cents, 0)).toBeCloseTo(300_000_000, -1);
+    const high = waterfall(round.holders, [], 5_000_000_000);
+    expect(high.Fund).toBeCloseTo(1_000_000_000, -4);
+    expect(waterfall(round.holders, [], 100_000_000)).toMatchObject({ Fund: 100_000_000, Alex: 0 });
   });
   it('grants options and takes back what did not vest', () => {
     const granted = grantOptions(founders, 'Kim', 100);

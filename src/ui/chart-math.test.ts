@@ -9,7 +9,8 @@ import {
   niceDomain,
   segments,
   ticks,
-  timeTicks
+  timeTicks,
+  wholeRows
 } from './chart-math';
 
 describe('ticks', () => {
@@ -17,6 +18,12 @@ describe('ticks', () => {
     expect(ticks(0, 1, 5)).toEqual([0, 0.2, 0.4, 0.6, 0.8, 1]);
     expect(ticks(3, 97, 5)).toEqual([20, 40, 60, 80]);
     expect(ticks(5, 5, 5)).toEqual([5]);
+  });
+  it('counts whole things in whole steps', () => {
+    expect(ticks(0, 1, wholeRows(5, 1, [0, 1, null]))).toEqual([0, 1]);
+    expect(ticks(0, 3, wholeRows(5, 3, [3]))).toEqual([0, 1, 2, 3]);
+    expect(wholeRows(5, 1, [0.4])).toBe(5);
+    expect(wholeRows(5, 0, [0])).toBe(1);
   });
   it('widens domains to round numbers', () => {
     expect(niceDomain(3, 97, 5, true)).toEqual([0, 100]);

@@ -17,6 +17,7 @@ import * as petition from '@/modules/bank/engine/bankruptcy/petition';
 import { court } from '@/modules/bank/engine/bankruptcy/state';
 import { settleBank } from '@/modules/bank/engine';
 import { bank } from '@/modules/bank/engine/state';
+import { keepOpen } from '@/modules/bank/ui/kit/session';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { Bench, devHandle } from '@/os/bench';
@@ -176,7 +177,9 @@ async function seed(): Promise<void> {
       settleBank
     }
   });
-  const wanted = new URLSearchParams(location.search).get('seed');
+  const query = new URLSearchParams(location.search);
+  if (query.has('open')) keepOpen('chase');
+  const wanted = query.get('seed');
   if (wanted === 'plain' || Object.keys(money.get().accounts).length > 2) return;
   player.set((s) => {
     if (s.me) s.me.pin = '2580';

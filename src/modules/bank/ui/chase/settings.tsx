@@ -46,7 +46,7 @@ export function Profile(): React.JSX.Element {
             rows={[
               ['Phone', me?.phone],
               ['Email', google?.email ?? 'None on file'],
-              ['Address', me ? `${me.home.city}, ${me.home.region}` : '']
+              ['Address', me ? [...new Set([me.home.city, me.home.region])].join(', ') : '']
             ]}
           />
         </Card>

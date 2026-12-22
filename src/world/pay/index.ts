@@ -16,6 +16,7 @@ export {
   waysOf
 } from './accounts';
 export { askForMoney, gaveBefore, WAY_NAMES, waysFor, withoutCommand } from './asks';
+export { BANKING_COUNTRIES } from './countries';
 export type { PayRoom } from './arrive';
 export { openPayRoom, paid, rememberPlace, returned, sent, unsent } from './arrive';
 export { meansOf } from './means';

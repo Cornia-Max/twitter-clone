@@ -2,9 +2,11 @@ import { CircleMinus, CirclePlus } from 'lucide-react';
 import { pickFile } from '@/ui/file-picker';
 import { vfs } from '@/kernel/vfs';
 import { toast } from '@/os/api';
+import { TARGETS } from '../../../engine/env';
 import { keyProblem, looksLikeEnv, parseEnv } from '../engine/env';
 import { Button, IconButton, Input } from './controls';
 import type { ClipboardEvent, ReactNode } from 'react';
+import type { EnvTarget } from '@/contracts/web';
 
 export interface EnvRow {
   key: string;
@@ -17,13 +19,17 @@ export const blankRow = (): EnvRow => ({ key: '', value: '' });
 export const filled = (rows: EnvRow[]): EnvRow[] => rows.filter(({ key, value }) => key.trim() || value);
 
 /** The first thing wrong with these rows, or null. */
-export function rowsProblem(rows: EnvRow[], taken: string[] = []): string | null {
+export function rowsProblem(
+  rows: EnvRow[],
+  taken: string[] = [],
+  targets: EnvTarget[] = TARGETS
+): string | null {
   const seen = new Set(taken);
   for (const { key } of filled(rows)) {
     const problem = keyProblem(key.trim());
     if (problem) return problem;
     if (seen.has(key.trim()))
-      return `A variable with the name "${key.trim()}" already exists for the target production,preview.`;
+      return `A variable with the name "${key.trim()}" already exists for the target ${targets.join(',')}.`;
     seen.add(key.trim());
   }
   return null;

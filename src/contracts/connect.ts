@@ -19,9 +19,9 @@ export interface NeedKey {
 /** The project that is being connected. Read only: values go in through what a connector returns. */
 export interface Site {
   projectId: Id;
-  /** 'Kestrel' */
+  /** 'Larkfield' */
   name: string;
-  /** 'https://kestrel-psi.vercel.app' */
+  /** 'https://larkfield-psi.vercel.app' */
   address: string;
   env: Record<string, string>;
   /** Every variable its code reads. */

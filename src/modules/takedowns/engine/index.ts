@@ -1,7 +1,10 @@
 import { bus } from '@/kernel/bus';
 import { contributeBrief } from '@/world/brief';
+import { hostContent } from '@/world/published';
 import { provide } from '@/kernel/services';
 import { counter, onCourt, settleIfChanged, startFlow, submit, withdraw } from './flow';
+import { startFollowUps } from './followup';
+import { sharedHosting } from './houses';
 import { startIntake } from './intake';
 import { noticeNew, startPeople } from './people';
 import { standing } from './papers';
@@ -52,9 +55,11 @@ export function startTakedowns(): Unsubscribe[] {
       )
   );
   return [
+    hostContent(sharedHosting),
     ...startFlow(),
     ...startIntake(),
     ...startPeople(),
+    ...startFollowUps(),
     startPowers(),
     // What was just published is compared once it is there; the slow tick finds the rest.
     ...(['x.posted', 'hub.repo', 'site.deployed'] as const).map((event) =>

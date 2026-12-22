@@ -40,6 +40,8 @@ export interface Headline {
   url?: string;
   media?: MediaItem[];
   tags: string[];
+  /** The event before it without which this would not have happened. */
+  because?: Id;
 }
 
 declare module '@/kernel/bus' {
@@ -52,8 +54,26 @@ export const headlines = createSlice('headlines', () => ({ items: [] as Headline
   compact: (s) => ({ items: s.items.slice(0, 400) })
 });
 
+/** What moves the one who is acting right now: whatever they make public in that moment goes back to it. */
+let moved: { by: Id; because: Id } | undefined;
+export async function movedBy<T>(by: Id, because: Id | undefined, act: () => Promise<T>): Promise<T> {
+  const before = moved;
+  moved = because ? { by, because } : undefined;
+  try {
+    return await act();
+  } finally {
+    moved = before;
+  }
+}
+
 export function publishHeadline(input: Omit<Headline, 'id' | 'at'> & { at?: Ms }): Headline {
-  const headline: Headline = { ...input, id: newId('news'), at: input.at ?? clock.now() };
+  const because = input.because ?? (input.actorId && input.actorId === moved?.by ? moved.because : undefined);
+  const headline: Headline = {
+    ...input,
+    id: newId('news'),
+    at: input.at ?? clock.now(),
+    ...(because && { because })
+  };
   headlines.set((s) => void s.items.unshift(headline));
   bus.emit('headline', headline);
   return headline;

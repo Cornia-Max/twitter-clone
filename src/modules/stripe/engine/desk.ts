@@ -1,4 +1,5 @@
 import { clock, DAY } from '@/kernel/clock';
+import { openAccountDesk } from '@/world/account-desk/registry';
 import { currentAccount } from '@/world/accounts';
 import { contributeBrief } from '@/world/brief';
 import { openDesk } from '@/world/desks';
@@ -175,6 +176,13 @@ export function startDesk(): (() => void)[] {
   });
   return [
     openDesk(DESK),
+    openAccountDesk({
+      service: 'stripe',
+      domains: ['stripe.com'],
+      place: { appId: 'stripe', path: '/', label: 'the Dashboard', url: 'https://dashboard.stripe.com' },
+      asksFor:
+        'The company is verified through the activation form in the Dashboard: registration number, owner, website, bank account. What is missing there is shown there; no second list by mail. Only the risk team asks for more, about particular payments: invoices, proof of delivery or access, supplier papers.'
+    }),
     grantPowers('stripe', (actor) => {
       const merchant = getMerchant();
       if (isStripe(actor) && merchant?.status === 'active') {

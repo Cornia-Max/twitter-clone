@@ -1,4 +1,7 @@
 import google from '@/modules/google/module';
+import runtime from '@/modules/runtime/module';
+import web from '@/modules/web/module';
+import compute from '@/modules/compute/module';
 import huggingface from '@/modules/huggingface/module';
 import { signUp, confirmEmail } from '@/modules/huggingface/engine/account';
 import { proposeChange } from '@/modules/huggingface/engine/community';
@@ -87,7 +90,8 @@ async function seed(): Promise<void> {
     secrets,
     commitTo: commit,
     confirmEmail,
-    setGated
+    setGated,
+    createToken
   });
   if (params.has('nokey')) secrets.set((s) => void (s.anthropicKey = ''));
   if (params.has('fresh') || accountsOf('huggingface').length) return;
@@ -193,5 +197,5 @@ async function seed(): Promise<void> {
 }
 
 export default function HuggingFaceBench(): React.JSX.Element {
-  return <Bench modules={[huggingface, google]} seed={seed} />;
+  return <Bench modules={[runtime, web, compute, huggingface, google]} seed={seed} />;
 }

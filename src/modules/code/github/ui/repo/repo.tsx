@@ -97,37 +97,74 @@ function Tabs({ page, view }: { page: RepoPage; view: string }): React.JSX.Eleme
   );
 }
 
+const COUNTER = 'https://github.com/contact/dmca-counter-notice';
+const POLICY =
+  'https://docs.github.com/en/site-policy/content-removal-policies/guide-to-submitting-a-dmca-counter-notice';
+
 function Removed({ repo }: { repo: RepoView }): React.JSX.Element {
   const removal = repo.own?.removal;
+  const link = 'text-(--c-link) underline';
+  if (removal?.reason === 'copyright')
+    return (
+      <div className='mx-auto w-full max-w-3xl p-6'>
+        <Blank icon='alert' title='Repository unavailable due to DMCA takedown.'>
+          <p>
+            This repository is currently disabled due to a DMCA takedown notice. We have disabled public
+            access to the repository. The notice has been{' '}
+            {removal.noticeUrl ? (
+              <A to={removal.noticeUrl} className={link}>
+                publicly posted
+              </A>
+            ) : (
+              'publicly posted'
+            )}
+            .
+          </p>
+          <p className='mt-4'>
+            If you are the repository owner, and you believe that your repository was disabled as a result of
+            mistake or misidentification, you have the right to file a{' '}
+            <A to={COUNTER} className={link}>
+              counter notice
+            </A>{' '}
+            and have the repository reinstated. Our help articles provide more details on our{' '}
+            <A to={POLICY} className={link}>
+              DMCA takedown policy and how to file a counter notice
+            </A>
+            . If you have any questions about the process or the risks in filing a counter notice, we suggest
+            that you consult with a lawyer.
+          </p>
+        </Blank>
+      </div>
+    );
   return (
     <div className='mx-auto w-full max-w-3xl p-6'>
-      <Blank
-        icon='no-entry'
-        title={
-          removal?.reason === 'copyright'
-            ? 'Repository unavailable due to DMCA takedown.'
-            : 'This repository has been disabled.'
-        }
-      >
+      <Blank icon='no-entry' title='This repository has been disabled.'>
         <p>
-          {removal?.reason === 'copyright'
-            ? 'This repository is currently disabled due to a DMCA takedown notice. We have disabled public access to the repository. '
-            : 'Access to this repository has been disabled by GitHub Staff. '}
-          {removal && `The request came from ${removal.by}.`}
-        </p>
-        {removal?.noticeUrl && (
-          <p className='mt-2'>
-            <A to={removal.noticeUrl} className='text-(--c-link) underline'>
-              Read the notice
-            </A>
-          </p>
-        )}
-        <p className='mt-2'>
-          If you are the repository owner, write to{' '}
-          <A to='mailto:copyright@github.com' className='text-(--c-link) underline'>
-            copyright@github.com
-          </A>
+          Access to this repository has been disabled by GitHub Staff
+          {removal?.reason === 'court'
+            ? ' to comply with a court order'
+            : removal?.reason === 'trademark'
+              ? ' due to a violation of our trademark policy'
+              : removal
+                ? " due to a violation of GitHub's terms of service"
+                : ''}
           .
+          {removal?.noticeUrl && (
+            <>
+              {' '}
+              <A to={removal.noticeUrl} className={link}>
+                Read the {removal.reason === 'court' ? 'order' : 'notice'}
+              </A>
+              .
+            </>
+          )}
+        </p>
+        <p className='mt-4'>
+          If you are the owner of the repository, you may reach out to{' '}
+          <A to='https://support.github.com' className={link}>
+            GitHub Support
+          </A>{' '}
+          for more information.
         </p>
       </Blank>
     </div>

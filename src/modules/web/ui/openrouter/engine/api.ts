@@ -190,6 +190,20 @@ const toolCalls = (calls: Reply['calls'], indexed: boolean): Json[] =>
     function: { name: call.name, arguments: call.arguments }
   }));
 
+/** The app a request says it is from. */
+function appOf(headers: SimRequest['headers']): string | undefined {
+  const said = (wanted: RegExp): string | undefined =>
+    Object.entries(headers)
+      .find(([name]) => wanted.test(name))?.[1]
+      .trim()
+      .slice(0, 60);
+  return (
+    said(/^x-(openrouter-)?title$/i) ||
+    said(/^(http-)?referer$/i)?.replace(/^https?:\/\/|\/$/g, '') ||
+    undefined
+  );
+}
+
 async function chat(request: SimRequest, plain: boolean): Promise<SimResponse> {
   const key = await keyOf(request.headers);
   let body: unknown;
@@ -218,7 +232,16 @@ async function chat(request: SimRequest, plain: boolean): Promise<SimResponse> {
   const object = plain ? 'text_completion' : 'chat.completion';
 
   if (body.stream !== true) {
-    const reply = await complete({ owner: key.owner, key, model, freeIds, question, lane, streamed: false });
+    const reply = await complete({
+      owner: key.owner,
+      key,
+      model,
+      freeIds,
+      question,
+      lane,
+      app: appOf(request.headers),
+      streamed: false
+    });
     const { generation: g, text, calls, finish } = reply;
     return answer(200, {
       id: g.id,
@@ -277,6 +300,7 @@ async function chat(request: SimRequest, plain: boolean): Promise<SimResponse> {
       freeIds,
       question,
       lane,
+      app: appOf(request.headers),
       streamed: true,
       id,
       onText(delta) {

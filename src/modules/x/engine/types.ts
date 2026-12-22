@@ -68,6 +68,10 @@ export interface StoredPost extends XPost {
   judgedAt?: Ms;
   /** Real posts: when their numbers were last read. */
   mirroredAt?: Ms;
+  /** The author of the post above chose "Hide reply". It stays readable behind the icon for hidden replies. */
+  hiddenAt?: Ms;
+  /** The picture that belongs to it is still being made. Nobody sees it before. */
+  making?: boolean;
   /**
    * How well it lands (0..1) with the followers of somebody real, while nobody knows yet how many there are: X did not
    * answer. They read it as soon as the number is there.

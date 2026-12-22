@@ -26,11 +26,12 @@ import { partsOf } from '../../engine/chat/parse';
 import { again, edit } from '../../engine/chat/send';
 import { editDesk, endOf, versions } from '../../engine/chat/store';
 import { anyModel } from '../../engine/inside/state';
+import { AddedActions } from './added';
 import { useApp } from './app';
 import { ArtifactCard } from './artifact';
 import { FileChip } from './draft';
 import { Failed } from './failed';
-import { AppMenu, IconButton, Main, Outline } from './kit';
+import { AppMenu, IconButton, Main, Outline, RING } from './kit';
 import { modelItems, useModels } from './models';
 import css from './look.module.css';
 import type { Live, Message } from '../../engine/chat/store';
@@ -97,6 +98,29 @@ function Versions({ message }: { message: Message }): React.JSX.Element | null {
 const copy = (text: string): void =>
   void copyText(text).then((ok) => toast(ok ? 'Copied to clipboard' : 'Copying is not allowed here'));
 
+const FOLD = 480;
+/** A pasted page does not push the whole chat out of sight. */
+function Folded({ text }: { text: string }): React.JSX.Element {
+  const [open, setOpen] = useState(false);
+  if (text.length < FOLD * 1.3) return <>{text}</>;
+  return (
+    <>
+      {open ? text : `${text.slice(0, FOLD).trimEnd()}…`}
+      <button
+        type='button'
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className={cn(
+          'mt-1.5 block cursor-pointer text-[14px] font-medium opacity-75 hover:opacity-100',
+          RING
+        )}
+      >
+        {open ? 'Show less' : 'Show more'}
+      </button>
+    </>
+  );
+}
+
 export function Asked({
   message,
   busy,
@@ -148,7 +172,7 @@ export function Asked({
         <div
           className={cn('max-w-[85%] text-[16px] leading-6 wrap-anywhere whitespace-pre-wrap', skin.bubble)}
         >
-          {message.text}
+          <Folded text={message.text} />
         </div>
       )}
       {!readOnly && (
@@ -251,6 +275,7 @@ function Actions({
           )
         ]}
       />
+      {last && <AddedActions chat={chat} busy={busy} />}
       <Versions message={message} />
       {writer && (
         <span

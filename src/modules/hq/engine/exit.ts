@@ -23,8 +23,9 @@ import { credit, usd } from '@/world/money';
 import { orgActor, ORGS } from '@/world/orgs';
 import { playerName } from '@/world/player';
 import { activeSeat, getSeat } from '@/world/seats';
-import { affect, book, cashOf, changeHeads, levelsNow, numbersLine } from './books';
+import { affect, book, cashOf, changeHeads, levelsNow, numbersLine, setPlatform } from './books';
 import { rebase } from './business';
+import { mailName } from './opening';
 import { insideOf, later, mindOf } from './talk';
 import { mailFrom, tell } from './tell';
 import {
@@ -40,9 +41,11 @@ import {
   staff,
   talks
 } from './state';
+import type { Actor } from '@/contracts/actors';
 import type { Agreement } from '@/contracts/agreements';
 import type { Holding } from '@/contracts/holdings';
 import type { Cents, Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Power } from '@/world/powers';
 import type { Bid, Firm } from './state';
 
 declare module '@/kernel/scheduler' {
@@ -115,7 +118,7 @@ export function stopSale(firmId: Id): void {
 const BUYERS = `The owner of a company quietly looks for a buyer. You are the banker who asked around, and report who is seriously interested and what they would pay for the whole company in cash, in this world, right now.
 Buyers know the trade: they pay for revenue, growth, people and name, and pay less for losses, debt of trust and trouble. Small companies change hands for one to four times a year's revenue, healthy fast ones for more, a famous one for what somebody needs it for. When nobody would really want it, the list is empty.
 A buyer from the list of organisations is given by its id. Otherwise invent one that would exist: a competitor, a fund, a former partner, a rich private person. Never name a real private person or a real company that is not on the list.
-words: what they write to the owner, in two or three sentences: what they like, what they do not, what they would do with it. Some would close half of it, and say so or hide it.
+words: what they write to the owner, in two or three sentences: what they like, what they do not, what they would do with it. They pay once, at closing. Some would close half of it, and say so or hide it.
 leak: whether word of it got around among the staff.`;
 
 /** What it is worth on paper: the market module's estimate, or a rough multiple of what it earns. */
@@ -156,7 +159,11 @@ async function findBuyers(firm: Firm, at: Ms): Promise<void> {
             id: z.enum(['invented', ...orgs.map((_, i) => `o${i + 1}`)] as [string, ...string[]]),
             name: z.string(),
             who: z.string().describe('under 12 words'),
-            offerUsd: z.number().describe('for all of the company'),
+            offerUsd: z
+              .number()
+              .describe(
+                'what they pay for all of the company on the day it changes hands, nothing that comes later'
+              ),
             words: z.string()
           })
         )
@@ -169,15 +176,19 @@ async function findBuyers(firm: Firm, at: Ms): Promise<void> {
     if (!(b.offerUsd > 0) || !b.name.trim()) return [];
     const org = orgs[Number(b.id.slice(1)) - 1];
     const buyer = org ? orgActor(org) : undefined;
+    // An offer far from any sense is a slip of the pen.
+    const cents = Math.round(clamp(b.offerUsd * 100, worth * 0.05, worth * 3));
     const id = newId('bid');
-    if (!buyer)
+    const offered = `I offered ${usd(cents)} for all of ${firm.name}, a company of ${playerName()}, paid at closing. I wrote: "${oneLine(b.words)}"`;
+    if (buyer) noteAbout(buyer.id, offered);
+    else
       rememberActor({
         id: `buyer:${id}`,
         kind: 'org',
         name: b.name.trim(),
         real: false,
         simulatable: true,
-        handles: {},
+        handles: { email: `${mailName(b.name.split(',')[0])}@gmail.com` },
         bio: b.who,
         interests: [firm.about.sector],
         voice: 'businesslike, brief',
@@ -191,15 +202,14 @@ async function findBuyers(firm: Firm, at: Ms): Promise<void> {
           activity: 0.5
         },
         reach: 2000,
-        relation: { sentiment: 5, familiarity: 5, notes: [] }
+        relation: { sentiment: 5, familiarity: 5, notes: [{ at, text: offered }] }
       });
     return [
       {
         id,
         actorId: buyer?.id ?? `buyer:${id}`,
         name: buyer?.name ?? b.name.trim(),
-        // An offer far from any sense is a slip of the pen.
-        cents: Math.round(clamp(b.offerUsd * 100, worth * 0.05, worth * 3)),
+        cents,
         words: b.words.trim(),
         at,
         until: at + 12 * DAY,
@@ -247,6 +257,56 @@ async function findBuyers(firm: Firm, at: Ms): Promise<void> {
       mine: true,
       at
     });
+}
+
+/** The buyer thought about it, or was talked into something else. Zero takes the offer back. */
+function changeBid(firm: Firm, bid: Bid, cents: Cents, at: Ms): string {
+  const contract = bid.agreementId ? getAgreement(bid.agreementId) : undefined;
+  if (contract?.status === 'offered') withdrawAgreement(contract.id, `${bid.name} changed the offer`, at);
+  edit(firm.id, (f) => {
+    const b = f.bids.find(({ id }) => id === bid.id);
+    if (!b) return;
+    delete b.agreementId;
+    if (cents > 0) Object.assign(b, { cents, status: 'open', until: at + 10 * DAY });
+    else b.status = 'expired';
+  });
+  const text =
+    cents > 0
+      ? `${bid.name} now offers ${usd(cents)} for ${firm.name}, before it was ${usd(bid.cents)}.`
+      : `${bid.name} took back the offer for ${firm.name}.`;
+  tell(firm, {
+    title: cents > 0 ? `${usd(cents)} for ${firm.name}` : `${bid.name} is out`,
+    body: text,
+    path: '/ownership',
+    at
+  });
+  return text;
+}
+
+/** What somebody with an open offer for a company of the player can do while they talk about it. */
+export function bidderPowers(actor: Actor): Power[] {
+  return Object.values(hq.get().firms).flatMap((firm): Power[] => {
+    const bid = firm.bids.find((b) => b.actorId === actor.id && b.status === 'open');
+    if (!bid || !runs(firm.id) || bid.until < clock.now()) return [];
+    return [
+      {
+        id: 'change_offer',
+        when: 'talk',
+        what: `change your offer for ${firm.name}, now ${usd(bid.cents)}. amount: the new price in dollars, paid once at closing. Only this counts, not what is said in a message`,
+        weight: 0.35,
+        allow: ({ amount }) =>
+          amount && amount > 0 && Math.round(amount * 100) !== bid.cents ? true : 'needs a new price',
+        run: ({ amount = 0 }, moment) =>
+          changeBid(firm, bid, Math.round(amount * 100), moment?.at ?? clock.now())
+      },
+      {
+        id: 'withdraw_offer',
+        what: `take back your offer of ${usd(bid.cents)} for ${firm.name}, for good`,
+        weight: 0.35,
+        run: (_, moment) => changeBid(firm, bid, 0, moment?.at ?? clock.now())
+      }
+    ];
+  });
 }
 
 /** Takes an offer: the contract goes to DocuSign, and only a signature binds. */
@@ -337,6 +397,15 @@ export function closeSale(firmId: Id, bidId: Id, at: Ms): boolean {
   });
   edit(firmId, (f) => void (f.bids.find(({ id }) => id === bidId)!.status = 'paid'));
   meetObligation(agreement.id, duty.id, `${usd(cents)} paid`, { at, amountCents: cents });
+  mailFrom(
+    firm,
+    { name: `${firm.name} Corporate Development`, box: 'corpdev' },
+    {
+      subject: `Closed: ${firm.name} belongs to ${bid.name}`,
+      text: `The sale closed today. ${usd(cents)} from ${bid.name} arrived in ${account.name}.\n\nYour access to the company's systems, its accounts and its rooms ended with it. The signed agreement stays with you in Docusign.`,
+      at
+    }
+  );
   endFirm(firmId, `Sold to ${bid.name}`, at);
   setHolding({ ...holding, share: 0, control: false });
   record({
@@ -381,9 +450,9 @@ export function merge(fromId: Id, intoId: Id): { ok: true } | { ok: false; messa
     Object.assign(f, joined);
     f.departments = mergeDepartments(f.departments, from.departments);
     f.about.products = [...f.about.products, ...from.about.products].slice(0, 12);
-    f.platform ??= from.platform;
     if (!f.policy.length) f.policy = from.policy;
   });
+  setPlatform(intoId, into.platform ?? from.platform);
   const top = boss(into);
   staff.set((s) => {
     for (const p of Object.values(s.byId))
@@ -437,7 +506,8 @@ export function combine(a: Firm, b: Firm, now: Ms): Pick<Firm, 'business' | 'eff
       fixedCents: x.levels.other + y.levels.other,
       cashCents: x.cash + y.cash,
       reputation: mix((one) => one.levels.reputation, income),
-      mood: mix((one) => one.levels.mood, heads)
+      mood: mix((one) => one.levels.mood, heads),
+      ...((x.business.flat || y.business.flat) && { flat: true })
     },
     effects: [],
     // The history of the one that stays.

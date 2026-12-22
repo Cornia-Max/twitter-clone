@@ -1,19 +1,27 @@
 import { z } from 'zod';
-import { brainAvailable } from '@/brain';
+import { brainAvailable, BrainError } from '@/brain';
 import { clock, MINUTE, SECOND } from '@/kernel/clock';
-import { chaos } from '@/kernel/rng';
-import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
+import { newId } from '@/kernel/ids';
+import { chaos, rng } from '@/kernel/rng';
+import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
+import { vfs } from '@/kernel/vfs';
 import { mirror } from '@/mirror';
+import { vfsUrl } from '@/ui/media-url';
 import { draw, look, shown } from '@/world/pictures';
 import { accountById, actorOfAccount } from './accounts';
-import { patchPost, storedPost } from './posts';
+import { patchPost, repliesTo, storedPost } from './posts';
+import { posts } from './state';
 import type { Lane } from '@/brain';
+import type { Actor } from '@/contracts/actors';
+import type { Task } from '@/kernel/scheduler';
 import type { Id, MediaItem, Ms, Unsubscribe } from '@/contracts/common';
 import type { StoredPost } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     'x.art': { postId: Id; brief: string };
+    /** What somebody attaches to a comment: a picture they make, or a screenshot of a page. */
+    'x.piece': { postId: Id; picture?: string; shot?: string };
   }
 }
 
@@ -140,6 +148,94 @@ async function make(postId: Id, brief: string): Promise<void> {
   });
 }
 
+/* ------------------------------------------------ what hangs on a comment ------------------------------------------ */
+
+/** The comment appears together with what it shows: until then nobody sees it (`making`). */
+export const makePiece = (postId: Id, piece: { picture?: string; shot?: string }): void =>
+  void schedule('x.piece', { postId, ...piece }, { in: SECOND, key: `x.piece:${postId}` });
+
+/** After this nobody still sends it. */
+const PIECE_TIME = 20 * MINUTE;
+
+async function attach(
+  { postId, picture, shot }: { postId: Id; picture?: string; shot?: string },
+  task: Pick<Task, 'at' | 'since'>
+): Promise<void | { retryIn: Ms }> {
+  const post = storedPost(postId);
+  if (!post?.making) return undefined;
+  const late = waitedFor(task) > PIECE_TIME;
+  // The camera needs a page that is on the screen, the artist a free easel.
+  if (!late && (shot ? document.visibilityState === 'hidden' : drawing.size >= EASELS))
+    return { retryIn: 20 * SECOND };
+  drawing.add(postId);
+  const by = actorOfAccount(accountById(post.authorId));
+  const made = late
+    ? null
+    : await (
+        shot
+          ? screenshotOf(shot, by)
+          : draw({
+              brief: `${picture?.slice(0, 900) ?? ''}${post.text ? `\nIt goes with this comment on X: "${post.text.slice(0, 300)}"` : ''}`,
+              by,
+              task: 'x.art',
+              lane: 'react'
+            })
+      )
+        .catch((error: unknown) => {
+          if (!(error instanceof BrainError)) console.error('[x] piece', error);
+          return null;
+        })
+        .finally(() => drawing.delete(postId));
+  drawing.delete(postId);
+  if (!storedPost(postId)?.making) return undefined;
+  // A comment that was nothing but its picture was never sent.
+  if (!made && !post.text && !post.quoteId && !repliesTo(postId, Infinity).length)
+    return posts.set((s) => void delete s.byId[postId]);
+  patchPost(postId, (draft) => {
+    delete draft.making;
+    if (made) draft.media = [made];
+    if (draft.createdAt > task.at && draft.createdAt < clock.now())
+      move(draft, clock.now() - draft.createdAt);
+  });
+  return undefined;
+}
+
+/** What they really see when they open it now, on their own device. */
+async function screenshotOf(url: string, by: Actor | undefined): Promise<MediaItem | null> {
+  if (!by) return null;
+  const [{ photograph }, { accountsFor, deviceOf }, { fileOf }] = await Promise.all([
+    import('@/world/hands/eyes/window'),
+    import('@/world/hands/eyes/device'),
+    import('@/world/hands/eyes/paint')
+  ]);
+  const device = deviceOf(by);
+  const { canvas } = await photograph(
+    {
+      url,
+      phone: true,
+      ...device.phone,
+      dark: device.phoneDark,
+      battery: rng(`battery:${by.id}`).int(14, 98),
+      accounts: accountsFor(by),
+      place: by.location ?? ''
+    },
+    { part: 'window' }
+  );
+  const { bytes, mime } = await fileOf(canvas);
+  const path = `/shots/${newId('shot')}.${mime.replace('image/', '').replace('jpeg', 'jpg')}`;
+  await vfs.write('pictures', path, bytes);
+  return {
+    id: newId('media'),
+    kind: 'image',
+    url: vfsUrl('pictures', path),
+    width: canvas.width,
+    height: canvas.height,
+    alt: `Screenshot of ${url}`,
+    provenance: 'fictional'
+  };
+}
+
 export const startPictures = (): Unsubscribe[] => [
-  onTask('x.art', ({ postId, brief }) => make(postId, brief))
+  onTask('x.art', ({ postId, brief }) => make(postId, brief)),
+  onTask('x.piece', attach)
 ];

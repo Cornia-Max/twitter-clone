@@ -22,7 +22,7 @@ import {
   Trash2,
   TriangleAlert
 } from 'lucide-react';
-import { fullDate, timeAgo } from '@/ui/format';
+import { fullDate } from '@/ui/format';
 import { isOnline, os } from '@/os/api';
 import { Menu } from '@/ui/menu';
 import { SimMark } from '@/ui/sim-mark';
@@ -48,6 +48,7 @@ import {
   LINE,
   LINK,
   listDate,
+  messageAge,
   MENU,
   MENU_ITEM,
   Pill,
@@ -58,6 +59,8 @@ import {
   useMailSource,
   VerifiedSender
 } from './shared';
+import { Silence } from './silence';
+import { ReplyChips } from './writing-help';
 import type { ReactNode } from 'react';
 import type { MenuEntry } from '@/ui/menu';
 import type { Email } from '@/contracts/comms';
@@ -81,7 +84,7 @@ interface Props {
   filterLike: (query: string) => void;
 }
 
-/** `phishing` mail in spam asks for a login or money; it gets the red banner. */
+/** Junk that asks for a login or money gets the red banner. */
 const looksDangerous = (item: Email): boolean =>
   /verify|password|login|log in|suspend|payment|invoice|gift card|wallet|seed phrase|bank|account/i.test(
     `${item.subject} ${item.text}`
@@ -203,13 +206,13 @@ function Message({
     me.some((m) => sameMailbox(m, a.email)) ? 'me' : a.name || a.email.split('@')[0]
   );
   const when = (
-    <span className={cn('shrink-0 text-[12px]', QUIET)}>
+    <span className={cn('shrink-0 text-[12px] whitespace-nowrap', QUIET)}>
       {item.sendAt
         ? item.folder === 'scheduled'
           ? `Scheduled for ${spokenDate(item.sendAt, now)}`
           : 'Sending...'
         : wide
-          ? `${messageDate(item.at, now)} (${timeAgo(item.at, { style: 'long', now })})`
+          ? `${messageDate(item.at, now)}${messageAge(item.at, now)}`
           : listDate(item.at, now)}
     </span>
   );
@@ -507,6 +510,34 @@ export function ThreadView({
     }
   ];
 
+  const answers = last && !last.sendAt && !gone && (
+    <div className='flex shrink-0 gap-2.5 px-4 py-2.5 @3xl:pt-2 @3xl:pb-0 @3xl:pl-[72px]'>
+      {(
+        [
+          ['reply', 'Reply', Reply],
+          ...(manyPeople ? [['replyAll', 'Reply all', ReplyAll]] : []),
+          ['forward', 'Forward', Forward]
+        ] as [ReplyKind, string, typeof Reply][]
+      )
+        .sort(([a], [b]) => Number(b === main) - Number(a === main))
+        .map(([kind, label, Icon]) => (
+          <button
+            key={kind}
+            type='button'
+            onClick={() => answer(last, kind)}
+            className={cn(
+              'flex h-12 flex-1 items-center justify-center gap-2 rounded-full text-[14px] font-medium @3xl:h-10 @3xl:flex-none @3xl:border @3xl:border-[#747775] @3xl:bg-transparent! @3xl:px-6 @3xl:dark:border-[#8e918f]',
+              'bg-[#e9eef6] dark:bg-[#282a2c]',
+              HOVER
+            )}
+          >
+            <Icon size={18} aria-hidden />
+            <span className='whitespace-nowrap'>{label}</span>
+          </button>
+        ))}
+    </div>
+  );
+
   return (
     <div
       className={cn('flex h-full min-h-0 flex-col bg-white dark:bg-[#131314]', INK)}
@@ -553,6 +584,11 @@ export function ThreadView({
             <Inbox size={20} />
           </IconButton>
         )}
+        {wide && !gone && messages.some(({ provenance }) => provenance !== 'player') && (
+          <IconButton label='Report spam' onClick={then(() => bulk.spam(ids))}>
+            <OctagonAlert size={20} />
+          </IconButton>
+        )}
         {folder !== 'trash' && (
           <IconButton label='Delete' onClick={then(() => bulk.trash(ids))}>
             <Trash2 size={21} />
@@ -561,6 +597,16 @@ export function ThreadView({
         <IconButton label='Mark as unread' onClick={then(() => bulk.read(ids, false))}>
           <Mail size={21} />
         </IconButton>
+        {wide && !gone && (
+          <IconButton label='Snooze' onClick={() => setDialog('snooze')}>
+            <Clock size={20} />
+          </IconButton>
+        )}
+        {wide && (
+          <IconButton label='Labels' onClick={() => setDialog('label')}>
+            <Tag size={20} />
+          </IconButton>
+        )}
         <Menu
           className={MENU}
           itemClassName={MENU_ITEM}
@@ -682,6 +728,9 @@ export function ThreadView({
             ))}
         </div>
 
+        {last?.provenance === 'player' && (
+          <Silence about={messages.map((m) => m.id)} className='mx-4 mt-3 @3xl:mr-6 @3xl:ml-[72px]' />
+        )}
         {writing ? (
           <div className='flex gap-4 px-4 pt-3 @3xl:pr-6'>
             <SenderAvatar address={{ name: account.displayName, email: account.email ?? '' }} />
@@ -698,38 +747,16 @@ export function ThreadView({
             </div>
           </div>
         ) : (
-          last &&
-          !last.sendAt &&
-          !gone && (
-            <div className='mt-2 flex gap-2.5 px-4 @3xl:pl-[72px]'>
-              {(
-                [
-                  ['reply', 'Reply', Reply],
-                  ...(manyPeople ? [['replyAll', 'Reply all', ReplyAll]] : []),
-                  ['forward', 'Forward', Forward]
-                ] as [ReplyKind, string, typeof Reply][]
-              )
-                .sort(([a], [b]) => Number(b === main) - Number(a === main))
-                .map(([kind, label, Icon]) => (
-                  <button
-                    key={kind}
-                    type='button'
-                    onClick={() => answer(last, kind)}
-                    className={cn(
-                      'flex h-12 flex-1 items-center justify-center gap-2 rounded-full text-[14px] font-medium @3xl:h-10 @3xl:flex-none @3xl:border @3xl:border-[#747775] @3xl:bg-transparent! @3xl:px-6 @3xl:dark:border-[#8e918f]',
-                      'bg-[#e9eef6] dark:bg-[#282a2c]',
-                      HOVER
-                    )}
-                  >
-                    <Icon size={18} aria-hidden />
-                    <span className='whitespace-nowrap'>{label}</span>
-                  </button>
-                ))}
-            </div>
-          )
+          <>
+            {last && !last.sendAt && !gone && (
+              <ReplyChips key={last.id} threadId={id} mailId={last.id} account={account} open={write} />
+            )}
+            {wide && answers}
+          </>
         )}
         <div ref={end} />
       </div>
+      {!wide && answers}
 
       {dialog === 'snooze' && (
         <TimeDialog

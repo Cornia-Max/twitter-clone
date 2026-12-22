@@ -1,12 +1,14 @@
+import cn from 'clsx';
 import { useEffect, useRef, useState } from 'react';
 import { PayWith } from '@/ui/pay-with';
 import { usd } from '@/world/money';
-import { getPlayer, playerName } from '@/world/player';
+import { playerName } from '@/world/player';
 import { baseFee, speedFee, SPEEDS } from '../../registry/fees';
 import { fileWithState } from '../../registry/filings';
 import { LEGAL_ENDINGS, nameProblem } from '../../registry/names';
 import { AGENTS } from '../../registry/register';
-import { INDUSTRIES, stateCode, STATES } from '../dashboard/states';
+import { addressLine, addressProblem, COUNTRIES, homeAddress, STATES } from '../../engine/address';
+import { INDUSTRIES } from '../dashboard/states';
 import { parsePath, useNav } from '../kit/nav';
 import { FIELD, Labelled, Notice, PageBody, PRIMARY, SECONDARY, SERVICES } from './ecorp-frame';
 import type { Company } from '@/contracts/company';
@@ -41,18 +43,12 @@ const STEPS = ['Entity type', 'Document', 'Service and payment'] as const;
 export function FileEntity(): React.JSX.Element {
   const { path, go } = useNav();
   const { query } = parsePath(path);
-  const me = getPlayer();
   const [step, setStep] = useState(0);
   const [type, setType] = useState<Company['type']>('C Corporation');
   const [name, setName] = useState(query.get('name') ?? '');
   const [description, setDescription] = useState('');
   const [sector, setSector] = useState('');
-  const [address, setAddress] = useState({
-    line1: '',
-    city: me?.home.city ?? '',
-    state: stateCode(me?.home.region ?? '') || 'DE',
-    zip: ''
-  });
+  const [address, setAddress] = useState(homeAddress);
   const [agent, setAgent] = useState(AGENTS[1].name);
   const [shares, setShares] = useState('5000');
   const [speed, setSpeed] = useState<Speed>('standard');
@@ -63,6 +59,7 @@ export function FileEntity(): React.JSX.Element {
   useEffect(() => {
     if (step) form.current?.parentElement?.scrollIntoView();
   }, [step]);
+  const us = address.country === 'US';
   const sole = type === 'Sole Proprietorship';
   const corporation = type === 'C Corporation' || type === 'Public Benefit Corporation';
   const kind = sole ? 'trade_name' : 'formation';
@@ -76,8 +73,7 @@ export function FileEntity(): React.JSX.Element {
       if (wrong && wrong.kind !== 'restricted') return wrong.text;
       if (description.trim().length < 5) return 'Describe the business.';
       if (!sector) return 'Select an industry.';
-      if (!address.line1.trim() || !address.city.trim() || !/^\d{5}$/.test(address.zip))
-        return 'Enter a complete mailing address with a 5-digit ZIP code.';
+      if (addressProblem(address)) return addressProblem(address);
       if (corporation && !(Number(shares) >= 1 && Number(shares) <= 10_000_000_000))
         return 'Enter the number of authorized shares.';
       return signature.trim().toLowerCase() === playerName().toLowerCase()
@@ -97,7 +93,7 @@ export function FileEntity(): React.JSX.Element {
         type,
         description,
         sector,
-        address: `${address.line1}, ${address.city}, ${address.state} ${address.zip}`,
+        address: addressLine(address),
         agent: sole ? '' : agent,
         speed,
         shares: Math.floor(Number(shares))
@@ -191,6 +187,20 @@ export function FileEntity(): React.JSX.Element {
                 className={FIELD}
               />
             </Labelled>
+            <select
+              aria-label='Country'
+              value={address.country}
+              onChange={({ target: { value: country } }) =>
+                setAddress({ ...address, country, state: country === 'US' ? 'DE' : '', zip: '' })
+              }
+              className={cn(FIELD, '!mt-2')}
+            >
+              {COUNTRIES.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
             <div className='!mt-2 grid grid-cols-[1fr_90px_100px] gap-2'>
               <input
                 aria-label='City'
@@ -199,21 +209,31 @@ export function FileEntity(): React.JSX.Element {
                 onChange={(event) => setAddress({ ...address, city: event.target.value })}
                 className={FIELD}
               />
-              <select
-                aria-label='State'
-                value={address.state}
-                onChange={(event) => setAddress({ ...address, state: event.target.value })}
-                className={FIELD}
-              >
-                {STATES.map(([code]) => (
-                  <option key={code}>{code}</option>
-                ))}
-              </select>
+              {us ? (
+                <select
+                  aria-label='State'
+                  value={address.state}
+                  onChange={(event) => setAddress({ ...address, state: event.target.value })}
+                  className={FIELD}
+                >
+                  {STATES.map(([code]) => (
+                    <option key={code}>{code}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  aria-label='Region'
+                  placeholder='Region'
+                  value={address.state}
+                  onChange={(event) => setAddress({ ...address, state: event.target.value })}
+                  className={FIELD}
+                />
+              )}
               <input
-                aria-label='ZIP code'
-                placeholder='ZIP'
-                inputMode='numeric'
-                maxLength={5}
+                aria-label={us ? 'ZIP code' : 'Postal code'}
+                placeholder={us ? 'ZIP' : 'Postal code'}
+                inputMode={us ? 'numeric' : undefined}
+                maxLength={us ? 5 : 10}
                 value={address.zip}
                 onChange={(event) => setAddress({ ...address, zip: event.target.value })}
                 className={FIELD}

@@ -5,11 +5,13 @@ import { tryService } from '@/kernel/services';
 import { CompanyAbout } from '@/ui/run-company/about';
 import { CompanyPicker } from '@/ui/run-company/picker';
 import { useActor } from '@/world/actors';
+import { hostOf } from '@/world/employers';
 import { holdings } from '@/world/holdings';
 import { getSeat, useSeats } from '@/world/seats';
 import { useCompanyColour } from './colour';
 import { FOCUS, LookContext, QUIET, SURFACE, useLook } from '../look';
 import { Primary, Quiet } from '../parts';
+import { openConsole } from './seat-home';
 import { Ways } from './ways';
 import type { Id } from '@/contracts/common';
 
@@ -49,7 +51,7 @@ export function Run({ go, back }: { go: Go; back?: () => void }): React.JSX.Elem
               Which one do you want to run?
             </h1>
             <p className={cn('mt-2 mb-5 text-[15px] leading-[21px]', QUIET)}>
-              Its board puts you at the top. Your own money, home and company stay as they are.
+              Its board puts you at the top. Your own money and your own company stay as they are.
             </p>
             <CompanyPicker
               onPick={(id) =>
@@ -110,8 +112,14 @@ export function Offer({ id, go, back }: { id: Id; go: Go; back: () => void }): R
                       ok: false as const,
                       message: 'The console is still loading. Try again in a moment.'
                     };
-                    if (done.ok) go(seatPath(id), { replace: true });
-                    else setTrouble(done.message);
+                    if (done.ok) {
+                      go(seatPath(id), { replace: true });
+                      // To the desk at once; the badge and the contract stay here for later.
+                      openConsole({
+                        companyId: id,
+                        domain: actor.website ? hostOf(actor.website) : undefined
+                      });
+                    } else setTrouble(done.message);
                   }}
                 >
                   Run {name}

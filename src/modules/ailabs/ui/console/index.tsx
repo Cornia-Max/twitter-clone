@@ -6,6 +6,7 @@ import {
   ChartNoAxesColumn,
   ChevronsUpDown,
   CreditCard,
+  FolderKanban,
   Gauge,
   House,
   KeyRound,
@@ -31,6 +32,7 @@ import { ConsoleMenu, Context, PageBody, useTheme } from './kit';
 import { Limits } from './limits';
 import { Logs } from './logs';
 import { Playground } from './playground';
+import { Projects } from './projects';
 import { Settings } from './settings';
 import { Usage } from './usage';
 import { DOCS, GROUPS, HELP, NAMES, pageOf, pathTo, STATUS } from './vendor';
@@ -46,6 +48,7 @@ const ICONS: Record<Page, LucideIcon> = {
   playground: SquareTerminal,
   logs: ScrollText,
   keys: KeyRound,
+  projects: FolderKanban,
   usage: ChartNoAxesColumn,
   billing: CreditCard,
   limits: Gauge,
@@ -283,6 +286,7 @@ function Dashboard({ vendor, path, navigate }: SurfaceProps & { vendor: Vendor }
     home: Home,
     playground: Playground,
     keys: Keys,
+    projects: Projects,
     logs: Logs,
     usage: Usage,
     billing: Billing,

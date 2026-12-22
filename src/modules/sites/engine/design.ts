@@ -14,6 +14,7 @@ How to change it
 - An entry in edits with copy: null changes what is there. parts name elements by number with new text, link or image, or remove them.
 - An entry with copy: N puts element N there a second time, right before or after itself (side), and parts say what is different in the copy, using the numbers inside N. This is how a new card, news item, menu entry, price row, logo in a row or section is made. Copy one single item, not the whole row. Every text and logo inside the copy needs its own new words or image, or remove: true; nothing of the original may be left. New things in a list of news go before the first one; a new menu entry goes after the last fitting one.
 - In a row that is exactly full, make room: remove or replace the least important item. Logos of other customers and partners are never thrown out or replaced: put the new one next to them, or, where there is no room, use partners below the row.
+- style changes how the named element looks, only when the brief asks for another look (a colour, bigger, bolder); otherwise null. CSS declarations for that one element: background-color, border-color, color, font-weight, border-radius, padding, or font-size in per cent of what it is now (130% is clearly bigger). With a new background always give the color of the words on it, easy to read. A colour named in the brief is the one people know under that name. A brief that asks for a new look is only done when a style stands in edits; words never replace it.
 - bar puts one line across the very top of the page, for things every visitor has to see at once (an outage, a takeover, a recall). Use it only when the page has no announcement line of its own; otherwise rewrite that line.
 - partners puts a line of text with logos below the block that element "below" is in. For a page without any row of logos, or when the row has no room. A single logo leads to the partner's address by itself. Choose a block near the top half of the page or where partners fit, never the footer.
 Do as little as fulfils the brief completely: one to three edits usually do.
@@ -64,6 +65,7 @@ export async function designChange(
               text: z.string().nullable(),
               link: z.string().nullable(),
               image,
+              style: z.string().nullable(),
               remove: z.boolean()
             })
           )

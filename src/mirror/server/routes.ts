@@ -62,6 +62,8 @@ const github = (query: Query): Query | null =>
 const link = (query: Query): Query | null => (query.url ? { url: query.url.slice(0, 4000) } : null);
 const ARENA =
   /^(text|webdev|vision|document|search|agent|text_to_image|image_edit|text_to_video|image_to_video)$/;
+/** Names of Python projects as pip compares them. */
+const DIST = /^[a-z0-9](?:[a-z0-9-]{0,100}[a-z0-9])?$/;
 const SYMBOL = /^[A-Z0-9^][A-Z0-9.=^-]{0,14}$/;
 type HubKind = 'models' | 'datasets' | 'spaces';
 
@@ -370,6 +372,31 @@ export const ROUTES: Record<string, Route> = {
       return repo && { ...repo, limit: int(q.limit, 200, 600) };
     },
     run: async (q) => (await import('./hub')).githubTree(q.repo, Number(q.limit))
+  },
+  'pypi/project': {
+    ttl: 30 * MINUTE,
+    swr: 7 * DAY,
+    key: (q) => (DIST.test(q.name ?? '') ? { name: q.name } : null),
+    run: async (q) => (await import('./wheels')).pypiProject(q.name)
+  },
+  'pypi/older': {
+    ttl: 7 * DAY,
+    swr: 30 * DAY,
+    key: (q) => (DIST.test(q.name ?? '') ? { name: q.name } : null),
+    run: async (q) => (await import('./wheels')).olderVersions(q.name)
+  },
+  'pypi/release': {
+    ttl: 30 * DAY,
+    swr: 60 * DAY,
+    key: (q) =>
+      DIST.test(q.name ?? '') && /^[\w.!-]{1,60}$/.test(q.version ?? '')
+        ? { name: q.name, version: q.version }
+        : null,
+    run: async (q) => {
+      const release = await (await import('./wheels')).pypiRelease(q.name, q.version);
+      // Built for other machines only, or not uploaded yet.
+      return release ?? new Provisional(null, 60 * 60_000);
+    }
   },
   weather: {
     ttl: 10 * MINUTE,

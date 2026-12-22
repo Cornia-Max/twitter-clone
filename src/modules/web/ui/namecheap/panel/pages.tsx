@@ -52,7 +52,7 @@ export function Renew({ domain, onClose }: { domain: DomainRecord; onClose: () =
         onClose();
       }}
     >
-      <div className='grid gap-5'>
+      <div className='grid grid-cols-[minmax(0,1fr)] gap-5'>
         <Field
           label='Years'
           hint={`${usd(domain.renewalCents)} per year. A domain can be registered for 10 years at most.`}

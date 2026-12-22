@@ -68,7 +68,7 @@ export function zoneOfActor(actor: Actor | undefined): string | undefined {
 const SYSTEM = `You know who opens the mail at an email address, so that this person can be played truthfully later. You get the address and what can be found out about it.
 
 Behind an address at an organisation sits somebody with a job: the owner of a shop between two customers, one of three assistants who clear four hundred mails before lunch, an engineer on support duty this week, a night editor. Say who it is at this mailbox of this organisation, how much arrives, what they care about, what they do with mail from someone unknown, and what would make them answer. Go by what the organisation really is and how large it is; use what you know of it.
-Behind an address at a public mail service sits an ordinary private person you invent: where they live, what they do, what kind of day they are having. Read the address for hints, as people pick such addresses for a reason. Most are not interested in strangers.
+Behind an address at a public mail service sits an ordinary private person you invent: where they live, what they do, what kind of day they are having. People put their own name, year of birth, trade or hobby into such an address, so that is who it belongs to. Most are not interested in strangers.
 Some addresses belong to the site of one private person, or to nobody at all, because the domain is parked, for sale or empty.`;
 
 const Found = z.object({
@@ -103,6 +103,12 @@ const Found = z.object({
     )
     .describe(
       'two to five things people write to a seller or a freelancer for. Everybody inside knows the going rate, also where the website says that prices are on request. Empty for whoever sells nothing'
+    ),
+  buys: z
+    .string()
+    .nullable()
+    .describe(
+      'what this place pays outsiders for (stock, material, data, licences, freelancers), what it usually pays and what it checks first; null where nothing is bought by mail'
     ),
   size: z.enum(['one person', 'a few people', 'dozens', 'hundreds', 'thousands']),
   place: z.string().describe('where they live and work, "Zagreb, Croatia"'),
@@ -185,9 +191,10 @@ export async function meetReader(actor: Actor, address: string): Promise<void> {
 
 const isBlank = ({ relation }: Actor): boolean => relation.familiarity === 0 && !relation.notes.length;
 
-const termsOf = ({ terms, prices }: z.infer<typeof Found>): string | undefined =>
+const termsOf = ({ terms, prices, buys }: z.infer<typeof Found>): string | undefined =>
   [
     terms?.trim().slice(0, 600),
+    buys && `What they pay for: ${buys.trim().slice(0, 400)}`,
     prices.length > 0 &&
       `What they charge: ${prices
         .map(
@@ -198,7 +205,7 @@ const termsOf = ({ terms, prices }: z.infer<typeof Found>): string | undefined =
   ]
     .filter(Boolean)
     .join(' ')
-    .slice(0, 1200) || undefined;
+    .slice(0, 1600) || undefined;
 
 async function meet(actor: Actor, address: string): Promise<void> {
   const domain = registrable(domainOf(address));

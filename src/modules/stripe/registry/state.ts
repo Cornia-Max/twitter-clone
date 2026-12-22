@@ -25,6 +25,7 @@ export interface AtlasDraft {
   city: string;
   state: string;
   zip: string;
+  country?: string;
   phone: string;
   founders: FounderDraft[];
   poolPercent: number;
@@ -76,6 +77,8 @@ export interface FranchiseTax {
   companyId: Id;
   year: number;
   type: Company['type'];
+  /** Part of the year the corporation existed; the franchise tax is due for that part only. */
+  share?: number;
   /** As the state calculated it. */
   assessedCents: Cents;
   /** After the player recalculated it. */

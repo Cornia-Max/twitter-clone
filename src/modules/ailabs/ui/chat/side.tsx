@@ -2,41 +2,14 @@ import cn from 'clsx';
 import { Pin } from 'lucide-react';
 import { clock } from '@/kernel/clock';
 import { ageGroup, listed, live } from '../../engine/chat/store';
+import { AddedRows } from './added';
 import { useApp } from './app';
 import { ChatMenu } from './chat-menu';
-import { RING } from './kit';
+import { SideRow } from './side-row';
 import css from './look.module.css';
-import type { ReactNode } from 'react';
 import type { Chat } from '../../engine/chat/store';
 
-export const SideRow = ({
-  icon,
-  children,
-  active,
-  onClick,
-  className
-}: {
-  icon?: ReactNode;
-  children: ReactNode;
-  active?: boolean;
-  onClick: () => void;
-  className?: string;
-}): React.JSX.Element => (
-  <button
-    type='button'
-    aria-current={active ? 'page' : undefined}
-    onClick={onClick}
-    className={cn(
-      'flex w-full shrink-0 cursor-pointer items-center text-left',
-      RING,
-      active ? 'bg-(--select)' : 'hover:bg-(--hover)',
-      className
-    )}
-  >
-    {icon && <span className='grid size-5 shrink-0 place-items-center'>{icon}</span>}
-    <span className='min-w-0 flex-1 truncate'>{children}</span>
-  </button>
-);
+export { SideRow };
 
 function ChatRow({ chat, className }: { chat: Chat; className: string }): React.JSX.Element {
   const { place, go } = useApp();
@@ -88,12 +61,16 @@ export function History({
   ];
   if (!groups.length)
     return (
-      <p className={cn(heading, 'leading-5')}>
-        {account ? 'Your chats will appear here.' : 'Sign in to keep your chats.'}
-      </p>
+      <>
+        <AddedRows row={row} />
+        <p className={cn(heading, 'leading-5')}>
+          {account ? 'Your chats will appear here.' : 'Sign in to keep your chats.'}
+        </p>
+      </>
     );
   return (
     <>
+      <AddedRows row={row} />
       {groups.map(([name, list]) => (
         <section key={name} className='mb-3'>
           <h2 className={heading}>{name}</h2>

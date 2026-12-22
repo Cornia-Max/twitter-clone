@@ -206,6 +206,8 @@ export interface Debt {
   settleForCents?: Cents;
   reference: string;
   caseId?: Id;
+  /** The household bill it comes from. */
+  billId?: Id;
   closedAt?: Ms;
 }
 

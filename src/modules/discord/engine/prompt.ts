@@ -1,4 +1,5 @@
 import { clock, DAY } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { strikesOf } from '@/world/actors';
 import { publicServer } from './catalogue';
 import { plainText } from './markdown';
@@ -118,6 +119,7 @@ export function personLine(actor: Actor, server: Server | undefined, now: Ms): s
     `local time ${clockTime}, ${presenceOf(actor.id, now)}`,
     `writes: ${actor.voice}`,
     mood,
+    employee && server?.kind === 'company' && tryService('workforce')?.mindOf(employee.id),
     actor.interests.length > 0 && !employee && `into ${actor.interests.slice(0, 3).join(', ')}`,
     roles?.length ? `role: ${roles.join(', ')}` : '',
     relation.familiarity >= 3 || relation.notes.length

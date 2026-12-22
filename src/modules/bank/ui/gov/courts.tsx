@@ -5,14 +5,16 @@ import { HOUR, useNow } from '@/kernel/clock';
 import { openApp, openUrl } from '@/os/api';
 import { LivePage } from '@/ui/live-page';
 import { PayWith } from '@/ui/pay-with';
-import { usd } from '@/world/money';
+import { resolveSource, usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { attorneysFor, COURTS, courtFor } from '../../engine/bankruptcy/cast';
 import { schedulesOf, separateCompany } from '../../engine/bankruptcy/estate';
 import {
   changePetition,
+  countOf,
   filePetition,
   filingCosts,
+  mayAskForWaiver,
   obstacles,
   startCounseling
 } from '../../engine/bankruptcy/petition';
@@ -27,11 +29,15 @@ import type { SurfaceProps } from '@/contracts/module';
 import type { PaySource } from '@/contracts/money';
 import type { BankruptcyCase, Chapter, Debtor, Petition, Schedules } from '../../engine/bankruptcy/types';
 
+export const statusOf = (c: BankruptcyCase): string =>
+  c.stage === 'liquidation' && c.docket.some((d) => d.title.startsWith("Trustee's"))
+    ? 'Open, waiting for the discharge'
+    : STAGE[c.stage];
 export const caseUrl = (c: BankruptcyCase): string =>
   `https://${COURTS.find((x) => x.id === c.courtId)!.host}/${c.number}`;
-export const STAGE: Record<BankruptcyCase['stage'], string> = {
+const STAGE: Record<BankruptcyCase['stage'], string> = {
   filed: 'Open, meeting of creditors is scheduled',
-  liquidation: 'Open, the trustee is selling assets',
+  liquidation: 'Open, the trustee looks into the estate',
   plan: 'Open, waiting for a plan',
   voting: 'Open, creditors are voting',
   confirmed: 'Plan confirmed, payments are running',
@@ -44,16 +50,24 @@ const BASICS = '/court-programs/bankruptcy/bankruptcy-basics';
 
 function Frame({ children, wide }: { children: ReactNode; wide?: boolean }): React.JSX.Element {
   const { navigate } = useNav();
+  const [seal, setSeal] = useState(true);
   return (
     <div className={cn(styles.courts, 'h-full overflow-y-auto text-[17px] leading-[1.55]')}>
       <FlagStrip />
       <header className='flex items-center justify-between border-b border-[#a9aeb1] px-4 py-3.5 shadow-sm @3xl:px-7'>
         <button type='button' aria-label='United States Courts' onClick={() => navigate('/')}>
-          <img
-            src='https://www.uscourts.gov/sites/default/files/styles/site_logo/public/images/2024-11/uscourts_logo_0.png.webp?itok=z9b9aU7N'
-            alt='United States Courts'
-            className='h-14 w-auto @3xl:h-20'
-          />
+          {seal ? (
+            <img
+              src='https://www.uscourts.gov/sites/default/files/styles/site_logo/public/images/2024-11/uscourts_logo_0.png.webp?itok=z9b9aU7N'
+              alt=''
+              onError={() => setSeal(false)}
+              className='h-14 w-auto @3xl:h-20'
+            />
+          ) : (
+            <span className='block py-2 text-left font-serif text-[22px] leading-tight text-[#0b2a4a]'>
+              United States Courts
+            </span>
+          )}
         </button>
         <nav className='flex gap-5 text-[16px] text-[#005ea2]'>
           <Go to='/federal-court-finder/search' className='hidden no-underline! @xl:block'>
@@ -109,7 +123,7 @@ function Landing(): React.JSX.Element {
                   {c.number}, {c.name}
                 </span>
                 <span className='block text-[16px]'>
-                  Chapter {c.chapter}, {c.court}. {STAGE[c.stage]}
+                  Chapter {c.chapter}, {c.court}. {statusOf(c)}
                 </span>
               </span>
               <ExternalLink className='size-5 text-[#005ea2]' />
@@ -283,11 +297,14 @@ function PetitionForm(): React.JSX.Element {
     setStep(steps[steps.indexOf(step) + by]);
   };
   const seat = courtFor(debtor);
-  const costs = filingCosts(petition);
+  const poor = !!schedules && mayAskForWaiver(petition, schedules);
+  const waived = poor && !!petition.waiveFee;
+  const costs = filingCosts({ ...petition, waiveFee: waived });
   const test = schedules && debtor === 'person' ? meansTest(schedules) : null;
   const counseling = petition.counseling;
+  const onCredit = !waived && !!source && resolveSource(source).account?.kind === 'credit';
   const file = async (): Promise<void> => {
-    if (!source || busy) return;
+    if (busy) return;
     setBusy(true);
     const result = await filePetition(source);
     setBusy(false);
@@ -503,8 +520,7 @@ function PetitionForm(): React.JSX.Element {
                     <td className='font-bold'>Debts</td>
                     <td className='text-right'>
                       {usd(schedules.creditors.reduce((s, c) => s + c.cents, 0))},{' '}
-                      {schedules.creditors.length}{' '}
-                      {schedules.creditors.length === 1 ? 'creditor' : 'creditors'}
+                      {countOf(schedules.creditors)}
                     </td>
                   </tr>
                 </>
@@ -523,7 +539,27 @@ function PetitionForm(): React.JSX.Element {
           </table>
           {blocks?.length === 0 && (
             <>
-              <PayWith value={source} onChange={setSource} autoSelect label='Pay with' />
+              {poor && (
+                <label className='flex gap-3'>
+                  <input
+                    type='checkbox'
+                    checked={waived}
+                    onChange={(e) => changePetition({ waiveFee: e.target.checked })}
+                    className='mt-1 size-5 shrink-0 accent-[#005ea2]'
+                  />
+                  <span>
+                    I cannot pay the fee, not even in installments, and ask the court to waive it. Official
+                    Form 103B
+                  </span>
+                </label>
+              )}
+              {!waived && <PayWith value={source} onChange={setSource} autoSelect label='Pay with' />}
+              {onCredit && (
+                <Alert tone='error'>
+                  The court does not take the credit card of a debtor. Pay from a bank account or with a debit
+                  card.
+                </Alert>
+              )}
               <label className='flex gap-3'>
                 <input
                   type='checkbox'
@@ -536,7 +572,11 @@ function PetitionForm(): React.JSX.Element {
                   that filing is public and cannot simply be taken back.
                 </span>
               </label>
-              <GovButton disabled={!sworn || !source || busy} colour='#b50909' onClick={() => void file()}>
+              <GovButton
+                disabled={!sworn || (!waived && (!source || onCredit)) || busy}
+                colour='#b50909'
+                onClick={() => void file()}
+              >
                 {busy ? 'Filing' : 'File the petition'}
               </GovButton>
             </>
@@ -597,16 +637,14 @@ function PetitionForm(): React.JSX.Element {
   );
 }
 
-/** Everything else on uscourts.gov is the real site. Its bankruptcy page leads to the one that works here. */
+/** Everything else on uscourts.gov is the real site. Its bankruptcy page is the one that works here. */
 function RealSite({ surface: { path, navigate, host } }: { surface: SurfaceProps }): React.JSX.Element {
   const onMessage = useCallback(
     (message: PageMessage) => {
       if (message.type !== 'mirror:navigate') return;
       const to = new URL(message.url);
-      if (!/(^|\.)uscourts\.gov$/.test(to.host) || !/^(www\.)?uscourts\.gov$/.test(to.host) || message.newTab)
+      if (!/^(www\.)?uscourts\.gov$/.test(to.host) || message.newTab)
         return openUrl(to.href, { newTab: message.newTab });
-      if (/^\/(court-programs|services-forms)\/bankruptcy\/?$/.test(to.pathname))
-        return navigate('/bankruptcy');
       navigate(to.pathname + to.search + to.hash);
     },
     [navigate]
@@ -639,7 +677,7 @@ export default function Courts(props: SurfaceProps): React.JSX.Element {
   return (
     <Nav.Provider value={props}>
       <div className='@container h-full'>
-        {path === '/bankruptcy' ? (
+        {/^(\/court-programs|\/services-forms)?\/bankruptcy$/.test(path) ? (
           <Landing />
         ) : path === '/bankruptcy/petition' ? (
           <PetitionForm />

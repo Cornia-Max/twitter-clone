@@ -7,6 +7,7 @@ import { provide, tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { record } from '@/world/journal';
 import { playerName } from '@/world/player';
+import { ringPlayer } from '@/world/ringing';
 import { cutKinds, editAccount, published } from './billing';
 import { levy } from './civic';
 import { dayKey, meanC, rentLevel, spaceLevel, usualC } from './home';
@@ -204,11 +205,15 @@ function noticeUsage(at: Ms): void {
   if (lately < usual * 1.9 || lately - usual < 14) return;
   editAccount(account.id, (draft) => void (draft.askedAt = at));
   const { hour, weekday } = dateAt(at);
-  const calls = tryService('calls');
-  if (calls && account.issuerId && weekday % 6 && hour >= 9 && hour < 18 && clock.now() - at < HOUR)
-    calls.ring({
+  if (account.issuerId && weekday % 6 && hour >= 9 && hour < 18 && clock.now() - at < HOUR)
+    ringPlayer({
       actorId: account.issuerId,
-      situation: `You are in customer operations at ${account.issuer}. The meter at ${local.get().dwelling?.address} counted about ${lately.toFixed(0)} kWh a day over the last week; that home normally uses about ${usual.toFixed(0)}. You call the customer to find out why: a fault, a leak to earth, or equipment such as servers. If it is equipment, their connection may need an upgrade and an electrical permit from the city, and a different rate may fit better. You are friendly and matter-of-fact, and you do not accuse anybody.`
+      as: {
+        name: rng(`meter:${account.id}`).pick(['Denise', 'Paul', 'Andrea', 'Mark', 'Simone']),
+        role: 'customer operations'
+      },
+      subject: 'Your electricity use',
+      why: `The meter at ${local.get().dwelling?.address} counted about ${lately.toFixed(0)} kWh a day over the last week; that home normally uses about ${usual.toFixed(0)}. They want to find out why: a fault, a leak to earth, or equipment such as servers. If it is equipment, the connection may need an upgrade and an electrical permit from the city, and a different rate may fit better. Friendly and matter-of-fact, nobody is accused of anything.`
     });
   notices.strangeUsage(account, usual, lately, at);
 }

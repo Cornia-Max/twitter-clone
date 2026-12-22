@@ -2,22 +2,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { pendingTasks, runDueTasks } from '@/kernel/scheduler';
 import { actors, getActor } from '@/world/actors';
-import { agreements, signAgreement } from '@/world/agreements';
-import { controls, setHolding } from '@/world/holdings';
+import { agreements, getAgreement, signAgreement } from '@/world/agreements';
+import { controls, holdings, setHolding } from '@/world/holdings';
 import { journal, secretsOf } from '@/world/journal';
 import { money, openAccount } from '@/world/money';
 import { findOrg, orgActor } from '@/world/orgs';
 import { perform } from '@/world/deeds';
 import { player } from '@/world/player';
-import { affect, book, cashOf, levelsNow } from './books';
-import { acceptBid, merge, windDown, spinOff } from './exit';
+import { affect, book, cashOf, levelsNow, setPlatform } from './books';
+import { acceptBid, merge, putUpForSale, windDown, spinOff } from './exit';
 import { isTooClose } from './opening';
 import { dividendPreview, payIn, payOut } from './money';
-import { approve, giveOrder } from './talk';
+import { allHands, approve, giveOrder } from './talk';
 import { changePolicy, decide, fillQueue, getAccount, lookInside } from './trust';
 import { activePeople, edit, getFirm, getThread, hq, runs, staff, talks, trust } from './state';
 import { HOSTS, startHq } from './index';
 import { letGo } from './crew';
+import type { BusinessFacts } from '@/contracts/holdings';
 import type { MoneyAccount } from '@/contracts/money';
 
 const brain = vi.hoisted(() => ({
@@ -301,6 +302,23 @@ describe('money', () => {
     expect(child.business!.cashCents / before).toBeCloseTo(0.2, 2);
   });
 
+  it('is haggled over: a buyer talks, raises the offer, and the old contract is gone', async () => {
+    brain.answers['hq.buyers'] = () => ({
+      buyers: [{ id: 'invented', name: 'Ada Books', who: 'a rival', offerUsd: 60_000_000, words: 'Nice.' }],
+      banker: 'One is serious.',
+      leak: false
+    });
+    putUpForSale(DEEP);
+    await flush(7 * DAY);
+    const bid = () => getFirm(DEEP)!.bids[0];
+    expect(getActor(bid().actorId!)?.handles.email).toContain('ada.books');
+    const old = acceptBid(DEEP, bid().id)!;
+    expect(await perform(bid().actorId!, 'change_offer', { amount: 80_000_000 })).toBeTruthy();
+    expect(bid()).toMatchObject({ cents: 80_000_000_00, status: 'open' });
+    expect(getAgreement(old.id)?.status).toBe('withdrawn');
+    expect(acceptBid(DEEP, bid().id)!.valueCents).toBe(80_000_000_00);
+  });
+
   it('comes with the sale, once, and ends the access', async () => {
     edit(
       DEEP,
@@ -337,6 +355,26 @@ describe('money', () => {
   });
 });
 
+describe('a company whose product is a model', () => {
+  it('has no number of users, and revenue that stays where it was', () => {
+    const before = levelsNow(getFirm(DEEP)!)!;
+    affect(DEEP, { on: 'customers', by: 0.5, rampDays: 0, why: 'A launch' });
+    const later = levelsNow(getFirm(DEEP)!, clock.now() + 90 * DAY)!;
+    expect(before.customers).toBe(0);
+    expect(later.revenue).toBeCloseTo(before.revenue);
+    setPlatform(DEEP, null);
+    expect(levelsNow(getFirm(DEEP)!)!.customers).toBeGreaterThan(0);
+    setPlatform(DEEP, 'ai');
+    expect(levelsNow(getFirm(DEEP)!)!.customers).toBe(0);
+  });
+
+  it('is not a small business whose accounts were bought with it, whatever it runs on', () => {
+    holdings.set((h) => void (h.items[DEEP].business = { customers: 640 } as BusinessFacts));
+    setPlatform(DEEP, 'ai');
+    expect(levelsNow(getFirm(DEEP)!)!.customers).toBeGreaterThan(0);
+  });
+});
+
 describe('orders', () => {
   const planned = () => ({
     who: 's1',
@@ -354,7 +392,7 @@ describe('orders', () => {
       extraCostUsd: 1000,
       staff: 0,
       renamedTo: null,
-      effects: [{ on: 'customers', percent: 4, days: 10, lasts: null, why: 'The page' }]
+      effects: [{ on: 'reputation', percent: 4, days: 10, lasts: null, why: 'The page' }]
     });
     const thread = giveOrder(DEEP, 'Make a page about our office')!;
     await flush(3000);
@@ -488,6 +526,18 @@ describe('people', () => {
     expect(letGo(DEEP, person.id, ' ', true)).toBe(false);
     expect(letGo(DEEP, person.id, 'Different ideas', true)).toBe(true);
     expect(getFirm(DEEP)!.ledger.at(-1)).toMatchObject({ kind: 'severance' });
+  });
+
+  it('are paid less once the boss tells everybody so', async () => {
+    const before = levelsNow(getFirm(DEEP)!)!;
+    const person = activePeople(getFirm(DEEP)!)[0];
+    brain.answers['hq.allhands'] = () => ({ reactions: [], house: -10, pay: -30 });
+    await allHands(DEEP, 'From January everybody gets 30% less.');
+    vi.setSystemTime(Date.now() + 1000);
+    const after = levelsNow(getFirm(DEEP)!)!;
+    expect(after.payroll).toBeCloseTo(before.payroll * 0.7, -1);
+    expect(after.other).toBeCloseTo(before.other, -1);
+    expect(activePeople(getFirm(DEEP)!)[0].salaryCents).toBe(Math.round(person.salaryCents * 0.7));
   });
 });
 

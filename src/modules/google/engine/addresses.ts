@@ -66,8 +66,6 @@ export interface Department {
   id: string;
   /** For the model: what this mailbox is and how it works. */
   is: string;
-  /** Shown as sender: 'Acme Support'. */
-  label: string;
   /** Such mailboxes confirm receipt with a ticket number. */
   tickets?: boolean;
 }
@@ -78,7 +76,6 @@ const DEPARTMENTS: [RegExp, Department][] = [
     {
       id: 'support',
       is: 'the customer support queue: tier-one agents working through tickets with macros, first real answer after one to three days',
-      label: 'Support',
       tickets: true
     }
   ],
@@ -86,16 +83,14 @@ const DEPARTMENTS: [RegExp, Department][] = [
     /^(press|media|pr|newsroom|communications|comms)$/,
     {
       id: 'press',
-      is: 'the press office: answers journalists, sends everybody else away in one line',
-      label: 'Press'
+      is: 'the press office: answers journalists, sends everybody else away in one line'
     }
   ],
   [
     /^(tips?|editors?|editorial|news|newsdesk|letters|pitches|stories)$/,
     {
       id: 'editorial',
-      is: 'an editorial inbox that receives hundreds of pitches a day; an editor answers only when there is a real, checkable story, and then asks for evidence',
-      label: 'Editorial'
+      is: 'an editorial inbox that receives hundreds of pitches a day; an editor answers only when there is a real, checkable story, and then asks for evidence'
     }
   ],
   [
@@ -103,24 +98,28 @@ const DEPARTMENTS: [RegExp, Department][] = [
     {
       id: 'jobs',
       is: 'recruiting: applications go through the careers page, and most mails get no more than a pointer to it',
-      label: 'Recruiting',
       tickets: true
     }
   ],
   [
-    /^(sales|business|enterprise|quotes?|partners?|partnerships?|bd|bizdev|wholesale)$/,
+    /^(sales|business|enterprise|quotes?|wholesale)$/,
     {
       id: 'sales',
-      is: 'sales and partnerships: every lead gets an answer. Quick and personal with budget and volume; otherwise a few lines that sort people out: who pays, how much, for what, by when. Whoever dodges that twice hears nothing more',
-      label: 'Sales'
+      is: 'sales: every lead gets an answer. Quick and personal with budget and volume; otherwise a few lines that sort people out: who pays, how much, for what, by when. Whoever dodges that twice hears nothing more'
+    }
+  ],
+  [
+    /^(partners?|partnerships?|bd|bizdev|collab(orations?)?)$/,
+    {
+      id: 'partners',
+      is: 'partnerships: one or two people who mostly get requests for exposure and turn them down in a line or two. Something their own product could use, like users, data, a language, a channel, a result they can check, gets questions back or is passed on to the team it concerns; so is a wish to buy in bulk, which sales takes over'
     }
   ],
   [
     /^(invest(ors?|ments?)?|ir|investor[._-]?relations|deals|pitch|plans|founders|capital)$/,
     {
       id: 'investment',
-      is: 'the inbox for pitches or investor matters: an associate skims it weekly; nearly all pitches get a pass in two lines, the hopeless ones nothing; interest means precise questions about traction, team and terms, not money',
-      label: 'Investments'
+      is: 'the inbox for pitches or investor matters: an associate skims it weekly; nearly all pitches get a pass in two lines, the hopeless ones nothing; interest means precise questions about traction, team and terms, not money'
     }
   ],
   [
@@ -128,7 +127,6 @@ const DEPARTMENTS: [RegExp, Department][] = [
     {
       id: 'legal',
       is: 'the legal department: slow, formal, answers only what it must',
-      label: 'Legal',
       tickets: true
     }
   ],
@@ -137,7 +135,6 @@ const DEPARTMENTS: [RegExp, Department][] = [
     {
       id: 'security',
       is: 'the security team: takes concrete, reproducible reports seriously, ignores the rest',
-      label: 'Security',
       tickets: true
     }
   ],
@@ -145,24 +142,21 @@ const DEPARTMENTS: [RegExp, Department][] = [
     /^(admissions?|registrar|international|gradadmissions|apply|admit|studentservices)$/,
     {
       id: 'admissions',
-      is: 'an admissions or student office at a university: answers within a few working days, points to requirements and deadlines',
-      label: 'Admissions'
+      is: 'an admissions or student office at a university: answers within a few working days, points to requirements and deadlines'
     }
   ],
   [
     /^(leasing|rentals?|lettings?|realestate|property|landlord|viewings?)$/,
     {
       id: 'leasing',
-      is: 'the leasing office: answers people who want to rent, asks for budget, dates, references and proof of income or company accounts',
-      label: 'Leasing'
+      is: 'the leasing office: answers people who want to rent, asks for budget, dates, references and proof of income or company accounts'
     }
   ],
   [
     /^(info|contact|hello|hi|hey|mail|office|team|general|enquir(y|ies)|inquir(y|ies)|ask|feedback|reception|admin)$/,
     {
       id: 'front',
-      is: 'the general inbox: somebody forwards what matters to those it concerns, who then answer, and leaves advertising and chatter unanswered',
-      label: ''
+      is: 'the general inbox: somebody forwards what matters to those it concerns, who then answer, and leaves advertising and chatter unanswered'
     }
   ]
 ];

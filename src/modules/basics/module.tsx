@@ -4,6 +4,8 @@ import { startCalls } from './engine/calls/calls';
 import { startClocks } from './engine/clock/clocks';
 import { startCold } from './engine/cold';
 import { startNotes } from './engine/notes/notes';
+import { startTextHands } from './engine/hands';
+import { startHelping } from './engine/helper';
 import { startTexting } from './engine/texting';
 import { startSystemScreens } from './ui/system-screens';
 import type { AppManifest, ModuleDef } from '@/contracts/module';
@@ -193,6 +195,8 @@ const definition: ModuleDef = {
   ],
   start: () => [
     ...startTexting(),
+    startHelping(),
+    ...startTextHands(),
     ...startCalls(),
     startCold(),
     ...startCalendar(),

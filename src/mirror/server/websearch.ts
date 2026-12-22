@@ -2,77 +2,10 @@ import { parseBingNews, parseBingWeb } from './feeds';
 import { getJson, requestOk } from './http';
 import { hostOf } from './text';
 import { storiesFromAlgolia, wikiSearch } from './knowledge';
-
-export interface WebResult {
-  title: string;
-  url: string;
-  snippet: string;
-  site: string;
-}
+import { count, coverage, questionsOf, rank, STOP } from './relevance';
+import type { StackAnswer, WebResult } from './relevance';
 
 const XML = 'application/rss+xml, application/xml;q=0.9, */*;q=0.8';
-const STOP = new Set(
-  'a an the of to in on for and or is are was be as at by with from it how what why when where who which do does can i my me you your best vs'.split(
-    ' '
-  )
-);
-
-const tokens = (text: string): string[] =>
-  (
-    text
-      .toLowerCase()
-      .normalize('NFKD')
-      .match(/[\p{L}\p{N}]+/gu) ?? []
-  ).filter((word) => word.length > 1);
-/** "tuning", "tuned" and "tune" are the same word to somebody searching. */
-const stem = (word: string): string =>
-  word.length > 4 ? word.replace(/(ings?|ed|es|s|e)$/, '').replace(/(.)\1$/, '$1') : word.replace(/s$/, '');
-
-/** Share of the meaningful words of the query that a result mentions, 0..1. */
-export function coverage(query: string, result: WebResult): number {
-  const wanted = [
-    ...new Set(
-      tokens(query)
-        .filter((word) => !STOP.has(word))
-        .map(stem)
-    )
-  ];
-  if (!wanted.length) return 1;
-  const present = new Set(tokens(`${result.title} ${result.snippet} ${result.url}`).map(stem));
-  const compact = `${result.title}${result.url}`.toLowerCase().replace(/[^a-z\d]/g, '');
-  return wanted.filter((word) => present.has(word) || compact.includes(word)).length / wanted.length;
-}
-
-/** Interleaves sources by relevance, best first, one entry per address and at most three per site. */
-export function rank(
-  query: string,
-  sources: { weight: number; results: WebResult[] }[],
-  limit = 10
-): WebResult[] {
-  const seen = new Set<string>();
-  const perSite = new Map<string, number>();
-  return sources
-    .flatMap(({ weight, results }) =>
-      results.map((result, position) => ({
-        result,
-        score: coverage(query, result) ** 2 * weight - position * 0.02
-      }))
-    )
-    .sort((a, b) => b.score - a.score)
-    .filter(({ result, score }) => {
-      const key = result.url
-        .replace(/^https?:\/\/(www\.|m\.)?/, '')
-        .replace(/[/#?].*$/, (rest) => rest.replace(/[/#]+$/, ''));
-      const count = perSite.get(result.site) ?? 0;
-      if (seen.has(key) || count >= 3 || score < 0.12) return false;
-      seen.add(key);
-      perSite.set(result.site, count + 1);
-      return true;
-    })
-    .slice(0, limit)
-    .map(({ result }) => result);
-}
-
 const bing = async (query: string, first: number): Promise<WebResult[]> =>
   parseBingWeb(
     (
@@ -93,6 +26,13 @@ export const refocus = (query: string): string => {
     .join(' ');
 };
 
+/** The meaningful words in the order they were typed. */
+const bare = (query: string): string =>
+  query
+    .split(/\s+/)
+    .filter((word) => !STOP.has(word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')))
+    .join(' ');
+
 /** The value, or [] when it fails or takes longer than the player would wait. */
 const soon = (work: Promise<WebResult[]>): Promise<WebResult[]> =>
   Promise.race([
@@ -108,39 +48,27 @@ export async function webSearch(query: string, page = 1): Promise<WebResult[]> {
   const index = Math.max(1, Math.min(page, 20)) - 1;
   const main = await bing(query, index * 10 + 1).catch((): WebResult[] => []);
   const quality = main.length ? main.reduce((sum, r) => sum + coverage(query, r), 0) / main.length : 0;
-  if (quality >= 0.6) return main;
+  // Now and then all ten come from one place.
+  const sites = new Set(main.map(({ site }) => site)).size;
+  if (quality >= 0.6 && sites >= Math.min(3, main.length)) return main;
 
   const q = encodeURIComponent(query);
-  const technical = getJson<{
-    items?: { title?: string; link?: string; score?: number; answer_count?: number }[];
-  }>(
+  const technical = getJson<StackAnswer>(
     `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q=${q}&site=stackoverflow&pagesize=8&page=${index + 1}`
-  ).then((answer) =>
-    (answer.items ?? []).flatMap((item) =>
-      item.link && item.title
-        ? [
-            {
-              title: item.title
-                .replace(/&#39;/g, "'")
-                .replace(/&quot;/g, '"')
-                .replace(/&amp;/g, '&'),
-              url: item.link,
-              snippet: `${item.answer_count ?? 0} answers · score ${item.score ?? 0} · Stack Overflow`,
-              site: 'stackoverflow.com'
-            }
-          ]
-        : []
-    )
-  );
+  ).then(questionsOf);
   const stories = getJson<Parameters<typeof storiesFromAlgolia>[0]>(
     `https://hn.algolia.com/api/v1/search?query=${q}&optionalWords=${q}&tags=story&hitsPerPage=12&page=${index}`
   ).then((answer) =>
-    storiesFromAlgolia(answer).map((story) => ({
-      title: story.title,
-      url: story.url,
-      snippet: `${story.points} points and ${story.comments} comments on Hacker News`,
-      site: hostOf(story.url)
-    }))
+    storiesFromAlgolia(answer)
+      // It also finds what shares a single word with the question.
+      .filter((story) => story.points > 4)
+      .map((story) => ({
+        title: story.title,
+        url: story.url,
+        snippet: `${count(story.points, 'point')} and ${count(story.comments, 'comment')} on Hacker News`,
+        site: hostOf(story.url)
+      }))
+      .filter((story) => coverage(query, story) >= 0.7)
   );
   const guides = requestOk(`https://www.bing.com/news/search?q=${q}&format=rss&first=${index * 10 + 1}`, {
     accept: XML
@@ -155,13 +83,15 @@ export async function webSearch(query: string, page = 1): Promise<WebResult[]> {
   const pages = wikiSearch(query, 6).then((found) =>
     found.map((entry) => ({ ...entry, title: `${entry.title} - Wikipedia`, site: 'en.wikipedia.org' }))
   );
-  const second = bing(refocus(query), index * 10 + 1);
-  const [news, wiki, hn, stack, more] = await Promise.all(
-    [guides, pages, stories, technical, second].map(soon)
+  const again = [...new Set([bare(query), refocus(query)])]
+    .filter((words) => words && words !== query)
+    .map((words) => bing(words, index * 10 + 1));
+  const [news, wiki, hn, stack, ...more] = await Promise.all(
+    [guides, pages, stories, technical, ...again].map(soon)
   );
   const ranked = rank(query, [
     { weight: 1, results: main },
-    { weight: 1, results: more },
+    ...more.map((results) => ({ weight: 1, results })),
     { weight: 1.05, results: news },
     { weight: 0.85, results: index ? [] : wiki },
     { weight: 1, results: hn },

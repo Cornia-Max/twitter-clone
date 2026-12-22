@@ -513,9 +513,11 @@ function Return({ entity, year }: { entity: TaxEntity; year: number }): React.JS
       : [
           ['1', 'Gross receipts', income],
           ['2', 'Deductions: computing, software, payroll, legal and other costs', -deductions],
-          ['3', 'Taxable income', result.taxableCents, true],
-          ['4', 'Income tax at 21%', result.incomeTaxCents],
-          ['5', 'Total tax', total, true]
+          ['3', 'Taxable income before net operating loss deduction', income - deductions, true],
+          ['4', 'Net operating loss deduction from earlier years', -result.lossUsedCents],
+          ['5', 'Taxable income', result.taxableCents, true],
+          ['6', 'Income tax at 21%', result.incomeTaxCents],
+          ['7', 'Total tax', total, true]
         ];
   const n = lines.length;
   return (

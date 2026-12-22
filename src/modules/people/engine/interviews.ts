@@ -5,7 +5,7 @@ import { newId } from '@/kernel/ids';
 import { rng } from '@/kernel/rng';
 import { cancelTask, onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
-import { noteAbout } from '@/world/actors';
+import { getActor, noteAbout } from '@/world/actors';
 import { afterTalk, talk } from '@/world/voice';
 import { notify } from '@/world/comms';
 import { currentCompany } from '@/world/company';
@@ -17,6 +17,9 @@ import { candidateOf, editCandidate, hiring, jobOf, nameOf } from './state';
 import { askToRead, receive, send } from './threads';
 import { dayAt, homeZone, momentOf, workdayFrom, addDays } from './worktime';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { CalendarEvent } from '@/contracts/system';
+import type { Place, Visit } from '@/contracts/outside';
+import type {} from '@/contracts/events';
 import type { Candidate, Interview } from './types';
 
 declare module '@/kernel/scheduler' {
@@ -33,6 +36,8 @@ declare module '@/kernel/bus' {
   }
 }
 
+const VISIT = 'people.interview';
+
 /** Google Meet's room codes. */
 function roomCode(seed: string): string {
   const r = rng(seed);
@@ -41,6 +46,9 @@ function roomCode(seed: string): string {
   return `${part(3)}-${part(4)}-${part(3)}`;
 }
 export const meetUrl = ({ code }: Pick<Interview, 'code'>): string => `https://meet.google.com/${code}`;
+export const whereText = ({ place }: Pick<Interview, 'place'>): string => place?.name ?? 'Google Meet';
+const addressOf = ({ name, address, city, region, country }: Place): string =>
+  [...new Set([name, address, city || region, country])].filter(Boolean).join(', ');
 
 export function interviewByCode(code: string): { candidate: Candidate; interview: Interview } | null {
   for (const candidate of Object.values(hiring.get().candidates))
@@ -66,7 +74,13 @@ export function suggestedTimes(now: Ms = clock.now()): Ms[] {
   return out;
 }
 
-export function proposeInterview(candidateId: Id, at: Ms, minutes: number, note: string): void {
+export function proposeInterview(
+  candidateId: Id,
+  at: Ms,
+  minutes: number,
+  note: string,
+  place?: Place
+): void {
   const c = candidateOf(candidateId);
   const job = c && jobOf(c.jobId);
   if (!c || !job) return;
@@ -75,14 +89,22 @@ export function proposeInterview(candidateId: Id, at: Ms, minutes: number, note:
     if (old.status === 'proposed' || old.status === 'confirmed' || old.status === 'countered')
       cancelInterview(candidateId, old.id, true);
   editCandidate(candidateId, (d) => {
-    d.interviews.push({ id, at, minutes, code: roomCode(id), status: 'proposed', transcript: [] });
+    d.interviews.push({
+      id,
+      at,
+      minutes,
+      code: roomCode(id),
+      status: 'proposed',
+      transcript: [],
+      ...(place && { place })
+    });
   });
   moveTo(candidateId, 'interview', 'Invited to an interview');
   send(
     c.actorId,
-    `${note.trim() ? `${note.trim()}\n\n` : ''}Interview for ${job.title}\n${whenText(at)} (${minutes} minutes)\nGoogle Meet: meet.google.com/${roomCode(id)}`,
+    `${note.trim() ? `${note.trim()}\n\n` : ''}Interview for ${job.title}\n${whenText(at)} (${minutes} minutes)\n${place ? `In person: ${addressOf(place)}` : `Google Meet: meet.google.com/${roomCode(id)}`}`,
     {
-      cue: `The player proposes this time for a video interview. Decide with accept_interview, or with propose_time when it does not suit them (work, family, a time zone, too short notice), or withdraw_application when they are no longer interested. Say in the message what you decided.`
+      cue: `The player proposes this time for ${place ? `an interview face to face at ${addressOf(place)}. They live in ${getActor(c.actorId)?.location ?? 'an unknown place'}: whoever cannot get there at a sensible price asks for a video call instead or who pays for the trip` : 'a video interview'}. Decide with accept_interview, or with propose_time when it does not suit them (work, family, a time zone, too short notice), or withdraw_application when they are no longer interested. Say in the message what you decided.`
     }
   );
 }
@@ -93,6 +115,7 @@ export function confirmInterview(candidateId: Id, at: Ms = clock.now()): string 
   if (!c || !interview) return '';
   const start = interview.status === 'countered' ? (interview.counterAt ?? interview.at) : interview.at;
   const name = nameOf(c.actorId);
+  if (interview.place) return meetInPerson(c, interview, start, at);
   const event = tryService('calendar')?.add({
     title: `Interview: ${name} (${jobOf(c.jobId)?.title ?? 'candidate'})`,
     startsAt: start,
@@ -117,6 +140,32 @@ export function confirmInterview(candidateId: Id, at: Ms = clock.now()): string 
   return `${name} will be interviewed on ${whenText(start)}.`;
 }
 
+/** Kept by the world outside: the way there, the reminder to leave, the talk itself and what everybody keeps from it. */
+function meetInPerson(c: Candidate, interview: Interview, start: Ms, at: Ms): string {
+  const name = nameOf(c.actorId);
+  const title = jobOf(c.jobId)?.title ?? 'the job';
+  const visit = tryService('outside')?.arrange({
+    kind: VISIT,
+    title: `Interview: ${name}`,
+    place: interview.place!,
+    at: start,
+    until: start + 25 * MINUTE,
+    withIds: [c.actorId],
+    ref: c.id,
+    note: `${name} comes for an interview for ${title}. ${interview.minutes} minutes are planned.`,
+    situation: `A job interview face to face, ${interview.minutes} minutes are planned. ${playerName()} asks, ${name} is the applicant and was there first. ${IN_TALK}\n${candidateText(c)}`
+  });
+  if (!visit) return '';
+  edit(c.id, interview.id, (i) => {
+    i.at = start;
+    i.status = 'confirmed';
+    i.visitId = visit.id;
+    delete i.counterAt;
+  });
+  logOn(c.id, `Interview confirmed for ${whenText(start)} at ${visit.place.name}`, at);
+  return `${name} will be interviewed on ${whenText(start)} at ${visit.place.name}.`;
+}
+
 /** They would rather have another time. `hours` counts from the one the player proposed. */
 export function counterInterview(candidateId: Id, hours: number): string {
   const c = candidateOf(candidateId);
@@ -132,23 +181,30 @@ export function counterInterview(candidateId: Id, hours: number): string {
   return `${nameOf(c.actorId)} suggested ${whenText(at)} for the interview instead.`;
 }
 
-export function cancelInterview(candidateId: Id, interviewId: Id, quiet = false): void {
+export function cancelInterview(
+  candidateId: Id,
+  interviewId: Id,
+  quiet = false,
+  words = 'We have to cancel the interview on'
+): void {
   const c = candidateOf(candidateId);
   const interview = c?.interviews.find(({ id }) => id === interviewId);
   if (!c || !interview || interview.status === 'done' || interview.status === 'cancelled') return;
   cancelTask(`missed:${interviewId}`);
   cancelTask(`soon:${interviewId}`);
   if (interview.calendarId) tryService('calendar')?.remove(interview.calendarId);
+  if (interview.visitId) tryService('outside')?.cancel(interview.visitId, 'The interview was called off.');
   edit(candidateId, interviewId, (i) => void (i.status = 'cancelled'));
   if (quiet) return;
   logOn(candidateId, 'Interview cancelled');
-  send(c.actorId, `We have to cancel the interview on ${whenText(interview.at)}.`);
+  send(c.actorId, `${words} ${whenText(interview.at)}.`);
   noteAbout(c.actorId, `${playerName()} cancelled our interview.`, -4);
 }
 
 /* ------------------------------------------------------ on the call ----------------------------------------------- */
 
-const ON_CALL = `This is a live video interview. They speak, they do not write: short spoken turns of one to four sentences, sometimes a pause, an example, a question back. They present themselves as well as they can and as they really are: the truth about them shows when somebody asks precisely, not by itself. They notice when the interviewer is unprepared, rude, evasive about money or asks what one may not ask. They want to find out whether this is a good place. When the time is up or everything is said they say goodbye.`;
+const IN_TALK = `They present themselves as well as they can and as they really are: the truth about them shows when somebody asks precisely, not by itself. They notice when the interviewer is unprepared, rude, evasive about money or asks what one may not ask. They want to find out whether this is a good place. When the time is up or everything is said they say goodbye.`;
+const ON_CALL = `This is a live video interview. They speak, they do not write: short spoken turns of one to four sentences, sometimes a pause, an example, a question back. ${IN_TALK}`;
 
 export function joinInterview(candidateId: Id, interviewId: Id): void {
   cancelTask(`missed:${interviewId}`);
@@ -230,7 +286,7 @@ export function endInterview(candidateId: Id, interviewId: Id): void {
   }
   const minutes = Math.max(1, Math.round((now - (interview.startedAt ?? now)) / MINUTE));
   logOn(candidateId, `Interviewed for ${minutes} minutes`);
-  noteAbout(c.actorId, `I had a ${minutes}-minute interview with ${playerName()}.`, 0, 8);
+  noteAbout(c.actorId, `I had an interview with ${playerName()} that took ${minutes} minutes.`, 0, 8);
   schedule(
     'people.interviewAfter',
     { candidateId, interviewId },
@@ -256,7 +312,8 @@ async function afterInterview(candidateId: Id, interviewId: Id, waited: Ms): Pro
       actorId: c.actorId,
       channel: 'interview',
       situation: candidateText(c),
-      transcript: interview.transcript
+      transcript: interview.transcript,
+      place: { app: 'linkedin', ref: c.actorId }
     });
     if (text) receive(c.actorId, text);
   } catch (error) {
@@ -265,7 +322,48 @@ async function afterInterview(candidateId: Id, interviewId: Id, waited: Ms): Pro
   }
 }
 
+/** Google sends the answer to an invitation to whoever else is invited. */
+function onAnswer(event: CalendarEvent, response: string): void {
+  if (response !== 'no' && response !== 'maybe') return;
+  for (const c of Object.values(hiring.get().candidates))
+    for (const { id, at, status, calendarId, visitId } of c.interviews) {
+      const same = calendarId === event.id || (visitId && event.link === `outside:/visit/${visitId}`);
+      if (!same || status !== 'confirmed') continue;
+      if (response === 'maybe') {
+        logOn(c.id, 'You answered “maybe” to the invitation');
+        return askToRead(
+          c.actorId,
+          `Google Calendar tells them that the player has just answered "maybe" to the interview on ${whenText(at)}.`
+        );
+      }
+      cancelInterview(c.id, id, true);
+      logOn(c.id, 'You declined the invitation to the interview');
+      noteAbout(c.actorId, `${playerName()} declined the invitation to our interview.`, -4);
+      return askToRead(
+        c.actorId,
+        `Google Calendar tells them that the player has declined the interview on ${whenText(at)}, without a word. Nothing else is planned.`
+      );
+    }
+}
+
+/** They have sat across from each other. */
+function afterVisit({ kind, id, ref, status }: Visit, summary: string): void {
+  const c = kind === VISIT ? candidateOf(ref ?? '') : undefined;
+  const interview = c?.interviews.find(({ visitId }) => visitId === id);
+  if (!c || interview?.status !== 'confirmed') return;
+  const met = status === 'done';
+  edit(c.id, interview.id, (i) => {
+    i.status = met ? 'done' : 'missed';
+    i.endedAt = clock.now();
+    if (met) i.summary = summary;
+  });
+  logOn(c.id, met ? `Interviewed at ${interview.place?.name}` : 'You did not show up for the interview');
+  if (met) bus.emit('people.interviewed', { candidateId: c.id });
+}
+
 export const startInterviews = (): Unsubscribe[] => [
+  bus.on('calendar.responded', ({ event, response }) => onAnswer(event, response)),
+  bus.on('visit.ended', ({ visit, summary }) => afterVisit(visit, summary)),
   onTask('people.interviewAfter', ({ candidateId, interviewId }, task) =>
     afterInterview(candidateId, interviewId, waitedFor(task))
   ),

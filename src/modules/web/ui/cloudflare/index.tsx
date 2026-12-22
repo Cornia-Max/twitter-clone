@@ -20,6 +20,7 @@ import { Page, Shell } from './shell';
 import { OverviewPage } from './zone/overview';
 import { AnalyticsPage, CachingPage, CertificatesPage, DnsSettingsPage, SslPage } from './zone/pages';
 import { RecordsPage } from './zone/records';
+import { SecurityPage } from './zone/security';
 import type { SurfaceProps } from '@/contracts/module';
 import type { Site } from './engine/state';
 import type { Go } from './shell';
@@ -43,6 +44,7 @@ function zonePage(
     return page === 'edge-certificates'
       ? ['Edge Certificates', <CertificatesPage key='c' site={site} go={go} />]
       : ['SSL/TLS', <SslPage key='t' site={site} />];
+  if (section === 'security') return ['Security', <SecurityPage key='w' site={site} go={go} />];
   if (section === 'caching') return ['Caching', <CachingPage key='p' site={site} />];
   return ['Overview', <OverviewPage key='o' site={site} go={go} />];
 }

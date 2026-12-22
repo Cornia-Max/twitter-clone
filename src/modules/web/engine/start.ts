@@ -14,6 +14,7 @@ import { startMoves } from './names/moves';
 import { startRedirects } from './names/redirects';
 import { startSales } from './names/sales';
 import { startTalks } from './names/talks';
+import { startDrops } from './drops';
 import { net } from './net';
 import { domainConfig } from './resolve';
 import { web } from './state';
@@ -31,6 +32,7 @@ export function startWeb(): Unsubscribe[] {
     ...startHosted(),
     ...startMailboxes(),
     ...startDomains(),
+    ...startDrops(),
     ...startTalks(),
     startMoves(),
     ...startAuctions(),

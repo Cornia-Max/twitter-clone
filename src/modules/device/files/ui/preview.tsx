@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { useTextFile, vfs } from '@/kernel/vfs';
+import { basename, useTextFile, vfs } from '@/kernel/vfs';
 import { bytes } from '@/ui/format';
 import { AudioPlayer, Media, vfsUrl } from '@/ui/media';
 import { mimeOf } from '@/ui/mime';
+import { Pdf } from '@/ui/pdf';
 import { Empty } from '../../shared/kit';
 import { isText } from '../ops';
-import { Pdf } from './pdf';
 import type { VStat } from '@/kernel/vfs';
 import type { FileRef } from '../ops';
 
@@ -73,7 +73,7 @@ export function FilePreview({ volume, path }: FileRef): React.JSX.Element | null
         <AudioPlayer item={{ ...item, kind: 'audio' }} className='w-full max-w-md' />
       </div>
     );
-  if (mime === 'application/pdf') return <Pdf volume={volume} path={path} />;
+  if (mime === 'application/pdf') return <Pdf url={vfsUrl(volume, path)} name={basename(path)} />;
   if (isText(path)) return <Text volume={volume} path={path} />;
   return (
     <Empty icon='draft' title='No preview available'>

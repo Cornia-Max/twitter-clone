@@ -14,6 +14,8 @@ export interface EdgePoint {
   cached: number;
   bytes: number;
   cachedBytes: number;
+  /** Requests that were stopped here. */
+  mitigated: number;
 }
 
 /** Pages come from the origin every time, their files from the cache at the edge. */
@@ -26,18 +28,20 @@ export function atTheEdge(project: HostingProject, bucket: VisitBucket): EdgePoi
     requests,
     cached,
     bytes: transfer,
-    cachedBytes: requests ? Math.round((transfer * cached) / requests) : 0
+    cachedBytes: requests ? Math.round((transfer * cached) / requests) : 0,
+    mitigated: bucket.filtered ?? 0
   };
 }
 
-const EMPTY = { visitors: 0, requests: 0, cached: 0, bytes: 0, cachedBytes: 0 };
+const EMPTY = { visitors: 0, requests: 0, cached: 0, bytes: 0, cachedBytes: 0, mitigated: 0 };
 const add = (a: EdgePoint, b: EdgePoint): EdgePoint => ({
   at: a.at,
   visitors: a.visitors + b.visitors,
   requests: a.requests + b.requests,
   cached: a.cached + b.cached,
   bytes: a.bytes + b.bytes,
-  cachedBytes: a.cachedBytes + b.cachedBytes
+  cachedBytes: a.cachedBytes + b.cachedBytes,
+  mitigated: a.mitigated + b.mitigated
 });
 
 /** Projects whose visitors go through a proxied record of this site. */

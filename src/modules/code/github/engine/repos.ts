@@ -15,7 +15,7 @@ import { launch, newGrowth, stop, totalAt } from './growth';
 import { fullNameOf, findRepo, github, keyOf, patchRepo, threads } from './state';
 import type { FileInput } from '../../git/write';
 import type { Me } from './account';
-import type { Label, Outcome, Person, RepoKey, RepoRecord } from './types';
+import type { Label, Outcome, Person, RepoKey, RepoRecord, RepoRole } from './types';
 
 declare module '@/kernel/bus' {
   interface WorldEvents {
@@ -55,6 +55,13 @@ export const canSee = (repo: RepoRecord, account = me()): boolean =>
   !repo.private || (!!account && repo.accountId === account.id);
 export const isMine = (repo: RepoRecord | undefined, account = me()): boolean =>
   !!repo && !!account && repo.accountId === account.id;
+/** What an account may do there, the player's or somebody else's. */
+export function rightsIn(repo: RepoRecord, login: string): RepoRole | null {
+  const who = login.toLowerCase();
+  if (repo.owner.toLowerCase() === who) return 'admin';
+  const member = repo.collaborators?.find((one) => one.login.toLowerCase() === who);
+  return member?.role ?? (repo.private ? null : 'read');
+}
 export const myRepos = (account = me()): RepoRecord[] =>
   account
     ? Object.values(github.get().repos)

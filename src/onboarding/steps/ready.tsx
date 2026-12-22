@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { Check, CircleDashed, Clock, Smartphone } from 'lucide-react';
-import { openApp } from '@/os/api';
+import { completeInstall, isInstalled, openApp } from '@/os/api';
 import { useMetrics } from '@/os/shell/metrics';
 import { Spinner } from '@/ui/spinner';
+import { getActor } from '@/world/actors';
+import { hostOf } from '@/world/employers';
 import { Frame } from '../frame';
 import { completeSetup, jobs } from '../provision';
 import { setup } from '../state';
@@ -15,6 +17,7 @@ export function Ready({ onDone }: { onDone: () => void }): React.JSX.Element {
   const [list] = useState(jobs);
   // Setup forgets its answers when it is over.
   const [seat] = useState(() => (setup.get().role === 'head' ? setup.get().companyId : null));
+  const [domain] = useState(() => (seat ? hostOf(getActor(seat)?.website ?? '') || undefined : undefined));
   const { handheld } = useMetrics();
   const [states, setStates] = useState<Record<string, State>>({});
   const started = useRef(false);
@@ -48,14 +51,18 @@ export function Ready({ onDone }: { onDone: () => void }): React.JSX.Element {
       title={over ? 'Your phone is ready' : 'Getting your phone ready'}
       lead={
         over
-          ? `${seat ? 'Your badge and your contract are in the Company app.' : 'It opens on X.'} ${handheld ? 'Tap the line at the bottom, or swipe it up,' : 'Swipe up from the bottom edge, or press Home beside the phone,'} to reach everything else.`
+          ? `${seat ? 'It opens at your desk.' : 'It opens on X.'} ${handheld ? 'Tap the line at the bottom, or swipe it up,' : 'Swipe up from the bottom edge, or press Home beside the phone,'} to reach everything else.`
           : 'This takes a few seconds.'
       }
       primary={{ label: 'Start', disabled: !over }}
       onSubmit={() =>
         void completeSetup().then(() => {
           onDone();
-          if (seat) openApp('company', `/seat/${encodeURIComponent(seat)}`);
+          // Straight to the desk: the Company app has the badge and the contract for later.
+          if (seat) {
+            if (!isInstalled('admin')) completeInstall('admin');
+            openApp('admin', `/${encodeURIComponent(domain ?? seat)}`);
+          }
         })
       }
     >

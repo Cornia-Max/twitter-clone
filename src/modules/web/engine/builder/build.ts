@@ -4,12 +4,14 @@ import { contentHash, extension, kB } from '../files';
 import { syntaxError } from '../scan';
 import { bundle, resolveFile } from './bundle';
 import { checkHtml, moduleEntries } from './html-check';
+import { durationOf } from './duration';
 import { detectFramework, readJson, readPackage } from './frameworks';
 import { readNext } from './next';
 import { MANIFEST } from './output';
 import { install, TOOLING } from './packages';
 import { BuildError, byteLength, SourceTree } from './source';
 import type { Bundle } from './bundle';
+import type { LONGEST } from './duration';
 import type { Framework } from './frameworks';
 import type { BuildOutput, HostingConfig, Manifest, BuildLog } from './output';
 import type { FileData, PackageJson } from './source';
@@ -18,6 +20,7 @@ export interface BuildInput {
   tree: SourceTree;
   framework?: string;
   env: Record<string, string>;
+  plan?: keyof typeof LONGEST;
   /** Stable seed for the small numbers a log contains (durations). */
   seed: string;
 }
@@ -75,7 +78,9 @@ export async function runBuild(input: BuildInput, log: BuildLog): Promise<BuildO
         output.files.delete(path);
   }
 
-  const compiled = await buildFunctions(functions, tree, installed, log);
+  const compiled = await buildFunctions(functions, tree, installed, log, (path, source) =>
+    durationOf(path, source, config, input.plan ?? 'hobby')
+  );
   for (const [path, data] of compiled.files) output.files.set(path, data);
   output.manifest = { ...output.manifest, framework: framework.name, config, functions: compiled.functions };
   if (![...output.files.keys()].some((path) => !path.startsWith('/.vercel/')) && !compiled.functions.length)
@@ -522,7 +527,8 @@ async function buildFunctions(
   handlers: Record<string, string>,
   tree: SourceTree,
   installed: Map<string, string>,
-  log: BuildLog
+  log: BuildLog,
+  limit: (path: string, source: string) => number | undefined
 ): Promise<{ files: Map<string, FileData>; functions: Manifest['functions'] }> {
   const files = new Map<string, FileData>();
   const functions: Manifest['functions'] = [];
@@ -562,7 +568,8 @@ async function buildFunctions(
     }
     if (!/\bexport\b|module\.exports/.test(source))
       log.print(`Warning: ${path.slice(1)} has no exports. A function must export a handler.`, 10);
-    functions.push({ route, file });
+    const maxDuration = limit(path, source);
+    functions.push({ route, file, ...(maxDuration && { maxDuration }) });
   }
   if (functions.length)
     log.print(

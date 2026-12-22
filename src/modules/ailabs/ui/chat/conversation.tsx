@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { ArrowDown } from 'lucide-react';
+import { resume } from '../../engine/chat/send';
 import { branch, live } from '../../engine/chat/store';
 import { useApp } from './app';
 import { LimitLine } from './limit-line';
@@ -37,6 +38,10 @@ export function Conversation(): React.JSX.Element | null {
     if (fresh && chatId && box.current && box.current.clientWidth > 700 && !view.get().open)
       openArtifact(chatId, fresh);
   }, [fresh, chatId]);
+
+  useEffect(() => {
+    if (chatId) resume(product.id, chatId);
+  }, [product.id, chatId]);
 
   if (!chat) return null;
   return (

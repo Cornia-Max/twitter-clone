@@ -45,10 +45,12 @@ export function PageHead({
         </A>
       )}
       <div className='flex flex-wrap items-center justify-between gap-x-4 gap-y-3'>
-        <h1 className='flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[24px] leading-8 font-bold tracking-[-0.01em] break-words text-[#1a1b25] @3xl/page:text-[26px]'>
-          {title}
+        <div className='flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1'>
+          <h1 className='flex min-w-0 items-center text-[24px] leading-8 font-bold tracking-[-0.01em] break-words text-[#1a1b25] @3xl/page:text-[26px]'>
+            {title}
+          </h1>
           {badge}
-        </h1>
+        </div>
         {actions && <div className='flex flex-wrap items-center gap-2'>{actions}</div>}
       </div>
       {meta}
@@ -138,7 +140,8 @@ export function FilterChip({
   children,
   width = 'w-60'
 }: {
-  label: string;
+  /** Leave it out when the value says it all, as in "Daily". */
+  label?: string;
   value?: string;
   onClear?: () => void;
   children: (close: () => void) => ReactNode;
@@ -158,7 +161,7 @@ export function FilterChip({
           {onClear && value ? (
             <span
               role='button'
-              aria-label={`Clear ${label}`}
+              aria-label={`Clear ${label ?? 'filter'}`}
               onClick={(event) => {
                 event.stopPropagation();
                 onClear();
@@ -176,7 +179,7 @@ export function FilterChip({
           {label}
           {value && (
             <>
-              <span className='h-3 w-px bg-[#d8dee4]' />
+              {label && <span className='h-3 w-px bg-[#d8dee4]' />}
               <span className='text-[#533afd]'>{value}</span>
               <ChevronDown size={12} />
             </>

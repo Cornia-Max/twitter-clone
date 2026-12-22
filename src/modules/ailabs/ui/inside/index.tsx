@@ -3,16 +3,21 @@ import cn from 'clsx';
 import { openApp } from '@/os/api';
 import { BrandLogo } from '@/ui/brand-logo';
 import { useChair } from '../../engine/inside/lab';
+import { features } from '../../engine/inside/features';
 import { inside, internalById } from '../../engine/inside/state';
+import { people } from '../../engine/inside/users';
 import { labEntry } from '../../engine/race/labs';
 import { PAGES } from '../../engine/status';
 import { Outline, RING } from '../chat/kit';
 import { Context, useTheme } from './kit';
 import { LaunchForm, NeverForm } from './launch';
+import { Lineup } from './lineup';
 import { ModelPage, Models } from './models';
 import { Products } from './products';
 import { Status } from './status';
 import { Talk } from './talk';
+import { FeaturePage, Team } from './team';
+import { UserPage, Users } from './users';
 import type { SurfaceProps } from '@/contracts/module';
 import type { LabContext } from './kit';
 
@@ -33,6 +38,8 @@ export function LabInside({
   const lab = labEntry(labId);
   const chair = useChair(labId);
   inside.use((s) => s.models);
+  const { ordered } = features.use((s) => ({ ordered: s.byId }));
+  const { users } = people.use((s) => ({ users: s.users }));
   const context = useMemo(() => (lab && chair ? { lab, chair, go } : null), [lab, chair, go]);
   if (!context || !lab)
     return (
@@ -54,12 +61,23 @@ export function LabInside({
   const [page = 'models', id = '', step] = path.split('/').filter(Boolean).map(decodeURIComponent);
   const model = id ? internalById(id) : undefined;
   const mine = model?.labId === labId ? model : undefined;
+  const built =
+    page === 'team' && ordered[id]?.labId === labId && ordered[id].stage !== 'dropped'
+      ? ordered[id]
+      : undefined;
+  const user = page === 'users' ? users.find((one) => one.id === id && one.labId === labId) : undefined;
   const tabs: [string, string][] = [
+    ['team', 'Engineers'],
+    ['users', 'Users'],
+    ['lineup', 'Line-up'],
     ['models', 'Models'],
     ['products', 'Products'],
     ...(PAGES.some((entry) => entry.labId === labId) ? [['status', 'Status'] as [string, string]] : [])
   ];
   const content = (): React.JSX.Element => {
+    if (page === 'team') return built ? <FeaturePage key={built.id} one={built} /> : <Team />;
+    if (page === 'users') return user ? <UserPage key={user.id} user={user} /> : <Users />;
+    if (page === 'lineup') return <Lineup />;
     if (page === 'products') return <Products />;
     if (page === 'status') return <Status />;
     if (!mine) return <Models />;
@@ -75,7 +93,7 @@ export function LabInside({
           {page !== 'talk' && (
             <nav
               aria-label={lab.name}
-              className='flex min-h-13 shrink-0 items-center gap-1 border-b border-(--line) px-3 @3xl/app:px-6'
+              className='no-scrollbar flex min-h-13 shrink-0 items-center gap-1 overflow-x-auto border-b border-(--line) px-3 @3xl/app:px-6'
             >
               {!bare && (
                 <span className='mr-2 flex items-center gap-2 pl-1 text-[15px] font-semibold'>
@@ -90,7 +108,7 @@ export function LabInside({
                   aria-current={page === key ? 'page' : undefined}
                   onClick={() => go(`/${key}`)}
                   className={cn(
-                    'h-9 cursor-pointer rounded-lg px-3 text-[14px]',
+                    'h-9 shrink-0 cursor-pointer rounded-lg px-3 text-[14px] whitespace-nowrap',
                     RING,
                     page === key ? 'bg-(--select) font-medium' : 'text-(--soft) hover:bg-(--hover)'
                   )}

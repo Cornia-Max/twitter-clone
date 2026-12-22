@@ -8,10 +8,11 @@ import { missingSteps, saveActivation, submitApplication } from '../../engine/ac
 import { Button, Field, Input, Radio, Select, TextArea } from '../kit/controls';
 import { Banner, EditorFrame } from '../kit/layout';
 import { useNav } from '../kit/nav';
-import { AddressFields, emptyAddress, goodAddress } from './address-fields';
+import { addressLine, addressProblem, homeAddress } from '../../engine/address';
+import { AddressFields } from './address-fields';
 import { institutionName, useBankAccounts, useBankLabel } from './bank';
 import { useDashboard } from './live';
-import { INDUSTRIES, stateCode } from './states';
+import { INDUSTRIES } from './states';
 import type { Activation } from '../../engine/types';
 import type { Company } from '@/contracts/company';
 
@@ -63,8 +64,8 @@ function prefill(saved: Draft, company: Company | null, email: string): Draft {
     lastName: me?.lastName ?? '',
     email,
     birthday: me?.birthday ?? '',
-    address: emptyAddress(stateCode(me?.home.region ?? ''), me?.home.city ?? ''),
-    homeAddress: emptyAddress(stateCode(me?.home.region ?? ''), me?.home.city ?? ''),
+    address: homeAddress(),
+    homeAddress: homeAddress(),
     statementDescriptor: descriptorOf(company?.name ?? me?.lastName ?? ''),
     supportPhone: me?.phone ?? '',
     ...saved
@@ -80,14 +81,14 @@ function problemOf(step: Step, d: Draft): string | null {
       if (!text('legalName')) return 'Enter the legal name of your business.';
       if (d.businessType !== 'individual' && !/^\d{2}-?\d{7}$/.test(text('ein')))
         return 'Enter the nine digits of your Employer Identification Number (EIN).';
-      if (!goodAddress(d.address)) return 'Enter a complete address with a 5-digit ZIP code.';
+      if (addressProblem(d.address)) return addressProblem(d.address);
       if (text('phone').replace(/\D/g, '').length < 10) return 'Enter a phone number with area code.';
       return text('industry') ? null : 'Choose an industry.';
     case 'Business representative': {
       if (!text('firstName') || !text('lastName')) return 'Enter the legal first and last name.';
       if (!/^\S+@\S+\.\S+$/.test(text('email'))) return 'Enter a valid email address.';
       if (!/^\d{4}-\d{2}-\d{2}$/.test(text('birthday'))) return 'Enter the date of birth.';
-      if (!goodAddress(d.homeAddress)) return 'Enter a complete home address with a 5-digit ZIP code.';
+      if (addressProblem(d.homeAddress)) return addressProblem(d.homeAddress);
       return /^\d{4}$/.test(text('ssnLast4')) ? null : 'Enter four digits.';
     }
     case 'Products or services':
@@ -149,9 +150,7 @@ function Review({ draft, edit }: { draft: Draft; edit: (step: Step) => void }): 
       [
         draft.legalName ?? '',
         draft.ein ? `EIN ${draft.ein}` : '',
-        draft.address
-          ? `${draft.address.line1}, ${draft.address.city}, ${draft.address.state} ${draft.address.zip}`
-          : '',
+        draft.address ? addressLine(draft.address) : '',
         draft.industry ?? '',
         draft.website ?? ''
       ]
@@ -286,7 +285,7 @@ export default function Onboarding(): React.JSX.Element {
           })}
         <AddressFields
           label='Business address'
-          value={draft.address ?? emptyAddress()}
+          value={draft.address ?? homeAddress()}
           onChange={(address) => set({ address })}
         />
         {text('phone', 'Business phone', { type: 'tel' })}
@@ -317,7 +316,7 @@ export default function Onboarding(): React.JSX.Element {
         {text('birthday', 'Date of birth', { type: 'date' })}
         <AddressFields
           label='Home address'
-          value={draft.homeAddress ?? emptyAddress()}
+          value={draft.homeAddress ?? homeAddress()}
           onChange={(homeAddress) => set({ homeAddress })}
         />
         {text('ssnLast4', 'Last 4 digits of Social Security number', {

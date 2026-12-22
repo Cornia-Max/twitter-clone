@@ -1,0 +1,375 @@
+import { z } from 'zod';
+import { clock, DAY, HOUR } from '@/kernel/clock';
+import { newId } from '@/kernel/ids';
+import { chaos, clamp } from '@/kernel/rng';
+import { tryService } from '@/kernel/services';
+import { rememberActor } from '@/world/actors';
+import { personaAvatar } from '@/world/personas';
+import { overlap, recall } from '@/world/journal';
+import { accountOfActor, cleanHandle, findAccount, patchAccount } from './accounts';
+import { CATALOGUE } from './catalogue';
+import { finalMetrics } from './metrics';
+import { findGifs } from './pictures';
+import { describeAge, postLine, postsBy } from './posts';
+import type { Actor } from '@/contracts/actors';
+import type { Id, MediaItem, Ms } from '@/contracts/common';
+import type { StoredAccount, StoredPost, XPost } from './types';
+
+/* What people write under a post, whoever wrote the post. The words are Claude's; what hangs on them has to exist. */
+
+export const COMMENTING = `HOW PEOPLE COMMENT
+Nobody under a post is there to help its author. Each stopped for a second, for a reason of their own, typed, and went on scrolling.
+- why comes first, in at most twelve words: the one thing in THIS post that stopped exactly this person (a word, a number, a claim, something in the picture, who says it, what it leaves out) and what they want with their comment: be funny, be right, know one thing, sell, needle, be seen, get something off their chest, tell what happened to them.
+- text is what they then type, and only that. Somebody who had not seen the post could not have written it, and under any other post it would make no sense.
+- They talk to the post itself: to 0. At most one in five answers somebody else's comment, where that one really asks for it.
+- Work, place and history decide what they notice. Who does this for a living corrects the detail with a case of their own; a customer remembers their own bill; somebody from there knows the street; a fan defends; a joker turns the one word that can be turned. Some read only half, take a joke seriously, miss the point or make it about themselves. A person this post would leave cold does not appear: leave them out, do not stretch their job or hobby until it fits.
+- Strangers are not polite by nature. Many are dry, mocking, doubting, bored, envious or annoyed, some say it with contempt; others are warm without a reason, gush, or cheer for somebody they never met. Around death and illness they are short and kind, and some tell of their own. Nobody gives balanced advice.
+- Jokes are those of X today: deadpan, absurd, specific, one line, never explained.
+- Never: the post in other words; a verdict with nothing behind it (bold, huge, fair, interesting, love this, respect, good luck); general advice; "not X but Y"; "the real question is"; a question only to keep the talk going; "doing a lot of work"; "X is the easy part, Y is the job"; "ask me how I know"; "put it in writing"; "keep the receipts"; a word about how they themselves write. At most one in three asks something.
+- No two make the same point, and no two are built the same. Everybody sees the comments above theirs: once the mistake is corrected, the next one laughs at it, defends it, or talks about something else in the post; once somebody has comforted, the next one tells a memory. Go through your list before you add one: is this idea there?
+- Shape: a fragment, one long breath without commas, two words, a number, a quoted word of the post with "??" behind it, a small story in two sentences, capitals, one emoji. Many have two to eight words, hardly any more than two sentences. At most one in four has the shape "statement. second statement".
+- Nobody states a fact about the author, their product or the world that is not given here. Whoever wants to know asks, whoever guesses is plainly guessing. What is not there is not there: a post without a picture shows nobody's face or haircut.
+- Everybody writes in their own spelling. Under a post in another language most write in that language.
+- with: "words" for most. Something hangs on a comment where it says it better than words; text is then "" or a few words, and what says exactly what it is:
+  gif: what is the two or three words they type to find a reaction GIF: a face or a gesture that shows how they feel about this, not the subject
+  picture: what is a meme, chart, sketch or screenshot they made on a screen. Say which kind, exactly what is on it and every word in it. Never a photo, never a real person, only numbers given here
+  old: what is the number of an entry in <earlier>, held next to this post because it contradicts it, foretold it or is funny beside it
+  page: what is the number of an entry in <pages>, as a screenshot they just took of it; their words fit what stands there
+  link: what is such a number, to send others there
+  poll: what is two to four answers separated by " / ", from somebody who loves polls; the question is their text
+- newcomers: people who are not in the list and come because of what this post is, never more than <situation> allows; [] is fine. Each wants something from it. Kinds that exist, not a menu: somebody whose trade is exactly what the post is about and who sees at once what is wrong or missing; somebody it happened to; an account that lives on outrage and twists what the author did into bait; a parody of the author or their company; somebody who works for a competitor and does not say so; the writer of a small newsletter who wants a quote; a customer or former colleague with a score to settle; somebody who has kept the author's old posts; a seller of coins, courses or AI secrets who pastes the same line everywhere (spam true). Good bait sounds reasonable: it takes one true thing out of its place and lets the others fight. They are invented: no real person, company or outlet, no name of a public person. In the list of comments they are new_1, new_2 ...`;
+
+/** What this bunch is like. Which things people hang on comments is chance, whether it fits is up to them. */
+export function wishes(
+  count: number,
+  newcomers: number,
+  /** What there is around the player's own post; none for somebody else's. */
+  scene?: Scene
+): string {
+  const kinds = [
+    count > 2 && chaos.chance(0.8) && 'gif',
+    count > 9 && chaos.chance(0.6) && 'another gif',
+    count > 3 && chaos.chance(0.35) && 'picture',
+    count > 3 && !!scene?.earlier.length && chaos.chance(0.4) && 'old',
+    count > 3 && !!scene?.pages.length && chaos.chance(0.6) && chaos.pick(['page', 'page', 'link']),
+    count > 7 && chaos.chance(0.12) && 'poll'
+  ].filter((kind): kind is string => !!kind);
+  // Left alone, Claude picks whoever has the strongest accent.
+  const from =
+    scene && count > 1
+      ? 'Unless the post is in another language, at least half of them are by people who live in the United States. '
+      : '';
+  return `${count} comments; fewer only when the post gives people nothing to say. ${from}${
+    kinds.length
+      ? `Not all are words this time: one comes with each of ${kinds.join(', ')}.`
+      : 'All are words this time.'
+  } Newcomers: ${newcomers ? `${newcomers > 1 && chaos.chance(0.75) ? '1 to' : 'up to'} ${newcomers}` : 'none'}.`;
+}
+
+const NEW = ['new_1', 'new_2', 'new_3'] as const;
+const HANGING = ['gif', 'picture', 'old', 'page', 'link', 'poll'] as const;
+
+const Newcomer = z.object({
+  name: z.string(),
+  handle: z.string().describe('4 to 15 letters, digits, underscores'),
+  bio: z.string(),
+  is: z.string().describe('who they are and what they are after, one sentence'),
+  voice: z.string().describe('how they write'),
+  followers: z.number(),
+  blue: z.boolean().describe('pays for the checkmark'),
+  picture: z.enum(['man', 'woman', 'something else', 'none']),
+  spam: z.boolean()
+});
+export type Newcomer = z.infer<typeof Newcomer>;
+export const Newcomers = z.array(Newcomer).describe('0 to 3, in the order new_1, new_2, new_3');
+
+/** Everything one comment says about itself, besides what the place it is written in adds. */
+export const commentFields = (handles: string[]) => ({
+  by: z.enum([...NEW, ...handles]),
+  why: z.string().describe('what in this post stopped them, and what they want; 12 words at most'),
+  to: z.number().describe('0 for the post, or the number of the comment it answers'),
+  text: z.string(),
+  with: z.enum(['words', ...HANGING]).describe('words: nothing hangs on it'),
+  what: z.string().describe('"" for words; else exactly what hangs there, as described for its kind'),
+  appeal: z
+    .number()
+    .describe(
+      '0 to 10: 0 nobody likes it, 4 some do, 8 the one everybody laughs at or agrees with; one of them has 7 or more'
+    )
+});
+
+export interface Said {
+  by: string;
+  to: number;
+  text: string;
+  appeal: number;
+  why?: string;
+  with?: 'words' | (typeof HANGING)[number];
+  what?: string;
+}
+
+/** What hangs on a comment. `picture` and `shot` are made when somebody can see them. */
+export interface Extras {
+  media?: MediaItem;
+  quoteId?: Id;
+  poll?: XPost['poll'];
+  picture?: string;
+  /** A page to take a screenshot of. */
+  shot?: string;
+}
+
+/** What the comments can point at: it is there, and whoever opens it finds it. */
+export interface Scene {
+  earlier: StoredPost[];
+  pages: { url: string; text: string }[];
+  known: string[];
+}
+
+const READING = 2500;
+const inTime = <T>(work: Promise<T> | undefined): Promise<T | null> =>
+  Promise.race([
+    work?.catch(() => null) ?? Promise.resolve(null),
+    new Promise<null>((resolve) => setTimeout(resolve, READING, null))
+  ]);
+
+/** The sites a post is about: those it links to, then the one in the author's profile. Only what can be read here. */
+async function pagesAbout(post: StoredPost, author: StoredAccount): Promise<Scene['pages']> {
+  const web = tryService('web');
+  if (!web) return [];
+  const named = web
+    .projects()
+    .filter(({ productionId, name }) => productionId && overlap(name.replace(/[-_]/g, ' '), post.text) > 0.5)
+    .map(
+      ({ defaultHost, domains }) => `https://${domains.find(({ verified }) => verified)?.name ?? defaultHost}`
+    );
+  const urls = [...(post.text.match(/https?:\/\/[^\s<>"')]+/g) ?? []), ...named];
+  if (author.website)
+    urls.push(/^https?:/.test(author.website) ? author.website : `https://${author.website}`);
+  const read = await Promise.all(
+    [...new Set(urls)].slice(0, 3).map(async (url) => ({ url, text: (await inTime(web.read(url))) ?? '' }))
+  );
+  return read.filter(({ text }) => text.trim()).slice(0, 2);
+}
+
+/** Yesterday's words of the author: the latest, those on the same subject and those everybody saw. */
+function earlierBy(post: StoredPost): StoredPost[] {
+  const own = postsBy(post.authorId, post.createdAt).filter(
+    ({ id, repostOfId, text }) => id !== post.id && !repostOfId && text
+  );
+  const rest = own.slice(4);
+  const alike = rest
+    .map((one) => ({ one, near: overlap(one.text, post.text) }))
+    .filter(({ near }) => near > 0.2)
+    .toSorted((a, b) => b.near - a.near)
+    .slice(0, 4)
+    .map(({ one }) => one);
+  const loud = rest.toSorted((a, b) => finalMetrics(b).likes - finalMetrics(a).likes).slice(0, 2);
+  return [...new Set([...own.slice(0, 4), ...alike, ...loud])];
+}
+
+export async function sceneOf(post: StoredPost, author: StoredAccount): Promise<Scene> {
+  return {
+    earlier: author.isPlayer ? earlierBy(post) : [],
+    pages: author.isPlayer ? await pagesAbout(post, author) : [],
+    known: author.isPlayer
+      ? recall({ about: post.text, limit: 6 }).filter(
+          (line) => !post.text || !line.includes(post.text.slice(0, 60))
+        )
+      : []
+  };
+}
+
+export const sceneText = ({ earlier, pages, known }: Scene, now: Ms): string =>
+  [
+    `<earlier>\n${
+      earlier
+        .map(
+          (p, i) =>
+            `${i + 1}. ${describeAge(now - p.createdAt)} ago: ${postLine(p, { numbers: true, limit: 170 })}`
+        )
+        .join('\n') || '(nothing: this is their first post)'
+    }\n</earlier>`,
+    pages.length
+      ? `<pages>\n${pages.map(({ url, text }, i) => `${i + 1}. ${url}, where it says now: ${text.replace(/\s+/g, ' ').slice(0, 500)}`).join('\n')}\n</pages>`
+      : '',
+    known.length
+      ? `<publicly_known_about_the_author>\n${known.join('\n')}\n</publicly_known_about_the_author>`
+      : ''
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+/* ----------------------------------------------------- newcomers -------------------------------------------------- */
+
+function ownHandle(wanted: string, name: string): string {
+  const clean = (text: string): string => text.normalize('NFKD').replace(/\W/g, '').slice(0, 15);
+  const base = [clean(wanted), clean(name)].find((one) => one.length >= 4) ?? `user${chaos.int(1000, 99999)}`;
+  const taken = CATALOGUE.some(({ handle }) => cleanHandle(handle) === base.toLowerCase());
+  if (!taken && !findAccount(base)) return base;
+  return `${base.slice(0, 10)}_${chaos.int(100, 9999)}`;
+}
+
+/** Somebody steps out of the crowd, and stays: whoever has it in for the player does not forget them tomorrow. */
+export function settle(newcomers: Newcomer[]): Map<string, { actor: Actor; spam: boolean }> {
+  const found = new Map<string, { actor: Actor; spam: boolean }>();
+  for (const [i, one] of newcomers.slice(0, NEW.length).entries()) {
+    if (!one.name.trim() || !one.is.trim()) continue;
+    const id = newId('p');
+    const actor = rememberActor({
+      id,
+      kind: 'persona',
+      name: one.name.trim().slice(0, 50),
+      real: false,
+      simulatable: true,
+      handles: { x: ownHandle(one.handle, one.name) },
+      avatarUrl: personaAvatar(id, one.picture),
+      bio: one.bio.trim().slice(0, 160),
+      occupation: one.is.trim().slice(0, 220),
+      interests: [],
+      voice: one.voice.trim().slice(0, 200),
+      traits: {
+        warmth: 0.3,
+        skepticism: 0.6,
+        humor: 0.5,
+        generosity: 0.2,
+        techSavvy: 0.5,
+        temper: 0.5,
+        activity: 0.8
+      },
+      reach: Math.round(clamp(one.followers, 0, one.spam ? 3000 : 400_000)),
+      relation: { sentiment: 0, familiarity: 0, notes: [] }
+    });
+    const account = accountOfActor(actor);
+    patchAccount(account.id, (a) => void (a.verified = one.blue ? 'blue' : 'none'));
+    found.set(NEW[i], { actor, spam: one.spam });
+  }
+  return found;
+}
+
+/* ------------------------------------------------------ choosing -------------------------------------------------- */
+
+const wordsIn = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+
+/** The same thing said twice, or two sentences cut from one pattern. */
+export function alike(a: string, b: string): boolean {
+  const [x, y] = [wordsIn(a), wordsIn(b)];
+  if (!x.length || !y.length) return a.trim() !== '' && a.trim() === b.trim();
+  if (x.length < 3 || y.length < 3) return x.join(' ') === y.join(' ');
+  if (x.slice(0, 3).join(' ') === y.slice(0, 3).join(' ')) return true;
+  const other = new Set(y);
+  const shared = new Set(x.filter((word) => other.has(word))).size;
+  return shared / new Set([...x, ...y]).size > 0.5;
+}
+
+/**
+ * Drops what people would not have written because it stood there already, and keeps the talk under the post itself: of
+ * four comments at most one hangs under another. What answered a dropped one goes with it. Places stay as they were, so
+ * the numbers in `to` still hold: first `existing`, then these. `older` ones have no number.
+ */
+export function select<T extends Said>(
+  entries: T[],
+  existing: { text: string }[] = [],
+  older: { text: string }[] = []
+): (T | undefined)[] {
+  const before = [...existing, ...older].map(({ text }) => text);
+  const out: (T | undefined)[] = [];
+  let own = 0;
+  let hanging = 0;
+  for (const entry of entries) {
+    const to = Math.round(entry.to);
+    const target = to - existing.length - 1;
+    const lost = to > 0 && target >= 0 && !out[target];
+    const many = to > 0 && hanging + 1 > Math.max(1, own / 3);
+    const text = entry.text.trim();
+    if (lost || many || (!text && !readWith(entry)) || (text && before.some((one) => alike(one, text)))) {
+      out.push(undefined);
+      continue;
+    }
+    if (to > 0) hanging++;
+    else own++;
+    if (text) before.push(text);
+    out.push(entry);
+  }
+  return out;
+}
+
+/* ------------------------------------------------- what hangs on them --------------------------------------------- */
+
+/** What hangs on it, in one value. Who only says that there is a GIF looks for what they wrote. */
+export function readWith(entry: Said | undefined): { kind: string; what: string } | null {
+  const kind = HANGING.find((one) => one === entry?.with);
+  const what = entry?.what?.trim() || (kind === 'gif' ? entry?.text.trim().slice(0, 40) : '');
+  return kind && what ? { kind, what } : null;
+}
+
+/** At most one drawing and one screenshot in one bunch, or the day's budget and the player's phone would feel it. */
+export async function furnish(entries: (Said | undefined)[], scene: Scene): Promise<Extras[]> {
+  const read = entries.map(readWith);
+  const gifs = await findGifs(read.map((one) => ({ gif: one?.kind === 'gif' ? one.what : '' })));
+  let drawn = false;
+  let shot = false;
+  return read.map((one, i): Extras => {
+    if (gifs[i]) return { media: gifs[i] };
+    const number = Number(/\d+/.exec(one?.what ?? '')?.[0] ?? 0);
+    const page = scene.pages[number - 1];
+    switch (one?.kind) {
+      case 'picture':
+        if (drawn) return {};
+        drawn = true;
+        return { picture: one.what };
+      case 'old': {
+        const quoteId = scene.earlier[number - 1]?.id;
+        return quoteId ? { quoteId } : {};
+      }
+      case 'page':
+        if (shot || !page) return {};
+        shot = true;
+        return { shot: page.url };
+      case 'link': {
+        const entry = entries[i];
+        if (page && entry && !entry.text.includes(page.url))
+          entry.text = `${entry.text.trim()} ${page.url}`.trim();
+        return {};
+      }
+      case 'poll': {
+        const options = one.what
+          .split(/\s*[/|\n]\s*/)
+          .map((label) => label.trim().slice(0, 25))
+          .filter(Boolean)
+          .slice(0, 4);
+        return options.length > 1 && entries[i]?.text.trim()
+          ? { poll: { options: options.map((label) => ({ label, votes: 0 })), endsAt: clock.now() + DAY } }
+          : {};
+      }
+      default:
+        return {};
+    }
+  });
+}
+
+/** How the votes on somebody's poll come in. */
+export const votesOn = (poll: XPost['poll'], at: Ms, views: number): Partial<StoredPost> =>
+  poll
+    ? {
+        poll: { ...poll, endsAt: at + DAY },
+        pollWaves: [
+          {
+            at,
+            tau: 5 * HOUR,
+            votes: poll.options.map(() => Math.round(views * chaos.float(0.01, 0.06) + chaos.float(0, 2)))
+          }
+        ]
+      }
+    : {};
+
+/* ------------------------------------------------------- timing --------------------------------------------------- */
+
+/**
+ * When the i-th of n people writes: most while the post is young, the last long after. `soon` puts the first one within
+ * the first minute, because somebody is always looking at the phone.
+ */
+export function momentOf(i: number, n: number, start: Ms, tau: Ms, soon = false): Ms {
+  if (soon && i === 0) return start + chaos.float(12, 50) * 1000;
+  const share = Math.min(0.97, (i + chaos.next()) / (n + 0.4)) ** 1.6;
+  return start + Math.max(20_000, -Math.log(1 - share) * tau);
+}

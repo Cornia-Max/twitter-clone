@@ -12,6 +12,7 @@ import type {
   CompanyPage,
   Contractor,
   Deal,
+  Sale,
   Invite,
   Job,
   Me,
@@ -133,7 +134,8 @@ export const funding = createSlice('people_funding', () => ({
   safes: [] as Safe[],
   /** Price per share of the last priced round by investor, for anti-dilution. */
   paid: {} as Record<string, number>,
-  askedUpdate: {} as Record<Id, Ms>
+  askedUpdate: {} as Record<Id, Ms>,
+  sales: [] as Sale[]
 }));
 
 /* ------------------------------------------------------ readers --------------------------------------------------- */

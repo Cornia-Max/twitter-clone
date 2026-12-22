@@ -26,7 +26,8 @@ import {
   SubBar,
   Trouble,
   useNav,
-  useWho
+  useWho,
+  useLoad
 } from './kit';
 import { ConnectButton } from './network';
 import { PostCard } from './post';
@@ -38,24 +39,17 @@ export function Feed(): React.JSX.Element {
   const [writing, setWriting] = useState(false);
   const [order, setOrder] = useState<'top' | 'recent'>('top');
   const [shown, setShown] = useState(STEP);
-  const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle');
   const all = posts.use((s) => s.items);
   const now = useNow(HOUR);
   const end = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const list = arrange(all, order, now);
-  const load = (): void => {
-    if (!brainAvailable('live')) return;
-    setState('loading');
-    void refreshFeed().then(
-      (ok) => setState(ok ? 'idle' : 'failed'),
-      () => setState('failed')
-    );
-  };
-  useEffect(() => {
-    if (feedIsOld()) load();
-    void suggestPeople().catch(() => undefined);
-  }, []);
+  const [state, load] = useLoad('feed', (again) => {
+    if (!again) void suggestPeople().catch(() => undefined);
+    if (!brainAvailable('live') || (!again && !feedIsOld())) return undefined;
+    return refreshFeed().then((ok) => ok || Promise.reject(new Error('Nothing came')));
+  });
+  const more = list.length > shown;
   useEffect(() => {
     if (!end.current) return;
     const watch = new IntersectionObserver(([e]) => e.isIntersecting && setShown((n) => n + STEP), {
@@ -63,7 +57,7 @@ export function Feed(): React.JSX.Element {
     });
     watch.observe(end.current);
     return () => watch.disconnect();
-  }, [list.length > shown]);
+  }, [more]);
   return (
     <div ref={scroller} className='h-full overflow-y-auto'>
       <div className='mx-auto grid max-w-[1128px] items-start gap-2 @3xl:gap-6 @3xl:px-4 @3xl:py-6 @4xl:grid-cols-[225px_minmax(0,1fr)] @5xl:grid-cols-[225px_minmax(0,1fr)_300px] @7xl:px-0'>

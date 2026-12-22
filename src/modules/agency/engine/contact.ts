@@ -6,8 +6,7 @@ import { actors, getActor } from '@/world/actors';
 import { deliverEmail, mail, playerEmail, receiveSms, sms } from '@/world/comms';
 import { activeEmployees } from '@/world/company';
 import { orgOf, localTime } from '@/world/orgs';
-import { hurried } from '@/world/pace';
-import { alsoKnowsPhone, hasLogin, howTheyKnowPhone } from '@/world/phone-number';
+import { alsoKnowsPhone, hasLogin, howTheyKnowPhone, PUBLIC } from '@/world/phone-number';
 import { getPlayer, playerName } from '@/world/player';
 import { readArrangement, ringPlayer } from '@/world/ringing';
 import { agency } from './state';
@@ -74,7 +73,7 @@ export function howTheyKnowMail(actor: Actor): string | null {
   return email ? `it stands ${emailWhere}` : null;
 }
 
-alsoKnowsPhone('agency', () => {
+alsoKnowsPhone(PUBLIC, () => {
   const { phone, phoneWhere } = agency.get().published;
   return phone ? `it stands ${phoneWhere}` : null;
 });
@@ -222,11 +221,11 @@ export function contactPowers(actor: Actor): Power[] {
       id: 'call_player',
       when: 'alone',
       weight: 0.2,
-      what: `phone ${playerName()} (${byPhone}), when it is urgent or better said than written. text, ${isPerson(actor) ? 'two lines' : `three lines: "Who: <first name>, <job there>" of the one who will speak`}: "About: <2 to 5 words>"; "Why: <the real reason, what they want from the call, what they will not say>".`,
+      what: `phone ${playerName()} (${byPhone}). People do it when it is urgent, awkward, about money or a decision, when a mail stayed without an answer, or because they are somebody who rings. text, ${isPerson(actor) ? 'two lines' : `three lines: "Who: <first name>, <job there>" of the one who will speak`}: "About: <2 to 5 words>"; "Why: <the real reason, what they want from the call, what they will not say>".`,
       allow: ({ text }) => {
         const { hour } = localTime(getPlayer()?.home.timezone ?? 'UTC', clock.now());
         if (!text?.trim()) return 'say why they call';
-        return hurried() || (hour >= 8 && hour < 21) ? true : 'it is the middle of the night there';
+        return hour >= 8 && hour < 21 ? true : 'it is the middle of the night there';
       },
       run: ({ text = '' }, moment) => {
         const read = readArrangement(`When: now\n${text}`);

@@ -8,17 +8,22 @@ import { anthropicApi } from './dev/anthropic-api';
 import { geminiApi } from './dev/gemini-api';
 import { openaiApi } from './dev/openai-api';
 import { startGrants } from './grants';
+import { startBuilding } from './inside/build';
 import { startDoors } from './inside/doors';
 import { startSiteWork } from './inside/change';
 import { startLaunches } from './inside/launch';
+import { startLineup } from './inside/lineup';
+import { startPeople } from './people';
+import { startListing } from './race/artificial-analysis';
 import { indexOf } from './race/capability';
 import { startKnowledge } from './race/known';
 import { labEntry } from './race/labs';
 import { lookAtReality } from './race/reality';
+import { watchNewcomers } from './race/newcomer';
 import { planAll, startReleases } from './race/releases';
 import { raceService } from './race/service';
 import { liveModels } from './race/state';
-import { announceTrouble, incidentsAt, PAGES, startStatus, troubleAt } from './status';
+import { announceTrouble, incidentsAt, outagesSince, PAGES, startStatus, troubleAt } from './status';
 import type { ModuleDef } from '@/contracts/module';
 import type { Unsubscribe } from '@/contracts/common';
 
@@ -64,19 +69,24 @@ function brief(): string[] {
 
 export function start(): () => void {
   provide('race', raceService);
-  provide('status', { incidents: incidentsAt });
+  provide('status', { incidents: incidentsAt, outages: outagesSince });
   contributeBrief('ai_race', brief);
   startKnowledge();
   startStatus();
   startDoors();
   const stops = [
     startReleases(),
+    watchNewcomers(),
+    startListing(),
     startPlans(),
     startLaunches(),
+    startLineup(),
     startSiteWork(),
+    ...startBuilding(),
     startApis(),
     ...startDesks(),
-    ...startGrants()
+    ...startGrants(),
+    ...startPeople()
   ];
   return () => stops.forEach((stop) => stop());
 }

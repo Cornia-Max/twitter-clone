@@ -91,7 +91,12 @@ vi.mock('@/mirror', () => ({
           }
         : url.includes('annlee')
           ? { status: 200, body: "<title>Ann Lee - my portfolio</title><p>I'm a designer</p>" }
-          : null,
+          : url.includes('nimbia')
+            ? {
+                status: 200,
+                body: '<title>The Ultimate AI Cloud</title><script>nimbia nimbia nimbia nimbia</script><p>Why Nimbia. Run on Nimbia. Nimbia Inc, nimbia.com</p><a>Careers</a> <a>Newsroom</a> <a>Contact sales</a> <a>Terms of service</a>'
+              }
+            : null,
     domain: async (name: string) => ({ name, registered: !name.includes('zzz') })
   }
 }));
@@ -700,6 +705,8 @@ describe('who hears of it', () => {
     expect(club).toMatchObject({ name: 'Kingston Creative', simulatable: true });
     expect(club?.bio).toContain('community & its artists');
     expect((await meet('annlee-studio.com'))?.simulatable).toBe(false);
+    // The title is a slogan; what they are and what they are called stands on the page.
+    expect(await meet('nimbia.com')).toMatchObject({ name: 'Nimbia', simulatable: true });
   });
 });
 

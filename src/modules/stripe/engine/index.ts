@@ -1,11 +1,10 @@
-import { bus } from '@/kernel/bus';
-import { clock, HOUR, MINUTE } from '@/kernel/clock';
+import { clock, HOUR } from '@/kernel/clock';
+import { mailTaxForms } from '@/world/tax-forms';
 import { startReviews } from './account';
-import { startAftermath } from './aftermath';
 import { startApi } from './api/server';
 import { expireSessions } from './checkout';
+import { settleCrowds } from './collect';
 import { startConnect } from './connect';
-import { endLapsed } from './collect';
 import { startChat } from './chat';
 import { startDesk } from './desk';
 import { startDisputes } from './disputes';
@@ -13,9 +12,11 @@ import { startWebhooks } from './events';
 import { payoutsUnderway, settlePayouts } from './ledger';
 import { startRecipients } from './recipients';
 import { startRisk, watchRisk } from './risk';
-import { announceSale } from './payments';
+import { startPatrons } from './patrons';
 import { SALES_EVERY, settlePosts, startSales } from './sales';
+import { startGuards } from './security';
 import { provideBilling } from './service';
+import { startShops } from './shops';
 import { settleSubscriptions } from './subscriptions';
 import { startFilings } from '../registry/filings';
 import { startOnline } from '../registry/online';
@@ -26,9 +27,10 @@ import type { ModuleDef } from '@/contracts/module';
 /** Everything that happens over time by itself. Safe to call for any moment, as often as wanted. */
 export function settle(now = clock.now()): void {
   settleSubscriptions(now);
-  endLapsed(now);
+  settleCrowds(now);
   settlePayouts(now);
   expireSessions(now);
+  mailTaxForms('stripe', now);
 }
 
 export function startStripe(): (() => void)[] {
@@ -40,7 +42,7 @@ export function startStripe(): (() => void)[] {
     startRisk(),
     startSales(),
     ...startDisputes(),
-    ...startAftermath(),
+    ...startPatrons(),
     ...startRecipients(),
     ...startDesk(),
     ...startChat(),
@@ -49,20 +51,9 @@ export function startStripe(): (() => void)[] {
     ...startFilings(),
     ...startOnline(),
     ...startTaxes(),
-    // The website reports its sales itself; the phone should still ring.
-    bus.on('billing.collected', ({ ref, at }) => {
-      if (ref.startsWith('link:')) return;
-      queueMicrotask(() => announceBatch(at));
-    }),
-    bus.on('stripe.batch', (batch) => void (latest = batch.payments))
+    ...startShops(),
+    ...startGuards()
   ];
-}
-
-let latest: Parameters<typeof announceSale>[0] = [];
-function announceBatch(at: number): void {
-  // What happened while nobody was there is told by the balance, not by hundreds of notifications.
-  if (clock.now() - at < 30 * MINUTE) announceSale(latest);
-  latest = [];
 }
 
 export const stripeTicks: NonNullable<ModuleDef['ticks']> = [

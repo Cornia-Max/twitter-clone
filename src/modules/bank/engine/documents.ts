@@ -33,7 +33,9 @@ function letterhead(subtitle: string): Pdf {
 
 const address = (): string[] => {
   const home = getPlayer()?.home;
-  return home ? [[home.city, home.region].filter(Boolean).join(', '), home.country] : [];
+  return home
+    ? [[home.city, home.region !== home.city && home.region].filter(Boolean).join(', '), home.country]
+    : [];
 };
 
 /** What moved the balance in that period, oldest first. */

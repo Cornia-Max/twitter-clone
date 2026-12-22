@@ -4,7 +4,7 @@ import { vfs } from '@/kernel/vfs';
 import { load } from '@/world/pictures/files';
 import { isAnybodys, pictureHash, type SourceFile } from './compare';
 import { takedowns } from './state';
-import type { Located } from './houses';
+import type { Located } from '@/world/published';
 
 /* The insides of published things, read once per version. */
 

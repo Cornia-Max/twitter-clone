@@ -104,6 +104,8 @@ export interface Payer {
   outcome?: TestOutcome;
   isPlayer?: boolean;
   country?: string;
+  /** When it happens, if that was earlier than now. */
+  at?: Ms;
 }
 
 export type CompleteResult =
@@ -130,13 +132,17 @@ export function completeSession(id: Id, payer: Payer): CompleteResult {
     : customerByEmail(payer.email, session.live);
   const customer =
     known ??
-    createCustomer(session.live, {
-      name: payer.name,
-      email: payer.email,
-      phone: payer.phone,
-      country: payer.country ?? payer.card.country,
-      isPlayer: payer.isPlayer
-    });
+    createCustomer(
+      session.live,
+      {
+        name: payer.name,
+        email: payer.email,
+        phone: payer.phone,
+        country: payer.country ?? payer.card.country,
+        isPlayer: payer.isPlayer
+      },
+      payer.at
+    );
   const method = saveMethod(session.live, {
     card: payer.card,
     source: payer.source,
@@ -153,7 +159,8 @@ export function completeSession(id: Id, payer: Payer): CompleteResult {
     methodId: method.id,
     card: payer.card,
     source: payer.source,
-    outcome: payer.outcome
+    outcome: payer.outcome,
+    at: payer.at
   };
   let payment: Payment | undefined;
   let subscriptionId: Id | undefined;
@@ -202,7 +209,7 @@ export function completeSession(id: Id, payer: Payer): CompleteResult {
   if (session.linkId) stripe.set((s) => void s.links[session.linkId!].uses++);
   redeem(session.couponId);
   const done = flows.get().sessions[id];
-  emitEvent(done.live, 'checkout.session.completed', apiSession(done));
+  emitEvent(done.live, 'checkout.session.completed', apiSession(done), payer.at);
   if (payment && payer.isPlayer) sendReceipt(payment);
   return { ok: true, session: done, payment };
 }

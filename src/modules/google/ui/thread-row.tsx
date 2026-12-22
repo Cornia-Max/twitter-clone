@@ -16,6 +16,7 @@ import { useLongPress, useSwipe } from '@/ui/gestures';
 import { SimMark } from '@/ui/sim-mark';
 import { snippetOf } from '../engine/quote';
 import { participants } from '../engine/threads';
+import { bulk } from './bulk';
 import {
   futureDate,
   HOVER,
@@ -259,7 +260,7 @@ function RowContent(props: RowProps): React.JSX.Element {
       className={cn(
         'group flex cursor-pointer items-center border-b pr-4 pl-2 text-[14px] outline-none hover:relative hover:z-10 hover:shadow-[inset_1px_0_0_#dadce0,inset_-1px_0_0_#dadce0,0_1px_2px_0_rgb(60_64_67/0.3),0_1px_3px_1px_rgb(60_64_67/0.15)] focus-visible:shadow-[inset_4px_0_0_#0b57d0] dark:hover:shadow-[inset_1px_0_0_#5f6368,inset_-1px_0_0_#5f6368]',
         LINE,
-        prefs.density === 'compact' ? 'h-8' : prefs.density === 'comfortable' ? 'h-10' : 'min-h-12',
+        prefs.density === 'compact' ? 'h-8' : prefs.density === 'comfortable' ? 'h-10' : 'min-h-10',
         selected
           ? 'bg-[#c2dbff] dark:bg-[#004a77]'
           : thread.unread
@@ -279,9 +280,21 @@ function RowContent(props: RowProps): React.JSX.Element {
         {selected ? <SquareCheckBig size={18} /> : <Square size={18} strokeWidth={1.6} />}
       </IconButton>
       {starButton(34)}
-      <span className='grid w-7 shrink-0 place-items-center'>
-        {thread.important && <ImportantMark size={18} />}
-      </span>
+      {outgoing ? (
+        <span className='w-8 shrink-0' />
+      ) : (
+        <IconButton
+          label={thread.important ? 'Important' : 'Not important'}
+          aria-pressed={thread.important}
+          size={32}
+          onClick={(event) => {
+            event.stopPropagation();
+            bulk.important([thread.id], !thread.important);
+          }}
+        >
+          <ImportantMark size={18} off={!thread.important} />
+        </IconButton>
+      )}
       <span
         className={cn('flex w-40 shrink-0 items-center gap-1.5 pr-4 @5xl:w-52', thread.unread && 'font-bold')}
       >
@@ -294,7 +307,7 @@ function RowContent(props: RowProps): React.JSX.Element {
         <span
           className={cn(
             'flex min-w-0 items-center gap-1.5',
-            prefs.density === 'default' && thread.attachments.length > 0 && 'pt-2'
+            prefs.density === 'default' && thread.attachments.length > 0 && 'pt-1.5'
           )}
         >
           {chips}

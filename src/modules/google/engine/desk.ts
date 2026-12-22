@@ -5,9 +5,10 @@ import { accountsState, updateAccount } from '@/world/accounts';
 import { mail } from '@/world/comms';
 import { askDesk, carryOut, openDesk } from '@/world/desks';
 import { cancelWorkspace } from './workspace';
-import { APPEALS } from './correspondence';
-import { recentEvents, google, gmail, planOf } from './state';
+import { APPEALS, recentEvents, google, gmail, planOf } from './state';
 import { DAEMON } from './bounce';
+import { getMail } from './compose';
+import { splitText } from './quote';
 import type { Desk, DeskAction } from '@/world/desks';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { SimAccount } from '@/contracts/identity';
@@ -52,6 +53,7 @@ const facts = (account?: SimAccount): string => {
     .get()
     .items.filter((m) => m.from.email === DAEMON.email && now - m.at < 7 * DAY).length;
   const workspace = Object.values(gmail.get().workspaces).find((w) => w.accountId === account.id);
+  const reported = gmail.get().reports.filter((report) => report.accountId === account.id);
   return [
     `account ${account.email}, created ${new Date(account.createdAt).toLocaleDateString('en-US')}`,
     account.restriction
@@ -64,6 +66,15 @@ const facts = (account?: SimAccount): string => {
         .map((m) => `"${m.subject}"`)
         .join(', ') || 'none'
     }`,
+    `${reported.length} messages reported by the people who got them in 90 days${reported
+      .slice(-3)
+      .map(
+        ({ kind, mailId }) =>
+          `, one for ${kind}: "${splitText(getMail(mailId)?.text ?? '(deleted)')
+            .body.replace(/\s+/g, ' ')
+            .slice(0, 200)}"`
+      )
+      .join('')}; warned ${gmail.get().warnings[account.id] ?? 0} times`,
     `sending paused ${gmail.get().sendingLimits.filter((at) => now - at < 30 * DAY).length} times in 30 days`,
     `account activity: ${
       recentEvents(google.get().events[account.id] ?? [], now)

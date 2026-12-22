@@ -94,10 +94,19 @@ export async function proposeChange(
     message: input.message ?? input.title
   });
   if ((await store.commit(sha)).tree === (await store.commit(tip)).tree) return null;
-  const { title, text, branch } = input;
+  return proposeCommit(key, author, { ...input, sha, at });
+}
+
+/** The same for a commit whose objects are in the repository already. */
+export async function proposeCommit(
+  key: RepoKey,
+  author: Person,
+  { title, text, branch, sha, at }: { title: string; text: string; branch: string; sha: string; at?: number }
+): Promise<Thread> {
+  const repo = github.get().repos[key];
   const pull = { base: repo.defaultBranch, head: branch, fork: author.login, sha };
   const thread = openThread({ repo: key, title, text, author, pull, at });
-  await store.setRef(`refs/pull/${thread.num}/head`, sha);
+  await gitStore(repo.volume).setRef(`refs/pull/${thread.num}/head`, sha);
   void trigger(key, { event: 'pull_request', branch, base: pull.base, sha, title });
   return thread;
 }
@@ -117,7 +126,15 @@ export async function mergePull(
   const store = gitStore(repo.volume);
   const account = me();
   const at = input.at ?? clock.now();
-  const committer = account && signature(account, at);
+  const committer =
+    by.provenance === 'player'
+      ? account && signature(account, at)
+      : {
+          name: by.name ?? by.login,
+          email: noreply(by.login),
+          at: Math.floor(at / 1000),
+          zone: '+0000'
+        };
   if (!committer) return { ok: false, error: 'You need to be signed in.' };
   const { method } = input;
   const full = `${input.title ?? thread.title}${input.body?.trim() ? `\n\n${input.body.trim()}` : ''}`;
@@ -153,8 +170,8 @@ export async function mergePull(
   });
   if (pull.base === repo.defaultBranch)
     closeMentioned(repo.key, `${thread.title}\n${thread.events[0]?.text ?? ''}`, by, done.sha, at);
-  await arrived(repo.key, pull.base, [await store.commit(done.sha)], at);
-  if (thread.author.actorId)
+  await arrived(repo.key, pull.base, [await store.commit(done.sha)], at, by);
+  if (thread.author.actorId && thread.author.actorId !== by.actorId)
     noteAbout(
       thread.author.actorId,
       `merged my pull request "${thread.title}" into ${fullNameOf(repo)} on GitHub`,

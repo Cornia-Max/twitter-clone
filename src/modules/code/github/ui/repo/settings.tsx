@@ -14,6 +14,7 @@ import { A, usePage } from '../context';
 import { Icon } from '../icon';
 import { Button, Check, Field, Flash, inputClass, Modal } from '../kit';
 import { NotFound } from '../not-found';
+import { Collaborators } from './collaborators';
 import { useRepo } from './context';
 import { useRefs } from './ref';
 import type { RepoRecord } from '../../engine/types';
@@ -21,6 +22,7 @@ import type { IconName } from '../icon';
 
 const SECTIONS: { id: string; icon: IconName; label: string }[] = [
   { id: 'general', icon: 'gear', label: 'General' },
+  { id: 'collaborators', icon: 'people', label: 'Collaborators' },
   { id: 'branches', icon: 'git-branch', label: 'Branches' }
 ];
 
@@ -50,7 +52,13 @@ export function SettingsPage({ section }: { section: string }): React.JSX.Elemen
         </A>
       </nav>
       <div className='min-w-0 flex-1'>
-        {section === 'branches' ? <DefaultBranch own={repo.own} /> : <General own={repo.own} />}
+        {section === 'branches' ? (
+          <DefaultBranch own={repo.own} />
+        ) : section === 'collaborators' ? (
+          <Collaborators own={repo.own} />
+        ) : (
+          <General own={repo.own} />
+        )}
       </div>
     </div>
   );

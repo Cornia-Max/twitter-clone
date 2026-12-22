@@ -1,3 +1,4 @@
+import { addressLine } from '../../engine/address';
 import { useState } from 'react';
 import cn from 'clsx';
 import { ArrowDownToLine, ChevronRight, CircleCheck, CreditCard, Landmark, X } from 'lucide-react';
@@ -102,7 +103,7 @@ function Page({ slug }: { slug: string }): React.JSX.Element {
   const invoice = Object.values(invoices).find((i) => invoiceUrl(i).endsWith(`/${slug}`));
   if (!merchant || !invoice || invoice.status === 'draft')
     return (
-      <div className='light grid h-full place-items-center bg-[#f7f8fc] p-6 text-center font-sans text-[#1a1a1a]'>
+      <div className='light grid h-full place-items-center bg-[#f7f8fc] p-6 text-center font-roboto text-[#1a1a1a]'>
         <div>
           <h1 className='text-[20px] font-semibold'>This invoice could not be found</h1>
           <p className='mt-2 mb-10 text-[14px] text-[#1a1a1a]/60'>
@@ -119,7 +120,7 @@ function Page({ slug }: { slug: string }): React.JSX.Element {
   const address = merchant.activation.address;
   const code = invoice.number.split('-')[0];
   return (
-    <div className='light h-full overflow-y-auto bg-[#f2f3fa] font-sans text-[#1a1a1a]/90'>
+    <div className='light h-full overflow-y-auto bg-[#f2f3fa] font-roboto text-[#1a1a1a]/90'>
       <div className='mx-auto flex min-h-full max-w-[487px] flex-col px-4 pt-8 pb-8'>
         <div className='mb-5 flex items-center justify-center gap-2 text-[16px] font-semibold'>
           <AccountMark merchant={merchant} size={30} round />
@@ -252,11 +253,7 @@ function Page({ slug }: { slug: string }): React.JSX.Element {
                 </p>
                 <Row label='Pay to'>{merchant.activation.legalName ?? merchant.name}</Row>
                 <Row label='Reference'>{code}</Row>
-                {address && (
-                  <Row label='Address'>
-                    {address.line1}, {address.city}, {address.state} {address.zip}
-                  </Row>
-                )}
+                {address && <Row label='Address'>{addressLine(address)}</Row>}
                 <p className='mt-3 text-[13px] text-[#1a1a1a]/55'>
                   Ask {merchant.supportEmail} for the account details.
                 </p>

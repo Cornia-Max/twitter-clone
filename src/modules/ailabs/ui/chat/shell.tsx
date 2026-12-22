@@ -4,6 +4,8 @@ import { onBack } from '@/os/api';
 import { useRules } from '../../engine/chat/rules';
 import { startChat } from '../../engine/chat/send';
 import { editDesk, live } from '../../engine/chat/store';
+import { useInApp } from '../../engine/inside/features';
+import { AddedPage } from './added';
 import { AppProvider, useApp, useFolded } from './app';
 import { ArtifactPanel } from './artifact';
 import { Conversation } from './conversation';
@@ -17,6 +19,7 @@ import { SettingsDialog } from './settings';
 import { ShareDialog, SharedChat } from './share';
 import { Paused, Suspended } from './suspended';
 import { openArtifact, useWorks, view } from './view';
+import { useVoice, VoiceGlow, VoiceSession } from './voice';
 import type { RefObject } from 'react';
 import type { SurfaceProps } from '@/contracts/module';
 import type { ProductId } from '../../engine/chat/products';
@@ -57,6 +60,8 @@ function Drawer(): React.JSX.Element | null {
 
 function Content(): React.JSX.Element {
   const { place, chat, skin, go, product } = useApp();
+  const added = useInApp(product.labId);
+  const feature = place.page === 'added' ? added.find(({ id }) => id === place.id) : undefined;
   switch (place.page) {
     case 'chat':
       return chat ? (
@@ -76,6 +81,16 @@ function Content(): React.JSX.Element {
       return <Recents />;
     case 'artifacts':
       return <Artifacts />;
+    case 'added':
+      return feature?.html ? (
+        <AddedPage key={feature.id} feature={feature} />
+      ) : (
+        <Page title=''>
+          <Empty title='This page is gone' text={`${product.name} no longer has it.`}>
+            <Main onClick={() => go('home')}>{skin.words.newChat}</Main>
+          </Empty>
+        </Page>
+      );
     case 'images':
       return product.drawsPictures ? <Images /> : <skin.Home />;
     default:
@@ -113,6 +128,7 @@ function Shell(): React.JSX.Element {
   const opened = view.use((s) => s.open);
   const work = opened?.chatId === chat?.id ? works.find(({ id }) => id === opened?.artifactId) : undefined;
   const folded = useFolded(product.id);
+  const talking = useVoice();
   const locked = !account && !skin.guests;
   const { page } = place;
   const rules = useRules(product.id);
@@ -163,6 +179,12 @@ function Shell(): React.JSX.Element {
       </aside>
       <Drawer />
       <main className='relative flex min-w-0 flex-1 flex-col'>
+        {talking && (
+          <>
+            <VoiceGlow />
+            <VoiceSession />
+          </>
+        )}
         {rules.banner && (
           <p className='shrink-0 border-b border-(--line) bg-(--hover) px-4 py-2 text-center text-[13px] leading-5 text-balance'>
             {rules.banner}

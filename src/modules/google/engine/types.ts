@@ -81,4 +81,8 @@ export interface Workspace {
   createdAt: Ms;
   /** Set once Google saw the MX record on the domain. */
   gmailActiveAt?: Ms;
+  /** More addresses that reach the administrator's mailbox: hello@, jobs@. */
+  aliases?: string[];
+  /** Employees with a mailbox of their own. Every one of them is a paid user. */
+  staff?: Id[];
 }

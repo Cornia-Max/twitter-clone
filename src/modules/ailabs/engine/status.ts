@@ -2,11 +2,14 @@ import { clock, DAY, MINUTE, WEEK } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp, hash, rng } from '@/kernel/rng';
 import { createSlice } from '@/kernel/slice';
-import { publishHeadline } from '@/world/headlines';
+import { headlines, publishHeadline } from '@/world/headlines';
 import { findOrg, orgActor } from '@/world/orgs';
+import { PRODUCTS } from './chat/products';
+import { rulesOf } from './chat/rules';
 import { labEntry } from './race/labs';
 import type { Id, Ms } from '@/contracts/common';
-import type { StatusIncident } from '@/contracts/status';
+import type { ProductOutage, StatusIncident } from '@/contracts/status';
+import type { Headline } from '@/world/headlines';
 
 /** The services whose machines can fail, and what their status pages list. */
 export interface StatusPage {
@@ -197,6 +200,49 @@ export function incidentsAt(domain: string, days: number): StatusIncident[] {
       }))
     : [];
 }
+
+/** What people cannot use: failures big enough to be felt, those a lab declared itself, and an app that was switched off. */
+export function outagesSince(since: Ms, now: Ms = clock.now()): ProductOutage[] {
+  const declared = new Set(statusBook.get().caused.map(({ id }) => id));
+  return PAGES.flatMap((page) => {
+    const domain = siteOf(page.labId);
+    if (!domain) return [];
+    const statusUrl = `https://${page.host}/`;
+    const app = Object.values(PRODUCTS).find(({ labId }) => labId === page.labId);
+    const paused = app && rulesOf(app.id).paused;
+    return [
+      ...incidentsOf(page.host, Math.max(1, (now - since) / DAY), now)
+        .filter(
+          ({ id, impact, to, from }) =>
+            to > since && (impact !== 'minor' || (declared.has(id) && now - from < 14 * DAY))
+        )
+        .map(({ id, title, components, from, to, updates }): ProductOutage => ({
+          id,
+          domain,
+          name: page.name,
+          what: `${title}. Affected: ${components.join(', ')}`,
+          from,
+          ...(to <= now && { endedAt: to }),
+          statusUrl,
+          said: updates.map(({ at, text }) => ({ at, text })).reverse()
+        })),
+      ...(app && paused
+        ? [
+            {
+              id: `pause:${app.id}:${paused.at}`,
+              domain,
+              name: app.name,
+              what: `${app.name} is switched off for everybody`,
+              from: paused.at,
+              statusUrl,
+              said: [{ at: paused.at, text: paused.text }]
+            }
+          ]
+        : [])
+    ];
+  });
+}
+
 const siteOf = (labId: Id): string | undefined => findOrg(labEntry(labId)?.xHandle ?? labId)?.domain;
 
 /** What is broken at a lab right now, worst first. `component` narrows it down. */
@@ -214,28 +260,52 @@ export function troubleAt(labId: Id, component?: RegExp, now: Ms = clock.now()):
 export const noteOn = (incidentId: Id, text: string, at: Ms): void =>
   statusBook.set((s) => void (s.notes[incidentId] = { at, text }));
 
-/** Failures big enough to be noticed become news, once, a few minutes after they began. */
+const RESOLVED = ', now resolved';
+/**
+ * Failures big enough to be noticed become news, once, a few minutes after they began. When one is over, the news says
+ * so too: whoever reads it a day later must not believe that it still lasts.
+ */
 export function announceTrouble(now: Ms = clock.now()): void {
   for (const page of PAGES)
     for (const incident of incidentsOf(page.host, 2, now)) {
       const minutes = Math.round((Math.min(now, incident.to) - incident.from) / MINUTE);
-      if (incident.impact === 'minor' || minutes < 12 || statusBook.get().announced.includes(incident.id))
-        continue;
-      statusBook.set((s) => void s.announced.push(incident.id));
+      if (incident.impact === 'minor') continue;
       const entry = labEntry(page.labId);
-      const org = findOrg(entry?.xHandle ?? page.name);
       const over = now >= incident.to;
-      publishHeadline({
-        title: `${incident.title}${over ? ', now resolved' : ''}`,
-        facts: `${entry?.name ?? page.name} reports a ${incident.impact} incident since ${new Date(incident.from).toUTCString()}. Affected: ${incident.components.join(', ')}. About ${Math.round(incident.failing * 100)}% of requests fail. ${over ? `It was resolved after ${minutes} minutes.` : 'It is not resolved yet.'}`,
-        kind: 'outage',
-        about: 'rival',
-        actorId: org && orgActor(org).id,
-        importance: incident.impact === 'critical' ? 0.6 : 0.3,
-        url: `https://${page.host}/`,
-        at: incident.from + 12 * MINUTE,
-        tags: ['outage', page.labId]
-      });
+      const at = incident.from + 12 * MINUTE;
+      const url = `https://${page.host}/`;
+      const title = `${incident.title}${over ? RESOLVED : ''}`;
+      const facts = `${entry?.name ?? page.name} reports a ${incident.impact} incident since ${new Date(incident.from).toUTCString()}. Affected: ${incident.components.join(', ')}. About ${Math.round(incident.failing * 100)}% of requests ${over ? 'failed' : 'fail'}. ${over ? `It was resolved after ${minutes} minutes.` : `At ${new Date(now).toUTCString()} it was still going on.`}`;
+      const org = findOrg(entry?.xHandle ?? page.name);
+      const tell = (news: Pick<Headline, 'title' | 'facts' | 'at' | 'importance'>): void =>
+        void publishHeadline({
+          ...news,
+          kind: 'outage',
+          about: 'rival',
+          actorId: org && orgActor(org).id,
+          url,
+          tags: ['outage', page.labId]
+        });
+      if (statusBook.get().announced.includes(incident.id)) {
+        const told = headlines.get().items.find((news) => news.url === url && news.at === at);
+        if (over && told && told.facts !== facts)
+          headlines.set((s) => {
+            const news = s.items.find(({ id }) => id === told.id);
+            if (news) Object.assign(news, { title, facts });
+          });
+        // The big ones are worth a second story: that it works again.
+        if (over && told && incident.impact === 'critical' && !told.title.endsWith(RESOLVED))
+          tell({
+            title: `${entry?.name ?? page.name} works again after ${minutes} minutes`,
+            facts,
+            at: incident.to,
+            importance: 0.3
+          });
+        continue;
+      }
+      if (minutes < 12) continue;
+      statusBook.set((s) => void s.announced.push(incident.id));
+      tell({ title, facts, at, importance: incident.impact === 'critical' ? 0.6 : 0.3 });
     }
 }
 

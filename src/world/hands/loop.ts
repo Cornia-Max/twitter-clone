@@ -14,6 +14,7 @@ import { mattersFirst, PROMISED } from './begin';
 import { startBasics } from './basics';
 import { deskOf, leaveDesk } from './desk';
 import { handOver, keysOf, mask, rightsOf } from './doors';
+import { startForeignKeys } from './foreign';
 import { didOf, hands, isOpenJob as isOpen, isPlan, jobsOf, nudge, restsUntil, wakeAt } from './jobs';
 import { brief, conversation, decisionSchema, SYSTEM } from './prompt';
 import { roomOf } from './rooms';
@@ -35,6 +36,8 @@ interface Turn {
   said: string;
   /** What came out. */
   seen: string;
+  /** What was said to them and handed to them after it. Never shortened: it is what they act on until the end. */
+  heard?: string;
 }
 interface Work {
   brief: string;
@@ -98,11 +101,11 @@ function historyOf({ turns }: Work): { role: 'user' | 'assistant'; content: stri
     const whole = age < 2 || (age < 5 && turn.said.length + turn.seen.length < left);
     const next = whole ? turn : { said: shortSaid(turn.said), seen: shorten(turn.seen, OLD_OUTPUT) };
     left -= next.said.length + next.seen.length;
-    return next;
+    return { ...next, heard: turn.heard };
   });
-  return kept.reverse().flatMap(({ said, seen }) => [
+  return kept.reverse().flatMap(({ said, seen, heard }) => [
     { role: 'assistant' as const, content: said },
-    { role: 'user' as const, content: seen }
+    { role: 'user' as const, content: heard ? `${seen}\n\n${heard}` : seen }
   ]);
 }
 
@@ -242,6 +245,9 @@ function saysItTwice(job: Job, { says, then, does }: Pick<Decision, 'says' | 'th
 
 const NAMED_FILE = /(?:~|\/home)\/[\w./-]+\.(?:png|jpe?g|webp|gif|svg|pdf)\b/g;
 const SAYS_ATTACHED = /\b(?:attach(?:ed|ing)|here(?:'s| is) (?:the|a) (?:screenshot|picture|pic|screen))\b/i;
+/** Said of a picture that went along before, this is right. */
+const SAYS_SENT =
+  /\b(?:screenshot|picture|pic|photo)s? (?:is|are) (?:above|below|here|up there)\b|\bsent (?:you )?(?:the|a) (?:screenshot|picture|pic|photo)/i;
 const NOTHING_ATTACHED =
   'Nothing went along with this message, because "files" was empty. The player sees no picture and no file so far.';
 
@@ -270,7 +276,9 @@ async function carryOut(job: Job, worker: Worker, tools: Tool[], at: Ms): Promis
         const file = may
           ? await worker.desk.file(path.startsWith('~') ? path : normalizePath(path, worker.desk.cwd))
           : null;
-        if (file && !files.some(({ url }) => url === file.url)) files.push(file);
+        const refused = file && room.refuses?.(file);
+        if (refused) notes.push(`${path} was not attached: ${refused}`);
+        else if (file && !files.some(({ url }) => url === file.url)) files.push(file);
         else if (!file && decision.files?.includes(path))
           notes.push(
             may
@@ -287,7 +295,9 @@ async function carryOut(job: Job, worker: Worker, tools: Tool[], at: Ms): Promis
         );
     }
     if (text) change(job.id, (j) => void (j.closing = text.slice(0, 2000)));
-    if (text && room && !files.length && SAYS_ATTACHED.test(text)) notes.push(NOTHING_ATTACHED);
+    const sentBefore = works.get().byJob[job.id].turns.some(({ seen }) => seen.includes('Sent with '));
+    if (text && room && !files.length && (SAYS_ATTACHED.test(text) || (!sentBefore && SAYS_SENT.test(text))))
+      notes.push(NOTHING_ATTACHED);
     if (text && !room) notes.push('Kept for the mail.');
     keep(job.id, (w) => {
       if (!w.open) return;
@@ -454,11 +464,16 @@ async function step(job: Job, due: Ms): Promise<void | { retryIn: Ms }> {
   const at = momentOf(due);
   const rights = rightsOf(actor);
 
-  const news = [
-    `Now: ${inHomeTime(at, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}. Folder: ${desk.cwd}.${rights.length ? ` Keys and rights: ${rights.join('; ')}.` : ''}`,
+  const told = [
     heard.length > 0 && `New in the chat meanwhile:\n${conversation(heard, actor.name)}`,
     received.length > 0 && `Files from the chat, saved on their computer: ${received.join(', ')}`,
-    ...(job.news ?? []),
+    ...(job.news ?? [])
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const news = [
+    `Now: ${inHomeTime(at, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}. Folder: ${desk.cwd}.${rights.length ? ` Keys and rights: ${rights.join('; ')}.` : ''}`,
+    told,
     job.status === 'asking' &&
       !job.news?.length &&
       !fromPlayer(heard) &&
@@ -509,6 +524,10 @@ async function step(job: Job, due: Ms): Promise<void | { retryIn: Ms }> {
     });
   keep(job.id, (w) => {
     w.heardAt = Math.max(w.heardAt, ...heard.map(({ at: when }) => when));
+    // The next steps have to know it too, or they undo what the player has just asked for.
+    const before = w.turns.at(-1);
+    if (told && before) before.heard = told;
+    else if (told) w.brief += `\n\n${told}`;
     delete w.slips;
     w.open = { decision, spoken: false, results: [], minutes: 0.3 };
   });
@@ -534,6 +553,7 @@ export function startHands(): Unsubscribe[] {
   return [
     startBasics(),
     startAlone(),
+    ...startForeignKeys(),
     onTask('hands.step', onStep),
     onTask('hands.due', onStep),
     onTask('hands.wait', ({ jobId }) => {

@@ -120,25 +120,26 @@ export const COMPANY: Template = {
         text('random', 'Not work')
       ]
     },
-    {
-      name: 'Work',
-      channels: [
-        text('engineering', 'Product, code, reviews'),
-        text('research', 'Data, training runs, evals'),
-        text('infra', 'Servers, deploys, incidents'),
-        text('growth', 'Marketing, sales, support'),
-        text('standup', 'What you did, what is next, what is in the way')
-      ]
-    },
     { name: 'Voice', channels: [voice('Lounge'), voice('Meeting Room')] }
   ]
 };
-/** Which of those a kind of work belongs in. */
-export function workChannel(skillOrDepartment: string): string {
+/** The rooms people work in. Each is opened when the first person comes who needs it. */
+const ROOMS: { name: string; topic: string; for: RegExp }[] = [
+  { name: 'research', topic: 'Data, experiments, evals', for: /research|\bml\b|data|model/ },
+  { name: 'infra', topic: 'Servers, deploys, incidents', for: /infra|ops|sre|platform/ },
+  {
+    name: 'engineering',
+    topic: 'Product, code, reviews',
+    for: /front|back|engineer|design|product|software|web/
+  },
+  { name: 'support', topic: 'What customers write and what we answer', for: /support|success/ },
+  { name: 'growth', topic: 'Marketing and sales', for: /sales|market|growth|community/ }
+];
+export const roomFor = (skillOrDepartment: string): TemplateChannel | undefined => {
   const key = skillOrDepartment.toLowerCase();
-  if (/research|\bml\b|data|model/.test(key)) return 'research';
-  if (/infra|ops|sre|platform/.test(key)) return 'infra';
-  if (/front|back|engineer|design|product|software|web/.test(key)) return 'engineering';
-  if (/sales|market|support|growth|success|community/.test(key)) return 'growth';
-  return 'general';
-}
+  const room = ROOMS.find((r) => r.for.test(key));
+  return room && text(room.name, room.topic);
+};
+/** Which channel a kind of work belongs in. */
+export const workChannel = (skillOrDepartment: string): string =>
+  roomFor(skillOrDepartment)?.name ?? 'general';

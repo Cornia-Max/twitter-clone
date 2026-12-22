@@ -1,8 +1,10 @@
 import { clock, DAY } from '@/kernel/clock';
+import { provide } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
 import { basename, dirname, vfs } from '@/kernel/vfs';
 import { freePath, LIMITS, safeRelative } from '@/ui/phone-files';
 import { categoryOf } from '../files/ops';
+import { trash } from '../files/trash';
 import type { Id, Ms } from '@/contracts/common';
 import type { VStat } from '@/kernel/vfs';
 import type { FileRef } from '../files/ops';
@@ -55,6 +57,21 @@ export function moveLinks(from: FileRef, to: FileRef): void {
 }
 
 export const addressOf = (id: Id): string => `https://drive.google.com/file/d/${id}/view?usp=sharing`;
+
+/** For Gmail: files too large to attach go out as links, and both share one allowance. */
+export const provideDrive = (): void =>
+  provide('googleDrive', {
+    trashBytes: () =>
+      Object.values(trash.get().items).reduce(
+        (sum, item) => sum + (item.volume === VOLUME ? item.size : 0),
+        0
+      ),
+    share: (path) => {
+      setOpen(path, true);
+      return addressOf(ensureLink(path));
+    },
+    fileAt: (url) => drive.get().links[/\/d\/([\w-]+)/.exec(url)?.[1] ?? '']
+  });
 
 export type DriveType = 'folders' | 'documents' | 'images' | 'videos' | 'audio' | 'notebooks' | 'archives';
 export const TYPES: [DriveType, string][] = [

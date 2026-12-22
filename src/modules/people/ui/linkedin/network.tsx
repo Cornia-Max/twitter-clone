@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import cn from 'clsx';
 import { CalendarDays, Clock, UserMinus, Users, X } from 'lucide-react';
 import { brainAvailable } from '@/brain';
@@ -34,9 +34,10 @@ import {
   Tabs,
   Trouble,
   useNav,
-  useWho
+  useWho,
+  useLoad
 } from './kit';
-import { age, Dots } from './post';
+import { Dots, since } from './post';
 import type { Id } from '@/contracts/common';
 
 /** Connect, Pending, Accept or Message, whichever fits. */
@@ -219,8 +220,7 @@ function InviteRow({ id }: { id: Id }): React.JSX.Element {
         </Go>
         <p className='line-clamp-2 text-(--li-soft)'>{who.headline}</p>
         <Small className='mt-0.5'>
-          {out ? 'Sent' : 'Received'} {age(entry.at, now)}
-          {age(entry.at, now) !== 'now' && ' ago'}
+          {out ? 'Sent' : 'Received'} {since(entry.at, now)}
         </Small>
         {entry.note && (
           <p className='mt-2 rounded-lg bg-(--li-box) px-3 py-2 whitespace-pre-wrap'>{entry.note}</p>
@@ -315,20 +315,13 @@ export function Network({ view }: { view?: string }): React.JSX.Element {
   );
 }
 function Suggestions(): React.JSX.Element {
-  const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle');
   const { suggested } = members.use((s) => ({ suggested: s.suggested }));
   const { connections } = linkedin.use((s) => ({ connections: s.connections }));
   const invited = linkedin.use((s) => s.invites.filter((i) => i.direction === 'in').map((i) => i.actorId));
   const ids = suggested.filter((id) => !connections[id] && !invited.includes(id));
-  const load = (force: boolean): void => {
-    if (!brainAvailable('live')) return;
-    setState('loading');
-    void suggestPeople(force).then(
-      () => setState('idle'),
-      () => setState('failed')
-    );
-  };
-  useEffect(() => load(false), []);
+  const [state, load] = useLoad('people', (again) =>
+    brainAvailable('live') ? suggestPeople(again) : undefined
+  );
   return (
     <Card className='px-4 py-3'>
       <h2 className='mb-3 text-[16px] font-semibold'>People you may know based on your profile</h2>
@@ -338,11 +331,11 @@ function Suggestions(): React.JSX.Element {
         ))}
       </ul>
       {state === 'loading' && <Bones rows={ids.length ? 1 : 3} className='px-0' />}
-      {state === 'failed' && <Trouble text='No suggestions could be loaded.' onRetry={() => load(true)} />}
+      {state === 'failed' && <Trouble text='No suggestions could be loaded.' onRetry={load} />}
       <Silent what='No new people can be found' />
       {state === 'idle' && brainAvailable('live') && (
         <div className='mt-4 text-center'>
-          <Button look='grey' onClick={() => load(true)}>
+          <Button look='grey' onClick={load}>
             {ids.length ? 'Show more people' : 'Find people'}
           </Button>
         </div>
@@ -437,8 +430,7 @@ function Contact({ id, kind }: { id: Id; kind: 'connections' | 'following' }): R
         </Go>
         <p className='line-clamp-2 text-(--li-soft)'>{who.headline}</p>
         <Small>
-          {kind === 'connections' ? 'Connected' : 'Followed'}{' '}
-          {age(at, now) === 'now' ? 'just now' : `${age(at, now)} ago`}
+          {kind === 'connections' ? 'Connected' : 'Followed'} {since(at, now)}
         </Small>
       </div>
       {kind === 'connections' ? (

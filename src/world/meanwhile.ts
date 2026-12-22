@@ -6,6 +6,8 @@ import { createSlice } from '@/kernel/slice';
 import { skip } from '@/kernel/skip';
 import { agreements } from './agreements';
 import { notifications } from './comms';
+import { headlines } from './headlines';
+import { controls } from './holdings';
 import { money } from './money';
 import type { OsNotification } from '@/contracts/comms';
 import type { DeliveredOrder } from '@/contracts/system';
@@ -179,7 +181,17 @@ export interface Missed {
   appId: string;
   path: string;
 }
+/** What the industry did, and what the player's own people finished. */
+export interface IndustryNews {
+  title: string;
+  at: Ms;
+  /** Who did it, for the picture. */
+  actorId?: string;
+  own: boolean;
+  open: { appId: string; path: string } | { url: string };
+}
 export interface Recap {
+  industry: IndustryNews[];
   trouble: Trouble[];
   apps: AppNews[];
   money: MoneyNews | null;
@@ -253,6 +265,36 @@ function troubles(from: Ms, to: Ms): Trouble[] {
   return found;
 }
 
+const INDUSTRY = new Set(['ai', 'model', 'gpu', 'compute', 'chips', 'chip', 'llm']);
+/** Releases, court cases, purchases, leaks and outages among the AI labs, and everything an own company announced. */
+export function industryNews(from: Ms, to: Ms): IndustryNews[] {
+  const seen = new Set<string>();
+  return headlines
+    .get()
+    .items.filter(({ at }) => at > from && at <= to)
+    .map((one) => ({ one, own: !!one.actorId && controls(one.actorId) }))
+    .filter(({ one, own }) => own || one.tags.some((tag) => INDUSTRY.has(tag.toLowerCase())))
+    .filter(({ one }) => !seen.has(one.title) && seen.add(one.title))
+    .sort(
+      (a, b) => Number(b.own) - Number(a.own) || b.one.importance - a.one.importance || b.one.at - a.one.at
+    )
+    .slice(0, 12)
+    .map(({ one, own }) => ({
+      title: one.title,
+      at: one.at,
+      ...(one.actorId && { actorId: one.actorId }),
+      own,
+      open: one.url
+        ? { url: one.url }
+        : { appId: 'x', path: `/search?q=${encodeURIComponent(aboutWhat(one.title))}` }
+    }));
+}
+/** The name in a headline, which is what people write about: 'OpenAI releases GPT-5.7' is found under GPT-5.7. */
+const aboutWhat = (title: string): string =>
+  title.match(
+    /(?:releases|launches|announces|adds|unveils|ships) (.{2,40}?)(?:[,.:]| for | to | with |$)/
+  )?.[1] ?? title.split(/\s+/).slice(0, 3).join(' ');
+
 export function recap(from: Ms, to: Ms = clock.now()): Recap {
   const apps = new Map<string, AppNews>();
   for (const item of notifications.get().items) {
@@ -289,6 +331,7 @@ export function recap(from: Ms, to: Ms = clock.now()): Recap {
         path: `/event/${event.id.replace('@', '/')}`
       });
   return {
+    industry: industryNews(from, to),
     trouble: troubles(from, to),
     apps: [...apps.values()].sort((a, b) => b.count - a.count || b.newest.at - a.newest.at),
     money: moneyBetween(from, to),

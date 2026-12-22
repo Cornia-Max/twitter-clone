@@ -1,3 +1,4 @@
+import { placeLines } from '../../engine/address';
 import { useState } from 'react';
 import { usd } from '@/world/money';
 import { invoiceSubtotal, invoiceTotal, invoiceUrl } from '../../engine/api-objects';
@@ -34,9 +35,7 @@ export function downloadInvoice(invoice: Invoice, receipt = false): void {
     ...(invoice.dueAt ? [{ text: `Date due  ${day(invoice.dueAt, true)}` }] : []),
     ...(invoice.paidAt ? [{ text: `Date paid  ${day(invoice.paidAt, true)}` }] : []),
     { text: merchant?.name ?? '', bold: true, gap: 18 },
-    ...(address
-      ? [{ text: address.line1 }, { text: `${address.city}, ${address.state} ${address.zip}` }]
-      : []),
+    ...(address ? [{ text: address.line1 }, ...placeLines(address).map((text) => ({ text }))] : []),
     { text: merchant?.supportEmail ?? '' },
     { text: 'Bill to', bold: true, gap: 14 },
     { text: customer?.name ?? '' },

@@ -6,6 +6,7 @@ import { useRuntimeLogs } from '../../../engine';
 import { Button, IconButton, Input, ring, Select } from '../kit/controls';
 import { shortId } from '../kit/status';
 import { CopyIcon } from '../kit/surface';
+import { requestsOf } from '../engine/requests';
 import { publicHost, useNav } from '../nav';
 import type { HostingProject, RuntimeLog } from '@/contracts/web';
 
@@ -61,12 +62,15 @@ export function LogsPage({
   const [filters, setFilters] = useState(false);
   const [shown, setShown] = useState<string>();
   const width = WINDOWS.find(({ value }) => value === span)!.ms;
-  const inTime = useMemo(() => all.filter(({ at }) => at > now - width && at <= now), [all, now, width]);
+  const inTime = useMemo(
+    () => requestsOf(all.filter(({ at }) => at > now - width && at <= now)),
+    [all, now, width]
+  );
   const wanted = query.trim().toLowerCase();
   const found = inTime.filter(
     (log) =>
       (!wanted ||
-        `${log.path} ${log.message} ${log.method ?? ''} ${log.status ?? ''}`
+        `${log.path} ${log.lines.map((line) => line.message).join(' ')} ${log.method ?? ''} ${log.status ?? ''}`
           .toLowerCase()
           .includes(wanted)) &&
       GROUPS.every(({ id, of }) => !chosen[id]?.length || chosen[id].includes(of(log) ?? ''))
@@ -356,7 +360,7 @@ export function LogsPage({
               <h3 className='min-w-0 flex-1 truncate font-[family-name:var(--mono)] text-[13px] font-medium'>
                 {detail.method} {detail.path}
               </h3>
-              <CopyIcon text={detail.message} label='Copy message' />
+              <CopyIcon text={detail.lines.map(({ message }) => message).join('\n')} label='Copy messages' />
               <IconButton label='Close details' onClick={() => setShown(undefined)}>
                 <X size={16} />
               </IconButton>
@@ -391,9 +395,24 @@ export function LogsPage({
                 </dd>
               </div>
             </dl>
-            <pre className='mt-3 rounded-md bg-(--hover) p-3 font-[family-name:var(--mono)] text-xs leading-5 whitespace-pre-wrap'>
-              {detail.message || 'No console output.'}
-            </pre>
+            {!detail.lines.length && <p className='mt-3 text-[13px] text-(--muted)'>No console output.</p>}
+            {detail.lines.length > 0 && (
+              <ul className='mt-3 overflow-hidden rounded-md bg-(--hover) font-[family-name:var(--mono)] text-xs leading-5'>
+                {detail.lines.map((line) => (
+                  <li
+                    key={line.id}
+                    className={cn(
+                      'flex gap-3 px-3 py-1.5',
+                      line.level === 'error' && 'bg-(--red-soft) text-(--red-ink)',
+                      line.level === 'warning' && 'bg-(--amber-soft) text-(--amber-ink)'
+                    )}
+                  >
+                    <span className='shrink-0 text-(--faint)'>{CLOCK.format(line.at)}</span>
+                    <span className='min-w-0 wrap-anywhere whitespace-pre-wrap'>{line.message}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         )}
       </div>

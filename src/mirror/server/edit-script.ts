@@ -96,6 +96,27 @@ const pageEditor = (doc) => {
     return done;
   };
 
+  /**
+   * A look that was asked for has to be seen: it wins against the page's own rules, reaches the words inside, and a size
+   * in per cent means of what it is now, on this screen, so that one order fits the phone and the wide window.
+   */
+  const restyle = (node, css) => {
+    const parts = String(css || '').split(/;(?![^(]*\))/);
+    const size = parts.map((part) => /^\s*font-size\s*:\s*(\d+(?:\.\d+)?)%/i.exec(part)).find(Boolean);
+    const ink = parts.find((part) => /^\s*color\s*:/i.test(part));
+    const words = [node, ...node.querySelectorAll('*')].filter((one) => !one.closest('svg') && textNodes(one).length);
+    if (size && view && view.getComputedStyle) {
+      const now = words.map((one) => parseFloat(view.getComputedStyle(one).fontSize) || 16);
+      words.forEach((one, i) => {
+        one.style.setProperty('font-size', Math.max(10, Math.min(160, now[i] * Math.min(3, Number(size[1]) / 100))) + 'px', 'important');
+        one.style.setProperty('line-height', now[i] > 24 ? '1.12' : '1.4', 'important');
+      });
+    }
+    if (ink) for (const one of words) applyStyle(one, ink + ' !important');
+    const rest = parts.filter((part) => part.trim() && part !== ink && !(size && /^\s*font-size/i.test(part)));
+    return applyStyle(node, rest.map((part) => part.replace(/!important/i, '') + ' !important').join(';')) + (size ? 1 : 0) + (ink ? 1 : 0);
+  };
+
   const clean = (html) => {
     const holder = doc.implementation.createHTMLDocument('').createElement('div');
     holder.innerHTML = String(html || '');
@@ -210,7 +231,7 @@ const pageEditor = (doc) => {
       case 'html': node.replaceChildren(clean(edit.value)); return true;
       case 'image': return setImage(node, edit);
       case 'link': return setLink(node, edit.value);
-      case 'style': return applyStyle(node, edit.value) > 0;
+      case 'style': return (edit.force ? restyle(node, edit.value) : applyStyle(node, edit.value)) > 0;
       case 'remove':
         if (/^(html|head|body|main)$/.test(node.localName)) return false;
         node.remove();

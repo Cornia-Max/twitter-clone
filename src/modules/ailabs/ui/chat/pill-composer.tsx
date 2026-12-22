@@ -1,9 +1,12 @@
 import cn from 'clsx';
-import { ArrowUp, Mic, MicOff, Plus, Square } from 'lucide-react';
+import { ArrowUp, AudioLines, Mic, MicOff, Plus, Square } from 'lucide-react';
+import { canListen } from '@/world/voice';
+import { ModesOn, useAddedModes } from './added';
 import { useApp } from './app';
 import { Field, Files, useDraft } from './draft';
 import { AppMenu, IconButton } from './kit';
 import { drawingOf } from './lists';
+import { startVoice, useVoice, VoiceBar } from './voice';
 import type { ReactNode } from 'react';
 import type { MenuEntry } from '@/ui/menu';
 import type { ComposerProps } from './app';
@@ -30,9 +33,38 @@ export const DictateButton = ({
   );
 };
 
-/** Sends, or stops the answer that is being written. */
-export const SendButton = ({ draft, className }: { draft: Draft; className?: string }): React.JSX.Element =>
-  draft.busy ? (
+/** Sends, or stops the answer that is being written. With nothing to send it starts voice mode. */
+export function SendButton({
+  draft,
+  className,
+  talk = false,
+  word
+}: {
+  draft: Draft;
+  className?: string;
+  talk?: boolean;
+  /** Stands next to the sound bars. */
+  word?: string;
+}): React.JSX.Element {
+  const { product } = useApp();
+  if (talk && !draft.busy && !draft.ready && canListen())
+    return (
+      <button
+        type='button'
+        aria-label='Use voice mode'
+        title='Use voice mode'
+        onClick={() => startVoice(product.id)}
+        className={cn(
+          'flex size-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full',
+          className,
+          word && 'w-auto! px-3.5 text-[15px] font-semibold',
+          product.id === 'claude' ? 'bg-(--hover) text-(--ink)' : 'bg-(--accent) text-(--accent-ink)'
+        )}
+      >
+        <AudioLines size={19} strokeWidth={1.8} /> {word}
+      </button>
+    );
+  return draft.busy ? (
     <button
       type='button'
       aria-label='Stop'
@@ -58,6 +90,7 @@ export const SendButton = ({ draft, className }: { draft: Draft; className?: str
       <ArrowUp size={19} strokeWidth={2.2} />
     </button>
   );
+}
 
 export const DropHint = ({ draft }: { draft: Draft }): React.JSX.Element | null =>
   draft.dropping ? (
@@ -78,7 +111,10 @@ export function PillComposer({
   className,
   temporary,
   sendClass,
-  plusClass
+  plusClass,
+  left,
+  roomy = false,
+  word
 }: ComposerProps & {
   hint: string;
   plus: (draft: Draft) => MenuEntry[];
@@ -87,10 +123,18 @@ export function PillComposer({
   temporary?: boolean;
   sendClass?: string;
   plusClass?: string;
+  /** Next to the plus, for a box that has a line of its own for the buttons. */
+  left?: ReactNode;
+  /** Two lines from the start. */
+  roomy?: boolean;
+  word?: string;
 }): React.JSX.Element {
   const { chat } = useApp();
+  const added = useAddedModes();
   const draft = useDraft({ projectId, temporary, before: drawing ? drawingOf : undefined });
-  const tall = draft.text.length > 52 || draft.text.includes('\n') || draft.files.length > 0;
+  const talking = useVoice();
+  const tall = roomy || draft.text.length > 52 || draft.text.includes('\n') || draft.files.length > 0;
+  if (talking) return <VoiceBar model={right || left} />;
   return (
     <div
       {...draft.dropArea}
@@ -98,8 +142,14 @@ export function PillComposer({
     >
       <DropHint draft={draft} />
       <Files draft={draft} className='px-3 pt-3' />
+      {!drawing && <ModesOn />}
       <div className={cn('grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 p-2.5')}>
-        <div className={tall ? 'col-start-1 row-start-2' : 'col-start-1 row-start-1'}>
+        <div
+          className={cn(
+            'flex items-center gap-1.5',
+            tall ? 'col-start-1 row-start-2' : 'col-start-1 row-start-1'
+          )}
+        >
           <AppMenu
             label='Add'
             align='start'
@@ -112,8 +162,9 @@ export function PillComposer({
                 <Plus size={21} strokeWidth={1.7} />
               </IconButton>
             }
-            items={plus(draft)}
+            items={[...plus(draft), ...added]}
           />
+          {left}
         </div>
         <Field
           key={chat?.id ?? 'new'}
@@ -130,7 +181,7 @@ export function PillComposer({
         >
           {right}
           <DictateButton draft={draft} className='size-9! rounded-full!' />
-          <SendButton draft={draft} className={sendClass} />
+          <SendButton draft={draft} className={sendClass} talk={!drawing} word={word} />
         </div>
       </div>
     </div>

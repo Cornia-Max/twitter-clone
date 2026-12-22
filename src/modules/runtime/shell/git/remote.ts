@@ -156,6 +156,18 @@ export async function signIn(p: Proc, repo: Repo | null, address: Address): Prom
   return who;
 }
 
+/** A private repository is not there for whoever may not see it. */
+async function enter(p: Proc, repo: Repo | null, address: Address, { fullName }: Hosted): Promise<void> {
+  const { login } = await signIn(p, repo, address);
+  const owner = fullName.split('/')[0].toLowerCase() === login.toLowerCase();
+  if (!owner && !tryService('github')?.mayUse?.(login, fullName))
+    throw new Fatal(
+      `remote: Repository not found.\nfatal: repository '${plainUrl(address)}/' not found`,
+      128,
+      false
+    );
+}
+
 export const units = (bytes: number): string =>
   bytes < 1024
     ? `${bytes} bytes`
@@ -188,7 +200,7 @@ export async function fetchRemote(
     await reach(p, address);
     const hosted = isHub(address) ? null : await hostedRepo(address.repo);
     if (hosted) {
-      if (hosted.private) await signIn(p, repo, address);
+      if (hosted.private) await enter(p, repo, address, hosted);
       await adopt(hosted, hosted.fullName.split('/')[0]);
       source = hosted.refs;
     } else if (isHub(address)) source = repo;
@@ -262,7 +274,7 @@ export async function listRemote(
   if (isHub(address)) return single(await hubHead(p, address), 'main');
   const hosted = await hostedRepo(address.repo);
   if (hosted) {
-    if (hosted.private) await signIn(p, repo, address);
+    if (hosted.private) await enter(p, repo, address, hosted);
     await adopt(hosted, hosted.fullName.split('/')[0]);
     return branchesOf(hosted.refs, hosted.defaultBranch);
   }
@@ -390,6 +402,7 @@ export async function pushRemote(
   if (!address) throw new Fatal(`fatal: '${input.url}' does not appear to be a git repository`, 128, false);
   let target: Refs;
   let hosted: Hosted | null = null;
+  let login: string | undefined;
   if (address.kind === 'file') {
     const other = await Repo.find(p.fs, p.path(address.repo));
     if (!other)
@@ -423,13 +436,17 @@ export async function pushRemote(
         false
       );
     }
-    if (hosted.fullName.split('/')[0].toLowerCase() !== who.login.toLowerCase())
+    if (
+      hosted.fullName.split('/')[0].toLowerCase() !== who.login.toLowerCase() &&
+      tryService('github')?.mayUse?.(who.login, hosted.fullName) !== 'write'
+    )
       throw new Fatal(
         `remote: Permission to ${hosted.fullName}.git denied to ${who.login}.\nfatal: unable to access '${plainUrl(address)}/': The requested URL returned error: 403`,
         128,
         false
       );
-    await adopt(hosted, who.login);
+    login = who.login;
+    await adopt(hosted, hosted.fullName.split('/')[0]);
     target = hosted.refs;
   }
   const ref = `refs/heads/${input.branch}`;
@@ -473,6 +490,8 @@ export async function pushRemote(
     tryService('github')?.pushed?.({
       fullName: hosted.fullName,
       branch: input.branch,
+      by: login,
+      from: p.host.volume,
       commits: fresh.map((c) => ({
         sha: c.sha,
         message: c.message.trimEnd(),

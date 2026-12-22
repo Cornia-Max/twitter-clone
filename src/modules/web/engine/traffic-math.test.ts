@@ -7,7 +7,9 @@ import {
   burstBetween,
   compactBuckets,
   emptyBucket,
+  healed,
   newsVisitors,
+  poisson,
   priceFit,
   rhythm,
   searchPerDay,
@@ -38,8 +40,7 @@ const good: Judgement = {
   desire: 0.6,
   fairPriceCents: 2000,
   monthlySearches: 20_000,
-  summary: '',
-  enquiries: []
+  summary: ''
 };
 
 describe('traffic', () => {
@@ -120,5 +121,19 @@ describe('traffic', () => {
     const total = emptyBucket();
     Object.values(out).forEach((b) => addBucket(total, b));
     expect(total.referrers.direct).toBe(49);
+  });
+});
+
+describe('counts', () => {
+  it('never fall below zero, however little is expected', () => {
+    const r = rng('quiet');
+    for (const mean of [0, 1e-300, 1e-20, 1e-9, 0.001]) expect(poisson(r, mean)).toBeGreaterThanOrEqual(0);
+    const many = Array.from({ length: 4000 }, () => poisson(r, 2.5));
+    expect(many.reduce((sum, n) => sum + n, 0) / many.length).toBeCloseTo(2.5, 0);
+  });
+
+  it('are healed in worlds that were saved with wrong ones', () => {
+    const wrong = { ...emptyBucket(), visitors: -3, pageviews: 4, referrers: { 't.co': -5, direct: 2 } };
+    expect(healed(wrong)).toMatchObject({ visitors: 0, pageviews: 4, referrers: { direct: 2 } });
   });
 });

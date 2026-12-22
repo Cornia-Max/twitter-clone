@@ -3,9 +3,8 @@ import { clock, DAY, HOUR, SECOND, useNow } from '@/kernel/clock';
 import { money } from '@/world/money';
 import { useQuotes } from '../../engine/book';
 import { broker, fundsOf, positionsOf } from '../../engine/broker';
-import { tradingDay } from '../../engine/calendar';
+import { asLastSession, shifted, today } from '../../engine/session';
 import { useHistories } from './kit';
-import type { TradingDay } from '../../engine/calendar';
 import type { Brokerage, CashTransfer, Funds, Trade } from '../../engine/broker';
 import type { Quote } from '../../engine/book';
 import type { Cents } from '@/contracts/common';
@@ -23,45 +22,40 @@ export interface Row {
   todayCents: Cents;
 }
 
-/** The trading day whose prices are "today", and the end of the one before: gains of the day count from there. */
-export function today(now: number): { from: number; until: number; closedBefore: number } {
-  const days: TradingDay[] = [];
-  for (let i = 0; i < 14 && days.length < 2; i++) {
-    const open = tradingDay(now - i * DAY);
-    if (open && open.openAt <= now && open.openAt !== days[0]?.openAt) days.push(open);
-  }
-  const [last, before] = days;
-  return { from: last.openAt - 5.5 * HOUR, until: last.endAt, closedBefore: before.closeAt };
-}
-
 /**
  * Before the exchange opens the price source knows only the few minutes since four in the morning. The day that is still
  * shown then comes from the bars of the week.
  */
 export function useDays(days: Record<string, Spot[] | undefined>, now: number): Record<string, Spot[]> {
   const { from } = today(now);
-  const cut = Object.keys(days).filter((symbol) => {
-    const first = days[symbol]?.[0];
-    return first && first.at > from + 6 * HOUR;
-  });
+  const cut = Object.entries(days).flatMap(([symbol, day]) =>
+    day && !(day[0]?.at <= from + 6 * HOUR) ? [symbol] : []
+  );
   const weeks = useHistories(cut.sort(), '1W');
   return Object.fromEntries(
     Object.entries(days).map(([symbol, day = []]) => {
-      const earlier = (cut.includes(symbol) ? weeks[symbol]?.bars : undefined) ?? [];
-      return [symbol, [...earlier.filter(({ at }) => at >= from && at < day[0].at), ...day]];
+      const earlier = cut.includes(symbol) ? asLastSession(weeks[symbol]?.bars ?? [], now, shifted) : [];
+      return [symbol, [...earlier.filter(({ at }) => at >= from && at < (day[0]?.at ?? now)), ...day]];
     })
   );
 }
 
-export function todayOf(row: Pick<Row, 'symbol' | 'shares' | 'quote'>, trades: Trade[], now: number): Cents {
-  if (!row.quote) return 0;
+/** What the shares of one company gained since yesterday's close, and what that is measured against. */
+export function todayOf(
+  row: Pick<Row, 'symbol' | 'shares' | 'quote'>,
+  trades: Trade[],
+  now: number
+): { cents: Cents; from: Cents } {
+  if (!row.quote) return { cents: 0, from: 0 };
   const { price, previousClose } = row.quote;
   const { closedBefore } = today(now);
   const fresh = trades.filter((t) => t.symbol === row.symbol && t.at >= closedBefore);
   // Shares bought today count from what was paid, not from yesterday.
   const net = fresh.reduce((sum, t) => sum + (t.side === 'buy' ? t.shares : -t.shares), 0);
   const paid = fresh.reduce((sum, t) => sum + (t.side === 'buy' ? t.cents : -t.cents), 0);
-  return Math.round((row.shares * price - (row.shares - net) * previousClose) * 100 - paid);
+  const before = (row.shares - net) * previousClose * 100;
+  const bought = fresh.reduce((sum, t) => sum + (t.side === 'buy' ? t.cents : 0), 0);
+  return { cents: Math.round(row.shares * price * 100 - before - paid), from: Math.round(before + bought) };
 }
 
 export interface Portfolio {
@@ -86,7 +80,7 @@ export function usePortfolio(own: Brokerage | null): Portfolio {
     .map((p) => {
       const quote = quotes[p.symbol];
       const row = { ...p, quote, valueCents: quote ? Math.round(p.shares * quote.price * 100) : p.costCents };
-      return { ...row, todayCents: todayOf(row, state.trades, now) };
+      return { ...row, todayCents: todayOf(row, state.trades, now).cents };
     })
     .sort((a, b) => b.valueCents - a.valueCents);
   return {
@@ -210,8 +204,10 @@ export function usePortfolioLine(
       portfolio.rows.map((r) => [r.symbol, r.quote?.price ?? r.costCents / 100 / r.shares])
     )
   });
+  // Nothing moves between the end of a session and the next one: the line ends where the session did.
+  const { until } = today(now);
   return {
-    points,
+    points: range === '1D' ? points.map((p) => ({ ...p, at: Math.min(p.at, until) })) : points,
     loading: Object.values(histories).some((h) => h === undefined),
     base: range === '1D' ? (portfolio.totalCents - portfolio.todayCents) / 100 : points[0].price,
     returnCents: range === '1D' ? portfolio.todayCents : gained(points, transfers, from)

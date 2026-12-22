@@ -23,6 +23,13 @@ export class SourceTree {
     return new SourceTree(files);
   }
 
+  /** The files of a commit, below the folder of the project. */
+  static of(files: Map<string, FileData>, root = '/'): SourceTree {
+    const all = [...files].map(([path, data]): [string, FileData] => [normalizePath(path), data]);
+    const own = new SourceTree(new Map(all)).below(normalizePath(root));
+    return new SourceTree(new Map([...own].filter(([path]) => !IGNORED.test(path))));
+  }
+
   async save(volume: string): Promise<void> {
     for (const [path, data] of this.files) await vfs.write(volume, path, data);
   }

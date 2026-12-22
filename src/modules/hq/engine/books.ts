@@ -2,6 +2,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp } from '@/kernel/rng';
 import { activeEmployees, companies } from '@/world/company';
+import { holdings } from '@/world/holdings';
 import { money, usd } from '@/world/money';
 import { cashAt, cashSeries, levelsAt, rebase, runwayMonths, statement } from './business';
 import { edit, getFirm, hq } from './state';
@@ -147,14 +148,18 @@ const MOST: Record<Lever, number> = {
   growth: 0.12,
   reputation: 0.45,
   mood: 0.45,
+  payroll: Infinity,
   spend: Infinity,
   people: Infinity
 };
+
+const DEMAND: Lever[] = ['revenue', 'customers', 'growth'];
 
 export function affect(firmId: Id, input: Omit<Effect, 'id' | 'at'> & { at?: Ms }): void {
   const firm = getFirm(firmId);
   const why = input.why.trim();
   if (!firm?.business || !Number.isFinite(input.by) || !input.by) return;
+  if (firm.business.flat && DEMAND.includes(input.on)) return;
   const most = MOST[input.on];
   const effect: Effect = {
     ...input,
@@ -166,6 +171,21 @@ export function affect(firmId: Id, input: Omit<Effect, 'id' | 'at'> & { at?: Ms 
     why
   };
   edit(firmId, (f) => void f.effects.push(effect));
+}
+
+/**
+ * What users of a company do there. With a model as the product the demand for it stands still, from the first day of
+ * the month that is not closed yet. A small business bought with its accounts sells what those say, whatever it runs on.
+ */
+export function setPlatform(firmId: Id, platform: Firm['platform']): void {
+  edit(firmId, (f) => {
+    f.platform = platform;
+    const flat = platform === 'ai' && !holdings.get().items[firmId]?.business;
+    if (f.kind !== 'held' || !f.business || !!f.business.flat === flat) return;
+    const next = rebase(f.business, f.effects, f.ledger, Math.max(f.months.at(-1)?.to ?? 0, f.business.at));
+    f.business = { ...next.business, flat };
+    f.effects = flat ? next.effects.filter(({ on }) => !DEMAND.includes(on)) : next.effects;
+  });
 }
 
 /** Changes the size of the staff together with what it costs. */
@@ -210,6 +230,8 @@ export function numbersLine(firm: Firm): string {
     cash !== null && `Cash ${round(cash)}${runway < 48 ? `, enough for ${runway.toFixed(0)} months` : ''}.`,
     levels.customers >= 1 &&
       `${Math.round(levels.customers).toLocaleString('en-US')} ${firm.about.unit}, ${Math.round(levels.headcount).toLocaleString('en-US')} staff.`,
+    firm.business?.flat &&
+      `${Math.round(levels.headcount).toLocaleString('en-US')} staff. How many people use the model and what that earns is not measured: revenue is the last known figure and does not move.`,
     firm.kind === 'held' &&
       `Reputation ${Math.round(levels.reputation * 100)}/100, mood of the staff ${Math.round(levels.mood * 100)}/100.`
   ]

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { ArrowRight, ExternalLink, FolderUp, GitBranch, GitCommitHorizontal, RotateCcw } from 'lucide-react';
 import { DAY } from '@/kernel/clock';
+import { service } from '@/kernel/services';
 import { openUrl, toast } from '@/os/api';
 import { pickFiles } from '@/ui/file-picker';
 import { compact, RelativeTime } from '@/ui/format';
@@ -80,6 +81,7 @@ export function ProjectOverview({ project }: { project: HostingProject }): React
   const live = project.deployments.find(({ id }) => id === project.productionId);
   const latest = project.deployments[0];
   const host = publicHost(project);
+  const newest = project.deployments.find((d) => d.target !== 'preview' && d.readyAt);
   const previous = project.deployments.find(
     (d) => d.id !== project.productionId && d.target !== 'preview' && statusOf(d) === 'Ready'
   );
@@ -127,8 +129,27 @@ export function ProjectOverview({ project }: { project: HostingProject }): React
           Visit
         </Button>
       </PageTitle>
-      <ProjectConnect project={project} missingOnly />
+      <div className='mt-6 empty:hidden'>
+        <ProjectConnect project={project} missingOnly />
+      </div>
 
+      {project.rolledBack && newest && (
+        <div className='mt-6 flex flex-wrap items-center gap-3 rounded-lg bg-(--amber-soft) px-4 py-3 text-(--amber-ink)'>
+          <p className='min-w-0 flex-[1_1_16rem] leading-6'>
+            Production was rolled back. New Deployments are not assigned to your Production Domains.
+          </p>
+          <Button
+            size='small'
+            look='secondary'
+            onClick={() => {
+              service('web').promote(project.id, newest.id);
+              toast('The newest deployment is live again');
+            }}
+          >
+            Undo Rollback
+          </Button>
+        </div>
+      )}
       <Card className='mt-6 overflow-hidden'>
         <header className='flex flex-wrap items-center gap-2 border-b border-(--edge) px-4 py-3 @3xl:px-5'>
           <h2 className='mr-auto font-medium'>Production Deployment</h2>

@@ -7,6 +7,7 @@ import { tryService } from '@/kernel/services';
 import { actorCard, getActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { activeEmployees, companies, endEmployment, saveCompany } from '@/world/company';
+import { mail } from '@/world/comms';
 import { holdingOf, setHolding } from '@/world/holdings';
 import { publishHeadline } from '@/world/headlines';
 import { recall, record } from '@/world/journal';
@@ -17,14 +18,14 @@ import { addBankingDays, atHour, monthsLater } from '../calendar';
 import { changeDebt } from '../collections';
 import { longDate } from '../notice';
 import { bank } from '../state';
-import { assetsOf, monthlyFlow } from './estate';
+import { assetsOf, monthlyFlow, protect } from './estate';
 import { collect, courtMail, enter, revive, tellCreditors } from './papers';
-import { confirmation, distribute, liquidationPercent, monthlyPlanPayment } from './rules';
+import { confirmation, distribute, EXEMPTION, liquidationPercent, monthlyPlanPayment } from './rules';
 import { caseOf, changeCase, court, isRunning } from './state';
 import type { Ability } from '@/contracts/actors';
 import type { Cents, Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Visit } from '@/contracts/outside';
-import type { BankruptcyCase, Vote } from './types';
+import type { Asset, BankruptcyCase, Vote } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -138,6 +139,9 @@ async function sellAssets(c: BankruptcyCase, at: Ms): Promise<void> {
       );
       if (paid) sold.push(`${asset.name}: ${usd(paid)}, paid by the company for its own shares`);
       proceeds += paid;
+    } else if (asset.kind === 'thing') {
+      proceeds += free;
+      sold.push(`${asset.name}: ${usd(free)}`);
     }
   }
   if (!proceeds) return;
@@ -211,8 +215,11 @@ function end(id: Id, stage: 'discharged' | 'completed' | 'dismissed' | 'closed',
   });
   const c = caseOf(id)!;
   if (stage !== 'dismissed')
-    for (const k of c.schedules.creditors)
+    for (const k of c.schedules.creditors) {
+      const billId = k.kind === 'bill' ? k.ref : bank.get().debts[k.ref]?.billId;
       if (k.kind === 'debt') changeDebt(k.ref, { stage: 'discharged', closedAt: at, nextAt: Infinity });
+      if (billId && k.rank !== 'priority') tryService('local')?.close(billId, 'discharged', at);
+    }
   bus.emit('bank.bankruptcy', {
     case: c,
     event: stage === 'dismissed' ? 'dismissed' : stage === 'closed' ? 'closed' : 'discharged'
@@ -279,7 +286,10 @@ export function convert(id: Id, why: string, at: Ms = clock.now()): void {
 /** Months may have gone by since the schedules were filed. */
 async function refreshAssets(id: Id, at: Ms): Promise<void> {
   const assets = await assetsOf(caseOf(id)!.debtor);
-  changeCase(id, (d) => void (d.schedules.assets = assets));
+  changeCase(id, (d) => {
+    const things = d.schedules.assets.filter(({ kind }) => kind === 'thing');
+    d.schedules.assets = protect(d.debtor, [...assets, ...things]);
+  });
   sweepCash(id, at);
 }
 
@@ -302,16 +312,53 @@ export async function arrangeMeeting(id: Id): Promise<void> {
     until: c.meetingAt + 90 * MINUTE,
     withIds: [c.trusteeId, c.attorney?.actorId].filter((x): x is Id => !!x),
     situation: situationOf(c),
+    note: `The trustee ${c.trustee} asks about the petition and the schedules in chapter ${c.chapter} case ${c.number}. You answer under oath.`,
     ref: id,
     byVideo: true
   });
   changeCase(id, (d) => void (d.visitId = visit.id));
 }
 
+const CONTINUED = 'Meeting of Creditors Continued';
+
+function largePayments(c: BankruptcyCase): string {
+  const { accounts, txns } = money.get();
+  const owner = c.debtor === 'company' ? 'business' : 'personal';
+  return txns
+    .filter(
+      (t) =>
+        t.at > c.filedAt - 180 * DAY &&
+        t.amountCents <= -20_000 &&
+        t.status === 'posted' &&
+        t.category !== 'fees' &&
+        accounts[t.accountId]?.owner === owner
+    )
+    .sort((a, b) => a.amountCents - b.amountCents)
+    .slice(0, 8)
+    .map((t) => `${longDate(t.at)} ${t.merchant}${t.memo ? ` (${t.memo})` : ''} ${usd(-t.amountCents)}`)
+    .join('; ');
+}
+
+function lettersWith(c: BankruptcyCase): string {
+  const address = getActor(c.trusteeId)?.handles.email;
+  return mail
+    .get()
+    .items.filter((m) => m.at > c.filedAt && [m.from, ...m.to].some(({ email }) => email === address))
+    .slice(0, 6)
+    .map(
+      (m) =>
+        `${longDate(m.at)} from ${m.from.name}: ${m.text.replace(/\s+/g, ' ').slice(0, 300)}${m.attachments?.length ? ` [attached: ${m.attachments.map((a) => a.name).join(', ')}]` : ''}`
+    )
+    .join(' / ');
+}
+
 const situationOf = (c: BankruptcyCase): string =>
   `Meeting of creditors under section 341 in the chapter ${c.chapter} case of ${c.name}, by video. The trustee ${c.trustee} runs it, puts the debtor under oath and asks: are the schedules complete, what led to this, where did the money go, was anything sold or given away, is money expected.${c.attorney ? ` The debtor's attorney ${c.attorney.name} is there and helps when a question is unfair.` : ''} It is short, dry and serious; a handful of questions, then the trustee concludes or wants to see more.
 From the petition: "${c.reason.slice(0, 500)}"
-Schedules: assets ${c.schedules.assets.map((a) => `${a.name} ${usd(a.cents)}`).join('; ') || 'none'}. Creditors ${c.schedules.creditors.map((k) => `${k.name} ${usd(k.cents)} (${k.basis})`).join('; ') || 'none'}. Income ${usd(c.schedules.incomeCents)} and expenses ${usd(c.schedules.expensesCents)} a month.`;
+Schedules: assets ${c.schedules.assets.map((a) => `${a.name} ${usd(a.cents)}`).join('; ') || 'none'}. Creditors ${c.schedules.creditors.map((k) => `${k.name} ${usd(k.cents)} (${k.basis})`).join('; ') || 'none'}. Income ${usd(c.schedules.incomeCents)} and expenses ${usd(c.schedules.expensesCents)} a month.
+Largest payments of the last six months, from the statements the trustee has: ${largePayments(c) || 'none'}.
+Asked for at the first meeting: ${c.docket.findLast((entry) => entry.title === CONTINUED)?.text ?? 'this is the first meeting'}
+Mail between them since: ${lettersWith(c) || 'none'}`;
 
 function heldMeeting(id: Id, at: Ms, objection?: string): void {
   const c = caseOf(id);
@@ -330,6 +377,7 @@ function heldMeeting(id: Id, at: Ms, objection?: string): void {
 
 function continueMeeting(id: Id, why: string, now: Ms): void {
   const at = atHour(addBankingDays(now + 13 * DAY, 1), 10);
+  const address = getActor(caseOf(id)!.trusteeId)?.handles.email;
   changeCase(id, (d) => {
     d.meetings += 1;
     d.meetingAt = at;
@@ -337,8 +385,8 @@ function continueMeeting(id: Id, why: string, now: Ms): void {
   });
   rule(
     id,
-    'Meeting of Creditors Continued',
-    `${why}\n\nThe meeting continues on ${longDate(at)}, 10:00 AM Eastern, by video. If the debtor does not appear, the case can be dismissed.`,
+    CONTINUED,
+    `${why}\n\nThe meeting continues on ${longDate(at)}, 10:00 AM Eastern, by video. If the debtor does not appear, the case can be dismissed.${address ? ` Documents go to the trustee before that day: ${address}` : ''}`,
     now
   );
   void arrangeMeeting(id);
@@ -365,6 +413,27 @@ function meetingAbilities(visit: Visit): Ability[] {
       run: ({ text = '' }) => {
         continueMeeting(id, text, clock.now());
         return `The meeting of creditors in the case of ${c.name} was continued: ${text}`;
+      }
+    },
+    {
+      id: 'add_property',
+      what: `Something the player owns is missing in the schedules and comes up here: it goes into Schedule B. text: what it is, in a few words. amount: what it would bring used, in dollars. The law leaves the debtor property worth ${usd(EXEMPTION)} in all${c.debtor === 'company' ? ', but a company nothing' : ''}; only what goes beyond that is taken and sold.`,
+      allow: ({ text, amount }) =>
+        !text
+          ? 'say what it is'
+          : amount && amount > 0 && amount < 5_000_000
+            ? true
+            : 'it needs a value in dollars',
+      run: ({ text = '', amount = 0 }) => {
+        const cents = Math.round(amount * 100);
+        changeCase(id, (d) => {
+          const thing = { id: `thing:${d.docket.length}`, kind: 'thing', name: text, cents, exemptCents: 0 };
+          d.schedules.assets = protect(d.debtor, [...d.schedules.assets, { ...thing, ref: text } as Asset]);
+        });
+        const added = caseOf(id)!.schedules.assets.at(-1)!;
+        const taken = added.cents - added.exemptCents;
+        rule(id, 'Amended Schedule A/B', `Added: ${text}, ${usd(cents)}`, clock.now());
+        return `${text}, worth ${usd(cents)}, was added to Schedule B. ${taken ? `${usd(taken)} of it is not exempt and goes to the creditors.` : 'It is exempt: the debtor keeps it.'}`;
       }
     },
     {
@@ -611,7 +680,7 @@ onTask('bank.case', async ({ caseId }, task) => {
       await sellAssets(c, at);
       payOut(c, at);
       // Sixty days after the meeting for objections, then the discharge.
-      return next(caseId, Math.max(at + 7 * DAY, (c.meetingHeldAt ?? at) + 60 * DAY));
+      return next(caseId, addBankingDays(Math.max(at + 7 * DAY, (c.meetingHeldAt ?? at) + 60 * DAY), 0, 14));
     }
     return finishLiquidation(c, at);
   }

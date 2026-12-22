@@ -4,6 +4,7 @@ import { Fatal, options } from '../host/proc';
 import { parseEnvironment } from '../host/login';
 import { stamp } from './util';
 import type { Group, User } from '../host/accounts';
+import type { Host } from '../host/host';
 import type { Proc, Program } from '../host/proc';
 
 const PASSWD = '/etc/passwd';
@@ -158,8 +159,8 @@ const KEPT =
   /^(TERM|COLORTERM|DISPLAY|XAUTHORITY|COLORS|LS_COLORS|LANG|LANGUAGE|LINGUAS|LC_\w+|TZ|PS1|PS2|KRB5CCNAME|XAUTHORIZATION|MAIL|CHARSET|HOSTNAME)$/;
 
 /** Checks the password of an account. Only passwords set on this machine with passwd exist. */
-async function passwordFits(p: Proc, name: string, given: string | null): Promise<boolean> {
-  const line = (await p.host.fs.readText(SHADOW).catch(() => ''))
+export async function passwordFits(host: Host, name: string, given: string | null): Promise<boolean> {
+  const line = (await host.fs.readText(SHADOW).catch(() => ''))
     .split('\n')
     .find((l) => l.startsWith(`${name}:`));
   const stored = line?.split(':')[1] ?? '!';
@@ -252,7 +253,7 @@ export const sudo: Program = async (p) => {
         p.err('sudo: no password was provided\nsudo: a password is required\n');
         return 1;
       }
-      good = await passwordFits(p, p.user, given);
+      good = await passwordFits(p.host, p.user, given);
       if (!good) {
         await p.sleep(1800);
         p.err(tries < 2 ? 'Sorry, try again.\n' : 'sudo: 3 incorrect password attempts\n');
@@ -380,7 +381,7 @@ export const su: Program = async (p) => {
     throw new Fatal(`user ${name} does not exist or the user entry does not contain all the required fields`);
   if (p.uid !== 0) {
     const given = await p.ask('Password: ', { secret: true });
-    if (!(await passwordFits(p, name, given))) {
+    if (!(await passwordFits(p.host, name, given))) {
       await p.sleep(1500);
       throw new Fatal('Authentication failure');
     }
@@ -795,7 +796,7 @@ export const passwd: Program = async (p) => {
   }
   if (p.uid) {
     p.line(`Changing password for ${name}.`);
-    if (!(await passwordFits(p, name, await p.ask('Current password: ', { secret: true })))) {
+    if (!(await passwordFits(p.host, name, await p.ask('Current password: ', { secret: true })))) {
       p.err('passwd: Authentication token manipulation error\npasswd: password unchanged\n');
       return 10;
     }

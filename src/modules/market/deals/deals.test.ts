@@ -5,7 +5,7 @@ import { clock, DAY, HOUR } from '@/kernel/clock';
 import { cancelTask, pendingTasks, runDueTasks } from '@/kernel/scheduler';
 import type { TaskMap } from '@/kernel/scheduler';
 import { mirror } from '@/mirror';
-import { act, actors, getActor } from '@/world/actors';
+import { act, actors, getActor, rememberActor } from '@/world/actors';
 import { agreements, getAgreement, signAgreement } from '@/world/agreements';
 import { companies, saveCompany } from '@/world/company';
 import { headlines } from '@/world/headlines';
@@ -14,16 +14,20 @@ import { money, openAccount } from '@/world/money';
 import { findOrg, orgActor } from '@/world/orgs';
 import { player } from '@/world/player';
 import { powersOf } from '@/world/powers';
+import { secrets } from '@/world/settings';
 import { book } from '../engine/book';
 import { startMarket } from '../engine';
 import { jumps } from '../engine/jumps';
 import { newYorkTime } from '../engine/calendar';
 import { listings, toListing } from './listings';
 import { closeSale, makeOffer, offers, openForSale, openOffer, sendContract } from './own';
+import { bid } from './rivals';
 import { partOf } from './rules';
-import { deals, getPursuit, lastWith, startPursuit } from './state';
+import { situationOf } from './situation';
+import { deals, getPursuit, lastWith, pursuitOf, startPursuit } from './state';
 import { acceptFinance, agree, askForContract, launchTender, openTalks, payPrice, walkAway } from './steps';
 import { showFunds } from './powers';
+import { say } from './talk';
 import { worths } from './worth';
 import type { Company } from '@/contracts/company';
 import type { Id } from '@/contracts/common';
@@ -62,11 +66,13 @@ beforeEach(() => {
     listings,
     offers,
     deals,
-    worths
+    worths,
+    secrets
   ])
     s.reset();
   for (const type of [
     'market.answer',
+    'market.deliver',
     'market.check',
     'market.findings',
     'market.diligence',
@@ -74,10 +80,12 @@ beforeEach(() => {
     'market.tender',
     'market.board',
     'market.paper',
+    'market.due',
     'market.worth',
     'market.repay',
     'market.buyers',
     'market.offerEnds',
+    'market.shop',
     'agreements.due',
     'agreements.cure',
     'agreements.claim',
@@ -135,6 +143,7 @@ beforeEach(() => {
     throw new BrainError('no_key', task);
   });
   for (const call of ['webSearch', 'quotes'] as const) vi.spyOn(mirror, call).mockResolvedValue([]);
+  vi.spyOn(mirror, 'tickers').mockResolvedValue([]);
   for (const call of ['wikiSummary', 'priceHistory', 'listedCompany'] as const)
     vi.spyOn(mirror, call).mockResolvedValue(null);
   startMarket();
@@ -187,11 +196,94 @@ describe('who may say yes, and to what', () => {
     expect(powerOf(org('mistral.ai'), 'agree_price')!.allow!({ amount: 900e9 })).toMatch(/worked out/);
   });
 
-  it('remembers a refusal', async () => {
+  it('lets the inbox pass an offer on, and the owners remember a refusal', async () => {
     const id = org('deepseek.com');
-    expect(await act(id, 'refuse_sale', { text: 'We are not for sale.' })).toContain('refused');
+    expect(powerOf(id, 'pass_on_offer')!.allow!({ amount: 100 })).toMatch(/text/);
+    await act(id, 'pass_on_offer', { amount: 100, text: 'Somebody offers 12 billion for everything.' });
+    expect(pursuitOf(id)).toMatchObject({ stage: 'opening', share: 1 });
+    expect(powerOf(id, 'pass_on_offer')).toBeUndefined();
+    await act(id, 'end_talks', { text: 'We are not for sale.' });
     expect(lastWith(id)?.stage).toBe('over');
-    expect(powerOf(id, 'open_sale_talks')!.what).toContain('We are not for sale.');
+    expect(powerOf(id, 'pass_on_offer')!.what).toContain('We are not for sale.');
+    const again = startPursuit({ companyId: id, share: 1 });
+    expect(situationOf(again)).toContain('We are not for sale.');
+  });
+});
+
+describe('somebody else wants it', () => {
+  it('bids more than the player, hears of a higher bid, and lets it go when that is too much', async () => {
+    const says = (offerUsd: number): void =>
+      void (answers['market.shop'] = {
+        name: 'Harrow Partners',
+        about: 'A fund that buys small labs.',
+        worthUsd: 9.8e9,
+        against: 'Their cash is tied up.',
+        offerUsd
+      });
+    const id = await talkTo('mistral.ai');
+    bid(id, 8 * B);
+    says(9e9);
+    await act(getPursuit(id)!.companyId, 'shop_around');
+    await pass(4 * DAY, 4);
+    expect(getPursuit(id)!.rivals).toMatchObject([{ name: 'Harrow Partners', cents: 9 * B }]);
+    expect(getActor(getPursuit(id)!.rivals[0].actorId)).toMatchObject({ real: false });
+    expect(situationOf(getPursuit(id)!)).toContain('Harrow Partners');
+
+    says(9.6e9);
+    bid(id, 9.5 * B);
+    await pass(2 * DAY, 2);
+    expect(getPursuit(id)!.rivals).toMatchObject([{ cents: 9.6 * B }]);
+
+    says(0);
+    bid(id, 11 * B);
+    await pass(2 * DAY, 2);
+    expect(getPursuit(id)!.rivals).toEqual([]);
+    expect(getPursuit(id)!.log.some(({ text }) => text === 'Harrow Partners is out')).toBe(true);
+  });
+});
+
+describe('a desk of a listed company', () => {
+  it('passes an offer on to the company behind the ticker', async () => {
+    vi.spyOn(mirror, 'tickers').mockResolvedValue([
+      { symbol: 'GPRO', name: 'GoPro, Inc.', exchange: 'NASDAQ', etf: false }
+    ]);
+    rememberActor({
+      ...orgActor(findOrg('mistral.ai')!),
+      id: 'org:gopro.com',
+      name: 'GoPro, Inc. Investor Relations',
+      website: 'https://gopro.com',
+      handles: { email: 'gopro.com' }
+    });
+    await act('org:gopro.com', 'pass_on_offer', { amount: 100, text: 'Somebody wants all of it.' });
+    expect(pursuitOf('stock:GPRO')).toMatchObject({ name: 'GoPro', ticker: 'GPRO', domain: 'gopro.com' });
+  });
+});
+
+describe('the conversation', () => {
+  it('throws an unsent answer away when the buyer writes again', async () => {
+    const id = await talkTo('anthropic.com');
+    const prompts: string[] = [];
+    vi.spyOn(brain, 'json').mockImplementation(async (request) => {
+      if (!request.task.startsWith('converse')) throw new BrainError('no_key', request.task);
+      prompts.push(JSON.stringify(request));
+      return {
+        decision: 'reply',
+        delayMinutes: 600,
+        messages: [`answer ${prompts.length}`],
+        reaction: null,
+        memory: null,
+        sentimentDelta: 0,
+        conduct: 'fine',
+        actions: []
+      } as never;
+    });
+    say(id, 'i pay 82');
+    await pass(HOUR);
+    say(id, 'ok then 88');
+    await pass(3 * DAY, 12);
+    const said = getPursuit(id)!.messages.filter(({ from }) => from === 'them');
+    expect(said.map(({ text }) => text)).toEqual(['answer 2']);
+    expect(prompts[1]).toContain('answer 1');
   });
 });
 
@@ -288,6 +380,8 @@ describe('small companies', () => {
     realRevenueShare: 0.7,
     problems: ['One client makes half the revenue'],
     lowestUsd: 150_000,
+    founderName: 'Mara Lindqvist',
+    founderPicture: 'woman' as const,
     founderRole: 'solo founder, blunt'
   };
 
@@ -308,6 +402,10 @@ describe('small companies', () => {
     await pass(3 * HOUR, 3);
     signAgreement(getPursuit(p.id)!.letterId!, 'Alex');
     await pass(3 * DAY, 6);
+    secrets.set((x) => void (x.anthropicKey = 'test'));
+    say(p.id, 'deal');
+    say(p.id, '10k more in june if they renew');
+    answers['market.terms'] = { terms: [{ text: 'The buyer pays $10,000 more.', dueInDays: 60 }] };
     askForContract(p.id);
     await pass(3 * HOUR, 3);
     signAgreement(getPursuit(p.id)!.contractId!, 'Alex');
@@ -317,6 +415,15 @@ describe('small companies', () => {
     expect(holding).toMatchObject({ name: 'Tidelog', control: true, costCents: 17_000_000 });
     expect(holding.business?.revenueCents).toBe(Math.round((120_000 * 0.7 * 100) / 12));
     expect(listings.get().items[listing.id].status).toBe('sold');
+    expect(getAgreement(getPursuit(p.id)!.contractId!)?.text).toContain('The buyer pays $10,000 more.');
+    await pass(58 * DAY, 5);
+    expect(pendingTasks('market.answer').some(({ payload }) => payload.about?.includes('$10,000'))).toBe(
+      false
+    );
+    await pass(3 * DAY, 3);
+    expect(pendingTasks('market.answer').some(({ payload }) => payload.about?.includes('$10,000'))).toBe(
+      true
+    );
   });
 
   it('never gives the founder a name the model made up', () => {

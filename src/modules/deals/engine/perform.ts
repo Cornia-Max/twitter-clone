@@ -42,9 +42,16 @@ const isOrder = ({ obligations }: Agreement, { check, after }: Obligation): bool
   (check?.kind === 'compute' || check?.kind === 'credits') &&
   obligations.some((o) => o.id === after?.id && o.by === 'player' && o.check?.kind === 'payment');
 
+/** "On the partner row after three months of live use" is a condition both signed, and no date to be early for. */
+const NOT_BEFORE =
+  /\b(after|not before|no earlier than|once|following)\b[^.;]{0,30}\b(days?|weeks?|months?|quarters?|years?)\b/i;
+
 /** Whoever has asked others not to keep them waiting does not wait for the last day of a contract to see its page. */
-const soon = ({ check, everyMs }: Obligation): boolean =>
-  hurried() && !everyMs && (!check || ['website', 'x_post', 'introduction', 'credits'].includes(check.kind));
+const soon = ({ check, everyMs, text }: Obligation): boolean =>
+  hurried() &&
+  !everyMs &&
+  !NOT_BEFORE.test(text) &&
+  (!check || ['website', 'x_post', 'introduction', 'credits'].includes(check.kind));
 
 /** Plans what the other side has to do next. Called whenever a contract changes; safe to call again. */
 export function planPerformance(agreement: Agreement, at: Ms = clock.now()): void {
@@ -152,7 +159,7 @@ async function onDecide(
   const luck = roll.next();
   const sold = isOrder(agreement, duty);
   const sure = sold ? 1 : reliability(actor) + (duty.cureBy ? 0.1 : 0) + Math.min(round, 2) * 0.03;
-  const window = Math.min(Math.max(0, dueAt - at), sold ? 10 * MINUTE : soon(duty) ? 30 * MINUTE : Infinity);
+  const window = Math.min(Math.max(0, dueAt - at), soon(duty) ? 2 * MINUTE : sold ? 10 * MINUTE : Infinity);
   if (luck < sure && !theirDefault(agreement).length)
     return planDo(id, obligationId, at + window * roll.float(0.15, 0.95));
 

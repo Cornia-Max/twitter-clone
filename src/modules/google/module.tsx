@@ -1,16 +1,21 @@
 import { lazy } from 'react';
 import { HOUR, MINUTE } from '@/kernel/clock';
+import { provide } from '@/kernel/services';
 import { startAccounts } from './account/engine';
 import { startSignIn } from './account/sign-in-with-google';
 import { emptyOldMail, startActions } from './engine/actions';
+import { startHelping } from './engine/helper';
 import { startFilling } from './engine/autofill';
 import { startMailings } from './engine/alerts';
 import { startSending } from './engine/compose';
 import { startCorrespondence } from './engine/correspondence';
+import { startMailHands } from './engine/hands';
 import { startDesk } from './engine/desk';
-import { inboundTick, startInbound } from './engine/inbound';
 import { startReceiving } from './engine/receive';
+import { spamTick } from './engine/spam';
+import { allowance } from './engine/storage';
 import { startWorkspaces } from './engine/workspace';
+import { useCurrentStorage } from './ui/storage';
 import type { ModuleDef } from '@/contracts/module';
 
 const Gmail = lazy(() => import('./ui/gmail'));
@@ -60,28 +65,39 @@ const definition: ModuleDef = {
       appId: 'google'
     },
     {
+      hosts: ['one.google.com'],
+      title: 'Google One',
+      brand: 'google',
+      component: Account,
+      appId: 'google'
+    },
+    {
       hosts: ['workspace.google.com', 'admin.google.com'],
       title: 'Google Workspace',
       brand: 'google',
       component: Workspace
     }
   ],
-  start: () => [
-    ...startAccounts(),
-    startReceiving(),
-    ...startActions(),
-    ...startSending(),
-    ...startCorrespondence(),
-    ...startFilling(),
-    ...startInbound(),
-    ...startMailings(),
-    startWorkspaces(),
-    ...startDesk(),
-    startSignIn()
-  ],
+  start: () => {
+    provide('googleStorage', { now: () => allowance(), use: useCurrentStorage });
+    return [
+      ...startAccounts(),
+      startReceiving(),
+      ...startActions(),
+      ...startSending(),
+      ...startCorrespondence(),
+      ...startMailHands(),
+      ...startFilling(),
+      startHelping(),
+      ...startMailings(),
+      startWorkspaces(),
+      ...startDesk(),
+      startSignIn()
+    ];
+  },
   ticks: [
     { everyMs: HOUR, run: emptyOldMail },
-    { everyMs: 30 * MINUTE, run: (now) => void inboundTick(now) }
+    { everyMs: 30 * MINUTE, run: (now) => void spamTick(now) }
   ]
 };
 

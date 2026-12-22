@@ -1,6 +1,7 @@
 import { Fatal, options } from '../host/proc';
 import { toBytes } from '../host/streams';
 import { packedWith, unpackWith } from './packers';
+import { visitsTo } from './openssh/logins';
 import { stamp } from './util';
 import type { Proc, Program } from '../host/proc';
 
@@ -185,8 +186,16 @@ export const unattendedUpgrade: Program = (p) => {
 
 export const last: Program = (p) => {
   const user = p.user === 'root' ? p.host.user : p.user;
+  const others = visitsTo(p.host)
+    .reverse()
+    .map(({ user: who, from, at, seenAt, open }, i) => {
+      const minutes = Math.max(1, Math.round((seenAt - at) / 60_000));
+      const long = `(${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')})`;
+      return `${who.padEnd(8)} ${`pts/${5 + (i % 4)}`.padEnd(12)} ${from.padEnd(16)} ${stamp(p.host, '%a %b %e %H:%M', at)}   ${open ? 'still logged in' : `- ${stamp(p.host, '%H:%M', at + minutes * 60_000)}  ${long}`}\n`;
+    })
+    .join('');
   p.line(
-    `${user.padEnd(8)} pts/0        10.0.0.1         ${stamp(p.host, '%a %b %e %H:%M')}   still logged in\nreboot   system boot  ${p.host.kernel.slice(0, 16).padEnd(16)} ${stamp(p.host, '%a %b %e %H:%M', p.host.bootedAt)}   still running\n\nwtmp begins ${stamp(p.host, '%a %b %e %H:%M:%S %Y', p.host.bootedAt)}`
+    `${user.padEnd(8)} pts/0        10.0.0.1         ${stamp(p.host, '%a %b %e %H:%M')}   still logged in\n${others}reboot   system boot  ${p.host.kernel.slice(0, 16).padEnd(16)} ${stamp(p.host, '%a %b %e %H:%M', p.host.bootedAt)}   still running\n\nwtmp begins ${stamp(p.host, '%a %b %e %H:%M:%S %Y', p.host.bootedAt)}`
   );
 };
 export const logname: Program = (p) => p.line(p.host.user);

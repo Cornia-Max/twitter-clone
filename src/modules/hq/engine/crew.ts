@@ -314,7 +314,7 @@ export function changeJob(actorId: Id, input: { title: string; salaryCents: Cent
     rememberActor({ ...actor, headline: `${title} at ${firm.name}`, occupation: `${title} at ${firm.name}` });
   if (raise)
     affect(firm.id, {
-      on: 'spend',
+      on: 'payroll',
       by: Math.round((raise * 1.2) / 12),
       rampDays: 0,
       why: `${nameOf(actorId)}: ${usd(input.salaryCents)} a year`

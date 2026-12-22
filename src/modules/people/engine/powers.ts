@@ -33,6 +33,7 @@ import {
   posts
 } from './state';
 import { recruiterPowers } from './recruiters';
+import { salePowers } from './sale';
 import { receive } from './threads';
 import { clarify, workOf } from './tasks';
 import { parseDay } from './worktime';
@@ -324,8 +325,8 @@ function investorPowers(actor: Actor): Power[] {
     amount && amount * 100 >= investor.minCents * 0.5 && amount * 100 <= investor.maxCents * 1.2
       ? true
       : `${investor.firm} writes checks from ${range}`;
-  const list: Power[] = [];
-  if (investor.status !== 'passed')
+  const list: Power[] = salePowers(actor);
+  if (investor.status !== 'passed' && investor.status !== 'invested')
     list.push({
       id: 'pass_on_investment',
       weight: 0.3,

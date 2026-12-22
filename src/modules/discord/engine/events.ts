@@ -19,6 +19,8 @@ declare module '@/kernel/scheduler' {
     'discord.friend': { accountId: UserId; userId: UserId };
     'discord.call': { channelId: Id };
     'discord.review': { serverId: Id };
+    /** A look at what is brewing in a community of the player. */
+    'discord.afoot': { serverId: Id };
     'discord.onboard': { employeeId: Id };
     'discord.lapse': { subscriptionId: Id };
     'discord.poll': { channelId: Id; messageId: Id };

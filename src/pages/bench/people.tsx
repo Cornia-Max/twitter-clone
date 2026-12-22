@@ -1,8 +1,12 @@
 import { newId } from '@/kernel/ids';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { Bench } from '@/os/bench';
+import agency from '@/modules/agency/module';
+import code from '@/modules/code/module';
 import deals from '@/modules/deals/module';
+import discord from '@/modules/discord/module';
 import google from '@/modules/google/module';
+import outside from '@/modules/outside/module';
 import people from '@/modules/people/module';
 import { introduce } from '@/modules/people/engine/folk';
 import { postJob } from '@/modules/people/engine/jobs';
@@ -30,7 +34,7 @@ import { secrets } from '@/world/settings';
 import type { Id } from '@/contracts/common';
 import type { Candidate, Post, Resume, Stage } from '@/modules/people/engine/types';
 
-const modules = [people, deals, google];
+const modules = [google, discord, code, people, deals, outside, agency];
 
 /** The cast of this bench, written by hand: the mock of Claude has no imagination. */
 const CAST: [name: string, picture: 'man' | 'woman', age: number, place: string, headline: string][] = [
@@ -127,7 +131,7 @@ const APPLICANTS: [
     'Sofia Petrova',
     'woman',
     'Boston, MA',
-    'Applied Scientist at Kestrel Audio',
+    'Applied Scientist at Larkfield Audio',
     5,
     198_000,
     'applied',

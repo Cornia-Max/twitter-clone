@@ -77,21 +77,38 @@ export function Orb({
   );
 }
 
-const FRAMEWORK: Record<string, { text: string; className: string }> = {
-  'Next.js': { text: 'N', className: 'bg-black text-white dark:shadow-[0_0_0_1px_#444]' },
-  Vite: { text: 'V', className: 'bg-linear-to-br from-[#41d1ff] to-[#bd34fe] text-white' },
-  Other: { text: '', className: 'bg-(--fill) text-(--soft)' }
+/** The marks of the frameworks, from simple-icons (CC0). */
+const FRAMEWORK: Record<string, { path: string; scale: number; className: string }> = {
+  'Next.js': {
+    path: 'M18.665 21.978C16.758 23.255 14.465 24 12 24 5.377 24 0 18.623 0 12S5.377 0 12 0s12 5.377 12 12c0 3.583-1.574 6.801-4.067 9.001L9.219 7.2H7.2v9.596h1.615V9.251l9.85 12.727Zm-3.332-8.533 1.6 2.061V7.2h-1.6v6.245Z',
+    scale: 1,
+    className: 'text-black dark:bg-black dark:text-white'
+  },
+  Vite: {
+    path: 'M13.056 23.238a.57.57 0 0 1-1.02-.355v-5.202c0-.63-.512-1.143-1.144-1.143H5.148a.57.57 0 0 1-.464-.903l3.777-5.29c.54-.753 0-1.804-.93-1.804H.57a.574.574 0 0 1-.543-.746.6.6 0 0 1 .08-.157L5.008.78a.57.57 0 0 1 .467-.24h14.589a.57.57 0 0 1 .466.903l-3.778 5.29c-.54.755 0 1.806.93 1.806h5.745c.238 0 .424.138.513.322a.56.56 0 0 1-.063.603z',
+    scale: 0.6,
+    className: 'bg-(--fill) text-[#9135ff]'
+  }
 };
 
 export function FrameworkIcon({ name, size = 20 }: { name: string; size?: number }): React.JSX.Element {
-  const look = FRAMEWORK[name] ?? FRAMEWORK.Other;
+  const look = FRAMEWORK[name];
   return (
     <span
       aria-hidden
-      className={cn('grid shrink-0 place-items-center rounded-full font-semibold', look.className)}
-      style={{ width: size, height: size, fontSize: size * 0.52 }}
+      className={cn(
+        'grid shrink-0 place-items-center rounded-full',
+        look?.className ?? 'bg-(--fill) text-(--soft)'
+      )}
+      style={{ width: size, height: size }}
     >
-      {look.text || <Triangle size={size * 0.5} />}
+      {look ? (
+        <svg viewBox='0 0 24 24' width={size * look.scale} height={size * look.scale} fill='currentColor'>
+          <path d={look.path} />
+        </svg>
+      ) : (
+        <Triangle size={size * 0.5} />
+      )}
     </span>
   );
 }

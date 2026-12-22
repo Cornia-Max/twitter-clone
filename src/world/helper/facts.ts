@@ -1,0 +1,246 @@
+import { oneLine, quoted } from '@/brain/quote';
+import { clock, DAY } from '@/kernel/clock';
+import { getActor } from '@/world/actors';
+import { fileOf } from '@/world/account-desk/files';
+import { agreementsWith } from '@/world/agreements';
+import { inHomeTime } from '@/world/brief';
+import { mail, sms } from '@/world/comms';
+import { overlap, readJournal } from '@/world/journal';
+import { money, usd } from '@/world/money';
+import { companyFor, factsOf } from '@/world/papers/facts';
+import { KINDS } from '@/world/papers/kinds';
+import { lineOf } from '@/world/papers/make';
+import { playerName } from '@/world/player';
+import { getBrand } from '@/ui/brands';
+import { isOurs } from './state';
+import type { Agreement } from '@/contracts/agreements';
+import type { Ms } from '@/contracts/common';
+import type { Talk } from './types';
+
+/** What the player knows, as blocks for a prompt. Never what only the other side knows: no opinion of theirs, no plan. */
+
+const day = (at: Ms): string => inHomeTime(at, { month: 'short', day: 'numeric', year: 'numeric' });
+const when = (at: Ms): string =>
+  inHomeTime(at, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+/** How much of a long conversation is read: the beginning says what it is about, the end what is open. */
+const LINES = 14;
+const LONG = 2600;
+
+const cut = (text: string, max: number): string =>
+  text.length <= max ? text : `${text.slice(0, max * 0.7)}\n[...]\n${text.slice(-max * 0.3)}`;
+
+export function conversation({ lines, with: other }: Talk): string {
+  if (!lines.length)
+    return '<conversation>\nNothing was said yet. This is the first message.\n</conversation>';
+  const shown = lines.length > LINES ? [lines[0], ...lines.slice(1 - LINES)] : lines;
+  const text = shown.map((line, i) => {
+    const newest = i >= shown.length - 3;
+    const who = line.mine ? `${playerName()} (you)` : (line.name ?? other);
+    const files = line.files?.length ? `\n[with the files: ${line.files.join(', ')}]` : '';
+    return `[${when(line.at)}] ${oneLine(who)}: ${quoted(cut(line.text, newest ? LONG * 2 : LONG / 2) + files)}`;
+  });
+  if (lines.length > LINES) text.splice(1, 0, `[${lines.length - LINES} more messages in between]`);
+  return `<conversation>\n${text.join('\n')}\n</conversation>`;
+}
+
+const duty = (o: Agreement['obligations'][number], who: string): string =>
+  `${o.by === 'player' ? 'you' : who} ${o.status === 'met' ? 'did' : 'must'}: ${o.text}${o.dueAt && o.status !== 'met' ? ` (by ${day(o.dueAt)})` : ''}${o.status === 'missed' ? ' (missed)' : ''}`;
+
+function contracts({ actorId }: Talk): string[] {
+  if (!actorId) return [];
+  return agreementsWith(actorId)
+    .filter(
+      ({ status, offeredAt }) => ['offered', 'signed'].includes(status) || clock.now() - offeredAt < 90 * DAY
+    )
+    .slice(-4)
+    .map((a) =>
+      oneLine(
+        [
+          `Contract "${a.title}" (${a.kind}), ${a.status === 'offered' ? 'waits for a signature' : a.status}`,
+          a.valueCents && `worth ${usd(a.valueCents)}`,
+          a.penaltyCents && `damages if you break it ${usd(a.penaltyCents)}`,
+          a.endsAt && `runs until ${day(a.endsAt)}`,
+          a.confidential && 'confidential',
+          ...a.obligations.slice(0, 8).map((o) => duty(o, a.counterpartyName)),
+          a.claim && `they demand ${usd(a.claim.amountCents)}: ${a.claim.reason}`,
+          a.owed && `they owe you ${usd(a.owed.amountCents)}`
+        ]
+          .filter(Boolean)
+          .join('; ')
+      )
+    );
+}
+
+/** What the other side's own customer page shows the player. */
+function record({ actorId }: Talk): string[] {
+  const file = actorId ? fileOf(actorId) : undefined;
+  if (!file) return [];
+  const list = (label: string, all: string[]): string | false =>
+    all.length > 0 && `${label}: ${all.join('; ')}`;
+  return [
+    `Your customer record with them (${file.number}): ${file.subject}, ${file.status}${file.reason ? `, ${file.reason}` : ''}`,
+    list(
+      'They want',
+      file.requirements.map(({ text, state, why }) => `${text} (${state}${why ? `, ${why}` : ''})`)
+    ),
+    list(
+      'Your terms',
+      file.terms.map(({ label, value }) => `${label}: ${value}`)
+    ),
+    list(
+      'Invoices',
+      file.invoices
+        .filter(({ status }) => status === 'open' || status === 'paid')
+        .slice(-4)
+        .map((i) => `${i.number} ${usd(i.amountCents)} for ${i.text}, ${i.status}, due ${day(i.dueAt)}`)
+    ),
+    list(
+      'They keep for you',
+      file.bookings.filter((b) => b.status !== 'cancelled').map((b) => b.what)
+    ),
+    list(
+      'They promised',
+      file.promises.filter((p) => p.status === 'open').map((p) => `${p.text} by ${day(p.dueAt)}`)
+    )
+  ].flatMap((line) => (line ? [oneLine(line)] : []));
+}
+
+/** What happened with them, and what else in the player's life touches this. */
+function past(talk: Talk, said: string): string[] {
+  const all = readJournal({ limit: 600 }).entries;
+  const now = clock.now();
+  const scored = all.map((entry) => ({
+    entry,
+    score:
+      (talk.actorId && entry.who.includes(talk.actorId) ? 1 : 0) +
+      overlap(entry.text, said) * 1.5 +
+      entry.weight * 0.5 -
+      Math.min(1, (now - entry.at) / (120 * DAY)) * 0.4
+  }));
+  const began = talk.lines[0]?.at ?? now;
+  return scored
+    .filter(
+      ({ entry, score }) =>
+        score > 0.55 &&
+        // What stands in the conversation itself is read there.
+        !(talk.actorId && entry.who.includes(talk.actorId) && entry.at >= began - 60_000)
+    )
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 10)
+    .sort((a, b) => a.entry.at - b.entry.at)
+    .map(({ entry }) => oneLine(`${day(entry.at)}: ${entry.text}`));
+}
+
+export const saidIn = ({ subject = '', lines }: Talk): string =>
+  [subject, ...lines.map(({ text }) => text)].join('\n');
+
+/** Whoever pays or proves something does it with a card or a paper, never with a number in a chat. */
+const PRIVATE = /^(For payments to the company|Bank of the company|Money of the owner|Owners|Income so far)$/;
+
+function self(talk: Talk): string[] {
+  const company = companyFor(saidIn(talk));
+  if (!company) return [`${playerName()}. They have no company.`];
+  return [
+    `${playerName()}, for the company ${company.legalName}:`,
+    ...factsOf(company)
+      .filter(({ label }) => !PRIVATE.test(label))
+      .map(({ label, value }) => oneLine(`${label}: ${value}`))
+  ];
+}
+
+/** Everything one could say to the other side. No balances: those only an adviser gets to see. */
+export function knowledge(talk: Talk): string {
+  const actor = talk.actorId ? getActor(talk.actorId) : undefined;
+  const block = (name: string, lines: string[]): string | false =>
+    lines.length > 0 && `<${name}>\n${lines.join('\n')}\n</${name}>`;
+  return [
+    `Now: ${inHomeTime(clock.now(), { dateStyle: 'full', timeStyle: 'short' })}.`,
+    block('me', self(talk)),
+    block('other_side', [
+      oneLine(
+        [
+          talk.with,
+          talk.address,
+          actor && (actor.occupation ?? actor.headline ?? actor.bio),
+          actor && actor.reach > 5000 && `followed by ${actor.reach.toLocaleString('en-US')} people`
+        ]
+          .filter(Boolean)
+          .join(', ')
+      ),
+      ...record(talk)
+    ]),
+    block('contracts_with_them', contracts(talk)),
+    block('what_happened_before', past(talk, saidIn(talk))),
+    talk.facts && `<also_true>\n${talk.facts}\n</also_true>`
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** Papers that can really go along with an answer. */
+export function cabinet(talk: Talk): string {
+  const company = talk.papers ? companyFor(saidIn(talk)) : undefined;
+  if (!company) return '<papers>\nNothing can be attached here.\n</papers>';
+  const lines = KINDS.flatMap((kind) => {
+    const { title, state, asks } = lineOf(company, kind);
+    // What costs money or needs an answer first is ordered on the card in the mail, not by a sentence.
+    if (!['ready', 'make'].includes(state) || asks.length > 0) return [];
+    return [`${kind.id}: ${title}`];
+  });
+  return `<papers>\n${lines.join('\n') || 'none'}\n</papers>`;
+}
+
+/** Cash, cards and debts, for advice alone. */
+export function purse(): string {
+  const { accounts } = money.get();
+  const lines = Object.values(accounts)
+    .filter(({ status }) => status !== 'closed')
+    .map((a) =>
+      oneLine(
+        `${getBrand(a.institution)?.name ?? a.institution} ${a.kind} (${a.owner}, ${a.holder}): ${usd(a.balanceCents)}`
+      )
+    );
+  return `<money>\n${lines.join('\n') || 'no account'}\n</money>`;
+}
+
+/* ------------------------------------------------- how they write ------------------------------------------------ */
+
+const strip = (text: string): string =>
+  text
+    .split(/\n(?:On .{8,120}wrote:|-{5,}|>)/)[0]
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** The player's own words, newest first: what they typed themselves, not what was written for them. */
+export function ownWords(talk?: Talk): string[] {
+  const here = (talk?.lines ?? [])
+    .filter(({ mine }) => mine)
+    .map(({ text, at }) => ({ text, at: at + 30 * DAY }));
+  const mails = mail
+    .get()
+    .items.filter(({ provenance, folder }) => provenance === 'player' && folder === 'sent')
+    .slice(0, 40)
+    .map(({ text, at }) => ({ text, at }));
+  const texts = sms
+    .get()
+    .messages.filter(({ direction }) => direction === 'out')
+    .slice(-30)
+    .map(({ body, at }) => ({ text: body, at }));
+  const seen = new Set<string>();
+  return [...here, ...mails, ...texts]
+    .sort((a, b) => b.at - a.at)
+    .map(({ text }) => strip(text))
+    .filter((text) => text.length > 3 && !isOurs(text) && !seen.has(text) && !!seen.add(text))
+    .slice(0, 9)
+    .map((text) => (text.length > 220 ? `${text.slice(0, 220)}...` : text));
+}
+
+export function manner(talk: Talk | undefined, raw: boolean): string {
+  const words = ownWords(talk);
+  return `<how_i_write>\n${
+    words.length
+      ? words.map((text) => `- ${oneLine(text)}`).join('\n')
+      : 'Nothing is known yet: short, direct, plain words.'
+  }\n${raw ? 'Keep their spelling, lower case and slips.' : 'Keep their directness and length, but with clean spelling and punctuation.'}\n</how_i_write>`;
+}

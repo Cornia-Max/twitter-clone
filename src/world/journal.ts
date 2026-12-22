@@ -161,6 +161,10 @@ export function overlap(a: string, b: string): number {
   return shared / Math.min(x.size, y.size);
 }
 
+/** Whether something public has got to somebody who had no part in it. Set by ./buzz: not everybody hears everything. */
+let gotAround: (actorId: Id, entry: JournalEntry, now: Ms) => boolean = () => true;
+export const setGotAround = (ask: typeof gotAround): void => void (gotAround = ask);
+
 /**
  * What somebody can remember, as dated lines for a prompt, oldest first. With `actorId`: what they were part of plus what
  * is public. Without: only what is public. `everything` ignores secrecy (the player's own assistant, staff with access).
@@ -186,10 +190,24 @@ export function recall(
     return (weight + (involved ? 0.6 : 0)) * fade + Math.min(hits, 4) * 0.25;
   };
   const { entries, chapters } = journal.get();
+  const isNamed = (item: { text: string }, words: Set<string>): boolean => {
+    let hits = 0;
+    for (const word of termsIn(item)) if (words.has(word) && ++hits >= 2) return true;
+    return false;
+  };
 
   const recent = entries.flatMap((entry) => {
     const involved = actorId !== undefined && entry.who.includes(actorId);
     if (entry.at < since || entry.at > now || !(everything || entry.public || involved)) return [];
+    // What the conversation is about they have in front of them, or look up.
+    if (
+      !everything &&
+      !involved &&
+      actorId !== undefined &&
+      !isNamed(entry, wanted) &&
+      !gotAround(actorId, entry, now)
+    )
+      return [];
     const day = inHomeTime(entry.at, {
       month: 'short',
       day: 'numeric',

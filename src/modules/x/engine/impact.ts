@@ -106,11 +106,11 @@ export function impactOf(input: {
   };
 }
 
-/** How many people may answer. Nobody, usually, when nobody knows you. */
+/** How many people may answer in the first hours. When nobody knows you, two or three who happened to see it. */
 export function roomForReplies(standing: Standing, luck: number, stage?: Stage): number {
   const known = Math.log10(standing.followers + 1) * 1.5 + standing.buzz * 4;
   const seen = stage ? Math.log10(stage.parentViews + 1) * 0.35 : 0;
-  return clamp(Math.round((1.4 + known + seen) * Math.min(3, luck ** 0.45)), 1, 14);
+  return clamp(Math.round((2.6 + known * 1.4 + seen) * Math.min(3, luck ** 0.45)), 2, 16);
 }
 
 /** Before anybody judged it (or when Claude is away) a post is merely shown to a few people. */

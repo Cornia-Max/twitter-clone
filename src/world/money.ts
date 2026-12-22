@@ -48,7 +48,8 @@ export const money = createSlice(
 );
 
 export const usd = (cents: Cents, options: { compact?: boolean; sign?: boolean } = {}): string => {
-  const value = cents / 100;
+  // Without it nothing taken away is printed as -$0.00.
+  const value = cents / 100 + 0;
   const text =
     options.compact && Math.abs(value) >= 10_000
       ? new Intl.NumberFormat('en-US', {
@@ -144,7 +145,13 @@ export function issueCard(input: {
     monthlyLimitCents: input.monthlyLimitCents,
     createdAt: clock.now()
   };
-  money.set((s) => void (s.cards[id] = card));
+  money.set((s) => {
+    const account = s.accounts[input.accountId];
+    const first = !Object.values(s.cards).some((c) => c.accountId === input.accountId && !c.frozen);
+    // A credit card account goes by the number on its card.
+    if (account?.kind === 'credit' && first) account.number = pan;
+    s.cards[id] = card;
+  });
   return card;
 }
 

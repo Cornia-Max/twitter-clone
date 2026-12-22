@@ -26,8 +26,7 @@ const verdict = { clarity: 0.9, trust: 0.9, design: 0.8, usefulness: 0.8, desire
 const available = vi.hoisted(() => ({ brain: true }));
 const filled = vi.hoisted(() => vi.fn(() => Promise.resolve<string | null>(null)));
 vi.mock('./probe', () => ({
-  inspect: () => Promise.resolve(facts),
-  siteUrl: ({ defaultHost }: { defaultHost: string }) => `https://${defaultHost}/`,
+  inspect: () => Promise.resolve({ facts }),
   fillInForm: filled
 }));
 vi.mock('./judge', () => ({
@@ -38,12 +37,22 @@ vi.mock('./judge', () => ({
       at: 0,
       fairPriceCents: 2000,
       monthlySearches: 1000,
-      summary: '',
-      enquiries: []
-    }),
-  complaint: vi.fn()
+      summary: ''
+    })
 }));
-vi.mock('@/brain', () => ({ brainAvailable: () => available.brain, BrainError: class extends Error {} }));
+const letter = vi.hoisted(() => vi.fn());
+vi.mock('@/brain', () => ({
+  brainAvailable: () => available.brain,
+  BrainError: class extends Error {},
+  brain: { json: letter }
+}));
+const mailed = vi.hoisted(() => vi.fn());
+vi.mock('@/world/comms', async (original) => ({
+  ...(await original<object>()),
+  playerEmail: () => ({ name: 'Alex', email: 'alex@gmail.com' }),
+  deliverEmail: mailed
+}));
+vi.mock('@/world/casting', () => ({ castPeople: () => Promise.resolve() }));
 
 const collect = vi.fn((_: Parameters<BillingService['collect']>[0]) => true);
 let ready = true;
@@ -59,6 +68,9 @@ provide('billing', {
     }
   ],
   paymentLinks: () => [],
+  checkout: () => null,
+  pay: () => ({ ok: false, amountCents: 0 }),
+  cardOf: () => '',
   collect
 } satisfies BillingService);
 
@@ -103,7 +115,7 @@ async function pass(ms: number): Promise<void> {
   clock.advance(ms);
   settleTraffic(clock.now());
   runDueTasks(clock.now());
-  await vi.waitFor(() => undefined);
+  await new Promise((done) => setTimeout(done, 5));
 }
 const totals = (): ReturnType<typeof siteTotals> => siteTotals('p1', { from: 0, to: clock.now() + 1 });
 
@@ -111,17 +123,17 @@ it('gives a new site next to nobody', async () => {
   await pass(HOUR);
   await pass(7 * DAY);
   expect(totals().visitors).toBeLessThan(15);
-  expect(totals().purchases).toBe(0);
+  expect(collect).not.toHaveBeenCalled();
 });
 
-it('turns a wave into signups, real form submissions, sales and renewals', async () => {
+it('turns a wave into signups, real form submissions and people at the till', async () => {
   const signups = vi.fn();
   const stop = bus.on('site.signups', signups);
   await pass(HOUR);
   sendVisitors(`https://${HOST}/`, { source: 'news.ycombinator.com', visitors: 8000, overMs: DAY });
   await pass(3 * DAY);
   await pass(HOUR);
-  const { visitors, referrers, signups: count = 0, purchases = 0, revenueCents } = totals();
+  const { visitors, referrers, signups: count = 0 } = totals();
   expect(visitors).toBeGreaterThan(7500);
   expect(referrers['news.ycombinator.com']).toBeGreaterThan(0.98 * visitors);
   expect(count).toBeGreaterThan(100);
@@ -129,19 +141,30 @@ it('turns a wave into signups, real form submissions, sales and renewals', async
     count
   );
   expect(filled).toHaveBeenCalled();
-  expect(purchases).toBeGreaterThan(20);
-  expect(revenueCents).toBe(purchases * 1500);
-  expect(collect.mock.calls.reduce((sum, [sale]) => sum + sale.payments, 0)).toBe(purchases);
-
-  collect.mockClear();
-  await pass(31 * DAY);
-  const renewed = collect.mock.calls
-    .filter(([{ at }]) => at > 0)
-    .reduce((sum, [sale]) => sum + sale.payments, 0);
-  expect(renewed).toBeGreaterThan(purchases * 0.7);
-  expect(renewed).toBeLessThan(purchases * 1.3);
+  const buyers = collect.mock.calls.reduce((sum, [sale]) => sum + sale.payments, 0);
+  expect(buyers).toBeGreaterThan(20);
+  expect(collect.mock.calls.every(([sale]) => sale.amountCents === sale.payments * 1500)).toBe(true);
   expect(new Set(collect.mock.calls.map(([{ ref }]) => ref)).size).toBe(collect.mock.calls.length);
   stop();
+});
+
+it('counts a flood as machines, and turns it away once something stands in front', async () => {
+  const shield = { rateLimit: false };
+  provide('security', { shieldOf: () => shield } as never);
+  await pass(HOUR);
+  const people = totals().visitors;
+  sendVisitors(HOST, { source: 'direct', visitors: 1_000_000, overMs: 6 * HOUR, bots: true });
+  await pass(2 * HOUR);
+  const { visitors, bots = 0, denied = 0 } = totals();
+  expect(visitors).toBeLessThan(people + 10);
+  expect(bots).toBeGreaterThan(20_000);
+  expect(denied).toBeGreaterThan(5 * bots);
+  shield.rateLimit = true;
+  await pass(2 * HOUR);
+  expect(totals().bots).toBe(bots);
+  bus.emit('security.incident', { incident: { kind: 'flood', target: HOST } as never, event: 'ended' });
+  expect(traffic.get().byProject.p1.bursts.some((burst) => burst.bots)).toBe(false);
+  shield.rateLimit = false;
 });
 
 it('sells nothing without a payment account, and converts nobody before the page was judged', async () => {
@@ -150,7 +173,8 @@ it('sells nothing without a payment account, and converts nobody before the page
   await pass(HOUR);
   sendVisitors(HOST, { source: 't.co', visitors: 3000, overMs: DAY });
   await pass(3 * DAY);
-  expect(totals()).toMatchObject({ signups: 0, purchases: 0 });
+  expect(totals().signups).toBe(0);
+  expect(collect).not.toHaveBeenCalled();
   expect(totals().visitors).toBeGreaterThan(2000);
 });
 
@@ -173,4 +197,26 @@ it('stops converting once a visitor found the form broken', async () => {
   sendVisitors(HOST, { source: 't.co', visitors: 3000, overMs: HOUR });
   await pass(DAY);
   expect(totals().signups).toBe(before);
+});
+
+it('lets a few visitors write to the address on the page, from what brought them, and some keep silent', async () => {
+  facts.emails = ['alex@gmail.com'];
+  facts.errors = ['ReferenceError: total is not defined'];
+  let asked = 0;
+  letter.mockImplementation(() =>
+    Promise.resolve({ writes: asked++ % 2 === 0, subject: 'your page', text: `Letter ${asked}` })
+  );
+  await pass(HOUR);
+  sendVisitors(HOST, {
+    source: 'reddit.com',
+    visitors: 4000,
+    overMs: DAY,
+    why: 'A thread about small tools.'
+  });
+  for (let i = 0; i < 12; i++) await pass(4 * HOUR);
+  const { letters = [] } = traffic.get().byProject.p1;
+  expect(asked).toBeGreaterThan(1);
+  expect(mailed).toHaveBeenCalledTimes(Math.ceil(asked / 2));
+  expect(letters.length).toBe(Math.min(12, Math.ceil(asked / 2)));
+  expect((letter.mock.calls[0] as [{ prompt: string }])[0].prompt).toContain('A thread about small tools.');
 });

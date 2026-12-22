@@ -16,6 +16,7 @@ import {
   Plus,
   Search,
   Settings,
+  Shield,
   Sun,
   Logs
 } from 'lucide-react';
@@ -57,6 +58,7 @@ const useItems = (project?: HostingProject): Item[] => {
       { id: 'deployments', label: 'Deployments', icon: <Box size={16} />, to: page(project, 'deployments') },
       { id: 'logs', label: 'Logs', icon: <Logs size={16} />, to: page(project, 'logs') },
       { id: 'analytics', label: 'Analytics', icon: <ChartLine size={16} />, to: page(project, 'analytics') },
+      { id: 'firewall', label: 'Firewall', icon: <Shield size={16} />, to: page(project, 'firewall') },
       { id: 'domains', label: 'Domains', icon: <Globe size={16} />, to: page(project, 'domains') },
       { id: 'settings', label: 'Settings', icon: <Settings size={16} />, to: page(project, 'settings') }
     ];
@@ -384,7 +386,7 @@ export function Shell({
             ) : (
               <span className='truncate px-1.5 font-medium'>{title}</span>
             )}
-            <div className='ml-auto flex min-w-0 items-center gap-2'>{crumbs}</div>
+            <div className='ml-auto flex min-w-0 items-center gap-2 @4xl:mr-4'>{crumbs}</div>
             {!asking && <AgentButton place='header' project={project} />}
           </div>
           {tabs && <div className='px-3 pb-2 @4xl:px-4'>{tabs}</div>}

@@ -247,12 +247,6 @@ function deepseek(): void {
       },
       figures: [
         {
-          label: 'Customers',
-          value: '96,000,000 monthly users',
-          basis: 'Bench data. From rankings of app stores and web traffic.',
-          kind: 'estimate'
-        },
-        {
           label: 'Revenue per month',
           value: '$18.4M',
           basis: 'Bench data. Published prices times assumed paid use.',
@@ -290,7 +284,8 @@ function deepseek(): void {
         fixedCents: 3_500_000_00,
         cashCents: 61_000_000_00,
         reputation: 0.66,
-        mood: 0.55
+        mood: 0.55,
+        flat: true
       },
       departments: [
         { name: 'Engineering', count: 82 },
@@ -379,7 +374,7 @@ function deepseek(): void {
     ids.push(p.id);
   });
   for (const [on, by, day, why] of [
-    ['customers', 0.05, 30, 'Bigger type in the phone app'],
+    ['reputation', 0.05, 30, 'Bigger type in the phone app'],
     ['mood', -0.04, 24, 'No answer yet to the question about guarantees'],
     ['reputation', -0.03, 6, 'Slow answers in Europe']
   ] as const)

@@ -182,8 +182,6 @@ export const law = createSlice(
     complaints: [] as Complaint[],
     /** Journal entries, contracts and bills somebody already acted on: the same thing is not sued over twice. */
     used: {} as Record<string, Id>,
-    /** What the player published, newest first: courts can order posts to be taken down. */
-    posts: [] as { id: Id; text: string }[],
     /** The city whose lawyers are known: 'Kingston:JM'. */
     marketOf: null as string | null,
     /** The player's PACER account: charges by quarter, as the real one counts them. */

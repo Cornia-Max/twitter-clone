@@ -22,12 +22,16 @@ export const GRACE = 30 * DAY;
 export const REDEMPTION = 30 * DAY;
 const PENDING_DELETE = 5 * DAY;
 
+/** The moment the registry deletes a name nobody renewed: from then on it is free for whoever is first. */
+export const releaseTime = ({ expiresAt }: DomainRecord): Ms =>
+  expiresAt + GRACE + REDEMPTION + PENDING_DELETE;
+
 export function stageAt(domain: DomainRecord, at: Ms): DomainStage {
   if (domain.releasedAt !== undefined && at >= domain.releasedAt) return 'released';
   const over = at - domain.expiresAt;
   if (over < 0) return 'active';
   if (over < GRACE) return 'expired';
-  return over < GRACE + REDEMPTION + PENDING_DELETE ? 'redemption' : 'released';
+  return at < releaseTime(domain) ? 'redemption' : 'released';
 }
 
 /** '@', 'www', 'www.example.com.' or '' to a bare host inside the zone. */

@@ -2,12 +2,19 @@ import { useState } from 'react';
 import { Download, FileText } from 'lucide-react';
 import { isInstalled, openApp, toast } from '@/os/api';
 import { usd } from '@/world/money';
+import { saveTaxForm, taxForms } from '@/world/tax-forms';
 import { saveDocument, statementPdf, statementTxns } from '../../engine/documents';
 import { longDate, midDate, slashDate } from '../../engine/notice';
 import { bank } from '../../engine/state';
 import { useMoney } from '../kit/hooks';
 import { Button, Choice, Empty, Facts, Heading, Row, Screen, title, useNav } from './kit';
 import { TxnRow } from './txn-list';
+
+const saved = (path: string): void =>
+  toast(
+    `Saved as ${path.split('/').at(-1)} in Downloads`,
+    isInstalled('files') ? { label: 'Open', run: () => openApp('files', path) } : undefined
+  );
 
 export function Statements(): React.JSX.Element {
   const { navigate, path } = useNav();
@@ -16,8 +23,11 @@ export function Statements(): React.JSX.Element {
   );
   const statements = bank.use((s) => s.statements);
   const [account, setAccount] = useState(
-    new URLSearchParams(path.split('?')[1]).get('account') ?? accounts[0]?.id
+    new URLSearchParams(path.split('?')[1]).get('account') ??
+      (accounts.find((a) => a.status !== 'closed') ?? accounts[0])?.id
   );
+  useMoney((s) => s.txns.length);
+  const forms = taxForms('chase');
   const list = statements.filter((s) => s.accountId === account).sort((a, b) => b.to - a.to);
   return (
     <Screen title='Statements & documents'>
@@ -49,6 +59,17 @@ export function Statements(): React.JSX.Element {
             </div>
           );
         })}
+        {forms.length > 0 && <Heading>Tax documents</Heading>}
+        {forms.map((form) => (
+          <Row
+            key={form.id}
+            icon={<FileText strokeWidth={1.4} />}
+            detail={form.title}
+            onClick={() => void saveTaxForm(form).then(saved)}
+          >
+            {form.year} Form {form.form}
+          </Row>
+        ))}
         {!list.length && (
           <Empty title='No statements yet'>The first one is made at the end of the first full month.</Empty>
         )}
@@ -74,10 +95,7 @@ export function StatementScreen({ id }: { id: string }): React.JSX.Element {
       `${slashDate(s.to).replaceAll('/', '-')} statement ${account.number.slice(-4)}.pdf`,
       statementPdf(s)
     );
-    toast(
-      `Saved as ${path.split('/').at(-1)} in Downloads`,
-      isInstalled('files') ? { label: 'Open', run: () => openApp('files', path) } : undefined
-    );
+    saved(path);
   };
   return (
     <Screen

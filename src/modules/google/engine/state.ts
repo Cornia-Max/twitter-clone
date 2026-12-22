@@ -2,11 +2,13 @@ import { newId } from '@/kernel/ids';
 import { createSlice } from '@/kernel/slice';
 import { accountsOf, accountsState, currentAccount, useAccount } from '@/world/accounts';
 import { DAY } from '@/kernel/clock';
+import { membership } from './one';
 import type { Id, Ms } from '@/contracts/common';
 import type { SimAccount } from '@/contracts/identity';
 import type { MailPrefs, Workspace, WorkspacePlan } from './types';
 
 export const GOOGLE = 'google';
+export const APPEALS = 'account-appeals@google.com';
 
 const defaults = (): MailPrefs => ({
   labels: [],
@@ -35,26 +37,32 @@ export const gmail = createSlice(
     acknowledged: {} as Record<string, Ms>,
     recentSearches: [] as string[],
     workspaces: {} as Record<Id, Workspace>,
-    /** Last few reasons for mail out of the blue, so nothing is written about twice. */
-    toldPress: [] as Id[],
     /** Spam written ahead in one batch, let in one at a time. */
     spamStock: [] as {
       from: { name: string; email: string };
       subject: string;
       text: string;
-      phishing: boolean;
     }[],
     nextSpamAt: 0 as Ms,
-    nextColdAt: 0 as Ms,
     /** When the mails that already waited were looked at for papers to fill out. */
     fillsSince: 0 as Ms,
-    sendingLimits: [] as Ms[]
+    sendingLimits: [] as Ms[],
+    /** Mail of the player that somebody reported to Google. */
+    reports: [] as {
+      accountId: Id;
+      mailId: Id;
+      address: string;
+      kind: 'spam' | 'phishing' | 'harassment';
+      at: Ms;
+      reviewed?: boolean;
+    }[],
+    /** Warnings by account. */
+    warnings: {} as Record<Id, number>
   }),
   {
     compact: (s) => ({
       ...s,
       muted: s.muted.slice(-500),
-      toldPress: s.toldPress.slice(-100),
       acknowledged: Object.fromEntries(
         Object.entries(s.acknowledged)
           .sort(([, a], [, b]) => b - a)
@@ -95,7 +103,8 @@ export const addressesOf = (account: SimAccount | null | undefined): string[] =>
     ? [
         account.email ?? '',
         ...((account.data?.aliases as string[] | undefined) ?? []),
-        ...prefsOf(account.id).sendAs.map(({ email }) => email)
+        ...prefsOf(account.id).sendAs.map(({ email }) => email),
+        ...(workspaceOf(account)?.aliases ?? [])
       ]
         .filter(Boolean)
         .map((a) => a.toLowerCase())
@@ -188,10 +197,15 @@ export const WORKSPACE_PLANS: WorkspacePlan[] = [
 ];
 export const planOf = (workspace: Workspace): WorkspacePlan =>
   WORKSPACE_PLANS.find(({ id }) => id === workspace.plan)!;
-export const workspaceFor = (domain: string): Workspace | undefined =>
-  Object.values(gmail.get().workspaces).find((w) => w.domain === domain.toLowerCase());
-/** 15 GB for everyone, or what the company pays for. */
+/** The Workspace this account administers. */
+export const workspaceOf = (account: SimAccount | null | undefined): Workspace | undefined =>
+  account ? Object.values(gmail.get().workspaces).find((w) => w.accountId === account.id) : undefined;
+export const seatsOf = ({ staff }: Workspace): number => 1 + (staff?.length ?? 0);
+/** 15 GB for everyone, what Google One adds, or what the company pays for: its users share one pool. */
 export function storageLimit(account: SimAccount | null): number {
-  const workspace = Object.values(gmail.get().workspaces).find((w) => w.accountId === account?.id);
-  return (workspace ? planOf(workspace).storageGb : 15) * 1e9;
+  const workspace = workspaceOf(account);
+  return (
+    (workspace ? planOf(workspace).storageGb * seatsOf(workspace) : (membership()?.plan.storageGb ?? 15)) *
+    1e9
+  );
 }

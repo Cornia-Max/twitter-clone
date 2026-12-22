@@ -6,7 +6,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { secrets } from '@/world/settings';
 import { Bench } from '@/os/bench';
 import { charge, credit, money } from '@/world/money';
-import { createAccount } from '@/world/accounts';
+import { createAccount, currentAccount } from '@/world/accounts';
 import { getPlayer, playerName } from '@/world/player';
 import { apply, broker, SERVICE } from '@/modules/market/engine/broker';
 import { act } from '@/world/actors';
@@ -157,12 +157,14 @@ const START_UPS: Fresh[] = [
     reason,
     competitors,
     techStack,
+    founderName: 'Mara Lindqvist',
+    founderPicture: 'woman',
     founderRole: 'Built it alone, still does support',
     problems: ['one customer pays a fifth of the revenue']
   })
 ) as Fresh[];
 
-/** `?with=listings` fills the marketplace, `?with=company` gives the player a company that somebody wants. */
+/** `?with=listings` fills the marketplace, `buyer` is signed in there, `?with=company` gives the player a company that somebody wants. */
 function extras(): void {
   Object.assign(window, {
     __market: { act, deals, listings, signAgreement, orgId: (key: string) => orgActor(findOrg(key)!).id }
@@ -217,6 +219,13 @@ function extras(): void {
 /** `?as=new` starts without a broker; otherwise there is an account that has traded for two months. */
 async function seed(): Promise<void> {
   extras();
+  if (new URLSearchParams(location.search).get('with')?.includes('buyer') && !currentAccount('acquire'))
+    await createAccount({
+      service: 'acquire',
+      displayName: playerName(),
+      email: 'alex.rivera@gmail.com',
+      password: 'mirrorworld-1'
+    });
   // The bench's stand-in key, taken out again: what everything looks like before Claude is connected.
   if (new URLSearchParams(location.search).get('key') === 'none')
     secrets.set((s) => void (s.anthropicKey = ''));

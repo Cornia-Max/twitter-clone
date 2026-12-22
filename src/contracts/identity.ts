@@ -36,7 +36,7 @@ export interface SimAccount {
   email?: string;
   phone?: string;
   avatarUrl?: string;
-  via: 'password' | 'google' | 'phone' | 'system';
+  via: 'password' | 'google' | 'linkedin' | 'phone' | 'system';
   /** Salted hash; the plain password is never stored and never leaves the browser. */
   passwordHash?: string;
   twoFactor: boolean;

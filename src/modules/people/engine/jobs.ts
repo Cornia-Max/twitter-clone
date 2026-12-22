@@ -13,7 +13,7 @@ import { charge } from '@/world/money';
 import { playerName } from '@/world/player';
 import { countOf, drawFit, expectedBetween, pull, viewsFor } from './demand';
 import { publicFacts } from './facts';
-import { introduce, nudge, stateIn, tidy } from './folk';
+import { introduce, namesTaken, nudge, stateIn, tidy } from './folk';
 import { notice } from './notices';
 import { goingRate, skillOf } from './pay';
 import { jobText } from './situation';
@@ -121,8 +121,12 @@ export function postJob(input: NewJob): { ok: true; job: Job } | { ok: false; me
 
 /** The first applications come within hours, then the inbox is worth a look twice a day. */
 function nextLook(jobId: Id): void {
-  const seen = candidatesFor(jobId).length;
-  const wait = seen ? rng(`${jobId}:${seen}`).float(5, 12) * HOUR : rng(jobId).float(1.2, 4) * HOUR;
+  const all = candidatesFor(jobId);
+  // The place is taken, or a pile lies there that nobody has read: the next ones can come together.
+  const patient = all.some(({ stage }) => stage === 'hired') || all.filter((c) => !c.seen).length > 14;
+  const wait = all.length
+    ? rng(`${jobId}:${all.length}`).float(5, 12) * HOUR * (patient ? 3 : 1)
+    : rng(jobId).float(1.2, 4) * HOUR;
   schedule('people.applicants', { jobId }, { in: wait, key: `applicants:${jobId}` });
 }
 
@@ -162,7 +166,7 @@ export const deleteJob = (jobId: Id): void =>
 /* ---------------------------------------------------- who applies ------------------------------------------------- */
 
 const APPLICANTS = `You invent the people who apply for a job. Each reference comes with initials, how well they fit (0 to 1) and how good they are at the main skill (0 to 1): keep to that. A low fit is what real inboxes are full of: another trade, too junior, too far away, mass applications, inflated titles. A high fit is somebody one would call the same day.
-They are invented, and so are their employers unless it is a well-known large company. No two alike: different ages, origins, paths, ways of writing. Where they live matches the job: near it when it is on site; anywhere in the United States when it is remote, and only now and then another country.
+They are invented, and so are their employers unless it is a well-known large company. No two alike: different ages, origins, paths, ways of writing. Where they live matches the job: near it when it is on site; when it is remote, somewhere in the country or region the posting names, and only now and then farther away.
 place: "City, ST" in the United States, otherwise "City, Country".
 current: job title and employer now, or since when they are looking.
 asksUsd: what they hope to earn a year, realistic for them, not for the posting.
@@ -209,7 +213,8 @@ async function invent(
       `<posting>\n${jobText(job)}\n</posting>`,
       `<company_as_seen_from_outside>\n${publicFacts()}\n</company_as_seen_from_outside>`,
       extra.hint && `<brought_by_somebody>\n${oneLine(extra.hint)}\n</brought_by_somebody>`,
-      `Usual pay for this job: ${usd(goingRate(job.title, job.department))} a year.`,
+      `Usual pay for this job${job.location ? ` in ${oneLine(job.location)}` : ''}: ${usd(goingRate(job.title, job.department, job.location))} a year.`,
+      `Others who are here already, nobody has their names: ${namesTaken().join(', ') || 'nobody'}.`,
       ...drafts.map(
         ({ seed, fit, skill }, i) =>
           `<${refs[i]}>${nudge(seed)}; fit ${fit.toFixed(2)}; skill ${skill.toFixed(2)}</${refs[i]}>`

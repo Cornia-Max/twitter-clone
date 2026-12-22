@@ -160,6 +160,10 @@ class Computer implements Desk {
         `[user]\n\tname = ${name}\n\temail = ${mail}\n[init]\n\tdefaultBranch = main\n[pull]\n\trebase = false\n`
       );
     }
+    // Nobody sits there to answer whether a new machine is the right one.
+    const ssh = `${this.home}/.ssh/config`;
+    if (!(await vfs.exists(volume, ssh)))
+      await vfs.write(volume, ssh, 'Host *\n  StrictHostKeyChecking accept-new\n');
     this.given = { ...shell.env };
     const again = Object.entries(memory.env).map(([name, value]) => `export ${name}=${quote(value)}`);
     if (memory.cwd !== shell.cwd) again.push(`cd ${quote(memory.cwd)} 2>/dev/null || cd`);
@@ -317,3 +321,17 @@ export function deskOf(actor: Actor): Desk {
   return computer;
 }
 export const leaveDesk = (actorId: Id): void => computers.get(actorId)?.rest();
+
+const quoted = (path: string): string => {
+  const [, home, rest] = /^(~\/?)?(.*)$/s.exec(path)!;
+  const name = rest && `'${rest.replace(/'/g, `'\\''`)}'`;
+  return home ? `"$HOME"/${name}` : name;
+};
+/** Where a folder they name really is: from where they stand in the terminal, or else from their home. */
+export async function folderOf(desk: Desk, folder: string): Promise<string | null> {
+  const name = folder.trim() || '.';
+  const elsewhere = /^[/~]/.test(name) ? '' : ` || cd ${quoted(`~/${name}`)} 2>/dev/null`;
+  const { output, code } = await desk.run(`(cd ${quoted(name)} 2>/dev/null${elsewhere} && pwd)`);
+  const found = output.trim().split('\n').at(-1);
+  return !code && found?.startsWith('/') ? found : null;
+}

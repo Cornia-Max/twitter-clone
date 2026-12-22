@@ -23,7 +23,7 @@ import { signOut, useAccount } from '@/world/accounts';
 import { money, usd } from '@/world/money';
 import { Avatar } from '@/ui/avatar';
 import { PayWith } from '@/ui/pay-with';
-import { useQuotes } from '../../engine/book';
+import { useQuotes, shortName } from '../../engine/book';
 import {
   broker,
   DAILY_DEPOSIT,
@@ -48,12 +48,12 @@ import {
   Notice,
   Pill,
   Screen,
-  shortName,
   Sheet,
   signedCents,
   Title,
   useNav
 } from './kit';
+import { NewsList } from './news';
 import { StockRow } from './home';
 import { usePortfolio } from './portfolio';
 import type { ReactNode } from 'react';
@@ -769,6 +769,14 @@ export function SearchScreen(): React.JSX.Element {
           navigate(`/stocks/${s}`);
         }}
       />
+      {!query && (
+        <section className='pb-6'>
+          <div className='px-6 @3xl:px-0'>
+            <Title>Market news</Title>
+          </div>
+          <NewsList query='stock market' />
+        </section>
+      )}
     </div>
   );
 }

@@ -15,6 +15,8 @@ export interface Life {
   voice: string;
   bio: string;
   picture: Picture;
+  /** The country they were drawn from. Not known of those who came to be before 22 December, evening. */
+  country?: string;
 }
 export type Picture = 'man' | 'woman' | 'something else' | 'none';
 
@@ -23,6 +25,8 @@ export const crowd = createSlice('crowd', () => ({
   lives: {} as Record<Id, Life>,
   /** The regulars come from all over the world. False in a world from before, until it has been put right. */
   mixed: false,
+  /** Half of them are American. False in a world from before the evening of 22 December, until it has been put right. */
+  evened: false,
   /** Met while too many of them came from the player's own country. They stay who they are and turn up less often. */
   nearby: [] as Id[]
 }));
@@ -89,15 +93,24 @@ export function persona(seed: string): Actor {
   const drawn = sketch(seed);
   const life = crowd.get().lives[drawn.id];
   if (!life) return drawn;
-  const { name, handle, city, picture, ...rest } = life;
+  const { name, handle, city, picture, occupation, interests, voice, bio } = life;
   return {
     ...drawn,
-    ...rest,
+    occupation,
+    interests,
+    voice,
+    bio,
     name,
     handles: handlesOf(handle, name),
     avatarUrl: personaAvatar(seed, picture),
     location: city || undefined
   };
+}
+
+/** As it stands on a door plate or in a court record: first and last name, however the same person signs online. */
+export function fullName(seed: string): string {
+  const r = rng(`persona:${seed}`);
+  return `${r.pick(FIRST_NAMES)} ${r.pick(LAST_NAMES)}`;
 }
 
 const handlesOf = (handle: string, name: string): Actor['handles'] => ({

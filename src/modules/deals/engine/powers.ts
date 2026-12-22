@@ -1,5 +1,6 @@
 import { clock, DAY } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
+import { tryService } from '@/kernel/services';
 import {
   agreementsWith,
   breachAgreement,
@@ -239,6 +240,11 @@ export function contractPowers(actor: Actor): Power[] {
       }
     });
   }
+  // Whoever is selling their company to the player has the papers of that sale drawn up by the market.
+  const selling = tryService('market')
+    ?.pursuits()
+    .some(({ companyId, stage }) => companyId === actor.id && stage !== 'owned' && stage !== 'over');
+  if (selling) return powers;
   powers.push({
     ...SEND_CONTRACT,
     toPlayer: true,

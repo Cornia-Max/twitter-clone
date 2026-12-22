@@ -6,6 +6,7 @@ import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
 import { bus } from '@/kernel/bus';
 import { tryService } from '@/kernel/services';
 import { actorCard, converse, getActor, noteAbout, rememberActor } from '@/world/actors';
+import { airKeys, warnOfKeys } from '@/world/hands';
 import { publishHeadline } from '@/world/headlines';
 import { findOrg, orgActor } from '@/world/orgs';
 import { persona } from '@/world/personas';
@@ -404,12 +405,23 @@ export function noticed(text: string, eyes: number): void {
 /* ---------------------------------------------------- conversations ------------------------------------------------- */
 
 /** The player wrote something: whoever it was meant for reads it in their own time. */
-export const awaitAnswer = (threadId: Id): string =>
-  schedule(
+export function awaitAnswer(threadId: Id): string {
+  const thread = threads.get().byId[threadId];
+  const last = thread?.events.findLast(
+    ({ kind, author }) => kind === 'comment' && author.provenance === 'player'
+  );
+  if (thread && last) {
+    // Anybody can read it there, also those who look for keys.
+    warnOfKeys(last.text);
+    if (!repos.get().byKey[thread.key]?.private)
+      airKeys(last.text, `a discussion on ${repoIdOf(thread.key)} on Hugging Face`);
+  }
+  return schedule(
     'huggingface.reply',
     { threadId },
     { in: chaos.int(25, 90) * SECOND, key: `hf.reply:${threadId}` }
   );
+}
 
 async function counterpart(thread: Thread): Promise<{ actor: Actor; owner: boolean } | null> {
   const others = thread.events
@@ -492,6 +504,7 @@ onTask('huggingface.reply', async ({ threadId }, task) => {
     const result = await converse({
       actorId: actor.id,
       channel: 'hf_discussion',
+      place: { app: 'hf', ref: threadId },
       transcript: thread.events
         .filter(({ kind, hidden }) => kind === 'comment' && !hidden)
         .map(({ author, text, at }) => ({

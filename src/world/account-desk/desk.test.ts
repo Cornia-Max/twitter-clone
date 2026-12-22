@@ -184,6 +184,21 @@ describe('the desk of a company', () => {
     expect(fileOf(cloud.id)).toBeUndefined();
   });
 
+  it('says something about a partnership that is proposed beside an order for machines', async () => {
+    stops.push(
+      openAccountDesk({
+        service: 'bigcloud',
+        domains: ['bigcloud.test'],
+        instead: ['send_contract'],
+        changes: () => []
+      })
+    );
+    await write('1,024 GPUs please, and shall we be partners?');
+    expect(last('account.desk')).toContain('speaks of working together');
+    await write('1,024 GPUs please.');
+    expect(last('account.desk')).not.toContain('speaks of working together');
+  });
+
   it('never makes the list longer, and ends a complete one in a review and a decision', async () => {
     await write('1,024 GPUs please');
     await applyDecided(cloud.id);
@@ -193,12 +208,18 @@ describe('the desk of a company', () => {
       checks: [
         { n: 1, state: 'accepted', why: null },
         { n: 2, state: 'accepted', why: 'Shows the product' }
+      ],
+      promises: [
+        { text: 'Tell them our decision', days: 2 },
+        { text: 'Send the price list', days: 60 }
       ]
     });
     await write('Here they are\n[Attachment: certificate.pdf]');
     await applyDecided(cloud.id);
     expect(fileOf(cloud.id)?.requirements).toHaveLength(2);
     expect(fileOf(cloud.id)?.status).toBe('review');
+    // The review ends in the decision; the same as a promise would be a second one.
+    expect(fileOf(cloud.id)?.promises.map(({ text }) => text)).toEqual(['Send the price list']);
     mind['account.desk'] = () => ({
       ...NOTHING,
       status: 'approved',

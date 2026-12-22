@@ -12,18 +12,9 @@ import { record } from '@/world/journal';
 import { ORGS, orgActor } from '@/world/orgs';
 import { playerName } from '@/world/player';
 import { addBusinessDays } from './days';
-import {
-  caseNumber,
-  HOST_ONLY,
-  houseOf,
-  locate,
-  lumenUrl,
-  noticePath,
-  NOTICES,
-  platformBy,
-  type House,
-  type Located
-} from './houses';
+import { findPublished, platformOf } from '@/world/published';
+import type { Located } from '@/world/published';
+import { caseNumber, HOST_ONLY, houseOf, lumenUrl, noticePath, NOTICES, type House } from './houses';
 import { judge } from './judge';
 import { versionOf } from './things';
 import { counterText, noticeText } from './papers';
@@ -123,7 +114,7 @@ export function submit(input: Submission): Submitted {
   const missing = missingInNotice(form, kind);
   if (missing.length) return { ok: false, missing };
   const house = houseOf(platform);
-  const item = locate(form.urls[0]);
+  const item = findPublished(form.urls[0]);
   const hostId = input.hostId ?? hostedByPlayer(house);
   const claimant: TakedownParty = {
     ...(byId && { actorId: byId }),
@@ -276,7 +267,7 @@ async function apply(id: Id, verdict: Verdict, at: Ms): Promise<void> {
 
 /** Cloudflare stands in front of a site and hosts nothing: it says who does. */
 function forward(item: TakedownCase, at: Ms): void {
-  const host = locate(item.material.url);
+  const host = findPublished(item.material.url);
   const behind = host && houseOf(host.platform);
   const pass = item.platform === 'cloudflare';
   const quiet = item.notice?.remedy === HOST_ONLY;
@@ -327,7 +318,7 @@ export async function remove(
     ? 70_000_000 + (hash(`lumen:${id}`) % 9_000_000)
     : undefined;
   const done = item.material.ref
-    ? await platformBy(item.platform)?.takeDown(item.material.ref, {
+    ? await platformOf(item.platform)?.takeDown(item.material.ref, {
         reason: REASON[item.kind],
         by,
         at,
@@ -497,7 +488,7 @@ async function restore(
 ): Promise<void> {
   const item = caseById(id);
   if (!item) return;
-  if (isDown(item.stage) && item.material.ref) await platformBy(item.platform)?.putBack(item.material.ref);
+  if (isDown(item.stage) && item.material.ref) await platformOf(item.platform)?.putBack(item.material.ref);
   cancelTask(`takedowns.back:${id}`);
   cancelTask(`takedowns.due:${id}`);
   cancelTask(`takedowns.lapse:${id}`);
@@ -659,7 +650,7 @@ async function read(
 
 /** What it looked like when the notice came, against what is there now. */
 async function changed({ material }: TakedownCase): Promise<'gone' | 'changed' | 'same'> {
-  const there = locate(material.ref);
+  const there = findPublished(material.ref);
   if (!there) return 'gone';
   return !material.version || (await versionOf(there)) === material.version ? 'same' : 'changed';
 }

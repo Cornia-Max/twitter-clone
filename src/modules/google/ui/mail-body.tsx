@@ -9,6 +9,7 @@ import { HtmlFrame } from '@/ui/html-frame';
 import { Media, parseVfsUrl } from '@/ui/media';
 import { extensionOf } from '@/ui/mime';
 import { PayCards } from '@/ui/pay';
+import { Pdf } from '@/ui/pdf';
 import { freePath, PHONE } from '@/ui/phone-files';
 import { cleanHtml, splitHtml, splitText } from '../engine/quote';
 import { HOVER, IconButton, LINK, QUIET, snack } from './shared';
@@ -194,6 +195,8 @@ function Viewer({ file, onClose }: { file: EmailAttachment; onClose: () => void 
         <div className='grid min-h-0 flex-1 overflow-auto p-3'>
           {isVisual(file) || file.mime.startsWith('audio/') ? (
             <Media item={mediaOf(file)} controls className='m-auto max-h-full max-w-full object-contain' />
+          ) : file.mime === 'application/pdf' ? (
+            <Pdf url={file.url} name={file.name} />
           ) : isText(file) && parseVfsUrl(file.url) ? (
             <TextPreview file={file} />
           ) : (

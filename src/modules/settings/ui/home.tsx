@@ -12,6 +12,7 @@ import {
   Search,
   Settings2,
   Smartphone,
+  Sparkles,
   Sun,
   TabletSmartphone,
   UserRound,
@@ -23,6 +24,7 @@ import { useBattery } from '@/os/shell/battery';
 import { os } from '@/os/api';
 import { update } from '@/os/shell/updates';
 import { useAccount } from '@/world/accounts';
+import { helper } from '@/world/helper';
 import { replyTimeInWords, useReplyTime } from '@/world/pace';
 import { usePlayer } from '@/world/player';
 import { secrets, settings } from '@/world/settings';
@@ -56,6 +58,10 @@ function useEntries(): Entry[][] {
   }));
   const battery = useBattery();
   const replyTime = useReplyTime();
+  const helps = helper.use((s) => ({
+    on: s.on,
+    alone: s.all.on || Object.values(s.standing).some((one) => one.on)
+  }));
   const me = usePlayer();
   const updateReady = update.use((s) => s.ready);
   return [
@@ -78,6 +84,13 @@ function useEntries(): Entry[][] {
             : `Others reply: ${replyTimeInWords(replyTime).toLowerCase()}`,
         icon: <FastForward />,
         tone: 'orange'
+      },
+      {
+        to: '/helper',
+        title: 'Writing help',
+        detail: !helps.on ? 'Off' : helps.alone ? 'On, and answers for you' : 'Suggested answers, advice',
+        icon: <Sparkles />,
+        tone: 'blue'
       }
     ],
     [

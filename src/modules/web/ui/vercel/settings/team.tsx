@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { clock } from '@/kernel/clock';
-import { newId } from '@/kernel/ids';
 import { toast } from '@/os/api';
 import { signOut, updateAccount } from '@/world/accounts';
+import { useEmployees } from '@/world/company';
 import { RelativeTime } from '@/ui/format';
 import { isEmail } from '../../shared/sign-in';
+import { invite as sendInvite, removeMember, staffIn, withdraw } from '../engine/access';
 import { usePlan } from '../engine/plan';
 import { SERVICE, vercel } from '../engine/state';
 import { Button, Input, Select } from '../kit/controls';
@@ -13,6 +13,7 @@ import { Note, Pill, Setting } from '../kit/surface';
 import { useNav } from '../nav';
 import { BillingSettings } from './billing';
 import { SettingsFrame } from './frame';
+import { Tokens } from './tokens';
 import type { TeamInvite } from '../engine/state';
 
 function General(): React.JSX.Element {
@@ -121,16 +122,34 @@ const ROLES: TeamInvite['role'][] = ['Member', 'Developer', 'Billing', 'Viewer']
 function Members(): React.JSX.Element {
   const { scope, go, team } = useNav();
   const { plan } = usePlan();
-  const { invites } = vercel.use((s) => ({ invites: s.invites }));
+  const { invites, members, barred } = vercel.use((s) => ({
+    invites: s.invites,
+    members: s.members,
+    barred: s.barred
+  }));
+  useEmployees();
+  const staff = staffIn(barred).filter(({ id }) => !members.some(({ actorId }) => actorId === id));
+  const people = [
+    ...members.map(({ actorId, name, email: address, role: as }) => ({
+      id: actorId,
+      name,
+      note: address,
+      as
+    })),
+    ...staff.map(({ id, name }) => ({ id, name, note: 'Works for your company', as: 'Developer' }))
+  ];
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<TeamInvite['role']>('Member');
   const [error, setError] = useState<string | null>(null);
   const invite = (): void => {
     const address = email.trim().toLowerCase();
     if (!isEmail(address)) return setError('Please enter a valid email address.');
-    if (address === scope.account.email?.toLowerCase() || invites.some((i) => i.email === address))
+    if (
+      address === scope.account.email?.toLowerCase() ||
+      [...invites, ...members].some((i) => i.email.toLowerCase() === address)
+    )
       return setError('This person is already on the list.');
-    vercel.set((s) => void s.invites.unshift({ id: newId('inv'), email: address, role, at: clock.now() }));
+    sendInvite(address, role);
     setEmail('');
     toast(`Invited ${address}`);
   };
@@ -188,6 +207,19 @@ function Members(): React.JSX.Element {
             </span>
             Owner
           </li>
+          {people.map(({ id, name, note, as }) => (
+            <li key={id} className='flex flex-wrap items-center gap-3 border-t border-(--edge) px-4 py-3'>
+              <Orb seed={name} size={32} />
+              <span className='min-w-0 flex-1 basis-40'>
+                <span className='block truncate font-medium'>{name}</span>
+                <span className='block truncate text-(--muted)'>{note}</span>
+              </span>
+              {as}
+              <Button size='small' look='secondary' onClick={() => removeMember(id)}>
+                Remove
+              </Button>
+            </li>
+          ))}
           {invites.map((i) => (
             <li key={i.id} className='flex flex-wrap items-center gap-3 border-t border-(--edge) px-4 py-3'>
               <Orb seed={i.email} size={32} />
@@ -199,13 +231,7 @@ function Members(): React.JSX.Element {
               </span>
               <Pill tone='amber'>Pending</Pill>
               {i.role}
-              <Button
-                size='small'
-                look='secondary'
-                onClick={() =>
-                  vercel.set((s) => void (s.invites = s.invites.filter(({ id }) => id !== i.id)))
-                }
-              >
+              <Button size='small' look='secondary' onClick={() => withdraw(i.id)}>
                 Revoke
               </Button>
             </li>
@@ -287,6 +313,7 @@ const PAGES = [
   ['general', 'General'],
   ['billing', 'Billing'],
   ['members', 'Members'],
+  ['tokens', 'Tokens'],
   ['account', 'My Account']
 ] as const;
 
@@ -306,6 +333,7 @@ export function TeamSettings({ tab = 'general' }: { tab?: string }): React.JSX.E
       {active === 'general' && <General />}
       {active === 'billing' && <BillingSettings />}
       {active === 'members' && <Members />}
+      {active === 'tokens' && <Tokens />}
       {active === 'account' && <Account />}
     </SettingsFrame>
   );

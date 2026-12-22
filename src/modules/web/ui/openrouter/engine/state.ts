@@ -30,6 +30,8 @@ export interface Generation {
   provider: string;
   /** Null for the chat on the website. */
   keyId: Id | null;
+  /** What the request calls itself, X-Title or the site it came from. */
+  app?: string;
   tokensIn: number;
   tokensOut: number;
   costUsd: number;

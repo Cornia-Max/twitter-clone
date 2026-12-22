@@ -45,6 +45,18 @@ export interface Verdict {
   at: Ms;
 }
 
+/** What somebody may do in a repository of the player. */
+export type RepoRole = 'read' | 'write' | 'admin';
+export interface Collaborator {
+  actorId: Id;
+  login: string;
+  name: string;
+  avatarUrl?: string;
+  role: RepoRole;
+  /** Invited then, or here since then. */
+  at: Ms;
+}
+
 export interface RepoRecord {
   key: RepoKey;
   owner: string;
@@ -77,6 +89,9 @@ export interface RepoRecord {
   /** Stars at the last milestone that was told. */
   milestone?: number;
   merges: { merge: boolean; squash: boolean; rebase: boolean; deleteBranch: boolean };
+  /** Who works on it with their own account, and who was asked to. */
+  collaborators?: Collaborator[];
+  invites?: Collaborator[];
   /** Taken offline by GitHub. */
   removal?: Removal;
   publicSince?: Ms;

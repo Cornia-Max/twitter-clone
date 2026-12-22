@@ -156,3 +156,47 @@ export function forfeit(holders: Holder[], name: string, months: number): Holder
     .map((h) => (h.name === name && h.class === 'option' ? { ...h, shares: Math.round(h.shares * kept) } : h))
     .filter((h) => h.shares > 0 || h.class === 'safe');
 }
+
+/**
+ * Who gets what when the whole company is sold: an investor takes back what they paid before anybody else, or their part
+ * of the price like everybody, whichever is more. SAFEs count as the shares they would have become at their cap.
+ */
+export function waterfall(holders: Holder[], safes: Safe[], priceCents: Cents): Record<string, Cents> {
+  const issued = holders.filter((h) => h.class !== 'safe' && h.shares > 0 && h.name !== POOL);
+  const common = fullyDiluted(issued);
+  const promised = safes.reduce((sum, s) => sum + (s.capCents ? s.investedCents / s.capCents : 0), 0);
+  const claims = [
+    ...issued.map((h) => ({
+      name: h.name,
+      shares: h.shares,
+      first: h.class === 'preferred' ? (h.investedCents ?? 0) : 0
+    })),
+    ...safes.map((s) => ({
+      name: s.holder,
+      shares: s.capCents ? ((s.investedCents / s.capCents) * common) / Math.max(0.1, 1 - promised) : 0,
+      first: s.investedCents
+    }))
+  ];
+  // Whoever is better off with their money back steps out of the sharing, which changes it for the others.
+  const paidBack = new Set<(typeof claims)[number]>();
+  for (let changed = true; changed;) {
+    changed = false;
+    const rest = Math.max(0, priceCents - [...paidBack].reduce((sum, c) => sum + c.first, 0));
+    const sharing = claims.filter((c) => !paidBack.has(c));
+    const all = sharing.reduce((sum, c) => sum + c.shares, 0);
+    for (const c of sharing)
+      if (c.first > (all ? (rest * c.shares) / all : 0)) {
+        paidBack.add(c);
+        changed = true;
+      }
+  }
+  const owed = [...paidBack].reduce((sum, c) => sum + c.first, 0);
+  const enough = owed > priceCents ? priceCents / owed : 1;
+  const rest = Math.max(0, priceCents - owed);
+  const all = claims.filter((c) => !paidBack.has(c)).reduce((sum, c) => sum + c.shares, 0);
+  const out: Record<string, Cents> = {};
+  for (const c of claims)
+    out[c.name] =
+      (out[c.name] ?? 0) + Math.round(paidBack.has(c) ? c.first * enough : all ? (rest * c.shares) / all : 0);
+  return out;
+}

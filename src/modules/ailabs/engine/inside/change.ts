@@ -373,7 +373,8 @@ export const startSiteWork = (): Unsubscribe =>
           kind: path === 'terms' ? 'legal' : 'announcement',
           brief:
             path === 'terms'
-              ? `Update to our terms of use and usage policy, in force today. What changes and what it means for customers: ${brief}`
+              ? // Customers compare it with the old text: a notice that turned the decision into a "review" would be the lie.
+                `Update to our terms of use and usage policy, decided by the head of the company, ${playerName()}, and in force today. The page states the decision as it is: which sentence is gone or new, word for word, and what that means for customers. It does not soften it, put it off, call it a review or say that nothing changes. The decision: ${brief}`
               : `${brief} Say plainly what changes for whom and from when.`,
           at: task.at
         });

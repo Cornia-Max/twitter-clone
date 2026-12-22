@@ -4,8 +4,13 @@ import type { Id, Ms } from './common';
 export interface SlackService {
   /** The company has a workspace, and its people are in it. */
   has(companyId: Id): boolean;
-  /** Where it is, for `openApp('slack', path)`. Leads to the list of workspaces while there is none. */
-  path(companyId: Id): string;
+  /**
+   * Where it is, for `openApp('slack', path)`. Leads to the list of workspaces while there is none. With somebody who works
+   * there: to the conversation between the two of them.
+   */
+  path(companyId: Id, actorId?: Id): string;
+  /** The player writes to somebody who works there, from another screen. False while they cannot be reached there. */
+  write(input: { companyId: Id; actorId: Id; text: string }): boolean;
   /** Somebody who works there writes to the player. False when they cannot: then say it elsewhere. */
   dm(input: { companyId: Id; actorId: Id; text: string; at?: Ms }): boolean;
   /**

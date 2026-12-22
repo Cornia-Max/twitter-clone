@@ -1,6 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Plus, X } from 'lucide-react';
-import { clock, DAY } from '@/kernel/clock';
 import { createLink } from '../../engine/catalog';
 import { itemsTotal } from '../../engine/api-objects';
 import { isRecurring, stripe } from '../../engine/state';
@@ -42,22 +41,19 @@ export default function LinkEditor(): React.JSX.Element {
     )
     .map((p) => ({ value: p.id, label: `${products[p.productId].name} · ${priceLabel(p)}` }));
   const recurring = items.some((i) => prices[i.priceId] && isRecurring(prices[i.priceId]));
-  const preview = useMemo(
-    (): Session => ({
-      id: 'preview',
-      live,
-      mode: recurring ? 'subscription' : 'payment',
-      items,
-      status: 'open',
-      createdAt: clock.now(),
-      expiresAt: clock.now() + DAY,
-      metadata: {},
-      allowPromotionCodes: options.allowPromotionCodes,
-      uiMode: 'hosted_page',
-      totalCents: itemsTotal(items)
-    }),
-    [items, live, recurring, options.allowPromotionCodes]
-  );
+  const preview: Session = {
+    id: 'preview',
+    live,
+    mode: recurring ? 'subscription' : 'payment',
+    items,
+    status: 'open',
+    createdAt: 0,
+    expiresAt: Infinity,
+    metadata: {},
+    allowPromotionCodes: options.allowPromotionCodes,
+    uiMode: 'hosted_page',
+    totalCents: itemsTotal(items)
+  };
   const draft: Link = {
     ...options,
     id: 'preview',

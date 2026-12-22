@@ -49,6 +49,10 @@ function collectorFor(debtId: Id): { actor: Actor; agency: string } {
   };
 }
 
+/** Whether an agency has this household bill, and asks for the money instead of whoever sent it. */
+export const isWithAgency = (billId: Id): boolean =>
+  Object.values(bank.get().debts).some((debt) => debt.billId === billId);
+
 const debtor = (owner: Debt['owner']): string =>
   owner === 'business' ? (currentCompany()?.legalName ?? playerName()) : playerName();
 
@@ -73,6 +77,7 @@ export function sendToCollections(input: {
   reference: string;
   owner: Debt['owner'];
   amountCents: Cents;
+  billId?: Id;
   at: Ms;
 }): Debt {
   const id = newId('debt');
@@ -81,6 +86,7 @@ export function sendToCollections(input: {
     id,
     original: input.original,
     reference: input.reference,
+    billId: input.billId,
     owner: input.owner,
     amountCents: input.amountCents,
     collectorId: actor.id,
@@ -175,6 +181,7 @@ export function payDebt(id: Id, source: PaySource, at?: Ms): ChargeResult {
       closedAt: result.txn.at,
       nextAt: Infinity
     });
+    if (debt.billId) tryService('local')?.close(debt.billId, 'paid', result.txn.at);
     letter(
       debt,
       'Paid in full',
@@ -199,6 +206,22 @@ export function collectionsPart(): Due | null {
       .map((debt) => ({ at: debt.nextAt, run: () => work(debt, debt.nextAt) }))
   );
 }
+
+/** What the household did not pay goes to an agency in the end. Paying the company itself still closes the file. */
+export const watchBills = (): (() => void) =>
+  bus.on('bill.changed', ({ bill }) => {
+    if (bill.status === 'collections' && !isWithAgency(bill.id))
+      sendToCollections({
+        original: bill.issuer,
+        reference: `account ${bill.account}`,
+        owner: 'personal',
+        amountCents: bill.amountCents,
+        billId: bill.id,
+        at: clock.now()
+      });
+    const debt = bill.status === 'paid' && openDebts().find(({ billId }) => billId === bill.id);
+    if (debt) changeDebt(debt.id, { stage: 'paid', closedAt: bill.paidAt ?? clock.now(), nextAt: Infinity });
+  });
 
 /** The court has spoken. Collecting the judgment is the court's and the law module's business from here on. */
 export const watchSuits = (): (() => void) =>

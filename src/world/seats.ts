@@ -83,6 +83,8 @@ export interface Seat {
   notes: { at: Ms; text: string; weight: number }[];
   decisions: Decision[];
   calendar: Appointment[];
+  /** What the player said about living where the company is. Missing as long as nobody has asked. */
+  home?: 'moved' | 'stays';
 }
 
 export const seats = createSlice('seats', () => ({ byId: {} as Record<Id, Seat> }), {

@@ -99,6 +99,7 @@ export function viewPost(
     writtenAt: _written,
     judgedAt: _judged,
     mirroredAt: _mirrored,
+    making: _making,
     ...plain
   } = post;
   return {
@@ -470,6 +471,18 @@ export function postLine(post: XPost, options: { numbers?: boolean; limit?: numb
   const { likes, views } = finalMetrics(post);
   const numbers = options.numbers ? ` (${likes} likes, ${views} views)` : '';
   return `@${author?.handle ?? 'unknown'}${author?.isPlayer ? ' [THE PLAYER]' : ''}: ${readable(post.text.slice(0, options.limit ?? 600))}${media}${link}${article}${poll}${numbers}`;
+}
+
+export function describeAge(ms: Ms): string {
+  if (ms < HOUR) return `${Math.max(1, Math.round(ms / MINUTE))} minutes`;
+  if (ms < 2 * DAY) return `${Math.round(ms / HOUR)} hours`;
+  return `${Math.round(ms / DAY)} days`;
+}
+
+/** How many people read the place a reply is posted in. Real posts do not always say, but likes do. */
+export function readersOf(post: StoredPost): number {
+  const { views, likes } = finalMetrics(post);
+  return Math.max(views, likes * 45);
 }
 
 /** The posts above one, root first. */

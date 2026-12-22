@@ -68,7 +68,9 @@ const main = (e: Employee): string => skillOf(e.title, e.department);
 export const mainSkill = (e: Employee): number =>
   e.skills[main(e)] ?? Math.max(0.3, ...Object.values(e.skills), 0.3);
 export const marketFor = (e: Employee): Cents =>
-  Math.round((goingRate(e.title, e.department) * (0.78 + 0.42 * mainSkill(e))) / 100_000) * 100_000;
+  Math.round(
+    (goingRate(e.title, e.department, getActor(e.actorId)?.location) * (0.78 + 0.42 * mainSkill(e))) / 50_000
+  ) * 50_000;
 
 /** Address at the company's own domain: kim@tidepool.ai. */
 function workAddress(actorId: Id): void {
@@ -99,7 +101,8 @@ export function openFile(
   const own = actor?.handles.email;
   const file: StaffFile = {
     employeeId: employee.id,
-    marketCents: marketFor(employee),
+    // Whoever applied has looked around and named a figure of their own.
+    marketCents: candidateOf(known.candidateId ?? '')?.asksCents || marketFor(employee),
     state: place,
     contractor: place === '',
     mood: { level: employee.morale, at, shocks: [] },
@@ -266,7 +269,8 @@ export function changeRole(id: Id, title: string, department: string): void {
     d.department = department.trim() || d.department;
   });
   const now = employeeById(id)!;
-  editFile(id, (f) => void (f.marketCents = marketFor(now)));
+  const step = marketFor(now) / Math.max(1, marketFor(e));
+  editFile(id, (f) => void (f.marketCents = Math.round((f.marketCents * step) / 50_000) * 50_000));
   if (up) shock(id, 0.12, 25, `the promotion to ${title.trim()}`);
   else refreshMood(id);
 }
@@ -470,17 +474,9 @@ export function planMorning(after: Ms = clock.now()): void {
   schedule('people.day', { day }, { at, key: 'people:day' });
 }
 
-const TROUBLE = [
-  'The two of them disagree about how the work should be done, and it has become personal.',
-  'One of them presented work of the other as their own in front of others.',
-  'One of them keeps rewriting what the other has finished.',
-  'They want different things for the next weeks and both think the player agreed with them.'
-];
-
 function morning(day: string, at: Ms): void {
   const months = traction(at).runwayMonths;
   const team = activeEmployees();
-  const stirred: { ids: Id[]; about: string }[] = [];
   if (!payroll.get().setup) nobodyPays(team, day, at);
   for (const e of team) {
     const file = fileOf(e.id) ?? openFile(e);
@@ -507,40 +503,7 @@ function morning(day: string, at: Ms): void {
         },
         at
       );
-    if (file.notice) continue;
-    const tenure = (at - e.startsAt) / DAY;
-    if (morale < 0.3 && r.chance(0.16))
-      stirred.push({
-        ids: [e.actorId],
-        about: `Another bad day at ${currentCompany()?.name}. ${reasons(file, months)}`
-      });
-    else if (tenure > 60 && e.salaryCents < file.marketCents * 0.88 && !file.request && r.chance(0.05))
-      stirred.push({
-        ids: [e.actorId],
-        about: `A recruiter wrote to them: people with their experience get about ${usd(file.marketCents)} a year. They earn ${usd(e.salaryCents)}.`
-      });
-    else if (tenure > 45 && r.chance(0.02))
-      stirred.push({
-        ids: [e.actorId],
-        about: `They think about when to take time off, and how the last weeks at ${currentCompany()?.name} went.`
-      });
   }
-  const r = rng(`team:${day}`);
-  if (team.length > 2 && r.chance(0.015 * Math.sqrt(team.length))) {
-    const [a, b] = r.sample(team, 2);
-    const what = r.pick(TROUBLE);
-    for (const [one, other] of [
-      [a, b],
-      [b, a]
-    ])
-      shock(one.id, -0.13, 9, `trouble with ${nameOf(other.actorId)}`, at);
-    stirred.push({
-      ids: [a.actorId, b.actorId],
-      about: `Trouble between ${nameOf(a.actorId)} and ${nameOf(b.actorId)} at work. ${what}`
-    });
-  }
-  const agency = tryService('agency');
-  for (const { ids, about } of stirred.slice(0, 3)) agency?.stir({ actorIds: ids, about, within: 8 * HOUR });
 }
 /** Hired without payroll: whoever has worked longer than one pay period starts to ask where the money is. */
 function nobodyPays(team: Employee[], day: string, at: Ms): void {
@@ -554,11 +517,6 @@ function nobodyPays(team: Employee[], day: string, at: Ms): void {
       within: 8 * HOUR
     });
 }
-const reasons = (file: StaffFile, months: number): string => {
-  const why = file.mood.shocks.slice(-3).map(({ why: w }) => w);
-  if (months < 3) why.push('everybody can see that the money is running out');
-  return why.length ? `On their mind: ${why.join('; ')}.` : 'It has been going on for weeks.';
-};
 
 export const startStaff = (): Unsubscribe[] => {
   for (const e of activeEmployees()) if (!fileOf(e.id)) openFile(e);

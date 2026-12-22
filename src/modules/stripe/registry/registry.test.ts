@@ -14,6 +14,7 @@ import { assistantOpen } from './irs';
 import { applyFiling, decide, electionDue, resubmit } from './lifecycle';
 import { hasEnding, nameKey, nameProblem, sameName, shortName } from './names';
 import { makePdf } from './pdf';
+import { shareOf } from './taxes';
 import type { Company } from '@/contracts/company';
 import type { Filing } from './state';
 
@@ -91,6 +92,13 @@ describe('fees and taxes', () => {
         parCents: 0.001
       })
     ).toBe(160_000);
+  });
+  it('asks a new corporation only for the days it existed', () => {
+    const since = (y: number, m: number, d: number): Company =>
+      ({ filedAt: fromEastern(Date.UTC(y, m, d, 11)) }) as Company;
+    expect(shareOf(since(2026, 11, 23), 2026) * 365).toBeCloseTo(9);
+    expect(shareOf(since(2026, 11, 23), 2027)).toBe(1);
+    expect(shareOf(since(2026, 6, 2), 2026)).toBeCloseTo(183 / 365);
   });
   it('adds a penalty and interest', () => {
     expect(lateCharges(40_000, 1000, 900)).toBe(0);

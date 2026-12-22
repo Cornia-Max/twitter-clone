@@ -1,5 +1,6 @@
 import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
+import { tryService } from '@/kernel/services';
 import { apiSubscription } from './api-objects';
 import { discountOf, usageOf } from './catalog';
 import { emitEvent } from './events';
@@ -9,7 +10,8 @@ import { newPayment } from './payments';
 import { flows, stripe } from './state';
 import type { Cents, Id, Ms } from '@/contracts/common';
 import type { PaySource } from '@/contracts/money';
-import type { CardFacts, Payment, Price, SubscriptionRow, TestOutcome } from './types';
+import type { Crowd } from './state';
+import type { CardFacts, Customer, Payment, Price, SubscriptionRow, TestOutcome } from './types';
 
 export function periodEnd(from: Ms, price: Pick<Price, 'interval' | 'intervalCount'>): Ms {
   const count = price.intervalCount || 1;
@@ -41,7 +43,6 @@ export interface SubscribeInput extends PayWith {
   trialDays?: number;
   couponId?: Id;
   metadata?: Record<string, string>;
-  external?: string;
   at?: Ms;
   description?: string;
 }
@@ -127,8 +128,7 @@ export function createSubscription(
         : coupon?.duration === 'repeating'
           ? at + (coupon.months ?? 1) * 30.5 * DAY
           : undefined,
-    metadata: input.metadata ?? {},
-    external: input.external
+    metadata: input.metadata ?? {}
   };
   flows.set((s) => void (s.subscriptions[sub.id] = sub));
   const { methodId, card, source, outcome, risk } = input;
@@ -211,23 +211,40 @@ export function cancelSubscription(
   id: Id,
   when: 'now' | 'period_end' = 'now',
   reason = 'cancellation_requested',
-  at: Ms = clock.now()
+  at: Ms = clock.now(),
+  cancelComment?: string
 ): SubscriptionRow | undefined {
   const sub = flows.get().subscriptions[id];
   if (!sub || sub.status === 'canceled') return undefined;
   if (when === 'period_end') {
-    const after = update(id, { cancelAtPeriodEnd: true, canceledAt: at, cancelReason: reason });
+    const after = update(id, {
+      cancelAtPeriodEnd: true,
+      canceledAt: at,
+      cancelReason: reason,
+      cancelComment
+    });
     emitEvent(sub.live, 'customer.subscription.updated', apiSubscription(after), at);
     return after;
   }
-  const after = update(id, { status: 'canceled', canceledAt: at, cancelReason: reason, retryAt: undefined });
+  const after = update(id, {
+    status: 'canceled',
+    canceledAt: at,
+    cancelReason: reason,
+    cancelComment: cancelComment ?? sub.cancelComment,
+    retryAt: undefined
+  });
   emitEvent(sub.live, 'customer.subscription.deleted', apiSubscription(after), at);
   return after;
 }
 
 export function keepSubscription(id: Id): void {
   if (!flows.get().subscriptions[id]?.cancelAtPeriodEnd) return;
-  const after = update(id, { cancelAtPeriodEnd: false, canceledAt: undefined, cancelReason: undefined });
+  const after = update(id, {
+    cancelAtPeriodEnd: false,
+    canceledAt: undefined,
+    cancelReason: undefined,
+    cancelComment: undefined
+  });
   emitEvent(after.live, 'customer.subscription.updated', apiSubscription(after));
 }
 
@@ -260,15 +277,21 @@ export function renew(id: Id, payment: Payment | undefined, at: Ms): void {
 /** Tries after a failed renewal: 3, 5 and 7 days apart, then the subscription ends. */
 const RETRY_GAPS = [3 * DAY, 5 * DAY, 7 * DAY];
 
+/** They bought on a site of the player that has been taken down since. */
+function siteIsGone({ seed }: Customer): boolean {
+  const [from, projectId] = seed?.split(':') ?? [];
+  const web = tryService('web');
+  return from === 'web' && !!web && !web.project(projectId);
+}
+
 /**
- * Renewals that fell due by `now`, oldest first. People decide about each period themselves: some leave, some cards
- * have expired. Those bought through the player's website are renewed by the website's own numbers (`collect`).
+ * Renewals that fell due by `now`, oldest first. Whether somebody stays they decide themselves (patrons.ts); only those
+ * nobody could be asked about leave by the odds. Some cards have expired.
  */
 export function settleSubscriptions(now: Ms): void {
   for (let round = 0; round < 40; round++) {
     const due = Object.values(flows.get().subscriptions).filter(
       (s) =>
-        !s.external &&
         s.status !== 'canceled' &&
         s.status !== 'incomplete' &&
         (s.status === 'past_due' ? (s.retryAt ?? s.periodEnd) : s.periodEnd) <= now
@@ -285,9 +308,11 @@ function settleOne(sub: SubscriptionRow): void {
   if (!price || !customer) return void cancelSubscription(sub.id, 'now', 'cancellation_requested', at);
   if (sub.cancelAtPeriodEnd) return void cancelSubscription(sub.id, 'now', 'cancellation_requested', at);
   const r = rng(`${sub.id}:${at}`);
-  const fictional = sub.live && !customer.isPlayer && !customer.actorId;
-  if (fictional && sub.status !== 'past_due') {
-    const churn = stripe.get().offers[price.productId]?.monthlyChurn ?? 0.07;
+  const fictional = sub.live && !customer.isPlayer;
+  const decided = (customer.thoughtAt ?? 0) > sub.periodStart;
+  if (fictional && !decided && sub.status !== 'past_due') {
+    const usual = stripe.get().offers[price.productId]?.monthlyChurn ?? 0.07;
+    const churn = siteIsGone(customer) ? Math.max(usual, 0.4) : usual;
     const months = price.interval === 'year' ? 12 : price.interval === 'week' ? 0.23 : 1;
     if (r.chance(1 - Math.pow(1 - churn, months * (price.intervalCount || 1))))
       return void cancelSubscription(sub.id, 'now', 'cancellation_requested', at);
@@ -307,6 +332,9 @@ function settleOne(sub: SubscriptionRow): void {
     update(sub.id, { retryAt: at + RETRY_GAPS[Math.min(sub.failedAttempts, RETRY_GAPS.length - 1)] });
 }
 
+const monthlyOfCrowd = ({ priceId, count, amountCents }: Crowd): Cents =>
+  Math.round((amountCents * count) / (stripe.get().prices[priceId]?.interval === 'year' ? 12 : 1));
+
 /** What one subscription brings per month. */
 export function monthlyOf(sub: SubscriptionRow): Cents {
   const price = stripe.get().prices[sub.priceId];
@@ -318,4 +346,5 @@ export function monthlyOf(sub: SubscriptionRow): Cents {
 }
 /** Monthly recurring revenue: active plans scaled to a month. */
 export const monthlyRecurring = (live: boolean): Cents =>
-  Object.values(flows.get().subscriptions).reduce((sum, s) => sum + (s.live === live ? monthlyOf(s) : 0), 0);
+  Object.values(flows.get().subscriptions).reduce((sum, s) => sum + (s.live === live ? monthlyOf(s) : 0), 0) +
+  (live ? flows.get().crowds.reduce((sum, crowd) => sum + monthlyOfCrowd(crowd), 0) : 0);

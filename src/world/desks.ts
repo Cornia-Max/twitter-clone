@@ -1,7 +1,7 @@
 import { onTask, schedule } from '@/kernel/scheduler';
 import { accountsOf, accountsState, currentAccount, liftRestriction, restrictAccount } from './accounts';
 import { actors, converse, rememberActor, strikesOf } from './actors';
-import { ORGS } from './orgs';
+import { orgActor, ORGS } from './orgs';
 import type { Ability, Actor, ConverseRequest, ConverseResult, PlannedAction } from '@/contracts/actors';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { SimAccount } from '@/contracts/identity';
@@ -102,8 +102,11 @@ export const actorAtDesk = (address: string): Actor | undefined => {
 
 function actorOf(desk: Desk): Actor {
   const domain = desk.addresses[0].split('@').pop() ?? desk.id;
+  // Its service may run on another address than its website: one company all the same, with one memory and one record.
+  const listed = desk.real === false ? undefined : ORGS.find(({ name }) => name === desk.org);
   return (
     actorOfDomain(domain) ??
+    (listed && orgActor(listed)) ??
     rememberActor({
       id: `org:${domain}`,
       kind: 'org',

@@ -8,7 +8,15 @@ import { bytes, compact, duration } from '@/ui/format';
 import { PayWith } from '@/ui/pay-with';
 import { SERVICE } from '../engine/state';
 import { useEdgeTraffic } from '../engine/analytics';
-import { checkNameservers, ownDomain, PRO_PRICE, purgeCache, removeSite, upgradeSite } from '../engine/zones';
+import {
+  checkNameservers,
+  isExpired,
+  ownDomain,
+  PRO_PRICE,
+  purgeCache,
+  removeSite,
+  upgradeSite
+} from '../engine/zones';
 import { Button, Card, CopyLine, longDay, Modal, Note, payLook, Pill, Setting } from '../kit';
 import { Page } from '../shell';
 import type { PaySource } from '@/contracts/money';
@@ -28,6 +36,7 @@ export function Activation({ site, go }: { site: Site; go: Go }): React.JSX.Elem
   const domain = ownDomain(site.name);
   const page = registrarPage(site);
   const changed = domain && site.nameservers.every((ns) => domain.nameservers.includes(ns));
+  const expired = !!domain && isExpired(domain, now);
   const left = domain?.nameserversLiveAt ? domain.nameserversLiveAt - now : 0;
   return (
     <Card className='p-5'>
@@ -39,7 +48,12 @@ export function Activation({ site, go }: { site: Site; go: Go }): React.JSX.Elem
         </h2>
         <Pill tone='wait'>{site.status === 'moved' ? 'Moved' : 'Pending nameserver update'}</Pill>
       </div>
-      {changed ? (
+      {expired ? (
+        <p className='mt-3 leading-6 text-(--muted)'>
+          The domain expired on {longDay(domain.expiresAt)}, and its registrar shows a page of its own. Renew
+          it there and the site comes back with all its records.
+        </p>
+      ) : changed ? (
         <p className='mt-3 leading-6 text-(--muted)'>
           Your registrar has the new nameservers. They take effect{' '}
           {left > 0 ? `in about ${duration(left)}` : 'any moment'}. We send you an email then.
@@ -71,12 +85,13 @@ export function Activation({ site, go }: { site: Site; go: Go }): React.JSX.Elem
         </ol>
       )}
       <div className='mt-5 flex flex-wrap gap-2'>
-        {page && !changed && (
+        {page && (expired || !changed) && (
           <Button look='primary' onClick={() => openUrl(page)}>
             Open {domain?.registrar} <ExternalLink size={14} />
           </Button>
         )}
         <Button
+          disabled={expired}
           onClick={() =>
             toast(
               checkNameservers(site.id)

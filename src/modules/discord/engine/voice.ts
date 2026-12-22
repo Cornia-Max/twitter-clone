@@ -5,6 +5,7 @@ import { newId } from '@/kernel/ids';
 import { clamp, hash } from '@/kernel/rng';
 import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
 import { followSpeed, holdTime } from '@/kernel/time';
+import { onTheSide } from '@/world/lookup';
 import {
   agentSpeaker,
   askForMicrophone,
@@ -192,6 +193,16 @@ async function nextLines(state: VoiceState, wanted: () => boolean): Promise<void
       factsFor(server, now),
       `<place>\n${placeText(channel, server)}\nIt is a voice channel. In it: ${[...byHandle.keys()].join(', ')} and the player${state.muted ? ' (muted)' : ''}.\n</place>`,
       `<people>\n${people.map((actor) => personLine(actor, server, now)).join('\n')}\n</people>`,
+      // Nobody in a conversation waits for a page to load: what they look up now they know in their next words.
+      onTheSide({
+        who: { name: server?.name ?? 'Friends on Discord', about: placeText(channel, server).slice(0, 400) },
+        talk: state.channelId,
+        transcript: state.lines.slice(-6).map(({ userId, text }) => ({
+          from: userId === myId() ? ('player' as const) : ('other' as const),
+          name: userOf(userId).username,
+          text
+        }))
+      }),
       `<said>\n${said || '(the player just joined)'}\n</said>`
     ].join('\n'),
     schema: z.object({

@@ -7,7 +7,7 @@ import { LineChart } from '@/ui/charts';
 import { bytes, compact, count, duration, timeOfDay } from '@/ui/format';
 import { useEdgeTraffic } from '../engine/analytics';
 import { CERTIFICATE_LIFE, certificateAt, changeSite, purgeCache } from '../engine/zones';
-import { Button, Card, Cloud, CopyLine, focus, longDay, Note, Pill, Select, Setting } from '../kit';
+import { Button, Card, Cloud, CopyLine, focus, longDay, Note, Pill, Select, Setting, Switch } from '../kit';
 import { Page } from '../shell';
 import { Activation, Fact } from './overview';
 import type { EdgePoint } from '../engine/analytics';
@@ -271,6 +271,19 @@ export function CertificatesPage({ site, go }: { site: Site; go: Go }): React.JS
           The certificate authority is checking the domain. About {duration(Math.max(MINUTE, at - now))} left.
         </Note>
       )}
+      <Setting
+        title='Always Use HTTPS'
+        text='Redirect all requests with scheme “http” to “https”.'
+        side={
+          <Switch
+            on={!!site.alwaysHttps}
+            label='Always Use HTTPS'
+            onChange={(on) =>
+              changeSite(site.id, { alwaysHttps: on }, `Always Use HTTPS turned ${on ? 'on' : 'off'}`)
+            }
+          />
+        }
+      />
     </Page>
   );
 }

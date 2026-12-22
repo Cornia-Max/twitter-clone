@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import cn from 'clsx';
 import { useNow, HOUR, MINUTE } from '@/kernel/clock';
 import { getActor } from '@/world/actors';
@@ -6,6 +6,7 @@ import { Avatar } from '@/ui/avatar';
 import { shortDate, timeOfDay } from '@/ui/format';
 import { answered } from '../../engine/desk';
 import { nameOf, talks, usePeople } from '../../engine/state';
+import { Counsel } from '../counsel';
 import { Badge, Block, Button, QUIET, Row, useConsole } from '../kit';
 import type { Seat } from '@/world/seats';
 
@@ -25,16 +26,19 @@ export function Desk({ seat }: { seat: Seat }): React.JSX.Element | null {
       flush
     >
       {open.map((d) => (
-        <Row key={d.id} onClick={() => go(`/requests/${d.threadId}`)} className='items-start'>
-          <Avatar src={getActor(d.by)?.avatarUrl} name={nameOf(d.by)} size={30} />
-          <span className='min-w-0 flex-1'>
-            <span className='block font-semibold'>{d.title}</span>
-            <span className={cn('line-clamp-2 text-[12.5px]', QUIET)}>
-              {nameOf(d.by)}: {d.text}
+        <Fragment key={d.id}>
+          <Row onClick={() => go(`/requests/${d.threadId}`)} className='items-start'>
+            <Avatar src={getActor(d.by)?.avatarUrl} name={nameOf(d.by)} size={30} />
+            <span className='min-w-0 flex-1'>
+              <span className='block font-semibold'>{d.title}</span>
+              <span className={cn('line-clamp-2 text-[12.5px]', QUIET)}>
+                {nameOf(d.by)}: {d.text}
+              </span>
             </span>
-          </span>
-          <Badge tone={d.dueAt - now < 6 * HOUR ? 'bad' : 'warn'}>{until(d.dueAt, now)}</Badge>
-        </Row>
+            <Badge tone={d.dueAt - now < 6 * HOUR ? 'bad' : 'warn'}>{until(d.dueAt, now)}</Badge>
+          </Row>
+          <Counsel threadId={d.threadId} className='px-3.5 pb-3 pl-[54px]' />
+        </Fragment>
       ))}
     </Block>
   );

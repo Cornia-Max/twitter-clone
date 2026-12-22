@@ -44,6 +44,11 @@ import type { Loan, LoanApplication } from '../../engine/types';
 const percent = (bps: number): string => `${(bps / 100).toFixed(2)}%`;
 
 /** Terms and state of a loan, shown on its account. */
+const monthsLong = (months: number): string => {
+  const whole = Math.floor(months);
+  return whole < 1 ? 'Less than a month' : `${whole} ${whole === 1 ? 'month' : 'months'}`;
+};
+
 export function LoanCard({ loan }: { loan: Loan }): React.JSX.Element {
   const { navigate } = useNav();
   const owed = -(accountOf(loan.accountId)?.balanceCents ?? 0);
@@ -362,7 +367,7 @@ export function LoanApply(): React.JSX.Element {
       <Facts
         rows={[
           ['Business', company!.legalName],
-          ['Time in business', `${Math.floor(books.monthsInBusiness)} months`],
+          ['Time in business', monthsLong(books.monthsInBusiness)],
           ['Average monthly revenue', usd(books.revenueCents)],
           ['Average monthly costs', usd(books.costCents)],
           ['Cash', usd(books.cashCents)],

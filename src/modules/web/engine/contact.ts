@@ -1,7 +1,7 @@
 import { clock } from '@/kernel/clock';
 import { hash } from '@/kernel/rng';
 import { createSlice } from '@/kernel/slice';
-import { deliverEmail, playerEmail } from '@/world/comms';
+import { deliverEmail, mailArrives, playerEmail } from '@/world/comms';
 import { acceptsMail } from './domains';
 import { handle } from './handlers';
 import type { SimRequest, SimResponse } from '@/contracts/web';
@@ -25,7 +25,8 @@ const token = (address: string): string =>
   hash(`formsubmit:${address}`).toString(16).padStart(8, '0').repeat(4);
 
 const reachesPlayer = (address: string): boolean =>
-  address === playerEmail()?.email.toLowerCase() || acceptsMail(address.split('@')[1] ?? '');
+  address === playerEmail()?.email.toLowerCase() ||
+  (acceptsMail(address.split('@')[1] ?? '') && mailArrives(address));
 
 const escape = (text: string): string =>
   text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);

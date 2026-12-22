@@ -6,12 +6,19 @@ import { brainAvailable } from '@/brain';
 import { usd } from '@/world/money';
 import { compact, timeAgo } from '@/ui/format';
 import { Menu } from '@/ui/menu';
-import { listings, openMarketplace, toggleSaved, TYPES, updateListings } from '../../deals/listings';
+import {
+  listings,
+  openMarketplace,
+  publicText,
+  toggleSaved,
+  TYPES,
+  updateListings
+} from '../../deals/listings';
 import { Btn, Chip } from '../deals/look';
 import type { Listing } from '../../deals/listings';
 
 export const short = (cents: number): string =>
-  Math.abs(cents) >= 1_000_000 ? `${cents < 0 ? '-' : ''}$${compact(Math.abs(cents) / 100)}` : usd(cents);
+  Math.abs(cents) >= 100_000 ? `${cents < 0 ? '-' : ''}$${compact(Math.abs(cents) / 100)}` : usd(cents);
 
 const SORTS = {
   recent: ['Recently listed', (a: Listing, b: Listing) => b.postedAt - a.postedAt],
@@ -141,7 +148,9 @@ export function Market({ navigate }: { navigate: (path: string) => void }): Reac
             <p className='mt-1 text-[13px] text-[#7f798d]'>
               {fresh > 0
                 ? `+${fresh} new ${fresh === 1 ? 'listing' : 'listings'} this week`
-                : `${live.length} ${live.length === 1 ? 'listing' : 'listings'}`}
+                : loading && !live.length
+                  ? 'Looking for startups…'
+                  : `${live.length} ${live.length === 1 ? 'listing' : 'listings'}`}
             </p>
           </div>
           <Menu
@@ -318,7 +327,7 @@ export function Row({
           </span>
           <span className='mt-2 line-clamp-2 text-[16px] leading-[23px] font-bold text-[#25224a]'>
             {l.access === 'granted' ? `${l.name}: ` : ''}
-            {l.headline}
+            {publicText(l, l.headline)}
           </span>
           <span className='mt-2 block text-[12px] text-[#7f798d]'>
             {l.country} · founded {l.foundedYear} · {timeAgo(l.postedAt)}

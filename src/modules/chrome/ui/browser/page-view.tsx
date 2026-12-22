@@ -1,5 +1,6 @@
 import { createElement, useCallback, useEffect, useMemo, useRef } from 'react';
 import cn from 'clsx';
+import { clock } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { openUrl, os, toast } from '@/os/api';
 import { SiteSurface } from '@/os/surface';
@@ -223,6 +224,12 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
     return <ErrorPage code={found.reason} host={found.host} onReload={() => reload(id)} />;
   if (kind === 'nxdomain')
     return <ErrorPage code='DNS_PROBE_FINISHED_NXDOMAIN' host={found.host} onReload={() => reload(id)} />;
+  const parked =
+    kind === 'parked'
+      ? tryService('web')
+          ?.domains()
+          .find(({ name }) => name === found.domain)
+      : undefined;
   return (
     <div ref={root} className='relative h-full'>
       {content}
@@ -230,12 +237,15 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
       {kind === 'parked' && (
         <ParkedPage
           domain={found.domain}
-          mine={
-            !!tryService('web')
-              ?.domains()
-              .some(({ name }) => name === found.domain)
+          registrar={parked?.registrar ?? 'Namecheap'}
+          expired={!!parked && parked.expiresAt < clock.now()}
+          onOpen={() =>
+            openUrl(
+              /vercel/i.test(parked?.registrar ?? '')
+                ? 'https://vercel.com/'
+                : `https://ap.www.namecheap.com/Domains/DomainControlPanel/${found.domain}/domain`
+            )
           }
-          onOpen={() => openUrl('https://vercel.com/', { preferApp: true })}
         />
       )}
       {kind === 'external' &&

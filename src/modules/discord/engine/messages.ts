@@ -141,12 +141,26 @@ export function whyNotSend(channel: Channel, draft: Draft): SendProblem | null {
   if (draft.attachments?.length && !mine.has('attach')) return { kind: 'permission' };
   const leftMs = slowmodeLeft(channel, now);
   if (leftMs) return { kind: 'slowmode', leftMs };
-  if (!mine.has('manage_messages')) {
-    const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u);
-    const word = server.blockedWords.find((blocked) => words.includes(blocked.toLowerCase()));
-    if (word) return { kind: 'blocked_word', word };
-  }
-  return null;
+  const word = !mine.has('manage_messages') && blockedWordIn(server, text);
+  return word ? { kind: 'blocked_word', word } : null;
+}
+
+const plain = (text: string): string =>
+  ` ${text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .join(' ')} `;
+const blockedWordIn = (server: Server, text: string): string | undefined =>
+  server.blockedWords.find((blocked) => plain(text).includes(plain(blocked)));
+
+/** AutoMod: what somebody else wrote never appears when it contains a blocked word, unless they are above that. */
+export function isBlocked({ channelId, authorId, text }: Message): boolean {
+  const server = serverOf(channelOf(channelId)?.serverId);
+  return (
+    !!server?.blockedWords.length &&
+    !!blockedWordIn(server, text) &&
+    !permissionsIn(server, authorId).has('manage_messages')
+  );
 }
 
 /** Sends as the player. Null (with nothing sent) when it is not allowed; ask `whyNotSend` first for the reason. */

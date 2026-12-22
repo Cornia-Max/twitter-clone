@@ -1,3 +1,4 @@
+import chrome from '@/modules/chrome/module';
 import compute from '@/modules/compute/module';
 import google from '@/modules/google/module';
 import runtime from '@/modules/runtime/module';
@@ -83,6 +84,6 @@ async function seed(): Promise<void> {
 }
 
 const Page = (): React.JSX.Element => (
-  <Bench modules={[runtime, web, google, compute, termux, spheron]} seed={seed} />
+  <Bench modules={[runtime, web, google, chrome, compute, termux, spheron]} seed={seed} />
 );
 export default Page;

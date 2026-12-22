@@ -17,6 +17,7 @@ import { Notifications } from './screens/notifications';
 import { Follows } from './screens/follows';
 import { Profile } from './screens/profile';
 import { Engagements } from './screens/engagements';
+import { HiddenReplies } from './screens/hidden-replies';
 import { PostPage } from './screens/post-page';
 import { Story } from './screens/story';
 import { Search } from './screens/search';
@@ -77,6 +78,8 @@ function Screen({ page, refreshes }: { page: Page; refreshes: number }): React.J
       return <PostPage id={route.id} />;
     case 'engagements':
       return <Engagements handle={route.handle} id={route.id} tab={route.tab} />;
+    case 'hidden':
+      return <HiddenReplies id={route.id} />;
     default:
       return <Missing />;
   }
@@ -117,6 +120,7 @@ const PUBLIC = [
   'profile',
   'post',
   'engagements',
+  'hidden',
   'photo',
   'display',
   'shortcuts',

@@ -2,17 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { runDueTasks } from '@/kernel/scheduler';
 import { accountsState, createAccount, currentAccount } from '@/world/accounts';
-import { actors } from '@/world/actors';
+import { actors, rememberActor } from '@/world/actors';
 import { deliverEmail, handleMailTo, mail, notifications, sendEmail } from '@/world/comms';
+import { agreements, offerAgreement, signAgreement } from '@/world/agreements';
 import { openDesk } from '@/world/desks';
+import { paid, rememberPlace, startPay } from '@/world/pay';
 import { archive, mute, snooze, startActions, trash } from './actions';
 import { bounceMail } from './bounce';
-import { cancelSend, createDraft, getMail, saveDraft, send, startSending } from './compose';
+import { cancelSend, clearEmptyDrafts, createDraft, getMail, saveDraft, send, startSending } from './compose';
 import { officeHours, startCorrespondence } from './correspondence';
 import { splitText } from './quote';
+import { readers } from './readers';
 import { startReceiving } from './receive';
 import { gmail, setPrefs } from './state';
 import { threadOf, threadsIn } from './threads';
+import { strangerAt, whoIsAt } from './who';
 import type { Email } from '@/contracts/comms';
 import type { SimAccount } from '@/contracts/identity';
 import type { Unsubscribe } from '@/contracts/common';
@@ -34,8 +38,32 @@ const answer = (text: string | null, delayMinutes = 30) => ({
   reaction: null,
   memory: null,
   sentimentDelta: 0,
-  conduct: 'fine'
+  conduct: 'fine',
+  actions: []
 });
+/** What Claude finds out about a mailbox before its first mail is read there. */
+const reader = (over: object = {}): object => ({
+  kind: 'office',
+  name: 'Example Org',
+  from: 'Example Org',
+  about: 'A small foundation.',
+  size: 'a few people',
+  timeZone: 'America/New_York',
+  place: 'Portland, United States',
+  job: null,
+  buys: null,
+  who: 'One assistant.',
+  wants: 'Quiet days.',
+  terms: null,
+  prices: [],
+  voice: 'dry',
+  ...over
+});
+/** Answers as Claude would: readers when asked who reads, `words` when somebody writes back. */
+const claude = (words: object, who: object = reader()): void =>
+  void json.mockImplementation(({ task }: { task: string }) =>
+    Promise.resolve(task === 'mail.reader' ? who : words)
+  );
 const settle = async (ms: number): Promise<void> => {
   clock.advance(ms);
   while (runDueTasks(clock.now())) for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0));
@@ -46,8 +74,9 @@ const inbox = () => threadsIn({ kind: 'inbox' }, { id: me.id, addresses: ['alex@
 let me: SimAccount;
 let stops: Unsubscribe[];
 beforeEach(async () => {
-  [mail, actors, accountsState, gmail, notifications].forEach((slice) => slice.reset());
-  json.mockReset().mockResolvedValue(answer(null));
+  [mail, actors, agreements, accountsState, gmail, notifications, readers].forEach((slice) => slice.reset());
+  json.mockReset();
+  claude(answer(null));
   domain.mockReset().mockResolvedValue({ name: 'x', registered: true });
   me = await createAccount({ service: 'google', displayName: 'Alex Rivera', email: 'alex@gmail.com' });
   stops = [...startActions(), ...startSending(), ...startCorrespondence(), startReceiving()];
@@ -114,14 +143,20 @@ describe('delivery', () => {
 
 describe('answers', () => {
   it('arrive later, in the thread, quoting the original', async () => {
-    json.mockResolvedValue(answer('Thanks, noted.\n\nThe team'));
+    claude(answer('Thanks, noted.\n\nThe team'), reader({ from: 'Example Org Office' }));
     const sent = write('hello@example.org', 'Partnership', 'Shall we talk?');
     await settle(MINUTE);
     expect(threadOf(sent.threadId, mail.get().items)?.messages).toHaveLength(1);
     await settle(MINUTE);
     await settle(4 * DAY);
     const reply = threadOf(sent.threadId, mail.get().items)!.messages.at(-1)!;
-    expect(reply).toMatchObject({ subject: 'Re: Partnership', provenance: 'simulated', folder: 'inbox' });
+    expect(reply).toMatchObject({
+      from: { name: 'Example Org Office', email: 'hello@example.org' },
+      subject: 'Re: Partnership',
+      provenance: 'simulated',
+      folder: 'inbox'
+    });
+    expect(actors.get().byId['org:example.org']).toMatchObject({ name: 'Example Org', reach: 1500 });
     expect(splitText(reply.text)).toMatchObject({ body: 'Thanks, noted.\n\nThe team' });
     expect(splitText(reply.text).quote).toContain('> Shall we talk?');
   });
@@ -177,11 +212,116 @@ describe('answers', () => {
     expect(json).toHaveBeenCalledOnce();
   });
 
-  it('keep institutions to office hours', () => {
-    const saturday = new Date(2026, 11, 19, 14).getTime();
-    const day = new Date(officeHours(saturday, 'x'));
-    expect(day.getTime()).toBeGreaterThan(saturday);
-    expect(day.getDay()).toBe(1);
+  it('come from whoever is behind the domain, and from nobody at a parked one or for a private person', async () => {
+    claude(answer('Hi'), reader({ kind: 'nobody' }));
+    write('info@parked-somewhere.com');
+    await settle(MINUTE);
+    await settle(MINUTE);
+    expect(byDaemon()).toHaveLength(1);
+    claude(answer('Hi'), reader({ kind: 'private person' }));
+    write('hello@jane-doe-writes.com');
+    await settle(MINUTE);
+    await settle(DAY);
+    expect(mail.get().items.filter(({ provenance }) => provenance === 'simulated')).toHaveLength(0);
+  });
+
+  it('reach a company that exists only here, but not somebody who does not work there', async () => {
+    rememberActor({
+      ...strangerAt('x@y.example'),
+      id: 'org:mangolabs.dev',
+      kind: 'org',
+      name: 'Mango Labs',
+      handles: { email: 'hello@mangolabs.dev' }
+    });
+    expect(await whoIsAt('support@mangolabs.dev')).toMatchObject({
+      kind: 'actor',
+      actor: { name: 'Mango Labs' }
+    });
+    expect(await whoIsAt('peter.pan@mangolabs.dev')).toEqual({ kind: 'bounce', reason: 'no_user' });
+    expect(domain).not.toHaveBeenCalled();
+  });
+
+  it('go on from the latest mail when money that was talked about arrives', async () => {
+    rememberActor(strangerAt('ivana.horvat@outlook.com'));
+    claude(
+      answer('Half up front.', 5),
+      reader({ kind: 'private person', name: 'Ivana Horvat', from: 'Ivana Horvat' })
+    );
+    const first = write('ivana.horvat@outlook.com', 'Website', 'How much?');
+    for (let i = 0; i < 4; i++) await settle(DAY);
+    sendEmail({
+      to: first.to,
+      subject: 'Re: Website',
+      text: 'Deal.',
+      threadId: first.threadId
+    });
+    for (let i = 0; i < 4; i++) await settle(DAY);
+    const { actorId } = mail
+      .get()
+      .items.find((m) => m.threadId === first.threadId && m.provenance !== 'player')!;
+    json.mockClear();
+    stops.push(...startPay());
+    rememberPlace(actorId!, 'email', first.threadId);
+    paid({ id: 'wire1', actorId: actorId!, cents: 130_000, way: 'bank', at: clock.now() });
+    for (let i = 0; i < 3; i++) await settle(DAY);
+    expect(splitText(mail.get().items.find((m) => m.threadId === first.threadId)!.text).quote).toContain(
+      '> Deal.'
+    );
+    expect(json.mock.calls[0][0].prompt).toContain('$1,300.00');
+  });
+
+  it('hear of a contract that comes back signed, and that nobody said where the money goes', async () => {
+    rememberActor(strangerAt('ivana.horvat@outlook.com'));
+    claude(
+      answer('Contract follows.', 5),
+      reader({ kind: 'private person', name: 'Ivana Horvat', from: 'Ivana Horvat' })
+    );
+    const { threadId } = write('ivana.horvat@outlook.com', 'Website', 'Send the contract.');
+    for (let i = 0; i < 3; i++) await settle(DAY);
+    const { actorId } = mail.get().items.find((m) => m.threadId === threadId && m.provenance !== 'player')!;
+    const { id } = offerAgreement({
+      kind: 'service',
+      title: 'Website build',
+      counterpartyId: actorId!,
+      counterpartyName: 'Ivana Horvat',
+      text: '# Website build',
+      owner: 'deals',
+      obligations: [{ by: 'player', text: 'Pay 600 EUR on signature' }]
+    });
+    json.mockClear();
+    signAgreement(id, 'Alex Rivera');
+    for (let i = 0; i < 2; i++) await settle(DAY);
+    const asked = json.mock.calls.map(([{ prompt }]) => prompt as string).join();
+    expect(asked).toContain('has just signed "Website build"');
+    expect(asked).toContain('Nobody has told them yet where that money has to go');
+  });
+
+  it('know what has really arrived, whatever a mail claims', async () => {
+    claude(answer(null));
+    write('press@example.org', 'NDA', 'The NDA is signed and the sample is attached.');
+    for (let i = 0; i < 3; i++) await settle(DAY);
+    const asked = json.mock.calls.map(([{ prompt }]) => prompt as string).join();
+    expect(asked).toContain('no file, no link');
+    expect(asked).toContain('nothing, neither side has sent a paper to sign');
+  });
+
+  it('belong to one person per mailbox, however the player spells its address', () => {
+    const stranger = strangerAt('Maria.Lopez@gmail.com');
+    expect(stranger.handles.email).toBe('maria.lopez@gmail.com');
+    expect(strangerAt('marialopez@gmail.com').id).toBe(stranger.id);
+  });
+
+  it('keep offices to their hours and people to their sleep', () => {
+    const saturday = Date.UTC(2026, 11, 19, 14);
+    const monday = new Date(officeHours(saturday, 'x', 'Asia/Shanghai'));
+    expect(monday.toLocaleString('en-US', { timeZone: 'Asia/Shanghai', weekday: 'short' })).toBe('Mon');
+    // Christmas 2026 is a Friday.
+    const christmas = Date.UTC(2026, 11, 25, 12);
+    expect(new Date(officeHours(christmas, 'x', 'UTC')).getUTCDate()).toBe(28);
+    expect(officeHours(christmas, 'x', 'UTC', 'person')).toBe(christmas);
+    const woken = officeHours(Date.UTC(2026, 11, 19, 3), 'x', 'UTC', 'person');
+    expect(new Date(woken).getUTCHours()).toBeGreaterThanOrEqual(7);
+    expect(new Date(woken).getUTCDate()).toBe(19);
   });
 
   it('cost an account its right to send after a hundred cold mails', () => {
@@ -275,6 +415,17 @@ describe('keeping order', () => {
     );
     setPrefs(me.id, { blocked: ['ann@example.com'] });
     expect(getMail(arrive().id)?.folder).toBe('spam');
+  });
+
+  it('shows a deleted conversation with the answer begun to it, and forgets answers without a word', () => {
+    const item = arrive();
+    trash([item.threadId]);
+    const draft = createDraft({ answers: { mailId: item.id, kind: 'reply' } })!;
+    const shown = threadOf(item.threadId, mail.get().items)!;
+    expect(shown.messages.map(({ id }) => id)).toEqual([item.id]);
+    expect(shown.drafts).toHaveLength(1);
+    clearEmptyDrafts(me.id);
+    expect(getMail(draft.id)).toBeUndefined();
   });
 
   it('applies filters to new mail', () => {

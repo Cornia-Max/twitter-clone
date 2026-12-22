@@ -4,7 +4,7 @@ import { SIGNALS } from '../host/errors';
 import { TextReader } from '../host/streams';
 import { loginEnvironment } from '../host/login';
 import { roundTrip, listen, request } from '../host/network';
-import { connect, isPodProxy, targetFor, versionText } from './openssh/connect';
+import { connect, isPodProxy, SSHPASS, targetFor, versionText } from './openssh/connect';
 import { fromHome } from './openssh/config';
 import { publicLine } from './openssh/keys';
 import { agentOf } from './openssh/agent';
@@ -75,7 +75,10 @@ export const ssh: Program = async (p) => {
     return p.line(
       `host ${target.alias}\nuser ${target.user}\nhostname ${target.host}\nport ${target.port}\n${target.identities.map((i) => `identityfile ${i.path}`).join('\n')}`
     );
-  const remote = await connect(p, target, login);
+  const command = second.rest.join(' ') || target.config.remotecommand?.[0] || '';
+  const remote = await connect(p, target, { ...login, command });
+  // An account that was made on the machine, not the login it came with.
+  const account = target.user === remote.user ? undefined : remote.accounts.user(target.user);
 
   const { whenDown, interact } = await import('../interactive');
   let dropped = false;
@@ -99,7 +102,6 @@ export const ssh: Program = async (p) => {
   };
 
   const trip = roundTrip(p.host, target.host);
-  const command = second.rest.join(' ') || config.remotecommand?.[0] || '';
   const tty = p.tty && p.stdin.isTty ? p.tty : null;
   const before = tty?.lag ?? 0;
   const wantsTty = Boolean(opts.t) || /^(yes|force)$/i.test(config.requesttty?.[0] ?? '');
@@ -117,7 +119,7 @@ export const ssh: Program = async (p) => {
       forwards.forEach((close) => close());
     });
     off();
-    if (command) void run(p, remote, command, tunnel, false).catch(() => undefined);
+    if (command) void run(p, remote, command, tunnel, false, account).catch(() => undefined);
     return 0;
   }
   try {
@@ -127,11 +129,11 @@ export const ssh: Program = async (p) => {
     }
     if (command) {
       if (tty && wantsTty) tty.lag += trip;
-      return await run(p, remote, command, connection, wantsTty);
+      return await run(p, remote, command, connection, wantsTty, account);
     }
     if (!tty) {
       p.err('Pseudo-terminal will not be allocated because stdin is not a terminal.\n');
-      return await run(p, remote, await p.stdin.text(), connection, false);
+      return await run(p, remote, await p.stdin.text(), connection, false, account);
     }
     const { welcome } = await import('../welcome');
     const { restoreMux } = await import('./mux-restore');
@@ -163,6 +165,7 @@ export const ssh: Program = async (p) => {
       interact(remote, tty, {
         parent: connection,
         login: true,
+        ...(account && { user: account.name, cwd: account.home }),
         env: {
           ...(await loginEnvironment(remote)),
           SSH_CONNECTION: `100.64.0.23 51812 ${target.host} 22`,
@@ -194,12 +197,14 @@ async function run(
   remote: Host,
   command: string,
   connection: Job,
-  wantsTty: boolean
+  wantsTty: boolean,
+  account?: { name: string; home: string }
 ): Promise<number> {
   const { Shell } = await import('../lang/shell');
   const { parse } = await import('../lang/parser');
   const shell = new Shell(remote, {
-    cwd: remote.home,
+    cwd: account?.home ?? remote.home,
+    ...(account && { user: account.name }),
     env: await loginEnvironment(remote),
     tty: wantsTty ? p.tty : null,
     size: { cols: p.cols, rows: p.rows }
@@ -216,6 +221,29 @@ async function run(
     remote.jobs.delete(connection);
   }
 }
+
+/** Types a password for ssh, scp and rsync: -p password, -f file, -e from $SSHPASS. */
+export const sshpass: Program = async (p) => {
+  const { opts, rest } = options(p, 'p:f:d:eP:vhV', {}, { stopAtFirst: true });
+  if (!rest.length || opts.h)
+    throw new Fatal(
+      'Usage: sshpass [-f|-d|-p|-e] [-hV] command parameters\n   -f filename   Take password to use from file\n   -p password   Provide password as argument (security unwise)\n   -e            Password is passed as env-var "SSHPASS"',
+      rest.length ? 0 : 1,
+      false
+    );
+  const password =
+    typeof opts.p === 'string'
+      ? opts.p
+      : typeof opts.f === 'string'
+        ? (await p.fs.readText(p.path(opts.f))).split('\n')[0]
+        : opts.e
+          ? p.env.SSHPASS
+          : (await p.stdin.text()).split('\n')[0];
+  if (password === undefined)
+    throw new Fatal('SSHPASS: -e option given but SSHPASS environment variable not set', 3);
+  const status = await p.exec(rest, { env: { ...p.env, [SSHPASS]: password } });
+  return status === 255 ? 5 : status;
+};
 
 export const sshCopyId: Program = async (p) => {
   const { opts, all, rest } = options(p, 'i:p:fnso:F:t:x', {});

@@ -102,9 +102,13 @@ interface Known {
 export class GitStore {
   private readonly objects = new Map<string, Known>();
   private readonly trees = new Map<string, Files>();
-  constructor(readonly volume: string) {}
+  constructor(
+    readonly volume: string,
+    /** Where the repository is on that disk. */
+    readonly dir = '/.git'
+  ) {}
 
-  private at = (sha: string): string => `/.git/objects/${sha.slice(0, 2)}/${sha.slice(2)}`;
+  private at = (sha: string): string => `${this.dir}/objects/${sha.slice(0, 2)}/${sha.slice(2)}`;
   has = async (sha: string): Promise<boolean> =>
     this.objects.has(sha) || vfs.exists(this.volume, this.at(sha));
 
@@ -188,15 +192,16 @@ export class GitStore {
   /* ------------------------------------------------------ refs ------------------------------------------------------ */
 
   async ref(name: string): Promise<string | null> {
-    const text = await vfs.readText(this.volume, `/.git/${name}`).catch(() => '');
+    const text = await vfs.readText(this.volume, `${this.dir}/${name}`).catch(() => '');
     return /^[0-9a-f]{40}\s*$/.test(text) ? text.trim() : null;
   }
-  setRef = (name: string, sha: string): Promise<void> => vfs.write(this.volume, `/.git/${name}`, `${sha}\n`);
+  setRef = (name: string, sha: string): Promise<void> =>
+    vfs.write(this.volume, `${this.dir}/${name}`, `${sha}\n`);
   removeRef = (name: string): Promise<void> =>
-    vfs.rm(this.volume, `/.git/${name}`).catch(() => undefined) as Promise<void>;
+    vfs.rm(this.volume, `${this.dir}/${name}`).catch(() => undefined) as Promise<void>;
 
   async refs(prefix: string): Promise<{ name: string; sha: string }[]> {
-    const root = `/.git/${prefix}`;
+    const root = `${this.dir}/${prefix}`;
     const out: { name: string; sha: string }[] = [];
     for (const { path, type } of await vfs.tree(this.volume, root)) {
       const name = path.slice(root.length);
@@ -216,7 +221,7 @@ export class GitStore {
     }
     if (!/^[0-9a-f]{4,40}$/.test(name)) return null;
     if (name.length === 40) return (await this.has(name)) ? name : null;
-    const found = await vfs.list(this.volume, `/.git/objects/${name.slice(0, 2)}`).catch(() => []);
+    const found = await vfs.list(this.volume, `${this.dir}/objects/${name.slice(0, 2)}`).catch(() => []);
     const match = found.filter((file) => file.name.startsWith(name.slice(2)));
     return match.length === 1 ? name.slice(0, 2) + match[0].name : null;
   }
@@ -225,6 +230,27 @@ export class GitStore {
     const { type, data } = await this.read(sha);
     return type === 'tag' ? (/^object (\w+)/.exec(textOf(data))?.[1] ?? sha) : sha;
   }
+}
+
+/** Brings a commit with everything it needs from one repository into another. */
+export async function bringCommit(from: GitStore, to: GitStore, sha: string): Promise<void> {
+  const queue = [sha];
+  const seen = new Set<string>();
+  // Children first would leave a hole when it breaks off in the middle: everything is read before anything is written.
+  const found: { type: ObjectType; data: Uint8Array }[] = [];
+  while (queue.length) {
+    const next = queue.pop() as string;
+    if (seen.has(next) || (await to.has(next))) continue;
+    seen.add(next);
+    const object = await from.read(next);
+    found.push(object);
+    if (object.type === 'commit') {
+      const { tree, parents } = parseCommit(next, object.data);
+      queue.push(tree, ...parents);
+    } else if (object.type === 'tree')
+      queue.push(...[...parseTree(object.data).values()].map((entry) => entry.sha));
+  }
+  for (const { type, data } of found.reverse()) await to.write(type, data);
 }
 
 const stores = new Map<string, GitStore>();

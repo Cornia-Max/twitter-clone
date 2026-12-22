@@ -14,6 +14,7 @@ import { nameOf, talks, unread } from '../../engine/state';
 import { freshDesk } from '../../engine/desk';
 import { Desk, Diary, Teams } from './desk';
 import { AskFor, RequestRow } from './requests';
+import { Ways } from './ways';
 import { Badge, Block, Button, Empty, INK, LINE, Page, QUIET, Row, useConsole } from '../kit';
 import type { Figure } from '@/contracts/hq';
 
@@ -31,7 +32,11 @@ export function Numbers(): React.JSX.Element | null {
   if (!levels) return null;
   const runway = runwayOf(firm);
   const cells = [
-    { label: 'Revenue, a month', value: usd(levels.revenue, { compact: true }) },
+    {
+      label: 'Revenue, a month',
+      value: usd(levels.revenue, { compact: true }),
+      sub: firm.business?.flat ? 'last known' : undefined
+    },
     {
       label: 'Result, a month',
       value: usd(levels.profit, { compact: true }),
@@ -43,6 +48,7 @@ export function Numbers(): React.JSX.Element | null {
       sub: runway < 60 ? `${runway.toFixed(runway < 3 ? 1 : 0)} months left` : undefined,
       bad: runway < 4
     },
+    firm.business?.flat && { label: firm.about.unit, value: 'Not available' },
     levels.customers >= 1 && {
       label: firm.about.unit,
       value: levels.customers >= 100_000 ? compact(levels.customers) : count(levels.customers)
@@ -171,6 +177,7 @@ export function Home(): React.JSX.Element {
           creditors take over.
         </p>
       )}
+      <Ways />
       <Numbers />
       <div className='grid items-start gap-4 @4xl/console:grid-cols-[minmax(0,1fr)_340px]'>
         <div className='min-w-0 space-y-4'>

@@ -1,5 +1,6 @@
 import { createSlice } from '@/kernel/slice';
 import { currentAccount, restrictionOf, useAccount } from '@/world/accounts';
+import { belongsToPlayer } from '@/world/lookup';
 import type { Channel, Me, Message, Server, UserId } from './types';
 import type { Planned } from './burst';
 import type { Id, Ms } from '@/contracts/common';
@@ -11,6 +12,11 @@ export const guilds = createSlice('discord_servers', () => ({
   servers: {} as Record<Id, Server>,
   channels: {} as Record<Id, Channel>
 }));
+
+// The name of a server of theirs never becomes part of a search.
+belongsToPlayer('discord', () =>
+  Object.values(guilds.get().servers).flatMap(({ kind, name }) => (kind === 'public' ? [] : [name]))
+);
 
 const PER_CHANNEL = 400;
 const IN_TOTAL = 9000;

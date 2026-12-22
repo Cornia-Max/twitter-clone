@@ -9,8 +9,12 @@ import { ambient, startAmbient } from './ambient';
 import { startCompanies } from './companies';
 import { startConsequences } from './consequences';
 import { askAgain, correctHandles } from './counts';
+import { startDelegates } from './delegates';
 import { startDms } from './dms';
+import { startHelping } from './helper';
+import { startFamous } from './famous';
 import { refillFeed } from './feed';
+import { startHandsRoom } from './hands';
 import { hastenReactions } from './hasten';
 import { startModeration } from './moderation';
 import { startNotes } from './notes';
@@ -23,6 +27,7 @@ import { social } from './service';
 import { tidy, worldSeed, xInFront } from './state';
 import { rotate } from './sync';
 import { refreshTrends } from './trends';
+import { startWaves } from './waves';
 import type { ModuleDef } from '@/contracts/module';
 import type { Unsubscribe } from '@/contracts/common';
 
@@ -40,9 +45,14 @@ export function startX(): Unsubscribe[] {
     keepPace(hastenReactions),
     ...startConsequences(),
     ...startReactions(),
+    ...startWaves(),
+    ...startFamous(),
     ...startModeration(),
     ...startNotes(),
     ...startDms(),
+    ...startHelping(),
+    ...startHandsRoom(),
+    ...startDelegates(),
     ...startPublishing(),
     ...startAmbient(),
     ...startPictures(),

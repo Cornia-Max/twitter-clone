@@ -2,13 +2,17 @@ import { bus } from '@/kernel/bus';
 import { clock, SECOND, HOUR, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { basename, vfs } from '@/kernel/vfs';
 import { isOnline } from '@/os/api';
+import { bytes } from '@/ui/format';
 import { mimeOf } from '@/ui/mime';
 import { parseVfsUrl, vfsUrl } from '@/ui/media-url';
+import { freePath } from '@/ui/phone-files';
 import { mail, mailArrives } from '@/world/comms';
 import { isAddress, sameMailbox } from './addresses';
 import {
+  escapeHtml,
   forwardHtml,
   forwardSubject,
   forwardText,
@@ -19,7 +23,8 @@ import {
   sameConversation,
   textToHtml
 } from './quote';
-import { addressesOf, currentGoogle, gmail, googleAccounts, prefsOf, setPrefs } from './state';
+import { allowance, isFull } from './storage';
+import { addressesOf, currentGoogle, googleAccounts, prefsOf, setPrefs, workspaceOf } from './state';
 import type { Email, EmailAddress, EmailAttachment } from '@/contracts/comms';
 import type { SimAccount } from '@/contracts/identity';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -45,11 +50,12 @@ const update = (id: Id, recipe: (item: Email) => void): void =>
 /** Addresses this account can send from, the default first. */
 export function sendersOf(account: SimAccount): EmailAddress[] {
   const { sendAs, defaultFrom } = prefsOf(account.id);
-  // An own mail server also knows other names of the mailbox.
-  const aliases = (account.data?.aliases as string[] | undefined) ?? [];
-  const all = [account.email ?? '', ...aliases]
-    .map((email) => ({ name: account.displayName, email }))
-    .concat(sendAs);
+  // A Workspace and an own mail server both know other names of the mailbox.
+  const aliases = [
+    ...(workspaceOf(account)?.aliases ?? []),
+    ...((account.data?.aliases as string[] | undefined) ?? [])
+  ].map((email) => ({ name: account.displayName, email }));
+  const all = [{ name: account.displayName, email: account.email ?? '' }, ...sendAs, ...aliases];
   return all.sort((a, b) => Number(b.email === defaultFrom) - Number(a.email === defaultFrom));
 }
 
@@ -166,14 +172,49 @@ export function isEmptyDraft(draft: Email): boolean {
 export const discardDraft = (id: Id): void =>
   mail.set((s) => void (s.items = s.items.filter((item) => item.id !== id || item.folder !== 'drafts')));
 
+/** Drafts that were opened and left without a word, by whatever way somebody left them. */
+export function clearEmptyDrafts(accountId: Id): void {
+  const empty = mail
+    .get()
+    .items.filter((m) => m.folder === 'drafts' && m.accountId === accountId && isEmptyDraft(m));
+  if (empty.length)
+    mail.set((s) => void (s.items = s.items.filter(({ id }) => !empty.some((m) => m.id === id))));
+}
+
 /* ---------------------------------------------------- attachments ------------------------------------------------- */
 
-/** Copies files into the mailbox, or says why they cannot be sent. */
+/** A file that is too large for a mail goes to Drive, and the mail carries its address. */
+export interface SharedFile {
+  name: string;
+  url: string;
+  sizeBytes: number;
+}
+
+/** The line with which a shared file stands in the text of a mail. */
+export const driveLink = ({ name, url, sizeBytes }: SharedFile): string =>
+  `<div><a href="${escapeHtml(url)}">${escapeHtml(name)}</a> (${bytes(sizeBytes)})</div>`;
+
+export async function shareFromDrive(
+  volume: string,
+  path: string,
+  sizeBytes: number
+): Promise<SharedFile | null> {
+  const drive = tryService('googleDrive');
+  if (!drive) return null;
+  const { used, limit } = await allowance();
+  if (volume !== 'drive' && used + sizeBytes > limit) return null;
+  const target = volume === 'drive' ? path : await freePath('drive', `/${basename(path)}`);
+  if (volume !== 'drive') await vfs.copy(volume, path, 'drive', target);
+  return { name: basename(target), url: drive.share(target), sizeBytes };
+}
+
+/** Copies files into the mailbox; what does not fit into a mail becomes a link to Drive. */
 export async function attach(
   files: { url: string; name?: string; mime?: string }[],
   alreadyBytes = 0
-): Promise<{ attachments: EmailAttachment[]; problem?: string }> {
+): Promise<{ attachments: EmailAttachment[]; shared: SharedFile[]; problem?: string }> {
   const attachments: EmailAttachment[] = [];
+  const shared: SharedFile[] = [];
   let total = alreadyBytes;
   for (const file of files) {
     const id = newId('att');
@@ -184,7 +225,7 @@ export async function attach(
         const data = new Uint8Array(await response.arrayBuffer());
         const name = file.name ?? (basename(new URL(file.url, 'https://x.invalid').pathname) || 'attachment');
         if (!response.ok) throw new Error(String(response.status));
-        if ((total += data.length) > ATTACHMENT_LIMIT) return { attachments, problem: TOO_BIG };
+        if ((total += data.length) > ATTACHMENT_LIMIT) return { attachments, shared, problem: TOO_BIG };
         await vfs.write(VOLUME, `/${id}/${name}`, data);
         attachments.push({
           id,
@@ -197,8 +238,18 @@ export async function attach(
       }
       const stat = await vfs.stat(place.volume, place.path);
       if (!stat || stat.type !== 'file')
-        return { attachments, problem: `Couldn't attach ${file.name ?? 'the file'}. It no longer exists.` };
-      if ((total += stat.size) > ATTACHMENT_LIMIT) return { attachments, problem: TOO_BIG };
+        return {
+          attachments,
+          shared,
+          problem: `Couldn't attach ${file.name ?? 'the file'}. It no longer exists.`
+        };
+      if (total + stat.size > ATTACHMENT_LIMIT) {
+        const link = await shareFromDrive(place.volume, place.path, stat.size);
+        if (!link) return { attachments, shared, problem: NO_ROOM };
+        shared.push(link);
+        continue;
+      }
+      total += stat.size;
       await vfs.copy(place.volume, place.path, VOLUME, `/${id}/${stat.name}`);
       attachments.push({
         id,
@@ -208,12 +259,14 @@ export async function attach(
         url: vfsUrl(VOLUME, `/${id}/${stat.name}`)
       });
     } catch {
-      return { attachments, problem: `Couldn't attach ${file.name ?? 'the file'}.` };
+      return { attachments, shared, problem: `Couldn't attach ${file.name ?? 'the file'}.` };
     }
   }
-  return { attachments };
+  return { attachments, shared };
 }
 const TOO_BIG = 'The file you are trying to send exceeds the 25 MB attachment limit.';
+export const NO_ROOM =
+  'This file is larger than 25 MB and has to be sent from Google Drive, but your Google storage is full.';
 
 /* ------------------------------------------------------- sending -------------------------------------------------- */
 
@@ -247,9 +300,11 @@ export function sendProblem(draft: Email): string | null {
   }
   const account = googleAccounts().find(({ id }) => id === draft.accountId);
   if (!account) return 'You are signed out. Sign in to send this message.';
-  const workspace = Object.values(gmail.get().workspaces).find((w) => w.accountId === account.id);
+  const workspace = workspaceOf(account);
   if (workspace && !workspace.gmailActiveAt)
     return `Gmail is not activated for ${workspace.domain} yet. Finish the setup in the Admin console first.`;
+  if (isFull(account))
+    return 'Your Google storage is full. You can\u2019t send or receive emails until you free up space or get more storage.';
   const trouble = account.email && !mailArrives(account.email);
   if (trouble)
     return `Can't connect to the mail server of ${account.email}. Check the plan and the MX records on Namecheap.`;

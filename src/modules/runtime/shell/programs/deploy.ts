@@ -95,9 +95,12 @@ const authFile = (p: Proc): string => `${p.host.home}/.local/share/com.vercel.cl
 async function signedIn(p: Proc): Promise<{ username: string } | null> {
   const account = currentAccount('vercel');
   if (!account || account.restriction) return null;
-  const saved = await p.fs.readText(authFile(p)).catch(() => '');
-  if (!saved.includes(account.id) && !p.args.some((a) => a.startsWith('--token')) && !p.env.VERCEL_TOKEN)
-    return null;
+  const at = p.args.findIndex((a) => /^(--token|-t)(=|$)/.test(a));
+  const token = at < 0 ? p.env.VERCEL_TOKEN : (/=(.*)/.exec(p.args[at])?.[1] ?? p.args[at + 1]);
+  if (token) {
+    const { signInWith } = await import('@/modules/web/ui/vercel/engine/access');
+    if (!signInWith(token)) return null;
+  } else if (!(await p.fs.readText(authFile(p)).catch(() => '')).includes(account.id)) return null;
   return { username: account.username ?? account.displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-') };
 }
 

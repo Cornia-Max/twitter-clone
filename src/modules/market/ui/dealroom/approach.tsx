@@ -7,9 +7,10 @@ import { actors, getActor } from '@/world/actors';
 import { ORGS, orgActor, orgOf } from '@/world/orgs';
 import { holdingOf } from '@/world/holdings';
 import { liquidCents, usd } from '@/world/money';
+import { timeAgo } from '@/ui/format';
 import { Spinner } from '@/ui/spinner';
 import { useQuote } from '../../engine/book';
-import { companyIdOf, tickerOf, useKnownFacts } from '../../engine/register';
+import { companyIdOf, meetCompany, tickerOf, useKnownFacts } from '../../engine/register';
 import { approach } from '../../engine';
 import { percent, pursuitOf, refusedLately } from '../../deals/state';
 import { launchTender, TENDER_DAYS } from '../../deals/steps';
@@ -219,10 +220,6 @@ function Letter({
         <Card title='You are talking to them already'>
           <Btn onClick={() => navigate(running.listingId ? '/' : `/deals/${running.id}`)}>Open the deal</Btn>
         </Card>
-      ) : refused ? (
-        <Card title='They said no a short while ago'>
-          <p>{refused.ended?.reason} Another letter now would only make it worse.</p>
-        </Card>
       ) : (
         <form
           className='space-y-5'
@@ -231,6 +228,12 @@ function Letter({
             if (ready) go();
           }}
         >
+          {refused?.ended && (
+            <Card title={`Your last attempt ended ${timeAgo(refused.ended.at, { style: 'long' })}`}>
+              <p>{refused.ended.reason}</p>
+              <p className='mt-2 text-(--d-muted)'>They will remember it when they read this letter.</p>
+            </Card>
+          )}
           {target.ticker && (
             <div role='radiogroup' aria-label='How' className='grid gap-3 @lg:grid-cols-2'>
               {(
@@ -329,6 +332,7 @@ function Value({ target }: { target: Target }): React.JSX.Element {
   const [state, setState] = useState<'loading' | 'done' | 'failed'>('loading');
   useEffect(() => {
     let alive = true;
+    void meetCompany(target.id, target.name).catch(() => undefined);
     worthOf(target.id)
       .then((w) => {
         if (!alive) return;
@@ -337,7 +341,7 @@ function Value({ target }: { target: Target }): React.JSX.Element {
       })
       .catch(() => alive && setState('failed'));
     return () => void (alive = false);
-  }, [target.id]);
+  }, [target.id, target.name]);
   if (state === 'loading')
     return (
       <div className='flex items-center gap-3 text-(--d-muted)'>

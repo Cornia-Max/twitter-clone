@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   companyAt,
   departmentOf,
@@ -11,7 +11,10 @@ import {
   sameMailbox
 } from './addresses';
 import { isTaken, passwordProblem, suggestions, usernameProblem } from '../account/names';
-import { junkAddress } from './inbound';
+import { junkAddress } from './spam';
+
+const { domain } = vi.hoisted(() => ({ domain: vi.fn() }));
+vi.mock('@/mirror', () => ({ mirror: { domain } }));
 
 describe('addresses', () => {
   it('reads what people paste into the To field', () => {
@@ -55,9 +58,12 @@ describe('addresses', () => {
     expect(nameFromLocal('maria.lopez88')).toBe('Maria Lopez');
     expect(registrable('mail.bbc.co.uk')).toBe('bbc.co.uk');
   });
-  it('keeps invented junk senders on a reserved domain', () => {
-    expect(junkAddress('Winner Dept@big-lottery.com')).toBe('winnerdept@big-lottery.example');
-    expect(junkAddress('')).toMatch(/^info@mail\.example$/);
+  it('gives invented junk senders a domain that is nobody\u2019s', async () => {
+    domain.mockResolvedValueOnce({ registered: false }).mockResolvedValue({ registered: true });
+    expect(await junkAddress('Winner Dept@big-lottery.com')).toMatch(
+      /^winnerdept@big-lottery\.(?!com|example)\w+$/
+    );
+    expect(await junkAddress('')).toBe('info@mail.example');
   });
 });
 

@@ -85,16 +85,16 @@ export const newsVisitors = (importance: number, linked: boolean): number =>
 /** Share of the people who see a post on X and open the link in it. */
 export const POST_CLICKS = 0.006;
 
-/** Subscribers lost at each renewal. */
-export const churn = (usefulness: number): number => clamp(0.22 - 0.17 * usefulness, 0.03, 0.25);
+/** Share of all visitors who write to the owner of a site: few do, more when something does not work. */
+export const writesIn = (trouble: boolean): number => (trouble ? 1 / 110 : 1 / 450);
 
 /** Random count with the given mean. */
 export function poisson(r: Rng, mean: number): number {
   if (mean <= 0) return 0;
   if (mean > 40) return Math.max(0, Math.round(r.gauss(mean, Math.sqrt(mean))));
   const limit = Math.exp(-mean);
-  let count = -1;
-  for (let product = 1; product > limit; count++) product *= r.next();
+  let count = 0;
+  for (let product = r.next(); product > limit; product *= r.next()) count++;
   return count;
 }
 
@@ -157,8 +157,6 @@ export const emptyBucket = (): TrafficBucket => ({
   pageviews: 0,
   bounces: 0,
   signups: 0,
-  purchases: 0,
-  revenueCents: 0,
   referrers: {},
   countries: {},
   pages: {}
@@ -169,11 +167,28 @@ const addMap = (into: Record<string, number>, from: Record<string, number>): voi
 };
 
 export function addBucket(into: TrafficBucket, from: TrafficBucket): void {
-  for (const key of ['visitors', 'pageviews', 'bounces', 'signups', 'purchases', 'revenueCents'] as const)
-    into[key] += from[key];
+  for (const key of ['visitors', 'pageviews', 'bounces', 'signups'] as const) into[key] += from[key];
+  for (const key of ['bots', 'denied', 'filtered'] as const)
+    if (from[key]) into[key] = (into[key] ?? 0) + from[key];
   addMap(into.referrers, from.referrers);
   addMap(into.countries, from.countries);
   addMap(into.pages, from.pages);
+}
+
+/** Counts as they can only be: worlds saved with wrong ones below zero get rid of them here. */
+export function healed(bucket: TrafficBucket): TrafficBucket {
+  const up = (map: Record<string, number>): Record<string, number> =>
+    Object.fromEntries(Object.entries(map).filter(([, count]) => count > 0));
+  return {
+    ...bucket,
+    visitors: Math.max(0, bucket.visitors),
+    pageviews: Math.max(0, bucket.pageviews),
+    bounces: Math.max(0, bucket.bounces),
+    signups: Math.max(0, bucket.signups),
+    referrers: up(bucket.referrers),
+    countries: up(bucket.countries),
+    pages: up(bucket.pages)
+  };
 }
 
 /** Everything that happens on a site in one short window, given who is expected from where. */

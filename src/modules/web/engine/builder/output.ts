@@ -5,7 +5,7 @@ import type { FileData } from './source';
 export interface Manifest {
   framework: string;
   /** Serverless functions: route ('/api/users/[id]') to the compiled module. */
-  functions: { route: string; file: string }[];
+  functions: { route: string; file: string; maxDuration?: number }[];
   /** HTML files answering for dynamic page routes. */
   pages: { route: string; file: string }[];
   config: HostingConfig;

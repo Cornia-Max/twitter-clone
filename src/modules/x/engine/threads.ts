@@ -8,34 +8,38 @@ import { worldBrief } from '@/world/brief';
 import { secrets } from '@/world/settings';
 import { accountById, accountOfActor, actorOfAccount, audienceOf } from './accounts';
 import { troubleText } from './brain-trouble';
+import { commentFields, COMMENTING, furnish, Newcomers, select, settle, votesOn, wishes } from './crowd';
 import { finalMetrics } from './metrics';
-import { Attached, ATTACHING, findGifs, illustrate, seePictures, sketcherOf } from './pictures';
+import { makePiece, seePictures } from './pictures';
 import { castLine, peopleKnown, pickCast } from './population';
 import {
   ancestorsOf,
   bystanderWave,
+  describeAge,
   fetchPost,
   importPosts,
   postLine,
   putPosts,
+  readersOf,
   repliesTo,
   storedPost,
   writtenPost
 } from './posts';
-import { readersOf } from './react';
 import { isMine, life, setBusy, setTrouble } from './state';
 import { topicOf } from './topics';
+import { scrollOn, writeCrowd } from './waves';
 import type { Actor } from '@/contracts/actors';
-import type { Id, MediaItem, Ms } from '@/contracts/common';
+import type { Id, Ms } from '@/contracts/common';
+import type { Extras, Said, Scene } from './crowd';
 import type { StoredPost } from './types';
 
-const THREAD_SYSTEM = `You write the replies under one post on X the way they would really look.
-You get the post, what was already said, and a cast. Everyone writes as themselves, reacting to what the post actually says: jokes, questions, corrections, personal stories, complaints, one-word reactions, people who only read half of it, people arguing with each other. Nobody summarises the post. Nobody praises for no reason. Under posts by big accounts most replies are off-topic wishes, jokes and grievances.
-- by: a handle from the cast; most people appear once, two or three who get into an argument appear again.
-- to: 0 answers the post, any other number answers the reply with that number. About a third should answer another reply, and the person who was answered often answers back.
+const THREAD_SYSTEM = `You write the comments under one post on X the way they would really look. You get the post, what was already said, and the people who come across it.
+
+${COMMENTING}
+
+- The person whose comment was answered may answer back. Whoever wrote the post may step into their own thread when they are in the list.
 - Entries marked REAL are official accounts or public figures. Use one only if it would plausibly take part in exactly this thread, at most once; usually leave them out.
-- appeal: how much readers like it. Few are above 6.
-- ${ATTACHING}
+- Under posts of very big accounts many talk past the post: a wish, a grievance with the product, their own joke. Even those are about this account or this subject.
 - Do not invent facts, numbers, leaks or news about real people or companies; people can be wrong only in harmless ways and can always ask.`;
 
 /** Real people or organisations of this subject who could plausibly join in. Offered rarely, used even more rarely. */
@@ -49,6 +53,9 @@ function plausibleGuests(post: StoredPost): Actor[] {
     1
   );
 }
+
+/** Whose old posts and pages could be shown is only known of the player. */
+const NOWHERE: Scene = { earlier: [], pages: [], known: [] };
 
 const MAX_ROUNDS = 4;
 const running = new Set<Id>();
@@ -69,6 +76,9 @@ export async function enliven(postId: Id): Promise<void> {
   const rounds = empty ? 0 : (record?.rounds ?? 0);
   // The player's own posts are answered by the judge, not by whoever happens to be written here.
   if (isMine(post.authorId)) return;
+  // A comment that a few people have seen has nobody arguing below it.
+  const quietly = !!post.replyToId && post.provenance !== 'mirrored' && readersOf(post) < 800;
+  if (quietly) return;
   if (rounds > 0 && (rounds >= MAX_ROUNDS || age > 2 * DAY || now - record.at < 25 * MINUTE * rounds)) return;
 
   running.add(postId);
@@ -94,109 +104,112 @@ export async function enliven(postId: Id): Promise<void> {
   }
 }
 
-async function writeReplies(post: StoredPost, wanted: number, round: number): Promise<void> {
+/** `past`: they stood there before, further down. Returns how many came. */
+async function writeReplies(post: StoredPost, wanted: number, round: number, past = false): Promise<number> {
   const above = ancestorsOf(post, 6);
   const answers = repliesTo(post.id);
   // Real people are read but not drawn into conversations with people who do not exist.
   const real = answers.filter((r) => r.provenance === 'mirrored').slice(0, 5);
-  const existing = answers.filter((r) => r.provenance !== 'mirrored').slice(0, 14);
+  const invented = answers.filter((r) => r.provenance !== 'mirrored');
+  const existing = invented.slice(-14);
+  const older = invented.slice(0, -14).slice(-30);
   const author = accountById(post.authorId);
   const authorActor = actorOfAccount(author);
   await peopleKnown();
   // A fictional or simulated author can step into their own thread; a mirrored one has only said what they said.
   const host = authorActor && post.provenance !== 'mirrored' ? [authorActor.id] : [];
+  const spoke = invented.map((r) => r.authorId).filter((id) => !isMine(id) && !accountById(id)?.mirroredAt);
+  const talking = past ? [] : spoke.slice(-3);
   const cast = [
     ...pickCast({
       text: `${above.at(-1)?.text ?? ''} ${post.text} ${post.card?.title ?? ''}`,
-      count: Math.min(18, wanted + 5),
-      include: [
-        ...host,
-        ...existing.map((r) => r.authorId).filter((id) => !isMine(id) && !accountById(id)?.mirroredAt)
-      ].slice(0, 6),
+      count: Math.min(24, wanted + 8),
+      include: [...host, ...talking],
+      exclude: spoke.filter((id) => !talking.includes(id)),
       random: chaos
     }),
     ...plausibleGuests(post)
   ];
   const people = new Map(cast.map((actor) => [accountOfActor(actor).handle, actor]));
   const Replies = z.object({
+    newcomers: Newcomers,
     replies: z
-      .array(
-        z.object({
-          by: z.enum([...people.keys()] as [string, ...string[]]),
-          to: z.number().describe('0 for the post, or the number of an earlier reply'),
-          text: z.string(),
-          appeal: z.number().describe('0 to 10'),
-          ...Attached
-        })
-      )
-      .describe(`${wanted} to ${wanted + 2} replies`)
+      .array(z.object(commentFields([...people.keys()])))
+      .describe(`${wanted} to ${wanted + 2} comments`)
   });
   await seePictures([post, above.at(-1), storedPost(post.quoteId)], 'live');
-  const { replies } = await brain.json({
+  const { newcomers, replies } = await brain.json({
     task: 'x.thread',
     lane: 'live',
     system: THREAD_SYSTEM,
     prompt: `${worldBrief({ news: 3 })}
 <post>
-${above.map((p) => `(earlier) ${postLine(p, { limit: 300 })}`).join('\n')}
+${above.map((p) => `(above it) ${postLine(p, { limit: 300 })}`).join('\n')}
 ${postLine(post, { numbers: true, limit: 1500 })}
 Posted ${describeAge(clock.now() - post.createdAt)} ago.${author?.bio ? ` Author: ${author.bio.replace(/\s+/g, ' ').slice(0, 160)}` : ''}
 </post>
 <already_said>
 ${real.map((r) => `(no number, do not answer) ${postLine(r, { limit: 160 })}`).join('\n')}
+${older.map((r) => `(no number) ${postLine(r, { limit: 110 })}`).join('\n')}
 ${existing.map((r, i) => `${i + 1}. ${postLine(r, { limit: 200 })}`).join('\n')}
 </already_said>
-<cast>
+<people>
 ${[...people].map(([handle, actor]) => castLine(actor, handle)).join('\n')}
-</cast>
-Write ${wanted} new replies. Your first one has number ${existing.length + 1}.`,
+</people>
+<situation>
+Your first comment has number ${existing.length + 1}. ${wishes(wanted, past || round || !chaos.chance(0.5) ? 0 : 1)}
+</situation>`,
     schema: Replies
   });
-  const kept = replies.slice(0, 20);
-  const gifs = await findGifs(kept);
+  const fresh = settle(newcomers.slice(0, 1));
+  for (const [ref, { actor }] of fresh) people.set(ref, actor);
+  const kept = select(replies.slice(0, 20), existing, older);
+  const extras = await furnish(kept, NOWHERE);
   const written = arrange(
     post,
     existing,
-    kept.map((reply, i) => ({ ...reply, media: gifs[i] })),
+    kept.map((reply, i) => reply && { ...reply, ...extras[i], spam: fresh.get(reply.by)?.spam }),
     people,
-    round
+    past ? 'past' : round
   );
-  putPosts(written);
-  const sketch = sketcherOf(kept);
-  const canvas =
-    sketch &&
-    written.find(
-      ({ id, text, authorId }) =>
-        text === sketch.text.trim() &&
-        accountById(authorId)?.handle === sketch.by &&
-        !written.some(({ replyToId }) => replyToId === id)
-    );
-  // It appears while the thread is being read, not in the middle of what was said hours ago.
-  if (canvas && clock.now() - post.createdAt < 3 * DAY) illustrate(canvas.id, sketch.picture);
+  putPosts(written.map(({ reply }) => reply));
+  for (const { reply, picture } of written) if (picture) makePiece(reply.id, { picture });
+  return written.length;
 }
+
+/** "Show more replies" under any post: the player's own have their own crowd. */
+export const showMore = (postId: Id): Promise<void> =>
+  scrollOn(postId, async (lane) => {
+    const post = storedPost(postId);
+    if (!post || post.status !== 'live') return 0;
+    const age = clock.now() - post.createdAt;
+    return isMine(post.authorId)
+      ? writeCrowd(postId, { count: 10, at: post.createdAt, over: Math.min(age, DAY), lane, quiet: true })
+      : writeReplies(post, 10, 1, true);
+  });
 
 /** Gives the replies times and numbers: most happened since the post went up, the last few arrive while one reads. */
 export function arrange(
   post: StoredPost,
   existing: StoredPost[],
-  replies: { by: string; to: number; text: string; appeal: number; media?: MediaItem }[],
+  replies: ((Said & Extras & { spam?: boolean }) | undefined)[],
   people: Map<string, Actor>,
-  round: number
-): StoredPost[] {
+  round: number | 'past'
+): { reply: StoredPost; picture?: string }[] {
   const now = clock.now();
   const age = Math.max(MINUTE, now - post.createdAt);
   const crowd = readersOf(post);
   const live = age < 3 * DAY;
   const known: (StoredPost | undefined)[] = [...existing];
-  const written: StoredPost[] = [];
+  const written: { reply: StoredPost; picture?: string }[] = [];
   for (const [i, entry] of replies.entries()) {
-    const actor = people.get(entry.by);
-    if (!actor || !(entry.text.trim() || entry.media)) {
+    const actor = entry && people.get(entry.by);
+    if (!entry || !actor || !(entry.text.trim() || entry.media || entry.picture)) {
       known.push(undefined);
       continue;
     }
     const parent = (entry.to > 0 && known[Math.round(entry.to) - 1]) || post;
-    const late = live && (round > 0 || i >= replies.length * 0.72);
+    const late = live && round !== 'past' && (round > 0 || i >= replies.length * 0.72);
     const at: Ms = late
       ? now + chaos.float(8, 200) * SECOND + (i % 4) * 15 * SECOND
       : post.createdAt + age * chaos.next() ** (age > HOUR ? 2.2 : 1.1) * 0.97;
@@ -211,10 +224,13 @@ export function arrange(
       replyTo: parent,
       ...(entry.media && { media: [entry.media] })
     });
+    Object.assign(reply, votesOn(entry.poll, createdAt, Math.max(20, crowd * 0.01)));
+    if (entry.spam) reply.status = 'limited';
+    if (entry.picture) reply.making = true;
     reply.waves = [
       bystanderWave({
         actor: { reach: audienceOf(actor) },
-        appeal: clamp(entry.appeal / 10, 0, 1),
+        appeal: entry.spam ? 0 : clamp(entry.appeal / 10, 0, 1),
         at: createdAt,
         crowd: parent === post ? crowd : crowd * 0.15,
         parentLikes: finalMetrics(parent).likes,
@@ -223,13 +239,7 @@ export function arrange(
       })
     ];
     known.push(reply);
-    written.push(reply);
+    written.push({ reply, picture: entry.picture });
   }
   return written;
-}
-
-export function describeAge(ms: Ms): string {
-  if (ms < HOUR) return `${Math.max(1, Math.round(ms / MINUTE))} minutes`;
-  if (ms < 2 * DAY) return `${Math.round(ms / HOUR)} hours`;
-  return `${Math.round(ms / DAY)} days`;
 }

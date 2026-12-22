@@ -44,7 +44,8 @@ const HANDLE = /^[A-Za-z0-9_]{4,15}$/;
 
 const share = (value: number): string => value.toFixed(1);
 
-function facts(seed: string, meeting?: Meeting): string {
+/** What is known of somebody before Claude works out who they are. The same for the same seed. */
+function facts(seed: string, meeting?: Meeting): { country: string; line: string } {
   const r = rng(`facts:${seed}`);
   const { age, traits: t } = persona(seed);
   const home = meeting?.country ?? getPlayer()?.home.country;
@@ -53,8 +54,13 @@ function facts(seed: string, meeting?: Meeting): string {
     (home && r.chance(meeting?.country ? 0.9 : NEARBY) ? home : r.weighted(COUNTRIES));
   // Without a nudge every language model calls everybody the same dozen names.
   const letter = (): string => r.pick([...'AABBCCDDEEFFGGHHIIJJKKLLMMNNOOPPRRSSTTUVVWWXYYZZ']);
-  return `${age}, ${country}, ${letter()}. ${letter()}.; warm ${share(t.warmth)}, distrustful ${share(t.skepticism)}, funny ${share(t.humor)}, generous ${share(t.generosity)}, hot-headed ${share(t.temper)}, good with tech ${share(t.techSavvy)}, always online ${share(t.activity)}`;
+  return {
+    country,
+    line: `${age}, ${country}, ${letter()}. ${letter()}.; warm ${share(t.warmth)}, distrustful ${share(t.skepticism)}, funny ${share(t.humor)}, generous ${share(t.generosity)}, hot-headed ${share(t.temper)}, good with tech ${share(t.techSavvy)}, always online ${share(t.activity)}`
+  };
 }
+/** Where somebody lives who comes from this seed. */
+export const countryOf = (seed: string): string => facts(seed).country;
 
 /**
  * Has Claude work out who the people behind these seeds are, twenty a call: a few hundred cost about a cent. Whoever has
@@ -70,12 +76,13 @@ export async function castPeople(seeds: string[], lane: Lane = 'ambient', meetin
 
 async function cast(seeds: string[], lane: Lane, meeting?: Meeting): Promise<void> {
   const refs = seeds.map((_, i) => `p${i + 1}`);
+  const known = seeds.map((seed) => facts(seed, meeting));
   const { people } = await brain.json({
     task: 'world.casting',
     lane,
     system: SYSTEM,
     prompt: [
-      ...seeds.map((seed, i) => `<${refs[i]}>${facts(seed, meeting)}</${refs[i]}>`),
+      ...known.map(({ line }, i) => `<${refs[i]}>${line}</${refs[i]}>`),
       ...(meeting ? [`<met>${meeting.where}</met>`] : [])
     ].join('\n'),
     maxTokens: 9000,
@@ -105,7 +112,7 @@ async function cast(seeds: string[], lane: Lane, meeting?: Meeting): Promise<voi
       if (!seed || s.lives[personaId(seed)] || !life) continue;
       life.handle = freeHandle(life, taken);
       taken.add(life.handle.toLowerCase());
-      s.lives[personaId(seed)] = life;
+      s.lives[personaId(seed)] = { ...life, country: known[refs.indexOf(ref)].country };
     }
   });
 }

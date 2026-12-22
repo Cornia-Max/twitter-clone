@@ -43,8 +43,8 @@ const isLive = (): boolean => {
   return merchant?.status === 'active' && !merchant.hold?.charges;
 };
 
-/** Where the site listens to Stripe. */
-function listensAt(site: Site): string {
+/** Where the site listens to Stripe. Nothing for a site that only sends people to the checkout. */
+function listensAt(site: Site): string | undefined {
   // One route for everything about payments, as v0 writes it.
   if (site.file('/app/api/billing/[action]/route.ts') !== undefined) return '/api/billing/webhook';
   const found = [
@@ -61,7 +61,10 @@ function listensAt(site: Site): string {
     '/pages/api/webhook.ts',
     '/pages/api/webhooks/stripe.ts'
   ].find((path) => site.file(path) !== undefined);
-  return found?.replace(/^(\/src)?(\/app|\/pages)?/, '').replace(/(\/route)?\.\w+$/, '') ?? '/api/webhook';
+  if (found) return found.replace(/^(\/src)?(\/app|\/pages)?/, '').replace(/(\/route)?\.\w+$/, '');
+  return site.names.some((name) => /WEBHOOK|WHSEC/.test(name) && connector.reads(name))
+    ? '/api/webhook'
+    : undefined;
 }
 
 /** The price of a plan at Stripe. The same plan asked for twice is the same product; a new amount is a new price of it. */
@@ -105,10 +108,24 @@ function priceFor(
 
 /** What the account was set up for: other plans, another address or live instead of test payments make it out of date. */
 const setupOf = (site: Site): string =>
-  hash(`${isLive()}|${site.address}${listensAt(site)}|${site.file(PLANS_FILE) ?? ''}`).toString(36);
+  hash(
+    `${isLive()}|${site.address}${listensAt(site) ?? ''}|${site.file(PLANS_FILE) ?? ''}${
+      loosePrices(site).length ? `|${offered(isLive())[0]?.id ?? ''}` : ''
+    }`
+  ).toString(36);
 
-/** Names of price variables in code nobody described in a plans file. */
-const loosePrices = (names: string[]): string[] => names.filter((name) => /PRICE/.test(name));
+/** Price variables in code nobody described in a plans file. */
+function loosePrices(site: Site): string[] {
+  const described = readPlans(site.file(PLANS_FILE)).flatMap(({ prices }) =>
+    prices.map(({ key }) => priceVariable(key))
+  );
+  return site.names.filter(
+    (name) => /PRICE/.test(name) && connector.reads(name) && !described.includes(name)
+  );
+}
+
+const offered = (live: boolean): Price[] =>
+  Object.values(stripe.get().prices).filter((p) => p.live === live && p.active && p.interval !== 'metered');
 
 const connector: Connector = {
   id: 'stripe',
@@ -116,8 +133,8 @@ const connector: Connector = {
   brand: 'stripe',
   what: 'Payments and subscriptions',
   order: 20,
-  reads: (name) => /STRIPE/.test(name),
-  wanted: ({ names }) => names.some((name) => connector.reads(name)),
+  reads: (name) => /STRIPE|(^|_)PRICE_ID/.test(name),
+  wanted: ({ names }) => names.some((name) => /STRIPE/.test(name)),
   keys(site) {
     const names = site.names.filter((name) => connector.reads(name));
     const plans = readPlans(site.file(PLANS_FILE));
@@ -159,15 +176,14 @@ const connector: Connector = {
           optional: true,
           where: 'https://dashboard.stripe.com/products'
         });
-    for (const name of loosePrices(names))
-      if (!keys.some((key) => key.name === name))
-        keys.push({
-          name,
-          label: 'Price',
-          example: 'price_…',
-          secret: false,
-          where: 'https://dashboard.stripe.com/products'
-        });
+    for (const name of loosePrices(site))
+      keys.push({
+        name,
+        label: 'Price',
+        example: 'price_…',
+        secret: false,
+        where: 'https://dashboard.stripe.com/products'
+      });
     return keys;
   },
   problem(name, value) {
@@ -232,25 +248,26 @@ const connector: Connector = {
     for (const plan of plans)
       for (const price of plan.prices) env[priceVariable(price.key)] = priceFor(site, live, plan, price).id;
     // Code that nobody described: the prices it asks for are the ones the account already has.
-    const offered = Object.values(stripe.get().prices).filter(
-      (p) => p.live === live && p.active && p.interval !== 'metered'
-    );
-    for (const name of loosePrices(names)) {
-      if (env[name] || !offered.length) continue;
+    const prices = offered(live);
+    for (const name of loosePrices(site)) {
+      if (!prices.length || prices.some(({ id }) => id === site.env[name])) continue;
       const wants = name.toLowerCase().split('_').slice(2);
       env[name] = (
-        offered.find((p) =>
+        prices.find((p) =>
           wants.some((word) => stripe.get().products[p.productId]?.name.toLowerCase().includes(word))
-        ) ?? offered[0]
+        ) ?? prices[0]
       ).id;
     }
 
-    const url = `${site.address}${listensAt(site)}`;
-    const endpoint =
-      Object.values(dev.get().endpoints).find((e) => e.live === live && e.url === url) ??
-      createEndpoint(live, { url, events: EVENTS, description: `${site.name}, connected by v0` });
-    refs.endpoint = endpoint.id;
-    env[nameOf(/WEBHOOK|WHSEC/, 'STRIPE_WEBHOOK_SECRET')] = endpoint.secret;
+    const path = listensAt(site);
+    if (path) {
+      const url = `${site.address}${path}`;
+      const endpoint =
+        Object.values(dev.get().endpoints).find((e) => e.live === live && e.url === url) ??
+        createEndpoint(live, { url, events: EVENTS, description: `${site.name}, connected by Vercel` });
+      refs.endpoint = endpoint.id;
+      env[nameOf(/WEBHOOK|WHSEC/, 'STRIPE_WEBHOOK_SECRET')] = endpoint.secret;
+    } else if (earlier?.refs.endpoint) dev.set((s) => void delete s.endpoints[earlier.refs.endpoint]);
     return { env, detail: plansWords(plans), refs };
   },
   stale: (site, { refs }) => refs.setup !== setupOf(site),

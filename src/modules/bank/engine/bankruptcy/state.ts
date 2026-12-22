@@ -1,6 +1,6 @@
 import type {} from '@/kernel/bus';
 import { createSlice } from '@/kernel/slice';
-import type { Id } from '@/contracts/common';
+import type { Id, Ms } from '@/contracts/common';
 import type { BankruptcyCase, Debtor, Petition } from './types';
 
 declare module '@/kernel/bus' {
@@ -25,6 +25,15 @@ export const isRunning = (c: BankruptcyCase): boolean =>
 /** While a case is running nobody may collect from this debtor. */
 export const isStayed = (debtor: Debtor): boolean =>
   court.get().cases.some((c) => c.debtor === debtor && isRunning(c));
+export function shield(debtor: Debtor, since: Ms): 'stayed' | 'discharged' | undefined {
+  if (isStayed(debtor)) return 'stayed';
+  const over = court
+    .get()
+    .cases.some(
+      (c) => c.debtor === debtor && ['discharged', 'completed'].includes(c.stage) && c.filedAt > since
+    );
+  return over ? 'discharged' : undefined;
+}
 export const changeCase = (id: Id, recipe: (draft: BankruptcyCase) => void): void =>
   court.set((s) => {
     const target = s.cases.find((c) => c.id === id);

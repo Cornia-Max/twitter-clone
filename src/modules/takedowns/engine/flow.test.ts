@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
-import { pendingTasks, cancelTask, runDueTasks } from '@/kernel/scheduler';
+import { pendingTasks, cancelTask, runDueTasks, schedule } from '@/kernel/scheduler';
 import { provide } from '@/kernel/services';
 import { accountsState } from '@/world/accounts-state';
 import { getActor, rememberActor } from '@/world/actors';
@@ -12,12 +12,11 @@ import { money, openAccount } from '@/world/money';
 import { persona } from '@/world/personas';
 import { player } from '@/world/player';
 import { powersOf } from '@/world/powers';
-import { hostContent } from '@/world/published';
+import { hostContent, platformOf } from '@/world/published';
 import { inventedWeb, pageAt, publishPage, sites } from '@/world/sites';
 import { startTakedowns } from './index';
 import { businessDaysBetween } from './days';
 import { counter, submit } from './flow';
-import { platformBy } from './houses';
 import { formFor } from './people';
 import { publicNotice } from './papers';
 import { allCases, caseById, takedowns } from './state';
@@ -133,6 +132,7 @@ beforeEach(() => {
     'takedowns.back',
     'takedowns.think',
     'takedowns.lapse',
+    'takedowns.follow',
     'takedowns.mail'
   ] as const)
     for (const task of pendingTasks(type)) cancelTask(task.id);
@@ -260,7 +260,7 @@ describe('a page on the site of somebody invented', () => {
           })
       );
     draw();
-    const host = platformBy('namecheap')!;
+    const host = platformOf('namecheap')!;
     const removal = { reason: 'copyright' as const, by: 'Alex Rivera', at: clock.now() };
     expect(host.find(url)?.title).toBe('The Guide');
     expect(host.takeDown(url, removal)).toBe(true);
@@ -424,6 +424,70 @@ describe('a notice against the player', () => {
     expect(now(id).stage).toBe('withdrawn');
     expect(online('1005')).toBe(true);
     expect(agreements.get().items[agreement.id].obligations[1].status).toBe('met');
+  });
+});
+
+describe('a letter to the player', () => {
+  const letter = async (ref: string): Promise<TakedownCase> => {
+    put({ ref });
+    takedowns.set((s) => {
+      s.looked[`x:${ref}`] = 'v1';
+      s.evidence.push({
+        id: `ev-${ref}`,
+        at: clock.now(),
+        kind: 'page',
+        version: 'v1',
+        share: 0.9,
+        facts: '90% of it is the same text.',
+        source: {
+          title: 'Harbour',
+          url: 'https://marsh.example',
+          ownerId: 'p_lena',
+          ownerName: 'Lena Marsh'
+        },
+        item: { platform: 'x', ref, url: `https://x.com/someone/status/${ref}`, title: ref }
+      });
+    });
+    brain.answers['takedowns.owner'] = () => ({
+      notices: true,
+      action: 'friendly',
+      delayDays: 1,
+      subject: 'My poem',
+      email: 'Please add my name.',
+      work: 'Harbour',
+      claim: 'All of it is copied.',
+      wholeThing: true,
+      feeUsd: 0
+    });
+    schedule('takedowns.owner', { evidenceId: `ev-${ref}` }, { in: HOUR });
+    await pass(2 * DAY);
+    return allCases()[0];
+  };
+
+  it('is followed by another one and then by a notice when nothing happens', async () => {
+    let asked = 0;
+    brain.answers['takedowns.follow'] = () => ({
+      decision: asked++ ? 'notice' : 'remind',
+      subject: asked > 1 ? 'We told X' : 'My poem, again',
+      email: 'It is still there.',
+      claim: 'All of it is copied.'
+    });
+    const { id } = await letter('1006');
+    expect(now(id).stage).toBe('letter');
+    await pass(30 * DAY);
+    expect(subjects()).toEqual(expect.arrayContaining(['My poem', 'My poem, again', 'We told X']));
+    expect(now(id).stage).toBe('closed');
+    expect(allCases().some((c) => c.id !== id && c.notice && c.stage === 'removed')).toBe(true);
+    expect(online('1006')).toBe(false);
+  });
+
+  it('ends when the player changed it', async () => {
+    const { id } = await letter('1007');
+    takedowns.set((s) => void (s.looked['x:1007'] = 'v2'));
+    items.get('1007')!.shows = 'Forty sentences of my own.';
+    await pass(16 * DAY);
+    expect(now(id).stage).toBe('settled');
+    expect(brain.calls.some(({ task }) => task === 'takedowns.follow')).toBe(false);
   });
 });
 

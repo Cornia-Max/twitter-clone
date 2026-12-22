@@ -8,7 +8,6 @@ import { usd } from '@/world/money';
 import { change, dropDeadlines, enter, meet, openDeadlines, other } from './docket';
 import { debtorOf, outstanding } from './money';
 import { reportJudgment } from './news';
-import { touchables } from './orders';
 import { postNotice } from './post';
 import { caseOf, courtOf } from './state';
 import { plan, setDate, stepKey } from './steps';
@@ -74,16 +73,15 @@ export function enterJudgment(
   const court = courtOf(file);
   const payBy = at + court.payDays * DAY;
   const loser = other(decision.winner);
-  const things = touchables(file);
   const appealDays = court.onlyDefendantAppeals && loser === 'plaintiff' ? 0 : court.appealDays;
   cancelHearing(file, 'The case was decided');
   dropDeadlines(id, at);
-  const orders: CourtOrder[] = decision.orders.map(({ text, days, ref }) => ({
+  const orders: CourtOrder[] = decision.orders.map(({ text, days, touches }) => ({
     id: newId('ord'),
     text,
     side: 'defendant',
     by: at + days * DAY,
-    touches: things.find((t) => t.ref === ref)?.touches
+    touches
   }));
   const entry = enter(
     id,

@@ -256,6 +256,8 @@ onTask('local.cycle', ({ accountId }, { at }) => {
   openCycle(account, at + HOUR);
   // Nobody bills a line that was dead for the whole period, except whoever rents out the walls.
   if (account.status === 'cut' && account.since <= from && isUtility(account.kind)) return;
+  // Nor does a landlord who has changed the locks.
+  if (account.status === 'cut' && account.kind === 'rent') return;
   const bill = issue({ account, from: Math.max(from, account.openedAt), to: at });
   if (bill.amountCents > 0) notices.ready(account, bill, at);
   else settle(bill, at);
@@ -314,6 +316,21 @@ function settle(bill: LocalBill, at: Ms): void {
   if (bill.amountCents > 0) notices.received(account, paid, at);
   if (late && bill.issuerId) noteAbout(bill.issuerId, 'The player paid what was overdue.', 2, 0);
   restoreIfPaid(account.id, at);
+}
+
+/** Nothing is owed on a bill any more, and the money did not come here. */
+export function close(billId: Id, how: 'paid' | 'discharged', at: Ms): void {
+  const bill = billById(billId);
+  if (!bill || !isDueNow(bill)) return;
+  cancelTask(key(billId));
+  announce(
+    change(billId, (draft) => {
+      draft.status = 'paid';
+      draft.paidAt = at;
+      if (how === 'discharged') draft.replaced = true;
+    })
+  );
+  restoreIfPaid(bill.accountId, at);
 }
 
 /** Everything overdue is paid: the line comes back, for a fee and not at once. */
@@ -440,6 +457,10 @@ onTask('local.bill', ({ billId, step }, { at }) => {
   const account = accountById(bill.accountId);
   if (!account) return;
   if (bill.holdUntil && bill.holdUntil > at) return plan(billId, step, bill.holdUntil);
+  const owedForGood = bill.kind === 'tax' || bill.kind === 'fine';
+  const shield = owedForGood ? undefined : tryService('insolvency')?.shield('person', bill.issuedAt);
+  if (shield === 'discharged') return close(billId, 'discharged', at);
+  if (shield === 'stayed') return plan(billId, step, at + 7 * DAY);
   const patience = patienceFor(bill.kind);
   const after = (next: Exclude<Step, 'remind' | 'due'>): void =>
     plan(billId, next, Math.max(at + HOUR, bill.dueAt + patience[next] * DAY));
@@ -481,8 +502,9 @@ onTask('local.bill', ({ billId, step }, { at }) => {
       return after('final');
     }
     case 'final':
+      if (account.status === 'cut' && bill.kind === 'rent') return after('collect');
       notices.final(account, bill, bill.dueAt + patience.cut * DAY, at);
-      return after(bill.kind === 'tax' || bill.kind === 'fine' ? 'collect' : 'cut');
+      return after(owedForGood ? 'collect' : 'cut');
     case 'cut':
       if (account.status === 'active') cutOffAccount(account, bill, at);
       return after('collect');

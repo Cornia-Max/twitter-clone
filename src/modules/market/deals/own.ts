@@ -4,10 +4,13 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { onTask, schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
 import { getActor, noteAbout, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import {
+  endAgreement,
+  extendObligation,
   getAgreement,
   meetObligation,
   offerAgreement,
@@ -202,9 +205,10 @@ export function sendContract(offer: Offer, at: Ms = clock.now()): string {
   if (!company) return '';
   const own = Math.min(playerPart(company), offer.share);
   // When all of it is sold, everybody on the cap table sells; the player gets the part of the price for their shares.
-  const mine = Math.round((offer.cents * own) / offer.share);
-  const later = Math.round(mine * HOLDBACK);
   const whole = offer.share > 0.999;
+  const parts = whole ? tryService('shareholders')?.split(company.id, offer.cents) : undefined;
+  const mine = parts?.[playerName()] ?? Math.round((offer.cents * own) / offer.share);
+  const later = Math.round(mine * HOLDBACK);
   const actor = getActor(offer.actorId);
   const agreement = offerAgreement({
     kind: 'acquisition',
@@ -222,8 +226,8 @@ export function sendContract(offer: Offer, at: Ms = clock.now()): string {
     valueCents: mine,
     text: `# Share Purchase Agreement
 
-**Seller:** ${playerName()}${whole && own < 0.999 ? ' and the other holders' : ''}
-**Buyer:** ${offer.name}
+**Seller:** ${playerName()}${whole && own < 0.999 ? ' and the other holders' : ''}  
+**Buyer:** ${offer.name}  
 **Company:** ${company.legalName}
 
 ## 1. Sale
@@ -276,6 +280,14 @@ Whoever breaks this agreement owes the other side ${usd(Math.round(mine * 0.1))}
     const target = s.items.find(({ id }) => id === offer.id);
     if (target) Object.assign(target, { status: 'contract', agreementId: agreement.id });
   });
+  if (whole)
+    tryService('shareholders')?.askForSale({
+      agreementId: agreement.id,
+      companyId: company.id,
+      buyer: offer.name,
+      cents: offer.cents,
+      at
+    });
   return `${offer.name} sent the contract for ${percent(offer.share)} of ${company.name}.`;
 }
 
@@ -285,8 +297,20 @@ function payOut(agreementId: Id, obligationId: Id, at: Ms): void {
   const offer = offers.get().items.find((o) => o.agreementId === agreementId);
   if (agreement?.status !== 'signed' || !offer || duty?.check?.kind !== 'payment' || duty.status === 'met')
     return;
+  const consent = offer.status === 'sold' ? undefined : tryService('shareholders')?.consentTo(agreementId);
+  if (consent?.state === 'refused') return blocked(offer, agreementId, consent, at);
   const account = receivingAccount({});
-  if (!account) return void schedule('market.payout', { agreementId, obligationId }, { in: DAY });
+  if (!account || consent?.state === 'waiting') {
+    if (consent?.state === 'waiting' && duty.dueAt && duty.dueAt < at + 2 * DAY)
+      extendObligation(
+        agreementId,
+        obligationId,
+        at + 7 * DAY,
+        'Waiting for the consent of the investors',
+        at
+      );
+    return void schedule('market.payout', { agreementId, obligationId }, { at: at + DAY });
+  }
   credit({
     accountId: account.id,
     amountCents: duty.check.amountCents,
@@ -298,6 +322,22 @@ function payOut(agreementId: Id, obligationId: Id, at: Ms): void {
   });
   if (offer.status !== 'sold') transferShares(offer, at);
   meetObligation(agreementId, obligationId, `${offer.name} paid ${usd(duty.check.amountCents)}`, { at });
+}
+
+/** An investor whose consent it takes has refused it: nobody owes anybody anything. */
+function blocked(offer: Offer, agreementId: Id, { by, why }: { by: string; why: string }, at: Ms): void {
+  endAgreement(agreementId, 'terminated', `${by} did not consent to the sale`, at);
+  offers.set((s) => {
+    const target = s.items.find(({ id }) => id === offer.id);
+    if (target) target.status = 'withdrawn';
+  });
+  noteAbout(offer.actorId, `We could not buy ${offer.company}: ${by}, an investor, refused the consent.`, -4);
+  send(
+    offer,
+    `Our purchase of ${offer.company}`,
+    `Hello ${playerName().split(' ')[0]},\n\n${by} has not consented to the sale${why ? `. The reason we were given: ${why}` : ''}. Without that consent we cannot buy the shares, so the agreement has ended today. No money will be transferred.\n\n${offer.name}`,
+    at
+  );
 }
 
 /** With the first payment the shares change hands. */

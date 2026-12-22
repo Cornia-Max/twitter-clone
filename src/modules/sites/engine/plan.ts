@@ -1,5 +1,5 @@
 import { labelOf } from './dom';
-import { rgbOf } from './pixels';
+import { inkOn } from './pixels';
 import { selectorOf, selectorWithin } from './selectors';
 import type { PageView } from './dom';
 import type { Outline } from './outline';
@@ -22,6 +22,8 @@ export interface DraftPart {
   link: string | null;
   image: string | null;
   remove: boolean;
+  /** CSS declarations, only where the brief asks for another look. */
+  style?: string | null;
 }
 
 /** A picture that still has to be made to fit its place. */
@@ -218,6 +220,8 @@ export function planOf(draft: Draft, context: PlanContext): Plan {
         within
       );
     }
+    if (part.style?.trim())
+      out.push({ ...where, op: 'style', value: part.style.trim().slice(0, 300), force: true });
     if (part.text?.trim() && !isImage) {
       if (!own && outline.leaves(element).length > 1)
         complain(
@@ -352,7 +356,7 @@ export function planOf(draft: Draft, context: PlanContext): Plan {
 
   if (draft.partners) {
     const below = known(draft.partners.below);
-    const section = below && sectionOf(below);
+    const section = below && sectionOf(below, view);
     const foot = section && footerOf(view);
     // Nobody looks for a partner under the small print: what would land there goes right above it.
     const last =
@@ -371,11 +375,7 @@ export function planOf(draft: Draft, context: PlanContext): Plan {
       const pictures = ids.map((): string => '');
       // A page may be black all over and still have black text by default, because every part sets its own.
       const background = view.ground(spot.parentElement);
-      const ink = legible(look.text, background)
-        ? look.text
-        : lightOf(background) < 128
-          ? 'rgb(255, 255, 255)'
-          : 'rgb(17, 17, 17)';
+      const ink = inkOn(background, look.text);
       const there = { ...look, background, text: ink };
       const write = (): void => void (strip.value = partnerStrip(text, pictures, ink));
       ids.forEach((image, i) =>
@@ -466,14 +466,24 @@ function tidy(removed: Set<Element>, unit: Element, outline: Outline): Element[]
 }
 
 /** The block of the page an element belongs to: what something new can stand below. */
-function sectionOf(element: Element): Element {
-  let at = element;
+function sectionOf(element: Element, view: PageView): Element {
+  let start = element;
+  for (let up: Element | null = element; up && !/^(body|main)$/.test(up.localName); up = up.parentElement) {
+    const { x, width } = view.box(up);
+    // A line of its own is no entry of a list and no button, and next to logos that run through the picture it would
+    // run along with them.
+    const within = /^(li|a|button)$/.test(up.localName) || x < -8 || width > view.seen.width * 1.1;
+    if (within && up.parentElement && !/^(body|main)$/.test(up.parentElement.localName))
+      start = up.parentElement;
+    else if (/^(ul|ol|nav)$/.test(up.localName)) start = up;
+  }
+  let at = start;
   while (at.parentElement && !/^(body|main)$/.test(at.parentElement.localName)) {
     const siblings = [...at.parentElement.children].filter(
       ({ localName }) => !/^(script|style)$/.test(localName)
     );
     if (siblings.length > 1 && /^(section|footer|header|article)$/.test(at.localName)) break;
-    if (siblings.length > 1 && at === element) break;
+    if (siblings.length > 1 && at === start) break;
     at = at.parentElement;
   }
   return at;
@@ -521,12 +531,6 @@ const leadsAway = (href: string, from: string): boolean => {
 
 export const escapeText = (text: string): string =>
   text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-
-const lightOf = (color: string): number => {
-  const [r, g, b] = rgbOf(color) ?? [255, 255, 255];
-  return (r * 299 + g * 587 + b * 114) / 1000;
-};
-const legible = (color: string, on: string): boolean => Math.abs(lightOf(color) - lightOf(on)) >= 90;
 
 /** A line of text over a row of logos, in the type and colour of whatever surrounds it. */
 const partnerStrip = (text: string, pictures: string[], ink: string): string =>

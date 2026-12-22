@@ -11,6 +11,7 @@ import {
   niceDomain,
   segments,
   ticks,
+  wholeRows,
   timeTicks
 } from './chart-math';
 import { compact } from './format';
@@ -295,7 +296,15 @@ export function LineChart({
     );
     const top = yLabel ? 22 : 8;
     const bottom = hideAxes ? 4 : xLabel ? 38 : 22;
-    const rows = Math.max(2, Math.round((plotHeight - top - bottom) / 46));
+    const most = Math.max(2, Math.round((plotHeight - top - bottom) / 46));
+    const rows =
+      !yDomain && lo >= 0 && (yZero ?? area)
+        ? wholeRows(
+            most,
+            hi,
+            shown.flatMap((s) => s.points.map(({ y }) => y))
+          )
+        : most;
     const ys: Domain =
       yDomain ??
       (yLog
@@ -692,7 +701,15 @@ export function BarChart({
   const [lo, hi] = stacked
     ? [Math.min(...sums.map((s) => s.down)), Math.max(...sums.map((s) => s.up))]
     : extent(table.flat());
-  const rows = horizontal ? 4 : Math.max(2, Math.round(plotHeight / 52));
+  const most = horizontal ? 4 : Math.max(2, Math.round(plotHeight / 52));
+  const rows =
+    lo >= 0
+      ? wholeRows(
+          most,
+          hi,
+          sums.map(({ up }) => up)
+        )
+      : most;
   const domain = niceDomain(lo, hi, rows, true);
   const largest = Math.max(Math.abs(domain[0]), Math.abs(domain[1]));
   const yText = formatY ?? ((value: number) => formatTick(value, largest));

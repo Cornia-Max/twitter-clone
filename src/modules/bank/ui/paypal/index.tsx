@@ -22,6 +22,7 @@ import {
   Resolution,
   SettingsTab,
   SubscriptionsTab,
+  TaxDocuments,
   TransferScreen,
   TxnScreen
 } from './screens';
@@ -212,6 +213,7 @@ function Routes(): React.JSX.Element {
   if (first === 'activity') return <TxnScreen key={second} id={second} />;
   if (first === 'requests' && second) return <RequestScreen key={second} id={second} />;
   if (first === 'accounts' && second === 'link') return <LinkScreen />;
+  if (first === 'tax') return <TaxDocuments />;
   if (first === 'transfer') return <TransferScreen wallet={wallet} />;
   if (first === 'add') return <AddMoney />;
   if (first === 'invoices') return second === 'new' ? <NewInvoice /> : <Invoices />;

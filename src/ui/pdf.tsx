@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { basename, vfs } from '@/kernel/vfs';
-import { Spinner } from '@/ui/spinner';
-import { useMediaUrl, vfsUrl } from '@/ui/media';
-import type { FileRef } from '../ops';
+import { vfs } from '@/kernel/vfs';
+import { parseVfsUrl, useMediaUrl } from './media';
+import { Spinner } from './spinner';
 
 /* Browsers on phones do not show a PDF inside of a page: Android's shows a button, the iPhone's the first page. */
 
@@ -41,10 +40,17 @@ const pdfjs = (): Promise<PdfJs> =>
     }
   ));
 
-export function Pdf({ volume, path }: FileRef): React.JSX.Element | null {
+async function read(url: string): Promise<Uint8Array> {
+  const place = parseVfsUrl(url);
+  if (place) return vfs.read(place.volume, place.path);
+  return new Uint8Array(await (await fetch(url)).arrayBuffer());
+}
+
+/** Every page of a PDF, wherever it lies: a file of a volume (vfsUrl), a data URL or an address. */
+export function Pdf({ url, name }: { url: string; name: string }): React.JSX.Element | null {
   const pages = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<'loading' | 'shown' | 'failed'>('loading');
-  const url = useMediaUrl(state === 'failed' ? vfsUrl(volume, path) : undefined);
+  const plainUrl = useMediaUrl(state === 'failed' ? url : undefined);
 
   useEffect(() => {
     const holder = pages.current;
@@ -52,7 +58,7 @@ export function Pdf({ volume, path }: FileRef): React.JSX.Element | null {
     let alive = true;
     let close: (() => Promise<void>) | undefined;
     void (async () => {
-      const [js, data] = await Promise.all([pdfjs(), vfs.read(volume, path)]);
+      const [js, data] = await Promise.all([pdfjs(), read(url)]);
       if (!alive) return;
       const task = js.getDocument({
         // The reader takes the bytes over; the file has to keep its own.
@@ -79,7 +85,7 @@ export function Pdf({ volume, path }: FileRef): React.JSX.Element | null {
         setState('shown');
       }
     })().catch((error: unknown) => {
-      console.warn('[files] pdf', error);
+      console.warn('[pdf]', error);
       if (alive) setState('failed');
     });
     return () => {
@@ -87,11 +93,11 @@ export function Pdf({ volume, path }: FileRef): React.JSX.Element | null {
       void close?.().catch(() => undefined);
       holder.replaceChildren();
     };
-  }, [volume, path]);
+  }, [url]);
 
   if (state === 'failed')
-    return url ? (
-      <iframe title={basename(path)} src={url} className='h-full w-full border-0 bg-white' />
+    return plainUrl ? (
+      <iframe title={name} src={plainUrl} className='h-full w-full border-0 bg-white' />
     ) : null;
   return (
     <div className='thin-scrollbar relative h-full touch-manipulation overflow-auto bg-[#e4e6ea] dark:bg-[#2a2c30]'>

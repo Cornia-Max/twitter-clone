@@ -33,8 +33,8 @@ vi.mock('@/brain', async (real) => ({
 
 const company: Company = {
   id: 'co',
-  name: 'Kestrel',
-  legalName: 'Kestrel LLC',
+  name: 'Larkfield',
+  legalName: 'Larkfield LLC',
   type: 'LLC',
   state: 'Delaware',
   status: 'active',
@@ -89,7 +89,7 @@ beforeEach(() => {
       institution: 'mercury',
       owner: 'business',
       name: 'Checking',
-      holder: 'Kestrel LLC',
+      holder: 'Larkfield LLC',
       number: '000123456789',
       routing: '021000021',
       balanceCents: 250_000_00,
@@ -109,7 +109,7 @@ it('prints what it reads', async () => {
   const text = await pdfText(
     printPaper({
       title: 'Café (draft) \\ one',
-      from: { name: 'Kestrel LLC' },
+      from: { name: 'Larkfield LLC' },
       blocks: [
         { text: 'First line.\n- a point' },
         { rows: [['EIN', '88-1234567']] },
@@ -127,15 +127,16 @@ it('fills every paper of its own with what is true, and leaves no hole', async (
   expect(own.length).toBeGreaterThan(5);
   for (const { id } of own) {
     const text = await words(id);
-    expect(text, id).toMatch(/Kestrel LLC/);
+    // The scan of a card is the card and nothing else.
+    expect(text, id).toMatch(id === 'owner_id' ? /^Scan in colour/ : /Larkfield LLC/);
     expect(text, id).not.toMatch(/undefined|\bnull\b|\bNaN\b|\[|mirrorworld/);
   }
   expect(await words('beneficial')).toMatch(/Alex Rivera[\s\S]*100%[\s\S]*January 2, 1990/);
   expect(await words('owner_id')).toContain('January 2, 1990');
   expect(await words('tax')).toContain('W-8BEN');
   expect(await words('books')).toContain('$250,000.00');
-  expect(await vfs.exists('phone', '/Documents/Kestrel/List of owners.pdf')).toBe(true);
-  expect(await vfs.exists('drive', '/Kestrel/List of owners.pdf')).toBe(true);
+  expect(await vfs.exists('phone', '/Documents/Larkfield/List of owners.pdf')).toBe(true);
+  expect(await vfs.exists('drive', '/Larkfield/List of owners.pdf')).toBe(true);
 });
 
 it('asks once about an owner it does not know, and is out of date when the owners change', async () => {

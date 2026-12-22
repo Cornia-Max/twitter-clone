@@ -12,6 +12,8 @@ export interface ConsoleDoor {
   /** Doors with the same group as one of the console's own pages stand with those. */
   group: string;
   open: () => void;
+  /** Stands large on the first page of the console, with this line under it. */
+  first?: string;
 }
 
 const offers = new Map<string, (companyId: Id) => ConsoleDoor[]>();
@@ -22,3 +24,24 @@ export const offerDoors = (moduleId: string, doorsOf: (companyId: Id) => Console
 
 export const doorsOf = (companyId: Id): ConsoleDoor[] =>
   [...offers.values()].flatMap((offer) => offer(companyId));
+
+/** Something else the public sees of a company, besides its website, that a sentence can change: words in its app. */
+export interface FrontPart {
+  id: string;
+  /** For whoever sorts what was said: 'the greeting on the first screen of the Claude app'. */
+  what: string;
+  /** For the person: 'Greeting in the app'. */
+  label: string;
+  /** What stands there now. */
+  now: string;
+  /** What the new words have to be like: 'at most 8 words'. */
+  rule: string;
+  /** Puts it there, for everybody, at once. */
+  put: (text: string) => void;
+}
+
+const fronts = new Map<string, (companyId: Id) => FrontPart[]>();
+export const offerFront = (moduleId: string, partsOf: (companyId: Id) => FrontPart[]): void =>
+  void fronts.set(moduleId, partsOf);
+export const frontParts = (companyId: Id): FrontPart[] =>
+  [...fronts.values()].flatMap((offer) => offer(companyId));

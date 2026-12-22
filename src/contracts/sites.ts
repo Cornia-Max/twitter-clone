@@ -21,6 +21,8 @@ export interface PageEdit {
   inside?: Omit<PageEdit, 'inside'>[];
   /** For 'copy': which side of the original. Default 'after'; several copies of one element keep their order. */
   place?: 'before' | 'after';
+  /** For 'style': wins against the page's own rules, and 'font-size: 130%' is of the size it has now. */
+  force?: boolean;
   /** For 'image'. */
   alt?: string;
   /** For 'image': width and height in CSS pixels, so a logo gets the size of its neighbours before it has loaded. */

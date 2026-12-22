@@ -4,6 +4,7 @@ import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { rng } from '@/kernel/rng';
 import { getActor } from '../actors';
+import { inHomeTime } from '../brief';
 import { mail } from '../comms';
 import { usd } from '../money';
 import { inTalks, talkWith, TOGETHER } from '../partners';
@@ -188,6 +189,36 @@ async function review(actorId: Id, at: Ms): Promise<{ retryIn: Ms } | void> {
   if (fileOf(actorId)?.status === 'review') return { retryIn: DAY };
 }
 
+/** What was promised comes on its day; with quick replies as soon as it can be done. */
+async function keep(actorId: Id, promiseId: Id, at: Ms): Promise<{ retryIn: Ms } | void> {
+  const promise = fileOf(actorId)?.promises.find(({ id }) => id === promiseId);
+  if (promise?.status !== 'open') return;
+  const early = promise.dueAt - clock.now() > HOUR;
+  const wrote = (): number => mail.get().items.filter((m) => m.actorId === actorId).length;
+  const before = wrote();
+  const again = await lookAgain(
+    actorId,
+    early
+      ? `Your organisation promised the customer: "${promise.text}", by ${inHomeTime(promise.dueAt, { weekday: 'long', month: 'long', day: 'numeric' })}. You have time for it now. If it can be done with what is there, do it now and write to them. If it waits for something that has not come (papers, an answer, a payment, a day), nothing happens yet: change nothing, promise nothing, letter is null.`
+      : `Your organisation promised the customer: "${promise.text}". It is due now. Do it, or tell them plainly that it will not happen and why. If it was to follow something that never came from them, there is nothing to say: letter is null. Do not promise it again.`,
+    { at }
+  );
+  if (again) return again;
+  if (
+    early &&
+    wrote() === before &&
+    fileOf(actorId)?.promises.find(({ id }) => id === promiseId)?.status === 'open'
+  )
+    return void schedule(
+      'account.promise.day',
+      { actorId, promiseId },
+      { at: promise.dueAt, key: `promise:${promiseId}` }
+    );
+  changeFile(actorId, (file) => {
+    for (const one of file.promises) if (one.id === promiseId && one.status === 'open') one.status = 'done';
+  });
+}
+
 /* ----------------------------------------------- what they notice themselves -------------------------------------- */
 
 const wantsSite = (): Id[] =>
@@ -280,20 +311,8 @@ export function startAccountDesk(): Unsubscribe {
       const again = await lookAgain(actorId, all, { at, silent });
       if (again) schedule('account.event', { actorId, happened: all, silent }, { in: again.retryIn });
     }),
-    onTask('account.promise', async ({ actorId, promiseId }, { at }) => {
-      const promise = fileOf(actorId)?.promises.find(({ id }) => id === promiseId);
-      if (promise?.status !== 'open') return;
-      const again = await lookAgain(
-        actorId,
-        `Your organisation promised the customer: "${promise.text}". It is due now. Do it, or tell them plainly that it will not happen and why. Do not promise it again.`,
-        { at }
-      );
-      if (again) return again;
-      changeFile(actorId, (file) => {
-        for (const one of file.promises)
-          if (one.id === promiseId && one.status === 'open') one.status = 'done';
-      });
-    }),
+    onTask('account.promise', async ({ actorId, promiseId }, { at }) => keep(actorId, promiseId, at)),
+    onTask('account.promise.day', async ({ actorId, promiseId }, { at }) => keep(actorId, promiseId, at)),
     onTask('account.overdue', ({ actorId, invoiceId, reminded }, { at }) => {
       const invoice = fileOf(actorId)?.invoices.find(({ id }) => id === invoiceId);
       // What an app bills has its own consequences there.

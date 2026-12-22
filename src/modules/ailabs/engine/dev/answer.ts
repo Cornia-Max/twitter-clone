@@ -84,20 +84,15 @@ export interface Admission {
   model: LabModel;
   tokensIn: number;
 }
-/** Everything that is checked before a model gets to see a request: key, credit, limits, and whether the service works. */
-export async function admit(
-  vendor: Vendor,
-  secret: string,
-  wanted: string,
-  question: Question
-): Promise<Admission> {
+/** Whose key it is. All three look at that first, before they read what is asked for. */
+export async function holderOf(vendor: Vendor, secret: string): Promise<{ org: DevOrg; key: ApiKey }> {
   if (!secret) throw new ApiProblem({ kind: 'no_key' });
   const found = await findKey(vendor, secret);
   if (!found || isDead(found.key)) throw new ApiProblem({ kind: 'bad_key' });
-  return check(found.org, found.key, findModel(vendor, wanted), question);
+  return found;
 }
 
-/** The same for whoever is already known: the playground of a console. */
+/** Everything that is checked before a model gets to see a request: credit, limits, and whether the service works. */
 export function check(org: DevOrg, key: ApiKey, model: LabModel, question: Question): Admission {
   const now = clock.now();
   const tier = tierOf(org);
@@ -107,6 +102,12 @@ export function check(org: DevOrg, key: ApiKey, model: LabModel, question: Quest
   const spent = spentMicro(org, monthStart(now)) / 10_000;
   if (org.ownLimitCents !== null && spent >= org.ownLimitCents)
     throw new ApiProblem({ kind: 'spend_limit', own: true, until: nextMonth(now) });
+  const project = org.projects?.find(({ id }) => id === key.projectId);
+  if (project && project.limitCents !== null) {
+    const used = spentMicro(org, monthStart(now), { projectId: project.id }) / 10_000;
+    if (used >= project.limitCents)
+      throw new ApiProblem({ kind: 'spend_limit', own: true, until: nextMonth(now) });
+  }
   if (!free && spent >= tier.monthlyCents)
     throw new ApiProblem({ kind: 'spend_limit', own: false, until: nextMonth(now) });
   const tokensIn = tokensOf(question);

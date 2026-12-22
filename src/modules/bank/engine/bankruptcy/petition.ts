@@ -12,18 +12,18 @@ import { playerName } from '@/world/player';
 import { cardsOf, give, setAccount, setCard } from '../accounts';
 import { atHour, addBankingDays } from '../calendar';
 import { changeDebt, sendToCollections } from '../collections';
-import { longDate } from '../notice';
+import { longDate, secureMessage } from '../notice';
 import { addScoreEvent } from '../score';
 import { bank } from '../state';
 import { attorneysFor, caseNumber, courtFor, judgeOf, trusteeFor } from './cast';
 import { arrangeMeeting, sweepCash } from './course';
 import { schedulesOf, separateCompany } from './estate';
 import { courtMail, enter, tellCreditors } from './papers';
-import { COUNSELING_FEE, FILING_FEE, meansTest, YEARS_BETWEEN_DISCHARGES } from './rules';
+import { COUNSELING_FEE, FILING_FEE, meansTest, WAIVER_INCOME, YEARS_BETWEEN_DISCHARGES } from './rules';
 import { caseOf, court, isRunning } from './state';
 import type { Cents, Ms } from '@/contracts/common';
 import type { PaySource } from '@/contracts/money';
-import type { BankruptcyCase, Creditor, Debtor, Petition } from './types';
+import type { BankruptcyCase, Creditor, Debtor, Petition, Schedules } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -99,6 +99,14 @@ export async function obstacles(petition: Petition): Promise<string[]> {
 
 /** Everything the debtor owes becomes a claim in the case, and collecting it stops: the automatic stay. */
 function stay(creditors: Creditor[], debtor: Debtor, number: string, at: Ms): void {
+  const closed = creditors.filter(({ kind }) => kind === 'card' || kind === 'loan');
+  if (closed.length)
+    secureMessage({
+      subject: 'We received notice of your bankruptcy',
+      text: `The court told us about case ${number}. We closed ${closed.map((c) => `${c.basis.replace(/^Credit card /, '')} (${usd(c.cents)})`).join(' and ')}. The balance is part of the case: we stop all calls, letters and automatic payments for it, and you do not have to pay us directly.`,
+      at,
+      mail: true
+    });
   for (const c of creditors) {
     if (c.kind === 'card') {
       give(c.ref, {
@@ -141,7 +149,15 @@ function stay(creditors: Creditor[], debtor: Debtor, number: string, at: Ms): vo
   }
 }
 
-export async function filePetition(source: PaySource): Promise<BankruptcyCase | string> {
+/** Somebody poor who files alone may ask for it. Whoever pays a lawyer can pay the court. */
+export const mayAskForWaiver = (petition: Petition, schedules: Pick<Schedules, 'incomeCents'>): boolean =>
+  petition.debtor === 'person' &&
+  petition.chapter === 7 &&
+  !petition.attorneyId &&
+  schedules.incomeCents * 12 < WAIVER_INCOME;
+
+/** `source` may be missing when there is nothing to pay. */
+export async function filePetition(source: PaySource | null): Promise<BankruptcyCase | string> {
   const { petition } = court.get();
   if (!petition) return 'There is no petition to file.';
   const problem = (await obstacles(petition))[0];
@@ -153,7 +169,10 @@ export async function filePetition(source: PaySource): Promise<BankruptcyCase | 
   const attorney = attorneysFor(seat).find((a) => a.id === petition.attorneyId);
   const name = company?.legalName ?? playerName();
 
-  if (attorney) {
+  const waived = !!petition.waiveFee && mayAskForWaiver(petition, schedules);
+  if (!source && !waived) return 'Choose how you pay the filing fee.';
+
+  if (attorney && source) {
     const retained = charge({
       source,
       amountCents: attorney.feeCents[chapter],
@@ -163,14 +182,16 @@ export async function filePetition(source: PaySource): Promise<BankruptcyCase | 
     });
     if (!retained.ok) return `${attorney.firm} was not paid. ${retained.message}`;
   }
-  const paid = charge({
-    source,
-    amountCents: FILING_FEE[chapter],
-    merchant: 'U.S. COURTS PAY.GOV',
-    memo: `Chapter ${chapter} filing fee`,
-    category: 'legal'
-  });
-  if (!paid.ok) return `The filing fee was not paid. ${paid.message}`;
+  if (source && !waived) {
+    const paid = charge({
+      source,
+      amountCents: FILING_FEE[chapter],
+      merchant: 'U.S. COURTS PAY.GOV',
+      memo: `Chapter ${chapter} filing fee`,
+      category: 'legal'
+    });
+    if (!paid.ok) return `The filing fee was not paid. ${paid.message}`;
+  }
 
   const now = clock.now();
   const id = newId('bk');
@@ -211,11 +232,18 @@ export async function filePetition(source: PaySource): Promise<BankruptcyCase | 
   const owed = schedules.creditors.reduce((s, c) => s + c.cents, 0);
   enter(
     id,
-    `Chapter ${chapter} Voluntary Petition for ${debtor === 'company' ? 'Non-Individual' : 'Individual'}. Fee Amount ${usd(FILING_FEE[chapter])}. Filed by ${name.replace(/\.$/, '')}.`,
+    `Chapter ${chapter} Voluntary Petition for ${debtor === 'company' ? 'Non-Individual' : 'Individual'}. ${waived ? 'Fee waiver requested' : `Fee Amount ${usd(FILING_FEE[chapter])}`}. Filed by ${name.replace(/\.$/, '')}.`,
     `${name} states:\n\n${reason}`,
     now
   );
   enter(id, 'Schedules A/B, D and E/F, Statement of Financial Affairs', undefined, now);
+  if (waived)
+    enter(
+      id,
+      'Order Granting Application to Waive the Chapter 7 Filing Fee',
+      `The debtor cannot pay the fee in installments. It is waived. The court may order payment if the administration of the estate shows that the waiver was unwarranted.`,
+      now
+    );
   const notice = {
     title: `Notice of Chapter ${chapter} Bankruptcy Case, Meeting of Creditors`,
     text: `A case was filed on ${longDate(now)}. An automatic stay is in force: creditors may not demand payment, sue, garnish or repossess.\n\nMeeting of creditors: ${longDate(meetingAt)}, 10:00 AM Eastern, by video. The debtor must attend.\nTrustee: ${trustee.name}\nJudge: ${item.judge}`
@@ -240,7 +268,7 @@ export async function filePetition(source: PaySource): Promise<BankruptcyCase | 
   });
   publishHeadline({
     title: `${name} files for Chapter ${chapter} bankruptcy`,
-    facts: `${name} filed for chapter ${chapter} protection in the U.S. Bankruptcy Court for the ${seat.name}, case ${number}. The petition lists ${schedules.creditors.length} creditors owed ${usd(owed)} and assets of ${usd(schedules.assets.reduce((s, a) => s + a.cents, 0))}. In the petition the debtor says: "${reason.slice(0, 280)}"`,
+    facts: `${name} filed for chapter ${chapter} protection in the U.S. Bankruptcy Court for the ${seat.name}, case ${number}. The petition lists ${countOf(schedules.creditors)} owed ${usd(owed)} and assets of ${usd(schedules.assets.reduce((s, a) => s + a.cents, 0))}. In the petition the debtor says: "${reason.slice(0, 280)}"`,
     kind: 'bankruptcy',
     about: 'player',
     importance: Math.min(0.75, 0.08 + Math.log10(Math.max(1, owed / 100_000)) * 0.12),
@@ -257,13 +285,19 @@ export async function filePetition(source: PaySource): Promise<BankruptcyCase | 
   return caseOf(id)!;
 }
 
+/** Several unpaid bills of one company are one creditor. */
+export function countOf(creditors: Creditor[]): string {
+  const n = new Set(creditors.map(({ name }) => name)).size;
+  return `${n} ${n === 1 ? 'creditor' : 'creditors'}`;
+}
+
 /** What it costs today to file this petition. */
 export function filingCosts(petition: Petition): { label: string; cents: Cents }[] {
   const attorney = attorneysFor(courtFor(petition.debtor)).find((a) => a.id === petition.attorneyId);
   return [
     {
-      label: `Chapter ${petition.chapter} filing and administrative fee`,
-      cents: FILING_FEE[petition.chapter]
+      label: `Chapter ${petition.chapter} filing and administrative fee${petition.waiveFee ? ', waiver requested' : ''}`,
+      cents: petition.waiveFee ? 0 : FILING_FEE[petition.chapter]
     },
     ...(attorney
       ? [

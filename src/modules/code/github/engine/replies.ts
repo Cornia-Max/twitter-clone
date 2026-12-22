@@ -3,6 +3,7 @@ import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { chaos } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { converse, getActor } from '@/world/actors';
+import { airKeys, hasHands, warnOfKeys } from '@/world/hands';
 import { orgActor } from '@/world/orgs';
 import { getApi } from '../data/client';
 import { commitTree, withChanges } from '../../git/write';
@@ -35,8 +36,21 @@ declare module '@/kernel/scheduler' {
 }
 
 /** The player wrote, pushed, reviewed or closed: whoever it concerns sees it in their own time. */
-export const awaitAnswer = (threadId: string): string =>
-  schedule('github.reply', { threadId }, { in: chaos.int(25, 90) * SECOND, key: `gh.reply:${threadId}` });
+export function awaitAnswer(threadId: string): string {
+  const thread = threads.get().byId[threadId];
+  const last = thread?.events.findLast(({ text, author }) => text && author.provenance === 'player');
+  if (last?.text) {
+    warnOfKeys(last.text);
+    // Anybody can read it there, also those who look for keys.
+    if (!github.get().repos[thread.repo]?.private)
+      airKeys(last.text, `a comment in ${thread.repo} on GitHub`);
+  }
+  return schedule(
+    'github.reply',
+    { threadId },
+    { in: chaos.int(25, 90) * SECOND, key: `gh.reply:${threadId}` }
+  );
+}
 
 /** Who answers: the last other person in the thread, or the organisation a real repository belongs to. */
 function counterpart(thread: Thread, repo?: RepoRecord): Actor | null {
@@ -61,7 +75,8 @@ function abilities(thread: Thread, actor: Actor, repo?: RepoRecord): Ability[] {
     });
   if (thread.state === 'closed' && (isAuthor || owner))
     out.push({ id: 'reopen', what: 'open it again because it is not solved', run: done('It was reopened.') });
-  if (thread.pull && isAuthor && thread.state === 'open')
+  // Whoever has a computer pushes from there what they have tried out.
+  if (thread.pull && isAuthor && thread.state === 'open' && !hasHands(actor))
     out.push({
       id: 'push_commit',
       what: 'push another commit to your pull request, when changes were asked for and you agree. text: the commit message on the first line, the path of one file on the second, then the complete new content of that file',
@@ -137,6 +152,7 @@ onTask('github.reply', async ({ threadId }, task) => {
     const result = await converse({
       actorId: actor.id,
       channel: 'github_issue',
+      place: { app: 'github', ref: threadId },
       transcript: thread.events.flatMap((event) => {
         const text = says(event);
         if (text === null) return [];

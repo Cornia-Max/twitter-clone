@@ -257,9 +257,13 @@ export function SettingsPage({ section }: { section?: string }): React.JSX.Eleme
                 </Fact>
                 <Fact label='Signs in with'>
                   {
-                    { google: 'Google', password: 'Email and password', phone: 'Phone', system: 'GitHub' }[
-                      account.via
-                    ]
+                    {
+                      google: 'Google',
+                      linkedin: 'LinkedIn',
+                      password: 'Email and password',
+                      phone: 'Phone',
+                      system: 'GitHub'
+                    }[account.via]
                   }
                 </Fact>
                 <Fact label='Member since'>{dateOnly(account.createdAt)}</Fact>

@@ -264,9 +264,10 @@ export function flood(opening: Opening, actorId: Id, at: Ms): StoredIncident | n
   const perMinute = Math.round(4000 + skill * 90_000);
   web.sendVisitors(`https://${host}/`, {
     source: 'direct',
-    visitors: Math.round(perMinute / 40),
+    visitors: Math.round((perMinute * lastsMs) / MINUTE),
     overMs: lastsMs,
-    at
+    at,
+    bots: true
   });
   const incident = begin({
     kind: 'flood',

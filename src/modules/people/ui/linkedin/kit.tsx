@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useState } from 'react';
+import { createContext, useContext, useEffect, useEffectEvent, useId, useState } from 'react';
 import cn from 'clsx';
 import { ChevronLeft, LoaderCircle, X } from 'lucide-react';
 import { brainAvailable, brainState } from '@/brain';
@@ -702,4 +702,31 @@ export function Silent({ what }: { what: string }): React.JSX.Element | null {
       </button>
     </p>
   );
+}
+
+/* ------------------------------------------------------ loading --------------------------------------------------- */
+
+export type Loading = 'idle' | 'loading' | 'failed';
+
+/** Something written the moment it is looked at: when the page opens, for each `key` anew, and `again` on request. */
+export function useLoad(
+  key: string,
+  run: (again: boolean) => Promise<unknown> | undefined
+): [Loading, () => void] {
+  const [state, setState] = useState<Loading>('loading');
+  const load = async (again: boolean): Promise<void> => {
+    const asked = run(again);
+    if (!asked) return setState('idle');
+    setState('loading');
+    await asked.then(
+      () => setState('idle'),
+      () => setState('failed')
+    );
+  };
+  const opened = useEffectEvent(() => void load(false));
+  useEffect(() => {
+    const timer = setTimeout(opened);
+    return () => clearTimeout(timer);
+  }, [key]);
+  return [state, () => void load(true)];
 }

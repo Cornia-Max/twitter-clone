@@ -1,16 +1,19 @@
-import { clock, MINUTE, SECOND } from '@/kernel/clock';
+import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { chaos, clamp, rng } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { noteAbout, rememberActor, getActor } from '@/world/actors';
 import { accountById, accountOfActor, audienceOf, findAccount, meet, patchAccount } from './accounts';
+import { momentOf, votesOn } from './crowd';
 import { poisson } from './impact';
 import { arrivalOf, followersAt, metricsAt, settleFollowers } from './metrics';
 import { tellPlayer } from './notify';
+import { makePiece } from './pictures';
 import { personOf, pickCast } from './population';
 import { bystanderWave, mentionsIn, putPosts, storedPost, writtenPost } from './posts';
-import { emptyRelations, isOut, isSilenced, postIndex, posts, relations, relationsOf } from './state';
+import { emptyRelations, isMine, isOut, isSilenced, postIndex, posts, relations, relationsOf } from './state';
 import type { Actor } from '@/contracts/actors';
-import type { Id, MediaItem, Ms, Unsubscribe } from '@/contracts/common';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Extras, Said } from './crowd';
 import type { Impact } from './impact';
 import type { StoredPost } from './types';
 
@@ -23,61 +26,74 @@ declare module '@/kernel/scheduler' {
   }
 }
 
-export interface WrittenReply {
-  by: string;
+export interface WrittenReply extends Said, Extras {
   kind: 'reply' | 'quote';
-  /** 0 is the post, n the n-th entry of the same list. */
-  to: number;
-  text: string;
-  appeal: number;
-  minutes: number;
+  /** -5 to 5: how they feel about the player afterwards. */
   feeling: number;
-  media?: MediaItem;
+  /** Pasted everywhere by somebody who sells something: X puts it behind "Show probable spam". */
+  spam?: boolean;
 }
 
-/** People answering the player: written now, visible when their moment comes. */
+/**
+ * People answering the player: written now, visible when their moment comes. `existing` is what stood there before and
+ * has the numbers below the new ones. What comes back has the places of `replies`.
+ */
 export function addReplies(input: {
   post: StoredPost;
-  replies: WrittenReply[];
+  existing?: StoredPost[];
+  replies: (WrittenReply | undefined)[];
   people: Map<string, Actor>;
   start: Ms;
+  tau: Ms;
+  /** The first of them comes within a minute. */
+  soon?: boolean;
+  /** They stood there before the player came: nobody announces them now. */
+  quiet?: boolean;
   views: number;
   now: Ms;
 }): StoredPost[] {
-  const { post, people, start, views, now } = input;
-  const written: (StoredPost | undefined)[] = [];
-  for (const [i, entry] of input.replies.entries()) {
-    const actor = people.get(entry.by);
-    if (!actor || !(entry.text.trim() || entry.media)) {
+  const { post, existing = [], people, start, tau, views, now, quiet } = input;
+  const written: (StoredPost | undefined)[] = [...existing];
+  const count = input.replies.filter(Boolean).length;
+  let place = 0;
+  for (const entry of input.replies) {
+    const actor = entry && people.get(entry.by);
+    if (!entry || !actor || !(entry.text.trim() || entry.media || entry.picture || entry.shot)) {
       written.push(undefined);
       continue;
     }
     const known = rememberActor(getActor(actor.id) ?? actor);
-    const parent =
-      entry.kind === 'reply' && entry.to > 0 && entry.to <= i ? written[entry.to - 1] : undefined;
-    const at = Math.max(
-      start + clamp(entry.minutes, 0.3, 900) * MINUTE * chaos.float(0.6, 1.2),
-      now + chaos.float(6, 40) * SECOND,
-      parent ? parent.createdAt + chaos.float(40, 600) * SECOND : 0
-    );
     const quote = entry.kind === 'quote';
+    const parent = !quote && entry.to > 0 ? written[Math.round(entry.to) - 1] : undefined;
+    const planned = momentOf(place++, count, start, tau, input.soon);
+    const at = quiet
+      ? Math.max(Math.min(planned, now - MINUTE), (parent ?? post).createdAt + 30 * SECOND)
+      : Math.max(
+          planned,
+          now + chaos.float(3, 14) * SECOND,
+          parent ? parent.createdAt + chaos.float(40, 600) * SECOND : 0
+        );
     const reply = writtenPost({
       author: accountOfActor(known),
       text: entry.text,
       at,
       ...(entry.media && { media: [entry.media] }),
-      ...(quote ? { quoteId: post.id } : { replyTo: parent ?? post })
+      ...(quote ? { quoteId: post.id } : { replyTo: parent ?? post, quoteId: entry.quoteId })
     });
+    Object.assign(reply, votesOn(entry.poll, at, Math.max(20, views * 0.03)));
+    if (entry.spam) reply.status = 'limited';
+    if (entry.picture || entry.shot) reply.making = true;
     reply.waves = [
       bystanderWave({
         actor: { reach: audienceOf(known) },
-        appeal: clamp(entry.appeal / 10, 0, 1),
+        appeal: entry.spam ? 0 : clamp(entry.appeal / 10, 0, 1),
         at,
         crowd: quote ? 0 : views,
         seed: reply.id
       })
     ];
     written.push(reply);
+    if (entry.spam) continue;
     noteAbout(
       known.id,
       `${quote ? 'quoted' : 'answered'} the player's X post "${post.text.replace(/\s+/g, ' ').slice(0, 90)}" with "${reply.text.replace(/\s+/g, ' ').slice(0, 90)}"`,
@@ -85,16 +101,26 @@ export function addReplies(input: {
       3
     );
     const tagged = !quote && !!parent && mentionsPlayer(reply.text);
-    if (!parent || tagged)
+    // Whoever answers the player's own comment in the thread answers the player.
+    const own = !!parent && isMine(parent.authorId);
+    if (!quiet && (!parent || tagged || own))
       schedule(
         'x.arrive',
-        { accountId: post.authorId, postId: reply.id, kind: quote ? 'quote' : tagged ? 'mention' : 'reply' },
+        {
+          accountId: own ? parent.authorId : post.authorId,
+          postId: reply.id,
+          kind: quote ? 'quote' : tagged ? 'mention' : 'reply'
+        },
         { at }
       );
   }
-  const out = written.filter((p): p is StoredPost => !!p);
-  putPosts(out);
-  return out;
+  const fresh = written.slice(existing.length);
+  putPosts(fresh.filter((p): p is StoredPost => !!p));
+  for (const [i, reply] of fresh.entries()) {
+    const { picture, shot } = input.replies[i] ?? {};
+    if (reply && (picture || shot)) makePiece(reply.id, { picture, shot });
+  }
+  return fresh.filter((p): p is StoredPost => !!p);
 }
 
 export const mentionsPlayer = (text: string): boolean =>
@@ -265,9 +291,21 @@ export const startConsequences = (): Unsubscribe[] => [
   }),
   onTask('x.arrive', ({ accountId, postId, kind }, task) => {
     const post = storedPost(postId);
+    // Its picture is not finished yet. A notification stands for something that can be opened.
+    if (post && (post.making || post.createdAt > task.at))
+      return clock.now() - post.createdAt < DAY
+        ? { retryIn: Math.max(5 * SECOND, post.createdAt - clock.now()) }
+        : undefined;
     const answered = storedPost(post?.replyToId ?? post?.quoteId);
     if (isOut(post) && (!answered || isOut(answered)))
-      tellPlayer({ accountId, kind, postId, actorIds: [post.authorId], at: task.at });
+      tellPlayer({
+        accountId,
+        kind,
+        postId,
+        actorIds: [post.authorId],
+        at: Math.max(task.at, post.createdAt)
+      });
+    return undefined;
   }),
   onTask('x.follow', ({ accountId, byId, postId }, task) => {
     const own = relationsOf(accountId);

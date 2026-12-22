@@ -117,6 +117,8 @@ export function breakdown(days: UsageDay[]): Share[] {
 /* -------------------------------------------------- tasks in words ------------------------------------------------ */
 
 const EXACT: Record<string, string> = {
+  'lookup.what': 'What to look up before an answer',
+  'lookup.research': 'Web searches before an answer',
   'x.ambient': 'Everyday posts on X',
   'x.story': 'Reactions to the news on X',
   'x.thread': 'Replies on X',
@@ -148,6 +150,7 @@ const EXACT: Record<string, string> = {
   'setup.check': 'Checking your key'
 };
 const AREA: Record<string, string> = {
+  lookup: 'Looking things up',
   x: 'X',
   converse: 'Conversations',
   mail: 'Email',

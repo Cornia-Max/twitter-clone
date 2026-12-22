@@ -42,7 +42,7 @@ const about = ({ state, costCents, waits, why, signs }: Piece): string =>
           ? (why ?? 'not possible right now')
           : signs
             ? 'you sign it'
-            : 'written for you';
+            : 'made for you';
 
 /** Quiet card under a mail that asks for something: what it is, what answers it, and one tap that does. */
 export function RequestCard({
@@ -313,7 +313,7 @@ function Line({
   return (
     <li className={cn('border-b py-2.5 last:border-0', LINE)}>
       <p className={cn('text-[13px] leading-[18px]', QUIET)}>{need.text}</p>
-      {need.fact && (
+      {need.fact && !pieces.some(({ state }) => state !== 'cannot') && (
         <p className='mt-1 flex items-start gap-2.5 text-[15px] leading-[21px] [overflow-wrap:anywhere]'>
           <Quote size={15} className={cn('mt-[3px] shrink-0', QUIET)} aria-hidden />
           {need.fact}

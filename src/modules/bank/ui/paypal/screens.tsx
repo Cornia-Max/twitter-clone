@@ -17,7 +17,7 @@ import {
   X
 } from 'lucide-react';
 import { openApp, toast } from '@/os/api';
-import { clock, DAY } from '@/kernel/clock';
+import { clock, DAY, useNow } from '@/kernel/clock';
 import { Avatar } from '@/ui/avatar';
 import { shortDate } from '@/ui/format';
 import { shareAccount } from '@/ui/pay';
@@ -27,6 +27,8 @@ import { signOut, useAccount } from '@/world/accounts';
 import { getActor } from '@/world/actors';
 import { inHomeTime } from '@/world/brief';
 import { availableCents, cancelSubscription, usd } from '@/world/money';
+import { cashOf } from '@/world/pay';
+import { CARD_FORM, saveTaxForm, taxForms } from '@/world/tax-forms';
 import { isDeposit } from '../../engine/accounts';
 import { canDispute, disputeOf, DISPUTE_REASONS, openDispute, withdrawDispute } from '../../engine/disputes';
 import { longDate, midDate } from '../../engine/notice';
@@ -61,7 +63,9 @@ import {
   usePayPalTxns
 } from './kit';
 import { BigAmount, centsOf } from './send';
+import type { Ms } from '@/contracts/common';
 import type { MoneyAccount, PaySource, Txn } from '@/contracts/money';
+import type { Transit } from '@/world/pay';
 import type { MoneyRequest } from '../../engine/types';
 
 const kindOf = (t: Txn): string =>
@@ -118,15 +122,36 @@ export function TxnLine({ txn }: { txn: Txn }): React.JSX.Element {
   );
 }
 
+const useComing = (wallet: MoneyAccount): Transit[] => {
+  useNow(60_000);
+  return cashOf().underway.filter(({ accountId }) => accountId === wallet.id);
+};
+/** Transfers from a bank that have left it and are not here yet. */
+const Coming = ({ transfers }: { transfers: Transit[] }): React.JSX.Element[] =>
+  transfers.map(({ arrivesAt, cents, from }) => (
+    <Line
+      key={`${arrivesAt}:${cents}`}
+      icon={
+        <RoundIcon>
+          <Landmark className='size-5' strokeWidth={1.6} />
+        </RoundIcon>
+      }
+      title={from}
+      detail={`Pending · Expected by ${midDate(arrivesAt)}`}
+      value={<span className='text-[#5f6166]'>{usd(cents, { sign: true })}</span>}
+    />
+  ));
+
 export function HomeTab({ wallet }: { wallet: MoneyAccount }): React.JSX.Element {
   const { navigate } = useNav();
   const txns = usePayPalTxns(wallet.id);
   const requests = bank.use((s) => s.requests).filter((r) => r.rail !== 'zelle' && r.status === 'open');
   const linked = bank.use((s) => s.paypal.linked);
+  const coming = useComing(wallet);
   const people = acquaintances().slice(0, 8);
   return (
     <div className='mx-auto grid max-w-5xl gap-x-10 px-4 pb-28 @3xl:grid-cols-[1fr_1fr]'>
-      <div>
+      <div className='min-w-0'>
         <section className='relative overflow-hidden rounded-3xl bg-[#002992] p-5 text-white'>
           <span className='absolute top-5 right-5'>
             <Monogram size={34} light />
@@ -175,7 +200,9 @@ export function HomeTab({ wallet }: { wallet: MoneyAccount }): React.JSX.Element
         )}
         {people.length > 0 && (
           <>
-            <h2 className={cn(display, 'pt-7 pb-3 text-[20px] font-bold tracking-[-0.01em]')}>Send again</h2>
+            <h2 className={cn(display, 'pt-7 pb-3 text-[20px] font-bold tracking-[-0.01em]')}>
+              {txns.length ? 'Send again' : 'Send to'}
+            </h2>
             <div className='-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none]'>
               {people.map((a) => (
                 <button
@@ -214,7 +241,7 @@ export function HomeTab({ wallet }: { wallet: MoneyAccount }): React.JSX.Element
           ))}
         </div>
       </div>
-      <div>
+      <div className='min-w-0'>
         {requests.length > 0 && (
           <>
             <h2 className={cn(display, 'pt-7 text-[20px] font-bold tracking-[-0.01em] @3xl:pt-0')}>
@@ -237,10 +264,11 @@ export function HomeTab({ wallet }: { wallet: MoneyAccount }): React.JSX.Element
             </button>
           )}
         </div>
+        <Coming transfers={coming} />
         {txns.slice(0, 6).map((t) => (
           <TxnLine key={t.id} txn={t} />
         ))}
-        {!txns.length && (
+        {!txns.length && !coming.length && (
           <p className='py-8 text-[15px] text-[#5f6166]'>
             Payments you make and get with PayPal appear here.
           </p>
@@ -359,6 +387,7 @@ export function RequestScreen({ id }: { id: string }): React.JSX.Element {
 
 export function ActivityTab({ wallet }: { wallet: MoneyAccount }): React.JSX.Element {
   const txns = usePayPalTxns(wallet.id);
+  const coming = useComing(wallet);
   const requests = bank.use((s) => s.requests).filter((r) => r.rail !== 'zelle');
   const [text, setText] = useState('');
   const [searching, setSearching] = useState(false);
@@ -372,11 +401,21 @@ export function ActivityTab({ wallet }: { wallet: MoneyAccount }): React.JSX.Ele
         .toLowerCase()
         .includes(text.trim().toLowerCase())
   );
-  let month = '';
+  const monthOf = (at: Ms): string =>
+    inHomeTime(at, {
+      month: 'long',
+      year: new Date(at).getFullYear() === new Date(clock.now()).getFullYear() ? undefined : 'numeric'
+    });
+  const waiting = filter === 'all' && !text ? coming : [];
+  // The first heading shares its line with the two buttons.
+  const first =
+    filter === 'requests' ? '' : waiting.length ? 'Pending' : shown[0] ? monthOf(shown[0].at) : '';
+  let month = first;
   const round = 'flex size-9 items-center justify-center rounded-full';
   return (
     <div className='mx-auto max-w-xl px-4 pb-28'>
-      <div className='flex justify-end gap-2 pt-1'>
+      <div className='flex items-center gap-2 pt-1 pb-1'>
+        <h2 className='flex-1 text-[20px] font-medium'>{first}</h2>
         <button
           type='button'
           aria-label='Filter'
@@ -424,14 +463,11 @@ export function ActivityTab({ wallet }: { wallet: MoneyAccount }): React.JSX.Ele
           ))}
         </div>
       )}
+      <Coming transfers={waiting} />
       {filter === 'requests'
         ? requests.map((r) => <RequestLine key={r.id} request={r} />)
         : shown.slice(0, 200).map((t) => {
-            const name = inHomeTime(t.at, {
-              month: 'long',
-              year:
-                new Date(t.at).getFullYear() === new Date(clock.now()).getFullYear() ? undefined : 'numeric'
-            });
+            const name = monthOf(t.at);
             const head = name !== month;
             month = name;
             return (
@@ -441,7 +477,8 @@ export function ActivityTab({ wallet }: { wallet: MoneyAccount }): React.JSX.Ele
               </div>
             );
           })}
-      {((filter === 'requests' && !requests.length) || (filter !== 'requests' && !shown.length)) && (
+      {((filter === 'requests' && !requests.length) ||
+        (filter !== 'requests' && !shown.length && !waiting.length)) && (
         <p className='py-14 text-center text-[15px] text-[#5f6166]'>
           {txns.length
             ? 'Nothing matches.'
@@ -844,6 +881,36 @@ export function SubscriptionsTab({ wallet }: { wallet: MoneyAccount }): React.JS
   );
 }
 
+export function TaxDocuments(): React.JSX.Element {
+  useMoney((s) => s.txns.length);
+  const forms = taxForms('paypal');
+  return (
+    <Page title='Tax documents'>
+      <p className='pb-4 text-[15px] text-[#5f6166]'>
+        We send you and the IRS a Form 1099-K by January 31 when you were paid more than{' '}
+        {usd(CARD_FORM.cents, { compact: true })} for goods and services in more than {CARD_FORM.payments}{' '}
+        payments in a year.
+      </p>
+      {forms.map((form) => (
+        <Line
+          key={form.id}
+          icon={
+            <RoundIcon>
+              <FileText className='size-5' strokeWidth={1.6} />
+            </RoundIcon>
+          }
+          title={`${form.year} Form ${form.form}`}
+          detail={form.boxes[0][1]}
+          onClick={() =>
+            void saveTaxForm(form).then((path) => toast(`Saved as ${path.split('/').at(-1)} in Downloads`))
+          }
+        />
+      ))}
+      {!forms.length && <p className='text-[15px]'>There are no forms for your account.</p>}
+    </Page>
+  );
+}
+
 export function SettingsTab(): React.JSX.Element {
   const { navigate } = useNav();
   const account = useAccount('paypal');
@@ -892,6 +959,15 @@ export function SettingsTab(): React.JSX.Element {
           title='Resolution Center'
           detail={unseen ? `${unseen} open` : undefined}
           onClick={() => navigate('/resolution')}
+        />
+        <Line
+          icon={
+            <RoundIcon>
+              <ReceiptText className='size-5' strokeWidth={1.6} />
+            </RoundIcon>
+          }
+          title='Tax documents'
+          onClick={() => navigate('/tax')}
         />
         <Line
           icon={

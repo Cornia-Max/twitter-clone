@@ -134,7 +134,8 @@ export function Sirens(): React.JSX.Element | null {
   useSiren(near, sound && !dnd ? volume : 0);
   if (!near || !lights) return null;
   const [left, right] = criminalLaw().lights;
-  const strength = 0.25 + near.near * 0.45;
+  // In front of the house it is only a glow behind what one has to read.
+  const strength = near.parked ? 0.34 : 0.25 + near.near * 0.4;
   return (
     <div aria-hidden data-sirens className='pointer-events-none absolute inset-0 z-50 overflow-hidden'>
       {[left, right].map((color, i) => (

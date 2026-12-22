@@ -8,7 +8,7 @@ import { race } from '../race/state';
 import { fileNameOf, partsOf, splitOrders, visible } from './parse';
 import { allowance, cancelPlan, choosePlan, planOf } from './plans';
 import { menuOf, modelFor, shortName } from './products';
-import { again, edit, historyOf, say, startChat } from './send';
+import { again, edit, historyOf, resume, say, startChat, stopByHand } from './send';
 import { ageGroup, branch, chats, deskKey, deskOf, editDesk, live, searchChats, versions } from './store';
 import type { LabModel } from '@/contracts/race';
 import type { Chat, Message } from './store';
@@ -198,6 +198,31 @@ describe('a conversation', () => {
     again('claude', id, branch(chatOf(id))[1].id);
     await settled(id);
     expect(branch(chatOf(id)).map(({ text }) => text)).toEqual(['hi', 'Now I can.']);
+  });
+
+  it('goes on where a reload cut it off, and only there', async () => {
+    const spy = answers('First.', 'After the reload.');
+    const id = startChat('claude', { text: 'hi', files: [] });
+    await settled(id);
+    resume('claude', id);
+    expect(spy).toHaveBeenCalledTimes(1);
+    editDesk(deskKey('claude'), ({ chats }) => {
+      const [question, reply] = branch(chats[id]);
+      chats[id].leaf = question.id;
+      delete chats[id].messages[reply.id];
+    });
+    resume('claude', id);
+    await settled(id);
+    expect(branch(chatOf(id)).map(({ text }) => text)).toEqual(['hi', 'After the reload.']);
+  });
+
+  it('does not take a double tap on Send for a stop', async () => {
+    answers('Here you are.');
+    const id = startChat('claude', { text: 'hi', files: [] });
+    stopByHand(id);
+    await settled(id);
+    expect(branch(chatOf(id))[1]).toMatchObject({ text: 'Here you are.' });
+    expect(branch(chatOf(id))[1].failed).toBeUndefined();
   });
 
   it('hands over turns that alternate and begin with the person', () => {

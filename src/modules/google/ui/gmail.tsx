@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
 import {
   ArrowLeft,
-  CalendarDays,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
@@ -12,19 +11,21 @@ import {
   Menu as MenuIcon,
   Minimize2,
   Minus,
+  Grip,
   Paperclip,
   Pencil,
   Search,
   SendHorizontal,
   Settings,
   SlidersHorizontal,
+  Triangle,
   UserRoundPlus,
-  Users,
+  WalletMinimal,
   X
 } from 'lucide-react';
 import { useNow } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
-import { getApp, onBack, openApp, openUrl } from '@/os/api';
+import { getApp, isInstalled, onBack, openApp, openUrl } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { BrandLogo } from '@/ui/brand-logo';
 import { Dialog } from '@/ui/dialog';
@@ -34,7 +35,7 @@ import { Popover } from '@/ui/popover';
 import { switchAccount } from '@/world/accounts';
 import { signOutOfGoogle } from '../account/engine';
 import { parseAddresses } from '../engine/addresses';
-import { attach, createDraft, getMail, saveDraft } from '../engine/compose';
+import { attach, clearEmptyDrafts, createDraft, driveLink, getMail, saveDraft } from '../engine/compose';
 import { gmail, useGoogle, useGoogleAccounts } from '../engine/state';
 import { Composer } from './composer';
 import { Mailbox } from './mailbox';
@@ -70,6 +71,19 @@ import type { Thread } from '../engine/threads';
 
 /** Wide enough for Gmail's web layout: a tablet, the unfolded phone or a browser window. */
 const WIDE = 840;
+const GOOGLE_APPS = [
+  'google',
+  'gmail',
+  'drive',
+  'chrome',
+  'play',
+  'maps',
+  'photos',
+  'calendar',
+  'contacts',
+  'notes',
+  'wallet'
+];
 
 function SignedOut({ accounts }: { accounts: number }): React.JSX.Element {
   const go = (path: string): void =>
@@ -304,8 +318,21 @@ function ComposePage({
               className={MENU}
               itemClassName={MENU_ITEM}
               items={[
-                { label: 'Attach file', onSelect: () => composer.current?.attach() },
-                { label: 'Share wallet', onSelect: () => composer.current?.shareWallet() }
+                {
+                  label: 'Attach file',
+                  icon: <Paperclip size={20} />,
+                  onSelect: () => composer.current?.attach()
+                },
+                {
+                  label: 'Insert from Drive',
+                  icon: <Triangle size={20} />,
+                  onSelect: () => composer.current?.attachFromDrive()
+                },
+                {
+                  label: 'Share wallet',
+                  icon: <WalletMinimal size={20} />,
+                  onSelect: () => composer.current?.shareWallet()
+                }
               ]}
               trigger={
                 <IconButton label='Attach files'>
@@ -375,7 +402,9 @@ function draftFrom(params: URLSearchParams, account: SimAccount): Id | null {
     .flatMap((list) => list.split(/,(?=vfs:|https?:|data:)/))
     .filter(Boolean);
   if (files.length)
-    void attach(files.map((url) => ({ url }))).then(({ attachments, problem }) => {
+    void attach(files.map((url) => ({ url }))).then(({ attachments, shared, problem }) => {
+      if (shared.length)
+        saveDraft(draft.id, { html: `${getMail(draft.id)?.html ?? ''}${shared.map(driveLink).join('')}` });
       if (attachments.length)
         saveDraft(draft.id, { attachments: [...(getMail(draft.id)?.attachments ?? []), ...attachments] });
       if (problem) snack(problem);
@@ -452,6 +481,8 @@ function SignedIn({
   // A compose link becomes a draft once; the address then names the draft, so a reload does not start another one.
   const handled = useRef('');
   useEffect(() => {
+    // The same link may be followed again later.
+    if (path !== handled.current) handled.current = '';
     if (route.kind !== 'compose' || !width) return;
     const known = route.params.get('draft');
     if (handled.current === path || (known && !wide)) return;
@@ -465,6 +496,9 @@ function SignedIn({
     } else navigate(`/compose?draft=${id}`, { replace: true });
   }, [route, path, width, wide, account, navigate, listPath]);
   useEffect(() => () => closeSnack(), []);
+  useEffect(() => {
+    if (width && !wide && route.kind !== 'compose') clearEmptyDrafts(account.id);
+  }, [route.kind, width, wide, account.id]);
   useEffect(() => {
     if (drawer) return onBack(() => (setDrawer(false), true));
   }, [drawer]);
@@ -585,7 +619,7 @@ function SignedIn({
             <button
               type='button'
               onClick={() => navigate('/search')}
-              className='h-[52px] min-w-0 flex-1 truncate rounded-full bg-white px-5 text-left text-[16px] text-[#444746] dark:bg-[#282a2c] dark:text-[#c4c7c5]'
+              className='h-[52px] min-w-0 flex-1 truncate rounded-full bg-white px-5 text-center text-[16px] text-[#444746] dark:bg-[#282a2c] dark:text-[#c4c7c5]'
             >
               Search in mail
             </button>
@@ -661,13 +695,7 @@ function SignedIn({
       </IconButton>
     </span>
   );
-  const rail = (
-    [
-      ['calendar', 'Calendar', CalendarDays],
-      ['notes', 'Notes', Pencil],
-      ['contacts', 'Contacts', Users]
-    ] as const
-  ).filter(([id]) => getApp(id));
+  const rail = ['calendar', 'notes', 'contacts'].filter(isInstalled);
   const openDrafts = windows.filter((id) => source.items.some((m) => m.id === id && m.folder === 'drafts'));
   return (
     <div
@@ -712,6 +740,7 @@ function SignedIn({
           className='flex h-12 max-w-[720px] min-w-0 flex-1 items-center rounded-full bg-[#eaf1fb] px-1 focus-within:bg-white focus-within:shadow-[0_1px_1px_rgb(65_69_73/0.3),0_1px_3px_1px_rgb(65_69_73/0.15)] dark:bg-[#282a2c] dark:focus-within:bg-[#37393b]'
           onSubmit={(event) => {
             event.preventDefault();
+            if (!text.trim()) return searchField.current?.querySelector('input')?.focus();
             (document.activeElement as HTMLElement | null)?.blur();
             setField(null);
             search(text);
@@ -726,8 +755,8 @@ function SignedIn({
             onChange={(event) => (setText(event.target.value), setField(searchField.current))}
             onClick={() => setField(searchField.current)}
             onBlur={() => setField(null)}
-            aria-label='Search mail'
-            placeholder='Search mail'
+            aria-label='Search in mail'
+            placeholder='Search in mail'
             className='h-full min-w-0 flex-1 bg-transparent px-2 text-[16px] outline-none placeholder:text-[#444746] dark:placeholder:text-[#c4c7c5]'
           />
           {text && (
@@ -786,6 +815,35 @@ function SignedIn({
           >
             <Settings size={22} strokeWidth={1.8} />
           </IconButton>
+          <Menu
+            align='end'
+            label='Google apps'
+            className='rounded-[28px]! bg-[#e9eef6] p-2! font-google dark:bg-[#282a2c]'
+            trigger={
+              <IconButton label='Google apps'>
+                <Grip size={22} strokeWidth={2.6} />
+              </IconButton>
+            }
+          >
+            {(close) => (
+              <div className={cn('grid grid-cols-3 rounded-[24px] bg-white p-3 dark:bg-[#1b1b1b]', INK)}>
+                {GOOGLE_APPS.filter(isInstalled).map((id) => (
+                  <button
+                    key={id}
+                    type='button'
+                    role='menuitem'
+                    onClick={() => (close(), openApp(id))}
+                    className={cn('flex h-24 w-24 flex-col items-center gap-2 rounded-2xl pt-4', HOVER)}
+                  >
+                    <BrandLogo brand={getApp(id)!.brand} size={36} />
+                    <span className='w-full truncate px-1 text-center text-[13px]'>
+                      {id === 'google' ? 'Account' : getApp(id)!.name}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </Menu>
           {avatarButton}
         </div>
         <Popover
@@ -832,9 +890,9 @@ function SignedIn({
         </main>
         {rail.length > 0 && (
           <aside aria-label='Side panel' className='flex w-14 shrink-0 flex-col items-center gap-3 pt-2'>
-            {rail.map(([id, label, Icon]) => (
-              <IconButton key={id} label={label} onClick={() => openApp(id)}>
-                <Icon size={20} strokeWidth={1.8} />
+            {rail.map((id) => (
+              <IconButton key={id} label={getApp(id)!.name} onClick={() => openApp(id)}>
+                <BrandLogo brand={getApp(id)!.brand} size={22} />
               </IconButton>
             ))}
           </aside>

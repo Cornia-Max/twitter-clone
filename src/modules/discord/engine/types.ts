@@ -135,6 +135,8 @@ export interface Server {
   emojis: Emoji[];
   invites: Invite[];
   bans: { userId: UserId; reason: string; at: Ms }[];
+  /** Kicked or banned, latest last. */
+  thrownOut?: UserId[];
   audit: AuditEntry[];
   boosts: { byId: UserId; at: Ms }[];
   /** Boosts of a real server beyond those known by name. */
@@ -148,6 +150,10 @@ export interface Server {
   notifyDefault: NotifyLevel;
   apps: string[];
   blockedWords: string[];
+  /** 'high': whoever has just come in and holds no role can only read for the first ten minutes. */
+  verification?: 'low' | 'high';
+  /** Nobody comes in, whatever invite they have. */
+  invitesPaused?: boolean;
   causes: Cause[];
   sources: InviteSource[];
   vanity?: string;

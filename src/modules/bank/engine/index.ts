@@ -1,14 +1,17 @@
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { onTask, schedule } from '@/kernel/scheduler';
+import { provide } from '@/kernel/services';
 import { handleSmsTo } from '@/world/comms';
 import { contributeBrief } from '@/world/brief';
 import { reportTransit, startPay } from '@/world/pay';
+import { mailTaxForms } from '@/world/tax-forms';
+import { numberCredit } from './accounts';
 import { watchMoney } from './alerts';
 import { watchMeetings } from './bankruptcy/course';
 import './bankruptcy/petition';
-import { court } from './bankruptcy/state';
+import { court, shield } from './bankruptcy/state';
 import { addPart, runClockwork } from './clockwork';
-import { collectionsPart, watchSuits } from './collections';
+import { collectionsPart, watchBills, watchSuits } from './collections';
 import { creditPart, liftSuspensions } from './credit-card';
 import { clearOverdrafts, depositsPart } from './deposits';
 import { openDesks } from './desk';
@@ -40,6 +43,8 @@ export function settleBank(now: Ms = clock.now()): void {
   runClockwork(now);
   liftSuspensions();
   watchSolvency(now);
+  mailTaxForms('chase', now);
+  mailTaxForms('paypal', now);
 }
 onTask('bank.settle', () => settleBank());
 
@@ -51,6 +56,8 @@ export const bankTicks: ModuleDef['ticks'] = [
 export const catchUpBank = (): void => void schedule('bank.settle', {}, { in: 2_000, key: 'bank.settle' });
 
 export function startBank(): Unsubscribe[] {
+  provide('insolvency', { shield });
+  numberCredit();
   // What a customer owes stays between them and the bank. A bankruptcy is public record.
   contributeBrief('bank', () => {
     const [last] = court.get().cases;
@@ -63,6 +70,7 @@ export function startBank(): Unsubscribe[] {
     ...watchMoney(),
     ...openDesks(),
     watchSuits(),
+    watchBills(),
     grantBankPowers(),
     handleSmsTo(CHASE_FRAUD_SMS, onFraudReply),
     watchHolds(),

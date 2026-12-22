@@ -60,6 +60,29 @@ export const MARKS: Record<string, Mark> = {
       </>
     )
   },
+  /* What was said, with the line under it that somebody drew. */
+  inpublic: {
+    viewBox: '0 0 24 24',
+    art: (
+      <>
+        <path
+          d='M4.2 13.4c0-4 1.9-6.9 5.5-8.200l.9 1.900c-2 .9-3 2.2-3.1 3.700h2.600v5.200H4.200Zm8.9 0c0-4 1.9-6.9 5.5-8.200l.9 1.900c-2 .9-3 2.2-3.1 3.700H19v5.200h-5.900Z'
+          fill='#1D1B16'
+        />
+        <path d='M3.8 20.2c4-1.3 10.5-1.5 16.4-.5' stroke='#D6402B' strokeWidth={2.2} strokeLinecap='round' />
+      </>
+    )
+  },
+  /* Two hands up: one of them is yours. */
+  notjustme: {
+    viewBox: '0 0 24 24',
+    art: (
+      <>
+        <path d='M7.5 21V8.500M16.5 21V4' stroke='#ffffff' strokeWidth={4.2} strokeLinecap='round' />
+        <circle cx={7.5} cy={3.9} r={1.9} fill='#FFD9A0' />
+      </>
+    )
+  },
   partners: {
     viewBox: '0 0 24 24',
     art: (
@@ -67,6 +90,16 @@ export const MARKS: Record<string, Mark> = {
         <circle cx={8.3} cy={12} r={6.2} stroke='#ffffff' strokeWidth={2.6} />
         <circle cx={15.7} cy={12} r={6.2} stroke='#F5C66B' strokeWidth={2.6} />
         <path d='M12 7.02a6.2 6.2 0 0 1 2.4 3.75' stroke='#ffffff' strokeWidth={2.6} />
+      </>
+    )
+  },
+  admin: {
+    viewBox: '0 0 24 24',
+    art: (
+      <>
+        <path d='M3 4h18v16H3z' fill='none' stroke='#ffffff' strokeWidth={2} strokeLinejoin='round' />
+        <path d='M9.5 4v16M9.5 9.5H21' stroke='#ffffff' strokeWidth={2} />
+        <path d='M13 16.5v-3M16.5 16.5V12' stroke='#5DD39E' strokeWidth={2} />
       </>
     )
   },
@@ -310,6 +343,20 @@ export const MARKS: Record<string, Mark> = {
       </>
     )
   },
+  wallet: {
+    viewBox: '0 -2 34 34',
+    art: (
+      <>
+        <rect width={34} height={30} rx={6} fill='#34A853' />
+        <path d='M0 9a4 4 0 0 1 4-4h26a4 4 0 0 1 4 4v15a6 6 0 0 1-6 6H6a6 6 0 0 1-6-6Z' fill='#FBBC04' />
+        <path d='M0 14a4 4 0 0 1 4-4h26a4 4 0 0 1 4 4v10a6 6 0 0 1-6 6H6a6 6 0 0 1-6-6Z' fill='#EA4335' />
+        <path
+          d='M0 14.5c4 0 6 .4 9 1.6l8.5 3.5c3 1.2 5.4.7 7.7-1.1L34 13v11a6 6 0 0 1-6 6H6a6 6 0 0 1-6-6Z'
+          fill='#4285F4'
+        />
+      </>
+    )
+  },
   calculator: {
     viewBox: '0 0 24 24',
     art: (
@@ -370,6 +417,16 @@ export const MARKS: Record<string, Mark> = {
           d='M8.5 21a4.7 4.7 0 0 1-.5-9.38 6.2 6.2 0 0 1 11.9 1.5A4 4 0 0 1 19.5 21z'
         />
       </>
+    )
+  },
+  openrouter: {
+    viewBox: '0 -5 30 30',
+    art: (
+      <path
+        fill='#6566F1'
+        fillRule='evenodd'
+        d='M10 0h13a6.5 6.5 0 0 1 3.2 12.1L30 16.500V20h-6.500L18 14.600 A10 10 0 1 1 10 0Zm0 5.200a4.800 4.800 0 1 0 0 9.600 4.800 4.800 0 0 0 0-9.600Z'
+      />
     )
   }
 };

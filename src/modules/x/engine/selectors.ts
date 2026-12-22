@@ -2,6 +2,7 @@ import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { viewAccount } from './accounts';
 import { unreadIn } from './dms';
 import { metricsAt } from './metrics';
+import { peopleIn, standing } from './notify';
 import { ancestorsOf, postsBy, repliesTo } from './posts';
 import { rankReplies } from './ranking';
 import {
@@ -26,6 +27,8 @@ export interface ThreadView {
   groups: Id[][];
   /** Behind "Show probable spam": limited or downvoted. */
   hidden: Id[];
+  /** Hidden by the author of the conversation, newest first. */
+  concealed: Id[];
   /** Came while the page is being read in an order of the player's choice, and would push the rest down. */
   waiting: number;
 }
@@ -62,14 +65,15 @@ export function threadOf(
       })),
       now
     );
-  const replies = repliesTo(post.id, now).filter(visible);
+  const all = repliesTo(post.id, now).filter(visible);
+  const replies = all.filter((p) => !p.hiddenAt);
   const buried = replies.filter((p) => p.status === 'limited' || disliked[p.id]);
   const below = new Map(shown?.groups.flatMap((ids) => ids.slice(1).map((id, i) => [ids[i], id] as const)));
   const chain = (id: Id): Id[] => {
     const out = [id];
     while (out.length < 4) {
       const last = out[out.length - 1];
-      const answers = repliesTo(last, now).filter((p) => visible(p) && p.status === 'live');
+      const answers = repliesTo(last, now).filter((p) => visible(p) && p.status === 'live' && !p.hiddenAt);
       if (!answers.length) break;
       const kept = answers.find((p) => p.id === below.get(last));
       out.push(kept?.id ?? order(answers)[0]);
@@ -94,6 +98,10 @@ export function threadOf(
     ancestors: ancestorsOf(post).map(({ id }) => id),
     groups: [...written, ...kept, ...(held ? [] : fresh)].map(chain),
     hidden: order(buried),
+    concealed: all
+      .filter((p) => p.hiddenAt)
+      .toSorted((a, b) => (b.hiddenAt ?? 0) - (a.hiddenAt ?? 0))
+      .map(({ id }) => id),
     waiting: held ? fresh.length : 0
   };
 }
@@ -207,12 +215,26 @@ export function notificationsFor(
   items = xNotifications.get().items
 ): XNotification[] {
   const { byId } = accounts.get();
-  return items.filter((n) => {
-    if (n.accountId !== accountId || n.at > now) return false;
-    if (tab === 'mentions') return ['reply', 'mention', 'quote'].includes(n.kind);
-    if (tab === 'verified') return n.actorIds.some((id) => (byId[id]?.verified ?? 'none') !== 'none');
-    return true;
+  const mine = items.filter((n) => n.accountId === accountId && n.at <= now);
+  return mine.flatMap((item) => {
+    const n = standing(item, now);
+    if (!n) return [];
+    if (tab === 'mentions' && !['reply', 'mention', 'quote'].includes(n.kind)) return [];
+    if (tab === 'verified' && !n.actorIds.some((id) => (byId[id]?.verified ?? 'none') !== 'none')) return [];
+    return [upToDate(n, mine, now)];
   });
+}
+
+/** The latest line about likes or reposts counts along with the post: together the lines are what stands under it. */
+function upToDate(item: XNotification, all: XNotification[], now: Ms): XNotification {
+  if (item.kind !== 'like' && item.kind !== 'repost') return item;
+  const post = posts.get().byId[item.postId ?? ''];
+  const lines = all.filter((n) => n.kind === item.kind && n.postId === item.postId);
+  if (!post || lines[0]?.id !== item.id) return item;
+  const { likes, reposts } = metricsAt(post.metrics, post.waves, now);
+  const earlier = lines.slice(1).reduce((sum, n) => sum + peopleIn(n), 0);
+  const total = (item.kind === 'like' ? likes : reposts) - earlier;
+  return { ...item, others: Math.max(0, total - item.actorIds.length) || undefined };
 }
 
 export interface ConversationView {

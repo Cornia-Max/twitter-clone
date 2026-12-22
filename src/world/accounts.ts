@@ -231,6 +231,10 @@ export function sendCode(
   schedule('accounts.code', { service, label, channel, code }, { in: 2.5 * SECOND, key: `code:${service}` });
 }
 
+/** A code is on its way or there: who left the page to read it comes back to the field for it. */
+export const codeWaits = (service: string): boolean =>
+  (codes.get().byService[service]?.expiresAt ?? 0) > clock.now();
+
 export function checkCode(service: string, attempt: string): 'ok' | 'wrong' | 'expired' {
   const issued = codes.get().byService[service];
   if (!issued || issued.expiresAt < clock.now() || issued.attempts >= 5) return 'expired';

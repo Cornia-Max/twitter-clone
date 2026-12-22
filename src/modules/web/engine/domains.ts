@@ -37,6 +37,11 @@ declare module '@/kernel/scheduler' {
 }
 
 const YEAR = 365 * DAY;
+/** The same day of a later year, leap years included. */
+const yearsOn = (at: Ms, years: number): Ms => {
+  const day = new Date(at);
+  return day.setUTCFullYear(day.getUTCFullYear() + years);
+};
 /** Registrars try the card well before the last day, so a declined card can be fixed in time. */
 const RENEW_AHEAD = 14 * DAY;
 const REDEMPTION_FEE = 8000;
@@ -235,7 +240,7 @@ export async function registerDomain(
     name: quote.name,
     registrar: opts.registrar,
     registeredAt: now,
-    expiresAt: now + years * YEAR,
+    expiresAt: yearsOn(now, years),
     autoRenew,
     privacy: opts.privacy,
     nameservers: NAMESERVERS.find(([match]) => match.test(opts.registrar))![1](hash(quote.name)),
@@ -348,7 +353,7 @@ function startRenewals(domainId: Id, source: PaySource): void {
 function extend(domainId: Id, years: number): void {
   web.set((s) => {
     const domain = s.domains[domainId];
-    if (domain) domain.expiresAt += years * YEAR;
+    if (domain) domain.expiresAt = yearsOn(domain.expiresAt, years);
   });
   const domain = web.get().domains[domainId];
   if (domain) scheduleNotices(domain);

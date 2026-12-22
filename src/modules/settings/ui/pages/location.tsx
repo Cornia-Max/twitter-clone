@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { MapPin } from 'lucide-react';
 import { toast } from '@/os/api';
-import { player, usePlayer } from '@/world/player';
+import { moveTo } from '@/world/head-office';
+import { usePlayer } from '@/world/player';
 import { Button } from '../../shared/controls';
 import { PlaceCard, PlacePicker } from '../../shared/place-picker';
 import { Empty, Group, Page, Row } from '../kit';
@@ -24,7 +25,7 @@ export function LocationPage(): React.JSX.Element {
           <PlacePicker
             value={null}
             onPick={(place) => {
-              player.set((s) => void (s.me && (s.me.home = place)));
+              moveTo(place);
               setMoving(false);
               toast(`You live in ${place.city || place.region} now`);
             }}

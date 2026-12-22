@@ -11,12 +11,13 @@ import { recall, record } from '@/world/journal';
 import { money, usd } from '@/world/money';
 import { returned } from '@/world/pay';
 import { playerName } from '@/world/player';
-import { notify } from '@/world/comms';
+import { mail, notify } from '@/world/comms';
 import { give, take } from './accounts';
+import { merchantDomain } from './merchant';
 import { longDate, secureMessage } from './notice';
 import { payPalMail } from './paypal-mail';
 import { bank } from './state';
-import type { Id } from '@/contracts/common';
+import type { Id, Ms } from '@/contracts/common';
 import type { Txn } from '@/contracts/money';
 import type { Dispute, Payment } from './types';
 
@@ -129,25 +130,27 @@ function settle(
   status: 'won' | 'lost' | 'withdrawn',
   letter: string,
   answer?: string,
+  at: Ms = clock.now(),
   /** The person who got the money has given it back. */
   byRecipient?: boolean
 ): void {
   const dispute = bank.get().disputes.find((d) => d.id === id);
   if (dispute?.status !== 'open') return;
-  const now = clock.now();
   bank.set((s) => {
     const target = s.disputes.find((d) => d.id === id);
-    if (target) Object.assign(target, { status, letter, answer, closedAt: now });
+    if (target) Object.assign(target, { status, letter, answer, closedAt: at });
   });
   const txn = txnOf(dispute.txnId);
   if (txn) {
+    if (status === 'won') money.set((s) => void (s.txns.find((t) => t.id === txn.id)!.status = 'refunded'));
     if (status !== 'won' && dispute.provisional)
       take(txn.accountId, {
         amountCents: dispute.amountCents,
         merchant: 'DISPUTE CREDIT REVERSED',
         memo: txn.merchant,
         category: 'refund',
-        ref: `dispute:${id}`
+        ref: `dispute:${id}`,
+        at
       });
     if (status === 'won' && !dispute.provisional)
       give(txn.accountId, {
@@ -159,7 +162,8 @@ function settle(
             : 'CLAIM CREDIT',
         memo: dispute.transfer ? undefined : 'Refund, PayPal Purchase Protection',
         category: 'refund',
-        ref: `dispute:${id}`
+        ref: `dispute:${id}`,
+        at
       });
   }
   bus.emit('bank.dispute', { dispute: { ...dispute, status }, ref: txn?.ref, event: status });
@@ -171,22 +175,23 @@ function settle(
     : status === 'won'
       ? 'Your dispute was decided in your favor'
       : 'Your dispute was closed';
-  if (dispute.rail === 'chase') secureMessage({ subject, text: letter, mail: true });
+  if (dispute.rail === 'chase') secureMessage({ subject, text: letter, at, mail: true });
   else {
-    payPalMail({ subject, text: letter });
+    payPalMail({ subject, text: letter, at });
     notify({ appId: 'paypal', title: 'PayPal', body: subject, path: '/activity', group: 'paypal' });
   }
   record({
     text: dispute.transfer
       ? `Chase closed the report of ${playerName()} about ${usd(dispute.amountCents)} sent to ${dispute.merchant}: ${status !== 'won' ? 'the money is not coming back' : byRecipient ? `${dispute.merchant} gave it back` : 'the bank paid it back'}.`
       : `The dispute of ${playerName()} over ${usd(dispute.amountCents)} at ${dispute.merchant} was ${status === 'won' ? 'won, the money is back' : 'lost'}.`,
-    weight: 0.25
+    weight: 0.25,
+    at
   });
 }
 export const withdrawDispute = (id: Id): void => settle(id, 'withdrawn', 'You withdrew this dispute.');
 
 const EXAMINER = `You examine payment disputes for a payment company. First answer as the merchant would: do they fight it, and with what evidence that such a company really has (delivery, logs, terms, usage, a refund already made)? Then decide by the card network's rules on the evidence of both sides.
-The facts come from this world. A service that was used was delivered. A customer who claims not to have made a payment they made themselves, on their own phone, for something they then used, loses. A merchant who did not deliver, charged twice or ignores a valid cancellation loses. If nothing speaks against the customer, the customer wins.
+The facts come from this world. A service that was used was delivered. A customer who claims not to have made a payment they made themselves, on their own phone, for something they then used, loses. A merchant who did not deliver, charged twice or ignores a valid cancellation loses. A carrier's record of a delivery to the address is evidence for the merchant; without a signature or a photo it is not proof. If nothing speaks against the customer, the customer wins.
 letter is the decision as the company writes it to the customer: three to five plain sentences naming the merchant, the amount and the reason, without greeting or signature.`;
 const Ruling = z.object({
   merchantAnswer: z.string().describe('one or two sentences, or empty when they do not respond'),
@@ -205,7 +210,7 @@ const Claim = z.object({
   letter: z.string()
 });
 
-async function decideTransfer(dispute: Dispute, txn: Txn, payment: Payment): Promise<void> {
+async function decideTransfer(dispute: Dispute, txn: Txn, payment: Payment, at: Ms): Promise<void> {
   const actor = getActor(payment.actorId ?? '');
   const claim = await brain.json({
     task: 'bank.claim',
@@ -229,7 +234,7 @@ ${recall({ actorId: actor?.id, about: `${payment.payee} ${txn.memo ?? ''}`, limi
 The bank of the customer is Chase.`
   });
   const back = claim.givesBack && payment.status !== 'returned';
-  settle(dispute.id, back || claim.bankPays ? 'won' : 'lost', claim.letter, claim.recipientAnswer, back);
+  settle(dispute.id, back || claim.bankPays ? 'won' : 'lost', claim.letter, claim.recipientAnswer, at, back);
   if (!actor) return;
   if (back) returned(actor.id, dispute.amountCents);
   noteAbout(
@@ -240,7 +245,28 @@ The bank of the customer is Chase.`
   );
 }
 
-onTask('bank.dispute', async ({ disputeId }) => {
+/** What the merchant and the customer wrote to each other: orders, shipping notices, complaints. */
+function letters(txn: Txn): string {
+  const domain = merchantDomain(txn);
+  const order = txn.memo?.match(/[\w-]*\d{4,}[\w-]*/)?.[0];
+  return mail
+    .get()
+    .items.filter(
+      (m) =>
+        m.at > txn.at - DAY &&
+        ((domain && [m.from, ...m.to].some(({ email }) => email.endsWith(domain))) ||
+          (order && m.text.includes(order)))
+    )
+    .slice(0, 8)
+    .reverse()
+    .map(
+      (m) =>
+        `${longDate(m.at)}, from ${m.from.email}: ${m.subject}. ${m.text.replace(/\s+/g, ' ').slice(0, 260)}`
+    )
+    .join('\n');
+}
+
+onTask('bank.dispute', async ({ disputeId }, { at }) => {
   const dispute = bank.get().disputes.find((d) => d.id === disputeId);
   if (dispute?.status !== 'open') return;
   const txn = txnOf(dispute.txnId);
@@ -254,13 +280,15 @@ onTask('bank.dispute', async ({ disputeId }) => {
     return settle(
       disputeId,
       'lost',
-      `${dispute.merchant} already refunded ${usd(dispute.amountCents)}. We closed your dispute because nothing is owed.`
+      `${dispute.merchant} already refunded ${usd(dispute.amountCents)}. We closed your dispute because nothing is owed.`,
+      undefined,
+      at
     );
   if (!brainAvailable('react')) return { retryIn: 6 * HOUR };
   const payment = transferBehind(txn);
   if (payment)
     try {
-      return await decideTransfer(dispute, txn, payment);
+      return await decideTransfer(dispute, txn, payment, at);
     } catch (error) {
       if (error instanceof BrainError) return { retryIn: 30 * MINUTE };
       throw error;
@@ -284,12 +312,21 @@ Other payments to them: ${around.map((t) => `${usd(-t.amountCents)} on ${longDat
 Reason chosen: ${dispute.reason}
 In the customer's words: ${dispute.text || 'nothing added'}
 </claim>
+<mail_between_them>
+${letters(txn) || 'None.'}
+</mail_between_them>
 <what_happened>
 ${recall({ about: `${txn.merchant} ${txn.memo ?? ''}`, limit: 8, everything: true }).join('\n') || 'Nothing else is known.'}
 </what_happened>
 The company deciding is ${dispute.rail === 'chase' ? 'Chase' : 'PayPal'}.`
     });
-    settle(disputeId, ruling.winner === 'customer' ? 'won' : 'lost', ruling.letter, ruling.merchantAnswer);
+    settle(
+      disputeId,
+      ruling.winner === 'customer' ? 'won' : 'lost',
+      ruling.letter,
+      ruling.merchantAnswer,
+      at
+    );
   } catch (error) {
     if (error instanceof BrainError) return { retryIn: 30 * MINUTE };
     throw error;

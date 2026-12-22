@@ -8,6 +8,7 @@ import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { getActor, noteAbout } from '@/world/actors';
 import { atComputer, WHAT_HANDS_DO } from '@/world/hands';
+import { lookUp } from '@/world/lookup';
 import { look } from '@/world/pictures';
 import { insert } from './messages';
 import { fromMarkdown, plain, resolve } from './markup';
@@ -317,6 +318,19 @@ export async function ask(channelId: Id, { thread, cause, about, lane }: Ask): P
   const mine = [...numbers.byNumber].find(([, m]) => m.id === lastOfMe?.id)?.[0];
   live.set((s) => void (s.asking[channelId] = true));
   try {
+    const checked =
+      lane === 'ambient'
+        ? ''
+        : await lookUp({
+            who: { name: ws.name, about: placeOf(ws, channel).slice(0, 500) },
+            talk: channelId,
+            lane,
+            transcript: [...numbers.byNumber.values()].slice(-6).map((m) => ({
+              from: m.by === ME ? ('player' as const) : ('other' as const),
+              name: userOf(ws, m.by).handle,
+              text: plain(m.text, ws)
+            }))
+          });
     const answer = await brain.json({
       task: lane === 'ambient' ? 'slack.event' : 'slack.answer',
       lane,
@@ -327,6 +341,7 @@ export async function ask(channelId: Id, { thread, cause, about, lane }: Ask): P
         factBlock(factsOf(ws, now)),
         `<place>\n${placeOf(ws, channel)}${thread ? '\nThey are in a thread of this channel.' : ''}\n</place>`,
         `<people>\n${people.map((id) => personLine(ws, id, now)).join('\n')}\n</people>`,
+        checked,
         `<messages>\n${said || '(nothing yet)'}\n</messages>`,
         busy.length > 0 &&
           `At their computer because of something asked here, they come back with it themselves and nobody speaks for them: ${busy.map((id) => userOf(ws, id).handle).join(', ')}`,

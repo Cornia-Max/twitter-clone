@@ -4,7 +4,9 @@ import { provide } from '@/kernel/services';
 import { SERVICE } from './account';
 import { startActions } from './actions/runner';
 import { checkMilestones, startCommunity } from './community';
+import { startCollaborators } from './collaborators';
 import { startGrants } from './grants';
+import { startGitHubHands } from './hands';
 import { githubService } from './service';
 import { myRepos } from './repos';
 import { stop } from './growth';
@@ -19,6 +21,8 @@ export function startGitHub(): Unsubscribe[] {
     ...startActions(),
     ...startCommunity(),
     ...startGrants(),
+    ...startCollaborators(),
+    ...startGitHubHands(),
     // The repositories of a suspended account cannot be found by anybody.
     bus.on('account.restricted', (account) => {
       if (account.service !== SERVICE || account.restriction?.kind === 'limited') return;

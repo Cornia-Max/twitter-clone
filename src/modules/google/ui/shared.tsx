@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
-import { Check } from 'lucide-react';
+import { Check, createLucideIcon, TriangleAlert } from 'lucide-react';
+import { timeAgo } from '@/ui/format';
 import { useNow } from '@/kernel/clock';
 import { createSlice } from '@/kernel/slice';
 import { toast } from '@/os/api';
@@ -11,6 +12,7 @@ import { Popover } from '@/ui/popover';
 import { mail } from '@/world/comms';
 import { actors } from '@/world/actors';
 import { pictureOf } from '@/world/pictures/face';
+import { DAEMON } from '../engine/bounce';
 import { companyAt } from '../engine/addresses';
 import { addressesOf, gmail, googleAccounts } from '../engine/state';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
@@ -184,18 +186,32 @@ export function Pill({
 }
 
 /** Gmail's yellow marker for important conversations. */
-export const ImportantMark = ({ size = 18 }: { size?: number }): React.JSX.Element => (
+/** The pointed yellow marker of an important conversation, or its grey outline. */
+export const ImportantMark = ({ size = 18, off }: { size?: number; off?: boolean }): React.JSX.Element => (
   <svg
     viewBox='0 0 24 24'
     width={size}
     height={size}
     role='img'
-    aria-label='Important'
-    className='shrink-0 fill-[#f4b400]'
+    aria-label={off ? undefined : 'Important'}
+    aria-hidden={off}
+    className={cn('shrink-0', off ? 'fill-none stroke-current opacity-60' : 'fill-[#f4b400]')}
+    strokeWidth={1.8}
   >
     <path d='M3.5 18.99l11 .01c.67 0 1.27-.33 1.63-.84L20.5 12l-4.37-6.16c-.36-.51-.96-.84-1.63-.84l-11 .01L8.34 12z' />
   </svg>
 );
+
+/** The shape of a label in the lists of folders. */
+export const LabelMark = createLucideIcon('label', [
+  [
+    'path',
+    {
+      d: 'M5 6h10a2 2 0 0 1 1.6.8L20.5 12l-3.9 5.2A2 2 0 0 1 15 18H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z',
+      key: 'm'
+    }
+  ]
+]);
 
 const RESERVED_BRANDS = new Set(['google', 'gmail']);
 /** Round picture of a sender: the brand's logo, the person's photo, or the initial on Gmail's colours. */
@@ -218,6 +234,15 @@ export function SenderAvatar({
         style={{ width: size, height: size }}
       >
         <Check size={size * 0.55} />
+      </span>
+    );
+  if (from.email === DAEMON.email)
+    return (
+      <span
+        className='grid shrink-0 place-items-center rounded-full bg-[#d93025] text-white'
+        style={{ width: size, height: size }}
+      >
+        <TriangleAlert size={size * 0.5} strokeWidth={2.2} />
       </span>
     );
   if (brand)
@@ -324,6 +349,14 @@ export function listDate(at: Ms, now: Ms): string {
 }
 export const clockTime = (at: Ms): string =>
   new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\u202f/g, ' ');
+/** ' (2 days ago)' behind the date of a message; nothing once two weeks have passed. Whole days count midnights. */
+export function messageAge(at: Ms, now: Ms): string {
+  const days = Math.round(
+    (new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000
+  );
+  if (days > 14) return '';
+  return ` (${now - at < 86_400_000 ? timeAgo(at, { style: 'long', now }) : `${days} ${days === 1 ? 'day' : 'days'} ago`})`;
+}
 /** 'Tomorrow, 8:00 AM' / 'Mon, Dec 28, 8:00 AM'. */
 export function futureDate(at: Ms, now: Ms): string {
   const day = (n: Ms): number => Math.floor((n - new Date(n).getTimezoneOffset() * 60_000) / 86_400_000);

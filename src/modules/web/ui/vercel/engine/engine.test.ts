@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { keyProblem, looksLikeEnv, parseEnv } from './env';
-import { addUp, exhausted, onDemandCents, overageCents, weigh } from './usage';
+import { addUp, exhausted, onDemandCents, overageCents, warningFor, weigh } from './usage';
 import type { HostingProject } from '@/contracts/web';
 
 describe('.env', () => {
@@ -37,7 +37,7 @@ const project = {
 
 describe('usage', () => {
   it('weighs first visits with all files and later pages with few', () => {
-    expect(weigh(project, { visitors: 10, pageviews: 15 })).toMatchObject({
+    expect(weigh(project, { visitors: 10, pageviews: 15, signups: 0 })).toMatchObject({
       requests: 10 * 4 + 5 * 2,
       transfer: 50 * 100_000
     });
@@ -49,6 +49,15 @@ describe('usage', () => {
     expect(overageCents(addUp([used, { transfer: 100e9, requests: 0, invocations: 0, builds: 0 }]))).toBe(
       1400
     );
+  });
+  it('warns before the limit on Hobby, and at each step of the bill on Pro', () => {
+    const none = { transfer: 0, requests: 0, invocations: 0, builds: 0 };
+    expect(warningFor('hobby', { ...none, transfer: 74e9 })).toBeUndefined();
+    expect(warningFor('hobby', { ...none, transfer: 75e9 })?.text).toContain('75% of the 100 GB');
+    expect(warningFor('pro', { ...none, transfer: 1_100e9 })).toBeUndefined();
+    expect(warningFor('pro', { ...none, transfer: 1_140e9 })?.id).toBe('pro:credit');
+    expect(warningFor('pro', { ...none, transfer: 1_900e9 })?.text).toContain('$115.00 of your $200.00');
+    expect(warningFor('pro', { ...none, transfer: 9_000e9 })?.id).toBe('pro:1');
   });
   it('finds the limit a free account has reached', () => {
     expect(exhausted({ transfer: 0, requests: 999_999, invocations: 0, builds: 0 })).toBeUndefined();

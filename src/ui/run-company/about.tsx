@@ -9,6 +9,7 @@ import { hostOf } from '@/world/employers';
 import { usd } from '@/world/money';
 import { factsAbout, publicFacts } from '@/world/public-facts';
 import { CompanyLogo } from './logo';
+import type { ReactNode } from 'react';
 import type { Id } from '@/contracts/common';
 import type { WikidataCompany } from '@/mirror/wikidata';
 import type { Known } from '@/world/public-facts';
@@ -123,11 +124,14 @@ const SOFT = 'text-[#5a616d] dark:text-[#a2a9b5]';
 /** One page about an organisation, from public facts, before the player takes its chair. */
 export function CompanyAbout({
   id,
-  links = true
+  links = true,
+  children
 }: {
   id: Id;
   /** Sources can be opened. Not while the phone is being set up. */
   links?: boolean;
+  /** What there is to decide, before the numbers: those fill in slowly and would push it away. */
+  children?: ReactNode;
 }): React.JSX.Element {
   const actor = useActor(id);
   const known = publicFacts.use((s) => ({ known: s.byId[id] })).known;
@@ -167,7 +171,8 @@ export function CompanyAbout({
         </div>
       </div>
       {text && <p className='mt-5 text-[16px] leading-6 text-pretty first-letter:uppercase'>{text}</p>}
-      <dl className='mt-5' aria-busy={waiting}>
+      {children}
+      <dl className='mt-7' aria-busy={waiting}>
         {rows.map((row) => (
           <div key={row.label} className='border-t border-black/8 py-3 dark:border-white/10'>
             <div className='flex items-baseline justify-between gap-4'>

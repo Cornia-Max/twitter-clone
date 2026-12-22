@@ -91,23 +91,27 @@ export function Entry({
       );
   };
   /** Somebody who comes with an identity from elsewhere has an account at once. */
-  const enter = async (displayName: string, address: string, avatarUrl?: string): Promise<void> => {
+  const enter = async (
+    via: 'google' | 'linkedin',
+    displayName: string,
+    address: string,
+    avatarUrl?: string
+  ): Promise<void> => {
     const result = await signIn(SERVICE, address, '');
     if (!result.ok && result.error === 'password')
       return setMessage('This email uses a password. Enter it below.');
-    if (!result.ok)
-      await createAccount({ service: SERVICE, displayName, email: address, avatarUrl, via: 'google' });
+    if (!result.ok) await createAccount({ service: SERVICE, displayName, email: address, avatarUrl, via });
     go('/');
   };
   const linkedin = async (): Promise<void> => {
     const profile = currentAccount('linkedin');
     if (!profile?.email) return setMessage('You are not signed in to LinkedIn in this browser.');
-    await enter(profile.displayName, profile.email, profile.avatarUrl);
+    await enter('linkedin', profile.displayName, profile.email, profile.avatarUrl);
   };
   const google = async (): Promise<void> => {
     const chosen = await continueWithGoogle({ service: SERVICE, appName: 'Acquire.com' });
     if (!chosen) return;
-    await enter(chosen.name, chosen.email, chosen.avatarUrl);
+    await enter('google', chosen.name, chosen.email, chosen.avatarUrl);
   };
 
   return (

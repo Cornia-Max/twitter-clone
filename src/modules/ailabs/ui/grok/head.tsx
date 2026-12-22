@@ -105,7 +105,10 @@ export function Head(): React.JSX.Element {
           <Outline className='hidden! rounded-full! @3xl/app:inline-flex!' onClick={() => go('login')}>
             Sign in
           </Outline>
-          <Main className='rounded-full! @max-3xl/app:px-3!' onClick={() => go('login')}>
+          <Main
+            className={cn('rounded-full! @max-3xl/app:px-3!', !home && '@max-3xl/app:hidden!')}
+            onClick={() => go('login')}
+          >
             Sign up
           </Main>
         </>

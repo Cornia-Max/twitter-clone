@@ -1,6 +1,7 @@
 import type { AbilityArgs } from '@/contracts/actors';
 import type { Cents, Id, MediaItem, Ms, Provenance } from '@/contracts/common';
 import type { PaySource } from '@/contracts/money';
+import type { Place } from '@/contracts/outside';
 import type { Posting } from './demand';
 import type { Safe } from './captable';
 import type { Mood } from './morale';
@@ -254,6 +255,11 @@ export interface Interview {
   startedAt?: Ms;
   endedAt?: Ms;
   calendarId?: Id;
+  /** Face to face, there. Without it they meet on Google Meet. */
+  place?: Place;
+  visitId?: Id;
+  /** What came of it, when it was in person. */
+  summary?: string;
 }
 export interface TakeHome {
   brief: string;
@@ -354,6 +360,8 @@ export interface StaffFile {
   /** Part of the salary they put into the 401(k). */
   saves: number;
   signingCents?: Cents;
+  /** Gets little done until then, for reasons of their own. */
+  slowUntil?: Ms;
 }
 
 /* ------------------------------------------------------- payroll -------------------------------------------------- */
@@ -425,6 +433,16 @@ export interface PayrollSetup {
 }
 
 /* ------------------------------------------------------ investors ------------------------------------------------- */
+
+/** The whole company is to be sold: who has to agree, and what they said. */
+export interface Sale {
+  agreementId: Id;
+  companyId: Id;
+  buyer: string;
+  cents: Cents;
+  at: Ms;
+  votes: { investorId: Id; name: string; answer: 'open' | 'yes' | 'no'; why?: string; at?: Ms }[];
+}
 
 export interface Deal {
   id: Id;

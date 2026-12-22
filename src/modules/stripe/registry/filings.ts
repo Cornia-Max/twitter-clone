@@ -1,3 +1,4 @@
+import { addressLine } from '../engine/address';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
@@ -122,7 +123,7 @@ export function fileWithAtlas(draft: AtlasDraft, source: PaySource): Outcome {
     sector: draft.industry,
     description: draft.description.trim(),
     domain: draft.website.replace(/^https?:\/\//, '').replace(/\/.*$/, '') || undefined,
-    address: `${draft.line1}, ${draft.city}, ${draft.state} ${draft.zip}`,
+    address: addressLine({ ...draft, country: draft.country ?? 'US' }),
     filedAt: at,
     sharesAuthorized: AUTHORIZED,
     holders: [

@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { Building2, CreditCard, Landmark, Palette, ShieldCheck, UserRound } from 'lucide-react';
+import { Building2, CreditCard, FileText, Landmark, Palette, ShieldCheck, UserRound } from 'lucide-react';
 import { brandingPreview } from './branding-preview';
 import { useCompany } from '@/world/company';
 import { signOut, updateAccount, useAccount } from '@/world/accounts';
-import { usd } from '@/world/money';
+import { toast } from '@/os/api';
+import { money, usd } from '@/world/money';
+import { CARD_FORM, saveTaxForm, taxForms } from '@/world/tax-forms';
 import { saveActivation } from '../../engine/account';
 import { RATES } from '../../engine/fees';
 import { changeMerchant } from '../../engine/state';
@@ -11,7 +13,8 @@ import { Button, Field, Input, Radio, Select } from '../kit/controls';
 import { ImagePicker } from '../kit/image-picker';
 import { Banner, CopyId, Details, PageHead, Panel } from '../kit/layout';
 import { A, useNav } from '../kit/nav';
-import { AddressFields, emptyAddress, goodAddress } from './address-fields';
+import { addressProblem, homeAddress } from '../../engine/address';
+import { AddressFields } from './address-fields';
 import { institutionName, useBankAccounts, useBankLabel } from './bank';
 import { useDashboard } from './live';
 import type { Merchant } from '../../engine/types';
@@ -36,6 +39,7 @@ const SECTIONS = [
     icon: Palette
   },
   { id: 'fees', title: 'Plans and fees', text: 'What Stripe charges you.', icon: CreditCard },
+  { id: 'tax-forms', title: 'Tax forms', text: 'Your Form 1099-K for every year.', icon: FileText },
   { id: 'account', title: 'Personal details', text: 'Your name, email and sign-in.', icon: UserRound },
   { id: 'status', title: 'Account status', text: 'Capabilities and open requests.', icon: ShieldCheck }
 ];
@@ -48,7 +52,7 @@ function Business({ merchant }: { merchant: Merchant }): React.JSX.Element {
   const [phone, setPhone] = useState(a.supportPhone ?? '');
   const [website, setWebsite] = useState(a.website ?? '');
   const [descriptor, setDescriptor] = useState(a.statementDescriptor ?? '');
-  const [address, setAddress] = useState(a.address ?? emptyAddress());
+  const [address, setAddress] = useState(a.address ?? homeAddress());
   const [saved, setSaved] = useState(false);
   const badDescriptor = !!descriptor && !/^(?=.*[A-Za-z])[A-Za-z0-9 .-]{5,22}$/.test(descriptor.trim());
   const touch =
@@ -66,7 +70,7 @@ function Business({ merchant }: { merchant: Merchant }): React.JSX.Element {
       supportPhone: phone.trim(),
       website: website.trim(),
       statementDescriptor: descriptor.trim().toUpperCase(),
-      ...(goodAddress(address) ? { address } : {})
+      ...(addressProblem(address) ? {} : { address })
     });
     setSaved(true);
   };
@@ -308,6 +312,40 @@ function Personal(): React.JSX.Element | null {
   );
 }
 
+function TaxForms(): React.JSX.Element {
+  money.use((s) => s.txns.length);
+  const forms = taxForms('stripe');
+  return (
+    <div className='max-w-[560px]'>
+      <Panel title='1099 tax forms'>
+        <p className='py-3 text-[14px] text-[#596171]'>
+          We send you and the IRS a Form 1099-K by January 31 when your customers paid more than{' '}
+          {usd(CARD_FORM.cents, { compact: true })} in more than {CARD_FORM.payments} payments in a year.
+        </p>
+        {forms.length ? (
+          <Details
+            rows={forms.map((form) => [
+              `${form.year} Form ${form.form}`,
+              <Button
+                key={form.id}
+                onClick={() =>
+                  void saveTaxForm(form).then((path) =>
+                    toast(`Saved as ${path.split('/').at(-1)} in Downloads`)
+                  )
+                }
+              >
+                Download
+              </Button>
+            ])}
+          />
+        ) : (
+          <p className='text-[14px]'>There are no tax forms for this account.</p>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
 function Fees({ merchant }: { merchant: Merchant }): React.JSX.Element {
   return (
     <div className='max-w-[560px]'>
@@ -371,6 +409,7 @@ export default function Settings({ section }: { section?: string }): React.JSX.E
       {section === 'payouts' && <Payouts merchant={merchant} />}
       {section === 'branding' && <Branding merchant={merchant} />}
       {section === 'fees' && <Fees merchant={merchant} />}
+      {section === 'tax-forms' && <TaxForms />}
       {section === 'account' && <Personal />}
     </>
   );

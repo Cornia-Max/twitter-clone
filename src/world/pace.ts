@@ -28,6 +28,9 @@ const STEPS: (keyof TaskMap)[] = [
   'hq.assign',
   'github.reply',
   'huggingface.reply',
+  'github.invited',
+  'vercel.invited',
+  'x.delegate.invited',
   'huggingface.invited',
   'market.support',
   'shopping.support.ask',
@@ -44,6 +47,7 @@ const STEPS: (keyof TaskMap)[] = [
 /** Words that are written and on their way to the player. */
 const MESSAGES: (keyof TaskMap)[] = [
   'gmail.reply',
+  'gmail.handsMail',
   'basics.text.say',
   'x.dm.deliver',
   'outside.text',
@@ -60,6 +64,9 @@ const MESSAGES: (keyof TaskMap)[] = [
   'web.support.answer',
   'github.comment',
   'huggingface.comment',
+  'github.joined',
+  'vercel.joined',
+  'x.delegate.joined',
   'huggingface.joined',
   'chrome.press.answer',
   'takedowns.mail',

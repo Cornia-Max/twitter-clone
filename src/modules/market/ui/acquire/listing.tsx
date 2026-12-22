@@ -5,7 +5,7 @@ import { playerName } from '@/world/player';
 import { getActor } from '@/world/actors';
 import { Avatar } from '@/ui/avatar';
 import { count, timeAgo } from '@/ui/format';
-import { listings, setListing } from '../../deals/listings';
+import { listings, publicText, setListing } from '../../deals/listings';
 import { refusedLately, startPursuit, usePursuits } from '../../deals/state';
 import { say } from '../../deals/talk';
 import { Area, Btn, Card, Chip, Fact, Label } from '../deals/look';
@@ -51,7 +51,7 @@ export function ListingPage({
               )}
             </div>
             <h1 className='mt-3 text-[24px] leading-[31px] font-bold tracking-[-0.3px] text-[#25224a] @3xl:text-[32px] @3xl:leading-10'>
-              {open ? l.name : l.headline}
+              {open ? l.name : publicText(l, l.headline)}
             </h1>
             {open && (
               <p className='mt-2 text-[15px]'>
@@ -85,7 +85,7 @@ export function ListingPage({
             </p>
           </div>
           <Card title='About the business'>
-            <p className='whitespace-pre-wrap'>{l.description}</p>
+            <p className='whitespace-pre-wrap'>{publicText(l, l.description)}</p>
           </Card>
           <Card title='The company'>
             <dl className='grid grid-cols-2 gap-x-6 gap-y-5 @lg:grid-cols-4'>
@@ -102,10 +102,10 @@ export function ListingPage({
             </div>
           </Card>
           <Card title='Why it is for sale'>
-            <p>{l.reason}</p>
+            <p>{publicText(l, l.reason)}</p>
           </Card>
           <Card title='Competitors'>
-            <p>{l.competitors}</p>
+            <p>{publicText(l, l.competitors)}</p>
           </Card>
         </div>
         <Contact l={l} navigate={navigate} />

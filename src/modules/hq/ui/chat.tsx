@@ -4,8 +4,11 @@ import { SendHorizontal } from 'lucide-react';
 import { clock, MINUTE, useNow } from '@/kernel/clock';
 import { getActor, useActor } from '@/world/actors';
 import { getPlayer, playerName } from '@/world/player';
+import { toast } from '@/os/api';
+import { openGap } from '@/world/helper';
 import { Avatar } from '@/ui/avatar';
 import { shortDate, timeOfDay } from '@/ui/format';
+import { HelperPanel, Mark, useHelperOn } from '@/ui/helper';
 import { say } from '../engine/talk';
 import { editThread, unread } from '../engine/state';
 import { IconButton, INK, LINE, QUIET, useConsole } from './kit';
@@ -36,6 +39,8 @@ export function Chat({
   const now = useNow(MINUTE / 6);
   const end = useRef<HTMLLIElement>(null);
   const [text, setText] = useState('');
+  const helps = useHelperOn();
+  const [helping, setHelping] = useState(false);
   const count = thread.messages.length;
   const fresh = unread(thread);
 
@@ -48,6 +53,8 @@ export function Chat({
 
   function send(): void {
     if (!text.trim()) return;
+    const gap = openGap(text);
+    if (gap) return toast(gap);
     starts?.();
     say(thread.id, text);
     setText('');
@@ -112,36 +119,55 @@ export function Chat({
       {locked ? (
         <p className={cn('border-t px-3.5 py-3 text-center', LINE, QUIET)}>{locked}</p>
       ) : (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            send();
-          }}
-          className={cn('flex shrink-0 items-end gap-1 border-t p-2', LINE)}
-        >
-          <textarea
-            aria-label={placeholder}
-            placeholder={placeholder}
-            value={text}
-            rows={1}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                send();
-              }
+        <>
+          {helping && helps && (
+            <HelperPanel
+              app='console'
+              talk={thread.id}
+              version={count}
+              tone='[--ai:#2563eb] [--ai-on:#fff] dark:[--ai:#7aa2ff] dark:[--ai-on:#111]'
+              text={text}
+              write={setText}
+              onClose={() => setHelping(false)}
+              className={cn('max-h-[52cqh] shrink-0 overflow-y-auto border-t px-4 pt-3 pb-2', LINE)}
+            />
+          )}
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              send();
             }}
-            className='field-sizing-content max-h-36 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-[13.5px] leading-5 outline-none placeholder:text-[#8b9099] @max-[40rem]/console:text-[16px]'
-          />
-          <IconButton
-            label='Send'
-            type='submit'
-            disabled={!text.trim()}
-            className={cn(INK, 'disabled:opacity-40')}
+            className={cn('flex shrink-0 items-end gap-1 border-t p-2', LINE)}
           >
-            <SendHorizontal size={17} />
-          </IconButton>
-        </form>
+            {helps && (
+              <IconButton label='Write with AI' onClick={() => setHelping(!helping)}>
+                <Mark size={17} />
+              </IconButton>
+            )}
+            <textarea
+              aria-label={placeholder}
+              placeholder={placeholder}
+              value={text}
+              rows={1}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  send();
+                }
+              }}
+              className='field-sizing-content max-h-36 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-[13.5px] leading-5 outline-none placeholder:text-[#8b9099] @max-[40rem]/console:text-[16px]'
+            />
+            <IconButton
+              label='Send'
+              type='submit'
+              disabled={!text.trim()}
+              className={cn(INK, 'disabled:opacity-40')}
+            >
+              <SendHorizontal size={17} />
+            </IconButton>
+          </form>
+        </>
       )}
     </div>
   );

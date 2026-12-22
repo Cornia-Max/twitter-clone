@@ -22,6 +22,8 @@ export type Place =
   | { page: 'chat'; id: Id }
   | { page: 'project'; id: Id }
   | { page: 'share'; id: Id }
+  /** Something the lab's engineers added in this world. */
+  | { page: 'added'; id: Id }
   | { page: 'settings'; tab: SettingsTab }
   | { page: 'projects' | 'recents' | 'artifacts' | 'images' | 'login' | 'upgrade' };
 
@@ -36,6 +38,7 @@ export const PATHS: Record<ProductId, Partial<Record<PageName, string[]>>> = {
     recents: ['/recents'],
     artifacts: ['/artifacts'],
     share: ['/share/:id'],
+    added: ['/tools/:id'],
     login: ['/login'],
     upgrade: ['/upgrade'],
     settings: [
@@ -55,6 +58,7 @@ export const PATHS: Record<ProductId, Partial<Record<PageName, string[]>>> = {
     artifacts: ['/library'],
     images: ['/images'],
     share: ['/share/:id'],
+    added: ['/tools/:id'],
     login: ['/auth/login'],
     upgrade: ['/pricing'],
     settings: ['/settings']
@@ -65,6 +69,7 @@ export const PATHS: Record<ProductId, Partial<Record<PageName, string[]>>> = {
     recents: ['/search'],
     images: ['/images'],
     share: ['/share/:id'],
+    added: ['/tools/:id'],
     login: ['/login'],
     upgrade: ['/subscriptions'],
     settings: ['/settings']
@@ -77,6 +82,7 @@ export const PATHS: Record<ProductId, Partial<Record<PageName, string[]>>> = {
     recents: ['/chats'],
     images: ['/imagine'],
     share: ['/share/:id'],
+    added: ['/tools/:id'],
     login: ['/sign-in'],
     upgrade: ['/plans', '/supergrok'],
     settings: ['/settings']
@@ -180,8 +186,13 @@ const CLASSES: Record<ProductId, [string, string]> = {
   gemini: [css.gemini, css.geminiDark],
   grok: [css.grok, css.grokDark]
 };
-export const themeOf = (product: ProductId, dark: boolean): string =>
-  cn(css.root, CLASSES[product][0], dark ? cn(CLASSES[product][1], 'dark') : 'light');
+export const themeOf = (product: ProductId, dark: boolean, surface?: SurfaceProps['surface']): string =>
+  cn(
+    css.root,
+    CLASSES[product][0],
+    dark ? cn(CLASSES[product][1], 'dark') : 'light',
+    dark && product === 'grok' && surface === 'app' && css.grokPhone
+  );
 
 /** Buttons and links in a colour of the player's choice, with writing on them that can be read. */
 export function accented(colour: string): CSSProperties {
@@ -214,7 +225,9 @@ export function AppProvider({
   const desk = useDesk(productId);
   const device = os.use((s) => s.theme);
   const [panel, open] = useState<Panel>(null);
-  const [drawer, setDrawer] = useState(false);
+  // It belongs to the page it was opened on, so whatever leads to another page closes it.
+  const [drawerOn, setDrawerOn] = useState<string | null>(null);
+  const setDrawer = (open: boolean): void => setDrawerOn(open ? path : null);
   const { theme: wanted } = desk.prefs;
   const dark = (wanted === 'system' ? device : wanted) === 'dark';
   const place = useMemo(() => placeOf(productId, path), [productId, path]);
@@ -228,7 +241,7 @@ export function AppProvider({
     chat,
     surface,
     dark,
-    theme: themeOf(productId, dark),
+    theme: themeOf(productId, dark, surface),
     welcome,
     go: (page, id, options = {}) => {
       setDrawer(false);
@@ -239,7 +252,7 @@ export function AppProvider({
       setDrawer(false);
       open(next);
     },
-    drawer,
+    drawer: drawerOn === path,
     setDrawer
   };
   return (

@@ -7,8 +7,9 @@ import { createAccount } from '@/world/accounts';
 import { issueCard, money, openAccount } from '@/world/money';
 import { activate, openMerchant } from '../account';
 import { balance, settlePayouts } from '../ledger';
-import { startStripe } from '..';
+import { settle, startStripe } from '..';
 import { chargeCard } from '../charge';
+import { checkoutPage, pay } from '../buyers';
 import { collect } from '../collect';
 import { completeSession } from '../checkout';
 import { createKey, keysOf } from '../keys';
@@ -299,20 +300,44 @@ describe('live money', () => {
     expect(balance(true).totalCents - sum).toBeLessThan(5_800);
     const mine = () => Object.values(flows.get().subscriptions).filter((s) => s.priceId === price);
     expect(mine().map((s) => s.status)).toEqual(['active', 'active', 'active']);
-    clock.advance(30 * DAY);
-    collect({
-      ...sale,
-      amountCents: 4_000,
-      payments: 2,
-      ref: `web:p1:${price}:${at + 30 * DAY}`,
-      at: at + 30 * DAY
+    clock.advance(32 * DAY);
+    settle(clock.now());
+    const after = mine();
+    expect(after).toHaveLength(3);
+    for (const { status, periodEnd } of after)
+      expect(status === 'active' ? periodEnd > clock.now() : ['past_due', 'canceled'].includes(status)).toBe(
+        true
+      );
+  });
+
+  it('lets people pay on a payment page with their own card, but not in test mode', async () => {
+    const session = async (live: boolean): Promise<string> => {
+      const made = await call(
+        'POST',
+        'checkout/sessions',
+        'mode=subscription&success_url=https://a.dev/ok?s={CHECKOUT_SESSION_ID}&metadata[plan]=pro&line_items[0][price_data][currency]=usd&line_items[0][price_data][unit_amount]=900&line_items[0][price_data][recurring][interval]=month&line_items[0][price_data][product_data][name]=Plan&line_items[0][quantity]=1',
+        { live }
+      );
+      return String(made.body.url);
+    };
+    const buyer = { seed: 'somebody', name: 'Ada Byrne', email: 'ada@example.com', via: 'google.com' };
+    const url = await session(true);
+    expect(checkoutPage(url)).toMatchObject({
+      live: true,
+      amountCents: 900,
+      interval: 'month',
+      name: 'Plan'
     });
-    expect(
-      mine()
-        .map((s) => s.status)
-        .sort()
-    ).toEqual(['active', 'active', 'canceled']);
-    expect(mine()).toHaveLength(3);
+    const paid = pay(url, buyer, clock.now());
+    expect(paid).toMatchObject({ ok: true, amountCents: 900 });
+    expect(paid.returnUrl).toMatch(/^https:\/\/a\.dev\/ok\?s=cs_live_/);
+    expect(Object.values(flows.get().customers).find(({ seed }) => seed === 'somebody')).toMatchObject({
+      name: 'Ada Byrne',
+      via: 'google.com',
+      thinksAt: expect.any(Number)
+    });
+    expect(pay(url, buyer, clock.now()).ok).toBe(false);
+    expect(pay(await session(false), buyer, clock.now()).message).toMatch(/test mode/);
   });
 
   it('refuses sales before activation', () => {

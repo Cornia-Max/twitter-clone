@@ -643,7 +643,7 @@ describe('the work', () => {
     const home = (await run('echo ~')).output.trim();
     const end = { thinks: '', files: [], does: [], then: 'done', later_minutes: 0 };
     json
-      .mockResolvedValueOnce({ ...end, says: 'done, screenshot attached' })
+      .mockResolvedValueOnce({ ...end, says: 'phone screenshot is above' })
       .mockResolvedValueOnce({ ...end, says: `it is ${home}/page.png` });
     runDueTasks(clock.now() + 9e9);
     await vi.waitFor(() => expect(works.get().byJob[job.id]?.turns).toHaveLength(1), { timeout: 8000 });
@@ -667,6 +667,22 @@ describe('the work', () => {
     await vi.waitFor(() => expect(hands.get().jobs[job.id].status).toBe('gave_up'), { timeout: 8000 });
     expect(json.mock.calls[1][0].prompt).toContain('stop, forget it');
     expect(said.map(({ text }) => text)).toEqual(['which repo?', 'ok']);
+  });
+  it('still knows several steps later what the player said in the middle', async () => {
+    const job = startJob({ actorId: ann.id, goal: 'the hours', place: { app: 'test', ref: 'c' } });
+    const look = { tool: 'run', input: { command: 'echo ok' } };
+    json.mockResolvedValueOnce({ thinks: '', says: 'which hours?', files: [], does: [], then: 'wait' });
+    runDueTasks(clock.now() + 9e9);
+    await vi.waitFor(() => expect(hands.get().jobs[job.id].status).toBe('asking'), { timeout: 8000 });
+    lines.push({ from: 'player', text: 'from 5:30 to 7 pm', at: clock.now() + 5000 });
+    json.mockResolvedValue({ thinks: '', says: null, files: [], does: [look], then: 'go_on' });
+    nudge(job);
+    await step();
+    await step();
+    await step();
+    const { history, prompt } = json.mock.calls[3][0];
+    expect(prompt).not.toContain('5:30');
+    expect(JSON.stringify(history).split('from 5:30 to 7 pm')).toHaveLength(2);
   });
   it('keeps what they only looked at, so that nobody denies it later', async () => {
     const job = startJob({ actorId: ann.id, goal: 'count the words', place: { app: 'test', ref: 'c' } });

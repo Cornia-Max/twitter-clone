@@ -8,10 +8,11 @@ import { cancelTask, onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { actorCard, converse, getActor, rememberActor } from '@/world/actors';
 import { personaAvatar } from '@/world/personas';
 import { deliverEmail } from '@/world/comms';
+import { lookUp } from '@/world/lookup';
 import { charge, usd } from '@/world/money';
-import { FIRST_NAMES, LAST_NAMES } from '@/world/names';
+import { LAST_NAMES } from '@/world/names';
 import { playerName } from '@/world/player';
-import { actorBase, freeDomain, homeOf, lawyerActor } from './cast';
+import { actorBase, firmName, freeDomain, homeOf, lawyerActor, nameIn } from './cast';
 import { termsOf } from './courts';
 import { change, enter, openDeadlines, opponentOf, partyOf } from './docket';
 import { objection, submit } from './filing';
@@ -83,7 +84,8 @@ function seats(seed: string, level: number): Seat[] {
   const r = rng(`lawyers:${seed}`);
   const sizes = [1, 1, 4, 12, 45, 400];
   return Array.from({ length: 9 }, (_, i) => {
-    const firm = i % sizes.length;
+    // Whoever works alone has nobody else at that address.
+    const firm = i < sizes.length ? i : i - 3;
     const size = sizes[firm];
     const years = r.int(2, 34);
     const prestige = Math.log10(size + 1) / 2.6;
@@ -106,10 +108,10 @@ function seats(seed: string, level: number): Seat[] {
 const CASTING = `You invent the lawyers of one city for a simulated world: fictional people and fictional firms, none of which exist. For each seat you get facts; write who sits there.
 - name: a person of that place with these initials. firm: the name on the door, the same for seats with the same firm letter, as law firms are really named there; never the name of a real firm.
 - practice: two to four fields, narrow for boutiques, "whatever comes through the door" for solos. Between them the seats cover business disputes, contracts and company formation, intellectual property and technology, employment, consumer matters, and regulators.
-- profile: three sentences from their own page: concrete, a little vain, telling more than they mean to.
+- profile: two or three sentences of what this lawyer once typed into the box "About me" between two clients: where they studied, whom they worked for before, the last matters they are glad about, for some a sentence about golf or church. Nine different people typed these, so length, order and care differ. Their weaknesses are not theirs to announce.
 - street: a plausible street address without city. about: the firm in one sentence.
 - voice: how they write to clients. picture: who is on the photo of their page.
-- reviews: one to three by former clients, two sentences at most, with 1 to 5 stars. They let the truth about the lawyer shine through, though people are kinder than they should be and some blame the lawyer for the judge.`;
+- reviews: none to three by former clients, with 1 to 5 stars, typed on a phone after it was over: what it was about and how it ended for them. A client knows the bill, the waiting and the result, not the law. How good the lawyer really is shows only in what happened to them; some blame the lawyer for the judge, and some praise one who was lucky.`;
 
 interface Cast {
   ref: string;
@@ -172,14 +174,15 @@ function sketched(list: Seat[], seed: string): Cast[] {
     ['Commercial litigation', 'Regulatory', 'Mergers and acquisitions']
   ];
   return list.map((s) => {
-    const r = rng(`${seed}:${s.ref}`);
     const f = rng(`${seed}:firm:${s.firm}`);
-    const last = r.pick(LAST_NAMES);
-    const [a, b] = f.sample(LAST_NAMES, 2);
+    const name = nameIn(`${seed}:${s.ref}`, homeOf().countryCode);
     return {
       ref: s.ref,
-      name: `${r.pick(FIRST_NAMES)} ${last}`,
-      firm: `${a} ${s.size === 1 ? 'Law Office' : `& ${b}`}`,
+      name,
+      firm:
+        s.size === 1
+          ? `Law Office of ${name}`
+          : firmName(`${seed}:${s.firm}`, homeOf().countryCode).replace(/ (LLP|PC)$/, ''),
       street: `${f.int(12, 1900)} ${f.pick(LAST_NAMES)} Street`,
       about: `${s.size === 1 ? 'A one-lawyer office' : `${s.size} lawyers`} in ${homeOf().city}.`,
       practice: fields[s.firm],
@@ -200,7 +203,9 @@ export function openMarket(): Promise<void> {
   if (law.get().marketOf === place) return Promise.resolve();
   looking ??= (async () => {
     const list = seats(place, LEVEL[home.countryCode] ?? 0.45);
-    const known = new Map((brainAvailable() ? await cast(list) : []).map((who) => [who.ref.trim(), who]));
+    const known = new Map(
+      (brainAvailable() ? await cast(list) : []).map((who) => [/s\d/.exec(who.ref)?.[0], who])
+    );
     // Whoever Claude left out has a name and a number like everybody else in the telephone book.
     const people = sketched(list, place).map((plain) => {
       const who = known.get(plain.ref);
@@ -241,6 +246,7 @@ function settle(seat: Seat, who: Cast, house: Cast, domain: string, place: strin
   };
   rememberActor({
     ...actorBase(firmId),
+    interests: ['law', 'lawyer', 'attorney', ...new Set(house.practice)],
     id: firmId,
     kind: 'org',
     name: firm.name,
@@ -677,6 +683,13 @@ export async function advise(file: LegalCase, why: string | undefined, at: Ms): 
       ({ from, text, at: when }) =>
         `${day(when)} ${from === 'player' ? 'Client' : 'You'}: ${text.slice(0, 500)}`
     );
+  const facts = await lookUp({
+    who: actor,
+    transcript: e.messages.slice(-6).map(({ from, text }) => ({
+      from: from === 'player' ? ('player' as const) : ('actor' as const),
+      text
+    }))
+  });
   const answer = await brain.json({
     task: 'law.counsel',
     lane: 'react',
@@ -685,6 +698,7 @@ export async function advise(file: LegalCase, why: string | undefined, at: Ms): 
       `<you>\n${actorCard(actor)}\nQuality of your work: ${quality(lawyer)}.\nHourly rate ${usd(e.hourlyCents)}; retainer left: ${usd(e.trustCents)}.\n</you>`,
       `<record>\n${recordOf(file, { for: file.playerIs, room: 4200 })}\n</record>`,
       `Your client is the ${file.playerIs === 'plaintiff' ? 'claimant' : 'defendant'}, ${partyOf(file).name}.`,
+      facts,
       talk.length > 0 && `<messages>\n${talk.join('\n')}\n</messages>`,
       due.length > 0 && `Due on your side:\n${due.map((d) => `${d.what}, by ${day(d.dueAt)}`).join('\n')}`,
       waiting.length > 0 &&

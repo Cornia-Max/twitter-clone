@@ -8,7 +8,7 @@ import { COURTS } from '../../engine/bankruptcy/cast';
 import { court, isRunning } from '../../engine/bankruptcy/state';
 import { longDate } from '../../engine/notice';
 import styles from '../bank.module.css';
-import { STAGE } from './courts';
+import { statusOf } from './courts';
 import { Nav, useNav } from './kit';
 import type { ReactNode } from 'react';
 import type { SurfaceProps } from '@/contracts/module';
@@ -172,7 +172,7 @@ function Docket({ c }: { c: BankruptcyCase }): React.JSX.Element {
               <br />
             </>
           )}
-          <i>Status:</i> {STAGE[c.stage]}
+          <i>Status:</i> {statusOf(c)}
         </p>
         <p>
           <b>

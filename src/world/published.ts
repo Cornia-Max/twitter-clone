@@ -52,6 +52,9 @@ export interface Platform {
   putBack(ref: string): boolean | Promise<boolean>;
 }
 
+/** Something that is online, and where. */
+export type Located = Published & { platform: string };
+
 const platforms = new Map<string, Platform>();
 
 /** Call it in `start()`. */
@@ -66,14 +69,15 @@ export const platformOf = (id: string): Platform | undefined => platforms.get(id
 export const allPlatforms = (): Platform[] => [...platforms.values()];
 
 /** Everything the player has online anywhere, newest first. */
-export const publishedByPlayer = (): (Published & { platform: string })[] =>
+export const publishedByPlayer = (): Located[] =>
   allPlatforms()
     .flatMap((platform) => platform.mine().map((item) => ({ ...item, platform: platform.id })))
     .sort((a, b) => b.at - a.at);
 
-export function findPublished(url: string): (Published & { platform: string }) | null {
+/** By its ref or its address, on whatever platform it is. */
+export function findPublished(refOrUrl: string): Located | null {
   for (const platform of platforms.values()) {
-    const item = platform.find(url);
+    const item = platform.find(refOrUrl);
     if (item) return { ...item, platform: platform.id };
   }
   return null;

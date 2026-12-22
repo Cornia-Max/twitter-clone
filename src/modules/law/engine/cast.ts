@@ -4,6 +4,7 @@ import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { getActor, rememberActor } from '@/world/actors';
 import { placeOf } from '@/world/sites';
+import { localName } from '@/world/local-names';
 import { FIRST_NAMES, LAST_NAMES } from '@/world/names';
 import { persona } from '@/world/personas';
 import { getPlayer } from '@/world/player';
@@ -83,10 +84,17 @@ export function lawyerActor(input: {
   });
 }
 
+/** Somebody who works there is called as people there are. */
+export function nameIn(seed: string, country: string): string {
+  const r = rng(`somebody:${seed}`);
+  return localName(seed, country)?.name ?? `${r.pick(FIRST_NAMES)} ${r.pick(LAST_NAMES)}`;
+}
+
 /** Two surnames, as law firms are really named. */
-function firmName(seed: string, country: string): string {
+export function firmName(seed: string, country: string): string {
   const r = rng(`firm:${seed}`);
-  const [a, b, c] = r.sample(LAST_NAMES, 3);
+  const partners = Array.from({ length: 12 }, (_, i) => nameIn(`${seed}:${i}`, country).split(' ').at(-1)!);
+  const [a, b, c] = [...new Set([...partners, ...r.sample(LAST_NAMES, 3)])];
   const end = country === 'US' ? r.pick([' LLP', ' LLP', ' PC']) : country === 'GB' ? ' LLP' : '';
   return r.chance(0.35) ? `${a}, ${b} & ${c}${end}` : `${a} & ${b}${end}`;
 }
@@ -105,12 +113,11 @@ export async function counselFor(
   const id = `counsel_${rng(steady)
     .int(1, 2 ** 40)
     .toString(36)}`;
-  const firm = firmName(steady, court.country);
   const known = getActor(id);
+  const firm = known?.occupation?.replace(/^lawyer at /, '') ?? firmName(steady, court.country);
   if (known) return { firm, lawyer: known.name, actorId: id };
   const domain = await freeDomain(firm);
-  const r = rng(`counsel:${steady}`);
-  const name = `${r.pick(FIRST_NAMES)} ${r.pick(LAST_NAMES)}`;
+  const name = nameIn(`counsel:${steady}`, court.country);
   if (!domain) return { firm, lawyer: name };
   lawyerActor({
     id,
@@ -130,10 +137,13 @@ export function judgeFor(court: Court, caseId: Id): NonNullable<LegalCase['judge
   const seat = rng(`seat:${caseId}`).int(1, court.small ? 2 : 5);
   const seed = `judge:${court.id}:${seat}`;
   const r = rng(seed);
-  const [first, middle, last] = [r.pick(FIRST_NAMES), r.pick([...'ABCDEFGHJKLMNPRSTW']), r.pick(LAST_NAMES)];
-  const name = court.country === 'US' ? `${first} ${middle}. ${last}` : `${first} ${last}`;
+  const middle = r.pick([...'ABCDEFGHJKLMNPRSTW']);
   const id = `judge_${r.int(1, 2 ** 40).toString(36)}`;
-  if (!getActor(id))
+  const known = getActor(id);
+  const [first, surname] = nameIn(seed, court.country).split(' ');
+  const last = known?.name.replace(/^Judge /, '') ?? surname;
+  const name = court.country === 'US' ? `${first} ${middle}. ${last}` : `${first} ${last}`;
+  if (!known)
     rememberActor({
       ...actorBase(seed),
       id,

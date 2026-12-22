@@ -100,6 +100,7 @@ export function Transaction({ accountId, id }: { accountId: string; id: string }
   const others = txnsOf(accountId).filter((t) => t.merchant === txn.merchant && t.id !== id);
   const domain = merchantDomain(txn);
   const disputable = canDispute(id) === true;
+  const aboutPath = `/support/chat?about=${encodeURIComponent(`About ${usd(Math.abs(txn.amountCents))}, ${txn.merchant}, ${slashDate(txn.at)}: `)}`;
   const receipt = async (): Promise<void> => {
     const path = await saveDocument(
       `Receipt ${txn.merchant} ${slashDate(txn.at).replaceAll('/', '-')}.pdf`,
@@ -206,7 +207,7 @@ export function Transaction({ accountId, id }: { accountId: string; id: string }
             Contact merchant
           </Row>
         )}
-        <Row icon={<MessageSquare strokeWidth={1.4} />} onClick={() => navigate('/support/chat')}>
+        <Row icon={<MessageSquare strokeWidth={1.4} />} onClick={() => navigate(aboutPath)}>
           Ask us about this
         </Row>
       </div>

@@ -27,10 +27,12 @@ export const watchMoney = (): Unsubscribe[] => [
     if (clock.now() - txn.at > HOUR) return;
     const path = `/account/${account.id}/txn/${txn.id}`;
     if (txn.amountCents < 0) {
-      if (txn.category !== 'transfer' && above('largeCharge', -txn.amountCents))
+      if (txn.category !== 'transfer' && account.kind !== 'loan' && above('largeCharge', -txn.amountCents))
         alert(
           'largeCharge',
-          `${usd(-txn.amountCents)} at ${txn.merchant}`,
+          txn.cardId
+            ? `${usd(-txn.amountCents)} at ${txn.merchant}`
+            : `${txn.merchant}: ${usd(-txn.amountCents)}`,
           `${nameOf(account)} ${ending(account)}. If this was not you, open the app.`,
           path
         );

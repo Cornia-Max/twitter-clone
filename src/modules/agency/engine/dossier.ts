@@ -224,10 +224,28 @@ export async function dossier(actorId: Id): Promise<string> {
 
 const DOMAIN = /^(?:https?:\/\/)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:\/.*)?$/i;
 
+/** What only the front page of a company links to. Its headline may be a slogan in which no word gives that away. */
+const COMPANY_LINKS =
+  /\b(careers|contact sales|talk to (sales|an expert)|investors?( relations)?|press(room| kit)?|newsroom|pricing|customer stories|case studies|terms of (service|use)|book a demo|data processing|trust cent(?:er|re)|solutions|imprint|impressum)\b/gi;
+const spoken = (html: string): string =>
+  plain(html.replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' '));
+const runsBusiness = (text: string): boolean =>
+  new Set(text.match(COMPANY_LINKS)?.map((word) => word.toLowerCase())).size >= 4;
+
+/** "The Ultimate AI Cloud" is on the title, but the page calls the company Nebius all along. */
+export function calledOn(text: string, base: string): string | undefined {
+  const forms = new Map<string, number>();
+  for (const [form] of text.matchAll(new RegExp(`(?<![\\w.@/-])${base}(?![\\w-]|\\.[a-z])`, 'gi')))
+    forms.set(form, (forms.get(form) ?? 0) + 1);
+  const [most] = [...forms].sort((a, b) => b[1] - a[1]);
+  return most && most[1] >= 3 && most[0] !== most[0].toLowerCase() ? most[0] : undefined;
+}
+
 /** An organisation outside the directory, known only by its address. */
 async function organisationAt(domain: string): Promise<Actor | null> {
   const known = actorOfDomain(domain);
-  if (known) return known;
+  // Whom an earlier look took for a private person is looked at once more.
+  if (known && (known.simulatable || known.id !== `org:${domain}`)) return known;
   const registration = await mirror.domain(domain);
   if (!registration?.registered) return null;
   const [base] = domain.split('.');
@@ -238,7 +256,14 @@ async function organisationAt(domain: string): Promise<Actor | null> {
   ]);
   const hit = results.find(({ url }) => url.includes(domain));
   const front = page && page.status < 400 ? frontOf(page.body) : { name: undefined, says: '' };
+  const text = page && page.status < 400 ? spoken(page.body) : '';
+  const named = front.name
+    ?.toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .includes(base.replace(/-/g, ''));
   const name =
+    // In news.example.org the first part names a department.
+    (named || domain.split('.').length > 2 ? undefined : calledOn(text, base)) ??
     front.name ??
     (hit?.site && !hit.site.includes('.') ? hit.site : base.charAt(0).toUpperCase() + base.slice(1));
   const encyclopedia = await about(name);
@@ -252,7 +277,7 @@ async function organisationAt(domain: string): Promise<Actor | null> {
       !!encyclopedia ||
       PUBLIC_ENDING.test(domain) ||
       (!SOMEONES_OWN.test(words) &&
-        (BUSINESS.test(words) || ORGANISATION.test(words) || SOCIETY.test(words))),
+        (runsBusiness(text) || BUSINESS.test(words) || ORGANISATION.test(words) || SOCIETY.test(words))),
     handles: { email: domain },
     website: `https://${domain}`,
     bio:

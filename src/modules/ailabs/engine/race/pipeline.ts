@@ -81,6 +81,9 @@ export function lineUp(own: LabModel[]): LabModel[] {
   return lines.size ? [...lines.values()] : own.slice(0, 1);
 }
 
+/** No single training run gets further than this. */
+export const FURTHEST = 10;
+
 /** The next thing this lab will have ready. The same past always leads to the same future. */
 export function nextCandidate(
   labId: Id,
@@ -127,6 +130,6 @@ export function nextCandidate(
   const front = frontier + (pace * Math.max(0, readyAt - from) * 0.6) / (30 * DAY);
   const step = clamp(front - behind - indexOf(basedOn.capability), 0.8, 9);
   const room = frontier + (luck === 'surprise' ? 5 : 2.6) - indexOf(basedOn.capability);
-  const gain = Math.round(Math.min(step * factor, Math.max(0.3, room)) * 10) / 10;
+  const gain = Math.round(Math.min(step * factor, Math.max(0.3, room), FURTHEST) * 10) / 10;
   return { labId, readyAt, basedOn: basedOn.id, gain, luck, seed };
 }

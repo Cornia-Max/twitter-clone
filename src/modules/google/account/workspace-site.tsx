@@ -21,18 +21,29 @@ import { BrandLogo } from '@/ui/brand-logo';
 import { bytes, shortDate } from '@/ui/format';
 import { describeSource, PayWith } from '@/ui/pay-with';
 import { accountsState, switchAccount } from '@/world/accounts';
+import { actors } from '@/world/actors';
+import { useEmployees } from '@/world/company';
 import { money, usd } from '@/world/money';
 import { usePlayer } from '@/world/player';
-import { gmail, planOf, WORKSPACE_PLANS } from '../engine/state';
+import { gmail, planOf, seatsOf, WORKSPACE_PLANS } from '../engine/state';
 import {
   activateGmail,
+  addAlias,
+  addUser,
   cancelWorkspace,
+  changePlan,
   companyUserProblem,
+  dnsPage,
   eligibleDomains,
+  monthlyCents,
   MX_RECORD,
   mxPointsToGoogle,
+  payWorkspaceWith,
+  removeAlias,
+  removeUser,
   renewWorkspace,
-  startWorkspace
+  startWorkspace,
+  subscriptionOf
 } from '../engine/workspace';
 import { StorageBar, useStorage } from '../ui/storage';
 import { passwordProblem } from './names';
@@ -48,6 +59,7 @@ import {
   TextButton
 } from './parts';
 import type { ReactNode } from 'react';
+import type { Id } from '@/contracts/common';
 import type { PaySource } from '@/contracts/money';
 import type { SimAccount } from '@/contracts/identity';
 import type { SurfaceProps } from '@/contracts/module';
@@ -362,10 +374,22 @@ function SignUp({
   );
 }
 
-function MailSetup({ workspace }: { workspace: Workspace }): React.JSX.Element {
+function MailSetup({ workspace, paused }: { workspace: Workspace; paused: boolean }): React.JSX.Element {
   const [checked, setChecked] = useState<'no' | 'missing'>('no');
   useNow(5000);
   const records = tryService('web')?.dig(workspace.domain, 'MX') ?? [];
+  if (paused)
+    return (
+      <div className={cn(box, 'flex items-center gap-4 p-5 text-[14px]')}>
+        <CircleAlert size={24} className='shrink-0 text-[#b3261e] dark:text-[#f2b8b5]' aria-hidden />
+        <p>
+          <span className='block font-medium'>Gmail is off for {workspace.domain}</span>
+          <span className={QUIET}>
+            The subscription has ended. Mail to this domain is not delivered until you pay for a plan.
+          </span>
+        </p>
+      </div>
+    );
   if (workspace.gmailActiveAt)
     return (
       <div className={cn(box, 'flex items-center gap-4 p-5')}>
@@ -388,7 +412,8 @@ function MailSetup({ workspace }: { workspace: Workspace }): React.JSX.Element {
         </TextButton>
       </div>
     );
-  const cell = 'border-t border-[#e1e3e1] px-3 py-3 dark:border-[#37393b]';
+  const cell = 'border-t border-[#e1e3e1] py-3 pr-3 whitespace-nowrap dark:border-[#37393b]';
+  const zone = dnsPage(workspace.domain);
   return (
     <div className={cn(box, 'p-5')}>
       <h2 className='flex items-center gap-3 text-[18px]'>
@@ -402,8 +427,8 @@ function MailSetup({ workspace }: { workspace: Workspace }): React.JSX.Element {
         <table className='w-full text-left text-[13px]'>
           <thead>
             <tr className={QUIET}>
-              {['Type', 'Host', 'Priority', 'Value', ''].map((title) => (
-                <th key={title} className='px-3 py-2 font-medium'>
+              {['Type', 'Host', 'Priority', 'Value'].map((title) => (
+                <th key={title} className='py-2 pr-3 font-medium'>
                   {title}
                 </th>
               ))}
@@ -414,13 +439,13 @@ function MailSetup({ workspace }: { workspace: Workspace }): React.JSX.Element {
               <td className={cell}>{MX_RECORD.type}</td>
               <td className={cell}>{MX_RECORD.name}</td>
               <td className={cell}>{MX_RECORD.priority}</td>
-              <td className={cn(cell, 'font-mono')}>{MX_RECORD.value}</td>
               <td className={cell}>
+                <span className='font-mono'>{MX_RECORD.value}</span>
                 <button
                   type='button'
                   aria-label='Copy value'
                   onClick={() => void copyText(MX_RECORD.value).then((ok) => ok && toast('Copied'))}
-                  className='grid h-8 w-8 place-items-center rounded-full hover:bg-black/6 dark:hover:bg-white/8'
+                  className='-my-2 ml-1 inline-grid h-9 w-9 place-items-center rounded-full align-middle hover:bg-black/6 dark:hover:bg-white/8'
                 >
                   <Copy size={16} />
                 </button>
@@ -437,7 +462,8 @@ function MailSetup({ workspace }: { workspace: Workspace }): React.JSX.Element {
             : 'We couldn\u2019t find the MX record yet. DNS changes can take a while to spread.'}
         </p>
       )}
-      <div className='mt-4 flex justify-end'>
+      <div className='mt-4 flex flex-wrap items-center justify-end gap-2'>
+        {zone && <TextButton onClick={() => openUrl(zone.url)}>Edit DNS at {zone.registrar}</TextButton>}
         <PrimaryButton onClick={() => setChecked(activateGmail(workspace.id) ? 'no' : 'missing')}>
           Activate Gmail
         </PrimaryButton>
@@ -462,6 +488,7 @@ function Billing({ workspace }: { workspace: Workspace }): React.JSX.Element {
   const subscription = money.use((s) => s.subscriptions[workspace.subscriptionId]);
   const [source, setSource] = useState<PaySource | null>(subscription?.source ?? null);
   const [asking, setAsking] = useState(false);
+  const [paying, setPaying] = useState(false);
   const [error, setError] = useState('');
   const plan = planOf(workspace);
   const ended = !subscription || subscription.status === 'canceled';
@@ -480,7 +507,7 @@ function Billing({ workspace }: { workspace: Workspace }): React.JSX.Element {
           ? 'This subscription has ended. The mailbox is kept and opens again when you pay for a plan.'
           : subscription.status === 'past_due'
             ? `Your last payment was declined. We try again on ${shortDate(subscription.nextAt)}.`
-            : `${trial ? 'Free trial until' : 'Next payment'} ${shortDate(subscription.nextAt)}, ${usd(subscription.amountCents)} per month, ${describeSource(subscription.source)?.title ?? 'no payment method'}.`}
+            : `${trial ? 'Free trial until' : 'Next payment'} ${shortDate(subscription.nextAt)}, ${usd(subscription.amountCents)} for ${seatsOf(workspace)} ${seatsOf(workspace) === 1 ? 'user' : 'users'}, ${describeSource(subscription.source)?.title ?? 'no payment method'}.`}
       </p>
       {ended ? (
         <div className='mt-4'>
@@ -499,7 +526,23 @@ function Billing({ workspace }: { workspace: Workspace }): React.JSX.Element {
                 else setError(result.error);
               }}
             >
-              Pay {usd(plan.monthlyCents)}
+              Pay {usd(monthlyCents(workspace))}
+            </PrimaryButton>
+          </div>
+        </div>
+      ) : paying ? (
+        <div className='mt-4'>
+          <PayWith value={source} onChange={setSource} autoSelect />
+          <div className='mt-4 flex justify-end gap-2'>
+            <TextButton onClick={() => setPaying(false)}>Cancel</TextButton>
+            <PrimaryButton
+              disabled={!source}
+              onClick={() => {
+                payWorkspaceWith(workspace.id, source!);
+                setPaying(false);
+              }}
+            >
+              {subscription.status === 'past_due' ? `Pay ${usd(subscription.amountCents)}` : 'Save'}
             </PrimaryButton>
           </div>
         </div>
@@ -519,11 +562,150 @@ function Billing({ workspace }: { workspace: Workspace }): React.JSX.Element {
           </div>
         </div>
       ) : (
-        <div className='mt-3 flex justify-end'>
-          <TextButton onClick={() => setAsking(true)}>Cancel subscription</TextButton>
-        </div>
+        <>
+          <div className='mt-5'>
+            <SelectField
+              label='Plan'
+              value={workspace.plan}
+              onChange={(id) => changePlan(workspace.id, id as WorkspacePlan['id'])}
+              options={WORKSPACE_PLANS.map(({ id, name, monthlyCents }) => [
+                id,
+                `${name}, ${usd(monthlyCents)} per user / month`
+              ])}
+            />
+          </div>
+          <div className='mt-3 flex flex-wrap justify-end gap-2'>
+            <TextButton onClick={() => setAsking(true)}>Cancel subscription</TextButton>
+            <TextButton onClick={() => setPaying(true)}>
+              {subscription.status === 'past_due' ? 'Fix payment' : 'Change payment method'}
+            </TextButton>
+          </div>
+        </>
       )}
     </div>
+  );
+}
+
+/** /users: who has a mailbox at the domain, and which other addresses lead to the administrator. */
+function People({ workspace, admin }: { workspace: Workspace; admin: ReactNode }): React.JSX.Element {
+  const employees = useEmployees();
+  const people = actors.use((s) => s.byId);
+  const staff = workspace.staff ?? [];
+  const without = employees.filter(({ actorId }) => !staff.includes(actorId));
+  const [who, setWho] = useState('');
+  const [username, setUsername] = useState('');
+  const [alias, setAlias] = useState('');
+  const [error, setError] = useState<{ field: 'user' | 'alias'; text: string } | null>(null);
+  const chosen = without.find(({ actorId }) => actorId === who) ?? without[0];
+  const suggestion = (actorId: Id | undefined): string =>
+    (people[actorId ?? '']?.name ?? '')
+      .split(' ')[0]
+      .normalize('NFD')
+      .toLowerCase()
+      .replace(/[^a-z]/g, '');
+  const name = username || suggestion(chosen?.actorId);
+  const remove = 'ml-auto shrink-0 text-[14px]';
+  return (
+    <>
+      {admin}
+      {staff.map((actorId) => {
+        const actor = people[actorId];
+        const job = employees.find((employee) => employee.actorId === actorId);
+        return (
+          <div key={actorId} className={cn(box, 'flex items-center gap-4 p-5')}>
+            <Avatar name={actor?.name ?? '?'} src={actor?.avatarUrl} size={40} />
+            <div className='min-w-0 flex-1 text-[14px]'>
+              <p className='truncate font-medium'>{actor?.name}</p>
+              <p className={cn('truncate', QUIET)}>{actor?.handles.email}</p>
+              <p className={QUIET}>{job?.title ?? 'No longer with the company'}</p>
+            </div>
+            <TextButton className={remove} onClick={() => removeUser(workspace.id, actorId)}>
+              Delete user
+            </TextButton>
+          </div>
+        );
+      })}
+      <form
+        className={cn(box, 'flex flex-col gap-5 p-5')}
+        onSubmit={(event) => {
+          event.preventDefault();
+          const problem = chosen && addUser(workspace.id, chosen.actorId, name);
+          setError(problem ? { field: 'user', text: problem } : null);
+          if (!problem) setUsername('');
+        }}
+      >
+        <div>
+          <h2 className='text-[18px]'>Add a user</h2>
+          <p className={cn('mt-1 text-[14px] leading-5', QUIET)}>
+            {without.length
+              ? `Gives an employee a mailbox for ${usd(planOf(workspace).monthlyCents)} per month.`
+              : employees.length
+                ? 'Everyone who works for you has a mailbox.'
+                : 'Nobody works for you yet. People you hire can get a mailbox here.'}
+          </p>
+        </div>
+        {chosen && (
+          <>
+            <SelectField
+              label='Employee'
+              value={chosen.actorId}
+              onChange={(id) => (setWho(id), setUsername(''), setError(null))}
+              options={without.map(({ actorId, title }) => [
+                actorId,
+                `${people[actorId]?.name ?? 'Employee'}, ${title}`
+              ])}
+            />
+            <Field
+              label='Username'
+              value={name}
+              onChange={(value) => (setUsername(value), setError(null))}
+              hint={`${name || 'name'}@${workspace.domain}`}
+              error={error?.field === 'user' ? error.text : null}
+            />
+            <div className='flex justify-end'>
+              <PrimaryButton type='submit'>Add user</PrimaryButton>
+            </div>
+          </>
+        )}
+      </form>
+      <form
+        className={cn(box, 'flex flex-col gap-4 p-5')}
+        onSubmit={(event) => {
+          event.preventDefault();
+          const problem = addAlias(workspace.id, alias);
+          setError(problem ? { field: 'alias', text: problem } : null);
+          if (!problem) setAlias('');
+        }}
+      >
+        <div>
+          <h2 className='text-[18px]'>Alternate email addresses</h2>
+          <p className={cn('mt-1 text-[14px] leading-5', QUIET)}>
+            Mail to these addresses arrives in {workspace.adminEmail}, which can also send from them. They
+            cost nothing extra.
+          </p>
+        </div>
+        {workspace.aliases?.map((email) => (
+          <p key={email} className='flex items-center gap-3 text-[14px]'>
+            <span className='min-w-0 truncate'>{email}</span>
+            <TextButton className={remove} onClick={() => removeAlias(workspace.id, email)}>
+              Remove
+            </TextButton>
+          </p>
+        ))}
+        <Field
+          label='Address'
+          value={alias}
+          onChange={(value) => (setAlias(value), setError(null))}
+          hint={`${alias.trim().toLowerCase() || 'hello'}@${workspace.domain}`}
+          error={error?.field === 'alias' ? error.text : null}
+        />
+        <div className='flex justify-end'>
+          <PrimaryButton type='submit' disabled={!alias.trim()}>
+            Add address
+          </PrimaryButton>
+        </div>
+      </form>
+    </>
   );
 }
 
@@ -549,6 +731,7 @@ function Admin({
   const [id, setId] = useState(workspaces.at(-1)!.id);
   const workspace = workspaces.find((w) => w.id === id) ?? workspaces[0];
   const account = accounts[workspace.accountId];
+  const paused = !!account?.restriction && subscriptionOf(workspace)?.status === 'canceled';
   const user = account && (
     <div className={cn(box, 'flex flex-wrap items-center gap-4 p-5')}>
       <Avatar name={account.displayName} src={account.avatarUrl} size={40} />
@@ -618,15 +801,15 @@ function Admin({
             </h1>
             {page === '/' && (
               <>
-                <MailSetup workspace={workspace} />
+                <MailSetup workspace={workspace} paused={paused} />
                 {user}
                 <Billing key={workspace.id} workspace={workspace} />
               </>
             )}
-            {page === '/users' && user}
+            {page === '/users' && <People key={workspace.id} workspace={workspace} admin={user} />}
             {page === '/domains' && (
               <>
-                <MailSetup workspace={workspace} />
+                <MailSetup workspace={workspace} paused={paused} />
                 <div>
                   <TextButton onClick={add}>Add another domain</TextButton>
                 </div>
@@ -641,7 +824,7 @@ function Admin({
 }
 
 /** workspace.google.com (plans, sign-up) and admin.google.com (setup, users, billing). */
-export default function WorkspaceSite({ path, host, navigate, back }: SurfaceProps): React.JSX.Element {
+export default function WorkspaceSite({ path, host, navigate }: SurfaceProps): React.JSX.Element {
   const workspaces = gmail.use((s) => Object.values(s.workspaces));
   const url = new URL(path, `https://${host || 'admin.google.com'}`);
   const page = url.pathname.replace(/\/+$/, '') || '/';
@@ -652,7 +835,7 @@ export default function WorkspaceSite({ path, host, navigate, back }: SurfacePro
       <SignUp
         plan={url.searchParams.get('plan')}
         onDone={host === 'admin.google.com' ? () => navigate('/', { replace: true }) : admin}
-        onBack={back}
+        onBack={() => navigate('/')}
       />
     );
   if (host === 'admin.google.com' && workspaces.length)

@@ -27,7 +27,7 @@ import { FocusedPost, PostCard } from '../post/post-card';
 import { PostList } from '../post/post-list';
 import { PostMenu } from '../post/post-menu';
 import type { Id } from '@/contracts/common';
-import type { ReplyOrder, XAccount, XPost } from '../../engine';
+import type { ReplyOrder, ThreadState, XAccount, XPost } from '../../engine';
 
 const ORDERS: Record<ReplyOrder, string> = { relevant: 'Relevant', recent: 'Recent', likes: 'Likes' };
 
@@ -106,8 +106,21 @@ function Related({ post }: { post: XPost }): React.JSX.Element | null {
 
 export function PostPage({ id }: { id: Id }): React.JSX.Element {
   const [order, setOrder] = useState<ReplyOrder>('relevant');
-  const { ancestors, groups, hidden, waiting, showNew, post, writing, trouble, absence, missing, retry } =
-    useThread(id, order);
+  const {
+    ancestors,
+    groups,
+    hidden,
+    concealed,
+    waiting,
+    more,
+    showNew,
+    post,
+    writing,
+    trouble,
+    absence,
+    missing,
+    retry
+  } = useThread(id, order);
   const { scroller, memory, layout, navigate } = useNav();
   const [spam, setSpam] = useState(false);
   const focused = useRef<HTMLDivElement>(null);
@@ -180,6 +193,15 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
         style={{ minHeight: above && scroller ? scroller.clientHeight - 53 : undefined }}
       >
         <FocusedPost id={id} lineUp={above > 0} />
+        {concealed.length > 0 && author && (
+          <button
+            type='button'
+            className='flex w-full items-center gap-2 border-b border-(--x-line) px-4 py-3 text-[14px] text-(--x-dim) transition-colors hover:bg-(--x-hover)'
+            onClick={() => navigate(to.hiddenReplies(author.handle, id))}
+          >
+            <Icon name='noViews' size={18} /> View hidden replies
+          </button>
+        )}
         {phone && (groups.length > 1 || post.metrics.quotes > 0) && (
           <div className='flex h-10 items-center justify-between border-b border-(--x-line) px-4'>
             {groups.length > 1 ? sorting : <span />}
@@ -211,6 +233,7 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
             Loading replies
           </p>
         )}
+        {(more.left || more.busy || more.trouble) && groups.length > 0 && <MoreReplies {...more} />}
         {hidden.length > 0 &&
           (spam ? (
             hidden.map((reply) => <PostCard key={reply} id={reply} showReplyingTo={false} />)
@@ -236,6 +259,28 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
         <div className={layout === 'narrow' ? 'h-24' : 'h-40'} />
       </div>
     </>
+  );
+}
+
+/** The number under the post counts more people than stand here: the next of them, when somebody wants to read on. */
+function MoreReplies({ busy, trouble, show }: ThreadState['more']): React.JSX.Element {
+  if (busy)
+    return (
+      <p className='flex h-14 items-center justify-center border-b border-(--x-line)' role='status'>
+        <Spinner size={20} strokeWidth={4} variant='ring' color='var(--x-accent)' label='Loading replies' />
+      </p>
+    );
+  return (
+    <div className='border-b border-(--x-line)'>
+      {trouble && <p className='px-4 pt-4 text-(--x-dim)'>{trouble}</p>}
+      <button
+        type='button'
+        className='w-full px-4 py-4 text-left text-(--x-accent) transition-colors hover:bg-(--x-hover)'
+        onClick={show}
+      >
+        Show more replies
+      </button>
+    </div>
   );
 }
 

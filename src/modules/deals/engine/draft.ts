@@ -195,7 +195,7 @@ export async function draftContract(ordered: DraftOrder, at: Ms = clock.now()): 
         actorId: actor.id,
         subject: draft.title.trim() || 'Before we send a contract',
         text: draft.message.trim(),
-        provenance: 'simulated',
+        provenance: actor.real ? 'simulated' : 'fictional',
         at
       });
     return null;

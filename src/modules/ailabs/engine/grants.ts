@@ -253,7 +253,7 @@ function testerPowers(actor: Actor): Power[] {
           })
           .join(', ');
         if (findOrg(actor.name)?.domain === 'artificialanalysis.ai')
-          schedule('ailabs.listed', { modelId: model.id, at }, { at, key: `ailabs.listed:${model.id}` });
+          schedule('ailabs.listed', { modelId: model.id, at }, { at: now, key: `ailabs.listed:${model.id}` });
         const stronger = liveModels().filter(
           (other) => indexOf(other.capability) > indexOf(model.capability)
         ).length;

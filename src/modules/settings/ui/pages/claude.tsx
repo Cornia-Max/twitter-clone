@@ -216,6 +216,7 @@ function ModelSection(): React.JSX.Element | null {
 function BudgetSection(): React.JSX.Element {
   const now = useRealNow(MINUTE);
   const { budget, price } = settings.use((s) => ({ budget: s.dailyBudgetUsd, price: s.model?.price }));
+  const paidSearch = settings.use((s) => s.allowWebSearch);
   const days = usage.use((s) => s.days);
   const today = days[dayKey(now)]?.usd ?? 0;
   const over = today >= budget;
@@ -253,6 +254,12 @@ function BudgetSection(): React.JSX.Element {
           </p>
         )}
       </Cell>
+      <SwitchRow
+        title='Paid web search'
+        detail='When the free search finds nothing: for lawyers, reporters and other experts, and in Chrome. About 1 cent each time'
+        on={paidSearch}
+        onChange={(on) => settings.set((s) => void (s.allowWebSearch = on))}
+      />
     </Group>
   );
 }

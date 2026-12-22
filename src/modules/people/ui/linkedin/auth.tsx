@@ -678,7 +678,9 @@ function Onboarding({ draft, onCancel }: { draft: Draft; onCancel: () => void })
   const order = STEPS.filter((s) => s !== 'verify' || draft.via === 'password');
   const [step, setStep] = useState<(typeof STEPS)[number]>('place');
   const [place, setPlace] = useState(
-    player ? [player.home.city, player.home.region, player.home.country].filter(Boolean).join(', ') : ''
+    player
+      ? [...new Set([player.home.city, player.home.region, player.home.country])].filter(Boolean).join(', ')
+      : ''
   );
   const [title, setTitle] = useState(company ? 'Founder' : '');
   const [firm, setFirm] = useState(company?.name ?? '');

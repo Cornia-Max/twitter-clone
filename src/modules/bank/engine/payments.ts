@@ -19,7 +19,7 @@ import {
 import { playerName } from '@/world/player';
 import { accountOf, ending, give, nameOf } from './accounts';
 import { addBankingDays, atHour, isBankingDay, monthsLater, wireLeavesAt } from './calendar';
-import { openDebts, payDebt } from './collections';
+import { isWithAgency, openDebts, payDebt } from './collections';
 import { payCard } from './credit-card';
 import { askAbout, doubtAbout, noLongerAsked } from './hold';
 import { loanOf, payLoan } from './loans';
@@ -428,7 +428,9 @@ export interface OpenBill {
 
 /** Bills the bank already knows about: cards and loans here, household bills, demands under contracts, collectors. */
 export function openBills(now: Ms = clock.now()): OpenBill[] {
-  const local = (tryService('local')?.bills() ?? []).filter((b) => b.status !== 'paid');
+  const local = (tryService('local')?.bills() ?? []).filter(
+    (b) => b.status !== 'paid' && !isWithAgency(b.id)
+  );
   const claims = Object.values(agreements.get().items).filter((a) => a.claim && isOpen(a.claim));
   const bills: OpenBill[] = [
     ...openDebts().map((d) => ({

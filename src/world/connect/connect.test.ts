@@ -5,6 +5,7 @@ import {
   attachByHand,
   connectMissing,
   detach,
+  due,
   needsOf,
   offerConnection,
   setAuto,
@@ -20,10 +21,10 @@ const project = {
   id: 'p',
   env: {},
   domains: [],
-  defaultHost: 'kestrel.vercel.app'
+  defaultHost: 'larkfield.vercel.app'
 } as unknown as HostingProject;
 const files = new Map([['/lib/pay.ts', 'process.env.PAY_KEY; process.env.DATA_URL; process.env.MOTTO']]);
-const site = () => siteOf('p', 'Kestrel', files);
+const site = () => siteOf('p', 'Larkfield', files);
 
 /** `made` counts what was created at the service. */
 function fake(id: string, name: string, order: number, extra: Partial<Connector> = {}) {
@@ -38,7 +39,7 @@ function fake(id: string, name: string, order: number, extra: Partial<Connector>
     wanted: ({ names }) => names.includes(name),
     keys: () => [{ name, label: name, example: '', secret: true }],
     problem: () => null,
-    account: () => ({ name: 'Kestrel LLC', why: 'your company' }),
+    account: () => ({ name: 'Larkfield LLC', why: 'your company' }),
     open: { text: `No ${id}`, label: 'Open', run: () => undefined },
     attach: (_site, earlier) => {
       if (!earlier) state.made++;
@@ -75,7 +76,7 @@ describe('connecting a project', () => {
     ]);
     expect(await connectMissing(site())).toBe(true);
     expect(project.env).toEqual({ DATA_URL: 'data-secret', PAY_KEY: 'pay-secret' });
-    expect(wiringOf('p').attached.pay).toMatchObject({ account: 'Kestrel LLC', detail: 'made, tested' });
+    expect(wiringOf('p').attached.pay).toMatchObject({ account: 'Larkfield LLC', detail: 'made, tested' });
     expect(JSON.stringify(wiring.get())).not.toContain('secret');
     expect(await connectMissing(site())).toBe(false);
     expect(pay.made).toBe(1);
@@ -125,6 +126,33 @@ describe('connecting a project', () => {
     await connectMissing(site());
     expect(wiringOf('p').attached.pay.trouble).toBeUndefined();
     expect(pay.made).toBe(1);
+  });
+});
+
+describe('what is due', () => {
+  it('is asked for once when the account cannot give it, and again when what was set up no longer fits', async () => {
+    let live = false;
+    fake('pay', 'PAY_KEY', 20, {
+      keys: () => ['PAY_KEY', 'PAY_PRICE'].map((name) => ({ name, label: name, example: '', secret: true })),
+      stale: (_site, { detail }) => live !== detail.startsWith('live'),
+      attach: () =>
+        Promise.resolve({
+          env: { PAY_KEY: 'k', ...(live && { PAY_PRICE: 'p' }) },
+          detail: live ? 'live' : 'test',
+          refs: {}
+        })
+    });
+    const need = () => needsOf(site()).find(({ service }) => service === 'pay')!;
+    expect(due(site(), need())).toBe(true);
+    await connectMissing(site());
+    expect([need().met, due(site(), need())]).toEqual([false, false]);
+    expect(await connectMissing(site())).toBe(false);
+    live = true;
+    expect(due(site(), need())).toBe(true);
+    await connectMissing(site());
+    expect([project.env.PAY_PRICE, need().met, due(site(), need())]).toEqual(['p', true, false]);
+    delete project.env.PAY_KEY;
+    expect(due(site(), need())).toBe(true);
   });
 });
 

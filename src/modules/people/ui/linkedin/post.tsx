@@ -57,6 +57,8 @@ export function age(at: number, now: number): string {
   if (days < 365) return `${Math.floor(days / 30)}mo`;
   return `${Math.floor(days / 365)}yr`;
 }
+export const since = (at: number, now: number): string =>
+  now - at < MINUTE ? 'just now' : `${age(at, now)} ago`;
 
 /** Everything about a post that its card shows. `full` on its own page. */
 export const PostCard = memo(function PostCard({

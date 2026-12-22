@@ -530,12 +530,7 @@ export function Card({
             INK
           )}
         >
-          <select
-            aria-label='Change language'
-            className='h-10 rounded-lg bg-transparent px-2 hover:bg-black/5 dark:hover:bg-white/8 [&>option]:text-black'
-          >
-            <option>English (United States)</option>
-          </select>
+          <span className='px-2'>English (United States)</span>
           <nav className='flex'>
             {(
               [

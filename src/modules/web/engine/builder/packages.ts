@@ -3,6 +3,9 @@ import type { PackageJson } from './source';
 
 /** npm packages, fetched as ready-made modules from esm.sh so that nothing has to be installed in the browser. */
 
+/** A registry that says nothing for this long is out of reach. */
+const PATIENCE = 45_000;
+
 const versions = new Map<string, Promise<string>>();
 
 export function splitSpecifier(specifier: string): { name: string; subpath: string } {
@@ -27,7 +30,8 @@ export async function installedVersion(name: string, range = 'latest'): Promise<
   if (!version) {
     version = (async () => {
       const response = await fetch(
-        `https://data.jsdelivr.com/v1/packages/npm/${name}/resolved?specifier=${encodeURIComponent(wanted)}`
+        `https://data.jsdelivr.com/v1/packages/npm/${name}/resolved?specifier=${encodeURIComponent(wanted)}`,
+        { signal: AbortSignal.timeout(PATIENCE) }
       );
       const { version: found } = (await response.json().catch(() => ({}))) as { version?: string | null };
       if (response.status === 404)
@@ -106,7 +110,7 @@ export function fetchModule(url: string): Promise<{ url: string; text: string; t
   let found = modules.get(url);
   if (!found) {
     found = (async () => {
-      const response = await fetch(url).catch(() => {
+      const response = await fetch(url, { signal: AbortSignal.timeout(PATIENCE) }).catch(() => {
         throw offline(url);
       });
       if (!response.ok) throw new Error(`${response.status} ${(await response.text()).slice(0, 200)}`);

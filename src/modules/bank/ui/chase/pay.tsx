@@ -22,7 +22,7 @@ import { inHomeTime } from '@/world/brief';
 import { currentCompany } from '@/world/company';
 import { record } from '@/world/journal';
 import { availableCents, usd } from '@/world/money';
-import { ownerOf } from '@/world/pay';
+import { BANKING_COUNTRIES, ownerOf } from '@/world/pay';
 import { playerName } from '@/world/player';
 import { accountOf, fundingAccounts, isDeposit, mainAccount } from '../../engine/accounts';
 import { dayOf, eastern, isBankingDay, wireLeavesAt } from '../../engine/calendar';
@@ -875,26 +875,6 @@ export function Zelle(): React.JSX.Element {
 
 /* ------------------------------------------------------- wires ---------------------------------------------------- */
 
-const COUNTRIES = [
-  'United States',
-  'Canada',
-  'United Kingdom',
-  'Germany',
-  'France',
-  'Netherlands',
-  'Switzerland',
-  'Singapore',
-  'Japan',
-  'India',
-  'Australia',
-  'United Arab Emirates',
-  'Jamaica',
-  'Nigeria',
-  'Brazil',
-  'Mexico',
-  'Philippines'
-];
-
 export function Wire(): React.JSX.Element {
   const { path } = useNav();
   const accounts = useFunding('chase').filter((a) => a.kind === 'checking');
@@ -988,7 +968,7 @@ export function Wire(): React.JSX.Element {
         <Choice
           label='Country of the bank'
           value={form.country}
-          options={[...new Set([...COUNTRIES, form.country])].map((c) => ({ value: c, label: c }))}
+          options={[...new Set([...BANKING_COUNTRIES, form.country])].map((c) => ({ value: c, label: c }))}
           onChange={set('country')}
         />
         <Field

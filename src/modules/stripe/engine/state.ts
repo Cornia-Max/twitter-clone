@@ -1,6 +1,8 @@
 import { DAY } from '@/kernel/clock';
 import { createSlice } from '@/kernel/slice';
+import { belongsToPlayer } from '@/world/lookup';
 import type { Cents, Id, Ms } from '@/contracts/common';
+import type { Till } from '@/contracts/web';
 import type {
   ApiKey,
   Coupon,
@@ -40,6 +42,27 @@ export interface OfferJudgement {
   at: Ms;
 }
 
+/** Somebody on their way to the till of the player's site; with `count` that many at once. */
+export interface Order {
+  seed: string;
+  priceId: Id;
+  at: Ms;
+  count?: number;
+}
+
+export interface Shop {
+  /** The deployment whose checkout was tried out, and what can be bought there. */
+  deploymentId?: Id;
+  tills: Till[];
+  /** What somebody who wants to pay runs into. */
+  problem?: string;
+  /** What the page says that buyers see after they paid. */
+  after?: string;
+  line: Order[];
+  /** Wanted to buy and could not, since anybody last thought of writing. */
+  turnedAway: Order[];
+}
+
 export const stripe = createSlice('stripe', () => ({
   merchant: null as Merchant | null,
   products: {} as Table<Product>,
@@ -50,6 +73,8 @@ export const stripe = createSlice('stripe', () => ({
   offers: {} as Record<Id, OfferJudgement>,
   /** Posts on X that carry a payment link: views already counted. */
   posts: {} as Record<Id, { linkId: Id; views: number; at: Ms }>,
+  /** The player's own sites with a checkout in their code, by project. */
+  shops: {} as Record<Id, Shop>,
   /** Widgets on the home page, in order. */
   widgets: ['payments', 'gross', 'net', 'failed', 'customers', 'top'],
   /** Card brands, countries and addresses Radar turns away. */
@@ -58,6 +83,9 @@ export const stripe = createSlice('stripe', () => ({
   /** Seen for the last time by the player, for the bell. */
   notices: [] as { id: Id; at: Ms; title: string; body: string; path: string; read: boolean }[]
 }));
+
+// What they sell under which name never becomes part of a search.
+belongsToPlayer('stripe', () => Object.values(stripe.get().products).map(({ name }) => name));
 
 export interface DayTotal {
   grossCents: Cents;
@@ -76,6 +104,13 @@ export const emptyDay = (): DayTotal => ({
   customers: 0
 });
 
+export interface Crowd {
+  priceId: Id;
+  amountCents: Cents;
+  count: number;
+  nextAt: Ms;
+}
+
 /** Payments, customers and money: everything that grows with sales. Newest first in the arrays. */
 export interface Flows {
   payments: Payment[];
@@ -93,6 +128,8 @@ export interface Flows {
   /** 'live:2026-12-22' in the player's time zone. */
   days: Record<string, DayTotal>;
   /** Lines created through the API that wait for the next invoice of their customer. */
+  /** Subscribers too many to be written down one by one. */
+  crowds: Crowd[];
   looseItems: (InvoiceLine & Mode & { customerId: Id })[];
   /** Sales already booked, so that settling a period twice never pays twice. */
   seenRefs: string[];
@@ -113,6 +150,7 @@ export const flows = createSlice<Flows>(
     ledger: [],
     settled: { live: 0, test: 0 },
     days: {},
+    crowds: [],
     looseItems: [],
     seenRefs: []
   }),

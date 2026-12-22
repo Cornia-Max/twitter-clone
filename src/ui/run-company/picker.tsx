@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import cn from 'clsx';
-import { Search, X } from 'lucide-react';
+import { ChevronRight, Search, X } from 'lucide-react';
 import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { searchWikidata, wikidataCompany } from '@/mirror/wikidata';
@@ -232,24 +232,49 @@ export function CompanyPicker({ onPick }: { onPick: (id: Id) => void }): React.J
         SHELVES.map(({ title, items }) => (
           <section key={title} className='mt-7'>
             <h2 className='px-1 text-[18px] font-semibold tracking-[-0.01em]'>{title}</h2>
-            <ul className='mt-3 grid grid-cols-[repeat(auto-fill,minmax(76px,1fr))] gap-x-2 gap-y-4'>
-              {items.map((item) => (
-                <li key={item.domain}>
-                  <button
-                    type='button'
-                    disabled={!!busy}
-                    onClick={() => onPick(employerActor(item).id)}
-                    className={cn(
-                      'flex w-full flex-col items-center gap-2 rounded-[18px] py-1 transition-transform active:scale-95',
-                      FOCUS
-                    )}
-                  >
-                    <CompanyLogo name={item.name} domain={item.domain} size={62} />
-                    <span className='line-clamp-2 text-center text-[13px] leading-[17px]'>{item.name}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            {items.some(({ line }) => line) ? (
+              <ul className='mt-2 grid gap-x-4 @2xl:grid-cols-2'>
+                {items.map((item) => (
+                  <li key={item.domain}>
+                    <button
+                      type='button'
+                      disabled={!!busy}
+                      onClick={() => onPick(employerActor(item).id)}
+                      className={cn(
+                        'flex min-h-[68px] w-full items-center gap-4 rounded-[18px] px-1 py-1.5 text-left active:bg-black/5 dark:active:bg-white/8',
+                        FOCUS
+                      )}
+                    >
+                      <CompanyLogo name={item.name} domain={item.domain} size={52} />
+                      <span className='min-w-0 flex-1'>
+                        <span className='block truncate text-[17px] leading-6 font-medium'>{item.name}</span>
+                        <span className={cn('block text-[14px] leading-5', SOFT)}>{item.line}</span>
+                      </span>
+                      <ChevronRight size={20} aria-hidden className={cn('shrink-0', SOFT)} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <ul className='mt-3 grid grid-cols-[repeat(auto-fill,minmax(76px,1fr))] gap-x-2 gap-y-4'>
+                {items.map((item) => (
+                  <li key={item.domain}>
+                    <button
+                      type='button'
+                      disabled={!!busy}
+                      onClick={() => onPick(employerActor(item).id)}
+                      className={cn(
+                        'flex w-full flex-col items-center gap-2 rounded-[18px] py-1 transition-transform active:scale-95',
+                        FOCUS
+                      )}
+                    >
+                      <CompanyLogo name={item.name} domain={item.domain} size={62} />
+                      <span className='line-clamp-2 text-center text-[13px] leading-[17px]'>{item.name}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         ))
       )}

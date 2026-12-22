@@ -73,7 +73,7 @@ export function Home(): React.JSX.Element {
               {
                 name: 'Spend',
                 color: 'var(--bar)',
-                points: days.map((day) => ({ x: day, y: spentMicro(org, day, day + DAY) / 1e6 }))
+                points: days.map((day) => ({ x: day, y: spentMicro(org, day, { to: day + DAY }) / 1e6 }))
               }
             ]}
           />

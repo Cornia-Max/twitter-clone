@@ -1,4 +1,5 @@
 import { createSlice } from '@/kernel/slice';
+import { belongsToPlayer } from '@/world/lookup';
 import type { Id, Ms } from '@/contracts/common';
 
 export interface Labelled {
@@ -43,3 +44,11 @@ export const contactsState = createSlice('basics_contacts', () => ({
   /** Pairs the player said are two different people. */
   notSame: [] as string[]
 }));
+
+// Whom the player knows is nobody's business out there: their names never become part of a search.
+belongsToPlayer('contacts', () =>
+  Object.values(contactsState.get().own).flatMap(({ first, last, phones, emails }) => [
+    `${first} ${last}`.trim(),
+    ...[...phones, ...emails].map(({ value }) => value)
+  ])
+);

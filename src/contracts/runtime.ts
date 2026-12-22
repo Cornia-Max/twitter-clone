@@ -173,6 +173,8 @@ export interface GitHubService {
   ): { fullName: string; volume: string; defaultBranch: string; private: boolean } | null;
   /** Repositories of the signed-in player, the most recently pushed first. */
   mine(): { fullName: string; volume: string; defaultBranch: string; private: boolean; pushedAt: Ms }[];
+  /** Every file as it was at a commit. */
+  filesAt(fullName: string, sha: string): Promise<Map<string, Uint8Array>>;
   /** A commit of the signed-in player, as github.com makes it. Without data the file is deleted. */
   commit?(input: {
     fullName: string;

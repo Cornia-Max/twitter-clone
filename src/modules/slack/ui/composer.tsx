@@ -7,13 +7,15 @@ import { vfs } from '@/kernel/vfs';
 import { EmojiPicker } from '@/ui/emoji-picker';
 import { importToPhone, pickFiles } from '@/ui/file-picker';
 import { Media } from '@/ui/media';
+import { HelperPanel, Mark, useHelperOn } from '@/ui/helper';
 import { realNumberIn } from '@/ui/pay';
+import { openGap } from '@/world/helper';
 import { startHuddle } from '../engine/huddle';
 import { nameOf } from '../engine/notify';
 import { staffOf, userOf } from '../engine/people';
 import { typingIn } from '../engine/plan';
 import { COMMANDS, runCommand, send } from '../engine/player';
-import { editWs, live, plans } from '../engine/state';
+import { editWs, live, messagesIn, plans } from '../engine/state';
 import { ME } from '../engine/types';
 import { Drop, Face, IconButton, Typing, useShell } from './kit';
 import type { PickedFile } from '@/ui/file-picker';
@@ -71,6 +73,8 @@ export function Composer({
   const [picked, setPicked] = useState(0);
   const [broadcast, setBroadcast] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const helps = useHelperOn();
+  const [helping, setHelping] = useState(false);
   const now = useNow(1000);
   const { plan } = plans.use((s) => ({ plan: s.byChannel[channel.id] }));
   live.use((s) => ({ typing: s.typing[channel.id] }));
@@ -167,7 +171,7 @@ export function Composer({
   };
   const submit = (): void => {
     if (!text.trim() && !files.length) return;
-    const real = realNumberIn(text);
+    const real = realNumberIn(text) || openGap(text);
     if (real) return setProblem(real);
     if (text.startsWith('/') && !thread) {
       const done = runCommand(channel.id, text);
@@ -226,6 +230,18 @@ export function Composer({
         <p role='alert' className='px-4 py-2 text-[14px] text-[var(--s-red)]'>
           {problem}
         </p>
+      )}
+      {helping && (
+        <HelperPanel
+          app='slack'
+          talk={draftKey}
+          version={messagesIn(channel.id).at(-1)?.id}
+          tone='[--ai:#7c3aed] [--ai-on:#fff] dark:[--ai:#c4a6ff] dark:[--ai-on:#1d1c1d]'
+          text={text}
+          write={setText}
+          onClose={() => setHelping(false)}
+          className='max-h-[52cqh] overflow-y-auto border-t border-[var(--s-line)] px-4 pt-3 pb-2'
+        />
       )}
       <div
         className='border-t border-[var(--s-line)] px-3 pt-1 pb-1.5 shadow-[0_-1px_6px_rgb(0_0_0/0.04)] focus-within:border-[var(--s-dim)] @3xl:rounded-xl @3xl:border @3xl:pt-2'
@@ -374,6 +390,15 @@ export function Composer({
               disabled={!!text}
             >
               <Slash size={17} />
+            </IconButton>
+          )}
+          {helps && (
+            <IconButton
+              label='Write with AI'
+              onClick={() => setHelping(!helping)}
+              className={cn(helping && 'bg-[var(--s-soft)]')}
+            >
+              <Mark size={19} />
             </IconButton>
           )}
           <span className='min-w-2 flex-1' />

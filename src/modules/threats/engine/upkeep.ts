@@ -1,12 +1,11 @@
-import { clock, HOUR } from '@/kernel/clock';
+import { clock } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { accountsState } from '@/world/accounts-state';
 import { getActor, noteAbout } from '@/world/actors';
-import { methodOnFile } from '@/world/methods';
-import { charge, usd } from '@/world/money';
+import { usd } from '@/world/money';
 import { tellCrew } from './aftermath';
-import { finish, lose, notice, trace } from './incidents';
+import { finish, notice } from './incidents';
 import { hostOf } from './look';
 import { guarded } from './shield';
 import { allIncidents, changeIncident, threats } from './state';
@@ -59,31 +58,11 @@ async function ended(incident: StoredIncident, at: Ms): Promise<{ end: string; b
 }
 
 /** What an attacker leaves behind when they go: nothing that goes on costing. */
-function cleanUp({ kind, hold, ref, target, id, startedAt, capCents }: StoredIncident, at: Ms): void {
+function cleanUp({ kind, hold, ref }: StoredIncident): void {
   const compute = tryService('compute');
   if (kind === 'miner' && hold.workId) compute?.detach(ref, hold.workId);
   if (kind === 'key_misuse' && compute?.machine(ref) && compute.machine(ref)?.status !== 'terminated')
     void compute.terminate(ref);
-  if (kind === 'flood') billFlood(id, target, startedAt, at, capCents);
-}
-
-/** Hosting is paid by the request, whoever makes it. Only where a card is on file. */
-function billFlood(id: Id, host: string, from: Ms, to: Ms, capCents: number): void {
-  const source = methodOnFile('vercel');
-  const cents = Math.min(capCents, Math.round(((to - from) / HOUR) * 450));
-  if (!source || cents < 100) return;
-  const paid = charge({
-    source,
-    amountCents: cents,
-    merchant: 'Vercel',
-    memo: 'On-demand usage',
-    category: 'hosting',
-    ref: `usage:${host}`,
-    at: to
-  });
-  if (!paid.ok) return;
-  lose(id, cents);
-  trace(id, `${usd(cents)} of additional usage were charged by the host.`, to);
 }
 
 export async function tend(at: Ms = clock.now()): Promise<void> {
@@ -93,10 +72,8 @@ export async function tend(at: Ms = clock.now()): Promise<void> {
     const over = await ended(incident, at);
     if (!over) continue;
     const when = Math.min(at, over.byPlayer ? at : Math.max(incident.until, incident.startedAt));
-    if (!over.byPlayer) cleanUp(incident, when);
-    else if (incident.kind === 'flood')
-      billFlood(incident.id, incident.target, incident.startedAt, when, incident.capCents);
     if (over.byPlayer) notice(incident.id);
+    else cleanUp(incident);
     finish(incident.id, over.end, when, over.byPlayer);
     // What was copied stays copied: `held` ends when they have given up on it.
     if (incident.taken && at >= incident.until) changeIncident(incident.id, (i) => void (i.status = 'over'));
@@ -178,7 +155,7 @@ export function onPayment(txn: Txn): void {
     });
     const enough = open.demand.paidCents + cents >= open.demand.cents;
     if (enough) {
-      if (open.status === 'active') cleanUp(open, txn.at);
+      if (open.status === 'active') cleanUp(open);
       finish(open.id, `${usd(open.demand.cents)} was paid.`, txn.at);
       if (open.taken) changeIncident(open.id, (i) => void (i.status = 'over'));
     }

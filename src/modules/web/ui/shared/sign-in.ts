@@ -28,6 +28,8 @@ export interface Person {
   name: string;
   email: string;
   avatarUrl?: string;
+  /** The name they go by where they come from. */
+  username?: string;
 }
 
 /** Signs in to the account with this address, or opens one. */
@@ -42,7 +44,7 @@ export async function enterAs(service: string, person: Person, via: SimAccount['
     displayName: person.name,
     email: person.email,
     avatarUrl: person.avatarUrl,
-    username: userName(person.email),
+    username: person.username ?? userName(person.email),
     via
   });
 }
@@ -113,7 +115,12 @@ export function useSignIn({
           'You are not signed in to GitHub in this browser. Sign in at github.com, then try again.'
         );
       await enter(
-        { name: account.displayName, email: account.email, avatarUrl: account.avatarUrl },
+        {
+          name: account.displayName,
+          email: account.email,
+          avatarUrl: account.avatarUrl,
+          username: account.username
+        },
         'password'
       );
     },

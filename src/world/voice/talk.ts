@@ -8,11 +8,15 @@ import { schedule } from '@/kernel/scheduler';
 import { actorCard, addStrike, getActor, noteAbout } from '../actors';
 import { worldBrief } from '../brief';
 import { activeEmployees } from '../company';
+import { atComputer, leaveIt, sitDown, workOf } from '../hands/begin';
+import { bringNews, jobNow } from '../hands/jobs';
 import { recall } from '../journal';
+import { onTheSide } from '../lookup';
 import { playerName } from '../player';
 import { powersOf } from '../powers';
 import { sentencesOf, speakable } from './sentences';
 import { foreignLanguage } from './settings';
+import { untitled } from './untitled';
 import type { Lane } from '@/brain';
 import type {
   Ability,
@@ -34,6 +38,8 @@ export interface TalkRequest extends ConverseRequest {
   /** What they do with these words. Comes before the first sentence, so that nobody promises what they cannot do. */
   doing?: (actions: PlannedAction[]) => void;
   signal?: AbortSignal;
+  /** What they were looking up while they talked is there: they may say it without being asked again. */
+  found?: () => void;
 }
 
 const PLACE: Partial<Record<ConverseRequest['channel'], string>> = {
@@ -96,7 +102,8 @@ function context(actor: Actor, about: string): string {
     worldBrief({ insider, news: 0 }),
     `<you>\n${actorCard(actor)}\n</you>`,
     remembered.length > 0 &&
-      `<known_about_player>\nWhat they lived through with the player or could have read somewhere:\n${remembered.join('\n')}\n</known_about_player>`
+      `<known_about_player>\nWhat they lived through with the player or could have read somewhere:\n${remembered.join('\n')}\n</known_about_player>`,
+    workOf(actor)
   ]
     .filter(Boolean)
     .join('\n');
@@ -111,7 +118,13 @@ export async function talk(request: TalkRequest, lane: Lane = 'live'): Promise<C
     .map(({ text }) => text)
     .join(' ');
   const known = context(actor, about);
+  // Nobody is kept waiting on the line: it is looked up while they go on talking.
+  const facts = onTheSide(
+    { who: actor, transcript: request.transcript, channel: request.channel, about: request.situation },
+    request.found
+  );
   const foreign = foreignLanguage();
+  const theirs = request.transcript.map(({ from, text }) => (from === 'player' ? text : '')).join(' ');
   const spoken: string[] = [];
   const refusals: string[] = [];
   let abilities = request.abilities ?? [];
@@ -138,7 +151,8 @@ export async function talk(request: TalkRequest, lane: Lane = 'live'): Promise<C
     const speak = (says: string, all: boolean): void => {
       if (refused || request.signal?.aborted) return;
       const { ready } = sentencesOf(speakable(says), all);
-      for (const sentence of ready.slice(spoken.length)) {
+      for (const said of ready.slice(spoken.length)) {
+        const sentence = untitled(said, theirs);
         spoken.push(sentence);
         request.hear(sentence);
       }
@@ -161,6 +175,7 @@ export async function talk(request: TalkRequest, lane: Lane = 'live'): Promise<C
           known,
           `They are talking to the player ${PLACE[request.channel] ?? 'on the phone'}.`,
           request.situation && `<situation>\n${request.situation}\n</situation>`,
+          facts,
           foreign &&
             `The player speaks ${foreign}. Somebody who really speaks it answers in it. Whoever does not says so in English, or gets by with the few words they know.`,
           offered.length > 0 &&
@@ -221,8 +236,9 @@ export async function afterTalk(
     transcript,
     done = [],
     mails = false,
-    without = []
-  }: Pick<ConverseRequest, 'actorId' | 'channel' | 'situation' | 'transcript'> & {
+    without = [],
+    place
+  }: Pick<ConverseRequest, 'actorId' | 'channel' | 'situation' | 'transcript' | 'place'> & {
     /** What they did during the talk. */
     done?: string[];
     /** The two write each other mails, so what follows a talk is one. */
@@ -234,7 +250,13 @@ export async function afterTalk(
 ): Promise<AfterTalk> {
   const actor = getActor(actorId);
   if (!actor?.simulatable) return {};
-  const powers = powersOf(actor, 'talk').filter(({ id }) => !without.includes(id));
+  // What they said they would do at a computer they do there, and tell about it where they can write to the player.
+  const computer = atComputer(actor, place);
+  const letGo = leaveIt(actor, place);
+  const powers = [
+    ...[computer, letGo].filter((ability) => !!ability),
+    ...powersOf(actor, 'talk').filter(({ id, byHand }) => !without.includes(id) && !(byHand && computer))
+  ];
   const base = z.object({
     memory: z.string().nullable(),
     sentimentDelta: z.number().describe('-25 to 25'),
@@ -278,13 +300,22 @@ export async function afterTalk(
   };
   noteAbout(actorId, answer.memory?.trim() || null, clamp(answer.sentimentDelta, -25, 25), 6);
   addStrike(actorId, answer.conduct);
+  // Whoever was in the middle of something when they were spoken to takes the words along to it.
+  const words = transcript.filter(({ from }) => from === 'player').map(({ text }) => oneLine(text));
+  if (words.length && jobNow(actorId))
+    bringNews(
+      actorId,
+      `They have just talked with ${playerName()} ${PLACE[channel] ?? 'on the phone'}. What ${playerName()} said there: ${words.join(' / ').slice(-900)}`
+    );
   const seen = new Set<string>();
   for (const action of answer.actions ?? []) {
     const power = powers.find(({ id }) => id === action.id);
     const args = argsOf(action);
     if (!power || seen.has(power.id) || (power.allow?.(args) ?? true) !== true) continue;
     seen.add(power.id);
-    schedule('actor.act', { actorId, powerId: power.id, args }, { in: 20 * SECOND });
+    if (power.id === letGo?.id) letGo.run({});
+    else if (power.id === computer?.id) sitDown(actorId, args, 15 * SECOND, place);
+    else schedule('actor.act', { actorId, powerId: power.id, args }, { in: 20 * SECOND });
   }
   return {
     text: answer.text?.trim() || undefined,

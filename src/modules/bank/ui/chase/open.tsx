@@ -3,7 +3,7 @@ import { Check, FileUp } from 'lucide-react';
 import { vfs } from '@/kernel/vfs';
 import { useCompany } from '@/world/company';
 import { currentAccount } from '@/world/accounts';
-import { transfer, usd } from '@/world/money';
+import { money, transfer, usd } from '@/world/money';
 import { getPlayer, playerName } from '@/world/player';
 import { pickFile } from '@/ui/file-picker';
 import {
@@ -242,7 +242,7 @@ function OpenDeposit({ product }: { product: DepositProduct }): React.JSX.Elemen
       text: `Your new account ending in ${account.number.slice(-4)} is open. The monthly fee of ${usd(product.monthlyFeeCents)} is waived ${product.waiverDailyCents ? `when you keep at least ${usd(product.waiverDailyCents)} every day` : ''}${product.waiverDailyCents && product.waiverDepositsCents ? ' or ' : ''}${product.waiverDepositsCents ? `when at least ${usd(product.waiverDepositsCents)} arrives electronically each month` : ''}.`,
       mail: true
     });
-    setMade(account);
+    setMade(money.get().accounts[account.id]);
   };
   const source = funding.find((a) => a.id === from);
   const tooMuch = !!source && parseCents(amount) > source.balanceCents;
@@ -268,7 +268,12 @@ function OpenDeposit({ product }: { product: DepositProduct }): React.JSX.Elemen
             ? ['Waived with monthly deposits of', usd(product.waiverDepositsCents)]
             : null,
           ['Interest', `${(product.rateBps / 100).toFixed(2)}% APY`],
-          ['Overdrafts', product.noOverdraft ? 'Not possible, no fees' : '$34 when more than $50 overdrawn']
+          product.kind === 'savings'
+            ? null
+            : [
+                'Overdrafts',
+                product.noOverdraft ? 'Not possible, no fees' : '$34 when more than $50 overdrawn'
+              ]
         ]}
       />
       <Heading>{business ? 'Your business' : 'Your information'}</Heading>
@@ -286,7 +291,7 @@ function OpenDeposit({ product }: { product: DepositProduct }): React.JSX.Elemen
                 ['Name', playerName()],
                 ['Phone', me?.phone],
                 ['Email', currentAccount('google')?.email ?? 'None yet'],
-                ['Address', me ? `${me.home.city}, ${me.home.region}` : '']
+                ['Address', me ? [...new Set([me.home.city, me.home.region])].join(', ') : '']
               ]
         }
       />

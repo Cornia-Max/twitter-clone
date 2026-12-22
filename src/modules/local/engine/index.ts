@@ -1,12 +1,13 @@
 import { clock, DAY } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
 import { contributeBrief } from '@/world/brief';
+import { alsoKnowsPhone } from '@/world/phone-number';
 import { player } from '@/world/player';
 import { grantPowers } from '@/world/powers';
-import { arrears, coming, followLeases, pay, payByItself, published } from './billing';
+import { arrears, close, coming, followLeases, pay, payByItself, published } from './billing';
 import { followCompany } from './civic';
 import { openDesks } from './desk';
-import { settleIn } from './dwelling';
+import { moveOut, settleIn } from './dwelling';
 import { catchUpPower, cutOff, followSupply, lookAround, outage } from './power';
 import { followContracts } from './property';
 import { homeAccount, local, providerOf } from './state';
@@ -40,11 +41,13 @@ export function startLocal(): Unsubscribe[] {
         .map(published)
         .sort((a, b) => b.issuedAt - a.issuedAt),
     pay,
+    close,
     coming: (until) => coming(until),
     arrears: () => arrears(),
     payByItself,
     cutOff,
     outage,
+    moveOut,
     premises: () => local.get().premises,
     provider: (kind) => {
       const account = homeAccount(kind);
@@ -66,6 +69,12 @@ export function startLocal(): Unsubscribe[] {
   return [
     accounts,
     grantPowers('local', townPowers),
+    alsoKnowsPhone('local', ({ id }) => {
+      const account = Object.values(local.get().accounts).find(
+        ({ issuerId, status }) => issuerId === id && status !== 'closed'
+      );
+      return account && `it stands in their ${account.kind} account with you, ${account.number}`;
+    }),
     followLeases(),
     followContracts(),
     followSupply(),

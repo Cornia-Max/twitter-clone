@@ -8,7 +8,7 @@ import { assignEin } from '../../registry/filings';
 import { assistantOpen } from '../../registry/irs';
 import { sameName } from '../../registry/names';
 import { registry } from '../../registry/state';
-import { stateCode, STATES } from '../dashboard/states';
+import { stateCode, STATES } from '../../engine/address';
 import { A, useNav } from '../kit/nav';
 import { BLUE, IrsFrame, WHITE } from './frame';
 import type { Company } from '@/contracts/company';

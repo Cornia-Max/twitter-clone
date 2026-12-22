@@ -1,5 +1,6 @@
 import cn from 'clsx';
 import { clock, useNow } from '@/kernel/clock';
+import { hash } from '@/kernel/rng';
 import { css } from './theme';
 import type { Deployment } from '@/contracts/web';
 
@@ -53,7 +54,16 @@ export function BuildTime({ deployment }: { deployment: Deployment }): React.JSX
 }
 
 /** The short id in the address of a deployment page. */
-export const shortId = (id: string): string => id.replace(/^\w+?_/, '');
+const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789';
+
+/** What the dashboard calls a deployment: nine letters and digits, in lists and in addresses. */
+export function shortId(id: string): string {
+  let name = '';
+  for (const part of ['a', 'b'])
+    for (let rest = hash(part + id), i = 0; i < 5; i++, rest = Math.floor(rest / LETTERS.length))
+      name += LETTERS[rest % LETTERS.length];
+  return name.slice(0, 9);
+}
 
 /** 'Dec 22, 2027' */
 export const longDay = (at: number): string =>

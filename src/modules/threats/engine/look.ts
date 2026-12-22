@@ -222,7 +222,8 @@ async function probeRoutes(
       const { status, body, headers } = await net.fetch({
         url: `https://${live.host ?? project.defaultHost}${path}`,
         headers: { 'user-agent': 'Mozilla/5.0 zgrab/0.x' },
-        origin: 'visitor'
+        origin: 'visitor',
+        quiet: true
       });
       const haul = status === 200 ? personalRecords(body, headers['content-type'] ?? '') : null;
       if (haul) found.push({ path, records: haul.records, fields: haul.fields });
@@ -276,7 +277,7 @@ async function openSites(readings: Map<string, Reading[]>): Promise<Sight[]> {
         worth: Math.min(1, Math.log10(visitors + 1) / 4),
         ref: project.id,
         remedy:
-          'Put a proxy in front of it that filters and limits requests, for example with the nameservers of Cloudflare.'
+          'Set a rate limit in the firewall of the host, or put a proxy in front of the site, for example with the nameservers of Cloudflare.'
       });
     }
   }

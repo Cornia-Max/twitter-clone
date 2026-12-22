@@ -1,11 +1,12 @@
 import { brainAvailable, BrainError } from '@/brain';
 import { clamp } from '@/kernel/rng';
 import { actors, getActor } from '@/world/actors';
-import { castPeople, wasOnceNearby } from '@/world/casting';
+import { castPeople, countryOf, wasOnceNearby } from '@/world/casting';
+import { AMERICA, isAmerican } from '@/world/names';
 import { crowd, persona, personaId } from '@/world/personas';
 import { accounts, isSilenced, worldSeed } from './state';
 import { topicOf, topicScores } from './topics';
-import type { Actor } from '@/contracts/actors';
+import type { Actor, Traits } from '@/contracts/actors';
 import type { Id } from '@/contracts/common';
 import type { Rng } from '@/kernel/rng';
 import type { Topic } from './types';
@@ -61,7 +62,7 @@ function regulars(): NonNullable<typeof cast> {
  */
 function mixOnce(): void {
   const { lives, mixed } = crowd.get();
-  if (mixed) return;
+  if (mixed) return evenOnce();
   const near = seedsOf(worldSeed())
     .filter(wasOnceNearby)
     .map(personaId)
@@ -71,6 +72,22 @@ function mixOnce(): void {
     for (const id of near) if (!met.includes(id)) delete s.lives[id];
     s.nearby = met;
     s.mixed = true;
+  });
+  evenOnce();
+}
+
+/** The same for those in whose place an American would stand today: too few of the others were. */
+function evenOnce(): void {
+  const { lives, evened } = crowd.get();
+  if (evened) return;
+  const others = seedsOf(worldSeed())
+    .filter((seed) => countryOf(seed) === AMERICA)
+    .map(personaId)
+    .filter((id) => lives[id] && lives[id].country === undefined && !isAmerican(lives[id].city))
+    .filter((id) => !accounts.get().byId[id] && !getActor(id));
+  crowd.set((s) => {
+    for (const id of others) delete s.lives[id];
+    s.evened = true;
   });
 }
 
@@ -123,6 +140,14 @@ const mayAct = (actor: Actor): boolean => {
 
 export const allPeople = (): Actor[] => regulars().people;
 
+/** What part of those who turn up is American, as far as this world has them. */
+const AMERICANS = 0.55;
+
+const american = ({ id, location = '' }: Actor): boolean => {
+  const country = crowd.get().lives[id]?.country;
+  return country === undefined ? isAmerican(location) : country === AMERICA;
+};
+
 /**
  * Who would come across something like this: people into the subject, people who know the player, and always a few who
  * just happened to scroll by.
@@ -162,17 +187,23 @@ export function pickCast(options: {
         topics.get(p.id) ?? (Object.keys(topicScores(`${p.occupation} ${p.interests.join(' ')}`)) as Topic[]);
       const overlap = theirs.reduce((sum, t) => sum + Math.min(2, subject[t] ?? 0), 0);
       const main = first && theirs.includes(first) ? 1.5 : 0;
-      const familiar = options.preferFamiliar ? clamp(p.relation.familiarity / 15, 0, 3) : 0;
-      const room = nearby.has(p.id) && familiar < 1 ? -3 : 0;
+      const familiar = options.preferFamiliar ? clamp(p.relation.familiarity / 30, 0, 1.2) : 0;
+      const room = nearby.has(p.id) && p.relation.familiarity < 15 ? -3 : 0;
       return { p, score: overlap + main + familiar + room + p.traits.activity + random.next() * 2.2 };
     })
     .sort((a, b) => b.score - a.score)
     .map(({ p }) => p);
 
   const wanted = Math.max(0, count - included.length);
-  const informed = ranked.slice(0, Math.ceil(wanted * 0.75));
-  const passers = random.sample(ranked.slice(informed.length), wanted - informed.length);
-  return [...included, ...informed, ...passers];
+  const draw = (from: Actor[], many: number): Actor[] => {
+    const informed = from.slice(0, Math.ceil(many * 0.75));
+    return [...informed, ...random.sample(from.slice(informed.length), many - informed.length)];
+  };
+  const [own, others] = [ranked.filter(american), ranked.filter((p) => !american(p))];
+  const half = Math.round(wanted * clamp(AMERICANS + (random.next() - 0.5) * 0.2, 0, 1));
+  const many = Math.min(own.length, Math.max(half, wanted - others.length));
+  const drawn = new Set([...draw(own, many), ...draw(others, wanted - many)]);
+  return [...included, ...ranked.filter((p) => drawn.has(p))];
 }
 
 const mood = (sentiment: number): string =>
@@ -186,6 +217,17 @@ const mood = (sentiment: number): string =>
           ? 'likes the player'
           : 'big fan of the player';
 
+/** What of their character shows in what they type. */
+function temperOf({ temper, humor, skepticism, warmth }: Traits): string {
+  const loud = [
+    temper > 0.65 && 'quick to anger',
+    humor > 0.7 && 'jokes about everything',
+    skepticism > 0.7 && 'believes nothing',
+    warmth > 0.75 ? 'kind' : warmth < 0.25 && 'cold'
+  ].filter(Boolean);
+  return loud.length ? `; ${loud.slice(0, 2).join(', ')}` : '';
+}
+
 /** One line per person: enough for Claude to write like them, short enough to list twenty. */
 export function castLine(actor: Actor, handle = actor.handles.x ?? actor.name): string {
   const { relation } = actor;
@@ -194,10 +236,17 @@ export function castLine(actor: Actor, handle = actor.handles.x ?? actor.name): 
     account?.asRead === undefined ? '' : `, ${account.followers.toLocaleString('en-US')} followers`;
   const about = actor.real
     ? `REAL ${actor.kind === 'org' ? 'organisation' : 'public figure'}, ${actor.name}${followers}; ${(actor.bio ?? '').replace(/\s+/g, ' ').slice(0, 120)}`
-    : `${[actor.occupation, actor.age, actor.location].filter(Boolean).join(', ')}; into ${actor.interests.join(', ')}`;
+    : `${[actor.occupation, actor.age, actor.location].filter(Boolean).join(', ')}${actor.interests.length ? `; into ${actor.interests.join(', ')}` : ''}${temperOf(actor.traits)}`;
   const history =
     relation.familiarity > 2
-      ? `; ${mood(relation.sentiment)}${relation.notes.length ? `, remembers: ${relation.notes.at(-1)?.text}` : ''}`
+      ? `; ${mood(relation.sentiment)}${
+          relation.notes.length
+            ? `, remembers: ${relation.notes
+                .slice(-2)
+                .map(({ text }) => text)
+                .join('; ')}`
+            : ''
+        }`
       : '';
   return `@${handle}: ${about}; writes: ${actor.voice}${history}`;
 }

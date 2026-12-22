@@ -1,4 +1,5 @@
 import { createSlice } from '@/kernel/slice';
+import { belongsToPlayer } from '@/world/lookup';
 import type { Id, Ms } from '@/contracts/common';
 import type { Kit, Look, SiteInfo } from './kit';
 
@@ -130,6 +131,9 @@ export interface Chat {
 export const v0 = createSlice('v0', () => ({
   chats: {} as Record<Id, Chat>
 }));
+
+// What they are building is nobody's business out there: the names never become part of a search.
+belongsToPlayer('v0', () => Object.values(v0.get().chats).map(({ title }) => title));
 
 /** What is being written right now. Gone with the page. */
 export const live = createSlice(

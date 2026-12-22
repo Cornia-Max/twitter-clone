@@ -4,25 +4,34 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { clamp, hash, rng } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
-import { tryService } from '@/kernel/services';
 import { checkFiles, readFiles } from '@/world/papers';
 import { applyDecided } from '@/world/account-desk/start';
 import { restrictAccount } from '@/world/accounts';
 import { actorCard, converse, getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
+import { agreementsWith } from '@/world/agreements';
 import { mail, mailHandlerFor } from '@/world/comms';
 import { askDesk, carryOut, deskFor } from '@/world/desks';
-import { noticeWallets, openPayRoom } from '@/world/pay';
+import { tryService } from '@/kernel/services';
+import { localTime, orgOf } from '@/world/orgs';
+import { usd } from '@/world/money';
+import { gaveBefore, noticeWallets, openPayRoom, pay } from '@/world/pay';
 import { getPlayer, playerName } from '@/world/player';
-import { nameOf, sameMailbox, showAddress, departmentOf, domainOf } from './addresses';
+import { inventedSite } from '@/world/sites';
+import { departmentOf, domainOf, nameOf, sameMailbox, showAddress } from './addresses';
 import { change } from './actions';
 import { bounceMail, DAEMON } from './bounce';
 import { getMail } from './compose';
+import { followLinks } from './links';
 import { quoteText, replySubject, splitText } from './quote';
+import { describeReader, meetReader, readerAt, senderOf, zoneOfActor } from './readers';
 import { accountAt, isAutomatic, receive } from './receive';
-import { addressesOf, gmail, googleAccounts, prefsOf } from './state';
+import { reportedBy } from './reports';
+import { addressesOf, APPEALS, gmail, googleAccounts, prefsOf } from './state';
 import { whoIsAt } from './who';
+import { whoIsThere } from '@/world/newcomer';
 import type { DeskAction } from '@/world/desks';
+import type { Agreement } from '@/contracts/agreements';
 import type { Actor, TranscriptLine } from '@/contracts/actors';
 import type { Email, EmailAddress } from '@/contracts/comms';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -228,79 +237,122 @@ async function transcriptFor(item: Email, address: string, actorId?: Id): Promis
   );
 }
 
-function situationFor(item: Email, address: string, actor?: Actor): string {
+/** What is really there, whatever the mails say: nobody finds a sample that was never attached or a paper nobody sent. */
+function onTheirDesk(threadId: Id, actorId: Id): string {
+  const sent = mail.get().items.filter((m) => m.threadId === threadId && isSent(m));
+  const files = sent.reduce((n, { attachments }) => n + (attachments?.length ?? 0), 0);
+  const links = sent.filter(({ text }) => /https?:\/\/|www\./i.test(splitText(text).body)).length;
+  const day = (at: Ms): string => new Date(at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+  const papers = agreementsWith(actorId)
+    .filter(({ handshake }) => !handshake)
+    .slice(-6)
+    .map(
+      ({ title, status, sentBy, offeredAt, signedAt }) =>
+        `"${title}", sent by ${sentBy === 'player' ? 'the player' : 'them'} on ${day(offeredAt)}, ${status === 'offered' ? 'not signed yet' : signedAt ? `signed by the player on ${day(signedAt)}` : status}`
+    );
+  if (pendingTasks('deals.draft').some(({ payload }) => payload.actorId === actorId && !payload.previousId))
+    papers.push('one that is being drawn up on their side and goes out by itself');
+  return `What has really arrived from the player in this thread: ${files ? `${files} attached file${files === 1 ? '' : 's'}` : 'no file'}, ${links ? 'a link' : 'no link'}. On DocuSign between the two: ${papers.join('; ') || 'nothing, neither side has sent a paper to sign'}. Where a mail says more than that was sent or signed, they look for it and do not find it.`;
+}
+
+const ordinal = (n: number): string => (n === 3 ? 'third' : `${n}th`);
+
+/** Famous enough that the news and an encyclopedia know them. */
+const PUBLIC = 50_000;
+
+async function situationFor(item: Email, address: string, sender: string, actor?: Actor): Promise<string> {
   const others = recipientsOf(item).filter(({ email }) => !sameMailbox(email, address));
-  const department = departmentOf(address);
+  const org = actor?.kind === 'org' || actor?.kind === 'service';
   const copied = !item.to.some(({ email }) => sameMailbox(email, address));
-  const unanswered = mail
-    .get()
-    .items.filter(
-      (m) =>
-        isSent(m) &&
-        clock.now() - m.at < 21 * DAY &&
-        recipientsOf(m).some(({ email }) => sameMailbox(email, address))
-    ).length;
-  const answered = mail
-    .get()
-    .items.some((m) => m.provenance !== 'player' && sameMailbox(m.from.email, address));
+  const zone = zoneOfActor(actor);
+  const now = clock.now();
+  const history = mail.get().items.filter((m) => now - m.at < 21 * DAY);
+  const got = pay.get().got[actor?.id ?? '']?.cents ?? 0;
+  const sent = history.filter(
+    (m) => isSent(m) && recipientsOf(m).some(({ email }) => sameMailbox(email, address))
+  ).length;
+  const answered = history.some((m) => m.provenance !== 'player' && sameMailbox(m.from.email, address));
+  const theirs = history.filter(
+    (m) => m.threadId === item.threadId && m.provenance !== 'player' && sameMailbox(m.from.email, address)
+  );
+  const [facts, links] = await Promise.all([
+    actor?.real && org && (orgOf(actor) || actor.reach >= PUBLIC)
+      ? tryService('agency')?.dossier(actor.id)
+      : inventedSite(domainOf(address))?.facts.join('\n'),
+    followLinks(splitText(item.text).body)
+  ]);
   return [
     `The player wrote an email to ${address} from ${showAddress(item.from)}.`,
-    actor?.kind === 'org' &&
-      (department
-        ? `That mailbox is ${department.is}.`
-        : `That looks like the personal address of someone who works there. Nobody answers as a named real person: the office answers for the organisation when the mail is serious, otherwise nothing comes back.`),
-    actor?.kind === 'org' && actor.bio && `What is known about ${actor.name}: ${actor.bio}`,
-    actor?.kind === 'persona' &&
-      actor.relation.familiarity < 3 &&
-      'They are a private person and have no idea who this is. Most people delete such mail unread or suspect spam; a few answer briefly when it concerns them, is funny, or went to the wrong person.',
+    describeReader(address) && `Who opens it: ${describeReader(address)}`,
+    `The From line of an answer reads "${sender}".`,
+    zone && `It is ${localTime(zone, now).text} where they are.`,
+    actor?.real &&
+      org &&
+      (departmentOf(address) || (readerAt(address) && !readerAt(address)!.staff)
+        ? 'Staff sign with a first name, the team or nothing, never with the full name of a person.'
+        : 'That looks like the address of one real person who works there. Nobody answers as a named real person: the office answers for the organisation when the mail is serious, otherwise nothing comes back.'),
+    facts && `What they know about their own organisation today:\n${facts}`,
     copied && 'They are only in copy and need not answer.',
     others.length > 0 &&
       `It also went to: ${others.slice(0, 8).map(showAddress).join(', ')}${others.length > 8 ? ` and ${others.length - 8} more` : ''}.`,
-    unanswered > 2 &&
+    sent > 1 &&
       !answered &&
-      `This is mail number ${unanswered} from the player in three weeks and none was answered.`,
-    'If they answer: one message, a complete email body in plain text with the greeting and sign-off this sender would use, no subject line, no quoted text, no placeholders in brackets.'
+      `This is mail number ${sent} from the player in three weeks and none was answered.`,
+    theirs.length > 0 &&
+      'The whole thread is open in front of them: who sells and who pays, what was asked, and what the player has answered since.',
+    theirs.length > 1 &&
+      `They sit down to this matter for the ${ordinal(theirs.length + 1)} time since ${new Date(Math.min(...theirs.map(({ at }) => at))).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}, ${got ? `and the player has paid them ${usd(got)}` : 'so far for nothing'}. What they said they would do once they have what they asked for stands in their mails above, and the player holds them to it.`,
+    actor && onTheirDesk(item.threadId, actor.id),
+    links && `If they follow the links:\n${links}`,
+    'messages holds one email or none: the plain text exactly as this person would type it at this moment of their day, on the phone or the machine they have in front of them, greeting and sign-off as they do it. No subject line, no quoted text, no placeholders.'
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-/** Institutions answer during the day, Monday to Friday, wherever the player lives. */
-export function officeHours(at: Ms, seed: string): Ms {
-  const timeZone = getPlayer()?.home.timezone;
+const CHRISTMAS = /^(America|Atlantic|Australia|Europe(?!\/(Istanbul|Moscow))|Pacific|UTC|Etc)/;
+/** New Year is a day off everywhere, Christmas in these parts of the world. */
+function isDayOff(zone: string, at: Ms): boolean {
+  const date = new Date(at).toLocaleDateString('en-US', { timeZone: zone, month: 'numeric', day: 'numeric' });
+  return date === '1/1' || (date === '12/25' && CHRISTMAS.test(zone));
+}
+
+/** Institutions answer during the day, Monday to Friday, wherever they are; people when they are awake. */
+export function officeHours(
+  at: Ms,
+  seed: string,
+  zone = getPlayer()?.home.timezone ?? 'UTC',
+  kind: 'office' | 'person' = 'office'
+): Ms {
   const r = rng(`office:${seed}`);
+  const [opens, closes] = kind === 'office' ? [8.5, 18] : [7, 23.5];
   let result = at;
   for (let i = 0; i < 6; i++) {
-    const parts = Object.fromEntries(
-      new Intl.DateTimeFormat('en-US', {
-        timeZone,
-        weekday: 'short',
-        hour: 'numeric',
-        minute: 'numeric',
-        hourCycle: 'h23'
-      })
-        .formatToParts(result)
-        .map(({ type, value }) => [type, value])
-    );
-    const hour = Number(parts.hour) + Number(parts.minute) / 60;
-    const weekend = parts.weekday === 'Sat' || parts.weekday === 'Sun';
-    if (!weekend && hour >= 8.5 && hour < 18) return result;
-    const opens = 8.5 + r.next() * 3;
-    result += (hour < 8.5 && !weekend ? opens - hour : 24 - hour + opens) * HOUR;
+    const { hour, weekday } = localTime(zone, result);
+    const closed = kind === 'office' && (weekday === 0 || weekday === 6 || isDayOff(zone, result));
+    if (!closed && hour >= opens && hour < closes) return result;
+    const next = opens + r.next() * 3;
+    result += (hour < opens && !closed ? next - hour : 24 - hour + next) * HOUR;
   }
   return result;
 }
 
-const senderName = (actor: Actor | undefined, address: string, org?: string): string => {
-  if (actor?.kind !== 'org' && !org) return actor?.name ?? address;
-  const label = departmentOf(address)?.label;
-  return [org ?? actor?.name, label].filter(Boolean).join(' ');
-};
+/** When an answer goes out that somebody wants to give after `delayMs`: offices close, people sleep. */
+function leavesAt(
+  { id }: Email,
+  address: string,
+  actor: Actor | undefined,
+  delayMs: Ms,
+  office: boolean
+): Ms {
+  const wanted = clock.now() + delayMs;
+  return delayMs > 45 * MINUTE
+    ? officeHours(wanted, `${id}${address}`, zoneOfActor(actor), office ? 'office' : 'person')
+    : wanted;
+}
 
 function planReply(input: {
   item: Email;
-  /** When it was read, which is in the past after an absence. */
-  readAt: Ms;
   address: string;
   actorId?: Id;
   name: string;
@@ -317,9 +369,8 @@ function planReply(input: {
     .trim();
   if (!text) return;
   const now = clock.now();
-  const wanted =
-    now + Math.max(input.delayMs, input.later ? 3 * HOUR : institution ? 4 * MINUTE : 40 * SECOND);
-  let at = institution && wanted - now > 45 * MINUTE ? officeHours(wanted, `${item.id}${address}`) : wanted;
+  const wait = Math.max(input.delayMs, input.later ? 3 * HOUR : institution ? 4 * MINUTE : 40 * SECOND);
+  let at = leavesAt(item, address, getActor(actorId ?? ''), wait, institution);
   // Writing again before they answered does not push the answer further away.
   const pending = pendingTasks('gmail.reply').find(({ key }) => key === replyKey(item.threadId, address));
   if (pending) at = Math.min(at, Math.max(pending.at, now + 2 * MINUTE));
@@ -352,11 +403,14 @@ const pestering = (item: Email, address: string): boolean => {
   );
 };
 
-/** What happened to money that was talked about by mail: they may write again, in the same conversation. */
-openPayRoom('email', ({ actorId, ref, happened }) => {
-  const thread = mail.get().items.filter((m) => m.threadId === ref);
-  const theirs = thread.findLast((m) => m.actorId === actorId)?.from.email;
-  const last = thread.findLast(isSent) ?? thread.at(-1);
+/** Something happened that was talked about by mail: they may write again, in the same conversation. */
+function goOn({ actorId, ref, happened }: { actorId: Id; ref: Id; happened: string }): void {
+  const thread = mail
+    .get()
+    .items.filter((m) => m.threadId === ref)
+    .sort((a, b) => b.at - a.at);
+  const theirs = thread.find((m) => m.actorId === actorId && !isSent(m))?.from.email;
+  const last = thread.find(isSent) ?? thread[0];
   const address = theirs ?? last?.to[0]?.email;
   if (!last || !address) return;
   const key = `read:${ref}:${address.toLowerCase()}`;
@@ -367,20 +421,50 @@ openPayRoom('email', ({ actorId, ref, happened }) => {
     { mailId: last.id, address, actorId, happened: [before, happened].filter(Boolean).join('\n') },
     { in: 5 * SECOND, key }
   );
-});
+}
+openPayRoom('email', goOn);
 
-onTask('gmail.read', async ({ mailId, address, actorId, happened }, task) => {
+/** A contract that was settled by mail comes back signed to whoever wrote there. */
+function signedBack({ title, counterpartyId, obligations }: Agreement): void {
+  const thread = mail
+    .get()
+    .items.filter((m) => m.actorId === counterpartyId && m.provenance !== 'system' && !isSent(m))
+    .reduce<Email | undefined>((latest, m) => (latest && latest.at > m.at ? latest : m), undefined);
+  if (!thread || clock.now() - thread.at > 21 * DAY) return;
+  const due = obligations.find(
+    ({ by, check, text }) => by === 'player' && (check?.kind === 'payment' || /\bpay/i.test(text))
+  );
+  goOn({
+    actorId: counterpartyId,
+    ref: thread.threadId,
+    happened: [
+      `The player has just signed "${title}" on DocuSign.`,
+      due && `Under it they owe: ${due.text}.`,
+      due && !gaveBefore(counterpartyId) && 'Nobody has told them yet where that money has to go.'
+    ]
+      .filter(Boolean)
+      .join(' ')
+  });
+}
+
+onTask('gmail.read', async ({ mailId, address, actorId, happened }) => {
   const item = getMail(mailId);
   if (!item || (!happened && (clock.now() - item.at > GIVE_UP || pestering(item, address)))) return;
   if (!brainAvailable('react')) return { retryIn: MINUTE };
   const desk = actorId ? undefined : deskFor(address);
-  const actor = actorId ? getActor(actorId) : undefined;
-  if (!desk && !actor) return;
-  acknowledge(item, address, desk?.org ?? actor!.name, actor);
+  if (!desk && !getActor(actorId ?? '')) return;
+  // Somebody nobody has met yet is who the mail is plainly meant for, so that is settled with the first answer.
+  const transcript = await transcriptFor(item, address, actorId);
+  const unmet = desk ? null : whoIsThere(getActor(actorId!), transcript);
   try {
-    const transcript = await transcriptFor(item, address, actorId);
+    if (!desk && !unmet) {
+      await meetReader(getActor(actorId!)!, address);
+      if (readerAt(address)?.nobody) return bounce(item, address, 'no_mx', clock.now());
+    }
+    const actor = actorId ? getActor(actorId) : undefined;
+    acknowledge(item, address, desk?.org ?? actor!.name, actor);
     const situation = [
-      situationFor(item, address, actor),
+      await situationFor(item, address, senderOf(actor, address, desk?.org), actor),
       item.attachments?.length && (await checkFiles(item.attachments)),
       happened
     ]
@@ -388,12 +472,12 @@ onTask('gmail.read', async ({ mailId, address, actorId, happened }, task) => {
       .join('\n');
     if (desk) {
       const answer = await askDesk(desk, { channel: 'email', transcript, situation });
+      reportedBy(item, address, answer);
       planReply({
         item,
-        readAt: task.at,
         address,
         actorId: answer.actorId,
-        name: senderName(getActor(answer.actorId), address, desk.org),
+        name: senderOf(getActor(answer.actorId), address, desk.org),
         messages: answer.messages,
         delayMs: answer.delayMs,
         later: answer.decision === 'later',
@@ -402,25 +486,33 @@ onTask('gmail.read', async ({ mailId, address, actorId, happened }, task) => {
       });
       return;
     }
-    const theirJob = actor!.kind === 'org' && !!departmentOf(address);
+    const person = actor!.kind === 'persona';
+    const theirJob = !person && !!departmentOf(address);
     const answer = await converse({
       actorId: actor!.id,
       channel: 'email',
       transcript,
-      situation,
+      situation: [situation, unmet?.situation].filter(Boolean).join('\n'),
       theirJob,
-      place: { app: 'email', ref: item.threadId }
+      weigh: true,
+      abilities: unmet?.abilities,
+      place: { app: 'email', ref: item.threadId },
+      leaves: (delayMs) => leavesAt(item, address, actor, delayMs, !person) - clock.now()
+    }).catch((error: unknown) => {
+      unmet?.settle();
+      throw error;
     });
+    unmet?.settle(answer.actions);
+    reportedBy(item, address, answer);
     planReply({
       item,
-      readAt: task.at,
       address,
       actorId: actor!.id,
-      name: senderName(actor, address),
+      name: senderOf(getActor(actor!.id), address),
       messages: answer.messages,
       delayMs: answer.delayMs,
       later: answer.decision === 'later',
-      institution: actor!.kind === 'org'
+      institution: !person
     });
   } catch (error) {
     if (error instanceof BrainError) return error.problem === 'refused' ? undefined : { retryIn: MINUTE };
@@ -434,7 +526,7 @@ const CROWD = `The player sent the same email to several strangers or organisati
 Mass mail is deleted, filtered or ignored nearly every time. Only list the readers who answer: typically none, sometimes one or two when it plainly concerns them, offers them something concrete, or annoys them enough to say so.
 text is a complete email body in plain text in that reader's own voice, no subject line, no quoted text. delayMinutes is how long it takes them. sentimentDelta is how the mail changed their view of the player.`;
 
-onTask('gmail.readMany', async ({ mailId, readers }, task) => {
+onTask('gmail.readMany', async ({ mailId, readers }) => {
   const item = getMail(mailId);
   if (!item || clock.now() - item.at > GIVE_UP) return;
   if (!brainAvailable('react')) return { retryIn: 2 * MINUTE };
@@ -480,10 +572,9 @@ onTask('gmail.readMany', async ({ mailId, readers }, task) => {
       );
       planReply({
         item,
-        readAt: task.at,
         address: target.address,
         actorId: target.actor.id,
-        name: senderName(target.actor, target.address),
+        name: senderOf(target.actor, target.address),
         messages: [text],
         delayMs: clamp(delayMinutes, 5, 4320) * MINUTE,
         later: false,
@@ -537,13 +628,13 @@ function acknowledge(item: Email, address: string, org: string, actor?: Actor): 
     security: `Thanks for your report. It has been logged as ${ticket}. This is an automated reply; a member of the ${org} security team will follow up if we need more information or once the issue has been assessed.`
   }[department.id];
   if (!lines) return;
-  const body = `Hi ${first},\n\n${lines}\n\n${senderName(actor, address, org)}`;
+  const body = `Hi ${first},\n\n${lines}\n\n${senderOf(actor, address, org)}`;
   schedule(
     'gmail.reply',
     {
       threadId: item.threadId,
       inReplyTo: item.id,
-      from: { name: senderName(actor, address, org), email: address },
+      from: { name: senderOf(actor, address, org), email: address },
       text: body,
       actorId: actor?.id,
       actions: []
@@ -609,9 +700,10 @@ function policeSending(item: Email): void {
     contact: APPEALS
   });
 }
-export const APPEALS = 'account-appeals@google.com';
-
 export const startCorrespondence = (): Unsubscribe[] => [
   bus.on('mail.sent', onSent),
-  bus.on('mail.received', answerAutomatically)
+  bus.on('mail.received', answerAutomatically),
+  bus.on('agreement.changed', ({ agreement, event }) => {
+    if (event === 'signed' && !agreement.handshake) signedBack(agreement);
+  })
 ];

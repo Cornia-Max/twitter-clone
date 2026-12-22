@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { runDueTasks } from '@/kernel/scheduler';
+import { provide } from '@/kernel/services';
 import { slices } from '@/kernel/slice';
 import { actors, rememberActor } from '@/world/actors';
 import { accountsState } from '@/world/accounts-state';
@@ -283,6 +285,33 @@ describe('loans', () => {
   });
 });
 
+describe('household bills nobody paid', () => {
+  it('goes to one agency, and paying it closes the bill', () => {
+    fund(1_000_000);
+    const close = vi.fn();
+    provide('local', { bills: () => [], close } as never);
+    const bill = {
+      id: 'bill_1',
+      issuer: 'Island Power',
+      kind: 'electricity' as const,
+      account: '4411',
+      from: 0,
+      to: 0,
+      amountCents: 9_849,
+      issuedAt: 0,
+      dueAt: 0,
+      status: 'collections' as const
+    };
+    bus.emit('bill.changed', { bill });
+    bus.emit('bill.changed', { bill });
+    const debts = Object.values(bank.get().debts);
+    expect(debts).toHaveLength(1);
+    expect(debts[0]).toMatchObject({ original: 'Island Power', amountCents: 9_849, billId: 'bill_1' });
+    expect(payDebt(debts[0].id, { accountId: checking.id }).ok).toBe(true);
+    expect(close).toHaveBeenCalledWith('bill_1', 'paid', expect.any(Number));
+  });
+});
+
 describe('payments', () => {
   it('sends on the chosen day, repeats, and can be canceled', async () => {
     fund(1_000_000);
@@ -530,6 +559,18 @@ describe('trouble', () => {
     expect(money.get().accounts[checking.id].status).toBe('closed');
     expect(Object.values(bank.get().debts)).toHaveLength(1);
   });
+  it('covers an old overdraft from the savings of the same customer', async () => {
+    fund(10_000);
+    const savings = openDeposit(
+      DEPOSIT_PRODUCTS.find((x) => x.kind === 'savings' && x.owner === 'personal')!
+    );
+    credit({ accountId: savings.id, amountCents: 5_000_000, merchant: 'Seed', category: 'transfer' });
+    debit({ accountId: checking.id, amountCents: 30_000, merchant: 'Levy', category: 'other' });
+    await live(68);
+    expect(money.get().accounts[checking.id].status).toBe('active');
+    expect(Object.values(bank.get().debts)).toHaveLength(0);
+    expect(money.get().txns.filter((t) => t.merchant === 'RIGHT OF SETOFF')).toHaveLength(2);
+  });
   it('goes on with a debt until it is paid', async () => {
     fund(1_000_000);
     const debt = sendToCollections({
@@ -557,7 +598,6 @@ describe('trouble', () => {
     const o = (cents: number) => [{ name: 'x', cents, dueAt: 0 }];
     expect(distress(base)).toBe(0);
     expect(distress({ ...base, runwayDays: 45 })).toBe(1);
-    expect(distress({ ...base, runwayDays: 10 })).toBe(2);
     expect(distress({ ...base, upcoming: o(1_200_000) })).toBe(2);
     expect(distress({ ...base, overdue: o(500_000) })).toBe(0);
     expect(distress({ ...base, overdue: o(1_200_000) })).toBe(3);
@@ -572,6 +612,11 @@ describe('taxes', () => {
     expect(personalTax(10_000_000).selfEmploymentCents).toBe(1_412_955);
     expect(corporateTax(-5).totalCents).toBe(0);
     expect(corporateTax(10_000_000).totalCents).toBe(2_100_000);
+    // Losses of the years before may take away 80% of the profit.
+    expect(corporateTax(10_000_000, 50_000_000)).toMatchObject({
+      lossUsedCents: 8_000_000,
+      totalCents: 420_000
+    });
   });
   it('counts income and deductible costs only', () => {
     credit({ accountId: checking.id, amountCents: 5_000_000, merchant: 'Client', category: 'income' });

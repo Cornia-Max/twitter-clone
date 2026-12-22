@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { clock, DAY, HOUR } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { toast } from '@/os/api';
 import { currentCompany } from '@/world/company';
 import { reject, sendTakeHome } from '../../../engine/candidates';
@@ -12,6 +13,7 @@ import { usd } from '../../../engine/words';
 import { addDays, dayAt, dayKey, momentOf, parseDay, workdayFrom } from '../../../engine/worktime';
 import { useWayOut } from '.';
 import { Area, Button, Field, Select, Sheet, Small, useWho } from '../kit';
+import type { Place } from '@/contracts/outside';
 import type { Candidate, Job } from '../../../engine/types';
 
 interface Props {
@@ -36,9 +38,11 @@ function InterviewForm({ candidate: c, onClose }: Props): React.JSX.Element {
   const [hour, setHour] = useState('10:00');
   const [minutes, setMinutes] = useState(30);
   const [note, setNote] = useState(
-    `Hi ${first(name)}, thank you for applying. I would like to get to know you in a short video call.`
+    `Hi ${first(name)}, thank you for applying. I would like to get to know you in a short conversation.`
   );
   const [error, setError] = useState('');
+  const [inPerson, setInPerson] = useState(false);
+  const [place, setPlace] = useState<Place>();
   const submit = (): void => {
     let when = at;
     if (when === 'other') {
@@ -48,7 +52,8 @@ function InterviewForm({ candidate: c, onClose }: Props): React.JSX.Element {
     }
     if (when < clock.now() + HOUR / 4) return setError('Choose a time that is still to come.');
     if (when > clock.now() + 60 * DAY) return setError('That is too far away.');
-    proposeInterview(c.id, when, minutes, note);
+    if (inPerson && !place) return setError('Choose where you want to meet.');
+    proposeInterview(c.id, when, minutes, note, inPerson ? place : undefined);
     toast(`${first(name)} was invited. You’ll see the answer in your messages.`);
     onClose();
   };
@@ -88,6 +93,17 @@ function InterviewForm({ candidate: c, onClose }: Props): React.JSX.Element {
           </option>
         ))}
       </Select>
+      {tryService('outside') && (
+        <Select
+          label='Where'
+          value={inPerson ? 'person' : 'video'}
+          onChange={({ target }) => setInPerson(target.value === 'person')}
+        >
+          <option value='video'>Video call (Google Meet)</option>
+          <option value='person'>In person</option>
+        </Select>
+      )}
+      {inPerson && <PlaceField value={place} onChange={setPlace} />}
       <Area
         label='Message'
         rows={4}
@@ -95,7 +111,10 @@ function InterviewForm({ candidate: c, onClose }: Props): React.JSX.Element {
         value={note}
         onChange={({ target }) => setNote(target.value)}
       />
-      <Small>A Google Meet room is created. Once {first(name)} accepts, it goes into your calendar.</Small>
+      <Small>
+        {inPerson ? '' : 'A Google Meet room is created. '}Once {first(name)} accepts, it goes into your
+        calendar.
+      </Small>
       {error && (
         <p role='alert' className='text-[14px] text-(--li-red)'>
           {error}
@@ -105,6 +124,68 @@ function InterviewForm({ candidate: c, onClose }: Props): React.JSX.Element {
         <Button onClick={submit}>Send invitation</Button>
       </div>
     </div>
+  );
+}
+
+/** Real places nearby: a quiet café to begin with, or whatever is typed. */
+function PlaceField({
+  value,
+  onChange
+}: {
+  value?: Place;
+  onChange: (place: Place) => void;
+}): React.JSX.Element {
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState<Place[] | null>(null);
+  useEffect(() => {
+    const outside = tryService('outside');
+    if (!outside) return;
+    let gone = false;
+    const wish = query.trim();
+    const timer = setTimeout(
+      () => {
+        void (wish.length > 2 ? outside.search(wish) : outside.nearest('cafe').then((cafe) => [cafe]))
+          .catch(() => [])
+          .then((places) => {
+            if (gone) return;
+            const home = wish ? undefined : outside.home?.();
+            setFound([...places.slice(0, 4), ...(home ? [home] : [])]);
+          });
+      },
+      wish ? 500 : 0
+    );
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [query]);
+  return (
+    <fieldset>
+      <Field
+        label='Place'
+        placeholder='Search for a place or an address'
+        value={query}
+        onChange={({ target }) => setQuery(target.value)}
+      />
+      {found?.map((p) => (
+        <label key={p.id} className='flex items-center gap-2 py-1.5 text-[14px] leading-5'>
+          <input
+            type='radio'
+            name='place'
+            className='size-4 shrink-0 accent-[#057642]'
+            checked={value?.id === p.id}
+            onChange={() => onChange(p)}
+          />
+          <span className='min-w-0'>
+            <span className='block truncate'>{p.name}</span>
+            <span className='block truncate text-[12px] text-(--li-soft)'>
+              {p.address ?? p.category ?? p.city}
+            </span>
+          </span>
+        </label>
+      ))}
+      {found?.length === 0 && <Small>No place found for this.</Small>}
+    </fieldset>
   );
 }
 
@@ -176,7 +257,13 @@ function OfferForm({ candidate: c, job, onClose }: Props & { job: Job }): React.
   );
   const [equity, setEquity] = useState(String((old?.equityBps ?? 25) / 100));
   const [signing, setSigning] = useState(String((old?.signingCents ?? 0) / 100));
-  const [start, setStart] = useState(() => dayKey(workdayFrom(addDays(dayAt(clock.now()), 14))));
+  const [start, setStart] = useState(() =>
+    dayKey(
+      old && old.startsAt > clock.now() + 2 * DAY
+        ? dayAt(old.startsAt)
+        : workdayFrom(addDays(dayAt(clock.now()), 14))
+    )
+  );
   const [valid, setValid] = useState(7);
   const [note, setNote] = useState(
     `Hi ${first(name)}, we would love to have you at ${currentCompany()?.name}.`
@@ -197,7 +284,7 @@ function OfferForm({ candidate: c, job, onClose }: Props & { job: Job }): React.
           required
           inputMode='numeric'
           value={salary}
-          hint={`${first(name)} hopes for ${usd(c.asksCents)}. Usual for the job: ${usd(goingRate(job.title, job.department))}.`}
+          hint={`${first(name)} hopes for ${usd(c.asksCents)}. Usual for the job: ${usd(goingRate(job.title, job.department, job.location))}.`}
           onChange={({ target }) => setSalary(target.value)}
         />
         <Field

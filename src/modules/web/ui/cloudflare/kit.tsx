@@ -301,7 +301,9 @@ export function Modal({
             <X size={18} />
           </button>
         </header>
-        <div className='grid min-h-0 flex-1 gap-4 overflow-y-auto p-5 text-sm leading-6'>{children}</div>
+        <div className='grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto p-5 text-sm leading-6'>
+          {children}
+        </div>
         <footer className='flex justify-end gap-2 border-t border-(--line) px-5 py-4'>
           <Button onClick={onClose}>{action ? 'Cancel' : 'Close'}</Button>
           {action && (

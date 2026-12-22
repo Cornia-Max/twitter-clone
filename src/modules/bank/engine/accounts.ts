@@ -31,6 +31,17 @@ export const cardsOf = (accountId: Id, state = money.get()): PaymentCard[] =>
     .filter((card) => card.accountId === accountId)
     .sort((a, b) => a.createdAt - b.createdAt);
 
+/** Worlds from before a credit card account went by the number on its card: one card must not show two numbers. */
+export function numberCredit(): void {
+  for (const account of Object.values(money.get().accounts)) {
+    if (account.kind !== 'credit' || account.institution !== 'chase') continue;
+    const cards = cardsOf(account.id);
+    const card = cards.findLast((c) => !c.frozen) ?? cards.at(-1);
+    if (card && !cards.some(({ pan }) => pan === account.number))
+      setAccount(account.id, { number: card.pan });
+  }
+}
+
 export const txnsOf = (accountId: Id, state = money.get()): Txn[] =>
   state.txns.filter((t) => t.accountId === accountId).sort((a, b) => b.at - a.at);
 

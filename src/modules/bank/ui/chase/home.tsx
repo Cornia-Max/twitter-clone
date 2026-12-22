@@ -21,7 +21,7 @@ import { getPlayer } from '@/world/player';
 import { Menu } from '@/ui/menu';
 import { chaseAccounts, isDeposit, pendingCents } from '../../engine/accounts';
 import { amountDue, dueSoon, isCreditCard, pointsLeft } from '../../engine/credit-card';
-import { answerFraud } from '../../engine/fraud';
+import { answerFraud, openAlert } from '../../engine/fraud';
 import { snapshot } from '../../engine/insights';
 import { midDate } from '../../engine/notice';
 import { creditScore, scoreWord } from '../../engine/score';
@@ -139,7 +139,7 @@ function Notices(): React.JSX.Element | null {
   const cards = money.use((s) => s.cards);
   const accounts = useChase();
   const now = clock.now();
-  const check = fraud.find((f) => f.status === 'waiting');
+  const check = fraud.length ? openAlert(now) : undefined;
   const offer = applications.find((a) => a.status === 'offer' && (a.offer?.expiresAt ?? 0) > now);
   const question = applications.find((a) => a.status === 'question');
   const soon = accounts.filter(isCreditCard).flatMap((a) => {

@@ -58,7 +58,7 @@ export function levelsAt(b: Business, effects: readonly Effect[], t: Ms): Levels
     DAY /
     MONTH_DAYS;
   const factor = { revenue: 1, customers: 1, costs: 1 };
-  const sum = { reputation: b.reputation, mood: b.mood, spend: 0, people: 0 };
+  const sum = { reputation: b.reputation, mood: b.mood, payroll: 0, spend: 0, people: 0 };
   for (const e of effects) {
     const w = weightAt(e, t);
     const pull = PULL[e.on];
@@ -68,11 +68,13 @@ export function levelsAt(b: Business, effects: readonly Effect[], t: Ms): Levels
       factor[e.on] *= Math.max(0.01, 1 + e.by * w);
     else if (e.on !== 'growth') sum[e.on] += e.by * w;
   }
-  const growth = Math.exp(log);
+  const growth = b.flat ? 1 : Math.exp(log);
+  if (b.flat) factor.revenue = factor.customers = 1;
   const revenue = b.revenueCents * growth * factor.customers * factor.revenue;
   const headcount = Math.max(0, b.headcount + sum.people);
   const variable = revenue * b.variable * factor.costs;
-  const payroll = b.headcount ? (b.payrollCents * headcount) / b.headcount : b.payrollCents;
+  const pay = Math.max(0, b.payrollCents + sum.payroll);
+  const payroll = b.headcount ? (pay * headcount) / b.headcount : pay;
   const other = Math.max(0, b.fixedCents * factor.costs + sum.spend);
   return {
     revenue,
@@ -80,7 +82,7 @@ export function levelsAt(b: Business, effects: readonly Effect[], t: Ms): Levels
     payroll,
     other,
     profit: revenue - variable - payroll - other,
-    customers: b.customers * growth * factor.customers,
+    customers: b.flat ? 0 : b.customers * growth * factor.customers,
     headcount,
     reputation: clamp(sum.reputation, 0, 1),
     mood: clamp(sum.mood, 0, 1)
@@ -184,11 +186,12 @@ export function rebase(
   const now = levelsAt(b, effects, t);
   const still = { revenue: 1, customers: 1, costs: 1 };
   for (const e of rest)
-    if (e.on === 'revenue' || e.on === 'customers' || e.on === 'costs')
+    if (e.on === 'costs' || (!b.flat && (e.on === 'revenue' || e.on === 'customers')))
       still[e.on] *= Math.max(0.01, 1 + e.by * weightAt(e, t));
   const total = (on: Lever): number => landed.reduce((sum, e) => sum + (e.on === on ? e.by : 0), 0);
   const costs = landed.reduce((f, e) => (e.on === 'costs' ? f * Math.max(0.01, 1 + e.by) : f), 1);
   const headcount = b.headcount + total('people');
+  const pay = Math.max(0, b.payrollCents + total('payroll'));
   // Lasting changes of growth stay effects: what they add does not settle down with the rest of the trend.
   const lasting = landed.filter(({ on }) => on === 'growth');
   return {
@@ -196,9 +199,9 @@ export function rebase(
       ...b,
       at: t,
       revenueCents: now.revenue / still.revenue / still.customers,
-      customers: now.customers / still.customers,
+      customers: b.flat ? b.customers : now.customers / still.customers,
       headcount,
-      payrollCents: b.headcount ? (b.payrollCents * headcount) / b.headcount : b.payrollCents,
+      payrollCents: b.headcount ? (pay * headcount) / b.headcount : pay,
       variable: b.variable * costs,
       fixedCents: b.fixedCents * costs + total('spend'),
       cashCents: cashAt(b, effects, ledger, t),

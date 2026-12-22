@@ -27,6 +27,7 @@ import {
   edit,
   FINANCE,
   getFirm,
+  getThread,
   hq,
   nameOf,
   runs,
@@ -50,11 +51,24 @@ const EVERY: Ms = 3 * DAY;
 
 const WEEK = `You run the inside of a company that has a new boss: what its people, its customers and its luck did since the last look. Ordinary weeks are ordinary. Nothing happens only because the boss is watching, and nothing is arranged to please or to punish them.
 effects: what really moved the business in this time, caused by something given here: news, a decision, a competitor, the season, the staff. No cause, no effect.
-people: at most four of the listed whose week was worth a line. mood is the change in points, -15 to 15. writes: a message to the boss in the company's chat when that person would really write one by themselves now; most weeks one or nobody does. does: what somebody really does about it, inside or outside, in one sentence: nearly always null.
+people: at most four of the listed whose week was worth a line. They have rent to pay and other places to go, and they keep count: what was taken from them, what was promised, how long a question of theirs has been left without an answer. With a mood over 40 a job is a job. Under 20 somebody has had enough, and that does not last long: they take the offer they have, hand in their notice, stop work together with others, or go to a lawyer, the customers or the press, each by who they are.
+writes: a message to the boss in the company's chat when that person would really write one by themselves now; most weeks one or nobody does, and nobody writes the same thing again.
+does: that act, when it is this week, in one sentence that says it is done and why. Null for who gets on with the work, grumbles, looks around or waits.
 contacts: zero to two people from outside who write to the company's X account in private: a customer with a problem, a journalist with a precise question, a student, somebody who wants to sell something, a former employee, somebody confused. Ordinary people of every kind, in their own language.
 requests: zero to three things customers or staff want from the product, as they would land on a list. Concrete, about this product, never about training a model.
 drafts: zero to two posts for the company's X account as whoever runs it would propose them now, in the voice the company has there, under 270 characters. Nothing invented as a fact: no numbers that are not given.
 incident: something that broke or went wrong, in general words; most weeks null.`;
+
+/** What somebody wrote to the boss since the boss last wrote back. */
+function unanswered(firm: Firm, actorId: Id): string {
+  const messages = getThread(`dm:${firm.id}:${actorId}`)?.messages ?? [];
+  const open = messages
+    .slice(messages.findLastIndex(({ from }) => from === 'player') + 1)
+    .filter(({ from }) => from === actorId);
+  if (!open.length) return '';
+  const words = open.slice(-3).map(({ text }) => `"${oneLine(text).slice(0, 160)}"`);
+  return `; wrote to the boss ${daysAgo(open[0].at)}${open.length > 1 ? ` and ${open.length - 1} times after that` : ''}, no answer so far: ${words.join(' ')}`;
+}
 
 export async function weekOf(firmId: Id, lane: 'react' | 'ambient', at: Ms): Promise<void> {
   const firm = getFirm(firmId);
@@ -76,7 +90,7 @@ export async function weekOf(firmId: Id, lane: 'react' | 'ambient', at: Ms): Pro
         `<staff>\n${team
           .map(
             (p, i) =>
-              `${refs[i]}: ${personLine(p)}${p.secret ? `; keeps to themselves: ${p.secret}` : ''}; mood ${Math.round(p.mood * 100)}/100; writes: ${oneLine(getActor(p.id)?.voice ?? '')}`
+              `${refs[i]}: ${personLine(p)}${unanswered(firm, p.id)}${p.secret ? `; keeps to themselves: ${p.secret}` : ''}; mood ${Math.round(p.mood * 100)}/100; writes: ${oneLine(getActor(p.id)?.voice ?? '')}`
           )
           .join('\n')}\n</staff>`,
       `<happened>\n${[...recall({ actorId: firmId, about: firm.name, limit: 10 }), ...moved].join('\n') || 'Nothing in particular.'}\n</happened>`,
@@ -94,7 +108,9 @@ export async function weekOf(firmId: Id, lane: 'react' | 'ambient', at: Ms): Pro
       people: z.array(
         z.object({
           who: z.enum((refs.length ? refs : ['nobody']) as [string, ...string[]]),
-          mood: z.number(),
+          moodChange: z
+            .number()
+            .describe('points up or down since the last look, -15 to 15, 0 for as before'),
           writes: z.string().nullable(),
           does: z.string().nullable()
         })
@@ -142,10 +158,10 @@ export async function weekOf(firmId: Id, lane: 'react' | 'ambient', at: Ms): Pro
       });
   });
   applyEffects(firmId, answer.effects, at);
-  for (const [i, { who, mood, writes, does }] of answer.people.slice(0, 4).entries()) {
+  for (const [i, { who, moodChange, writes, does }] of answer.people.slice(0, 4).entries()) {
     const person = team[refs.indexOf(who)];
     if (!person) continue;
-    shiftMood(person.id, clamp(mood, -15, 15) / 100);
+    shiftMood(person.id, clamp(moodChange, -15, 15) / 100);
     if (writes?.trim()) writeToOwner(firm, person.id, writes.trim(), at);
     if (does?.trim())
       schedule('hq.move', { actorId: person.id, firmId, what: does.trim() }, { at: at + (3 + i * 7) * HOUR });

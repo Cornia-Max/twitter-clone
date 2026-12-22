@@ -2,6 +2,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { getActor, noteAbout } from '@/world/actors';
 import { affect } from './books';
+import { bidderPowers } from './exit';
 import { leaves } from './opening';
 import { appeal } from './trust';
 import { shiftMood, titleOf, writeToOwner } from './talk';
@@ -10,9 +11,9 @@ import { accountsIn, activePeople, edit, getFirm, logged, personOf, runs, trust 
 import type { Actor } from '@/contracts/actors';
 import type { Power } from '@/world/powers';
 
-/** What people who work for the boss, and people who use what the boss's companies make, can really do. */
+/** What people around the boss's companies can really do: staff, users, and whoever wants to buy one. */
 export function insidePowers(actor: Actor): Power[] {
-  return [...staffPowers(actor), ...userPowers(actor)];
+  return [...staffPowers(actor), ...userPowers(actor), ...bidderPowers(actor)];
 }
 
 function staffPowers(actor: Actor): Power[] {
@@ -88,7 +89,8 @@ function staffPowers(actor: Actor): Power[] {
           : 'text has to start with low:, medium: or high:',
       run: ({ text = '' }, moment) => {
         const at = moment?.at ?? clock.now();
-        const [, level, what] = /^\s*(low|medium|high)\s*:\s*([\s\S]+)$/i.exec(text) ?? [];
+        const [, level, said = ''] = /^\s*(low|medium|high)\s*:\s*([\s\S]+)$/i.exec(text) ?? [];
+        const what = said.charAt(0).toUpperCase() + said.slice(1).trim();
         const severity = (level?.toLowerCase() ?? 'low') as 'low' | 'medium' | 'high';
         if (firm.incidents.some((i) => i.status === 'open' && at - i.at < DAY)) return '';
         edit(
@@ -98,7 +100,10 @@ function staffPowers(actor: Actor): Power[] {
               id: newId('inc'),
               at,
               title: titleOf(what),
-              detail: `${what}\n\nReported by ${actor.name}.`,
+              detail:
+                titleOf(what) === what.replace(/[.!]$/, '')
+                  ? `Reported by ${actor.name}.`
+                  : `${what}\n\nReported by ${actor.name}.`,
               severity,
               status: 'open'
             })

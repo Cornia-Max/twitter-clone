@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { actors, rememberActor } from './actors';
-import { castPeople } from './casting';
+import { castPeople, countryOf } from './casting';
+import { AMERICA, isAmerican } from './names';
 import { crowd, persona, personaId } from './personas';
 
 const json = vi.hoisted(() => vi.fn());
@@ -88,5 +89,39 @@ describe('castPeople', () => {
     });
     await castPeople(seeds(2));
     expect(Object.keys(crowd.get().lives)).toEqual([personaId('w:1')]);
+  });
+
+  it('draws about half from the United States and remembers where each is from', async () => {
+    const many = seeds(400).map(countryOf);
+    const share = many.filter((country) => country === AMERICA).length / many.length;
+    expect(share).toBeGreaterThan(0.42);
+    expect(share).toBeLessThan(0.62);
+    await castPeople(seeds(2));
+    expect(crowd.get().lives[personaId('w:1')].country).toBe(countryOf('w:1'));
+    expect(persona('w:1')).not.toHaveProperty('country');
+  });
+});
+
+describe('isAmerican', () => {
+  it('knows a place in the United States by its state or its name', () => {
+    for (const place of [
+      'Tulsa, OK',
+      'Duluth, Georgia',
+      'Brooklyn',
+      'the Bronx',
+      'somewhere in Texas',
+      'St. Louis'
+    ])
+      expect(isAmerican(place), place).toBe(true);
+    for (const place of [
+      '',
+      'Lagos',
+      'Birmingham',
+      'Tbilisi, Georgien',
+      'Perth, Australia',
+      'Berlin, Germany',
+      'Toronto'
+    ])
+      expect(isAmerican(place), place).toBe(false);
   });
 });

@@ -4,7 +4,8 @@ import { worldBrief } from '@/world/brief';
 import { getActor } from '@/world/actors';
 import { tryService } from '@/kernel/services';
 import { sameText } from './compare';
-import { houseOf, locate } from './houses';
+import { findPublished } from '@/world/published';
+import { houseOf } from './houses';
 import { noticeText } from './papers';
 import { takedowns } from './state';
 import type { TakedownCase } from '@/contracts/takedowns';
@@ -42,9 +43,9 @@ const Answer = z.object({
 export function comparison(item: TakedownCase): { text: string; share: number } {
   const evidence = takedowns.get().evidence.find(({ id }) => id === item.evidenceId);
   if (evidence) return { text: evidence.facts, share: evidence.share };
-  const work = item.notice?.workUrl ? locate(item.notice.workUrl) : null;
+  const work = item.notice?.workUrl ? findPublished(item.notice.workUrl) : null;
   const copy = takedowns.get().copies.find(({ url }) => url === item.material.url);
-  const original = work ?? (copy && locate(copy.of.url));
+  const original = work ?? (copy && findPublished(copy.of.url));
   const shows = original?.shows;
   if (!original || !shows)
     return {
@@ -54,7 +55,7 @@ export function comparison(item: TakedownCase): { text: string; share: number } 
       share: 0
     };
   const { share, words } = sameText(item.material.shows, shows);
-  const [first, second] = [original.at, locate(item.material.ref)?.at ?? item.openedAt];
+  const [first, second] = [original.at, findPublished(item.material.ref)?.at ?? item.openedAt];
   const by = original.byId ? (getActor(original.byId)?.name ?? 'somebody else') : 'the player';
   const media =
     original.platform === 'x' && item.platform === 'x' ? sharedMedia(original.ref, item.material.ref) : false;

@@ -789,7 +789,9 @@ function Safety({ server }: { server: Server }): React.JSX.Element {
   const saved = {
     community: server.community,
     rules: (server.rules ?? []).join('\n'),
-    words: server.blockedWords.join(', ')
+    words: server.blockedWords.join(', '),
+    verification: server.verification ?? 'low',
+    invitesPaused: !!server.invitesPaused
   };
   const [draft, setDraft] = useState(saved);
   return (
@@ -802,6 +804,33 @@ function Safety({ server }: { server: Server }): React.JSX.Element {
           label='Community Server'
           on={draft.community}
           onChange={(community) => setDraft({ ...draft, community })}
+        />
+      </SettingRow>
+      <SettingRow
+        title='Verification level'
+        text='What new members have to meet before they can send messages.'
+      >
+        <Select
+          label='Verification level'
+          className='w-[150px] shrink-0'
+          value={draft.verification}
+          options={[
+            { value: 'low', label: 'Low' },
+            { value: 'high', label: 'High' }
+          ]}
+          onChange={(verification) => setDraft({ ...draft, verification })}
+        />
+      </SettingRow>
+      <p className='-mt-4 text-[13px] text-(--d-muted)'>
+        {draft.verification === 'high'
+          ? 'Must also be a member of this server for longer than 10 minutes.'
+          : 'Must have a verified email on their Discord account.'}
+      </p>
+      <SettingRow title='Pause Invites' text='New members will not be able to join while invites are paused.'>
+        <Toggle
+          label='Pause Invites'
+          on={draft.invitesPaused}
+          onChange={(invitesPaused) => setDraft({ ...draft, invitesPaused })}
         />
       </SettingRow>
       <Area
@@ -827,6 +856,8 @@ function Safety({ server }: { server: Server }): React.JSX.Element {
         onSave={() =>
           updateServer(server.id, {
             community: draft.community,
+            verification: draft.verification,
+            invitesPaused: draft.invitesPaused,
             rules: draft.rules
               .split('\n')
               .map((rule) => rule.trim())

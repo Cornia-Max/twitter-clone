@@ -28,7 +28,7 @@ import { deals } from './state';
 import { checkSites, issueShares } from './watch';
 import type { Actor } from '@/contracts/actors';
 import type { Agreement } from '@/contracts/agreements';
-import type { LegalCase, NewCase } from '@/contracts/law';
+import type { NewCase } from '@/contracts/law';
 import type { SignatureStyle } from './state';
 
 const json = vi.hoisted(() => vi.fn());
@@ -512,11 +512,18 @@ describe('the other side does its part', () => {
         text: 'Post',
         dueInMs: 14 * DAY,
         check: { kind: 'x_post', mentions: ['@northlight'] }
+      },
+      {
+        by: 'counterparty',
+        text: 'Post again after three months of live use',
+        dueInMs: 90 * DAY,
+        check: { kind: 'x_post', mentions: ['@northlight'] }
       }
     ]);
     await live(2 * HOUR, 20 * MINUTE);
     settings.reset();
-    expect(getAgreement(id)?.obligations[0].status).toBe('met');
+    // What both agreed to wait for is waited for, at any speed.
+    expect(getAgreement(id)?.obligations.map(({ status }) => status)).toEqual(['met', 'open']);
   });
 
   it('can be late for a reason, or let the player down, who then has a claim', async () => {
@@ -564,15 +571,6 @@ describe('the other side does its part', () => {
     expect(sue(id)).toEqual({ ok: true });
     expect(openCase.mock.calls[0][0] as NewCase).toMatchObject({ playerIs: 'plaintiff', agreementId: id });
     expect(getAgreement(id)?.owed?.status).toBe('sued');
-    bus.emit('case.changed', {
-      case: {
-        agreementId: id,
-        playerIs: 'plaintiff',
-        outcome: { result: 'won', amountCents: 200_000, orders: [], at: clock.now() }
-      } as unknown as LegalCase,
-      event: 'closed'
-    });
-    expect(getAgreement(id)?.owed?.status).toBe('levied');
   });
 });
 

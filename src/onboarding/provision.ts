@@ -5,6 +5,7 @@ import { mirror } from '@/mirror';
 import { cardLimitFor, wireIn } from '@/world/capital';
 import { getActor } from '@/world/actors';
 import { receiveSms, sms } from '@/world/comms';
+import { answerMove } from '@/world/head-office';
 import { controls } from '@/world/holdings';
 import { issueCard, money, openAccount } from '@/world/money';
 import { player } from '@/world/player';
@@ -128,7 +129,12 @@ export function jobs(): Job[] {
           {
             id: 'seat',
             label: `Telling the board of ${employer.name} that you accept`,
-            run: () => controls(employer.id) || !!tryService('hq')?.seats.take(employer.id).ok
+            run: () => {
+              const done = controls(employer.id) || !!tryService('hq')?.seats.take(employer.id).ok;
+              const { from, stays } = setup.get();
+              if (done && (from || stays)) answerMove(employer.id, from ? 'moved' : 'stays');
+              return done;
+            }
           }
         ]
       : []),

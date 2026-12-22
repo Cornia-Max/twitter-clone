@@ -31,6 +31,8 @@ export function pageKey({ path, route, more }: Page): string {
       return `post:${route.id}`;
     case 'engagements':
       return `engagements:${route.id}`;
+    case 'hidden':
+      return `hidden:${route.id}`;
     case 'search':
       return `search:${route.query}`;
     case 'story':

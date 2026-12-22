@@ -1,12 +1,15 @@
 import { clock, DAY } from '@/kernel/clock';
 import { createSlice } from '@/kernel/slice';
 import { mirror } from '@/mirror';
+import { wikidataAbout } from '@/mirror/wikidata';
+import { getActor, rememberActor } from '@/world/actors';
+import { ownHost } from '@/world/desks';
 import { deliverEmail } from '@/world/comms';
 import { publishHeadline } from '@/world/headlines';
 import { holdingOf, setHolding } from '@/world/holdings';
 import { findOrg, orgActor, orgOf, ORGS } from '@/world/orgs';
 import { playerName } from '@/world/player';
-import { book, freshQuote, toCents } from './book';
+import { book, freshQuote, shortName, toCents } from './book';
 import type { Org } from '@/world/orgs';
 import type { Actor } from '@/contracts/actors';
 import type { ListedCompany } from '@/contracts/mirror';
@@ -44,16 +47,84 @@ export function parentOf(org: Org): { name: string; org?: Org } | undefined {
   return { name: parent?.name ?? book.get().quotes[org.ticker]?.name ?? org.ticker, org: parent };
 }
 
+const STOCK = 'stock:';
+
 /** Ticker of a company whose own shares are listed. */
 export function tickerOf(actor: Actor): string | undefined {
+  if (actor.id.startsWith(STOCK)) return actor.id.slice(STOCK.length);
   const org = orgOf(actor);
   return org?.ticker && !UNITS.has(org.domain) ? org.ticker : undefined;
 }
 
 export const companyIdOf = (ticker: string): Id => {
   const org = listedOrg(ticker);
-  return org ? orgActor(org).id : `stock:${ticker}`;
+  return org ? orgActor(org).id : `${STOCK}${ticker}`;
 };
+
+/** A listed company outside of the directory gets a mind of its own as soon as somebody deals with it. */
+export function listedActor(companyId: Id, name?: string): Actor | undefined {
+  const known = getActor(companyId);
+  if (known || !companyId.startsWith(STOCK)) return known;
+  const ticker = companyId.slice(STOCK.length);
+  return rememberActor({
+    id: companyId,
+    kind: 'org',
+    name: shortName(name ?? book.get().quotes[ticker]?.name ?? ticker),
+    real: true,
+    simulatable: true,
+    handles: {},
+    bio: facts.get().companies[ticker]?.about,
+    interests: [],
+    voice: 'official and to the point',
+    traits: {
+      warmth: 0.4,
+      skepticism: 0.7,
+      humor: 0.15,
+      generosity: 0.2,
+      techSavvy: 0.5,
+      temper: 0.4,
+      activity: 0.5
+    },
+    reach: 5000,
+    relation: { sentiment: 0, familiarity: 0, notes: [] }
+  });
+}
+
+/** The company behind an address, under its ticker when its shares are listed: a desk of it is not a company. */
+export async function companyBehind(actor: Actor): Promise<Id> {
+  const ticker = tickerOf(actor);
+  if (ticker) return companyIdOf(ticker);
+  const host = ownHost(actor.website ?? '') ?? actor.handles.email?.split('@').pop();
+  const label = host?.split('.')[0];
+  if (orgOf(actor) || !actor.real || !label) return actor.id;
+  const plain = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const found = (await mirror.tickers(label).catch(() => [])).find(
+    ({ etf, name }) => !etf && plain(shortName(name)) === plain(label)
+  );
+  if (!found) return actor.id;
+  const id = companyIdOf(found.symbol);
+  listedActor(id, found.name);
+  await meetCompany(id, found.name);
+  return id;
+}
+
+/** Meets such a company: what it does and the address where it can be written to. */
+export async function meetCompany(companyId: Id, name: string): Promise<void> {
+  if (!companyId.startsWith(STOCK) || getActor(companyId)?.website) return;
+  const ticker = companyId.slice(STOCK.length);
+  const [found, entry] = await Promise.all([
+    companyFacts(ticker, name),
+    wikidataAbout(shortName(name)).catch(() => null)
+  ]);
+  const actor = listedActor(companyId);
+  const domain = entry?.website && ownHost(entry.website);
+  if (actor)
+    rememberActor({
+      ...actor,
+      bio: found?.about ?? entry?.about ?? actor.bio,
+      ...(domain && { website: `https://${domain}`, handles: { ...actor.handles, email: domain } })
+    });
+}
 
 const facts = createSlice(
   'market_facts',

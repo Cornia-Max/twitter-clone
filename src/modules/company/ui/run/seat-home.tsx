@@ -7,6 +7,7 @@ import { brainAvailable } from '@/brain';
 import { completeInstall, getApp, isInstalled, openApp, openUrl, toast } from '@/os/api';
 import { BrandLogo } from '@/ui/brand-logo';
 import { Menu } from '@/ui/menu';
+import { MoveCard } from '@/ui/run-company/move';
 import { Avatar } from '@/ui/avatar';
 import { SimMark } from '@/ui/sim-mark';
 import { Spinner } from '@/ui/spinner';
@@ -163,6 +164,7 @@ export function SeatHome({ seat, go }: { seat: Seat; go: Go }): React.JSX.Elemen
                 </p>
               </div>
             )}
+            {active && <MoveCard companyId={seat.companyId} className='mx-3 rounded-[28px]! border-0!' />}
             {active && (
               <Part title='Your day'>
                 <Row

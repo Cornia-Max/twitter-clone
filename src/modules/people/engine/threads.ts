@@ -5,10 +5,14 @@ import { chaos } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
 import { converse, getActor, noteAbout } from '@/world/actors';
 import { notify } from '@/world/comms';
+import { warnOfKeys } from '@/world/hands';
+import { hurried } from '@/world/pace';
 import { noticeWallets, openPayRoom } from '@/world/pay';
+import { zoneOfPlace } from '@/world/zones';
 import { isInstalled, os } from '@/os/api';
 import { situationOf } from './situation';
 import { applicationOf, employeeOf, linkedin, memberOf, threads } from './state';
+import { awakeAt } from './worktime';
 import type { TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Message, Thread } from './types';
@@ -33,7 +37,7 @@ export const unreadIn = (t: Thread): number =>
 export function receive(actorId: Id, text: string, at: Ms = clock.now(), files?: Message['files']): void {
   const actor = getActor(actorId);
   const body = text.trim();
-  if (!actor || !body) return;
+  if (!actor || (!body && !files?.length)) return;
   const open =
     os.get().front === 'linkedin' &&
     !!os
@@ -58,7 +62,7 @@ export function receive(actorId: Id, text: string, at: Ms = clock.now(), files?:
     notify({
       appId: 'linkedin',
       title: actor.name,
-      body,
+      body: body || `Sent ${files?.[0]?.name ?? 'a file'}`,
       at,
       avatarUrl: actor.avatarUrl,
       path: `/messaging/${actorId}`,
@@ -102,6 +106,7 @@ export function send(
   if (!body && !options.files?.length) return { ok: true };
   const way = reachable(actorId);
   if (way === 'premium') return { ok: false, reason: 'premium' };
+  warnOfKeys(body);
   if (way === 'inmail' && !threadOf(actorId)?.inmail)
     linkedin.set((s) => {
       if (s.premium) s.premium.inmails--;
@@ -165,6 +170,11 @@ export const startThreads = (): Unsubscribe[] => [
         place: { app: 'linkedin', ref: actorId },
         transcript: transcriptOf(actorId),
         situation: [situationOf(actor), cue].filter(Boolean).join('\n'),
+        // Somebody in the middle of a conversation stays up for it.
+        leaves: (ms) =>
+          ms < 20 * MINUTE || hurried()
+            ? ms
+            : awakeAt(clock.now() + ms, zoneOfPlace(actor.location)) - clock.now(),
         mustReply
       });
       if (threadOf(actorId))

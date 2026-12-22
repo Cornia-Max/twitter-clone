@@ -21,7 +21,7 @@ import {
   updatePrice,
   updateProduct
 } from '../catalog';
-import { flows, stripe } from '../state';
+import { flows, pricesOf, stripe } from '../state';
 import { stripeId } from '../ids';
 import { clock } from '@/kernel/clock';
 import { cents, invalid, missingParam, notFound } from './errors';
@@ -85,6 +85,28 @@ const priceOf = (ctx: Context, id: string, param: string): Price => {
   return price;
 };
 
+/** A site that describes what it sells in its code does so for every buyer. It is still one product with one price. */
+function inlineProduct(live: boolean, data: Params): string {
+  const name = str(data, 'name') ?? 'Product';
+  const description = str(data, 'description') ?? '';
+  const known = Object.values(stripe.get().products).find(
+    (p) => p.live === live && p.active && p.name === name && p.description === description
+  );
+  return (known ?? createProduct(live, { name, description })).id;
+}
+
+function inlinePrice(live: boolean, productId: string, input: PriceInput): string {
+  const { interval = 'one_time', intervalCount = 1, amountCents, amountDecimal } = input;
+  const known = pricesOf(productId).find(
+    (p) =>
+      p.amountCents === amountCents &&
+      p.interval === interval &&
+      p.intervalCount === intervalCount &&
+      p.amountDecimal === amountDecimal
+  );
+  return (known ?? createPrice(live, productId, input)).id;
+}
+
 /** `line_items` of sessions, links and subscriptions, creating inline prices on the way. */
 export function readItems(ctx: Context, key: string): LineItem[] {
   return objects(ctx.params, key).map((item, i) => {
@@ -102,19 +124,11 @@ export function readItems(ctx: Context, key: string): LineItem[] {
     }
     const data = obj(item, 'price_data');
     if (!Object.keys(data).length) throw missingParam(`${at}[price]`);
-    const productData = obj(data, 'product_data');
-    const productId =
-      str(data, 'product') ??
-      createProduct(ctx.live, {
-        name: str(productData, 'name') ?? 'Product',
-        description: str(productData, 'description') ?? '',
-        active: true
-      }).id;
-    if (!stripe.get().products[productId]) throw notFound('product', productId, `${at}[price_data][product]`);
-    return {
-      priceId: createPrice(ctx.live, productId, priceInput(data, `${at}[price_data]`)).id,
-      quantity
-    };
+    const given = str(data, 'product');
+    if (given && !stripe.get().products[given])
+      throw notFound('product', given, `${at}[price_data][product]`);
+    const productId = given ?? inlineProduct(ctx.live, obj(data, 'product_data'));
+    return { priceId: inlinePrice(ctx.live, productId, priceInput(data, `${at}[price_data]`)), quantity };
   });
 }
 
