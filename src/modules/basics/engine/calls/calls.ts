@@ -8,6 +8,7 @@ import { provide } from '@/kernel/services';
 import { os, osUi, toast } from '@/os/api';
 import { converse, getActor } from '@/world/actors';
 import { inHomeTime, worldBrief } from '@/world/brief';
+import { hurried } from '@/world/pace';
 import { notify, sendSms } from '@/world/comms';
 import { askDesk, carryOut } from '@/world/desks';
 import { record } from '@/world/journal';
@@ -319,6 +320,15 @@ function unreachable(id: Id, error?: unknown): void {
 
 const RING_OUT = 24 * SECOND;
 
+/** What this one person does when that number rings. The same tomorrow. */
+function habit({ id, traits, relation }: Actor): string {
+  if (relation.familiarity >= 12)
+    return 'It is somebody they know well enough: mostly they do pick up, or text back why not.';
+  return hash(`picks-up:${id}`) % 100 < 35 + traits.warmth * 40 - traits.skepticism * 10
+    ? 'They do pick up numbers they hardly know when they are awake: it could be a delivery, a customer or the school.'
+    : 'They let numbers they hardly know ring nearly always, and listen to the voicemail later.';
+}
+
 async function reachPerson(id: Id, actor: Actor, stranger: boolean): Promise<void> {
   const started = Date.now();
   let result: ConverseResult;
@@ -335,7 +345,7 @@ async function reachPerson(id: Id, actor: Actor, stranger: boolean): Promise<voi
             at: clock.now()
           }
         ],
-        situation: `${playerName()} is calling them right now.${lastTalk(actor.id)} Decide whether they pick up, by who they are, what they are doing at this hour where they live, and whether they want to talk. decision "reply": they pick up; messages is the one short thing they say when answering a phone (delayMinutes 0). "ignore": they let it ring or do not hear it. "later": they cannot talk now; messages may hold a text they send instead. "block": they reject the call.`
+        situation: `${playerName()} is calling them right now.${lastTalk(actor.id)} Decide whether they pick up, by who they are, what they are doing at this hour where they live, and whether they want to talk. ${habit(actor)} decision "reply": they pick up; messages is the one short thing they say when answering a phone (delayMinutes 0). "ignore": they let it ring or do not hear it. "later": they cannot talk now; messages may hold a text they send instead. "block": they reject the call.`
       },
       'live'
     );
@@ -446,7 +456,7 @@ const partyNow = (call: Call): Party =>
 
 /** Offices keep office hours, where they are. */
 function isOpen(menu: PhoneMenu, party: Party): boolean {
-  if (menu.alwaysOpen) return true;
+  if (menu.alwaysOpen || hurried()) return true;
   const org = party.desk && findOrg(party.desk.org);
   const zone = org ? zoneOf(org) : (getPlayer()?.home.timezone ?? 'UTC');
   const { hour, weekday } = localTime(zone, clock.now());
@@ -536,7 +546,9 @@ async function queueUp(call: Call, option: PhoneMenu['options'][number] | null):
   const busy = weekday > 0 && weekday < 6 && hour >= 9 && hour < 17 ? 1 : 0.45;
   // The same for everybody who calls within ten minutes.
   const seconds = Math.round(
-    12 + rng(`queue:${call.party}:${Math.floor(clock.now() / (10 * MINUTE))}`).float(0, 75) * busy
+    hurried()
+      ? chaos.float(4, 9)
+      : 12 + rng(`queue:${call.party}:${Math.floor(clock.now() / (10 * MINUTE))}`).float(0, 75) * busy
   );
   const ready = Date.now() + seconds * SECOND;
   speakOut(

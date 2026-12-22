@@ -240,7 +240,7 @@ function situationFor(item: Email, address: string, actor?: Actor): string {
     actor?.kind === 'org' &&
       (department
         ? `That mailbox is ${department.is}.`
-        : `That looks like the personal address of someone who works there. Nobody may answer as a named real person. Almost always nothing comes back; at most the office answers for the organisation without a personal name.`),
+        : `That looks like the personal address of someone who works there. Nobody answers as a named real person: the office answers for the organisation when the mail is serious, otherwise nothing comes back.`),
     actor?.kind === 'org' && actor.bio && `What is known about ${actor.name}: ${actor.bio}`,
     actor?.kind === 'persona' &&
       actor.relation.familiarity < 3 &&
@@ -347,7 +347,7 @@ const pestering = (item: Email, address: string): boolean => {
 onTask('gmail.read', async ({ mailId, address, actorId }, task) => {
   const item = getMail(mailId);
   if (!item || clock.now() - item.at > GIVE_UP || pestering(item, address)) return;
-  if (!brainAvailable('react')) return { retryIn: 20 * MINUTE };
+  if (!brainAvailable('react')) return { retryIn: MINUTE };
   const desk = actorId ? undefined : deskFor(address);
   const actor = actorId ? getActor(actorId) : undefined;
   if (!desk && !actor) return;
@@ -371,7 +371,8 @@ onTask('gmail.read', async ({ mailId, address, actorId }, task) => {
       });
       return;
     }
-    const answer = await converse({ actorId: actor!.id, channel: 'email', transcript, situation });
+    const theirJob = actor!.kind === 'org' && !!departmentOf(address);
+    const answer = await converse({ actorId: actor!.id, channel: 'email', transcript, situation, theirJob });
     planReply({
       item,
       readAt: task.at,
@@ -384,8 +385,7 @@ onTask('gmail.read', async ({ mailId, address, actorId }, task) => {
       institution: actor!.kind === 'org'
     });
   } catch (error) {
-    if (error instanceof BrainError)
-      return error.problem === 'refused' ? undefined : { retryIn: 15 * MINUTE };
+    if (error instanceof BrainError) return error.problem === 'refused' ? undefined : { retryIn: MINUTE };
     throw error;
   }
 });
@@ -399,7 +399,7 @@ text is a complete email body in plain text in that reader's own voice, no subje
 onTask('gmail.readMany', async ({ mailId, readers }, task) => {
   const item = getMail(mailId);
   if (!item || clock.now() - item.at > GIVE_UP) return;
-  if (!brainAvailable('react')) return { retryIn: 30 * MINUTE };
+  if (!brainAvailable('react')) return { retryIn: 2 * MINUTE };
   const known = readers.flatMap(({ address, actorId }) => {
     const actor = getActor(actorId);
     return actor?.simulatable ? [{ address, actor }] : [];
@@ -453,8 +453,7 @@ onTask('gmail.readMany', async ({ mailId, readers }, task) => {
       });
     }
   } catch (error) {
-    if (error instanceof BrainError)
-      return error.problem === 'refused' ? undefined : { retryIn: 30 * MINUTE };
+    if (error instanceof BrainError) return error.problem === 'refused' ? undefined : { retryIn: 2 * MINUTE };
     throw error;
   }
 });

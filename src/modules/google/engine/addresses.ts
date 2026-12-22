@@ -74,7 +74,7 @@ const DEPARTMENTS: [RegExp, Department][] = [
     /^(press|media|pr|newsroom|communications|comms)$/,
     {
       id: 'press',
-      is: 'the press office: answers journalists, politely declines or ignores everyone else',
+      is: 'the press office: answers journalists, sends everybody else away in one line',
       label: 'Press'
     }
   ],
@@ -90,7 +90,7 @@ const DEPARTMENTS: [RegExp, Department][] = [
     /^(jobs?|careers?|recruiting|recruitment|talent|hiring|hr|people)$/,
     {
       id: 'jobs',
-      is: 'recruiting: applications go through the careers page, most mails get a pointer to it or nothing',
+      is: 'recruiting: applications go through the careers page, and most mails get no more than a pointer to it',
       label: 'Recruiting',
       tickets: true
     }
@@ -99,7 +99,7 @@ const DEPARTMENTS: [RegExp, Department][] = [
     /^(sales|business|enterprise|quotes?|partners?|partnerships?|bd|bizdev|wholesale)$/,
     {
       id: 'sales',
-      is: 'sales and partnerships: quick with anyone who has budget and volume, asks for company size, use and timeline, drops everyone else',
+      is: 'sales and partnerships: every lead gets an answer. Quick and personal with budget and volume; otherwise a few lines that sort people out: who pays, how much, for what, by when. Whoever dodges that twice hears nothing more',
       label: 'Sales'
     }
   ],
@@ -107,7 +107,7 @@ const DEPARTMENTS: [RegExp, Department][] = [
     /^(invest(ors?|ments?)?|ir|investor[._-]?relations|deals|pitch|plans|founders|capital)$/,
     {
       id: 'investment',
-      is: 'the inbox for pitches or investor matters: an associate skims it weekly, nearly all pitches are passed on or never answered; interest means precise questions about traction, team and terms, not money',
+      is: 'the inbox for pitches or investor matters: an associate skims it weekly; nearly all pitches get a pass in two lines, the hopeless ones nothing; interest means precise questions about traction, team and terms, not money',
       label: 'Investments'
     }
   ],
@@ -149,7 +149,7 @@ const DEPARTMENTS: [RegExp, Department][] = [
     /^(info|contact|hello|hi|hey|mail|office|team|general|enquir(y|ies)|inquir(y|ies)|ask|feedback|reception|admin)$/,
     {
       id: 'front',
-      is: 'the general inbox: somebody forwards what matters and leaves the rest unanswered',
+      is: 'the general inbox: somebody forwards what matters to those it concerns, who then answer, and leaves advertising and chatter unanswered',
       label: ''
     }
   ]

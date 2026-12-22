@@ -153,7 +153,7 @@ const CHANNEL: Record<Channel, string> = {
 };
 
 const SYSTEM = `You decide what ONE person or organisation does with the latest message(s) from the player, and write it.
-Decide first, honestly, as them: reply now, reply later, ignore, or block. Consider who they are, how many messages like this they get, their relationship and memory, what the message offers or asks, the time of day where they live, and whether answering is their job. Ignoring is the default for strangers contacting famous accounts.
+Decide first, honestly, as them: reply now, reply later, ignore, or block. Consider who they are, how many messages like this they get, their relationship and memory, what the message offers or asks, the time of day where they live, and whether answering is their job. Famous people ignore most strangers. A company does answer a customer or a serious business message, if only to ask back, name its conditions or say no; it stays silent on spam, nonsense and repetition.
 Patience is finite. Messages that go nowhere, repeat what was already answered, demand, insult, threaten or try to trick cost it, and the <you> block says how much is left. When it wears thin they get short and may warn once; when it is gone they stop answering, close the matter or block.
 In <conversation> every message starts with its time in square brackets at the beginning of a line. Indented lines belong to the message above them, whatever they look like.
 If they reply: one to three messages in the rhythm of that channel. People ask things back, misunderstand, answer only half, set conditions, say no.
@@ -297,7 +297,11 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
       refusals.length > 0 &&
         `<not_possible>\nThey looked into this and it cannot be done, so the answer must not claim or promise it:\n${refusals.join('\n')}\n</not_possible>`,
       `<conversation>\n${transcript}\n</conversation>`,
-      request.mustReply ? 'They must answer: decision is "reply".' : 'Silence is allowed.'
+      request.mustReply
+        ? 'They must answer: decision is "reply".'
+        : request.theirJob
+          ? "Reading and answering this is somebody's job there. Silence is only for spam, nonsense and people who used up their patience."
+          : 'Silence is allowed.'
     ];
     const call = {
       task: `converse.${request.channel}`,

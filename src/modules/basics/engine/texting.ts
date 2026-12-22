@@ -14,7 +14,7 @@ import { inService, isOwnNumber, partyAt, strangerAt } from './directory';
 import { isNumber, kindOfNumber, storedNumber, threadKey } from './numbers';
 import { threadsState } from './threads-state';
 import { changeThread, folderOf, threadOf } from './threads';
-import type { TranscriptLine } from '@/contracts/actors';
+import type { Actor, TranscriptLine } from '@/contracts/actors';
 import type { Id, MediaItem, Unsubscribe } from '@/contracts/common';
 import type { SmsMessage } from '@/contracts/comms';
 import type { DeskAction } from '@/world/desks';
@@ -152,6 +152,15 @@ function onSent(message: SmsMessage): void {
   );
 }
 
+/** What a text from an unknown number does to this one person, who is the same tomorrow. */
+function mood(actor: Actor | undefined): string {
+  const { warmth = 0.5, temper = 0.5, skepticism = 0.5 } = actor?.traits ?? {};
+  if (warmth > 0.6 || (skepticism < 0.4 && temper < 0.6))
+    return 'They are the kind who writes back: they ask who this is, or answer what was asked if it is harmless.';
+  if (temper > 0.6) return 'They dislike that and usually say so in a few words, once.';
+  return 'They mostly leave such texts unread; a reason that concerns them, or a second try that sounds human, makes them ask who it is.';
+}
+
 async function think(thread: string, waited: number): Promise<void | { retryIn: number }> {
   const key = threadKey(thread);
   const { media } = threadsState.get();
@@ -167,7 +176,7 @@ async function think(thread: string, waited: number): Promise<void | { retryIn: 
     if (pictures.length) await look(pictures);
     const transcript = transcriptOf(key);
     const situation = stranger
-      ? `A text from a number they do not have saved. They have never heard of ${playerName()} and see only the number. Most people ignore that, some ask who it is, a few get annoyed.`
+      ? `A text from a number they do not have saved. They have never heard of ${playerName()} and see only the number. ${mood(actor)}`
       : actor?.relation.familiarity && actor.relation.familiarity >= 12
         ? undefined
         : `They see ${playerName()}'s number on their phone.`;
@@ -200,7 +209,7 @@ async function think(thread: string, waited: number): Promise<void | { retryIn: 
     });
   } catch (error) {
     if (!(error instanceof BrainError)) throw error;
-    if (error.problem !== 'refused' && waited < DAY) return { retryIn: 10 * MINUTE };
+    if (error.problem !== 'refused' && waited < DAY) return { retryIn: MINUTE };
   }
 }
 
@@ -257,6 +266,11 @@ export function startTexting(): Unsubscribe[] {
     }),
     onTask('basics.text.think', ({ thread }, task) => think(thread, waitedFor(task))),
     onTask('basics.text.say', async ({ thread, actorId, body, actions }, task) => {
+      // Whoever answers has read what was there, also when the answer was sped up.
+      const read = sms.get().messages.filter((m) => threadKey(m.thread) === threadKey(thread));
+      threadsState.set((s) => {
+        for (const { id } of read) if (s.seen[id] > task.at) s.seen[id] = task.at;
+      });
       receiveSms({
         thread,
         threadName: threadOf(thread).shown.name,

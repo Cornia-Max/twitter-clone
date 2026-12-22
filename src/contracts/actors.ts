@@ -121,6 +121,8 @@ export interface ConverseRequest {
   situation?: string;
   /** Force an answer (support chats, interviews, employees on shift). Default false: silence is a valid choice. */
   mustReply?: boolean;
+  /** Reading and answering this is somebody's job there: silence is left for spam and lost patience. True for `askDesk`. */
+  theirJob?: boolean;
   /**
    * What they can really do because of this conversation. For companies use `askDesk` from src/world/desks.ts. What they
    * can do anyway (src/world/powers.ts) is added and carried out by `converse` itself.

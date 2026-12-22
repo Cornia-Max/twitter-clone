@@ -200,11 +200,13 @@ export async function askDesk(
   const facts = desk.facts?.(account);
   const result = await converse(
     {
+      theirJob: true,
       ...request,
       actorId: actor.id,
       situation: [
         `The answer comes from this department of ${desk.org}: ${desk.role}`,
         facts && `In their system: ${facts}`,
+        actor.real && 'Staff there sign with a first name, the team or nothing, never with a full name.',
         request.situation
       ]
         .filter(Boolean)
