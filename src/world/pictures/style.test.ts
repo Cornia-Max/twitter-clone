@@ -15,6 +15,7 @@ const post = (more: Partial<MirrorXPost> = {}): MirrorXPost => ({
   reposts: 0,
   replies: 0,
   media: [{ kind: 'image', url: 'https://pbs.twimg.com/media/a.jpg' }],
+  sourceUrl: 'https://x.com/AnthropicAI/status/1',
   ...more
 });
 const card = (domain: string): Pick<MirrorXPost, 'card'> => ({
