@@ -78,10 +78,12 @@ function gated(text = '{"ok":true}', options?: { tokens?: number }): (() => void
 const settled = async (): Promise<void> => void (await vi.advanceTimersByTimeAsync(10));
 
 const offline = vi.fn();
+let round = 0;
 let quiet: () => void;
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.setSystemTime('2026-12-22T12:00:00Z');
+  // Later every time: what one test left waiting is over in the next.
+  vi.setSystemTime(Date.parse('2026-12-22T12:00:00Z') + 10 * MINUTE * round++);
   server.fetch.mockReset();
   offline.mockReset();
   quiet = bus.on('brain.offline', offline);
@@ -237,6 +239,37 @@ describe('answers that will not come', () => {
       failure(400, 'You have reached your specified API usage limits.')
     );
     await expect(ask()).rejects.toMatchObject({ problem: 'network' });
+  });
+
+  it('asks again when the key was too fast, the background last', async () => {
+    const waiting = gated();
+    const slow = (seconds: number): Response =>
+      new Response(
+        JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'slow down' } }),
+        {
+          status: 429,
+          // Without it the SDK would try once more by itself.
+          headers: { 'retry-after': String(seconds), 'x-should-retry': 'false' }
+        }
+      );
+    server.fetch.mockImplementationOnce(async () => slow(7));
+    const answer = ask('react');
+    await settled();
+    const ambient = ask('ambient');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(server.fetch).toHaveBeenCalledTimes(2);
+    waiting.shift()!();
+    await settled();
+    expect(await answer).toEqual({ ok: true });
+    expect(offline).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(MINUTE + 1000);
+    expect(server.fetch).toHaveBeenCalledTimes(3);
+    waiting.shift()!();
+    await settled();
+    expect(await ambient).toEqual({ ok: true });
   });
 
   it('treats a refusal as an answer', async () => {

@@ -120,7 +120,8 @@ async function api(key: string): Promise<Anthropic> {
         apiKey: key,
         baseURL,
         dangerouslyAllowBrowser: true,
-        maxRetries: 3
+        // What takes longer is up to the queue: it knows who is more urgent.
+        maxRetries: 1
       })
     };
   return client.api;
@@ -191,9 +192,15 @@ export async function connectClaude(key: string): Promise<BrainModel> {
 
 const WEIGHT: Record<Lane, number> = { live: 0, react: 1, ambient: 2 };
 const MAX_PARALLEL = 5;
-/** `react` and `ambient` together leave a slot free so the player never waits behind the crowd. */
-const CROWD_LIMIT = MAX_PARALLEL - 1;
 const AMBIENT_LIMIT = 2;
+/** What a question can run into that has nothing to do with the question: asked a little later it works. */
+type Passing = 'busy' | 'too_fast';
+/** How often it is then asked again. The background gives up its turn instead. */
+const PATIENCE: Record<Lane, Record<Passing, number>> = {
+  live: { busy: 1, too_fast: 3 },
+  react: { busy: 3, too_fast: 6 },
+  ambient: { busy: 0, too_fast: 0 }
+};
 /** How much of the daily budget each lane may use up. */
 const SHARE: Record<Lane, number> = { live: 1, react: 0.92, ambient: 0.7 };
 
@@ -208,17 +215,24 @@ interface Waiting extends Running {
 const queue: Waiting[] = [];
 const running = new Set<Running>();
 let pausedUntil = 0;
+/** New keys may ask little at once. Shrinks with every refusal for being too fast, and grows again while all goes well. */
+let parallel = MAX_PARALLEL;
+let inARow = 0;
+/** After a refusal the background stays silent for a while, so that what the player waits for gets through. */
+let ambientFrom = 0;
 
 const limitOf = (lane: Lane): number => settings.get().dailyBudgetUsd * SHARE[lane];
 const promised = (except?: Running): number =>
   [...running].reduce((sum, call) => sum + (call === except ? 0 : call.usd), 0);
 
 function hasSlot(lane: Lane): boolean {
-  if (running.size >= MAX_PARALLEL) return false;
+  if (running.size >= parallel) return false;
   if (lane === 'live') return true;
+  if (lane === 'ambient' && Date.now() < ambientFrom) return false;
   const crowd = [...running].filter((call) => call.lane !== 'live');
   return (
-    crowd.length < CROWD_LIMIT &&
+    // One place is always free, so the player never waits behind the crowd.
+    crowd.length < Math.max(1, parallel - 1) &&
     (lane !== 'ambient' || crowd.filter((call) => call.lane === 'ambient').length < AMBIENT_LIMIT)
   );
 }
@@ -230,7 +244,7 @@ const mustWait = (lane: Lane): boolean =>
 function pump(): void {
   if (Date.now() < pausedUntil) return void setTimeout(pump, pausedUntil - Date.now() + 50);
   queue.sort((a, b) => WEIGHT[a.lane] - WEIGHT[b.lane]);
-  for (let i = 0; i < queue.length && running.size < MAX_PARALLEL;) {
+  for (let i = 0; i < queue.length && running.size < parallel;) {
     const next = queue[i];
     if (!hasSlot(next.lane) || mustWait(next.lane)) {
       i++;
@@ -285,7 +299,6 @@ function record(task: string, model: BrainModel, used: TokenUsage): void {
 function report(error: unknown): BrainError {
   const problem = toProblem(error);
   const { problem: kind, message } = problem;
-  if (kind === 'rate_limited') pausedUntil = Date.now() + MINUTE / 3;
   if (kind === 'budget') {
     // The background stopping early is how it should be. What is left of the budget shows by itself, see brainAvailable().
     if (!brainAvailable('live')) bus.emit('brain.offline', { reason: kind, message });
@@ -331,7 +344,13 @@ async function enqueue<T>(
   work: (send: Send, params: Params) => Promise<T>
 ): Promise<T> {
   let call: Running | undefined;
-  try {
+  const leave = (): void => {
+    if (!call) return;
+    running.delete(call);
+    call = undefined;
+    pump();
+  };
+  const once = async (): Promise<T> => {
     assertAvailable(request.lane);
     const model = currentModel();
     const wanted = base(request, model);
@@ -349,15 +368,55 @@ async function enqueue<T>(
       brainState.set((s) => void (s.problem = null));
       bus.emit('brain.online', { model: model.id });
     }
+    speedUp();
     return result;
+  };
+  try {
+    for (let tries = 0; ; tries++)
+      try {
+        return await once();
+      } catch (error) {
+        const trouble = passing(error);
+        if (trouble) slowDown(trouble, tries, retryAfter(error));
+        if (!trouble || tries >= PATIENCE[request.lane][trouble]) throw error;
+        leave();
+      }
   } catch (error) {
     throw report(error);
   } finally {
-    if (call) {
-      running.delete(call);
-      pump();
-    }
+    leave();
   }
+}
+
+function passing(error: unknown): Passing | null {
+  const kinds = sdk?.Anthropic;
+  if (!kinds || error instanceof kinds.APIUserAbortError) return null;
+  if (error instanceof kinds.RateLimitError) return 'too_fast';
+  if (error instanceof kinds.APIConnectionError) return 'busy';
+  return error instanceof kinds.APIError && (error.status ?? 0) >= 500 ? 'busy' : null;
+}
+
+/** Seconds Anthropic asks to wait, if it says so. */
+function retryAfter(error: unknown): number | undefined {
+  const { headers } = error as { headers?: Headers };
+  const seconds = Number(headers?.get?.('retry-after'));
+  return seconds > 0 ? seconds : undefined;
+}
+
+function slowDown(trouble: Passing, tries: number, seconds = Math.min(60, 4 * 2 ** tries)): void {
+  const now = Date.now();
+  pausedUntil = Math.max(pausedUntil, now + Math.min(seconds, 90) * SECOND);
+  if (trouble === 'busy') return;
+  inARow = 0;
+  parallel = Math.max(2, parallel - 1);
+  ambientFrom = Math.max(ambientFrom, pausedUntil + MINUTE);
+  setTimeout(pump, ambientFrom - now + 50);
+}
+
+function speedUp(): void {
+  if (parallel === MAX_PARALLEL || ++inARow < 12) return;
+  inARow = 0;
+  parallel++;
 }
 
 /* ----------------------------------------------------- calls ----------------------------------------------------- */
