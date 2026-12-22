@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { Bot, CreditCard, HardDrive, Newspaper } from 'lucide-react';
 import { SimMark } from '@/ui/sim-mark';
 import { Frame, Point } from '../frame';
+import { Restore } from './restore';
 import type { StepProps } from '../frame';
 
 /** The two circles of the boot screen. */
@@ -12,11 +14,14 @@ const Mark = (): React.JSX.Element => (
 );
 
 export function Welcome({ next }: StepProps): React.JSX.Element {
+  const [restoring, setRestoring] = useState(false);
+  if (restoring) return <Restore back={() => setRestoring(false)} />;
   return (
     <Frame
       icon={<Mark />}
       title='Welcome to Mirrorworld'
       lead='A private simulation of the world, with you as the only real person in it.'
+      secondary={{ label: 'Load a saved world', onClick: () => setRestoring(true) }}
       primary={{ label: 'Get started' }}
       onSubmit={next}
     >
