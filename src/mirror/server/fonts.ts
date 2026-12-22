@@ -137,6 +137,7 @@ export async function dressed(html: string, document: Document, announced: strin
   const inline = [...document.querySelectorAll('style')].map((style) => style.textContent ?? '').join('\n');
   const loaded = new Map<string, string>();
   let fonts = '';
+  const inside: string[] = [];
   const collect = async (): Promise<void> => {
     await Promise.all(links.map(async (url) => loaded.set(url, await sheet(url).catch(() => ''))));
     const css = [inline, ...links.map((url) => loaded.get(url))].join('\n');
@@ -148,6 +149,7 @@ export async function dressed(html: string, document: Document, announced: strin
     const rules = files.flatMap(({ face, data }) => {
       if (!data || data.length > room) return [];
       room -= data.length;
+      inside.push(face.url);
       return `@font-face{${face.rest.replace(/;?$/, ';')}src:url(${data}) format("${/woff2/i.test(face.format) ? 'woff2' : 'woff'}")}`;
     });
     if (rules.length) fonts = `<style data-mirror-fonts>${contained(rules.join(''))}</style>`;
@@ -161,7 +163,11 @@ export async function dressed(html: string, document: Document, announced: strin
     const media = /\bmedia="[^"]*"/i.exec(tag)?.[0];
     return `<style${media ? ` ${media}` : ''}>${contained(css.replace(/^\uFEFF|@charset [^;]+;/g, ''))}</style>`;
   });
-  return fonts ? whole.replace(/<\/head>/i, () => `${fonts}</head>`) : whole;
+  if (!fonts) return whole;
+  // The rules these replace would only be asked for in vain.
+  return whole
+    .replace(/@font-face\s*\{[^}]*\}/gi, (rule) => (inside.some((url) => rule.includes(url)) ? '' : rule))
+    .replace(/<\/head>/i, () => `${fonts}</head>`);
 }
 
 /** CSS that cannot end its own element. */

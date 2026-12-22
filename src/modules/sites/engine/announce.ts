@@ -1,0 +1,338 @@
+import { z } from 'zod';
+import { brain } from '@/brain';
+import { clock } from '@/kernel/clock';
+import { getActor } from '@/world/actors';
+import { worldBrief } from '@/world/brief';
+import { recall } from '@/world/journal';
+import { mayChange, pageAt, placeOf, publishPage, siteOf } from '@/world/sites';
+import { isByline, namesPeople } from './authors';
+import { DATE, dissect, leadsElsewhere } from './article';
+import { labelOf, PageView } from './dom';
+import { outlineOf } from './outline';
+import { makePictures } from './pictures';
+import { planOf, unitOf } from './plan';
+import { selectorOf } from './selectors';
+import { openStudio } from './studio';
+import { folderFor, newsroomOf, preferArticle } from './templates';
+import type { ArticleParts } from './article';
+import type { Outline } from './outline';
+import type { Draft, Plan, PlanContext } from './plan';
+import type { Studio } from './studio';
+import type { Id } from '@/contracts/common';
+import type { PageEdit, SiteLook, SitePage } from '@/contracts/sites';
+import type { Lane } from '@/brain';
+
+export interface PageOrder {
+  host: string;
+  byId: Id;
+  brief: string;
+  kind?: SitePage['kind'];
+  heroUrl?: string;
+  headlineId?: Id;
+  lane?: Lane;
+}
+
+const SYSTEM = `You are the communications team of an organisation and publish one page on its own website: an announcement, a product page or a notice. It appears in the layout of an article that is already there; your words replace all of its words.
+- Write as this organisation writes: the example shows its tone, sentence length and how much it explains. An organisation that posts three dry sentences does not write a hymn now. Bad news is short, precise and says what happens next.
+- Only facts from the brief and the supplied facts. No invented numbers, dates, customers, prices or quotes; no words put into anybody's mouth. If little is known, the page is short.
+- body is Markdown: paragraphs, ## headings where the length calls for them, lists where the content is a list, links only to addresses you were given. 80 to 350 words. It does not repeat the title and does not start with a greeting.
+- title: as long as their titles are, in their capitalisation. slug: 2 to 6 words, lower case, hyphens.
+- around lists what stands above, beside and below the text, by number. In changes give every one that speaks about the old article its new words: date (today, written the same way), category, subtitle, reading time, author. There is no personal author: put the organisation's name or remove it. remove what makes no sense for the new page. Leave alone what belongs to the site as a whole.
+- teaser: one sentence for the list of news.`;
+
+const Changes = z.array(z.object({ ref: z.number(), text: z.string().nullable(), remove: z.boolean() }));
+const Words = z.object({ title: z.string(), slug: z.string(), teaser: z.string(), body: z.string() });
+type PageWords = z.infer<typeof Words>;
+
+const slugOf = (text: string): string =>
+  text
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 70)
+    .replace(/-+$/, '');
+
+interface Template {
+  studio: Studio;
+  view: PageView;
+  parts: ArticleParts;
+  around: Outline;
+}
+
+/** Few enough things around the text to give each of them new words. */
+const SIMPLE = 24;
+
+/** One of their articles, open and taken apart; the caller closes the studio. */
+async function openTemplate(host: string, articles: string[]): Promise<Template | null> {
+  let best: Template | null = null;
+  for (const url of articles.slice(0, 4)) {
+    const studio = await openStudio(url).catch(() => null);
+    if (!studio) continue;
+    const view = studio.error ? null : new PageView(await studio.inspect());
+    const parts = view && dissect(view);
+    const found = view && parts && { studio, view, parts, around: aroundOf(view, parts) };
+    if (!found || (best && best.around.refs.size <= found.around.refs.size)) {
+      studio.close();
+      continue;
+    }
+    best?.studio.close();
+    best = found;
+    if (found.around.refs.size <= SIMPLE) break;
+  }
+  if (best) preferArticle(host, best.studio.url);
+  return best;
+}
+
+function aroundOf(view: PageView, parts: ArticleParts): Outline {
+  const last = view.box(parts.units.at(-1)!);
+  const end = last.y + last.height;
+  return outlineOf(view, (element) => {
+    const { y, height } = view.box(element);
+    return (
+      parts.units.includes(element) ||
+      parts.extra.includes(element) ||
+      element === parts.hero ||
+      element.matches('nav, footer, form, [role="navigation"], body > header') ||
+      // Teasers beside the text; date and author can stand there too.
+      (element.localName === 'aside' && labelOf(element).length > 150 && leadsElsewhere(element)) ||
+      (height > 0 && y > end + 500) ||
+      // The bar at the top of the window.
+      (height > 0 && y + height < Math.min(110, view.box(parts.title).y))
+    );
+  });
+}
+
+type Leftover = { ref: number; element: Element; what: 'title' | 'date' | 'author' | 'subtitle' };
+
+/** What still speaks about the old article. `handled` holds what got new words or was taken out. */
+function leftovers({ parts, around, view }: Template, handled: Element[], by: string): Leftover[] {
+  const old = labelOf(parts.title);
+  const found: Leftover[] = [];
+  const top = view.box(parts.units[0]).y + 260;
+  for (const [ref, element] of around.refs) {
+    if (element.contains(parts.title) || parts.title.contains(element)) continue;
+    if (parts.units.some((unit) => element.contains(unit))) continue;
+    if (handled.some((one) => one.contains(element) || element.contains(one))) continue;
+    const words = labelOf(element);
+    const box = view.box(element);
+    const portrait =
+      element.localName === 'img' &&
+      Math.abs(box.width - box.height) < 4 &&
+      box.width >= 14 &&
+      box.width <= 150 &&
+      (/avatar|portrait|headshot|photo of/i.test(words) || box.y < top);
+    const near = box.y > view.box(parts.title).y - 260 && box.y < top;
+    if (portrait || isByline(element) || (near && namesPeople(element, by)))
+      found.push({ ref, element, what: 'author' });
+    else if (around.leaves(element).length !== 1) continue;
+    else if (words.length > 8 && words === old) found.push({ ref, element, what: 'title' });
+    else if (words.length < 60 && DATE.test(words) && box.y < top) found.push({ ref, element, what: 'date' });
+    else if (words.length > 40 && box.y > view.box(parts.title).y && box.y < top - 260)
+      found.push({ ref, element, what: 'subtitle' });
+  }
+  return found;
+}
+
+const COMPLAINT: Record<Leftover['what'], string> = {
+  title: 'still carries the old title.',
+  subtitle: 'still says what the old article was about. Give it new words or remove it.',
+  date: 'still shows the date of the old article.',
+  author: 'still shows an author of the old article. Remove the box around the name and portrait.'
+};
+
+async function layOut(
+  template: Template,
+  words: PageWords,
+  changes: z.infer<typeof Changes>,
+  order: PageOrder
+): Promise<{ edits: PageEdit[]; problems: string[]; left: Leftover[] }> {
+  const { view, parts, around, studio } = template;
+  const where = (element: Element): Pick<PageEdit, 'selector' | 'was'> => {
+    const was = labelOf(element).slice(0, 200);
+    return { selector: selectorOf(element, view.body), ...(was && { was }) };
+  };
+  const { look } = view.seen;
+  const context: PlanContext = {
+    view,
+    untouched: view,
+    outline: around,
+    url: studio.url,
+    look,
+    imageIds: ['H'],
+    links: []
+  };
+  const own = changes.filter(({ ref }) => {
+    const element = around.refs.get(ref);
+    return element && !element.contains(parts.title) && !parts.title.contains(element);
+  });
+  const nothing: Plan = { edits: [], jobs: [], problems: [], copies: [] };
+  const design: Draft = {
+    edits: own.map(({ ref, text, remove }) => ({
+      copy: null,
+      side: 'after' as const,
+      parts: [{ ref, text, remove, link: null, image: null }]
+    })),
+    bar: null,
+    partners: null
+  };
+  const plan = own.length ? planOf(design, context) : nothing;
+  const edits = [...plan.edits];
+  const handled = own.flatMap(({ ref, remove, text }) => {
+    const element = around.refs.get(ref);
+    // Words that still hold the old ones changed nothing.
+    return element && (remove || (text && !text.includes(labelOf(element) || text)))
+      ? [remove ? unitOf(element, around) : element]
+      : [];
+  });
+  edits.push({ ...where(parts.title), op: 'text', value: words.title });
+  if (parts.hero && order.heroUrl) {
+    const spot: PageEdit = { ...where(parts.hero), op: 'image', value: '' };
+    const image = { url: order.heroUrl, alt: words.title };
+    const job = { image: 'H', kind: 'cover' as const, target: parts.hero, neighbours: [parts.hero] };
+    const put = (value: string, size: [number, number], alt: string): void =>
+      void Object.assign(spot, { value, size, alt, fit: 'cover' });
+    await makePictures([{ ...job, put }], new Map([['H', image]]), view, look);
+    if (spot.value) edits.push(spot);
+  }
+  // The old picture shows something else.
+  if (parts.hero && !edits.some(({ op }) => op === 'image'))
+    edits.push({ ...where(parts.hero), op: 'remove', value: '' });
+  const html = parts.typeset(words.body);
+  const [first, ...rest] = parts.units;
+  if (parts.whole && first.parentElement && first.parentElement !== view.body)
+    edits.push({ selector: selectorOf(first.parentElement, view.body), op: 'html', value: html });
+  else {
+    edits.push({ selector: selectorOf(first, view.body), op: 'before', value: html });
+    for (const unit of [first, ...rest])
+      edits.push({ selector: selectorOf(unit, view.body), op: 'remove', value: '' });
+  }
+  for (const extra of parts.extra) edits.push({ ...where(extra), op: 'remove', value: '' });
+  const done = await studio.apply(edits.map((edit) => ({ ...edit, group: 'page' })));
+  const after = new PageView(await studio.inspect());
+  const left = leftovers(template, handled, getActor(order.byId)?.name ?? order.host);
+  const problems = [...plan.problems, ...left.map(({ ref, what }) => `${ref} ${COMPLAINT[what]}`)];
+  if (!labelOf(after.body).includes(words.title.replace(/\s+/g, ' ').trim()))
+    problems.push('The title does not show.');
+  if (after.seen.overflow > view.seen.overflow + 4) problems.push('The page became wider than the window.');
+  return { edits: edits.filter((_, i) => done[i]), problems, left };
+}
+
+function promptFor(order: PageOrder, sample: string, around: string, notes: string[] = []): string {
+  const by = getActor(order.byId);
+  const company = siteOf(order.byId) ?? order.host;
+  return [
+    worldBrief({ only: [], news: 0 }),
+    `<organisation>\n${by?.name ?? order.host}, ${company}${by?.bio ? `. ${by.bio.slice(0, 300)}` : ''}\n</organisation>`,
+    `<facts>\n${recall({ actorId: order.byId, about: order.brief, limit: 5 }).join('\n')}\n</facts>`,
+    `<brief kind="${order.kind ?? 'announcement'}">\n${order.brief.slice(0, 2400)}\n</brief>`,
+    sample && `<example>\n${sample}\n</example>`,
+    around && `<around>\n${around}\n</around>`,
+    ...notes
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** Writes a page and puts it on their site, set in the type of one of their real articles. */
+export async function announcePage(
+  order: PageOrder
+): Promise<{ page: SitePage; teaser: string } | { error: string }> {
+  const { host } = placeOf(order.host);
+  const allowed = mayChange(order.byId, host);
+  if (allowed !== true) return { error: allowed };
+  const room = await newsroomOf(host).catch(() => null);
+  const template = room ? await openTemplate(host, room.articles) : null;
+  try {
+    const lane = order.lane ?? 'react';
+    let words: PageWords;
+    let edits: PageEdit[] | undefined;
+    if (template) {
+      const ask = (notes?: string[]) =>
+        brain.json({
+          task: 'sites.page',
+          lane,
+          system: SYSTEM,
+          prompt: promptFor(
+            order,
+            `${labelOf(template.parts.title)}\n${template.parts.sample}`,
+            template.around.text,
+            notes
+          ),
+          schema: Words.extend({ changes: Changes })
+        });
+      let answer = await ask();
+      let result = await layOut(template, answer, answer.changes, order);
+      if (result.problems.length) {
+        const second = await ask([
+          `<first_try>\n${JSON.stringify(answer)}\n</first_try>`,
+          `<problems>\n${result.problems.join('\n')}\nAnswer again, complete, with these solved.\n</problems>`
+        ]);
+        const better = await layOut(template, second, second.changes, order);
+        if (better.problems.length <= result.problems.length) [answer, result] = [second, better];
+        // Nobody may stand as author of something they never wrote, whatever the answer was.
+        result.edits.unshift(...withoutOldAuthors(result.left, template));
+      }
+      words = answer;
+      edits = result.edits;
+    } else {
+      const list = await brain.json({
+        task: 'sites.page',
+        lane,
+        system: SYSTEM,
+        prompt: promptFor(order, '', '', [
+          '<around>\nNothing: the page has only a title and the text.\n</around>'
+        ]),
+        schema: Words
+      });
+      words = list;
+    }
+    const folder = template && room ? folderFor(room, template.studio.url) : `https://${host}/news/`;
+    const slug = slugOf(words.slug) || slugOf(words.title) || 'announcement';
+    let url = new URL(slug, folder).href;
+    for (let n = 2; pageAt(url); n++) url = new URL(`${slug}-${n}`, folder).href;
+    const page = publishPage({
+      url,
+      title: words.title.trim(),
+      kind: order.kind ?? 'announcement',
+      byId: order.byId,
+      publishedAt: clock.now(),
+      body: words.body.trim(),
+      heroUrl: order.heroUrl,
+      headlineId: order.headlineId,
+      ...(template && { templateUrl: template.studio.url, edits, look: lookOf(template) })
+    });
+    return { page, teaser: words.teaser };
+  } finally {
+    template?.studio.close();
+  }
+}
+
+function withoutOldAuthors(left: Leftover[], template: Template): PageEdit[] {
+  const { body } = template.view;
+  const today = new Date(clock.now()).toLocaleDateString('en-US', { dateStyle: 'long' });
+  const cards = new Set(
+    left
+      .filter(({ what }) => what === 'author' || what === 'subtitle')
+      .map(({ element, what }) => (what === 'author' ? cardOf(element, template) : element))
+  );
+  return [
+    ...left
+      .filter(({ what }) => what === 'date')
+      .map(({ element }): PageEdit => ({ selector: selectorOf(element, body), op: 'text', value: today })),
+    ...[...cards].map((card): PageEdit => ({ selector: selectorOf(card, body), op: 'remove', value: '' }))
+  ];
+}
+
+/** Portrait, name and job of an author stand in one box. */
+function cardOf(element: Element, { parts, around }: Template): Element {
+  let card = element;
+  for (let up = element.parentElement; up && !up.contains(parts.title); up = up.parentElement) {
+    if (around.leaves(up).length > 4 || parts.units.some((unit) => up.contains(unit) || unit.contains(up)))
+      break;
+    card = up;
+  }
+  return card;
+}
+
+const lookOf = ({ view }: Template): SiteLook => view.seen.look;

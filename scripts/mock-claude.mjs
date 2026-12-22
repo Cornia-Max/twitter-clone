@@ -219,9 +219,9 @@ const promptText = (body) =>
 /** A plain but valid picture: ground, one shape, the given material and the first words of the brief. */
 function drawing(prompt) {
   if (/This is your picture as others see it/.test(prompt)) return 'OK';
-  const [w, h] = /viewBox="0 0 (\d+) (\d+)"/.exec(prompt)?.slice(1).map(Number) ?? [1200, 675];
-  const brief = /<(?:brief|announcement)>\s*([^\n<]+)/.exec(prompt)?.[1] ?? 'Mock illustration';
-  const material = [...prompt.matchAll(/^ref:(\d+) \((\d+)x(\d+)\)/gm)];
+  const [w, h] = /(\d+) px wide, (\d+) px high/.exec(prompt)?.slice(1).map(Number) ?? [1200, 675];
+  const brief = /<brief>\s*([^\n<]+)/.exec(prompt)?.[1] ?? 'Mock illustration';
+  const material = [...prompt.matchAll(/^ref:(\d+) \(/gm)].slice(0, 2);
   const words = brief.replace(/[<&>]/g, '').split(' ').slice(0, 7).join(' ');
   const [ground, shape] = pick([
     ['#F0EEE6', '#D97757'],
@@ -229,12 +229,14 @@ function drawing(prompt) {
     ['#0B3D2E', '#F2C14E']
   ]);
   const placed = material
-    .map(
-      ([, n], i) =>
-        `<image href="ref:${n}" x="${w * 0.55 + i * 40}" y="${h * 0.2 + i * 40}" width="${w * 0.35}" height="${h * 0.6}" preserveAspectRatio="xMidYMid meet"/>`
-    )
+    .map(([, n], i) => `<img src="ref:${n}" alt="" style="left:${56 + i * 6}%;top:${18 + i * 10}%">`)
     .join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}"><title>Mock picture: ${words}</title><rect width="${w}" height="${h}" fill="${ground}"/><circle cx="${w * 0.28}" cy="${h * 0.42}" r="${h * 0.24}" fill="${shape}"/>${placed}<text x="${w * 0.06}" y="${h * 0.86}" font-size="${h * 0.07}" font-family="serif" fill="${ground === '#F0EEE6' ? '#141413' : '#fff'}">${words}</text></svg>`;
+  return `<!doctype html><html><head><title>Mock picture: ${words}</title><style>
+body{background:${ground};color:${ground === '#F0EEE6' ? '#141413' : '#fff'};font-family:'Source Serif 4'}
+i{position:absolute;left:12%;top:14%;width:${h * 0.48}px;height:${h * 0.48}px;border-radius:50%;background:${shape}}
+img{position:absolute;width:36%;height:56%}
+p{position:absolute;left:6%;bottom:8%;font-size:${h * 0.07}px}
+</style></head><body><i></i>${placed}<p>${words}</p></body></html>`;
 }
 
 function answer(body) {
@@ -245,7 +247,7 @@ function answer(body) {
   const newest = body.messages?.at(-1)?.content;
   const text = schema
     ? JSON.stringify(fake(schema, 'root', prompt, schema, new Set()))
-    : /Answer with the SVG/.test(system)
+    : /one HTML document whose <body> is the picture/.test(system)
       ? drawing(typeof newest === 'string' ? newest : (newest ?? []).map((c) => c.text ?? '').join('\n'))
       : `${pick(LINES)}. ${PARAGRAPH}`;
   const content = [];

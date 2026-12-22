@@ -5,11 +5,13 @@ import { actors, converse, getActor, noteAbout, rememberActor } from './actors';
 import { deedsState, enact, perform, startDeeds } from './deeds';
 import { headlines } from './headlines';
 import { closeChapter, disclose, journal, readJournal, recall, record, secretsOf } from './journal';
-import { findOrg, orgActor, ORGS } from './orgs';
+import { findOrg, orgActor, orgOf, ORGS } from './orgs';
 import { persona } from './personas';
+import { player } from './player';
 import { grantPowers, powersOf } from './powers';
 import { changesOn, pageAt, placeOf, publishPage, saveSiteChange, sites, undoSiteChange } from './sites';
 import type { Actor } from '@/contracts/actors';
+import type { Player } from '@/contracts/identity';
 
 const json = vi.hoisted(() => vi.fn());
 vi.mock('@/brain', () => ({
@@ -293,6 +295,27 @@ describe('memory', () => {
     expect(recall({ everything: true, about: 'truck' }).join()).toContain('promised Ann a truck');
   });
 
+  it.each([
+    ['Pacific/Pago_Pago', 'December 2026', 'Dec 31'],
+    ['Pacific/Kiritimati', 'January 2027', 'Jan 2']
+  ])('dates everything by the calendar at home: %s', (timezone, month, day) => {
+    stops.push(() => {
+      player.reset();
+      vi.useRealTimers();
+      clock.resetOffset();
+    });
+    vi.useFakeTimers({ now: Date.UTC(2027, 1, 1), toFake: ['Date'] });
+    clock.resetOffset();
+    player.set((s) => void (s.me = { firstName: 'Alex', lastName: 'Rivera', home: { timezone } } as Player));
+    const at = Date.UTC(2027, 0, 1, 10, 30);
+    closeChapter({ from: at - 20 * DAY, to: at + 20 * DAY, text: 'Alex moved into the lighthouse.' });
+    record({ text: 'Alex painted the lighthouse.', at });
+    expect(recall({ everything: true, about: 'lighthouse' })).toEqual([
+      `- ${month}: Alex moved into the lighthouse.`,
+      `- ${day}: Alex painted the lighthouse.`
+    ]);
+  });
+
   it('moves what no longer fits in the head to the journal', () => {
     for (let i = 0; i < 20; i++) noteAbout(ann.id, `note ${i}`);
     expect(getActor(ann.id)?.relation.notes).toHaveLength(15);
@@ -319,6 +342,15 @@ describe('organisations', () => {
     const actor = orgActor(deepseek!);
     expect(actor.id).toBe(fromX.id);
     expect(actor.handles.email).toBe('deepseek.com');
+  });
+
+  it('tells a page on a platform from the platform', () => {
+    const lab: Actor = { ...persona('lab'), kind: 'org', handles: {} };
+    const found = (website: string): string | undefined => orgOf({ ...lab, website })?.name;
+    expect(found('https://huggingface.co/tiny-lab')).toBeUndefined();
+    expect(found('github.com/tiny-lab')).toBeUndefined();
+    expect(found('https://www.huggingface.co/')).toBe('Hugging Face');
+    expect(found('https://chat.deepseek.com')).toBe('DeepSeek');
   });
 
   it('lists every domain and handle once', () => {

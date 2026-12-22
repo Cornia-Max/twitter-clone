@@ -79,5 +79,7 @@ export interface StageProps {
   onSelect: (target: StageTarget) => void;
   /** Their figure got there. */
   onArrive: (target: StageTarget) => void;
+  /** 'full' always draws at full resolution; by default the picture adapts to what the device can do. */
+  quality?: 'auto' | 'full';
   className?: string;
 }

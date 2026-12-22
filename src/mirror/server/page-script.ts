@@ -78,6 +78,7 @@ export const PAGE_SCRIPT = `(() => {
     const raw = typeof link.href === 'object' ? link.href.baseVal : link.getAttribute('href');
     let url;
     try { url = new URL(raw, info.url); } catch { return; }
+    if (/^(mailto|tel|sms):$/.test(url.protocol)) return go(url.href, false);
     if (!/^https?:$/.test(url.protocol)) return;
     const newTab = event.button === 1 || event.ctrlKey || event.metaKey || link.target === '_blank';
     if (!newTab && samePage(url)) return void reveal(url.hash);

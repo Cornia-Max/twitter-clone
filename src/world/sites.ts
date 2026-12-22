@@ -11,6 +11,13 @@ import type { Actor } from '@/contracts/actors';
 import type { Id, Ms } from '@/contracts/common';
 import type { InventedSite, PageEdit, SiteChange, SitePage } from '@/contracts/sites';
 
+declare module '@/kernel/bus' {
+  interface WorldEvents {
+    /** The browser found that nothing of a change fits the real page any more, because that was rebuilt. */
+    'site.outdated': { changeId: Id };
+  }
+}
+
 /** What organisations changed on their websites in this world, and the pages they added. */
 export const sites = createSlice(
   'sites',
@@ -64,10 +71,12 @@ const keyOf = (url: string): string => {
   return `${host}${path}`;
 };
 
-/** Remembers that `from` (an organisation's address) forwards to the host of `to`. */
+/** Remembers that `from` (the home page of an organisation) forwards to the host of `to`. */
 export function noteForward(from: string, to: string): void {
   const landed = bareHost(new URL(to).hostname);
-  const { host } = placeOf(from);
+  const { host, path } = placeOf(from);
+  // Short links and pages that lead to a stranger do not make the stranger theirs.
+  if (path !== '/' || !(findOrg(host) ?? ownerOf(host)) || findOrg(landed) || ownerOf(landed)) return;
   if (!host || landed === host || landed.endsWith(`.${host}`) || host.endsWith(`.${landed}`)) return;
   if (sites.get().moved[landed] !== host) sites.set((s) => void (s.moved[landed] = host));
 }

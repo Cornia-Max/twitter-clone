@@ -90,6 +90,8 @@ export const BRANDS = {
   cloudflare: b('Cloudflare', 'cloudflare.com', '#F38020', { icon: 'cloudflare' }),
   namecheap: b('Namecheap', 'namecheap.com', '#DE3723', { icon: 'namecheap' }),
   docusign: b('Docusign', 'docusign.com', '#4C00FF', { tile: '#ffffff' }),
+  clio: b('Clio for Clients', 'clio.com', '#1A56FF', { tile: '#1A56FF', glyph: '#ffffff' }),
+  upcounsel: b('UpCounsel', 'upcounsel.com', '#009DDC', { tile: '#ffffff' }),
   stripe: b('Stripe', 'stripe.com', '#635BFF', { icon: 'stripe', tile: '#635BFF', glyph: '#ffffff' }),
   delaware: b('State of Delaware', 'delaware.gov', '#235294', { tile: '#ffffff' }),
   irs: b('IRS', 'irs.gov', '#00599C', { tile: '#ffffff' }),
@@ -113,6 +115,7 @@ export const BRANDS = {
     icon: 'ycombinator'
   }),
   producthunt: b('Product Hunt', 'producthunt.com', '#DA552F', { icon: 'producthunt' }),
+  maps: b('Google Maps', 'maps.google.com', '#4285F4', { icon: 'googlemaps' }),
   youtube: b('YouTube', 'youtube.com', '#FF0000', { icon: 'youtube' }),
   visa: b('Visa', 'visa.com', '#1A1F71', { icon: 'visa' }),
   mastercard: b('Mastercard', 'mastercard.com', '#EB001B', { icon: 'mastercard' }),

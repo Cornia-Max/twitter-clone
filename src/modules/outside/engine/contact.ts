@@ -1,0 +1,256 @@
+import { brainAvailable, BrainError } from '@/brain';
+import { clock, DAY, MINUTE } from '@/kernel/clock';
+import { onTask, schedule } from '@/kernel/scheduler';
+import { actors, converse, getActor } from '@/world/actors';
+import { handleSmsTo, receiveSms, sendSms, sms, smsHandlerFor } from '@/world/comms';
+import { grantPowers } from '@/world/powers';
+import { playerName, simulatedPhoneNumber } from '@/world/player';
+import { nearest } from './places';
+import { dateTime, localIso, parseLocal, timeOf } from './localtime';
+import { homePlace } from './state';
+import { agreeToVideo, arrange, cancel, onVisitsChanged, reschedule, visitOf, visits } from './visits';
+import type { Power } from '@/world/powers';
+import type { Actor } from '@/contracts/actors';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { PlaceKind } from '@/contracts/outside';
+import type { Appointment } from './types';
+
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    'outside.text': { actorId: Id; messages: string[] };
+    /** Somebody stands there and the player does not come. */
+    'outside.waiting': { visitId: Id };
+  }
+}
+
+const WHERE = [
+  'office',
+  'cafe',
+  'restaurant',
+  'venue',
+  'hotel',
+  'street',
+  'bank',
+  'notary',
+  'government'
+] as const;
+
+const openWith = (actorId: Id): Appointment[] =>
+  visits()
+    .filter(({ status, withIds }) => status === 'open' && withIds.includes(actorId))
+    .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+
+/** '2026-12-28T15:00 | cafe | what it is about' */
+export function parseInvitation(text = ''): { at: Ms; kind: PlaceKind; about: string } | null {
+  const [when = '', where = '', ...rest] = text.split('|').map((part) => part.trim());
+  const at = parseLocal(when, homePlace().timezone);
+  const kind = WHERE.find((known) => where.toLowerCase().startsWith(known)) ?? 'cafe';
+  const about = rest.join(' ').trim();
+  return at !== null && about ? { at, kind, about } : null;
+}
+
+const inFuture = (at: Ms | null): true | string =>
+  at === null
+    ? 'the date has to be written as 2026-12-28T15:00'
+    : at < clock.now() + 10 * MINUTE
+      ? 'that time has already passed'
+      : at > clock.now() + 120 * DAY
+        ? 'too far away'
+        : true;
+
+/** Asks for a meeting in person. Used in conversations, by themselves, and at the end of a scene for "next time". */
+export const invitePower = (actor: Actor): Power => ({
+  id: 'invite_to_meet',
+  what: `arrange a meeting in person with the player, when both really want it and it cannot be settled in writing. Only for what they agreed or would truly suggest. text: local date and time, kind of place and topic, separated by |, like "${localIso(clock.now() + 3 * DAY, homePlace().timezone).slice(0, 11)}15:00 | cafe | going through the numbers". Places: ${WHERE.join(', ')}.`,
+  allow: ({ text }) => {
+    const plan = parseInvitation(text);
+    if (!plan) return 'date, place and topic have to be given as described';
+    return openWith(actor.id).length > 1
+      ? 'they already have appointments with the player'
+      : inFuture(plan.at);
+  },
+  run: async ({ text }) => {
+    const plan = parseInvitation(text);
+    if (!plan) return '';
+    const place = await nearest(plan.kind, homePlace());
+    arrange({
+      kind: 'meeting',
+      title: `${actor.name}: ${plan.about}`.slice(0, 90),
+      place,
+      at: plan.at,
+      withIds: [actor.id],
+      situation: `${actor.name} and ${playerName()} agreed to meet. Topic: ${plan.about}`
+    });
+    return `${actor.name} arranged to meet ${playerName()} at ${place.name} on ${dateTime(plan.at, place.timezone)}: ${plan.about}.`;
+  }
+});
+
+function powersOver(actor: Actor): Power[] {
+  const [visit] = openWith(actor.id);
+  const invitation: Power[] =
+    actor.kind === 'service' || actor.relation.blockedPlayer || actor.relation.familiarity < 4
+      ? []
+      : [invitePower(actor)];
+  if (!visit) return invitation;
+  const zone = homePlace().timezone;
+  const about = `"${visit.title}" (${visit.at !== undefined ? localIso(visit.at, zone) : 'no fixed time'}, ${visit.byVideo ? 'by video' : visit.place.name})`;
+  return [
+    {
+      id: 'move_appointment',
+      what: `move the appointment ${about} to another time, if that suits them. text: the new local date and time like 2026-12-28T15:00.`,
+      allow: ({ text = '' }) => inFuture(parseLocal(text, zone)),
+      run: ({ text = '' }) => {
+        const at = parseLocal(text, zone);
+        if (at === null) return '';
+        reschedule(visit.id, at);
+        return `${actor.name} moved "${visit.title}" to ${dateTime(at, zone)}.`;
+      }
+    },
+    {
+      id: 'call_off_appointment',
+      what: `call off the appointment ${about}. text: the reason, one sentence.`,
+      run: ({ text = '' }) => {
+        cancel(visit.id, text || `${actor.name} called it off.`);
+        return `${actor.name} called off "${visit.title}"${text ? `: ${text}` : '.'}`;
+      }
+    },
+    ...(visit.byVideo || visit.kind.startsWith('datacenter')
+      ? []
+      : [
+          {
+            id: 'agree_to_video',
+            what: `agree that the player joins ${about} by video instead of coming. Only if this can really be done remotely and they do not mind.`,
+            run: () => {
+              agreeToVideo(visit.id);
+              return `${actor.name} agreed to do "${visit.title}" by video.`;
+            }
+          } satisfies Power
+        ]),
+    ...invitation
+  ];
+}
+
+/* ------------------------------------------------------- texts ---------------------------------------------------- */
+
+/** The number the player writes to. People get one from the reserved range the first time it is needed. */
+export function numberOf(actorId: Id): string | null {
+  const actor = getActor(actorId);
+  if (!actor || actor.kind === 'org' || actor.kind === 'service') return null;
+  if (actor.handles.phone) return actor.handles.phone;
+  const phone = simulatedPhoneNumber(actor.id);
+  actors.set((s) => void (s.byId[actorId].handles.phone = phone));
+  return phone;
+}
+
+const taken = new Map<string, Unsubscribe>();
+
+/** While an appointment is open, texts to the people involved are answered by them, knowing what it is about. */
+function claimNumbers(): void {
+  for (const visit of visits())
+    if (visit.status === 'open')
+      for (const id of visit.withIds) {
+        const phone = numberOf(id);
+        if (phone && !taken.has(phone) && !smsHandlerFor(phone))
+          taken.set(
+            phone,
+            handleSmsTo(phone, (message) => void answer(id, phone, message.id))
+          );
+      }
+}
+
+/** The Messages app hands texts on too; each is answered once. */
+const answered = new Set<Id>();
+
+export function textAbout(visitId: Id, actorId: Id, body: string): boolean {
+  const phone = numberOf(actorId);
+  const actor = getActor(actorId);
+  if (!phone || !actor || !visitOf(visitId) || !body.trim()) return false;
+  claimNumbers();
+  const message = sendSms(phone, body.trim(), actor.name);
+  // Where another module took over texts to this number, it answers.
+  if (taken.has(phone)) void answer(actorId, phone, message.id);
+  return true;
+}
+
+const situationOf = (actorId: Id): string =>
+  openWith(actorId)
+    .slice(0, 2)
+    .map(
+      (visit) =>
+        `They have an appointment with ${playerName()}: "${visit.title}"${visit.at !== undefined ? `, ${dateTime(visit.at, visit.place.timezone)}` : ''}, ${visit.byVideo ? 'by video' : `at ${visit.place.name}`}. ${visit.situation}`
+    )
+    .join('\n');
+
+async function answer(actorId: Id, phone: string, messageId: Id): Promise<void> {
+  if (answered.has(messageId)) return;
+  answered.add(messageId);
+  const actor = getActor(actorId);
+  if (!actor || !brainAvailable('react')) return;
+  try {
+    const result = await converse({
+      actorId,
+      channel: 'sms',
+      situation: situationOf(actorId),
+      transcript: sms
+        .get()
+        .messages.filter(({ thread }) => thread === phone)
+        .slice(-14)
+        .map(({ direction, body, at }) => ({
+          from: direction === 'out' ? 'player' : 'actor',
+          text: body,
+          at
+        }))
+    });
+    if (result.messages.length)
+      schedule('outside.text', { actorId, messages: result.messages }, { in: result.delayMs });
+  } catch (error) {
+    if (!(error instanceof BrainError)) throw error;
+  }
+}
+
+export function startContact(): Unsubscribe[] {
+  claimNumbers();
+  return [
+    grantPowers('outside', powersOver),
+    onVisitsChanged(() => {
+      claimNumbers();
+      const now = clock.now();
+      for (const { id, status, at = 0, withIds } of visits())
+        if (status === 'open' && withIds.length && at + 9 * MINUTE > now)
+          schedule('outside.waiting', { visitId: id }, { at: at + 9 * MINUTE, key: `outside:wait:${id}` });
+    }),
+    onTask('outside.text', ({ actorId, messages }, task) => {
+      const actor = getActor(actorId);
+      const phone = numberOf(actorId);
+      if (actor && phone)
+        messages.forEach((body, i) =>
+          receiveSms({ thread: phone, threadName: actor.name, body, actorId, at: task.at + i * 1000 })
+        );
+    }),
+    onTask('outside.waiting', async ({ visitId }, task) => {
+      const visit = visitOf(visitId);
+      const actorId = visit?.withIds.find((id) => numberOf(id));
+      if (!visit || visit.status !== 'open' || visit.at === undefined || !actorId) return;
+      // After an absence nobody is standing there any more: the missed appointment says it all.
+      if (clock.now() - task.at > 30 * MINUTE || !brainAvailable('react')) return;
+      try {
+        const { messages } = await converse({
+          actorId,
+          channel: 'sms',
+          situation: `${situationOf(actorId)}\nIt is ${timeOf(clock.now(), visit.place.timezone)}, it should have begun at ${timeOf(visit.at, visit.place.timezone)}, and ${playerName()} is not there and has not said anything. They may text now, or just wait and be annoyed.`,
+          transcript: [
+            { from: 'other', name: 'Fact', text: `${playerName()} has not turned up yet.`, at: clock.now() }
+          ]
+        });
+        if (messages.length)
+          schedule('outside.text', { actorId, messages: messages.slice(0, 2) }, { in: 4000 });
+      } catch (error) {
+        if (!(error instanceof BrainError)) throw error;
+      }
+    }),
+    () => {
+      for (const release of taken.values()) release();
+      taken.clear();
+    }
+  ];
+}

@@ -1,13 +1,54 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { brainState } from '@/brain';
+import { vfs } from '@/kernel/vfs';
 import { Bench } from '@/os/bench';
 import { Media } from '@/ui/media';
+import { parseVfsUrl } from '@/ui/media-url';
 import { findOrg, orgActor } from '@/world/orgs';
 import { draw, look, shown } from '@/world/pictures';
+import { secrets } from '@/world/settings';
+import type { Actor } from '@/contracts/actors';
 import type { MediaItem } from '@/contracts/common';
 import type { ModuleDef } from '@/contracts/module';
+import type { DrawRequest } from '@/world/pictures';
 
 const field = 'w-full rounded-md bg-white/8 px-3 py-2 text-[13px] text-white outline-none';
+
+interface Job extends Omit<DrawRequest, 'by' | 'from'> {
+  /** An organisation of the directory. */
+  handle?: string;
+  /** Or somebody invented. */
+  person?: Partial<Actor>;
+  from?: { url: string; what: string }[];
+  key?: string;
+}
+
+const remote = (url: string): MediaItem => ({ id: url, kind: 'image', url, provenance: 'mirrored' });
+
+async function work({ handle, person, from, key, ...request }: Job): Promise<MediaItem | null> {
+  if (key) secrets.set((s) => void (s.anthropicKey = key));
+  const org = handle ? findOrg(handle) : undefined;
+  const by = org
+    ? orgActor(org)
+    : person && ({ id: person.name, kind: 'persona', real: false, handles: {}, ...person } as Actor);
+  return draw({ ...request, by, from: from?.map(({ url, what }) => ({ item: remote(url), what })) });
+}
+
+/** For scripts: draws and hands over the files. */
+async function deliver(job: Job): Promise<unknown> {
+  const item = await work(job);
+  const file = item && parseVfsUrl(item.url);
+  if (!file) return null;
+  const bytes = await vfs.read(file.volume, file.path);
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return {
+    item,
+    picture: btoa(text),
+    page: await vfs.readText(file.volume, file.path.replace(/\.\w+$/, '.html'))
+  };
+}
 
 /** Development: what Claude sees in a picture, and what it draws for whom. */
 function Studio(): React.JSX.Element {
@@ -19,20 +60,18 @@ function Studio(): React.JSX.Element {
   const [result, setResult] = useState<MediaItem | null>();
   const [sight, setSight] = useState('');
   const problem = brainState.use((s) => s.problem);
+  useEffect(() => void Object.assign(window, { __studio: deliver }), []);
 
-  const original: MediaItem | undefined = source
-    ? { id: 'source', kind: 'image', url: source, provenance: 'mirrored' }
-    : undefined;
   const run = async (): Promise<void> => {
     setResult(undefined);
-    const org = findOrg(handle);
-    const by = org && orgActor(org);
-    setResult(await draw({ brief, by, from: original && [{ item: original, what: 'the original' }] }));
+    setResult(
+      await work({ brief, handle, from: source ? [{ url: source, what: 'the original' }] : undefined })
+    );
   };
   const see = async (): Promise<void> => {
-    if (!original) return;
-    await look([original]);
-    setSight(shown(original) ?? 'nothing');
+    if (!source) return;
+    await look([remote(source)]);
+    setSight(shown(remote(source)) ?? 'nothing');
   };
   return (
     <div className='flex h-full flex-col gap-3 overflow-y-auto bg-neutral-950 p-4 text-white'>
