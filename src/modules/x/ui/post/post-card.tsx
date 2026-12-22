@@ -1,7 +1,7 @@
 import { memo, useState } from 'react';
 import cn from 'clsx';
 import { fullDate, plural, RelativeTime, shortDate, timeOfDay } from '@/ui/format';
-import { storedPost, useMyId, usePost, useXAccount } from '../../engine';
+import { circleOf, storedPost, useMyId, usePost, useXAccount } from '../../engine';
 import { cutText, dropLastLink, splitReplyNames } from '../core/entities';
 import { GrokIcon, Icon } from '../core/icons';
 import { useNav } from '../core/nav';
@@ -190,6 +190,21 @@ function Absent({ id, lineUp, lineDown, open }: PostCardProps): React.JSX.Elemen
   );
 }
 
+/** The community a post was written in, except on that community's own page. */
+function useCommunityName(post: XPost | undefined): string | undefined {
+  const { memory } = useNav();
+  const id = post?.communityId;
+  return id && !post.replyToId && !memory.key.includes(id) ? circleOf(id)?.name : undefined;
+}
+const CommunityName = ({ id, name }: { id?: Id; name: string }): React.JSX.Element => (
+  <XLink
+    path={`/i/communities/${id}`}
+    className='mb-1 block h-4 truncate text-[13px] leading-4 font-bold text-(--x-dim) hover:underline'
+  >
+    {name}
+  </XLink>
+);
+
 /** A post in a timeline, a thread or search results. */
 export const PostCard = memo(function PostCard(props: PostCardProps): React.JSX.Element {
   const entry = usePost(props.id);
@@ -199,6 +214,7 @@ export const PostCard = memo(function PostCard(props: PostCardProps): React.JSX.
   const author = useXAccount(post?.authorId);
   const me = useMyId();
   const { navigate } = useNav();
+  const community = useCommunityName(post);
   const { lineUp, lineDown, pinned, showReplyingTo = true, open } = props;
 
   if (!post || !author) return <Absent {...props} id={entry?.repostOfId ?? props.id} />;
@@ -226,9 +242,9 @@ export const PostCard = memo(function PostCard(props: PostCardProps): React.JSX.
       <div className='flex gap-2 pt-3'>
         <div className='flex w-10 shrink-0 flex-col items-center'>
           {lineUp && <Line className='-mt-3 mb-1 h-2 shrink-0' />}
-          {(reposter || pinned) && (
-            <span className={cn('flex h-4 w-full justify-end text-(--x-dim)', 'mb-1')}>
-              <Icon name={reposter ? 'repostBold' : 'pinFill'} size={16} />
+          {(reposter || pinned || community) && (
+            <span className='mb-1 flex h-4 w-full justify-end text-(--x-dim)'>
+              <Icon name={reposter ? 'repostBold' : pinned ? 'pinFill' : 'people'} size={16} />
             </span>
           )}
           <HoverCard account={author}>
@@ -244,8 +260,10 @@ export const PostCard = memo(function PostCard(props: PostCardProps): React.JSX.
             >
               {reposter.id === me ? 'You' : reposter.name} reposted
             </XLink>
+          ) : pinned ? (
+            <p className='mb-1 h-4 text-[13px] leading-4 font-bold text-(--x-dim)'>Pinned</p>
           ) : (
-            pinned && <p className='mb-1 h-4 text-[13px] leading-4 font-bold text-(--x-dim)'>Pinned</p>
+            community && <CommunityName id={post.communityId} name={community} />
           )}
           <div className='flex items-start justify-between gap-3'>
             <div className='flex min-w-0 items-center gap-1'>
@@ -293,7 +311,9 @@ export const PostCard = memo(function PostCard(props: PostCardProps): React.JSX.
 export function FocusedPost({ id, lineUp }: { id: Id; lineUp?: boolean }): React.JSX.Element | null {
   const post = usePost(id);
   const author = useXAccount(post?.authorId);
-  const { navigate } = useNav();
+  const { navigate, layout } = useNav();
+  const phone = layout === 'narrow';
+  const community = useCommunityName(post);
   if (!post || !author) return null;
   if (post.status === 'deleted' || post.status === 'removed')
     return (
@@ -311,6 +331,12 @@ export function FocusedPost({ id, lineUp }: { id: Id; lineUp?: boolean }): React
       aria-label={`${author.name}: ${post.text.slice(0, 80)}`}
     >
       {lineUp && <Line className='mx-[19px] block h-2' />}
+      {community && (
+        <div className='flex gap-2 pt-3 text-(--x-dim)'>
+          <Icon name='people' size={16} className='ml-6 shrink-0' />
+          <CommunityName id={post.communityId} name={community} />
+        </div>
+      )}
       <div className={cn('flex items-center gap-2', lineUp ? 'pt-1' : 'pt-3')}>
         <HoverCard account={author}>
           <XAvatar account={author} />
@@ -322,11 +348,17 @@ export function FocusedPost({ id, lineUp }: { id: Id; lineUp?: boolean }): React
           </XLink>
           <XLink path={to.profile(author.handle)} className='block truncate text-(--x-dim)'>
             @{author.handle}
+            {phone && (
+              <>
+                {' '}
+                · <RelativeTime at={post.createdAt} />
+              </>
+            )}
           </XLink>
         </div>
         <div className='flex shrink-0 items-center gap-4'>
           <ExplainButton post={post} />
-          <PostMenu post={post} author={author} />
+          {!phone && <PostMenu post={post} author={author} />}
         </div>
       </div>
       <div className='pt-3'>
@@ -334,18 +366,18 @@ export function FocusedPost({ id, lineUp }: { id: Id; lineUp?: boolean }): React
         <PostContent post={post} author={author} full />
       </div>
       <p className='my-4 flex flex-wrap items-center gap-1 text-(--x-dim)'>
-        <span title={fullDate(post.createdAt)}>
+        <span title={fullDate(post.createdAt)} className='whitespace-nowrap'>
           {timeOfDay(post.createdAt)} · {shortDate(post.createdAt, 0)}
         </span>
         {post.editedAt && <span>· Edited</span>}
         {metrics.views > 0 && (
-          <span>
+          <span className='whitespace-nowrap'>
             · <RollingCount value={metrics.views} className='font-bold text-(--x-text)' />{' '}
             {metrics.views === 1 ? 'View' : 'Views'}
           </span>
         )}
       </p>
-      {metrics.quotes > 0 && (
+      {!phone && metrics.quotes > 0 && (
         <button
           type='button'
           className='-mt-2 mb-3 text-(--x-dim) hover:underline'
@@ -357,7 +389,12 @@ export function FocusedPost({ id, lineUp }: { id: Id; lineUp?: boolean }): React
           {metrics.quotes === 1 ? 'Quote' : 'Quotes'}
         </button>
       )}
-      <ActionBar post={post} author={author} large className='h-12 border-y border-(--x-line) px-1' />
+      <ActionBar
+        post={post}
+        author={author}
+        large
+        className={phone ? 'h-9' : 'h-12 border-y border-(--x-line) px-1'}
+      />
     </article>
   );
 }

@@ -150,6 +150,15 @@ export function realPost(source: MirrorXPost): StoredPost {
     rootId: storedPost(source.replyToId)?.rootId ?? source.replyToId ?? source.id,
     quoteId: entry ? undefined : quoteId,
     repostOfId: source.repostOfId,
+    article: source.article && {
+      title: source.article.title,
+      coverUrl: source.article.coverUrl ?? known?.article?.coverUrl,
+      ...(source.article.body
+        ? { body: source.article.body }
+        : known?.article && !known.article.partial
+          ? { body: known.article.body }
+          : { body: source.article.preview, partial: true })
+    },
     card: card ? { ...card, title: card.title || known?.card?.title || '' } : known?.card,
     poll: source.poll && {
       ...source.poll,
@@ -172,7 +181,7 @@ export function realPost(source: MirrorXPost): StoredPost {
     viewer: {},
     whoCanReply: 'everyone',
     status: known?.status ?? 'live',
-    topic: topicOf(`${source.text} ${card?.title ?? ''}`),
+    topic: topicOf(`${source.text} ${card?.title ?? ''} ${source.article?.title ?? ''}`),
     mirroredAt: clock.now()
   };
 }
@@ -220,17 +229,34 @@ const postKey = (id: Id, handle?: string): string =>
   `x/post?id=${id}${handle && handle !== 'i' ? `&handle=${handle.toLowerCase()}` : ''}`;
 const UNREACHED = 'This post can’t be reached right now.';
 
+export const GONE = 'It may have been deleted, or X doesn’t show it to visitors.';
+
 /** Fetches a real post the player is about to see (quoted, linked, or a parent higher up in a thread). */
-export async function fetchPost(id: Id, handle?: string): Promise<StoredPost | undefined> {
+export async function fetchPost(id: Id, handle?: string, retry = false): Promise<StoredPost | undefined> {
   const known = storedPost(id);
-  if (known || !/^\d{6,}$/.test(id) || clock.now() - (asked.get(id) ?? 0) < 10 * MINUTE) return known;
+  const key = `post:${id}`;
+  if (known) return known;
+  if (!/^\d{6,}$/.test(id)) return void setTrouble(key, GONE);
+  if (!retry && clock.now() - (asked.get(id) ?? 0) < 10 * MINUTE) return undefined;
   asked.set(id, clock.now());
+  if (retry) setTrouble(key);
   const source = await mirror.xPost(id, handle === 'i' ? undefined : handle);
   const answered = !!source || freshnessOf(postKey(id, handle)) === 'fresh';
-  setTrouble(`post:${id}`, answered ? undefined : UNREACHED);
-  if (!answered) asked.set(id, clock.now() - 9 * MINUTE);
   if (source) importPosts([source]);
+  setTrouble(key, source ? undefined : answered ? GONE : UNREACHED);
+  if (!answered) asked.set(id, clock.now() - 9 * MINUTE);
   return storedPost(id);
+}
+
+/** A timeline shows how an article begins; whoever opens it wants the rest. */
+export async function fetchArticle(id: Id): Promise<void> {
+  const post = storedPost(id);
+  if (!post?.article?.partial) return;
+  const key = `article:${id}`;
+  setTrouble(key);
+  const source = await mirror.xPost(id, authorOf(post)?.handle);
+  if (source?.article) importPosts([source]);
+  else setTrouble(key, 'The rest of this article can’t be reached right now.');
 }
 
 const counting: Id[] = [];
@@ -315,6 +341,7 @@ export interface Draft {
 export function cleanText(text: string, author?: string, limit = 280): string {
   let out = text.replace(/\r/g, '').trim();
   if (author) out = out.replace(new RegExp(`^@?${author}\\s*:\\s*`, 'i'), '');
+  out = out.replace(/^(?:quote|reply|post)\s*:\s*/i, '');
   if (/^["“].*["”]$/s.test(out)) out = out.slice(1, -1).trim();
   out = out.replace(/\s*—\s*/g, ', ').replace(/\n{3,}/g, '\n\n');
   if (out.length <= limit) return out;

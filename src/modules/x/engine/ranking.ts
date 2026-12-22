@@ -5,6 +5,10 @@ import type { Id, Ms, Provenance } from '@/contracts/common';
 export interface Candidate {
   id: Id;
   authorId: Id;
+  /** Whose repost brings it. */
+  repostedBy?: Id;
+  /** Whose post is shown inside it. */
+  quoted?: Id;
   createdAt: Ms;
   provenance: Provenance;
   likes: number;
@@ -18,6 +22,10 @@ export interface Candidate {
   familiarity: number;
   boosted?: boolean;
 }
+
+type Voices = Pick<Candidate, 'authorId' | 'repostedBy' | 'quoted'>;
+export const voicesOf = ({ authorId, repostedBy, quoted }: Voices): Id[] =>
+  [authorId, repostedBy, quoted].flatMap((id) => id ?? []);
 
 const HALF_LIFE = 7;
 
@@ -34,11 +42,12 @@ const INVENTED_SHARE = 0.4;
 
 /**
  * Orders posts for reading: best first, never two in a row by one author, nobody more than twice within ten posts, and
- * a steady mix of mirrored posts and people of this world.
+ * a steady mix of mirrored posts and people of this world. Reposting counts as speaking. When too few people have said
+ * something the list is short: nobody gets to fill a timeline alone.
  */
 export function rankFeed(
   candidates: Candidate[],
-  options: { now: Ms; limit: number; previousAuthors?: Id[] }
+  options: { now: Ms; limit: number; previous?: Id[][] }
 ): Id[] {
   const { now, limit } = options;
   const byScore = (a: { score: number }, b: { score: number }): number => b.score - a.score;
@@ -46,14 +55,12 @@ export function rankFeed(
   const real = scored.filter(({ c }) => c.provenance === 'mirrored').sort(byScore);
   const invented = scored.filter(({ c }) => c.provenance !== 'mirrored').sort(byScore);
 
-  const recent = [...(options.previousAuthors ?? [])].slice(-9);
-  const fits = (id: Id): boolean => recent.at(-1) !== id && recent.filter((a) => a === id).length < 2;
-  const takeFrom = (queue: typeof scored): Candidate | undefined => {
-    const index = queue.findIndex(({ c }) => fits(c.authorId));
-    return index < 0 ? undefined : queue.splice(index, 1)[0].c;
-  };
-  const relaxed = (queue: typeof scored): Candidate | undefined => {
-    const index = queue.findIndex(({ c }) => recent.at(-1) !== c.authorId);
+  /** Who spoke in each of the last posts. */
+  const recent = [...(options.previous ?? [])].slice(-9);
+  const fits = (id: Id, most: number): boolean =>
+    !recent.at(-1)?.includes(id) && recent.filter((voices) => voices.includes(id)).length < most;
+  const takeFrom = (queue: typeof scored, most: number): Candidate | undefined => {
+    const index = queue.findIndex(({ c }) => voicesOf(c).every((id) => fits(id, most)));
     return index < 0 ? undefined : queue.splice(index, 1)[0].c;
   };
 
@@ -63,11 +70,11 @@ export function rankFeed(
     credit += INVENTED_SHARE;
     const inventedTurn = credit >= 1 && invented.length > 0;
     const [first, second] = inventedTurn ? [invented, real] : [real, invented];
-    const next = takeFrom(first) ?? takeFrom(second) ?? relaxed(first) ?? relaxed(second);
+    const next = takeFrom(first, 2) ?? takeFrom(second, 2) ?? takeFrom(first, 3) ?? takeFrom(second, 3);
     if (!next) break;
     if (next.provenance !== 'mirrored') credit = Math.max(0, credit - 1);
     out.push(next.id);
-    recent.push(next.authorId);
+    recent.push(voicesOf(next));
     if (recent.length > 9) recent.shift();
   }
   return out;

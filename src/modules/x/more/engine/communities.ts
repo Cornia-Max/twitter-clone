@@ -16,6 +16,7 @@ import {
   myId,
   patchPost,
   personOf,
+  peopleKnown,
   pickCast,
   postLine,
   putPosts,
@@ -324,6 +325,7 @@ export async function discoverCommunities(topics: string[]): Promise<void> {
       }),
       maxTokens: 3500
     });
+    await peopleKnown();
     const now = clock.now();
     communities.set((s) => {
       s.discoveredAt = now;
@@ -457,7 +459,14 @@ export async function enlivenCommunity(id: Id): Promise<void> {
 export function startCommunities(): Unsubscribe[] {
   setCircles((id) => {
     const community = communityOf(id);
-    return community && { ids: Object.keys(community.named), size: membersIn(community) };
+    return (
+      community && {
+        ids: Object.keys(community.named),
+        size: membersIn(community),
+        name: community.name,
+        joined: !!community.mine[myId() ?? '']
+      }
+    );
   });
   return [
     onTask('x.community.join', ({ communityId, byId, asking }, task) =>

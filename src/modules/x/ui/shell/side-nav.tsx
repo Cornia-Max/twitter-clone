@@ -28,7 +28,7 @@ export const NavIcon = ({
 
 export const Badge = ({ count }: { count?: number }): React.JSX.Element | null =>
   count ? (
-    <span className='absolute -top-1.5 left-3 min-w-[18px] rounded-full border-2 border-(--x-bg) bg-(--x-accent) px-1 text-center text-[11px] leading-[14px] font-normal text-(--x-on-accent)'>
+    <span className='absolute -top-1.5 left-3 w-max min-w-[18px] rounded-full border-2 border-(--x-bg) bg-(--x-accent) px-1 text-center text-[11px] leading-[14px] font-normal text-(--x-on-accent)'>
       {count > 99 ? '99+' : count}
     </span>
   ) : null;

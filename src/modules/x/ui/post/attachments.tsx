@@ -5,6 +5,7 @@ import { clock, DAY, HOUR, MINUTE, useNow } from '@/kernel/clock';
 import { createSlice } from '@/kernel/slice';
 import { plural } from '@/ui/format';
 import { useMediaUrl } from '@/ui/media';
+import { openUrl } from '@/os/api';
 import { rateNote, vote } from '../../engine';
 import { useActions } from '../core/act';
 import { Icon } from '../core/icons';
@@ -101,26 +102,42 @@ export function ArticleCard({
       }
     >
       {cover && (
-        <img
-          src={cover}
-          alt=''
-          loading='lazy'
-          className='aspect-[5/2] w-full bg-(--x-field) object-cover'
-          referrerPolicy='no-referrer'
-        />
+        <div className='relative'>
+          <img
+            src={cover}
+            alt=''
+            loading='lazy'
+            decoding='async'
+            className='aspect-[5/2] w-full bg-(--x-field) object-cover'
+            referrerPolicy='no-referrer'
+          />
+          <span className='absolute bottom-2 left-2 flex h-6 items-center gap-1 rounded-md bg-black/77 px-2 text-[13px] leading-4 font-bold text-white'>
+            <FileText size={13} aria-hidden /> Article
+          </span>
+        </div>
       )}
       <div className='p-3'>
-        <p className='mb-1 flex items-center gap-1 text-[13px] leading-4 text-(--x-dim)'>
-          <FileText size={13} aria-hidden /> Article
-        </p>
+        {!cover && (
+          <p className='mb-1 flex items-center gap-1 text-[13px] leading-4 text-(--x-dim)'>
+            <FileText size={13} aria-hidden /> Article
+          </p>
+        )}
         <p className='line-clamp-2 font-bold'>{article.title}</p>
-        <p className='mt-0.5 line-clamp-2 text-(--x-dim)'>
-          {article.body.replace(/[#*_>`]/g, '').slice(0, 220)}
-        </p>
+        <p className='mt-0.5 line-clamp-2 text-(--x-dim)'>{plainText(article.body)}</p>
       </div>
     </div>
   );
 }
+
+/** The first words of an article, without its Markdown. */
+const plainText = (markdown: string): string =>
+  markdown
+    .slice(0, 600)
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\\([\\`*_[\]<>])/g, '$1')
+    .replace(/[#*_>`]/g, '')
+    .slice(0, 220);
 
 /** "2 days left", "Final results". */
 export function pollTime(endsAt: Ms, now: Ms): string {
@@ -257,8 +274,8 @@ export function PostNotice({ post, handle }: { post: XPost; handle?: string }): 
     post.status === 'limited'
       ? post.statusReason || 'Visibility limited: this post may violate the X Rules.'
       : post.status === 'removed'
-        ? 'This post violated the X Rules.'
-        : 'This post was deleted by the post author.';
+        ? post.statusReason || 'This Post violated the X Rules.'
+        : 'This Post was deleted by the Post author.';
   if (post.status === 'limited')
     return (
       <p className='mt-3 flex items-start gap-1.5 text-[13px] leading-4 text-(--x-dim)'>
@@ -270,7 +287,17 @@ export function PostNotice({ post, handle }: { post: XPost; handle?: string }): 
       className='rounded-2xl border border-(--x-line) bg-(--x-card) px-3 py-3 text-(--x-dim)'
       data-tombstone={handle}
     >
-      {text}
+      {text}{' '}
+      <button
+        type='button'
+        className='text-(--x-accent) hover:underline'
+        onClick={(event) => {
+          event.stopPropagation();
+          openUrl(post.noticeUrl ?? 'https://help.x.com/en/rules-and-policies/notices-on-x');
+        }}
+      >
+        Learn more
+      </button>
     </div>
   );
 }

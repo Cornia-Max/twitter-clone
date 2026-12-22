@@ -7,7 +7,7 @@ const WORDS: Record<Topic, RegExp> = {
   dev: /\b(code|coding|developers?|programming|rust|python|typescript|javascript|react|linux|kernel|database|sql|api|sdk|github|open.?source|foss|deploy\w*|docker|kubernetes|compiler|debug\w*|refactor\w*|backend|frontend|godot|networking|homelab|infosec|ctf|ros)\b/gi,
   tech: /\b(iphone|android|apple|google|microsoft|chips?|semiconductors?|laptops?|gadgets?|smartphones?|software|hardware|fpgas?|nvidia|intel|amd|samsung|tesla|privacy|security|cameras?|smart home|wearables?|update)\b/gi,
   startups:
-    /\b(start.?ups?|founders?|vc|venture|seed round|series [a-d]|saas|seo|growth|ship(ped|ping)?|launch\w*|revenue|mrr|arr|customers?|hiring|side hustles?|small business|markets?|brands?|marketing)\b/gi,
+    /\b(start.?ups?|founders?|vc|venture|seed round|series [a-d]|saas|seo|ceos?|revenue|mrr|arr|customers?|hiring|side hustles?|business(es)?|company|companies|brands?|marketing)\b/gi,
   news: /\b(breaking|reports?|police|court|investigation|local news|media|journalis\w*|earthquake|fire|crash|killed|arrested|officials?)\b/gi,
   politics:
     /\b(president|congress|senate|parliament|elections?|votes?|minister|policy|government|labor|unions?|housing|taxes|tariffs?|law|supreme court|democrats?|republicans?|trump|white house|eu|war|ceasefire|transit)\b/gi,

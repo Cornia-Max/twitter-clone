@@ -5,17 +5,21 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { clamp, rng } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { worldBrief } from '@/world/brief';
 import { publishHeadline } from '@/world/headlines';
-import { findOrg, orgActor } from '@/world/orgs';
+import { record, recall } from '@/world/journal';
+import { findOrg, orgActor, ORGS } from '@/world/orgs';
 import { indexOf, scoreOn, shifted } from './capability';
 import { resultsChart } from './chart';
 import { labEntry, LABS } from './labs';
 import { nameKey, slugOf } from './names';
 import { frontierPace, nextCandidate } from './pipeline';
 import { allModels, inWords, liveModels, modelById, race } from './state';
+import type { Actor } from '@/contracts/actors';
 import type { Capability, Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { LabModel, TestResult } from '@/contracts/race';
+import type { LabEntry } from './labs';
 import type { Candidate } from './pipeline';
 
 declare module '@/kernel/scheduler' {
@@ -66,7 +70,7 @@ const described = (model: LabModel): string =>
   `${model.id} · ${oneLine(model.name)} · ${day(model.releasedAt)} · ${priceTag(model)} · ${model.contextLength.toLocaleString('en-US')} context${model.openWeights ? ' · open weights' : ''} · strength ${indexOf(model.capability).toFixed(1)}`;
 
 const SYSTEM = `You are the leadership of an AI lab. Training of a new model is finished, its results are on the table, and you decide what happens with it.
-You are this company with its real habits: how it names things, how often and how loudly it ships, what it charges, whether it gives weights away, whom it competes with. Decide what is good for the company now, looking at its line-up, its rivals and what is going on. Shipping quietly, shipping cheap, waiting because the result is weak or because a rival owns today's news, replacing an older model or adding a new size: all of that is possible, none of it is expected.
+You are this company with its real habits: how it names things, how often and how loudly it ships, what it charges, whether it gives weights away, whom it competes with. <known> is what is really on your site and in your posts these days and what you did in this world; <own_memory> is what only you remember. Decide what is good for the company now, looking at its line-up, its rivals and what is going on. Shipping quietly, shipping cheap, waiting because the result is weak or because a rival owns today's news, replacing an older model or adding a new size: all of that is possible, none of it is expected.
 A strength is a point on one scale for all models: 1 point is hardly noticeable, 3 are a clear step, 6 are a sensation. Do not overstate what the numbers do not show.
 name follows the company's own scheme and is the next logical one in it, never a name that already exists. Never use a real model name that is not in the supplied lists.
 replaces is the id of the older model of your own that disappears from the menus because of it, or null.
@@ -76,7 +80,11 @@ When you hold it back, days is how long until you look again (3 to 45) and the o
 
 const schema = (ids: [string, ...string[]]) =>
   z.object({
-    thinking: z.string().describe('one or two sentences on why, for yourselves'),
+    thinking: z
+      .string()
+      .describe(
+        'who among you wanted what, and what settled it today: one or two sentences, for your own files'
+      ),
     decision: z.enum(['ship', 'hold']),
     days: z.number(),
     name: z.string(),
@@ -105,6 +113,28 @@ export function importanceOf(model: LabModel, others: LabModel[]): number {
   );
 }
 
+/** The lab as an actor of the world. */
+export function orgOfLab(labId: Id): Actor | undefined {
+  const entry = labEntry(labId);
+  const org = entry && findOrg(entry.xHandle ?? entry.name);
+  return org && orgActor(org);
+}
+
+/** Those who test models hear of a new one at once. Which of them looks at it, and when, they decide themselves. */
+function invite(model: LabModel, entry: LabEntry | undefined, facts: string): void {
+  if (!entry) return;
+  const known = rng(`${model.id}:testers`);
+  const testers = ORGS.filter(
+    ({ sector, domain }) =>
+      sector === 'evaluator' && (domain === 'artificialanalysis.ai' || known.next() < entry.fame * 0.5)
+  );
+  tryService('agency')?.stir({
+    actorIds: testers.map((org) => orgActor(org).id),
+    about: `${entry.name} released ${model.name}. ${facts} Nobody independent has tested it yet.`,
+    within: 20 * HOUR
+  });
+}
+
 /** Puts a model of this world on the market and lets everybody know. */
 export function release(model: LabModel, facts: string, at: Ms = clock.now()): LabModel {
   const entry = labEntry(model.labId);
@@ -115,7 +145,7 @@ export function release(model: LabModel, facts: string, at: Ms = clock.now()): L
   });
   const importance = importanceOf(model, liveModels());
   bus.emit('race.release', model);
-  const org = findOrg(entry?.xHandle ?? entry?.name ?? '');
+  const org = orgOfLab(model.labId);
   const media = model.results?.length
     ? [
         resultsChart(
@@ -135,12 +165,13 @@ export function release(model: LabModel, facts: string, at: Ms = clock.now()): L
     facts,
     kind: 'model_release',
     about: 'rival',
-    actorId: org && orgActor(org).id,
+    actorId: org?.id,
     importance,
     media,
     at,
     tags: ['ai', 'model', model.labId]
   });
+  invite(model, entry, facts);
   return model;
 }
 
@@ -161,6 +192,11 @@ export async function decide(
     .filter((model) => model.labId !== entry.id && (labEntry(model.labId)?.fame ?? 0) > 0.5)
     .slice(0, 14);
   const claims = resultsOf(capability, entry.name, at, candidate.seed);
+  const org = orgOfLab(entry.id);
+  const [known, remembered] = [
+    org && (await tryService('agency')?.dossier(org.id)),
+    org ? recall({ actorId: org.id, limit: 8, at }) : []
+  ];
   const answer = await brain.json({
     task: 'ailabs.release',
     lane: 'ambient',
@@ -169,16 +205,29 @@ export async function decide(
     prompt: [
       `<company>${entry.name}</company>`,
       `<today>${new Date(at).toUTCString()}</today>`,
+      known && `<known>\n${known}\n</known>`,
+      remembered.length && `<own_memory>\n${remembered.join('\n')}\n</own_memory>`,
       `<line_up>\n${own.slice(0, 14).map(described).join('\n')}\n</line_up>`,
       `<rivals>\n${rivals.map(described).join('\n')}\n</rivals>`,
       `<result>\nBuilt on ${base.name}. Strength ${indexOf(capability).toFixed(1)}, that is ${candidate.gain >= 0 ? '+' : ''}${candidate.gain} against ${base.name}.\nSkills: ${inWords(capability)}. ${base.name}: ${inWords(base.capability)}.${claims.length ? `\nInternal tests: ${claims.map(({ test, score }) => `${test} ${score}%`).join(', ')}.` : ''}\n</result>`,
       `<going_on>\n${worldBrief({ news: 8 })}\n</going_on>`,
       asked ? 'You have decided to ship it. Work out how.' : 'What do you do with it?'
-    ].join('\n\n'),
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
     schema: schema(own.map((model) => model.id) as [string, ...string[]]),
     maxTokens: 3000
   });
-  if (answer.decision === 'hold' && !asked) return { held: clamp(answer.days, 3, 45) * DAY };
+  // Only the lab itself knows why. It comes back to its people, and now and then somebody talks.
+  const remember = (what: string): void =>
+    void (
+      org &&
+      record({ text: `${what} ${oneLine(answer.thinking)}`, who: [org.id], weight: 0.35, at, mine: false })
+    );
+  if (answer.decision === 'hold' && !asked) {
+    remember(`${entry.name} has kept back a finished model it would have called ${oneLine(answer.name)}.`);
+    return { held: clamp(answer.days, 3, 45) * DAY };
+  }
 
   const name = oneLine(answer.name).slice(0, 48);
   const taken = allModels().some((model) => nameKey(model.name) === nameKey(name));
@@ -201,6 +250,7 @@ export async function decide(
     results: claims,
     replaces: own.some((model) => model.id === answer.replaces) ? (answer.replaces ?? undefined) : undefined
   };
+  remember(`Why ${entry.name} released ${name} that day:`);
   return { shipped: release(shipped, oneLine(answer.facts), at) };
 }
 

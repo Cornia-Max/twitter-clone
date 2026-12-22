@@ -2,6 +2,8 @@
 export { useActions } from './core/act';
 export { GrokIcon, Icon, VerifiedBadge } from './core/icons';
 export { useNav } from './core/nav';
+export { chooseInterests } from './screens/timelines';
+export { topicName } from './core/topics';
 export { viewOriginal } from './core/original';
 export { internalPath, profilePath, to } from './core/routes';
 export {

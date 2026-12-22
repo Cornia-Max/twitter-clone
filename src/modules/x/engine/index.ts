@@ -66,7 +66,7 @@ export { proposeNote, rateNote } from './notes';
 export { forgetSearch, rememberSearch } from './search';
 export { setInterests } from './feed';
 export { buzz, sentiment, standingOf } from './reputation';
-export { lookup } from './sync';
+export { findOnX, lookup } from './sync';
 export { postAs } from './ambient';
 
 /* For src/modules/x/more: building on the network without going through the screens. */
@@ -74,7 +74,7 @@ export { accountById, accountOfActor, actorOfAccount, findAccount, meet, patchAc
 export { addFollowers } from './consequences';
 export { addWave, metricsAt, viewsBetween } from './metrics';
 export { tellPlayer } from './notify';
-export { castLine, personOf, pickCast } from './population';
+export { castLine, peopleKnown, personOf, pickCast } from './population';
 export {
   bystanderWave,
   patchPost,
@@ -85,7 +85,7 @@ export {
   viewPost,
   writtenPost
 } from './posts';
-export { isMine, myId, session, setBusy, setTrouble, useMyId, worldSeed, xInFront } from './state';
-export { setCircles } from './circles';
+export { isMine, myId, posts, session, setBusy, setTrouble, useMyId, worldSeed, xInFront } from './state';
+export { circleOf, setCircles } from './circles';
 export { openProfile } from './profiles';
 export { mentionsIn } from './posts';

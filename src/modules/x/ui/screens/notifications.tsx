@@ -21,7 +21,6 @@ import { DialogHeader, XDialog } from '../parts/dialog';
 import { XLink } from '../parts/link';
 import { Empty, PageHeader, XTabs } from '../parts/page';
 import { PostCard } from '../post/post-card';
-import { sendTime } from '../compose/send-time';
 import { Drawer } from '../shell/drawer';
 import { AccountNotice } from '../shell/notices';
 import { fullDate, RelativeTime } from '@/ui/format';
@@ -323,22 +322,6 @@ export function Notifications({ tab }: { tab: XNotificationTab }): React.JSX.Ele
         </IconButton>
       </PageHeader>
       <AccountNotice />
-      {tab === 'all' && me && (me.locked || me.suspended) && latest && (
-        <button
-          type='button'
-          className='flex w-full items-center justify-between gap-4 border-b border-(--x-line) px-4 py-3 text-left transition-colors hover:bg-(--x-hover)'
-          onClick={() => setChosen(latest.id)}
-        >
-          <span>
-            <b className='block'>{latest.decision && SANCTIONS[latest.decision.sanction]}</b>
-            <span className='text-(--x-dim)'>
-              {latest.appeal ? 'Follow your appeal' : 'Read why, and appeal if you think it was a mistake'}
-              {me.locked ? ` · until ${sendTime(me.locked.until)}` : ''}
-            </span>
-          </span>
-          <Icon name='chevron' className='shrink-0 text-(--x-dim)' />
-        </button>
-      )}
       {items.length ? (
         items.map((item) => (
           <Row

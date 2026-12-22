@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { Virtuoso } from 'react-virtuoso';
-import { usePost } from '../../engine';
+import { usePost, useXAccount } from '../../engine';
 import { useNav } from '../core/nav';
+import { to } from '../core/routes';
+import { XLink } from '../parts/link';
 import { PostCard } from './post-card';
 import type { Id } from '@/contracts/common';
 import type { ReactNode } from 'react';
@@ -21,19 +23,41 @@ function Entry({ id, parents, pinned }: { id: Id; parents?: boolean; pinned?: bo
   return <PostCard id={id} pinned={pinned} />;
 }
 
-/** A reply with the answers below it, joined by the thread line. */
-function Chain({ ids }: { ids: Id[] }): React.JSX.Element {
+/** Stands where a joined thread leaves posts out. */
+function Between({ first, next }: { first: Id; next: Id }): React.JSX.Element | null {
+  const post = usePost(next);
+  const author = useXAccount(post?.authorId);
+  if (!author || post?.replyToId === first) return null;
+  return (
+    <XLink
+      path={to.post(author.handle, first)}
+      className='flex items-center gap-2 px-4 text-(--x-accent) hover:bg-(--x-hover)'
+    >
+      <span className='grid w-10 justify-items-center gap-1 py-2' aria-hidden>
+        {[0, 1, 2].map((dot) => (
+          <span key={dot} className='size-[3px] rounded-full bg-(--x-line-strong)' />
+        ))}
+      </span>
+      Show this thread
+    </XLink>
+  );
+}
+
+/** Posts that answer each other, joined by the thread line. */
+function Chain({ ids, alone }: { ids: Id[]; alone?: boolean }): React.JSX.Element {
   return (
     <>
       {ids.map((id, i) => (
-        <PostCard
-          key={id}
-          id={id}
-          lineUp={i > 0}
-          lineDown={i < ids.length - 1}
-          open={i < ids.length - 1}
-          showReplyingTo={false}
-        />
+        <Fragment key={id}>
+          {i > 0 && <Between first={ids[i - 1]} next={id} />}
+          <PostCard
+            id={id}
+            lineUp={i > 0}
+            lineDown={i < ids.length - 1}
+            open={i < ids.length - 1}
+            showReplyingTo={!!alone && i === 0}
+          />
+        </Fragment>
       ))}
     </>
   );
@@ -47,6 +71,7 @@ export function PostList({
   ids,
   groups,
   pinnedId,
+  ownThreads,
   parents,
   onEnd,
   footer
@@ -55,6 +80,8 @@ export function PostList({
   /** Conversations instead of single posts. */
   groups?: Id[][];
   pinnedId?: Id;
+  /** The groups stand on their own, so the first post says whom it answers. */
+  ownThreads?: boolean;
   /** Shows the post an answer belongs to above it (profile replies, Following). */
   parents?: boolean;
   onEnd?: () => void;
@@ -62,7 +89,7 @@ export function PostList({
 }): React.JSX.Element | null {
   const { scroller, memory } = useNav();
   const list = useRef<VirtuosoHandle>(null);
-  const all = groups?.map(([first]) => first) ?? (pinnedId ? [pinnedId, ...(ids ?? [])] : (ids ?? []));
+  const all = [...(pinnedId ? [pinnedId] : []), ...(groups?.map(([first]) => first) ?? ids ?? [])];
   // Read once: later writes must not disturb the list that is on screen.
   const restored = useRef(memory.read());
   const latest = useRef(memory);
@@ -96,8 +123,8 @@ export function PostList({
       totalCount={all.length}
       computeItemKey={(i) => all[i] ?? i}
       itemContent={(i) =>
-        groups ? (
-          <Chain ids={groups[i] ?? []} />
+        groups && !(pinnedId && i === 0) ? (
+          <Chain ids={groups[pinnedId ? i - 1 : i] ?? []} alone={ownThreads} />
         ) : (
           <Entry id={all[i]} parents={parents} pinned={i === 0 && !!pinnedId} />
         )

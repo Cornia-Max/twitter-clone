@@ -14,7 +14,7 @@ import { addWave, finalMetrics } from './metrics';
 import { AUTOMATED, fileReport } from './moderation';
 import { RULES } from './moderation-rules';
 import { Attached, findGifs, seePictures, withPictures } from './pictures';
-import { castLine, personOf, pickCast } from './population';
+import { castLine, peopleKnown, personOf, pickCast } from './population';
 import {
   ancestorsOf,
   bystanderWave,
@@ -145,6 +145,7 @@ async function judge(postId: Id, at: Ms): Promise<void> {
     if (post.whoCanReply === 'verified') return account.verified !== 'none';
     return mentionsIn(post.text).includes(account.handle.toLowerCase());
   };
+  await peopleKnown();
   // What is protected or said in a community is only read there.
   const circle = author.protected ? Object.keys(own.followers) : circleOf(post.communityId)?.ids;
   const cast = (
@@ -248,6 +249,11 @@ ${[...people].map(([handle, actor]) => `${castLine(actor, handle)}${own.follower
     spam: ten(verdict.spam)
   };
   const impact = impactOf({ seed: post.id, at: start, judgement, standing, stage, luck });
+  // Nobody likes what they are angry about in their own answer.
+  const angry = new Set(verdict.replies.flatMap(({ by, feeling }) => (feeling < 0 ? [by] : [])));
+  const likers = [...new Set(verdict.likers)].filter((handle) => !angry.has(handle));
+  // Whoever is known to like it does, also where the odds alone say that nobody would.
+  impact.likes = Math.max(impact.likes, likers.length);
   const mood = clamp(verdict.mood / 10, -1, 1);
   patchPost(post.id, (p) => {
     addWave(p, impact, at);
@@ -272,7 +278,7 @@ ${[...people].map(([handle, actor]) => `${castLine(actor, handle)}${own.follower
   announceLikes(
     post,
     impact,
-    verdict.likers.map((h) => people.get(h)).filter((a): a is Actor => !!a)
+    likers.map((h) => people.get(h)).filter((a): a is Actor => !!a)
   );
   moveFollowers(post, impact, {
     joining: verdict.followers.map((h) => people.get(h)).filter((a): a is Actor => !!a),
@@ -316,10 +322,14 @@ ${[...people].map(([handle, actor]) => `${castLine(actor, handle)}${own.follower
       at: start
     });
 
-  if (verdict.misleading && verdict.note && views > 3000)
+  if (verdict.misleading && verdict.note)
     schedule(
       'x.note',
-      { postId: post.id, text: verdict.note, needed: chaos.float(0.55, 0.95) },
+      {
+        postId: post.id,
+        text: verdict.note,
+        needed: clamp(1 - 0.04 * verdict.controversy + chaos.float(-0.08, 0), 0.4, 0.95)
+      },
       { at: start + chaos.float(0.5, 5) * HOUR, key: `x.note:${post.id}` }
     );
   const writer = verdict.dm && people.get(verdict.dm.by);

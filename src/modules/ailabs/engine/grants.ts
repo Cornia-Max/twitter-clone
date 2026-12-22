@@ -1,6 +1,7 @@
 import { oneLine } from '@/brain/quote';
 import { clock, DAY } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
+import { schedule } from '@/kernel/scheduler';
 import { accountsOf, restrictAccount } from '@/world/accounts';
 import { publishHeadline } from '@/world/headlines';
 import { findOrg, orgActor } from '@/world/orgs';
@@ -9,24 +10,15 @@ import { announceIn, terms } from './chat/plans';
 import { PRODUCT_LIST } from './chat/products';
 import { indexOf } from './race/capability';
 import { labEntry, labOfActor } from './race/labs';
-import { nameKey } from './race/names';
+import { namedModel } from './race/names';
 import { decide, nextUp, plan, priceTag, resultsOf } from './race/releases';
-import { addResults, allModels, changeModel, liveModels, race } from './race/state';
+import { addResults, changeModel, liveModels, race } from './race/state';
 import { incidentsOf, noteOn, PAGES } from './status';
 import type { AbilityArgs, Actor } from '@/contracts/actors';
 import type { Unsubscribe } from '@/contracts/common';
 import type { LabModel } from '@/contracts/race';
 import type { Power } from '@/world/powers';
 
-/** 'Claude Opus 5.6: what they say' → the model, and the rest. */
-export function namedModel(text: string, among: LabModel[]): { model: LabModel; words: string } | null {
-  const [head, ...rest] = text.split(':');
-  const wanted = nameKey(head);
-  const model =
-    among.find(({ name, id }) => nameKey(name) === wanted || nameKey(id.split('/')[1] ?? '') === wanted) ??
-    among.find(({ name }) => nameKey(text).includes(nameKey(name)));
-  return model ? { model, words: oneLine(rest.join(':')) } : null;
-}
 const names = (models: LabModel[]): string =>
   models.map(({ name, outputPerMUsd }) => `${name} ($${outputPerMUsd} out)`).join(', ');
 
@@ -227,6 +219,8 @@ function testerPowers(actor: Actor): Power[] {
             return `${test} ${score}%${claim ? ` (${lab?.name} says ${claim.score}%)` : ''}`;
           })
           .join(', ');
+        if (findOrg(actor.name)?.domain === 'artificialanalysis.ai')
+          schedule('ailabs.listed', { modelId: model.id, at }, { at, key: `ailabs.listed:${model.id}` });
         const stronger = liveModels().filter(
           (other) => indexOf(other.capability) > indexOf(model.capability)
         ).length;
@@ -247,72 +241,7 @@ function testerPowers(actor: Actor): Power[] {
   ];
 }
 
-const SKILLS = ['reasoning', 'coding', 'math', 'writing', 'chat', 'multilingual'] as const;
-/** People pick up new models by themselves. What they notice comes from what the model can do. */
-function personPowers(actor: Actor): Power[] {
-  if (actor.kind === 'org' || actor.traits.techSavvy < 0.55) return [];
-  const now = clock.now();
-  const { tried } = race.get();
-  const fresh = allModels()
-    .filter(
-      (model) =>
-        !model.retiredAt &&
-        now - model.releasedAt < 12 * DAY &&
-        (labEntry(model.labId)?.fame ?? 0) > 0.3 &&
-        !tried.some((entry) => entry.actorId === actor.id && entry.modelId === model.id)
-    )
-    .slice(0, 5);
-  if (!fresh.length) return [];
-  return [
-    {
-      id: 'try_new_model',
-      what: `spend an evening with a new AI model on something you really work on, to know what it is good for. text: the model's name, a colon, what you try it on. New: ${fresh.map(({ name }) => name).join(', ')}`,
-      when: 'alone',
-      weight: 0.25,
-      allow: ({ text = '' }) =>
-        namedModel(text, fresh) ? true : 'text has to begin with the name of one of these models',
-      run: ({ text = '' }, moment) => {
-        const found = namedModel(text, fresh);
-        if (!found) return '';
-        const { model, words } = found;
-        race.set((s) => {
-          s.tried = [{ modelId: model.id, actorId: actor.id, at: moment?.at ?? clock.now() }, ...s.tried];
-        });
-        const rivals = liveModels().filter(
-          (other) =>
-            other.id !== model.id &&
-            other.outputPerMUsd < model.outputPerMUsd * 2 &&
-            other.labId !== model.labId
-        );
-        const against = (key: (typeof SKILLS)[number]): number =>
-          model.capability[key] - Math.max(0, ...rivals.map(({ capability }) => capability[key]));
-        const ranked = [...SKILLS].sort((a, b) => against(b) - against(a));
-        const verdict = (key: (typeof SKILLS)[number]): string => {
-          const gap = against(key);
-          return gap > 1.5
-            ? 'clearly ahead of everything at its price'
-            : gap > -1
-              ? 'about as good as the best at its price'
-              : gap > -5
-                ? 'a step behind the best at its price'
-                : 'far behind others at its price';
-        };
-        const [best, worst] = [ranked[0], ranked[ranked.length - 1]];
-        return `${actor.name} tried ${model.name}${words ? ` on ${words}` : ''}: ${best} is ${verdict(best)}, ${worst} is ${verdict(worst)}.`;
-      }
-    }
-  ];
-}
-
 export const startGrants = (): Unsubscribe[] => [
   grantPowers('ailabs.labs', labPowers),
-  grantPowers('ailabs.testers', testerPowers),
-  grantPowers('ailabs.people', personPowers)
+  grantPowers('ailabs.testers', testerPowers)
 ];
-
-/** The lab as an actor of the world, for links to its people and posts. */
-export const actorOfLab = (labId: string): Actor | undefined => {
-  const entry = labEntry(labId);
-  const org = entry && findOrg(entry.xHandle ?? entry.name);
-  return org && orgActor(org);
-};

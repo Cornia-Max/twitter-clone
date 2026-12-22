@@ -364,11 +364,10 @@ function Mentions(): React.JSX.Element {
 }
 
 /** A company the player founded speaks through an account they opened for it on X. */
-function Connect(): React.JSX.Element {
+function Connect({ onChosen }: { onChosen: () => void }): React.JSX.Element {
   const { firm } = useConsole();
   // Another account opened on X shows up here by itself.
   const logins = accountsState.use((s) => s.accounts);
-  const [, chosen] = useState(0);
   const social = tryService('social');
   const free = logins ? (social?.mine() ?? []).filter(({ companyId }) => !companyId) : [];
   const signUp = (): void => openApp('x', '/i/flow/signup');
@@ -386,7 +385,7 @@ function Connect(): React.JSX.Element {
             <Button
               onClick={() => {
                 social?.companyAccount(mindOf(firm), account.id);
-                chosen((n) => n + 1);
+                onChosen();
               }}
             >
               Use this one
@@ -421,6 +420,7 @@ function Connect(): React.JSX.Element {
 export function Social(): React.JSX.Element {
   const { firm, go, rest } = useConsole();
   const [tab, setTab] = useState('posts');
+  const [, chosen] = useState(0);
   const threads = Object.values(talks.use((s) => s.byId))
     .filter((t) => t.firmId === firm.id && t.kind === 'contact')
     .sort((a, b) => b.movedAt - a.movedAt);
@@ -465,7 +465,7 @@ export function Social(): React.JSX.Element {
   const waiting = firm.posts.filter(({ status }) => status === 'draft' || status === 'failed');
   const planned = firm.posts.filter(({ status }) => status === 'scheduled');
   const posted = firm.posts.filter(({ status }) => status === 'posted');
-  if (firm.kind === 'own' && !account) return <Connect />;
+  if (firm.kind === 'own' && !account) return <Connect onChosen={() => chosen((n) => n + 1)} />;
   return (
     <Page
       title='X account'

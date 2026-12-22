@@ -6,6 +6,7 @@ import { compact, count, duration, timeAgo } from '@/ui/format';
 import { useMediaUrl } from '@/ui/media';
 import {
   block,
+  isSubscriber,
   mute,
   myId,
   toggleAlerts,
@@ -33,6 +34,8 @@ import { PostList } from '../post/post-list';
 import { useCopyLink } from '../post/share';
 import type { Id } from '@/contracts/common';
 import type { XAccount } from '../../engine';
+import type { IconName } from '../core/icons';
+import type { XTab } from '../parts/page';
 import type { XProfileTab } from '../../engine/types';
 import type { OlderPosts, ProfileView } from '../../engine';
 
@@ -62,13 +65,116 @@ function Banner({ account }: { account: XAccount }): React.JSX.Element {
   );
 }
 
-function Actions({ account, view }: { account: XAccount; view: ProfileView }): React.JSX.Element {
+const joinToFollow = (name: string) =>
+  ({
+    icon: 'userPlus',
+    tone: 'accent',
+    title: `Follow ${name} to see what they share on X.`,
+    text: 'Sign up so you never miss their posts.'
+  }) as const;
+
+interface ButtonLook {
+  tone?: 'plain' | 'dark';
+  className?: string;
+}
+const AskGrok = ({ handle, ...look }: { handle: string } & ButtonLook): React.JSX.Element => {
+  const { navigate } = useNav();
+  return (
+    <IconButton
+      label='Ask Grok about this profile'
+      onClick={() => navigate(`${to.grok}?profile=${handle}`)}
+      {...look}
+    >
+      <GrokIcon size={18} />
+    </IconButton>
+  );
+};
+
+/** Everything else that can be done with an account. */
+function MoreMenu({
+  account,
+  view: { relation },
+  tone,
+  className
+}: { account: XAccount; view: ProfileView } & ButtonLook): React.JSX.Element {
   const { navigate } = useNav();
   const { attempt, toast, confirm, report } = useActions();
   const copy = useCopyLink();
-  const { relation, messaging } = view;
   const { id, handle, name } = account;
   const url = `https://x.com/${handle}`;
+  const join = joinToFollow(name);
+  const mine = myId() === id;
+  return (
+    <XMenu
+      label='More'
+      trigger={
+        <IconButton label='More' tone={tone} className={className}>
+          <Icon name='more' />
+        </IconButton>
+      }
+      items={[
+        {
+          label: 'Copy link to profile',
+          icon: <Icon name='link' size={18.75} />,
+          onSelect: () => copy(url)
+        },
+        {
+          label: 'Share profile via …',
+          icon: <Icon name='share' size={18.75} />,
+          onSelect: () => void share({ url, title: `${name} (@${handle}) on X` })
+        },
+        {
+          label: `Search @${handle}’s posts`,
+          icon: <Icon name='search' size={18.75} />,
+          onSelect: () => navigate(to.search(`from:${handle}`))
+        },
+        account.provenance === 'mirrored' && {
+          label: 'View original on X',
+          icon: <Icon name='x' size={18.75} />,
+          onSelect: () => viewOriginal(account.sourceUrl ?? url)
+        },
+        !mine && {
+          label: `Add/remove @${handle} from Lists`,
+          icon: <Icon name='list' size={18.75} />,
+          onSelect: () => attempt(() => navigate(to.addToList(handle)), join)
+        },
+        !mine && {
+          label: relation.muted ? `Unmute @${handle}` : 'Mute',
+          icon: <Icon name='mute' size={18.75} />,
+          onSelect: () => {
+            if (attempt(() => mute(id), join))
+              toast(`@${handle} has been ${relation.muted ? 'unmuted' : 'muted'}`);
+          }
+        },
+        !mine && {
+          label: relation.blocked ? `Unblock @${handle}` : `Block @${handle}`,
+          icon: <Icon name='block' size={18.75} />,
+          onSelect: () =>
+            relation.blocked
+              ? attempt(() => block(id))
+              : confirm({
+                  title: `Block @${handle}?`,
+                  text: `They will be able to see your public posts, but will no longer be able to engage with them. @${handle} will also not be able to follow or message you, and you will not see notifications from them.`,
+                  confirm: 'Block',
+                  danger: true,
+                  run: () => attempt(() => block(id), join)
+                })
+        },
+        !mine && {
+          label: `Report @${handle}`,
+          icon: <Icon name='flag' size={18.75} />,
+          onSelect: () => (myId() ? report({ accountId: id }) : attempt(() => undefined, join))
+        }
+      ]}
+    />
+  );
+}
+
+function Actions({ account, view }: { account: XAccount; view: ProfileView }): React.JSX.Element {
+  const { navigate, layout } = useNav();
+  const { attempt, toast } = useActions();
+  const { relation, messaging } = view;
+  const { id, handle } = account;
   if (myId() === id)
     return (
       <XButton look='outline' onClick={() => navigate(to.editProfile)}>
@@ -76,83 +182,14 @@ function Actions({ account, view }: { account: XAccount; view: ProfileView }): R
       </XButton>
     );
   const outline = 'size-9! border border-(--x-line-strong)';
-  const join = {
-    icon: 'userPlus' as const,
-    tone: 'accent' as const,
-    title: `Follow ${name} to see what they share on X.`,
-    text: 'Sign up so you never miss their posts.'
-  };
   return (
     <>
-      <XMenu
-        label='More'
-        trigger={
-          <IconButton label='More' className={outline}>
-            <Icon name='more' />
-          </IconButton>
-        }
-        items={[
-          {
-            label: 'Copy link to profile',
-            icon: <Icon name='link' size={18.75} />,
-            onSelect: () => copy(url)
-          },
-          {
-            label: 'Share profile via …',
-            icon: <Icon name='share' size={18.75} />,
-            onSelect: () => void share({ url, title: `${name} (@${handle}) on X` })
-          },
-          {
-            label: `Search @${handle}’s posts`,
-            icon: <Icon name='search' size={18.75} />,
-            onSelect: () => navigate(to.search(`from:${handle}`))
-          },
-          account.provenance === 'mirrored' && {
-            label: 'View original on X',
-            icon: <Icon name='x' size={18.75} />,
-            onSelect: () => viewOriginal(account.sourceUrl ?? url)
-          },
-          {
-            label: `Add/remove @${handle} from Lists`,
-            icon: <Icon name='list' size={18.75} />,
-            onSelect: () => attempt(() => navigate(to.addToList(handle)), join)
-          },
-          {
-            label: relation.muted ? `Unmute @${handle}` : 'Mute',
-            icon: <Icon name='mute' size={18.75} />,
-            onSelect: () => {
-              if (attempt(() => mute(id), join))
-                toast(`@${handle} has been ${relation.muted ? 'unmuted' : 'muted'}`);
-            }
-          },
-          {
-            label: relation.blocked ? `Unblock @${handle}` : `Block @${handle}`,
-            icon: <Icon name='block' size={18.75} />,
-            onSelect: () =>
-              relation.blocked
-                ? attempt(() => block(id))
-                : confirm({
-                    title: `Block @${handle}?`,
-                    text: `They will be able to see your public posts, but will no longer be able to engage with them. @${handle} will also not be able to follow or message you, and you will not see notifications from them.`,
-                    confirm: 'Block',
-                    danger: true,
-                    run: () => attempt(() => block(id), join)
-                  })
-          },
-          {
-            label: `Report @${handle}`,
-            icon: <Icon name='flag' size={18.75} />,
-            onSelect: () => (myId() ? report({ accountId: id }) : attempt(() => undefined, join))
-          }
-        ]}
-      />
-      <IconButton
-        label='Ask Grok about this profile'
-        className={outline}
-        onClick={() => navigate(`${to.grok}?profile=${handle}`)}
-      >
-        <GrokIcon size={18} />
-      </IconButton>
+      {layout !== 'narrow' && (
+        <>
+          <MoreMenu account={account} view={view} className={outline} />
+          <AskGrok handle={handle} className={outline} />
+        </>
+      )}
       {messaging.ok && (
         <IconButton label='Message' className={outline} onClick={() => navigate(to.message(handle))}>
           <Icon name='mail' />
@@ -226,6 +263,10 @@ const EMPTY: Record<XProfileTab, [mine: [string, string], theirs: [string, strin
   replies: [
     ['You haven’t replied yet', 'Your posts and replies will show up here.'],
     ['@% hasn’t replied', 'When they do, their replies will show up here.']
+  ],
+  reposts: [
+    ['You haven’t reposted yet', 'Posts you share with your followers will show up here.'],
+    ['@% hasn’t reposted', 'When they do, those posts will show up here.']
   ],
   highlights: [
     ['Highlight on your profile', 'Your best posts will show up here once you have some.'],
@@ -312,7 +353,7 @@ function ProfilePosts({
   view: ProfileView;
 }): React.JSX.Element {
   const mine = myId() === account.id;
-  const { ids, pinnedId } = useProfilePosts(account.handle, tab);
+  const { ids, pinnedId, threads } = useProfilePosts(account.handle, tab);
   const older = useOlderPosts(account.id, tab);
   if (!mine && tab === 'likes') return <Nothing tab='likes' mine={false} handle={account.handle} />;
   if (ids.length || pinnedId) {
@@ -333,6 +374,8 @@ function ProfilePosts({
       <PostList
         key={tab}
         ids={ids}
+        groups={threads}
+        ownThreads
         pinnedId={pinnedId}
         parents={tab === 'replies'}
         onEnd={older.more}
@@ -380,10 +423,58 @@ function Nothing({
   return <Empty title={title.replace('%', handle)}>{text.replace('%', handle)}</Empty>;
 }
 
+/** On the phone the banner reaches the top and carries the buttons; the name comes when it has been scrolled away. */
+function PhoneHeader({ account, view }: { account: XAccount; view: ProfileView }): React.JSX.Element {
+  const { close, navigate, scroller } = useNav();
+  const [past, setPast] = useState(false);
+  useEffect(() => {
+    if (!scroller) return;
+    const check = (): void => setPast(scroller.scrollTop > scroller.clientWidth / 3 - 20);
+    check();
+    scroller.addEventListener('scroll', check, { passive: true });
+    return () => scroller.removeEventListener('scroll', check);
+  }, [scroller]);
+  const look = { tone: past ? 'plain' : 'dark' } as const;
+  return (
+    <header className='sticky top-0 z-20 h-0'>
+      <div
+        className={cn(
+          'flex h-[53px] items-center gap-3 px-3 transition-colors',
+          past && 'border-b border-(--x-line) bg-(--x-glass) backdrop-blur-md'
+        )}
+      >
+        <IconButton label='Back' onClick={close} {...look}>
+          <Icon name='back' />
+        </IconButton>
+        <div className={cn('min-w-0 flex-1', !past && 'invisible')}>
+          <p className='flex items-center gap-1 text-[17px] leading-5 font-bold'>
+            <span className='truncate'>{account.name}</span>
+            <NameBadges account={account} size={18} />
+          </p>
+          {account.posts > 0 && (
+            <p className='text-[13px] leading-4 text-(--x-dim)'>
+              {compact(account.posts)} {account.posts === 1 ? 'post' : 'posts'}
+            </p>
+          )}
+        </div>
+        <AskGrok handle={account.handle} {...look} />
+        <IconButton
+          label={`Search @${account.handle}’s posts`}
+          onClick={() => navigate(to.search(`from:${account.handle}`))}
+          {...look}
+        >
+          <Icon name='search' />
+        </IconButton>
+        <MoreMenu account={account} view={view} {...look} />
+      </div>
+    </header>
+  );
+}
+
 export function Profile({ handle, tab }: { handle: string; tab: XProfileTab }): React.JSX.Element {
   const view = useProfile(handle);
   const { account, relation, loading, missing, trouble, retry } = view;
-  const { navigate } = useNav();
+  const { navigate, layout } = useNav();
   const [peek, setPeek] = useState(false);
   const mine = !!account && account.id === myId();
 
@@ -411,38 +502,64 @@ export function Profile({ handle, tab }: { handle: string; tab: XProfileTab }): 
     );
 
   const hidden = (relation.blocked && !peek) || relation.blockedMe;
-  const tabs = [
-    { id: 'posts' as const, label: 'Posts' },
-    { id: 'replies' as const, label: 'Replies' },
-    { id: 'highlights' as const, label: 'Highlights' },
-    { id: 'articles' as const, label: 'Articles' },
-    { id: 'media' as const, label: 'Media' },
-    ...(mine ? [{ id: 'likes' as const, label: 'Likes' }] : [])
-  ];
+  const phone = layout === 'narrow';
+  const open = (next: XProfileTab): void => navigate(profilePath(account.handle, next), { replace: true });
+  const front = tab === 'highlights' ? 'highlights' : 'posts';
+  const icon = (id: XProfileTab, label: string, name: IconName): XTab<XProfileTab> => ({
+    id,
+    label,
+    icon: <Icon name={name} size={19} />,
+    iconOnly: true
+  });
+  const tabs: XTab<XProfileTab>[] = phone
+    ? [
+        {
+          ...icon(front, front === 'posts' ? 'Posts' : 'Highlights', 'edit'),
+          iconOnly: tab !== front,
+          opens: true
+        },
+        icon('replies', 'Replies', 'reply'),
+        icon('reposts', 'Reposts', 'repost'),
+        icon('media', 'Media', 'image'),
+        icon('articles', 'Articles', 'article'),
+        ...(mine ? [icon('likes', 'Likes', 'heart')] : [])
+      ]
+    : [
+        { id: 'posts', label: 'Posts' },
+        { id: 'replies', label: 'Replies' },
+        { id: 'highlights', label: 'Highlights' },
+        { id: 'articles', label: 'Articles' },
+        { id: 'media', label: 'Media' },
+        ...(mine ? [{ id: 'likes' as const, label: 'Likes' }] : [])
+      ];
   return (
     <>
-      <PageHeader
-        title={
-          <>
-            <span className='truncate'>{account.name}</span>
-            <NameBadges account={account} size={20} />
-          </>
-        }
-        subtitle={
-          account.posts > 0 ? (
-            <span title={count(account.posts)}>
-              {compact(account.posts)} {account.posts === 1 ? 'post' : 'posts'}
-            </span>
-          ) : undefined
-        }
-      >
-        <IconButton
-          label={`Search @${account.handle}’s posts`}
-          onClick={() => navigate(to.search(`from:${account.handle}`))}
+      {phone ? (
+        <PhoneHeader account={account} view={view} />
+      ) : (
+        <PageHeader
+          title={
+            <>
+              <span className='truncate'>{account.name}</span>
+              <NameBadges account={account} size={20} />
+            </>
+          }
+          subtitle={
+            account.posts > 0 ? (
+              <span title={count(account.posts)}>
+                {compact(account.posts)} {account.posts === 1 ? 'post' : 'posts'}
+              </span>
+            ) : undefined
+          }
         >
-          <Icon name='search' />
-        </IconButton>
-      </PageHeader>
+          <IconButton
+            label={`Search @${account.handle}’s posts`}
+            onClick={() => navigate(to.search(`from:${account.handle}`))}
+          >
+            <Icon name='search' />
+          </IconButton>
+        </PageHeader>
+      )}
       <Banner key={account.bannerUrl} account={account} />
       <div className='px-4 pt-3'>
         <div className='flex justify-between'>
@@ -476,8 +593,16 @@ export function Profile({ handle, tab }: { handle: string; tab: XProfileTab }): 
         <FollowStats account={account} className='mt-3' />
         {account.provenance === 'mirrored' && !account.unread && (
           <p className='mt-3 flex flex-wrap items-center gap-x-1 text-[13px] leading-4 text-(--x-dim)'>
-            Real profile, read from X
-            {account.mirroredAt ? ` ${timeAgo(account.mirroredAt, { now: clock.now(), style: 'long' })}` : ''}{' '}
+            {account.changed ? (
+              'A real profile that was changed in this world'
+            ) : (
+              <>
+                Real profile, read from X
+                {account.mirroredAt
+                  ? ` ${timeAgo(Math.min(account.mirroredAt, clock.now()), { now: clock.now(), style: 'long' })}`
+                  : ''}
+              </>
+            )}{' '}
             ·
             <button
               type='button'
@@ -491,7 +616,7 @@ export function Profile({ handle, tab }: { handle: string; tab: XProfileTab }): 
         {relation.muted && !relation.blocked && (
           <p className='mt-3 text-(--x-dim)'>You have muted posts from this account.</p>
         )}
-        {mine && account.verified === 'none' && (
+        {mine && !isSubscriber(account.id) && (
           <div className='mt-4 rounded-2xl bg-(--x-repost)/12 p-4'>
             <h3 className='text-xl leading-6 font-extrabold'>You aren’t verified yet</h3>
             <p className='mt-1'>Get verified for boosted replies, analytics, ad-free browsing, and more.</p>
@@ -524,7 +649,15 @@ export function Profile({ handle, tab }: { handle: string; tab: XProfileTab }): 
               label='Profile timelines'
               value={tab}
               tabs={tabs}
-              onChange={(next) => navigate(profilePath(account.handle, next), { replace: true })}
+              onChange={(next) =>
+                open(
+                  phone && next === tab && next === front
+                    ? front === 'posts'
+                      ? 'highlights'
+                      : 'posts'
+                    : next
+                )
+              }
             />
           </div>
           <ProfilePosts key={account.id} account={account} tab={tab} view={view} />

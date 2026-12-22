@@ -1,4 +1,4 @@
-import { clock, HOUR, MINUTE } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { chaos } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { metricsAt } from './metrics';
@@ -14,6 +14,9 @@ declare module '@/kernel/scheduler' {
     'x.note.rate': { postId: Id; needed: number };
   }
 }
+
+/** Views after which contributors come across a post. */
+const SEEN = 3000;
 
 type Note = NonNullable<XPost['communityNote']>;
 
@@ -59,7 +62,10 @@ export function rateNote(postId: Id, helpful: boolean): void {
 export const startNotes = (): Unsubscribe[] => [
   onTask('x.note', ({ postId, text, needed }, task) => {
     const post = storedPost(postId);
-    if (isOut(post) && !post.communityNote) propose(postId, text, needed, task.at);
+    if (!isOut(post) || post.communityNote?.status === 'shown') return;
+    if (metricsAt(post.metrics, post.waves, task.at).views > SEEN)
+      return propose(postId, text, needed, task.at);
+    if (task.at - post.createdAt < 3 * DAY) return { retryIn: 3 * HOUR };
   }),
   onTask('x.note.rate', ({ postId, needed }, task) => {
     const post = storedPost(postId);

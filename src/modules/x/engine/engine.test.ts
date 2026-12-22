@@ -22,6 +22,7 @@ import { buzzOf, sentimentOf } from './reputation';
 import { dms, life, moderation, posts, prunePosts, session, xNotifications } from './state';
 import { sendMessage } from './dms';
 import { closeTestWorld, handlesIn, openTestWorld, pass, profile, verdict, world } from './test-world';
+import { asThreads } from './selectors';
 import { enliven } from './threads';
 import type { Id } from '@/contracts/common';
 import type { XNotification } from '@/contracts/social';
@@ -140,6 +141,12 @@ describe('for you ranking', () => {
   it('stops rather than repeating somebody', () => {
     const list = Array.from({ length: 5 }, (_, i) => candidate(`a${i}`, { authorId: 'a' }));
     expect(rankFeed(list, { now: 0, limit: 5 })).toHaveLength(1);
+  });
+  it('counts a repost as its reposter speaking', () => {
+    const list = Array.from({ length: 12 }, (_, i) => candidate(`r${i}`, { repostedBy: 'fan' }));
+    const others = Array.from({ length: 12 }, (_, i) => candidate(`o${i}`, { likes: 0, createdAt: -DAY }));
+    const ids = rankFeed([...list, ...others], { now: 0, limit: 10 });
+    expect(ids.filter((id) => id.startsWith('r')).length).toBeLessThanOrEqual(3);
   });
 });
 
@@ -300,6 +307,20 @@ describe('living network', () => {
     expect(missing()).toEqual(['some_person_b']);
     expect(session.get().trouble['profile:some_person_b']).toBeUndefined();
     expect(session.get().trouble['profile:nasa']).toMatch(/can’t be reached/);
+  });
+
+  it('joins a real thread whose middle the source left out', () => {
+    const at = clock.now() - DAY;
+    const part = (id: Id, createdAt: number, replyToId?: Id): Id => {
+      const post = writtenPost({ author: accountOfActor(allPeople()[0]), text: `part ${id}`, at: createdAt });
+      putPosts([{ ...post, id, rootId: id, replyToId }]);
+      return id;
+    };
+    const first = part('9001', at);
+    part('9004', at + 2000, '9003');
+    const last = part('9005', at + 3000, '9004');
+    const older = part('8001', at - DAY);
+    expect(asThreads([last, first, older])).toEqual([[first, '9004', last], [older]]);
   });
 
   it('answers a post over time: nested replies, notifications, numbers that survive an absence', async () => {

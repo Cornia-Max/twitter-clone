@@ -4,6 +4,7 @@ import {
   deletePost,
   follow,
   hidePost,
+  isSubscriber,
   mute,
   pinPost,
   useMyId,
@@ -70,7 +71,7 @@ export function PostMenu({ post, author }: { post: XPost; author: XAccount }): R
                     }
                   })
               },
-              author.verified !== 'none' &&
+              isSubscriber(author.id) &&
                 post.status === 'live' &&
                 !post.article &&
                 clock.now() - post.createdAt < HOUR && {

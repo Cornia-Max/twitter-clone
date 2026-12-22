@@ -2,13 +2,16 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { MirrorError } from '../guard';
 import { getJson, request, requestOk } from '../http';
+import { Provisional } from '../routes';
 import { xPosts, xProfile as ask } from './index';
 import type { MirrorXProfile } from '@/contracts/mirror';
 
 vi.mock('../http');
 
-const xProfile = async (handle: string, token?: string): Promise<MirrorXProfile | null> =>
-  (await ask(handle, token)) as MirrorXProfile | null;
+const xProfile = async (handle: string, token?: string): Promise<MirrorXProfile | null> => {
+  const answered = await ask(handle, token);
+  return (answered instanceof Provisional ? answered.data : answered) as MirrorXProfile | null;
+};
 const user = { id: '7', username: 'daily', name: 'Daily', public_metrics: { tweet_count: 900 } };
 const answer = (posts: () => unknown, account: object = user) =>
   vi.mocked(getJson).mockImplementation(async (url) => {

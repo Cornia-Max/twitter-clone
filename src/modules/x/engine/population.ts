@@ -38,7 +38,7 @@ function regulars(): NonNullable<typeof cast> {
     if (handle && !byHandle.has(handle)) byHandle.set(handle, actor);
   }
   const everybody = [...byHandle.values()];
-  const known = everybody.filter(({ id }) => lives[id] || accounts.get().byId[id]);
+  const known = everybody.filter(({ id }) => lives[id]);
   const people = known.length >= ENOUGH ? known : everybody;
   cast = {
     seed,
@@ -56,27 +56,32 @@ function regulars(): NonNullable<typeof cast> {
 }
 
 const asked = new Map<string, number>();
-let casting = false;
+let casting: Promise<void> | undefined;
 
 /** Has Claude invent the regulars, sixty at a time. Whoever has posted already stays who they are. */
-export async function castRegulars(): Promise<void> {
-  if (casting || !brainAvailable('ambient')) return;
+export const castRegulars = (): Promise<void> =>
+  (casting ??= castNext().finally(() => (casting = undefined)));
+
+async function castNext(): Promise<void> {
+  if (!brainAvailable('ambient')) return;
   const { lives } = crowd.get();
   const open = seedsOf(worldSeed()).filter((seed) => {
     const id = personaId(seed);
     return !lives[id] && !accounts.get().byId[id] && !getActor(id) && (asked.get(seed) ?? 0) < 2;
   });
-  if (!open.length) return;
-  casting = true;
   const next = open.slice(0, 60);
   for (const seed of next) asked.set(seed, (asked.get(seed) ?? 0) + 1);
   try {
     await castPeople(next);
   } catch (error) {
     if (!(error instanceof BrainError)) throw error;
-  } finally {
-    casting = false;
   }
+}
+
+/** Nobody speaks before it is known who they are: the first ones of a new world are worked out first. */
+export async function peopleKnown(): Promise<void> {
+  const { lives } = crowd.get();
+  if (seedsOf(worldSeed()).filter((seed) => lives[personaId(seed)]).length < ENOUGH) await castRegulars();
 }
 
 /** The person behind an account, with everything they remember about the player when they have met. */

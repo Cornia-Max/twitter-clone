@@ -5,8 +5,9 @@ import { plural } from '@/ui/format';
 import {
   accountById,
   findAccount,
-  lookup,
+  findOnX,
   useMe,
+  useProfile,
   useSuggestions,
   viewAccount,
   isMine
@@ -293,8 +294,8 @@ function Members({
           onSubmit={(event) => {
             event.preventDefault();
             if (handle)
-              void lookup(handle).then((found) =>
-                found ? setQuery(found.handle) : toast(`@${handle} could not be found on X.`)
+              void findOnX(handle).then(({ account, why }) =>
+                account ? setQuery(account.handle) : toast(why)
               );
           }}
         >
@@ -420,7 +421,7 @@ function ListForm({
 export function AddToLists({ path }: MoreScreenProps): React.JSX.Element {
   const { close } = useNav();
   const handle = new URLSearchParams(path.split('?')[1]).get('handle') ?? '';
-  const account = findAccount(handle);
+  const { account, missing, trouble } = useProfile(handle);
   const all = useLists();
   const [creating, setCreating] = useState(false);
   return (
@@ -449,7 +450,11 @@ export function AddToLists({ path }: MoreScreenProps): React.JSX.Element {
             />
           ))}
         {!all.length && <p className='px-4 py-3 text-(--x-dim)'>You have no Lists yet.</p>}
-        {!account && <p className='px-4 py-3 text-(--x-dim)'>@{handle} could not be found.</p>}
+        {!account && (
+          <p className='px-4 py-3 text-(--x-dim)'>
+            {missing ? 'This account doesn’t exist.' : (trouble ?? `Looking for @${handle}`)}
+          </p>
+        )}
       </div>
       <ListEditor
         open={creating}

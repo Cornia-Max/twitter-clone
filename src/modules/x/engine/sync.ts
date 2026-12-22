@@ -30,7 +30,10 @@ export function lookup(handle: string, maxAge = FRESH): Promise<StoredAccount | 
   const known = findAccount(wanted) ?? localAccount(wanted);
   if (known && known.provenance !== 'mirrored' && !known.id.startsWith('x_')) return Promise.resolve(known);
   const now = clock.now();
-  if (known?.mirroredAt && now - known.mirroredAt < maxAge) return Promise.resolve(known);
+  // A source that was busy left the banner out: worth another look sooner.
+  const age = now - (known?.mirroredAt ?? 0);
+  if (known && age >= 0 && age < (known.bannerUrl ? maxAge : Math.min(maxAge, 2 * MINUTE)))
+    return Promise.resolve(known);
   if (!known && now - (life.get().missing[wanted] ?? 0) < RETRY_MISSING) return Promise.resolve(null);
 
   if (now - (unreached.get(wanted) ?? 0) < MINUTE) return Promise.resolve(known ?? null);
@@ -153,6 +156,25 @@ export async function fillFeed(onProgress: () => void, count = 26): Promise<void
     });
   } finally {
     setBusy('feed', false);
+  }
+}
+
+/** The accounts people follow for one subject. */
+export async function fillTopic(topic: Topic, onProgress: () => void): Promise<void> {
+  if (mirrorResting()) return;
+  const about = new Set(
+    CATALOGUE.filter((entry) => entry.topic === topic).map(({ handle }) => handle.toLowerCase())
+  );
+  const key = `topic:${topic}`;
+  setBusy(key, true);
+  try {
+    const handles = nextToRefresh(CATALOGUE.length).filter((handle) => about.has(handle));
+    await inParallel(handles.slice(0, 9), 4, async (handle) => {
+      await lookup(handle);
+      onProgress();
+    });
+  } finally {
+    setBusy(key, false);
   }
 }
 

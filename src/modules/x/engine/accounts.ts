@@ -157,7 +157,7 @@ export function accountForActor(actor: Actor): StoredAccount {
     bannerUrl: actor.bannerUrl,
     location: actor.location,
     website: actor.website,
-    joinedAt: Math.max(Date.UTC(2007, 2, 1), NEWEST_JOIN - age),
+    joinedAt: actor.real ? 0 : Math.max(Date.UTC(2007, 2, 1), NEWEST_JOIN - age),
     followers: actor.reach,
     following: Math.round(Math.min(7000, 40 + r.pareto(60, 1.1))),
     posts: Math.round((age / DAY) * r.pareto(0.2, 1.2)) + 3,
@@ -313,6 +313,10 @@ const followersNow = (
   ...(previous?.growth && { growth: previous.growth })
 });
 
+/** The source without banners only guesses who is verified, so it does not take away a badge that is known. */
+const badgeNow = (profile: MirrorXProfile, known: StoredAccount | undefined): StoredAccount['verified'] =>
+  !profile.bannerUrl && known && known.verified !== 'none' ? known.verified : profile.verified;
+
 /** Only the top of a real profile was read: its numbers, name and pictures, not its posts. */
 export function saveTop(profile: MirrorXProfile, actorId?: Id): StoredAccount {
   const id = realAccountId(profile.handle);
@@ -336,7 +340,7 @@ export function saveTop(profile: MirrorXProfile, actorId?: Id): StoredAccount {
     ...followersNow(profile, known && !isUnread(known) ? known : undefined),
     following,
     posts: written,
-    verified: profile.verified,
+    verified: badgeNow(profile, known),
     protected: profile.protected,
     provenance: 'mirrored',
     sourceUrl: profile.sourceUrl,
@@ -377,6 +381,9 @@ export function saveProfile(profile: MirrorXProfile): StoredAccount {
     listed(profile.handle)?.topic ??
     topicOf(`${profile.bio} ${profile.latest.map(({ text }) => text).join(' ')}`);
   makeWay(profile.handle);
+  const previous = accounts.get().byId[id];
+  // Not every source of the mirror knows the banner.
+  const bannerUrl = profile.bannerUrl ?? previous?.bannerUrl;
   const known = findRealActor(profile.handle) ?? knownByWebsite(profile, read.kind);
   const company = inDirectory(profile.handle) || isOrganisation(known);
   const kind = company ? 'org' : read.kind;
@@ -389,7 +396,7 @@ export function saveProfile(profile: MirrorXProfile): StoredAccount {
     simulatable,
     handles: { x: profile.handle },
     avatarUrl: profile.avatarUrl,
-    bannerUrl: profile.bannerUrl,
+    bannerUrl,
     bio: profile.bio,
     location: profile.location,
     website: profile.website ?? known?.website,
@@ -407,7 +414,6 @@ export function saveProfile(profile: MirrorXProfile): StoredAccount {
     reach: profile.followers,
     relation: { sentiment: 0, familiarity: 0, notes: [] }
   });
-  const previous = accounts.get().byId[id];
   const kept: Partial<StoredAccount> = previous?.companyId
     ? { isPlayer: true, companyId: previous.companyId, plan: previous.plan }
     : {};
@@ -418,14 +424,14 @@ export function saveProfile(profile: MirrorXProfile): StoredAccount {
     name: profile.name,
     bio: profile.bio,
     avatarUrl: profile.avatarUrl,
-    bannerUrl: profile.bannerUrl,
+    bannerUrl,
     location: profile.location,
     website: profile.website,
     joinedAt: profile.joinedAt,
     ...followersNow(profile, previous),
     following: profile.following,
     posts: profile.posts,
-    verified: profile.verified,
+    verified: badgeNow(profile, previous),
     affiliation: profile.affiliation && {
       name: profile.affiliation.name,
       avatarUrl: profile.affiliation.imageUrl ?? ''

@@ -1,13 +1,16 @@
+import { clock } from '@/kernel/clock';
 import { hostContent } from '@/world/published';
 import { openDesk } from '@/world/desks';
 import {
   accountById,
   appealCase,
   casesAgainst,
+  isMine,
   me,
   patchAccount,
   patchPost,
   playerAccounts,
+  posts,
   postsBy,
   storedPost
 } from '../../engine';
@@ -18,7 +21,7 @@ import { creatorOf } from './creator';
 import { leave, membershipOf } from './premium';
 import { PLANS } from './plans';
 import type { StoredPost } from '../../engine';
-import type { Published } from '@/world/published';
+import type { Published, Removal } from '@/world/published';
 import type { Unsubscribe } from '@/contracts/common';
 
 const publish = (post: StoredPost): Published => {
@@ -38,7 +41,8 @@ const publish = (post: StoredPost): Published => {
     ]
       .filter(Boolean)
       .join(' ')
-      .slice(0, 700)
+      .slice(0, 700),
+    pictures: post.media.flatMap((item) => (item.kind === 'image' ? [item.url] : []))
   };
 };
 const idIn = (refOrUrl: string): string | undefined =>
@@ -47,12 +51,17 @@ const idIn = (refOrUrl: string): string | undefined =>
 const online = (post: StoredPost | undefined): post is StoredPost =>
   !!post && (post.status === 'live' || post.status === 'limited') && !post.repostOfId;
 
-const REASONS = {
-  copyright: 'This Post has been withheld in response to a report from the copyright owner.',
-  trademark: 'This Post has been withheld in response to a trademark complaint.',
-  court: 'This Post has been withheld in response to a legal demand.',
-  rules: 'This Post violated the X Rules.'
+const byAuthor = (post: StoredPost): string => `This Post from @${accountById(post.authorId)?.handle}`;
+const REASONS: Record<Removal['reason'], (post: StoredPost) => string> = {
+  copyright: (post) =>
+    `${byAuthor(post)} has been withheld in response to a report from the copyright holder.`,
+  trademark: (post) =>
+    `${byAuthor(post)} has been withheld in response to a report from the trademark holder.`,
+  court: (post) => `${byAuthor(post)} has been withheld in response to a legal demand.`,
+  rules: () => 'This Post violated the X Rules.'
 };
+/** What others wrote or showed lately: that is what can be compared with a complaint. */
+const SEEN = 150;
 
 const host = (): Unsubscribe =>
   hostContent({
@@ -66,17 +75,24 @@ const host = (): Unsubscribe =>
         .filter(online)
         .sort((a, b) => b.createdAt - a.createdAt)
         .map(publish),
+    others: () =>
+      Object.values(posts.get().byId)
+        .filter((post) => online(post) && post.createdAt <= clock.now() && !isMine(post.authorId))
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .slice(0, SEEN)
+        .map(publish),
     find: (refOrUrl) => {
       const post = storedPost(idIn(refOrUrl));
       return online(post) ? publish(post) : null;
     },
-    takeDown: (ref, { reason }) => {
+    takeDown: (ref, { reason, noticeUrl }) => {
       const post = storedPost(ref);
       // What the real X shows is not ours to change.
       if (!online(post) || post.provenance === 'mirrored') return false;
       patchPost(ref, (p) => {
         p.status = 'removed';
-        p.statusReason = REASONS[reason];
+        p.statusReason = REASONS[reason](post);
+        p.noticeUrl = noticeUrl;
       });
       return true;
     },
@@ -86,6 +102,7 @@ const host = (): Unsubscribe =>
       patchPost(ref, (p) => {
         p.status = 'live';
         delete p.statusReason;
+        delete p.noticeUrl;
       });
       return true;
     }

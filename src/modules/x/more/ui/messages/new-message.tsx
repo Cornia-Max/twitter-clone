@@ -3,7 +3,7 @@ import cn from 'clsx';
 import {
   canMessage,
   conversationId,
-  lookup,
+  findOnX,
   startConversation,
   startGroup,
   useConversations,
@@ -77,14 +77,15 @@ export function NewMessage({
     if (!toHandle) return;
     let gone = false;
     void (async () => {
-      const found = localAccount(toHandle) ?? (await lookup(toHandle));
+      const known = localAccount(toHandle);
+      const { account, why } = known ? { account: known, why: '' } : await findOnX(toHandle);
       if (gone) return;
       setLooking(false);
-      const person = accountById(found?.id);
+      const person = accountById(account?.id);
       if (!person) {
         // It stays in the search, where "Find on X" tries again.
         setQuery(toHandle);
-        return toast(`@${toHandle} could not be found.`);
+        return toast(why);
       }
       if (me && canMessage(me, person.id).ok) open([person]);
       else setQuery(person.handle);
@@ -168,10 +169,10 @@ export function NewMessage({
             className='flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-(--x-hover)'
             onClick={() => {
               setLooking(true);
-              void lookup(handle).then((found) => {
+              void findOnX(handle).then(({ account, why }) => {
                 setLooking(false);
-                if (!found) return toast(`@${handle} could not be found on X.`);
-                setQuery(found.handle);
+                if (account) setQuery(account.handle);
+                else toast(why);
               });
             }}
           >

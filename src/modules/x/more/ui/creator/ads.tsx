@@ -15,7 +15,8 @@ import {
   useActions,
   useNav,
   XButton,
-  XDialog
+  XDialog,
+  topicName
 } from '../../../ui';
 import {
   audienceSize,
@@ -30,7 +31,6 @@ import {
   useCampaigns
 } from '../../engine/ads';
 import { Card, CheckRow, Chip, useTime } from '../parts';
-import { topicName } from './analytics';
 import type { MoreScreenProps } from '../../../ui';
 import type { AdAudience, Campaign, Objective, Region } from '../../engine/ads';
 
@@ -71,7 +71,7 @@ export function AdsHome(): React.JSX.Element | null {
             <div key={post.id}>
               <QuoteCard id={post.id} />
               <div className='mt-2 flex items-center justify-between text-(--x-dim)'>
-                <span>{compact(metricsAt(post.metrics, post.waves, now).views)} views so far</span>
+                <span>Views so far: {compact(metricsAt(post.metrics, post.waves, now).views)}</span>
                 <XButton size='sm' look='outline' onClick={() => navigate(to.promote(post.id))}>
                   Promote
                 </XButton>

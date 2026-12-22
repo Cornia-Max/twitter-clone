@@ -213,7 +213,7 @@ export default function XApp(props: SurfaceProps): React.JSX.Element {
                     <Signup />
                   )
                 ) : narrow ? (
-                  <main key={id} className={cn('relative', stretched && 'h-full')}>
+                  <main key={id} className={cn('relative', stretched ? 'h-full' : 'min-h-full')}>
                     <Suspense fallback={<Loading />}>{screen}</Suspense>
                   </main>
                 ) : (
@@ -250,16 +250,18 @@ export default function XApp(props: SurfaceProps): React.JSX.Element {
               </Suspense>
             </div>
             {fab && (
-              <XLink
-                path='/compose/post'
-                aria-label='Post'
-                className={cn(
-                  'absolute right-4 bottom-[69px] z-20 grid size-14 place-items-center rounded-full bg-(--x-accent) text-(--x-on-accent) shadow-(--x-shadow) transition-opacity duration-300',
-                  reading && 'opacity-50'
-                )}
-              >
-                <Icon name='compose' size={24} />
-              </XLink>
+              <div className='relative z-20 h-0'>
+                <XLink
+                  path='/compose/post'
+                  aria-label='Post'
+                  className={cn(
+                    'absolute right-4 bottom-4 grid size-14 place-items-center rounded-full bg-(--x-accent) text-(--x-on-accent) shadow-(--x-shadow) transition-opacity duration-300',
+                    reading && 'opacity-50'
+                  )}
+                >
+                  <Icon name='compose' size={24} />
+                </XLink>
+              </div>
             )}
             {me && <SpaceDock path={page.path} />}
             {tabs && <BottomTabs path={page.path} faded={reading} onAgain={toTop} />}

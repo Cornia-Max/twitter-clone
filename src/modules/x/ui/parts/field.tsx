@@ -49,7 +49,7 @@ export function Field({
         )}
         <span
           className={cn(
-            'pointer-events-none absolute top-1.5 left-2 text-[13px] leading-4 transition-all duration-150 peer-placeholder-shown:top-4 peer-placeholder-shown:text-[17px] peer-placeholder-shown:leading-6 peer-focus:top-1.5 peer-focus:text-[13px] peer-focus:leading-4',
+            'pointer-events-none absolute top-1.5 left-2 text-[13px] leading-4 transition-all duration-150 peer-placeholder-shown:top-4 peer-placeholder-shown:text-[17px] peer-placeholder-shown:leading-6 peer-focus:top-1.5 peer-focus:text-[13px] peer-focus:leading-4 peer-autofill:top-1.5 peer-autofill:text-[13px] peer-autofill:leading-4',
             error ? 'text-(--x-danger)' : 'text-(--x-dim) group-focus-within:text-(--x-accent)'
           )}
         >

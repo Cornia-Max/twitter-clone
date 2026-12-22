@@ -11,6 +11,7 @@ import {
   useNav,
   XButton,
   XDialog,
+  topicName,
   XTabs,
   PostContent
 } from '../../../ui';
@@ -227,10 +228,6 @@ function Figure({
     </Card>
   );
 }
-
-const TOPIC_WORDS: Record<string, string> = { ai: 'AI', dev: 'Software development', sport: 'Sports' };
-export const topicName = (topic: string): string =>
-  TOPIC_WORDS[topic] ?? topic[0].toUpperCase() + topic.slice(1);
 
 function AudienceView(): React.JSX.Element {
   const audience = audienceOf();

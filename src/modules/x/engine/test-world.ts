@@ -5,8 +5,10 @@ import { clock } from '@/kernel/clock';
 import { slices } from '@/kernel/slice';
 import { fastForward } from '@/kernel/world';
 import { createAccount } from '@/world/accounts';
+import { crowd, persona } from '@/world/personas';
 import { secrets } from '@/world/settings';
 import { startX } from './start';
+import { worldSeed } from './state';
 import type { Unsubscribe } from '@/contracts/common';
 import type { MirrorXProfile } from '@/contracts/mirror';
 
@@ -32,8 +34,27 @@ export async function openTestWorld(saved?: Record<string, unknown>): Promise<vo
   world.answer = () => verdict();
   vi.spyOn(brainApi.brain, 'json').mockImplementation((async (request: { task: string; prompt: string }) =>
     world.answer(request)) as typeof brainApi.brain.json);
+  if (!saved) populate();
   stops = startX();
   if (!saved) await createAccount({ service: 'x', displayName: 'Alex', username: 'alex_builds' });
+}
+
+/** Some regulars Claude has already been through. */
+function populate(): void {
+  const people = Array.from({ length: 60 }, (_, i) => persona(`${worldSeed()}:${i}`));
+  crowd.set((s) => {
+    for (const { id, name, handles, location, occupation, interests, voice } of people)
+      s.lives[id] = {
+        name,
+        handle: handles.x ?? id,
+        city: location ?? '',
+        occupation: occupation ?? 'retired',
+        interests,
+        voice: voice ?? 'short',
+        bio: '',
+        picture: 'none'
+      };
+  });
 }
 
 export function closeTestWorld(): void {

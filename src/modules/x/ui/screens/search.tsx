@@ -25,11 +25,13 @@ const PARAMS: Record<XSearchTab, SearchTabParam | undefined> = {
 
 /** Posts and people for one query. */
 export function SearchResults({ query, tab }: { query: string; tab: XSearchTab }): React.JSX.Element {
-  const { ids, people, loading, trouble } = useXSearch(query, tab);
+  const { ids, people, loading, trouble, retry } = useXSearch(query, tab);
   const { navigate } = useNav();
-  const nothing = (
+  const nothing = trouble ? (
+    <Trouble text={trouble} retry={retry} />
+  ) : (
     <Empty title={`No results for “${query}”`}>
-      {trouble ?? 'Try searching for something else, or check your spelling.'}
+      Try searching for something else, or check your spelling.
     </Empty>
   );
   if (tab === 'lists')
@@ -65,7 +67,7 @@ export function SearchResults({ query, tab }: { query: string; tab: XSearchTab }
           </button>
         </section>
       )}
-      {trouble && !loading && <Trouble text={trouble} />}
+      {trouble && !loading && <Trouble text={trouble} retry={retry} />}
       <PostList key={tab} ids={ids} footer={loading ? <Loading /> : <div className='h-40' />} />
     </>
   );

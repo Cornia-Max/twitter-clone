@@ -144,9 +144,8 @@ export function moveFollowers(
   const { authorId: accountId } = post;
   const own = relationsOf(accountId);
   const { at, tau } = impact;
-  // Somebody Claude expects to follow sometimes does, even when the numbers say nobody would.
-  const count = impact.follows || (people.joining.length && chaos.chance(0.3) ? 1 : 0);
-  const joining = people.joining.filter(({ id }) => !own.followers[id]).slice(0, count);
+  const joining = people.joining.filter(({ id }) => !own.followers[id]);
+  const count = Math.max(impact.follows, joining.length);
   const named = Math.min(count, 7);
   if (joining.length < named)
     joining.push(
@@ -170,10 +169,11 @@ export function moveFollowers(
     );
   addFollowers(accountId, count - joining.length, at, tau, post.id);
 
-  const leaving = [
-    ...people.leaving.filter(({ id }) => own.followers[id]).map(({ id }) => id),
-    ...chaos.sample(Object.keys(own.followers), 2)
-  ].slice(0, impact.unfollows);
+  const annoyed = people.leaving.filter(({ id }) => own.followers[id]).map(({ id }) => id);
+  const leaving = [...annoyed, ...chaos.sample(Object.keys(own.followers), 2)].slice(
+    0,
+    Math.max(annoyed.length, impact.unfollows)
+  );
   for (const byId of new Set(leaving))
     schedule('x.unfollow', { accountId, byId, postId: post.id }, { at: at + chaos.float(0.2, 1.5) * tau });
   const strangers = accountById(accountId)?.followers ?? 0;

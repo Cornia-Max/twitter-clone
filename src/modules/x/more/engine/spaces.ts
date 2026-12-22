@@ -16,6 +16,7 @@ import {
   isMine,
   myId,
   personOf,
+  peopleKnown,
   pickCast,
   postingBlock,
   setBusy,
@@ -99,6 +100,7 @@ export async function findSpaces(topics: string[]): Promise<void> {
   const now = clock.now();
   const on = Object.values(spaces.get().byId).filter((s) => isLive(s, now) && !isMine(s.hostId));
   if (on.length > 1 || now - spaces.get().foundAt < 10 * MINUTE) return;
+  await peopleKnown();
   const people = pickCast({ text: topics.join(' '), count: 12, random: chaos }).filter((a) => !a.real);
   if (people.length < 4) return;
   setBusy('spaces', true);

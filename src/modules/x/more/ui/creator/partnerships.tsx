@@ -8,7 +8,7 @@ import { usd } from '@/world/money';
 import {
   accountById,
   conversationId,
-  lookup,
+  findOnX,
   startConversation,
   storedPost,
   useMe,
@@ -207,9 +207,7 @@ function Pitch(): React.JSX.Element {
           event.preventDefault();
           const handle = query.trim().replace(/^@/, '');
           if (/^\w{2,15}$/.test(handle))
-            void lookup(handle).then((found) =>
-              found ? go(found) : toast(`@${handle} could not be found on X.`)
-            );
+            void findOnX(handle).then(({ account, why }) => (account ? go(account) : toast(why)));
         }}
       >
         <Icon name='search' size={17} className='text-(--x-dim)' />

@@ -168,8 +168,9 @@ async function embedProfile(handle: string): Promise<MirrorXProfile | Provisiona
   // The first source says 404 to big accounts too when it is busy, so it is only believed when another one agrees.
   if (fromFx.value === null && !fromVx.value && (denies(fromVx) || fromSyndication?.value === null))
     return null;
+  const detailed = recall('fx', handle, fromFx.value);
   const profile = mergeProfiles({
-    fx: recall('fx', handle, fromFx.value),
+    fx: detailed,
     vx: fromVx.value,
     syndication: recall('syndication', handle, fromSyndication?.value),
     timeline: posts
@@ -208,8 +209,9 @@ async function embedProfile(handle: string): Promise<MirrorXProfile | Provisiona
     latest: fillParts(latest, new Map(parts)),
     ...(than && page.value?.cursor && { older: { cursor: page.value.cursor, than } })
   };
-  // Somebody who has posts, and none of them came: good for a moment only.
-  return whole.latest.length || !whole.posts || whole.protected ? whole : new Provisional(whole);
+  // Somebody who has posts, and none of them came, or whose banner nobody could tell: good for a moment only.
+  const complete = (whole.latest.length || !whole.posts || whole.protected) && (detailed || whole.bannerUrl);
+  return complete ? whole : new Provisional(whole);
 }
 
 /** Official API first when the player has a token; the public embed sources otherwise and as a fallback. */

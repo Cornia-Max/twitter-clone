@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { createSlice } from '@/kernel/slice';
-import { setInterests, TOPICS, useMe, useTimeline } from '../../engine';
+import { TOPICS, useMe, useTimeline, useTopicTimeline } from '../../engine';
 import { ComposerForm } from '../compose/composer';
 import { useComposer } from '../compose/model';
 import { Icon } from '../core/icons';
 import { useNav } from '../core/nav';
 import { to } from '../core/routes';
+import { topicName } from '../core/topics';
 import { AvatarImage } from '../parts/avatar';
 import { IconButton } from '../parts/button';
 import { Empty, Loading, Trouble, XTabs } from '../parts/page';
@@ -16,7 +17,8 @@ import { Drawer } from '../shell/drawer';
 import { AccountNotice, KeyNotice } from '../shell/notices';
 import { PullToRefresh } from '../shell/pull-to-refresh';
 import { plural } from '@/ui/format';
-import type { FeedKind } from '../../engine/types';
+import { chooseInterests, ChooseTimelines, useAsked, useTopicTabs } from './timelines';
+import type { FeedKind, Topic } from '../../engine/types';
 
 const view = createSlice('x.homeTab', () => ({ tab: 'foryou' }));
 
@@ -30,20 +32,26 @@ function InlineComposer(): React.JSX.Element {
 }
 
 function Feed({ kind, refreshes }: { kind: FeedKind; refreshes: number }): React.JSX.Element {
-  const { ids, pending, pendingAuthors, showNew, loadMore, refresh, loading, trouble } = useTimeline(kind);
+  const { ids, pending, pendingAuthors, showNew, loadMore, refresh, returns, loading, trouble } =
+    useTimeline(kind);
   const { scroller, layout, navigate } = useNav();
   const [more, setMore] = useState(true);
   const [away, setAway] = useState(false);
   const [again, setAgain] = useState(false);
   const seen = useRef(refreshes);
+  const renew = useCallback(async () => {
+    await refresh();
+    // Nothing moves under the thumb of somebody who is reading.
+    if ((scroller?.scrollTop ?? 0) < 200) showNew();
+  }, [refresh, showNew, scroller]);
 
-  // Home was tapped while already at the top.
+  // Home was tapped while already at the top, or the player comes back after hours.
   useEffect(() => {
-    if (seen.current === refreshes) return;
-    seen.current = refreshes;
+    if (seen.current === refreshes + returns) return;
+    seen.current = refreshes + returns;
     setAgain(true);
-    void refresh().finally(() => setAgain(false));
-  }, [refreshes, refresh]);
+    void renew().finally(() => setAgain(false));
+  }, [refreshes, returns, renew]);
   useEffect(() => {
     if (!scroller) return;
     const check = (): void => setAway(scroller.scrollTop > 500);
@@ -57,7 +65,7 @@ function Feed({ kind, refreshes }: { kind: FeedKind; refreshes: number }): React
   };
 
   return (
-    <PullToRefresh scroller={scroller} onRefresh={refresh} busy={again}>
+    <PullToRefresh scroller={scroller} onRefresh={renew} busy={again}>
       {pending > 0 && away && (
         <div className='pointer-events-none sticky top-[118px] z-10 flex h-0 justify-center'>
           <button
@@ -98,37 +106,27 @@ function Feed({ kind, refreshes }: { kind: FeedKind; refreshes: number }): React
       ) : loading ? (
         <Loading />
       ) : trouble ? (
-        <Trouble text={trouble} retry={() => void refresh()} />
+        <Trouble text={trouble} retry={() => void renew()} />
       ) : kind === 'following' ? (
         <Empty title='Welcome to X!' action={{ label: 'Let’s go!', run: () => navigate(to.explore) }}>
           This is the best place to see what’s happening in your world. Find some people and topics to follow
           now.
         </Empty>
       ) : (
-        <Trouble text='Something went wrong. Try reloading.' retry={() => void refresh()} />
+        <Trouble text='Something went wrong. Try reloading.' retry={() => void renew()} />
       )}
       {layout === 'narrow' && <div className='h-4' />}
     </PullToRefresh>
   );
 }
 
-const TOPIC_NAMES: Partial<Record<(typeof TOPICS)[number], string>> = {
-  ai: 'AI',
-  dev: 'Software development',
-  sport: 'Sports'
-};
-
 /** Shown once to a new account whose timeline knows nothing about it yet. */
-const picks = createSlice('x.interests', () => ({ done: {} as Record<string, boolean> }));
 function InterestsRow(): React.JSX.Element | null {
   const me = useMe();
-  const done = picks.use((s) => !!s.done[me?.id ?? '']);
+  const done = useAsked(me?.id);
   const [chosen, setChosen] = useState<(typeof TOPICS)[number][]>([]);
   if (!me || done || me.following > 0 || me.posts > 0) return null;
-  const finish = (): void => {
-    if (chosen.length) setInterests(chosen);
-    picks.set((s) => void (s.done[me.id] = true));
-  };
+  const finish = (): void => chooseInterests(chosen);
   return (
     <section className='border-b border-(--x-line) px-4 py-3'>
       <div className='flex items-start justify-between gap-2'>
@@ -154,7 +152,7 @@ function InterestsRow(): React.JSX.Element | null {
               )}
               onClick={() => setChosen(on ? chosen.filter((t) => t !== topic) : [...chosen, topic])}
             >
-              {TOPIC_NAMES[topic] ?? topic[0].toUpperCase() + topic.slice(1)}
+              {topicName(topic)}
             </button>
           );
         })}
@@ -168,13 +166,38 @@ function InterestsRow(): React.JSX.Element | null {
   );
 }
 
-/** For you and Following. */
+function TopicFeed({ topic, refreshes }: { topic: Topic; refreshes: number }): React.JSX.Element {
+  const { ids, loading, refresh } = useTopicTimeline(topic);
+  const { scroller } = useNav();
+  const seen = useRef(refreshes);
+  useEffect(() => {
+    if (seen.current === refreshes) return;
+    seen.current = refreshes;
+    void refresh();
+  }, [refreshes, refresh]);
+  return (
+    <PullToRefresh scroller={scroller} onRefresh={refresh} busy={loading && ids.length > 0}>
+      {ids.length ? (
+        <PostList ids={ids} footer={<div className='h-40' />} />
+      ) : loading ? (
+        <Loading />
+      ) : (
+        <Trouble text='Something went wrong. Try reloading.' retry={() => void refresh()} />
+      )}
+    </PullToRefresh>
+  );
+}
+
+/** For you, Following, and the subjects and Lists the player added. */
 export function Home({ refreshes }: { refreshes: number }): React.JSX.Element {
   const me = useMe();
   const pinned = useHomeTabs();
   const wanted = view.use((s) => s.tab);
+  const topics = useTopicTabs();
+  const [choosing, setChoosing] = useState(false);
   const list = pinned.find(({ id }) => id === wanted);
-  const tab = list || wanted === 'following' ? wanted : 'foryou';
+  const topic = topics.find((one) => `topic:${one}` === wanted);
+  const tab = list || topic || wanted === 'following' ? wanted : 'foryou';
   const { layout, scroller, navigate } = useNav();
   const [drawer, setDrawer] = useState(false);
   const narrow = layout === 'narrow';
@@ -212,32 +235,49 @@ export function Home({ refreshes }: { refreshes: number }): React.JSX.Element {
           </div>
         )}
         <h2 className='sr-only'>Home timeline</h2>
-        <XTabs
-          label='Timelines'
-          value={tab}
-          tabs={[
-            { id: 'foryou', label: 'For you' },
-            { id: 'following', label: 'Following' },
-            ...pinned.map(({ id, label }) => ({ id, label }))
-          ]}
-          onChange={(next) => {
-            if (next === tab) return scroller?.scrollTo({ top: 0, behavior: 'smooth' });
-            view.set((s) => void (s.tab = next));
-            scroller?.scrollTo({ top: 0 });
-          }}
-        />
+        <div className='flex'>
+          <XTabs
+            label='Timelines'
+            value={tab}
+            tabs={[
+              { id: 'foryou', label: 'For you' },
+              { id: 'following', label: 'Following' },
+              ...topics.map((one) => ({ id: `topic:${one}`, label: topicName(one) })),
+              ...pinned.map(({ id, label }) => ({ id, label }))
+            ]}
+            onChange={(next) => {
+              if (next === tab) return scroller?.scrollTo({ top: 0, behavior: 'smooth' });
+              view.set((s) => void (s.tab = next));
+              scroller?.scrollTo({ top: 0 });
+            }}
+          />
+          {me && (
+            <button
+              type='button'
+              aria-label='Add a timeline'
+              title='Add a timeline'
+              className='grid h-[53px] w-12 shrink-0 place-items-center text-(--x-dim) hover:text-(--x-text)'
+              onClick={() => setChoosing(true)}
+            >
+              <Icon name='plus' size={18} />
+            </button>
+          )}
+        </div>
       </header>
       <AccountNotice />
       <KeyNotice />
       {!narrow && <InlineComposer />}
       <InterestsRow />
-      {!list ? (
+      {topic ? (
+        <TopicFeed key={topic} topic={topic} refreshes={refreshes} />
+      ) : !list ? (
         <Feed key={tab} kind={tab === 'following' ? 'following' : 'foryou'} refreshes={refreshes} />
       ) : list.ids.length ? (
         <PostList key={tab} ids={list.ids} footer={<div className='h-40' />} />
       ) : (
         <Empty title='Waiting for posts'>Posts from {list.label} will show up here.</Empty>
       )}
+      <ChooseTimelines open={choosing} onClose={() => setChoosing(false)} />
       {narrow && <Drawer open={drawer} onClose={() => setDrawer(false)} />}
     </>
   );

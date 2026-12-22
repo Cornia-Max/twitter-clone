@@ -6,6 +6,9 @@ export interface Circle {
   ids: Id[];
   /** All of them. */
   size: number;
+  name: string;
+  /** Whether the account in use is one of them. */
+  joined: boolean;
 }
 let source: (communityId: Id) => Circle | undefined = () => undefined;
 

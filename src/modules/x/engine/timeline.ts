@@ -18,11 +18,13 @@ const HELD = 6;
 const PATIENCE = 6;
 
 /** The part of the timeline behind a tab of a real account's profile. */
-export const partOf = (accountId: Id, tab: XProfileTab): TimelinePart | undefined =>
-  (tab === 'posts' || tab === 'replies' || tab === 'media') &&
-  accounts.get().byId[accountId]?.provenance === 'mirrored'
-    ? tab
+export const partOf = (accountId: Id, tab: XProfileTab): TimelinePart | undefined => {
+  const part = tab === 'reposts' ? 'posts' : tab;
+  return (part === 'posts' || part === 'replies' || part === 'media') &&
+    accounts.get().byId[accountId]?.provenance === 'mirrored'
+    ? part
     : undefined;
+};
 
 function hold(key: string, next: Reach): void {
   reach.set((s) => {

@@ -1,6 +1,7 @@
 import { DAY } from '@/kernel/clock';
 import { clamp, rng } from '@/kernel/rng';
 import { indexOf } from './capability';
+import { lineOf } from './names';
 import type { Id, Ms } from '@/contracts/common';
 import type { LabModel } from '@/contracts/race';
 
@@ -61,6 +62,25 @@ export function frontierPace(models: LabModel[], now: Ms): number {
 
 const alive = (model: LabModel): boolean => !model.retiredAt;
 
+/** A line nobody has touched since then has been given up. */
+const GIVEN_UP = 240 * DAY;
+/** The newest model of every line a lab keeps up. 'Pro' and 'Multi-Agent' next to a model of the same day are that model. */
+export function lineUp(own: LabModel[]): LabModel[] {
+  const newest = Math.max(...own.map((model) => model.releasedAt));
+  const lines = new Map<string, LabModel>();
+  for (const model of [...own].sort((a, b) => b.releasedAt - a.releasedAt)) {
+    const { line } = lineOf(model.name);
+    const variant = own.some(
+      (other) =>
+        other !== model &&
+        model.name.startsWith(`${other.name} `) &&
+        Math.abs(other.releasedAt - model.releasedAt) < 3 * DAY
+    );
+    if (!variant && !lines.has(line) && newest - model.releasedAt < GIVEN_UP) lines.set(line, model);
+  }
+  return lines.size ? [...lines.values()] : own.slice(0, 1);
+}
+
 /** The next thing this lab will have ready. The same past always leads to the same future. */
 export function nextCandidate(
   labId: Id,
@@ -81,16 +101,15 @@ export function nextCandidate(
     attempt ? from + gap * 0.3 : from + gap * dice.float(0.12, 0.8)
   );
 
-  const current = own.filter((model) => model.releasedAt > newest.releasedAt - 400 * DAY);
-  const ranked = [...current].sort((a, b) => indexOf(b.capability) - indexOf(a.capability));
-  const basedOn = dice.weighted([
-    { item: ranked[0], weight: 5 },
-    { item: ranked[Math.floor(ranked.length / 2)], weight: 2.5 },
-    {
-      item: current.slice(0, 6).reduce((a, b) => (b.outputPerMUsd < a.outputPerMUsd ? b : a)),
-      weight: 2.5
-    }
-  ]);
+  const lines = lineUp(own);
+  const strongest = lines.reduce((a, b) => (indexOf(b.capability) > indexOf(a.capability) ? b : a));
+  // What has waited longest is most likely next, and the flagship always has the most people working on it.
+  const basedOn = dice.weighted(
+    lines.map((model) => ({
+      item: model,
+      weight: (20 + (newest.releasedAt - model.releasedAt) / DAY) * (model === strongest ? 2.5 : 1)
+    }))
+  );
 
   const roll = dice.next();
   const luck = roll < 0.13 ? 'flop' : roll > 0.94 ? 'surprise' : 'normal';
@@ -106,7 +125,7 @@ export function nextCandidate(
   // A successor lands about as far behind the front as its predecessor did in its day, and the front does not wait.
   const behind = strongestBy(basedOn.releasedAt) - indexOf(basedOn.capability);
   const front = frontier + (pace * Math.max(0, readyAt - from) * 0.6) / (30 * DAY);
-  const step = clamp(front - behind - indexOf(basedOn.capability), 0.8, 14);
+  const step = clamp(front - behind - indexOf(basedOn.capability), 0.8, 9);
   const room = frontier + (luck === 'surprise' ? 5 : 2.6) - indexOf(basedOn.capability);
   const gain = Math.round(Math.min(step * factor, Math.max(0.3, room)) * 10) / 10;
   return { labId, readyAt, basedOn: basedOn.id, gain, luck, seed };

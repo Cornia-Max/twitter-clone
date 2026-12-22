@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import cn from 'clsx';
 import { MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { openApp } from '@/os/api';
 import { Spinner } from '@/ui/spinner';
@@ -18,10 +19,12 @@ import { useComposer } from '../compose/model';
 import { useNav } from '../core/nav';
 import { viewOriginal } from '../core/original';
 import { Icon } from '../core/icons';
+import { to } from '../core/routes';
 import { XMenu } from '../parts/menu';
-import { Empty, Loading, PageHeader } from '../parts/page';
+import { Empty, Loading, PageHeader, Trouble } from '../parts/page';
 import { FocusedPost, PostCard } from '../post/post-card';
 import { PostList } from '../post/post-list';
+import { PostMenu } from '../post/post-menu';
 import type { Id } from '@/contracts/common';
 import type { XAccount, XPost } from '../../engine';
 
@@ -102,8 +105,8 @@ function Related({ post }: { post: XPost }): React.JSX.Element | null {
 }
 
 export function PostPage({ id }: { id: Id }): React.JSX.Element {
-  const { ancestors, groups, hidden, post, writing, trouble, missing } = useThread(id);
-  const { scroller, memory, layout } = useNav();
+  const { ancestors, groups, hidden, post, writing, trouble, absence, missing, retry } = useThread(id);
+  const { scroller, memory, layout, navigate } = useNav();
   const [order, setOrder] = useState<Order>('relevant');
   const [spam, setSpam] = useState(false);
   const focused = useRef<HTMLDivElement>(null);
@@ -128,37 +131,45 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
     return [...groups].sort((a, b) => rank(b) - rank(a));
   }, [groups, order]);
 
+  const phone = layout === 'narrow';
+  const sorting = (
+    <XMenu
+      label='Sort replies by'
+      align={phone ? 'start' : 'end'}
+      trigger={
+        <button
+          type='button'
+          aria-label='Sort replies'
+          className={cn(
+            'flex items-center gap-1 text-[14px]',
+            phone ? 'font-medium text-(--x-dim)' : 'h-8 rounded-full px-3 font-bold hover:bg-(--x-press)'
+          )}
+        >
+          {!phone && <Icon name='sliders' size={18} />} {ORDERS[order]}
+          {phone && <Icon name='chevronDown' size={13} />}
+        </button>
+      }
+      items={(Object.keys(ORDERS) as Order[]).map((value) => ({
+        label: ORDERS[value],
+        checked: value === order,
+        onSelect: () => setOrder(value)
+      }))}
+    />
+  );
+  const author = useXAccount(post?.authorId);
   const header = (
-    <PageHeader title='Post'>
-      {groups.length > 1 && (
-        <XMenu
-          label='Sort replies by'
-          trigger={
-            <button
-              type='button'
-              aria-label='Sort replies'
-              className='flex h-8 items-center gap-1 rounded-full px-3 text-[14px] font-bold hover:bg-(--x-press)'
-            >
-              <Icon name='sliders' size={18} /> {ORDERS[order]}
-            </button>
-          }
-          items={(Object.keys(ORDERS) as Order[]).map((value) => ({
-            label: ORDERS[value],
-            checked: value === order,
-            onSelect: () => setOrder(value)
-          }))}
-        />
-      )}
+    <PageHeader title='Post' centered={phone}>
+      {phone ? post && author && <PostMenu post={post} author={author} /> : groups.length > 1 && sorting}
     </PageHeader>
   );
   if (!post)
     return (
       <>
         {header}
-        {missing || trouble ? (
-          <Empty title='Hmm...this post can’t be shown.'>
-            {trouble ?? 'It may have been deleted, or X doesn’t show it to visitors.'}
-          </Empty>
+        {missing ? (
+          <Empty title='Hmm...this post can’t be shown.'>{absence}</Empty>
+        ) : absence ? (
+          <Trouble text={absence} retry={retry} />
         ) : (
           <Loading />
         )}
@@ -177,6 +188,20 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
         style={{ minHeight: above && scroller ? scroller.clientHeight - 53 : undefined }}
       >
         <FocusedPost id={id} lineUp={above > 0} />
+        {phone && (groups.length > 1 || post.metrics.quotes > 0) && (
+          <div className='flex h-10 items-center justify-between border-b border-(--x-line) px-4'>
+            {groups.length > 1 ? sorting : <span />}
+            {post.metrics.quotes > 0 && author && (
+              <button
+                type='button'
+                className='flex items-center gap-1 text-[14px] font-medium text-(--x-dim)'
+                onClick={() => navigate(to.engagements(author.handle, id))}
+              >
+                View quotes <Icon name='chevron' size={13} />
+              </button>
+            )}
+          </div>
+        )}
         <ReplyBox key={id} post={post} />
         {sorted.length > 0 && <PostList groups={sorted} />}
         {writing && !sorted.length && (

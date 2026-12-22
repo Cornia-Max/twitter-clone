@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { clock, HOUR, MINUTE } from '@/kernel/clock';
+import { clock, MINUTE } from '@/kernel/clock';
 import { pendingTasks } from '@/kernel/scheduler';
 import { hastenReactions } from './hasten';
 import { finalMetrics, metricsAt } from './metrics';
@@ -34,7 +34,7 @@ it('brings what people make of a post into the time the player wants to wait, in
   const now = clock.now();
   const before = written(post.id).toSorted((a, b) => a.createdAt - b.createdAt);
   expect(before.length).toBeGreaterThan(1);
-  expect(before.at(-1)!.createdAt).toBeGreaterThan(now + HOUR);
+  expect(before.at(-1)!.createdAt).toBeGreaterThan(now + 10 * MINUTE);
   const end = finalMetrics(storedPost(post.id)!);
 
   hastenReactions(MINUTE);

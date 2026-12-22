@@ -1,3 +1,6 @@
+import { oneLine } from '@/brain/quote';
+import type { LabModel } from '@/contracts/race';
+
 /** Every source writes names in its own way: 'Claude Opus 5.6 (Max)', 'GPT-6.2 Astra', 'claude-opus-5-6'. */
 export const nameKey = (name: string): string =>
   name
@@ -44,3 +47,13 @@ export const bornAt = (name: string, listedAt: number): number => {
   const stamp = /(?:^|[\s-])(2[2-9])(0[1-9]|1[0-2])(?=$|[\s-])/.exec(name);
   return stamp ? Math.min(listedAt, Date.UTC(2000 + Number(stamp[1]), Number(stamp[2]) - 1, 28)) : listedAt;
 };
+
+/** 'Claude Opus 5.6: what they say' → the model, and the rest. */
+export function namedModel(text: string, among: LabModel[]): { model: LabModel; words: string } | null {
+  const [head, ...rest] = text.split(':');
+  const wanted = nameKey(head);
+  const model =
+    among.find(({ name, id }) => nameKey(name) === wanted || nameKey(id.split('/')[1] ?? '') === wanted) ??
+    among.find(({ name }) => nameKey(text).includes(nameKey(name)));
+  return model ? { model, words: oneLine(rest.join(':')) } : null;
+}

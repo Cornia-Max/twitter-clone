@@ -1,10 +1,11 @@
 import { indexOf } from './capability';
 import { leaderboard } from './board';
 import { LABS } from './labs';
+import { importanceOf } from './releases';
 import { clock, DAY } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
 import { allModels, liveModels, modelById } from './state';
-import type { Lab, LabModel, RaceService } from '@/contracts/race';
+import type { Lab, RaceService } from '@/contracts/race';
 
 /** How fast a lab is moving: how much it shipped lately, and how close it is to the front. */
 export function momentumOf(labId: string): number {
@@ -34,6 +35,7 @@ export const raceService: RaceService = {
   labs,
   models: allModels,
   model: modelById,
+  importance: (model) => importanceOf(model, liveModels()),
   leaderboard: (category) =>
     leaderboard(category).map(({ model, elo, votes, rank }) => ({ model, elo, votes, rank }))
 };

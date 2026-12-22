@@ -1,5 +1,5 @@
 import { useNow, MINUTE } from '@/kernel/clock';
-import { useTrends, useMe, useWhoToFollow } from '../../engine';
+import { isSubscriber, useTrends, useMe, useWhoToFollow } from '../../engine';
 import { useNav } from '../core/nav';
 import { to } from '../core/routes';
 import { XButton } from '../parts/button';
@@ -74,7 +74,7 @@ export function RightColumn({
           </div>
         </Card>
       ) : (
-        me.verified === 'none' && (
+        !isSubscriber(me.id) && (
           <Card title='Subscribe to Premium'>
             <div className='px-4 pb-3'>
               <p>Get rid of ads, see your analytics, boost your replies and unlock 20+ features.</p>

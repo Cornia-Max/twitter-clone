@@ -12,9 +12,8 @@ import {
   viewAccount
 } from '../../../../engine';
 import { life, relations } from '../../../../engine/state';
-import { Empty, Field, Icon, IconButton, useActions, UserCell, XButton } from '../../../../ui';
+import { Empty, Field, Icon, IconButton, useActions, UserCell, XButton, topicName } from '../../../../ui';
 import { setProtected, useFollowRequests } from '../../../engine/privacy';
-import { topicName } from '../../creator/analytics';
 import { CheckRow, Chip, LinkRow, Section } from '../../parts';
 
 export function PrivacyHome(): React.JSX.Element {

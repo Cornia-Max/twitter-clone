@@ -208,7 +208,7 @@ export function Room({ path }: MoreScreenProps): React.JSX.Element {
     });
   };
   return (
-    <div className='flex h-full flex-col' style={{ height: '100cqh' }}>
+    <div className='absolute inset-0 flex flex-col'>
       <header className='flex h-[53px] shrink-0 items-center justify-between px-3'>
         <IconButton label='Minimize' onClick={close}>
           <Icon name='chevronDown' />

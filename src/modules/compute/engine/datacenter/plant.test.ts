@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { compute, datacenter } from '..';
@@ -22,11 +22,14 @@ const pass = (ms: number): void => {
   clock.advance(ms);
   advance();
 };
+// The air outside is warmer in the afternoon and one start of the engines in sixty fails: always the same afternoon.
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 5, 18, 20) });
   const { checking } = freshWorld();
   source = { accountId: checking };
   plants.reset();
 });
+afterAll(() => void vi.useRealTimers());
 
 function hall(change: Partial<Plant> = {}, site: Partial<Site> = {}): Site {
   const at = clock.now();

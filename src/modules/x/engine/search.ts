@@ -9,7 +9,7 @@ import { accountOfActor, viewAccount } from './accounts';
 import { troubleText } from './brain-trouble';
 import { searchCatalogue } from './catalogue';
 import { metricsAt } from './metrics';
-import { allPeople, castLine, pickCast } from './population';
+import { allPeople, castLine, peopleKnown, pickCast } from './population';
 import {
   bystanderWave,
   fetchPost,
@@ -188,6 +188,7 @@ async function writeResults(query: string, q: ParsedQuery): Promise<Id[]> {
   if (q.from || q.to || !q.plain || (q.mentioning && !q.words.length)) return [];
   if (/^\w{4,15}$/.test(q.plain) && searchCatalogue(q.plain, 1)[0]?.handle.toLowerCase() === q.plain)
     return [];
+  await peopleKnown();
   const cast = pickCast({ text: q.plain, count: 13, random: chaos });
   const people = new Map(cast.map((actor) => [accountOfActor(actor).handle, actor]));
   const news = await mirror.news({ query: q.plain, limit: 5 });

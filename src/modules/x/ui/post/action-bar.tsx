@@ -6,6 +6,7 @@ import { bookmark, dislike, like, repost, useMyId } from '../../engine';
 import { useActions } from '../core/act';
 import { Icon } from '../core/icons';
 import { useNav } from '../core/nav';
+import { brief } from '../core/numbers';
 import { to } from '../core/routes';
 import { motion } from '../core/theme';
 import { XMenu } from '../parts/menu';
@@ -46,6 +47,7 @@ function Action({
   large?: boolean;
 } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'value'>): React.JSX.Element {
   const { on: onClass, hover, halo } = TONES[tone];
+  const { layout } = useNav();
   return (
     <button
       type='button'
@@ -68,8 +70,8 @@ function Action({
         {icon}
       </span>
       {value !== undefined && (
-        <span className='min-w-[1ch] pl-1.5 text-left @lg:pl-3'>
-          {value > 0 && <RollingCount value={value} />}
+        <span className={cn('min-w-[1ch] text-left', layout === 'narrow' ? 'pl-1' : 'pl-3')}>
+          {value > 0 && <RollingCount value={value} format={layout === 'narrow' ? brief : undefined} />}
         </span>
       )}
     </button>

@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import cn from 'clsx';
-import { clock } from '@/kernel/clock';
+import { clock, HOUR } from '@/kernel/clock';
+import { createSlice } from '@/kernel/slice';
 import { pickFile } from '@/ui/file-picker';
 import { accountsOf, checkCode, createAccount, sendCode } from '@/world/accounts';
 import { playerEmail } from '@/world/comms';
@@ -8,7 +9,6 @@ import { getPlayer, playerName } from '@/world/player';
 import {
   checkHandle,
   setHandle,
-  setInterests,
   suggestHandles,
   TOPICS,
   updateProfile,
@@ -18,6 +18,7 @@ import {
 } from '../../../engine';
 import {
   AvatarImage,
+  chooseInterests,
   FAKE_PASSWORD,
   Field,
   Frame,
@@ -31,12 +32,13 @@ import {
   useActions,
   useNav,
   UserCell,
-  XButton
+  XButton,
+  topicName
 } from '../../../ui';
-import { topicName } from '../creator/analytics';
 import { CheckRow } from '../parts';
 import type { MoreScreenProps } from '../../../ui';
 import type { StoredAccount, Topic } from '../../../engine';
+import type { Ms } from '@/contracts/common';
 
 const YEAR = 365.25 * 86_400_000;
 const MONTHS = Array.from({ length: 12 }, (_, value) => ({
@@ -47,6 +49,22 @@ const BEFORE = ['create', 'customize', 'code', 'password'] as const;
 const AFTER = ['photo', 'bio', 'username', 'language', 'notifications', 'interests', 'follow'] as const;
 type Step = (typeof BEFORE)[number] | (typeof AFTER)[number];
 const ALL: Step[] = [...BEFORE, ...AFTER];
+
+interface Draft {
+  at: Ms;
+  step: Step;
+  name: string;
+  by: 'phone' | 'email';
+  phone: string;
+  email: string;
+  birth: { y: number; m: number; d: number };
+  personal: boolean;
+}
+/** How far somebody got, for when the page is reloaded in the middle. Never the password. */
+const unfinished = createSlice('x.signup', () => ({ draft: undefined as Draft | undefined }));
+/** Only the first sign-up on this page can be one that was interrupted. */
+let opened = false;
+const forget = (): void => unfinished.set((s) => void (s.draft = undefined));
 
 const LANGUAGES = [
   'English',
@@ -69,13 +87,34 @@ export default function Signup({ path }: MoreScreenProps): React.JSX.Element {
   const wanted = new URLSearchParams(path.split('?')[1]).get('step');
   const player = getPlayer();
   const [born] = useState(() => new Date(`${player?.birthday ?? '2000-01-01'}T12:00:00`));
-  const [step, setStep] = useState<Step>(me && AFTER.some((s) => s === wanted) ? (wanted as Step) : 'create');
-  const [name, setName] = useState(player ? playerName() : '');
-  const [by, setBy] = useState<'phone' | 'email'>(playerEmail() ? 'email' : 'phone');
-  const [phone, setPhone] = useState(player?.phone ?? '');
-  const [email, setEmail] = useState(playerEmail()?.email ?? '');
-  const [birth, setBirth] = useState({ y: born.getFullYear(), m: born.getMonth(), d: born.getDate() });
-  const [personal, setPersonal] = useState(true);
+  const [before] = useState(() => {
+    const { draft } = unfinished.get();
+    const isAfter = AFTER.some((s) => s === draft?.step);
+    return !opened && draft && clock.now() - draft.at < HOUR && (!isAfter || me) ? draft : undefined;
+  });
+  const [step, setStep] = useState<Step>(
+    me && AFTER.some((s) => s === wanted) ? (wanted as Step) : (before?.step ?? 'create')
+  );
+  /** Another one, for a company perhaps: X takes an address only once. */
+  const [second] = useState(() => accountsOf('x').length > 0);
+  const [name, setName] = useState(before?.name ?? (player && !second ? playerName() : ''));
+  const [by, setBy] = useState(before?.by ?? (playerEmail() && !second ? 'email' : 'phone'));
+  const [phone, setPhone] = useState(before?.phone ?? player?.phone ?? '');
+  const [email, setEmail] = useState(before?.email ?? playerEmail()?.email ?? '');
+  const [birth, setBirth] = useState(
+    before?.birth ?? { y: born.getFullYear(), m: born.getMonth(), d: born.getDate() }
+  );
+  const [personal, setPersonal] = useState(before?.personal ?? true);
+  useEffect(() => {
+    opened = true;
+  }, []);
+  useEffect(
+    () =>
+      unfinished.set((s) => {
+        s.draft = { at: clock.now(), step, name, by, phone, email, birth, personal };
+      }),
+    [step, name, by, phone, email, birth, personal]
+  );
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [bio, setBio] = useState('');
@@ -93,10 +132,18 @@ export default function Signup({ path }: MoreScreenProps): React.JSX.Element {
     setStep(next);
     scroller?.scrollTo(0, 0);
   };
+  const skip = (): void => {
+    if (step === 'interests') chooseInterests([]);
+    forward();
+  };
   const forward = (): void => {
     const next = ALL[ALL.indexOf(step) + 1];
     if (next) go(next);
-    else navigate(to.home, { replace: true });
+    else leave();
+  };
+  const leave = (): void => {
+    forget();
+    navigate(to.home, { replace: true });
   };
 
   const checks = (): string | undefined => {
@@ -173,7 +220,7 @@ export default function Signup({ path }: MoreScreenProps): React.JSX.Element {
       }
       return forward();
     }
-    if (step === 'interests') setInterests(topics);
+    if (step === 'interests') chooseInterests(topics);
     if (step === 'follow') toast(`Welcome to X, ${(me?.name ?? name).split(' ')[0]}!`);
     forward();
   };
@@ -229,7 +276,7 @@ export default function Signup({ path }: MoreScreenProps): React.JSX.Element {
         <button
           type='button'
           className='mt-4 w-full text-center text-(--x-dim) hover:underline'
-          onClick={forward}
+          onClick={skip}
         >
           Skip for now
         </button>
@@ -242,8 +289,10 @@ export default function Signup({ path }: MoreScreenProps): React.JSX.Element {
       back={undo}
       onBack={() => {
         if (undo) go(ALL[ALL.indexOf(step) - 1]);
-        else if (step === 'create') close();
-        else navigate(to.home, { replace: true });
+        else if (step === 'create') {
+          forget();
+          close();
+        } else leave();
       }}
       onSubmit={() => void next()}
       footer={button}

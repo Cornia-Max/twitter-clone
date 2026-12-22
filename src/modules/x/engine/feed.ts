@@ -1,8 +1,9 @@
 import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { getActor } from '@/world/actors';
 import { isBrought } from './accounts';
+import { circleOf } from './circles';
 import { finalMetrics } from './metrics';
-import { rankFeed } from './ranking';
+import { rankFeed, voicesOf } from './ranking';
 import { newestReal } from './sync';
 import {
   accounts,
@@ -19,7 +20,7 @@ import {
 } from './state';
 import type { Id, Ms } from '@/contracts/common';
 import type { Candidate } from './ranking';
-import type { Feed, FeedKind, StoredPost } from './types';
+import type { Feed, FeedKind, StoredPost, Topic } from './types';
 
 const PAGE = 24;
 const LONGEST = 500;
@@ -52,8 +53,8 @@ function eligible(kind: FeedKind, now: Ms): StoredPost[] {
     for (const author of [post.authorId, shown.authorId])
       if (own.blocked[author] || own.muted[author]) return false;
     if (hidden[shown.id] || disliked[shown.id]) return false;
-    // Communities are read where they are.
-    if (shown.communityId && shown.authorId !== myId()) return false;
+    // What is said in a community reaches the timelines of its members.
+    if (shown.communityId && !circleOf(shown.communityId)?.joined) return false;
     if (muted.length && muted.some((word) => shown.text.toLowerCase().includes(word))) return false;
     if (kind === 'following')
       return (
@@ -67,6 +68,15 @@ function eligible(kind: FeedKind, now: Ms): StoredPost[] {
   });
 }
 
+function voicesIn(post: StoredPost): Pick<Candidate, 'authorId' | 'repostedBy' | 'quoted'> {
+  const shown = target(post);
+  return {
+    authorId: shown.authorId,
+    repostedBy: post.repostOfId && post.authorId,
+    quoted: posts.get().byId[shown.quoteId ?? '']?.authorId
+  };
+}
+
 function toCandidate(post: StoredPost): Candidate {
   const shown = target(post);
   const { likes, reposts, replies } = finalMetrics(shown);
@@ -76,7 +86,7 @@ function toCandidate(post: StoredPost): Candidate {
   const topic = shown.topic ?? account?.topic;
   return {
     id: post.id,
-    authorId: shown.authorId,
+    ...voicesIn(post),
     createdAt: post.createdAt,
     provenance: shown.provenance,
     likes,
@@ -93,7 +103,7 @@ function choose(
   kind: FeedKind,
   exclude: Set<Id>,
   limit: number,
-  previousAuthors: Id[],
+  previous: Id[][],
   now: Ms,
   before: Ms = Number.POSITIVE_INFINITY
 ): Id[] {
@@ -112,11 +122,15 @@ function choose(
     });
   if (kind === 'following') return open.slice(0, limit).map(({ id }) => id);
   const recent = open.filter(({ createdAt }) => now - createdAt < 5 * DAY);
-  return rankFeed((recent.length >= limit ? recent : open).map(toCandidate), { now, limit, previousAuthors });
+  return rankFeed((recent.length >= limit ? recent : open).map(toCandidate), { now, limit, previous });
 }
 
-const authorsOf = (ids: Id[]): Id[] =>
-  ids.map((id) => posts.get().byId[id]).flatMap((post) => (post ? [target(post).authorId] : []));
+/** Who speaks in each of these. */
+const speakersOf = (ids: Id[]): Id[][] =>
+  ids.map((id) => posts.get().byId[id]).flatMap((post) => (post ? [voicesOf(voicesIn(post))] : []));
+
+/** Real accounts that have to be there before the first timeline opens. */
+const FIRST_VOICES = 6;
 
 /**
  * Looks for things worth showing. A thin timeline fills up directly; otherwise they wait behind "Show posts", so
@@ -127,9 +141,14 @@ export function refillFeed(kind: FeedKind): void {
   const feed = feedOf(kind);
   const ids = feed?.ids ?? [];
   if (ids.length < PAGE) {
-    // The first timeline waits for a few real posts, so it does not open with one world only.
-    if (kind === 'foryou' && !ids.length && session.get().busy.feed && newestReal(8).length < 8) return;
-    const more = choose(kind, new Set(ids), PAGE - ids.length, authorsOf(ids.slice(-9)), now);
+    // While the first posts are being fetched the timeline waits for several voices and grows with them.
+    let room = PAGE;
+    if (kind === 'foryou' && session.get().busy.feed) {
+      const voices = new Set(newestReal(200).map(({ authorId }) => authorId)).size;
+      room = voices < FIRST_VOICES ? 0 : Math.min(PAGE, voices + 2);
+    }
+    if (room <= ids.length) return;
+    const more = choose(kind, new Set(ids), room - ids.length, speakersOf(ids.slice(-9)), now);
     if (more.length || !feed)
       writeFeed(kind, (draft) => {
         draft.ids = kind === 'following' ? byTime([...draft.ids, ...more]) : [...draft.ids, ...more];
@@ -145,6 +164,17 @@ export function refillFeed(kind: FeedKind): void {
   if (pending.join() !== feed?.pending.join()) writeFeed(kind, (draft) => void (draft.pending = pending));
 }
 
+/** What is said about one subject, best first. */
+export function topicTimeline(topic: Topic, limit = 80): Id[] {
+  const now = clock.now();
+  const { byId } = accounts.get();
+  const about = eligible('foryou', now).filter((post) => {
+    const shown = target(post);
+    return now - post.createdAt < 4 * DAY && (byId[shown.authorId]?.topic ?? shown.topic) === topic;
+  });
+  return rankFeed(about.map(toCandidate), { now, limit });
+}
+
 /** The time of the oldest post on a list. */
 const endOf = (ids: Id[]): Ms =>
   Math.min(...ids.map((id) => posts.get().byId[id]?.createdAt ?? Number.POSITIVE_INFINITY));
@@ -154,14 +184,41 @@ const byTime = (ids: Id[]): Id[] => {
   return [...ids].sort((a, b) => (byId[b]?.createdAt ?? 0) - (byId[a]?.createdAt ?? 0));
 };
 
+/** Somebody asks for something new: also what was written before the timeline was built and has not been shown. */
+export function renewFeed(kind: FeedKind): void {
+  refillFeed(kind);
+  const feed = feedOf(kind);
+  if (kind !== 'foryou' || !feed || feed.ids.length < PAGE) return;
+  const now = clock.now();
+  const { byId } = posts.get();
+  const fresh = choose(kind, new Set(feed.ids), PAGE, [], now).filter(
+    (id) => now - byId[id].createdAt < 2 * DAY
+  );
+  writeFeed(kind, (draft) => void (draft.pending = fresh));
+}
+
+/** Whether somebody speaks in both. */
+const meet = (a: Id, b: Id | undefined): boolean => {
+  const [one = [], other = []] = b ? speakersOf([a, b]) : [];
+  return one.some((id) => other.includes(id));
+};
+
+const AWAY = 25 * MINUTE;
+const looked: Partial<Record<FeedKind, Ms>> = {};
+/** Called while the player looks at a timeline. True when they come back to it after having been away for a while. */
+export function backAt(kind: FeedKind): boolean {
+  const now = clock.now();
+  const last = looked[kind] ?? feedOf(kind)?.builtAt ?? now;
+  looked[kind] = now;
+  return now - last > AWAY;
+}
+
 /** "Show 23 posts". */
 export function showPending(kind: FeedKind): void {
   const { ids = [], pending = [] } = feedOf(kind) ?? {};
   const batch = [...pending];
   // Where the new batch meets the old one, the same author must not appear twice in a row; the post comes back later.
-  if (kind === 'foryou')
-    while (batch.length > 1 && authorsOf([batch[batch.length - 1]])[0] === authorsOf(ids.slice(0, 1))[0])
-      batch.pop();
+  if (kind === 'foryou') while (batch.length > 1 && meet(batch[batch.length - 1], ids[0])) batch.pop();
   writeFeed(kind, (feed) => {
     const all = [...batch, ...ids];
     feed.ids = (kind === 'following' ? byTime(all) : all).slice(0, LONGEST);
@@ -179,7 +236,7 @@ export function extendFeed(kind: FeedKind): boolean {
     kind,
     new Set([...ids, ...pending]),
     PAGE,
-    authorsOf(ids.slice(-9)),
+    speakersOf(ids.slice(-9)),
     clock.now(),
     kind === 'following' ? endOf(ids) : undefined
   );

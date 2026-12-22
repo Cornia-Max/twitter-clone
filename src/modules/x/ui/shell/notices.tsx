@@ -49,9 +49,7 @@ export function AccountNotice(): React.JSX.Element | null {
       </h2>
       <p className='mt-1 text-(--x-dim)'>
         {block.message}
-        {block.until
-          ? ` You can still browse X. Posting, liking and following come back on ${sendTime(block.until)}.`
-          : ''}
+        {block.until ? ` Posting, liking and following come back on ${sendTime(block.until)}.` : ''}
       </p>
       <button
         type='button'

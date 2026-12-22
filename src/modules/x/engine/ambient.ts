@@ -13,7 +13,7 @@ import { accountOfActor, actorOfAccount, audienceOf, isUnread, viewAccount } fro
 import { onClaudeTask } from './claude-task';
 import { hasAccount, seekAccount, wantCounts } from './counts';
 import { refillFeed } from './feed';
-import { castLine, pickCast } from './population';
+import { castLine, peopleKnown, pickCast } from './population';
 import { Attached, ATTACHING, findGifs, illustrate, seePictures, sketcherOf } from './pictures';
 import { bystanderWave, postLine, putPosts, storedPost, writtenPost } from './posts';
 import { readersOf } from './react';
@@ -105,6 +105,7 @@ export async function ambient(now: Ms): Promise<void> {
   writing = true;
   life.set((s) => void (s.lastAmbientAt = now));
   try {
+    await peopleKnown();
     const count = xInFront() ? 8 : 5;
     const subjects = await currentSubjects();
     const timeline = lately(now);
@@ -319,6 +320,7 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
   if (about?.kind === 'org') await seekAccount(about);
   const main = story.actorId ? getActor(story.actorId) : undefined;
   const announces = story.announce && story.wave === 0 && !!main?.simulatable && !!main.handles.x;
+  await peopleKnown();
   const count = Math.max(1, Math.round(storySize(story.importance) / (story.wave + 1)));
   const cast = pickCast({
     text: `${story.title} ${story.facts}`,
@@ -397,12 +399,12 @@ async function onRelease(model: LabModel): Promise<void> {
     .find(({ id }) => id === model.labId);
   if (!lab || lab.brand === 'player') return;
   const now = clock.now();
-  const strength = Object.values(model.capability).reduce((sum, v) => sum + v, 0) / 800;
+  const claims = model.results?.filter(({ by }) => by === lab.name).map(({ test, score }) => `${test} ${score}%`);
   const story = {
     key: `release:${model.id}`,
     title: `${lab.name} releases ${model.name}`,
-    facts: `${model.blurb} Context ${model.contextLength.toLocaleString('en-US')} tokens, $${model.inputPerMUsd} in and $${model.outputPerMUsd} out per million tokens${model.openWeights ? ', open weights' : ''}.`,
-    importance: clamp(0.25 + strength * 0.7, 0.3, 0.95),
+    facts: `${model.blurb} Context ${model.contextLength.toLocaleString('en-US')} tokens, $${model.inputPerMUsd} in and $${model.outputPerMUsd} out per million tokens${model.openWeights ? ', open weights' : ''}.${claims?.length ? ` ${lab.name}'s own test results: ${claims.join(', ')}.` : ''}`,
+    importance: tryService('race')?.importance(model) ?? 0.3,
     about: 'rival' as const,
     phrase: model.name,
     announce: true

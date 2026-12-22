@@ -1,16 +1,23 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { clock, HOUR, MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { useActor } from '@/world/actors';
 import { cleanHandle, findAccount, isBrought, localAccount, playerAccounts, viewAccount } from './accounts';
 import { wantCounts } from './counts';
 import { canMessage, conversationOf, markRead, messagesOf, sendMessage } from './dms';
-import { extendFeed, refillFeed, showPending } from './feed';
+import { backAt, extendFeed, refillFeed, renewFeed, showPending, topicTimeline } from './feed';
 import { stillGrowing } from './metrics';
 import { casesAgainst, postingBlock } from './moderation';
-import { countViews, fetchPost, loadCard, repliesTo, viewPost } from './posts';
+import { countViews, fetchArticle, fetchPost, GONE, loadCard, repliesTo, viewPost } from './posts';
 import { openProfile } from './profiles';
 import { matchAccounts, runSearch, searchKey, searchPosts, suggest } from './search';
-import { conversationList, notificationsFor, profilePosts, threadOf, whoToFollow } from './selectors';
+import {
+  asThreads,
+  conversationList,
+  notificationsFor,
+  profilePosts,
+  threadOf,
+  whoToFollow
+} from './selectors';
 import {
   accounts,
   actions,
@@ -31,9 +38,10 @@ import {
   useMyId,
   watchX,
   xNotifications,
+  xInFront,
   xSettings
 } from './state';
-import { fillFeed } from './sync';
+import { fillFeed, fillTopic } from './sync';
 import { enliven } from './threads';
 import { openTimeline, partOf, readOn } from './timeline';
 import { mixTrends, refreshTrends, worldTrends } from './trends';
@@ -46,6 +54,7 @@ import type {
   ModerationCase,
   StoredAccount,
   StoredMessage,
+  Topic,
   XDraft,
   XNotificationTab,
   XProfileTab,
@@ -184,7 +193,13 @@ export function useProfile(handle: string): ProfileView {
   };
 }
 
-export function useProfilePosts(handle: string, tab: XProfileTab = 'posts'): { ids: Id[]; pinnedId?: Id } {
+export interface ProfilePosts {
+  ids: Id[];
+  pinnedId?: Id;
+  /** The same as `ids`, with threads joined. Only for the posts tab. */
+  threads?: Id[][];
+}
+export function useProfilePosts(handle: string, tab: XProfileTab = 'posts'): ProfilePosts {
   const now = useNow(10 * SECOND);
   const account = useXAccount(cleanHandle(handle));
   reach.use((s) => s.by);
@@ -196,7 +211,8 @@ export function useProfilePosts(handle: string, tab: XProfileTab = 'posts'): { i
         ? account.pinnedPostId
         : undefined;
     const list = tab === 'likes' && account ? profilePosts(account.id, 'likes', now) : ids;
-    return { ids: pinnedId ? list.filter((id) => id !== pinnedId) : list, pinnedId };
+    const rest = pinnedId ? list.filter((id) => id !== pinnedId) : list;
+    return { ids: rest, pinnedId, threads: tab === 'posts' ? asThreads(rest) : undefined };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids, liked, tab, account?.id, account?.pinnedPostId]);
 }
@@ -280,8 +296,10 @@ export interface TimelineView {
   showNew: () => void;
   /** Call near the end of the list. False when there is nothing older. */
   loadMore: () => boolean;
-  /** Pull to refresh: looks at the real X and shows what is new. */
+  /** Looks at the real X; what is new waits for `showNew`. */
   refresh: () => Promise<void>;
+  /** Counts how often the player came back after a while: a new timeline is due. */
+  returns: number;
   loading: boolean;
   trouble?: string;
 }
@@ -291,7 +309,11 @@ export function useTimeline(kind: FeedKind): TimelineView {
   const feed = feeds.use((s) => ({ feed: s.byAccount[my ?? 'guest']?.[kind] })).feed;
   const { busy, trouble } = useBusy('feed');
   const now = useNow(12 * SECOND);
-  useEffect(() => refillFeed(kind), [kind, now, my]);
+  const [returns, setReturns] = useState(0);
+  useEffect(() => {
+    if (xInFront() && backAt(kind)) setReturns((n) => n + 1);
+    refillFeed(kind);
+  }, [kind, now, my]);
   useEffect(() => {
     if ((feeds.get().byAccount[my ?? 'guest']?.foryou?.ids.length ?? 0) < 20)
       void fillFeed(() => refillFeed(kind));
@@ -328,12 +350,31 @@ export function useTimeline(kind: FeedKind): TimelineView {
     loadMore: useCallback(() => extendFeed(kind), [kind]),
     refresh: useCallback(async () => {
       await fillFeed(() => undefined, 10);
-      refillFeed(kind);
-      showPending(kind);
+      renewFeed(kind);
     }, [kind]),
+    returns,
     loading: busy,
     trouble
   };
+}
+
+/** The timeline of one subject. It keeps still while it is being read. */
+export function useTopicTimeline(topic: Topic): {
+  ids: Id[];
+  loading: boolean;
+  refresh: () => Promise<void>;
+} {
+  useXVisible();
+  const { busy } = useBusy(`topic:${topic}`);
+  const [ids, setIds] = useState(() => topicTimeline(topic));
+  const refresh = useCallback(async () => {
+    await fillTopic(topic, () => setIds((known) => (known.length < 10 ? topicTimeline(topic) : known)));
+    setIds(topicTimeline(topic));
+  }, [topic]);
+  useEffect(() => {
+    if (topicTimeline(topic).length < 20) void refresh();
+  }, [topic, refresh]);
+  return { ids, loading: busy, refresh };
 }
 
 export interface ThreadState extends ThreadView {
@@ -342,7 +383,12 @@ export interface ThreadState extends ThreadView {
   writing: boolean;
   /** Honest reason why nobody answers (no key, budget used up). */
   trouble?: string;
+  /** Why the post itself is not here. */
+  absence?: string;
+  /** It does not exist, as opposed to X not answering. */
   missing: boolean;
+  /** Asks X for the post once more. */
+  retry: () => void;
 }
 export function useThread(id: Id): ThreadState {
   useXVisible();
@@ -350,7 +396,7 @@ export function useThread(id: Id): ThreadState {
   const now = useNow(4 * SECOND);
   const revive = useNow(5 * MINUTE);
   const { busy, trouble } = useBusy(`thread:${id}`);
-  const unreachable = useBusy(`post:${id}`).trouble;
+  const absence = useBusy(`post:${id}`).trouble;
   const exists = !!post;
   useEffect(() => {
     if (!exists) return;
@@ -366,15 +412,27 @@ export function useThread(id: Id): ThreadState {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [byId, id, now, own, mine]
   );
-  const gone = useNow(8 * SECOND);
-  const opened = useMemo(() => clock.now(), [id]); // eslint-disable-line react-hooks/exhaustive-deps
   return {
     ...view,
     post,
     writing: busy,
-    trouble: trouble ?? (post ? undefined : unreachable),
-    missing: !post && !unreachable && gone - opened > 7 * SECOND
+    trouble,
+    absence: post ? undefined : absence,
+    missing: !post && absence === GONE,
+    retry: useCallback(() => void fetchPost(id, undefined, true), [id])
   };
+}
+
+/** The article on a post, with the rest of it when only its beginning is known. */
+export function useArticle(id: Id): { post?: XPost; trouble?: string; more: () => void } {
+  const post = usePost(id);
+  const { trouble } = useBusy(`article:${id}`);
+  const partial = !!post?.article?.partial;
+  const more = useCallback(() => void fetchArticle(id), [id]);
+  useEffect(() => {
+    if (partial) more();
+  }, [partial, more]);
+  return { post, trouble, more };
 }
 
 export const useBookmarks = (): Id[] => {
@@ -508,12 +566,17 @@ export function useTrends(): { trends: XTrend[]; news: XTrend[]; loading: boolea
 export function useXSearch(
   query: string,
   tab: XSearchTab = 'top'
-): { ids: Id[]; people: StoredAccount[]; loading: boolean; trouble?: string } {
+): { ids: Id[]; people: StoredAccount[]; loading: boolean; trouble?: string; retry: () => void } {
   useXVisible();
   const key = searchKey(query);
-  useEffect(() => {
+  const retry = useCallback(() => {
     if (key) void runSearch(key);
   }, [key]);
+  useEffect(() => {
+    retry();
+    addEventListener('online', retry);
+    return () => removeEventListener('online', retry);
+  }, [retry]);
   const now = useNow(15 * SECOND);
   const byId = posts.use((s) => s.byId);
   const known = accounts.use((s) => s.byId);
@@ -532,7 +595,7 @@ export function useXSearch(
     );
     return [...direct, ...more];
   }, [key, known, cached]);
-  return { ids, people, loading: busy, trouble };
+  return { ids, people, loading: busy, trouble, retry };
 }
 
 /** While typing in the search box: known accounts first, then handles worth opening. */

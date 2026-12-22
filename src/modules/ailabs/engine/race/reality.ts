@@ -1,6 +1,7 @@
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { mirror } from '@/mirror';
+import { takeOffSite } from './artificial-analysis';
 import { estimateAll, indexOf, testCurves } from './capability';
 import { ratingLine, votesPerDay } from './elo';
 import { labOfModelId } from './labs';
@@ -93,6 +94,8 @@ async function look(): Promise<void> {
   const first = !race.get().realAt;
   const now = clock.now();
   const names = new Set(models.map((model) => nameKey(model.name)));
+  // Reality has the last word: a release imagined here gives way to the real model of the same name.
+  const overtaken = race.get().sims.filter((model) => names.has(nameKey(model.name)));
   const released = new Map(models.map((model) => [nameKey(model.name), model.releasedAt]));
   race.set((s) => {
     // Models that left the list stay in history, but nobody sells them any more.
@@ -103,7 +106,6 @@ async function look(): Promise<void> {
     s.measured = measured;
     s.realAt = now;
     s.startedAt ||= now;
-    // Reality has the last word: a release imagined here gives way to the real model of the same name.
     s.sims = s.sims.filter((model) => !names.has(nameKey(model.name)));
     if (tests) s.curves = testCurves(tests);
     if (overall)
@@ -118,6 +120,7 @@ async function look(): Promise<void> {
       writing: creative ? ratingsById(creative, models) : s.arenaLists.writing
     };
   });
+  for (const { id } of overtaken) takeOffSite(id);
   if (first) return;
   for (const model of models)
     if (!known.has(model.id) && model.releasedAt > now - 10 * DAY) bus.emit('race.release', model);

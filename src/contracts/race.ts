@@ -51,6 +51,8 @@ export interface RaceService {
   labs(): Lab[];
   models(): LabModel[];
   model(id: string): LabModel | undefined;
+  /** 0..1 how much the world cares about its release: who made it, and how far it moves the front or its own maker. */
+  importance(model: LabModel): number;
   /** Arena-style ranking, best first. */
   leaderboard(
     category?: 'overall' | 'coding' | 'math' | 'writing'

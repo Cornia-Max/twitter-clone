@@ -1,4 +1,4 @@
-import { clock, DAY } from '@/kernel/clock';
+import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { viewAccount } from './accounts';
 import { unreadIn } from './dms';
 import { metricsAt } from './metrics';
@@ -72,8 +72,8 @@ export function threadOf(post: StoredPost, now = clock.now()): ThreadView {
 function withoutHoles(accountId: Id, tab: XProfileTab, list: StoredPost[]): StoredPost[] {
   const { by } = reach.get();
   const own =
-    tab === 'posts' || tab === 'replies' || tab === 'media'
-      ? (by[reachKey(accountId, tab)] ?? by[reachKey(accountId, 'posts')])
+    tab === 'posts' || tab === 'replies' || tab === 'media' || tab === 'reposts'
+      ? (by[reachKey(accountId, tab === 'reposts' ? 'posts' : tab)] ?? by[reachKey(accountId, 'posts')])
       : undefined;
   return own && !own.end
     ? list.filter(({ createdAt, provenance }) => provenance !== 'mirrored' || createdAt >= own.since)
@@ -93,6 +93,8 @@ export function profilePosts(accountId: Id, tab: XProfileTab, now = clock.now())
   switch (tab) {
     case 'replies':
       return pick(() => true);
+    case 'reposts':
+      return pick((p) => !!p.repostOfId);
     case 'media':
       return pick((p) => p.media.some(({ kind }) => kind !== 'file' && kind !== 'audio'));
     case 'articles':
@@ -107,6 +109,47 @@ export function profilePosts(accountId: Id, tab: XProfileTab, now = clock.now())
       // Threads by the author read as one; answers to others belong under "Replies".
       return pick((p) => !p.replyToId || posts.get().byId[p.replyToId]?.authorId === accountId);
   }
+}
+
+/** The source leaves out the middle of long threads: what the same author began just before is where it starts. */
+function beginningOf(post: StoredPost, listed: Set<Id>): Id | undefined {
+  const { byId } = posts.get();
+  let found: StoredPost | undefined;
+  for (const id of listed) {
+    const other = byId[id];
+    if (
+      other?.authorId === post.authorId &&
+      !other.replyToId &&
+      !other.repostOfId &&
+      other.createdAt <= post.createdAt &&
+      post.createdAt - other.createdAt < 5 * MINUTE &&
+      (!found || other.createdAt > found.createdAt)
+    )
+      found = other;
+  }
+  return found?.id;
+}
+
+/** A thread by one author takes one place in a list: how it begins and how it ends. */
+export function asThreads(ids: Id[]): Id[][] {
+  const { byId } = posts.get();
+  const listed = new Set(ids);
+  const placed = new Set<Id>();
+  const groups: Id[][] = [];
+  for (const id of ids) {
+    if (placed.has(id)) continue;
+    const chain = [id];
+    for (let up = byId[id]?.replyToId; up; up = byId[up]?.replyToId) {
+      const above = byId[up] ? up : beginningOf(byId[chain[0]], listed);
+      const own = byId[above ?? '']?.authorId === byId[id].authorId;
+      if (!above || placed.has(above) || !(own || listed.has(above))) break;
+      chain.unshift(above);
+      if (above !== up) break;
+    }
+    for (const one of chain) placed.add(one);
+    groups.push(chain.length > 3 ? [chain[0], ...chain.slice(-2)] : chain);
+  }
+  return groups;
 }
 
 export function notificationsFor(

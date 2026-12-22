@@ -5,7 +5,7 @@ import { failuresIn, PAGES } from '../status';
 import { estimateAll, indexOf, scoreOn, shifted, testCurves, toIndex, toScale } from './capability';
 import { afterVote, expected, margin, measured, ratingLine, votesAfter } from './elo';
 import { apiId, isSideline, lineOf, nameKey, slugOf } from './names';
-import { frontierPace, nextCandidate, usualGap } from './pipeline';
+import { frontierPace, lineUp, nextCandidate, usualGap } from './pipeline';
 import { leaderboard } from './board';
 import { capabilityOf, importanceOf } from './releases';
 import { raceService } from './service';
@@ -199,6 +199,23 @@ describe('what labs have ready next', () => {
       expect(wait).toBeLessThan(260);
     }
     expect(usualGap(field.filter(({ labId }) => labId === 'openai')) / DAY).toBeGreaterThan(30);
+  });
+
+  it('goes on with the newest of each line, not with a variant or something given up', () => {
+    const own = [
+      ['Grok 4.7', 90],
+      ['Grok 4.6', 130],
+      ['Grok 4.20', 260],
+      ['Grok 4.20 Multi-Agent', 260],
+      ['Grok Mini 4', 100],
+      ['Grok Code 3', 500]
+    ].map(([name, days], i) => model(`x-ai/${i}`, 170 - i * 4, days as number, 5, { name: name as string }));
+    expect(lineUp(own).map(({ name }) => name)).toEqual(['Grok 4.7', 'Grok Mini 4']);
+    expect(lineUp([own[5]])).toEqual([own[5]]);
+    for (let attempt = 0; attempt < 40; attempt++)
+      expect(['x-ai/0', 'x-ai/4']).toContain(
+        nextCandidate('xai', own, { from: NOW, pace, attempt })?.basedOn
+      );
   });
 
   it('moves the frontier at a sane pace, with flops and surprises', () => {

@@ -136,7 +136,7 @@ export interface XDraft {
   savedAt: Ms;
 }
 
-export type XProfileTab = 'posts' | 'replies' | 'highlights' | 'articles' | 'media' | 'likes';
+export type XProfileTab = 'posts' | 'replies' | 'reposts' | 'highlights' | 'articles' | 'media' | 'likes';
 export type XNotificationTab = 'all' | 'verified' | 'mentions';
 export type XSearchTab = 'top' | 'latest' | 'people' | 'media' | 'lists';
 

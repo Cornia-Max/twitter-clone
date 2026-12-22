@@ -10,7 +10,7 @@ import { accountById, accountOfActor, actorOfAccount, audienceOf } from './accou
 import { troubleText } from './brain-trouble';
 import { finalMetrics } from './metrics';
 import { Attached, ATTACHING, findGifs, illustrate, seePictures, sketcherOf } from './pictures';
-import { castLine, pickCast } from './population';
+import { castLine, peopleKnown, pickCast } from './population';
 import {
   ancestorsOf,
   bystanderWave,
@@ -102,6 +102,7 @@ async function writeReplies(post: StoredPost, wanted: number, round: number): Pr
   const existing = answers.filter((r) => r.provenance !== 'mirrored').slice(0, 14);
   const author = accountById(post.authorId);
   const authorActor = actorOfAccount(author);
+  await peopleKnown();
   // A fictional or simulated author can step into their own thread; a mirrored one has only said what they said.
   const host = authorActor && post.provenance !== 'mirrored' ? [authorActor.id] : [];
   const cast = [

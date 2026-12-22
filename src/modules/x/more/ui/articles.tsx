@@ -5,19 +5,21 @@ import { fullDate, RelativeTime } from '@/ui/format';
 import { pickFile } from '@/ui/file-picker';
 import { Markdown } from '@/ui/markdown';
 import { useMediaUrl } from '@/ui/media';
-import { useMe, usePost, useXAccount } from '../../engine';
+import { useArticle, useMe, useXAccount } from '../../engine';
 import {
   ActionBar,
   Empty,
   FollowButton,
   Icon,
   IconButton,
+  Loading,
   NameBadges,
   PageHeader,
   to,
   useActions,
   useNav,
   XAvatar,
+  Trouble,
   XButton
 } from '../../ui';
 import {
@@ -267,7 +269,7 @@ export function ArticleEditor({ path }: MoreScreenProps): React.JSX.Element {
 export function ArticlePage({ path }: MoreScreenProps): React.JSX.Element {
   const { navigate } = useNav();
   const [, handle, , id] = path.split('?')[0].split('/');
-  const post = usePost(id);
+  const { post, trouble, more } = useArticle(id);
   const author = useXAccount(post?.authorId);
   const cover = useMediaUrl(post?.article?.coverUrl);
   useNow(60_000);
@@ -304,12 +306,14 @@ export function ArticlePage({ path }: MoreScreenProps): React.JSX.Element {
               <NameBadges account={author} provenance={post.provenance} />
             </span>
             <span className='block text-[13px] text-(--x-dim)'>
-              {fullDate(post.createdAt)} · {readingMinutes(article.body)} min read
+              {fullDate(post.createdAt)}
+              {!article.partial && ` · ${readingMinutes(article.body)} min read`}
             </span>
           </button>
           {!author.isPlayer && <FollowButton account={author} />}
         </div>
         <Markdown text={article.body} className='mt-6 text-[17px] leading-7' />
+        {article.partial && (trouble ? <Trouble text={trouble} retry={more} /> : <Loading />)}
       </div>
       <div className='border-y border-(--x-line) px-4 py-2'>
         <ActionBar post={post} author={author} large />

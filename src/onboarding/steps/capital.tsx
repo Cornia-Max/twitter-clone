@@ -19,6 +19,11 @@ const CHOICES: { cents: Cents; title: string; text: string }[] = [
     cents: 400_000_000,
     title: '$4,000,000',
     text: 'Room for a real team, or for one serious training run. Hardly for both, and money hides mistakes for longer.'
+  },
+  {
+    cents: 14_000_000_000,
+    title: '$140,000,000',
+    text: 'Enough for thousands of GPUs, a data center of your own, or to buy a smaller rival. It can still run out.'
   }
 ];
 const HOURS_A_MONTH = 730;

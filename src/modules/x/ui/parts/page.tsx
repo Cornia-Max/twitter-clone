@@ -11,12 +11,15 @@ export function PageHeader({
   title,
   subtitle,
   back = true,
+  centered,
   children,
   below
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
   back?: boolean;
+  /** Title in the middle, as on the phone's page of a post. */
+  centered?: boolean;
   /** Buttons on the right. */
   children?: ReactNode;
   /** Tabs and the like. */
@@ -36,11 +39,24 @@ export function PageHeader({
             <Icon name='back' />
           </IconButton>
         )}
-        <div className={cn('min-w-0 flex-1', !back && 'pl-2')}>
-          <h2 className='flex items-center gap-1 truncate text-xl leading-6 font-bold'>{title}</h2>
+        <div
+          className={cn(
+            'min-w-0 flex-1',
+            !back && 'pl-2',
+            centered && 'pointer-events-none absolute inset-x-16'
+          )}
+        >
+          <h2
+            className={cn(
+              'flex items-center gap-1 truncate leading-6 font-bold',
+              centered ? 'justify-center text-[17px]' : 'text-xl'
+            )}
+          >
+            {title}
+          </h2>
           {subtitle && <p className='truncate text-[13px] leading-4 text-(--x-dim)'>{subtitle}</p>}
         </div>
-        {children && <div className='flex items-center gap-1 pr-2'>{children}</div>}
+        {children && <div className='ml-auto flex items-center gap-1 pr-2'>{children}</div>}
       </div>
       {below}
     </header>
@@ -50,6 +66,11 @@ export function PageHeader({
 export interface XTab<T extends string> {
   id: T;
   label: string;
+  icon?: ReactNode;
+  /** The words are only for screen readers. */
+  iconOnly?: boolean;
+  /** Tapping the tab that is already open does something: a small arrow says so. */
+  opens?: boolean;
 }
 /** Underlined tabs. They share the width when there is room and scroll sideways when there is not. */
 export function XTabs<T extends string>({
@@ -64,6 +85,7 @@ export function XTabs<T extends string>({
   label: string;
 }): React.JSX.Element {
   const row = useRef<HTMLDivElement>(null);
+  const phone = useNav().layout === 'narrow';
   useLayoutEffect(() => {
     const strip = row.current;
     const chosen = strip?.querySelector<HTMLElement>('[aria-selected=true]');
@@ -73,23 +95,37 @@ export function XTabs<T extends string>({
       });
   }, [value]);
   return (
-    <div ref={row} role='tablist' aria-label={label} className='no-scrollbar flex overflow-x-auto'>
-      {tabs.map(({ id, label: text }) => (
+    <div
+      ref={row}
+      role='tablist'
+      aria-label={label}
+      className='no-scrollbar flex min-w-0 flex-1 overflow-x-auto'
+    >
+      {tabs.map(({ id, label: text, icon, iconOnly, opens }) => (
         <button
           key={id}
           type='button'
           role='tab'
           aria-selected={id === value}
+          aria-label={iconOnly ? text : undefined}
+          title={iconOnly ? text : undefined}
           onClick={() => onChange(id)}
           className={cn(
             'group flex h-[53px] min-w-fit flex-1 shrink-0 justify-center px-4 transition-colors duration-200 hover:bg-(--x-press) focus-visible:-outline-offset-2',
             id === value ? 'font-bold' : 'font-medium text-(--x-dim)'
           )}
         >
-          <span className='relative flex h-full items-center whitespace-nowrap'>
-            {text}
+          <span className='relative flex h-full items-center gap-1.5 whitespace-nowrap'>
+            {icon}
+            {!iconOnly && text}
+            {opens && id === value && <Icon name='chevronDown' size={13} />}
             {id === value && (
-              <span className='absolute bottom-0 left-1/2 h-1 w-full min-w-14 -translate-x-1/2 rounded-full bg-(--x-accent)' />
+              <span
+                className={cn(
+                  'absolute bottom-0 left-1/2 w-full -translate-x-1/2 rounded-full',
+                  phone ? 'h-[3px] bg-(--x-text)' : 'h-1 min-w-14 bg-(--x-accent)'
+                )}
+              />
             )}
           </span>
         </button>

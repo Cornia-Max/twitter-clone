@@ -1,6 +1,8 @@
 import { decodeEntities, hostOf, httpsUrl, num, toMs } from '../text';
+import { articleFromFx } from './article';
 import { guessBadge } from './known';
 import type { MirrorXPost, MirrorXProfile } from '@/contracts/mirror';
+import type { FxArticle } from './article';
 
 /* Parsers for the three public embed sources. Each knows something the others do not:
    - vx: the newest posts in order
@@ -201,6 +203,7 @@ export interface FxStatus {
     description?: string;
     image?: { url?: string; width?: number; height?: number } | null;
   } | null;
+  article?: FxArticle | null;
   /** Set on an entry of a timeline: whose repost of this post it is. */
   reposted_by?: FxUser | null;
 }
@@ -275,7 +278,12 @@ export function postFromFx(raw: FxStatus, depth = 0): MirrorXPost | null {
       width: raw.card?.image?.width ?? 800,
       height: raw.card?.image?.height ?? 419
     });
-  const text = cleanText(raw.text ?? '', media.length > 0 || !!raw.quote, !!parent);
+  const article = articleFromFx(raw.article);
+  const text = article
+    ? decodeEntities(
+        (raw.text ?? '').replace(/\s*https?:\/\/(?:\w+\.)?(?:x|twitter)\.com\/i\/article\/\d+\s*$/, '')
+      )
+    : cleanText(raw.text ?? '', media.length > 0 || !!raw.quote, !!parent);
   return {
     id: raw.id,
     handle,
@@ -294,6 +302,7 @@ export function postFromFx(raw: FxStatus, depth = 0): MirrorXPost | null {
     bookmarks: raw.bookmarks,
     media,
     card,
+    article,
     poll: raw.poll?.choices?.length
       ? {
           options: raw.poll.choices.map((c) => ({ label: c.label ?? '', votes: num(c.count) })),

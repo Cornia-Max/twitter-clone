@@ -106,6 +106,7 @@ export const isModal = (route: Route): boolean => MODAL.includes(route.screen);
 const PROFILE_TABS: Record<string, XProfileTab> = {
   '': 'posts',
   with_replies: 'replies',
+  reposts: 'reposts',
   highlights: 'highlights',
   articles: 'articles',
   media: 'media',
