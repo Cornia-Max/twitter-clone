@@ -30,8 +30,9 @@ export interface BillingService {
   products(): BillingProduct[];
   paymentLinks(): PaymentLink[];
   /**
-   * Money simulated customers just paid. Fees are taken, the rest lands in the Stripe balance and reaches the bank with
-   * the next payout. Returns false when billing is not set up: the sale is lost.
+   * Money simulated customers just paid: `payments` payments that come to `amountCents` in total. Fees are taken, the
+   * rest lands in the Stripe balance and reaches the bank with the next payout. Returns false when billing is not set
+   * up: the sale is lost.
    */
   collect(input: { amountCents: Cents; payments: number; description: string; ref: string; at: Ms }): boolean;
 }
