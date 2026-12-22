@@ -5,15 +5,20 @@
  *   declare module '@/kernel/services' { interface Services { myThing: MyThingService } }
  */
 import type { ComponentType } from 'react';
+import type { AgencyService } from '@/contracts/agency';
 import type { DealsService } from '@/contracts/agreements';
 import type { BillingService } from '@/contracts/billing';
+import type { LocalService } from '@/contracts/bills';
 import type { ComputeService } from '@/contracts/compute';
+import type { MarketService } from '@/contracts/holdings';
 import type { HubService } from '@/contracts/hub';
+import type { LawService } from '@/contracts/law';
 import type { InferenceService, MlService } from '@/contracts/ml';
 import type { OutsideService } from '@/contracts/outside';
 import type { PressService } from '@/contracts/press';
 import type { RaceService } from '@/contracts/race';
 import type { RuntimeService } from '@/contracts/runtime';
+import type { SitesService } from '@/contracts/sites';
 import type { SocialService } from '@/contracts/social';
 import type { CalendarService, CallsService } from '@/contracts/system';
 import type { DeploymentViewProps, NetService, WebService } from '@/contracts/web';
@@ -36,6 +41,11 @@ export interface Services {
   calendar: CalendarService;
   outside: OutsideService;
   deals: DealsService;
+  agency: AgencyService;
+  sites: SitesService;
+  market: MarketService;
+  law: LawService;
+  local: LocalService;
   /** Component that runs one of the player's deployed sites; the simulated Chrome renders it. */
   deploymentView: ComponentType<DeploymentViewProps>;
 }

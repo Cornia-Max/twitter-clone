@@ -3,14 +3,18 @@
  * Emit them from the owning module only (named in the comment). Module-private events are declared inside the module.
  */
 import type { Agreement, AgreementEvent } from './agreements';
+import type { Bill } from './bills';
 import type { Cents, Id, Ms } from './common';
 import type { Company, Employee } from './company';
+import type { Holding } from './holdings';
 import type { Hazard, Machine, MachineStatus } from './compute';
 import type { HubRepo } from './hub';
+import type { LegalCase } from './law';
 import type { Endpoint, ModelArtifact, TrainJob } from './ml';
 import type { Visit } from './outside';
 import type { SimArticle } from './press';
 import type { LabModel } from './race';
+import type { SiteChange, SitePage } from './sites';
 import type { XPost } from './social';
 import type { DeliveredOrder } from './system';
 import type { Deployment, DomainRecord, HostingProject } from './web';
@@ -58,6 +62,14 @@ declare module '@/kernel/bus' {
     'agreement.changed': { agreement: Agreement; event: AgreementEvent; obligationId?: Id };
     /* outside: the player went somewhere, or did not show up. `summary` says in one or two sentences what came of it. */
     'visit.ended': { visit: Visit; summary: string };
+    /* websites of organisations (src/world/sites.ts); neither field when something was taken down */
+    'site.changed': { host: string; change?: SiteChange; page?: SitePage };
+    /* shares and companies the player owns (src/world/holdings.ts) */
+    'holding.changed': { holding: Holding; previousShare: number };
+    /* local */
+    'bill.changed': { bill: Bill };
+    /* law */
+    'case.changed': { case: LegalCase; event: 'opened' | 'moved' | 'closed' };
   }
 }
 

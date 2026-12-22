@@ -1,9 +1,12 @@
 import { z } from 'zod';
-import { brain } from '@/brain';
-import { clock, MINUTE, SECOND, WEEK } from '@/kernel/clock';
+import { brain, BrainError } from '@/brain';
+import { clock, DAY, MINUTE, SECOND, WEEK } from '@/kernel/clock';
+import { onTask, schedule } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { clamp } from '@/kernel/rng';
 import { worldBrief } from './brief';
+import { recall, record } from './journal';
+import { powersOf } from './powers';
 import { playerName } from './player';
 import type {
   Ability,
@@ -59,10 +62,14 @@ export function rememberActor(actor: Actor): Actor {
 
 /** Records something this person will remember about the player, and how they feel about it. */
 export function noteAbout(actorId: Id, text: string | null, sentimentDelta = 0, familiarityDelta = 2): void {
+  const known = getActor(actorId);
+  if (!known) return;
+  // What no longer fits in the head is still in the journal, and comes back when it matters.
+  if (text)
+    for (const note of known.relation.notes.slice(0, -14))
+      record({ text: `${known.name}: ${note.text}`, who: [actorId], at: note.at, weight: 0.2 });
   actors.set((s) => {
-    const actor = s.byId[actorId];
-    if (!actor) return;
-    const { relation } = actor;
+    const { relation } = s.byId[actorId];
     relation.sentiment = clamp(relation.sentiment + sentimentDelta, -100, 100);
     relation.familiarity = clamp(relation.familiarity + familiarityDelta, 0, 100);
     relation.lastContactAt = clock.now();
@@ -193,6 +200,34 @@ function plan(
   });
 }
 
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    'actor.act': { actorId: Id; powerId: string; args: AbilityArgs };
+  }
+}
+
+/**
+ * Lets someone use one of their powers (src/world/powers.ts), if they still have it and it is still possible. Returns what
+ * happened in one sentence, which they and the world remember.
+ */
+export async function act(actorId: Id, powerId: string, args: AbilityArgs = {}): Promise<string | null> {
+  const actor = getActor(actorId);
+  const power = actor && powersOf(actor).find(({ id }) => id === powerId);
+  if (!power || (power.allow?.(args) ?? true) !== true) return null;
+  const done = await power.run(args);
+  if (done) record({ text: done, who: [actorId], weight: 0.3 });
+  return done;
+}
+
+onTask('actor.act', async ({ actorId, powerId, args }, task) => {
+  try {
+    await act(actorId, powerId, args);
+  } catch (error) {
+    if (error instanceof BrainError && clock.now() - task.at < DAY) return { retryIn: 10 * MINUTE };
+    throw error;
+  }
+});
+
 /** One mind, one conversation turn, any channel. Updates memory, mood and patience as a side effect. */
 export async function converse(request: ConverseRequest, lane: Lane = 'react'): Promise<ConverseResult> {
   const actor = getActor(request.actorId);
@@ -210,10 +245,15 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     })
     .join('\n');
 
+  const lastWords = request.transcript.filter(({ from }) => from === 'player').at(-1)?.text;
+  const remembered = recall({ actorId: actor.id, about: lastWords, limit: 8 });
+
   const ask = async (abilities: Ability[], refusals: string[]) => {
     const blocks = [
       worldBrief(),
       `<you>\n${actorCard(actor)}\n</you>`,
+      remembered.length > 0 &&
+        `<known_about_player>\nWhat they lived through with the player or could have read somewhere:\n${remembered.join('\n')}\n</known_about_player>`,
       `Channel: ${CHANNEL[request.channel]}`,
       request.situation && `<situation>\n${request.situation}\n</situation>`,
       abilities.length > 0 &&
@@ -235,7 +275,9 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     return { answer, planned: plan(abilities, answer.actions) };
   };
 
-  const abilities = request.abilities ?? [];
+  const offered = request.abilities ?? [];
+  const powers = powersOf(actor, 'talk').filter(({ id }) => !offered.some((ability) => ability.id === id));
+  const abilities = [...offered, ...powers];
   let { answer, planned } = await ask(abilities, []);
   const impossible = planned.filter(({ refusal }) => refusal);
   if (impossible.length)
@@ -265,12 +307,21 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
       if (target) target.relation.blockedPlayer = true;
     });
 
+  const delayMs = Math.max(2 * SECOND, clamp(answer.delayMinutes, 0, 4320) * MINUTE);
+  const decided = planned.filter(({ refusal }) => !refusal);
+  // Their own powers take effect by themselves; what the caller offered is the caller's to carry out.
+  for (const { abilityId, args } of decided)
+    if (powers.some(({ id }) => id === abilityId))
+      schedule('actor.act', { actorId: actor.id, powerId: abilityId, args }, { in: delayMs });
+
   return {
     decision,
-    delayMs: Math.max(2 * SECOND, clamp(answer.delayMinutes, 0, 4320) * MINUTE),
+    delayMs,
     messages: decision === 'ignore' || decision === 'block' ? [] : messages,
     reaction: answer.reaction?.trim() || undefined,
     conduct: answer.conduct,
-    actions: planned.filter(({ refusal }) => !refusal).map(({ abilityId, args }) => ({ abilityId, args }))
+    actions: decided
+      .filter(({ abilityId }) => offered.some(({ id }) => id === abilityId))
+      .map(({ abilityId, args }) => ({ abilityId, args }))
   };
 }

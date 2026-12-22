@@ -20,6 +20,11 @@ called straight from the browser; the key never reaches our server.
 4. **Do it the way it is done in reality.** The player writes the script, runs the command, fills in the form, waits for
    the code by SMS. No "tap to train" shortcuts, no game UI, no coins, no level-ups.
 5. **Always distinguishable.** Provenance is tracked and shown (see "Honesty").
+6. **No rails.** The player must never feel a script. No fixed list of events, no "after three days X happens", no canned
+   text, no scenario that only works the way we imagined it. Build what can happen and who can do it; who does it, when
+   and why follows from what is going on. If it happens in reality, the player should not have to ask for it.
+7. **Teeth.** A world where everybody is nice is dead. People and companies refuse, lowball, stall, ghost, hold grudges,
+   leak, poach, sue and cheat, each for a reason of their own, and the player can always do something about it.
 
 ## The journey that matters most
 
@@ -60,17 +65,17 @@ means a small one. For everything else there is no score, and the interface says
 
 ## Map
 
-| Path                | What                                                                                                                                                                                                                                                       |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/contracts/`    | Types and service interfaces shared between modules. `events.ts` lists every cross-module event.                                                                                                                                                           |
-| `src/kernel/`       | `clock`, `bus` (events), `slice` (persistent reactive state), `scheduler` (things due later), `vfs` (real files), `services`, `rng`, `world` (boot, loop, catch-up).                                                                                       |
-| `src/brain/`        | The only door to Claude: `brain.json`, `brain.text`, `brain.research`, budget, lanes.                                                                                                                                                                      |
-| `src/world/`        | Facts shared by everyone: `player`, `accounts` (logins), `money`, `comms` (notifications, SMS, mail), `actors` (people + `converse`), `desks` (companies that can act), `agreements` (contracts), `personas`, `company`, `headlines`, `brief`, `settings`. |
-| `src/mirror/`       | Client for real-world data (`mirror: MirrorApi`), served by `src/pages/api/mirror/*`.                                                                                                                                                                      |
-| `src/os/`           | The phone: `api.ts` (open apps, URLs, toasts, sheets), `surface.tsx` (app window, `<Overlay>`), shell, onboarding.                                                                                                                                         |
-| `src/ui/`           | Shared building blocks: brand logos, avatars, `<SimMark>`, payment form, editor, charts, markdown, file picker.                                                                                                                                            |
-| `src/modules/<id>/` | One folder per product or engine. `module.tsx` default-exports a `ModuleDef`.                                                                                                                                                                              |
-| `src/pages/bench/`  | Development workbenches, one page per module.                                                                                                                                                                                                              |
+| Path                | What                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/contracts/`    | Types and service interfaces shared between modules. `events.ts` lists every cross-module event.                                                                                                                                                                                                                                                                                                                                          |
+| `src/kernel/`       | `clock`, `bus` (events), `slice` (persistent reactive state), `scheduler` (things due later), `vfs` (real files), `services`, `rng`, `world` (boot, loop, catch-up).                                                                                                                                                                                                                                                                      |
+| `src/brain/`        | The only door to Claude: `brain.json`, `brain.text`, `brain.research`, budget, lanes.                                                                                                                                                                                                                                                                                                                                                     |
+| `src/world/`        | Facts shared by everyone: `player`, `accounts` (logins), `money`, `comms` (notifications, SMS, mail), `actors` (people + `converse`), `desks` (companies that can act), `agreements` (contracts), `personas`, `company`, `headlines`, `brief`, `settings`, `powers` (what anyone can do), `journal` (memory of everything), `orgs` (directory of real organisations), `sites` (changed websites), `holdings` (companies the player owns). |
+| `src/mirror/`       | Client for real-world data (`mirror: MirrorApi`), served by `src/pages/api/mirror/*`.                                                                                                                                                                                                                                                                                                                                                     |
+| `src/os/`           | The phone: `api.ts` (open apps, URLs, toasts, sheets), `surface.tsx` (app window, `<Overlay>`), shell, onboarding.                                                                                                                                                                                                                                                                                                                        |
+| `src/ui/`           | Shared building blocks: brand logos, avatars, `<SimMark>`, payment form, editor, charts, markdown, file picker.                                                                                                                                                                                                                                                                                                                           |
+| `src/modules/<id>/` | One folder per product or engine. `module.tsx` default-exports a `ModuleDef`.                                                                                                                                                                                                                                                                                                                                                             |
+| `src/pages/bench/`  | Development workbenches, one page per module.                                                                                                                                                                                                                                                                                                                                                                                             |
 
 ## Modules
 
@@ -157,6 +162,91 @@ const { replies } = await brain.json({
 - People come from `persona(seed)` (deterministic fictional person), `rememberActor(actor)` (keep them),
   `noteAbout(id, text, sentimentDelta)`.
 
+## A living world
+
+The player's words: "I do not want one specific thing, I literally want the entire real logic, without me having to say
+'people using X can report you'." So nothing here is a feature that waits for its cue. There are minds, there is what they
+can do, there is what they know, and there is time.
+
+**Powers** (`src/world/powers.ts`) are everything anybody can really do. The module that owns a part of reality grants them:
+
+```ts
+grantPowers('discord', (actor) =>
+  inServer(actor)
+    ? [
+        {
+          id: 'leave_server',
+          what: "leave the player's Discord server …",
+          run: () => `${actor.name} left the server.`
+        }
+      ]
+    : []
+);
+```
+
+They are used in two ways, both by the actor's own decision and never by a script: in the middle of any conversation
+(`converse` adds them by itself and carries them out), and on their own initiative (the `agency` module asks the people and
+organisations that matter, at realistic intervals and when something concerns them). So for **every** kind of person or
+organisation in your corner, think through what they could do about the player and about each other, in reality, and grant
+it: report, block, quote, copy, undercut, poach, complain, recommend, sue, resign, tip off a journalist, raise prices, end
+a partnership, send flowers. `what` says when a real one would do it and what `amount` and `text` mean; `allow` keeps it
+possible; `run` changes real state and returns one factual sentence. Offer what fits the moment, a handful at a time.
+
+**The list is never the limit.** It holds what has a direct, built-in effect. Everybody also has `own_idea`: anything else
+they would do, in their own words. A referee (`enact` in `src/world/deeds.ts`) decides what really comes of it, which powers
+it amounts to, who hears of it and what follows days or weeks later, and writes it into the memory of the world, where
+every other mind finds it. So never offer the model a menu of outcomes to choose from ("accept / decline / counter"), never
+draw events from a table, and never write options, topics, names, products or reasons for it. Give it the situation, the
+facts and its powers, and let it come up with the rest: what people want, what a company launches, what a stranger is
+angry about, what the next possible steps in a scene are. The same holds for looks: logos, pictures, pages and documents
+of invented people and companies are designed by the model (SVG, HTML), not picked from a set.
+
+| Module           | Powers it grants (at least)                                                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `agency`         | contact the player by mail, text or call; tell somebody else; warn others; tip off the press                                                           |
+| `x` (`x-more`)   | post, reply, quote, follow, unfollow, block, report a post or account, propose a community note, ask to join, message                                  |
+| `ailabs`         | release, rename, retire or reprice a model; change the product; publish a benchmark or an incident report; answer a rival; restrict an account         |
+| `chrome` (press) | ask the player for comment, publish a story, correct it, follow up                                                                                     |
+| `sites`          | change their own website, publish an announcement                                                                                                      |
+| `market`         | offer to buy the player's company or a stake, bid against the player, sell shares, refuse for good                                                     |
+| `law`            | send a legal letter, sue, settle, appeal, complain to an authority; authorities: open an inquiry, demand documents, fine                               |
+| `people`         | apply, ask for a raise, slack off, resign, recommend a friend, join a competitor, review the company; investors: ask for numbers, invest, block a sale |
+| `discord`        | join, leave, stir up a channel, help others, report the server                                                                                         |
+| `huggingface`    | like, download, open a discussion or pull request, build on a model, call out a problem, ask for a takedown                                            |
+| `bank`, `stripe` | dispute a payment, freeze, ask for documents, change a limit or a rate, call in a loan                                                                 |
+| `shopping`       | donate or ask for the money back, review, report a campaign                                                                                            |
+| `web`, `compute` | complain about abuse, change prices, end a service, offer a deal                                                                                       |
+| `local`          | send bills, cut off a service, invite, ask for sponsorship, complain about noise or heat                                                               |
+| `threats`        | only invented attackers: whatever the player's real setup leaves open                                                                                  |
+
+**Free will** (`service('agency')`). Organisations of the directory (`src/world/orgs.ts`: labs, chip makers, clouds,
+platforms, banks, investors, governments, regulators, newsrooms), people the player knows and strangers act by themselves,
+all day, whether or not the player does anything: Anthropic updates its app, DeepSeek cuts prices, a ministry announces
+rules, a stranger writes after a post went round. When something in your module concerns somebody, do not decide for them:
+`tryService('agency')?.stir({ actorIds, about })` and they make up their own mind.
+
+**Memory** (`src/world/journal.ts`). `record({ text, who, public, weight })` for everything the player does and everything
+that happens to them, in one factual sentence with names and numbers; events of `src/contracts/events.ts` are recorded by
+`agency`, everything else by the module where it happens. `recall({ actorId, about })` gives what somebody can know:
+their own part and what is public. Never tell a character something it cannot know. What it does know, it uses, months
+later, word for word.
+
+**Organisations change their own world.** A lab ships a model: its X account says so, its site shows it, its chat app has
+it, the press writes about it, competitors answer. A partnership whose contract asks for it puts the player's logo on `deepseek.com` (`service('sites').change(…)`): the real page stays the base, and the change is built from the site's own cards, buttons, type and colours, so it looks as if their design team had done it. What an organisation says has to match what it did, so act first
+(`run`), then speak.
+
+**Everything is for sale, and may refuse.** The player can offer to buy DeepSeek; DeepSeek can laugh, name a price nobody
+has, ask for proof of funds, or string them along to get a better offer. `holdings` (`src/world/holdings.ts`) says what the
+player owns. Whoever `controls(companyId)` gets what an owner gets: check it wherever your product has an inside (post as
+that company, see its numbers, its staff, its moderation queue).
+
+**Attackers use what is really open.** `threats` looks at the real state: a key pasted into a public repo, an endpoint
+without authentication, a password login on a server, an invoice nobody checked. If your module holds something worth
+stealing, make its state readable and its defences real (rotate a key, turn on 2FA, close a port, lock a card).
+
+**Money and scale stay honest.** Bargaining positions, budgets and prices come from public facts, not from what the player
+can afford.
+
 ## People, companies and consequences
 
 - **Anyone can be written to.** Mail goes to the module that claimed the address (`handleMailTo`), to the company's desk
@@ -207,6 +297,15 @@ const { replies } = await brain.json({
   author's name wherever `simulated` content appears, on every surface.
 - Never let Claude speak as a real private individual (`actor.simulatable === false`). Real articles, posts, READMEs and
   reviews are shown unaltered or not at all; never edit or extend them.
+- **News about this world.** Most of it comes from invented outlets (a local paper, a trade newsletter, a gossip blog).
+  When something is big enough that the BBC or Reuters really would cover it, they may, as simulated organisations like
+  everyone else: the article itself opens with a clearly visible line in its own text, "Simulated article, written by AI
+  for this game. <Outlet> did not publish this.", it carries no real journalist's name, reports only the facts of the
+  headline, and its address is one the real site does not have. Claude never writes news about real events.
+- **Changed websites.** An organisation may change its own pages, and only those: its home page, products, prices, news
+  room. Never a newspaper's articles, an encyclopedia, a private person's page or a public authority's official
+  information. The browser always shows that a page was changed in this world, what was changed, and the real page with
+  one click.
 - **Passwords**: call `createAccount/signIn` from `@/world/accounts`; never store or log one; every password field shows
   "Simulated sign-in. Don't use a real password." in small print.
 - **Cards**: only `<PayWith>`/`<CardForm>` from `src/ui`; they refuse anything that passes `looksLikeRealCard`. Never
@@ -248,6 +347,17 @@ const { replies } = await brain.json({
   leave it out instead of rendering a dead control.
 - Keyboard and screen-reader basics: real `<button>`/`<a>`/`<label>`, visible focus, `aria-label` on icon buttons.
 
+### It has to pass for the real thing
+
+The player judges every app by one question: does this look and work like the real one? Before you report, put your
+screens next to the real product as you know it (and next to real screenshots where you can get them) and go through:
+the exact order and names of tabs, rows and buttons; type sizes, weights and line heights; spacing and corner radii;
+icon shapes and stroke; hairlines and hover, pressed and selected states; what sits in the top bar at each scroll
+position; what a long press, a swipe, a double tap and a right click do; the sheet or menu behind every "…"; skeletons
+while loading; the wording of every label. Everything the real app offers on that screen is there and works, down to
+the settings pages people actually use. Test pages, buttons with bare words, placeholder boxes and half-styled lists never
+reach the player.
+
 ### Shared building blocks (`src/ui`)
 
 | Import                                                                                               | What                                                                                                                                                     |
@@ -268,6 +378,7 @@ const { replies } = await brain.json({
 | `format`                                                                                             | `timeAgo(ms)`, `compact(1234) → 1.2K`, `bytes(n)`, `duration(ms)`, `plural(n, word)`; `<RelativeTime at />`. Money: `usd()` from `@/world/money`.        |
 | `gestures`                                                                                           | `useLongPress`, `useSwipe`, `useSize(ref)`.                                                                                                              |
 | `spinner` `<Spinner size color />`                                                                   | Indeterminate progress.                                                                                                                                  |
+| `live-page` `<LivePage url theme? original? onMessage? className ref />`                             | A real page in its sandbox, with what its owner changed in this world, or a page that exists only here. The only way to show a website.                  |
 | `map` `<MapView center zoom pitch? theme? markers route? onClick? className />`                      | Real streets and 3D buildings (OpenFreeMap vector tiles, attribution included). Built with the Outside module.                                           |
 | `terminal` `<TerminalPane session theme? fontSize? onLink? className />`                             | xterm.js on a `TerminalSession`. Built with Termux.                                                                                                      |
 

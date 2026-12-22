@@ -121,7 +121,10 @@ export interface ConverseRequest {
   situation?: string;
   /** Force an answer (support chats, interviews, employees on shift). Default false: silence is a valid choice. */
   mustReply?: boolean;
-  /** What they can really do in this conversation. For companies use `askDesk` from src/world/desks.ts. */
+  /**
+   * What they can really do because of this conversation. For companies use `askDesk` from src/world/desks.ts. What they
+   * can do anyway (src/world/powers.ts) is added and carried out by `converse` itself.
+   */
   abilities?: Ability[];
 }
 
@@ -133,6 +136,6 @@ export interface ConverseResult {
   /** Optional emoji reaction to the player's last message. */
   reaction?: string;
   conduct?: Conduct;
-  /** Decided but not done yet: run them when the messages arrive. */
+  /** Decided among `request.abilities` but not done yet: run them when the messages arrive. */
   actions?: PlannedAction[];
 }
