@@ -6,6 +6,8 @@ import { HOUR, MINUTE } from '@/kernel/clock';
 import { slices } from '@/kernel/slice';
 import { secrets, settings } from '@/world/settings';
 import { brain, brainState, spentToday, usage } from './index';
+// Loaded beforehand: a module cannot be fetched while the timers are fake.
+import './sdk';
 import type { BrainRequest, Lane } from './index';
 
 const server = vi.hoisted(() => {
@@ -134,7 +136,7 @@ describe('long answers', () => {
     await vi.advanceTimersByTimeAsync(5 * MINUTE);
     expect(await answer).toMatchObject({ problem: 'network', message: 'Claude took too long to answer.' });
     expect(server.fetch).toHaveBeenCalledTimes(1);
-    expect(spentToday()).toBeCloseTo((10 * PRICE.input + 6000 * PRICE.output) / 1e6);
+    expect(spentToday()).toBeCloseTo((10 * PRICE.input + 7500 * PRICE.output) / 1e6);
     expect(brainState.get().active).toBe(0);
   });
 
@@ -158,13 +160,13 @@ describe('long answers', () => {
     expect(Object.values(usage.get().days)[0].calls).toBe(1);
   });
 
-  it('gives a cut-off answer twice the room', async () => {
+  it('gives a cut-off answer twice the room, and thinking room of its own', async () => {
     server.fetch
       .mockResolvedValueOnce(respond(events('{"ok', { stop: 'max_tokens' })))
       .mockResolvedValueOnce(respond(events('{"ok":true}')));
     expect(await ask('live', { maxTokens: 1000 })).toEqual({ ok: true });
     expect(server.fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)).max_tokens)).toEqual([
-      1000, 2000
+      2500, 5000
     ]);
   });
 });

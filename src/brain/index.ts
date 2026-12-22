@@ -1,11 +1,11 @@
-import Anthropic from '@anthropic-ai/sdk';
-import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { bus } from '@/kernel/bus';
 import { createSlice } from '@/kernel/slice';
 import { secrets, settings } from '@/world/settings';
 import { costUsd, DEFAULT_MODEL, priceOf } from './models';
 import { WORLD_RULES } from './rules';
+import { clean, recase, turnsOf } from './wire';
+import type { Anthropic } from '@anthropic-ai/sdk';
 import type { z } from 'zod';
 import type { BrainModel } from '@/world/settings';
 import type { Ms } from '@/contracts/common';
@@ -56,6 +56,7 @@ export interface BrainRequest {
   prompt: string;
   /** Default 'low'. Use 'medium' for judgement-heavy work (hiring decisions, code review, long articles). */
   effort?: 'low' | 'medium' | 'high';
+  /** Room for the answer alone. What Claude thinks before it gets room of its own. */
   maxTokens?: number;
   signal?: AbortSignal;
   /** What Claude looks at before it reads the prompt. `label` names each one ('Picture 1') so the prompt can refer to it. */
@@ -98,13 +99,24 @@ export const spentToday = (): number => usage.get().days[dayKey(Date.now())]?.us
 
 const baseURL = process.env.NEXT_PUBLIC_CLAUDE_BASE_URL || undefined;
 
+type Sdk = typeof import('./sdk');
+let sdk: Sdk | undefined;
+async function loadSdk(): Promise<Sdk> {
+  try {
+    return (sdk ??= await import('./sdk'));
+  } catch {
+    throw new BrainError('network', 'Could not reach Anthropic.');
+  }
+}
+
 let client: { key: string; api: Anthropic } | undefined;
-function api(key: string): Anthropic {
+async function api(key: string): Promise<Anthropic> {
+  const { Anthropic: Client } = await loadSdk();
   if (client?.key !== key)
     client = {
       key,
       // The key goes from this browser straight to Anthropic. It never touches our server.
-      api: new Anthropic({
+      api: new Client({
         apiKey: key,
         baseURL,
         dangerouslyAllowBrowser: true,
@@ -116,17 +128,19 @@ function api(key: string): Anthropic {
 
 function toProblem(error: unknown): BrainError {
   if (error instanceof BrainError) return error;
-  if (error instanceof Anthropic.APIUserAbortError) return new BrainError('aborted', 'Canceled');
-  if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError)
+  const kinds = sdk?.Anthropic;
+  if (!kinds) return new BrainError('bad_output', error instanceof Error ? error.message : String(error));
+  if (error instanceof kinds.APIUserAbortError) return new BrainError('aborted', 'Canceled');
+  if (error instanceof kinds.AuthenticationError || error instanceof kinds.PermissionDeniedError)
     return new BrainError('bad_key', 'Anthropic rejected this API key.');
-  if (error instanceof Anthropic.RateLimitError)
+  if (error instanceof kinds.RateLimitError)
     return new BrainError(
       'rate_limited',
       'Anthropic is rate limiting this key. The world will pick up again shortly.'
     );
-  if (error instanceof Anthropic.APIConnectionError)
+  if (error instanceof kinds.APIConnectionError)
     return new BrainError('network', 'Could not reach Anthropic.');
-  if (error instanceof Anthropic.APIError) {
+  if (error instanceof kinds.APIError) {
     if (error.status === 402 || /credit balance/i.test(error.message))
       return new BrainError('no_credit', 'Your Anthropic account is out of credit.');
     // The request itself is unacceptable: sending it again changes nothing. Limits of the account come as 400 too, but end.
@@ -144,7 +158,7 @@ export async function connectClaude(key: string): Promise<BrainModel> {
   if (!trimmed) throw new BrainError('no_key', 'Enter an API key.');
   const models: BrainModel[] = [];
   try {
-    for await (const model of api(trimmed).models.list({ limit: 100 }))
+    for await (const model of (await api(trimmed)).models.list({ limit: 100 }))
       models.push({
         id: model.id,
         name: model.display_name,
@@ -348,7 +362,11 @@ async function enqueue<T>(
 
 /* ----------------------------------------------------- calls ----------------------------------------------------- */
 
+/** Thinking counts towards max_tokens. Without room for it a short answer can come back empty. */
+const THINKING_ROOM = { low: 1500, medium: 4000, high: 10_000 } as const;
+
 function base(request: BrainRequest, model: BrainModel): Params {
+  const effort = request.effort ?? 'low';
   const system: Anthropic.TextBlockParam[] = request.bareSystem
     ? [{ type: 'text', text: request.bareSystem, cache_control: { type: 'ephemeral' } }]
     : [
@@ -357,11 +375,10 @@ function base(request: BrainRequest, model: BrainModel): Params {
       ];
   return {
     model: model.id,
-    // Thinking counts towards max_tokens, so leave headroom above what the answer needs.
-    max_tokens: request.maxTokens ?? 6000,
+    max_tokens: (request.maxTokens ?? 6000) + THINKING_ROOM[effort],
     system,
-    messages: [...(request.history ?? []), { role: 'user', content: newest(request) }],
-    ...(model.supportsEffort && { output_config: { effort: request.effort ?? 'low' } })
+    messages: [...turnsOf(request.history), { role: 'user', content: newest(request) }],
+    ...(model.supportsEffort && { output_config: { effort } })
   };
 }
 
@@ -372,9 +389,9 @@ const newest = ({ prompt, pictures }: BrainRequest): Anthropic.MessageParam['con
           { type: 'text', text: `${label}:` },
           { type: 'image', source: { type: 'base64', media_type: mediaType, data } }
         ]),
-        { type: 'text', text: prompt }
+        ...(prompt.trim() ? [{ type: 'text' as const, text: prompt }] : [])
       ]
-    : prompt;
+    : prompt.trim() || '(says nothing)';
 
 /** Tokens of the largest picture we send (1024 pixels a side). */
 const PICTURE_TOKENS = 1500;
@@ -408,7 +425,11 @@ async function ask(
 ): Promise<Anthropic.Message> {
   if (signal?.aborted) throw new BrainError('aborted', 'Canceled');
   const patience = writingLimit(params.max_tokens);
-  const stream = api(key).messages.stream(params, { signal, timeout: CONNECT_LIMIT + patience });
+  const { Anthropic: kinds } = await loadSdk();
+  const stream = (await api(key)).messages.stream(clean(params), {
+    signal,
+    timeout: CONNECT_LIMIT + patience
+  });
   let startedAt: Ms | undefined;
   let gaveUp = false;
   const giveUp = (): void => {
@@ -427,7 +448,7 @@ async function ask(
     record(task, model, message.usage);
     return message;
   } catch (error) {
-    const canceled = error instanceof Anthropic.APIUserAbortError;
+    const canceled = error instanceof kinds.APIUserAbortError;
     if (startedAt !== undefined || canceled) {
       const counted = stream.currentMessage?.usage;
       const written = startedAt ? ((Date.now() - startedAt) / SECOND) * TOKENS_PER_SECOND : 0;
@@ -436,13 +457,14 @@ async function ask(
         output_tokens: Math.min(params.max_tokens, Math.max(counted?.output_tokens ?? 0, Math.ceil(written)))
       });
     }
-    if (gaveUp)
+    // The SDK has a limit of its own for a stream that has gone silent.
+    if (gaveUp || error instanceof kinds.APIConnectionTimeoutError)
       throw new BrainError(
         'network',
         startedAt ? 'Claude took too long to answer.' : 'Could not reach Anthropic.'
       );
     // The SDK passes a connection that breaks in the middle on as an error without a kind.
-    if (startedAt !== undefined && !(error instanceof Anthropic.APIError))
+    if (startedAt !== undefined && !(error instanceof kinds.APIError))
       throw new BrainError('network', 'The connection to Anthropic was lost.');
     throw error;
   } finally {
@@ -466,6 +488,7 @@ function check(message: Anthropic.Message): void {
  */
 async function json<S extends z.ZodType>(request: BrainRequest & { schema: S }): Promise<z.infer<S>> {
   return enqueue(request, async (send, params) => {
+    const { zodOutputFormat } = await loadSdk();
     const { type, schema } = zodOutputFormat(request.schema);
     for (let attempt = 0; ; attempt++) {
       const message = await send({
@@ -475,7 +498,11 @@ async function json<S extends z.ZodType>(request: BrainRequest & { schema: S }):
       });
       check(message);
       try {
-        return request.schema.parse(JSON.parse(textOf(message))) as z.infer<S>;
+        const answer: unknown = JSON.parse(textOf(message));
+        const first = request.schema.safeParse(answer);
+        if (first.success) return first.data as z.infer<S>;
+        if (recase(answer, first.error.issues)) return request.schema.parse(answer) as z.infer<S>;
+        throw first.error;
       } catch (error) {
         // Cut off or malformed: one retry with twice the room.
         if (attempt)
