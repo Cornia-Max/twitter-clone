@@ -48,6 +48,8 @@ export function burnRate(provider: CloudProvider): number {
     }
   if (provider === 'runpod')
     for (const volume of Object.values(core.get().volumes)) rate += networkVolumeHourlyCents(volume.sizeGb);
+  if (provider === 'spheron')
+    for (const volume of Object.values(core.get().vmVolumes)) rate += volume.hourlyCents;
   return rate;
 }
 
@@ -104,6 +106,10 @@ onFlow((from, to) => {
     const rate = networkVolumeHourlyCents(volume.sizeGb);
     spent.runpod += centsFor(rate, to - from);
     book({ resourceId: volume.id, resourceName: volume.name, kind: 'network_volume' }, rate, from, to);
+  }
+  for (const { id, name, hourlyCents } of Object.values(core.get().vmVolumes)) {
+    spent.spheron += centsFor(hourlyCents, to - from);
+    book({ resourceId: id, resourceName: name, kind: 'storage' }, hourlyCents, from, to);
   }
   if (PROVIDERS.some((provider) => spent[provider]))
     core.set((s) => {
@@ -174,6 +180,15 @@ function record(input: Omit<Payment, 'id' | 'receiptNumber'>): Payment {
   return payment;
 }
 
+/** Credits left again, wherever they came from: the empty spell and its warnings are over. */
+function refilled(provider: CloudProvider): void {
+  core.set((s) => {
+    s.providers[provider].lowWarned = undefined;
+    s.providers[provider].emptySince = undefined;
+    s.providers[provider].graceExtended = undefined;
+  });
+}
+
 /** Adds credits without a charge: SLA compensation. */
 export function grantCredit(provider: CloudProvider, amountCents: Cents, message: string): Payment | null {
   if (amountCents < 1) return null;
@@ -186,14 +201,17 @@ export function grantCredit(provider: CloudProvider, amountCents: Cents, message
     ref: `sla:${provider}`,
     at: simNow()
   });
+  if (balanceAt(provider, simNow()) > 0) refilled(provider);
   return record({ provider, at: simNow(), amountCents, kind: 'sla_credit', status: 'paid', message });
 }
 
+/** `owed` is a fee this payment is for: only what is left after it counts as credits. */
 function pay(
   provider: CloudProvider,
   amountCents: Cents,
   source: PaySource,
-  kind: 'top_up' | 'auto_pay'
+  kind: 'top_up' | 'auto_pay',
+  owed: Cents = 0
 ): { ok: true; payment: Payment } | { ok: false; message: string } {
   const at = simNow();
   const accountId = ensureAccount(provider);
@@ -220,12 +238,7 @@ function pay(
     at
   });
   const payment = record({ provider, at, amountCents, kind, status: 'paid' });
-  if (balanceAt(provider, at) > 0)
-    core.set((s) => {
-      s.providers[provider].lowWarned = undefined;
-      s.providers[provider].emptySince = undefined;
-      s.providers[provider].graceExtended = undefined;
-    });
+  if (balanceAt(provider, at) > owed) refilled(provider);
   mails.receipt(provider, payment);
   return { ok: true, payment };
 }
@@ -274,6 +287,10 @@ export function onEmpty(stop: typeof stopEverything, wipe: typeof wipeStopped): 
   stopEverything = stop;
   wipeStopped = wipe;
 }
+
+const zeroHooks = new Set<(provider: CloudProvider, at: Ms) => void>();
+/** Runs after the machines of an empty account were stopped or terminated. */
+export const afterZero = (hook: (provider: CloudProvider, at: Ms) => void): void => void zeroHooks.add(hook);
 
 /** First instant at which the balance is at or below `level`. */
 function crossing(balance: number, level: number, rate: number, from: Ms): Ms | null {
@@ -340,6 +357,7 @@ function ranOut(provider: CloudProvider, at: Ms): void {
       : 'Terminated: your account is out of credits'
   );
   mails.outOfCredits(provider, names(stopped), at + grace);
+  for (const hook of zeroHooks) hook(provider, at);
   if (atZero === 'stop') {
     plan('credits.warn', { provider }, at + grace - 2 * DAY);
     plan('credits.purge', { provider }, at + grace, `purge:${provider}`);
@@ -359,13 +377,15 @@ onPlan('credits.purge', ({ provider }, at) => {
   if (wiped.length) mails.volumesDeleted(provider, wiped);
 });
 
-/** A fixed fee out of the credits. When they do not cover it, the method on file pays the difference first. */
+/**
+ * A fixed fee out of the credits. When they do not cover it, the method on file pays all of it: the credits that are
+ * left keep the machines running.
+ */
 export function chargeCredits(provider: CloudProvider, cents: Cents): { ok: boolean; message?: string } {
-  const short = cents - balanceAt(provider, simNow());
-  if (short > 0) {
+  if (balanceAt(provider, simNow()) < cents) {
     const source = methodOnFile(provider);
     if (!source) return { ok: false, message: 'There is no payment method on file.' };
-    const paid = pay(provider, Math.max(POLICY[provider].minTopUp, Math.ceil(short)), source, 'auto_pay');
+    const paid = pay(provider, Math.max(POLICY[provider].minTopUp, cents), source, 'auto_pay', cents);
     if (!paid.ok) return paid;
   }
   core.set((s) => void (s.providers[provider].accrued += cents));

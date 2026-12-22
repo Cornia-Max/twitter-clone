@@ -20,6 +20,7 @@ import type {
   StatusChange,
   StockItem,
   UsageRecord,
+  VmVolume,
   WorkOrder
 } from '@/contracts/compute';
 import type { PaySource } from '@/contracts/money';
@@ -43,8 +44,8 @@ export interface MachineMeta {
   facility: string;
   /** 0..1 */
   reliability: number;
-  /** Status to return to when an outage ends. */
-  resume?: 'running' | 'stopped' | 'degraded';
+  /** Status to return to when an outage ends. 'starting': it had not come up yet and begins its start again. */
+  resume?: 'running' | 'stopped' | 'degraded' | 'starting';
   recoverAt?: Ms;
   outageHazardId?: Id;
   /** A virtual machine that is still being created or started: not billed until it runs. */
@@ -97,6 +98,8 @@ export const core = createSlice('compute_core', () => ({
   spendLimitCents: 8000,
   limitRequest: null as { cents: number; at: Ms } | null,
   volumes: {} as Record<Id, NetworkVolume>,
+  /** Spheron's, which are billed to and chosen for its virtual machines. */
+  vmVolumes: {} as Record<Id, VmVolume>,
   templates: {} as Record<string, CloudTemplate>
 }));
 

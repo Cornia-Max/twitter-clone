@@ -8,6 +8,8 @@ import { machineById } from '../machines';
 import { balanceNow, runsOutAt } from '../market/billing';
 import { offersNow } from '../market/offers';
 import { imageOfOs, readOffers } from '../market/spheron';
+import { stop } from './pods';
+import { strike, raiseHazard } from '../hazards/engine';
 import { advance } from '../sim';
 import { calm, freshWorld } from '../testing';
 import type { CloudOffer, Machine } from '@/contracts/compute';
@@ -48,6 +50,25 @@ const wait = (ms: number): void => {
   clock.advance(ms);
   advance();
 };
+function outage(id: string): void {
+  const hazard = raiseHazard({
+    kind: 'grid_failure',
+    title: 'Power failure',
+    detail: 'The utility feed failed.',
+    machineIds: [id],
+    severity: 'severe',
+    startsAt: clock.now(),
+    source: 'simulated'
+  });
+  strike(hazard.id, [id], {
+    cause: 'power',
+    status: 'offline',
+    delayMs: 0,
+    durationMs: HOUR,
+    reason: 'Utility power failure',
+    damaged: false
+  });
+}
 const dedicated = (o: CloudOffer): boolean => o.tier === 'secure' && o.hourlyCents < 200 && !!o.vm?.canStop;
 
 describe('public keys', () => {
@@ -119,6 +140,73 @@ describe('Spheron instances', () => {
     expect(machineById(id)).toMatchObject({ status: 'running', terminateAt: at });
     wait(HOUR);
     expect(machineById(id)).toMatchObject({ status: 'terminated', statusSince: at });
+  });
+
+  it('lets a stop take back a terminate that still waits for the minimum runtime', async () => {
+    const { id } = await deploy(50_00, dedicated);
+    wait(6 * MINUTE);
+    compute.terminate(id);
+    wait(2 * MINUTE);
+    compute.stop(id);
+    expect(machineById(id)).toMatchObject({ status: 'stopped', terminateAt: undefined });
+    wait(5 * HOUR);
+    expect(machineById(id)?.status).toBe('stopped');
+    for (let i = 0; i < 40 && machineById(id)?.status === 'stopped'; i++) {
+      await compute.start(id);
+      wait(31 * MINUTE);
+    }
+    wait(HOUR);
+    expect(machineById(id)?.status).toBe('running');
+  });
+
+  it('keeps a pending terminate when something else stops it', async () => {
+    const { id } = await deploy(50_00, dedicated);
+    wait(6 * MINUTE);
+    compute.terminate(id);
+    stop(id, 'Stopped by its run-time timer');
+    wait(5 * HOUR);
+    for (let i = 0; i < 40 && machineById(id)?.status === 'stopped'; i++) {
+      await compute.start(id);
+      wait(31 * MINUTE);
+    }
+    wait(HOUR);
+    expect(machineById(id)?.status).toBe('terminated');
+  });
+
+  it('goes on deploying after an outage, and is billed from the moment it runs', async () => {
+    const { id } = await deploy(50_00, dedicated);
+    wait(30_000);
+    outage(id);
+    wait(30 * MINUTE);
+    expect(machineById(id)?.status).toBe('offline');
+    wait(30 * MINUTE + 1000);
+    expect(machineById(id)).toMatchObject({ status: 'provisioning', statusReason: 'Deploying' });
+    expect(cloud.burnRateCents('spheron')).toBe(0);
+    wait(6 * MINUTE);
+    const machine = machineById(id) as Machine;
+    expect(machine.status).toBe('running');
+    expect(cloud.burnRateCents('spheron')).toBeCloseTo(machine.hourlyCents, 6);
+    const { now, at } = cloud.canTerminate(id);
+    expect(now).toBe(false);
+    compute.terminate(id);
+    wait((at as number) - clock.now() + 1000);
+    expect(machineById(id)?.status).toBe('terminated');
+  });
+
+  it('starts again after an outage in the middle of a start', async () => {
+    const { id } = await deploy(50_00, dedicated);
+    wait(HOUR);
+    compute.stop(id);
+    for (let i = 0; i < 40 && machineById(id)?.status === 'stopped'; i++) {
+      await compute.start(id);
+      if (machineById(id)?.status === 'stopped') wait(31 * MINUTE);
+    }
+    expect(machineById(id)?.status).toBe('starting');
+    outage(id);
+    wait(HOUR + 1000);
+    expect(machineById(id)?.status).toBe('starting');
+    wait(5 * MINUTE);
+    expect(cloud.burnRateCents('spheron')).toBeCloseTo(machineById(id)?.hourlyCents ?? 0, 6);
   });
 
   it('warns on the way down and terminates everything at zero', async () => {

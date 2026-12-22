@@ -1,16 +1,19 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR } from '@/kernel/clock';
+import { rng } from '@/kernel/rng';
 import { money } from '@/world/money';
 import { compute, datacenter } from '..';
 import { isUp, machineById, ownedNodes } from '../machines';
 import { advance } from '../sim';
+import { raiseHazard, strike } from '../hazards/engine';
 import { watchSites } from './disasters';
+import { core, dc } from '../state';
 import { calm, freshWorld } from '../testing';
 import { failNode, failureChance } from './failures';
 import { modelById } from './hardware';
 import { occupancy } from './rental';
-import { receiveParcel } from './supply';
+import { addStock, receiveParcel } from './supply';
 import type { OwnedNode, Site } from '@/contracts/compute';
 import type { PaySource } from '@/contracts/money';
 
@@ -44,6 +47,52 @@ function homeRig(): OwnedNode {
   if (!started.ok) throw new Error(started.message);
   pass(DAY);
   return datacenter.nodes()[0];
+}
+function deliver(siteId: string, kind: 'server' | 'gpu' | 'chassis', id: string, quantity = 1): string {
+  const model = kind === 'gpu' ? undefined : modelById(id);
+  addStock({
+    kind,
+    title: id,
+    skuId: kind === 'gpu' ? id : model?.skuId || undefined,
+    modelId: model?.id,
+    quantity,
+    location: siteId,
+    used: false,
+    unitCostCents: model?.priceCents ?? 240_000,
+    warrantyUntil: clock.now() + 365 * DAY
+  });
+  return datacenter.stock().find((item) => item.title === id)?.id as string;
+}
+function rack(siteId: string, modelId: string, count: number): OwnedNode[] {
+  const stockId = deliver(siteId, 'server', modelId, count);
+  for (let i = 0; i < count; i++) {
+    const started = datacenter.install({ siteId, stockId, crew: 'contractor', source });
+    if (!started.ok) throw new Error(started.message);
+  }
+  pass(2 * DAY);
+  calm();
+  return datacenter.nodes(siteId);
+}
+function raise(kind: 'hurricane' | 'grid_failure'): string {
+  return raiseHazard({
+    kind,
+    title: kind,
+    detail: 'x',
+    machineIds: [],
+    severity: 'extreme',
+    startsAt: clock.now(),
+    source: 'simulated'
+  }).id;
+}
+function hit(hazardId: string, ids: string[], durationMs: number, damaged = false): void {
+  strike(hazardId, ids, {
+    cause: 'power',
+    status: 'offline',
+    delayMs: 0,
+    durationMs,
+    reason: 'Utility power failure',
+    damaged
+  });
 }
 function buy(siteId: string, modelId: string, quantity = 1): void {
   const quote = datacenter.requestQuote({ siteId, items: [{ modelId, quantity }] });
@@ -97,6 +146,55 @@ describe('sites', () => {
     expect(isUp(machineById(rig.id)?.status ?? 'offline')).toBe(true);
     listeners.forEach((stop) => stop());
   });
+
+  it('bring every server back after payment, also when the grid failed while they were cut off', () => {
+    const listeners = watchSites();
+    const rig = homeRig();
+    const site = datacenter.sites()[0];
+    calm();
+    money.set((s) => void (s.accounts[checking].balanceCents = 0));
+    pass(50 * DAY);
+    expect(datacenter.site(site.id)?.status).toBe('suspended');
+    hit(raise('grid_failure'), [rig.id], HOUR);
+    pass(2 * HOUR);
+    money.set((s) => void (s.accounts[checking].balanceCents = 5_000_000));
+    for (const b of datacenter.bills(site.id).filter((x) => x.status === 'failed'))
+      expect(datacenter.payBill(b.id).ok).toBe(true);
+    expect(isUp(machineById(rig.id)?.status ?? 'offline')).toBe(true);
+    listeners.forEach((stop) => stop());
+  });
+
+  it('are billed on the day of the handover, or the last day of a shorter month', () => {
+    vi.useFakeTimers({ now: new Date(2027, 0, 21, 12), toFake: ['Date'] });
+    clock.resetOffset();
+    ({ checking } = freshWorld());
+    source = { accountId: checking };
+    const site = open('dallas:cabinet');
+    const readyAt = new Date(site.readyAt);
+    expect(readyAt.getDate()).toBe(31);
+    pass(100 * DAY);
+    const days = datacenter.bills(site.id).map((b) => new Date(b.at).toDateString());
+    expect(days.reverse()).toEqual(['Sun Feb 28 2027', 'Wed Mar 31 2027', 'Fri Apr 30 2027']);
+    vi.useRealTimers();
+    clock.resetOffset();
+  });
+
+  it('each get their own insurance claim paid when one disaster hits two of them', () => {
+    const sites = [open('dallas:cabinet'), open('dallas:cabinet')];
+    pass(11 * DAY);
+    const nodes = sites.flatMap((site) => {
+      const racked = rack(site.id, 'ws-4090x4', 2);
+      datacenter.setInsurance(site.id, true);
+      return racked;
+    });
+    const ids = nodes.map((n) => n.id);
+    // Which servers survive is up to the hazard: take one that spares none.
+    let storm = raise('hurricane');
+    while (!ids.every((id) => rng(`${storm}:destroyed:${id}`).chance(0.7))) storm = raise('hurricane');
+    hit(storm, ids, 3 * DAY, true);
+    expect(ownedNodes()).toHaveLength(0);
+    expect(core.get().plans.filter((p) => p.kind === 'insurance.pay')).toHaveLength(2);
+  });
 });
 
 describe('servers', () => {
@@ -145,6 +243,52 @@ describe('servers', () => {
     const third = datacenter.install({ siteId: site.id, stockId: pc.id, crew: 'self' });
     expect(third).toMatchObject({ ok: false });
     expect(third.ok ? '' : third.message).toMatch(/Not enough power/);
+  });
+
+  it('are only accepted when everything that is on its way fits as well', () => {
+    const site = open('home:240v');
+    pass(7 * DAY);
+    const kw = datacenter.site(site.id)?.powerKw ?? 0;
+    const model = modelById('ws-4090x4');
+    const fits = Math.floor((kw * 1000) / (model?.watts ?? 1));
+    const stockId = deliver(site.id, 'server', 'ws-4090x4', fits);
+    for (let i = 0; i < fits; i++)
+      expect(datacenter.install({ siteId: site.id, stockId, crew: 'self' }).ok).toBe(true);
+    const cards = deliver(site.id, 'gpu', 'rtx-4090');
+    const chassisId = deliver(site.id, 'chassis', 'frame-4');
+    const last = datacenter.install({
+      siteId: site.id,
+      stockId: cards,
+      chassisId,
+      gpuCount: 1,
+      crew: 'self'
+    });
+    expect(last).toMatchObject({ ok: false, message: expect.stringMatching(/power/) });
+    expect(datacenter.stock().map((i) => i.id)).toContain(chassisId);
+  });
+
+  it('go back into stock with their chassis when they cannot be installed after all', () => {
+    const site = open('home:240v');
+    pass(7 * DAY);
+    const cards = deliver(site.id, 'gpu', 'rtx-4090', 2);
+    const chassisId = deliver(site.id, 'chassis', 'frame-4');
+    const started = datacenter.install({
+      siteId: site.id,
+      stockId: cards,
+      chassisId,
+      gpuCount: 2,
+      crew: 'self'
+    });
+    expect(started.ok).toBe(true);
+    dc.set((s) => void (s.sites[site.id].powerKw = 0.1));
+    pass(2 * DAY);
+    expect(datacenter.nodes(site.id)).toHaveLength(0);
+    expect(datacenter.stock()).toMatchObject(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'gpu', quantity: 2, unitCostCents: 240_000 }),
+        expect.objectContaining({ kind: 'chassis', modelId: 'frame-4', quantity: 1, unitCostCents: 390_000 })
+      ])
+    );
   });
 
   it('fail at the published rates', () => {
@@ -221,5 +365,23 @@ describe('renting out', () => {
     expect(paid).toBeLessThanOrEqual((node.rental?.earnedCents ?? 0) + 1);
     if (node.rental?.contract)
       expect(compute.attach(rig.id, { workId: 'mine', label: 'x', gpuUtil: 1, vramGb: 80 }).ok).toBe(false);
+  });
+
+  it('honours a running contract after unlisting, and ends with it', () => {
+    const rig = homeRig();
+    calm();
+    const { medianCents } = datacenter.rentalMarket('rtx-4090');
+    expect(datacenter.listForRent(rig.id, Math.round(medianCents * 0.6), checking).ok).toBe(true);
+    const contract = (): NonNullable<OwnedNode['rental']>['contract'] | undefined =>
+      (machineById(rig.id) as OwnedNode).rental?.contract;
+    for (let i = 0; i < 500 && !contract(); i++) pass(HOUR);
+    const { endsAt } = contract() as { endsAt: number };
+    datacenter.unlist(rig.id);
+    expect(contract()).toBeTruthy();
+    pass(endsAt - clock.now() + HOUR);
+    expect(machineById(rig.id)).toMatchObject({ rental: null, load: [] });
+    pass(20 * DAY);
+    expect(machineById(rig.id)).toMatchObject({ rental: null });
+    expect(datacenter.uninstall(rig.id).ok).toBe(true);
   });
 });

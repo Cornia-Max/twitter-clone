@@ -1,17 +1,17 @@
 import { DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { clamp, rng } from '@/kernel/rng';
 import { mustSku } from '../catalog';
-import { hazardRecovered, raiseHazard, strike } from '../hazards/engine';
-import { inEpoch, isUp, machineById, metaOf, patchMachine, recoverNode, setStatus } from '../machines';
+import { raiseHazard, strike } from '../hazards/engine';
+import { inEpoch, isUp, machineById, metaOf, patchMachine } from '../machines';
 import { alert, mails } from '../mail';
 import { rateChanged } from '../market/billing';
 import { scarcity } from '../market/offers';
 import { machinePath, providerOf } from '../market/providers';
 import { regionById } from '../regions';
 import { onPlan, plan, simNow } from '../sim';
-import { core, isOwned } from '../state';
+import { core } from '../state';
 import { dispose, epochOf, halt } from './end';
-import { bootLines, startLines, writeLog } from './logs';
+import { writeLog } from './logs';
 import type { Id, Ms } from '@/contracts/common';
 
 declare module '../sim' {
@@ -215,42 +215,4 @@ onPlan('pod.outbid', ({ id, epoch }) => {
     });
   }
   rateChanged();
-});
-
-/** An outage is over: containers come back the way Docker brings them back, without the processes that ran in them. */
-onPlan('machine.recover', ({ id, epoch }, at) => {
-  const machine = machineById(id);
-  const meta = metaOf(id);
-  if (!machine || !meta || meta.epoch !== epoch) return;
-  const downMs = at - (machine.statusSince ?? at);
-  const hazardId = meta.outageHazardId;
-  const wasDegraded = machine.status === 'degraded';
-  const resume = meta.resume ?? 'running';
-  if (isOwned(machine)) {
-    if (resume === 'stopped') setStatus(id, 'stopped', 'Powered off');
-    else recoverNode(id);
-    if (hazardId) hazardRecovered(hazardId, machine, wasDegraded ? 0 : downMs);
-    return;
-  }
-  setStatus(
-    id,
-    resume,
-    resume === 'degraded' ? 'Running without a failed GPU' : resume === 'stopped' ? 'Stopped' : undefined
-  );
-  if (resume === 'running' && machine.kind === 'pod' && !wasDegraded) {
-    if (!machine.vm) writeLog(id, 'system', startLines(machine.image));
-    writeLog(id, 'container', bootLines(machine));
-    planSpotEnd(id);
-  }
-  rateChanged();
-  if (hazardId) hazardRecovered(hazardId, machine, wasDegraded ? 0 : downMs);
-  const provider = providerOf(machine);
-  if (provider && resume === 'running' && !wasDegraded)
-    alert({
-      from: provider,
-      title: `${machine.name} is back online`,
-      body: `The ${machine.vm ? 'machine' : 'container'} was restarted. Processes that ran before have to be started again.`,
-      path: machinePath(machine),
-      group: `${provider}:hazard:${hazardId ?? id}`
-    });
 });

@@ -6,13 +6,13 @@ import { vfs } from '@/kernel/vfs';
 import { restrictionOf } from '@/world/accounts';
 import { usd } from '@/world/money';
 import { sshKeys } from '../keys';
-import { mails } from '../mail';
 import { burnRate, balanceNow, onEmpty, rateChanged } from '../market/billing';
 import { reservedFree } from '../market/coverage';
 import { findOffer, refreshPrices, scarcity } from '../market/offers';
 import { POLICY, providerOf } from '../market/providers';
 import { rateIfRunning, storageHourlyCents } from '../market/rates';
 import { imageOfOs, loginOf, refreshSpheron, stoppedUsd } from '../market/spheron';
+import { volumeProblem } from '../market/vm-volumes';
 import { isImageRef, knownImageGb } from '../market/templates';
 import { watchRegions } from '../hazards/engine';
 import {
@@ -26,12 +26,15 @@ import {
   setStatus
 } from '../machines';
 import { core } from '../state';
-import { simNow, sync } from '../sim';
+import { simNow, sync, unplan } from '../sim';
 import { beginBoot, beginPull, endAt, freezeMinimum, inspectImage, pullTime } from './boot';
 import { dispose, halt } from './end';
 import { writeLog } from './logs';
 import { randomName } from './names';
+import { checkMaxPrice, followSpotPrice } from './spot-price';
+import { applyTimers, checkTimers } from './timers';
 import { planTrouble } from './trouble';
+import './recover';
 import { deleteVolume } from './volumes';
 import type { CloudProvider, Machine, MachinePort, RentOptions } from '@/contracts/compute';
 import type { Id, Ms } from '@/contracts/common';
@@ -202,6 +205,17 @@ async function rentVm(offerId: Id, opts: RentOptions): Promise<Rented> {
   const os = opts.os ?? vm.osOptions[0];
   if (!vm.osOptions.includes(os))
     return { ok: false, message: 'This operating system is not available for this offer.' };
+  if (opts.timers) {
+    const timers = checkTimers(opts.timers, vm.canStop, simNow());
+    if (!timers.ok) return { ok: false, message: timers.message as string };
+  }
+  if (vm.liveSpotPrice && opts.maxHourlyCents !== undefined) {
+    const max = checkMaxPrice(opts.maxHourlyCents, offer.hourlyCents);
+    if (!max.ok) return { ok: false, message: max.message as string };
+  }
+  const problem = opts.vmVolumeId && volumeProblem(opts.vmVolumeId, vm.operator, vm.cluster);
+  if (problem) return { ok: false, message: problem };
+  const storage = core.get().vmVolumes[opts.vmVolumeId ?? ''];
   const needed = (offer.hourlyCents * vm.minimumMinutes) / 60;
   if (balanceNow('spheron') < needed)
     return {
@@ -223,7 +237,8 @@ async function rentVm(offerId: Id, opts: RentOptions): Promise<Rented> {
       ramGb: offer.ramGb,
       diskGb: vm.storageGb,
       regionId: offer.regionId,
-      volume: `vm_${id}`,
+      volume: storage?.volume ?? `vm_${id}`,
+      networkVolumeId: storage?.id,
       image: imageOfOs(os),
       env: opts.env,
       startCommand: opts.startCommand,
@@ -242,9 +257,16 @@ async function rentVm(offerId: Id, opts: RentOptions): Promise<Rented> {
         operator: vm.operator,
         cluster: vm.cluster,
         os,
-        canStop: vm.canStop && offer.tier !== 'spot',
+        canStop: vm.canStop,
         canRestart: vm.canRestart,
-        minimumMinutes: vm.minimumMinutes
+        minimumMinutes: vm.minimumMinutes,
+        offerId: vm.offerId,
+        gpuType: vm.gpuType,
+        gpuName: vm.gpuName,
+        interconnect: vm.interconnect,
+        noStopReason: vm.noStopReason,
+        liveSpotPrice: vm.liveSpotPrice || undefined,
+        maxHourlyCents: vm.liveSpotPrice ? opts.maxHourlyCents : undefined
       }
     },
     {
@@ -258,6 +280,9 @@ async function rentVm(offerId: Id, opts: RentOptions): Promise<Rented> {
     'Deploying'
   );
   const machine = machineById(id) as Machine;
+  if (storage) core.set((s) => void (s.vmVolumes[storage.id].lastAttachedAt = at));
+  if (opts.timers) applyTimers(id, opts.timers);
+  if (vm.liveSpotPrice) followSpotPrice(id, offer.hourlyCents);
   await vfs.mkdir(machine.volume, '/workspace').catch(() => undefined);
   beginBoot(id, rng(`boot:${id}`).float(1.6, 5.5) * MINUTE);
   planTrouble(id);
@@ -283,6 +308,12 @@ export async function start(id: Id): Promise<Result> {
   if (blocked) return { ok: false, message: blocked };
   if (core.get().providers[provider].emptySince)
     return { ok: false, message: `Your account is out of credits. Add credits to start this ${noun}.` };
+  const { maxHourlyCents } = machine.vm ?? {};
+  if (maxHourlyCents && machine.hourlyCents > maxHourlyCents)
+    return {
+      ok: false,
+      message: `The live spot price is ${usd(Math.ceil(machine.hourlyCents))}/hr, above your max price of ${usd(maxHourlyCents)}/hr. Raise or remove the max price, then start it.`
+    };
   const minutes = machine.vm ? 30 : 60;
   const needed = (rateIfRunning(machine) * minutes) / 60;
   if (balanceNow(provider) < needed)
@@ -315,19 +346,24 @@ export async function start(id: Id): Promise<Result> {
   return { ok: true };
 }
 
-export function stop(id: Id, reason = 'Stopped by you'): void {
+/** Without a `reason` the player did it, which also takes back a terminate that was still waiting. */
+export function stop(id: Id, reason?: string): void {
   sync();
   const machine = machineById(id);
   if (!machine || machine.kind !== 'pod' || machine.status === 'stopped' || machine.status === 'terminated')
     return;
   if (machine.vm && (!machine.vm.canStop || machine.status === 'provisioning')) return;
-  if (machine.vm) freezeMinimum(id);
+  if (machine.vm) {
+    if (!reason) cancelTerminate(id);
+    freezeMinimum(id);
+  }
+  if (machine.vm?.timers?.stopAfter) applyTimers(id, { stopAfterHours: null });
   if (isDown(machine.status)) {
     // The host is gone: remember that it must not come back up by itself.
     core.set((s) => void (s.meta[id].resume = 'stopped'));
     return;
   }
-  halt(id, reason);
+  halt(id, reason ?? 'Stopped by you');
   rateChanged();
 }
 
@@ -351,14 +387,34 @@ export function terminate(id: Id): void {
   const rule = canTerminate(id);
   if (!rule.now) {
     if (rule.at === undefined) core.set((s) => void (s.meta[id].endWhenAllowed = true));
-    else {
-      endAt(id, rule.at);
-      mails.terminateScheduled(providerOf(machine) as CloudProvider, machine.name, rule.at);
-    }
+    else endAt(id, rule.at);
     return;
   }
   dispose(id, 'Terminated by you');
   rateChanged();
+}
+
+/** Takes back a terminate that was waiting for the minimum runtime. */
+export function cancelTerminate(id: Id): void {
+  if (!machineById(id)) return;
+  unplan(`end:${id}`);
+  patchMachine(id, (m) => void (m.terminateAt = undefined));
+  core.set((s) => void (s.meta[id].endWhenAllowed = undefined));
+}
+
+/** What a stopped virtual machine still costs per hour. */
+export function quoteStop(id: Id): { hourlyCents: number; breakdown: { label: string; cents: number }[] } {
+  const machine = machineById(id);
+  if (!machine?.vm) return { hourlyCents: 0, breakdown: [] };
+  const hourlyCents = machine.stoppedHourlyCents ?? 0;
+  const address = 0.5;
+  return {
+    hourlyCents,
+    breakdown: [
+      { label: `Root disk (${machine.diskGb.toLocaleString('en-US')} GB)`, cents: hourlyCents - address },
+      { label: 'Public IP (retained)', cents: address }
+    ]
+  };
 }
 
 /** Restarts the container in place. The container disk starts from the image again, the volume is untouched. */

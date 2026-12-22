@@ -130,9 +130,9 @@ export function openSite(
 }
 
 function nextTermEnd(from: Ms, months: number): Ms {
-  const date = new Date(from);
-  date.setMonth(date.getMonth() + months);
-  return date.getTime();
+  let end = from;
+  for (let month = 0; month < months; month++) end = nextRenewal(end, 'month', from);
+  return end;
 }
 
 onPlan('site.ready', ({ siteId }) => {
@@ -286,7 +286,7 @@ onPlan('site.bill', ({ siteId }, at) => {
     status: 'open',
     dueAt: at + 15 * DAY
   };
-  const next = nextRenewal(at, 'month');
+  const next = nextRenewal(at, 'month', site.readyAt);
   dc.set((s) => {
     s.meter[siteId] = 0;
     s.sites[siteId].nextBillAt = next;
@@ -576,15 +576,21 @@ onPlan('site.upgradeReady', ({ siteId, upgradeId }) => {
 
 /* ------------------------------------------------------ capacity -------------------------------------------------- */
 
+export interface Placed {
+  rack: number;
+  unit: number;
+  units: number;
+  watts: number;
+}
+
 /** Finds a place for a server: rack units, rack power and the site's feed all have to suffice. */
 export function findSlot(
   site: Site,
   units: number,
   watts: number,
-  reserved = 0
+  placed: Placed[] = ownedNodes(site.id)
 ): { rack: number; unit: number } | { message: string } {
-  const nodes = ownedNodes(site.id);
-  const drawn = nodes.reduce((total, n) => total + n.watts, 0) + reserved;
+  const drawn = placed.reduce((total, n) => total + n.watts, 0);
   if (drawn + watts > site.powerKw * 1000)
     return {
       message: `Not enough power: this server is rated ${(watts / 1000).toFixed(1)} kW and ${Math.max(0, site.powerKw - drawn / 1000).toFixed(1)} kW of ${site.powerKw} kW are free.`
@@ -595,7 +601,7 @@ export function findSlot(
     };
   const height = site.kind === 'home' ? 24 : 42;
   for (let rack = 1; rack <= site.racks; rack++) {
-    const here = nodes.filter((n) => n.rack === rack).sort((a, b) => a.unit - b.unit);
+    const here = placed.filter((n) => n.rack === rack).sort((a, b) => a.unit - b.unit);
     if (here.reduce((total, n) => total + n.watts, 0) + watts > site.rackKw * 1000) continue;
     let unit = 1;
     for (const n of here) {

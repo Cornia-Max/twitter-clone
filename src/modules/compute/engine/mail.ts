@@ -9,6 +9,7 @@ import type {
   Hazard,
   HardwareOrder,
   HardwareQuote,
+  Machine,
   Payment,
   SiteBill
 } from '@/contracts/compute';
@@ -203,10 +204,70 @@ export const mails = {
       `Because your account has been without credits for seven days, we terminated ${names(deleted)}. The data on them has been deleted.`
     ]);
   },
-  terminateScheduled(provider: CloudProvider, name: string, at: Ms): void {
-    send(SENDERS[provider], `${name} will be terminated at ${when(at)}`, [
-      `You asked us to terminate ${name}. Its minimum runtime is met at ${when(at)}; it is terminated then.`
+  vmVolumesKept(volumes: string[], deletedAt: Ms): void {
+    send(
+      SPHERON,
+      `Your volumes will be deleted ${when(deletedAt)}`,
+      [
+        `Your balance is at or below $0. We keep ${names(volumes)} until ${when(deletedAt)} and keep billing storage in the meantime.`,
+        'Add credits before then to keep them. Deleted data cannot be recovered.',
+        { button: 'Add credits', url: billingUrl('spheron') }
+      ],
+      { important: true }
+    );
+  },
+  vmVolumesDeleted(volumes: string[]): void {
+    send(SPHERON, 'Your volumes were deleted', [
+      `Your balance stayed at or below $0 for a day, so we deleted ${names(volumes)}. The data cannot be recovered.`
     ]);
+  },
+  timerWarning(machine: Machine, action: 'stop' | 'terminate', at: Ms): void {
+    const verb = action === 'stop' ? 'stop' : 'be terminated';
+    send(
+      SPHERON,
+      `${machine.name} will ${verb} in 10 minutes`,
+      [
+        `A timer you set on ${machine.name} acts at ${when(at)}.`,
+        action === 'stop'
+          ? 'The GPU is released and billing drops to the stopped rate. The disk is kept.'
+          : 'The instance and its disk are deleted and billing stops. This cannot be undone.',
+        { button: 'Change the timer', url: `https://app.spheron.ai/instances/${machine.id}` }
+      ],
+      { important: true }
+    );
+    notify({
+      appId: 'spheron',
+      title: `${machine.name} will ${verb} in 10 minutes`,
+      body: 'A timer you set is about to act. Open the instance to change it.',
+      path: `/instances/${machine.id}`,
+      group: 'spheron:timers',
+      at: simNow()
+    });
+  },
+  priceStop(machine: Machine, priceCents: number, maxCents: number): void {
+    send(
+      SPHERON,
+      `${machine.name} was stopped: the spot price rose above your max price`,
+      [
+        `The live spot price for ${machine.name} went above the max price you set, so we stopped it. Its disk, data and IP address are kept.`,
+        [
+          ['Your max price', `${usd(Math.round(maxCents))}/hr`],
+          ['Spot price', `${usd(Math.round(priceCents))}/hr`],
+          ['Cost while stopped', `$${((machine.stoppedHourlyCents ?? 0) / 100).toFixed(4)}/hr`]
+        ],
+        'Start it again when the price is back within your max, or raise or remove the max price.',
+        { button: 'Open the instance', url: `https://app.spheron.ai/instances/${machine.id}` }
+      ],
+      { important: true }
+    );
+    notify({
+      appId: 'spheron',
+      title: `${machine.name} was stopped`,
+      body: `The spot price rose to ${usd(Math.round(priceCents))}/hr, above your max price of ${usd(Math.round(maxCents))}/hr.`,
+      path: `/instances/${machine.id}`,
+      group: 'spheron:timers',
+      at: simNow()
+    });
   },
   reservation(provider: CloudProvider, subject: string, blocks: Block[], important = false): void {
     send(SENDERS[provider], subject, blocks, { important });

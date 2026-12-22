@@ -4,7 +4,7 @@ import { mirror } from '@/mirror';
 import { inEpoch, machineById, metaOf, patchMachine, setStatus } from '../machines';
 import { rateChanged } from '../market/billing';
 import { isCached, knownImageGb } from '../market/templates';
-import { onPlan, plan, simNow } from '../sim';
+import { onPlan, plan, simNow, unplan } from '../sim';
 import { core } from '../state';
 import { dispose, epochOf } from './end';
 import { bootLines, missingLines, pulledLines, pullLines, startLines, writeLog } from './logs';
@@ -97,6 +97,9 @@ onPlan('pod.running', ({ id, epoch }) => {
   planSpotEnd(id);
 });
 
+const running = new Set<(id: Id, at: Ms) => void>();
+export const onVmRunning = (hook: (id: Id, at: Ms) => void): void => void running.add(hook);
+
 /* -------------------------------------------------- virtual machines ---------------------------------------------- */
 
 /** Creating a virtual machine takes minutes, starting or rebooting one a little less. Nothing is billed before it runs. */
@@ -114,6 +117,7 @@ onPlan('vm.running', ({ id, epoch }, at) => {
   }
   writeLog(id, 'container', bootLines(machineById(id) as Machine));
   planSpotEnd(id);
+  for (const hook of running) hook(id, at);
   rateChanged();
 });
 
@@ -127,10 +131,13 @@ onPlan('vm.end', ({ id }) => {
   rateChanged();
 });
 
-/** The part of the minimum runtime still owed only counts down while the machine runs. */
+/** The part of the minimum runtime still owed only counts down while the machine runs; so a terminate waits with it. */
 export function freezeMinimum(id: Id): void {
   const machine = machineById(id);
-  const left = (machine?.earliestTerminateAt ?? 0) - simNow();
+  if (!machine) return;
+  const left = (machine.earliestTerminateAt ?? 0) - simNow();
+  if (machine.terminateAt) core.set((s) => void (s.meta[id].endWhenAllowed = true));
+  unplan(`end:${id}`);
   patchMachine(id, (m) => {
     m.earliestTerminateAt = undefined;
     m.terminateAt = undefined;

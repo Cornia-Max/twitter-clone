@@ -104,10 +104,10 @@ export function interrupt(
   // Worst case wins: an outage only grows, and a slowdown never hides one.
   if (isDown(machine.status) && (outage.status === 'degraded' || (meta.recoverAt ?? 0) >= outage.until))
     return;
-  const wasUp = isUp(machine.status) || machine.status === 'starting' || machine.status === 'provisioning';
-  const resume =
-    meta.resume ?? (machine.deadGpus?.length && wasUp ? 'degraded' : wasUp ? 'running' : 'stopped');
-  if (machine.status === 'stopped' && outage.status === 'degraded') return;
+  const coming = machine.status === 'starting' || machine.status === 'provisioning';
+  const fallback = !isUp(machine.status) ? 'stopped' : machine.deadGpus?.length ? 'degraded' : 'running';
+  const resume = meta.resume ?? (coming ? 'starting' : fallback);
+  if ((coming || machine.status === 'stopped') && outage.status === 'degraded') return;
   setStatus(id, outage.status, outage.reason, {
     resume,
     recoverAt: outage.until,

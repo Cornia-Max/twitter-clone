@@ -4,11 +4,11 @@ import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { bus } from '@/kernel/bus';
 import { money } from '@/world/money';
 import { cloud, compute } from '..';
-import { machineById } from '../machines';
+import { interrupt, machineById } from '../machines';
 import { advance } from '../sim';
-import { history } from '../state';
+import { core, history } from '../state';
 import { calm, freshWorld, rentPod } from '../testing';
-import { balanceNow, runsOutAt } from './billing';
+import { balanceNow, chargeCredits, grantCredit, runsOutAt } from './billing';
 import { POLICY } from './providers';
 import { rateOf } from './rates';
 import type { Machine } from '@/contracts/compute';
@@ -93,6 +93,69 @@ describe('per-second billing', () => {
   });
 });
 
+const emptySince = (): number | undefined => core.get().providers.runpod.emptySince;
+
+describe('credits that were not bought', () => {
+  it('end the empty state like a payment does', async () => {
+    const old = await rentPod(checking, 10_00);
+    calm();
+    clock.advance((runsOutAt('runpod') as number) - clock.now() + HOUR);
+    advance();
+    expect(machineById(old.id)?.status).toBe('stopped');
+    expect(emptySince()).toBeDefined();
+    grantCredit('runpod', 20_00, 'Goodwill');
+    expect(emptySince()).toBeUndefined();
+    const started = await compute.start(old.id);
+    expect(started.ok || /not enough free GPUs/.test(started.message ?? '')).toBe(true);
+    clock.advance(POLICY.runpod.grace + DAY);
+    advance();
+    expect(balanceNow('runpod')).toBeGreaterThan(-5_00);
+  });
+
+  it('do not end it while the account is still in debt', async () => {
+    await rentPod(checking, 10_00, 'rtx-4090', 2000);
+    calm();
+    clock.advance((runsOutAt('runpod') as number) - clock.now() + 5 * DAY);
+    advance();
+    grantCredit('runpod', 1_00, 'Goodwill');
+    expect(emptySince()).toBeDefined();
+  });
+});
+
+describe('a fixed fee', () => {
+  it('that the credits do not cover is charged whole and leaves them as they were', async () => {
+    const pod = await rentPod(checking, 100_00);
+    calm();
+    const before = balanceNow('runpod');
+    expect(chargeCredits('runpod', 3_000_00).ok).toBe(true);
+    expect(balanceNow('runpod')).toBeCloseTo(before, 4);
+    expect(money.get().accounts[checking].balanceCents).toBe(100_000_000 - 3_100_00);
+    clock.advance(HOUR);
+    advance();
+    expect(machineById(pod.id)?.status).toBe('running');
+  });
+
+  it('comes out of the credits when they cover it', async () => {
+    await rentPod(checking, 100_00);
+    calm();
+    expect(chargeCredits('runpod', 40_00).ok).toBe(true);
+    expect(balanceNow('runpod')).toBeCloseTo(60_00, 4);
+    expect(money.get().accounts[checking].balanceCents).toBe(100_000_000 - 100_00);
+  });
+
+  it('does not end an empty spell, because nothing is left of the payment', async () => {
+    await rentPod(checking, 10_00);
+    calm();
+    clock.advance((runsOutAt('runpod') as number) - clock.now() + DAY);
+    advance();
+    const since = emptySince();
+    expect(chargeCredits('runpod', 500_00).ok).toBe(true);
+    clock.advance(HOUR);
+    advance();
+    expect(emptySince()).toBe(since);
+  });
+});
+
 describe('auto-pay', () => {
   it('tops up when the balance crosses the threshold during an absence', async () => {
     const pod = await rentPod(checking, 10_00);
@@ -137,5 +200,19 @@ describe('lifecycle', () => {
     expect(compute.logs(pod.id, 'system').some((l) => l.text.includes('pytorch'))).toBe(true);
     expect(pod.ports?.find((p) => p.port === 8888)?.url).toBe(`https://${pod.id}-8888.proxy.runpod.net`);
     expect(history.get().status[pod.id].map((c) => c.status)).toEqual(seen);
+  });
+
+  it('does not bring up a pod whose image does not exist, not even by way of an outage', async () => {
+    const pod = await rentPod(checking, 50_00);
+    calm();
+    core.set((s) => {
+      s.meta[pod.id].imageMissing = true;
+      s.plans = s.plans.filter((p) => p.id !== `pod:${pod.id}`);
+    });
+    interrupt(pod.id, { status: 'offline', reason: 'Host unreachable', until: clock.now() + HOUR });
+    clock.advance(HOUR + 2 * MINUTE);
+    advance();
+    expect(machineById(pod.id)?.status).toBe('provisioning');
+    expect(compute.logs(pod.id, 'system').some((l) => /manifest|not found/i.test(l.text))).toBe(true);
   });
 });

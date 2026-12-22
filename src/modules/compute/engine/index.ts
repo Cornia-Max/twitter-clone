@@ -41,7 +41,28 @@ import { listOffers } from './market/offers';
 import { storageHourlyCents } from './market/rates';
 import { OFFICIAL_TEMPLATES } from './market/templates';
 import { liveMachines, machineById, ownedNodes } from './machines';
-import { canTerminate, editPod, rent, restart, start, stop, terminate, watchSuspensions } from './pods/pods';
+import { spheronMarket } from './market/spheron';
+import {
+  createVmVolume,
+  removeVmVolume,
+  resizeVmVolume,
+  vmVolumeRegions,
+  vmVolumes
+} from './market/vm-volumes';
+import {
+  cancelTerminate,
+  canTerminate,
+  editPod,
+  quoteStop,
+  rent,
+  restart,
+  start,
+  stop,
+  terminate,
+  watchSuspensions
+} from './pods/pods';
+import { setMaxPrice } from './pods/spot-price';
+import { setTimers } from './pods/timers';
 import { closeNotebook, forgetTerminated, openNotebook } from './pods/notebooks';
 import { createVolume, removeVolume } from './pods/volumes';
 import { acceptsKey, addSshKey, removeSshKey, setAuthorizedKeys, sshKeys } from './keys';
@@ -199,6 +220,16 @@ export const cloud: CloudService = {
   acceptsKey,
   setAuthorizedKeys,
   canTerminate,
+  cancelTerminate,
+  quoteStop,
+  setTimers,
+  setMaxPrice,
+  vmVolumes,
+  vmVolumeRegions,
+  createVmVolume,
+  resizeVmVolume,
+  removeVmVolume,
+  spheronMarket,
   reservations: () => Object.values(core.get().reservations),
   support: supportOf,
   storageHourlyCents

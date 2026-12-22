@@ -15,10 +15,17 @@ export function halt(id: Id, reason: string): void {
   setStatus(id, 'stopped', reason);
 }
 
+/** Everything that may still be planned for a machine. */
+const PLANS: ((id: Id) => string)[] = [
+  ...['pod', 'spot', 'recover', 'fail', 'maint', 'end', 'price'].map((kind) => (id: Id) => `${kind}:${id}`),
+  ...['timer', 'timerWarn'].flatMap((kind) =>
+    ['stopAfter', 'terminateAt'].map((which) => (id: Id) => `${kind}:${id}:${which}`)
+  )
+];
+
 export function dispose(id: Id, reason: string): void {
   const machine = machineById(id) as Machine;
-  for (const key of [`pod:${id}`, `spot:${id}`, `recover:${id}`, `fail:${id}`, `maint:${id}`, `end:${id}`])
-    unplan(key);
+  for (const key of PLANS) unplan(key(id));
   setStatus(id, 'terminated', reason);
   if (!machine.networkVolumeId) void vfs.removeVolume(machine.volume).catch(() => undefined);
 }

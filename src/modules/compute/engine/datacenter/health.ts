@@ -7,7 +7,7 @@ import { core, dc } from '../state';
 import { onPlan, plan, simNow, sync } from '../sim';
 import { crewsFor } from './crews';
 import { COMPONENTS, PARTS } from './hardware';
-import { siteById } from './sites';
+import { siteById, UNPAID } from './sites';
 import { newGpuCents, takeStock } from './supply';
 import { work, patchWork, nodeById, cancelWork, payFor, openWork } from './work-orders';
 import type { Component, Crew, OwnedNode, WorkOrder } from '@/contracts/compute';
@@ -67,7 +67,11 @@ onPlan('power.back', ({ id, epoch }) => {
 /** Puts a node into the state its open defects allow. */
 export function settleHealth(id: Id): void {
   const node = nodeById(id);
-  if (!node || siteById(node.datacenterId)?.status === 'suspended') return;
+  if (!node) return;
+  if (siteById(node.datacenterId)?.status === 'suspended') {
+    if (node.statusReason !== UNPAID) setStatus(id, 'offline', UNPAID, { resume: 'running' });
+    return;
+  }
   const defects = openWork(id);
   const blocking = defects.find((w) => blocksPower(w, node));
   if (blocking) return setStatus(id, 'offline', blocking.title, { resume: 'running' });

@@ -96,9 +96,13 @@ export function listForRent(
 /** A running contract is honoured to its end. */
 export function unlist(machineId: Id): void {
   sync();
-  unplan(`rent:${machineId}`);
+  const node = machineById(machineId);
+  if (!isOwned(node) || !node.rental) return;
+  const rented = !!node.rental.contract;
+  // While somebody rents it, the plan of that name is the end of their contract.
+  if (!rented) unplan(`rent:${machineId}`);
   patchNode(machineId, (n) => {
-    if (n.rental?.contract) n.rental.unlisting = true;
+    if (rented && n.rental) n.rental.unlisting = true;
     else n.rental = null;
   });
 }

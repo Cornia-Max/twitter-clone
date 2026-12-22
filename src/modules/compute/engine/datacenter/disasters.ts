@@ -129,7 +129,7 @@ handleSiteStrike((hazard, siteId, machineIds, impact) => {
         'insurance.pay',
         { siteId, amountCents: payout },
         at + (12 + (hash(hazard.id) % 14)) * DAY,
-        `claim:${hazard.id}`
+        `claim:${hazard.id}:${siteId}`
       );
       mails.site('Commercial Property Insurance', `Claim opened: ${site.name}`, [
         `We received a report of damage at ${site.name}. An adjuster will visit the site.`,
