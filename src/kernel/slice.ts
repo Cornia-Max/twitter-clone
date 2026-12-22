@@ -149,6 +149,10 @@ export const slices = {
   importAll(data: Record<string, unknown>): void {
     for (const [name, value] of Object.entries(data)) registry.get(name)?.load(value);
   },
+  /** Another tab runs the world now: nothing in this one may write any more. */
+  release(): void {
+    writesEnabled = false;
+  },
   /** Wipes persisted state. Reload the page afterwards. */
   async eraseAll(): Promise<void> {
     writesEnabled = false;

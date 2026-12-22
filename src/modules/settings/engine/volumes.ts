@@ -1,17 +1,6 @@
-import { createStore, keys } from 'idb-keyval';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import type { VStat } from '@/kernel/vfs';
-import type { UseStore } from 'idb-keyval';
-
-let db: UseStore | undefined;
-
-/** Names of every disk in the world. The filesystem keeps one index entry per volume, under 'i:<volume>'. */
-export async function volumeNames(): Promise<string[]> {
-  await vfs.flush();
-  const all = await keys<string>((db ??= createStore('mirrorworld-fs', 'files')));
-  return all.filter((key) => key.startsWith('i:')).map((key) => key.slice(2));
-}
 
 export type VolumeKind = 'phone' | 'drive' | 'machine' | 'site' | 'deployment' | 'hub' | 'github' | 'other';
 
@@ -91,7 +80,7 @@ export async function describeVolume(id: string): Promise<VolumeInfo> {
 
 /** Every disk with something on it, largest first. */
 export async function listVolumes(): Promise<VolumeInfo[]> {
-  const all = await Promise.all((await volumeNames()).map(describeVolume));
+  const all = await Promise.all((await vfs.volumes()).map(describeVolume));
   return all.filter((v) => v.files > 0).sort((a, b) => b.bytes - a.bytes);
 }
 

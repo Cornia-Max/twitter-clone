@@ -3,7 +3,6 @@ import { slices } from '@/kernel/slice';
 import { vfs } from '@/kernel/vfs';
 import { stopWorld } from '@/kernel/world';
 import { extensionOf } from '@/ui/mime';
-import { volumeNames } from './volumes';
 
 /*
  * A world as a zip:
@@ -37,7 +36,7 @@ export async function exportWorld(player: string | null, onProgress?: Progress):
   const state = slices.exportAll();
   const folders: Record<string, string[]> = {};
   const files: { volume: string; path: string }[] = [];
-  for (const volume of await volumeNames()) {
+  for (const volume of await vfs.volumes()) {
     const tree = await vfs.tree(volume);
     folders[volume] = tree.filter((entry) => entry.type === 'dir').map((entry) => entry.path);
     files.push(...tree.filter((entry) => entry.type === 'file').map(({ path }) => ({ volume, path })));
@@ -135,9 +134,8 @@ export async function readBackup(file: Blob): Promise<Backup> {
 
 /** Replaces this world with the one in the backup. Reload the page afterwards; the Claude key stays. */
 export async function restoreWorld(backup: Backup, onProgress?: Progress): Promise<void> {
-  // Stopping writes what is pending without waiting; nothing old may land after the files are replaced.
-  await vfs.flush();
-  stopWorld();
+  // Nothing old may land after the files are replaced.
+  await stopWorld();
   // State this backup knows nothing about starts over instead of leaking in from the old world.
   const blank = Object.fromEntries(Object.keys(slices.exportAll()).map((name) => [name, {}]));
   slices.importAll({ ...blank, ...backup.state });

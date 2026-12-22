@@ -32,9 +32,62 @@ let loop: ReturnType<typeof setInterval> | undefined;
 let settling = false;
 const lastRun = new Map<string, Ms>();
 
+/** How the tabs talk about who runs the world. */
+const LINE = 'mirrorworld';
+const HANDOVER_MS = 3000;
+let line: BroadcastChannel | undefined;
+
+/** Asks the running tab to save and stop first. A frozen one never answers, so this does not wait for ever. */
+function askForHandover(): Promise<void> {
+  if (typeof BroadcastChannel === 'undefined') return Promise.resolve();
+  return new Promise((resolve) => {
+    const call = new BroadcastChannel(LINE);
+    const done = (): void => {
+      clearTimeout(timer);
+      call.close();
+      resolve();
+    };
+    const timer = setTimeout(done, HANDOVER_MS);
+    call.onmessage = ({ data }) => {
+      if (data === 'handed over') done();
+    };
+    call.postMessage('hand over');
+  });
+}
+
+/** Stops for good: this copy of the world is outdated from here on and must never be written again. */
+async function giveAway({ save }: { save: boolean }): Promise<void> {
+  const release = (): void => {
+    slices.release();
+    vfs.release();
+  };
+  if (!save) release();
+  const saved = stopWorld();
+  runtimeState.set((s) => void (s.phase = 'elsewhere'));
+  await saved;
+  release();
+}
+
+function listenForHandover(): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  line = new BroadcastChannel(LINE);
+  line.onmessage = async ({ data }) => {
+    if (data !== 'hand over') return;
+    const caller = line;
+    line = undefined;
+    await giveAway({ save: true });
+    caller?.postMessage('handed over');
+    caller?.close();
+  };
+}
+
 /** Exactly one browser tab may run the world: two engines would double every bill and every Claude call. */
 async function takeLeadership(steal: boolean): Promise<boolean> {
   if (typeof navigator === 'undefined' || !('locks' in navigator)) return true;
+  if (steal) {
+    const { held = [] } = await navigator.locks.query();
+    if (held.some(({ name }) => name === 'mirrorworld')) await askForHandover();
+  }
   return new Promise((resolve) => {
     void navigator.locks
       .request('mirrorworld', steal ? { steal: true } : { ifAvailable: true }, (lock) => {
@@ -42,9 +95,8 @@ async function takeLeadership(steal: boolean): Promise<boolean> {
         return lock ? new Promise<void>(() => undefined) : undefined;
       })
       .catch(() => {
-        // Another tab stole the lock: stop here so the two never run together.
-        stopWorld();
-        runtimeState.set((s) => void (s.phase = 'elsewhere'));
+        // Taken without an answer from here, so this tab was frozen: the other one has been living on since.
+        if (runtimeState.get().phase !== 'elsewhere') void giveAway({ save: false });
       });
   });
 }
@@ -92,12 +144,9 @@ function beat(): void {
     }
 }
 
-const flush = (): void => {
-  void slices.flushAll();
-  void vfs.flush();
-};
+const flush = async (): Promise<void> => void (await Promise.all([slices.flushAll(), vfs.flush()]));
 const onVisibility = (): void => {
-  if (document.visibilityState === 'hidden') flush();
+  if (document.visibilityState === 'hidden') void flush();
   else beat();
 };
 
@@ -132,17 +181,21 @@ export async function bootWorld(defs: ModuleDef[], { steal = false } = {}): Prom
   loop = setInterval(beat, SECOND);
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('pagehide', flush);
+  listenForHandover();
 }
 
-export function stopWorld(): void {
+/** Resolves once everything is saved. */
+export function stopWorld(): Promise<void> {
+  line?.close();
+  line = undefined;
   clearInterval(loop);
   loop = undefined;
   for (const stop of stops) stop();
   stops = [];
   document.removeEventListener('visibilitychange', onVisibility);
   window.removeEventListener('pagehide', flush);
-  flush();
   runtimeState.set((s) => void (s.phase = 'cold'));
+  return flush();
 }
 
 /** Tests: jump forward and let everything due happen. */

@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react';
-import { createStore, clear as idbClear, del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval';
+import {
+  createStore,
+  clear as idbClear,
+  del as idbDel,
+  get as idbGet,
+  keys as idbKeys,
+  set as idbSet
+} from 'idb-keyval';
 import { clock } from './clock';
 import type { UseStore } from 'idb-keyval';
 import type { Ms, Unsubscribe } from '@/contracts/common';
@@ -26,6 +33,13 @@ const watchers = new Map<string, Set<(paths: string[]) => void>>();
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const pendingIndexWrites = new Map<string, ReturnType<typeof setTimeout>>();
+let released = false;
+
+/** Every change goes through here: a tab that gave the world away must not touch the disks of the one running it. */
+const writable = (): UseStore => {
+  if (released) throw new Error('EROFS: read-only file system, the world runs in another tab');
+  return store();
+};
 
 const contentKey = (volume: string, path: string): string => `f:${volume}:${path}`;
 const indexKey = (volume: string): string => `i:${volume}`;
@@ -56,7 +70,7 @@ function index(volume: string): Promise<Index> {
 async function saveIndex(volume: string): Promise<void> {
   clearTimeout(pendingIndexWrites.get(volume));
   pendingIndexWrites.delete(volume);
-  await idbSet(indexKey(volume), [...(await index(volume))], store());
+  if (!released) await idbSet(indexKey(volume), [...(await index(volume))], store());
 }
 
 function touched(volume: string, paths: string[]): void {
@@ -102,7 +116,7 @@ export const vfs = {
     const full = normalizePath(path);
     const map = await index(volume);
     if (map.get(full)?.t === 'd') throw new Error(`EISDIR: illegal operation on a directory, open '${full}'`);
-    await idbSet(contentKey(volume, full), data, store());
+    await idbSet(contentKey(volume, full), data, writable());
     ensureDirs(map, full);
     map.set(full, {
       t: 'f',
@@ -176,7 +190,7 @@ export const vfs = {
     if (!map.has(full)) throw enoent(full);
     const doomed = [...map.keys()].filter((p) => p !== '/' && inside(full, p));
     for (const p of doomed) {
-      if (map.get(p)?.t === 'f') await idbDel(contentKey(volume, p), store());
+      if (map.get(p)?.t === 'f') await idbDel(contentKey(volume, p), writable());
       map.delete(p);
     }
     touched(volume, doomed);
@@ -212,11 +226,16 @@ export const vfs = {
   },
   async removeVolume(volume: string): Promise<void> {
     const map = await index(volume);
-    for (const [path, meta] of map) if (meta.t === 'f') await idbDel(contentKey(volume, path), store());
+    for (const [path, meta] of map) if (meta.t === 'f') await idbDel(contentKey(volume, path), writable());
     clearTimeout(pendingIndexWrites.get(volume));
     pendingIndexWrites.delete(volume);
-    await idbDel(indexKey(volume), store());
+    await idbDel(indexKey(volume), writable());
     indexes.delete(volume);
+  },
+  /** Names of every disk in the world. */
+  async volumes(): Promise<string[]> {
+    const stored = (await idbKeys<string>(store())).filter((key) => key.startsWith('i:'));
+    return [...new Set([...stored.map((key) => key.slice(2)), ...pendingIndexWrites.keys()])].sort();
   },
   watch(volume: string, listener: (paths: string[]) => void): Unsubscribe {
     const set = watchers.get(volume) ?? new Set();
@@ -225,6 +244,10 @@ export const vfs = {
     return () => void set.delete(listener);
   },
   flush: async (): Promise<void> => void (await Promise.all([...pendingIndexWrites.keys()].map(saveIndex))),
+  /** Another tab runs the world now: nothing in this one may write any more. */
+  release(): void {
+    released = true;
+  },
   eraseAll: async (): Promise<void> => {
     for (const timer of pendingIndexWrites.values()) clearTimeout(timer);
     pendingIndexWrites.clear();
