@@ -1,4 +1,6 @@
+import type { Ability } from './actors';
 import type { Cents, Id, Ms } from './common';
+import type { PaySource } from './money';
 
 export interface GpuSku {
   id: string;
@@ -23,11 +25,13 @@ export interface Region {
   lon: number;
   /** USD per kWh, industrial. */
   powerPrice: number;
+  /** What exists there: a provider's data centre id space, colocation/building land, or the player's own address. */
+  kind?: 'runpod' | 'hyperscale' | 'partner' | 'metro' | 'home';
 }
 
 export interface CloudOffer {
   id: Id;
-  provider: 'runpod' | 'vast' | 'lambda' | 'coreweave';
+  provider: CloudProvider | 'lambda' | 'coreweave';
   skuId: string;
   gpuCount: number;
   regionId: string;
@@ -40,8 +44,33 @@ export interface CloudOffer {
   reliability: number;
   /** True when price/stock came from the provider's live public API. */
   live: boolean;
+  /** Real price date when `live` is false. */
+  priceAsOf?: Ms;
+  /** What the console prints next to the price. */
+  stock?: 'High' | 'Medium' | 'Low' | 'None';
+  /** Largest GPU count one host of this kind takes. */
+  maxGpuCount?: number;
+  /** Community hosts: a stable host number and how long it stays listed. */
+  host?: { id: string; verified: boolean; inetDownMbps: number; inetUpMbps: number; listedUntil: Ms };
+  /** Spheron resells machines of several operators; what its deploy page shows about this one. */
+  vm?: {
+    /** Provider key as in Spheron's API: 'spheron-ai', 'data-crunch', 'massed-compute', … */
+    operator: string;
+    operatorName: string;
+    /** The operator's own name for the place: 'CANADA-1', 'Finland 3'. */
+    cluster: string;
+    storageGb: number;
+    osOptions: string[];
+    canStop: boolean;
+    canRestart: boolean;
+    minimumMinutes: number;
+  };
 }
 
+/**
+ * provisioning  container/image on its way, or a server being racked
+ * maintenance   planned window, down. offline: down without a plan. degraded: runs, slower or with a dead GPU
+ */
 export type MachineStatus =
   'provisioning' | 'starting' | 'running' | 'stopped' | 'maintenance' | 'degraded' | 'offline' | 'terminated';
 
@@ -67,8 +96,109 @@ export interface Machine {
   createdAt: Ms;
   startedAt?: Ms;
   ssh: { user: string; host: string; port: number };
-  /** Work currently placed on it (training jobs, endpoints). */
+  /** Work currently placed on it (training jobs, endpoints). `gpuUtil` is 0..1, `vramGb` the total over all GPUs. */
   load: { workId: Id; label: string; gpuUtil: number; vramGb: number }[];
+  /** When it entered `status`. After an absence this lies in the past: stamp consequences with it, not with now. */
+  statusSince?: Ms;
+  tier?: CloudOffer['tier'] | 'owned';
+  ports?: MachinePort[];
+  /** The other half of storage: container disk is wiped on stop, `diskGb` (the volume) is kept. */
+  containerDiskGb?: number;
+  networkVolumeId?: Id;
+  templateId?: string;
+  env?: Record<string, string>;
+  startCommand?: string;
+  offerId?: Id;
+  /** GPUs that fell off the bus and wait for a replacement (indexes). */
+  deadGpus?: number[];
+  /** What it costs per hour while stopped (volume storage). */
+  stoppedHourlyCents?: Cents;
+  /** Public keys it accepts, one OpenSSH line each. Anyone else gets `Permission denied (publickey).` */
+  authorizedKeys?: string[];
+  /** A virtual machine or bare metal: the whole disk survives stop, start and restart. Containers lose all but the volume. */
+  vm?: {
+    operator: string;
+    cluster: string;
+    os: string;
+    canStop: boolean;
+    canRestart: boolean;
+    minimumMinutes: number;
+  };
+  /** Minimum runtime: ending it earlier is refused or waits until then. */
+  earliestTerminateAt?: Ms;
+  /** Will be terminated then because the player asked for it before the minimum was met. */
+  terminateAt?: Ms;
+  /** Announced work on the host. */
+  maintenance?: { startsAt: Ms; endsAt: Ms; note: string };
+}
+
+export interface MachinePort {
+  port: number;
+  protocol: 'http' | 'tcp';
+  /** http: 'https://<id>-<port>.proxy.runpod.net'. tcp: '<ip>:<external port>'. */
+  url: string;
+  label?: string;
+}
+
+/** One instant of a machine, always a pure function of time and attached work. */
+export interface Telemetry {
+  at: Ms;
+  up: boolean;
+  gpus: {
+    index: number;
+    utilization: number;
+    memoryUsedMiB: number;
+    memoryTotalMiB: number;
+    temperatureC: number;
+    powerWatts: number;
+    powerLimitWatts: number;
+    fanPercent?: number;
+    dead?: boolean;
+  }[];
+  cpuPercent: number;
+  ramUsedGb: number;
+  ramTotalGb: number;
+  containerDiskPercent: number;
+  volumePercent: number;
+  diskReadMBs: number;
+  diskWriteMBs: number;
+  netInMbps: number;
+  netOutMbps: number;
+}
+
+export type TelemetryMetric =
+  'gpu' | 'vram' | 'temperature' | 'power' | 'cpu' | 'ram' | 'disk' | 'netIn' | 'netOut';
+
+export interface MachineLogLine {
+  at: Ms;
+  /** RunPod's two tabs. */
+  stream: 'container' | 'system';
+  text: string;
+}
+
+export interface StatusChange {
+  machineId: Id;
+  at: Ms;
+  status: MachineStatus;
+  reason?: string;
+}
+
+export interface RentOptions {
+  name: string;
+  image: string;
+  /** Volume disk, mounted at /workspace, kept when the pod stops. */
+  diskGb: number;
+  containerDiskGb?: number;
+  templateId?: string;
+  networkVolumeId?: Id;
+  env?: Record<string, string>;
+  /** '8888/http,22/tcp' */
+  ports?: string;
+  startCommand?: string;
+  /** Ids from `cloud.sshKeys(provider)`. Default: every key saved with that provider. Spheron refuses to deploy without one. */
+  sshKeyIds?: Id[];
+  /** Spheron: one of the offer's `vm.osOptions`. */
+  os?: string;
 }
 
 export interface ComputeService {
@@ -77,11 +207,20 @@ export interface ComputeService {
   regions(): Region[];
   machines(): Machine[];
   machine(id: Id): Machine | undefined;
-  offers(filter?: { skuId?: string; provider?: string; minVramGb?: number }): Promise<CloudOffer[]>;
+  /** Best region per card, tier and count, cheapest first. `regionId`/`allRegions` list each data centre separately. */
+  offers(filter?: {
+    skuId?: string;
+    provider?: string;
+    minVramGb?: number;
+    tier?: CloudOffer['tier'];
+    gpuCount?: number;
+    regionId?: string;
+    allRegions?: boolean;
+  }): Promise<CloudOffer[]>;
   /** Rents an offer. Fails when credits/funds are insufficient or the offer is gone. */
   rent(
     offerId: Id,
-    opts: { name: string; image: string; diskGb: number }
+    opts: RentOptions
   ): Promise<{ ok: true; machine: Machine } | { ok: false; message: string }>;
   start(id: Id): Promise<{ ok: boolean; message?: string }>;
   stop(id: Id): void;
@@ -102,6 +241,33 @@ export interface ComputeService {
   };
   /** Text in the exact layout of `nvidia-smi` for this machine, right now. */
   nvidiaSmi(machineId: Id): string;
+  /** A hosted notebook VM (Colab, Kaggle). The host bills it itself; it counts as a machine for everything else. */
+  openNotebook(opts: {
+    name: string;
+    provider: string;
+    skuId: string;
+    volume: string;
+    ramGb: number;
+    vcpus: number;
+    diskGb: number;
+    /** The host reclaims it by then at the latest. */
+    maxHours?: number;
+  }): Machine;
+  closeNotebook(machineId: Id, reason?: string): void;
+  telemetry(machineId: Id, at?: Ms): Telemetry | undefined;
+  series(
+    machineId: Id,
+    metric: TelemetryMetric,
+    range: { from: Ms; to: Ms; points: number }
+  ): { x: Ms; y: number }[];
+  /** Oldest first. */
+  logs(machineId: Id, stream?: MachineLogLine['stream'], limit?: number): MachineLogLine[];
+  /** What a process on the machine prints to the container log. */
+  log(machineId: Id, text: string, at?: Ms): void;
+  statusHistory(machineId: Id): StatusChange[];
+  /** Milliseconds within the range in which the machine was up (running or degraded). */
+  uptimeMs(machineId: Id, from: Ms, to: Ms): Ms;
+  hazards(filter?: { regionId?: string; machineId?: Id; active?: boolean }): Hazard[];
 }
 
 /** Real or simulated trouble touching a region. Backed by live NOAA/NWS/USGS data where it exists. */
@@ -129,4 +295,472 @@ export interface Hazard {
   endsAt?: Ms;
   source: 'live' | 'simulated';
   sourceUrl?: string;
+  datacenterId?: Id;
+  /** Provider status page entries, oldest first. */
+  updates?: {
+    at: Ms;
+    status: 'announced' | 'investigating' | 'identified' | 'monitoring' | 'resolved';
+    text: string;
+  }[];
+}
+
+/* ------------------------------------------------ renting: account ----------------------------------------------- */
+
+export type CloudProvider = 'runpod' | 'vast' | 'spheron';
+
+/** A public key saved in the settings of a provider. */
+export interface SshKey {
+  id: Id;
+  provider: CloudProvider;
+  name: string;
+  /** 'ssh-ed25519 AAAA… comment' */
+  publicKey: string;
+  createdAt: Ms;
+}
+
+/** GPUs held for the player under a signed contract: a monthly fee instead of the hourly price. */
+export interface Reservation {
+  id: Id;
+  provider: CloudProvider;
+  skuId: string;
+  gpuCount: number;
+  /** 0..1 off the list price of the day it was signed. */
+  discount: number;
+  monthlyCents: Cents;
+  startsAt: Ms;
+  endsAt: Ms;
+  nextFeeAt: Ms;
+  agreementId: Id;
+  /** paused: a fee could not be collected; the GPUs cost the normal price until it is. */
+  status: 'active' | 'paused' | 'ended';
+}
+
+export interface CloudTemplate {
+  id: string;
+  name: string;
+  image: string;
+  category: 'NVIDIA' | 'AMD' | 'CPU';
+  containerDiskGb: number;
+  volumeGb: number;
+  ports: string;
+  readme: string;
+  official: boolean;
+  env?: Record<string, string>;
+  startCommand?: string;
+  createdAt?: Ms;
+}
+
+export interface NetworkVolume {
+  id: Id;
+  name: string;
+  sizeGb: number;
+  regionId: string;
+  /** vfs volume. */
+  volume: string;
+  createdAt: Ms;
+}
+
+export interface AutoPay {
+  enabled: boolean;
+  /** Pay when the balance falls below this. */
+  thresholdCents: Cents;
+  amountCents: Cents;
+}
+
+export interface Payment {
+  id: Id;
+  provider: CloudProvider;
+  at: Ms;
+  amountCents: Cents;
+  kind: 'top_up' | 'auto_pay' | 'sla_credit' | 'refund';
+  status: 'paid' | 'declined';
+  message?: string;
+  receiptNumber: string;
+}
+
+/** Usage of one machine or volume in one hour. */
+export interface UsageRecord {
+  /** Start of the hour (or of the day for records older than two weeks). */
+  at: Ms;
+  resourceId: Id;
+  resourceName: string;
+  kind: 'gpu' | 'storage' | 'network_volume';
+  skuId?: string;
+  seconds: number;
+  /** Fractional cents. */
+  cents: number;
+}
+
+/** The player's accounts with GPU clouds: prepaid credits, templates, volumes, billing. */
+export interface CloudService {
+  /** Balance right now, to the second. */
+  balanceCents(provider?: CloudProvider): number;
+  /** What everything currently running costs per hour. */
+  burnRateCents(provider?: CloudProvider): number;
+  /** When the credits run out at the current rate; null when nothing is billing. */
+  runsOutAt(provider?: CloudProvider): Ms | null;
+  accountId(provider?: CloudProvider): Id | null;
+  /** RunPod $10, Vast $5, Spheron $15 to $5,000. Uses the method on file when no source is given, and keeps the source on file. */
+  topUp(
+    amountCents: Cents,
+    source?: PaySource,
+    provider?: CloudProvider
+  ): { ok: true; payment: Payment } | { ok: false; message: string };
+  /** Smallest and largest payment the provider takes. */
+  topUpRange(provider?: CloudProvider): { minCents: Cents; maxCents: Cents };
+  autoPay(provider?: CloudProvider): AutoPay;
+  setAutoPay(settings: AutoPay, provider?: CloudProvider): void;
+  /** Hourly spend a RunPod account may reach; new accounts start at $80/hr. */
+  spendLimitCents(): Cents;
+  /** Ask support for more. Decided within hours from account age and payments, answered by email. */
+  requestSpendLimit(cents: Cents, reason: string): { ok: boolean; message: string };
+  payments(): Payment[];
+  usage(range: { from: Ms; to: Ms }): UsageRecord[];
+  templates(): CloudTemplate[];
+  saveTemplate(
+    template: Omit<CloudTemplate, 'id' | 'official' | 'createdAt'> & { id?: string }
+  ): CloudTemplate;
+  removeTemplate(id: string): void;
+  volumes(): NetworkVolume[];
+  createVolume(input: {
+    name: string;
+    sizeGb: number;
+    regionId: string;
+  }): { ok: true; volume: NetworkVolume } | { ok: false; message: string };
+  removeVolume(id: Id): { ok: boolean; message?: string };
+  /** Rename, change image/env/ports (restarts the container) or grow the volume. */
+  editPod(
+    id: Id,
+    patch: Partial<
+      Pick<Machine, 'name' | 'image' | 'env' | 'startCommand' | 'diskGb' | 'containerDiskGb'> & {
+        ports: string;
+      }
+    >
+  ): { ok: boolean; message?: string };
+  /** Restarts the container: the container disk is wiped, /workspace stays. */
+  restart(id: Id): { ok: boolean; message?: string };
+  sshKeys(provider?: CloudProvider): SshKey[];
+  /** Checks the key the way providers do: one line, known type, complete body. */
+  addSshKey(
+    key: { name: string; publicKey: string },
+    provider?: CloudProvider
+  ): { ok: true; key: SshKey } | { ok: false; message: string };
+  removeSshKey(id: Id): void;
+  /** Whether sshd on the machine would let in the owner of this public key (comment ignored). */
+  acceptsKey(machineId: Id, publicKey: string): boolean;
+  /** Replaces the authorized keys of an own server, or of a rented one from inside it. */
+  setAuthorizedKeys(machineId: Id, publicKeys: string[]): void;
+  /** Spheron has a minimum runtime, counted while the machine runs. `terminate()` before it is met waits until then. */
+  canTerminate(machineId: Id): { now: boolean; at?: Ms; minimumMinutes: number };
+  /** GPUs held under a contract with RunPod or Vast.ai. Deals come from their support desk and are signed in DocuSign. */
+  reservations(): Reservation[];
+  /**
+   * What a provider's support can see and really do in this engine: raise the spend limit, credit an outage, keep data of
+   * an empty account longer, offer a reservation. For whoever opens the provider's desk; RunPod's and Vast.ai's are open.
+   */
+  support(provider: CloudProvider): { facts: string; abilities: Ability[] };
+  /** Hourly storage price in cents of a volume, running or stopped. */
+  storageHourlyCents(sizes: { volumeGb: number; containerGb: number; running: boolean }): number;
+}
+
+/* --------------------------------------------- the player's data centre ------------------------------------------- */
+
+export type SiteKind = 'home' | 'colo' | 'lease' | 'build';
+
+export interface SitePlan {
+  id: string;
+  kind: SiteKind;
+  /** 'Equinix DA11', '12,000 sq ft industrial shell, Reno'. */
+  name: string;
+  regionId: string;
+  operator?: string;
+  /** Critical IT load it can feed. */
+  powerKw: number;
+  racks: number;
+  rackKw: number;
+  pue: number;
+  cooling: string;
+  redundancy: 'none' | 'N' | 'N+1' | '2N';
+  upsMinutes: number;
+  generatorHours: number;
+  fibreCarriers: number;
+  uplinkGbps: number;
+  /** Paid at signing. */
+  upfrontCents: Cents;
+  /** Rent or committed power, before metered electricity. */
+  monthlyCents: Cents;
+  /** Electricity per kWh of IT load, PUE included; 0 when part of the rent. */
+  kwhCents: number;
+  leadDays: number;
+  termMonths: number;
+  notes: string[];
+}
+
+export interface Site {
+  id: Id;
+  name: string;
+  kind: SiteKind;
+  regionId: string;
+  planId: string;
+  operator?: string;
+  status: 'building' | 'active' | 'past_due' | 'suspended' | 'closed';
+  createdAt: Ms;
+  readyAt: Ms;
+  milestones: { title: string; at: Ms }[];
+  powerKw: number;
+  racks: number;
+  rackKw: number;
+  pue: number;
+  redundancy: SitePlan['redundancy'];
+  upsMinutes: number;
+  generatorHours: number;
+  fibreCarriers: number;
+  uplinkGbps: number;
+  monthlyCents: Cents;
+  kwhCents: number;
+  termEndsAt: Ms;
+  nextBillAt: Ms;
+  payWith: PaySource | null;
+  insurance: null | { since: Ms; monthlyCents: Cents; insuredCents: Cents; deductibleCents: Cents };
+  /** Quarterly inspections: fewer failures, a few hours of planned downtime per node. */
+  preventive: null | { nextAt: Ms; hours: number };
+  /** Extra kit bought for the site. */
+  upgrades: { id: Id; kind: SiteUpgradeKind; at: Ms; readyAt: Ms; costCents: Cents }[];
+}
+
+export type SiteUpgradeKind = 'ups' | 'generator' | 'cooling' | 'fibre';
+
+export interface SiteBill {
+  id: Id;
+  siteId: Id;
+  at: Ms;
+  from: Ms;
+  to: Ms;
+  lines: { label: string; amountCents: Cents }[];
+  kwh: number;
+  totalCents: Cents;
+  status: 'paid' | 'open' | 'failed';
+  dueAt: Ms;
+}
+
+export interface ServerModel {
+  id: string;
+  vendor: 'NVIDIA' | 'Supermicro' | 'Dell' | 'Custom' | 'Used';
+  name: string;
+  description: string;
+  skuId: string;
+  gpuCount: number;
+  /** Barebones without cards: how many loose GPUs fit. */
+  slots?: number;
+  cpu: string;
+  vcpus: number;
+  ramGb: number;
+  storageTb: number;
+  /** Height and nameplate power of the whole system. */
+  units: number;
+  watts: number;
+  cooling: 'air' | 'liquid';
+  psuRedundant: boolean;
+  /** Needs 208-240 V three-phase and a real rack. */
+  datacenterOnly: boolean;
+  priceCents: Cents;
+  leadDays: [number, number];
+  warrantyMonths: number;
+}
+
+export interface HardwareQuote {
+  id: Id;
+  number: string;
+  at: Ms;
+  /** The sales desk answers in business hours. */
+  readyAt: Ms;
+  validUntil: Ms;
+  siteId: Id;
+  status: 'requested' | 'open' | 'ordered' | 'expired';
+  vendor: string;
+  lines: { modelId: string; name: string; quantity: number; unitCents: Cents; amountCents: Cents }[];
+  shippingCents: Cents;
+  taxCents: Cents;
+  totalCents: Cents;
+  /** 1 = everything up front, 0.5 = half now, half before shipping. */
+  depositShare: number;
+  leadDays: number;
+}
+
+export interface HardwareOrder {
+  id: Id;
+  quoteId: Id;
+  number: string;
+  siteId: Id;
+  vendor: string;
+  placedAt: Ms;
+  shipsAt: Ms;
+  arrivesAt: Ms;
+  lines: HardwareQuote['lines'];
+  totalCents: Cents;
+  paidCents: Cents;
+  status: 'in_production' | 'awaiting_payment' | 'shipped' | 'delivered' | 'canceled';
+}
+
+/** Hardware the player owns that is not in service: boxes in the hallway or in a site's storage room. */
+export interface StockItem {
+  id: Id;
+  kind: 'server' | 'gpu' | 'chassis' | 'psu' | 'nvme' | 'fan';
+  title: string;
+  skuId?: string;
+  /** For servers. */
+  modelId?: string;
+  quantity: number;
+  /** 'home' or a site id. */
+  location: Id;
+  used: boolean;
+  unitCostCents: Cents;
+  receivedAt: Ms;
+  warrantyUntil?: Ms;
+}
+
+export interface OwnedNode extends Machine {
+  kind: 'owned';
+  datacenterId: Id;
+  modelId: string;
+  serial: string;
+  rack: number;
+  unit: number;
+  units: number;
+  watts: number;
+  psuRedundant: boolean;
+  used: boolean;
+  costCents: Cents;
+  installedAt: Ms;
+  warrantyUntil: Ms;
+  /** Metered so far, kWh at the wall of the server. */
+  energyKwh: number;
+  rental: null | {
+    pricePerGpuCents: Cents;
+    listedAt: Ms;
+    unlisting?: boolean;
+    contract: null | { id: Id; startedAt: Ms; endsAt: Ms; pricePerGpuCents: Cents };
+    earnedCents: number;
+    reliability: number;
+  };
+}
+
+export type Component = 'gpu' | 'psu' | 'nvme' | 'dimm' | 'motherboard' | 'fan' | 'nic' | 'firmware';
+export type Crew = 'self' | 'team' | 'contractor';
+
+export interface WorkOrder {
+  id: Id;
+  siteId: Id;
+  machineId?: Id;
+  kind: 'install' | 'repair' | 'maintenance' | 'removal';
+  title: string;
+  component?: Component;
+  /** Printed by the kernel or the BMC. */
+  evidence?: string;
+  gpuIndex?: number;
+  createdAt: Ms;
+  /** open: nobody has been sent. waiting_part: ordered, not here yet. */
+  status: 'open' | 'waiting_part' | 'scheduled' | 'in_progress' | 'done' | 'canceled';
+  crew?: Crew;
+  technician?: string;
+  partFrom?: 'spares' | 'warranty' | 'purchase' | 'none';
+  partAt?: Ms;
+  startsAt?: Ms;
+  endsAt?: Ms;
+  costCents: Cents;
+}
+
+export interface SiteClimate {
+  at: Ms;
+  outsideC: number;
+  inletC: number;
+  itKw: number;
+  facilityKw: number;
+  pue: number;
+  coolingLoad: number;
+  powerLoad: number;
+}
+
+export interface DatacenterService {
+  plans(regionId?: string): SitePlan[];
+  sites(): Site[];
+  site(id: Id): Site | undefined;
+  nodes(siteId?: Id): OwnedNode[];
+  /** Signs the lease or buys the land: the upfront amount is charged now, the site is ready after the lead time. */
+  open(
+    planId: string,
+    opts: { name?: string; source: PaySource }
+  ): { ok: true; site: Site } | { ok: false; message: string };
+  close(siteId: Id): { ok: boolean; message?: string };
+  setPayment(siteId: Id, source: PaySource): void;
+  climate(siteId: Id, at?: Ms): SiteClimate | undefined;
+  bills(siteId?: Id): SiteBill[];
+  payBill(billId: Id, source?: PaySource): { ok: boolean; message?: string };
+  /** Cost so far of the running month, per line. */
+  runningBill(siteId: Id): Pick<SiteBill, 'lines' | 'kwh' | 'totalCents' | 'from' | 'to'> | undefined;
+
+  catalogue(): ServerModel[];
+  requestQuote(input: { siteId: Id; items: { modelId: string; quantity: number }[] }): HardwareQuote;
+  quotes(): HardwareQuote[];
+  /** Used and custom gear is paid in full; new systems half now, half before they ship. */
+  order(quoteId: Id, source: PaySource): { ok: true; order: HardwareOrder } | { ok: false; message: string };
+  orders(): HardwareOrder[];
+
+  stock(): StockItem[];
+  spareParts(): { kind: StockItem['kind']; title: string; unitCents: Cents }[];
+  /** Spares on the shelf turn a week of waiting into an hour of work. Arrive in two to three days. */
+  buySpares(input: {
+    siteId: Id;
+    kind: StockItem['kind'];
+    skuId?: string;
+    quantity: number;
+    source: PaySource;
+  }): { ok: boolean; message?: string };
+  /** Cash offer from an IT asset broker for something in stock. */
+  resaleCents(stockId: Id): Cents;
+  sell(stockId: Id, quantity: number, to: Id): { ok: boolean; message?: string };
+  /** Puts a server, or loose cards with a chassis, into a rack. Returns the job; the node appears when it is done. */
+  install(input: {
+    siteId: Id;
+    stockId: Id;
+    chassisId?: Id;
+    gpuCount?: number;
+    name?: string;
+    crew: Crew;
+    source?: PaySource;
+  }): { ok: true; order: WorkOrder } | { ok: false; message: string };
+  /** Takes a node out of service and back into stock. */
+  uninstall(machineId: Id): { ok: boolean; message?: string };
+  power(machineId: Id, action: 'on' | 'off' | 'cycle'): { ok: boolean; message?: string };
+
+  workOrders(filter?: { siteId?: Id; machineId?: Id; open?: boolean }): WorkOrder[];
+  /** Sends somebody. Parts come from spares, warranty or a purchase, in that order. */
+  dispatch(workOrderId: Id, crew: Crew, source?: PaySource): { ok: boolean; message?: string };
+  crews(
+    siteId: Id
+  ): { crew: Crew; label: string; hourlyCents: Cents; startsInMs: Ms; available: boolean; note?: string }[];
+  scheduleMaintenance(input: { siteId: Id; startsAt: Ms; hours: number; machineIds?: Id[] }): WorkOrder;
+  setPreventive(siteId: Id, on: boolean): void;
+  setInsurance(siteId: Id, on: boolean): void;
+  upgradeOptions(
+    siteId: Id
+  ): { kind: SiteUpgradeKind; title: string; costCents: Cents; leadDays: number; effect: string }[];
+  upgrade(siteId: Id, kind: SiteUpgradeKind, source: PaySource): { ok: boolean; message?: string };
+
+  /** Offers a node on the public marketplace (Vast.ai hosting): paid weekly to `payoutTo`, minus the platform fee. */
+  listForRent(machineId: Id, pricePerGpuCents: Cents, payoutTo: Id): { ok: boolean; message?: string };
+  unlist(machineId: Id): void;
+  /** Going rate per GPU-hour and what share of the time similar nodes are rented at a price. */
+  rentalMarket(
+    skuId: string,
+    pricePerGpuCents?: Cents
+  ): { medianCents: Cents; expectedOccupancy: number; live: boolean };
+  payouts(): { at: Ms; amountCents: Cents; hours: number }[];
+}
+
+declare module '@/kernel/services' {
+  interface Services {
+    cloud: CloudService;
+    datacenter: DatacenterService;
+  }
 }
