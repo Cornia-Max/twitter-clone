@@ -1,0 +1,34 @@
+import { provide } from '@/kernel/services';
+import { contributeBrief } from '@/world/brief';
+import { startContactForms } from './contact';
+import { resumeBuilds } from './deploy';
+import { startDomains } from './domains';
+import { webService } from './index';
+import { net } from './net';
+import { domainConfig } from './resolve';
+import { web } from './state';
+import { DeploymentView } from './view';
+import { describeSites, startVisitors } from './visitors';
+import type { Unsubscribe } from '@/contracts/common';
+
+export function startWeb(): Unsubscribe[] {
+  provide('web', webService);
+  provide('net', net);
+  provide('deploymentView', DeploymentView);
+  contributeBrief('web', describeSites);
+  resumeBuilds();
+  return [...startDomains(), ...startVisitors(), startContactForms()];
+}
+
+/** Keeps `verified` on a project's domains in step with DNS and certificates. */
+export function refreshDomains(): void {
+  for (const project of Object.values(web.get().projects))
+    for (const { name, verified } of project.domains) {
+      const valid = domainConfig(project, name).status === 'valid';
+      if (valid !== verified)
+        web.set((s) => {
+          const domain = s.projects[project.id]?.domains.find((d) => d.name === name);
+          if (domain) domain.verified = valid;
+        });
+    }
+}

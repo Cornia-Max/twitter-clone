@@ -1,4 +1,5 @@
 import type { Cents, Id, Ms, Unsubscribe } from './common';
+import type { PaySource } from './money';
 import type { SiteManifest } from './module';
 
 /** A request on the simulated internet: from the player's site, curl, python-requests or a simulated visitor. */
@@ -7,27 +8,60 @@ export interface SimRequest {
   method: string;
   headers: Record<string, string>;
   body: string | null;
-  origin: 'site' | 'terminal' | 'python' | 'visitor' | 'app';
+  /** 'base64' when `body` carries binary data (uploads). */
+  encoding?: 'utf8' | 'base64';
+  /** 'function' is the player's own server-side code (api/*.js). */
+  origin: 'site' | 'terminal' | 'python' | 'visitor' | 'app' | 'function';
 }
 
 export interface SimResponse {
   status: number;
   headers: Record<string, string>;
   body: string;
+  /** 'base64' when `body` carries binary data (images, fonts, archives). */
+  encoding?: 'utf8' | 'base64';
   /** Present for streaming (SSE) responses; `body` is then the concatenation once finished. */
   stream?: AsyncIterable<string>;
 }
 
+/**
+ * What `NetService.fetch` rejects with when there is no HTTP answer at all. The message reads like Node's
+ * ('getaddrinfo ENOTFOUND api.example.com').
+ */
+export interface NetFailure extends Error {
+  code:
+    | 'ENOTFOUND'
+    | 'ECONNREFUSED'
+    | 'ETIMEDOUT'
+    | 'EPROTO'
+    | 'CERT_HAS_EXPIRED'
+    | 'ERR_INVALID_URL'
+    | 'ERR_INTERNET_DISCONNECTED';
+  host: string;
+}
+
 /** The network everything in the world talks through. */
 export interface NetService {
-  /** Serve a host. Later registrations for the same host win. */
+  /**
+   * Serve a host ('api.stripe.com', or '*.proxy.runpod.net' for wildcards). Later registrations for the same host win.
+   * Redirects are returned, not followed.
+   */
   handle(host: string, handler: (req: SimRequest) => Promise<SimResponse>): Unsubscribe;
-  /** Simulated hosts are answered in-world; other GETs fall through to the real web via the mirror proxy. */
+  /**
+   * Simulated hosts are answered in-world; other GETs fall through to the real web via the mirror proxy. The real web
+   * is read-only: any other method is answered with 405. Rejects with a `NetFailure` when nothing answers.
+   */
   fetch(req: Partial<SimRequest> & { url: string }): Promise<SimResponse>;
   /** `ping`/`dig`/status pages. */
   isUp(host: string): boolean;
 }
 
+/**
+ * - `deployment`  render the `deploymentView` service. `projectId` is '' for hosts without a project behind them: another
+ *                 module's `net.handle` host, or Vercel's own 404 page.
+ * - `offline`     no page at all. `reason` is Chrome's error name: ERR_INTERNET_DISCONNECTED, ERR_SSL_PROTOCOL_ERROR
+ *                 (certificate not issued yet), ERR_CONNECTION_REFUSED, ERR_CONNECTION_TIMED_OUT.
+ */
 export type Resolution =
   | { kind: 'site'; moduleId: string; site: SiteManifest; url: string }
   | { kind: 'deployment'; projectId: Id; url: string }
@@ -58,6 +92,41 @@ export interface DomainRecord {
   dns: DnsRecord[];
   renewalCents: Cents;
   subscriptionId?: Id;
+  /** Registry lock against transfers. On by default, like everywhere. */
+  locked?: boolean;
+  /** New nameservers take effect here; until then the previous ones answer. */
+  nameserversLiveAt?: Ms;
+  previousNameservers?: string[];
+  /** Set once the domain can no longer be saved by an ordinary renewal, or belongs to nobody again. */
+  releasedAt?: Ms;
+}
+
+/** Where a domain is in its life, derived from `expiresAt`. */
+export type DomainStage = 'active' | 'expired' | 'redemption' | 'released';
+
+/** What a domain registration check found. Prices are per year. */
+export interface DomainQuote {
+  name: string;
+  available: boolean;
+  premium: boolean;
+  priceCents: Cents;
+  renewalCents: Cents;
+  /** .ai sells two years at a time. */
+  minYears: number;
+  reason?: string;
+}
+
+/** Whether a domain on a project works, and the DNS records its owner still has to set. */
+export interface DomainConfig {
+  name: string;
+  status: 'valid' | 'invalid' | 'issuing_certificate';
+  /** What the registrar's zone must contain. */
+  expected: { type: 'A' | 'CNAME'; name: string; value: string }[];
+  /** What public DNS answers right now. */
+  found: { type: string; value: string }[];
+  /** A correct record exists but has not propagated: when it will. */
+  liveAt?: Ms;
+  redirect?: string;
 }
 
 export interface Deployment {
@@ -70,6 +139,30 @@ export interface Deployment {
   log: { at: Ms; line: string }[];
   /** vfs volume holding the immutable snapshot served to visitors. */
   volume: string;
+  target?: 'production' | 'preview';
+  /** Its own permanent address: 'my-site-k3x9dq2f1-alex.vercel.app'. */
+  host?: string;
+  branch?: string;
+  /** vfs volume with the source exactly as it was uploaded. */
+  sourceVolume?: string;
+  /** What was built: number of files and total size, function routes. */
+  output?: { files: number; bytes: number; functions: string[] };
+  /** One line, when the build failed. */
+  error?: string;
+}
+
+/** One line of a project's runtime log: function invocations, console output, browser errors of the live site. */
+export interface RuntimeLog {
+  id: Id;
+  at: Ms;
+  level: 'info' | 'warning' | 'error';
+  source: 'function' | 'edge' | 'browser';
+  method?: string;
+  path: string;
+  status?: number;
+  durationMs?: number;
+  message: string;
+  deploymentId: Id;
 }
 
 export interface HostingProject {
@@ -80,8 +173,11 @@ export interface HostingProject {
   root: string;
   /** '<name>.vercel.app' */
   defaultHost: string;
-  domains: { name: string; verified: boolean; addedAt: Ms }[];
+  domains: { name: string; verified: boolean; addedAt: Ms; redirect?: string }[];
+  /** Newest first. */
   deployments: Deployment[];
+  /** The deployment production domains point at. */
+  productionId?: Id;
   env: Record<string, string>;
   createdAt: Ms;
   framework: string;
@@ -93,6 +189,13 @@ export interface VisitBucket {
   pageviews: number;
   signups: number;
   referrers: Record<string, number>;
+  /** ISO country code to visitors. */
+  countries?: Record<string, number>;
+  pages?: Record<string, number>;
+  /** Visitors who left without a second page or action. */
+  bounces?: number;
+  purchases?: number;
+  revenueCents?: Cents;
 }
 
 /** Props of the component provided as service 'deploymentView'. */
@@ -103,32 +206,66 @@ export interface DeploymentViewProps {
   /** The page navigated (link, form, history API) to an absolute URL. */
   onNavigate: (url: string, opts?: { replace?: boolean }) => void;
   onTitle?: (title: string) => void;
+  /** The page called history.back(), forward() or go(n): move the tab's history. */
+  onGo?: (delta: number) => void;
 }
 
 export interface WebService {
+  /** What Chrome shows for an address, from what is known right now. Unknown real hosts are 'external'. */
   resolve(url: string): Resolution;
+  /** Same, but waits for the registration check, so names that exist nowhere come back as 'nxdomain'. */
+  lookup(url: string): Promise<Resolution>;
   /** Real-world registration data (RDAP) combined with domains owned in this world. */
-  checkDomain(name: string): Promise<{
-    name: string;
-    available: boolean;
-    premium: boolean;
-    priceCents: Cents;
-    renewalCents: Cents;
-    reason?: string;
-  }>;
+  checkDomain(name: string, registrar?: string): Promise<DomainQuote>;
   domains(): DomainRecord[];
+  domainStage(domain: DomainRecord): DomainStage;
+  /**
+   * With `source` the registration is charged here (throws with the bank's message when declined) and renewals are set
+   * up on it. Without `source` the caller has already taken the money.
+   */
   registerDomain(
     name: string,
-    opts: { registrar: string; years: number; autoRenew: boolean; privacy: boolean }
+    opts: { registrar: string; years: number; autoRenew: boolean; privacy: boolean; source?: PaySource }
   ): Promise<DomainRecord>;
+  /** Renews now; after the grace period the registry's redemption fee is added. */
+  renewDomain(domainId: Id, years: number, source: PaySource): { ok: boolean; message?: string };
+  updateDomain(
+    domainId: Id,
+    patch: Partial<Pick<DomainRecord, 'autoRenew' | 'privacy' | 'locked'>>,
+    source?: PaySource
+  ): void;
   setDns(domainId: Id, record: Omit<DnsRecord, 'id' | 'liveAt'> & { id?: Id }): void;
   removeDns(domainId: Id, recordId: Id): void;
   setNameservers(domainId: Id, nameservers: string[]): void;
+  /** Public DNS, as `dig` sees it right now: propagated records only. */
+  dig(host: string, type: DnsRecord['type']): { name: string; type: string; value: string; ttl: number }[];
+  /** True when mail to addresses at this host can be delivered (a live MX record on a domain the player owns). */
+  acceptsMail(host: string): boolean;
   projects(): HostingProject[];
   project(id: Id): HostingProject | undefined;
   createProject(input: { name: string; volume: string; root?: string; framework?: string }): HostingProject;
-  deploy(projectId: Id, message: string): Promise<Deployment>;
-  addDomain(projectId: Id, domain: string): void;
+  updateProject(
+    projectId: Id,
+    patch: Partial<Pick<HostingProject, 'name' | 'root' | 'framework' | 'env'>>
+  ): void;
+  removeProject(projectId: Id): Promise<void>;
+  /** Resolves when the build has finished, successfully or not. Follow `project(id).deployments[0].log` meanwhile. */
+  deploy(
+    projectId: Id,
+    message: string,
+    opts?: { target?: 'production' | 'preview'; commit?: string; branch?: string; redeployOf?: Id }
+  ): Promise<Deployment>;
+  cancelDeployment(projectId: Id, deploymentId: Id): void;
+  /** Instant rollback, or promoting a preview: points production at an existing ready deployment. */
+  promote(projectId: Id, deploymentId: Id): void;
+  addDomain(projectId: Id, domain: string, redirect?: string): void;
   removeDomain(projectId: Id, domain: string): void;
+  domainConfig(projectId: Id, domain: string): DomainConfig;
   traffic(projectId: Id, range: { from: Ms; to: Ms; buckets: number }): VisitBucket[];
+  runtimeLogs(projectId: Id): RuntimeLog[];
+  /**
+   * People who will follow a link over time: ads, newsletters, a mention somewhere. Ignored when the URL is not one of
+   * the player's sites.
+   */
+  sendVisitors(url: string, burst: { source: string; visitors: number; overMs: Ms; at?: Ms }): void;
 }
