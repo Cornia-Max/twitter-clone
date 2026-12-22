@@ -368,6 +368,27 @@ while loading; the wording of every label. Everything the real app offers on tha
 the settings pages people actually use. Test pages, buttons with bare words, placeholder boxes and half-styled lists never
 reach the player.
 
+### Real, not a template
+
+The player: "Real screens should be real, not just templates, and it should be real and logical while also being
+efficient." A screen that only looks right is a template. Before you report, go through every screen with these four
+questions:
+
+- **Where does this come from?** Every number, row, name, chart, badge and date has a cause in this world or comes from a
+  mirror. If you cannot name the cause, take it off the screen. No sample rows, no fixed "recommended" lists, no curve
+  from a formula that means nothing, no counter that only looks alive. A new account is as empty as in reality.
+- **What does this do?** Every button, switch, field, filter and menu entry has a consequence, and it shows wherever it
+  would show in reality: a payment appears in the bank, as a receipt by mail and in the company's books; a setting changes
+  how something behaves; a deleted file frees its space. A button that only shows a toast is a bug.
+- **Is it logical?** Order and conditions hold: no deployment without credits, no payout of money that has not settled, no
+  answer from a machine that is off, no reply from someone who blocked the player. The same fact has the same value in
+  every app because there is one source for it; read it, never copy it.
+- **Is it cheap?** An app shows its content within a second and typing never lags. Long lists are virtualised, heavy
+  libraries load when they are needed, nothing polls or animates while it is hidden, `slice.use` selects only what the
+  component draws, and one `useNow` serves a screen. Mirrored data is fetched again only when it is stale. Claude is asked
+  once for many things, and only when somebody will see or feel the answer. What is stored has a limit. An idle world
+  costs next to no processor time and only cents.
+
 ### Shared building blocks (`src/ui`)
 
 | Import                                                                                               | What                                                                                                                                                     |
