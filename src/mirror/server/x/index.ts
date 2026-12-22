@@ -36,16 +36,25 @@ async function fxProfile(handle: string): Promise<MirrorXProfile | null> {
   return profileFromFx(response.json<{ user?: FxUser }>().user ?? {});
 }
 
+/** The second source answers 404 for a missing account, and with a web page instead of data for a missing post. */
+const denies = ({ value, error }: { value?: unknown; error?: unknown }): boolean =>
+  value === null || error instanceof SyntaxError || (error instanceof MirrorError && error.status === 404);
+
 export async function embedPost(id: string, handle = 'i'): Promise<MirrorXPost | null> {
-  const response = await request(`${FX}/status/${id}`, { accept: 'application/json', redirects: 0 }).catch(
-    () => null
-  );
-  if (response?.status === 200) {
-    const post = postFromFx(response.json<{ status?: FxStatus }>().status ?? {});
+  const first = await settled(request(`${FX}/status/${id}`, { accept: 'application/json', redirects: 0 }));
+  if (first.value?.status === 200) {
+    const post = postFromFx(first.value.json<{ status?: FxStatus }>().status ?? {});
     if (post) return post;
   }
-  if (response?.status === 404) return null;
-  return postFromVx(await getJson(`${VX}/${handle}/status/${id}`, { redirects: 0 }));
+  const second = await settled(
+    getJson<Parameters<typeof postFromVx>[0]>(`${VX}/${handle}/status/${id}`, { redirects: 0 }).then(
+      postFromVx
+    )
+  );
+  if (second.value) return second.value;
+  // One source alone is sometimes wrong about something not existing; two are not.
+  if (first.value?.status === 404 && denies(second)) return null;
+  throw second.error ?? new MirrorError('unreachable', 'No post source answered');
 }
 
 /**
@@ -67,17 +76,17 @@ async function embedProfile(handle: string): Promise<MirrorXProfile | null> {
   const syndication = settled(
     requestOk(`https://syndication.twitter.com/srv/timeline-profile/screen-name/${handle}`, {
       timeoutMs: 5000
-    }).then((response) => recall('syndication', handle, profileFromSyndication(response.text())))
+    }).then((response) => profileFromSyndication(response.text()))
   );
   const [fromFx, fromVx] = await Promise.all([fx, vx]);
-  // One source alone is sometimes wrong about an account not existing; two that answered are not.
-  const denied = fromVx.error instanceof MirrorError && fromVx.error.reason === 'status';
-  if (fromFx.value === null && (denied || fromVx.value === null)) return null;
   const fromSyndication = await within(syndication, fromVx.value?.latest.length ? 1200 : 5000);
+  // The first source says 404 to big accounts too when it is busy, so it is only believed when another one agrees.
+  if (fromFx.value === null && !fromVx.value && (denies(fromVx) || fromSyndication?.value === null))
+    return null;
   const profile = mergeProfiles({
     fx: recall('fx', handle, fromFx.value),
     vx: fromVx.value,
-    syndication: fromSyndication?.value ?? recall('syndication', handle, undefined)
+    syndication: recall('syndication', handle, fromSyndication?.value)
   });
   if (!profile)
     throw fromFx.error ?? fromVx.error ?? new MirrorError('unreachable', 'No profile source answered');

@@ -17,6 +17,21 @@ export function Overlay({ children }: { children: ReactNode }): React.JSX.Elemen
   return root ? (createPortal(children, root) as unknown as React.JSX.Element) : null;
 }
 
+/** Gives <Overlay> somewhere to render: menus and dialogs opened inside `children` land above them. */
+export function OverlayHost({ children }: { children: ReactNode }): React.JSX.Element {
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  return (
+    <>
+      <OverlayRoot.Provider value={root}>{children}</OverlayRoot.Provider>
+      <div
+        ref={setRoot}
+        data-overlay-root
+        className='pointer-events-none absolute inset-0 z-50 *:pointer-events-auto'
+      />
+    </>
+  );
+}
+
 class Boundary extends Component<{ name: string; children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error): { error: Error } {
@@ -67,13 +82,12 @@ export function HostedSurface({
   children: ReactNode;
 }): React.JSX.Element {
   const theme = os.use((s) => s.theme);
-  const [root, setRoot] = useState<HTMLElement | null>(null);
   return (
     <div
       className={cn('@container relative isolate h-full w-full overflow-hidden', theme)}
       data-surface={name}
     >
-      <OverlayRoot.Provider value={root}>
+      <OverlayHost>
         <Boundary name={name}>
           <Suspense
             fallback={
@@ -85,12 +99,7 @@ export function HostedSurface({
             {children}
           </Suspense>
         </Boundary>
-      </OverlayRoot.Provider>
-      <div
-        ref={setRoot}
-        data-overlay-root
-        className='pointer-events-none absolute inset-0 z-50 *:pointer-events-auto'
-      />
+      </OverlayHost>
     </div>
   );
 }

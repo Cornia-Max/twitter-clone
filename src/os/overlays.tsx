@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { animate, AnimatePresence, motion, useMotionValue, useTransform } from 'framer-motion';
 import { closeSheet, os, osUi } from './api';
 import { trapTab, useFocusReturn } from '@/ui/focus';
+import { OverlayHost } from './surface';
 import { usePan } from './shell/pan';
 import { calm } from './shell/stage';
 
@@ -46,7 +47,7 @@ function Sheet({ sheet }: { sheet: SheetEntry }): React.JSX.Element {
 
   return (
     <div
-      className='absolute inset-0 z-[70] flex flex-col items-center justify-end overflow-hidden font-google'
+      className='@container absolute inset-0 z-[70] flex flex-col items-center justify-end overflow-hidden font-google'
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.stopPropagation();
@@ -55,25 +56,27 @@ function Sheet({ sheet }: { sheet: SheetEntry }): React.JSX.Element {
         trapTab(event, panel.current);
       }}
     >
-      <motion.div className='absolute inset-0 bg-black/50' style={{ opacity: dim }} onClick={leave} />
-      <motion.div
-        ref={panel}
-        role='dialog'
-        aria-modal
-        tabIndex={-1}
-        style={{ y }}
-        className='relative flex max-h-[90%] w-full max-w-[640px] flex-col overflow-hidden rounded-t-[28px] bg-white text-neutral-900 outline-none dark:bg-[#1e1f24] dark:text-neutral-100'
-      >
-        <div
-          {...pan}
-          className='flex shrink-0 cursor-grab touch-none justify-center pt-3 pb-3 active:cursor-grabbing'
+      <OverlayHost>
+        <motion.div className='absolute inset-0 bg-black/50' style={{ opacity: dim }} onClick={leave} />
+        <motion.div
+          ref={panel}
+          role='dialog'
+          aria-modal
+          tabIndex={-1}
+          style={{ y }}
+          className='relative flex max-h-[90%] w-full max-w-[640px] flex-col overflow-hidden rounded-t-[28px] bg-white text-neutral-900 outline-none dark:bg-[#1e1f24] dark:text-neutral-100'
         >
-          <span aria-hidden className='h-1 w-8 rounded-full bg-neutral-500/50' />
-        </div>
-        <div className='thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain'>
-          {sheet.render((value) => closeSheet(sheet.id, value))}
-        </div>
-      </motion.div>
+          <div
+            {...pan}
+            className='flex shrink-0 cursor-grab touch-none justify-center pt-3 pb-3 active:cursor-grabbing'
+          >
+            <span aria-hidden className='h-1 w-8 rounded-full bg-neutral-500/50' />
+          </div>
+          <div className='thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain'>
+            {sheet.render((value) => closeSheet(sheet.id, value))}
+          </div>
+        </motion.div>
+      </OverlayHost>
     </div>
   );
 }

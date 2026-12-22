@@ -103,6 +103,8 @@ export function playerEmail(): EmailAddress | null {
 /** Delivers mail to the player. Without a Google account there is nowhere to deliver it, like in real life: returns null. */
 export function deliverEmail(input: {
   from: EmailAddress;
+  /** The address it was written to, when that is not the Gmail one: hello@ the player's own domain. */
+  to?: EmailAddress;
   subject: string;
   text: string;
   html?: string;
@@ -116,9 +118,9 @@ export function deliverEmail(input: {
   provenance?: Email['provenance'];
   at?: Ms;
 }): Email | null {
-  const to = playerEmail();
-  if (!to) return null;
-  const { spam, ...rest } = input;
+  const inbox = playerEmail();
+  if (!inbox) return null;
+  const { spam, to = inbox, ...rest } = input;
   const id = newId('mail');
   const email: Email = {
     ...rest,
