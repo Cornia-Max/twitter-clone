@@ -1,0 +1,77 @@
+import { addToHome, firstLayout, removeFromHome } from '../home-layout';
+import { allApps, os } from '../api';
+import type { HomeLayout } from '../home-layout';
+
+/** What people reach for first goes on the main page, whatever order the modules are listed in. */
+const FAVOURITES = [
+  'x',
+  'gmail',
+  'discord',
+  'linkedin',
+  'huggingface',
+  'bank',
+  'colab',
+  'terminal',
+  'claude',
+  'calendar',
+  'photos',
+  'files',
+  'wallet',
+  'github',
+  'vscode',
+  'stripe',
+  'runpod',
+  'amazon',
+  'news',
+  'weather'
+];
+const DOCK_ORDER = ['phone', 'messages', 'x', 'chrome', 'play', 'camera', 'gmail', 'discord'];
+
+const byRank =
+  (order: string[]) =>
+  (a: string, b: string): number => {
+    const rank = (id: string): number => order.indexOf(id) + 1 || order.length + 1;
+    return rank(a) - rank(b);
+  };
+
+/**
+ * Installs and lays out the preinstalled apps on a new phone; later, adds the ones that came with an update and drops
+ * what no longer exists. Apps the player removed stay removed.
+ */
+export function prepareHome(): void {
+  const apps = allApps();
+  const exists = new Set(apps.map((app) => app.id));
+  const fresh = apps.filter((app) => app.preinstalled && !os.get().known.includes(app.id));
+  os.set((s) => {
+    const firstTime = !s.known.length;
+    s.installed = [
+      ...new Set([...s.installed.filter((id) => exists.has(id)), ...fresh.map((app) => app.id)])
+    ];
+    s.known = [...new Set([...s.known, ...fresh.map((app) => app.id)])];
+    s.tasks = s.tasks.filter((t) => s.installed.includes(t.appId));
+    if (s.front && !s.tasks.some((t) => t.appId === s.front)) s.front = null;
+    if (s.mode === 'full' && !s.front) s.mode = s.beforeFull;
+
+    const visible = fresh.filter((app) => !app.hidden);
+    if (firstTime) {
+      const dock = visible
+        .filter((app) => app.dock)
+        .map((app) => app.id)
+        .sort(byRank(DOCK_ORDER));
+      const others = visible
+        .filter((app) => !app.dock)
+        .map((app) => app.id)
+        .sort(byRank(FAVOURITES));
+      const extra = s.installed.filter(
+        (id) => !visible.some((app) => app.id === id) && !apps.find((a) => a.id === id)?.hidden
+      );
+      Object.assign(s, firstLayout(dock, [...others, ...extra]));
+      return;
+    }
+    let layout: HomeLayout = { dock: [...s.dock], pages: s.pages.map((page) => [...page]) };
+    for (const id of [...layout.dock, ...layout.pages.flat()])
+      if (id && !s.installed.includes(id) && !s.installing[id]) layout = removeFromHome(layout, id);
+    for (const app of visible) layout = addToHome(layout, app.id);
+    Object.assign(s, layout);
+  });
+}

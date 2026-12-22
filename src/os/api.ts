@@ -1,8 +1,10 @@
+import { createElement } from 'react';
 import { bus } from '@/kernel/bus';
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
+import { addToHome, removeFromHome } from './home-layout';
 import type { ReactNode } from 'react';
 import type { AppManifest, ModuleDef, SiteManifest } from '@/contracts/module';
 import type { Id, Ms } from '@/contracts/common';
@@ -13,6 +15,7 @@ declare module '@/kernel/bus' {
     'os.openUrl': { url: string; newTab: boolean };
     'os.appOpened': { appId: string; path: string };
     'os.appInstalled': { appId: string };
+    'os.appUninstalled': { appId: string };
   }
 }
 declare module '@/kernel/services' {
@@ -46,11 +49,17 @@ export const os = createSlice('os', () => ({
   tasks: [] as OsTask[],
   front: null as string | null,
   mode: 'phone' as DeviceMode,
+  /** What closing a full-window app returns to. */
+  beforeFull: 'phone' as Exclude<DeviceMode, 'full'>,
   theme: 'dark' as 'dark' | 'light',
   wallpaper: 'aurora',
   dock: [] as string[],
-  /** Launcher pages of app ids. */
+  /** Launcher pages of app ids, 5 x 5 cells each; '' is an empty cell. Change them with ./home-layout. */
   pages: [[]] as string[][],
+  /** Preinstalled apps already handed to this phone, so an uninstalled one does not come back after an update. */
+  known: [] as string[],
+  /** Apps whose notifications are switched off (App info). */
+  muted: [] as string[],
   brightness: 1,
   volume: 0.6,
   quick: {
@@ -68,6 +77,15 @@ export const osUi = createSlice(
   'osUi',
   () => ({
     locked: true,
+    /** The display is off (power button). Implies `locked`. */
+    asleep: false,
+    /** Shut down from the power menu; the power key starts the phone again. The world itself keeps going. */
+    off: false,
+    /** The PIN pad is up; `then` runs after unlocking (the notification or shortcut that was tapped). */
+    unlocking: null as { then?: () => void } | null,
+    powerMenu: false,
+    /** The volume panel is visible until then (real time). */
+    volumeUntil: 0,
     shade: false,
     drawer: false,
     recents: false,
@@ -144,7 +162,7 @@ export function backApp(appId: string): void {
 export function goHome(): void {
   os.set((s) => {
     s.front = null;
-    if (s.mode === 'full') s.mode = 'phone';
+    if (s.mode === 'full') s.mode = s.beforeFull;
   });
   osUi.set((s) => {
     s.shade = s.drawer = s.recents = false;
@@ -154,12 +172,75 @@ export function goHome(): void {
 export function closeTask(appId: string): void {
   os.set((s) => {
     s.tasks = s.tasks.filter((t) => t.appId !== appId);
-    if (s.front === appId) s.front = null;
+    if (s.front !== appId) return;
+    s.front = null;
+    if (s.mode === 'full') s.mode = s.beforeFull;
   });
 }
 
+export function openRecents(): void {
+  osUi.set((s) => {
+    s.shade = s.drawer = false;
+    s.recents = true;
+  });
+}
+
+/** Turns the display off and locks, like the power button. */
+export function sleep(): void {
+  osUi.set((s) => {
+    s.asleep = s.locked = true;
+    s.shade = s.drawer = s.recents = s.powerMenu = false;
+    s.unlocking = null;
+  });
+}
+
+const backHandlers: (() => boolean)[] = [];
+/**
+ * First refusal on the Back gesture, for screens that hold something back should close first (a full-screen photo, a
+ * selection). Return true when it was handled. Dialogs and menus from src/ui need none of this. Returns unregister.
+ */
+export function onBack(handler: () => boolean): () => void {
+  backHandlers.push(handler);
+  return () => void backHandlers.splice(backHandlers.indexOf(handler), 1);
+}
+
+/** An open dialog, sheet or menu of the app in front gets Back as Escape. True when one took it. */
+function closeAppOverlay(appId: string): boolean {
+  const roots = document.querySelectorAll<HTMLElement>(`[data-window="${appId}"] [data-overlay-root]`);
+  const open = [...roots].filter((root) => root.childElementCount).at(-1);
+  if (!open) return false;
+  const modal = [...open.querySelectorAll('[role=dialog],[role=alertdialog],[role=menu],[role=listbox]')].at(
+    -1
+  );
+  return !(modal ?? open.lastElementChild)?.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  );
+}
+
+/** Android's Back: closes the topmost thing, then goes back inside the app, then home. */
+export function systemBack(): void {
+  const ui = osUi.get();
+  if (ui.powerMenu) return osUi.set((s) => void (s.powerMenu = false));
+  const sheet = ui.sheets.at(-1);
+  if (sheet) return closeSheet(sheet.id);
+  if (ui.shade) return osUi.set((s) => void (s.shade = false));
+  if (ui.unlocking) return osUi.set((s) => void (s.unlocking = null));
+  if (ui.locked) return;
+  if (ui.recents) return osUi.set((s) => void (s.recents = false));
+  if (ui.drawer) return osUi.set((s) => void (s.drawer = false));
+  for (const handler of [...backHandlers].reverse()) if (handler()) return;
+  const { front } = os.get();
+  if (front && !closeAppOverlay(front)) backApp(front);
+}
+
+/** Airplane mode cuts the connection unless Wi-Fi was switched back on, as on a real phone. */
+export const isOnline = ({ quick } = os.get()): boolean => quick.wifi || !quick.airplane;
+
 export function setMode(mode: DeviceMode): void {
-  os.set((s) => void (s.mode = mode));
+  os.set((s) => {
+    if (mode !== 'full') s.beforeFull = mode;
+    s.mode = mode;
+  });
 }
 
 /** Follows a link: into the native app when it claims the host and is installed, otherwise into a Chrome tab. */
@@ -189,14 +270,15 @@ export function toast(text: string, action?: { label: string; run: () => void })
 export function openSheet<T>(render: (close: (value?: T) => void) => ReactNode): Promise<T | undefined> {
   return new Promise((resolve) => {
     const id = newId('sheet');
-    osUi.set(
-      (s) =>
-        void s.sheets.push({
-          id,
-          render: render as (close: (value?: unknown) => void) => ReactNode,
-          resolve: resolve as (value?: unknown) => void
-        })
-    );
+    osUi.set((s) => {
+      // A message from before would cover the sheet's buttons.
+      s.toasts = [];
+      s.sheets.push({
+        id,
+        render: render as (close: (value?: unknown) => void) => ReactNode,
+        resolve: resolve as (value?: unknown) => void
+      });
+    });
   });
 }
 export function closeSheet(id: Id, value?: unknown): void {
@@ -211,11 +293,7 @@ export function completeInstall(appId: string): void {
   os.set((s) => {
     delete s.installing[appId];
     if (!s.installed.includes(appId)) s.installed.push(appId);
-    if (!s.pages.some((page) => page.includes(appId)) && !s.dock.includes(appId)) {
-      const page = s.pages.find((p) => p.length < 20);
-      if (page) page.push(appId);
-      else s.pages.push([appId]);
-    }
+    if (!getApp(appId)?.hidden) Object.assign(s, addToHome({ dock: s.dock, pages: s.pages }, appId));
   });
   bus.emit('os.appInstalled', { appId });
 }
@@ -224,9 +302,22 @@ export function uninstallApp(appId: string): void {
   closeTask(appId);
   os.set((s) => {
     s.installed = s.installed.filter((id) => id !== appId);
-    s.dock = s.dock.filter((id) => id !== appId);
-    s.pages = s.pages.map((page) => page.filter((id) => id !== appId));
+    Object.assign(s, removeFromHome({ dock: s.dock, pages: s.pages }, appId));
   });
+  bus.emit('os.appUninstalled', { appId });
+}
+
+/** Android's share sheet: X, Gmail, Messages, Discord, LinkedIn or the clipboard. `media` are `vfs:` or https URLs. */
+export async function share(content: ShareContent): Promise<void> {
+  const { ShareSheet } = await import('./share-sheet');
+  await openSheet<void>((close) => createElement(ShareSheet, { content, close: () => close() }));
+}
+export interface ShareContent {
+  text?: string;
+  url?: string;
+  media?: string | string[];
+  /** Subject line for mail. */
+  title?: string;
 }
 
 /** "Continue with Google" for any app or site. Sends the player to Google sign-up when they have no account yet. */

@@ -53,7 +53,19 @@ interface FrameProps {
   back: SurfaceProps['back'];
 }
 
-function SurfaceFrame({ name, brand, component: Content, ...props }: FrameProps): React.JSX.Element {
+/**
+ * An app window: size container, theme, <Overlay> root, crash guard and splash. Also hosts system screens that are not
+ * apps, such as the first-run setup.
+ */
+export function HostedSurface({
+  name,
+  brand,
+  children
+}: {
+  name: string;
+  brand?: string;
+  children: ReactNode;
+}): React.JSX.Element {
   const theme = os.use((s) => s.theme);
   const [root, setRoot] = useState<HTMLElement | null>(null);
   return (
@@ -66,18 +78,28 @@ function SurfaceFrame({ name, brand, component: Content, ...props }: FrameProps)
           <Suspense
             fallback={
               <div className='grid h-full place-items-center bg-white dark:bg-neutral-950'>
-                {brand && <BrandLogo brand={brand} size={72} variant='tile' />}
+                {brand && <BrandLogo brand={brand} size={72} variant='tile' className='rounded-full!' />}
               </div>
             }
           >
-            <Content {...props} />
+            {children}
           </Suspense>
         </Boundary>
       </OverlayRoot.Provider>
-      <div ref={setRoot} className='pointer-events-none absolute inset-0 z-50 *:pointer-events-auto' />
+      <div
+        ref={setRoot}
+        data-overlay-root
+        className='pointer-events-none absolute inset-0 z-50 *:pointer-events-auto'
+      />
     </div>
   );
 }
+
+const SurfaceFrame = ({ name, brand, component: Content, ...props }: FrameProps): React.JSX.Element => (
+  <HostedSurface name={name} brand={brand}>
+    <Content {...props} />
+  </HostedSurface>
+);
 
 /** An installed app, driven by its back stack in the `os` slice. */
 export function AppSurface({ appId }: { appId: string }): React.JSX.Element | null {
