@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { restrictionOf, signOut, useAccount } from '@/world/accounts';
 import { useMethodOnFile } from '@/world/methods';
 import { usd } from '@/world/money';
@@ -9,13 +9,19 @@ import { startTransfer, transferQuote } from '../shared/transfer';
 import { SUPPORT } from './engine/support';
 import { REGISTRAR, SERVICE } from './engine/state';
 import { Button, Field, Input, Notice, PANEL, payLook, SHOP } from './kit';
+import { MarketPage } from './market/market';
+import { OffersPage } from './market/offers';
 import { ControlPanel } from './panel/domain';
 import { PanelFrame } from './panel/frame';
 import { Dashboard, DomainListPage, ExpiringPage, OrdersPage, ProfilePage } from './panel/pages';
+import { sectionAt, SHOP_PAGES } from './products/registry';
+import { BeastMode } from './shop/beast';
 import { Cart, Checkout, Confirmation, Steps } from './shop/checkout';
 import { ShopFrame } from './shop/frame';
 import { Home, Results } from './shop/search';
 import { SignIn, SignUp } from './shop/sign-in';
+import { Verify } from './shop/verify';
+import { Whois } from './shop/whois';
 import type { SurfaceProps } from '@/contracts/module';
 import type { PaySource } from '@/contracts/money';
 import type { Go } from './shop/frame';
@@ -172,6 +178,21 @@ export default function Namecheap({ path, host, navigate }: SurfaceProps): React
           <ControlPanel key={third} name={third} tab={fourth} go={go} />
         </PanelFrame>
       );
+    const section = sectionAt(path);
+    if (section) {
+      const Page = section.page;
+      return (
+        <PanelFrame place={section.id} title={`${section.label} | Namecheap`} go={go}>
+          <Suspense fallback={null}>
+            <Page
+              segments={segments.slice(section.to.split('/').length - 1).map((s) => s.toLowerCase())}
+              query={query}
+              go={go}
+            />
+          </Suspense>
+        </PanelFrame>
+      );
+    }
     if (first === 'domains')
       return (
         <PanelFrame place='list' title='Domain List | Namecheap' go={go}>
@@ -212,11 +233,21 @@ export default function Namecheap({ path, host, navigate }: SurfaceProps): React
     </ShopFrame>
   );
   if (first === 'domains' && second === 'transfer') return page('Domain Transfer', <TransferPage go={go} />);
+  if (first === 'domains' && second === 'offers')
+    return page('Your Offers', <OffersPage query={query} go={go} />);
+  if (first === 'domains' && second === 'verify')
+    return page('Contact Verification', <Verify code={query.get('code') ?? ''} go={go} />);
+  if (first === 'domains' && second === 'whois')
+    return page('WHOIS Lookup', <Whois key={query.get('name')} query={query.get('name') ?? ''} go={go} />);
+  if (first === 'domains' && second === 'beast-mode')
+    return page('Beast Mode', <BeastMode start={query.get('keywords') ?? ''} go={go} />);
   if (first === 'domains' && query.get('domain'))
     return page(
       'Domain Name Search',
       <Results key={query.get('domain')} query={query.get('domain')!} go={go} />
     );
+  if (first === 'market')
+    return page('Market', <MarketPage segments={segments.slice(1)} query={query} go={go} />);
   if (first === 'shoppingcart') return page('Shopping Cart', <Cart go={go} />);
   if (first === 'cart' && second === 'confirmation')
     return page('Purchase Summary', <Confirmation id={query.get('order') ?? ''} go={go} />);
@@ -243,6 +274,17 @@ export default function Namecheap({ path, host, navigate }: SurfaceProps): React
         go={(to) => go(next ? `${to}?next=${encodeURIComponent(next)}` : to)}
         onDone={() => go(target, { replace: true })}
       />
+    );
+  }
+  const at = segments.join('/').toLowerCase();
+  const product = SHOP_PAGES.find((shop) => at === shop.at || at.startsWith(`${shop.at}/`));
+  if (product) {
+    const Page = product.page;
+    return page(
+      product.title,
+      <Suspense fallback={null}>
+        <Page segments={segments.slice(1).map((s) => s.toLowerCase())} query={query} go={go} />
+      </Suspense>
     );
   }
   if (first === 'support') return page('Support', <SupportPage />);

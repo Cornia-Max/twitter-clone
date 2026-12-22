@@ -24,6 +24,8 @@ import {
   setNameservers,
   updateDomain
 } from './domains';
+import { hostedProject, hostedProjects, proceedTo, takeDown } from './hosted/hook';
+import { mailTrouble, mailTrusted } from './hosted/mailboxes';
 import { inspect } from './probe';
 import { domainConfig, hostingFor, lookup, resolve } from './resolve';
 import { registrations, runtimeLogs, traffic as trafficSlice, web } from './state';
@@ -60,12 +62,15 @@ export const webService: WebService = {
   removeDns,
   setNameservers,
   dig: (host, type) => dig(host, type),
+  proceedTo,
+  mailTrouble,
+  mailTrusted,
   acceptsMail,
-  projects: () => Object.values(web.get().projects),
-  project: (id) => web.get().projects[id],
+  projects: () => [...Object.values(web.get().projects), ...hostedProjects()],
+  project: (id) => web.get().projects[id] ?? hostedProject(id),
   createProject,
   updateProject,
-  removeProject,
+  removeProject: async (id) => (takeDown(id) ? undefined : removeProject(id)),
   deploy,
   cancelDeployment,
   promote,

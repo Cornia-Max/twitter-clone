@@ -1,10 +1,11 @@
+import { hash } from '@/kernel/rng';
 import { mirror } from '@/mirror';
 import { witnessed } from '@/world/hands';
 import { getHub } from '../data/client';
 import { apiOf, time } from '../data/api';
 import { canWrite, verify } from './tokens';
 import { accountNamed, asPerson, me, myOrgs, owns } from './me';
-import { canSee, commit, createRepo, settled, toHubRepo, uploadFolder } from './repos';
+import { canSee, commit, createRepo, oldText, readFile, settled, toHubRepo, uploadFolder } from './repos';
 import { gradio } from './running';
 import { commits, findRepo, hub, keyOf, liveRepos, pathOf } from './state';
 import { asDiscussion } from './threads';
@@ -133,13 +134,70 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
   commits: (id, type) => {
     const repo = findRepo(type, id);
     return repo && canSee(repo, who())
-      ? (commits.get().byKey[repo.key] ?? []).map(({ sha, title, author, at }) => ({
+      ? (commits.get().byKey[repo.key] ?? []).map(({ sha, title, body, author, at, changes }) => ({
           sha,
           title,
+          body,
           author: author.name,
-          at
+          at,
+          changes: changes.map(({ path, kind, from, sizeBefore, before }) => ({
+            path,
+            kind,
+            from,
+            sizeBefore,
+            ...(before !== undefined && { before: () => oldText(repo, before) })
+          }))
         }))
       : [];
+  },
+  at: async (id, type, revision) => {
+    const repo = findRepo(type, id);
+    if (!repo || !canSee(repo, who())) return null;
+    const files = new Map(toHubRepo(repo).files.map((file) => [file.path, file]));
+    const texts: Record<string, string> = {};
+    const put = (path: string, text: string): void => {
+      texts[path] = text;
+      files.set(path, { path, size: new TextEncoder().encode(text).length });
+    };
+    const past = commits.get().byKey[repo.key] ?? [];
+    const [, num] = /^refs\/pr\/(\d+)$/.exec(revision) ?? [];
+    if (num) {
+      const thread = threadsOf(repo.key).find((entry) => entry.pull && entry.num === Number(num));
+      if (!thread?.patch) return null;
+      for (const { path, after } of thread.patch) put(path, after);
+      return {
+        // The number has to be the same each time somebody asks.
+        sha: Array.from({ length: 5 }, (_, i) =>
+          hash(`${i}/${thread.id}/${thread.patch?.map(({ after }) => after).join()}`)
+            .toString(16)
+            .padStart(8, '0')
+        ).join(''),
+        title: thread.title,
+        author: thread.author.name,
+        at: thread.createdAt,
+        files: [...files.values()],
+        texts
+      };
+    }
+    const until = /^[0-9a-f]{7,40}$/.test(revision)
+      ? past.findIndex(({ sha }) => sha.startsWith(revision))
+      : -1;
+    if (until < 0) return null;
+    // Backwards from today, one commit after the other.
+    for (const { changes } of past.slice(0, until))
+      for (const { path, kind, from, before, sizeBefore } of [...changes].reverse()) {
+        const now = files.get(path);
+        if (kind === 'added' || kind === 'renamed') files.delete(path);
+        if (kind === 'renamed' && from && now) {
+          files.set(from, { ...now, path: from });
+          texts[from] = texts[path] ?? (await readFile(repo, path).catch(() => ''));
+        }
+        if (kind !== 'modified' && kind !== 'deleted') continue;
+        if (before === undefined) files.set(path, { path, size: sizeBefore, lfs: now?.lfs });
+        else put(path, await oldText(repo, before));
+      }
+    const { sha, title, author, at } = past[until];
+    return { sha, title, author: author.name, at, files: [...files.values()], texts };
   },
   commit: async ({ repoId, type, title, body, add, remove, sha }) => {
     const repo = findRepo(type, repoId);
@@ -168,7 +226,7 @@ function hubWith(token: string | null, volume?: string): HubService {
       ? '401 Client Error: Unauthorized. Invalid username or password.'
       : canWrite(record!)
         ? null
-        : `403 Forbidden: Authorization error.\nMake sure your token has the correct permissions: this one has role "${record!.role}".`;
+        : '403 Forbidden: Forbidden: you must use a write token to upload to a repository..\nMake sure your token has the correct permissions.';
   const tellCommit = (repoId: string, type: RepoType, url: string): void => {
     const repo = findRepo(type, repoId);
     const last = repo && commits.get().byKey[repo.key]?.[0];

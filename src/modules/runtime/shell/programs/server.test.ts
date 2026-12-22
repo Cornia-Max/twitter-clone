@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { clock } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
+import { endLogs, noteLogs } from '../host/cut-off';
 import { getHost } from '../host/host';
 import { tickServers } from '../host/schedule';
 import { openShell } from '../index';
@@ -256,5 +257,112 @@ describe('tmux', () => {
     expect(await $(`tmux new -d -s short 'true'; sleep 0.3; tmux ls; echo $?`)).toMatch(
       /no server running on \/tmp\/tmux-1000\/default\n1\n$/
     );
+  });
+});
+
+describe('what a normal user may do', () => {
+  it('keeps the files of root to root, and gives everybody their own', async () => {
+    const { $ } = server();
+    expect(await $('echo x > /etc/mine; echo $?')).toMatch(/\/etc\/mine: Permission denied\n1\n$/);
+    expect(await $('mkdir /opt/a; echo $?; cat /etc/shadow; echo $?')).toMatch(
+      /cannot create directory '\/opt\/a': Permission denied\n1\ncat: \/etc\/shadow: Permission denied\n1\n$/
+    );
+    await $('sudo mkdir -p /opt/a && sudo chown $USER /opt/a');
+    expect(await $('echo hi > /opt/a/b && stat -c "%U %a" /opt/a/b')).toBe('shadeform 644\n');
+    expect(await $('sudo bash -c "echo y > /etc/mine"; cat /etc/mine')).toBe('y\n');
+  });
+  it('heeds the umask', async () => {
+    const { $ } = server();
+    expect(await $('umask 077; echo a > f; mkdir d; stat -c "%a %n" f d')).toBe('600 f\n700 d\n');
+  });
+});
+
+describe('devices and named pipes', () => {
+  it('passes lines through a pipe with a name', async () => {
+    const { $ } = server();
+    expect(await $('mkfifo p; [ -p p ] && ls -l p | cut -c1; (echo through > p) & cat p')).toMatch(
+      /^p\n[\s\S]*through\n/
+    );
+  });
+  it('reads as much of /dev/zero as it is asked for', async () => {
+    const { $ } = server();
+    expect(await $('head -c 5M /dev/zero | wc -c; head -c 3000000 /dev/urandom | wc -c')).toBe(
+      '5242880\n3000000\n'
+    );
+  });
+});
+
+describe('programs people bring along', () => {
+  it('starts what apt installed, or says why it cannot', async () => {
+    const { $ } = server();
+    expect(await $('sudo apt-get install -y lz4 ffmpeg 2>&1 | grep mirrorworld')).toMatch(
+      /cannot start.*ffmpeg/
+    );
+    expect(await $('seq 5000 > n; lz4 -q n n.lz4; lz4 -dc n.lz4 | cmp - n; echo $?')).toBe('0\n');
+    expect(await $('tar -I lz4 -cf n.tlz n && tar tf n.tlz')).toBe('n\n');
+    expect(await $('command -v ffmpeg; ffmpeg; echo $?')).toMatch(
+      /^\/usr\/bin\/ffmpeg\n.*cannot execute binary file: Exec format error\n[\s\S]*126\n$/
+    );
+  });
+  it('says what is wrong with a script that has Windows line ends', async () => {
+    const { $ } = server();
+    await $(`printf '#!/bin/bash\\r\\necho hi\\r\\n' > w.sh; chmod +x w.sh`);
+    expect(await $('./w.sh; echo $?')).toMatch(/cannot execute: required file not found\n127\n$/);
+    expect(await $(`sed -i 's/\\r$//' w.sh; ./w.sh`)).toBe('hi\n');
+  });
+  it('encrypts, signs and checks with openssl', async () => {
+    const { $ } = server();
+    expect(
+      await $(
+        'echo secret > s; openssl enc -aes-256-cbc -pbkdf2 -salt -in s -out e -pass pass:x; openssl enc -d -aes-256-cbc -pbkdf2 -in e -pass pass:x'
+      )
+    ).toBe('secret\n');
+    expect(await $('printf abc | openssl dgst -sha256 | sed "s/.* //"')).toBe(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n'
+    );
+  });
+  it('knows git with a directory of its own', async () => {
+    const { $ } = server();
+    expect(
+      await $(
+        'git init -q r; cd r; echo a > a; git -c user.name=me -c user.email=me@example.org add a; git -c user.name=me -c user.email=me@example.org commit -qm one; cd /; git --git-dir ~/r/.git --work-tree ~/r log --format="%an %s"'
+      )
+    ).toBe('me one\n');
+  });
+});
+
+describe('cloud-init that goes wrong', () => {
+  const run = async (data: string): Promise<{ log: string; code: string; status: string }> => {
+    const { $ } = server();
+    await $(`sudo tee /var/lib/cloud/instance/user-data.txt > /dev/null <<'END'\n${data}\nEND`);
+    const code = await $(
+      'sudo cloud-init init > log 2>&1; a=$?; sudo cloud-init modules --mode=final >> log 2>&1; echo $a $?'
+    );
+    return { log: await $('cat log'), code, status: await $('cloud-init status') };
+  };
+  it('does not call a config finished that it could not read', async () => {
+    const { code, status } = await run('#cloud-config\npackages: [git\nruncmd:\n  - echo hi');
+    expect(code).not.toBe('0 0\n');
+    expect(status).toMatch(/error/);
+  });
+  it('says that a command with a colon in it is no command', async () => {
+    const { log, code } = await run('#cloud-config\nruncmd:\n  - echo a: b');
+    expect(log).toMatch(/Unable to shellify type 'dict'/);
+    expect(code).not.toBe('0 0\n');
+  });
+});
+
+describe('after a reload', () => {
+  it('ends the log of a program that stopped with the page', async () => {
+    const { $, machine } = server();
+    const host = getHost({ machineId: machine.id, volume: machine.volume, user: 'shadeform', host: 'x' });
+    void $('for i in $(seq 100); do echo step $i; sleep 0.1; done > train.log');
+    await new Promise((r) => setTimeout(r, 300));
+    noteLogs(host);
+    noteLogs(host);
+    expect(host.record.logs).toEqual(['/home/shadeform/train.log']);
+    await endLogs(host);
+    expect(await $('grep -c "stopped here" train.log')).toBe('1\n');
+    expect(host.record.logs).toBeUndefined();
   });
 });

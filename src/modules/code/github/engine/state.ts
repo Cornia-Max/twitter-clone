@@ -18,7 +18,11 @@ export const github = createSlice('github', () => ({
   moved: {} as Record<RepoKey, RepoKey>,
   appearance: 'device' as 'device' | 'light' | 'dark',
   /** Recently opened, newest first. */
-  recent: [] as string[]
+  recent: [] as string[],
+  /** Products the player let into the account, by their name here. */
+  grants: {} as Record<string, Ms>,
+  /** Where signing in or signing up leads back to. */
+  comeBack: null as { to: string; until: Ms } | null
 }));
 
 export const threads = createSlice('github_threads', () => ({ byId: {} as Record<string, Thread> }));

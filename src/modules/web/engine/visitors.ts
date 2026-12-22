@@ -9,6 +9,7 @@ import { deliverEmail, playerEmail } from '@/world/comms';
 import { persona } from '@/world/personas';
 import { getPlayer } from '@/world/player';
 import { acceptsMail, renewalDue } from './domains';
+import { hostedProject, hostedProjects } from './hosted/hook';
 import { complaint, judge } from './judge';
 import { fillInForm, inspect, siteUrl } from './probe';
 import { hostingFor, productionOf } from './resolve';
@@ -62,6 +63,9 @@ const change = (projectId: Id, edit: (site: SiteTraffic) => void): void =>
 
 /* --------------------------------------------------- where people come from ------------------------------------------ */
 
+const everySite = (): HostingProject[] => [...Object.values(web.get().projects), ...hostedProjects()];
+const siteById = (id: Id): HostingProject | undefined => web.get().projects[id] ?? hostedProject(id);
+
 const hostsOf = (project: HostingProject): string[] => [
   project.defaultHost,
   ...project.domains.map(({ name }) => name)
@@ -71,7 +75,7 @@ const hostsOf = (project: HostingProject): string[] => [
 function mentioned(text: string): { project: HostingProject; host: string } | null {
   const lower = text.toLowerCase();
   let found: { project: HostingProject; host: string } | null = null;
-  for (const project of Object.values(web.get().projects))
+  for (const project of everySite())
     for (const host of hostsOf(project))
       if (lower.includes(host) && host.length > (found?.host.length ?? 0)) found = { project, host };
   return found;
@@ -79,7 +83,7 @@ function mentioned(text: string): { project: HostingProject; host: string } | nu
 
 /** The site people find when they look the player up: the newest one with its own domain. */
 function mainSite(): { project: HostingProject; host: string } | null {
-  const own = Object.values(web.get().projects)
+  const own = everySite()
     .filter((project) => productionOf(project) && project.domains.some(({ verified }) => verified))
     .sort((a, b) => b.createdAt - a.createdAt)[0];
   return own ? { project: own, host: new URL(siteUrl(own)).host } : null;
@@ -289,7 +293,7 @@ const knownUntil = (project: HostingProject, now: Ms): Ms =>
   Math.min(now, ...project.domains.map(({ name }) => renewalDue(name, now)?.expiresAt ?? now));
 
 export function settleTraffic(now: Ms): void {
-  for (const project of Object.values(web.get().projects)) settleSite(project, knownUntil(project, now));
+  for (const project of everySite()) settleSite(project, knownUntil(project, now));
 }
 
 /* ------------------------------------------------- people who do something ------------------------------------------- */
@@ -380,7 +384,7 @@ export function startVisitors(): Unsubscribe[] {
         if (facts && facts.fingerprint !== judgement?.fingerprint) askForInspection(id, 5000);
     }),
     bus.on('billing.ready', () => {
-      for (const id of Object.keys(web.get().projects))
+      for (const id of everySite().map((project) => project.id))
         if (traffic.get().byProject[id]?.facts) askForInspection(id);
     }),
     bus.on('x.posted', (post) => {
@@ -421,7 +425,7 @@ export function startVisitors(): Unsubscribe[] {
     }),
 
     onTask('web.inspect', async ({ projectId }) => {
-      const project = web.get().projects[projectId];
+      const project = siteById(projectId);
       if (!project || !productionOf(project)) return;
       if (inspecting) return { retryIn: 20_000 };
       inspecting = true;
@@ -447,7 +451,7 @@ export function startVisitors(): Unsubscribe[] {
     }),
 
     onTask('web.submit', async ({ projectId, seed }) => {
-      const project = web.get().projects[projectId];
+      const project = siteById(projectId);
       const site = traffic.get().byProject[projectId];
       if (!project || !site?.facts || site.facts.formBroken) return;
       if (inspecting) return { retryIn: 15_000 };
@@ -473,7 +477,7 @@ export function startVisitors(): Unsubscribe[] {
     }),
 
     onTask('web.complain', async ({ projectId, fingerprint }, task) => {
-      const project = web.get().projects[projectId];
+      const project = siteById(projectId);
       const site = traffic.get().byProject[projectId];
       if (!project || site?.facts?.fingerprint !== fingerprint || !contactAddress(site)) return;
       if (!brainAvailable('ambient')) return { retryIn: HOUR };
@@ -499,7 +503,7 @@ export function startVisitors(): Unsubscribe[] {
 export function describeSites(): string[] {
   if (!getPlayer()) return [];
   const week = clock.now() - 7 * DAY;
-  return Object.values(web.get().projects)
+  return everySite()
     .filter(productionOf)
     .slice(0, 4)
     .map((project) => {

@@ -145,7 +145,7 @@ function inceptionAbilities(): Ability[] {
     const bar = inceptionBar(company);
     abilities.push({
       id: 'admit_inception',
-      what: `accept the player's company into NVIDIA Inception, free of charge, after they applied and told you what they build and who the technical people are.${bar ? ` Not possible now: ${bar}.` : ''}`,
+      what: `accept the player's company into NVIDIA Inception, free of charge. What they write to you here is the application, there is no form or portal: once they told you what they build and who the technical people are, decide.${bar ? ` Not possible now, and you tell them so: ${bar}.` : ''}`,
       allow: () => bar ?? true,
       run: () => {
         if (!company) return '';

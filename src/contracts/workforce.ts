@@ -19,7 +19,9 @@ export interface WorkItem {
   hours?: number;
   startedAt?: Ms;
   doneAt?: Ms;
-  /** They do it at their own computer, for real (`src/world/hands`): it ends when that job ends. */
+  /** To be done at their own computer, for real, as soon as they are free. */
+  byHand?: boolean;
+  /** They do it there now (`src/world/hands`): it ends when that job ends. */
   jobId?: Id;
   /** Files they handed over (`vfs:` addresses). */
   files?: { name: string; url: string }[];

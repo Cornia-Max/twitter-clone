@@ -3,11 +3,14 @@ import {
   BadgeCheck,
   ChartNoAxesColumn,
   FastForward,
+  GitBranch,
   Globe,
   LayoutGrid,
   MessageCircleReply,
   PhoneCall,
-  RefreshCw
+  RefreshCw,
+  Siren,
+  Sparkles
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Seen } from './updates';
@@ -33,6 +36,62 @@ export interface WhatsNew {
 }
 
 export const WHATS_NEW: WhatsNew[] = [
+  {
+    id: 'phone-rings',
+    at: '2026-12-22T19:30Z',
+    title: 'People and companies call you',
+    text: 'Your bank, companies you deal with and people you know now ring your phone and talk to you. What you agree on really happens.',
+    app: 'phone',
+    open: { label: 'Open Phone', app: 'phone' }
+  },
+  {
+    id: 'emergency-stays',
+    at: '2026-12-22T19:30Z',
+    title: 'Emergency calls stay in the game',
+    text: 'Report a break-in at your own house and they come to you. You hear the siren and see the lights before they knock.',
+    icon: Siren,
+    open: { label: 'Open Phone', app: 'phone' }
+  },
+  {
+    id: 'whole-scripts',
+    at: '2026-12-22T19:30Z',
+    title: 'Long startup scripts run to the end',
+    text: 'Upload a script of any length on Spheron or copy it over with scp. Your machine runs it line by line like real bash, sudo included.',
+    app: 'termux',
+    open: { label: 'Open Spheron', url: 'https://app.spheron.ai' }
+  },
+  {
+    id: 'vercel-import',
+    at: '2026-12-22T19:30Z',
+    title: 'Vercel imports your GitHub repository',
+    text: 'Pick your own repository and it is online in a minute. Every push builds the site again.',
+    icon: GitBranch,
+    open: { label: 'Open Vercel', url: 'https://vercel.com/new' }
+  },
+  {
+    id: 'v0-builder',
+    at: '2026-12-22T19:30Z',
+    title: 'v0 builds the site you describe',
+    text: 'Sign-up, payments and a database included. Auto-connect fills in the keys by itself, and you can turn it off at any time.',
+    icon: Sparkles,
+    open: { label: 'Open v0', url: 'https://v0.app' }
+  },
+  {
+    id: 'namecheap-more',
+    at: '2026-12-22T19:30Z',
+    title: 'More from Namecheap',
+    text: 'Make an offer for a name somebody owns, bid at auctions, sell your own, and get hosting with cPanel, email on your name and a logo.',
+    icon: Globe,
+    open: { label: 'Open Namecheap', url: 'https://www.namecheap.com' }
+  },
+  {
+    id: 'pay-from-chat',
+    at: '2026-12-22T19:30Z',
+    title: 'Pay people from any chat',
+    text: 'Somebody shares their bank, PayPal or Stripe, you tap the card and it opens filled in. You can share your own wallet too.',
+    icon: Banknote,
+    open: { label: 'Open Messages', app: 'messages' }
+  },
   {
     id: 'gmail-autofill',
     at: '2026-12-22T19:00Z',

@@ -149,7 +149,11 @@ export const transcriptOf = (actorId: Id): TranscriptLine[] =>
   }));
 
 export const startThreads = (): Unsubscribe[] => [
-  openPayRoom('linkedin', ({ actorId, happened }) => askToRead(actorId, happened)),
+  openPayRoom('linkedin', ({ actorId, happened }) => {
+    // Two things can happen before they look at it once.
+    const cue = pendingTasks('people.read').find(({ key }) => key === `read:${actorId}`)?.payload.cue;
+    askToRead(actorId, [cue, happened].filter(Boolean).join('\n'));
+  }),
   onTask('people.read', async ({ actorId, cue, mustReply }, task) => {
     const actor = getActor(actorId);
     if (!actor || (!threadOf(actorId) && !cue)) return;

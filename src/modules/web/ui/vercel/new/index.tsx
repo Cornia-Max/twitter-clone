@@ -1,11 +1,16 @@
 import { useState } from 'react';
 import cn from 'clsx';
-import { ArrowRight, FolderUp, Lock, Search } from 'lucide-react';
+import { ArrowRight, FolderUp } from 'lucide-react';
 import { openUrl } from '@/os/api';
-import { useAccount } from '@/world/accounts';
 import { pickFiles } from '@/ui/file-picker';
-import { timeAgo } from '@/ui/format';
-import { importFiles, importPublic, ownRepos, readRepoUrl } from '../engine/sources';
+import {
+  importFiles,
+  importPublic,
+  looksLikeToken,
+  publicRepos,
+  readRepoUrl,
+  readUserName
+} from '../engine/sources';
 import { TEMPLATES } from '../templates';
 import { Button, Input, ring, TextLink } from '../kit/controls';
 import { FrameworkIcon, GitHubMark, Triangle } from '../kit/marks';
@@ -14,9 +19,11 @@ import { useTheme } from '../kit/theme';
 import { useNav } from '../nav';
 import { Configure, sourceQuery } from './configure';
 import { CloneTemplate } from './clone';
+import { GitHubRepos, PublicRepos } from './repos';
 import { Success } from './success';
+import { AskV0 } from './ask-v0';
 import type { ReactNode } from 'react';
-import type { OwnRepo, Source } from '../engine/sources';
+import type { PublicRepo, Source } from '../engine/sources';
 import type { Template } from '../templates';
 import type { Route } from '../../shared/route';
 
@@ -54,75 +61,6 @@ export function NewFrame({
         <main className='mx-auto w-full max-w-[1100px] px-4 py-8 @3xl:px-6 @3xl:py-12'>{children}</main>
       </div>
     </div>
-  );
-}
-
-function GitHubRepos({
-  onPick,
-  busy
-}: {
-  onPick: (repo: OwnRepo) => void;
-  busy: boolean;
-}): React.JSX.Element {
-  const account = useAccount('github');
-  const [query, setQuery] = useState('');
-  if (!account)
-    return (
-      <div className='grid justify-items-center gap-5 rounded-lg px-4 py-10 text-center shadow-[0_0_0_1px_var(--edge)]'>
-        <p className='max-w-64 leading-6 text-(--muted)'>
-          Sign in to GitHub in this browser to import one of your repositories.
-        </p>
-        <Button
-          icon={<GitHubMark size={18} />}
-          onClick={() => openUrl('https://github.com/login', { preferApp: true })}
-        >
-          Continue with GitHub
-        </Button>
-      </div>
-    );
-  const repos = ownRepos();
-  const found = repos.filter(({ name }) => name.toLowerCase().includes(query.trim().toLowerCase()));
-  return (
-    <>
-      <div className='grid gap-2 @md:grid-cols-2'>
-        <span className='flex h-9 items-center gap-2 rounded-md px-3 shadow-[0_0_0_1px_var(--edge)]'>
-          <GitHubMark /> <span className='truncate'>{account.username}</span>
-        </span>
-        <Input
-          type='search'
-          value={query}
-          before={<Search size={15} />}
-          placeholder='Search…'
-          aria-label='Search repositories'
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </div>
-      <ul className='mt-4 rounded-lg shadow-[0_0_0_1px_var(--edge)]'>
-        {found.slice(0, 8).map((repo) => (
-          <li
-            key={repo.fullName}
-            className='flex h-14 items-center gap-3 px-4 not-first:border-t not-first:border-(--edge)'
-          >
-            <GitHubMark size={18} />
-            <span className='min-w-0 truncate font-medium'>{repo.name}</span>
-            {repo.private && <Lock size={13} className='shrink-0 text-(--faint)' />}
-            {repo.changedAt > 0 && (
-              <span className='shrink-0 text-(--muted)'>· {timeAgo(repo.changedAt)}</span>
-            )}
-            <Button size='small' className='ml-auto' disabled={busy} onClick={() => onPick(repo)}>
-              Import
-            </Button>
-          </li>
-        ))}
-        {!found.length && (
-          <li className='px-4 py-8 text-center leading-6 text-(--muted)'>
-            {repos.length
-              ? `No repository matches “${query}”.`
-              : 'There are no repositories on this account yet.'}
-          </li>
-        )}
-      </ul>
-    </>
   );
 }
 
@@ -167,6 +105,7 @@ function Start(): React.JSX.Element {
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState<'url' | 'files' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [theirs, setTheirs] = useState<{ user: string; repos: PublicRepo[] } | null>(null);
 
   const open = (source: Source): void => go(`/new?${sourceQuery(source)}`);
   const run = async (kind: 'url' | 'files', work: () => Promise<Source | null>): Promise<void> => {
@@ -190,9 +129,23 @@ function Start(): React.JSX.Element {
         className='mt-6 flex gap-2'
         onSubmit={(event) => {
           event.preventDefault();
-          if (!readRepoUrl(url))
-            return setError('Enter the URL of a GitHub repository, like https://github.com/vercel/next.js.');
-          void run('url', () => importPublic(url));
+          if (looksLikeToken(url)) {
+            setUrl('');
+            return setError(
+              'That looks like a real GitHub key. It was not used and not kept. Never type a real key here: public repositories need none.'
+            );
+          }
+          if (readRepoUrl(url)) return void run('url', () => importPublic(url));
+          const user = readUserName(url);
+          if (!user)
+            return setError(
+              'Enter the address of a GitHub repository, like https://github.com/vercel/next.js, or a GitHub user name.'
+            );
+          void run('url', async () => {
+            const repos = await publicRepos(user);
+            setTheirs({ user, repos });
+            return null;
+          });
         }}
       >
         <Input
@@ -204,7 +157,7 @@ function Start(): React.JSX.Element {
           spellCheck={false}
           before={<GitHubMark />}
           aria-label='Git repository URL'
-          placeholder='Enter a Git repository URL to deploy…'
+          placeholder='Repo URL or user name'
           className='flex-1'
           onChange={(event) => {
             setError(null);
@@ -219,6 +172,14 @@ function Start(): React.JSX.Element {
         <Note kind='error' className='mt-4'>
           {error}
         </Note>
+      )}
+      {theirs && (
+        <PublicRepos
+          {...theirs}
+          busy={!!busy}
+          onClose={() => setTheirs(null)}
+          onPick={(repo) => void run('url', () => importPublic(`https://github.com/${repo.fullName}`))}
+        />
       )}
       <div className='mt-8 grid gap-6 @3xl:grid-cols-2'>
         <div className='grid content-start gap-6'>
@@ -236,6 +197,7 @@ function Start(): React.JSX.Element {
               }
             />
           </Card>
+          <AskV0 />
           <Card className='flex flex-wrap items-center gap-4 p-5 @3xl:p-6'>
             <div className='min-w-0 flex-1 basis-52'>
               <h2 className='font-medium'>Upload a folder or .zip</h2>

@@ -14,6 +14,7 @@ import {
 } from '@/world/sites';
 import { announcePage } from './announce';
 import { changeSite } from './change';
+import { documentOfFront, makeFront } from './front';
 import { newsroomOf } from './templates';
 import { visit } from './invented/visit';
 import type { ChangeOrder, Failure, Finished } from './change';
@@ -30,8 +31,10 @@ declare module '@/kernel/scheduler' {
   }
 }
 
-/** Pages we may not or cannot show: the change is then told on a page of its own. */
-const CLOSED = /^(needs-js|forbidden|status|busy|download)$/;
+/** Pages we may not or cannot show. */
+const CLOSED = /^(needs-js|forbidden|status|busy|download|tls|timeout|refused|robots)$/;
+/** Of these, the ones where the site itself turned us away and is not asked again. */
+const REFUSED = /^(forbidden|status|busy|refused|robots)$/;
 /** Front pages that an app of this phone draws itself. Nobody would see a change of the real one. */
 const DRAWN =
   /^(?:(?:huggingface|hf)\.co|(?:github|discord|x|twitter|youtube|linkedin|amazon|gofundme|google|paypal|chase|reddit)\.com|news\.ycombinator\.com)$/;
@@ -63,8 +66,18 @@ async function onPage(order: ChangeOrder): Promise<Finished | Failure> {
   // A page of an invented site is not on the web: its web team gets it from the drawer.
   const invented = inventedOwner(host) && (await visit(url));
   if (!invented && pageAt(url)) return { error: 'this page exists only here and says what it says' };
-  return changeSite({ ...order, ...(invented && { html: invented.html }) });
+  const done = await changeSite({ ...order, ...(invented && { html: invented.html }) });
+  if ('change' in done || invented || path !== '/' || !CLOSED.test(done.error)) return done;
+  // The front page cannot be shown to anybody here, so the web team works on the one that stands in for it.
+  const front = await makeFront(host, order.byId, REFUSED.test(done.error));
+  return changeSite({ ...order, html: documentOfFront(host, front) });
 }
+
+/** One line that says what the brief is about, for the strip above a front page this phone draws itself. */
+const oneLine = (text: string): string => {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  return clean.length <= 120 ? clean : `${clean.slice(0, 118).replace(/\s+\S*$/, '')}…`;
+};
 
 export function change(order: ChangeOrder): Promise<SiteChange | null> {
   const { host } = placeOf(order.host);
@@ -73,8 +86,11 @@ export function change(order: ChangeOrder): Promise<SiteChange | null> {
     const result = await onPage(order);
     if ('change' in result) return result.change;
     if (!CLOSED.test(result.error) || order.redo) return null;
+    const drawn = DRAWN.test(host);
     const told = await announcePage({
       ...order,
+      logos: order.images,
+      ...(drawn && { folder: '/partners/' }),
       brief: `${order.brief}\nThis page is itself the place where visitors see it: what is agreed above stands here from today, done and not planned. It names whom or what it is about and links there. What was paid for it and the terms of the contract are nobody's business and are left out.`,
       heroUrl: undefined
     });
@@ -87,9 +103,19 @@ export function change(order: ChangeOrder): Promise<SiteChange | null> {
       at: order.at,
       summary: told.teaser.trim().slice(0, 240) || told.page.title,
       edits: [],
+      brief: order.brief,
+      images: order.images,
       agreementId: order.agreementId,
       until: order.until,
-      pageUrl: told.page.url
+      pageUrl: told.page.url,
+      ...(drawn &&
+        path === '/' && {
+          banner: {
+            text: oneLine(told.page.title),
+            url: told.page.url,
+            ...(order.images?.[0] && { image: order.images[0] })
+          }
+        })
     });
   });
 }

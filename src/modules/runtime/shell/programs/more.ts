@@ -1,5 +1,6 @@
 import { Fatal, options } from '../host/proc';
 import { toBytes } from '../host/streams';
+import { packedWith, unpackWith } from './packers';
 import { stamp } from './util';
 import type { Proc, Program } from '../host/proc';
 
@@ -425,15 +426,7 @@ export const base32: Program = async (p) => {
 
 /** zgrep, zless and the others: the plain program with what the files contain. */
 export const zfile: Program = async (p) => {
-  const tool = {
-    zgrep: 'grep',
-    zegrep: 'egrep',
-    zfgrep: 'fgrep',
-    zless: 'less',
-    zmore: 'more',
-    zdiff: 'diff',
-    zcmp: 'cmp'
-  }[p.name] as string;
+  const tool = p.name.replace(/^(bz|xz|zstd|z)/, '');
   const words: string[] = [];
   const temporary: string[] = [];
   let pattern = /grep/.test(tool);
@@ -444,18 +437,26 @@ export const zfile: Program = async (p) => {
       continue;
     }
     const data = await p.fs.read(p.path(arg)).catch(() => null);
-    if (!data || data[0] !== 0x1f || data[1] !== 0x8b) {
+    const kind = data && packedWith(data);
+    if (!data || !kind) {
       words.push(arg);
       continue;
     }
-    const copy = `/tmp/${p.name}.${crypto.randomUUID().slice(0, 8)}/${arg.split('/').pop()?.replace(/\.gz$/, '') ?? 'file'}`;
+    const copy = `/tmp/${p.name}.${crypto.randomUUID().slice(0, 8)}/${
+      arg
+        .split('/')
+        .pop()
+        ?.replace(/\.(gz|xz|bz2|zst)$/, '') ?? 'file'
+    }`;
     await p.fs.save(
       copy,
-      new Uint8Array(
-        await new Response(
-          new Blob([data.slice()]).stream().pipeThrough(new DecompressionStream('gzip'))
-        ).arrayBuffer()
-      )
+      kind !== 'gzip'
+        ? await unpackWith(kind, data)
+        : new Uint8Array(
+            await new Response(
+              new Blob([data.slice()]).stream().pipeThrough(new DecompressionStream('gzip'))
+            ).arrayBuffer()
+          )
     );
     temporary.push(copy.replace(/\/[^/]*$/, ''));
     words.push(copy);

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clock, DAY } from '@/kernel/clock';
-import { runDueTasks, pendingTasks } from '@/kernel/scheduler';
+import { clock, DAY, MINUTE } from '@/kernel/clock';
+import { pendingTasks, runDueTasks, schedule } from '@/kernel/scheduler';
 import { accountsState, createAccount } from '../accounts';
 import { actors, converse, rememberActor } from '../actors';
 import { deliverEmail, mail } from '../comms';
@@ -147,6 +147,34 @@ describe('the desk of a company', () => {
     changeFile(cloud.id, (file) => void (file.status = 'approved'));
     const no = { ...NOTHING, status: 'declined', reason: 'No bank letter.' } as unknown as Decision;
     expect(honest(no, fileOf(cloud.id), '')).toMatchObject({ status: 'unchanged', letter: null });
+  });
+
+  it('does not send an answer that something newer has overtaken', async () => {
+    await write('1,024 GPUs please');
+    await applyDecided(cloud.id);
+    await write('What about the price?');
+    const from = { name: 'Cloud', email: 'sales@cloud.example' };
+    schedule(
+      'gmail.reply',
+      {
+        threadId: 't',
+        inReplyTo: 'm',
+        from,
+        text: 'We still need the website.',
+        actorId: cloud.id,
+        actions: []
+      },
+      { in: 5 * DAY }
+    );
+    mind['account.desk'] = () => ({
+      ...NOTHING,
+      letter: { subject: 'All here', text: 'Thanks for the site.' }
+    });
+    tellDesk(cloud.id, 'The customer handed in the website.');
+    await later(MINUTE);
+    expect(pendingTasks('gmail.reply')).toHaveLength(0);
+    expect(last('account.desk')).toContain('We still need the website.');
+    expect(mail.get().items.some(({ text }) => text === 'Thanks for the site.')).toBe(true);
   });
 
   it('leaves a partnership to the one contract the two sides write', async () => {

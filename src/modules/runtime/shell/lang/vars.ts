@@ -21,6 +21,17 @@ export interface Variable {
 
 export const isMap = (value: Value | undefined): value is Map<string, string> => value instanceof Map;
 
+const whole = new WeakSet<string[]>();
+/** Something was taken out of the middle or put behind the end. */
+export const gapped = (list: string[]): void => void whole.delete(list);
+/** How many elements are set. Counted once as long as an array has no gaps. */
+export function sizeOf(list: string[]): number {
+  if (whole.has(list)) return list.length;
+  let n = 0;
+  for (let i = 0; i < list.length; i++) if (i in list) n++;
+  if (n === list.length) whole.add(list);
+  return n;
+}
 /** The elements that are set. */
 export const elements = (list: string[]): string[] => list.filter(() => true);
 

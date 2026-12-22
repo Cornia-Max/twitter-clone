@@ -3,6 +3,7 @@ import cn from 'clsx';
 import {
   AlarmClock,
   Gauge,
+  HandCoins,
   House,
   LifeBuoy,
   Menu as MenuIcon,
@@ -15,7 +16,9 @@ import { signOut, useAccount } from '@/world/accounts';
 import { Menu } from '@/ui/menu';
 import { useDomains } from '../../../engine';
 import { REGISTRAR, SERVICE } from '../engine/state';
+import { PANEL_SECTIONS } from '../products/registry';
 import { css, focus, Logo, SHOP } from '../kit';
+import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { DomainRecord } from '@/contracts/web';
 import type { Go } from '../shop/frame';
@@ -27,7 +30,7 @@ export const useExpiring = (): DomainRecord[] => {
   return useMyDomains().filter((d) => d.expiresAt - now < 30 * DAY);
 };
 
-export type Place = 'dashboard' | 'expiring' | 'list' | 'orders' | 'profile';
+export type Place = 'dashboard' | 'expiring' | 'list' | 'offers' | 'orders' | 'profile' | (string & {});
 
 export function PanelFrame({
   place,
@@ -43,7 +46,7 @@ export function PanelFrame({
   const [open, setOpen] = useState(false);
   const account = useAccount(SERVICE);
   const expiring = useExpiring().length;
-  const items = [
+  const items: { id: string; label: string; icon: LucideIcon; to: string; badge?: number }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: Gauge, to: '/dashboard' },
     {
       id: 'expiring',
@@ -53,9 +56,11 @@ export function PanelFrame({
       badge: expiring
     },
     { id: 'list', label: 'Domain List', icon: House, to: '/domains/list/' },
+    ...PANEL_SECTIONS,
+    { id: 'offers', label: 'Offers', icon: HandCoins, to: `${SHOP}/domains/offers/` },
     { id: 'orders', label: 'Orders', icon: Package, to: '/Profile/Billing/Orders' },
     { id: 'profile', label: 'Profile', icon: Settings, to: '/Profile' }
-  ] as const;
+  ];
   const link = 'px-3 py-2 text-sm font-bold text-(--muted) hover:text-(--orange)';
   return (
     <div
@@ -137,9 +142,8 @@ export function PanelFrame({
             open ? 'block' : 'hidden @3xl:block'
           )}
         >
-          {items.map(({ id, label, icon: Icon, to, ...rest }) => {
+          {items.map(({ id, label, icon: Icon, to, badge = 0 }) => {
             const active = id === place;
-            const badge = 'badge' in rest ? rest.badge : 0;
             return (
               <button
                 key={id}

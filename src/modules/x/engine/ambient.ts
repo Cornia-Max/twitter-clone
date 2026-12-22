@@ -400,7 +400,9 @@ async function onRelease(model: LabModel): Promise<void> {
     .find(({ id }) => id === model.labId);
   if (!lab || lab.brand === 'player') return;
   const now = clock.now();
-  const claims = model.results?.filter(({ by }) => by === lab.name).map(({ test, score }) => `${test} ${score}%`);
+  const claims = model.results
+    ?.filter(({ by }) => by === lab.name)
+    .map(({ test, score }) => `${test} ${score}%`);
   const story = {
     key: `release:${model.id}`,
     title: `${lab.name} releases ${model.name}`,

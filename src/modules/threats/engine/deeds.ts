@@ -168,12 +168,15 @@ const markdownOnly = (text: string): string => text.replace(/[<>]/g, '').slice(0
 
 /** A write token of Hugging Face: whoever has it can put something on the page of a model. */
 async function writeWith(
+  secret: string,
   opening: Opening,
   actorId: Id,
   words: string,
   at: Ms
 ): Promise<StoredIncident | null> {
-  const hub = tryService('hub');
+  const open = tryService('hub');
+  // What the token opens, whoever is signed in on the phone.
+  const hub = open?.as?.(secret) ?? open;
   const [repo] = (hub?.repos({ mine: true }) ?? [])
     .filter((r) => !r.private)
     .sort((a, b) => b.downloads - a.downloads);
@@ -216,7 +219,7 @@ export async function tryKey(
   if (!opening || !key) return null;
   if (key.issuerId === 'spheron') return rentWith(key.secret, opening, actorId, at);
   if (key.issuerId === 'stripe') return customersWith(key.secret, opening, actorId, at);
-  if (key.issuerId === 'huggingface') return writeWith(opening, actorId, words, at);
+  if (key.issuerId === 'huggingface') return writeWith(key.secret, opening, actorId, words, at);
   if (key.issuerId === 'ssh') {
     const machineId = machineFor(key.secret);
     return machineId ? mine(opening, machineId, actorId, at) : null;
@@ -391,7 +394,7 @@ export function enter(host: string, at: Ms): StoredIncident | null {
   return incident;
 }
 
-function emptyOut(incident: StoredIncident, at: Ms): void {
+export function emptyOut(incident: StoredIncident, at: Ms): void {
   const paypal = incident.hold.service === 'paypal';
   const account = Object.values(money.get().accounts)
     .filter((a) => a.institution.toLowerCase().includes(paypal ? 'paypal' : 'chase') && a.status !== 'closed')

@@ -253,7 +253,7 @@ export const JOBS: Record<string, Builtin> = {
     for (const target of list) {
       if (target.startsWith('%')) {
         const job = findJob(sh, target);
-        if (job) job.kill(signal);
+        if (job) job.kill(signal, !sh.interactive);
         else {
           sh.complain(io, `kill: ${target}: no such job`);
           status = 1;
@@ -266,11 +266,11 @@ export const JOBS: Record<string, Builtin> = {
         continue;
       }
       const pid = Number(target);
-      if (pid === sh.pid || pid === 0 || (pid === Number(sh.param('BASHPID')) && pid)) {
+      // $$ in a subshell is the shell around it.
+      if (pid === 0 || pid === (sh.depth ? sh.ownPid : sh.pid)) {
         // An interactive shell shrugs off TERM and the like.
         if (signal && (!sh.interactive || signal === SIGNALS.KILL || signal === SIGNALS.HUP)) {
-          if (pid === sh.pid && sh.home && sh.home !== self) sh.home.kill(signal);
-          else self.kill(signal);
+          (pid && sh.home ? sh.home : self).kill(signal, pid !== 0);
           self.check();
         }
         continue;

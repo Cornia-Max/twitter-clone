@@ -1,11 +1,12 @@
 import { useMemo } from 'react';
 import { Markdown } from '@/ui/markdown';
 import { fullDate } from '@/ui/format';
+import { useMediaUrl } from '@/ui/media-url';
 import { mirror } from '@/mirror';
 import { getActor } from '@/world/actors';
 import { placeOf } from '@/world/sites';
 import type { CSSProperties } from 'react';
-import type { SiteLook, SitePage } from '@/contracts/sites';
+import type { SiteImage, SiteLook, SitePage } from '@/contracts/sites';
 
 const BLANK: SiteLook = {
   background: '#ffffff',
@@ -16,6 +17,11 @@ const BLANK: SiteLook = {
   headingFont: 'system-ui, sans-serif',
   radius: '6px'
 };
+
+function PartnerMark({ url, alt }: SiteImage): React.JSX.Element | null {
+  const source = useMediaUrl(url);
+  return source ? <img src={source} alt={alt} className='h-16 max-w-64 object-contain' /> : null;
+}
 
 /** An announcement in the colours and type of its site, for when none of its real pages can lend its layout. */
 export function PlainPage({
@@ -71,6 +77,13 @@ export function PlainPage({
         >
           {page.title}
         </h1>
+        {!!page.logos?.length && (
+          <div className='mb-9 flex flex-wrap items-center gap-x-8 gap-y-4'>
+            {page.logos.map((logo) => (
+              <PartnerMark key={logo.url} {...logo} />
+            ))}
+          </div>
+        )}
         <Markdown
           text={page.body}
           onLink={(url) => onNavigate(new URL(url, page.url).href)}

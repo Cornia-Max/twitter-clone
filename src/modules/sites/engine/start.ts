@@ -9,6 +9,7 @@ import { controls, holdingOf } from '@/world/holdings';
 import { findOrg, orgActor } from '@/world/orgs';
 import { grantPowers } from '@/world/powers';
 import { mayChange, pagesOn, siteOf, undoForAgreement } from '@/world/sites';
+import { standIn } from './front';
 import { look } from './look';
 import { drawLogo, openSite } from './invented/identity';
 import { submitForm, visit } from './invented/visit';
@@ -92,7 +93,7 @@ async function newOwner(companyId: Id): Promise<void> {
 }
 
 export function start(): Unsubscribe[] {
-  provide('sites', { change, look, announce, visit, submitForm, drawLogo, openSite });
+  provide('sites', { change, standIn, look, announce, visit, submitForm, drawLogo, openSite });
   return [
     grantPowers('sites', websitePowers),
     onTask('sites.front', async ({ url, teaser }) => {

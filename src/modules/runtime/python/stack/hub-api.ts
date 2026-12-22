@@ -50,6 +50,13 @@ export function routeOf(url: string): HubRoute {
   return { kind: 'resolve', type, id: rest.slice(0, at).join('/'), path: rest.slice(at + 2).join('/') };
 }
 
+/** The commit, branch or pull request ('refs/pr/3') a request is about. */
+export function revisionOf(url: string): string {
+  const parts = new URL(url).pathname.split('/').filter(Boolean);
+  const at = parts.findIndex((part, i) => i > 0 && /^(revision|tree|resolve|raw|paths-info)$/.test(part));
+  return decodeURIComponent((at > 0 && parts[at + 1]) || 'main');
+}
+
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 /** Stable stand-ins for the hashes git would have. */

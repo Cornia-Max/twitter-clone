@@ -13,20 +13,11 @@ import { BOX, CardBox, LABEL } from './card-box';
 import { isDark } from './colours';
 import { payWithGoogle } from './wallet-sheet';
 import type { ReactNode } from 'react';
+import { COUNTRIES, homeAddress } from '../../engine/address';
+import { postalLabel, postalProblem } from '../../engine/postal';
 import type { Payer } from '../../engine/checkout';
 import type { Chosen } from '../pay/method-picker';
 
-const COUNTRIES: [string, string][] = [
-  ['US', 'United States'],
-  ['CA', 'Canada'],
-  ['GB', 'United Kingdom'],
-  ['DE', 'Germany'],
-  ['FR', 'France'],
-  ['AU', 'Australia'],
-  ['IN', 'India'],
-  ['JP', 'Japan'],
-  ['BR', 'Brazil']
-];
 const CELL =
   'h-11 w-full bg-white px-3 text-[16px] text-[#1a1a1a]/90 outline-none placeholder:text-[#1a1a1a]/50 focus:shadow-[0_0_0_1px_#96b8dd,0_0_0_4px_#0096d633] focus:relative focus:z-10';
 
@@ -67,7 +58,7 @@ export function PaymentForm({
   const [email, setEmail] = useState(known ?? '');
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
-  const [country, setCountry] = useState('US');
+  const [country, setCountry] = useState(() => homeAddress().country);
   const [zip, setZip] = useState('');
   const [street, setStreet] = useState('');
   const [city, setCity] = useState('');
@@ -78,12 +69,13 @@ export function PaymentForm({
   const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle');
   const [bankPage, setBankPage] = useState<Payer | null>(null);
 
+  const postal = postalLabel(country, wantsAddress);
   const badEmail = !hideEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const missing = {
     email: badEmail,
     phone: !!wantsPhone && phone.replace(/\D/g, '').length < 10,
     name: !name.trim(),
-    zip: country === 'US' && !/^\d{5}$/.test(zip.trim()),
+    zip: !!postalProblem(country, zip),
     street: !!wantsAddress && (!street.trim() || !city.trim()),
     card: !chosen
   };
@@ -118,7 +110,7 @@ export function PaymentForm({
       name: contact?.name ?? name,
       email: known ?? contact?.email ?? email,
       isPlayer: true,
-      country: 'US'
+      country: homeAddress().country
     };
     if (!live) return finish({ ...base, ...testChoice('pm_card_visa') });
     const source = await payWithGoogle(merchant, totalCents);
@@ -212,11 +204,15 @@ export function PaymentForm({
               <select
                 aria-label='Country or region'
                 value={country}
-                onChange={(e) => setCountry(e.target.value)}
-                className={cn(CELL, 'appearance-none rounded-t-md')}
+                onChange={(e) => (setCountry(e.target.value), setZip(''))}
+                className={cn(
+                  CELL,
+                  'appearance-none',
+                  postal || wantsAddress ? 'rounded-t-md' : 'rounded-md'
+                )}
               >
-                {COUNTRIES.map(([code, label]) => (
-                  <option key={code} value={code}>
+                {COUNTRIES.map(({ value, label }) => (
+                  <option key={value} value={value}>
                     {label}
                   </option>
                 ))}
@@ -244,19 +240,19 @@ export function PaymentForm({
                 />
               </>
             )}
-            {country === 'US' && (
+            {postal && (
               <input
-                aria-label='ZIP'
-                inputMode='numeric'
-                maxLength={5}
+                aria-label={postal}
+                inputMode={country === 'US' ? 'numeric' : 'text'}
+                maxLength={country === 'US' ? 5 : 10}
                 value={zip}
                 onChange={(e) => setZip(e.target.value)}
-                placeholder='ZIP'
+                placeholder={postal}
                 className={cn(CELL, 'rounded-b-md border-t border-[#e0e0e0]')}
               />
             )}
           </div>
-          {bad('zip', 'Enter a 5-digit ZIP code.')}
+          {bad('zip', postalProblem(country, zip) ?? '')}
           {bad('street', 'Enter your address.')}
         </div>
         {error && (

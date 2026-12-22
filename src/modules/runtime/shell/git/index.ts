@@ -8,7 +8,8 @@ import { pager } from '../programs/less';
 import { isBinaryContent } from '../programs/util';
 import { mergeText } from './merge';
 import { bytesOf, hashObject, parseTree, textOf } from './objects';
-import { fetchRemote, parseUrl, pushRemote } from './remote';
+import { fetchHubPull, isHub } from './huggingface';
+import { fetchRemote, listRemote, parseUrl, pushRemote } from './remote';
 import { parseConfig, printConfig, Repo } from './repo';
 import type { Proc, Program } from '../host/proc';
 import type { Commit, IndexEntry, Person, TreeEntry } from './objects';
@@ -26,7 +27,10 @@ const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' 
 
 /* ------------------------------------------------------ settings --------------------------------------------------- */
 
-const globalPath = (p: Proc): string => `${p.host.home}/.gitconfig`;
+const globalPath = (p: Proc): string => `${p.env.HOME || p.host.home}/.gitconfig`;
+/** Settings of this one command: git -c name=value */
+const given = (p: Proc): Record<string, string> =>
+  JSON.parse(p.env.GIT_CONFIG_PARAMETERS || '{}') as Record<string, string>;
 const globalConfig = async (p: Proc): Promise<ReturnType<typeof parseConfig>> =>
   parseConfig(await p.fs.readText(globalPath(p)).catch(() => ''));
 async function setting(p: Proc, repo: Repo | null, name: string): Promise<string | undefined> {
@@ -37,6 +41,8 @@ async function setting(p: Proc, repo: Repo | null, name: string): Promise<string
       ? name.slice(0, at).toLowerCase()
       : `${name.slice(0, first).toLowerCase()}${name.slice(first, at)}`;
   const key = name.slice(at + 1).toLowerCase();
+  const mine = given(p)[`${section}.${key}`];
+  if (mine !== undefined) return mine;
   return (await repo?.config())?.[section]?.[key] ?? (await globalConfig(p))[section]?.[key];
 }
 async function identity(p: Proc, repo: Repo, role: 'AUTHOR' | 'COMMITTER'): Promise<Person> {
@@ -316,17 +322,18 @@ const init = async (p: Proc, args: string[]): Promise<number | void> => {
     { 'initial-branch:': 'b', quiet: 'q', bare: 'bare' },
     { args, status: 129 }
   );
-  const root = p.path(rest[0] ?? '.').replace(/\/$/, '') || '/';
-  if (await p.fs.exists(`${root}/.git/HEAD`))
-    return p.line(`Reinitialized existing Git repository in ${root}/.git/`);
-  const chosen = typeof opts.b === 'string' ? opts.b : (await globalConfig(p)).init?.defaultbranch;
+  const { GIT_DIR, GIT_WORK_TREE } = p.env;
+  const root = p.path(rest[0] ?? GIT_WORK_TREE ?? '.').replace(/\/$/, '') || '/';
+  const dir = GIT_DIR && !rest[0] ? p.path(GIT_DIR).replace(/\/$/, '') : `${root === '/' ? '' : root}/.git`;
+  if (await p.fs.exists(`${dir}/HEAD`)) return p.line(`Reinitialized existing Git repository in ${dir}/`);
+  const chosen = typeof opts.b === 'string' ? opts.b : await setting(p, null, 'init.defaultBranch');
   if (!chosen && !opts.q)
     p.err(
       "hint: Using 'master' as the name for the initial branch. This default branch name\nhint: is subject to change. To configure the initial branch name to use in all\nhint: of your new repositories, which will suppress this warning, call:\nhint:\nhint: \tgit config --global init.defaultBranch <name>\nhint:\nhint: Names commonly chosen instead of 'master' are 'main', 'trunk' and\nhint: 'development'. The just-created branch can be renamed via this command:\nhint:\nhint: \tgit branch -m <name>\n"
     );
   await p.fs.mkdir(root, { parents: true });
-  await Repo.create(p.fs, root, chosen ?? 'master');
-  if (!opts.q) p.line(`Initialized empty Git repository in ${root}/.git/`);
+  await Repo.create(p.fs, root, chosen ?? 'master', dir);
+  if (!opts.q) p.line(`Initialized empty Git repository in ${dir}/`);
 };
 
 const clone = async (p: Proc, args: string[]): Promise<number | void> => {
@@ -364,7 +371,7 @@ const clone = async (p: Proc, args: string[]): Promise<number | void> => {
     const repo = await Repo.create(p.fs, root);
     const remote = typeof opts.o === 'string' ? opts.o : 'origin';
     const clean = url.replace(/^(https?:\/\/)[^@/]*@/, '$1');
-    const got = await fetchRemote(p, repo, remote, url);
+    const got = await fetchRemote(p, repo, remote, url, Number(opts.depth) || undefined);
     await repo.configure(
       (c) => void (c[`remote.${remote}`] = { url, fetch: `+refs/heads/*:refs/remotes/${remote}/*` })
     );
@@ -992,8 +999,9 @@ const validBranch = (name: string): boolean =>
 const branch: Command = async (p, args, repo) => {
   const { opts, rest } = options(
     p,
-    'arvdDmMfu:l',
+    'arvdDmMfu:lq',
     {
+      quiet: 'q',
       all: 'a',
       remotes: 'r',
       delete: 'd',
@@ -1008,6 +1016,7 @@ const branch: Command = async (p, args, repo) => {
     },
     { args, status: 129 }
   );
+  if (opts.q) p = silent(p);
   const head = await repo.head();
   if (opts.current) return head.branch ? p.line(head.branch) : 0;
   if (typeof opts.u === 'string' || opts.unset) {
@@ -1252,14 +1261,27 @@ async function restoreFiles(
   return count;
 }
 
+/** The same program with -q: only what goes wrong is told. */
+const silent = (p: Proc): Proc =>
+  Object.create(p, { err: { value: () => undefined }, line: { value: () => undefined } }) as Proc;
 const checkout: Command = async (p, args, repo) => {
   const split = args.indexOf('--');
   const { opts, rest } = options(
     p,
     'b:B:fqt',
-    { detach: 'detach', force: 'f', 'orphan:': 'orphan', track: 't', ours: 'ours', theirs: 'theirs' },
+    {
+      detach: 'detach',
+      force: 'f',
+      quiet: 'q',
+      progress: 'progress',
+      'orphan:': 'orphan',
+      track: 't',
+      ours: 'ours',
+      theirs: 'theirs'
+    },
     { args: split < 0 ? args : args.slice(0, split), status: 129 }
   );
+  if (opts.q) p = silent(p);
   const specs = split < 0 ? [] : args.slice(split + 1);
   if (typeof opts.b === 'string' || typeof opts.B === 'string')
     return switchBranch(p, repo, (opts.b ?? opts.B) as string, {
@@ -1277,8 +1299,16 @@ const checkout: Command = async (p, args, repo) => {
     }
     return p.err(`Updated ${plural(rest.length + specs.length, 'path')} from the index\n`);
   }
+  if (opts.detach && !rest.length) rest.push('HEAD');
   if (split < 0 && rest.length) {
     const [name] = rest;
+    // The place where we are already: only changed files are put back, and only with -f.
+    if (rest.length === 1 && name === 'HEAD' && !opts.detach && !opts.f) return;
+    if (rest.length === 1 && name === 'HEAD' && !opts.detach) {
+      const { sha: here } = await repo.head();
+      if (here) await repo.switchTo(here, true);
+      return;
+    }
     if (rest.length === 1 && ((await repo.resolve(name)) || (await repo.ref(`refs/remotes/origin/${name}`))))
       return switchBranch(p, repo, name, { force: !!opts.f, detach: !!opts.detach });
     const sha = rest.length > 1 ? await repo.resolve(name) : null;
@@ -1750,8 +1780,21 @@ const defaultRemote = async (repo: Repo): Promise<string> => {
   );
 };
 const fetchCommand: Command = async (p, args, repo) => {
-  const [name] = args.filter((a) => !a.startsWith('-'));
-  await fetchAll(p, repo, name ?? (await defaultRemote(repo)));
+  const [name = await defaultRemote(repo), ...specs] = args.filter((a) => !a.startsWith('-'));
+  await fetchAll(p, repo, name);
+  for (const spec of specs) {
+    const [, from, into] = /^\+?(refs\/pr\/\d+)(?::(?:refs\/heads\/)?(.+))?$/.exec(spec) ?? [];
+    if (!from) continue;
+    const url = await remoteUrl(repo, name);
+    const address = parseUrl(url);
+    const sha = address && isHub(address) && (await fetchHubPull(p, repo, address, name, from));
+    if (!sha) return fail(`fatal: couldn't find remote ref ${from}`);
+    await repo.setRef('FETCH_HEAD', sha);
+    if (into) await repo.setRef(`refs/heads/${into}`, sha);
+    p.err(
+      `From ${url.replace(/^(https?:\/\/)[^@/]*@/, '$1')}\n * ${into ? '[new ref]  ' : 'branch     '}       ${from} -> ${into ?? 'FETCH_HEAD'}\n`
+    );
+  }
 };
 const pull: Command = async (p, args, repo) => {
   const { opts, rest } = options(
@@ -1873,7 +1916,7 @@ const configCommand = async (p: Proc, args: string[]): Promise<number | void> =>
     },
     { args, status: 129 }
   );
-  const repo = await Repo.find(p.fs, p.cwd);
+  const repo = await Repo.of(p);
   if (opts.l) {
     const print = (config: ReturnType<typeof parseConfig>): void =>
       Object.entries(config).forEach(([s, values]) =>
@@ -2110,8 +2153,18 @@ const tag: Command = async (p, args, repo) => {
 const revParse: Command = async (p, args, repo) => {
   for (const arg of args) {
     if (arg === '--show-toplevel') p.line(repo.root);
-    else if (arg === '--git-dir') p.line(p.cwd === repo.root ? '.git' : repo.dir);
+    else if (arg === '--git-dir') p.line(repo.dir === `${p.cwd}/.git` ? '.git' : repo.dir);
+    else if (arg === '--absolute-git-dir' || arg === '--git-common-dir') p.line(repo.dir);
+    else if (arg === '--show-prefix')
+      p.line(p.cwd === repo.root ? '' : `${p.cwd.slice(repo.root.length + 1)}/`);
+    else if (arg === '--show-cdup') p.line('../'.repeat(p.cwd.slice(repo.root.length).split('/').length - 1));
     else if (arg === '--is-inside-work-tree') p.line('true');
+    else if (
+      arg === '--is-inside-git-dir' ||
+      arg === '--is-bare-repository' ||
+      arg === '--is-shallow-repository'
+    )
+      p.line('false');
     else if (arg === '--abbrev-ref') continue;
     else if (/^--(short|verify)/.test(arg)) continue;
     else if (args.includes('--abbrev-ref'))
@@ -2190,7 +2243,20 @@ async function hashFiles(p: Proc, args: string[]): Promise<void> {
     p.line((await hashObject('blob', data)).sha);
   }
 }
-const reflog: Command = async (p, _args, repo) => {
+/** Every object is a file of its own here and stays one: there is nothing to pack. */
+const gc: Command = async (p, args) => {
+  options(
+    p,
+    'q',
+    { auto: 'auto', aggressive: 'a', 'prune?': 'p', 'no-prune': 'n', quiet: 'q', force: 'f' },
+    { args, status: 129 }
+  );
+};
+const reflog: Command = async (p, args, repo) => {
+  if (args[0] === 'expire' || args[0] === 'delete') {
+    if (args.some((a) => /^--expire(-unreachable)?=(now|all)$/.test(a))) await repo.put('logs/HEAD', '');
+    return;
+  }
   const lines = ((await repo.text('logs/HEAD')) ?? '').split('\n').filter(Boolean).reverse();
   const names = await decorations(repo);
   await page(
@@ -2326,6 +2392,7 @@ const COMMANDS: Record<string, Command> = {
   'rev-parse': revParse,
   'ls-files': lsFiles,
   reflog,
+  gc,
   'rev-list': revList,
   describe,
   'cat-file': catFile,
@@ -2333,7 +2400,29 @@ const COMMANDS: Record<string, Command> = {
   blame,
   shortlog
 };
+const lsRemote = async (p: Proc, args: string[]): Promise<number | void> => {
+  const { opts, rest } = options(
+    p,
+    'htq',
+    { heads: 'h', branches: 'h', tags: 't', quiet: 'q', refs: 'r', 'exit-code': 'e', symref: 's' },
+    { args, status: 129 }
+  );
+  const [where, ...wanted] = rest;
+  const repo = await Repo.of(p);
+  if (!where && !repo) fail('fatal: No remote configured to list refs from.');
+  const url = repo ? await remoteUrl(repo, where ?? (await defaultRemote(repo))) : (where as string);
+  if (!where && !opts.q) p.err(`From ${url.replace(/^(https?:\/\/)[^@/]*@/, '$1')}\n`);
+  const lines = (await listRemote(p, repo, url)).filter(
+    ({ name }) =>
+      (!(opts.h || opts.r) || name !== 'HEAD') &&
+      (!opts.t || opts.h) &&
+      (!wanted.length || wanted.some((w) => name === w || name.endsWith(`/${w}`)))
+  );
+  for (const { sha, name } of lines) p.line(`${sha}\t${name}`);
+  if (!lines.length && opts.e) return 2;
+};
 const ANYWHERE: Record<string, (p: Proc, args: string[]) => Promise<number | void>> = {
+  'ls-remote': lsRemote,
   init,
   clone,
   config: configCommand,
@@ -2395,12 +2484,34 @@ export const git: Program = async (p) => {
     const [flag] = args;
     if (flag === '--version' || flag === '-v') return p.line('git version 2.43.0');
     if (flag === '-C') {
-      const cwd = p.path(args[1] ?? '.');
+      const cwd = proc.path(args[1] ?? '.');
       if (!(await p.fs.isDir(cwd))) fail(`fatal: cannot change to '${args[1]}': No such file or directory`);
-      proc = Object.create(p, { cwd: { value: cwd } }) as Proc;
+      proc = Object.create(proc, { cwd: { value: cwd } }) as Proc;
       args = args.slice(2);
-    } else if (flag === '-c') args = args.slice(2);
-    else if (/^--(no-pager|paginate)$|^-[pP]$/.test(flag)) args = args.slice(1);
+    } else if (flag === '-c') {
+      const [, name = '', value = 'true'] = /^([^=]*)(?:=([\s\S]*))?$/.exec(args[1] ?? '') ?? [];
+      if (!name.includes('.'))
+        fail(`error: key does not contain a section: ${name}\nfatal: unable to parse command-line config`);
+      // Section and key take capitals and small letters alike, what is between them does not.
+      const key = name.replace(/^[^.]+|[^.]+$/g, (part) => part.toLowerCase());
+      const GIT_CONFIG_PARAMETERS = JSON.stringify({ ...given(proc), [key]: value });
+      proc = Object.create(proc, { env: { value: { ...proc.env, GIT_CONFIG_PARAMETERS } } }) as Proc;
+      args = args.slice(2);
+    } else if (/^--(git-dir|work-tree)(=|$)/.test(flag)) {
+      const [name, inline] = [
+        flag.split('=')[0],
+        flag.includes('=') ? flag.slice(flag.indexOf('=') + 1) : null
+      ];
+      const value = inline ?? args[1];
+      if (!value) fail(`fatal: no directory given for '${name}' option`, 129);
+      const variable = name === '--git-dir' ? 'GIT_DIR' : 'GIT_WORK_TREE';
+      proc = Object.create(proc, { env: { value: { ...proc.env, [variable]: proc.path(value) } } }) as Proc;
+      args = args.slice(inline === null ? 2 : 1);
+    } else if (
+      /^--(no-pager|paginate|no-optional-locks|no-replace-objects|literal-pathspecs)$|^-[pP]$/.test(flag)
+    )
+      args = args.slice(1);
+    else if (flag === '--exec-path') return p.line('/usr/lib/git-core');
     else if (flag === '--help' || flag === '-h') return p.line(USAGE);
     else fail(`unknown option: ${flag}\n${USAGE}`, 129);
   }
@@ -2410,9 +2521,7 @@ export const git: Program = async (p) => {
     return verb ? 0 : 1;
   }
   const alias =
-    COMMANDS[verb] || ANYWHERE[verb]
-      ? undefined
-      : await setting(proc, await Repo.find(p.fs, proc.cwd), `alias.${verb}`);
+    COMMANDS[verb] || ANYWHERE[verb] ? undefined : await setting(proc, await Repo.of(proc), `alias.${verb}`);
   if (alias?.startsWith('!')) return p.exec(['bash', '-c', `${alias.slice(1)} ${rest.join(' ')}`]);
   if (alias) [verb, ...rest] = [...alias.split(/\s+/), ...rest];
   if (verb === 'lfs') {
@@ -2435,7 +2544,7 @@ export const git: Program = async (p) => {
       1
     );
   }
-  const repo = await Repo.find(p.fs, proc.cwd);
+  const repo = await Repo.of(proc);
   if (!repo) return fail('fatal: not a git repository (or any of the parent directories): .git');
   return command(proc, rest, repo);
 };

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { vfs } from '@/kernel/vfs';
 import { testTerminal } from './harness';
+import { allHosts, forgetHosts } from './host/host';
+import { noteRunning } from './host/schedule';
 import { terminals } from './session';
 
 /** The screen ends with a prompt that waits. */
@@ -175,4 +177,24 @@ it('replays its screen to a window that opens later', async () => {
   t.type('exit\r');
   await t.shows('press Enter to start again');
   expect(t.session.status).toBe('exited');
+});
+
+describe('after a reload', () => {
+  it('says once what stopped with the page', async () => {
+    const before = testTerminal({ volume: 'phone' });
+    await before.shows('$');
+    before.type("printf 'sleep 30\\n' > train.sh; nohup bash train.sh > log 2>&1 &\r");
+    await before.shows(/^\[1\] \d+$/m);
+    const look = (): void => allHosts().forEach(noteRunning);
+    look();
+    look();
+    forgetHosts();
+    const after = testTerminal({ volume: 'phone', rows: 60 });
+    expect((await after.shows('stopped with the page')).replace(/\s+/g, ' ')).toContain(
+      'nohup bash train.sh > log 2>&1 was still running here'
+    );
+    const later = testTerminal({ volume: 'phone', rows: 60 });
+    await later.shows(/\$$/);
+    expect(later.screen()).not.toContain('stopped with the page');
+  });
 });

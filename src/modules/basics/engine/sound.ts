@@ -157,6 +157,8 @@ export const LINE_SOUNDS = {
     wave: 'triangle',
     loudness: 0.2
   },
+  /** Somebody else rings while one is talking. */
+  knock: { notes: [[0, 440, 0.3]], every: 4, loudness: 0.05, line: true },
   /** Sixteen seconds of waiting. */
   hold: {
     notes: (

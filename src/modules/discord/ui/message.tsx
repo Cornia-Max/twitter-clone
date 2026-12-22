@@ -447,6 +447,7 @@ function Plain({
             <PayCards
               text={message.text}
               authorId={author.isPlayer ? undefined : message.authorId}
+              at={message.at}
               look='discord'
               place={{ app: 'discord', ref: channel.id }}
             />

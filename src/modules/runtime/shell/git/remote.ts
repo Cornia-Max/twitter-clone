@@ -4,7 +4,7 @@ import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { failureCode, request, resolveHost } from '../host/network';
 import { Fatal } from '../host/proc';
-import { fetchHub, isHub, pushHub } from './huggingface';
+import { fetchHub, hubHead, isHub, pushHub } from './huggingface';
 import { bytesOf, volumeFiles } from './objects';
 import { Refs, Repo } from './repo';
 import type { Proc } from '../host/proc';
@@ -119,7 +119,7 @@ interface Login {
 /** Asks for a username and token like git does when no credential helper knows them. */
 export async function signIn(p: Proc, repo: Repo | null, address: Address): Promise<Login> {
   const github = tryService('github');
-  const store = `${p.host.home}/.git-credentials`;
+  const store = `${p.env.HOME || p.host.home}/.git-credentials`;
   const lines = (await p.fs.readText(store).catch(() => '')).split('\n');
   const saved = lines.map((l) => parseUrl(`${l}/x`)).find((a) => a?.host === address.host && a.secret);
   let { user, secret } = address;
@@ -146,7 +146,7 @@ export async function signIn(p: Proc, repo: Repo | null, address: Address): Prom
       false
     );
   const global = await import('./repo').then(async (m) =>
-    m.parseConfig(await p.fs.readText(`${p.host.home}/.gitconfig`).catch(() => ''))
+    m.parseConfig(await p.fs.readText(`${p.env.HOME || p.host.home}/.gitconfig`).catch(() => ''))
   );
   const helper = (await repo?.config())?.credential?.helper ?? global.credential?.helper ?? '';
   if (!fromStore && helper.startsWith('store')) {
@@ -168,7 +168,8 @@ export async function fetchRemote(
   p: Proc,
   repo: Repo,
   name: string,
-  url: string
+  url: string,
+  depth?: number
 ): Promise<{ branch: string; from: string | null; to: string }[]> {
   const address = parseUrl(url);
   if (!address) throw new Fatal(`fatal: '${url}' does not appear to be a git repository`, 128, false);
@@ -199,7 +200,7 @@ export async function fetchRemote(
   const branches = real
     ? [await importReal(p, repo, real, address, name)]
     : isHub(address)
-      ? await fetchHub(p, repo, address, name)
+      ? await fetchHub(p, repo, address, name, depth)
       : await source.branches();
   const moved: { branch: string; from: string | null; to: string }[] = [];
   let count = 0;
@@ -221,6 +222,64 @@ export async function fetchRemote(
       `remote: Enumerating objects: ${count}, done.\nremote: Counting objects: 100% (${count}/${count}), done.\nremote: Compressing objects: 100% (${count}/${count}), done.\nremote: Total ${count} (delta 0), reused ${count} (delta 0), pack-reused 0 (from 0)\nReceiving objects: 100% (${count}/${count}), ${units(bytes)} | ${units(Math.max(bytes, 2 ** 20) * 3)}/s, done.\n`
     );
   return moved;
+}
+
+/** What stands on the other side, without bringing it here: 'number, name' as `git ls-remote` prints it. */
+export async function listRemote(
+  p: Proc,
+  repo: Repo | null,
+  url: string
+): Promise<{ sha: string; name: string }[]> {
+  const address = parseUrl(url);
+  const gone = (): Fatal =>
+    new Fatal(
+      `fatal: '${url}' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.`,
+      128,
+      false
+    );
+  if (!address) throw gone();
+  const branchesOf = async (refs: Refs, main?: string): Promise<{ sha: string; name: string }[]> => {
+    const branches = await refs.branches();
+    const head = branches.find(({ name }) => name === main) ?? branches[0];
+    return [
+      ...(head ? [{ sha: head.sha, name: 'HEAD' }] : []),
+      ...branches.map(({ name, sha }) => ({ sha, name: `refs/heads/${name}` }))
+    ];
+  };
+  if (address.kind === 'file') {
+    const other = await Repo.find(p.fs, p.path(address.repo));
+    if (!other) throw gone();
+    return branchesOf(other, (await other.head()).branch ?? undefined);
+  }
+  await reach(p, address);
+  const single = (sha: string | null | undefined, branch: string) =>
+    sha
+      ? [
+          { sha, name: 'HEAD' },
+          { sha, name: `refs/heads/${branch}` }
+        ]
+      : [];
+  if (isHub(address)) return single(await hubHead(p, address), 'main');
+  const hosted = await hostedRepo(address.repo);
+  if (hosted) {
+    if (hosted.private) await signIn(p, repo, address);
+    await adopt(hosted, hosted.fullName.split('/')[0]);
+    return branchesOf(hosted.refs, hosted.defaultBranch);
+  }
+  const known = /(^|\.)github\.com$/.test(address.host)
+    ? await p.race(mirror.githubRepo(address.repo))
+    : null;
+  if (!known) throw new Fatal(`fatal: repository '${plainUrl(address)}/' not found`, 128, false);
+  const answer = await p
+    .race(
+      request(p.host, {
+        url: `https://api.github.com/repos/${address.repo}/commits?per_page=1`,
+        headers: { accept: 'application/vnd.github+json', 'user-agent': 'git/2.43.0' }
+      })
+    )
+    .catch(() => null);
+  p.job.check();
+  return single(/"sha":\s*"([0-9a-f]{40})"/.exec(answer?.body ?? '')?.[1], known.defaultBranch);
 }
 
 /** A repository from the real GitHub: its current text files as one commit carrying the real last commit message when known. */

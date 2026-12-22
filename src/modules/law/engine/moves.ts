@@ -30,6 +30,8 @@ function titled(text: string, fallback: string): { title: string; body: string }
 }
 
 export function movesIn(file: LegalCase): Power[] {
+  // The state does not settle: its side is played in the courtroom.
+  if (file.kind === 'criminal') return [];
   const side = theirSide(file);
   const claimant = side === 'plaintiff';
   const id = file.id;

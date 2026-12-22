@@ -48,6 +48,8 @@ const EDITION =
 /** Families called like something people also say every day: only with their maker or a version beside them. */
 const EVERYDAY =
   /^(command|nova|phi|palm|solar|step|seed|sonar|granite|hermes|arctic|mercury|opus|fable|spark|aurora|horizon)$/;
+/** These stand beside a whole number in every script and every list: 'seed 0', 'step 2'. Theirs has a point in it. */
+const COUNTED = /^(command|step|seed)$/;
 
 interface Line {
   /** What gives it away: 'mythos' of 'claude mythos', 'gpt' of 'gpt'. */
@@ -94,7 +96,9 @@ export function mentioned(text: string, models: LabModel[]): { models: LabModel[
     const versions = new Set<number>();
     words.forEach((word, i) => {
       if (!near(word, key)) return;
-      const version = words.slice(i + 1, i + 3).find((next) => /^\d/.test(next));
+      const version = words
+        .slice(i + 1, i + 3)
+        .find((next) => (COUNTED.test(key) ? /^\d+\.\d/ : /^\d/).test(next));
       const known = version !== undefined || makers.includes(family[0].labId) || spoken.has('claude');
       if (EVERYDAY.test(key) && !known) return;
       at = i;

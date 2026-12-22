@@ -2,21 +2,24 @@ import { brain, brainAvailable, BrainError } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
+import { clamp } from '@/kernel/rng';
 import { createSlice } from '@/kernel/slice';
 import { normalizePath, vfs } from '@/kernel/vfs';
 import { parseVfsUrl } from '@/ui/media-url';
-import { getActor, noteAbout } from '../actors';
+import { actors, getActor, noteAbout } from '../actors';
 import { inHomeTime } from '../brief';
 import { record } from '../journal';
 import { startAlone } from './alone';
+import { mattersFirst, PROMISED } from './begin';
 import { startBasics } from './basics';
 import { deskOf, leaveDesk } from './desk';
-import { handOver, keysOf, rightsOf } from './doors';
-import { didOf, hands, nudge } from './jobs';
+import { handOver, keysOf, mask, rightsOf } from './doors';
+import { didOf, hands, isOpenJob as isOpen, isPlan, jobsOf, nudge, restsUntil, wakeAt } from './jobs';
 import { brief, conversation, decisionSchema, SYSTEM } from './prompt';
 import { roomOf } from './rooms';
 import { toolsFor } from './tools';
 import type { Sight } from '@/brain';
+import type { Task } from '@/kernel/scheduler';
 import type { TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { DeskFile, Job, Room, Tool, Worker } from '@/contracts/hands';
@@ -48,8 +51,6 @@ export const works = createSlice('hands.work', () => ({ byJob: {} as Record<Id, 
     byJob: Object.fromEntries(Object.entries(byJob).filter(([id]) => isOpen(hands.get().jobs[id])))
   })
 });
-
-const isOpen = (job: Job | undefined): boolean => job?.status === 'working' || job?.status === 'asking';
 
 /** What a command may print into the conversation, and how much of it all is kept. The start and the end say the most. */
 const OUTPUT = 6000;
@@ -159,12 +160,23 @@ function finish(job: Job, status: 'done' | 'gave_up', at: Ms): void {
   const actor = getActor(job.actorId);
   const ended = jobOf(job.id) ?? job;
   if (actor) {
-    const did = ended.did.slice(-4).join('; ');
+    const did = mattersFirst(ended.did, 4)
+      .map((line) => line.slice(0, 260))
+      .join('; ');
     const goal = ended.goal.split('\n')[0].slice(0, 160);
+    // What they had set out to do is behind them. Next to what came of it, it would read like a second thing.
+    actors.set((s) => {
+      const relation = s.byId[actor.id]?.relation;
+      if (relation) relation.notes = relation.notes.filter(({ text }) => text !== `${PROMISED} ${goal}`);
+    });
+    const looked = ended.looked?.slice(-3).join('; ');
     noteAbout(
       actor.id,
-      did
-        ? `At their computer (${goal}): ${did}`.slice(0, 420)
+      did || looked
+        ? `At their computer they ${[did, looked && `looked at it (${looked})`].filter(Boolean).join('; ')} (it was about: ${goal})`.slice(
+            0,
+            900
+          )
         : `Sat down to do this and ${status === 'done' ? 'left it without changing anything' : 'gave up'}: ${goal}`,
       0,
       did ? 5 : 1
@@ -183,6 +195,56 @@ function finish(job: Job, status: 'done' | 'gave_up', at: Ms): void {
   bus.emit('hands.ended', { job: ended });
 }
 
+/** Reading changes nothing, and still nobody may say later that it was not done, or that something else was read. */
+function lookedAt(jobId: Id, name: string, given: unknown): void {
+  const input = given && typeof given === 'object' ? Object.values(given) : [given];
+  const [first] = input.filter((value): value is string => typeof value === 'string' && !!value.trim());
+  const line = mask(`${name === 'run' ? '' : `${name.replace(/_/g, ' ')} `}${first ?? ''}`)
+    .replace(/^\s*(?:(?:cd|mkdir)\s[^&;|]*(?:&&|;)\s*)+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 180);
+  if (line)
+    change(jobId, (j) => {
+      if (!j.looked?.includes(line)) j.looked = [...(j.looked ?? []), line].slice(-6);
+    });
+}
+
+/** How often they have written there without a word of the player in between. */
+function inARow(job: Job): number {
+  if (!job.place) return 0;
+  const place = { actorId: job.actorId, ref: job.place.ref };
+  const lines = roomFor(job)?.heard({ ...place, after: job.startedAt - HOUR }) ?? [];
+  return lines
+    .slice(lines.findLastIndex(({ from }) => from === 'player') + 1)
+    .filter(({ from }) => from === 'actor').length;
+}
+
+/** The last thing they decided was to tell how it ended, and to do the rest of it with that. */
+function toldAlready({ turns }: Work): boolean {
+  const last = turns.at(-1);
+  if (!last?.seen.startsWith('Sent')) return false;
+  const { then, does } = JSON.parse(last.said) as Decision;
+  return then === 'done' && does.length > 0;
+}
+
+/** In the chat they said a moment ago that they are on it. Before they saw anything there is nothing to add to that. */
+function saysItTwice(job: Job, { says, then, does }: Pick<Decision, 'says' | 'then' | 'does'>): boolean {
+  if (then !== 'go_on' || !does.length || says?.includes('?')) return false;
+  if (job.closing || job.did.length || job.looked?.length || !job.place) return false;
+  const place = { actorId: job.actorId, ref: job.place.ref };
+  return (
+    roomFor(job)
+      ?.heard({ ...place, after: clock.now() - 5 * MINUTE })
+      .at(-1)?.from === 'actor'
+  );
+}
+
+const NAMED_FILE = /(?:~|\/home)\/[\w./-]+\.(?:png|jpe?g|webp|gif|svg|pdf)\b/g;
+const SAYS_ATTACHED = /\b(?:attach(?:ed|ing)|here(?:'s| is) (?:the|a) (?:screenshot|picture|pic|screen))\b/i;
+const NOTHING_ATTACHED =
+  'Nothing went along with this message, because "files" was empty. The player sees no picture and no file so far.';
+
 /** An earlier moment when the page was closed meanwhile: what they did then happened then. */
 const momentOf = (due: Ms): Ms => (clock.now() - due > 90 * SECOND ? due : clock.now());
 
@@ -194,8 +256,11 @@ async function carryOut(job: Job, worker: Worker, tools: Tool[], at: Ms): Promis
   const { decision } = start;
 
   if (!start.spoken) {
-    const text = decision.says?.trim() ?? '';
-    const wanted = decision.files ?? [];
+    const again = !decision.files?.length && saysItTwice(job, decision);
+    const text = again ? '' : (decision.says?.trim() ?? '');
+    // Whoever names a picture on their machine in a message means to send it.
+    const named = text.match(NAMED_FILE) ?? [];
+    const wanted = [...new Set([...(decision.files ?? []), ...named])];
     const notes: string[] = [];
     const files: DeskFile[] = [];
     if (room && job.place && (text || wanted.length)) {
@@ -205,8 +270,8 @@ async function carryOut(job: Job, worker: Worker, tools: Tool[], at: Ms): Promis
         const file = may
           ? await worker.desk.file(path.startsWith('~') ? path : normalizePath(path, worker.desk.cwd))
           : null;
-        if (file) files.push(file);
-        else
+        if (file && !files.some(({ url }) => url === file.url)) files.push(file);
+        else if (!file && decision.files?.includes(path))
           notes.push(
             may
               ? `${path} was not attached: there is no such file.`
@@ -222,6 +287,7 @@ async function carryOut(job: Job, worker: Worker, tools: Tool[], at: Ms): Promis
         );
     }
     if (text) change(job.id, (j) => void (j.closing = text.slice(0, 2000)));
+    if (text && room && !files.length && SAYS_ATTACHED.test(text)) notes.push(NOTHING_ATTACHED);
     if (text && !room) notes.push('Kept for the mail.');
     keep(job.id, (w) => {
       if (!w.open) return;
@@ -241,6 +307,7 @@ async function carryOut(job: Job, worker: Worker, tools: Tool[], at: Ms): Promis
     let failed = false;
     let line: string;
     let minutes = 1;
+    const before = jobOf(job.id)?.did ?? [];
     try {
       const input: unknown = typeof given === 'string' ? JSON.parse(given || '{}') : given;
       if (!tool) throw new Error(`${name} is not there any more`);
@@ -248,13 +315,18 @@ async function carryOut(job: Job, worker: Worker, tools: Tool[], at: Ms): Promis
       failed = !!result.failed;
       minutes = result.minutes ?? 1.5;
       if (result.did) didOf(job.id, result.did);
+      else if (!failed && (jobOf(job.id)?.did.length ?? 0) <= before.length) lookedAt(job.id, name, given);
       if (result.sights?.length)
         sights.set(job.id, [...(sights.get(job.id) ?? []), ...result.sights].slice(-4));
       const left =
         result.files?.map(
           (f) => `[file on their computer: ${f.path}${f.width ? `, ${f.width}x${f.height}` : ''}]`
         ) ?? [];
-      line = [shorten(result.text, OUTPUT), ...left].filter(Boolean).join('\n');
+      // What a service has on record about it, with the number that counts there.
+      const seen = (jobOf(job.id)?.did ?? [])
+        .filter((entry) => !before.includes(entry) && entry !== result.did)
+        .map((entry) => `[on record: ${entry}]`);
+      line = [shorten(result.text, OUTPUT), ...left, ...seen].filter(Boolean).join('\n');
     } catch (error) {
       failed = true;
       line = `It did not work: ${error instanceof Error ? error.message.slice(0, 600) : String(error)}`;
@@ -288,7 +360,7 @@ function conclude(job: Job, at: Ms): void {
   if (!open || !isOpen(jobOf(job.id))) return;
   const { decision, results, minutes } = open;
   const heard = fromPlayer(newWords(job, works.get().byJob[job.id]?.heardAt ?? 0));
-  const looksAgain = decision.does.length > 0 || heard;
+  const looksAgain = decision.does.length > 0 || heard || results.includes(NOTHING_ATTACHED);
   keep(job.id, (w) => {
     w.turns.push({ said: JSON.stringify(decision), seen: results.join('\n') || '(nothing happened)' });
     delete w.open;
@@ -300,6 +372,12 @@ function conclude(job: Job, at: Ms): void {
   if (!looksAgain && (decision.then === 'done' || decision.then === 'drop'))
     return finish(job, decision.then === 'done' ? 'done' : 'gave_up', at);
   if (job.steps + 1 >= MOST_STEPS) return finish(job, 'gave_up', at);
+  if (decision.then === 'later' && !looksAgain) {
+    const until = at + clamp(decision.later_minutes || 60, 1, 14 * 24 * 60) * MINUTE;
+    change(job.id, (j) => void (j.restsUntil = until));
+    leaveDesk(job.actorId);
+    return void wakeAt(job, until);
+  }
   if (decision.then === 'wait' && !looksAgain && roomFor(job))
     return void schedule('hands.wait', { jobId: job.id }, { at: at + PATIENCE, key: `hands.wait:${job.id}` });
   nudge(job, at + (heard ? 2 * SECOND : Math.max(2 * SECOND, minutes * MINUTE)));
@@ -325,9 +403,30 @@ function later(job: Job, error: BrainError): void | { retryIn: Ms } {
   else nudge(job, clock.now() + 5 * SECOND);
 }
 
+/** Is that other thing what their hands are on? What is begun goes on; of two alike, the older one. */
+function comesFirst(other: Job, job: Job): boolean {
+  if (other.id === job.id || other.status !== 'working' || isPlan(other)) return false;
+  const begun = job.status === 'working' && job.steps > 0;
+  if (other.steps > 0 !== begun) return other.steps > 0;
+  return other.startedAt < job.startedAt || (other.startedAt === job.startedAt && other.id < job.id);
+}
+
 async function step(job: Job, due: Ms): Promise<void | { retryIn: Ms }> {
   const actor = getActor(job.actorId);
   if (!actor || !actor.simulatable) return finish(job, 'gave_up', clock.now());
+  const now = clock.now();
+  const planned = restsUntil(job);
+  // Worlds from before kept such a plan as an ordinary step, which was pulled forward.
+  if (planned - now > HOUR) return void wakeAt(job, planned);
+  // One pair of hands: what they are in the middle of comes first.
+  if (jobsOf(actor.id).some((other) => comesFirst(other, job))) return { retryIn: MINUTE };
+  const sooner = planned - now > 3 * MINUTE;
+  if (job.restsUntil || job.startedAt > now)
+    change(job.id, (j) => {
+      delete j.restsUntil;
+      // They sit there from now on, whatever they had said: for this chat they are at work.
+      if (j.startedAt > now) j.startedAt = now;
+    });
   const lane = job.unasked ? 'ambient' : 'react';
   const desk = deskOf(actor);
   const worker: Worker = { actor, job, desk, keys: (service) => keysOf(actor.id, service) };
@@ -351,26 +450,36 @@ async function step(job: Job, due: Ms): Promise<void | { retryIn: Ms }> {
   const work = works.get().byJob[job.id];
   const received = await download(job, worker, work.turns.length ? work.heardAt : job.startedAt - HOUR);
   const heard = newWords(job, work.heardAt).filter(({ from }) => from !== 'actor');
-  for (const { from, text } of heard) if (from === 'player') handOver(actor.id, text);
+  for (const { from, text } of heard) if (from === 'player') handOver(actor.id, text, true);
   const at = momentOf(due);
   const rights = rightsOf(actor);
 
-  const now = [
+  const news = [
     `Now: ${inHomeTime(at, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}. Folder: ${desk.cwd}.${rights.length ? ` Keys and rights: ${rights.join('; ')}.` : ''}`,
     heard.length > 0 && `New in the chat meanwhile:\n${conversation(heard, actor.name)}`,
     received.length > 0 && `Files from the chat, saved on their computer: ${received.join(', ')}`,
+    ...(job.news ?? []),
     job.status === 'asking' &&
+      !job.news?.length &&
       !fromPlayer(heard) &&
       'The player has not answered so far. They can wait no longer, or go on without it, or let it go.',
     job.steps >= LAST_STEPS && 'This has taken very long. They bring it to an end now, as far as it got.',
-    !work.turns.length && 'They sit down and begin.'
+    sooner &&
+      `They had meant to get to it around ${inHomeTime(planned, { hour: 'numeric', minute: '2-digit' })}, and have time for it now already.`,
+    work.turns.length > 0 && !!job.restsUntil && 'They come back to it now, as they had meant to.',
+    !work.turns.length && 'They sit down and begin.',
+    inARow(job) > 2 &&
+      `They have written ${inARow(job)} messages in a row since the player's last word. Nobody narrates their work like that: until there is the result, or a question without which it does not go on, says is null.`,
+    !heard.length &&
+      toldAlready(work) &&
+      'What came of it they have just told in the chat. If the results above are as they said, nothing is left to say: says is null. Only what turned out differently is worth another word.'
   ]
     .filter(Boolean)
     .join('\n');
   // The first message carries who they are and stays the same; the results of the last step and what is new come last.
   const turns = historyOf(work);
   const last = turns.pop();
-  const prompt = last ? `${last.content}\n\n${now}` : `${work.brief}\n\n${now}`;
+  const prompt = last ? `${last.content}\n\n${news}` : `${work.brief}\n\n${news}`;
   const history = last ? [{ role: 'user' as const, content: work.brief }, ...turns] : [];
   const pictures = sights.get(job.id);
 
@@ -392,6 +501,12 @@ async function step(job: Job, due: Ms): Promise<void | { retryIn: Ms }> {
   }
   if (!isOpen(jobOf(job.id))) return;
   sights.delete(job.id);
+  const read = job.news?.length ?? 0;
+  if (read)
+    change(job.id, (j) => {
+      j.news = j.news?.slice(read);
+      if (!j.news?.length) delete j.news;
+    });
   keep(job.id, (w) => {
     w.heardAt = Math.max(w.heardAt, ...heard.map(({ at: when }) => when));
     delete w.slips;
@@ -401,23 +516,26 @@ async function step(job: Job, due: Ms): Promise<void | { retryIn: Ms }> {
   conclude(job, at);
 }
 
+async function onStep({ jobId }: { jobId: Id }, task: Task): Promise<void | { retryIn: Ms }> {
+  const job = jobOf(jobId);
+  if (!job || !isOpen(job)) return;
+  // Somebody spoke to them while they were at it: they are, so they will see it.
+  if (busy.has(jobId)) return { retryIn: 3 * SECOND };
+  if (waitedFor(task) > 14 * DAY) return finish(job, 'gave_up', clock.now());
+  busy.add(jobId);
+  try {
+    return await step(job, task.at);
+  } finally {
+    busy.delete(jobId);
+  }
+}
+
 export function startHands(): Unsubscribe[] {
   return [
     startBasics(),
     startAlone(),
-    onTask('hands.step', async ({ jobId }, task) => {
-      const job = jobOf(jobId);
-      if (!job || !isOpen(job)) return;
-      // Somebody spoke to them while they were at it: they are, so they will see it.
-      if (busy.has(jobId)) return { retryIn: 3 * SECOND };
-      if (waitedFor(task) > 14 * DAY) return finish(job, 'gave_up', clock.now());
-      busy.add(jobId);
-      try {
-        return await step(job, task.at);
-      } finally {
-        busy.delete(jobId);
-      }
-    }),
+    onTask('hands.step', onStep),
+    onTask('hands.due', onStep),
     onTask('hands.wait', ({ jobId }) => {
       const job = jobOf(jobId);
       if (job && isOpen(job)) nudge(job);

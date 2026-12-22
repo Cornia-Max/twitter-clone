@@ -12,8 +12,11 @@ import {
   signUp,
   useUnverified,
   usernameProblem,
+  signUpWithGoogle,
+  vouchedFor,
   withGoogle
 } from '../engine/account';
+import { leadBack, withReturn } from '../engine/oauth';
 import { toast } from '@/os/api';
 import { BrandLogo } from '@/ui/brand-logo';
 import { A, usePage } from './context';
@@ -50,11 +53,8 @@ function Google({ label, onNew }: { label: string; onNew: () => void }): React.J
   const { navigate } = usePage();
   const go = async (): Promise<void> => {
     const result = await withGoogle();
-    if (result === 'signed-in') navigate('/', { replace: true });
-    else if (result === 'new') {
-      toast('No GitHub account has this address yet');
-      onNew();
-    }
+    if (result === 'signed-in') navigate(leadBack(), { replace: true });
+    else if (result === 'new') onNew();
   };
   return (
     <>
@@ -90,7 +90,7 @@ export function Login({ next }: { next: string }): React.JSX.Element {
       below={
         <>
           New to GitHub?{' '}
-          <A to='/signup' className='text-(--c-link) hover:underline'>
+          <A to={withReturn('/signup', next)} className='text-(--c-link) hover:underline'>
             Create an account
           </A>
         </>
@@ -139,17 +139,26 @@ export function Login({ next }: { next: string }): React.JSX.Element {
         </Button>
       </form>
       <Print />
-      <Google label='Continue with Google' onNew={() => navigate('/signup')} />
+      <Google label='Continue with Google' onNew={() => navigate(withReturn('/signup', next))} />
     </Frame>
   );
 }
 
+/** 'rivera.alex.9@gmail.com' to 'rivera-alex-9' */
+const nameFrom = (email = ''): string =>
+  email
+    .split('@')[0]
+    .replace(/[^a-z\d]+/gi, '-')
+    .replace(/^-|-$/g, '');
+
 export function SignUp({ suggested }: { suggested: string }): React.JSX.Element {
   const { navigate } = usePage();
   const waiting = useUnverified();
+  /** Google said who this is: no password, and the address needs no code. */
+  const [google, setGoogle] = useState(vouchedFor);
   const [email, setEmail] = useState(suggested);
   const [password, setPassword] = useState('');
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(() => nameFrom(google?.email));
   const [errors, setErrors] = useState<{
     email?: string | null;
     password?: string | null;
@@ -158,14 +167,21 @@ export function SignUp({ suggested }: { suggested: string }): React.JSX.Element 
   const [free, setFree] = useState('');
   const [busy, setBusy] = useState(false);
   if (waiting) return <Verify />;
-  const checkName = async (): Promise<string | null> => {
-    const problem = username ? await usernameProblem(username.trim()) : null;
+  const checkName = async (needed?: boolean): Promise<string | null> => {
+    const problem = username || needed ? await usernameProblem(username.trim()) : null;
     setErrors((old) => ({ ...old, username: problem }));
     setFree(username && !problem ? username : '');
     return problem;
   };
   const submit = async (): Promise<void> => {
     setBusy(true);
+    if (google) {
+      if (!(await checkName(true))) {
+        await signUpWithGoogle(username.trim());
+        navigate(leadBack(), { replace: true });
+      }
+      return setBusy(false);
+    }
     const found = {
       email: emailProblem(email.trim()),
       password: passwordProblem(password),
@@ -180,7 +196,7 @@ export function SignUp({ suggested }: { suggested: string }): React.JSX.Element 
     <main className='mx-auto w-full max-w-[460px] px-4 py-8'>
       <p className='mb-6 text-right text-sm'>
         Already have an account?{' '}
-        <A to='/login' className='underline'>
+        <A to={withReturn('/login', leadBack(false))} className='underline'>
           Sign in →
         </A>
       </p>
@@ -193,27 +209,35 @@ export function SignUp({ suggested }: { suggested: string }): React.JSX.Element 
             void submit();
           }}
         >
-          <Field
-            label='Email'
-            required
-            value={email}
-            error={errors.email}
-            autoComplete='off'
-            autoCapitalize='none'
-            placeholder='Email'
-            onChange={(e) => setEmail(e.target.value)}
-          />
-          <Field
-            label='Password'
-            required
-            type='password'
-            value={password}
-            error={errors.password}
-            autoComplete='off'
-            placeholder='Password'
-            hint='Password should be at least 15 characters OR at least 8 characters including a number and a lowercase letter.'
-            onChange={(e) => setPassword(e.target.value)}
-          />
+          {google ? (
+            <p className='text-sm'>
+              You are signing up as <b>{google.email}</b>. Choose a username to finish.
+            </p>
+          ) : (
+            <>
+              <Field
+                label='Email'
+                required
+                value={email}
+                error={errors.email}
+                autoComplete='off'
+                autoCapitalize='none'
+                placeholder='Email'
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <Field
+                label='Password'
+                required
+                type='password'
+                value={password}
+                error={errors.password}
+                autoComplete='off'
+                placeholder='Password'
+                hint='Password should be at least 15 characters OR at least 8 characters including a number and a lowercase letter.'
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </>
+          )}
           <Field
             label='Username'
             required
@@ -240,11 +264,18 @@ export function SignUp({ suggested }: { suggested: string }): React.JSX.Element 
             Create account <Icon name='chevron-right' />
           </Button>
         </form>
-        <Print />
-        <Google
-          label='Continue with Google'
-          onNew={() => toast('Choose a password and a username to finish')}
-        />
+        {!google && (
+          <>
+            <Print />
+            <Google
+              label='Continue with Google'
+              onNew={() => {
+                setGoogle(vouchedFor());
+                setUsername((typed) => typed || nameFrom(vouchedFor()?.email));
+              }}
+            />
+          </>
+        )}
       </div>
       <button
         type='button'
@@ -268,7 +299,7 @@ function Verify(): React.JSX.Element {
     if (problem) {
       setError(problem);
       setCode('');
-    } else navigate('/', { replace: true });
+    } else navigate(leadBack(), { replace: true });
   };
   return (
     <Frame title='Confirm your email address'>
@@ -329,7 +360,7 @@ export function ResetPassword(): React.JSX.Element {
     }
     const problem = await finishReset(email, code.trim(), password);
     if (problem) return setError(problem);
-    navigate('/', { replace: true });
+    navigate(leadBack(), { replace: true });
   };
   return (
     <Frame title='Reset your password'>

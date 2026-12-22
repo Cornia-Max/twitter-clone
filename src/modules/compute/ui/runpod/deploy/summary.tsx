@@ -2,7 +2,7 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { ChevronDown, Info } from 'lucide-react';
 import { toast } from '@/os/api';
-import { compute, useCredits } from '../../../engine';
+import { cloud, compute, useCredits } from '../../../engine';
 import { rate } from '../../shared/labels';
 import { Button, Note } from '../kit';
 import { podBody } from '../pod-body';
@@ -39,7 +39,7 @@ export function Summary({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { template, body } = draft;
-  const gpu = offer?.hourlyCents ?? 0;
+  const gpu = offer ? cloud.priceOf(offer) : 0;
   const total = offer ? gpu + disks.running : 0;
   const jupyter = draft.jupyter && /(^|,)\s*8888\/http/.test(body.ports);
 
@@ -108,6 +108,9 @@ export function Summary({
         <dl className='grid grid-cols-1 gap-[7px]'>
           <Line label='Total disk'>{body.containerDiskGb + (volume ? volume.sizeGb : body.volumeGb)} GB</Line>
           <Line label={draft.spot ? 'GPU cost (Spot)' : 'GPU cost'}>{rate(gpu)}/hour</Line>
+          {offer && gpu < offer.hourlyCents && (
+            <Line label='Reserved for you'>instead of {rate(offer.hourlyCents)}/hour</Line>
+          )}
           <Line label={body.volumeGb && !volume ? 'Disk cost' : 'Container disk cost'}>
             {rate(disks.running)}/hour
           </Line>

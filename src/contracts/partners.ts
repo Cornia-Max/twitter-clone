@@ -42,8 +42,9 @@ export interface PartnerRow {
   fictional: boolean;
   companyId?: Id;
   state: 'now' | 'talks' | 'ended';
-  /** Where it stands: 'sign' waits for the player's signature, 'answered' for the player's answer, 'waiting' for theirs. */
-  stage: 'partner' | 'sign' | 'answered' | 'waiting' | 'drafting' | 'sent' | 'no' | 'over';
+  /** Where it stands: 'sign' waits for the player's signature, 'answered' for the player's answer, 'waiting' for theirs,
+   * 'unsaid' for the call or the visit the player set out for. */
+  stage: 'partner' | 'sign' | 'answered' | 'waiting' | 'unsaid' | 'drafting' | 'sent' | 'no' | 'over';
   by: 'player' | 'them';
   /** First word, or signature. */
   since: Ms;

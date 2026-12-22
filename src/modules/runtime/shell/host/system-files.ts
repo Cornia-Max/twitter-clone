@@ -2,6 +2,7 @@ import { clock } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { getPlayer } from '@/world/player';
 import { PROGRAM_NAMES } from '../programs/registry';
+import { compiledIn, isCompiled } from './commands';
 import { termuxFiles } from '../programs/termux/files';
 import { serverFiles } from './server-files';
 import type { Host } from './host';
@@ -146,7 +147,9 @@ function build(host: Host): SystemTree {
   const binary = (path: string): Node | undefined => {
     const slash = path.lastIndexOf('/');
     const name = path.slice(slash + 1);
-    if (!PROGRAM_NAMES.has(name) || !host.provides(name) || binDir(name) !== path.slice(0, slash))
+    const place = path.slice(0, slash);
+    const compiled = /^\/usr\/s?bin$/.test(place) && isCompiled(host, name, place === '/usr/sbin');
+    if (!compiled && (!PROGRAM_NAMES.has(name) || !host.provides(name) || binDir(name) !== place))
       return undefined;
     const script = LOCAL.test(name) && !/^(uv|uvx|ollama|stripe)$/.test(name);
     return {
@@ -172,6 +175,8 @@ function build(host: Host): SystemTree {
         .map((p) => p.slice(prefix.length));
       if (/bin$/.test(path))
         for (const name of PROGRAM_NAMES) if (binDir(name) === path && host.provides(name)) names.push(name);
+      if (path === '/usr/bin' || path === '/usr/sbin')
+        for (const name of compiledIn(host, path === '/usr/sbin')) names.push(name);
       return [...new Set([...names, ...host.tuning.list(path)])];
     }
   };
@@ -206,8 +211,8 @@ function meminfo(host: Host): string {
     row('MemAvailable', total - used) +
     row('Buffers', cached * 0.04) +
     row('Cached', cached * 0.96) +
-    row('SwapTotal', 0) +
-    row('SwapFree', 0)
+    row('SwapTotal', host.swap) +
+    row('SwapFree', host.swap)
   );
 }
 

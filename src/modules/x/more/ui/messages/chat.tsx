@@ -362,6 +362,7 @@ function Bubble({
             <PayCards
               text={message.text}
               authorId={mine ? undefined : theirs}
+              at={message.at}
               look='x'
               place={{ app: 'x_dm', ref: message.conversationId }}
               className='mt-1 w-[330px] max-w-full'

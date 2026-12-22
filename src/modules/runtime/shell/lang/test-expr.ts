@@ -50,10 +50,17 @@ export async function unaryTest(op: string, value: string, shell: Shell, io: Io)
       return value === '';
     case '-e':
     case '-a':
-    case '-r':
       return (await stat()) !== null;
+    case '-r': {
+      const found = await stat();
+      return found !== null && (!!own || (await shell.fs.may(path, 'r')));
+    }
     case '-w':
-      return !/^\/(proc|sys)\/(?!sys\/)/.test(path) && (await stat()) !== null;
+      return (
+        !/^\/(proc|sys)\/(?!sys\/)/.test(path) &&
+        (await stat()) !== null &&
+        (!!own || (await shell.fs.may(path, 'w')))
+      );
     case '-f':
       return (await stat())?.type === 'file';
     case '-d':
@@ -65,13 +72,16 @@ export async function unaryTest(op: string, value: string, shell: Shell, io: Io)
       return ((await stat())?.size ?? 0) > 0;
     case '-x': {
       const found = await stat();
-      return !!found && (found.type === 'dir' || (found.mode & 0o111) !== 0);
+      return (
+        !!found && (found.type === 'dir' || (found.mode & 0o111) !== 0) && (await shell.fs.may(path, 'x'))
+      );
     }
     case '-c':
       return (await stat())?.type === 'char' && !shell.fs.streams.has(path);
     case '-b':
       return (await stat())?.type === 'block';
     case '-p': {
+      if ((await stat())?.type === 'fifo') return true;
       const fd = own && descriptor(io, own[1] ? Number(own[1]) : ['in', 'out', 'err'].indexOf(own[2]));
       return fd instanceof Pipe || shell.fs.streams.has(path);
     }

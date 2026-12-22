@@ -46,3 +46,14 @@ describe('a full disk', () => {
     expect((await $('echo more > /root/note; cat /root/note')).out).toBe('more\n');
   });
 });
+
+describe('processes of a script', () => {
+  it('finds and ends the children of one process', async () => {
+    const { $ } = testShell();
+    await $(`printf 'sleep 30\\necho "child ended with $?"\\n' > /tmp/parent.sh`);
+    const { out } = await $(
+      'bash /tmp/parent.sh & p=$!; until pgrep -P $p sleep > /dev/null; do sleep 0.05; done; pgrep -P $p sleep | wc -l; ps -o ppid= -p $(pgrep -P $p) | tr -d " " | grep -cx $p; pkill -P $p; wait $p; echo $?'
+    );
+    expect(out).toBe('1\n1\nchild ended with 143\n0\n');
+  });
+});

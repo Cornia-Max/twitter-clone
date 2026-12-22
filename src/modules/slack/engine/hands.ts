@@ -4,7 +4,7 @@ import { clock, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
-import { handOver, jobsOf, keysIn, nudge, offerTools, openRoom } from '@/world/hands';
+import { handOver, isPlan, jobsOf, keysIn, nudge, offerTools, openRoom } from '@/world/hands';
 import { noticeWallets } from '@/world/pay';
 import { parseVfsUrl, vfsUrl } from '@/ui/media-url';
 import { fromMarkdown, resolve } from './markup';
@@ -114,6 +114,7 @@ const jobHere = (actorId: Id, channelId: Id, thread?: Id): Job | undefined =>
     (job) =>
       job.place?.app === 'slack' &&
       (job.status === 'working' || job.status === 'asking') &&
+      !isPlan(job) &&
       job.startedAt <= clock.now() &&
       at(job.place.ref).channelId === channelId &&
       (!thread || at(job.place.ref).thread === thread)
@@ -140,7 +141,8 @@ function onWords(message: Message): void {
     actorIds: readers,
     place: { app: 'slack', ref: channel.id }
   });
-  if (keysIn(message.text).some(({ works }) => works)) for (const id of readers) handOver(id, message.text);
+  if (keysIn(message.text).some(({ works }) => works))
+    for (const id of readers) handOver(id, message.text, true);
   if (channel.kind !== 'dm')
     for (const id of workingHere(channel.id)) {
       const job = jobHere(id, channel.id);

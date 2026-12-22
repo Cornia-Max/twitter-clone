@@ -64,8 +64,12 @@ export interface Payment {
   repeat?: PaymentRepeat;
   status: 'scheduled' | 'sent' | 'delivered' | 'failed' | 'returned' | 'canceled';
   problem?: string;
+  /** The bank wants to hear from the account holder first. */
+  held?: { at: Ms; why: string };
   /** What it settles: 'bill:<id>', 'claim:<agreement>', 'debt:<id>', 'card:<account>'. */
   settles?: string;
+  /** The request of a person it answers, by its key. */
+  ask?: string;
   txnId?: Id;
 }
 
@@ -116,6 +120,8 @@ export interface Dispute {
   text: string;
   openedAt: Ms;
   provisional: boolean;
+  /** Money sent to a person by Zelle or wire: no card network, no temporary credit, the recipient is asked. */
+  transfer?: 'zelle' | 'wire';
   status: 'open' | 'won' | 'lost' | 'withdrawn';
   closedAt?: Ms;
   letter?: string;

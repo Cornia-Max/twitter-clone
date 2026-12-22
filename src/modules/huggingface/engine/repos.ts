@@ -19,7 +19,7 @@ import {
 import { findSecrets } from './secrets';
 import { fingerprint, findToken, revokeToken } from './tokens';
 import { inspect, isLfs, isText, pointerSize } from './inspect';
-import { asPerson, me, owns, isPro } from './me';
+import { asPerson, belongs, me, owns, isPro } from './me';
 import { filePathProblem, nounOf, repoIdProblem, repoNameProblem } from './names';
 import { commits, findRepo, hub, keyOf, liveRepos, pathOf, repos, tell, threads } from './state';
 import type { HubRepo, RepoType } from '@/contracts/hub';
@@ -47,7 +47,7 @@ export const newSha = (): string =>
 
 /** Private repos are invisible to everybody else; to the player they simply do not exist when signed out. */
 export const canSee = (repo: RepoRecord, account = me()): boolean =>
-  !repo.private || owns(repo.owner, account);
+  !repo.private || owns(repo.owner, account) || belongs(repo.owner, account);
 
 export const usedBytes = (list: { size: number }[]): number => list.reduce((sum, { size }) => sum + size, 0);
 export const privateLimit = (): number => (isPro() ? 1000 : 100) * GB + hub.get().storageGrantGb * GB;
@@ -634,7 +634,7 @@ export async function uploadFolder(input: {
     );
   if (!owns(repo.owner, account))
     return no(
-      `403 Forbidden: Authorization error.\nCannot access content at: https://huggingface.co/api/${input.type}s/${repo.id}/commit/main.\nMake sure your token has the correct permissions.`
+      `403 Forbidden: Forbidden: pass \`create_pr=1\` as a query parameter to create a Pull Request.\nCannot access content at: https://huggingface.co/api/${input.type}s/${repo.id}/commit/main.\nMake sure your token has the correct permissions.`
     );
   const dir = normalizePath(input.dir);
   const stat = await vfs.stat(input.volume, dir);

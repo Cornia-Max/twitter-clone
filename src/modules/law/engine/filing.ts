@@ -31,6 +31,7 @@ export function objection(file: LegalCase, side: Side, type: FilingType): string
   switch (type) {
     case 'answer':
       if (side !== 'defendant') return 'Only the defendant answers a complaint.';
+      if (file.kind === 'criminal') return 'A charge is answered in court, not on paper.';
       if (!file.filedAt) return 'No complaint has been filed yet. Reply to the letter instead.';
       return file.entries.some(({ kind }) => kind === 'answer') ? 'An answer has already been filed.' : null;
     case 'response':

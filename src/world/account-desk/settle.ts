@@ -266,13 +266,16 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
           until: forDays ? inDays(Math.max(0, fromDays) + forDays, at) : undefined,
           status: 'confirmed'
         });
-      if (decision.notice?.trim())
-        f.notices.push({
-          id: newId('ntc'),
-          at,
-          text: decision.notice.trim().slice(0, 240),
-          tone: ['declined', 'frozen', 'closed'].includes(decision.status) ? 'warning' : 'info'
-        });
+      f.notices = decision.notice?.trim()
+        ? [
+            {
+              id: newId('ntc'),
+              at,
+              text: decision.notice.trim().slice(0, 240),
+              tone: ['declined', 'frozen', 'closed'].includes(decision.status) ? 'warning' : 'info'
+            }
+          ]
+        : [];
       const open = f.promises.filter(({ status }) => status === 'open');
       for (const n of decision.settled) if (open[n - 1]) open[n - 1].status = 'done';
       if (decision.status !== 'unchanged' && !(decision.status === 'open' && f.status === 'open')) {

@@ -1,9 +1,10 @@
 import { createSlice } from '@/kernel/slice';
 import { outcomeOf, talkTime } from './machine';
 import type { Id, Ms } from '@/contracts/common';
+import type { IncomingCall } from '@/contracts/system';
 import type { Call, CallLine, Outcome } from './machine';
 
-export interface LogEntry {
+export interface LogEntry extends Pick<IncomingCall, 'as' | 'subject' | 'matter' | 'spam'> {
   id: Id;
   at: Ms;
   direction: 'in' | 'out';
@@ -18,6 +19,8 @@ export interface LogEntry {
   open?: boolean;
   /** Why they called. */
   situation?: string;
+  /** The line went dead before it was over. */
+  broke?: boolean;
 }
 
 export interface Voicemail {
@@ -28,6 +31,8 @@ export interface Voicemail {
   text: string;
   durationMs: Ms;
   heard: boolean;
+  /** Who of an office spoke. */
+  as?: IncomingCall['as'];
 }
 
 /** The recorded menu of a company, written once and then the same at every call. */
@@ -47,7 +52,9 @@ export const calls = createSlice(
     /** Louder. Everybody is heard without it, too. */
     speaker: false,
     holdMusic: false,
-    keypadTones: true
+    keypadTones: true,
+    /** Whose calls make the phone ring. The others are missed calls and may leave a message. */
+    whoRings: 'everyone' as 'everyone' | 'dealt' | 'contacts'
   }),
   {
     compact: (s) => ({
@@ -70,7 +77,9 @@ export const callNow = createSlice(
     /** The other side is thinking about what to say. */
     thinking: false,
     /** The line being spoken, and how many of its characters have been heard. */
-    speaking: null as { id: Id; heard: number } | null
+    speaking: null as { id: Id; heard: number } | null,
+    /** Somebody else rings while the player is on the phone. */
+    waiting: null as { input: IncomingCall; number: string; at: Ms } | null
   }),
   { persist: false }
 );
@@ -94,6 +103,11 @@ export function logCall(call: Call, now: Ms): void {
     seen: call.direction === 'out' || outcome !== 'missed',
     ...(call.phase === 'connected' && call.stage === 'person' && { open: true }),
     ...(call.situation && { situation: call.situation }),
+    ...(call.as && { as: call.as }),
+    ...(call.subject && { subject: call.subject }),
+    ...(call.matter && { matter: call.matter }),
+    ...(call.spam && { spam: true }),
+    ...(call.end === 'failed' && call.connectedAt !== undefined && { broke: true }),
     ...(call.lines.length && {
       lines: call.lines.slice(-120).map(({ from, text, at }) => ({ from, text, at }))
     })

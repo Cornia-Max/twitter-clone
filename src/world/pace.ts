@@ -28,6 +28,7 @@ const STEPS: (keyof TaskMap)[] = [
   'hq.assign',
   'github.reply',
   'huggingface.reply',
+  'huggingface.invited',
   'market.support',
   'shopping.support.ask',
   'spheron.support.ask',
@@ -35,6 +36,8 @@ const STEPS: (keyof TaskMap)[] = [
   'stripe.chatAsk',
   'local.chat.ask',
   'hands.step',
+  'web.names.read',
+  'web.sales.read',
   'account.event'
 ];
 
@@ -57,9 +60,12 @@ const MESSAGES: (keyof TaskMap)[] = [
   'web.support.answer',
   'github.comment',
   'huggingface.comment',
+  'huggingface.joined',
   'chrome.press.answer',
   'takedowns.mail',
-  'emergency.paper'
+  'emergency.paper',
+  'web.names.answer',
+  'web.sales.answer'
 ];
 
 /** What others do or decide because of something the player asked for. Nothing here may have a date of its own. */
@@ -119,6 +125,8 @@ const DECISIONS: (keyof TaskMap)[] = [
   'takedowns.read',
   'takedowns.think',
   'takedowns.act',
+  'web.names.handover',
+  'web.sales.arrive',
   'account.review',
   'account.promise'
 ];

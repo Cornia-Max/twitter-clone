@@ -1,3 +1,4 @@
+import { cloud } from '../../engine';
 import { diskRates, isDown } from '../shared/labels';
 import type { Machine, MachineStatus } from '@/contracts/compute';
 
@@ -26,5 +27,5 @@ export const STATUS: Record<MachineStatus, string> = {
 export const podRate = (pod: Machine): number => {
   const disk = diskRates(pod);
   if (pod.status === 'stopped') return disk.stopped;
-  return isDown(pod.status) ? disk.running : pod.hourlyCents + disk.running;
+  return isDown(pod.status) ? disk.running : cloud.billedCents(pod) + disk.running;
 };

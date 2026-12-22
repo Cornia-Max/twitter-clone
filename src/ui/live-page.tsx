@@ -5,7 +5,16 @@ import { mirror } from '@/mirror';
 import { isOnline, openApp, toast } from '@/os/api';
 import { frameName } from '@/contracts/mirror';
 import { playerEmail } from '@/world/comms';
-import { changesOn, editsOf, inventedOwner, noteForward, pageAt, placeOf, useSite } from '@/world/sites';
+import {
+  changesOn,
+  editsOf,
+  frontOf,
+  inventedOwner,
+  noteForward,
+  pageAt,
+  placeOf,
+  useSite
+} from '@/world/sites';
 import { Changed } from './live-page/changed';
 import { PlainPage } from './live-page/plain-page';
 import { Unreachable, Waiting } from './live-page/waiting';
@@ -97,7 +106,15 @@ function View({
   // The real page cannot be shown: what its owner says here stands in for it.
   const instead =
     failed && !untouched ? pageAt(changes.findLast(({ pageUrl }) => pageUrl)?.pageUrl ?? '') : undefined;
-  const shown = added ?? instead;
+  // Better still: the front page its web team made the changes on.
+  const front = useMemo(
+    () =>
+      failed && !untouched && !added && placeOf(url).path === '/' && changes.some(({ edits }) => edits.length)
+        ? (tryService('sites')?.standIn(host) ?? undefined)
+        : undefined,
+    [failed, untouched, added, url, host, changes]
+  );
+  const shown = added ?? (front ? undefined : instead);
   const [plain, setPlain] = useState(false);
   const site = useInvented(invented ? url : undefined);
 
@@ -166,7 +183,13 @@ function View({
           }
           if (message.error) {
             // Decided before anybody hears of the error: a stand-in is no error.
-            const standIn = !untouched && changesOn(url).some(({ pageUrl }) => pageUrl && pageAt(pageUrl));
+            const standIn =
+              !untouched &&
+              changesOn(url).some(
+                ({ pageUrl, edits }) =>
+                  (pageUrl && pageAt(pageUrl)) ||
+                  (edits.length > 0 && !!frontOf(host) && placeOf(url).path === '/')
+              );
             setFailed(true);
             if (standIn) return;
           } else if (!invented) {
@@ -252,7 +275,7 @@ function View({
   const real = !!inventedOwner(host) || (!own && changes.length > 0);
   const kind = inventedOwner(host) ? 'invented' : own ? 'added' : 'changed';
   const marked = kind !== 'changed' || changes.length > 0;
-  const document = site?.html;
+  const document = site?.html ?? front;
   const waiting = invented && !document;
 
   return (
@@ -265,6 +288,7 @@ function View({
         <PlainPage page={shown} onNavigate={navigate} />
       ) : (
         <iframe
+          key={front ? 'front' : 'page'}
           ref={frame}
           title={url}
           name={name}

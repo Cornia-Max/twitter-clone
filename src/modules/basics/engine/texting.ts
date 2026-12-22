@@ -312,9 +312,7 @@ export function startTexting(): Unsubscribe[] {
         finishNotification(message);
       });
     }),
-    openPayRoom('sms', async ({ ref, happened }) => {
-      await think(ref, 0, happened);
-    }),
+    openPayRoom('sms', ({ ref, happened, waited }) => think(ref, waited, happened)),
     onTask('basics.text.think', ({ thread }, task) => think(thread, waitedFor(task))),
     onTask('basics.text.say', async ({ thread, actorId, body, actions }, task) => {
       // Whoever answers has read what was there, also when the answer was sped up.

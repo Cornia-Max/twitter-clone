@@ -135,7 +135,8 @@ const service = (): WebService => {
       1,
       false
     );
-  return web;
+  // Vercel's command line knows nothing of sites on other hosts.
+  return { ...web, projects: () => web.projects().filter(({ provider }) => !provider) };
 };
 
 async function linked(p: Proc, root: string): Promise<HostingProject | null> {

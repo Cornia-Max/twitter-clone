@@ -2,15 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import cn from 'clsx';
 import { ChevronRight, Folder, GitBranch } from 'lucide-react';
 import { service } from '@/kernel/services';
+import { needsOf, setAuto, siteOf } from '@/world/connect';
 import { detectFramework, SourceTree, useProjects } from '../../../engine';
 import { deployNow, launch, linkRepo } from '../engine/git';
 import { vercel } from '../engine/state';
 import { TEMPLATES } from '../templates';
-import { Button, Field, Input, ring, Select } from '../kit/controls';
+import { Button, Field, Input, ring, Select, Switch } from '../kit/controls';
 import { blankRow, EnvRows, filled, rowsProblem } from '../kit/env-rows';
 import { FrameworkIcon, GitHubMark } from '../kit/marks';
 import { Modal, Note, Skeleton } from '../kit/surface';
 import { useNav } from '../nav';
+import { fillIn } from './connect';
 import { NewFrame } from './index';
 import type { Source } from '../engine/sources';
 import type { ReactNode } from 'react';
@@ -127,6 +129,8 @@ export function Configure({ source, ask }: { source: Source; ask: string | null 
       ? asked.map((key) => ({ key, value: hints.find((h) => h.key === key)?.fallback ?? '' }))
       : [blankRow()]
   );
+  /** Variables its code reads. Known services hand out their own if the player wants. */
+  const [fill, setFill] = useState(true);
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -144,6 +148,23 @@ export function Configure({ source, ask }: { source: Source; ask: string | null 
   const tree = useMemo(() => {
     return whole && root !== '/' ? new SourceTree(whole.below(root)) : whole;
   }, [whole, root]);
+  const needs = useMemo(() => {
+    const files = new Map(tree?.paths().map((path) => [path, tree.text(path) ?? '']));
+    return tree ? needsOf(siteOf('', name, files)) : [];
+    // The name only labels what is made later.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tree]);
+  const names = needs.flatMap(({ keys }) => keys.map((key) => key.name));
+  const known = needs.filter(({ own }) => !own);
+  // The names stand in the form already; only the values are missing.
+  const [listed, setListed] = useState<SourceTree | null>();
+  if (tree && listed !== tree) {
+    setListed(tree);
+    const there = new Set(rows.map(({ key }) => key));
+    const more = names.filter((key) => !there.has(key));
+    if (more.length)
+      setRows([...rows.filter(({ key, value }) => key || value), ...more.map((key) => ({ key, value: '' }))]);
+  }
   const detected = tree ? detectFramework(tree) : undefined;
   const framework = tree && preset ? detectFramework(tree, preset) : detected;
   const taken = projects.some((p) => p.name === name);
@@ -179,6 +200,8 @@ export function Configure({ source, ask }: { source: Source; ask: string | null 
         return setError(failed);
       }
     }
+    setAuto(project.id, fill);
+    if (fill) await fillIn(project);
     launch(
       deployNow(project.id, source.from?.startsWith('Template') ? 'Initial commit' : 'Uploaded from phone')
     );
@@ -296,7 +319,25 @@ export function Configure({ source, ask }: { source: Source; ask: string | null 
                 Change them in <code>package.json</code> or <code>vercel.json</code> of your code.
               </p>
             </Fold>
-            <Fold title='Environment Variables' open={asked.length > 0}>
+            <Fold title='Environment Variables' open={asked.length > 0 || names.length > 0}>
+              {names.length > 0 && (
+                <p className='mb-4 leading-6'>
+                  This project needs {names.length} environment{' '}
+                  {names.length === 1 ? 'variable' : 'variables'}.
+                </p>
+              )}
+              {known.length > 0 && (
+                <div className='mb-4 flex items-center gap-3 rounded-lg bg-(--hover) p-3'>
+                  <span className='min-w-0 flex-1 leading-5'>
+                    <b className='block font-medium'>Fill them in for me</b>
+                    <span className='text-[13px] text-(--muted)'>
+                      Connects {known.map((need) => need.name).join(', ')} from your accounts. Empty fields
+                      are filled, yours stay.
+                    </span>
+                  </span>
+                  <Switch on={fill} onChange={setFill} label='Fill them in for me' />
+                </div>
+              )}
               {asked.map((key) => {
                 const hint = hints.find((h) => h.key === key);
                 return hint ? (

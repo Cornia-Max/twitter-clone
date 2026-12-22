@@ -11,6 +11,7 @@ import {
 } from './objects';
 import type { Fs, Stat } from '../host/fs';
 import type { Commit, Files, IndexEntry, TreeEntry } from './objects';
+import type { Proc } from '../host/proc';
 
 export type Config = Record<string, Record<string, string>>;
 /** ini as git writes it: section names keep their subsection, `remote.origin`. */
@@ -201,9 +202,21 @@ export class Repo extends Refs {
   constructor(
     readonly fs: Fs,
     /** Top of the work tree. */
-    readonly root: string
+    readonly root: string,
+    /** Where the repository itself is, when not there: --git-dir. */
+    dir = `${root === '/' ? '' : root}/.git`
   ) {
-    super(machineFiles(fs), `${root === '/' ? '' : root}/.git`);
+    super(machineFiles(fs), dir);
+  }
+  /** The repository a command is about: the one it was told, or the one it stands in. */
+  static async of(p: Proc): Promise<Repo | null> {
+    const { GIT_DIR: dir, GIT_WORK_TREE: tree } = p.env;
+    if (dir) {
+      const path = p.path(dir).replace(/\/$/, '');
+      return (await p.fs.exists(`${path}/HEAD`)) ? new Repo(p.fs, tree ? p.path(tree) : p.cwd, path) : null;
+    }
+    const found = await Repo.find(p.fs, p.cwd);
+    return found && tree ? new Repo(p.fs, p.path(tree), found.dir) : found;
   }
   static async find(fs: Fs, cwd: string): Promise<Repo | null> {
     for (let at = cwd; ; at = dirname(at)) {
@@ -211,8 +224,8 @@ export class Repo extends Refs {
       if (at === '/') return null;
     }
   }
-  static async create(fs: Fs, root: string, branch = 'main'): Promise<Repo> {
-    const repo = new Repo(fs, root);
+  static async create(fs: Fs, root: string, branch = 'main', dir?: string): Promise<Repo> {
+    const repo = new Repo(fs, root, dir);
     for (const dir of ['objects/info', 'objects/pack', 'refs/heads', 'refs/tags', 'info', 'hooks'])
       await fs.mkdir(`${repo.dir}/${dir}`, { parents: true });
     await repo.put('HEAD', `ref: refs/heads/${branch}\n`);

@@ -8,8 +8,9 @@ import { duration } from '@/ui/format';
 import { PayWith } from '@/ui/pay-with';
 import { useMethodOnFile } from '@/world/methods';
 import { usd } from '@/world/money';
-import { cloud, useCredits, usePayments, useReservations, useUsage } from '../../engine';
-import { balanceText, dateOnly, dateTime, disputeNote, download, rate, skuName } from '../shared/labels';
+import { cloud, useCredits, usePayments, useUsage } from '../../engine';
+import { useHeld } from '../shared/held';
+import { balanceText, dateTime, disputeNote, download, rate, skuName } from '../shared/labels';
 import { usageOf } from '../shared/owners';
 import { spendByResource, spendSeries, toCsv, totalCents } from '../shared/spend';
 import {
@@ -405,21 +406,18 @@ function Payments(): React.JSX.Element {
 }
 
 function Reservations(): React.JSX.Element | null {
-  const mine = useReservations().filter((r) => r.provider === 'runpod');
+  const mine = useHeld('runpod');
   if (!mine.length) return null;
   return (
     <Card className='p-4'>
       <h2 className='mb-1 text-sm font-medium text-neutral-100'>Reserved GPUs</h2>
-      {mine.map((r) => (
-        <dl key={r.id} className='border-t border-(--rp-line) py-2 first:border-0'>
-          <Fact label={`${r.gpuCount}x ${skuName(r.skuId)}`}>
-            {r.status === 'paused' ? 'Paused: fee unpaid' : 'Active'}
-          </Fact>
-          <Fact label='Monthly fee'>
-            {usd(r.monthlyCents)} ({Math.round(r.discount * 100)}% off)
-          </Fact>
-          <Fact label='Next fee'>{dateOnly(r.nextFeeAt)}</Fact>
-          <Fact label='Ends'>{dateOnly(r.endsAt)}</Fact>
+      {mine.map(({ id, lines }) => (
+        <dl key={id} className='border-t border-(--rp-line) py-2 first:border-0'>
+          {lines.map(([label, value]) => (
+            <Fact key={label} label={label}>
+              {value}
+            </Fact>
+          ))}
         </dl>
       ))}
     </Card>

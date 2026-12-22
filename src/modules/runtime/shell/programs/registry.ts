@@ -17,10 +17,11 @@ group(
 );
 group(
   () => import('./text'),
-  'cat tac rev head tail wc sort shuf uniq comm cut paste join expand unexpand column nl fold tr tee split seq yes md5sum sha1sum sha256sum sha384sum sha512sum base64 xxd hexdump od strings envsubst'
+  'cat tac rev head tail wc sort shuf uniq comm cut paste join expand unexpand column nl fold tr tee split seq yes md5sum sha1sum sha256sum sha384sum sha512sum base64 xxd hexdump hd=hexdump od strings envsubst'
 );
-group(() => import('./search'), 'grep egrep=grep fgrep=grep rg find xargs');
+group(() => import('./search'), 'grep egrep=grep fgrep=grep rgrep=grep rg find xargs');
 group(() => import('./sed'), 'sed');
+group(() => import('./perl'), 'perl');
 group(() => import('./awk'), 'awk gawk=awk mawk=awk');
 group(() => import('./diff'), 'diff cmp patch');
 group(() => import('./jq'), 'jq');
@@ -32,11 +33,11 @@ group(
 group(() => import('./less'), 'less more=less');
 group(
   () => import('./system'),
-  'whoami hostname uname arch nproc uptime w who tty=ttyName date cal sleep timeout nohup watch ps pgrep pkill killall pidof free vmstat top htop bash sh=bash dash=bash env printenv which whereis nice setsid stdbuf time clear reset tput stty lscpu lspci lsb_release=lsbRelease ss netstat=ss lsof ifconfig expr bc factor openssl uuidgen man apropos whatis info neofetch fastfetch=neofetch cowsay reboot shutdown=reboot poweroff=reboot halt=reboot'
+  'whoami hostname uname arch nproc uptime w who tty=ttyName date cal sleep timeout nohup watch ps pgrep pkill killall pidof free vmstat top htop bash sh=bash dash=bash env printenv which whereis nice setsid stdbuf time clear reset tput stty lscpu lspci lsb_release=lsbRelease ss netstat=ss lsof ifconfig expr bc factor uuidgen man apropos whatis info neofetch fastfetch=neofetch cowsay reboot shutdown=reboot poweroff=reboot halt=reboot'
 );
 group(
   () => import('./users'),
-  'id groups getent loginctl sudo su runuser useradd adduser addgroup=adduser usermod userdel deluser=userdel groupadd groupmod groupdel delgroup=groupdel gpasswd newgrp sg nologin passwd chpasswd visudo chown chgrp=chown install'
+  'id groups getent loginctl sudo su runuser useradd adduser addgroup=adduser usermod userdel deluser=userdel groupadd groupmod groupdel delgroup=groupdel gpasswd newgrp sg nologin chage chsh passwd chpasswd visudo chown chgrp=chown install'
 );
 group(
   () => import('./storage'),
@@ -56,13 +57,21 @@ group(
 );
 group(
   () => import('./more'),
-  'locale-gen=localeGen update-locale=updateLocale locale update-ca-certificates=updateCaCertificates update-rc.d=updateRcD invoke-rc.d=invokeRcD dpkg-reconfigure=dpkgReconfigure needrestart unattended-upgrade=unattendedUpgrade last logname hostid dnsdomainname pstree pwdx b2sum sha224sum shasum base32 zgrep=zfile zegrep=zfile zfgrep=zfile zless=zfile zmore=zfile zdiff=zfile zcmp=zfile'
+  'locale-gen=localeGen update-locale=updateLocale locale update-ca-certificates=updateCaCertificates update-rc.d=updateRcD invoke-rc.d=invokeRcD dpkg-reconfigure=dpkgReconfigure needrestart unattended-upgrade=unattendedUpgrade last logname hostid dnsdomainname pstree pwdx b2sum sha224sum shasum base32 zgrep=zfile zegrep=zfile zfgrep=zfile zless=zfile zmore=zfile zdiff=zfile zcmp=zfile xzgrep=zfile bzgrep=zfile zstdgrep=zfile xzless=zfile bzless=zfile zstdless=zfile'
 );
 group(
   () => import('./netadmin'),
   'ip ethtool iptables iptables-save=iptables iptables-restore=iptables ip6tables=iptables ip6tables-save=iptables ip6tables-restore=iptables ufw resolvectl netplan networkctl'
 );
 group(() => import('./gpg'), 'gpg gpg2=gpg gpgconf');
+group(() => import('./openssl'), 'openssl');
+group(() => import('./lz4'), 'lz4 unlz4=lz4 lz4cat=lz4');
+group(() => import('./sqlite'), 'sqlite3');
+group(() => import('./seven-zip'), '7z=sevenZip 7za=sevenZip 7zr=sevenZip');
+group(
+  () => import('./extras'),
+  'mkfifo mknod setcap getcap sponge ts pv col aria2c axel yq git-lfs=gitLfs systemd-escape=systemdEscape mpstat iostat udevadm wall mesg sshd snap setarch=passOn linux64=passOn x86_64=passOn systemd-inhibit=passOn run-one=passOn'
+);
 group(() => import('./cloud'), 'cloud-init=cloudInit');
 group(() => import('./make'), 'make gmake=make');
 group(
@@ -74,9 +83,12 @@ group(
   'nvidia-ctk=nvidiaCtk nvidia-container-cli=nvidiaContainerCli nvidia-persistenced=nvidiaPersistenced nvidia-modprobe=nvidiaModprobe nvidia-bug-report.sh=nvidiaBugReport nv-hostengine=nvHostengine dcgmi ibstat=ibv ibstatus=ibv ibv_devinfo=ibv ibv_devices=ibv rdma=ibv'
 );
 group(() => import('./twins'), 'true=yes false=no echo printf pwd kill test [=bracket');
-group(() => import('./net'), 'curl wget ping dig nslookup host=hostCommand traceroute nc');
+group(
+  () => import('./net'),
+  'curl wget ping dig nslookup host=hostCommand traceroute nc nc.openbsd=nc ping4=ping ping6=ping'
+);
 group(() => import('./ssh'), 'ssh ssh-copy-id=sshCopyId');
-group(() => import('./openssh/keygen'), 'ssh-keygen=sshKeygen');
+group(() => import('./openssh/keygen'), 'ssh-keygen=sshKeygen ssh-keyscan=sshKeyscan');
 group(() => import('./openssh/agent'), 'ssh-agent=sshAgent ssh-add=sshAdd');
 group(() => import('./openssh/copy'), 'scp sftp rsync');
 group(() => import('./gpu'), 'nvidia-smi=nvidiaSmi nvtop nvitop=nvtop gpustat nvcc');
@@ -84,7 +96,10 @@ group(
   () => import('./apt'),
   'apt apt-get=apt apt-cache=apt dpkg dpkg-query=dpkgQuery apt-mark=aptMark apt-config=aptConfig apt-key=aptKey add-apt-repository=addAptRepository apt-add-repository=addAptRepository debconf-set-selections=debconfSetSelections update-alternatives=updateAlternatives'
 );
-group(() => import('./packages'), 'pip pip3=pip uv uvx conda mamba=conda npm npx pnpm=npm yarn=npm node');
+group(
+  () => import('./packages'),
+  'pip pip3=pip pip3.12=pip uv uvx conda mamba=conda npm npx pnpm=npm yarn=npm node nodejs=node'
+);
 group(() => import('./termux/apt'), 'pkg=termuxPkg');
 group(
   () => import('./termux/commands'),
@@ -92,14 +107,14 @@ group(
 );
 group(
   () => import('./python'),
-  'python python3=python ipython jupyter jupyter-lab=jupyter torchrun accelerate deepspeed tensorboard trl transformers=consoleScript lm_eval=consoleScript lm-eval=consoleScript datasets-cli=consoleScript'
+  'python python3=python python3.12=python ipython jupyter jupyter-lab=jupyter torchrun accelerate deepspeed tensorboard trl transformers=consoleScript lm_eval=consoleScript lm-eval=consoleScript datasets-cli=consoleScript'
 );
 group(() => import('./docker'), 'docker');
 group(() => import('./hub'), 'hf huggingface-cli=hf wandb');
 group(() => import('./serve'), 'vllm llama-server=llamaServer llama-cli=llamaCli ollama');
 group(() => import('./deploy'), 'vercel vc=vercel stripe');
-group(() => import('./nano'), 'nano');
-group(() => import('./vim'), 'vim vi=vim');
+group(() => import('./nano'), 'nano rnano=nano');
+group(() => import('./vim'), 'vim vi=vim vim.basic=vim vim.tiny=vim');
 group(() => import('./mux'), 'tmux screen');
 group(() => import('../git'), 'git');
 

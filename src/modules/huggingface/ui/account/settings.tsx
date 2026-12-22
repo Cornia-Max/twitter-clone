@@ -687,6 +687,9 @@ function OrgsTab(): React.JSX.Element {
                 </span>
               </span>
               <span className={cn('rounded-md border px-1.5 text-xs text-gray-500', line)}>admin</span>
+              <A to={`/organizations/${org.name}/members`} className={cn(btn, 'h-10 text-sm')}>
+                Members
+              </A>
             </li>
           ))}
         </ul>

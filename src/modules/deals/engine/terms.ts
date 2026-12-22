@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { clamp } from '@/kernel/rng';
-import { DAY } from '@/kernel/clock';
+import { DAY, HOUR } from '@/kernel/clock';
 import type { Agreement, AgreementKind, ObligationCheck } from '@/contracts/agreements';
 import type { Cents, Ms } from '@/contracts/common';
 import type { Offer } from '@/world/agreements';
@@ -10,6 +10,7 @@ export const CHECKS = [
   'payment',
   'credits',
   'hardware',
+  'compute',
   'x_post',
   'website',
   'introduction',
@@ -55,10 +56,19 @@ export const Terms = z.object({
           ),
         repeat: z.enum(Object.keys(REPEAT) as [keyof typeof REPEAT]),
         times: z.number().nullable().describe('how often in all when it repeats; null: until the term ends'),
-        usd: z.number().nullable().describe('payment and credits: dollars each time'),
-        provider: z.string().nullable().describe('credits: id of the provider'),
-        gpu: z.string().nullable().describe('hardware: id of the GPU'),
-        quantity: z.number().nullable().describe('hardware: how many'),
+        usd: z
+          .number()
+          .nullable()
+          .describe(
+            'payment and credits: dollars each time; compute: dollars per GPU and hour that are billed on top of every payment in this contract, 0 when the GPUs are prepaid or free'
+          ),
+        provider: z.string().nullable().describe('credits and compute: id of the provider'),
+        gpu: z.string().nullable().describe('hardware and compute: id of the GPU'),
+        quantity: z.number().nullable().describe('hardware and compute: how many GPUs'),
+        days: z
+          .number()
+          .nullable()
+          .describe('compute: for how many days they are kept, counted from the start'),
         percent: z.number().nullable().describe('shares: percent of the whole company'),
         what: z
           .string()
@@ -81,6 +91,13 @@ export const Terms = z.object({
 });
 export type RawTerms = z.infer<typeof Terms>;
 
+/** "Partner page of other-site.org": what is put up stands on the one site they can change, so the duty names that one. */
+const onTheirSite = (what: string, host: string): string =>
+  what.replace(
+    /\b(on|of|at)( the)? (?:https?:\/\/)?(?:www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,12})\b/gi,
+    (_, where) => `${where} ${host}`
+  );
+
 /** What this world can deliver between these two sides right now. */
 export interface Means {
   /** Most the other side could really commit to in one contract. */
@@ -95,7 +112,11 @@ export interface Means {
   /** The other side is a company with shares. */
   theyHaveShares: boolean;
   providers: string[];
-  skus: { id: string; msrpUsd: number }[];
+  skus: { id: string; msrpUsd: number; name?: string }[];
+  /** Consoles in which they can keep GPUs for the player, with the list price per GPU and hour. */
+  clouds?: { id: string; name: string; skus: { id: string; hourlyCents: Cents }[] }[];
+  /** They rent out machines by the hour and have no cards to send to anybody. */
+  shipsNothing?: boolean;
   /** The two work together: whatever else they really do for each other can be promised too, and is judged by eye. */
   partners?: boolean;
 }
@@ -127,7 +148,11 @@ const words = (text: string | null): string[] =>
 type Raw = RawTerms['obligations'][number];
 
 /** Turns one duty into something code can check, or says why it cannot be promised. */
-function readCheck(raw: Raw, means: Means): { check?: ObligationCheck } | { problem: string } {
+function readCheck(
+  raw: Raw,
+  means: Means,
+  paidCents: Cents
+): { check?: ObligationCheck } | { problem: string } {
   const mine = raw.by === 'player';
   switch (raw.check) {
     case 'payment': {
@@ -144,15 +169,23 @@ function readCheck(raw: Raw, means: Means): { check?: ObligationCheck } | { prob
       if (!means.providers.includes(provider))
         return { problem: `credits only at one of: ${means.providers.join(', ')}` };
       if (!amountCents) return { problem: 'credits need an amount in usd' };
-      return { check: { kind: 'credits', provider, amountCents: Math.min(amountCents, means.capCents) } };
+      if (amountCents > means.capCents)
+        return { problem: `more than $${dollars(means.capCents)} in credits is beyond what they could give` };
+      return { check: { kind: 'credits', provider, amountCents } };
     }
+    case 'compute':
+      return readCompute(raw, means, paidCents);
     case 'hardware': {
       if (mine) return { problem: 'the player cannot ship hardware' };
       const wanted = raw.gpu?.toLowerCase().trim();
       const sku = means.skus.find(({ id }) => id === wanted);
       if (!sku) return { problem: `hardware only as one of: ${means.skus.map(({ id }) => id).join(', ')}` };
-      const affordable = Math.max(1, Math.floor(means.capCents / 100 / sku.msrpUsd));
-      const quantity = clamp(Math.round(raw.quantity ?? 1) || 1, 1, Math.min(512, affordable));
+      if (means.shipsNothing)
+        return { problem: 'they rent out machines in their cloud and ship none: use "compute"' };
+      const most = Math.min(512, Math.max(1, Math.floor(means.capCents / 100 / sku.msrpUsd)));
+      const quantity = Math.max(1, Math.round(raw.quantity ?? 1) || 1);
+      // Never quietly fewer than the text promises.
+      if (quantity > most) return { problem: `at most ${most} of ${sku.id} can be delivered` };
       return { check: { kind: 'hardware', skuId: sku.id, quantity } };
     }
     case 'x_post': {
@@ -168,7 +201,7 @@ function readCheck(raw: Raw, means: Means): { check?: ObligationCheck } | { prob
       const what = raw.what?.trim() || raw.text;
       if (mine) return { check: { kind: 'website', host: '', what } };
       return means.host
-        ? { check: { kind: 'website', host: means.host, what } }
+        ? { check: { kind: 'website', host: means.host, what: onTheirSite(what, means.host) } }
         : { problem: 'they have no website of their own' };
     }
     case 'introduction':
@@ -198,8 +231,73 @@ function readCheck(raw: Raw, means: Means): { check?: ObligationCheck } | { prob
   }
 }
 
+const dollars = (cents: Cents): string => Math.round(cents / 100).toLocaleString('en-US');
+
+/** So many GPUs, in a console the player can open, for so long, at a price below the one on the list. */
+function readCompute(
+  raw: Raw,
+  means: Means,
+  paidCents: Cents
+): { check: ObligationCheck } | { problem: string } {
+  if (raw.by === 'player') return { problem: 'the player has no cloud to give machines in' };
+  const { clouds = [] } = means;
+  if (!clouds.length)
+    return { problem: 'they have no GPUs in a cloud to give; credits or a payment are possible' };
+  const cloud =
+    clouds.find(({ id }) => id === raw.provider?.toLowerCase().trim()) ??
+    (clouds.length === 1 ? clouds[0] : undefined);
+  if (!cloud) return { problem: `compute only at one of: ${clouds.map(({ id }) => id).join(', ')}` };
+  const wanted = raw.gpu?.toLowerCase().trim();
+  const sku = cloud.skus.find(({ id }) => id === wanted);
+  if (!sku)
+    return {
+      problem: `compute at ${cloud.id} only with one of: ${cloud.skus.map(({ id }) => id).join(', ')}`
+    };
+  const gpuCount = Math.round(raw.quantity ?? 0);
+  if (gpuCount < 1) return { problem: 'compute needs a quantity of GPUs' };
+  if (gpuCount > MOST_GPUS)
+    return {
+      problem: `nobody can keep more than ${MOST_GPUS.toLocaleString('en-US')} GPUs for one customer`
+    };
+  const span = clamp(Math.round(raw.days ?? 30) || 30, 1, 1095);
+  const hourlyCents = Math.max(0, Math.round((raw.usd ?? 0) * 10_000) / 100);
+  if (hourlyCents >= sku.hourlyCents)
+    return {
+      problem: `$${(hourlyCents / 100).toFixed(2)} per hour is no advantage: anybody gets ${sku.id} there for $${(sku.hourlyCents / 100).toFixed(2)}`
+    };
+  const hours = 24 * span;
+  // Whoever has paid for the whole time up front would pay for every hour a second time.
+  if (hourlyCents && paidCents >= hourlyCents * hours * gpuCount * 0.8)
+    return {
+      problem: `the player's payment of $${dollars(paidCents)} already covers ${gpuCount.toLocaleString('en-US')} GPUs at $${(hourlyCents / 100).toFixed(2)} for all ${span} days. They are prepaid, so usd of that duty is 0`
+    };
+  const gift = (sku.hourlyCents - hourlyCents) * hours;
+  if (gift * gpuCount - paidCents > means.capCents)
+    return {
+      problem: `${gpuCount.toLocaleString('en-US')} GPUs for ${span} days at that price give away $${dollars(gift * gpuCount - paidCents)}, more than they could ever commit to; at that price at most ${Math.floor((means.capCents + paidCents) / gift).toLocaleString('en-US')} GPUs, or a shorter time, or a higher price`
+    };
+  return { check: { kind: 'compute', provider: cloud.id, skuId: sku.id, gpuCount, hourlyCents, days: span } };
+}
+const MOST_GPUS = 16_384;
+
+/** What code will really do, added to the words of the duty: text and world cannot say different numbers. */
+function exactly(check: ObligationCheck | undefined, means: Means): string {
+  const named = (id: string): string => means.skus.find((sku) => sku.id === id)?.name ?? id;
+  switch (check?.kind) {
+    case 'compute': {
+      const { gpuCount, skuId, hourlyCents, days: length, provider } = check;
+      const cloud = means.clouds?.find(({ id }) => id === provider)?.name ?? provider;
+      return ` (${gpuCount.toLocaleString('en-US')}x ${named(skuId)} at ${cloud}, ${hourlyCents ? `$${(hourlyCents / 100).toFixed(2)} per GPU and hour` : 'no charge per hour'}, ${span(length * DAY)})`;
+    }
+    case 'hardware':
+      return ` (${check.quantity}x ${named(check.skuId)})`;
+    default:
+      return '';
+  }
+}
+
 /** A box has to be packed and driven across the country; a web team needs a few days. */
-const EARLIEST: Partial<Record<Check, number>> = { hardware: 7, website: 2, introduction: 1 };
+const EARLIEST: Partial<Record<Check, number>> = { hardware: 7, compute: 0.02, website: 2, introduction: 1 };
 
 /**
  * Checks what the model wrote against what can be delivered. `problems` explains, for a second attempt, what was left out;
@@ -208,9 +306,12 @@ const EARLIEST: Partial<Record<Check, number>> = { hardware: 7, website: 2, intr
 export function readTerms(raw: RawTerms, means: Means): { terms: ReadTerms; problems: string[] } {
   const problems: string[] = [];
   const kept: { raw: Raw; check?: ObligationCheck; from: number }[] = [];
+  const paidCents = raw.obligations
+    .filter(({ by, check }) => by === 'player' && check === 'payment')
+    .reduce((sum, { usd, repeat, times }) => sum + cents(usd) * (repeat === 'once' ? 1 : (times ?? 1)), 0);
   raw.obligations.slice(0, 10).forEach((duty, from) => {
     if (!duty.text.trim()) return;
-    const read = readCheck(duty, means);
+    const read = readCheck(duty, means, paidCents);
     if ('problem' in read) problems.push(`Duty ${from + 1}: ${read.problem}.`);
     else kept.push({ raw: duty, check: read.check, from });
   });
@@ -229,7 +330,8 @@ export function readTerms(raw: RawTerms, means: Means): { terms: ReadTerms; prob
 
   const obligations: ReadTerms['obligations'] = kept.map(({ raw: duty, check }, index) => {
     const by = duty.by === 'player' ? ('player' as const) : ('counterparty' as const);
-    const text = duty.text.trim().replace(/\s+/g, ' ').slice(0, 300);
+    const said = duty.text.trim().replace(/\s+/g, ' ').slice(0, 300);
+    const text = `${said.replace(/[.\s]+$/, '')}${exactly(check, means)}`;
     if (check?.kind === 'exclusivity') return { by, text, check };
     const trigger = duty.afterDuty ? place.get(duty.afterDuty - 1) : undefined;
     const standing = trigger !== undefined && kept[trigger].check?.kind === 'exclusivity';
@@ -277,12 +379,24 @@ export function readTerms(raw: RawTerms, means: Means): { terms: ReadTerms; prob
   };
 }
 
-const worthOf = (check: ObligationCheck | undefined, means: Pick<Means, 'skus'>): Cents =>
+const worthOf = (check: ObligationCheck | undefined, means: Pick<Means, 'skus' | 'clouds'>): Cents =>
   check?.kind === 'payment' || check?.kind === 'credits'
     ? check.amountCents
     : check?.kind === 'hardware'
       ? (means.skus.find(({ id }) => id === check.skuId)?.msrpUsd ?? 0) * 100 * check.quantity
-      : 0;
+      : check?.kind === 'compute'
+        ? Math.round(
+            Math.max(
+              0,
+              (means.clouds
+                ?.find(({ id }) => id === check.provider)
+                ?.skus.find(({ id }) => id === check.skuId)?.hourlyCents ?? 0) - check.hourlyCents
+            ) *
+              24 *
+              check.days *
+              check.gpuCount
+          )
+        : 0;
 
 export function occurrences(
   duty: { everyMs?: Ms; times?: number; dueInMs?: Ms; check?: ObligationCheck },
@@ -296,6 +410,7 @@ export function occurrences(
 /* ------------------------------------------------------ in words -------------------------------------------------- */
 
 export const span = (ms: Ms): string => {
+  if (ms < DAY / 2) return ms < 1.5 * HOUR ? 'an hour' : `${Math.round(ms / HOUR)} hours`;
   const n = Math.max(1, Math.round(ms / DAY));
   return n === 1 ? '1 day' : `${n} days`;
 };

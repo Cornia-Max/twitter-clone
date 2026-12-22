@@ -892,6 +892,7 @@ export const xxd: Program = async (p) => {
 };
 export const hexdump: Program = async (p) => {
   const { opts, rest } = options(p, 'Cn:v', {});
+  if (p.name === 'hd') opts.C = true;
   const all = rest[0] ? await p.fs.read(p.path(rest[0])) : await p.stdin.bytes();
   const data = all.subarray(0, opts.n ? Number(opts.n) : undefined);
   for (let at = 0; at < data.length; at += 16) {
@@ -910,33 +911,76 @@ export const hexdump: Program = async (p) => {
   p.line(data.length.toString(16).padStart(opts.C ? 8 : 7, '0'));
 };
 export const od: Program = async (p) => {
-  const { opts, rest } = options(p, 'A:t:N:cxbv', {});
+  const { opts, rest } = options(p, 'A:t:N:j:w:cxbdovav', {
+    'address-radix:': 'A',
+    'format:': 't',
+    'read-bytes:': 'N',
+    'skip-bytes:': 'j',
+    'width:': 'w'
+  });
   const all = rest[0] ? await p.fs.read(p.path(rest[0])) : await p.stdin.bytes();
-  const data = all.subarray(0, opts.N ? Number(opts.N) : undefined);
+  const from = Number(opts.j ?? 0);
+  const data = all.subarray(from, opts.N ? from + Number(opts.N) : undefined);
   const address = (n: number): string =>
     opts.A === 'n' ? '' : n.toString(opts.A === 'x' ? 16 : opts.A === 'd' ? 10 : 8).padStart(7, '0');
-  const type = String(opts.t ?? (opts.c ? 'c' : opts.x ? 'x2' : 'o2'));
-  for (let at = 0; at < data.length; at += 16) {
-    const row = data.subarray(at, at + 16);
-    const cells = /x1/.test(type)
-      ? Array.from(row, (b) => ` ${b.toString(16).padStart(2, '0')}`)
-      : type.startsWith('c')
-        ? Array.from(
-            row,
-            (b) => ({ 10: '\\n', 9: '\\t', 0: '\\0' })[b]?.padStart(4) ?? printable(b).padStart(4)
-          )
-        : /u/.test(type)
-          ? Array.from({ length: Math.ceil(row.length / 4) }, (_, i) =>
-              String(new DataView(row.slice(i * 4, i * 4 + 4).buffer).getUint32(0, true)).padStart(11)
-            )
-          : Array.from(
-              { length: Math.ceil(row.length / 2) },
-              (_, i) =>
-                ` ${((row[i * 2 + 1] ?? 0) * 256 + row[i * 2]).toString(/x/.test(type) ? 16 : 8).padStart(/x/.test(type) ? 4 : 6, '0')}`
-            );
-    p.line(address(at) + cells.join(''));
+  const type = String(
+    opts.t ?? (opts.c ? 'c' : opts.x ? 'x2' : opts.d ? 'u2' : opts.b ? 'o1' : opts.a ? 'a' : 'o2')
+  );
+  const found = /^([acdoux])([1248CSIL]?)z?$/.exec(type);
+  if (!found) throw new Fatal(`invalid type string '${type}'`);
+  const [, kind, unit] = found;
+  const size = unit ? ({ C: 1, S: 2, I: 4, L: 8 }[unit] ?? Number(unit)) : /[ac]/.test(kind) ? 1 : 4;
+  const width = Number(opts.w ?? 16);
+  // As wide as the largest number of this size.
+  const digits =
+    kind === 'x'
+      ? size * 2
+      : kind === 'o'
+        ? Math.ceil((size * 8) / 3)
+        : String(2n ** BigInt(size * 8 - (kind === 'd' ? 1 : 0))).length + (kind === 'd' ? 1 : 0);
+  const escapes: Record<number, string> = {
+    0: '\\0',
+    7: '\\a',
+    8: '\\b',
+    9: '\\t',
+    10: '\\n',
+    11: '\\v',
+    12: '\\f',
+    13: '\\r'
+  };
+  const cell = (row: Uint8Array, i: number): string => {
+    if (kind === 'c')
+      return (
+        escapes[row[i]] ??
+        (row[i] >= 32 && row[i] < 127 ? String.fromCharCode(row[i]) : row[i].toString(8).padStart(3, '0'))
+      ).padStart(4);
+    if (kind === 'a')
+      return (
+        'nul soh stx etx eot enq ack bel bs ht nl vt ff cr so si dle dc1 dc2 dc3 dc4 nak syn etb can em sub esc fs gs rs us sp'.split(
+          ' '
+        )[row[i] & 127] ?? ((row[i] & 127) === 127 ? 'del' : String.fromCharCode(row[i] & 127))
+      ).padStart(4);
+    let value = 0n;
+    for (let k = size - 1; k >= 0; k--) value = value * 256n + BigInt(row[i * size + k] ?? 0);
+    if (kind === 'd') value = BigInt.asIntN(size * 8, value);
+    return kind === 'x'
+      ? ` ${value.toString(16).padStart(digits, '0')}`
+      : kind === 'o'
+        ? ` ${value.toString(8).padStart(digits, '0')}`
+        : ` ${String(value).padStart(digits)}`;
+  };
+  let before = '';
+  let marked = false;
+  for (let at = 0; at < data.length; at += width) {
+    const row = data.subarray(at, at + width);
+    const text = Array.from({ length: Math.ceil(row.length / size) }, (_, i) => cell(row, i)).join('');
+    // Rows like the one above are only marked, unless somebody wants to see them all.
+    const again = text === before && row.length === width && !opts.v;
+    if (!again) p.line(address(from + at) + text);
+    else if (!marked) p.line('*');
+    [before, marked] = [text, again];
   }
-  if (opts.A !== 'n') p.line(address(data.length));
+  if (opts.A !== 'n') p.line(address(from + data.length));
 };
 export const strings: Program = async (p) => {
   const { opts, rest } = options(p, 'n:a', {}, { numeric: 'n' });

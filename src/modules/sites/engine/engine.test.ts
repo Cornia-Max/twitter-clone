@@ -2,13 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EDIT_SCRIPT } from '@/mirror/server/edit-script';
 import { blocksOf, DATE, dissect } from './article';
 import { isByline, namesPeople } from './authors';
+import { standsThere } from './change';
 import { labelOf, PageView } from './dom';
 import { outlineOf } from './outline';
 import { inOneColour, rgbOf, tone, withoutBackdrop } from './pixels';
+import { drownsOn } from './pictures';
 import { planOf } from './plan';
 import { selectorOf } from './selectors';
 import type { PageInspection } from '@/contracts/mirror';
-import type { PageEdit } from '@/contracts/sites';
+import type { PageEdit, SiteChange } from '@/contracts/sites';
 import type { Pixels } from './pixels';
 import type { Draft, DraftPart, PlanContext } from './plan';
 
@@ -302,6 +304,39 @@ describe('a plan', () => {
   });
 });
 
+describe('a strip for partners', () => {
+  const strip = (html: string): string => {
+    const { view } = open(html);
+    const context = contextOf(view, { imageIds: ['A'] });
+    const below = refOf(context.outline.text, 'Latest news');
+    const plan = planOf({ ...draftOf([]), partners: { below, text: 'Partners', images: ['A'] } }, context);
+    expect(plan.problems).toEqual([]);
+    return plan.edits[0].value;
+  };
+  it('can be read where it stands, also when that part is black and the page is not', () => {
+    expect(strip(HOME)).not.toContain('color:rgb(255, 255, 255)');
+    expect(strip(HOME.replace('<main>', '<main style="background-color: rgb(0, 0, 0)">'))).toContain(
+      'color:rgb(255, 255, 255)'
+    );
+  });
+
+  it('does not say the name twice when the line is only the name', () => {
+    const { view } = open(HOME);
+    const context = contextOf(view, { imageIds: ['A'] });
+    const below = refOf(context.outline.text, 'Latest news');
+    const partners = { below, text: 'Northwind LLC', images: ['A'] };
+    const plan = planOf({ ...draftOf([]), partners }, context);
+    plan.jobs[0].put('data:image/png;base64,AA', [120, 40], 'Northwind');
+    expect(plan.edits[0].value).toContain('>Partner<');
+  });
+
+  it('gives a colourful mark its own ground when half of it would vanish', () => {
+    const half = { width: 2, height: 1, data: new Uint8ClampedArray([5, 5, 5, 255, 30, 90, 255, 255]) };
+    expect(drownsOn(half, [0, 0, 0])).toBe('#ffffff');
+    expect(drownsOn(half, [255, 255, 255])).toBeNull();
+  });
+});
+
 describe('an article as a template', () => {
   it('is taken apart into title, text and table of contents', () => {
     const { view } = open(ARTICLE);
@@ -374,5 +409,24 @@ describe('logos', () => {
     const middle = (10 * 20 + 10) * 4;
     expect([...grey.data.slice(middle, middle + 4)]).toEqual([90, 90, 90, 255]);
     expect(rgbOf('rgb(1, 2, 3)')).toEqual([1, 2, 3]);
+  });
+});
+
+describe('a promise that is true already', () => {
+  const earlier = { id: 'c1', edits: [{ value: '<img alt="Northwind">' }] } as unknown as SiteChange;
+  const look = (box: string) =>
+    open(
+      HOME.replace(
+        '</section></main>',
+        `</section><img alt="Northwind" src="data:a" data-box="${box}"></main>`
+      )
+    ).view;
+
+  it('counts when a visitor sees the logo, and only then', () => {
+    const proof = { picture: true, name: 'Northwind' };
+    expect(standsThere(look('20 900 120 24'), [earlier], proof)).toBe(earlier);
+    expect(standsThere(look('20 900 0 0'), [earlier], proof)).toBeUndefined();
+    expect(standsThere(open(HOME).view, [earlier], proof)).toBeUndefined();
+    expect(standsThere(look('20 900 120 24'), [], proof)).toBeUndefined();
   });
 });

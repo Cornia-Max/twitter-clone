@@ -4,6 +4,7 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { clamp, hash, rng } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { checkFiles, readFiles } from '@/world/papers';
 import { applyDecided } from '@/world/account-desk/start';
 import { restrictAccount } from '@/world/accounts';
@@ -143,8 +144,23 @@ onTask('gmail.deliver', async ({ mailId, addresses, attempt }, task) => {
     } else if (who.kind === 'bounce') bounce(item, address, who.reason, Math.max(task.at, item.at) + SECOND);
     else if (who.kind === 'unknown') later.push(address);
     else if (who.kind === 'desk') readers.push({ address });
-    else if (who.kind === 'actor') readers.push({ address, actorId: who.actor.id });
+    // Without SPF and DKIM most servers put a mail among the spam, where nobody reads it.
+    else if (
+      who.kind === 'actor' &&
+      (tryService('web')?.mailTrusted?.(item.from.email) !== false || hash(`${item.id}:${address}`) % 5 === 0)
+    )
+      readers.push({ address, actorId: who.actor.id });
   }
+
+  // Only now it is known who sits behind each address: whoever got a wallet this way can pay into it.
+  const people = readers.flatMap(({ actorId }) => actorId ?? []);
+  if (people.length)
+    noticeWallets(item.text, {
+      where: `Email to ${recipientsOf(item).map(nameOf).slice(0, 3).join(', ')}`,
+      public: false,
+      actorIds: people,
+      place: { app: 'email', ref: item.threadId }
+    });
 
   // As with real mail servers, an unreachable network means trying again for a while before giving up.
   if (later.length) {

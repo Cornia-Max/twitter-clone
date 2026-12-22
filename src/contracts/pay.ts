@@ -27,13 +27,15 @@ export interface Payable {
   amountCents?: Cents;
   what?: string;
   bank?: BankDetails;
+  /** Which request of theirs it is. */
+  ask?: string;
   /** The part of the text that says so. */
   text: string;
 }
 
 /** What somebody wanted money for: behind their Stripe pages, and to know what a payment was about. */
 export interface PayAsk {
-  /** Slug of the page, or 'zelle:<handle>', 'paypal:<name>', 'bank:<account>'. */
+  /** Slug of the page, or 'zelle:<handle>', 'paypal:<name>', 'bank:<account>', and '#2' behind it for the next request. */
   key: string;
   way: PayWay;
   actorId: Id;
@@ -42,8 +44,19 @@ export interface PayAsk {
   at: Ms;
   /** Handed out after they had given different details before. */
   changed?: boolean;
-  paid?: { cents: Cents; at: Ms };
+  /** What has arrived there so far. */
+  paid?: { cents: Cents; at: Ms; id?: string };
+  /** The player has sent it, and it is on its way or planned. Before that it says nothing. */
+  sent?: { id: string; cents: Cents; at: Ms; leavesAt?: Ms };
   number?: string;
+}
+
+/** What one person has in their own account, shown to the player by their own choice. */
+export interface ShownBalance {
+  slug: string;
+  actorId: Id;
+  cents: Cents;
+  at: Ms;
 }
 
 /** The player's own accounts, shown to others. */
@@ -70,15 +83,21 @@ export interface SharedWallet {
 }
 
 export interface Arrival {
-  /** 'payment:<id>', 'paypal:<txn>', 'stripe:<txn>': the same money is never reported twice. */
+  /** 'payment:<id>', 'paypal:<txn>', 'stripe-page:<slug>': the same money is never reported twice. */
   id: string;
   actorId: Id;
   cents: Cents;
   way: PayWay;
   note?: string;
-  /** Which ask it settles, when known. */
+  /** Which ask it settles, when known. A page is only ever paid through itself. */
   key?: string;
   /** Whether a company of the player paid. */
   business?: boolean;
   at: Ms;
+}
+
+/** Money that has left the player but is not there yet. */
+export interface Departure extends Pick<Arrival, 'id' | 'actorId' | 'cents' | 'way' | 'key' | 'at'> {
+  /** Planned for later. */
+  leavesAt?: Ms;
 }

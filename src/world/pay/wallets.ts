@@ -1,7 +1,7 @@
 import { clock } from '@/kernel/clock';
 import { chaos } from '@/kernel/rng';
 import { currentCompany } from '../company';
-import { noteAbout } from '../actors';
+import { getActor, noteAbout } from '../actors';
 import { record } from '../journal';
 import { money, usd } from '../money';
 import { playerName } from '../player';
@@ -97,7 +97,9 @@ export function noticeWallets(
       weight: wallet.withBalance ? 0.35 : 0.15,
       key: `wallet:${slug}:${seen.where}`
     });
-    if (!seen.public) for (const actorId of seen.actorIds.slice(0, 3)) noteAbout(actorId, what, 0, 1);
+    // They may have seen this very card before.
+    const fresh = seen.actorIds.filter((id) => !wallet.actorIds.includes(id));
+    if (!seen.public) for (const actorId of fresh.slice(0, 3)) noteAbout(actorId, what, 0, 1);
   }
 }
 
@@ -109,21 +111,31 @@ export const walletsFor = (actorId: Id): SharedWallet[] =>
 
 const clockTime = (at: number): string => inHomeTime(at, { hour: 'numeric', minute: '2-digit' });
 
-/** A message as whoever reads it sees it: links are cards, so what is on the card is said behind them. */
-export function readable(text: string): string {
-  let out = text;
-  for (const slug of walletsIn(text)) {
-    const wallet = pay.get().wallets[slug];
-    if (!wallet) continue;
-    const accounts = walletAccounts(wallet).map(accountLabel).join(', ');
-    out += ` [card: account of ${walletHolder(wallet)}${accounts ? `, ${accounts}` : ''}; ${
-      wallet.endedAt
-        ? `no longer shared since ${clockTime(wallet.endedAt)}${wallet.withBalance ? `, it showed ${usd(wallet.lastCents ?? 0)}` : ''}`
-        : wallet.withBalance
-          ? `the card shows the live balance, ${usd(walletCents(wallet))}`
-          : 'how much is in it is not shown'
-    }${wallet.askCents ? `; asks to be sent ${usd(wallet.askCents)}` : ''}${wallet.what ? ` for ${wallet.what}` : ''}]`;
+/** What stands on the card of a shared account. */
+function cardOf(slug: string): string {
+  const { wallets, shown } = pay.get();
+  const wallet = wallets[slug];
+  const theirs = shown[slug];
+  if (theirs) {
+    const name = getActor(theirs.actorId)?.name ?? 'somebody';
+    return `[card: the bank account of ${name}, shown by ${name}; balance ${usd(theirs.cents)} on ${inHomeTime(theirs.at, { month: 'short', day: 'numeric' })} at ${clockTime(theirs.at)}]`;
   }
+  if (!wallet) return '';
+  const accounts = walletAccounts(wallet).map(accountLabel).join(', ');
+  return `[card in the chat itself: the account of ${walletHolder(wallet)}${accounts ? `, ${accounts}` : ''}; ${
+    wallet.endedAt
+      ? `no longer shared since ${clockTime(wallet.endedAt)}${wallet.withBalance ? `, it showed ${usd(wallet.lastCents ?? 0)}` : ''}`
+      : `${
+          wallet.withBalance
+            ? `the card shows the live balance, ${usd(walletCents(wallet))}`
+            : 'how much is in it is not shown'
+        }; whoever sees it can send money to that account straight from their own bank app, with nothing to open, to install or to sign in to, and nobody can take money out through it`
+  }${wallet.askCents ? `; asks to be sent ${usd(wallet.askCents)}` : ''}${wallet.what ? ` for ${wallet.what}` : ''}]`;
+}
+
+/** A message as whoever reads it sees it: the app draws a card in place of the link, or behind one it keeps. */
+export function readable(text: string): string {
+  let out = text.replace(WALLET, (link, slug: string) => cardOf(slug) || link);
   for (const item of findPayables(text)) {
     if (item.way !== 'link' && item.way !== 'invoice') continue;
     const ask = pay.get().asks[item.handle];

@@ -5,6 +5,7 @@ import { createSlice } from '@/kernel/slice';
 import { vfs } from '@/kernel/vfs';
 import { liveInstances, note } from './instances';
 import type { Machine } from '@/contracts/compute';
+import type { ShellSession } from '@/contracts/runtime';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 
 export interface StartupConfig {
@@ -100,8 +101,15 @@ export async function keepStartup(id: Id, text: string): Promise<void> {
 const startupOf = async (machine: Machine): Promise<string> =>
   vfs.readText(STORE, `/${machine.id}`).catch(() => machine.startCommand ?? '');
 
+export interface StartupRun {
+  startedAt: Ms;
+  finishedAt?: Ms;
+  exitCode?: number;
+  /** The page was closed or reloaded in the middle of it. */
+  cutOff?: boolean;
+}
 export const startup = createSlice('spheron_startup', () => ({
-  runs: {} as Record<Id, { startedAt: Ms; finishedAt?: Ms; exitCode?: number }>
+  runs: {} as Record<Id, StartupRun>
 }));
 
 export const LOG = '/var/log/cloud-init-output.log';
@@ -110,29 +118,31 @@ const FILE = '/var/lib/cloud/instance/user-data.txt';
 const END = 'EOF_SPHERON_STARTUP';
 const busy = new Set<Id>();
 
-async function runStartup(machine: Machine): Promise<void> {
-  if (!machine.startCommand) return;
-  const text = userData(await startupOf(machine));
-  const runtime = tryService('runtime');
-  if (!runtime || busy.has(machine.id)) return;
-  busy.add(machine.id);
-  const startedAt = clock.now();
-  startup.set((s) => void (s.runs[machine.id] = { startedAt }));
-  const shell = runtime.openShell({
+const io = { out: () => undefined, err: () => undefined, readLine: async () => '', cols: 120, rows: 40 };
+/** A shell on the machine. It has one login name in the runtime, so root's work goes through sudo. */
+const shellOn = (machine: Machine): ShellSession =>
+  service('runtime').openShell({
     machineId: machine.id,
     volume: machine.volume,
     cwd: '/',
-    // A machine has one login name in the runtime, so root's work goes through sudo.
     user: machine.ssh.user,
     host: machine.ssh.host
   });
-  const io = { out: () => undefined, err: () => undefined, readLine: async () => '', cols: 120, rows: 40 };
+
+async function runStartup(machine: Machine): Promise<void> {
+  if (!machine.startCommand || !tryService('runtime') || busy.has(machine.id)) return;
+  busy.add(machine.id);
+  const startedAt = clock.now();
+  startup.set((s) => void (s.runs[machine.id] = { startedAt }));
+  const shell = shellOn(machine);
   try {
+    const text = userData(await startupOf(machine));
     await shell.run(`sudo tee ${FILE} > /dev/null <<'${END}'\n${text.replace(/\n$/, '')}\n${END}`, io);
     await shell.run(`sudo chmod 600 ${FILE}`, io);
     // cloud-init does the rest as root, before anybody has logged in.
-    await shell.run(`sudo sh -c 'cloud-init init >> ${LOG} 2>&1'`, io);
-    const exitCode = await shell.run(`sudo sh -c 'cloud-init modules --mode=final >> ${LOG} 2>&1'`, io);
+    const prepared = await shell.run(`sudo sh -c 'cloud-init init >> ${LOG} 2>&1'`, io);
+    const ran = await shell.run(`sudo sh -c 'cloud-init modules --mode=final >> ${LOG} 2>&1'`, io);
+    const exitCode = ran || prepared;
     const finishedAt = clock.now();
     startup.set((s) => void (s.runs[machine.id] = { startedAt, finishedAt, exitCode }));
     note(machine.id, {
@@ -149,12 +159,55 @@ async function runStartup(machine: Machine): Promise<void> {
   }
 }
 
-/** Runs what has not run yet. A script cut off because the world was closed starts again, as it never finished. */
+/**
+ * What runs on a machine is computed by the page, so a script stops with it. It is not started again by itself: mkfs, git
+ * clone and a training from step 0 are no good a second time, and only the player knows whether theirs can take it.
+ */
+async function reportCutOff(machine: Machine): Promise<void> {
+  if (!tryService('runtime') || busy.has(machine.id)) return;
+  busy.add(machine.id);
+  startup.set((s) => void (s.runs[machine.id].cutOff = true));
+  note(machine.id, {
+    title: 'Startup script was cut off',
+    detail: `Mirrorworld was closed or reloaded while it ran. Run it again on this page. The output up to then is in ${LOG}.`,
+    by: 'You',
+    tone: 'act'
+  });
+  const shell = shellOn(machine);
+  try {
+    const line =
+      '\n[mirrorworld] The page was closed or reloaded here, and the startup script stopped with it. Everything it had written is on the disk. Run it again from the page of this machine in Spheron, or with: sudo sh -c "/var/lib/cloud/instance/scripts/*"';
+    // Whoever waits for `cloud-init status --wait` gets an answer.
+    const error = "('scripts_user', 'cut off before it was finished')";
+    const status = JSON.stringify({
+      v1: { stage: null, start: machine.createdAt, finished: clock.now(), errors: [error] }
+    });
+    await shell.run(
+      `sudo tee -a ${LOG} > /dev/null <<'${END}'\n${line}\n${END}\nsudo mkdir -p /run/cloud-init; sudo tee /run/cloud-init/status.json > /dev/null <<'${END}'\n${status}\n${END}`,
+      io
+    );
+  } finally {
+    shell.dispose();
+    busy.delete(machine.id);
+  }
+}
+
+/** Runs what has not run yet. */
 export function runPending(): void {
   if (!tryService('runtime') || !tryService('compute')) return;
-  for (const machine of liveInstances())
-    if (machine.startCommand && machine.status === 'running' && !startup.get().runs[machine.id]?.finishedAt)
-      void runStartup(service('compute').machine(machine.id) ?? machine);
+  for (const { id, startCommand, status } of liveInstances()) {
+    if (!startCommand || status !== 'running' || busy.has(id)) continue;
+    const run = startup.get().runs[id];
+    const machine = service('compute').machine(id);
+    if (!machine || run?.finishedAt || run?.cutOff) continue;
+    void (run ? reportCutOff(machine) : runStartup(machine));
+  }
+}
+
+/** The player's decision, after it was cut off or failed. */
+export function runAgain(id: Id): void {
+  const machine = tryService('compute')?.machine(id);
+  if (machine?.status === 'running') void runStartup(machine);
 }
 
 export const watchStartups = (): Unsubscribe =>

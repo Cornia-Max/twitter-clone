@@ -3,7 +3,7 @@ import { mimeOf } from '@/ui/mime';
 import { parseVfsUrl } from '@/ui/media-url';
 import { cleanSvg } from '@/ui/safe-svg';
 import { vfs } from '@/kernel/vfs';
-import { bounds, inOneColour, median, rgbOf, tone, withoutBackdrop } from './pixels';
+import { backdrop, bounds, inOneColour, median, rgbOf, tone, withoutBackdrop } from './pixels';
 import type { PageView } from './dom';
 import type { PictureJob } from './plan';
 import type { Pixels, Rgb } from './pixels';
@@ -38,6 +38,12 @@ export async function dataUrl(url: string): Promise<string | null> {
       return await read(
         new Blob([(await vfs.read(file.volume, file.path)) as Uint8Array<ArrayBuffer>], { type })
       );
+    }
+    // Our own server, for the small mark of a site.
+    if (url.startsWith('/api/')) {
+      const answer = await fetch(url);
+      const blob = answer.ok ? await answer.blob() : null;
+      return blob && /^image\//.test(blob.type) && blob.size > 60 ? await read(blob) : null;
     }
     if (url.startsWith('blob:')) return await read(await (await fetch(url)).blob());
     if (!/^https:/i.test(url)) return null;
@@ -83,6 +89,13 @@ function pixelsOf(image: HTMLImageElement, side = 640): Pixels {
   context.drawImage(image, 0, 0, element.width, element.height);
   const { data } = context.getImageData(0, 0, element.width, element.height);
   return { data, width: element.width, height: element.height };
+}
+
+/** The same for any address, null when it is not a picture. */
+export async function pixelsOfUrl(url: string, side: number): Promise<Pixels | null> {
+  const data = await dataUrl(url);
+  const image = data ? await load(data) : null;
+  return image && pixelsOf(image, side);
 }
 
 function draw({ data, width, height }: Pixels): HTMLCanvasElement {
@@ -181,6 +194,32 @@ const isCutOut = ({ data }: Pixels): boolean => data.some((value, i) => i % 4 ==
 
 const finish = (element: HTMLCanvasElement): string => element.toDataURL('image/webp', 0.92);
 
+const isColoured = (color: Rgb | null): boolean => !!color && Math.max(...color) - Math.min(...color) > 60;
+
+/** Colours belong to a mark and stay. When half of it would vanish on this page, it gets the ground it was made for. */
+export function drownsOn({ data }: Pixels, [r, g, b]: Rgb): string | null {
+  const ground = (r * 299 + g * 587 + b * 114) / 1000;
+  let [all, lost] = [0, 0];
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    all++;
+    const light = (data[i] * 299 + data[i + 1] * 587 + data[i + 2] * 114) / 1000;
+    if (Math.abs(light - ground) < 40) lost++;
+  }
+  return all && lost / all > 0.4 ? (ground < 128 ? '#ffffff' : '#111111') : null;
+}
+
+function onPlate(mark: HTMLCanvasElement, color: string): HTMLCanvasElement {
+  const edge = Math.round(mark.height * 0.18);
+  const [plate, context] = canvas(mark.width + edge * 2, mark.height + edge * 2);
+  context.fillStyle = color;
+  context.beginPath();
+  context.roundRect(0, 0, plate.width, plate.height, edge);
+  context.fill();
+  context.drawImage(mark, edge, edge);
+  return plate;
+}
+
 /** A partner's logo the way the logos beside it are: same height, same treatment, nothing around it. */
 async function logo(job: PictureJob, given: SiteImage | undefined, view: PageView, look: SiteLook) {
   const alone = !job.neighbours.length || job.kind === 'icon';
@@ -196,22 +235,31 @@ async function logo(job: PictureJob, given: SiteImage | undefined, view: PageVie
 
   let mark: HTMLCanvasElement | null = null;
   if (image) {
-    let pixels = withoutBackdrop(pixelsOf(image));
+    const given = pixelsOf(image);
+    // A sign on its own coloured tile is the whole logo; only a row in one colour gets the bare sign.
+    const tile = !beside.color && isColoured(backdrop(given));
+    let pixels = tile ? given : withoutBackdrop(given);
+    let plate: string | null = null;
     const inner = bounds(pixels);
     const colours = tone(pixels);
     if (beside.color) pixels = inOneColour(pixels, beside.color);
-    else if (colours?.mono) {
+    else if (colours?.mono && !tile) {
       // A black mark on a dark page would be gone.
       const page = rgbOf(look.background) ?? [255, 255, 255];
       const lightness = ([r, g, b]: Rgb): number => (r * 299 + g * 587 + b * 114) / 1000;
       if (Math.abs(lightness(colours.color) - lightness(page)) < 70)
         pixels = inOneColour(pixels, rgbOf(look.text) ?? [0, 0, 0]);
-    }
+    } else plate = drownsOn(pixels, rgbOf(look.background) ?? [255, 255, 255]);
     if (inner) {
       const whole = draw(pixels);
       const [cropped, context] = canvas(inner.width, inner.height);
+      if (tile) {
+        context.beginPath();
+        context.roundRect(0, 0, inner.width, inner.height, Math.min(inner.width, inner.height) * 0.2);
+        context.clip();
+      }
       context.drawImage(whole, -inner.x, -inner.y);
-      mark = cropped;
+      mark = plate ? onPlate(cropped, plate) : cropped;
     }
   }
   const ratio = mark ? mark.width / mark.height : 0;
@@ -348,7 +396,7 @@ export async function makePictures(
 ): Promise<void> {
   for (const job of jobs) {
     const given = job.image === null ? undefined : images.get(job.image);
-    const made = await (job.kind === 'cover' ? cover : logo)(job, given, view, look);
+    const made = await (job.kind === 'cover' ? cover : logo)(job, given, view, job.look ?? look);
     if (made) job.put(made.url, made.size, made.alt);
   }
 }

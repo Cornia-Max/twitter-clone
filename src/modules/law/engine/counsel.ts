@@ -45,7 +45,7 @@ declare module '@/kernel/scheduler' {
 /* ---------------------------------------------------- the market -------------------------------------------------- */
 
 /** What an hour costs there compared with the United States. */
-const LEVEL: Record<string, number> = {
+export const LEVEL: Record<string, number> = {
   US: 1,
   GB: 0.9,
   CA: 0.75,
@@ -342,7 +342,7 @@ Thank you for asking ${firm.name} to represent you. This letter sets out the ter
 
 1. **Matter.** ${e.matter}. ${e.about}
 2. **Who does the work.** ${lawyer.name}, ${lawyer.title.toLowerCase()}, is responsible for the matter.
-3. **Fees.** ${e.contingency ? `Our fee is ${Math.round(e.contingency * 100)}% of whatever is recovered, by judgment or settlement. If nothing is recovered, you owe no fee. Court fees are yours.` : `We charge ${usd(e.hourlyCents)} per hour, in steps of six minutes, for everything done on the matter: reading, writing, calls, messages, hearings. Court fees and costs are extra.`}
+3. **Fees.** ${!e.contingency && !e.hourlyCents ? 'This is legal aid. You pay nothing.' : e.contingency ? `Our fee is ${Math.round(e.contingency * 100)}% of whatever is recovered, by judgment or settlement. If nothing is recovered, you owe no fee. Court fees are yours.` : `We charge ${usd(e.hourlyCents)} per hour, in steps of six minutes, for everything done on the matter: reading, writing, calls, messages, hearings. Court fees and costs are extra.`}
 4. **Retainer.** ${e.retainerCents ? `Before we start, ${usd(e.retainerCents)} is paid into our client trust account. Invoices are paid from it first. What is left at the end is returned.` : 'None.'}
 5. **Invoices.** Every two weeks, due within 10 days. If an invoice stays unpaid for more than 30 days we may withdraw.
 6. **What we need from you.** The truth, all documents, and quick answers. We cannot protect you from facts we do not know. What you tell us stays between us.
@@ -528,7 +528,7 @@ export function endEngagement(id: Id, why: string, at: Ms = clock.now()): void {
 
 /* ------------------------------------------------------ billing -------------------------------------------------- */
 
-function work(id: Id, what: string, hours: number, at: Ms): void {
+export function work(id: Id, what: string, hours: number, at: Ms): void {
   patch(id, (d) => {
     const lawyer = law.get().lawyers[d.lawyerId];
     // Whoever is not honest rounds up generously.

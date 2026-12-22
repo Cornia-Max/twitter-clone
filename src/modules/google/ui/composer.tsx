@@ -65,6 +65,7 @@ import type { Id, Ms } from '@/contracts/common';
 export interface ComposerHandle {
   send: () => void;
   attach: () => void;
+  shareWallet: () => void;
   schedule: () => void;
   discard: () => void;
   /** Writes what is still in the editor into the draft; an empty one is thrown away. */
@@ -202,9 +203,18 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
     if (gone && !isEmptyDraft(gone)) snack('Draft discarded');
   };
 
+  const shareWallet = (): void =>
+    void openShareWallet({ audience: 'Whoever gets this mail will see it' }).then((url) => {
+      if (!url) return;
+      restore();
+      // Right behind a word it would be read as part of it.
+      format('insertText', /\S$/.test(getMail(draftId)?.text ?? '') ? ` ${url}` : url);
+    });
+
   useImperativeHandle(ref, () => ({
     send: () => trySend(),
     attach: () => void pickFiles({ multiple: true, title: 'Attach files' }).then(addFiles),
+    shareWallet,
     schedule: () => setScheduling(true),
     discard,
     leave: () => {
@@ -592,17 +602,7 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
                 </IconButton>
               }
             />
-            <IconButton
-              label='Share wallet'
-              size={36}
-              onClick={() =>
-                void openShareWallet({ audience: 'Whoever gets this mail will see it' }).then((url) => {
-                  if (!url) return;
-                  restore();
-                  format('insertText', url);
-                })
-              }
-            >
+            <IconButton label='Share wallet' size={36} onClick={shareWallet}>
               <WalletMinimal size={18} />
             </IconButton>
             <IconButton label='Discard draft' size={36} className={cn('ml-auto', QUIET)} onClick={discard}>

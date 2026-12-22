@@ -33,9 +33,11 @@ const Cold = z.object({
   sender: z
     .string()
     .describe('who really sends this and what they are after, one or two sentences, concrete'),
-  words: z.string().describe('the text exactly as it arrives; for a call the first words after "hello?"')
+  words: z.string().describe('the text exactly as it arrives; for a call the first words after "hello?"'),
+  reported: z.boolean().describe('a machine, seller or crook whose number many have already reported as spam')
 });
-type Cold = z.infer<typeof Cold>;
+/** What was written ahead by an older version does not say whether the number was reported. */
+type Cold = Omit<z.infer<typeof Cold>, 'reported'> & { reported?: boolean };
 
 /** Every number belonged to somebody before, and every number is dialled by machines. */
 export const cold = createSlice('basics_cold', () => ({
@@ -143,7 +145,12 @@ async function arrive(waited: Ms): Promise<void> {
   noteAbout(actor.id, `Wrote to a number by mistake or on the off chance. ${item.sender}`);
   const situation = `${item.sender} They have no idea whose number this really is.`;
   if (item.how === 'call')
-    return tryService('calls')?.ring({ actorId: actor.id, situation, opening: item.words });
+    return tryService('calls')?.ring({
+      actorId: actor.id,
+      situation,
+      opening: item.words,
+      spam: item.reported
+    });
   cold.set((s) => {
     s.after[threadKey(thread)] = item.sender;
     const keys = Object.keys(s.after);

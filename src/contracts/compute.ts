@@ -472,6 +472,19 @@ export interface SshKey {
   createdAt: Ms;
 }
 
+/** GPUs a partner holds for the player at a price the two agreed on. */
+export interface HeldCapacity {
+  provider: CloudProvider;
+  skuId: string;
+  gpuCount: number;
+  /** Per GPU. 0: the partner pays for them. */
+  hourlyCents: number;
+  days: number;
+  agreementId: Id;
+  /** Whose deal it is, as the console names it. */
+  fromName: string;
+}
+
 /** GPUs held for the player under a signed contract: a monthly fee instead of the hourly price. */
 export interface Reservation {
   id: Id;
@@ -487,6 +500,10 @@ export interface Reservation {
   agreementId: Id;
   /** paused: a fee could not be collected; the GPUs cost the normal price until it is. */
   status: 'active' | 'paused' | 'ended';
+  /** Agreed with a partner: no fee, but this much per GPU and hour while a machine runs on it (0 is free). */
+  hourlyCents?: number;
+  /** The partner. */
+  fromName?: string;
 }
 
 export interface CloudTemplate {
@@ -615,7 +632,8 @@ export interface CloudService {
     >
   ): { ok: boolean; message?: string };
   /** Restarts the container: the container disk is wiped, /workspace stays. */
-  restart(id: Id): { ok: boolean; message?: string };
+  /** `inside`: somebody typed `reboot` on the machine itself, which needs no button of the provider. */
+  restart(id: Id, from?: { inside?: boolean }): { ok: boolean; message?: string };
   sshKeys(provider?: CloudProvider): SshKey[];
   /** Checks the key the way providers do: one line, known type, complete body. */
   addSshKey(
@@ -655,10 +673,20 @@ export interface CloudService {
   setMarketing(provider: CloudProvider, on: boolean): void;
   /** GPUs held under a contract with RunPod or Vast.ai. Deals come from their support desk and are signed in DocuSign. */
   reservations(): Reservation[];
+  /** What a partner agreed to: from now on so many GPUs are kept for the player at that price. */
+  hold(input: HeldCapacity): Reservation | null;
+  /** The deal is over: machines keep running at the normal price. Returns what was held. */
+  release(agreementId: Id): Reservation[];
+  /** What a machine like this would cost per hour from now on, with everything that is held for the player. */
+  priceOf(offer: Pick<CloudOffer, 'provider' | 'skuId' | 'gpuCount' | 'hourlyCents' | 'tier'>): number;
   /** What one GPU of each kind costs per hour there on demand, as the console lists it now. */
   listPrices(provider: CloudProvider): { skuId: string; hourlyCents: number }[];
+  /** What a running machine is billed per hour for its GPUs right now. */
+  billedCents(machine: Machine): number;
   /** The prepaid account there, opened when there is none yet. */
   openCredits(provider: CloudProvider): Id;
+  /** Takes promotional credits back, as far as they have not been used. Returns the amount. */
+  takeCredits(provider: CloudProvider, upTo: Cents, memo: string): Cents;
   /**
    * What a provider's support can see and really do in this engine: raise the spend limit, credit an outage, keep data of
    * an empty account longer, offer a reservation. For whoever opens the provider's desk; RunPod's and Vast.ai's are open.
@@ -1084,6 +1112,8 @@ export interface DatacenterService {
   /** Cash offer from an IT asset broker for something in stock. */
   resaleCents(stockId: Id): Cents;
   sell(stockId: Id, quantity: number, to: Id): { ok: boolean; message?: string };
+  /** Whoever gave cards under a condition has them collected again, as far as they still lie around. Returns how many. */
+  handBack(skuId: string, quantity: number): number;
   /** Puts a server, or loose cards with a chassis, into a rack. Returns the job; the node appears when it is done. */
   install(input: {
     siteId: Id;

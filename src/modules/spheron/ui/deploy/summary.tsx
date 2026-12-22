@@ -1,5 +1,6 @@
 import { count } from '@/ui/format';
 import { HOUR } from '@/kernel/clock';
+import { service } from '@/kernel/services';
 import { regionName } from '../../engine/catalog';
 import { minimumCents } from '../../engine/deploy';
 import { isSpot, perGpu } from '../../engine/filters';
@@ -32,7 +33,8 @@ export function Summary({
   const os = draft.use((s) => s.os) || offer.vm.osOptions[0];
   const { balanceCents, burnCents } = useBalance();
   const short = balanceCents < minimumCents(offer);
-  const lasts = (balanceCents / (offer.hourlyCents + burnCents)) * HOUR;
+  const price = service('cloud').priceOf(offer);
+  const lasts = (balanceCents / (price + burnCents)) * HOUR;
   return (
     <Panel className='p-5'>
       <p className='flex items-center gap-2'>
@@ -41,11 +43,16 @@ export function Summary({
       </p>
       <p className='mt-1.5 text-xs text-(--muted)'>Live preview of your GPU instance</p>
       <p className='mt-5 flex items-baseline gap-1.5 font-mono'>
-        <span className='text-[34px] leading-none'>{rate(offer.hourlyCents)}</span>
+        <span className='text-[34px] leading-none'>{rate(price)}</span>
         <span className='text-xs text-(--muted)'>/hr</span>
-        <span className='ml-auto text-xs text-(--muted)'>{rate(offer.hourlyCents * 168)} / week</span>
+        <span className='ml-auto text-xs text-(--muted)'>{rate(price * 168)} / week</span>
       </p>
-      {offer.gpuCount > 1 && (
+      {price < offer.hourlyCents && (
+        <p className='mt-1.5 text-[11px] text-(--good)'>
+          Your agreed price. List price {rate(offer.hourlyCents)}/hr.
+        </p>
+      )}
+      {offer.gpuCount > 1 && price === offer.hourlyCents && (
         <p className='mt-1.5 font-mono text-[11px] text-(--muted)'>{rate(perGpu(offer))} per GPU</p>
       )}
       {!offer.live && offer.priceAsOf && (
@@ -65,8 +72,10 @@ export function Summary({
               {Math.max(offer.vm.minimumMinutes, 20)} minutes.{' '}
               <LinkButton onClick={onAddCredits}>Add credits</LinkButton>
             </>
-          ) : (
+          ) : Number.isFinite(lasts) ? (
             `Covers about ${span(lasts)} at this rate.`
+          ) : (
+            'Nothing is charged for it.'
           )}
         </p>
       </div>

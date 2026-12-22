@@ -83,19 +83,32 @@ async function login(p: Proc, given: string | null, forGit = false): Promise<num
       false
     );
   if (forGit || (!given && said(await p.ask('Add token as git credential? [y/N] '), false))) {
-    await p.fs.append(`${p.host.home}/.git-credentials`, `https://hf_user:${token}@huggingface.co\n`);
+    const store = `${p.host.home}/.git-credentials`;
+    const others = (await p.fs.readText(store).catch(() => ''))
+      .split('\n')
+      .filter((line) => line && !line.endsWith('@huggingface.co'));
+    await p.fs.save(store, [...others, `https://hf_user:${token}@huggingface.co`, ''].join('\n'));
     p.line('Token has been saved in your configured git credential helpers (store).');
   }
   await p.fs.save(tokenPath(p), token);
+  const inTheWay = ['HF_TOKEN', 'HUGGING_FACE_HUB_TOKEN'].find(
+    (name) => p.env[name] && p.env[name] !== token
+  );
   await p.fs.chmod(tokenPath(p), 0o600);
   p.line(
     `Token is valid (permission: ${user.role}).\nThe token \`${user.name ?? user.username}\` has been saved to ${dirname(tokenPath(p))}/stored_tokens\nYour token has been saved to ${tokenPath(p)}\nLogin successful.\nThe current active token is: \`${user.name ?? user.username}\``
   );
+  if (inTheWay)
+    p.line(
+      `Note: Environment variable\`${inTheWay}\` is set and is the current active token independently from the token you've just configured.`
+    );
   return 0;
 }
 
 interface Listing {
   files: HubFile[];
+  /** Files that are not what they are today, because another revision was asked for. */
+  texts?: Record<string, string>;
   volume?: string;
   gated: boolean;
   private: boolean;
@@ -142,6 +155,8 @@ export interface Download {
   localDir?: string;
   quiet?: boolean;
   token?: string;
+  /** A commit or 'refs/pr/3'. Default: main. */
+  revision?: string;
 }
 /** snapshot_download: real small files, weights with their real size. Returns the directory. */
 export async function download(p: Proc, input: Download): Promise<string> {
@@ -180,6 +195,17 @@ export async function download(p: Proc, input: Download): Promise<string> {
       1,
       false
     );
+  const revision = /^(?:main|refs\/heads\/main|HEAD|)$/.test(input.revision ?? '') ? 'main' : input.revision!;
+  if (revision !== 'main' && found.volume) {
+    const then = await p.race((await hubHere(p, token))?.at?.(repo, type, revision) ?? Promise.resolve(null));
+    if (!then)
+      throw new Fatal(
+        `404 Client Error. (Request ID: Root=1-${hash(repo + clock.now()).toString(16)}-${hash(`${clock.now()}`).toString(16)})\n\nRevision Not Found for url: https://huggingface.co/api/${type}s/${repo}/revision/${encodeURIComponent(revision)}.\nInvalid rev id: ${revision}`,
+        1,
+        false
+      );
+    found = { ...found, files: then.files, texts: then.texts, commit: then.sha };
+  }
   const match = (globs: string[], path: string): boolean =>
     globs.some((g) => globToRegex(g.replace(/\/$/, '/*')).test(path) || globToRegex(g).test(basename(path)));
   const files = found.files.filter(
@@ -191,7 +217,7 @@ export async function download(p: Proc, input: Download): Promise<string> {
   for (const wanted of only)
     if (!found.files.some((f) => f.path === wanted))
       throw new Fatal(
-        `404 Client Error.\n\nEntry Not Found for url: https://huggingface.co/${webPath(type, repo)}/resolve/main/${wanted}.`,
+        `404 Client Error.\n\nEntry Not Found for url: https://huggingface.co/${webPath(type, repo)}/resolve/${revision}/${wanted}.`,
         1,
         false
       );
@@ -214,7 +240,9 @@ export async function download(p: Proc, input: Download): Promise<string> {
   for (const file of files) {
     const path = `${target}/${file.path}`;
     const existing = await p.fs.stat(path);
-    if (!existing || (file.size > 0 && existing.size !== file.size)) {
+    const text = found.texts?.[file.path];
+    // Two versions of a file may be of the same length.
+    if (!existing || revision !== 'main' || (file.size > 0 && existing.size !== file.size)) {
       const seconds = file.size / speed;
       const room = await p.host.free(target);
       const part = `${input.localDir ? `${target}/.cache/huggingface/download` : `${cache}/blobs`}/${hash(file.path).toString(16)}.incomplete`;
@@ -242,13 +270,13 @@ export async function download(p: Proc, input: Download): Promise<string> {
         throw new Fatal('OSError: [Errno 28] No space left on device', 1, false);
       }
       if (await p.fs.exists(part)) await p.fs.rm(part);
-      await store(p, { repo, type, file, path, volume: found.volume });
+      await store(p, { repo, type, file, path, volume: found.volume, text, revision });
     }
     done++;
     if (bars && files.length > 1) p.err(`\r\x1b[K${overall()}`);
   }
   if (bars && files.length > 1) p.err('\n');
-  if (!input.localDir) await p.fs.save(`${cache}/refs/main`, found.commit);
+  if (!input.localDir) await p.fs.save(`${cache}/refs/${revision}`, found.commit);
   return target;
 }
 
@@ -259,9 +287,20 @@ async function store(
     type,
     file,
     path,
-    volume
-  }: { repo: string; type: RepoType; file: HubFile; path: string; volume?: string }
+    volume,
+    text,
+    revision
+  }: {
+    repo: string;
+    type: RepoType;
+    file: HubFile;
+    path: string;
+    volume?: string;
+    text?: string;
+    revision: string;
+  }
 ): Promise<void> {
+  if (text !== undefined) return p.fs.save(path, text);
   if (volume) {
     const { vfs } = await import('@/kernel/vfs');
     await p.fs.save(path, await vfs.read(volume, `/${file.path}`));
@@ -271,7 +310,7 @@ async function store(
       try {
         const answer = await p.race(
           request(p.host, {
-            url: `https://huggingface.co/${webPath(type, repo)}/resolve/main/${file.path.split('/').map(encodeURIComponent).join('/')}`
+            url: `https://huggingface.co/${webPath(type, repo)}/resolve/${encodeURIComponent(revision)}/${file.path.split('/').map(encodeURIComponent).join('/')}`
           })
         );
         if (answer.status === 200) data = bodyBytes(answer);
@@ -332,7 +371,7 @@ async function upload(p: Proc, args: string[]): Promise<number> {
   if (user.role === 'read')
     throw new Fatal(
       (await hub.repo(repoId, type))
-        ? `403 Forbidden: Forbidden: pass \`create_pr=1\` as a query parameter to create a Pull Request.\nCannot access content at: https://huggingface.co/api/${type}s/${repoId}/preupload/main.\nMake sure your token has the correct permissions.`
+        ? `403 Forbidden: Forbidden: you must use a write token to upload to a repository..\nCannot access content at: https://huggingface.co/api/${type}s/${repoId}/preupload/main.\nMake sure your token has the correct permissions.`
         : `403 Forbidden: You don't have the rights to create a ${type} under the namespace "${user.username}".\nCannot access content at: https://huggingface.co/api/repos/create.\nMake sure your token has the correct permissions.`,
       1,
       false
@@ -445,7 +484,7 @@ export const hf: Program = async (p) => {
         const { opts } = options(
           p,
           '',
-          { 'token:': 'token', 'add-to-git-credential': 'git' },
+          { 'token:': 'token', 'add-to-git-credential': 'git', force: 'force' },
           { args: more, status: 2 }
         );
         return login(p, typeof opts.token === 'string' ? opts.token : null, !!opts.git);
@@ -514,6 +553,7 @@ export const hf: Program = async (p) => {
         exclude: all.exclude,
         localDir: typeof opts.dir === 'string' ? opts.dir : undefined,
         token: typeof opts.token === 'string' ? opts.token : undefined,
+        revision: typeof opts.revision === 'string' ? opts.revision : undefined,
         quiet: !!opts.q
       });
       return p.line(only.length === 1 ? `${dir}/${only[0]}` : dir);

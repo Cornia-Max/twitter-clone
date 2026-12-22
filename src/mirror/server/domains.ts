@@ -1,6 +1,6 @@
 import { MirrorError } from './guard';
 import { getJson, requestPage, requestOk } from './http';
-import { domainFromRdap, rdapBase, registrable } from './knowledge';
+import { domainFromRdap, hostsOf, rdapBase, registrable } from './knowledge';
 import { Lru } from './limits';
 import type { Bootstrap } from './knowledge';
 import type { MirrorApi } from '@/contracts/mirror';
@@ -35,11 +35,16 @@ export async function domain(input: string): Promise<Awaited<ReturnType<MirrorAp
     } catch {
       // Fall through to DNS.
     }
-  const { Status, Answer } = await getJson<{ Status?: number; Answer?: unknown[] }>(
+  const { Status, Answer } = await getJson<{ Status?: number; Answer?: { data?: string }[] }>(
     `https://dns.google/resolve?name=${name}&type=NS`
   );
   if (Status === 3) return { name, registered: false };
-  if (Status === 0) return { name, registered: !!Answer?.length || name.split('.').length === 2 };
+  if (Status === 0)
+    return {
+      name,
+      registered: !!Answer?.length || name.split('.').length === 2,
+      nameservers: hostsOf(Answer?.map(({ data }) => data))
+    };
   throw new MirrorError('status', 'The registry did not answer');
 }
 

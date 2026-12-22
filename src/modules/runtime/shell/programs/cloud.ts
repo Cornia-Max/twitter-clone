@@ -371,6 +371,18 @@ async function initStage(p: Proc): Promise<number> {
     await p.exec(['mount', where]);
   }
   const commands = list(c.runcmd);
+  const odd = commands.find(isMap);
+  if (odd) {
+    // "- echo a: b" is a map in YAML. cloud-init then runs none of the commands.
+    const failure = `Failed to shellify ${JSON.stringify(c.runcmd)} into file ${scripts}/runcmd`;
+    warning(p, 'util.py', `Failed running module runcmd: ${failure}`);
+    p.line(
+      `TypeError: Unable to shellify type 'dict'. Expected list, string, tuple. Got: ${JSON.stringify(odd)}`
+    );
+    status.errors.push(`('runcmd', RuntimeError('${failure}'))`);
+    await save(p, status);
+    return 1;
+  }
   if (commands.length) {
     await p.fs.write(
       `${scripts}/runcmd`,
@@ -502,5 +514,5 @@ async function finalStage(p: Proc): Promise<number> {
     `${JSON.stringify({ v1: { datasource: 'DataSourceConfigDrive [net,ver=2]', errors: status.errors } }, null, 1)}\n`
   );
   await p.fs.save(`${INSTANCE}/boot-finished`, `${seconds} - ${at()} - v. ${VERSION}\n`);
-  return failed;
+  return failed || (status.errors.length ? 1 : 0);
 }

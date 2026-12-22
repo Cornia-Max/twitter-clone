@@ -327,17 +327,30 @@ export const rdapBase = (bootstrap: Bootstrap, domain: string): string | undefin
 interface RdapDomain {
   ldhName?: string;
   events?: { eventAction?: string; eventDate?: string }[];
+  nameservers?: { ldhName?: string }[];
   entities?: { roles?: string[]; handle?: string; vcardArray?: [string, unknown[][]] }[];
 }
+/** Host names in one spelling, without what is not one. */
+export const hostsOf = (names: unknown[] = []): string[] =>
+  names
+    .filter((name): name is string => typeof name === 'string')
+    .map((name) => name.trim().toLowerCase().replace(/\.$/, ''))
+    .filter((name) => name.includes('.'))
+    .slice(0, 8);
+
 export function domainFromRdap(name: string, answer: RdapDomain): NonNullable<Result<'domain'>> {
   const registrar = answer.entities?.find((entity) => entity.roles?.includes('registrar'));
   const label = registrar?.vcardArray?.[1]?.find((field) => field[0] === 'fn')?.[3];
+  const dateOf = (action: string): number | undefined =>
+    toMs(answer.events?.find((event) => event.eventAction === action)?.eventDate) || undefined;
   return {
     name,
     registered: true,
     registrar: typeof label === 'string' && label ? label : undefined,
-    createdAt:
-      toMs(answer.events?.find((event) => event.eventAction === 'registration')?.eventDate) || undefined
+    createdAt: dateOf('registration'),
+    expiresAt: dateOf('expiration'),
+    // Who holds a name is never read from here, only where it leads.
+    nameservers: hostsOf(answer.nameservers?.map(({ ldhName }) => ldhName))
   };
 }
 

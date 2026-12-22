@@ -123,7 +123,7 @@ export function CashPage({ back }: { back: () => void }): React.JSX.Element {
 
 /** What somebody sees who opens the link. */
 export function SharedPage({ slug }: { slug: string }): React.JSX.Element {
-  const known = pay.use((s) => ({ on: !!s.wallets[slug] })).on;
+  const known = pay.use((s) => ({ on: !!(s.wallets[slug] ?? s.shown[slug]) })).on;
   return (
     <div className='grid h-full place-items-center overflow-y-auto p-5'>
       {known ? (

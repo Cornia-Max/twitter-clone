@@ -1,7 +1,7 @@
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
-import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
+import { cancelTask, isScheduled, onTask, schedule } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { noteAbout } from './actors';
 import { deliverEmail } from './comms';
@@ -231,7 +231,8 @@ function release(draft: Agreement, trigger: Obligation, at: Ms): void {
     if (duty.after?.id !== trigger.id || duty.status === 'waived') continue;
     if (duty.status === 'open' && duty.dueAt) continue;
     duty.status = 'open';
-    duty.dueAt = at + duty.after.ms;
+    // After a skip the other side did its part days ago. The player hears of it only now, so their time starts now.
+    duty.dueAt = (duty.by === 'player' ? Math.max(at, clock.now()) : at) + duty.after.ms;
   }
 }
 
@@ -698,6 +699,9 @@ onTask('agreements.end', ({ id }, task) => {
   else endAgreement(id, 'completed', 'Ran out as agreed', endsAt);
 });
 
+const beingRead = (obligationId: Id): boolean =>
+  isScheduled(`review:${obligationId}`) || isScheduled(`early:${obligationId}`);
+
 onTask('agreements.due', ({ id, obligationId }, task) => {
   const agreement = getAgreement(id);
   const obligation = dutyOf(agreement, obligationId);
@@ -705,6 +709,8 @@ onTask('agreements.due', ({ id, obligationId }, task) => {
   const at = obligation.dueAt ?? task.at;
   if (at > clock.now()) return;
   if (obligation.by === 'counterparty' && catchingUp(task)) return { retryIn: 2 * MINUTE };
+  // Somebody is still reading what the player sent for it: no notice of default before they are through.
+  if (obligation.by === 'player' && beingRead(obligationId)) return { retryIn: MINUTE };
   const missed = update(
     id,
     'missed',

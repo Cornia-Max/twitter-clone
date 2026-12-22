@@ -11,6 +11,7 @@ import { persona } from '@/world/personas';
 import { player } from '@/world/player';
 import { powersOf } from '@/world/powers';
 import { settle, startOutside } from '.';
+import { arrive } from './arrivals';
 import { textAbout } from './contact';
 import { metresBetween } from './geo';
 import {
@@ -23,7 +24,8 @@ import {
   payBill,
   settleScene,
   silence,
-  speak
+  speak,
+  stepBack
 } from './scene';
 import { currentPlace, homePlace, outside } from './state';
 import { goBack, quickOption, receipts, setOff } from './trips';
@@ -440,6 +442,43 @@ describe('a scene', () => {
     });
     expect(ended).toHaveLength(1);
     expect(getActor(ann)!.relation.notes.at(-1)!.text).toBe('Came prepared.');
+  });
+
+  it('lets two crews in that came one after the other, also behind the shut door', () => {
+    outside.set((s) => {
+      s.place = homePlace();
+      s.indoors = true;
+    });
+    const crew = (role: string) => {
+      const actorId = rememberActor({ ...persona(role), name: `${role} Reid` }).id;
+      return arrive({
+        kind: 'test',
+        title: role,
+        place: homePlace(),
+        withIds: [actorId],
+        situation: `${role} comes.`,
+        arrival: {
+          sign: 'A knock.',
+          says: `${role}!`,
+          by: actorId,
+          suggestions: ['Come in'],
+          people: {
+            [actorId]: { role, outfit: 'uniform', presents: 'neutral', age: 'middle', agenda: '' }
+          }
+        }
+      });
+    };
+    const police = crew('Constable');
+    const medics = crew('Paramedic');
+    expect(enterVisit(police.id)).toBeNull();
+    expect(currentScene()).toMatchObject({ door: 'shut', joined: [medics.id] });
+    expect(currentScene()?.people.map(({ role }) => role)).toEqual(['Constable', 'Paramedic']);
+    // A third one while the player is still behind the door, without a name.
+    crew('Firefighter');
+    expect(currentScene()?.people).toHaveLength(3);
+    expect(currentScene()?.lines.at(-1)?.name).toBe('Firefighter');
+    stepBack();
+    expect(visitOf(medics.id)?.status).toBe('open');
   });
 
   it('is an empty room without a key, and the appointment stays open', async () => {

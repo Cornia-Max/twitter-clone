@@ -6,15 +6,16 @@ import { Fatal } from '../host/proc';
 import { bodyBytes } from '../programs/net';
 import { bytesOf } from './objects';
 import { parseUrl, units } from './remote';
-import type { HubRepo, HubService, RepoType } from '@/contracts/hub';
+import type { HubCommit, HubRepo, HubService, RepoType } from '@/contracts/hub';
 import type { Proc } from '../host/proc';
 import type { Address } from './remote';
 import type { TreeEntry } from './objects';
 import type { Repo } from './repo';
 
 /*
- * huggingface.co as a git server. The Hub of this world keeps files and a list of commits, no git objects, so what a clone
- * gets is made from the files as they are: one commit with the newest title. The same files always give the same commit.
+ * huggingface.co as a git server. The Hub of this world keeps files, a list of commits and the texts before each of them, no
+ * git objects. A clone is made from that: the files as they are now, and backwards from there one commit after the other,
+ * each under the number it has on the website. The real Hub shows only its newest state here, as a single commit.
  */
 
 export const isHub = ({ kind, host }: Address): boolean =>
@@ -38,7 +39,7 @@ async function visit(p: Proc, address: Address, mustSignIn: boolean): Promise<Vi
   if (!service)
     throw stop(`fatal: unable to access '${plain(address)}/': Could not resolve host: huggingface.co`);
   let token = address.secret ?? (address.user?.startsWith('hf_') ? address.user : undefined);
-  token ??= (await p.fs.readText(`${p.host.home}/.git-credentials`).catch(() => ''))
+  token ??= (await p.fs.readText(`${p.env.HOME || p.host.home}/.git-credentials`).catch(() => ''))
     .split('\n')
     .map((line) => parseUrl(`${line}/x`))
     .find((saved) => saved?.host === address.host && saved.secret)?.secret;
@@ -114,12 +115,59 @@ async function look(p: Proc, address: Address, { hub, user }: Visitor): Promise<
   return found;
 }
 
-/** The files as they are now, as the only branch there is. */
+/** How far back a clone goes. */
+const DEEPEST = 80;
+
+/** What the files were after each commit, newest first. */
+async function past(
+  repo: Repo,
+  id: string,
+  list: HubCommit[],
+  now: Map<string, TreeEntry>
+): Promise<{ commit: HubCommit; tree: string }[]> {
+  const files = new Map(now);
+  const out: { commit: HubCommit; tree: string }[] = [];
+  for (const commit of list) {
+    out.push({ commit, tree: await repo.objects.writeTree(files) });
+    for (const { path, kind, from, before, sizeBefore } of [...(commit.changes ?? [])].reverse()) {
+      const entry = files.get(path);
+      if (kind === 'added' || kind === 'renamed') files.delete(path);
+      if (kind === 'renamed' && from && entry) files.set(from, entry);
+      if (kind !== 'modified' && kind !== 'deleted') continue;
+      const text = await before?.().catch(() => undefined);
+      files.set(path, {
+        mode: entry?.mode ?? (/\.sh$/.test(path) ? '100755' : '100644'),
+        // Of something that was no text only its size is still known.
+        sha: await repo.objects.write(
+          'blob',
+          bytesOf(text ?? pointer(`${id}/${path}@${commit.sha}`, sizeBefore))
+        )
+      });
+    }
+  }
+  return out;
+}
+
+/** The newest commit there, for whoever may see it. Null: an empty repository. */
+export async function hubHead(p: Proc, address: Address): Promise<string | null> {
+  const visitor = await visit(p, address, false);
+  const found = await look(p, address, visitor);
+  const known = visitor.hub.commits?.(found.id, found.type)[0]?.sha;
+  if (known) return known;
+  const answer = await p
+    .race(request(p.host, { url: `https://huggingface.co/api/${found.type}s/${found.id}` }))
+    .catch(() => null);
+  p.job.check();
+  return /"sha":\s*"([0-9a-f]{40})"/.exec(answer?.body ?? '')?.[1] ?? null;
+}
+
+/** The files as they are now and how they came about, as the only branch there is. */
 export async function fetchHub(
   p: Proc,
   repo: Repo,
   address: Address,
-  remote: string
+  remote: string,
+  depth = DEEPEST
 ): Promise<{ name: string; sha: string }[]> {
   const visitor = await visit(p, address, false);
   const found = await look(p, address, visitor);
@@ -127,27 +175,87 @@ export async function fetchHub(
   const { entries, bytes } = await treeOf(p, repo, found);
   const tree = await repo.objects.writeTree(entries);
   const previous = await repo.ref(`refs/remotes/${remote}/main`);
-  if (previous && (await repo.objects.commit(previous)).tree === tree)
-    return [{ name: 'main', sha: previous }];
-  const latest = visitor.hub.commits?.(found.id, found.type)[0];
-  const who = {
-    name: latest?.author ?? found.owner,
-    email: `${latest?.author ?? found.owner}@users.noreply.huggingface.co`,
-    at: Math.floor((latest?.at ?? found.updatedAt) / 1000),
+  const before = previous ? (await repo.objects.commit(previous)).tree : null;
+  const list = (visitor.hub.commits?.(found.id, found.type) ?? []).slice(0, Math.min(DEEPEST, depth));
+  const signed = (name: string, at: number) => ({
+    name,
+    email: `${name}@users.noreply.huggingface.co`,
+    at: Math.floor(at / 1000),
     zone: '+0000'
-  };
-  const sha = await repo.objects.writeCommit({
-    tree,
-    parents: previous ? [previous] : [],
-    author: who,
-    committer: who,
-    message: latest?.title ?? `Update ${found.files.length === 1 ? found.files[0].path : 'files'}`
   });
-  const total = entries.size;
+  let sha: string;
+  let total = entries.size;
+  if (list.length) {
+    const steps = await past(repo, found.id, list, entries);
+    // Clones from before commits had their numbers know the same state under another one, and go on from there.
+    let have = previous ? steps.findIndex(({ commit }) => commit.sha === previous) : steps.length;
+    if (have < 0) have = steps.findIndex((step) => step.tree === before);
+    if (have < 0) have = 1;
+    if (previous && !have) return [{ name: 'main', sha: previous }];
+    let parent = previous;
+    for (const { commit, tree: after } of steps.slice(0, have).reverse()) {
+      const who = signed(commit.author, commit.at);
+      await repo.objects.adoptCommit(commit.sha, {
+        tree: after,
+        parents: parent ? [parent] : [],
+        author: who,
+        committer: who,
+        message: [commit.title, commit.body].filter(Boolean).join('\n\n')
+      });
+      parent = commit.sha;
+    }
+    sha = steps[0].commit.sha;
+    total += have * 2;
+  } else {
+    if (previous && before === tree) return [{ name: 'main', sha: previous }];
+    const who = signed(found.owner, found.updatedAt);
+    sha = await repo.objects.writeCommit({
+      tree,
+      parents: previous ? [previous] : [],
+      author: who,
+      committer: who,
+      message: `Update ${found.files.length === 1 ? found.files[0].path : 'files'}`
+    });
+  }
   p.err(
     `remote: Enumerating objects: ${total}, done.\nremote: Counting objects: 100% (${total}/${total}), done.\nremote: Compressing objects: 100% (${total}/${total}), done.\nremote: Total ${total} (delta 0), reused 0 (delta 0), pack-reused 0\n${previous ? 'Unpacking' : 'Receiving'} objects: 100% (${total}/${total}), ${units(bytes)}, done.\n`
   );
   return [{ name: 'main', sha }];
+}
+
+/** What a pull request there proposes, as a commit on top of main. Null: there is no such pull request. */
+export async function fetchHubPull(
+  p: Proc,
+  repo: Repo,
+  address: Address,
+  remote: string,
+  name: string
+): Promise<string | null> {
+  const visitor = await visit(p, address, false);
+  const found = await look(p, address, visitor);
+  const change = await visitor.hub.at?.(found.id, found.type, name);
+  const parent = await repo.ref(`refs/remotes/${remote}/main`);
+  if (!change || !parent) return null;
+  const files = new Map(await repo.tree(parent));
+  for (const [path, text] of Object.entries(change.texts))
+    files.set(path, {
+      mode: files.get(path)?.mode ?? (/\.sh$/.test(path) ? '100755' : '100644'),
+      sha: await repo.objects.write('blob', bytesOf(text))
+    });
+  const who = {
+    name: change.author,
+    email: `${change.author}@users.noreply.huggingface.co`,
+    at: Math.floor(change.at / 1000),
+    zone: '+0000'
+  };
+  await repo.objects.adoptCommit(change.sha, {
+    tree: await repo.objects.writeTree(files),
+    parents: [parent],
+    author: who,
+    committer: who,
+    message: change.title
+  });
+  return change.sha;
 }
 
 /** Sends the new commits one after the other. Returns what stood there before. */
@@ -181,7 +289,11 @@ export async function pushHub(
   let { entries: before } = await treeOf(p, repo, found);
   const there = await repo.objects.writeTree(before);
   const mine = await repo.history([sha], 400);
-  const base = mine.findIndex(({ tree }) => tree === there);
+  const numbers = (hub.commits?.(found.id, found.type) ?? []).map((commit) => commit.sha);
+  // Clones from before commits had their numbers are recognised by their files.
+  const base = mine.some((commit) => numbers.includes(commit.sha))
+    ? mine.findIndex((commit) => commit.sha === numbers[0])
+    : mine.findIndex(({ tree }) => tree === there);
   if (base < 0 && !force && found.files.length)
     throw stop(
       `To ${page}\n ! [rejected]        ${local} -> main (fetch first)\n${failed}\nhint: Updates were rejected because the remote contains work that you do not\nhint: have locally. This is usually caused by another repository pushing to\nhint: the same ref. If you want to integrate the remote changes, use\nhint: 'git pull' before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.`,

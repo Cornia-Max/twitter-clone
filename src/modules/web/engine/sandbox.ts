@@ -39,14 +39,35 @@ for (const [name, level] of [['log', 'info'], ['info', 'info'], ['debug', 'info'
     const text = logged++ < MAX_LINES ? args.map(show).join(' ').slice(0, 4000) : 'Log limit of ' + MAX_LINES + ' lines per request reached. The rest is not shown.';
     nativePost({ type: 'log', level, text });
   };
+// Missing outside of secure addresses, there on every real host.
+crypto.randomUUID ??= () => { const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128; return [...b].map((x) => x.toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-'); };
 const b64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
 const unb64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 const isText = (type) => !type || /text|json|javascript|xml|urlencoded|event-stream|svg/.test(type);
 const pack = (bytes, type) => (isText(type) ? { body: new TextDecoder().decode(bytes), encoding: 'utf8' } : { body: b64(bytes), encoding: 'base64' });
 const open = (body, encoding) => (body == null ? null : encoding === 'base64' ? unb64(body) : new TextEncoder().encode(body));
 
+// A browser strips cookies from requests and answers without a word. On a server both are there, and sessions live on it.
+const onServer = (Native) => class extends Native {
+  #all;
+  constructor(input, init) {
+    super(input, init);
+    const all = new Headers(init?.headers ?? (Native === NativeRequest && input instanceof Native ? input.headers : undefined));
+    super.headers.forEach((v, k) => { if (!all.has(k)) all.set(k, v); });
+    this.#all = all;
+  }
+  get headers() { return this.#all ?? super.headers; }
+  clone() { return Object.defineProperty(super.clone(), 'headers', { value: new Headers(this.headers) }); }
+};
+const NativeRequest = Request, NativeResponse = Response;
+self.Request = onServer(NativeRequest);
+self.Response = class Response extends onServer(NativeResponse) {
+  static json(data, init = {}) { const headers = new Headers(init.headers); if (!headers.has('content-type')) headers.set('content-type', 'application/json'); return new this(JSON.stringify(data), { ...init, headers }); }
+  static redirect(url, status = 302) { return new this(null, { status, headers: { location: String(url) } }); }
+};
+
 self.fetch = async (input, init) => {
-  const request = new Request(input, init);
+  const request = new self.Request(input, init);
   const bytes = new Uint8Array(await request.arrayBuffer());
   const id = ++fetches;
   const answer = await new Promise((resolve, reject) => {
@@ -106,7 +127,7 @@ async function run(id, req, params) {
   Object.assign(query, params);
   const m = handler ? await handler : {};
   const hasBody = !['GET', 'HEAD'].includes(req.method);
-  const webRequest = () => { const r = new Request(req.url, { method: req.method, headers: req.headers, body: hasBody ? bytes : undefined }); self.__mwRequest = r; return r; };
+  const webRequest = () => { const r = new self.Request(req.url, { method: req.method, headers: req.headers, body: hasBody ? bytes : undefined }); self.__mwRequest = r; return r; };
   const context = { params: Object.defineProperties(Promise.resolve(params), Object.getOwnPropertyDescriptors(params)), waitUntil: (p) => void Promise.resolve(p).catch(console.error) };
   const respond = async (response) => {
     const headers = {};

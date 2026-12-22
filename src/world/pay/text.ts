@@ -1,8 +1,9 @@
 import { usd } from '../money';
 import { getActor } from '../actors';
-import { handleKey, legalName, ownerOf, payDetails } from './accounts';
+import { legalName, ownerOf, payDetails } from './accounts';
+import { askOnCard } from './requests';
 import { pay } from './state';
-import type { Cents, Id } from '@/contracts/common';
+import type { Cents, Id, Ms } from '@/contracts/common';
 import type { BankDetails, PayAsk, Payable, PayWay } from '@/contracts/pay';
 
 /*
@@ -35,7 +36,7 @@ export function writeAsk(ask: PayAsk): string {
   if (!actor) return '';
   const { name, bank } = payDetails(actor);
   const amount = ask.amountCents ? usd(ask.amountCents) : '';
-  const handle = ask.key.replace(/^\w+:/, '');
+  const handle = ask.key.replace(/^\w+:|#\d+$/g, '');
   if (ask.way === 'zelle')
     return `Zelle${amount && ` ${amount}`} to ${name}: ${payDetails(actor).zelle ?? handle}`;
   if (ask.way === 'paypal')
@@ -81,7 +82,6 @@ function bankIn(text: string): Payable | undefined {
     name,
     handle: account,
     amountCents: amountOf(fields.get('amount')?.replace(/[^\d.,]/g, '')),
-    what: pay.get().asks[handleKey('bank', account)]?.what,
     text: lines.slice(first, last + 1).join('\n'),
     bank: {
       bank: bank ?? '',
@@ -101,35 +101,59 @@ function bankIn(text: string): Payable | undefined {
   };
 }
 
-/** Everything in a message through which money could be sent. `authorId` is whose words these are. */
-export function findPayables(text: string, authorId?: Id): Payable[] {
+const NOT_THIS =
+  /\b(don'?t|do not|doesn'?t|not|no longer|never|any ?more|stopped|without|instead of|rather than|scam\w*|fake|fraud\w*|phish\w*|beware|careful|hacked|used to)\b/i;
+/** An address somebody can be paid at by Zelle, when the sentence offers one: 'zelle me at …', '… is my zelle', '40 to … on zelle'. */
+function zelleIn(line: string): string | undefined {
+  // A dot inside an address ends no sentence.
+  for (const sentence of line.split(/(?<=[.!?;])\s+/)) {
+    if (!/\bzelle\b/i.test(sentence) || NOT_THIS.test(sentence)) continue;
+    const handle = EMAIL.exec(sentence)?.[0] ?? PHONE.exec(sentence)?.[0];
+    if (!handle) continue;
+    const at = sentence.indexOf(handle);
+    const word = sentence.search(/\bzelle\b/i);
+    const between = word < at ? sentence.slice(word + 5, at) : sentence.slice(at + handle.length, word);
+    if (between.length < 60) return handle;
+  }
+  return undefined;
+}
+
+/**
+ * Everything in a message through which money could be sent. `authorId` is whose words these are, `at` when they were
+ * written: the same account can stand in many messages, each about something else.
+ */
+export function findPayables(text: string, authorId?: Id, at?: Ms): Payable[] {
   if (!/paypal\.me|stripe\.com|zelle|account number|iban/i.test(text)) return [];
   const { asks } = pay.get();
   const found: Payable[] = [];
+  const known = (item: Payable): Payable => {
+    const ask = askOnCard(item, at);
+    return { ...item, what: ask?.what, ask: ask?.key };
+  };
   const add = (way: PayWay, handle: string, hit: string, amountCents?: Cents): void => {
-    const ask = asks[handleKey(way, handle)];
     const owner = ownerOf(way, handle) ?? (authorId ? getActor(authorId) : undefined);
     if (!owner && way !== 'paypal' && way !== 'zelle') return;
-    found.push({
-      way,
-      handle,
-      text: hit,
-      actorId: owner?.id,
-      name: owner ? legalName(owner) : handle,
-      amountCents: amountCents ?? (way === 'link' || way === 'invoice' ? ask?.amountCents : undefined),
-      what: ask?.what
-    });
+    const page = way === 'link' || way === 'invoice';
+    found.push(
+      known({
+        way,
+        handle,
+        text: hit,
+        actorId: owner?.id,
+        name: owner ? legalName(owner) : handle,
+        amountCents: amountCents ?? (page ? asks[handle]?.amountCents : undefined)
+      })
+    );
   };
   for (const [hit, slug, amount] of text.matchAll(PAYPAL)) add('paypal', slug, hit, amountOf(amount));
   for (const [hit, slug] of text.matchAll(STRIPE_LINK)) if (asks[slug]) add('link', slug, hit);
   for (const [hit, slug] of text.matchAll(STRIPE_INVOICE)) if (asks[slug]) add('invoice', slug, hit);
   for (const line of text.split('\n')) {
-    if (!/zelle/i.test(line)) continue;
-    const handle = EMAIL.exec(line)?.[0] ?? PHONE.exec(line)?.[0];
+    const handle = zelleIn(line);
     if (handle) add('zelle', handle, line, centsIn(line));
   }
   const bank = bankIn(text);
-  if (bank) found.push(bank);
+  if (bank) found.push(known(bank));
   return found.slice(0, 3);
 }
 

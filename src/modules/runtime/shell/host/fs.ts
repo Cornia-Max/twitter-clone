@@ -2,7 +2,8 @@ import { clock } from '@/kernel/clock';
 import { basename, dirname, normalizePath, vfs } from '@/kernel/vfs';
 import { attrsOf, dropAttrs, setAttr } from './state';
 import { FsError } from './errors';
-import { concat, Reader, toBytes, toText } from './streams';
+import { readFifo, writeFifo } from './fifo';
+import { concat, Endless, Reader, toBytes, toText } from './streams';
 import type { Ms } from '@/contracts/common';
 import type { FileAttr } from './state';
 import type { Chunk, Writer } from './streams';
@@ -12,7 +13,7 @@ export { basename, dirname, normalizePath };
 export interface Stat {
   path: string;
   name: string;
-  type: 'file' | 'dir' | 'link' | 'char' | 'block';
+  type: 'file' | 'dir' | 'link' | 'char' | 'block' | 'fifo';
   size: number;
   /** Bytes really stored; differs from `size` for model weights. */
   stored: number;
@@ -142,17 +143,19 @@ export class Fs {
     const found = await vfs.stat(volume, inner);
     if (found && !(inner === '/' && real !== '/')) {
       const { type, size, mtime } = found;
+      const owner = attr?.owner ?? this.ownerNear(volume, inner) ?? this.options.owner(real);
       return {
         path: real,
         name: basename(real),
-        type: attr?.link !== undefined ? 'link' : type,
+        type: attr?.link !== undefined ? 'link' : (attr?.node ?? type),
         size: type === 'dir' ? 4096 : (attr?.size ?? this.options.nominal?.(volume, inner) ?? size),
         stored: size,
         mtime: attr?.time?.base === mtime ? attr.time.at : mtime,
         mode: attr?.link !== undefined ? 0o777 : (attr?.mode ?? defaultMode(real, type)),
-        owner: attr?.owner ?? this.options.owner(real),
-        group: attr?.group ?? attr?.owner ?? this.options.owner(real),
-        link: attr?.link
+        owner,
+        group: attr?.group ?? owner,
+        link: attr?.link,
+        device: attr?.device
       };
     }
     const made = this.synthetic.get(real);
@@ -163,6 +166,7 @@ export class Fs {
       type === 'file' && made?.size === undefined && !/^\/(proc|sys)\//.test(real)
         ? made?.content?.()
         : undefined;
+    const owner = attr?.owner ?? (made ? 'root' : this.options.owner(real));
     const length = typeof text === 'string' ? new TextEncoder().encode(text).length : (text?.length ?? 0);
     return {
       path: real,
@@ -171,12 +175,24 @@ export class Fs {
       size: type === 'dir' ? 4096 : (made?.size ?? made?.link?.length ?? length),
       stored: 0,
       mtime: found?.mtime ?? this.options.bootedAt(),
-      mode: made?.mode ?? (type === 'link' ? 0o777 : 0o755),
-      owner: 'root',
-      group: 'root',
+      mode: attr?.mode ?? made?.mode ?? (type === 'link' ? 0o777 : 0o755),
+      owner,
+      group: attr?.group ?? owner,
       link: made?.link,
       device: made?.device
     };
+  }
+
+  /**
+   * Whom somebody gave the directory it is in to. Python, uploads and git write without saying who they are, and what they
+   * leave in a directory of the player's has to be the player's.
+   */
+  private ownerNear(volume: string, inner: string): string | undefined {
+    const attrs = attrsOf(volume);
+    for (let dir = dirname(inner); ; dir = dirname(dir)) {
+      if (attrs[dir]?.owner) return attrs[dir].owner;
+      if (dir === '/') return undefined;
+    }
   }
 
   async exists(path: string): Promise<boolean> {
@@ -219,6 +235,7 @@ export class Fs {
     const stat = await this.stat(real);
     if (!stat) throw new FsError('ENOENT', path);
     if (stat.type === 'dir') throw new FsError('EISDIR', path);
+    if (stat.type === 'fifo') return readFifo(this.base, real).bytes();
     const { volume, path: inner } = this.locate(real);
     if (await vfs.exists(volume, inner)) return vfs.read(volume, inner);
     return toBytes(this.synthetic.get(real)?.content?.() ?? '');
@@ -258,6 +275,12 @@ export class Fs {
     room.bytes -= bytes;
   }
 
+  /** Reads a device that has no end. */
+  endless(path: string): Endless | null {
+    const real = this.real(path);
+    const make = this.synthetic.get(real)?.content;
+    return make && /^\/dev\/(zero|u?random)$/.test(real) ? new Endless(() => toBytes(make())) : null;
+  }
   isSink(path: string): boolean {
     return !!this.synthetic.get(this.real(path))?.sink;
   }
@@ -279,9 +302,52 @@ export class Fs {
     await stream.drain();
     return true;
   }
+  /** The same for one that mkfifo made. */
+  private async pipeThrough(path: string, data: Chunk): Promise<boolean> {
+    const { volume, path: inner } = this.locate(this.real(path));
+    if (attrsOf(volume)[inner]?.node !== 'fifo') return false;
+    const pipe = writeFifo(this.base, this.real(path));
+    pipe.write(data);
+    await pipe.drain();
+    await pipe.close();
+    return true;
+  }
+  /** These files without the limits of the user who looks at them (see access.ts). */
+  readonly base: Fs = this;
+  /** Whether the user may read, write or enter it. Root may, if it is there. */
+  may(path: string, want: 'r' | 'w' | 'x'): Promise<boolean> {
+    return this.stat(path).then(
+      (stat) => !!stat && (want !== 'x' || stat.type === 'dir' || !!(stat.mode & 0o111)),
+      () => false
+    );
+  }
+
+  /** Changes to one file wait for each other: to append is to read and then to write, and many jobs share a log. */
+  private inTurn<T>(path: string, change: () => Promise<T>): Promise<T> {
+    const { volume, path: inner } = this.locate(this.real(path));
+    const key = `${volume}:${inner}`;
+    const done = (changing.get(key) ?? Promise.resolve()).then(change);
+    const settled = done.then(
+      () => undefined,
+      () => undefined
+    );
+    changing.set(key, settled);
+    void settled.then(() => changing.get(key) === settled && changing.delete(key));
+    return done;
+  }
 
   async write(path: string, data: Chunk): Promise<void> {
     if (this.streams.size && (await this.pour(path, data))) return;
+    if (await this.pipeThrough(path, data)) return;
+    return this.inTurn(path, () => this.replace(path, data));
+  }
+  /** What `>> file` does first: a file that is there stays as it is, whoever made it a moment ago. */
+  async create(path: string): Promise<void> {
+    return this.inTurn(path, async () => {
+      if (!(await this.exists(path))) await this.replace(path, '');
+    });
+  }
+  private async replace(path: string, data: Chunk): Promise<void> {
     if (this.isSink(path) || this.setting(path, data)) return;
     const { volume, path: inner, real } = await this.target(path);
     const attr = attrsOf(volume)[inner];
@@ -298,6 +364,10 @@ export class Fs {
 
   async append(path: string, data: Chunk): Promise<void> {
     if (this.streams.size && (await this.pour(path, data))) return;
+    if (await this.pipeThrough(path, data)) return;
+    return this.inTurn(path, () => this.extend(path, data));
+  }
+  private async extend(path: string, data: Chunk): Promise<void> {
     if (this.isSink(path) || this.setting(path, data)) return;
     const { volume, path: inner, real } = await this.target(path);
     await this.claim(real, toBytes(data).length);
@@ -338,6 +408,8 @@ export class Fs {
     const { volume, path: inner } = this.locate(real);
     if (!(await vfs.exists(volume, inner)))
       throw new FsError(/^\/(proc|sys)/.test(real) ? 'EPERM' : 'EBUSY', path);
+    // What still waits to be written to it must not bring it back.
+    await changing.get(`${volume}:${inner}`);
     await vfs.rm(volume, inner);
     dropAttrs(volume, inner);
   }
@@ -450,6 +522,9 @@ export class Fs {
 
   now = (): Ms => clock.now();
 }
+
+/** The last change on its way to each file. */
+const changing = new Map<string, Promise<unknown>>();
 
 function defaultMode(path: string, type: 'file' | 'dir'): number {
   if (path === '/tmp' || path === '/var/tmp') return 0o1777;

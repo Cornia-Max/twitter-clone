@@ -30,6 +30,8 @@ export interface Power extends Ability {
    * `agency` module in their own voice.
    */
   announces?: boolean;
+  /** Powers that make no sense beside this one: they are left out while it is offered. */
+  rulesOut?: string[];
   /** Does it. Returns one factual sentence about the result, or '' when it is recorded elsewhere. */
   run: (args: AbilityArgs, moment?: Moment) => string | Promise<string>;
 }
@@ -73,9 +75,22 @@ export function powersOf(actor: Actor, when?: 'talk' | 'alone'): Power[] {
     } catch (error) {
       console.error(`[powers] ${id}`, error);
     }
+  const out = new Set([...pinned, ...hands.flat()].flatMap(({ rulesOut = [] }) => rulesOut));
+  if (out.size) {
+    const stays = ({ id }: Power): boolean => !out.has(id);
+    pinned.splice(0, pinned.length, ...pinned.filter(stays));
+    for (const [i, hand] of hands.entries()) hands[i] = hand.filter(stays);
+  }
   // Whoever can sit down at a computer does there what others only claim to have done: they see what is really the matter.
-  if (when === 'alone' && hands.flat().some(({ id }) => id === 'own_project'))
+  if (when === 'alone' && hands.flat().some(({ id }) => id === 'own_project')) {
     for (const [i, hand] of hands.entries()) hands[i] = hand.filter(({ byHand }) => !byHand);
+    for (const [i, power] of pinned.entries())
+      if (power.id === 'own_idea')
+        pinned[i] = {
+          ...power,
+          what: `${power.what} Not for looking at, checking, testing or changing something at a computer: that is own_project, here it would only be a claim.`
+        };
+  }
   if (!when) return [...hands.flat(), ...pinned];
   // When there is too much, every part of reality keeps its first few instead of the first module taking it all.
   const room = Math.max(0, MOST - pinned.length);

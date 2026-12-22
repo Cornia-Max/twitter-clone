@@ -6,7 +6,7 @@ import { Investments } from './investments';
 import { Button, Empty, Screen, useNav } from './kit';
 import { Application, LoanApply, LoanScreen } from './loans';
 import { OpenHub, OpenProduct } from './open';
-import { Bills, OwnTransfer, PayCard, PayHub, PaymentActivity, Wire, Zelle } from './pay';
+import { Asked, Bills, OwnTransfer, PayCard, PayHub, PaymentActivity, Sent, Wire, Zelle } from './pay';
 import { CashFlow, CreditJourney, Debts, PlanHub, Spending } from './plan';
 import { Alerts, Profile } from './settings';
 import { Branches, Chat, Fees, Messages, Support, Thread } from './support';
@@ -26,11 +26,13 @@ export function Routes(): React.JSX.Element {
     case 'dispute':
       return <DisputeForm key={second} id={second} />;
     case 'transfer':
-      if (second === 'zelle') return <Zelle />;
+      if (second === 'zelle') return <Zelle key={path} />;
       if (second === 'own') return <OwnTransfer />;
-      if (second === 'wire') return <Wire />;
+      if (second === 'wire') return <Wire key={path} />;
       if (second === 'bills') return <Bills key={third} settles={third} />;
       if (second === 'card' && third) return <PayCard key={third} id={third} />;
+      if (second === 'sent' && third) return <Sent key={third} id={third} />;
+      if (second === 'asked' && third) return <Asked key={third} id={third} />;
       if (second === 'activity') return <PaymentActivity key={third} id={third} />;
       return <PayHub />;
     case 'cards':

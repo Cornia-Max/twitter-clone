@@ -1,4 +1,6 @@
+import { bus } from '@/kernel/bus';
 import { startMaking } from './make';
+import { answered } from './requests';
 import type { Unsubscribe } from '@/contracts/common';
 
 /*
@@ -20,4 +22,7 @@ export type { Asked, Gathered, Message, Need, Piece } from './requests';
 export { checkFiles, readFiles, wordsIn } from './read';
 export type { Sent } from './read';
 
-export const startPapers = (): Unsubscribe[] => startMaking();
+export const startPapers = (): Unsubscribe[] => [
+  ...startMaking(),
+  bus.on('mail.sent', ({ threadId }) => answered(`/thread/${threadId}`))
+];

@@ -18,6 +18,9 @@ import {
   stageAt,
   zoneAt
 } from './dns';
+import { delegationOf, labelPrice } from './names/appraise';
+import { hostedRecords } from './hosted/hook';
+import { names, onHold } from './names/state';
 import { registrations, web } from './state';
 import { cleanDomain, domainProblem, priceOf, registrableDomain, TLDS, splitDomain } from './tlds';
 import type { Answer } from './dns';
@@ -58,6 +61,8 @@ async function delegated(name: string): Promise<boolean | null> {
 /** What is known already, without asking. Undefined: never checked (or too long ago). */
 export function knownRegistration(name: string): boolean | undefined {
   const known = registrations.get().names[name];
+  // Whoever bought it from the player keeps it, whatever the real registry says.
+  if (names.get().gone[name]) return true;
   if (!known) return undefined;
   return clock.now() - known.at < (known.registered ? 30 * DAY : DAY) ? known.registered : undefined;
 }
@@ -65,18 +70,22 @@ export function knownRegistration(name: string): boolean | undefined {
 /** Is this name registered in reality? Null when nobody could tell. */
 export async function isRegistered(name: string): Promise<boolean | null> {
   const known = knownRegistration(name);
-  if (known !== undefined) return known;
+  // What was saved before says nothing about where the name leads.
+  const complete = known === false || !!registrations.get().names[name]?.nameservers;
+  if (known !== undefined && complete) return known;
   const running = asking.get(name);
   if (running) return running;
   const ask = (async () => {
     const info = await mirror.domain(name).catch(() => null);
-    const registered = info?.registered ?? (await delegated(name));
+    const registered = info?.registered ?? known ?? (await delegated(name));
     if (registered !== null)
       registrations.set((s) => {
         s.names[name] = {
           registered,
           registrar: info?.registrar,
           createdAt: info?.createdAt,
+          expiresAt: info?.expiresAt,
+          nameservers: info ? (info.nameservers ?? []) : undefined,
           at: clock.now()
         };
       });
@@ -95,7 +104,10 @@ export const ownedDomain = (host: string): DomainRecord | undefined => {
 };
 
 export function dnsAnswers(domain: DomainRecord, at = clock.now()): Answer[] {
-  return zoneAt({ domain, stale: web.get().stale[domain.id] ?? [] }, at);
+  if (onHold(domain.registrar, at)) return [];
+  const answers = zoneAt({ domain, stale: web.get().stale[domain.id] ?? [] }, at);
+  const servers = answers.filter(({ type }) => type === 'NS').map(({ value }) => value);
+  return servers.length ? [...answers, ...hostedRecords(domain.name, servers, at)] : answers;
 }
 
 /** Where a host on one of the player's domains leads; null when the domain is not theirs. */
@@ -139,10 +151,19 @@ export async function checkDomain(input: string, registrar?: string): Promise<Do
   if (registered === null)
     return { ...quote, unknown: true, reason: 'The registry did not answer. Try again in a moment.' };
   if (!registered) return { ...quote, available: true };
-  const { registrar: holder, createdAt } = registrations.get().names[name] ?? {};
+  if (Object.values(names.get().moves).some((m) => m.name === name))
+    return { ...quote, reason: 'Paid for and on its way to you.' };
+  const { createdAt, nameservers } = registrations.get().names[name] ?? {};
+  const { market } = delegationOf(nameservers);
   return {
     ...quote,
-    reason: `Registered${createdAt ? ` since ${new Date(createdAt).getFullYear()}` : ''}${holder ? ` with ${holder.replace(/\.$/, '')}` : ''}.`
+    premium: false,
+    createdAt,
+    taken: true,
+    ...(market && !names.get().gone[name]
+      ? { sale: { market, priceCents: labelPrice(name, market, createdAt) } }
+      : {}),
+    reason: `Registered${createdAt ? ` in ${new Date(createdAt).getFullYear()}` : ''}`
   };
 }
 
@@ -244,6 +265,55 @@ New domains and DNS changes can take a while to be visible everywhere.`,
   });
   bus.emit('domain.registered', web.get().domains[id]);
   return web.get().domains[id];
+}
+
+/**
+ * A name that belonged to somebody else is the player's from now on. The registration runs on to the day it was paid for
+ * by the one before; like every change of owner it adds nothing to it.
+ */
+export function acquireDomain(
+  name: string,
+  opts: { autoRenew: boolean; privacy: boolean; source?: PaySource; at?: Ms; registrar?: string }
+): DomainRecord {
+  const owned = ownedDomain(name);
+  if (owned) return owned;
+  const now = clock.now();
+  const registrar = opts.registrar ?? 'Namecheap';
+  const paidUntil = registrations.get().names[name]?.expiresAt ?? 0;
+  const id = newId('dom');
+  const domain: DomainRecord = {
+    id,
+    name,
+    registrar,
+    registeredAt: opts.at ?? now,
+    // A public date can be in the past already when the renewal has not been written down yet.
+    expiresAt: paidUntil > now + 14 * DAY ? paidUntil : now + YEAR,
+    autoRenew: false,
+    privacy: opts.privacy,
+    nameservers: NAMESERVERS.find(([match]) => match.test(registrar))![1](hash(name)),
+    dns: firstZone(registrar, now),
+    renewalCents: priceOf(name, registrar).renewal,
+    locked: true
+  };
+  web.set((s) => void (s.domains[id] = domain));
+  if (opts.autoRenew && opts.source) startRenewals(id, opts.source);
+  scheduleNotices(domain);
+  bus.emit('domain.registered', web.get().domains[id]);
+  return web.get().domains[id];
+}
+
+/** The other way round: somebody else holds it now, and everything that ran on it stops. */
+export function giveAway(domainId: Id, to?: Id, at: Ms = clock.now()): void {
+  const domain = web.get().domains[domainId];
+  if (!domain || domain.releasedAt) return;
+  if (domain.subscriptionId) cancelSubscription(domain.subscriptionId);
+  for (const notice of Object.keys(noticeTimes(domain))) cancelTask(`web.domain:${domainId}:${notice}`);
+  web.set((s) => {
+    s.domains[domainId].releasedAt = at;
+    s.domains[domainId].autoRenew = false;
+    s.domains[domainId].subscriptionId = undefined;
+  });
+  names.set((s) => void (s.gone[domain.name] = { at, to }));
 }
 
 const date = (at: Ms): string => new Date(at).toLocaleDateString('en-US', { dateStyle: 'long' });

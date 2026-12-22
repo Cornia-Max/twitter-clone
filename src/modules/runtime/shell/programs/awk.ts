@@ -735,7 +735,7 @@ class Machine {
           let lines = this.inputs.get(key);
           if (!lines) {
             let text: string | null;
-            if (e.file) text = await this.p.fs.readText(this.p.path(key)).catch(() => null);
+            if (e.file) text = await this.p.textOf(key).catch(() => null);
             else {
               const capture = new Capture();
               await this.p.exec(['sh', '-c', key], { stdout: capture });

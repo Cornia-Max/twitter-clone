@@ -376,6 +376,8 @@ export interface PageInspection {
   html: string;
   /** [x, y, width, height, visible (0 or 1), font size] in CSS pixels, from the top left corner of the page. */
   boxes: number[][];
+  /** Elements that are painted, as index and colour: what is put on them has to be legible there. */
+  fills?: [number, string][];
   look: SiteLook;
   width: number;
   height: number;
@@ -665,9 +667,15 @@ export interface MirrorApi {
   reverseGeocode(lat: number, lon: number): Promise<GeoPlace | null>;
   searchPlace(query: string): Promise<GeoPlace[]>;
   /** Real registration status via RDAP. */
-  domain(
-    name: string
-  ): Promise<{ name: string; registered: boolean; registrar?: string; createdAt?: Ms } | null>;
+  domain(name: string): Promise<{
+    name: string;
+    registered: boolean;
+    registrar?: string;
+    createdAt?: Ms;
+    expiresAt?: Ms;
+    /** Where the name is delegated to. Marketplaces and parking pages are recognised by them. */
+    nameservers?: string[];
+  } | null>;
   /** Delayed prices of up to 25 shares at once. Symbols nobody knows are left out. */
   quotes(symbols: string[]): Promise<MarketQuote[]>;
   priceHistory(symbol: string, range: QuoteRange): Promise<MarketHistory | null>;

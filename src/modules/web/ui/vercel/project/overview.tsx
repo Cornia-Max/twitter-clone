@@ -17,6 +17,7 @@ import { SitePreview } from '../kit/preview';
 import { shortId, Status, statusOf } from '../kit/status';
 import { Card, Empty, Note, PageTitle, Pill } from '../kit/surface';
 import { publicHost, useNav } from '../nav';
+import { ProjectConnect } from '../new/connect';
 import type { ReactNode } from 'react';
 import type { Ask } from '../kit/deployment-row';
 import type { HostingProject } from '@/contracts/web';
@@ -126,6 +127,7 @@ export function ProjectOverview({ project }: { project: HostingProject }): React
           Visit
         </Button>
       </PageTitle>
+      <ProjectConnect project={project} missingOnly />
 
       <Card className='mt-6 overflow-hidden'>
         <header className='flex flex-wrap items-center gap-2 border-b border-(--edge) px-4 py-3 @3xl:px-5'>

@@ -1,4 +1,4 @@
-import { service } from '@/kernel/services';
+import { service, tryService } from '@/kernel/services';
 import { restrictionOf } from '@/world/accounts';
 import { usd } from '@/world/money';
 import { SERVICE } from './account';
@@ -36,7 +36,9 @@ export const defaultName = ({ vm, gpuCount }: VmOffer): string =>
   `${vm.gpuType}-${gpuCount}x-${Math.random().toString(36).slice(2, 8)}`;
 
 export const minimumCents = (offer: VmOffer): number =>
-  Math.ceil((offer.hourlyCents * Math.max(offer.vm.minimumMinutes, 20)) / 60);
+  Math.ceil(
+    ((tryService('cloud')?.priceOf(offer) ?? offer.hourlyCents) * Math.max(offer.vm.minimumMinutes, 20)) / 60
+  );
 
 /** What is wrong with a startup script at this operator; null when it can run. */
 export function startupProblem(text: string, { vm }: VmOffer): string | null {

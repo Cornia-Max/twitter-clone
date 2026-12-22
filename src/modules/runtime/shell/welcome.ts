@@ -16,21 +16,34 @@ For detailed documentation and guides, please visit:
 
 `;
 
-const cutOff = (program: string): string =>
-  `\n[mirrorworld] ${program} was still running here when Mirrorworld was closed or reloaded. Programs on this machine are computed by the device you are holding, so it stopped with the page. What it had saved is on the disk, and the machine went on running and billing.\n`;
+/** Says honestly what the page took with it when it was closed. */
+function cutOff(host: Host): string {
+  const lost = host.cutOff.length ? host.cutOff : host.machine?.cutOff ? [host.machine.cutOff] : [];
+  host.cutOff = [];
+  if (!lost.length) return '';
+  const [it, was, billing] = [
+    lost.length > 1 ? 'they' : 'it',
+    lost.length > 1 ? 'were' : 'was',
+    host.machine?.hourlyCents ? ', and the machine went on running and billing' : ''
+  ];
+  return `\n[mirrorworld] ${lost.join(', ')} ${was} still running here when Mirrorworld was closed or reloaded. Programs are computed by the device you are holding, so ${it} stopped with the page. What ${it} had saved is on the disk${billing}. Start ${it === 'it' ? 'it' : 'them'} again to go on.\n`;
+}
 
 /** What a login prints before the first prompt. */
 export async function welcome(host: Host, cols = 80): Promise<string> {
   const { fs, home, machine } = host;
   if (await fs.exists(`${home}/.hushlogin`)) return '';
-  if (host.kind === 'phone') return motd(cols, host.environment().TERMUX_VERSION);
+  if (host.kind === 'phone') {
+    const lost = cutOff(host);
+    return `${motd(cols, host.environment().TERMUX_VERSION)}${lost && `${lost.trimStart()}\n`}`;
+  }
   if (host.kind === 'workspace' || host.kind === 'notebook') return '';
 
   const before = host.record.lastLogin;
   host.update((r) => void (r.lastLogin = clock.now()));
   const last =
     (before ? `Last login: ${stamp(host, '%a %b %e %H:%M:%S %Y', before)} from 100.64.0.23\n` : '') +
-    (machine?.cutOff ? cutOff(machine.cutOff) : '');
+    cutOff(host);
   if (host.kind === 'pod' && machine?.provider === 'runpod') return `${RUNPOD}${last}`;
 
   const release =

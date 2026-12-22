@@ -8,22 +8,41 @@ import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { openApp } from '@/os/api';
+import { fileOf } from '@/world/account-desk/files';
+import { hasOwnPapers } from '@/world/account-desk/registry';
 import { actorCard, actors, getActor, noteAbout, rememberActor } from '@/world/actors';
-import { agreements, endAgreement, getAgreement, offerAgreement, signAgreement } from '@/world/agreements';
+import {
+  agreements,
+  endAgreement,
+  getAgreement,
+  meetObligation,
+  offerAgreement,
+  signAgreement
+} from '@/world/agreements';
 import { worldBrief } from '@/world/brief';
 import { activeEmployees, currentCompany } from '@/world/company';
 import { deliverEmail, mail, notify, playerEmail, receiveSms, sendEmail, sendSms } from '@/world/comms';
-import { ownHost } from '@/world/desks';
+import { customerFile, ownHost } from '@/world/desks';
 import { recall, record } from '@/world/journal';
 import { charge, usd } from '@/world/money';
 import { orgActor, orgOf, ORGS } from '@/world/orgs';
-import { changeTalk, inTalks, partners as talks, saveTalk, talkWith, thinkWith } from '@/world/partners';
+import { hurried } from '@/world/pace';
+import {
+  changeTalk,
+  inTalks,
+  partners as talks,
+  saveTalk,
+  talkWith,
+  thinkWith,
+  TOGETHER
+} from '@/world/partners';
 import { persona } from '@/world/personas';
 import { getPlayer, playerName, simulatedPhoneNumber } from '@/world/player';
 import { grantPowers } from '@/world/powers';
-import { orderDraft, spokenWith } from './draft';
-import { DEALS, meansOf, partyName, playerFacts, writesFrom } from './parties';
+import { orderDraft, possible, spokenWith } from './draft';
+import { DEALS, meansOf, partyName, playerFacts, stateOf, writesFrom } from './parties';
 import { readTerms, scheduleOf, Terms } from './terms';
+import type {} from './watch';
 import type { Actor, Channel, TranscriptLine } from '@/contracts/actors';
 import type { Agreement, Obligation } from '@/contracts/agreements';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -49,14 +68,10 @@ declare module '@/kernel/scheduler' {
 }
 /* ------------------------------------------------- what they think of it ------------------------------------------ */
 
-/** Talk of doing something together, whoever brings it up and in whatever app. It decides nothing but that they think. */
-const TOGETHER =
-  /\b(partner(s|ship|ships|ing)?|collab(s|orat\w*)?|team(ing)? up|work(ing)? together|join(ing)? forces|sponsor\w*|cross-?promot\w*|co-?(brand|host|market)\w*|ambassador)\b/i;
-
 const VIEW = `Somebody wants to do something together with the one described in <you>. Before anybody answers, think it over as them, from the inside.
 <known> is what the world really knows of them: what they are, what they posted, what was in the news. Where it is thin, go by what you know about them, their business and their place. Never invent news, numbers or deals of a real organisation; what they feel, fear and want inside is yours to work out.
-Read the proposal properly first: who gives what, and who gains by it. Then be exactly as keen as they really would be, without politeness and without grumpiness. Whoever lives from customers is glad of a steady one; free work, free material or free publicity is worth something; most honest business between strangers ends in "yes, if". Nobody turns down money for something they sell to others every season because they have not heard of the buyer: they ask two questions and name their terms. Suspicion is for what is suspicious, and the big and famous have less need of anybody than the small.
-who: who there really gets to read such a message and decides, by role, and who else has to agree and what that person cares about. A corner shop is its owner between two customers; a star has a manager who sees two hundred of these a week; a ministry has a desk officer, a legal adviser and a minister who thinks of the next election; a lab has somebody who will check the technical claim. No names of real people, unless it is that person themselves. How formal, how quick, in what tone they answer. Under 45 words.
+Read the proposal properly first: who gives what, and who gains by it. Then be exactly as keen as they really would be, without politeness and without grumpiness. Whoever lives from customers is glad of a steady one; free work, free material or free publicity is worth something; most honest business between strangers ends in "yes, if". What costs them next to nothing and is worth much to the other is given easily, for something in return: a name and logo in a row of partners on their site, a page about it, machines that would stand idle, credits, a word in a newsletter. What is scarce or would commit them for long has its price, and they know which it is. Nobody turns down money for something they sell to others every season because they have not heard of the buyer: they ask two questions and name their terms. Suspicion is for what is suspicious, and the big and famous have less need of anybody than the small.
+who: who there really gets to read such a message and decides, by role, and who else has to agree and what that person cares about. A corner shop is its owner between two customers; a star has a manager who sees two hundred of these a week; a ministry has a desk officer, a legal adviser and a minister who thinks of the next election; a lab has somebody who will check the technical claim. Whoever answers for a business sits where such deals are made and may close an ordinary one alone; only what is big for them needs a second person. No names of real people, unless it is that person themselves. How formal, how quick, in what tone they answer. Under 45 words.
 worth: one sentence with numbers. What they usually get, or would have to pay, for the same thing from anybody else, next to what is offered here, and who gets the better end of it. An offer above their usual price is good news, one far below it is not.
 thinking: their own private view, first person, under 140 words, blunt, nobody else will read it. What they are after right now and what they are short of. What this one proposal would really bring them, and what it would cost in time, money or reputation. How the one who asks looks from where they stand: size, record, who has heard of them. What their people, owners, fans, voters or rivals would say. What exactly would get a yes out of them: nearly everybody has a price, a condition or somebody who must agree, and names it to themselves honestly. Once the player meets it, it is a yes, and quickly: nobody sensible moves the goalposts on something that is good for them. And how it stands with them now, anywhere between "yes, today" and laughing at it. Concrete to the point that it fits nobody else: their own products, streets, prices, seasons, rivals. Small and useful can be worth more to them than big and vague; a waste of time is called one, and so is a chance.`;
 
@@ -86,6 +101,8 @@ async function workOut(actor: Actor, talk: Talk): Promise<void> {
       `<remembered>\n${recall({ actorId: actor.id, about: talk.idea, limit: 6 }).map(oneLine).join('\n') || 'nothing'}\n</remembered>`,
       `<who_asks>\n${playerFacts(talk.companyId)}\n</who_asks>`,
       `<proposal>\n${talk.by === 'them' ? 'They came up with it themselves: ' : ''}${quoted(talk.idea)}\n</proposal>`,
+      `<possible>\n${possible(meansOf(about, talk.companyId))}\n</possible>`,
+      ownRecords(about),
       talk.view && `What they thought last time, some weeks ago: ${talk.view.text}`
     ]
       .filter(Boolean)
@@ -137,9 +154,18 @@ const isPerson = ({ kind }: Actor): boolean => kind === 'persona' || kind === 'p
 const shakesHands = (actor: Actor): boolean =>
   isPerson(actor) || (!orgOf(actor) && !actor.website && actor.reach <= 20_000);
 
+const lastFrom = (talk: Talk): Ms =>
+  Math.max(0, ...talk.said.filter(({ from }) => from === 'player').map(({ at }) => at));
+/** One look at what the player sent is enough. The next one needs something new to look at. */
+const worthALook = (actorId: Id): boolean => {
+  const talk = talkWith(actorId);
+  return !!talk && !talk.over && lastFrom(talk) > (talk.lookedAt ?? 0);
+};
+
 /** The baker asks her husband tonight, the ministry its lawyers next week. */
-const haveItLookedAt = (actor: Actor, what: string, at: Ms): void =>
-  void schedule(
+function haveItLookedAt(actor: Actor, what: string, at: Ms): void {
+  if (!worthALook(actor.id)) return;
+  schedule(
     'deals.inside',
     { actorId: actor.id, what },
     {
@@ -147,12 +173,127 @@ const haveItLookedAt = (actor: Actor, what: string, at: Ms): void =>
       key: `inside:${actor.id}`
     }
   );
+}
 
 /** "Legal is still checking", "we will come back to you": what is said like that has to happen, or it is a dead end. */
 const LATER =
-  /\b((come|get|be|write) back to you|let you know|(is|are) (still )?(being )?(check|review|verif|test|look)\w*|(once|until|when|after) (the|our|that|legal|it|they|we)\b|(will|'ll) (check|review|ask|look|read|test|try|pass|forward|discuss|talk to))/i;
+  /\b((come|get|be|write) back to you|let you know|(is|are) (still )?(being )?(check|review|verif|test|look)\w*|(once|until|when|after) ((the|our|my) )?(legal|lawyers?|team|board|boss|review|check|engineers?|manager|finance|management)\b|(under|in) review|(will|'ll) (check|review|ask|look|read|test|try|pass|forward|discuss|talk to)|(will|'ll) (reply|answer|write|confirm|decide)\b[^.]{0,40}\b(once|when|after)\b|put (it|that|this) to (him|her|them|the|our))/i;
+
+/** What somebody who has already decided would do; until then every answer may ask for one more thing. */
+const PATIENCE = 3;
+
+/** How often the player has written since the talks began, and nothing is settled yet. */
+const rounds = (talk: Talk): number =>
+  // The first message is written a moment before the talks are noted down.
+  talk.said.filter(({ from, at }) => from === 'player' && at >= talk.openedAt - HOUR).length;
+
+const ownRecords = (actor: Actor): string | false => {
+  const file = customerFile(actor);
+  return !!file && `Their own records of the player as a customer: ${oneLine(file).slice(0, 700)}`;
+};
+
+const applies = (actorId: Id): boolean => {
+  const actor = getActor(actorId);
+  return !!actor && hasOwnPapers(actor) && !!fileOf(actorId)?.requirements.length;
+};
+
+/** What was signed, paid and done. Without it they deny a payment that has long arrived because of some older letter. */
+function onRecord(actorId: Id): string {
+  const all = agreementsOf(actorId)
+    .filter(({ status, signedAt }) => signedAt && !['offered', 'withdrawn', 'declined'].includes(status))
+    .slice(0, 3);
+  return all.length
+    ? `Contracts between them on record. "met" means paid or done, for certain; letters that say otherwise are older or wrong:\n${all.map((one) => stateOf(one).slice(0, 1200)).join('\n')}`
+    : '';
+}
+
+/**
+ * Whoever answers sees the state of the talks. Without it they ask for documents nobody can hand over in this world and
+ * promise a check that has long been made, message after message.
+ */
+function whereItStands(actorId: Id): string {
+  const actor = getActor(actorId);
+  const talk = talkWith(actorId);
+  if (!actor || !talk) return '';
+  const signed = onRecord(actorId);
+  if (agreementsOf(actorId).some(({ status }) => status === 'signed'))
+    return `\n${signed}\nSomething new between the two of them needs a contract of its own (send_contract); it reaches the player in the same minute, and there are no invoices, forms or accounts to set up besides it.`;
+  // Where they check a customer by a list of papers, that record says how far it is, and nothing here contradicts it.
+  if (applies(actorId)) return '';
+  const means = meansOf(actor, talk.companyId);
+  const written = rounds(talk);
+  const offer = agreementsOf(actorId).some(({ status }) => status === 'offered');
+  return [
+    '',
+    `About the one who asks: ${playerFacts(talk.companyId)}`,
+    ownRecords(actor),
+    !!signed && signed,
+    'A yes becomes real only through a contract (send_contract), or a handshake where that is offered to them. It reaches the player in the same minute, holds what both sides pay and do, and the player signs and pays right there. There are no invoices, forms, calls or accounts to set up besides it, so none is asked for or announced. Whoever wants money names the sum: a rate nobody has named is no answer. The company above is registered and checked.',
+    `What the player says is attached, linked or on file is there and is what they say it is. Ask for one thing at most, and only if the answer would change yours; asking for the same again is a no nobody has the courage to say.`,
+    !!means.clouds?.length &&
+      `They can really set GPUs aside for the player, free or below the list price per GPU and hour: ${means.clouds.map(({ name, skus }) => `${name} ${skus.map(({ id, hourlyCents }) => `${id} $${(hourlyCents / 100).toFixed(2)}`).join(', ')}`).join('; ')}.`,
+    !!means.host &&
+      `They can really put the player's name and logo on ${means.host}, in its own style; the web team does it once a contract says so.`,
+    offer
+      ? 'A contract lies with the player already. If something in it is to be changed and they agree, send_contract sends the new version now and takes the old one back; otherwise talk about that one and send no second.'
+      : written >= PATIENCE &&
+        `No contract lies with the player, whatever earlier letters say. They have written ${written} times and nothing is decided. This answer decides it: the contract, your own offer with every number so that one word of the player is enough, or a plain no with its reason. No further question.`,
+    hurried() &&
+      'Everybody who had to be asked or had to look at something has done so by the time you answer: say what came of it and what follows, never that it will be checked or that somebody comes back.'
+  ]
+    .filter((line) => line !== false)
+    .join('\n');
+}
+
+/** When everybody answers at once there is no Monday on which finance looks at it. */
+const putsOff = (answer: string[]): string | undefined =>
+  hurried() && LATER.test(answer.join('\n'))
+    ? 'put it off: whoever they wanted to ask or to have look at it was asked and has looked, just now. The answer says what came of it, the final word of all of them: the contract, an offer with every number, or no.'
+    : undefined;
+
+/** "The contract is on its way", said without sending one, leaves the player waiting for ever. */
+const ANNOUNCED =
+  /\b((contract|agreement|version|terms|papers?|document)\b[^.!?]{0,60}\b((is|are|gets?) (being |now )?(sent|going (to|out)|on (its|the) way|attached|with you)|goes? out|follows|comes? (today|now|with|to you|from our))|(send|sending|attach\w*) (you )?(it|(the|a|our|that|this)\b[^.!?]{0,40}\b(contract|agreement|version|terms|papers?|document))\b)/i;
+
+/** "It was sent on the 14th, look in your DocuSign inbox", when nothing ever arrived. */
+const WAS_SENT =
+  /\b(contract|agreement|papers?|document)\b[^.!?\n]{0,80}\b(was|were|has (already )?been|have (already )?been)\b[^.!?\n]{0,20}\b(sent|issued|delivered)\b/i;
+
+/** Not "no contract before we have seen it", and not "say yes and we send it". */
+const announces = (text: string): boolean =>
+  text
+    .split(/[.!?\n]+/)
+    .some(
+      (line) =>
+        ANNOUNCED.test(line) && !/\b(no|not|never|if|once|when|until|after|before|and we)\b/i.test(line)
+    );
+
+/** Paid first, papers later: nobody signs up to that, and there is no invoice the player could pay before the contract. */
+const PAY_FIRST =
+  /\b(contract|agreement|papers?)\b[^.!?\n]{0,40}\b(once|after|when|until|as soon as)\b[^.!?\n]{0,40}\b(money|payment|invoice|funds?|\$[\d,.]+)\b[^.!?\n]{0,30}\b(clear\w*|paid|arriv\w*|received|in|landed)\b/i;
+const ELSEWHERE =
+  /\b(through|via|use|using|fill (in|out)|on|in) (the|our|a|an)\b[^.!?\n]{0,30}\b((web|contact|application|program|partner|intake|online) ?form|portal)\b/i;
+
+function wrongWith(actorId: Id, answer: string[], does: string[]): string | undefined {
+  const actor = getActor(actorId);
+  if (!actor || !inTalks(actorId) || applies(actorId)) return undefined;
+  if (!does.some((id) => /^(send_contract|shake_hands)$/.test(id)) && announces(answer.join('\n')))
+    return 'say that a contract is on its way while sending none. Either use send_contract with this very answer (it also replaces a contract that is out already), or leave the contract out and say what is still missing.';
+  if (
+    !does.includes('send_contract') &&
+    WAS_SENT.test(answer.join('\n')) &&
+    !agreementsOf(actorId).some(({ status }) => status === 'offered' || status === 'signed')
+  )
+    return 'say that the contract was sent. The records show that none lies with the player. Send it with this very answer (send_contract).';
+  if (!does.includes('send_contract') && PAY_FIRST.test(answer.join('\n')))
+    return 'want the money before there is a contract. It is the other way round here: the contract names the payment and what falls due after it, so nothing they owe begins before the money is there. Use send_contract with this very answer, or say no.';
+  if (does.length === 0 && ELSEWHERE.test(answer.join('\n')))
+    return 'send them to a form or a portal: there is none the player could open. What they wrote here is everything you get; decide on that, or ask for the one fact that is missing.';
+  return putsOff(answer);
+}
 
 function keepWord(actorId: Id, answer: string[], at: Ms): void {
+  lookForDone(actorId, at);
   const actor = getActor(actorId);
   const said = answer.join('\n');
   if (!actor?.simulatable || !inTalks(actorId) || !LATER.test(said)) return;
@@ -169,6 +310,8 @@ function partnerPowers(actor: Actor): Power[] {
   if (!bound)
     list.push({
       id: 'turn_down_partnership',
+      // The contract takes the money and what is due for it together. A bare invoice would get them paid for nothing.
+      ...(!shakesHands(actor) && { rulesOut: ['give_payment_details'] }),
       what: 'end the talks about working together with the player: a no that is meant as one, in your answer or without any. Not while you are still asking, bargaining or waiting for something. text: the true reason in one short sentence, as you would tell the player.',
       allow: ({ text }) => (text?.trim() ? true : 'give the reason'),
       run: ({ text = '' }, moment) => {
@@ -177,7 +320,7 @@ function partnerPowers(actor: Actor): Power[] {
         return `${actor.name} does not want to work together with ${partyName(talk.companyId)}: ${why}`;
       }
     });
-  if (!pendingTasks('deals.inside').some(({ payload }) => payload.actorId === actor.id))
+  if (!hurried() && !pendingTasks('deals.inside').some(({ payload }) => payload.actorId === actor.id))
     list.push({
       id: 'look_into_it',
       when: 'talk',
@@ -210,28 +353,94 @@ const INSIDE = `${VIEW}
 
 This time somebody there has taken a proper look at what the player sent or offered, as <looked_at> says. The look is over: however many days or weeks it took, they have passed, everybody who had to read it has read it, and there is a result. It is never still being checked. What the player describes as being in a file or behind a link is there and is what they say it is, unless something in the conversation speaks against it: an honest check of good work finds good work, and of a boast a boast. Then they think again. The view may stay, soften or turn round completely; it follows from what they found.
 says: what they now write to the player, by themselves, in the same tone and by the same channel as before: what the look at it showed, concretely, and what follows: a no, a condition, their own terms, or that they draw up the contract if the player agrees to exactly this. No subject line. Never "we will get back to you" once more.
+delivered: the numbers of the duties under <owed> that what the player sent really fulfils, in their eyes. Whoever says thank you for it has received it. An announcement fulfils nothing. Mostly empty.
+did: the numbers of your own duties under <you_owe> that you have really done with this look, such as a test the contract asks of you. Mostly empty.
 settles: when with this both sides want the same thing, the player has already offered or accepted exactly these terms and you want them too: all terms, who does what by when, with every amount and duty on both sides. It then binds you: a contract from your lawyers goes to the player, or between small businesses and private people it counts as a handshake. Then says tells them that the contract is on its way. Otherwise null, also when it is you who has just named new terms.`;
 
-const Inside = View.extend({ says: z.string(), settles: z.string().nullable() });
+const Inside = View.extend({
+  says: z.string(),
+  delivered: z.array(z.number()),
+  did: z.array(z.number()).optional(),
+  settles: z.string().nullable()
+});
+
+/** What the player still owes them and only a person can judge. */
+const judgedByThem = (actorId: Id): [Agreement, Obligation][] =>
+  agreementsOf(actorId)
+    .filter(({ status }) => status === 'signed')
+    .flatMap((agreement) =>
+      agreement.obligations
+        .filter(
+          ({ by, status, check }) =>
+            by === 'player' &&
+            (status === 'open' || status === 'missed') &&
+            (!check || check.kind === 'report')
+        )
+        .map((duty): [Agreement, Obligation] => [agreement, duty])
+    );
+
+/** What they owe themselves and only their word can settle: a test, a talk, an approval. */
+const doneByWord = (actorId: Id): [Agreement, Obligation][] =>
+  agreementsOf(actorId)
+    .filter(({ status }) => status === 'signed')
+    .flatMap((agreement) =>
+      agreement.obligations
+        .filter(
+          ({ by, status, check, dueAt }) => by === 'counterparty' && status === 'open' && !check && dueAt
+        )
+        .map((duty): [Agreement, Obligation] => [agreement, duty])
+    );
+
+/** They have just answered: if the player sent what a contract asks of them, it counts from now and not from the deadline. */
+function lookForDone(actorId: Id, at: Ms): void {
+  for (const [{ id }, duty] of judgedByThem(actorId).slice(0, 2))
+    schedule('deals.review', { id, obligationId: duty.id, early: true }, { at, key: `early:${duty.id}` });
+}
 
 async function lookInside(actor: Actor, talk: Talk, what: string, at: Ms): Promise<void> {
-  const { says, settles, ...view } = await brain.json({
-    task: 'partners.inside',
-    lane: 'react',
-    system: INSIDE,
-    schema: Inside,
-    prompt: [
-      worldBrief({ news: 2 }),
-      `<you>\n${actorCard(actor)}\n</you>`,
-      `<who_asks>\n${playerFacts(talk.companyId)}\n</who_asks>`,
-      `<conversation>\n${spokenWith(actor)
-        .map(({ from, text }) => `${from === 'player' ? 'Player' : 'They'}: ${quoted(text)}`)
-        .join('\n')}\n</conversation>`,
-      `<looked_at>\n${quoted(what)}\nAll of this is done by now. What came out of it is yours to say.\n</looked_at>`
-    ].join('\n')
-  });
+  const seen = lastFrom(talk);
+  const owed = judgedByThem(actor.id);
+  const own = doneByWord(actor.id);
+  const facts = [
+    worldBrief({ news: 2 }),
+    `<you>\n${actorCard(actor)}\n</you>`,
+    `<who_asks>\n${playerFacts(talk.companyId)}\n</who_asks>`,
+    `<conversation>\n${spokenWith(actor)
+      .map(({ from, text }) => `${from === 'player' ? 'Player' : 'They'}: ${quoted(text)}`)
+      .join('\n')}\n</conversation>`,
+    `<looked_at>\n${quoted(what)}\nAll of this is done by now. What came out of it is yours to say.\n</looked_at>`,
+    `<possible>\n${possible(meansOf(actor, talk.companyId))}\n</possible>`,
+    owed.length > 0 && `<owed>\n${owed.map(([, { text }], i) => `${i + 1}: ${text}`).join('\n')}\n</owed>`,
+    own.length > 0 && `<you_owe>\n${own.map(([, { text }], i) => `${i + 1}: ${text}`).join('\n')}\n</you_owe>`
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const ask = (complaint = ''): Promise<z.infer<typeof Inside>> =>
+    brain.json({
+      task: 'partners.inside',
+      lane: 'react',
+      system: INSIDE,
+      schema: Inside,
+      prompt: `${facts}${complaint}`
+    });
+  let found = await ask();
+  // The look was the end of the waiting. Whoever puts the player off once more has not read that.
+  if (LATER.test(found.says) && !found.settles)
+    found = await ask(
+      `\nThis answer is not possible, because it puts the player off again: ${quoted(found.says)}\nEverything is checked and everybody was asked. Write what was found and what follows from it: yes with the terms, a condition with numbers, or no.`
+    );
+  const { says, settles, delivered, did = [], ...view } = found;
+  for (const n of delivered) {
+    const done = owed[Math.round(n) - 1];
+    if (done) meetObligation(done[0].id, done[1].id, `${actor.name} accepted: ${done[1].text}`, { at });
+  }
+  for (const n of did) {
+    const done = own[Math.round(n) - 1];
+    if (done) meetObligation(done[0].id, done[1].id, `${actor.name}: ${done[1].text}`, { at });
+  }
   changeTalk(actor.id, (t) => {
     t.view = viewOf(view);
+    t.lookedAt = Math.max(t.lookedAt ?? 0, seen);
     if (says.trim()) t.said.push({ from: 'actor', text: says.trim().slice(0, 900), at });
   });
   if (says.trim()) writeBack(actor, talk, says.trim(), at);
@@ -384,6 +593,8 @@ const within = <T>(job: Promise<T>, instead: T, ms = 9000): Promise<T> =>
   ]);
 
 const SMALL = new Set<Place['kind']>(['shop', 'cafe', 'restaurant', 'venue', 'hotel']);
+/** On the map these are places like a bar is one; nobody "runs the counter" there, and they have a website. */
+const GREAT = /universit|college|hospital|stadium|arena|embassy|museum/i;
 
 /** Where they are, for whoever was found on the map: a visit needs an address, not a name. */
 const spots = new Map<Id, Place>();
@@ -495,6 +706,20 @@ async function atSite(domain: string): Promise<Id | null> {
       if (s.byId[met.id]) s.byId[met.id].website = `https://${domain}`;
     });
   return met.id;
+}
+
+/** Where no encyclopedia answers, most companies are found at their name with .com, if the page there says so. */
+async function atOwnSite(name: string): Promise<Id | null> {
+  const plain = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (plain.length < 4) return null;
+  const page = await within(mirror.raw(`https://${plain}.com/`), null);
+  const title = /<title[^>]*>([^<]{2,200})/i.exec(page?.status === 200 ? page.body : '')?.[1] ?? '';
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .includes(plain)
+    ? atSite(`${plain}.com`)
+    : null;
 }
 
 async function byHandle(handle: string): Promise<Actor | undefined> {
@@ -676,12 +901,17 @@ async function find(query: string): Promise<PartnerHit[]> {
       detail: clean([place.category, place.address || place.city].filter(Boolean).join(', ')),
       // A shop is whoever stands in it. A university or a hospital on the map is known by more than its address.
       pick: async () =>
-        SMALL.has(place.kind)
+        SMALL.has(place.kind) && !GREAT.test(`${place.category} ${place.name}`)
           ? shopActor(place).id
-          : (
-              (await within(tryService('agency')?.meet(place.name) ?? Promise.resolve(null), null, 45_000)) ??
-              shopActor(place)
-            ).id
+          : ((
+              (await within(
+                tryService('agency')?.meet(place.name.replace(/\s*\([^)]*\)/g, '')) ?? Promise.resolve(null),
+                null,
+                45_000
+              )) ??
+              // On the map a car park of the university is filed under it. Whoever cannot be found is not played by it.
+              null
+            )?.id ?? null)
     }));
   /** The word is a kind of business, and there are some of that kind in town. */
   const kindOf = places.some(({ category }) => !!category && lower.includes(category.toLowerCase()));
@@ -702,9 +932,12 @@ async function find(query: string): Promise<PartnerHit[]> {
             detail: 'Look for them by this name',
             pick: async () => {
               const met = await tryService('agency')?.meet(wanted);
-              if (!met) return null;
-              // "Realmadrid" is what the address says; the player knows how it is written.
-              if (!met.name.includes(' ') && slug(met.name) === slug(wanted))
+              if (!met) return atOwnSite(wanted);
+              // "Realmadrid" is what the address says, "Real Madrid CF | Web Oficial" the page; the player knows the name.
+              const titled =
+                /\s[|\u2013\u2014-]\s/.test(met.name) &&
+                met.name.toLowerCase().startsWith(wanted.toLowerCase());
+              if (titled || (!met.name.includes(' ') && slug(met.name) === slug(wanted)))
                 actors.set((s) => {
                   if (s.byId[met.id]) s.byId[met.id].name = wanted;
                 });
@@ -745,7 +978,11 @@ async function find(query: string): Promise<PartnerHit[]> {
       // Who turns out to be somebody's private page, or nobody at all, cannot answer.
       pick: async () => {
         const id = await hit.pick();
-        return id && getActor(id)?.simulatable ? id : null;
+        const actor = id ? getActor(id) : undefined;
+        if (!actor?.simulatable) return null;
+        // Whether they take messages from strangers is only known once their account is.
+        if (actor.handles.x) await within(byHandle(actor.handles.x), undefined, 5000);
+        return actor.id;
       }
     }))
     .filter((hit) => {
@@ -777,6 +1014,16 @@ const xAccount = (companyId?: Id) => {
   return (companyId && social?.companyAccount(companyId)) || social?.me();
 };
 
+/** Why a message to them would not go through, in the words of X. */
+function closedOnX(handle: string): string | undefined {
+  const social = tryService('social');
+  const from = xAccount();
+  if (!social || !from) return 'You have no account on X yet.';
+  const to = social.account(handle);
+  const allowed = to && social.mayMessage(from.id, to.id);
+  return allowed && !allowed.ok ? allowed.message : undefined;
+}
+
 function ways(actorId: Id): PartnerWay[] {
   const actor = getActor(actorId);
   if (!actor?.simulatable) return [];
@@ -798,7 +1045,7 @@ function ways(actorId: Id): PartnerWay[] {
       id: 'x',
       label: 'Message on X',
       detail: `@${x}`,
-      blocked: xAccount() ? undefined : 'You have no account on X yet.'
+      blocked: closedOnX(x)
     });
   if (number)
     list.push({ id: 'sms', label: 'Text', detail: number }, { id: 'call', label: 'Call', detail: number });
@@ -959,6 +1206,7 @@ function visit(actorId: Id): boolean {
       title: `Talk to ${actor.name}`,
       place,
       withIds: [actorId],
+      note: `You drop by to talk about working together. Nobody is expecting you.`,
       situation: `${playerName()} comes by to talk about working together. Whoever decides at ${actor.name} is there and may have customers. ${
         said
           ? `So far:\n${said}`
@@ -1059,7 +1307,9 @@ function rowOf(actor: Actor, talk: Talk | undefined, contracts: Agreement[], now
           ? 'drafting'
           : last?.from === 'actor'
             ? 'answered'
-            : 'waiting',
+            : !said.length && (talk?.channel === 'in_person' || talk?.channel === 'call')
+              ? 'unsaid'
+              : 'waiting',
       since: talk?.openedAt ?? offer!.offeredAt
     };
   }
@@ -1140,7 +1390,7 @@ function onInbound(actorId: Id | undefined, text: string, channel: Channel, at: 
 
 export function startPartners(): Unsubscribe[] {
   return [
-    thinkWith(think, keepWord),
+    thinkWith(think, keepWord, whereItStands, wrongWith),
     // Only those in talks have these, and then they matter more than anything else they could do.
     grantPowers('partners', partnerPowers, { always: true }),
     bus.on('mail.received', ({ actorId, text, category, provenance, folder, at }) => {

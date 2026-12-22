@@ -14,7 +14,7 @@ import {
 } from '@/world/agreements';
 import { worldBrief } from '@/world/brief';
 import { saveCompany } from '@/world/company';
-import { mail, notify } from '@/world/comms';
+import { notify } from '@/world/comms';
 import { readJournal } from '@/world/journal';
 import { usd } from '@/world/money';
 import { z } from 'zod';
@@ -32,7 +32,11 @@ declare module '@/kernel/scheduler' {
     'deals.remind': { id: Id; obligationId: Id };
     'deals.autopay': { id: Id; obligationId: Id };
     /** Somebody looks at what the player sent before the deadline passes. */
-    'deals.review': { id: Id; obligationId: Id };
+    'deals.review': {
+      id: Id;
+      obligationId: Id;
+      /** Long before the deadline: only good news is told. */ early?: boolean;
+    };
     /** Is it still there: the post, the logo, the promise not to work with a rival. */
     'deals.patrol': { id: Id };
   }
@@ -217,10 +221,15 @@ export function planWatch(agreement: Agreement): void {
   else cancelTask(`patrol:${id}`);
 }
 
-const dutyIn = ({ id, obligationId }: { id: Id; obligationId: Id }): [Agreement, Obligation] | null => {
+const dutyIn = (
+  { id, obligationId }: { id: Id; obligationId: Id },
+  late = false
+): [Agreement, Obligation] | null => {
   const agreement = getAgreement(id);
   const duty = agreement?.obligations.find((o) => o.id === obligationId);
-  return agreement?.status === 'signed' && duty?.status === 'open' ? [agreement, duty] : null;
+  return agreement?.status === 'signed' && (duty?.status === 'open' || (late && duty?.status === 'missed'))
+    ? [agreement, duty]
+    : null;
 };
 
 /** Pays a due amount from the source the player chose for this contract. */
@@ -234,17 +243,18 @@ function autopay(payload: { id: Id; obligationId: Id }, at: Ms): void {
     tell(agreement, 'Automatic payment failed', `${agreement.counterpartyName}: ${result.message}`, at);
 }
 
-const REVIEWER = `A deadline is about to pass. As the side the player owes something to, look at what the player sent and decide whether it fulfils the duty. Judge as they would: is it really there, does it say or contain what was agreed, is it their own work and not a phrase. An announcement that it will come is not it. verdict: "accepted", "rejected" or "nothing" (nothing about it was sent). mail: one short mail to the player with what is missing when rejected, plain text with sign-off, else null.`;
+const REVIEWER = `As the side the player owes something to, look at what the player sent and decide whether it fulfils the duty. Judge as they would: is it really there, does it say or contain what was agreed, is it their own work and not a phrase. What the player describes as attached, linked or done is there, unless something speaks against it. Whoever has already thanked the player for it has accepted it. An announcement that it will come is not it. verdict: "accepted", "rejected" or "nothing" (nothing about it was sent). mail: one short mail to the player with what is missing when rejected, plain text with sign-off, else null.`;
 
-async function review(payload: { id: Id; obligationId: Id }, at: Ms): Promise<void> {
-  const found = dutyIn(payload);
+/** What is brought late still counts, as long as they have not ended the contract over it. */
+async function review(payload: { id: Id; obligationId: Id; early?: boolean }, at: Ms): Promise<void> {
+  const found = dutyIn(payload, true);
   if (!found) return;
   const [agreement, duty] = found;
   const actor = getActor(agreement.counterpartyId);
   if (!actor) return;
   const from = Math.max(agreement.signedAt ?? 0, duty.metAt ?? 0);
-  const sent = spokenWith(actor, from, 8).filter((line) => line.from === 'player');
-  if (!sent.length) return;
+  const said = spokenWith(actor, from, 10);
+  if (!said.some((line) => line.from === 'player')) return;
   const { verdict, mail: answer } = await brain.json({
     task: 'deals.review',
     lane: 'react',
@@ -254,16 +264,18 @@ async function review(payload: { id: Id; obligationId: Id }, at: Ms): Promise<vo
       `<who>\n${actorCard(actor)}\n</who>`,
       `<contract>\n${stateOf(agreement)}\n</contract>`,
       `Duty: ${duty.text}`,
-      `<from_the_player>\n${sent.map(({ text }) => text).join('\n---\n')}\n</from_the_player>`
+      `<said_since>\n${said.map((line) => `${line.from === 'player' ? 'Player' : 'They'}: ${line.text}`).join('\n---\n')}\n</said_since>`
     ].join('\n'),
     schema: z.object({
       verdict: z.enum(['accepted', 'rejected', 'nothing']),
       mail: z.string().nullable()
     })
   });
-  if (verdict === 'accepted')
+  if (verdict === 'accepted') {
     meetObligation(agreement.id, duty.id, `${actor.name} accepted: ${duty.text}`, { at });
-  else if (verdict === 'rejected' && answer?.trim()) say(actor, agreement, answer.trim(), at);
+    tell(agreement, 'Obligation fulfilled', duty.text, at);
+  } else if (!payload.early && verdict === 'rejected' && answer?.trim())
+    say(actor, agreement, answer.trim(), at);
 }
 
 /* ------------------------------------------------ promises that go on --------------------------------------------- */
@@ -326,6 +338,9 @@ export function startWatching(): Unsubscribe[] {
       onPayment(txn);
       redeemGrants(clock.now());
     }),
+    // Credits that were waiting for a login there.
+    bus.on('account.created', () => redeemGrants(clock.now())),
+    bus.on('account.signedIn', () => redeemGrants(clock.now())),
     bus.on('hub.repo', ({ repo, event }) => {
       if (event === 'uploaded' && repo.provenance === 'player' && !repo.private) onRepo(repo.id, clock.now());
     }),
@@ -345,7 +360,7 @@ export function startWatching(): Unsubscribe[] {
       );
     }),
     onTask('deals.review', async (payload, task) => {
-      if (!mail.get().items.length || !dutyIn(payload)) return;
+      if (!dutyIn(payload, true)) return;
       if (!brainAvailable('react')) return;
       return review(payload, task.at).catch(retry);
     }),

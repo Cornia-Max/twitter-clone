@@ -2,8 +2,29 @@
 export { offerTools, toolsFor } from './tools';
 export type { ToolSource } from './tools';
 export { openRoom, roomOf } from './rooms';
-export { envOf, handOver, keyring, keysIn, keysOf, mask, openDoor, rightsOf, strangeKeys } from './doors';
-export { hands, jobNow, jobsOf, nudge, startJob, witnessed } from './jobs';
+export {
+  airedKeys,
+  airKeys,
+  envOf,
+  handOver,
+  keyring,
+  keysIn,
+  keysOf,
+  mask,
+  openDoor,
+  rightsOf,
+  strangeKeys
+} from './doors';
+export { bringNews, hands, isPlan, jobNow, jobsOf, nudge, plansOf, startJob, witnessed } from './jobs';
 export { deskOf, deskVolume } from './desk';
-export { AT_COMPUTER, atComputer, callOff, hasHands, sitDown, WHAT_HANDS_DO, workOf } from './begin';
+export {
+  AT_COMPUTER,
+  atComputer,
+  callOff,
+  didLately,
+  hasHands,
+  sitDown,
+  WHAT_HANDS_DO,
+  workOf
+} from './begin';
 export { startHands } from './loop';

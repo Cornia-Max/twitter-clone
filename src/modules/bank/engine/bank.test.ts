@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { runDueTasks } from '@/kernel/scheduler';
 import { slices } from '@/kernel/slice';
-import { actors } from '@/world/actors';
+import { actors, rememberActor } from '@/world/actors';
+import { accountsState } from '@/world/accounts-state';
 import { agreements } from '@/world/agreements';
 import { companies, saveCompany } from '@/world/company';
 import { mail, sendSms, sms } from '@/world/comms';
 import { journal } from '@/world/journal';
 import { charge, credit, debit, money } from '@/world/money';
+import { askForMoney, pay, payDetails, waysOf } from '@/world/pay';
 import { player } from '@/world/player';
 import { DEPOSIT_PRODUCTS, openCardAccount, CARD_PRODUCTS, openDeposit } from './accounts';
 import { affordablePrincipal, amortization, monthlyPayment } from './amortize';
@@ -20,8 +22,16 @@ import { settleBank, startBank } from './index';
 import { distress } from './insolvency';
 import { onFraudReply } from './fraud';
 import { acceptOffer, applyForLoan, hardStops, lendingLimit, payLoan } from './loans';
-import { cancelPayment, isRoutingNumber, paymentOf, submitPayment } from './payments';
-import { PAYPAL_FEES } from './paypal';
+import {
+  cancelPayment,
+  checkPayment,
+  isRoutingNumber,
+  paidElsewhere,
+  paymentOf,
+  submitPayment,
+  underway
+} from './payments';
+import { openPayPal, PAYPAL_FEES, topUp } from './paypal';
 import { personBehind, requestMoney } from './people';
 import { creditScore } from './score';
 import { bank } from './state';
@@ -58,7 +68,8 @@ let checking: MoneyAccount;
 let stops: (() => void)[] = [];
 
 beforeEach(() => {
-  for (const slice of [money, bank, sms, mail, player, actors, companies, journal, agreements]) slice.reset();
+  for (const slice of [money, bank, sms, mail, player, actors, companies, journal, agreements, pay])
+    slice.reset();
   slices.importAll({ scheduler: { tasks: {} } });
   clock.resetOffset();
   vi.useFakeTimers({ now: eastern(2026, 5, 1, 9), toFake: ['Date'] });
@@ -387,6 +398,125 @@ describe('fraud and disputes', () => {
     await live(15);
     expect(bank.get().disputes[0].status).toBe('lost');
     expect(balance(checking)).toBe(80_000);
+  });
+});
+
+describe('money to people', () => {
+  const robin = () =>
+    Array.from({ length: 40 }, (_, i) =>
+      rememberActor({
+        id: `robin${i}`,
+        kind: 'persona',
+        name: `Robin Vale ${i}`,
+        location: 'Austin, Texas, United States',
+        real: false,
+        simulatable: true,
+        handles: { email: `robin${i}@mail.example` },
+        interests: [],
+        voice: 'dry',
+        traits: {
+          warmth: 0.5,
+          skepticism: 0.5,
+          humor: 0.5,
+          generosity: 0.5,
+          techSavvy: 0.5,
+          temper: 0.5,
+          activity: 0.5
+        },
+        reach: 100,
+        relation: { sentiment: 0, familiarity: 0, notes: [] }
+      })
+    ).find((actor) => waysOf(actor).includes('zelle'))!;
+  const zelle = (sendAt?: number) => {
+    const actor = robin();
+    askForMoney(actor.id, { way: 'zelle', amountCents: 40_000, what: 'the logo' });
+    const [ask] = Object.values(pay.get().asks);
+    const payment = submitPayment({
+      kind: 'zelle',
+      fromId: checking.id,
+      payee: actor.name,
+      detail: payDetails(actor).zelle,
+      actorId: actor.id,
+      ask: ask.key,
+      amountCents: 40_000,
+      sendAt
+    });
+    if (typeof payment === 'string') throw new Error(payment);
+    return { actor, payment, ask: () => pay.get().asks[ask.key] };
+  };
+
+  it('the card that asked knows that it is on its way, and then that it is there', async () => {
+    fund(100_000);
+    const { payment, ask } = zelle();
+    expect(ask().sent?.id).toBe(`payment:${payment.id}`);
+    expect(ask().paid).toBeUndefined();
+    await away(HOUR);
+    expect(ask()).toMatchObject({ paid: { cents: 40_000 } });
+    expect(ask().sent).toBeUndefined();
+  });
+  it('a planned payment that is called off frees the card', () => {
+    fund(100_000);
+    const { payment, ask } = zelle(clock.now() + 3 * DAY);
+    expect(ask().sent?.leavesAt).toBe(payment.sendAt);
+    cancelPayment(payment.id);
+    expect(ask().sent).toBeUndefined();
+  });
+  it('the bank notices when somebody it paid before has other details now', () => {
+    fund(100_000);
+    const { payment, actor } = zelle();
+    const next = { kind: 'zelle' as const, payee: actor.name, actorId: actor.id };
+    expect(paidElsewhere({ ...next, detail: payment.detail })).toBeUndefined();
+    expect(paidElsewhere({ ...next, detail: '(786) 555-0177' })?.id).toBe(payment.id);
+    expect(paidElsewhere({ ...next, payee: 'Somebody Else', actorId: 'other', detail: 'x' })).toBeUndefined();
+  });
+  it('is no card purchase: nothing is credited until the bank of the other side has answered', async () => {
+    fund(100_000);
+    const { payment, actor } = zelle();
+    await away(HOUR);
+    const { txnId } = paymentOf(payment.id)!;
+    openDispute({ txnId: txnId!, rail: 'chase', reason: 'I was scammed', text: 'No logo ever came.' });
+    expect(bank.get().disputes[0]).toMatchObject({
+      merchant: actor.name,
+      transfer: 'zelle',
+      provisional: false
+    });
+    expect(balance(checking)).toBe(60_000);
+    json.mockResolvedValue({ recipientAnswer: 'Mine.', givesBack: false, bankPays: false, letter: 'Final.' });
+    await live(15);
+    expect(bank.get().disputes[0].status).toBe('lost');
+    expect(balance(checking)).toBe(60_000);
+  });
+  it('comes back once when the recipient returns it', async () => {
+    fund(100_000);
+    const { payment, actor } = zelle();
+    await away(HOUR);
+    openDispute({
+      txnId: paymentOf(payment.id)!.txnId!,
+      rail: 'chase',
+      reason: 'I sent the wrong amount',
+      text: ''
+    });
+    json.mockResolvedValue({ recipientAnswer: 'Sure.', givesBack: true, bankPays: false, letter: 'Back.' });
+    await live(15);
+    expect(balance(checking)).toBe(100_000);
+    expect(pay.get().got[actor.id].cents).toBe(0);
+  });
+  it('names the account that money on its way comes out of', () => {
+    accountsState.set((s) => {
+      s.accounts.me = { id: 'me', service: 'paypal' } as (typeof s.accounts)[string];
+      s.current.paypal = 'me';
+    });
+    openPayPal();
+    fund(100_000);
+    expect(topUp(checking.id, 5_000)).toMatchObject({ ok: true });
+    expect(underway()[0]).toMatchObject({ cents: 5_000, from: checking.name });
+  });
+  it('says that a restricted account is restricted', () => {
+    fund(100_000);
+    money.set((s) => void (s.accounts[checking.id].status = 'frozen'));
+    expect(checkPayment({ kind: 'zelle', fromId: checking.id, payee: 'Maya', amountCents: 100 })).toMatch(
+      /restricted/
+    );
   });
 });
 

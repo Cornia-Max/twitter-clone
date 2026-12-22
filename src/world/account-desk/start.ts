@@ -6,9 +6,10 @@ import { rng } from '@/kernel/rng';
 import { getActor } from '../actors';
 import { mail } from '../comms';
 import { usd } from '../money';
-import { inTalks, TOGETHER } from '../partners';
+import { inTalks, talkWith, TOGETHER } from '../partners';
 import { grantPowers } from '../powers';
 import { hurried } from '../pace';
+import { readFiles } from '../papers/read';
 import { changeFile, customers, fileOf } from './files';
 import { workWith } from './hook';
 import { playerSites } from './look';
@@ -46,6 +47,19 @@ export async function applyDecided(actorId: Id | undefined, at: Ms = clock.now()
   await settle(task.payload.actorId, task.payload.decision, at);
 }
 
+/**
+ * Something new came in while an answer was still waiting to go out: nobody sends the old one after that. What it said
+ * is thought about again together with the new.
+ */
+function takeBack(actorId: Id): string {
+  const letter = pendingTasks('gmail.reply').find(({ payload }) => payload.actorId === actorId);
+  const decided = pendingTasks('account.apply').find(({ key }) => key === applyKey(actorId));
+  if (!letter || !decided) return '';
+  cancelTask(letter.id);
+  cancelTask(decided.id);
+  return `\nYou were about to answer their last mail, but nothing was sent and nothing of it holds yet. The draft was: "${letter.payload.text.slice(0, 1200)}" Decide everything together now; the letter answers that mail too.`;
+}
+
 /* -------------------------------------------- before somebody there answers --------------------------------------- */
 
 const touches = (decision: Decision, listed: boolean): boolean =>
@@ -66,7 +80,9 @@ const MACHINES = /\b(gpus?|clusters?|reserv\w*|capacity|nodes?|[abh]\d{3}s?|gb\d
  * invoices and a review beside it would settle the same thing a second time, and differently.
  */
 const endsInContract = (actor: Actor, last?: string): boolean =>
-  (inTalks(actor.id) || (!!last && TOGETHER.test(last) && !fileOf(actor.id)?.requirements.length)) &&
+  (inTalks(actor.id) ||
+    // Talks that had ended begin anew with this message.
+    (!!last && TOGETHER.test(last) && (!!talkWith(actor.id) || !fileOf(actor.id)?.requirements.length))) &&
   !(hasOwnPapers(actor) && (last === undefined || MACHINES.test(last)));
 
 async function work(actor: Actor, request: ConverseRequest, lane: Parameters<typeof decide>[2]) {
@@ -109,20 +125,25 @@ async function work(actor: Actor, request: ConverseRequest, lane: Parameters<typ
 /* ------------------------------------------------- when nobody wrote ---------------------------------------------- */
 
 /** The last lines between the player and them, by mail. */
-function mailsBetween(actorId: Id, most = 10): TranscriptLine[] {
+async function mailsBetween(actorId: Id, most = 10): Promise<TranscriptLine[]> {
   const theirs = mail.get().items.filter((m) => m.folder !== 'drafts' && !m.sendAt);
   const threads = new Set(theirs.filter((m) => m.actorId === actorId).map(({ threadId }) => threadId));
-  return theirs
+  const lines = theirs
     .filter((m) => threads.has(m.threadId))
     .sort((a, b) => a.at - b.at)
-    .slice(-most)
-    .map(lineOf);
+    .slice(-most);
+  return Promise.all(lines.map(lineOf));
 }
-const lineOf = (m: Email): TranscriptLine => ({
-  from: m.provenance === 'player' ? 'player' : 'actor',
-  text: `Subject: ${m.subject}\n${m.text.split(/\n\s*(?:On .{5,120} wrote:|>)/)[0].slice(0, 2500)}${m.attachments?.length ? `\n${m.attachments.map(({ name }) => `[Attachment: ${name}]`).join('\n')}` : ''}`,
-  at: m.at
-});
+const lineOf = async (m: Email): Promise<TranscriptLine> => {
+  const mine = m.provenance === 'player';
+  const files = m.attachments ?? [];
+  const read = mine && files.length ? await readFiles(files, { each: 900, all: 5000 }) : '';
+  return {
+    from: mine ? 'player' : 'actor',
+    text: `Subject: ${m.subject}\n${m.text.split(/\n\s*(?:On .{5,120} wrote:|>)/)[0].slice(0, 2500)}${read ? `\n${read}` : ''}`,
+    at: m.at
+  };
+};
 
 async function lookAgain(
   actorId: Id,
@@ -133,7 +154,7 @@ async function lookAgain(
   if (!isOffice(actor)) return;
   if (!brainAvailable('react')) return { retryIn: 2 * MINUTE };
   try {
-    const transcript = mailsBetween(actorId);
+    const transcript = await mailsBetween(actorId);
     const matter = matterOf(actor, transcript.map(({ text }) => text).join('\n'));
     const decision = await decide(
       only?.(matter) ?? matter,
@@ -142,6 +163,9 @@ async function lookAgain(
     );
     if (!decision) return;
     const when = Math.max(at, clock.now() - HOUR);
+    // What is promised for right now in the same breath as a letter is that letter: it must not come a second time.
+    if (decision.letter?.text.trim())
+      decision.promises = decision.promises.filter(({ days }) => days >= 0.25);
     await settle(actorId, decision, when);
     if (decision.letter?.text.trim())
       writeTo(actor, { subject: decision.letter.subject, text: decision.letter.text.trim(), at: when });
@@ -251,9 +275,11 @@ export function startAccountDesk(): Unsubscribe {
       settle(actorId, decision, Math.min(clock.now(), Math.max(at, clock.now() - HOUR)))
     ),
     onTask('account.review', ({ actorId }, { at }) => review(actorId, at)),
-    onTask('account.event', ({ actorId, happened, silent }, { at }) =>
-      lookAgain(actorId, happened, { at, silent })
-    ),
+    onTask('account.event', async ({ actorId, happened, silent }, { at }) => {
+      const all = `${happened}${silent || !brainAvailable('react') ? '' : takeBack(actorId)}`;
+      const again = await lookAgain(actorId, all, { at, silent });
+      if (again) schedule('account.event', { actorId, happened: all, silent }, { in: again.retryIn });
+    }),
     onTask('account.promise', async ({ actorId, promiseId }, { at }) => {
       const promise = fileOf(actorId)?.promises.find(({ id }) => id === promiseId);
       if (promise?.status !== 'open') return;

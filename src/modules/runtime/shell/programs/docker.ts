@@ -61,13 +61,13 @@ const daemonSays = (message: string): never => refuse(`Error response from daemo
 const short = (digest: string): string => digest.replace('sha256:', '').slice(0, 12);
 const load = async (p: Proc): Promise<State> => {
   try {
-    return JSON.parse(await p.fs.readText(LIST)) as State;
+    return JSON.parse(await p.host.fs.readText(LIST)) as State;
   } catch {
     return { images: [], containers: [] };
   }
 };
 const save = async (p: Proc, state: State): Promise<void> => {
-  await p.fs.save(LIST, JSON.stringify(state));
+  await p.host.fs.save(LIST, JSON.stringify(state));
 };
 const layerPath = ({ digest }: Layer): string => `${ROOT}/overlay2/${digest.replace('sha256:', '')}/layer`;
 
@@ -191,7 +191,7 @@ async function pull(p: Proc, text: string, quiet = false): Promise<Image> {
 /** Three at a time over one line, like Docker does it, each unpacked when the ones before it are. */
 async function fetchLayers(p: Proc, layers: Layer[], quiet: boolean): Promise<void> {
   const all = [...new Map(layers.map((layer) => [layer.digest, layer])).values()];
-  const here = await Promise.all(all.map((layer) => p.fs.stat(layerPath(layer)).then(Boolean)));
+  const here = await Promise.all(all.map((layer) => p.host.fs.stat(layerPath(layer)).then(Boolean)));
   const got = all.map(({ size }, i) => (here[i] ? size : 0));
   const said: string[] = all.map((_, i) => (here[i] ? 'Already exists' : 'Pulling fs layer'));
   const drawn = !quiet && !!p.tty;
@@ -230,8 +230,8 @@ async function fetchLayers(p: Proc, layers: Layer[], quiet: boolean): Promise<vo
       const layer = all[unpacked];
       if (!here[unpacked]) {
         await p.sleep(Math.min(20_000, (layer.size / 90e6) * 1000));
-        await p.fs.save(layerPath(layer), '');
-        await p.fs.setNominalSize(layerPath(layer), Math.round(layer.size * UNPACKED));
+        await p.host.fs.save(layerPath(layer), '');
+        await p.host.fs.setNominalSize(layerPath(layer), Math.round(layer.size * UNPACKED));
         tell(unpacked, 'Pull complete');
         // The line went on while this one was unpacked.
       }
@@ -408,7 +408,7 @@ async function removeImages(p: Proc, names: string[]): Promise<number> {
     if (!rest.some(({ digest }) => digest === image.digest)) p.line(`Deleted: ${image.digest}`);
     for (const layer of image.layers)
       if (!rest.some(({ layers }) => layers.some(({ digest }) => digest === layer.digest))) {
-        await p.fs.rm(layerPath(layer)).catch(() => undefined);
+        await p.host.fs.rm(layerPath(layer)).catch(() => undefined);
         p.line(`Deleted: ${layer.digest}`);
       }
     await save(p, { ...state, images: rest });
@@ -519,7 +519,8 @@ export const docker: Program = async (p) => {
     );
     return 1;
   }
-  if (p.uid !== 0 && !p.host.personal) {
+  const member = p.host.accounts.groupsOf(p.user).some(({ name: group }) => group === 'docker');
+  if (p.uid !== 0 && !p.host.personal && !member) {
     p.err(
       `permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: Get "http://%2Fvar%2Frun%2Fdocker.sock/v1.50/info": dial unix /var/run/docker.sock: connect: permission denied\n`
     );

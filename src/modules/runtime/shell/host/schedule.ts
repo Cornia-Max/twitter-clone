@@ -1,6 +1,7 @@
 import { clock } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { cronMatches, parseCrontab } from './calendar';
+import { noteLogs } from './cut-off';
 import { allHosts, getHost } from './host';
 import { Job } from './job';
 import { shellState } from './state';
@@ -139,9 +140,37 @@ function atJobs(host: Host): void {
   for (const job of due) void run(host, job.user, job.script, { cwd: job.cwd });
 }
 
+/** Programs with the whole window to themselves: nothing is lost with them. */
+const WINDOWS =
+  /^(?:ssh|mosh|tmux|screen|vim?|nvim|nano|emacs|less|more|man|w?top|htop|nvtop|btop|watch|tail|sleep|cat|read|wait)$/;
+const seen = new WeakSet<Job>();
+
+/** Writes down what is running here, so that a login after a reload can say what the page took with it. */
+export function noteRunning(host: Host): void {
+  const now = [...host.jobs].filter((j) => j.typed && j.state !== 'done');
+  const running = now
+    .filter((j) => seen.has(j) && !host.record.daemons.some((d) => d.pid === j.pgid))
+    .map((j) => j.command.split('\n')[0].trim().slice(0, 120))
+    .filter((command) => {
+      const [program = '', ...args] = command
+        .replace(/^(?:(?:sudo|nohup|exec|time|\w+=\S*)\s+)+/, '')
+        .split(/\s+/);
+      // A shell without a script is a prompt.
+      return program && !WINDOWS.test(program) && !(/^(?:ba|z|da)?sh$/.test(program) && !args.length);
+    });
+  for (const job of now) seen.add(job);
+  const before = host.record.running ?? [];
+  if (running.length === before.length && running.every((command, i) => command === before[i])) return;
+  host.update((r) => void (r.running = running.length ? running : undefined));
+}
+
 let looking = false;
 /** Timers, cron and at of every server that is up; and services come back after the page was closed. */
 export async function tickServers(): Promise<void> {
+  for (const host of allHosts()) {
+    noteRunning(host);
+    noteLogs(host);
+  }
   if (looking) return;
   looking = true;
   try {

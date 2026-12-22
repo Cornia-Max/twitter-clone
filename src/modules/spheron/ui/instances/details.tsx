@@ -23,7 +23,7 @@ import { count } from '@/ui/format';
 import { SERVICE } from '../../engine/account';
 import { hideTokens } from '../../engine/hf-token';
 import { bills, instances, sshCommand } from '../../engine/instances';
-import { LOG, startup } from '../../engine/startup';
+import { LOG, runAgain, startup } from '../../engine/startup';
 import { operatorOf, regionName } from '../../engine/catalog';
 import { IconButton, LinkButton, Note, Outline, Tabs } from '../kit/controls';
 import { VendorMark } from '../kit/icons';
@@ -244,13 +244,27 @@ function Overview({
           <p className='text-xs leading-5 text-(--soft)'>
             {!run
               ? 'Runs as root when the machine boots for the first time.'
-              : !run.finishedAt
-                ? `Running for ${span(now - run.startedAt)}.`
-                : run.exitCode
-                  ? `Stopped with an error after ${span(run.finishedAt - run.startedAt)} (exit code ${run.exitCode}).`
-                  : `Finished after ${span(run.finishedAt - run.startedAt)}.`}{' '}
+              : run.cutOff
+                ? 'Cut off when Mirrorworld was closed or reloaded. What it had written is on the disk.'
+                : !run.finishedAt
+                  ? `Running for ${span(now - run.startedAt)}.`
+                  : run.exitCode
+                    ? `Stopped with an error after ${span(run.finishedAt - run.startedAt)} (exit code ${run.exitCode}).`
+                    : `Finished after ${span(run.finishedAt - run.startedAt)}.`}{' '}
             Output: <code className='font-mono text-[11px]'>{LOG}</code>
           </p>
+          {look === 'running' && (run?.cutOff || !!run?.exitCode) && (
+            <Outline
+              className='mt-3 h-9'
+              icon={<RotateCw size={13} />}
+              onClick={() => {
+                runAgain(machine.id);
+                toast('Startup script started again from its first line');
+              }}
+            >
+              Run again
+            </Outline>
+          )}
           <pre className='mt-3 max-h-48 overflow-auto border border-(--hair) bg-(--inner) p-3 font-mono text-[11px] leading-4'>
             {hideTokens(machine.startCommand)}
           </pre>

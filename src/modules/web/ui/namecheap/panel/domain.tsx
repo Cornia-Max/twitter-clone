@@ -8,6 +8,7 @@ import { useMethodOnFile } from '@/world/methods';
 import { usd } from '@/world/money';
 import { duration } from '@/ui/format';
 import { useDomain } from '../../../engine';
+import { HOSTING_NS, isHostingNs } from '../../../engine/hosted/zone';
 import { recordProblem } from '../../shared/records';
 import {
   finishTransfer,
@@ -19,6 +20,7 @@ import {
 import { REGISTRAR, SERVICE } from '../engine/state';
 import { Button, focus, Input, Modal, Notice, Select, SHOP, Switch, Tag } from '../kit';
 import { Renew, shortDay } from './pages';
+import { RedirectDomain } from './tools';
 import type { ReactNode } from 'react';
 import type { DnsRecord, DomainRecord } from '@/contracts/web';
 import type { Go } from '../shop/frame';
@@ -44,12 +46,19 @@ const Section = ({
 function Nameservers({ domain }: { domain: DomainRecord }): React.JSX.Element {
   const now = useNow(5000);
   const basic = domain.nameservers.every((ns) => /registrar-servers\.com$/.test(ns));
-  const [mode, setMode] = useState<'basic' | 'custom'>(basic ? 'basic' : 'custom');
+  const [mode, setMode] = useState<'basic' | 'hosting' | 'custom'>(
+    basic ? 'basic' : domain.nameservers.every(isHostingNs) ? 'hosting' : 'custom'
+  );
   const [list, setList] = useState(basic ? ['', ''] : domain.nameservers);
   const [error, setError] = useState<string | null>(null);
   const pending =
     domain.nameserversLiveAt && domain.nameserversLiveAt > now ? domain.nameserversLiveAt - now : 0;
-  const wanted = mode === 'basic' ? BASIC : list.map((ns) => ns.trim().toLowerCase()).filter(Boolean);
+  const wanted =
+    mode === 'basic'
+      ? BASIC
+      : mode === 'hosting'
+        ? HOSTING_NS
+        : list.map((ns) => ns.trim().toLowerCase()).filter(Boolean);
   const changed = mode === 'basic' ? !basic : wanted.join() !== domain.nameservers.join();
   const save = (): void => {
     if (wanted.length < 2) return setError('Enter at least two nameservers.');
@@ -67,12 +76,13 @@ function Nameservers({ domain }: { domain: DomainRecord }): React.JSX.Element {
             aria-label='Nameservers'
             value={mode}
             onChange={(e) => {
-              setMode(e.target.value as 'basic' | 'custom');
+              setMode(e.target.value as typeof mode);
               setError(null);
             }}
             className='w-full border-0! border-b! border-dotted! border-(--muted)! rounded-none!'
           >
             <option value='basic'>Namecheap BasicDNS</option>
+            <option value='hosting'>Namecheap Web Hosting DNS</option>
             <option value='custom'>Custom DNS</option>
           </Select>
           {mode === 'custom' && (
@@ -151,7 +161,7 @@ function Nameservers({ domain }: { domain: DomainRecord }): React.JSX.Element {
   );
 }
 
-function DomainTab({ domain }: { domain: DomainRecord }): React.JSX.Element {
+function DomainTab({ domain, go }: { domain: DomainRecord; go: Go }): React.JSX.Element {
   const web = service('web');
   const now = useNow(60_000);
   const onFile = useMethodOnFile(SERVICE);
@@ -218,6 +228,15 @@ function DomainTab({ domain }: { domain: DomainRecord }): React.JSX.Element {
         </div>
       </Section>
       <Nameservers key={domain.nameservers.join()} domain={domain} />
+      <Section
+        tag='Redirect Domain'
+        help={`${HELP}article.aspx/385/2237/how-to-redirect-a-url-for-a-domain/`}
+      >
+        <RedirectDomain domain={domain} />
+      </Section>
+      <Section tag='Sell Domain'>
+        <Button onClick={() => go(`${SHOP}/market/sell/?domain=${domain.name}`)}>List on the market</Button>
+      </Section>
       {renewing && <Renew domain={domain} onClose={() => setRenewing(false)} />}
     </>
   );
@@ -610,7 +629,7 @@ export function ControlPanel({ name, tab, go }: { name: string; tab: string; go:
           </button>
         ))}
       </div>
-      {active === 'domain' && <DomainTab domain={domain} />}
+      {active === 'domain' && <DomainTab domain={domain} go={go} />}
       {active === 'products' && (
         <Section tag='Products'>
           <ul className='divide-y divide-(--hair)'>

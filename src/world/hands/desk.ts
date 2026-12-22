@@ -4,7 +4,7 @@ import { createSlice } from '@/kernel/slice';
 import { basename, normalizePath, vfs } from '@/kernel/vfs';
 import { PERSONAL } from '@/contracts/runtime';
 import { mimeOf } from '@/ui/mime';
-import { envOf, mask } from './doors';
+import { envOf, gitLoginsOf, mask } from './doors';
 import type { Actor } from '@/contracts/actors';
 import type { Id } from '@/contracts/common';
 import type { Desk, DeskFile } from '@/contracts/hands';
@@ -19,6 +19,8 @@ interface Terminal {
   cwd: string;
   /** What they exported themselves. */
   env: Record<string, string>;
+  /** Keys that were set for them, as they were then. What they set themselves afterwards stays. */
+  gave?: Record<string, string>;
   /** With colours. The oldest lines fall out at the top, as in every terminal. */
   screen: string;
 }
@@ -165,13 +167,37 @@ class Computer implements Desk {
     return (this.shell = shell);
   }
 
+  /** A key on this machine is one git knows too, or everybody has to find out at the first push. The newest counts. */
+  private async signInGit(): Promise<void> {
+    const { gave = {} } = this.memory;
+    const fresh = Object.entries(gitLoginsOf(this.actor.id)).filter(
+      ([server, secret]) => gave[`git ${server}`] !== secret
+    );
+    if (!fresh.length) return;
+    const store = `${this.home}/.git-credentials`;
+    const before = await vfs.readText(this.volume, store).catch(() => '');
+    await vfs.write(
+      this.volume,
+      store,
+      `${fresh.map(([server, secret]) => `https://user:${secret}@${server}\n`).join('')}${before}`
+    );
+    this.keep({
+      gave: { ...gave, ...Object.fromEntries(fresh.map(([server, secret]) => [`git ${server}`, secret])) }
+    });
+  }
+
   run(command: string, signal?: AbortSignal): Promise<{ output: string; code: number }> {
     return inLine(async () => {
       if (signal?.aborted) return { output: '^C', code: 130 };
       const shell = await this.open();
-      const keys = Object.entries(envOf(this.actor.id)).filter(([name, value]) => shell.env[name] !== value);
-      if (keys.length)
+      const given = envOf(this.actor.id);
+      const { gave = {} } = this.memory;
+      const keys = Object.entries(given).filter(([name, value]) => gave[name] !== value);
+      if (keys.length) {
         await this.quietly(shell, keys.map(([name, value]) => `export ${name}=${quote(value)}`).join('; '));
+        this.keep({ gave: { ...gave, ...given } });
+      }
+      await this.signInGit();
 
       const prompt = `\x1b[01;32m${shell.user}@${shell.host}\x1b[00m:\x1b[01;34m${shell.cwd.replace(this.home, '~')}\x1b[00m$ `;
       let raw = '';

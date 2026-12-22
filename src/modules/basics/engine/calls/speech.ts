@@ -56,8 +56,10 @@ export function listen(input: {
 export const lineVolume = (loud: boolean): number =>
   Math.max(0.3, Math.min(1, os.get().volume * (loud ? 1.6 : 1)));
 
-/** Whoever has this number, as a voice. `key` is 'actor:<id>' or a number. */
+/** Whoever has this number, as a voice. `key` is 'actor:<id>', 'as:<id>:<name>' or a number. */
 export function voiceOfKey(key: string): Speaker {
+  // Somebody of an office sounds the same on the voicemail as in the call.
+  if (key.startsWith('as:')) return agentSpeaker(key.slice(3), key.split(':').pop());
   const actor = key.startsWith('actor:') ? getActor(key.slice(6)) : undefined;
   return actor ? speakerOf(actor) : agentSpeaker(key);
 }

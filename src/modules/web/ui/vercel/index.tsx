@@ -193,6 +193,9 @@ export default function Vercel({ path, surface, navigate }: SurfaceProps): React
       <Login
         key={first}
         mode={first}
+        inApp={surface === 'app'}
+        next={next}
+        arrived={query.get('with') === 'github'}
         go={(to) =>
           go(
             query.get('next') && /^\/(login|signup)$/.test(to) ? `${to}?next=${encodeURIComponent(next)}` : to
@@ -217,7 +220,7 @@ export default function Vercel({ path, surface, navigate }: SurfaceProps): React
     return first ? (
       <Redirect to={`/login?next=${encodeURIComponent(path)}`} go={go} />
     ) : (
-      <Login mode='login' go={go} onDone={() => go('/', { replace: true })} />
+      <Login mode='login' inApp={surface === 'app'} go={go} onDone={() => go('/', { replace: true })} />
     );
 
   const { restriction } = account;
@@ -237,6 +240,7 @@ export default function Vercel({ path, surface, navigate }: SurfaceProps): React
 
   const nav: Nav = {
     scope,
+    inApp: surface === 'app',
     go,
     team: (page) => (page ? `/${scope.slug}/~/${page}` : `/${scope.slug}`),
     project: ({ name }, page) => `/${scope.slug}/${encodeURIComponent(name)}${page ? `/${page}` : ''}`

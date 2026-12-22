@@ -6,6 +6,7 @@ import { newId } from '@/kernel/ids';
 import { chaos, clamp, hash, rng } from '@/kernel/rng';
 import { cancelTask, onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
+import { followSpeed, holdTime } from '@/kernel/time';
 import { rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { notify } from '@/world/comms';
@@ -15,7 +16,7 @@ import { persona } from '@/world/personas';
 import { playerName, simulatedPhoneNumber } from '@/world/player';
 import { customsOf, filled } from './customs';
 import { publicTrouble, truthAbout } from './facts';
-import { caseOf, change, changeUnit, emergency } from './state';
+import { caseOf, change, changeUnit, emergency, stillTalking } from './state';
 import { baseOf, metresBetween } from './where';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -121,10 +122,51 @@ function hasten(one: Case, unit: Unit, left: Ms): void {
   if (now) plan(one.id, now);
 }
 
+/** Where they are on the road this moment. */
+function whereNow(unit: Unit): { lat: number; lon: number } {
+  const share = clamp((clock.now() - unit.sentAt) / Math.max(1, unit.arrivesAt - unit.sentAt), 0, 1);
+  const { path, from, to } = unit;
+  if (path && path.length > 1) {
+    const [lon, lat] = path[Math.round(share * (path.length - 1))];
+    return { lat, lon };
+  }
+  return { lat: from.lat + (to.lat - from.lat) * share, lon: from.lon + (to.lon - from.lon) * share };
+}
+
+/** The place has turned out to be another one: whoever is on the way gets the new address by radio. */
+export function redirect(caseId: Id, quietly = false): void {
+  const one = caseOf(caseId);
+  for (const unit of one?.units ?? []) {
+    if (!one || unit.status !== 'on_the_way' || metresBetween(unit.to, one.place) < 40) continue;
+    const now = clock.now();
+    const at = whereNow(unit);
+    const within = replyTime();
+    const asPlanned = Math.max(MINUTE, unit.arrivesAt - now);
+    changeUnit(caseId, unit.id, (open) => {
+      open.to = one.place;
+      open.from = { name: unit.from.name, ...at };
+      open.path = undefined;
+      open.sentAt = now;
+      open.arrivesAt = now + (within === null ? asPlanned : Math.min(asPlanned, quick(within)));
+    });
+    if (!quietly)
+      change(
+        caseId,
+        (open) => void open.log.push({ at: now, text: `${unit.name} sent on to ${one.place.name}.` })
+      );
+    const sent = caseOf(caseId)?.units.find(({ id }) => id === unit.id);
+    if (!sent) continue;
+    plan(caseId, sent);
+    void drawRoute(caseId, sent, sent.from.name ? sent.from : undefined);
+  }
+}
+
 /** Which station they come from, and along which streets. The clock stays as it is: they were out on the road already. */
-async function drawRoute(caseId: Id, unit: Unit): Promise<void> {
-  const base = await baseOf(unit.force, unit.to);
+async function drawRoute(caseId: Id, unit: Unit, start?: Unit['from']): Promise<void> {
+  const base = start ?? (await baseOf(unit.force, unit.to));
   const way = await tryService('outside')?.drive(base, unit.to);
+  // They were sent somewhere else while the map was being asked.
+  if (caseOf(caseId)?.units.find(({ id }) => id === unit.id)?.to.lat !== unit.to.lat) return;
   changeUnit(caseId, unit.id, (open) => {
     open.from = { name: base.name, lat: base.lat, lon: base.lon };
     if (way && way.path.length > 1) open.path = thin(way.path);
@@ -156,6 +198,33 @@ export function callOff(caseId: Id, unitId?: Id): void {
   }
 }
 
+/** Everybody stops where they are, because the caller may have meant their real life. */
+export function hold(caseId: Id): void {
+  for (const unit of caseOf(caseId)?.units ?? []) {
+    if (unit.status !== 'on_the_way') continue;
+    cancelTask(arriveKey(unit.id));
+    cancelTask(nearKey(unit.id));
+    changeUnit(caseId, unit.id, (open) => {
+      open.status = 'called_off';
+      open.held = true;
+    });
+  }
+}
+
+/** It was for the game: nobody has to be sent again. */
+export function goOn(caseId: Id): void {
+  for (const unit of caseOf(caseId)?.units ?? []) {
+    if (!unit.held) continue;
+    changeUnit(caseId, unit.id, (open) => {
+      delete open.held;
+      open.status = 'on_the_way';
+      open.arrivesAt = Math.max(open.arrivesAt, clock.now() + 50 * SECOND);
+    });
+    const now = caseOf(caseId)?.units.find(({ id }) => id === unit.id);
+    if (now) plan(caseId, now);
+  }
+}
+
 /** Those one could see on a map: whoever is only on a list for later is not on the road yet. */
 export const onTheRoad = (): EmergencyUnit[] => {
   const now = clock.now();
@@ -179,39 +248,52 @@ const PREPARE = `You prepare what emergency crews find when they arrive somewher
 
 WHAT IS THERE
 - <known> is what the world knows for sure. It wins over everything the caller said. If the caller said the server room burns and it is 24 °C there with everything running, nothing burns.
-- What nobody can know from <known> is decided by <chance>, from 1 to 100, and by common sense, never by what the caller wishes: 1 to 25 there was never anything, or something quite harmless; 26 to 60 something smaller or different than told, with traces that can be looked at; 61 to 90 about what the caller said, though it is over, or somebody has gone; 91 to 100 still going on when they arrive. A caller who sounded false: count 40 less.
+- The caller lives in this world and tells their own life. Whoever they said is there with them, or was hurt, exists, has that name and is there, or has a plain reason to be somewhere else by now. What they said they saw, heard, felt or did themself happened that way (call them the caller, never he or she): whoever was hit by a stranger did not trip, and a man who stood in the yard was a man. Never explain it away. The caller is the player. Never give them a partner, a child, a visitor or another victim they did not speak of: if they said nothing about it, they are there alone, and what threatened them came from outside.
+- What you decide is the rest: who it was, why, what is missing, how bad it is, what can still be seen. By <chance>, from 1 to 100, and by common sense, never by what the caller wishes. 1 to 25: if they only heard, smelled or suspected something, it had a harmless reason that anybody could have taken for the real thing; if they were there, it was over fast and did little harm. 26 to 60: less than they feared, with traces that can be looked at. 61 to 90: about as bad as they said, though it is over, or whoever did it has gone. 91 to 100: still going on when the crew arrives.
+- <about> is a word drawn by lot: when something is still open, the reason behind it has to do with it in some way, however loosely. It bends to what the caller said, never the other way round. Nothing that happens there is like anything in <earlier>.
+- Only when <call> says that the control room took it for a prank, nothing of it has to be true: then found is invented.
 - Make it concrete enough to look at: what stands where, what is missing, what a neighbour saw, what the lock looks like. Small and believable. Nobody dies because of chance alone, no gore, nobody is tortured, no children hurt.
-- found: as_told, partly, nothing (an honest mistake or gone without a trace), invented (the caller must have known it was not true).
+- found: as_told, partly, nothing (an honest mistake, or gone without a trace), invented (made up, only after a prank).
 
 WHO COMES
 - For every unit in <units> two people (three for a fire engine) with the names, ranks and temper this place would have, tired, curt, kind, ambitious, bored: two different ones each time. All of them invented. Badge or service number as that force writes it.
-- sign: what one hears or sees in the moment they get there, before a word, one short sentence, for somebody inside behind a shut door if it is a home, else in the open. says: the first words of the first of them, as that force says them. A quiet matter is a normal knock and not a shout. Nobody knows whether the caller is a man or a woman: no sir, no madam.
+- sign: what the player hears or sees in the moment they get there, before a word, one short sentence. In a home the player is inside behind the shut door: a knock, the bell, an engine, steps outside, blue light on the wall. Never what the crew hears or sees. Else the player stands in the open. says: the first words of the first of them, as that force says them. A quiet matter is a normal knock and not a shout. Nobody knows whether the caller is a man or a woman: no sir, no madam.
 - agenda: what this one wants out of the visit and would not say.
-- suggestions: three things the player could say or do in that first moment, in the player's own words, at most eight words, one of them uncomfortable.`;
+- suggestions come first, before you have thought about what is there: three things the player could say or do in the moment they arrive, in the player's own words, at most eight words, one of them uncomfortable for the crew. The player knows what they said in <call> and nothing else. They believe it, and never take it back, call it a mistake or name another reason for it. No detail that is not in <call>: no door, room, object or name they did not mention. It is the caller speaking to the crew, never the crew's question.`;
 
-const Prepared = z.object({
-  truth: z.string().describe('what is really there, two to four plain sentences, for the crew to discover'),
-  found: z.enum(['as_told', 'partly', 'nothing', 'invented']),
-  units: z.array(
-    z.object({
-      unit: z.number().describe('its number in <units>'),
-      sign: z.string(),
-      says: z.string().describe('their first words, never with sir, madam or miss in them'),
-      people: z.array(
-        z.object({
-          name: z.string().describe('first and last name'),
-          rank: z.string().describe('short: "Constable", "Paramedic"'),
-          badge: z.string(),
-          presents: z.enum(['feminine', 'masculine']),
-          age: z.enum(['young', 'middle', 'older']),
-          temper: z.string().describe('how they are and how they talk, under 15 words'),
-          agenda: z.string()
-        })
-      )
-    })
-  ),
-  suggestions: z.array(z.string())
-});
+const preparedSchema = (prank: boolean) =>
+  z.object({
+    suggestions: z
+      .array(z.string())
+      .describe(
+        'three lines the player could say to the crew that has just arrived, spoken by the player, at most eight words each, in the manner of "He ran off that way." or "What took you so long?"; no advice, no instructions'
+      ),
+    truth: z.string().describe('what is really there, two to four plain sentences, for the crew to discover'),
+    // Nobody is taken for a liar by the roll of a dice.
+    found: z.enum(['as_told', 'partly', 'nothing', ...(prank ? (['invented'] as const) : [])]),
+    units: z.array(
+      z.object({
+        unit: z.number().describe('its number in <units>'),
+        sign: z
+          .string()
+          .describe(
+            'what the player hears or sees, a sentence in the manner of "Three hard knocks, then nothing."'
+          ),
+        says: z.string().describe('their first words, never with sir, madam or miss in them'),
+        people: z.array(
+          z.object({
+            name: z.string().describe('first and last name'),
+            rank: z.string().describe('short: "Constable", "Paramedic"'),
+            badge: z.string(),
+            presents: z.enum(['feminine', 'masculine']),
+            age: z.enum(['young', 'middle', 'older']),
+            temper: z.string().describe('how they are and how they talk, under 15 words'),
+            agenda: z.string()
+          })
+        )
+      })
+    )
+  });
 
 const calls = (one: Case): string =>
   one.lines
@@ -221,6 +303,63 @@ const calls = (one: Case): string =>
         `${from === 'player' ? 'Caller' : from === 'actor' ? 'Control room' : '(line)'}: ${quoted(text)}`
     )
     .join('\n');
+
+const EVERYDAY = new Set([
+  'there',
+  'their',
+  'about',
+  'where',
+  'which',
+  'after',
+  'before',
+  'still',
+  'think',
+  'because'
+]);
+
+/**
+ * Whoever invents what is there also writes the player's three lines, and lets slip what the player cannot know yet.
+ * A line may use no telling word that is in the truth and was never spoken on the phone.
+ */
+export function givesAway(line: string, truth: string, spoken: string): boolean {
+  const [there, said] = [truth.toLowerCase(), spoken.toLowerCase()];
+  const words = line.toLowerCase().match(/\p{L}{5,}/gu) ?? [];
+  return words.some((word) => !EVERYDAY.has(word) && there.includes(word) && !said.includes(word));
+}
+
+/** Left alone, Haiku finds the same reason behind every broken window. */
+const REASONS = [
+  'money owed',
+  'a former tenant',
+  'drink',
+  'the weather',
+  'a lost key',
+  'jealousy',
+  'a delivery',
+  'an animal',
+  'a dare',
+  'old wiring',
+  'a family quarrel',
+  'a wrong address',
+  'work next door',
+  'a stolen car',
+  'hunger',
+  'a phone',
+  'tools',
+  'a party',
+  'illness',
+  'somebody known to the police',
+  'a ladder',
+  'the neighbours',
+  'a bicycle',
+  'homesickness',
+  'a bet',
+  'copper pipes',
+  'medicine',
+  'somebody asleep',
+  'a jacket left behind',
+  'a grudge'
+];
 
 const working = new Map<Id, Promise<void>>();
 
@@ -238,23 +377,31 @@ async function doPrepare(caseId: Id): Promise<void> {
   const bare = one?.units.filter(({ crew, status }) => !crew.length && status === 'on_the_way') ?? [];
   if (!one || !bare.length) return;
   const customs = customsOf(one.country);
-  const chance = clamp(chaos.int(1, 100) - (one.belief === 'prank' ? 40 : 0), 1, 100);
+  const chance = one.belief === 'prank' ? chaos.int(1, 30) : chaos.int(1, 100);
   const known = truthAbout(one);
   const answer = await brain.json({
     task: 'emergency.prepare',
     lane: 'react',
     system: PREPARE,
-    schema: Prepared,
+    schema: preparedSchema(one.belief === 'prank'),
     maxTokens: 1800,
     prompt: [
       worldBrief({ news: 0 }),
       `<place>\n${[one.place.name, one.place.address, one.place.city, one.place.country].filter(Boolean).join(', ')}${one.where ? `. The caller said: ${oneLine(one.where)}` : ''}\n</place>`,
       `<reported>\n${oneLine(one.what || 'Nothing was said.')}\n</reported>`,
-      `<call>\n${calls(one) || '(nobody spoke)'}\n</call>`,
+      `<call>\n${calls(one) || '(nobody spoke)'}${one.belief === 'prank' ? '\n(The control room took it for a prank.)' : ''}\n</call>`,
       `<known>\n${known}\n</known>`,
       one.truth
         ? `<settled>\nAlready found out there, keep it: ${one.truth}\n</settled>`
-        : `<chance>${chance}</chance>`,
+        : `<chance>${chance}</chance>\n<about>${chaos.pick(REASONS)}</about>\n<earlier>\n${
+            emergency
+              .get()
+              .cases.flatMap(({ id, truth }) =>
+                truth && id !== caseId ? `- ${oneLine(truth.slice(0, 200))}` : []
+              )
+              .slice(0, 4)
+              .join('\n') || '(nothing yet)'
+          }\n</earlier>`,
       `<units>\n${bare
         .map(
           ({ force, name, priority, why }, i) =>
@@ -268,9 +415,11 @@ async function doPrepare(caseId: Id): Promise<void> {
       open.truth = answer.truth.trim().slice(0, 900);
       open.found = answer.found;
     }
-    open.suggestions = answer.suggestions
-      .map((text) => text.trim().slice(0, 90))
-      .filter(Boolean)
+    // Whoever comes later knows from the radio what was found. The player does not.
+    open.suggestions ??= answer.suggestions
+      .map((text) => text.trim())
+      .filter((text) => text && text.length < 70)
+      .filter((text) => !givesAway(text, open.truth ?? '', `${one.what} ${calls(one)}`))
       .slice(0, 3);
   });
   bare.forEach((unit, i) => {
@@ -284,7 +433,7 @@ async function doPrepare(caseId: Id): Promise<void> {
   });
 }
 
-type Drawn = z.infer<typeof Prepared>['units'][number]['people'][number];
+type Drawn = z.infer<ReturnType<typeof preparedSchema>>['units'][number]['people'][number];
 
 /** A person of that force who stays in the world: they can be written to, and remember this. */
 function enlist(one: Case, unit: Unit, who: Drawn | undefined, index: number): Responder {
@@ -337,9 +486,26 @@ const ROLE: Record<Force, string> = {
   ambulance: 'the paramedic'
 };
 
+/** Who else is there because of this, so that nobody waits for somebody who stands next to them. */
+const others = (one: Case, unit: Unit): string | false => {
+  const also = one.units.filter(
+    ({ id, status }) => id !== unit.id && (status === 'there' || status === 'on_the_way')
+  );
+  return (
+    also.length > 0 &&
+    `Sent to the same place: ${also
+      .map(({ name, crew, status, arrivesAt }) =>
+        status === 'there'
+          ? `${name}, here already${crew.length ? ` (${crew.map(({ rank, name: who }) => `${rank} ${who}`).join(', ')})` : ''}`
+          : `${name}, about ${Math.max(1, Math.round((arrivesAt - clock.now()) / MINUTE))} minutes away`
+      )
+      .join('; ')}. Everybody does the part of their own service and leaves the rest to the others.`
+  );
+};
+
 export const situationOf = (one: Case, unit: Unit): string =>
   [
-    `${unit.name} of ${filled(customsOf(one.country).forces[unit.force].name, one.place)}, ${unit.crew.map(({ rank, name, badge }) => `${rank} ${name} (${badge})`).join(' and ')}. They were sent because of an emergency call from ${playerName()}'s phone. Told by the control room: ${unit.why}`,
+    `${unit.name} of ${filled(customsOf(one.country).forces[unit.force].name, one.place)}, ${unit.crew.map(({ rank, name, badge }) => `${rank} ${name} (service number ${badge})`).join(' and ')}. Whoever is asked gives name and number exactly like that. They were sent because of an emergency call from ${playerName()}'s phone. Told by the control room: ${unit.why}`,
     one.what && `Reported on the phone: ${one.what}`,
     one.lines.length > 0 &&
       `The end of that call: ${one.lines
@@ -347,15 +513,22 @@ export const situationOf = (one: Case, unit: Unit): string =>
         .map(({ from, text }) => `${from === 'player' ? 'caller' : 'control room'}: "${text}"`)
         .join(' ')}`,
     `What is really there, which they do not know until they look, ask or are shown: ${one.truth}`,
-    one.found === 'invented' &&
-      'There is nothing and there never was. They notice that things do not fit and ask until it is clear. Making them come for nothing on purpose is an offence, and they treat it as one.',
-    `Misuse here: ${customsOf(one.country).misuse}`,
+    ...(one.found === 'invented' || one.belief === 'prank'
+      ? [
+          one.found === 'invented' &&
+            'There is nothing and there never was. They notice that things do not fit and ask until it is clear. Making them come for nothing on purpose is an offence, and they treat it as one.',
+          `Misuse here: ${customsOf(one.country).misuse}`
+        ]
+      : [
+          'The caller rang in good faith. If it turns out harmless or different, the crew says so, explains what it was and is glad it is not worse: no reproach, no warning, no fine, no arrest for having called.'
+        ]),
+    others(one, unit),
     one.log.length > 2 &&
       `So far: ${one.log
         .slice(-4)
         .map(({ text }) => text)
         .join(' ')}`,
-    'They do their job in the order that job has: make sure nobody is in danger, look, ask one question at a time and write it down, then decide. They ask for a name and an ID, look around where they may, and tell people to stand back. They enter or search a home only when they are let in, when somebody inside is in danger, or with a warrant. They are busy, have seen this before, and do not flatter. They can be wrong, impatient or kind. They do not hurt anybody for show, and they never make up findings that contradict what is really there.',
+    'They do their job in the order that job has: make sure nobody is in danger, look, ask one question at a time and write it down, then decide. They ask for a name and an ID, look around where they may, and tell people to stand back. They enter or search a home only when they are let in, when somebody inside is in danger, or with a warrant. They do not ask for the same thing a third time: when somebody will not open and has said twice that all is well, they decide, and the scene ends. Either they see or hear a real sign that somebody is in danger and go in, or they note the refusal, leave a card and go. They do not know whether the caller is a man or a woman: they use the name, never sir or madam, Mr or Ms. They are busy, have seen this before, and do not flatter. They can be wrong, impatient or kind. They do not hurt anybody for show, and they never make up findings that contradict what is really there.',
     unit.force === 'ambulance' &&
       Object.values(emergency.get().card).some(Boolean) &&
       `The emergency information on ${playerName()}'s phone, which they can read: ${Object.entries(
@@ -372,6 +545,32 @@ export const situationOf = (one: Case, unit: Unit): string =>
   ]
     .filter(Boolean)
     .join('\n');
+
+/** Cars that have stopped at the player's door while Claude still works out who gets out. */
+const pullingUp = new Map<Id, { name: string; at: Case['place'] }>();
+
+/** The moment they are there is the moment the player is needed, however long the answer takes. */
+async function pullUp(caseId: Id, unitId: Id, waited: Ms): Promise<void | { retryIn: Ms }> {
+  const one = caseOf(caseId);
+  const unit = one?.units.find(({ id }) => id === unitId);
+  if (one && unit?.status === 'on_the_way') pullingUp.set(unitId, { name: unit.name, at: one.place });
+  followSpeed();
+  try {
+    return await arrive(caseId, unitId, waited);
+  } finally {
+    pullingUp.delete(unitId);
+    followSpeed();
+  }
+}
+
+function atTheDoor(): { why: string } | null {
+  if (!pullingUp.size) return null;
+  const here = tryService('outside')?.whereabouts();
+  for (const { name, at } of pullingUp.values())
+    if (here && !here.travellingTo && metresBetween(here.place, at) < 400)
+      return { why: `${name} stops where you are` };
+  return null;
+}
 
 async function arrive(caseId: Id, unitId: Id, waited: Ms): Promise<void | { retryIn: Ms }> {
   const before = caseOf(caseId);
@@ -463,6 +662,14 @@ export function startUnits(): Unsubscribe[] {
   return [
     onTask('emergency.prepare', async ({ caseId }) => {
       if (!brainAvailable('react')) return;
+      // The caller may still say what matters most. They are only asked for at the last moment.
+      const first = Math.min(
+        ...(caseOf(caseId)?.units ?? []).flatMap(({ status, arrivesAt }) =>
+          status === 'on_the_way' ? arrivesAt : []
+        )
+      );
+      const left = first - clock.now() - 25 * SECOND;
+      if (stillTalking(caseId) && left > 5 * SECOND) return { retryIn: Math.min(left, 15 * SECOND) };
       try {
         await prepare(caseId);
       } catch (error) {
@@ -470,7 +677,8 @@ export function startUnits(): Unsubscribe[] {
         if (!(error instanceof BrainError)) throw error;
       }
     }),
-    onTask('emergency.arrive', ({ caseId, unitId }, task) => arrive(caseId, unitId, waitedFor(task))),
+    onTask('emergency.arrive', ({ caseId, unitId }, task) => pullUp(caseId, unitId, waitedFor(task))),
+    holdTime('emergency', atTheDoor),
     onTask('emergency.near', ({ caseId, unitId }, task) => {
       const one = caseOf(caseId);
       const unit = one?.units.find(({ id }) => id === unitId);

@@ -2,7 +2,18 @@ import { vfs } from '@/kernel/vfs';
 import { tryService } from '@/kernel/services';
 import { toBase64 } from '../bytes';
 import { registerPythonHost } from '../hosts';
-import { commitOf, commitsOf, infoOf, isLfs, pathsOf, refsOf, blobOf, routeOf, treeOf } from './hub-api';
+import {
+  commitOf,
+  commitsOf,
+  infoOf,
+  isLfs,
+  pathsOf,
+  refsOf,
+  revisionOf,
+  blobOf,
+  routeOf,
+  treeOf
+} from './hub-api';
 import type { HubRepo, HubService, RepoType } from '@/contracts/hub';
 import type { Unsubscribe } from '@/contracts/common';
 import type { SimRequest, SimResponse } from '@/contracts/web';
@@ -142,7 +153,7 @@ async function answer(
       : problem(403, 'This page of the Hub cannot be changed from here.');
 
   const { id, type } = route;
-  const repo = await find(hub, id, type);
+  let repo = await find(hub, id, type);
   if (!repo) {
     // Not in this world. The real Hub may know it, unless the name belongs to an account of this world.
     const me = service?.whoami();
@@ -188,6 +199,15 @@ async function answer(
       'GatedRepo'
     );
 
+  const revision = revisionOf(url);
+  let texts: Record<string, string> = {};
+  if (!/^(main|refs\/heads\/main|HEAD)$/.test(revision) && revision !== commitOf(repo)) {
+    const then = await hub?.at?.(id, type, revision);
+    if (!then) return problem(404, `Invalid rev id: ${revision}`, 'RevisionNotFound');
+    ({ texts } = then);
+    repo = { ...repo, files: then.files, updatedAt: then.at };
+  }
+
   switch (route.kind) {
     case 'info':
       return json(200, infoOf(repo));
@@ -226,7 +246,14 @@ async function answer(
       };
       if (method === 'HEAD')
         return { status: 200, headers: { ...about, 'content-length': String(file.size) } };
-      return { status: 200, headers: about, body: toBase64(await vfs.read(repo.volume, file.path)) };
+      const text = texts[file.path];
+      return {
+        status: 200,
+        headers: about,
+        body: toBase64(
+          text === undefined ? await vfs.read(repo.volume, file.path) : new TextEncoder().encode(text)
+        )
+      };
     }
     default:
       return problem(400, 'This request cannot be answered for repositories of this world.');

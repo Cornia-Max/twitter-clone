@@ -26,7 +26,7 @@ export function megabytes(bytes: number): string {
 }
 
 export function modeString(mode: number, type: string): string {
-  const kind = { dir: 'd', link: 'l', char: 'c', block: 'b', file: '-' }[type] ?? '-';
+  const kind = { dir: 'd', link: 'l', char: 'c', block: 'b', fifo: 'p', file: '-' }[type] ?? '-';
   let out = kind;
   for (let shift = 6; shift >= 0; shift -= 3) {
     const bits = (mode >> shift) & 7;

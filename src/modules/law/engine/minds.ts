@@ -175,6 +175,8 @@ export interface Decision {
   costsCents: Cents;
   orders: { text: string; days: number; ref?: string }[];
   reasons: string;
+  /** Criminal courts: the finding and the sentence in one line. */
+  sentence?: string;
 }
 
 export async function judge(

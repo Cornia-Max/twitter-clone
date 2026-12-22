@@ -106,7 +106,7 @@ export function PostContent({
           <LinkCard card={card} />
         </div>
       )}
-      {payable && <PayCards text={body} authorId={writer} look='x' className='mt-3' />}
+      {payable && <PayCards text={body} authorId={writer} at={post.createdAt} look='x' className='mt-3' />}
       {post.quoteId && (
         <div className='mt-3'>
           <QuoteCard id={post.quoteId} />

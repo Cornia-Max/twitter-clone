@@ -12,9 +12,11 @@ import { mail, sendEmail } from '@/world/comms';
 import { holdingOf, holdings } from '@/world/holdings';
 import { journal, record } from '@/world/journal';
 import { money, openAccount } from '@/world/money';
+import { partners, saveTalk } from '@/world/partners';
 import { persona } from '@/world/personas';
 import { player } from '@/world/player';
 import { powersOf } from '@/world/powers';
+import { settings } from '@/world/settings';
 import { saveSiteChange, sites } from '@/world/sites';
 import { contractAbility } from './ability';
 import { canClaim, demand, demandLetter, sue, terminateForBreach } from './claims';
@@ -101,6 +103,7 @@ const signed = (obligations: Duties, more: Partial<Parameters<typeof offerAgreem
 beforeEach(async () => {
   for (const slice of [
     agreements,
+    partners,
     money,
     mail,
     accountsState,
@@ -213,6 +216,25 @@ describe('from an understanding to a contract', () => {
       text: 'Logo on the home page for 90 days'
     });
 
+  it('takes the first contract back when a corrected one comes in the same talks', async () => {
+    mind['deals.draft'] = () => draft();
+    saveTalk({
+      actorId: lab.id,
+      companyId: 'co1',
+      openedAt: clock.now(),
+      by: 'player',
+      idea: 'A logo',
+      channel: 'email',
+      said: []
+    });
+    for (let i = 0; i < 2; i++) {
+      await order();
+      await away(2 * DAY);
+    }
+    const statuses = Object.values(agreements.get().items).map(({ status }) => status);
+    expect(statuses.sort()).toEqual(['offered', 'withdrawn']);
+  });
+
   it('has it drafted, then sends it through DocuSign', async () => {
     mind['deals.draft'] = () => draft();
     await order();
@@ -242,6 +264,18 @@ describe('from an understanding to a contract', () => {
     await away(2 * DAY);
     expect(Object.keys(agreements.get().items)).toHaveLength(0);
     expect(mail.get().items[0]).toMatchObject({ text: 'What would you pay?', actorId: lab.id });
+  });
+
+  it('never sends the note without the paper', async () => {
+    const drafts = [
+      draft({ agreed: false, message: 'Here it is for signature.', text: 'Whole contract. '.repeat(60) }),
+      draft()
+    ];
+    mind['deals.draft'] = () => drafts.shift()!;
+    await order();
+    await away(2 * DAY);
+    expect(Object.keys(agreements.get().items)).toHaveLength(1);
+    expect(mail.get().items.some(({ text }) => text === 'Here it is for signature.')).toBe(false);
   });
 
   it('lets the lawyer try again when something was impossible, and drops what stays impossible', async () => {
@@ -369,6 +403,69 @@ describe('the other side does its part', () => {
     expect(money.get().accounts[cloud.id].balanceCents).toBe(50_000);
   });
 
+  it('keeps GPUs in the cloud, opens the account for credits, and takes back both after a breach', async () => {
+    const hold = vi.fn(() => ({ endsAt: clock.now() + 30 * DAY }));
+    const release = vi.fn(() => []);
+    const takeCredits = vi.fn(() => 30_000);
+    const openCredits = vi.fn(() => {
+      openAccount({ kind: 'prepaid', institution: 'runpod', name: 'Credits', balanceCents: 0 });
+    });
+    provide('cloud', { hold, release, takeCredits, openCredits } as never);
+    // Nothing has been paid there yet, but there is a login: that is enough for credits to arrive.
+    await createAccount({ service: 'runpod', displayName: 'Alex', email: 'alex@gmail.com' });
+    const { id } = signed(
+      [
+        {
+          by: 'counterparty',
+          text: '1,024 GPUs',
+          dueInMs: DAY,
+          check: { kind: 'compute', provider: 'runpod', skuId: 'x', gpuCount: 1024, hourlyCents: 0, days: 30 }
+        },
+        {
+          by: 'counterparty',
+          text: 'Credits',
+          dueInMs: DAY,
+          check: { kind: 'credits', provider: 'runpod', amountCents: 50_000 }
+        },
+        {
+          by: 'player',
+          text: 'Post',
+          dueInMs: 5 * DAY,
+          check: { kind: 'x_post', mentions: ['DeepSeek'] }
+        }
+      ],
+      { cureMs: DAY }
+    );
+    await live(3 * DAY);
+    expect(hold).toHaveBeenCalledWith(expect.objectContaining({ gpuCount: 1024, agreementId: id }));
+    expect(openCredits).toHaveBeenCalled();
+    expect(deals.get().grants[0]).toMatchObject({ agreementId: id, redeemedAt: expect.any(Number) });
+    await live(5 * DAY);
+    expect(getAgreement(id)).toMatchObject({ status: 'breached', brokenBy: 'player' });
+    expect(release).toHaveBeenCalledWith(id);
+    expect(takeCredits).toHaveBeenCalledWith('runpod', 50_000, expect.any(String));
+    expect(mail.get().items.some(({ subject }) => subject.startsWith('Taken back'))).toBe(true);
+    provide('cloud', undefined as never);
+  });
+
+  it('says why something is not there, and still owes it', async () => {
+    mind['deals.admit'] = ({ prompt }) => ({ mail: `It did not work: ${/reason: (.*)/.exec(prompt)?.[1]}` });
+    provide('sites', { change: async () => null } as never);
+    const { id } = signed([
+      {
+        by: 'counterparty',
+        text: 'Show the logo',
+        dueInMs: 4 * DAY,
+        check: { kind: 'website', host: 'deepseek.com', what: 'the logo' }
+      }
+    ]);
+    await live(12 * DAY);
+    expect(mail.get().items.some(({ text }) => /did not work: our web team/.test(text))).toBe(true);
+    expect(callsOf('deals.admit').length).toBeLessThanOrEqual(2);
+    expect(getAgreement(id)?.obligations[0].status).toBe('missed');
+    provide('sites', undefined as never);
+  });
+
   it('puts the clause on its website and takes it down when the contract ends', async () => {
     mind['deals.perform'] = () => ({ does: 'on_time', daysLate: 0, why: 'fine', mail: null, instead: null });
     const change = vi.fn(async (input: { host: string; byId: string; agreementId?: string }) =>
@@ -403,6 +500,23 @@ describe('the other side does its part', () => {
     await live(16 * DAY, DAY);
     expect(getAgreement(id)?.status).toBe('completed');
     expect(sites.get().changes[0].endedAt).toBeDefined();
+  });
+
+  it('does not use up its whole time when the player wants no waiting', async () => {
+    settings.set((d) => Object.assign(d, { hurry: true, replyAfter: 0 }));
+    mind['deals.post'] = () => ({ post: 'Good people over there.' });
+    mind['deals.perform'] = () => ({ does: 'on_time', daysLate: 0, why: 'fine', mail: null, instead: null });
+    const { id } = signed([
+      {
+        by: 'counterparty',
+        text: 'Post',
+        dueInMs: 14 * DAY,
+        check: { kind: 'x_post', mentions: ['@northlight'] }
+      }
+    ]);
+    await live(2 * HOUR, 20 * MINUTE);
+    settings.reset();
+    expect(getAgreement(id)?.obligations[0].status).toBe('met');
   });
 
   it('can be late for a reason, or let the player down, who then has a claim', async () => {
@@ -539,6 +653,20 @@ describe("the player's part", () => {
     await live(1.2 * DAY, HOUR);
     expect(callsOf('deals.review')[0].prompt).toContain('Numbers inside.');
     expect(getAgreement(id)?.status).toBe('completed');
+  });
+
+  it('gets no notice of default while they are still reading what was sent', async () => {
+    mind['deals.review'] = () => ({ verdict: 'accepted', mail: null });
+    const { id } = signed([
+      { by: 'player', text: 'Send a report', dueInMs: 2 * DAY, check: { kind: 'report' } }
+    ]);
+    await live(DAY);
+    sendEmail({ to: [{ name: '', email: 'bd@deepseek.com' }], subject: 'Report', text: 'Numbers inside.' });
+    // Two days are skipped in one go: the deadline and the look at it come due at the same moment.
+    await away(2 * DAY);
+    await away(2 * MINUTE);
+    expect(getAgreement(id)?.status).toBe('completed');
+    expect(mail.get().items.some(({ subject }) => subject.startsWith('Notice of default'))).toBe(false);
   });
 
   it('includes promises not to do something', async () => {

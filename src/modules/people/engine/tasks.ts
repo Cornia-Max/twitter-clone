@@ -43,7 +43,7 @@ export const workOf = (employeeId: Id): WorkItem[] =>
 
 const isOpen = (w: WorkItem): boolean => w.status === 'doing' || w.status === 'blocked';
 const running = (employeeId: Id): WorkItem | undefined =>
-  workOf(employeeId).find((w) => w.status === 'doing' && w.startedAt);
+  workOf(employeeId).find((w) => w.status === 'doing' && w.startedAt && w.startedAt <= clock.now());
 
 const skillFor = (e: Employee, title: string, detail: string, wanted?: string): string => {
   if (wanted && SKILLS.includes(wanted)) return wanted;
@@ -167,17 +167,13 @@ async function plan(item: WorkItem, at: Ms): Promise<void> {
       });
     return next(e.id, at);
   }
-  // It is not made up afterwards, it really happens. The work item follows the job (`hands.ts`).
-  if (computer && hasHands(actor) && !jobNow(actor.id) && !running(e.id)) {
-    const job = startJob({ actorId: actor.id, goal: `${item.title}\n${item.detail}`, at });
+  // It is not made up afterwards, it really happens.
+  if (computer && hasHands(actor)) {
     edit(item.id, (w) => {
-      w.jobId = job.id;
-      w.startedAt = at;
+      w.byHand = true;
       w.hours = 1;
-      w.dueAt = afterHours(at, 1);
     });
-    editEmployee(e.id, (d) => void (d.currentTask = item.title));
-    return;
+    return next(e.id, at);
   }
   // Unhappy or weak people need longer for the same thing.
   const real = clamp(hours, 0.4, 80) / efficiency(e.morale, skillIn(e, item.skill));
@@ -188,17 +184,34 @@ async function plan(item: WorkItem, at: Ms): Promise<void> {
   next(e.id, at);
 }
 
+/** They sit down to it. The work item follows the job (`hands.ts`), so it has to know the job before that begins. */
+function sitDownTo(e: Employee, item: WorkItem, at: Ms): void {
+  const id = newId('job');
+  edit(item.id, (w) => {
+    w.jobId = id;
+    w.startedAt = at;
+    w.dueAt = afterHours(at, 1);
+  });
+  editEmployee(e.id, (d) => void (d.currentTask = item.title));
+  startJob({ id, actorId: e.actorId, goal: `${item.title}\n${item.detail}`, at });
+}
+
 /** One thing at a time, in the order it came in. */
 export function next(employeeId: Id, at: Ms): void {
   if (running(employeeId)) return;
   const e = employeeById(employeeId);
-  const queue = workOf(employeeId).filter((w) => w.status === 'doing' && !w.startedAt);
+  const queue = workOf(employeeId).filter((w) => w.status === 'doing' && !w.startedAt && !w.jobId);
   // Still being read. It comes first all the same, and starts as soon as that is done.
   const [first] = queue;
   if (first && !first.hours && at < lookAt(first, first.createdAt) + HOUR && isEmployed(e)) return;
   const waiting = queue.find((w) => w.hours);
   if (!isEmployed(e) || !waiting) {
     if (isEmployed(e) && e.currentTask) editEmployee(employeeId, (d) => void delete d.currentTask);
+    return;
+  }
+  if (waiting.byHand) {
+    // Busy with something of their own: `hands.ts` comes back here when that is over. Waiting for an answer is not busy.
+    if (jobNow(e.actorId)?.status !== 'working') sitDownTo(e, waiting, at);
     return;
   }
   const dueAt = Math.max(afterHours(at, waiting.hours!), at + 4 * MINUTE);
@@ -219,14 +232,14 @@ export function progressOf(w: WorkItem, now: Ms): number {
 
 /* ------------------------------------------------------- done ---------------------------------------------------- */
 
-/** The complete message of somebody at work, by mail, unless there is no mailbox yet. */
-export function mailAbout(e: Employee, w: WorkItem, at: Ms): void {
+/** The complete message of somebody at work, by mail, unless there is no mailbox yet. `empty`: nothing came of it. */
+export function mailAbout(e: Employee, w: WorkItem, at: Ms, empty = false): void {
   const actor = getActor(e.actorId);
   if (!actor || !playerEmail()) return;
   deliverEmail({
     from: { name: actor.name, email: actor.handles.email ?? '' },
     actorId: actor.id,
-    subject: `${w.status === 'done' ? 'Done' : w.status === 'blocked' ? 'Question' : 'About'}: ${w.title}`,
+    subject: `${w.status === 'done' && !empty ? 'Done' : w.status === 'blocked' ? 'Question' : 'About'}: ${w.title}`,
     text: `${w.result ?? ''}\n\n${actor.name.split(' ')[0]}`,
     attachments: w.files?.map(({ name, url }) => ({
       id: newId('att'),

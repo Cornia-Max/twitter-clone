@@ -1,4 +1,5 @@
 import { labelOf } from './dom';
+import { rgbOf } from './pixels';
 import { selectorOf, selectorWithin } from './selectors';
 import type { PageView } from './dom';
 import type { Outline } from './outline';
@@ -32,6 +33,8 @@ export interface PictureJob {
   kind: 'logo' | 'icon' | 'cover';
   target: Element;
   neighbours: Element[];
+  /** Where it stands looks different from the page as a whole. */
+  look?: SiteLook;
   put: (url: string, size: [number, number], alt: string) => void;
 }
 
@@ -39,6 +42,8 @@ export interface Plan {
   edits: PageEdit[];
   jobs: PictureJob[];
   problems: string[];
+  /** Supplied pictures by their id, with the address that ended up in the page. Filled in when they are made. */
+  shown: { image: string; url: string }[];
   /** Copies by their number among the edits, with the element each was made from. */
   copies: { n: number; from: Element }[];
 }
@@ -87,9 +92,11 @@ export const roomFor = (old: string, kind: string): number =>
       ? Math.max(old.length * 1.4, old.length + 18)
       : Math.max(old.length * 1.5, old.length + 8, 14);
 
+const bare = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
 export function planOf(draft: Draft, context: PlanContext): Plan {
   const { view, untouched, outline, look } = context;
-  const plan: Plan = { edits: [], jobs: [], problems: [], copies: [] };
+  const plan: Plan = { edits: [], jobs: [], problems: [], shown: [], copies: [] };
   const complain = (text: string): void => void plan.problems.push(text);
 
   const place = (element: Element): Pick<PageEdit, 'selector' | 'was'> | null => {
@@ -162,7 +169,10 @@ export function planOf(draft: Draft, context: PlanContext): Plan {
       kind,
       target: kind === 'icon' ? (iconIn(target) ?? target) : target,
       neighbours: [target, ...neighbours],
-      put: (value, size, alt) => put({ op: 'image', value, size, alt, fit })
+      put: (value, size, alt) => {
+        if (image) plan.shown.push({ image, url: value });
+        put({ op: 'image', value, size, alt, fit });
+      }
     });
   };
 
@@ -182,8 +192,21 @@ export function planOf(draft: Draft, context: PlanContext): Plan {
       return;
     }
     // First, because a new picture takes the place of the element the link is found from.
-    if (part.link?.trim() && anchorsAt(element, within).length)
-      out.push({ ...where, op: 'link', value: address(part.link) });
+    const anchors = anchorsAt(element, within);
+    if (part.link?.trim() && anchors.length) out.push({ ...where, op: 'link', value: address(part.link) });
+    else if (part.image !== null && !within && anchors.length) {
+      if (
+        rivals(element, outline) >= 2 &&
+        anchors.some((a) => leadsAway(a.getAttribute('href') ?? '', context.url))
+      ) {
+        complain(
+          `${part.ref} is the logo of another organisation, which stays. Copy it to make room for one more in the row, or use partners.`
+        );
+        return;
+      }
+      // Whoever was there before must not get the visitors of the new one.
+      out.push({ ...where, op: 'link', value: address('') });
+    }
     if (part.image !== null || (isImage && part.text?.trim())) {
       const spot: Inner = { ...where, op: 'image', value: '' };
       out.push(spot);
@@ -297,6 +320,16 @@ export function planOf(draft: Draft, context: PlanContext): Plan {
       inside.push(spot);
       picture(leaf.element, null, null, (edit) => Object.assign(spot, edit), unit);
     }
+    // "Visit Acme", written for screen readers only, comes along with a copied logo.
+    if (parts.some(({ image }) => image !== null))
+      for (const hidden of [...unit.querySelectorAll('span, p, figcaption')])
+        if (
+          labelOf(hidden) &&
+          !hidden.children.length &&
+          !outline.leaves(hidden).length &&
+          ![...removed].some((gone) => gone.contains(hidden))
+        )
+          inside.push({ selector: selectorWithin(hidden, unit), op: 'remove', value: '' });
     for (const element of tidy(removed, unit, outline))
       inside.push({ selector: selectorWithin(element, unit), op: 'remove', value: '' });
     // Folded menus come along with a copied entry and would show the original's.
@@ -319,21 +352,45 @@ export function planOf(draft: Draft, context: PlanContext): Plan {
 
   if (draft.partners) {
     const below = known(draft.partners.below);
-    const where = below && place(sectionOf(below));
+    const section = below && sectionOf(below);
+    const foot = section && footerOf(view);
+    // Nobody looks for a partner under the small print: what would land there goes right above it.
+    const last =
+      !!foot &&
+      (section === foot ||
+        foot.contains(section) ||
+        section.contains(foot) ||
+        !!(foot.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const spot = last ? foot : section;
+    const where = spot && place(spot);
     const ids = draft.partners.images.filter((id) => context.imageIds.includes(id));
     if (!ids.length) complain('The partner strip needs at least one of the supplied pictures.');
     else if (where) {
-      const strip: PageEdit = { ...where, op: 'after', value: '' };
-      const text = draft.partners.text.trim();
+      const strip: PageEdit = { ...where, op: last ? 'before' : 'after', value: '' };
+      let text = draft.partners.text.trim();
       const pictures = ids.map((): string => '');
-      const write = (): void => void (strip.value = partnerStrip(text, pictures));
+      // A page may be black all over and still have black text by default, because every part sets its own.
+      const background = view.ground(spot.parentElement);
+      const ink = legible(look.text, background)
+        ? look.text
+        : lightOf(background) < 128
+          ? 'rgb(255, 255, 255)'
+          : 'rgb(17, 17, 17)';
+      const there = { ...look, background, text: ink };
+      const write = (): void => void (strip.value = partnerStrip(text, pictures, ink));
       ids.forEach((image, i) =>
         plan.jobs.push({
           image,
           kind: 'logo',
-          target: sectionOf(below),
+          target: spot,
           neighbours: [],
+          look: there,
           put: (url, [width, height], alt) => {
+            plan.shown.push({ image, url });
+            // The logo says the name already; what the line has to say is why it stands there.
+            const said = bare(text);
+            const name = bare(alt);
+            if (name && said.startsWith(name) && said.length - name.length < 5) text = 'Partner';
             const logo = `<img src="${url}" alt="${escapeText(alt)}" width="${width}" height="${height}" style="display:block;width:${width}px;height:${height}px;max-width:70%;object-fit:contain">`;
             // The brief names one address at most, so with several partners it is not known whose it is.
             const home = ids.length === 1 && context.links.at(-1);
@@ -422,12 +479,58 @@ function sectionOf(element: Element): Element {
   return at;
 }
 
+const SMALL_PRINT = /©|\(c\) ?\d{4}|copyright|all rights reserved/i;
+
+/** The end of the page: its footer, or the box with the small print where it has none. */
+export function footerOf(view: PageView): Element | null {
+  const own = [...view.body.querySelectorAll('footer, [role="contentinfo"]')].filter((one) =>
+    view.visible(one)
+  );
+  if (own.length) return own[own.length - 1];
+  const half = view.seen.height / 2;
+  const print = [...view.body.querySelectorAll('p, div, span, small, li')]
+    .filter((one) => !one.children.length && SMALL_PRINT.test(labelOf(one)))
+    .filter((one) => view.visible(one) && view.box(one).y > half)
+    .at(-1);
+  if (!print) return null;
+  let box: Element = print;
+  // As far up as it is still only the end of the page.
+  for (let up = print.parentElement; up && !/^(body|main)$/.test(up.localName); up = up.parentElement) {
+    if (view.box(up).y < half || labelOf(up).length > 1500) break;
+    box = up;
+  }
+  return box;
+}
+
+/** How many other logos stand in the row of this one. */
+function rivals(element: Element, outline: Outline): number {
+  const unit = unitOf(element, outline);
+  return [...(unit.parentElement?.children ?? [])].filter(
+    (other) => other !== unit && outline.leaves(other).some(({ kind }) => isPicture(kind))
+  ).length;
+}
+
+const leadsAway = (href: string, from: string): boolean => {
+  try {
+    const bare = (url: string): string => new URL(url, from).hostname.replace(/^www\./, '');
+    return bare(href) !== bare(from);
+  } catch {
+    return false;
+  }
+};
+
 export const escapeText = (text: string): string =>
   text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
+const lightOf = (color: string): number => {
+  const [r, g, b] = rgbOf(color) ?? [255, 255, 255];
+  return (r * 299 + g * 587 + b * 114) / 1000;
+};
+const legible = (color: string, on: string): boolean => Math.abs(lightOf(color) - lightOf(on)) >= 90;
+
 /** A line of text over a row of logos, in the type and colour of whatever surrounds it. */
-const partnerStrip = (text: string, pictures: string[]): string =>
-  `<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:14px 28px;width:100%;padding:28px 24px;text-align:center">${
+const partnerStrip = (text: string, pictures: string[], ink: string): string =>
+  `<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:14px 28px;width:100%;padding:28px 24px;color:${ink};text-align:center">${
     text ? `<span style="font-size:14px;line-height:1.5;opacity:0.65">${escapeText(text)}</span>` : ''
   }${pictures.join('')}</div>`;
 

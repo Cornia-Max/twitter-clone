@@ -25,7 +25,7 @@ import { dateTime, spanText, timeOf } from '../engine/localtime';
 import { enterVisit } from '../engine/scene';
 import { currentPlace, homePlace, outside } from '../engine/state';
 import { receipts } from '../engine/trips';
-import { cancel, deadlineOf, leaveBy, readiness, visitOf, visits } from '../engine/visits';
+import { cancel, deadlineOf, isThere, leaveBy, readiness, visitOf, visits } from '../engine/visits';
 import { MODE_ICON } from './directions';
 import { FOCUS, LINE, LINK, Pill, Round, Row, Sheet, SheetTitle, SOFT, SURFACE, provenanceOf } from './kit';
 import type { Id } from '@/contracts/common';
@@ -339,6 +339,54 @@ function Message({
   );
 }
 
+/** Somebody has come to the player. Who it is and what they want is heard at the door, not read here. */
+function CallerSheet({
+  visit,
+  wide,
+  onClose,
+  onHeight
+}: {
+  visit: Appointment;
+  wide: boolean;
+  onClose: () => void;
+  onHeight: (px: number) => void;
+}): React.JSX.Element {
+  const indoors = outside.use((s) => s.indoors);
+  outside.use((s) => s.trip);
+  const atHome = visit.place.kind === 'home' && indoors;
+  const there = isThere(visit.place);
+  const title = atHome ? 'Someone is at the door' : visit.title;
+  const deadline = deadlineOf(visit);
+  return (
+    <Sheet wide={wide} label={title} onClose={onClose} onHeight={onHeight} peek={210}>
+      <SheetTitle title={title} onClose={onClose}>
+        <p className={cn('mt-1 text-[14.5px]', SOFT)}>{visit.arrival?.sign}</p>
+        {deadline !== undefined && (
+          <p className='mt-1 text-[14px]'>They wait until {timeOf(deadline, visit.place.timezone)}.</p>
+        )}
+      </SheetTitle>
+      <div className='px-5 py-4'>
+        <Pill
+          tone='primary'
+          disabled={!there}
+          icon={<DoorOpen size={18} />}
+          onClick={() => {
+            const problem = enterVisit(visit.id);
+            if (problem) toast(problem);
+          }}
+        >
+          {atHome ? 'Go to the door' : 'Turn to them'}
+        </Pill>
+        {!there && <p className={cn('mt-2 text-[14px]', SOFT)}>You are not there.</p>}
+      </div>
+      <Row icon={<MapPin size={20} />}>
+        <p>{visit.place.name}</p>
+        <p className={SOFT}>{visit.place.address ?? visit.place.city}</p>
+      </Row>
+    </Sheet>
+  );
+}
+
 export function VisitSheet({
   id,
   wide,
@@ -365,6 +413,8 @@ export function VisitSheet({
         <SheetTitle title='This appointment does not exist any more' onClose={onClose} />
       </Sheet>
     );
+  if (visit.arrival && visit.status === 'open')
+    return <CallerSheet visit={visit} wide={wide} onClose={onClose} onHeight={onHeight} />;
   const ready = readiness(visit, now);
   const deadline = deadlineOf(visit);
   const leave = visit.status === 'open' ? leaveBy(visit, now) : null;
@@ -378,7 +428,11 @@ export function VisitSheet({
     <Sheet wide={wide} label={visit.title} onClose={onClose} onHeight={onHeight} peek={190}>
       <SheetTitle title={visit.title} onClose={onClose}>
         <p className={cn('mt-1 text-[14.5px]', SOFT)}>
-          {visit.at === undefined ? 'Whenever the place is open' : dateTime(visit.at, zone)}
+          {visit.arrival
+            ? dateTime(visit.cameAt ?? visit.endedAt ?? now, zone)
+            : visit.at === undefined
+              ? 'Whenever the place is open'
+              : dateTime(visit.at, zone)}
           {visit.at !== undefined && zone !== homePlace().timezone && ' local time'}
         </p>
         {visit.status !== 'open' ? (
@@ -435,9 +489,11 @@ export function VisitSheet({
               Message
             </Pill>
           ))}
-          <Pill tone='outline' icon={<XCircle size={17} />} onClick={() => setCallingOff(true)}>
-            Call off
-          </Pill>
+          {!visit.binding && (
+            <Pill tone='outline' icon={<XCircle size={17} />} onClick={() => setCallingOff(true)}>
+              Call off
+            </Pill>
+          )}
         </div>
       )}
       {visit.summary && <p className='px-5 py-3 text-[14.5px]'>{visit.summary}</p>}
@@ -480,9 +536,12 @@ export function VisitSheet({
           </ul>
         </Row>
       )}
-      <Row icon={<MessageSquare size={20} />}>
-        <p className='whitespace-pre-wrap'>{visit.situation}</p>
-      </Row>
+      {/* What those who came were told and found is theirs. */}
+      {!visit.arrival && (
+        <Row icon={<MessageSquare size={20} />}>
+          <p className='whitespace-pre-wrap'>{visit.note ?? visit.situation}</p>
+        </Row>
+      )}
       {writingTo && <Message visit={visit} actorId={writingTo} onClose={() => setWritingTo(null)} />}
       <Dialog
         open={callingOff}

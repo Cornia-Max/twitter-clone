@@ -1,4 +1,5 @@
 import { createContext, useEffect, useMemo, useState } from 'react';
+import { SIGNATURE, useSignatureFace } from '@/ui/signature';
 import { os } from '@/os/api';
 import { groundFor, legible, mix, textOn } from '../engine/colour';
 import type { CSSProperties } from 'react';
@@ -42,13 +43,13 @@ export function useLook(name: string, colour?: string): CSSProperties {
 }
 export const inkOf = (colour: string): string => legible(colour, '#ffffff');
 
-/** Two faces that no phone brings along. Without a network the next best one stands in. */
+/** The face of deeds, which no phone brings along. Without a network the next best one stands in. */
 const FACES = {
-  Signature: 'la-belle-aurore@5.1.1/files/la-belle-aurore-latin-400-normal.woff2',
   Deed: 'libre-caslon-display@5.1.1/files/libre-caslon-display-latin-400-normal.woff2'
 };
 const asked = new Set<string>();
 export function useFaces(): void {
+  useSignatureFace();
   useEffect(() => {
     for (const [name, file] of Object.entries(FACES)) {
       if (asked.has(name)) continue;
@@ -61,7 +62,7 @@ export function useFaces(): void {
     }
   }, []);
 }
-export const SIGNATURE = "'Company Signature', 'Snell Roundhand', 'Segoe Script', 'Dancing Script', cursive";
+export { SIGNATURE };
 export const DEED = "'Company Deed', 'Libre Caslon Text', Baskerville, 'Times New Roman', serif";
 
 export const calm = (): boolean =>

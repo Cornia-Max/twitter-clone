@@ -2,7 +2,7 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { Check, Search, ShoppingCart, X } from 'lucide-react';
 import { service } from '@/kernel/services';
-import { toast } from '@/os/api';
+import { openUrl, toast } from '@/os/api';
 import { setMethodOnFile, useMethodOnFile } from '@/world/methods';
 import { usd } from '@/world/money';
 import { PayWith } from '@/ui/pay-with';
@@ -224,13 +224,21 @@ export function DomainSearch({
                         Buy
                       </Button>
                     </>
+                  ) : quote?.taken ? (
+                    <Button
+                      size='small'
+                      look='secondary'
+                      onClick={() => openUrl(`https://www.namecheap.com/domains/offers/?domain=${name}`)}
+                    >
+                      Make Offer
+                    </Button>
                   ) : (
                     <span className='flex items-center gap-1 text-[13px] text-(--muted)'>
                       {quote?.reason?.includes('own') ? <Check size={14} /> : <X size={14} />}
                       {quote?.reason?.includes('own')
                         ? 'Yours'
                         : quote && !quote.unknown
-                          ? 'Taken'
+                          ? 'On its way'
                           : 'Unknown'}
                     </span>
                   )}

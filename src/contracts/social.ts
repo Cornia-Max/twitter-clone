@@ -184,6 +184,8 @@ export interface SocialService {
   account(idOrHandle: string): XAccount | undefined;
   /** Finds an account, mirroring it from the real X when unknown. */
   lookup(handle: string): Promise<XAccount | null>;
+  /** Whether X lets this account write to that one, and what it says when not. */
+  mayMessage(accountId: Id, toId: Id): { ok: boolean; message?: string };
   /** Every account the player can post from: their own, and those of the companies they run. */
   mine(): XAccount[];
   /**

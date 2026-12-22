@@ -26,7 +26,15 @@ import {
   upgrade,
   upgradeOptions
 } from './datacenter/sites';
-import { buySpares, listenForParcels, order, requestQuote, resaleCents, sell } from './datacenter/supply';
+import {
+  buySpares,
+  handBack,
+  listenForParcels,
+  order,
+  requestQuote,
+  resaleCents,
+  sell
+} from './datacenter/supply';
 import { pollLive, watchRegions } from './hazards/engine';
 import {
   balanceNow,
@@ -36,6 +44,7 @@ import {
   requestSpendLimit,
   runsOutAt,
   setAutoPay,
+  takeCredits,
   topUp
 } from './market/billing';
 import { watchChargebacks } from './market/chargebacks';
@@ -73,7 +82,8 @@ import { tendBoots } from './pods/boot';
 import { closeNotebook, forgetTerminated, openNotebook } from './pods/notebooks';
 import { createVolume, removeVolume } from './pods/volumes';
 import { acceptsKey, addSshKey, removeSshKey, setAuthorizedKeys, sshKeys } from './keys';
-import { listPrices, watchReservations } from './market/reservations';
+import { gpuCents, gpuCentsIfStarted } from './market/coverage';
+import { hold, listPrices, release, watchReservations } from './market/reservations';
 import { POLICY, PROVIDERS } from './market/providers';
 import { openDesks, supportOf } from './support';
 import { writeLog } from './pods/logs';
@@ -246,8 +256,13 @@ export const cloud: CloudService = {
   removeVmVolume,
   spheronMarket,
   reservations: () => Object.values(core.get().reservations),
+  hold,
+  release,
+  priceOf: (offer) => gpuCentsIfStarted(offer.provider as CloudProvider, offer),
   listPrices,
+  billedCents: gpuCents,
   openCredits: ensureAccount,
+  takeCredits,
   marketing: (provider) => !core.get().providers[provider].quiet,
   setMarketing: (provider, on) => core.set((s) => void (s.providers[provider].quiet = !on)),
   support: supportOf,
@@ -276,6 +291,7 @@ export const datacenter: DatacenterService = {
   buySpares,
   resaleCents,
   sell,
+  handBack,
   install,
   uninstall,
   power,

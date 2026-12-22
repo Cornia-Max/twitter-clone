@@ -5,6 +5,15 @@ import { startContactForms } from './contact';
 import { resumeBuilds } from './deploy';
 import { renewalDue, startDomains } from './domains';
 import { webService } from './index';
+import { startMailboxes } from './hosted/mailboxes';
+import { startHosted } from './hosted/watch';
+import { startApi } from './names/api';
+import { startAuctions } from './names/auctions';
+import { startContact } from './names/contact';
+import { startMoves } from './names/moves';
+import { startRedirects } from './names/redirects';
+import { startSales } from './names/sales';
+import { startTalks } from './names/talks';
 import { net } from './net';
 import { domainConfig } from './resolve';
 import { web } from './state';
@@ -18,7 +27,20 @@ export function startWeb(): Unsubscribe[] {
   provide('deploymentView', DeploymentView);
   contributeBrief('web', describeSites);
   resumeBuilds();
-  return [...startDomains(), ...startVisitors(), startContactForms()];
+  return [
+    ...startHosted(),
+    ...startMailboxes(),
+    ...startDomains(),
+    ...startTalks(),
+    startMoves(),
+    ...startAuctions(),
+    ...startSales(),
+    startRedirects(),
+    startApi(),
+    ...startContact(),
+    ...startVisitors(),
+    startContactForms()
+  ];
 }
 
 /** Keeps `verified` on a project's domains in step with DNS and certificates. */

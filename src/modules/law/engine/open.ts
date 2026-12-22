@@ -12,6 +12,7 @@ import { persona } from '@/world/personas';
 import { playerName } from '@/world/player';
 import { actorBase, homeOf, judgeFor } from './cast';
 import { arbitratorIn, citation, courtFor, courtTitle, docketNumber, termsOf } from './courts';
+import { prosecute } from './criminal';
 import { change, enter, opponentOf } from './docket';
 import { nudge, senderOf } from './filing';
 import { setHearing } from './hearing';
@@ -60,6 +61,7 @@ export function pickCourt(input: Omit<NewCase, 'actorId' | 'facts' | 'playerIs'>
 }
 
 export function open(input: NewCase): LegalCase {
+  if (input.kind === 'criminal' && input.playerIs === 'defendant') return prosecute(input);
   const at = input.at ?? clock.now();
   const actor = getActor(input.actorId);
   if (!actor) throw new Error(`Nobody called ${input.actorId} exists in this world.`);

@@ -10,6 +10,7 @@ import {
   spokenLanguage,
   voiceSettings
 } from '@/world/voice';
+import { WHO_RINGS } from '../../engine/calls/callers';
 import { openCallScreen } from '../../engine/calls/calls';
 import { callNow, calls } from '../../engine/calls/state';
 import { numberOf } from '../../engine/directory';
@@ -216,7 +217,7 @@ function VoiceSettings(): React.JSX.Element {
 }
 
 function PhoneSettings({ back }: { back: () => void }): React.JSX.Element {
-  const { speaker, holdMusic, keypadTones } = calls.use();
+  const { speaker, holdMusic, keypadTones, whoRings = 'everyone' } = calls.use();
   const rows = [
     ['speaker', 'Speakerphone', 'Voices on a call are louder', speaker],
     ['holdMusic', 'Play hold music', 'While you wait in a company’s queue', holdMusic],
@@ -229,7 +230,29 @@ function PhoneSettings({ back }: { back: () => void }): React.JSX.Element {
         <h1 className='px-2 text-[22px]'>Settings</h1>
       </header>
       <div className='mx-auto min-h-0 w-full max-w-[40rem] flex-1 overflow-y-auto px-3'>
-        <h2 className='px-4 pt-4 pb-2 text-sm font-medium text-(--primary)'>Sounds and voices</h2>
+        <h2 className='px-4 pt-4 pb-2 text-sm font-medium text-(--primary)'>Calls</h2>
+        <div role='radiogroup' aria-label='Who can ring you' className='rounded-3xl bg-(--surface) py-2'>
+          {WHO_RINGS.map(([value, label]) => (
+            <button
+              key={value}
+              type='button'
+              role='radio'
+              aria-checked={whoRings === value}
+              onClick={() => calls.set((s) => void (s.whoRings = value))}
+              className={cn('flex min-h-14 w-full items-center gap-4 px-6 text-left', TAP)}
+            >
+              <Icon
+                name={whoRings === value ? 'radio_button_checked_fill' : 'radio_button_unchecked'}
+                className={whoRings === value ? 'text-(--primary)' : 'text-(--sub)'}
+              />
+              <span className='flex-1'>{label}</span>
+            </button>
+          ))}
+          <p className='px-6 pt-1 pb-3 text-sm leading-5 text-(--sub)'>
+            Everybody else goes to your voicemail without ringing. Calls you agreed on always get through.
+          </p>
+        </div>
+        <h2 className='px-4 pt-6 pb-2 text-sm font-medium text-(--primary)'>Sounds and voices</h2>
         <div className='overflow-hidden rounded-3xl bg-(--surface)'>
           {rows.map(([name, title, text, on]) => (
             <Setting key={name} title={title} text={text}>

@@ -146,6 +146,17 @@ describe('Spheron instances', () => {
     expect(machineById(id)?.status).toBe('running');
   });
 
+  it('restarts from inside where the provider has no button for it', async () => {
+    const { id } = await deploy(50_00, dedicated);
+    wait(30_000);
+    patchMachine(id, (m) => void (m.vm = { ...m.vm!, canRestart: false }));
+    expect(restart(id)).toMatchObject({ ok: false });
+    expect(restart(id, { inside: true })).toEqual({ ok: true });
+    expect(machineById(id)?.status).toBe('starting');
+    wait(10 * MINUTE);
+    expect(machineById(id)?.status).toBe('running');
+  });
+
   it('has the driver its image brings', async () => {
     const { id } = await deploy(50_00, dedicated);
     const boots = (os: string): string => {

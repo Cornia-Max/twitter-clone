@@ -91,7 +91,7 @@ const clockText = (seconds: number): string =>
 export const curl: Program = async (p) => {
   const { opts, all, rest } = options(
     p,
-    'X:H:d:F:o:OsSLIivNfku:w:A:e:Gm:b:c:T:x:#46gqRZJj',
+    'X:H:d:F:o:OsSLIivNfku:w:A:e:Gm:b:c:T:x:#46gqRZJjVhC:r:E:ny:Y:',
     {
       'request:': 'X',
       'header:': 'H',
@@ -135,6 +135,50 @@ export const curl: Program = async (p) => {
       http2: 'h2',
       'proto:': 'proto',
       'tlsv1.2': 'tls',
+      'tlsv1.3': 'tls',
+      tlsv1: 'tls',
+      ssl: 'tls',
+      'ssl-reqd': 'tls',
+      'tls-max:': 'tlsMax',
+      'ciphers:': 'ciphers',
+      'tls13-ciphers:': 'ciphers',
+      'proto-redir:': 'proto',
+      'proto-default:': 'proto',
+      'retry-connrefused': 'retryAll',
+      'retry-all-errors': 'retryAll',
+      'retry-max-time:': 'retryFor',
+      'no-progress-meter': 'quiet',
+      'data-ascii:': 'd',
+      'continue-at:': 'C',
+      'range:': 'r',
+      'limit-rate:': 'rate',
+      'speed-limit:': 'Y',
+      'speed-time:': 'y',
+      'keepalive-time:': 'keepalive',
+      'no-keepalive': 'keepalive',
+      'output-dir:': 'outputDir',
+      'oauth2-bearer:': 'bearer',
+      'location-trusted': 'L',
+      'remote-header-name': 'J',
+      'remote-name-all': 'O',
+      'remote-time': 'R',
+      parallel: 'Z',
+      globoff: 'g',
+      ipv4: '4',
+      ipv6: '6',
+      netrc: 'n',
+      'http1.0': 'h1',
+      'http2-prior-knowledge': 'h2',
+      http3: 'h2',
+      'noproxy:': 'noproxy',
+      'cacert:': 'cacert',
+      'capath:': 'cacert',
+      'cert:': 'E',
+      'key:': 'E',
+      'resolve:': 'resolve',
+      'interface:': 'interface',
+      'unix-socket:': 'socket',
+      help: 'h',
       version: 'V'
     },
     { status: 2 }
@@ -143,6 +187,10 @@ export const curl: Program = async (p) => {
     return p.line(
       'curl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0 OpenSSL/3.0.13 zlib/1.3 brotli/1.1.0 zstd/1.5.5 libidn2/2.3.7 libssh/0.10.6/openssl/zlib nghttp2/1.59.0\nRelease-Date: 2023-12-06\nProtocols: dict file ftp ftps gopher gophers http https imap imaps ldap ldaps mqtt pop3 pop3s rtsp scp sftp smb smbs smtp smtps telnet tftp'
     );
+  if (opts.h) {
+    const { curlHelp } = await import('./curl-help');
+    return p.line(curlHelp(rest[0]));
+  }
   const urls = [...(all.url ?? []), ...rest];
   if (!urls.length)
     throw new Fatal(
@@ -152,6 +200,12 @@ export const curl: Program = async (p) => {
     );
   const loud = !opts.s || !!opts.S;
   let status = 0;
+  if (typeof opts.socket === 'string')
+    throw new Fatal(
+      `curl: (7) Failed to connect to ${urls[0].replace(/^\w+:\/\//, '').split(/[/:]/)[0]} port 80 after 0 ms: Couldn't connect to server`,
+      7,
+      false
+    );
 
   const headers: Record<string, string> = {
     'User-Agent': typeof opts.A === 'string' ? opts.A : 'curl/8.5.0',
@@ -234,6 +288,8 @@ export const curl: Program = async (p) => {
           .map((l) => l.split('\t').slice(5).join('='))
           .join('; ');
   if (typeof opts.e === 'string') headers.Referer = opts.e;
+  if (typeof opts.bearer === 'string') headers.Authorization = `Bearer ${opts.bearer}`;
+  if (typeof opts.r === 'string') headers.Range = `bytes=${opts.r}`;
   for (const h of all.H ?? []) {
     const at = h.indexOf(':');
     const name = h.slice(0, at < 0 ? undefined : at).trim();
@@ -277,7 +333,8 @@ export const curl: Program = async (p) => {
         continue;
       }
     }
-    const meter = !opts.s && (!!name && name !== '-' ? true : !p.stdout.isTty) && !opts['#'];
+    if (name && name !== '-' && typeof opts.outputDir === 'string') name = `${opts.outputDir}/${name}`;
+    const meter = !opts.s && !opts.quiet && (!!name && name !== '-' ? true : !p.stdout.isTty) && !opts['#'];
     let response: SimResponse | null = null;
     let verb = method;
     let sent = body;

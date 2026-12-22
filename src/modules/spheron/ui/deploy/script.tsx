@@ -115,7 +115,7 @@ function LongScript({ script }: { script: string }): React.JSX.Element {
   let lines = 1;
   for (let at = script.indexOf('\n'); at >= 0; at = script.indexOf('\n', at + 1)) lines++;
   return (
-    <div className='border border-(--hair) bg-(--inner)'>
+    <div className='min-w-0 border border-(--hair) bg-(--inner)'>
       <pre className='max-h-56 overflow-auto p-3 font-mono text-[11px] leading-4'>
         {script.slice(0, 3000).replace(/\n[^\n]*$/, '')}
       </pre>
@@ -140,7 +140,7 @@ export function StartupScript({ offer }: { offer: VmOffer }): React.JSX.Element 
   };
   const problem = startupProblem(script, offer);
   return (
-    <div className='grid gap-3'>
+    <div className='grid min-w-0 grid-cols-1 gap-3'>
       <div className='flex flex-wrap gap-2'>
         <Outline icon={<Upload size={13} />} onClick={() => void upload()}>
           Upload Script

@@ -16,6 +16,8 @@ export interface Scope {
   param(name: string): string | undefined;
   /** The elements of an array; undefined when it is none. */
   array(name: string): string[] | undefined;
+  /** How many elements that are. */
+  count(name: string): number | undefined;
   keys(name: string): string[] | undefined;
   names(): string[];
   element(name: string, index: string): string | undefined;
@@ -132,7 +134,8 @@ export async function expandWords(words: Word[], scope: Scope): Promise<string[]
       }
     }
     for (const one of scope.flags.braceexpand ? braces(word) : [word])
-      for (const field of await fields(one, scope)) out.push(...(await glob(field, scope)));
+      for (const field of await fields(one, scope))
+        for (const name of await glob(field, scope)) out.push(name);
   }
   return out;
 }
@@ -406,6 +409,8 @@ async function parameter(
     const positional = !everything;
     const star = positional ? name === '*' : everything === '*';
     if (!positional) name = scope.target(name);
+    if (part.length && !positional && !op && !part.indirect)
+      return emit(String(scope.count(name) ?? (scope.param(name) === undefined ? 0 : 1)), q);
     const keys = positional ? null : (scope.keys(name) ?? null);
     const list = positional
       ? scope.positional

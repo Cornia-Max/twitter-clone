@@ -420,7 +420,9 @@ function Assignment({ w }: { w: WorkItem }): React.JSX.Element {
       <Card className='p-4 text-[15px] leading-6'>
         <div className='flex items-start justify-between gap-3'>
           <b className='font-semibold'>{w.title}</b>
-          <Pill tone={tone}>{w.status === 'doing' && !w.startedAt ? 'Not started' : word}</Pill>
+          <Pill tone={tone}>
+            {w.status === 'doing' && !(w.startedAt && w.startedAt <= now) ? 'Not started' : word}
+          </Pill>
         </div>
         {w.detail && <p className='mt-1 line-clamp-4 whitespace-pre-wrap text-(--g-soft)'>{w.detail}</p>}
         {w.status === 'doing' && (
@@ -436,9 +438,11 @@ function Assignment({ w }: { w: WorkItem }): React.JSX.Element {
               />
             </div>
             <p className='mt-1.5 text-[14px] text-(--g-soft)'>
-              {w.startedAt
-                ? `${w.hours ? `About ${plural(Math.round(w.hours), 'hour')} of work. ` : ''}Ready ${whenText(w.dueAt)}`
-                : 'Gets to it during working hours'}
+              {w.startedAt && w.startedAt > now
+                ? `Starts ${whenText(w.startedAt)}`
+                : w.startedAt
+                  ? `${w.hours ? `About ${plural(Math.round(w.hours), 'hour')} of work. ` : ''}Ready ${whenText(w.dueAt)}`
+                  : 'Gets to it during working hours'}
             </p>
           </>
         )}

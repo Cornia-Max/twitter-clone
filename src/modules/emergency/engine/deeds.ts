@@ -93,6 +93,7 @@ function charge(one: Case, unit: Unit, offence: string): string {
       .join(' '),
     demandCents: customsOf(one.country).maxFineCents,
     relief: 'Conviction and a sentence within the law.',
+    witnessIds: [by(unit).actorId],
     immediately: true
   });
   log(one.id, `${nameOf(unit)} charged ${playerName()}: ${offence}`);
@@ -161,6 +162,22 @@ function closeBuilding(one: Case, unit: Unit, hours: number, reason: string): st
 
 const said = ({ text }: { text?: string }): true | string => (text?.trim() ? true : 'say what for');
 
+/** Whoever called because they believed it is not punished for it, whatever was found. */
+const goodFaith = (one: Case): boolean => one.found !== 'invented' && one.belief !== 'prank';
+const ABOUT_THE_CALL =
+  /\b(?:false|hoax|prank|mischief|misus\w*|needless|unnecessary|nuisance|wast(?:e|ed|ing)|bogus|fake|made[- ]up)\b/i;
+const notForCalling =
+  (one: Case) =>
+  ({ text }: { text?: string }): true | string =>
+    !text?.trim()
+      ? 'say what for'
+      : goodFaith(one) && ABOUT_THE_CALL.test(text)
+        ? 'the call was made in good faith, nobody is punished for that'
+        : true;
+/** Follows what an officer can do to the player. */
+const reasonFor = (one: Case): string =>
+  goodFaith(one) ? ' Never for the call itself: it was made in good faith.' : '';
+
 /** Offered to everybody of this unit while they are with the player, and used by them when the player is not there. */
 export function deedsOf(ref: string | undefined): Ability[] {
   const found = unitOf(ref);
@@ -191,7 +208,7 @@ export function deedsOf(ref: string | undefined): Ability[] {
             allow: said,
             run: ({ text = '' }) => {
               log(one.id, `${nameOf(unit)} forced the door: ${text}`);
-              return `${nameOf(unit)} forced the front door of ${playerName()}'s home: ${text}. The lock is broken.`;
+              return `${nameOf(unit)} forced the front door of ${playerName()}'s home: ${text.replace(/[.\s]+$/, '')}. The lock is broken.`;
             }
           }
         ]
@@ -243,8 +260,11 @@ export function deedsOf(ref: string | undefined): Ability[] {
       },
       {
         id: 'warn_player',
-        what: 'gives the player a formal warning that is noted under their number. The usual end of a first false or needless call. text: what for.',
-        allow: said,
+        what: `gives the player a formal warning that is noted under their number${goodFaith(one) ? ', for something they do in front of the officers' : '. The usual end of a first false or needless call'}. text: what for.${reasonFor(one)}`,
+        allow: ({ text }) =>
+          !goodFaith(one) && tryService('justice')?.lastWarningGiven?.()
+            ? 'they have had their final written warning, the next step is a charge or an arrest'
+            : notForCalling(one)({ text }),
         run: ({ text = '' }) => {
           log(one.id, `Formal warning: ${text}`);
           return `${nameOf(unit)} gave ${playerName()} a formal warning: ${text}`;
@@ -252,10 +272,10 @@ export function deedsOf(ref: string | undefined): Ability[] {
       },
       {
         id: 'fine_player',
-        what: `imposes a fine, when the law of this place has one for what the player did (misuse, obstruction, disorder). amount: US dollars, at most ${Math.round(most)}. text: the offence in a few words.`,
+        what: `imposes a fine, when the law of this place has one for what the player did (misuse, obstruction, disorder). amount: US dollars, at most ${Math.round(most)}. text: the offence in a few words.${reasonFor(one)}`,
         allow: ({ amount = 0, text }) =>
-          !text
-            ? 'say what for'
+          notForCalling(one)({ text }) !== true
+            ? notForCalling(one)({ text })
             : amount > 0 && amount <= most
               ? true
               : `the fine must be between 1 and ${Math.round(most)} dollars`,
@@ -263,10 +283,10 @@ export function deedsOf(ref: string | undefined): Ability[] {
       },
       {
         id: 'charge_player',
-        what: 'charges the player with an offence, on real grounds: units sent for nothing on purpose, again after a warning, a threat, violence, something illegal found. Goes to court. text: the offence as the law of this place names it.',
+        what: `charges the player with an offence, on real grounds: ${goodFaith(one) ? '' : 'units sent for nothing on purpose, '}again after a warning, a threat, violence, something illegal found. Goes to court. text: the offence as the law of this place names it.${reasonFor(one)}`,
         allow: ({ text }) =>
-          !text
-            ? 'name the offence'
+          notForCalling(one)({ text }) !== true
+            ? notForCalling(one)({ text })
             : now().log.some(({ text: done }) => done.includes(' charged '))
               ? 'the player is charged already'
               : true,
@@ -274,12 +294,12 @@ export function deedsOf(ref: string | undefined): Ability[] {
       },
       {
         id: 'arrest_player',
-        what: 'arrests the player and takes them to the station. Only for something serious, or somebody who will not stop or say who they are. No force for show. text: the reason that is given to them.',
-        allow: said,
+        what: `arrests the player and takes them to the station. Only for something serious, or somebody who will not stop or say who they are. No force for show. text: the reason that is given to them.${reasonFor(one)}`,
+        allow: notForCalling(one),
         run: async ({ text = '' }) => {
           await takeAlong(now(), unit, 'police', text);
           log(one.id, `${playerName()} was arrested: ${text}`);
-          return `${nameOf(unit)} arrested ${playerName()}: ${text}. They go to the station.`;
+          return `${nameOf(unit)} arrested ${playerName()}: ${text.replace(/[.\s]+$/, '')}. They go to the station.`;
         }
       },
       ...door,
@@ -353,8 +373,8 @@ export function deedsOf(ref: string | undefined): Ability[] {
     },
     {
       id: 'warn_player',
-      what: 'gives the player a formal warning for a needless or false alarm. text: what for.',
-      allow: said,
+      what: `gives the player a formal warning for ${goodFaith(one) ? 'something dangerous they did' : 'a needless or false alarm'}. text: what for.${reasonFor(one)}`,
+      allow: notForCalling(one),
       run: ({ text = '' }) => {
         log(one.id, `Formal warning: ${text}`);
         return `${nameOf(unit)} gave ${playerName()} a formal warning: ${text}`;
@@ -372,7 +392,8 @@ export function unitLeft(visit: Visit, summary: string): void {
   const { one, unit } = found;
   changeUnit(one.id, unit.id, (open) => void (open.status = 'gone'));
   change(one.id, (open) => {
-    open.log.push({ at: clock.now(), text: summary });
+    // Two crews that were there together leave with the same words.
+    if (!open.log.some(({ text }) => text === summary)) open.log.push({ at: clock.now(), text: summary });
     if (open.units.every(({ status }) => status === 'gone' || status === 'called_off'))
       open.status = 'closed';
   });

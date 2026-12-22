@@ -4,6 +4,7 @@ import { startReviews } from './account';
 import { startAftermath } from './aftermath';
 import { startApi } from './api/server';
 import { expireSessions } from './checkout';
+import { startConnect } from './connect';
 import { endLapsed } from './collect';
 import { startChat } from './chat';
 import { startDesk } from './desk';
@@ -44,6 +45,7 @@ export function startStripe(): (() => void)[] {
     ...startDesk(),
     ...startChat(),
     ...startApi(),
+    ...startConnect(),
     ...startFilings(),
     ...startOnline(),
     ...startTaxes(),

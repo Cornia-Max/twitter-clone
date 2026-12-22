@@ -37,6 +37,7 @@ async function changeDir(sh: Shell, target: string, physical = false): Promise<v
   const stat = await sh.fs.stat(path);
   if (!stat) throw new FsError('ENOENT', target);
   if (stat.type !== 'dir') throw new FsError('ENOTDIR', target);
+  if (!(await sh.fs.may(path, 'x'))) throw new FsError('EACCES', target);
   if (sh.variable('PWD')?.readonly) throw new Fatal('PWD: readonly variable');
   sh.assignValue('OLDPWD', sh.cwd);
   sh.mark('OLDPWD', { exported: true });

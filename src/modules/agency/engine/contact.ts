@@ -1,14 +1,15 @@
-import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { clock, DAY, HOUR } from '@/kernel/clock';
 import { hash } from '@/kernel/rng';
 import { pendingTasks } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { actors, getActor } from '@/world/actors';
-import { accountsState } from '@/world/accounts';
 import { deliverEmail, mail, playerEmail, receiveSms, sms } from '@/world/comms';
 import { activeEmployees } from '@/world/company';
-import { record } from '@/world/journal';
 import { orgOf, localTime } from '@/world/orgs';
+import { hurried } from '@/world/pace';
+import { alsoKnowsPhone, hasLogin, howTheyKnowPhone } from '@/world/phone-number';
 import { getPlayer, playerName } from '@/world/player';
+import { readArrangement, ringPlayer } from '@/world/ringing';
 import { agency } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Email } from '@/contracts/comms';
@@ -63,34 +64,20 @@ export const isAnswering = (actor: Actor): boolean =>
 
 const worksForPlayer = (id: Id): boolean => activeEmployees().some(({ actorId }) => actorId === id);
 
-/** Whether the player has a login there, and with it left an address. */
-function isCustomer(actor: Actor): boolean {
-  const domain = orgOf(actor)?.domain ?? domainOf(actor.handles.email ?? '');
-  const [label] = domain.split('.').slice(-2);
-  return (
-    !!label &&
-    Object.values(accountsState.get().accounts).some(({ service, via }) => service === label && !!via)
-  );
-}
-
 /** How they know the player's mail address, or null when they do not. */
 export function howTheyKnowMail(actor: Actor): string | null {
   if (!playerEmail()) return null;
   if (lastMail(actor)) return 'you have written to each other';
   if (worksForPlayer(actor.id)) return 'you work together';
-  if (isCustomer(actor)) return 'the player has an account with you';
+  if (hasLogin(actor)) return 'the player has an account with you';
   const { email, emailWhere } = agency.get().published;
   return email ? `it stands ${emailWhere}` : null;
 }
 
-export function howTheyKnowPhone(actor: Actor): string | null {
-  if (!getPlayer()?.phone) return null;
-  if (sms.get().messages.some(({ actorId }) => actorId === actor.id)) return 'you have texted before';
-  if (worksForPlayer(actor.id)) return 'you work together';
-  if (isPerson(actor) && actor.relation.familiarity >= 25) return 'you know each other';
+alsoKnowsPhone('agency', () => {
   const { phone, phoneWhere } = agency.get().published;
   return phone ? `it stands ${phoneWhere}` : null;
-}
+});
 
 /* ------------------------------------------------------ writing --------------------------------------------------- */
 
@@ -235,25 +222,20 @@ export function contactPowers(actor: Actor): Power[] {
       id: 'call_player',
       when: 'alone',
       weight: 0.2,
-      what: `phone ${playerName()} (${byPhone}), when it is urgent or better said than written. text: why they call and what they want from it.`,
+      what: `phone ${playerName()} (${byPhone}), when it is urgent or better said than written. text, ${isPerson(actor) ? 'two lines' : `three lines: "Who: <first name>, <job there>" of the one who will speak`}: "About: <2 to 5 words>"; "Why: <the real reason, what they want from the call, what they will not say>".`,
       allow: ({ text }) => {
         const { hour } = localTime(getPlayer()?.home.timezone ?? 'UTC', clock.now());
         if (!text?.trim()) return 'say why they call';
-        return hour >= 8 && hour < 21 ? true : 'it is the middle of the night there';
+        return hurried() || (hour >= 8 && hour < 21) ? true : 'it is the middle of the night there';
       },
       run: ({ text = '' }, moment) => {
-        const late = clock.now() - (moment?.at ?? clock.now());
-        if (late <= 15 * MINUTE)
-          tryService('calls')?.ring({ actorId: actor.id, situation: text.slice(0, 600) });
-        record({
-          text:
-            late > 15 * MINUTE
-              ? `${actor.name} tried to call ${playerName()} and nobody picked up.`
-              : `${actor.name} called ${playerName()}.`,
-          who: [actor.id],
-          weight: 0.15,
-          at: moment?.at,
-          mine: true
+        const read = readArrangement(`When: now\n${text}`);
+        ringPlayer({
+          actorId: actor.id,
+          as: read?.who,
+          subject: read?.about,
+          why: read?.why || text.slice(0, 900),
+          at: moment?.at
         });
         return '';
       }

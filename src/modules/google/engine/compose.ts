@@ -6,7 +6,7 @@ import { basename, vfs } from '@/kernel/vfs';
 import { isOnline } from '@/os/api';
 import { mimeOf } from '@/ui/mime';
 import { parseVfsUrl, vfsUrl } from '@/ui/media-url';
-import { mail } from '@/world/comms';
+import { mail, mailArrives } from '@/world/comms';
 import { isAddress, sameMailbox } from './addresses';
 import {
   forwardHtml,
@@ -45,7 +45,11 @@ const update = (id: Id, recipe: (item: Email) => void): void =>
 /** Addresses this account can send from, the default first. */
 export function sendersOf(account: SimAccount): EmailAddress[] {
   const { sendAs, defaultFrom } = prefsOf(account.id);
-  const all = [{ name: account.displayName, email: account.email ?? '' }, ...sendAs];
+  // An own mail server also knows other names of the mailbox.
+  const aliases = (account.data?.aliases as string[] | undefined) ?? [];
+  const all = [account.email ?? '', ...aliases]
+    .map((email) => ({ name: account.displayName, email }))
+    .concat(sendAs);
   return all.sort((a, b) => Number(b.email === defaultFrom) - Number(a.email === defaultFrom));
 }
 
@@ -246,6 +250,9 @@ export function sendProblem(draft: Email): string | null {
   const workspace = Object.values(gmail.get().workspaces).find((w) => w.accountId === account.id);
   if (workspace && !workspace.gmailActiveAt)
     return `Gmail is not activated for ${workspace.domain} yet. Finish the setup in the Admin console first.`;
+  const trouble = account.email && !mailArrives(account.email);
+  if (trouble)
+    return `Can't connect to the mail server of ${account.email}. Check the plan and the MX records on Namecheap.`;
   if (account.restriction || sentToday(account) + all.length > SENDING_LIMIT)
     return 'You have reached a limit for sending mail. Your message was not sent.';
   return null;

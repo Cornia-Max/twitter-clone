@@ -227,22 +227,34 @@ function holdBack(id: Id, unsent = unsentIn(id)): { firstAt: Ms; putBack: () => 
 
 const thinking = new Set<Id>();
 
-async function answer(id: Id, at: Ms, happened?: string): Promise<void | { retryIn: Ms }> {
+/** `happened`: something only `actorId` knows, from their own phone. */
+async function answer(id: Id, at: Ms, happened?: string, actorId?: Id): Promise<void | { retryIn: Ms }> {
   if (thinking.has(id)) return { retryIn: 5 * SECOND };
   thinking.add(id);
   try {
-    await decideAnswer(id, at, happened);
+    await decideAnswer(id, at, happened, actorId);
   } finally {
     thinking.delete(id);
   }
 }
 
-async function decideAnswer(id: Id, at: Ms, happened?: string): Promise<void> {
+async function decideAnswer(id: Id, at: Ms, happened?: string, knows?: Id): Promise<void> {
   const conversation = conversationOf(id);
   const history = messagesOf(id);
   const last = history.at(-1);
   if (!conversation || !last || (!isMine(last.fromId) && !happened)) return;
-  if (conversation.memberIds.length > 2) return answerInGroup(conversation, history, at);
+  if (conversation.memberIds.length > 2) {
+    const [one] = others(conversation).filter((it) => actorOfAccount(accountById(it))?.id === knows);
+    const who = accountById(one)?.handle;
+    return answerInGroup(
+      conversation,
+      history,
+      at,
+      happened && who
+        ? `Only @${who} knows this, from their own phone: ${happened} They may say something about it, or not.`
+        : ''
+    );
+  }
 
   const account = accountById(others(conversation)[0]);
   const actor = account && meet(account);
@@ -321,7 +333,12 @@ function deliver(id: Id, fromId: Id, messages: string[], start: Ms): void {
 const GROUP_SYSTEM = `You write what the members of a group chat on X answer to the latest messages. Everyone is themselves. Often one or two people answer, sometimes nobody; they talk to each other too. Short, casual, chat rhythm.
 seconds: 5 to 3600, how long after the last message each one is sent, increasing.`;
 
-async function answerInGroup(conversation: XConversation, history: StoredMessage[], at: Ms): Promise<void> {
+async function answerInGroup(
+  conversation: XConversation,
+  history: StoredMessage[],
+  at: Ms,
+  happened = ''
+): Promise<void> {
   const people = new Map(
     others(conversation).flatMap((id) => {
       const account = accountById(id);
@@ -356,7 +373,7 @@ async function answerInGroup(conversation: XConversation, history: StoredMessage
         .map((line) => `${line.from === 'player' ? `${line.name} [THE PLAYER]` : line.name}: ${line.text}`)
         .join(
           '\n'
-        )}\n</chat>${unsent.length ? `\n<being_typed>\nNot sent yet; what you write is sent in its place.\n${unsent.map(({ payload }) => `${accountById(payload.fromId)?.name}: ${payload.text}`).join('\n')}\n</being_typed>` : ''}`,
+        )}\n</chat>${unsent.length ? `\n<being_typed>\nNot sent yet; what you write is sent in its place.\n${unsent.map(({ payload }) => `${accountById(payload.fromId)?.name}: ${payload.text}`).join('\n')}\n</being_typed>` : ''}${happened && `\n<happened>\n${happened}\n</happened>`}`,
       schema: Chat,
       maxTokens: 2500
     });
@@ -464,9 +481,7 @@ function announce(conversation: XConversation, fromId: Id, body: string, at: Ms)
 
 export const startDms = (): Unsubscribe[] => [
   bus.on('x.stranger', ({ accountId, actorId, text, at }) => writeToPlayer(accountId, actorId, text, at)),
-  openPayRoom('x_dm', async ({ ref, happened }) => {
-    await answer(ref, clock.now(), happened);
-  }),
+  openPayRoom('x_dm', ({ ref, happened, actorId }) => answer(ref, clock.now(), happened, actorId)),
   onClaudeTask('x.dm.answer', ({ conversationId: id }, at) => answer(id, at)),
   onTask('x.dm.act', async ({ conversationId: id, actorId, action }) => {
     const conversation = conversationOf(id);

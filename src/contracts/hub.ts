@@ -82,6 +82,34 @@ export type GradioCall = (
   from: { volume: string; onEnd: (kind: 'interrupt' | 'exit', cleanup: () => void) => () => void }
 ) => unknown;
 
+/** A repo at another moment than now. */
+export interface HubRevision {
+  sha: string;
+  title: string;
+  author: string;
+  at: Ms;
+  files: HubFile[];
+  /** Files whose words are not the ones of today, by path. */
+  texts: Record<string, string>;
+}
+
+export interface HubCommit {
+  sha: string;
+  title: string;
+  body?: string;
+  author: string;
+  at: Ms;
+  changes?: {
+    path: string;
+    kind: 'added' | 'modified' | 'deleted' | 'renamed';
+    /** Where a renamed file was before. */
+    from?: string;
+    sizeBefore: number;
+    /** The text as it was before, when it was text. */
+    before?: () => Promise<string>;
+  }[];
+}
+
 export interface HubService {
   gradio?: GradioCall;
   /** Signed-in Hub user, or null. */
@@ -97,6 +125,8 @@ export interface HubService {
   /** May this account download the files? Public repos: 'granted'. Gated ones go through the form on the page. */
   access(id: string, type: RepoType): 'granted' | 'pending' | 'rejected' | 'required';
   discussions(id: string, type: RepoType): HubDiscussion[];
+  /** The repo after a commit (its number or how it begins) or with a pull request ('refs/pr/3'). Null: no such revision. */
+  at?(id: string, type: RepoType, revision: string): Promise<HubRevision | null>;
   /** Secrets that were readable by everyone, newest first. */
   exposures(): HubExposure[];
   createRepo(input: {
@@ -122,7 +152,7 @@ export interface HubService {
    */
   as?(token: string | null, from?: { volume?: string }): HubService;
   /** What was committed there, newest first. Repos of this world only. */
-  commits?(id: string, type: RepoType): { sha: string; title: string; author: string; at: Ms }[];
+  commits?(id: string, type: RepoType): HubCommit[];
   /** One commit with files added, changed and removed: what a `git push` leaves. */
   commit?(input: {
     repoId: string;

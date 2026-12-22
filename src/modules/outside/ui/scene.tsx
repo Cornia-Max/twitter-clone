@@ -4,11 +4,14 @@ import {
   ArrowUp,
   DoorOpen,
   FileText,
+  Lock,
   LogOut,
+  Mic,
   MicOff,
   RotateCw,
   Users,
   VideoOff,
+  Volume2,
   VolumeX
 } from 'lucide-react';
 import { clock, MINUTE, useNow } from '@/kernel/clock';
@@ -23,6 +26,7 @@ import { Spinner } from '@/ui/spinner';
 import { getActor } from '@/world/actors';
 import { usd } from '@/world/money';
 import { getPlayer, playerName } from '@/world/player';
+import { unlockVoices, useMicrophoneLine } from '@/world/voice';
 import { playerLook } from '../engine/cast';
 import { KIND_LABEL } from '../engine/kinds';
 import {
@@ -39,12 +43,14 @@ import {
   standAt,
   stepBack
 } from '../engine/scene';
+import { directionOf, panelOf } from '../engine/direction';
 import { looks } from '../engine/state';
 import { visitOf } from '../engine/visits';
 import { skyFrom } from '../engine/weather';
 import { FrontDoor } from './front-door';
 import { FOCUS, LINE, Pill, Round, SOFT, SURFACE, provenanceOf } from './kit';
 import { useSkyAt } from './use-sky';
+import { useVoices, wordsInTheAir } from './use-voices';
 import type { OwnedNode } from '@/contracts/compute';
 import type { PaySource } from '@/contracts/money';
 import type { Figure, Rack, Room, StageTarget } from '../stage/types';
@@ -52,25 +58,25 @@ import type { Scene, SceneLine, ScenePerson } from '../engine/types';
 
 const Stage = lazy(() => import('../stage/stage'));
 
-/** People take turns: lines that arrive together appear one after the other, at the pace of speech. */
-function useReveal(lines: SceneLine[], skip: boolean): SceneLine[] {
-  const [shown, setShown] = useState(lines.length);
-  const next = lines[shown];
-  const last = lines[shown - 1];
-  useEffect(() => {
-    if (!next) {
-      if (shown > lines.length) setShown(lines.length);
-      return;
-    }
-    const mine = next.by === 'player';
-    const wait =
-      skip || mine || last?.by === 'player'
-        ? 0
-        : Math.min(4200, 700 + ((last?.say?.length ?? 0) + (last?.do?.length ?? 0) * 0.6) * 38);
-    const timer = setTimeout(() => setShown((n) => n + 1), wait);
-    return () => clearTimeout(timer);
-  }, [next, last, shown, lines.length, skip]);
-  return lines.slice(0, shown);
+/** Meant for the player's ear only. */
+const isWhisper = (line: SceneLine): boolean => !!line.say && /\bwhisper/i.test(line.do ?? '');
+
+/** Whether the player can be heard, and what of them. */
+function MicrophoneLine({ on }: { on: boolean }): React.JSX.Element | null {
+  const { text, onTap, trouble, words } = useMicrophoneLine(!on);
+  if (!on && !trouble) return null;
+  const className = cn(
+    'px-5 pb-2 text-left text-[13px] leading-snug',
+    trouble ? 'text-[#c5221f] dark:text-[#f28b82]' : SOFT
+  );
+  if (words) return <p className={cn(className, 'text-[14.5px] text-inherit')}>{words}</p>;
+  return onTap ? (
+    <button type='button' onClick={onTap} className={cn(className, FOCUS)}>
+      {text}
+    </button>
+  ) : (
+    <p className={className}>{text}</p>
+  );
 }
 
 /** What the player's own racks look like right now, when the scene is among them. */
@@ -138,7 +144,14 @@ function Beat({
         {provenance && <SimMark provenance={provenance} />}
       </button>
       {line.say && (
-        <p className='mt-0.5 w-fit rounded-[20px] rounded-tl-md bg-[#eff1f3] px-3.5 py-2 text-[15px] leading-snug whitespace-pre-wrap dark:bg-[#2a323a]'>
+        <p
+          className={cn(
+            'mt-0.5 w-fit rounded-[20px] rounded-tl-md px-3.5 py-2 text-[15px] leading-snug whitespace-pre-wrap',
+            isWhisper(line)
+              ? 'border border-dashed border-[#007b8b] italic dark:border-[#7fd6e3]'
+              : 'bg-[#eff1f3] dark:bg-[#2a323a]'
+          )}
+        >
           {line.say}
         </p>
       )}
@@ -249,22 +262,34 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const weather = useSkyAt(scene.place);
-  const lines = useReveal(scene.lines, style.textOnly);
+  const voices = useVoices(scene, { skip: style.textOnly, to });
+  const { lines } = voices;
   const live = scene.status === 'live';
   const shut = scene.door === 'shut' && scene.status !== 'over';
   const over = scene.status === 'over' && lines.length === scene.lines.length;
   const last = lines.at(-1);
-  const speaking = last?.say && last.by !== 'player' && scene.status !== 'over' ? last.by : undefined;
+  const talking = voices.speaking ?? (!voices.sound && last?.say ? last.by : undefined);
+  const speaking = talking !== 'player' && scene.status !== 'over' ? talking : undefined;
+  const custody = scene.status === 'live' ? directionOf(scene)?.stay : undefined;
+  const extra = scene.status === 'live' ? panelOf(scene) : undefined;
   const here = scene.people.filter(({ present }) => present);
   const target = here.find(({ id }) => id === to);
 
+  const waiting = useRef(false);
+  useEffect(() => {
+    waiting.current = !!voices.speaking || lines.length < scene.lines.length;
+  });
   useEffect(() => {
     let gone = false;
     void loadRoom(scene.place.kind, scene.place.id).then((found) => !gone && setRoom(found));
     return () => void (gone = true);
   }, [scene.place.kind, scene.place.id]);
   useEffect(() => {
-    const timer = setInterval(() => document.visibilityState === 'visible' && silence(clock.now()), 5000);
+    const timer = setInterval(() => {
+      // Nobody waits for an answer to something that is still being said.
+      if (document.visibilityState === 'visible' && !waiting.current && !wordsInTheAir())
+        silence(clock.now());
+    }, 5000);
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
@@ -341,6 +366,22 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
         </p>
       </div>
       {scene.status !== 'over' && (
+        <button
+          type='button'
+          aria-label={voices.sound ? 'Turn the voices off' : 'Turn the voices on'}
+          aria-pressed={voices.sound}
+          onClick={() => voices.setSound(!voices.sound)}
+          className='pointer-events-auto grid size-10 place-items-center rounded-full bg-black/45 outline-none hover:bg-black/60 focus-visible:ring-2 focus-visible:ring-white'
+        >
+          {voices.sound ? <Volume2 size={18} /> : <VolumeX size={18} />}
+        </button>
+      )}
+      {scene.status !== 'over' && custody && (
+        <span className='flex h-10 items-center gap-2 rounded-full bg-black/45 px-4 text-[14px] font-medium'>
+          <Lock size={15} /> Held
+        </span>
+      )}
+      {scene.status !== 'over' && !custody && (
         <button
           type='button'
           onClick={() => (shut ? stepBack() : setLeaving(true))}
@@ -510,6 +551,8 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
                 )}
               </div>
             )}
+            {extra && <extra.Panel visit={extra.visit} />}
+            <MicrophoneLine on={voices.microphone && !scene.byVideo} />
             <div className='flex items-center gap-1.5 px-4 pb-1.5'>
               {here.length > 1 && (
                 <>
@@ -576,6 +619,21 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
               />
               <Round
                 flat
+                label={voices.microphone ? 'Mute yourself' : 'Talk instead of typing'}
+                size={48}
+                aria-pressed={voices.microphone}
+                disabled={!live}
+                onClick={() => {
+                  unlockVoices();
+                  if (!voices.microphone && !voices.sound) voices.setSound(true);
+                  voices.setMicrophone(!voices.microphone);
+                }}
+                className={voices.microphone ? 'bg-[#d2f7ff]! text-[#00545f]!' : undefined}
+              >
+                {voices.microphone ? <Mic size={21} /> : <MicOff size={21} />}
+              </Round>
+              <Round
+                flat
                 label='Say it'
                 type='submit'
                 size={48}
@@ -595,25 +653,31 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
         label='Leave?'
         className={cn('w-full max-w-[330px] rounded-[28px] p-6 font-google', SURFACE)}
       >
-        <h2 className='text-[21px] font-medium'>{scene.byVideo ? 'Hang up?' : 'Leave now?'}</h2>
+        <h2 className='text-[21px] font-medium'>
+          {custody ? 'You cannot leave' : scene.byVideo ? 'Hang up?' : 'Leave now?'}
+        </h2>
         <p className={cn('mt-2 text-[14.5px]', SOFT)}>
-          {here.length && live
-            ? 'They will notice, and draw their own conclusions.'
-            : 'There is nobody to say goodbye to.'}
+          {custody
+            ? custody
+            : here.length && live
+              ? 'They will notice, and draw their own conclusions.'
+              : 'There is nobody to say goodbye to.'}
         </p>
         <div className='mt-6 flex justify-end gap-2'>
           <Pill tone='outline' onClick={() => setLeaving(false)}>
             Stay
           </Pill>
-          <Pill
-            tone='primary'
-            onClick={() => {
-              setLeaving(false);
-              void leave();
-            }}
-          >
-            {scene.byVideo ? 'Hang up' : 'Leave'}
-          </Pill>
+          {!custody && (
+            <Pill
+              tone='primary'
+              onClick={() => {
+                setLeaving(false);
+                void leave();
+              }}
+            >
+              {scene.byVideo ? 'Hang up' : 'Leave'}
+            </Pill>
+          )}
         </div>
       </Dialog>
       <Dialog

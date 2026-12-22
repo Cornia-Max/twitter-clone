@@ -7,6 +7,7 @@ import { record } from '@/world/journal';
 import { playerName } from '@/world/player';
 import { setCard } from './accounts';
 import { openDispute } from './disputes';
+import { onHoldReply } from './hold';
 import { CHASE_FRAUD_SMS, secureMessage } from './notice';
 import { bank } from './state';
 import type { Id } from '@/contracts/common';
@@ -132,6 +133,7 @@ export function onFraudReply(message: SmsMessage): void {
     .trim()
     .toLowerCase()
     .replace(/[^a-z]/g, '');
+  if (onHoldReply(word)) return;
   if (!check)
     return say('Chase Fraud: There is no alert waiting for an answer. Questions? Call 1-800-955-9060.');
   if (['yes', 'y', 'ja', 'si', 'yep', 'yeah'].includes(word)) return answerFraud(check.id, true);

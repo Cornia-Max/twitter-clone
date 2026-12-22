@@ -393,6 +393,24 @@ export function chargeCredits(provider: CloudProvider, cents: Cents): { ok: bool
   return { ok: true };
 }
 
+/** Credits somebody gave under a condition that no longer holds. What was used is gone and not asked for. */
+export function takeCredits(provider: CloudProvider, upTo: Cents, memo: string): Cents {
+  sync();
+  const { accountId } = core.get().providers[provider];
+  const amountCents = Math.min(Math.round(upTo), Math.floor(balanceNow(provider)));
+  if (!accountId || amountCents <= 0) return 0;
+  debit({
+    accountId,
+    amountCents,
+    merchant: POLICY[provider].name,
+    memo,
+    category: 'transfer',
+    ref: `withdrawn:${provider}`,
+    at: simNow()
+  });
+  return amountCents;
+}
+
 /** Support keeps the data of an empty account a few days longer, once. */
 export function extendGrace(provider: CloudProvider, days: number): Ms | null {
   const purge = planned(`purge:${provider}`);

@@ -56,7 +56,6 @@ export function arrive(input: Omit<Visit, 'id' | 'status'> & { arrival: Arrival 
     scene &&
     scene.status === 'live' &&
     !scene.byVideo &&
-    scene.door !== 'shut' &&
     !currentTrip() &&
     sameSpot(scene.place, visit.place)
   )
@@ -76,7 +75,7 @@ export function arrive(input: Omit<Visit, 'id' | 'status'> & { arrival: Arrival 
 }
 
 /** They come into what is already going on. */
-function walkIn(visit: Appointment): void {
+function walkIn(visit: Appointment, quietly = false): void {
   const { arrival } = visit;
   if (!arrival) return;
   begin(visit.id);
@@ -85,14 +84,19 @@ function walkIn(visit: Appointment): void {
     if (!scene) return;
     const first = Math.max(0, ...scene.people.map(({ id }) => Number(id.slice(1)) || 0)) + 1;
     const people = callersOf(visit, arrival, first);
+    // Whoever was let in under this name before was a guess at them.
+    for (const guess of scene.people)
+      if (!guess.actorId && people.some(({ name }) => name === guess.name)) guess.present = false;
     scene.people.push(...people);
-    scene.lines.push(...firstLines(people, arrival, false));
+    // Behind a shut door they stand next to those who are there already.
+    scene.lines.push(...firstLines(people, arrival, scene.door === 'shut'));
     scene.situation = [scene.situation, visit.situation].filter(Boolean).join('\n\n');
     scene.joined = [...(scene.joined ?? []), visit.id];
     scene.suggestions = arrival.suggestions;
     scene.activeAt = clock.now();
     scene.silences = 0;
   });
+  if (quietly) return;
   notify({
     appId: 'outside',
     title: visit.title,
@@ -100,6 +104,15 @@ function walkIn(visit: Appointment): void {
     path: '/',
     group: `outside:${visit.id}`
   });
+}
+
+/** Two crews that came one after the other are let in together: nobody is left on the step because of the order. */
+export function letWaitingIn(quietly = false): void {
+  const { scene, visits } = outside.get();
+  if (!scene || scene.status !== 'live' || scene.byVideo || scene.thinking || currentTrip()) return;
+  for (const visit of Object.values(visits))
+    if (visit.arrival && visit.status === 'open' && sameSpot(scene.place, visit.place))
+      walkIn(visit, quietly);
 }
 
 /** The scene a visit like that begins with. Nothing has to be thought up: they have already knocked. */

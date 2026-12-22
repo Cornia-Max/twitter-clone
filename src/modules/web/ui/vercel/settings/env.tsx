@@ -11,6 +11,7 @@ import { Button, Dropdown, Field, IconButton, Input, Switch } from '../kit/contr
 import { blankRow, EnvRows, filled, rowsProblem } from '../kit/env-rows';
 import { Card, Empty, Modal, Note, Pill } from '../kit/surface';
 import { useNav } from '../nav';
+import { ProjectConnect } from '../new/connect';
 import type { HostingProject } from '@/contracts/web';
 
 function save(project: HostingProject, values: { key: string; value: string }[], sensitive: boolean): void {
@@ -55,6 +56,7 @@ export function EnvSettings({ project }: { project: HostingProject }): React.JSX
           them right here, for the Environment of your choice. Changes only apply to new Deployments.
         </p>
       </div>
+      <ProjectConnect project={project} />
       {changed && (
         <Note
           action={

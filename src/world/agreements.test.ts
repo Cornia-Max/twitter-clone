@@ -170,6 +170,24 @@ describe('duties that depend on each other', () => {
       owner: 'deals'
     });
 
+  it('gives the player their full time when the other side did its part during a skip', () => {
+    const { id } = offerAgreement({
+      kind: 'sponsorship',
+      title: 'After the test',
+      counterpartyId: 'org:acme',
+      counterpartyName: 'Acme',
+      text: '',
+      obligations: [
+        { by: 'counterparty', text: 'Test it', dueInMs: 3 * DAY },
+        { by: 'player', text: 'Pay', after: { index: 0, ms: DAY } }
+      ],
+      owner: 'deals'
+    });
+    signAgreement(id, 'Alex Rivera');
+    meetObligation(id, getAgreement(id)!.obligations[0].id, undefined, { at: clock.now() - 4 * DAY });
+    expect(getAgreement(id)?.obligations[1].dueAt).toBeCloseTo(clock.now() + DAY, -4);
+  });
+
   it('counts deadlines from the signature and pays for every delivery', async () => {
     const { id } = chain();
     await away(20 * DAY);

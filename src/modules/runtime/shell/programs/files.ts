@@ -6,6 +6,7 @@ import { Fatal, options } from '../host/proc';
 import { toBytes, toText } from '../host/streams';
 import { columns } from '../tty/readline';
 import { textWidth } from '../tty/width';
+import { parseDate } from './dates';
 import { human, isBinaryContent, modeString, parseSize, stamp, table } from './util';
 import type { Stat } from '../host/fs';
 import type { Proc, Program } from '../host/proc';
@@ -496,58 +497,13 @@ export const rmdir: Program = async (p) => {
   return status;
 };
 
-/** Dates people give to touch -d and date -d. */
-export function parseDate(text: string, now: number): number | null {
-  const clean = text.trim();
-  if (/^@\d+(\.\d+)?$/.test(clean)) return Number(clean.slice(1)) * 1000;
-  let at = now;
-  let rest = clean.toLowerCase();
-  const day = 864e5;
-  if (/^(now|today)/.test(rest)) rest = rest.replace(/^(now|today)/, '');
-  else if (rest.startsWith('yesterday')) [at, rest] = [now - day, rest.slice(9)];
-  else if (rest.startsWith('tomorrow')) [at, rest] = [now + day, rest.slice(8)];
-  const units: Record<string, number> = {
-    sec: 1e3,
-    second: 1e3,
-    min: 6e4,
-    minute: 6e4,
-    hour: 36e5,
-    day,
-    week: 7 * day,
-    fortnight: 14 * day
-  };
-  rest = rest.trim();
-  while (rest) {
-    const match = /^(next|last|[+-]?\s*\d+)\s*([a-z]+?)s?(\s+ago)?(?=\s|$|[+-])\s*/.exec(rest);
-    if (!match) break;
-    const amount =
-      (match[1] === 'next' ? 1 : match[1] === 'last' ? -1 : Number(match[1].replace(/\s/g, ''))) *
-      (match[3] ? -1 : 1);
-    if (match[2] === 'month' || match[2] === 'year') {
-      const date = new Date(at);
-      if (match[2] === 'month') date.setUTCMonth(date.getUTCMonth() + amount);
-      else date.setUTCFullYear(date.getUTCFullYear() + amount);
-      at = date.getTime();
-    } else if (units[match[2]]) at += amount * units[match[2]];
-    else return null;
-    rest = rest.slice(match[0].length);
-  }
-  if (!rest) return at;
-  if (at !== now) return null;
-  const iso = /^\d{4}-\d\d-\d\d([ t]\d\d:\d\d(:\d\d(\.\d+)?)?)?$/.test(rest)
-    ? `${rest.replace(' ', 'T').toUpperCase()}${rest.length > 10 ? 'Z' : ''}`
-    : clean;
-  const parsed = Date.parse(iso);
-  return Number.isNaN(parsed) ? null : parsed;
-}
-
 export const touch: Program = async (p) => {
   const { opts, rest } = options(p, 'acmd:t:r:', { 'no-create': 'c', 'date:': 'd', 'reference:': 'r' });
   if (!rest.length)
     throw new Fatal("touch: missing file operand\nTry 'touch --help' for more information.", 1, false);
   let at: number | null = null;
   if (typeof opts.d === 'string') {
-    at = parseDate(opts.d, p.fs.now());
+    at = parseDate(opts.d, p.fs.now(), p.env.TZ === 'UTC' ? 0 : p.host.zone.offsetMinutes);
     if (at === null) throw new Fatal(`invalid date format '${opts.d}'`);
   } else if (typeof opts.r === 'string') at = (await p.statOf(opts.r)).mtime;
   let status = 0;
@@ -677,7 +633,8 @@ export const stat: Program = async (p) => {
       dir: 'directory',
       link: 'symbolic link',
       char: 'character special file',
-      block: 'block special file'
+      block: 'block special file',
+      fifo: 'fifo'
     }[s.type];
     const inode = [...s.path].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 90_000_000;
     const octal = s.mode.toString(8).padStart(4, '0');
@@ -918,6 +875,12 @@ const MAGIC: [RegExp, string][] = [
   [/^GIF8/, 'GIF image data'],
   [/^PK\x03\x04/, 'Zip archive data, at least v2.0 to extract, compression method=deflate'],
   [/^\x1f\x8b/, 'gzip compressed data, from Unix'],
+  [/^\xfd7zXZ/, 'XZ compressed data, checksum CRC64'],
+  [/^BZh/, 'bzip2 compressed data, block size = 900k'],
+  [/^\x28\xb5\x2f\xfd/, 'Zstandard compressed data (v0.8+), Dictionary ID: None'],
+  [/^7z\xbc\xaf/, '7-zip archive data, version 0.4'],
+  [/^\x04\x22\x4d\x18/, 'LZ4 compressed data (v1.4+)'],
+  [/^SQLite format 3/, 'SQLite 3.x database, last written using SQLite version 3045001'],
   [/^%PDF/, 'PDF document, version 1.7'],
   [
     /^\x7fELF/,

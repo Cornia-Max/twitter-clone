@@ -236,6 +236,23 @@ export class TextReader extends Reader {
   }
 }
 
+/** /dev/zero and /dev/urandom: they never end, for programs that read piece by piece. */
+export class Endless extends Reader {
+  constructor(private readonly make: () => Uint8Array) {
+    super();
+  }
+  protected pull(): Promise<Uint8Array> {
+    return Promise.resolve(this.make());
+  }
+  /** Whoever wants all of it gets what fits. */
+  override bytes(): Promise<Uint8Array> {
+    return this.pull();
+  }
+  override async text(): Promise<string> {
+    return toText(await this.pull());
+  }
+}
+
 const HIGH_WATER = 64 * 1024;
 
 /** An anonymous pipe. */

@@ -1,6 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import { WORKER } from './sandbox';
 
+/** The browser's own ones: cookies fall out without a word. */
+const strict = <T extends typeof Request | typeof Response>(Native: T, name: string): T =>
+  new Proxy(Native, {
+    construct(target, [input, init]: [never, ResponseInit?], self) {
+      const headers = new Headers(init?.headers);
+      headers.delete(name);
+      return Reflect.construct(
+        target,
+        [input, { ...init, ...(init?.headers && { headers }) }],
+        self
+      ) as object;
+    }
+  });
+
 /** Runs the worker's source against a stand-in for the worker scope, with functions given as module text. */
 function worker(code: string): {
   invoke: (
@@ -34,11 +48,24 @@ function worker(code: string): {
   };
   const load = (text: string): Promise<unknown> =>
     import(
-      /* @vite-ignore */ `data:text/javascript,${encodeURIComponent(`const { fetch, console } = globalThis.__site;\n${text}`)}`
+      /* @vite-ignore */ `data:text/javascript,${encodeURIComponent(`const { fetch, console, Request, Response } = globalThis.__site;\n${text}`)}`
     );
   const siteConsole = {};
-  new Function('self', '__load', 'console', source)(scope, load, siteConsole);
-  Object.assign(globalThis, { __site: { fetch: scope.fetch, console: siteConsole } });
+  new Function('self', '__load', 'console', 'Request', 'Response', source)(
+    scope,
+    load,
+    siteConsole,
+    strict(Request, 'cookie'),
+    strict(Response, 'set-cookie')
+  );
+  Object.assign(globalThis, {
+    __site: {
+      fetch: scope.fetch,
+      console: siteConsole,
+      Request: scope.Request,
+      Response: scope.Response
+    }
+  });
   void scope.onmessage?.({ data: { type: 'load', code, env: {} } });
   return {
     logs,
@@ -63,6 +90,19 @@ const response = (
 ): { status: number; headers: Record<string, string>; body: string } => message.response as never;
 
 describe('function runtime', () => {
+  it('keeps cookies on web style requests and answers, which a browser would strip', async () => {
+    const { invoke } = worker(`export function GET(request) {
+      const again = new Request(request);
+      const answer = Response.json({ sid: again.headers.get('cookie') }, { headers: { 'set-cookie': 'a=1' } });
+      answer.headers.append('set-cookie', 'b=2');
+      return answer;
+    }`);
+    const { headers, body } = response(await invoke({ headers: { cookie: 'sid=abc' } }));
+    expect(headers['set-cookie']).toBe('a=1\nb=2');
+    expect(headers['content-type']).toBe('application/json');
+    expect(JSON.parse(body)).toEqual({ sid: 'sid=abc' });
+  });
+
   it('runs Node style handlers with query, body, cookies and helpers', async () => {
     const { invoke } = worker(`export default function handler(req, res) {
       res.setHeader('Set-Cookie', ['a=1', 'b=2']);

@@ -2,7 +2,7 @@ import { reason } from '../host/errors';
 import { Fatal, options } from '../host/proc';
 import type { Proc, Program } from '../host/proc';
 
-/* xz, bzip2 and zstd. Everything they made can be read here; packing with them cannot be done in a browser. */
+/* xz, bzip2 and zstd. Unpacking happens here; packing is work for the real programs, see tools.ts. */
 
 export type Packer = 'xz' | 'bzip2' | 'zstd';
 
@@ -211,6 +211,26 @@ export async function unpackWith(kind: Packer, data: Uint8Array): Promise<Uint8A
   );
 }
 
+/** Packs like the program itself, with 7-Zip and Zstandard compiled for the browser. */
+export async function packWith(p: Proc, kind: Packer, data: Uint8Array, level?: number): Promise<Uint8Array> {
+  const { Toolbox } = await import('./tools');
+  const box = new Toolbox(p);
+  try {
+    if (kind === 'zstd') return (await box.run('squeeze', { bytes: data, level: level ?? 3 })).bytes;
+    const { made, out } = await box.run('sevenZip', {
+      args: ['a', `-t${kind}`, `-mx=${level ?? (kind === 'xz' ? 6 : 9)}`, 'packed', 'plain'],
+      cwd: '/work',
+      files: [{ path: '/work/plain', bytes: data }],
+      folders: []
+    });
+    const packed = made.find(({ path }) => path.startsWith('/work/packed'))?.bytes;
+    if (!packed) throw new Fatal(out.trim() || 'Cannot allocate memory');
+    return packed;
+  } finally {
+    box.close();
+  }
+}
+
 const SUFFIX = { xz: /\.(xz|lzma)$/, bzip2: /\.(bz2?|bz)$/, zstd: /\.zst$/ };
 
 export const packer: Program = async (p: Proc) => {
@@ -244,8 +264,10 @@ export const packer: Program = async (p: Proc) => {
   const cat = /cat$/.test(p.name) || !!opts.c;
   const inflate = !!opts.d || !!opts.t || /^(un|bun)|cat$/.test(p.name);
   const files = rest.filter((r) => r !== '-');
-  // Packing needs far more than a page may use, and a file that only looks packed would be a lie.
-  const refuse = (what: string): Fatal => new Fatal(`${name}: ${what}: Cannot allocate memory`, 1, false);
+  const digits = Object.keys(opts).filter((o) => /^\d$/.test(o));
+  const level = digits.length
+    ? Number(kind === 'zstd' ? /-(\d+)/.exec(p.args.join(' '))?.[1] : digits.at(-1))
+    : undefined;
   const open = async (data: Uint8Array, shown: string): Promise<Uint8Array> => {
     if (packedWith(data) !== kind)
       throw new Fatal(
@@ -271,7 +293,12 @@ export const packer: Program = async (p: Proc) => {
     }
   };
   if (!files.length) {
-    if (!inflate) throw refuse('(stdin)');
+    if (!inflate) {
+      const plain = await p.race(p.stdin.bytes());
+      if (p.stdout.isTty && !opts.f) throw new Fatal('Compressed data cannot be written to a terminal');
+      p.out(await packWith(p, kind, plain, level));
+      return;
+    }
     const out = await open(await p.race(p.stdin.bytes()), '(stdin)');
     if (!opts.t) p.out(out);
     return;
@@ -292,7 +319,29 @@ export const packer: Program = async (p: Proc) => {
       p.failed = true;
       continue;
     }
-    if (!inflate) throw refuse(file);
+    if (!inflate) {
+      const packed = await packWith(p, kind, data, level);
+      if (cat) {
+        p.out(packed);
+        continue;
+      }
+      const target =
+        typeof opts.o === 'string'
+          ? p.path(opts.o)
+          : `${path}.${{ xz: 'xz', bzip2: 'bz2', zstd: 'zst' }[kind]}`;
+      if (!opts.f && (await p.fs.exists(target))) {
+        p.err(`${name}: ${target.split('/').pop()}: File exists\n`);
+        p.failed = true;
+        continue;
+      }
+      await p.fs.write(target, packed);
+      if (kind === 'zstd' ? opts.rm : !opts.k) await p.fs.rm(path);
+      if (kind === 'zstd' && !opts.q)
+        p.err(
+          `${file.padEnd(20)} :${((packed.length / Math.max(1, data.length)) * 100).toFixed(2)}%   (${data.length} => ${packed.length} bytes, ${target.split('/').pop()}) \n`
+        );
+      continue;
+    }
     if (!SUFFIX[kind].test(file) && !cat && !opts.t && !opts.o) {
       p.err(`${name}: ${file}: Filename has an unknown suffix, skipping\n`);
       p.failed = true;

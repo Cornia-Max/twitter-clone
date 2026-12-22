@@ -22,6 +22,8 @@ import {
   Users,
   X
 } from 'lucide-react';
+import { useNow } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { getApp, onBack, openApp, openUrl } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { BrandLogo } from '@/ui/brand-logo';
@@ -298,9 +300,19 @@ function ComposePage({
         </h1>
         {!gone && (
           <>
-            <IconButton label='Attach files' onClick={() => composer.current?.attach()}>
-              <Paperclip size={21} />
-            </IconButton>
+            <Menu
+              className={MENU}
+              itemClassName={MENU_ITEM}
+              items={[
+                { label: 'Attach file', onSelect: () => composer.current?.attach() },
+                { label: 'Share wallet', onSelect: () => composer.current?.shareWallet() }
+              ]}
+              trigger={
+                <IconButton label='Attach files'>
+                  <Paperclip size={21} />
+                </IconButton>
+              }
+            />
             <IconButton label='Send' className={LINK} onClick={() => composer.current?.send()}>
               <SendHorizontal size={22} />
             </IconButton>
@@ -881,7 +893,7 @@ export default function Gmail({ path, navigate, back }: SurfaceProps): React.JSX
         </div>
       </div>
     );
-  return (
+  const app = (
     <SignedIn
       key={account.id}
       account={account}
@@ -890,5 +902,38 @@ export default function Gmail({ path, navigate, back }: SurfaceProps): React.JSX
       navigate={navigate}
       back={back}
     />
+  );
+  return account.data?.provider ? <OtherProvider account={account}>{app}</OtherProvider> : app;
+}
+
+/** A mailbox that is not Google's: says so when its server cannot be used. */
+function OtherProvider({
+  account,
+  children
+}: {
+  account: SimAccount;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  useNow(5000);
+  const trouble = tryService('web')?.mailTrouble?.(account.email ?? '');
+  return (
+    <div className='flex h-full flex-col'>
+      {trouble && (
+        <div
+          role='alert'
+          className='flex shrink-0 items-center gap-3 bg-[#f9dedc] px-4 py-2.5 text-[#410e0b]'
+        >
+          <p className='min-w-0 flex-1 text-[13px] leading-5'>{trouble}</p>
+          <button
+            type='button'
+            className='h-10 shrink-0 rounded-full px-3 text-[14px] font-medium text-[#8c1d18]'
+            onClick={() => openUrl('https://ap.www.namecheap.com/ProductList/PrivateEmail')}
+          >
+            Fix
+          </button>
+        </div>
+      )}
+      <div className='min-h-0 flex-1'>{children}</div>
+    </div>
   );
 }

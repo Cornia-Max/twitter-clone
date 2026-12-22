@@ -537,6 +537,12 @@ export function docketNumber(court: Court, caseId: Id, at: Ms, kind: LegalCase['
   const through = (at - Date.UTC(year, 0, 1)) / (365 * DAY);
   const count = (perYear: number, digits: number): string =>
     String(Math.max(1, Math.round(perYear * through) + r.int(-40, 40))).padStart(digits, '0');
+  if (kind === 'criminal')
+    return court.country === 'JM'
+      ? `Information No. ${count(9800, 5)}/${year}`
+      : court.country === 'US'
+        ? `${year}-CR-${count(14_000, 6)}`
+        : `CR ${count(9000, 5)}/${year}`;
   if (court.system === 'ecf') return `${court.id.split('.')[2]}:${yy}-cv-${count(10_500, 5)}`;
   if (court.id.startsWith('arb')) return `01-${yy}-000${r.int(1, 9)}-${r.int(1000, 9999)}`;
   if (court.system === 'odyssey')

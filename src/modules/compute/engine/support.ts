@@ -86,7 +86,8 @@ function facts(provider: CloudProvider): string {
     providers[provider].emptySince &&
       'The account ran out of credits; nothing can run until it is topped up.',
     ...grievances(provider).map((line) => `On record: ${line}.`),
-    held.length && `Reserved: ${held.map((r) => `${r.gpuCount}x ${r.skuId} (${r.status})`).join(', ')}.`,
+    held.length &&
+      `Reserved: ${held.map((r) => `${r.gpuCount}x ${r.skuId} (${r.status}${r.fromName ? `, under a deal with ${r.fromName}` : ''})`).join(', ')}.`,
     open.length
       ? `Outages on our side in the last 30 days without a credit: ${open
           .slice(0, 4)

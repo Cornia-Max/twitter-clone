@@ -1,7 +1,7 @@
 import { HOUR } from '@/kernel/clock';
 import { core } from '../state';
 import { POLICY, providerOf } from './providers';
-import { coveredShare, reservedFree } from './coverage';
+import { gpuCents, gpuCentsIfStarted } from './coverage';
 import type { CloudProvider, Machine } from '@/contracts/compute';
 
 /** RunPod's published storage prices, USD per GB and month. */
@@ -42,7 +42,7 @@ export function rateOf(machine: Machine): Rate {
   const stopped = machine.status === 'stopped';
   const down = machine.status === 'offline' || machine.status === 'maintenance';
   const meta = core.get().meta[machine.id];
-  const gpu = stopped || down || meta?.unbilled ? 0 : machine.hourlyCents * (1 - coveredShare(machine));
+  const gpu = stopped || down || meta?.unbilled ? 0 : gpuCents(machine);
   if (!POLICY[provider].storageExtra)
     return {
       gpu,
@@ -60,8 +60,6 @@ export function rateOf(machine: Machine): Rate {
 
 /** What it would cost from now on if it were started: used to check that the credits last a while. */
 export const rateIfRunning = (machine: Machine): number =>
-  reservedFree(machine.provider as CloudProvider, machine.skuId) >= machine.gpuCount
-    ? 0
-    : machine.hourlyCents;
+  gpuCentsIfStarted(machine.provider as CloudProvider, machine);
 
 export const centsFor = (hourly: number, ms: number): number => (hourly * ms) / HOUR;

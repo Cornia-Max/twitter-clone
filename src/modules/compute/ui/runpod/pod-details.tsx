@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
-import { mustSku, useNetworkVolumes, useStatusHistory } from '../../engine';
+import { cloud, mustSku, useNetworkVolumes, useStatusHistory } from '../../engine';
 import { cityOf, dateTime, diskRates, gpuLabel, rate, totalVram } from '../shared/labels';
 import { Card, Fact } from './kit';
 import { STATUS } from './pod-status';
@@ -36,7 +36,7 @@ export function Details({ pod, template }: { pod: Machine; template?: CloudTempl
       <Card className='p-4'>
         <h3 className='mb-1 text-sm font-medium text-neutral-100'>Pricing</h3>
         <dl>
-          <Fact label='Compute'>{rate(pod.hourlyCents)} / hr</Fact>
+          <Fact label='Compute'>{rate(cloud.billedCents(pod))} / hr</Fact>
           <Fact label='Running disk'>{rate(disk.running)} / hr</Fact>
           <Fact label='Exited disk'>{rate(disk.stopped)} / hr</Fact>
         </dl>

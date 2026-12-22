@@ -237,7 +237,8 @@ registerPythonHost<{
     machineId: host.machineId,
     volume: host.volume,
     cwd,
-    user: host.user,
+    // What `sudo python3 setup.py` starts runs as root, too.
+    user: env.USER && host.accounts.user(env.USER) ? env.USER : host.user,
     host: host.name
   });
   const usual = host.environment();

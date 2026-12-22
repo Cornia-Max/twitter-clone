@@ -24,7 +24,8 @@ const MODELS = [
   model('anthropic', 'Claude Mythos 5', '2026-10-29', 'The same model as Claude Fable 5.'),
   model('openai', 'GPT-6.2 Astra', '2026-12-01'),
   model('google', 'Gemini 3.5 Flash', '2026-08-01'),
-  model('amazon', 'Nova Pro', '2026-02-01')
+  model('amazon', 'Nova Pro', '2026-02-01'),
+  model('bytedance', 'Seed-2.0-Lite', '2026-03-01')
 ];
 
 const names = (text: string): string[] => mentioned(text, MODELS).models.map(({ name }) => name);
@@ -54,6 +55,8 @@ describe('what somebody knows about AI models', () => {
 
   it('leaves everything else alone', () => {
     expect(knownModels('Dinner at eight? Bring the nova scotia salmon.', MODELS)).toBe('');
+    expect(names('Run it with seed 0, then with seed 12.')).toEqual([]);
+    expect(names('is seed 2.0 lite cheap?')).toEqual(['Seed-2.0-Lite']);
     expect(knownModels('My power has been out for 5 hours.', MODELS)).toBe('');
   });
 

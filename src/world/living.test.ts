@@ -117,6 +117,17 @@ describe('powers', () => {
     expect(ids('alone')).toContain('own_idea');
   });
 
+  it('does not let anybody claim on paper what they can really do at a computer', () => {
+    const idea = () => powersOf(ann, 'alone').find(({ id }) => id === 'own_idea')?.what;
+    expect(idea()).not.toContain('own_project');
+    stops.push(
+      grantPowers('test', () => [{ id: 'own_project', what: '', when: 'alone', run: () => '' }]),
+      grantPowers('paper', () => [{ id: 'hf_like', what: '', byHand: true, run: () => '' }])
+    );
+    expect(idea()).toContain('own_project');
+    expect(powersOf(ann, 'alone').map(({ id }) => id)).not.toContain('hf_like');
+  });
+
   it('never lets one module crowd out the others, nor anybody their own ideas', () => {
     const many = (prefix: string) => () =>
       Array.from({ length: 30 }, (_, rank) => ({ id: `${prefix}${rank}`, what: '', run: () => '' }));
@@ -136,6 +147,17 @@ describe('the list of powers', () => {
     const ids = powersOf(ann, 'alone').map(({ id }) => id);
     expect(ids).toHaveLength(16);
     expect(ids).toEqual(expect.arrayContaining(['loud0', 'quiet0', 'quiet1', 'own_idea']));
+  });
+
+  it('leaves out what another power stands in for, also when it is always offered', () => {
+    const one = (id: string, rulesOut?: string[]) => () => [{ id, what: '', run: () => '', rulesOut }];
+    stops.push(
+      grantPowers('money', one('invoice'), { always: true }),
+      grantPowers('talks', one('sign', ['invoice']))
+    );
+    const ids = powersOf(ann, 'talk').map(({ id }) => id);
+    expect(ids).toContain('sign');
+    expect(ids).not.toContain('invoice');
   });
 
   it('refuses what is not allowed any more, and makes visible deeds public', async () => {
@@ -202,6 +224,19 @@ describe('own ideas', () => {
     await vi.waitFor(() => expect(json).toHaveBeenCalledTimes(2));
     expect(json.mock.calls[1][0].prompt).toContain('raises the prices');
     expect(json.mock.calls[1][0].prompt).toContain('runs out of money');
+  });
+
+  it('uses some powers only on an order of the player, and then also twice', async () => {
+    const sing = vi.fn(() => 'Ann sang.');
+    stops.push(grantPowers('test', () => [{ id: 'sing', what: 'sing', when: 'ordered', run: sing }]));
+    json.mockResolvedValue(ruling());
+    await enact(ann.id, 'sing at the opening');
+    expect(json.mock.calls[0][0].prompt).not.toContain('sing: sing');
+    expect(sing).not.toHaveBeenCalled();
+    await enact(ann.id, 'sing at the opening', { ordered: true });
+    expect(json.mock.calls[1][0].prompt).toContain('sing: sing');
+    await enact(ann.id, 'sing at the opening', { ordered: true });
+    expect(sing).toHaveBeenCalledTimes(2);
   });
 
   it('does not rule on the same deed twice, and keeps the pipeline finite', async () => {

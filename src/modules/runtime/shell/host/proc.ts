@@ -1,5 +1,6 @@
 import { normalizePath } from '@/kernel/vfs';
 import { FsError, reason } from './errors';
+import { readFifo } from './fifo';
 import { Reader, TextReader, toText } from './streams';
 import type { Shell } from '../lang/shell';
 import type { Tty } from '../tty/tty';
@@ -55,8 +56,9 @@ export class Proc {
     this.stderr = io.stderr;
   }
 
+  /** The files as whoever runs it may use them. */
   get fs(): Fs {
-    return this.host.fs;
+    return this.shell.fs;
   }
   /** Who runs it: root under sudo. */
   get user(): string {
@@ -124,7 +126,11 @@ export class Proc {
         continue;
       }
       try {
-        const stream = this.fs.streams.get(name);
+        const stream =
+          this.fs.streams.get(name) ??
+          ((await this.fs.stat(this.path(name)))?.type === 'fifo' && (await this.fs.may(this.path(name), 'r'))
+            ? readFifo(this.fs.base, this.fs.real(this.path(name)))
+            : this.fs.endless(this.path(name)));
         yield {
           name,
           reader: stream instanceof Reader ? stream : new TextReader(await this.fs.read(this.path(name)))
@@ -202,7 +208,7 @@ export function options(
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--') {
-      rest.push(...args.slice(i + 1));
+      for (const one of args.slice(i + 1)) rest.push(one);
       break;
     }
     if (arg.startsWith('--')) {
@@ -251,7 +257,7 @@ export function options(
       continue;
     }
     if (config.stopAtFirst) {
-      rest.push(...args.slice(i));
+      for (const one of args.slice(i)) rest.push(one);
       break;
     }
     rest.push(arg);

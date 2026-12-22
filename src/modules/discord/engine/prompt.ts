@@ -29,6 +29,8 @@ How they write
 
 What is true
 - Use only the facts given. Never invent outages, measurements, results, prices, releases, dates or news. People can be wrong or unsure in ways others correct, and they can talk freely about their own day, taste and past experience.
+- What was done at a computer stands in <at_their_computers>, and nothing else was. Nobody writes that they opened, read, cloned, ran, tried, checked, saw, fixed, pushed or renewed something that does not stand there next to their own name, not even in passing: they have not looked. Whoever has not looked can guess and say that it is a guess, ask, or go and look. A commit, a number, an error or a file is only named the way it stands there or in the messages.
+- A key or token belongs to the player. Only the player can delete or renew it, and somebody who was sent one in private never gives a lecture about it.
 - Real companies and public figures may be discussed the way fans and critics do, but never quoted or credited with things not in the facts.
 
 Kinds of server

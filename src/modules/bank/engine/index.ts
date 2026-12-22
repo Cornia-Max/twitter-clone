@@ -13,6 +13,7 @@ import { creditPart, liftSuspensions } from './credit-card';
 import { clearOverdrafts, depositsPart } from './deposits';
 import { openDesks } from './desk';
 import { onFraudReply } from './fraud';
+import { watchHolds } from './hold';
 import { watchSolvency } from './insolvency';
 import { loansPart } from './loans';
 import { CHASE_FRAUD_SMS } from './notice';
@@ -64,6 +65,7 @@ export function startBank(): Unsubscribe[] {
     watchSuits(),
     grantBankPowers(),
     handleSmsTo(CHASE_FRAUD_SMS, onFraudReply),
+    watchHolds(),
     watchMeetings()
   ];
 }

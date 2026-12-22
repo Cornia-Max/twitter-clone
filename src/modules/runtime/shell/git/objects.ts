@@ -156,13 +156,15 @@ export class ObjectStore {
     return parseCommit(sha, object.data);
   }
   writeCommit(commit: Omit<Commit, 'sha'>): Promise<string> {
-    const { tree, parents, author, committer, message } = commit;
-    return this.write(
-      'commit',
-      bytesOf(
-        `tree ${tree}\n${parents.map((p) => `parent ${p}\n`).join('')}author ${person(author)}\ncommitter ${person(committer)}\n\n${message.endsWith('\n') ? message : `${message}\n`}`
-      )
-    );
+    return this.write('commit', commitBytes(commit));
+  }
+  /** A commit under the number it has on a server that keeps no git objects: people compare those numbers. */
+  async adoptCommit(sha: string, commit: Omit<Commit, 'sha'>): Promise<void> {
+    if (await this.has(sha)) return;
+    const data = commitBytes(commit);
+    const { raw } = await hashObject('commit', data);
+    await this.files.write(this.path(sha), zlibSync(raw, { level: 6 }));
+    this.cache.set(sha, { type: 'commit', data });
   }
 
   /** All files below a tree, path to entry. */
@@ -201,6 +203,10 @@ export class ObjectStore {
   }
 }
 
+const commitBytes = ({ tree, parents, author, committer, message }: Omit<Commit, 'sha'>): Uint8Array =>
+  bytesOf(
+    `tree ${tree}\n${parents.map((p) => `parent ${p}\n`).join('')}author ${person(author)}\ncommitter ${person(committer)}\n\n${message.endsWith('\n') ? message : `${message}\n`}`
+  );
 function parseCommit(sha: string, data: Uint8Array): Commit {
   const text = textOf(data);
   const split = text.indexOf('\n\n');

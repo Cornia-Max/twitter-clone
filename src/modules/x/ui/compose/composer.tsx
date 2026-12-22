@@ -295,7 +295,7 @@ export function ComposerForm({
                 tone='accent'
                 onClick={() =>
                   void openShareWallet({ audience: 'Everybody on X will see it', everybody: true }).then(
-                    (url) => url && field.current?.insert(url)
+                    (url) => url && field.current?.insert(/\S$/.test(current?.text ?? '') ? ` ${url}` : url)
                   )
                 }
               >

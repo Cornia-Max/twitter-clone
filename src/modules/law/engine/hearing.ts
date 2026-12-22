@@ -5,6 +5,8 @@ import { getActor } from '@/world/actors';
 import { usd } from '@/world/money';
 import { homeOf } from './cast';
 import { change, courtDay, enter, opponentOf, theirSide } from './docket';
+import { isCriminal, notInCourt, trialDirection, trialOutcomes, trialText } from './criminal';
+import { defence } from './defence';
 import { closeCase, dropVisit, enterJudgment } from './judgment';
 import { levy } from './money';
 import { recordOf } from './minds';
@@ -15,7 +17,7 @@ import { plan } from './steps';
 import type { Ability } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { LegalCase } from '@/contracts/law';
-import type { Visit } from '@/contracts/outside';
+import type { Direction, SceneSoFar, Visit } from '@/contracts/outside';
 
 /* A day in court: the player goes there, or sends a lawyer, or joins by video, or lets it pass. */
 
@@ -23,13 +25,15 @@ export const HEARING = 'law.hearing';
 const LENGTH = 90 * MINUTE;
 
 const nameOfHearing = (file: LegalCase): string =>
-  file.track === 'small'
-    ? 'Small claims hearing'
-    : file.track === 'urgent'
-      ? 'Injunction hearing'
-      : file.track === 'arbitration'
-        ? 'Arbitration hearing'
-        : 'Hearing';
+  isCriminal(file)
+    ? 'Criminal hearing'
+    : file.track === 'small'
+      ? 'Small claims hearing'
+      : file.track === 'urgent'
+        ? 'Injunction hearing'
+        : file.track === 'arbitration'
+          ? 'Arbitration hearing'
+          : 'Hearing';
 
 /** The court sets a date and tells everybody. */
 export function setHearing(caseId: Id, wanted: Ms, now: Ms = clock.now(), why?: string): void {
@@ -56,7 +60,7 @@ export function setHearing(caseId: Id, wanted: Ms, now: Ms = clock.now(), why?: 
       by: 'court',
       kind: 'notice',
       title: `${moved ? 'Notice of new hearing date' : `Notice of ${nameOfHearing(file).toLowerCase()}`}: ${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: homeOf().timezone })}`,
-      text: `${why ? `${why}\n\n` : ''}The ${nameOfHearing(file).toLowerCase()} in this matter is set for **${when}** before ${file.judge?.name ?? 'the court'}, ${court.name}, ${court.city}.\n\nBring the documents you rely on. ${file.playerIs === 'defendant' ? 'If you do not appear, the court can decide against you in your absence.' : 'If you do not appear, the court can dismiss your claim.'} A request to attend by video or to have the matter decided on the papers must be made before the hearing.`
+      text: `${why ? `${why}\n\n` : ''}The ${nameOfHearing(file).toLowerCase()} in this matter is set for **${when}** before ${file.judge?.name ?? 'the court'}, ${court.name}, ${court.city}.\n\n${isCriminal(file) ? `The charge is ${file.cause}. You may bring a lawyer; if you cannot pay for one, ask for one before the hearing starts.` : 'Bring the documents you rely on.'} ${isCriminal(file) ? 'You have to come yourself. If you do not appear, a warrant is issued.' : file.playerIs === 'defendant' ? 'If you do not appear, the court can decide against you in your absence.' : 'If you do not appear, the court can dismiss your claim.'}${isCriminal(file) ? '' : ' A request to attend by video or to have the matter decided on the papers must be made before the hearing.'}`
     },
     'moved'
   );
@@ -77,7 +81,9 @@ export async function arrangeHearing(file: LegalCase, now: Ms): Promise<void> {
     if (hearing?.mode !== 'papers') change(file.id, (draft) => void (draft.hearing = { mode: 'papers' }));
     return;
   }
-  const place = await outside.nearest('court');
+  const found = await outside.nearest('court');
+  // The next courthouse on the map may be another one: the paper says which court sits, and that is where one goes.
+  const place = isCriminal(file) ? { ...found, name: courtOf(file).name } : found;
   const party = opponentOf(file);
   const opponent = party.actorId ? getActor(party.actorId) : undefined;
   const court = courtOf(file);
@@ -91,9 +97,15 @@ export async function arrangeHearing(file: LegalCase, now: Ms): Promise<void> {
       judge?.actorId,
       party.counsel?.actorId,
       opponent && opponent.kind !== 'org' ? opponent.id : undefined,
-      lawyerThere ? lawyer.lawyerId : undefined
+      lawyerThere ? lawyer.lawyerId : undefined,
+      // One officer is enough, and is asked by both sides.
+      ...(file.witnessIds?.slice(0, 1) ?? [])
     ].filter((id): id is Id => !!id),
-    situation: situationOf(file, court.name),
+    situation: isCriminal(file) ? trialText(file) : situationOf(file, court.name),
+    ...(isCriminal(file) && {
+      binding: true,
+      note: `The charge: ${file.cause}.\nYou have to come yourself. If you do not, a warrant is issued.${file.bail ? `\nUntil then: ${file.bail}.` : ''}`
+    }),
     ref: file.id,
     byVideo: hearing?.mode === 'video'
   });
@@ -109,12 +121,34 @@ function situationOf(file: LegalCase, court: string): string {
 
 const caseOfVisit = (visit: Visit): LegalCase | undefined => caseOf(visit.ref);
 
+/** The price of insulting a court, whatever it is about. */
+const contemptOf = (file: LegalCase): Ability => ({
+  id: 'fine_for_contempt',
+  what: 'The judge fines the player on the spot for insulting the court, lying openly or refusing to be quiet, after a warning. amount: 100 to 2000 dollars. text: what for.',
+  allow: ({ amount = 0 }) => (amount >= 100 && amount <= 2000 ? true : 'between 100 and 2000 dollars'),
+  run: ({ amount = 100, text = '' }) => {
+    const cents = Math.round(amount * 100);
+    const taken = levy(file, cents, clock.now());
+    const entry = enter(file.id, {
+      at: clock.now(),
+      by: 'court',
+      kind: 'order',
+      title: `Order holding ${file[file.playerIs].name} in contempt`,
+      text: `${text}\n\nA fine of ${usd(cents)} is imposed${taken < cents ? `; ${usd(taken)} could be collected` : ' and was collected'}.`
+    });
+    postNotice(caseOf(file.id) ?? file, entry, clock.now());
+    return `The judge fined the player ${usd(cents)} for contempt.`;
+  }
+});
+
 /** What can really come out of a hearing. The judge does these, or the other side offers the last one. */
 export function hearingOutcomes(visit: Visit): Ability[] {
   const file = caseOfVisit(visit);
   if (!file || file.stage === 'closed' || file.judgment) return [];
   const undecided = (): true | string => (caseOf(file.id)?.judgment ? 'the case is already decided' : true);
   const max = file.demandCents / 100;
+  const contempt = contemptOf(file);
+  if (isCriminal(file)) return trialOutcomes(file, visit, [contempt]);
   return [
     {
       id: 'rule_from_the_bench',
@@ -172,24 +206,7 @@ export function hearingOutcomes(visit: Visit): Ability[] {
           : 'The settlement talks led nowhere.';
       }
     },
-    {
-      id: 'fine_for_contempt',
-      what: 'The judge fines the player on the spot for insulting the court, lying openly or refusing to be quiet, after a warning. amount: 100 to 2000 dollars. text: what for.',
-      allow: ({ amount = 0 }) => (amount >= 100 && amount <= 2000 ? true : 'between 100 and 2000 dollars'),
-      run: ({ amount = 100, text = '' }) => {
-        const cents = Math.round(amount * 100);
-        const taken = levy(file, cents, clock.now());
-        const entry = enter(file.id, {
-          at: clock.now(),
-          by: 'court',
-          kind: 'order',
-          title: `Order holding ${file[file.playerIs].name} in contempt`,
-          text: `${text}\n\nA fine of ${usd(cents)} is imposed${taken < cents ? `; ${usd(taken)} could be collected` : ' and was collected'}.`
-        });
-        postNotice(caseOf(file.id) ?? file, entry, clock.now());
-        return `The judge fined the player ${usd(cents)} for contempt.`;
-      }
-    }
+    contempt
   ];
 }
 
@@ -209,10 +226,12 @@ function ended(visit: Visit, summary: string): void {
     });
     const now = caseOf(file.id);
     // Judgment, new date or settlement may already have come out of it.
-    if (current && now && !now.judgment) plan(file.id, 'decide', clock.now() + 5 * DAY, { why: summary });
+    if (current && now && !now.judgment)
+      plan(file.id, 'decide', clock.now() + (isCriminal(now) ? 10 * MINUTE : 5 * DAY), { why: summary });
     return;
   }
   if (!current) return;
+  if (isCriminal(file)) return notInCourt(file, at);
   const lawyer = engagementFor(file.id);
   if (lawyer && file.hearing?.counselAttends !== false) {
     enter(file.id, {
@@ -226,6 +245,19 @@ function ended(visit: Visit, summary: string): void {
     return;
   }
   absent(file.id, at);
+}
+
+/** Civil courts have their order too, only shorter. */
+function direction(visit: Visit, so: SceneSoFar): Direction | undefined {
+  const file = caseOfVisit(visit);
+  if (!file) return undefined;
+  if (isCriminal(file)) return trialDirection(file, visit, so);
+  const mine = defence(file.id);
+  return {
+    text: file.judgment
+      ? 'The case has been decided. The judge closes the hearing; the scene ends (over).'
+      : `The hearing, exchange ${so.turns + 1} of about eight: ${so.turns < 2 ? 'who is here, and the claim in two sentences' : so.turns < 5 ? 'questions to each side with the papers in hand' : so.turns < 7 ? 'closing words of both sides' : 'the judge rules or says when the decision comes'}. The judge gives and takes the word, rules on objections with one word, repeats a question that was dodged. A line that breaks off with a dash was cut off by the player, and the judge does not like it.${mine ? ` The player's lawyer: ${mine.how} They speak for the player without being asked, object and argue. What only the client may hear: "do" is "whispers to you", "say" the whispered words.` : ''}`
+  };
 }
 
 /** The player did not come. A claimant who stays away loses the claim; a defendant loses the word. */
@@ -278,6 +310,7 @@ export function defaultJudgment(caseId: Id, why: string, at: Ms): void {
 export function startHearings(): Unsubscribe[] {
   return [
     ...(tryService('outside') ? [tryService('outside')!.outcomes(HEARING, hearingOutcomes)] : []),
+    tryService('outside')?.direct?.(HEARING, direction) ?? (() => undefined),
     bus.on('visit.ended', ({ visit, summary }) => ended(visit, summary))
   ];
 }

@@ -44,23 +44,33 @@ export function unmask(actorId: Id, text: string): string {
 export const strangeKeys = (text: string): (Key & { service: string })[] =>
   keysIn(text).filter(({ works, unknown }) => !works && unknown);
 
-/** Somebody read these words. Keys of this world that stand in them are theirs from now on. */
-export function handOver(actorId: Id, text: string): (Key & { service: string })[] {
+/**
+ * Somebody read these words. Keys of this world that stand in them are theirs from now on. `anew`: said just now, so a key
+ * they had long ago is the newest again. Without it the words may be old ones, read once more.
+ */
+export function handOver(actorId: Id, text: string, anew = false): (Key & { service: string })[] {
   const found = keysIn(text).filter(({ works }) => works);
+  if (!found.length) return found;
   const held = keyring.get().byActor[actorId] ?? [];
-  const fresh = found.filter(({ secret }) => !held.some((key) => key.secret === secret));
+  const fresh = found.filter(({ secret }) =>
+    anew ? held.at(-1)?.secret !== secret : !held.some((key) => key.secret === secret)
+  );
   if (fresh.length)
     keyring.set((s) => {
-      const ring = (s.byActor[actorId] ??= []);
+      const ring = (s.byActor[actorId] ?? []).filter(
+        (key) => !fresh.some(({ secret }) => secret === key.secret)
+      );
+      s.byActor[actorId] = ring;
       for (const { service, secret } of fresh) ring.push({ service, secret, since: clock.now() });
     });
   return found;
 }
 
-/** Those that work come first; the others are still in their notes, and they find out when they try. */
+/** Those that work come first, the newest of them on top; the others are still in their notes, and they find out when they try. */
 export const keysOf = (actorId: Id, service: string): Key[] =>
   (keyring.get().byActor[actorId] ?? [])
     .filter((key) => key.service === service)
+    .reverse()
     .flatMap(({ secret }) => doors.get(service)?.keysIn(secret) ?? [])
     .sort((a, b) => Number(b.works) - Number(a.works));
 
@@ -77,3 +87,31 @@ export const envOf = (actorId: Id): Record<string, string> =>
       door.env?.(keysOf(actorId, door.service).filter(({ works }) => works))
     )
   );
+
+/** What git on their machine signs in with. */
+export const gitLoginsOf = (actorId: Id): Record<string, string> =>
+  Object.assign(
+    {},
+    ...[...doors.values()].map((door) =>
+      door.git?.(keysOf(actorId, door.service).filter(({ works }) => works))
+    )
+  );
+
+/** Keys of this world that the player said where anybody can read: whoever looks for such things finds them there. */
+const aired = createSlice('hands.aired', () => ({
+  keys: [] as { secret: string; service: string; where: string; at: Ms }[]
+}));
+export function airKeys(text: string, where: string): void {
+  const known = aired.get().keys;
+  const fresh = keysIn(text).filter(
+    ({ works, secret }) => works && !known.some((key) => key.secret === secret)
+  );
+  if (fresh.length)
+    aired.set((s) => {
+      const at = clock.now();
+      s.keys = [...s.keys, ...fresh.map(({ secret, service }) => ({ secret, service, where, at }))].slice(
+        -60
+      );
+    });
+}
+export const airedKeys = (): { secret: string; service: string; where: string; at: Ms }[] => aired.get().keys;

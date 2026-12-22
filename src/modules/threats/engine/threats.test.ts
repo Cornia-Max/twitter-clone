@@ -12,6 +12,7 @@ import { companies } from '@/world/company';
 import { headlines } from '@/world/headlines';
 import { debit, money, openAccount } from '@/world/money';
 import { perform } from '@/world/deeds';
+import { airKeys, openDoor } from '@/world/hands';
 import { persona } from '@/world/personas';
 import { player } from '@/world/player';
 import { powersOf } from '@/world/powers';
@@ -258,6 +259,24 @@ describe('openings', () => {
     valid.clear();
     expect(await kinds()).not.toContain('leaked_key');
     expect(loot.get().keys).toEqual({});
+  });
+
+  it('finds a working key somebody said in a public channel', async () => {
+    const close = openDoor({
+      service: 'huggingface',
+      keysIn: (text) =>
+        text.includes(TOKEN)
+          ? [{ secret: TOKEN, shown: 'hf_…', works: valid.has(TOKEN), what: 'a token' }]
+          : [],
+      rights: () => []
+    });
+    valid.add(TOKEN);
+    airKeys(`use this ${TOKEN}`, 'a message in #general on the Discord server Lowtide');
+    const found = (await look(true)).find(({ kind }) => kind === 'leaked_key')!;
+    expect(found.where).toBe('in a message in #general on the Discord server Lowtide');
+    valid.clear();
+    expect(await kinds()).not.toContain('leaked_key');
+    close();
   });
 
   it('finds and closes password logins', async () => {

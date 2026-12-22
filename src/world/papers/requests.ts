@@ -172,7 +172,7 @@ const KEYS = /\b(hf_|sk-|sk_live_|rk_live_|whsec_|ghp_|github_pat_|AKIA|xox[bp]-
 /* ---------------------------------------------------- reading it -------------------------------------------------- */
 
 const READ = `You are the office of the person in <me>. They opened the message in <message>. Say what the sender wants to receive from them, and prepare the answer.
-asks: true only when the sender really wants something handed over or told: documents, data, a form filled in, an invoice, a contract, a file, a logo, answers to questions that decide something. A greeting, news, advertising, a plain chat question ("how are you?", "when do we meet?"), a request to click, pay or log in, or a message that only confirms something: false, and everything else stays empty.
+asks: true when the sender wants something handed over or told, also when they list what is needed for something the person asked for: documents, data, a form filled in, an invoice, a contract, a file, a logo, answers to questions that decide something. A greeting, news, advertising, a plain chat question ("how are you?", "when do we meet?"), a request to click, pay or log in, or a message that only confirms something: false, and everything else stays empty.
 needs: one entry per point they ask for, in their order, complete, never something they did not ask for. text: what it is, 2 to 8 words.
 For each point choose what truly answers it:
 - papers: ids from <cabinet>. Every one that is not marked can be had right now and will be attached, whatever else <me> says about it. One that is marked as not possible right now is named too, and the reply says honestly that it is still missing. Often several for one point (a list of owners and the copy of the ID). Take the paper itself whenever they want proof or a document.
@@ -219,7 +219,7 @@ const cabinetFor = (company: Company | undefined): string =>
   company
     ? KINDS.map((kind) => {
         const { title, state, asks } = lineOf(company, kind);
-        return `${kind.id}: ${title}. ${kind.why}${state === 'cannot' ? ' (not possible right now)' : ''}${asks.length && kind.by === 'words' ? ' (needs details: use write instead)' : ''}`;
+        return `${kind.id}: ${title}. ${kind.why}${state === 'cannot' ? ' (not possible right now)' : ''}${kind.id === 'bank_letter' && state !== 'cannot' && !bankOf(company) ? ' (to be had at once, in the name of the owner as long as the company has no account of its own; send it and say so)' : ''}${asks.length && kind.by === 'words' ? ' (needs details: use write instead)' : ''}`;
       }).join('\n')
     : 'empty';
 
@@ -315,7 +315,12 @@ async function read(message: Message): Promise<Asked | undefined> {
     at: clock.now(),
     app: message.app,
     path: message.path,
-    none: !answer.asks || (!needs.length && !answer.warning) || undefined,
+    // A list of things to hand over is a request, whatever was ticked: a letter that lists papers asks for them.
+    none:
+      !(
+        needs.some(({ papers, files: found, write }) => papers.length || found.length || write) ||
+        (answer.asks && (needs.length || answer.warning))
+      ) || undefined,
     who: answer.who.trim() || who,
     companyId: company?.id,
     needs,
@@ -558,6 +563,12 @@ export async function gather(
   });
   return { ok: true, files, text: reply.trim().replace(KEYS, ''), followed: follow };
 }
+
+/** They have their answer: everything asked before it in the same conversation is closed. */
+export const answered = (path: string): void =>
+  requests.set((s) => {
+    for (const asked of Object.values(s.byId)) if (asked.path === path) asked.done = true;
+  });
 
 export const putAway = (id: Id): void =>
   requests.set((s) => {

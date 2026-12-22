@@ -6,10 +6,12 @@ import { copyText } from '@/ui/code-block';
 import { codePalette } from '@/ui/code-theme';
 import { restrictionOf, signOut } from '@/world/accounts';
 import { SERVICE, useMe } from '../engine/account';
+import { rememberReturn } from '../engine/oauth';
 import { github } from '../engine/state';
 import { AppExplore, AppHome, AppInbox, AppProfile, AppWelcome } from './app/screens';
 import { TabBar } from './app/tabs';
 import { Login, ResetPassword, SignUp } from './auth';
+import { Authorize } from './authorize';
 import { PageProvider } from './context';
 import { Dashboard, Landing } from './dashboard';
 import { Topics, Trending } from './explore';
@@ -95,6 +97,11 @@ export default function GitHub({
     [path, go, back, surface, theme]
   );
   const style = useMemo(() => ({ ...codePalette(theme), ...codeVars(theme), ...themeVars(theme) }), [theme]);
+  // Signing up takes a letter and several pages; whoever sent the player here gets them back afterwards.
+  const wanted = route === '/login/oauth/authorize' ? path : query.get('return_to');
+  useEffect(() => {
+    if (wanted && !account) rememberReturn(wanted);
+  }, [wanted, account]);
   const app = surface === 'app';
   const [first = '', second] = parts;
   const root = (children: ReactNode, tab?: string): React.JSX.Element => (
@@ -122,6 +129,8 @@ export default function GitHub({
     </div>
   );
 
+  if (route === '/login/oauth/authorize')
+    return root(scroll(account ? <Authorize query={query} /> : <Login next={path} />));
   if (first === 'login' || first === 'signup' || first === 'password_reset') {
     const next = query.get('return_to') ?? '/';
     return root(

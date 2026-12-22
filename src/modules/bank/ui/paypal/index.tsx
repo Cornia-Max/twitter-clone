@@ -25,7 +25,7 @@ import {
   TransferScreen,
   TxnScreen
 } from './screens';
-import { PayPalMe, SendFlow, SendTab } from './send';
+import { PayPalMe, SendDone, SendFlow, SendTab } from './send';
 import type { SurfaceProps } from '@/contracts/module';
 import type { MoneyAccount } from '@/contracts/money';
 
@@ -205,7 +205,10 @@ function Routes(): React.JSX.Element {
   if (host === 'paypal.me' && first) return <PayPalMe slug={first} amount={second} />;
   if (!first || (!second && ['send', 'activity', 'accounts', 'subscriptions', 'settings'].includes(first)))
     return <Shell wallet={wallet} />;
-  if ((first === 'send' || first === 'request') && second === 'who') return <SendFlow mode={first} />;
+  if (first === 'send' || first === 'request') {
+    if (second === 'who') return <SendFlow key={path} mode={first} />;
+    if (second === 'done') return <SendDone mode={first} />;
+  }
   if (first === 'activity') return <TxnScreen key={second} id={second} />;
   if (first === 'requests' && second) return <RequestScreen key={second} id={second} />;
   if (first === 'accounts' && second === 'link') return <LinkScreen />;

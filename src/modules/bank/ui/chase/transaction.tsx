@@ -6,7 +6,15 @@ import { MapView } from '@/ui/map';
 import { usd } from '@/world/money';
 import { getPlayer } from '@/world/player';
 import { accountOf, txnsOf } from '../../engine/accounts';
-import { canDispute, disputeOf, DISPUTE_REASONS, openDispute, withdrawDispute } from '../../engine/disputes';
+import {
+  canDispute,
+  disputeOf,
+  DISPUTE_REASONS,
+  openDispute,
+  TRANSFER_REASONS,
+  transferBehind,
+  withdrawDispute
+} from '../../engine/disputes';
 import { receiptPdf, saveDocument } from '../../engine/documents';
 import { CATEGORY_NAMES } from '../../engine/insights';
 import { merchantDomain } from '../../engine/merchant';
@@ -143,17 +151,24 @@ export function Transaction({ accountId, id }: { accountId: string; id: string }
         <Note tone={dispute.status === 'lost' ? 'warning' : 'info'}>
           <p className='font-semibold'>
             {
-              {
-                open: 'Dispute in progress',
-                won: 'Dispute decided in your favor',
-                lost: 'Dispute closed',
-                withdrawn: 'You withdrew this dispute'
-              }[dispute.status]
+              (dispute.transfer
+                ? {
+                    open: 'We are looking into this',
+                    won: 'You got this money back',
+                    lost: 'Report closed',
+                    withdrawn: 'You withdrew this report'
+                  }
+                : {
+                    open: 'Dispute in progress',
+                    won: 'Dispute decided in your favor',
+                    lost: 'Dispute closed',
+                    withdrawn: 'You withdrew this dispute'
+                  })[dispute.status]
             }
           </p>
           <p>
             {dispute.letter ??
-              `Opened ${longDate(dispute.openedAt)}: ${dispute.reason}. A temporary credit is on your account until we decide.`}
+              `Opened ${longDate(dispute.openedAt)}: ${dispute.reason}. ${dispute.provisional ? 'A temporary credit is on your account until we decide.' : `We asked the bank of ${dispute.merchant} to talk to them.`}`}
           </p>
           {dispute.status === 'open' && (
             <button
@@ -161,10 +176,14 @@ export function Transaction({ accountId, id }: { accountId: string; id: string }
               className='mt-1 text-[#0060f0] underline'
               onClick={() => {
                 withdrawDispute(dispute.id);
-                toast('Your dispute was withdrawn and the temporary credit taken back.');
+                toast(
+                  dispute.provisional
+                    ? 'Your dispute was withdrawn and the temporary credit taken back.'
+                    : 'Your report was withdrawn.'
+                );
               }}
             >
-              Withdraw dispute
+              Withdraw {dispute.transfer ? 'report' : 'dispute'}
             </button>
           )}
         </Note>
@@ -224,14 +243,16 @@ export function DisputeForm({ id }: { id: string }): React.JSX.Element {
         </Empty>
       </Screen>
     );
+  const transfer = transferBehind(txn);
+  const reasons = transfer ? TRANSFER_REASONS : DISPUTE_REASONS;
   const summary = (
     <Card>
       <Facts
         rows={[
-          ['Merchant', txn.merchant],
+          transfer ? ['Paid to', transfer.payee] : ['Merchant', txn.merchant],
           ['Transaction amount', usd(0 - txn.amountCents)],
           ['Transaction date', longDate(txn.at)],
-          sent && ['Dispute reason', reason]
+          sent && [transfer ? 'Reason' : 'Dispute reason', reason]
         ]}
       />
     </Card>
@@ -240,7 +261,7 @@ export function DisputeForm({ id }: { id: string }): React.JSX.Element {
     return (
       <Screen title='Report a problem'>
         <Done
-          title='You opened a dispute.'
+          title={transfer ? 'We got your report.' : 'You opened a dispute.'}
           actions={
             <>
               <Button onClick={() => navigate(`/account/${txn.accountId}`, { replace: true })}>
@@ -255,8 +276,9 @@ export function DisputeForm({ id }: { id: string }): React.JSX.Element {
           }
         >
           <p className='mb-4 text-center text-[15px] text-[#414042]'>
-            We gave you a temporary credit of {usd(0 - txn.amountCents)} while we ask the merchant. You will
-            hear from us within about two weeks.
+            {transfer
+              ? `We ask the bank of ${transfer.payee} whether they give the ${usd(0 - txn.amountCents)} back. You will hear from us within about two weeks.`
+              : `We gave you a temporary credit of ${usd(0 - txn.amountCents)} while we ask the merchant. You will hear from us within about two weeks.`}
           </p>
           {summary}
         </Done>
@@ -274,7 +296,7 @@ export function DisputeForm({ id }: { id: string }): React.JSX.Element {
           disabled={!reason || (reason !== DISPUTE_REASONS[0] && text.trim().length < 10)}
           onClick={submit}
         >
-          Submit dispute
+          {transfer ? 'Submit report' : 'Submit dispute'}
         </Button>
       }
     >
@@ -282,7 +304,7 @@ export function DisputeForm({ id }: { id: string }): React.JSX.Element {
       <Choice
         label='What went wrong?'
         value={reason}
-        options={DISPUTE_REASONS.map((r) => ({ value: r, label: r }))}
+        options={reasons.map((r) => ({ value: r, label: r }))}
         onChange={setReason}
       />
       <Field
@@ -291,11 +313,16 @@ export function DisputeForm({ id }: { id: string }): React.JSX.Element {
         onChange={setText}
         multiline
         maxLength={1000}
-        hint='What did you order, what did the merchant say, when did you cancel or return it?'
+        hint={
+          transfer
+            ? 'What was the money for, what did they say, and what happened after you sent it?'
+            : 'What did you order, what did the merchant say, when did you cancel or return it?'
+        }
       />
       <p className='px-4 pt-4 text-[13px] text-[#5c5f61]'>
-        Have you talked to the merchant? They can often solve it faster. We send them what you write here, and
-        they can answer with evidence.
+        {transfer
+          ? `A ${transfer.kind === 'zelle' ? 'Zelle payment' : 'wire'} goes straight to the other person's bank and cannot be canceled. We can ask for it back, but a payment you sent yourself is normally final. Have you asked ${transfer.payee}?`
+          : 'Have you talked to the merchant? They can often solve it faster. We send them what you write here, and they can answer with evidence.'}
       </p>
     </Screen>
   );

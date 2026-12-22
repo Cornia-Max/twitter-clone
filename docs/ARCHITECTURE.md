@@ -458,6 +458,17 @@ bold leads, the others do their part. Read the lines with your name on them befo
 - **Any conversation can become a deal.** Where the other side might do business (a sponsor, client, landlord, partner,
   provider), add `tryService('deals')?.contractAbility({ … })` to the abilities of `converse` or a desk. They can then send
   a contract for what was agreed; the `deals` module drafts it, checks that both sides deliver, and moves the money.
+- **Every organisation keeps a record of the player** (`src/world/account-desk`, contract `src/contracts/account-desk.ts`): what it
+  asked for and what of it arrived, approvals, limits, credits, prices, invoices, notices, bookings, promises. Before somebody of an
+  organisation answers by mail, chat, message or phone, one question (`account.desk`) decides what they do; the changes are
+  written when the answer arrives, and only then is the answer put into words, so what they say is what happened. A list of
+  requirements is closed once it was sent; when the last point is in, the review starts by itself and ends in a decision.
+  An app adds what its staff sees and may change with `openAccountDesk({ service, domains, state, changes, asksFor, place })`;
+  the abilities of `openDesk` are part of it anyway. Without an app the record is shown in the customer area of the real
+  website, `https://<host>/customer` in Chrome (module `customers`), in the colours and type of its front page.
+- **A reserved cluster at Spheron** (`src/modules/spheron/engine/reserve.ts`) is a contract, a deposit, a start date and machines:
+  eight GPUs a node (`cloud.openCluster`), billed by monthly invoice and not by the hour. A week after an invoice was due it is
+  switched off, after two weeks it ends and the deposit is kept.
 - **Everybody decides from where they stand.** `src/world/partners.ts` keeps who the player is in talks with. Before
   somebody answers a proposal for the first time, they work out a private view (`thinkFirst`); it is part of `actorCard`, so
   they mean the same in a mail, a DM, a text and face to face. `heard` keeps what was said across apps. Code never decides a

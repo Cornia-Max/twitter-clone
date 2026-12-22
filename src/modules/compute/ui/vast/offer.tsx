@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import cn from 'clsx';
 import { ArrowDown, ArrowUp } from 'lucide-react';
-import { mustSku } from '../../engine';
+import { cloud, mustSku } from '../../engine';
 import { diskRates, rate, skuName } from '../shared/labels';
 import { VastMark } from './brand';
 import { Button } from './kit';
@@ -68,7 +68,8 @@ export function OfferRow({
   if (!host) return null;
   const { machine: box } = host;
   const place = box.place || placeOf(offer.regionId);
-  const dollars = offer.hourlyCents / 100;
+  const price = cloud.priceOf(offer);
+  const dollars = price / 100;
   return (
     <li className='grid grid-cols-2 gap-x-4 gap-y-3 bg-white p-3 text-[13px] leading-[18px] shadow-[0_1px_3px_rgb(0_0_0/0.12),0_1px_2px_rgb(0_0_0/0.24)] @min-[800px]/list:h-[100px] @min-[800px]/list:w-[800px] @min-[800px]/list:grid-cols-[62px_178px_131px_121px_78px_63px_100px] @min-[800px]/list:gap-x-2 @min-[800px]/list:py-1.5 @min-[800px]/list:pr-3 @min-[800px]/list:pl-2.5'>
       <div className='hidden content-between justify-items-center text-center @min-[800px]/list:grid'>
@@ -205,17 +206,19 @@ export function OfferRow({
             <button
               type='button'
               aria-expanded={priced}
-              aria-label={`${rate(offer.hourlyCents)} per hour, price breakdown`}
+              aria-label={`${rate(price)} per hour, price breakdown`}
               onClick={() => setPriced(!priced)}
               onBlur={() => setPriced(false)}
               className='text-sm leading-5 font-semibold tabular-nums outline-offset-2'
             >
-              {rate(offer.hourlyCents)}/hr
-              <span className='block text-[10px] leading-3 font-normal text-neutral-500'>plus disk</span>
+              {rate(price)}/hr
+              <span className='block text-[10px] leading-3 font-normal text-neutral-500'>
+                {price < offer.hourlyCents ? 'your agreed price, plus disk' : 'plus disk'}
+              </span>
             </button>
             {priced && (
               <div className='absolute top-full right-0 z-20 mt-1 rounded-md border border-neutral-200 bg-white p-3 shadow-lg'>
-                <Breakdown gpu={offer.hourlyCents} diskGb={diskGb} />
+                <Breakdown gpu={price} diskGb={diskGb} />
               </div>
             )}
           </div>

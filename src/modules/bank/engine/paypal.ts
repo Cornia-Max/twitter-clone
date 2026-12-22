@@ -17,7 +17,15 @@ import type { MoneyAccount, PaySource, Txn } from '@/contracts/money';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
-    'bank.arrive': { accountId: Id; amountCents: Cents; merchant: string; memo?: string; ref?: string };
+    'bank.arrive': {
+      accountId: Id;
+      amountCents: Cents;
+      merchant: string;
+      memo?: string;
+      ref?: string;
+      /** The account it comes out of, as the player calls it. */
+      from?: string;
+    };
   }
 }
 
@@ -86,6 +94,8 @@ export function sendOnPayPal(input: {
   source: PaySource;
   note: string;
   commercial: boolean;
+  /** The request of theirs it answers. */
+  ask?: string;
 }): SendResult {
   if (restrictionOf('paypal'))
     return { ok: false, message: 'Your account is limited. You cannot send money right now.' };
@@ -119,6 +129,7 @@ export function sendOnPayPal(input: {
     cents: input.amountCents,
     way: 'paypal',
     note: input.note,
+    key: input.ask,
     at: paid.txn.at
   });
   return { ok: true, txn: paid.txn, feeCents: quote.feeCents };
@@ -235,13 +246,18 @@ export function topUp(fromId: Id, amountCents: Cents): SendResult {
   if (!paid.ok) return { ok: false, message: 'Your bank did not approve this transfer.' };
   schedule(
     'bank.arrive',
-    { accountId: account.id, amountCents, merchant: 'Bank transfer to PayPal balance' },
+    {
+      accountId: account.id,
+      amountCents,
+      merchant: 'Bank transfer to PayPal balance',
+      from: nameOf(money.get().accounts[fromId])
+    },
     { at: addBankingDays(clock.now(), 3, 9) }
   );
   return { ok: true, txn: paid.txn, feeCents: 0 };
 }
 
-onTask('bank.arrive', (payload, task) => {
+onTask('bank.arrive', ({ from: _from, ...payload }, task) => {
   const account = money.get().accounts[payload.accountId];
   if (!account || account.status === 'closed') {
     // The account is gone: the money goes to whatever deposit account the player has left.

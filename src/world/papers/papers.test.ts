@@ -10,7 +10,7 @@ import { player } from '@/world/player';
 import { checkFiles, readFiles, wordsIn } from './read';
 import { KINDS } from './kinds';
 import { lineOf, makePaper, orderPaper, startMaking } from './make';
-import { gather, impostor, piecesOf, questionsOf, readRequest, requests } from './requests';
+import { answered, gather, impostor, piecesOf, questionsOf, readRequest, requests } from './requests';
 import { printPaper } from './print';
 import { cabinet, tell } from './state';
 import { pdfText } from './text';
@@ -254,6 +254,8 @@ it('reads a request once, gathers what it needs and answers it', async () => {
   expect(got.ok && (await readFiles(got.files))).toContain('January 2, 1990');
   // A second try finds what is there.
   expect(piecesOf(asked, asked.needs[1])[0].state).toBe('ready');
+  answered(message.path);
+  expect((await readRequest(message))?.done).toBe(true);
 });
 
 it('does not help a thief', () => {
@@ -272,4 +274,11 @@ it('doubts strangers, never the address of the organisation itself', async () =>
   expect(await read('m2', 'Anthropic', 'sales@anthropic.com')).toBeUndefined();
   expect(await read('m3', 'Prize Desk', 'winner@prizepool.example')).toBe(doubt.warning);
   expect(await read('m4', 'Anthropic Billing', 'billing@anthropic-pay.com')).toContain('not an address');
+});
+
+it('takes a list of papers for a request, whatever was ticked', async () => {
+  claude.answers = { 'papers.read': { ...answer, asks: false } };
+  expect((await readRequest({ ...message, id: 'm5' }))?.none).toBeUndefined();
+  claude.answers = { 'papers.read': { ...answer, asks: false, needs: [] } };
+  expect((await readRequest({ ...message, id: 'm6' }))?.none).toBe(true);
 });

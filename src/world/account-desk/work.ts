@@ -2,15 +2,17 @@ import { z } from 'zod';
 import { brain, brainAvailable, BrainError } from '@/brain';
 import { oneLine, quoted } from '@/brain/quote';
 import { clock, DAY } from '@/kernel/clock';
-import { clamp } from '@/kernel/rng';
+import { clamp, rng } from '@/kernel/rng';
 import { actorCard } from '../actors';
 import { agreementsWith } from '../agreements';
 import { inHomeTime, worldBrief } from '../brief';
 import { currentCompany } from '../company';
 import { customerDesk } from '../desks';
 import { recall } from '../journal';
+import { lastCall, ringPowers } from '../ringing';
 import { usd } from '../money';
 import { hurried } from '../pace';
+import { wishForCall } from '../phone-number';
 import { getPlayer, playerName } from '../player';
 import { areaAddress } from './address';
 import { complete, fileOf, homeOf } from './files';
@@ -63,6 +65,7 @@ export function describeFile(file: CustomerFile): string {
         .join('\n')}`,
     bookings.length > 0 &&
       `Kept for them: ${bookings.map(({ what, from, until, status }) => `${what} from ${day(from)}${until ? ` to ${day(until)}` : ''} (${status})`).join('; ')}.`,
+    file.notices.length > 0 && `Shown to them as a notice: "${file.notices.at(-1)!.text}"`,
     promises.some(({ status }) => status === 'open') &&
       `Promised and still open: ${promises
         .filter(({ status }) => status === 'open')
@@ -103,10 +106,14 @@ invoices: only what is really due now under terms the customer has accepted, or 
 refund: numbers of paid invoices whose money you really send back. Almost always empty.
 bookings: something you keep for them from a day to a day (capacity, a room, a table, a slot). fromDays and forDays count from today.
 changes: actions out of <possible>, with amount and text as described there. They really happen in the account. Only when the terms and conditions for them are met.
-notice: one line that is shown to the customer in the product, only for something they have to know every time they open it. Otherwise null.
+notice: one line that is shown to the customer in the product, only for something they have to know every time they open it (a payment that is late, a limit, a date). What is still missing is on the list and no notice. One from before goes away with this look, so repeat it as long as it holds. Otherwise null.
 promises: what you will still do later, with days. You will be asked to do it then. settled: the numbers of open promises that are done with this.
 tell: what the answer has to say about all this, in one to three plain sentences for your colleague who writes it, with every number. What they asked (a price, a date, how it goes on) is answered here as well, from <possible>, <procedure> and <account>.
 Names and facts that stand nowhere in the text do not exist: a company whose name was not given is "your company".`;
+
+/** Left alone, the same few names answer for every company there is. */
+const ON_DUTY =
+  'Priya Tomas Hannah Kwame Ines Daniel Aisha Marek Lena Joel Renee Omar Sofia Grant Mei Luca'.split(' ');
 
 /** Files in a mail, or handed in on the page. */
 const SENT = /\[Attachment|Handed in by the customer/;
@@ -176,7 +183,8 @@ export function matterOf(actor: Actor, said = '', offered?: Ability[]): Matter {
       [said, file?.email, company?.name, company?.domain, playerName()].filter((x): x is string => !!x)
     );
   const support = offered ?? customerDesk(actor)?.abilities ?? [];
-  const own = product?.changes?.(account) ?? [];
+  // Who decides about the matter also decides whether it is better talked over.
+  const own = [...(product?.changes?.(account) ?? []), ...ringPowers(actor)];
   return {
     actor,
     product,
@@ -265,11 +273,15 @@ export async function decide(matter: Matter, occasion: Occasion, lane: Lane): Pr
         .map(oneLine)
         .join('\n') || 'nothing'
     }\n</remembered>`,
+    lastCall(actor.id) && `<last_phone_call>\n${lastCall(actor.id)}\n</last_phone_call>`,
     situation && `<situation>\n${situation.slice(0, 5000)}\n</situation>`,
     transcript.length > 0 && `<conversation>\n${talkOf(actor, transcript)}\n</conversation>`,
     happened && `<happened>\n${quoted(happened)}\n</happened>`,
     possible.length > 0 &&
       `<possible>\n${possible.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</possible>`,
+    !file?.contact && `On duty at this desk, if nobody has signed yet: ${rng(actor.id).pick(ON_DUTY)}.`,
+    possible.some(({ id }) => id === 'ring_player') &&
+      wishForCall(transcript.findLast(({ from }) => from === 'player')?.text),
     file?.listedAt && 'The list is final: ask stays empty.',
     file &&
       complete(file) &&

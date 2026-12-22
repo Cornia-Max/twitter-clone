@@ -4,12 +4,13 @@ import { money } from '@/world/money';
 import { orgOf } from '@/world/orgs';
 import { talkWith } from '@/world/partners';
 import { playerName } from '@/world/player';
-import { mayChange, placeOf } from '@/world/sites';
+import { isOwnStage, mayChange, placeOf, siteOf } from '@/world/sites';
 import { tryService } from '@/kernel/services';
 import { getBrand } from '@/ui/brands';
 import type { Actor } from '@/contracts/actors';
 import type { Agreement } from '@/contracts/agreements';
 import type { Company } from '@/contracts/company';
+import type { CloudProvider } from '@/contracts/compute';
 import type { Cents, Id, Ms } from '@/contracts/common';
 import type { Sector } from '@/world/orgs';
 import type { Means } from './terms';
@@ -96,10 +97,40 @@ export const theirNames = (actor: Actor): string[] =>
 
 export const isOrganisation = (actor: Actor): boolean => actor.kind === 'org' || actor.kind === 'service';
 
+/** GPU clouds whose consoles are in this phone, by the address of the company. */
+const CLOUDS: Record<string, CloudProvider> = {
+  'runpod.io': 'runpod',
+  'vast.ai': 'vast',
+  'spheron.network': 'spheron',
+  'spheron.ai': 'spheron'
+};
+export const cloudOf = (actor: Actor): CloudProvider | undefined =>
+  CLOUDS[hostOf(actor) ?? orgOf(actor)?.domain ?? ''];
+/** Whoever has so many GPUs, or so much money for them, that they can put a cluster at somebody's disposal elsewhere. */
+const GIVES_COMPUTE: Sector[] = ['chips', 'cloud', 'platform', 'investor', 'government', 'ai'];
+
+function cloudsOf(actor: Actor, sector: Sector | undefined): Means['clouds'] {
+  const own = cloudOf(actor);
+  const cloud = tryService('cloud');
+  const ids = own ? [own] : sector && GIVES_COMPUTE.includes(sector) ? Object.values(CLOUDS) : [];
+  return cloud
+    ? [...new Set(ids)]
+        .map((id) => ({
+          id,
+          name: providerName(id),
+          skus: cloud.listPrices(id).map((one) => ({ id: one.skuId, hourlyCents: one.hourlyCents }))
+        }))
+        .filter(({ skus }) => skus.length)
+    : [];
+}
+
 export function meansOf(actor: Actor, companyId?: Id): Means {
   const org = isOrganisation(actor);
   const sector = orgOf(actor)?.sector;
-  const host = org ? hostOf(actor) : undefined;
+  // Many a star links to a shop or a list of links, but gets their mail at their own address.
+  const site = siteOf(actor.id);
+  const host = site && (org || isOwnStage(actor, site)) ? site : undefined;
+  const own = cloudOf(actor);
   return {
     capCents: capOf(actor),
     host: host && mayChange(actor.id, host) === true ? host : undefined,
@@ -107,9 +138,13 @@ export function meansOf(actor: Actor, companyId?: Id): Means {
     playerNames: playerNames(companyId),
     playerHasShares: !!companyOf(companyId),
     theyHaveShares: org && sector !== 'government' && sector !== 'regulator',
-    providers: creditProviders(),
-    partners: !!talkWith(actor.id),
-    skus: (tryService('compute')?.skus() ?? []).map(({ id, msrpUsd }) => ({ id, msrpUsd }))
+    // A cloud gives credits at home, not at a competitor.
+    providers: own ? [own] : creditProviders(),
+    // A private person who sells work sells exactly that: the logo, the website, the photographs.
+    partners: !!talkWith(actor.id) || actor.kind === 'persona',
+    skus: (tryService('compute')?.skus() ?? []).map(({ id, name, msrpUsd }) => ({ id, name, msrpUsd })),
+    clouds: cloudsOf(actor, sector),
+    shipsNothing: !!cloudOf(actor)
   };
 }
 

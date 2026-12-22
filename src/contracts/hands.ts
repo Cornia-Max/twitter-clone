@@ -79,6 +79,8 @@ export interface Door {
   rights(actor: Actor, keys: Key[]): string[];
   /** Variables the keys set on their machine: { HF_TOKEN: 'hf_…' }. */
   env?(keys: Key[]): Record<string, string>;
+  /** What git on their machine signs in with, per server: { 'huggingface.co': 'hf_…' }. */
+  git?(keys: Key[]): Record<string, string>;
 }
 
 export interface Job {
@@ -94,9 +96,15 @@ export interface Job {
   doneAt?: Ms;
   /** What really changed or came out, one factual line each. This is what everybody remembers, not what they claim. */
   did: string[];
+  /** What they opened, read and counted there without changing anything: 'hf download reed/songs songs.txt'. */
+  looked?: string[];
   /** The last words they had for the player about it. */
   closing?: string;
   steps: number;
+  /** They got up and go on then: 'at eight, when I am home'. */
+  restsUntil?: Ms;
+  /** What happened elsewhere in the meantime and matters for this. They read it at the next step. */
+  news?: string[];
   /** Their own idea: comes last when the budget is short. */
   unasked?: boolean;
 }

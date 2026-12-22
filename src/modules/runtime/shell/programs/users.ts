@@ -2,6 +2,7 @@ import { clock } from '@/kernel/clock';
 import { basename } from '../host/fs';
 import { Fatal, options } from '../host/proc';
 import { parseEnvironment } from '../host/login';
+import { stamp } from './util';
 import type { Group, User } from '../host/accounts';
 import type { Proc, Program } from '../host/proc';
 
@@ -127,8 +128,8 @@ export const loginctl: Program = async (p) => {
     if (p.uid && name !== p.user)
       throw new Fatal('Could not enable linger: Interactive authentication required.', 1, false);
     const path = `/var/lib/systemd/linger/${user.name}`;
-    if (verb === 'enable-linger') await p.fs.save(path, '');
-    else if (verb === 'disable-linger') await p.fs.rm(path).catch(() => undefined);
+    if (verb === 'enable-linger') await p.host.fs.save(path, '');
+    else if (verb === 'disable-linger') await p.host.fs.rm(path).catch(() => undefined);
     return;
   }
   const linger = !!user && (await p.fs.exists(`/var/lib/systemd/linger/${user.name}`));
@@ -158,7 +159,7 @@ const KEPT =
 
 /** Checks the password of an account. Only passwords set on this machine with passwd exist. */
 async function passwordFits(p: Proc, name: string, given: string | null): Promise<boolean> {
-  const line = (await p.fs.readText(SHADOW).catch(() => ''))
+  const line = (await p.host.fs.readText(SHADOW).catch(() => ''))
     .split('\n')
     .find((l) => l.startsWith(`${name}:`));
   const stored = line?.split(':')[1] ?? '!';
@@ -428,9 +429,10 @@ const needRoot = (p: Proc, file = PASSWD): void => {
       file === GROUP ? 10 : 1
     );
 };
+/** passwd is setuid root: whoever may run it has been checked before this. */
 async function edit(p: Proc, file: string, change: (lines: string[]) => string[]): Promise<void> {
-  const text = await p.fs.readText(file).catch(() => '');
-  await p.fs.write(file, `${change(text.split('\n').filter(Boolean)).join('\n')}\n`);
+  const text = await p.host.fs.readText(file).catch(() => '');
+  await p.host.fs.write(file, `${change(text.split('\n').filter(Boolean)).join('\n')}\n`);
   await p.host.accounts.load();
 }
 const freeId = (used: number[], system: boolean): number => {
@@ -776,7 +778,7 @@ export const passwd: Program = async (p) => {
     throw new Fatal(`You may not view or modify password information for ${name}.`, 1);
   if (opts.S) {
     const line =
-      (await p.fs.readText(SHADOW))
+      (await p.host.fs.readText(SHADOW))
         .split('\n')
         .find((l) => l.startsWith(`${name}:`))
         ?.split(':') ?? [];
@@ -800,6 +802,70 @@ export const passwd: Program = async (p) => {
   }
   return (await newPassword(p, name)) ? 0 : 10;
 };
+/** How long passwords last. Kept in /etc/shadow, as everything about them. */
+export const chage: Program = async (p) => {
+  const { opts, rest } = options(p, 'd:E:I:lm:M:W:', {
+    'lastday:': 'd',
+    'expiredate:': 'E',
+    'inactive:': 'I',
+    list: 'l',
+    'mindays:': 'm',
+    'maxdays:': 'M',
+    'warndays:': 'W'
+  });
+  const [name] = rest;
+  if (!name) throw new Fatal('Usage: chage [options] LOGIN', 2, false);
+  if (!p.host.accounts.user(name)) throw new Fatal(`user '${name}' does not exist in /etc/passwd`);
+  if (p.uid && (!opts.l || name !== p.user)) throw new Fatal('Permission denied.');
+  const line = (await p.host.fs.readText(SHADOW).catch(() => ''))
+    .split('\n')
+    .find((l) => l.startsWith(`${name}:`));
+  const f = line?.split(':') ?? [name, '!', '', '0', '99999', '7', '', '', ''];
+  if (opts.l) {
+    const day = (text: string): string =>
+      text ? stamp(p.host, '%b %d, %Y', Number(text) * 86_400_000) : 'never';
+    const ends = Number(f[4] || 99999) >= 99999 ? 'never' : day(String(Number(f[2]) + Number(f[4])));
+    return p.line(
+      `Last password change\t\t\t\t\t: ${f[2] === '0' ? 'password must be changed' : day(f[2])}\nPassword expires\t\t\t\t\t: ${ends}\nPassword inactive\t\t\t\t\t: ${f[6] || 'never'}\nAccount expires\t\t\t\t\t\t: ${day(f[7])}\nMinimum number of days between password change\t\t: ${f[3]}\nMaximum number of days between password change\t\t: ${f[4]}\nNumber of days of warning before password expires\t: ${f[5]}`
+    );
+  }
+  const days = (given: string): string => {
+    if (/^-?\d+$/.test(given)) return given === '-1' ? '' : given;
+    const at = Date.parse(`${given}T00:00:00Z`);
+    if (Number.isNaN(at)) throw new Fatal(`invalid date '${given}'`);
+    return String(at / 86_400_000);
+  };
+  for (const [flag, index] of [
+    ['d', 2],
+    ['m', 3],
+    ['M', 4],
+    ['W', 5],
+    ['I', 6],
+    ['E', 7]
+  ] as const)
+    if (typeof opts[flag] === 'string') f[index] = days(opts[flag]);
+  await edit(p, SHADOW, (lines) => [...lines.filter((l) => !l.startsWith(`${name}:`)), f.join(':')]);
+};
+export const chsh: Program = async (p) => {
+  const { opts, rest } = options(p, 's:R:', { 'shell:': 's' });
+  const name = rest[0] ?? p.user;
+  const user = p.host.accounts.user(name);
+  if (!user) throw new Fatal(`user '${name}' does not exist`);
+  if (p.uid && name !== p.user) throw new Fatal(`You may not change the shell for '${name}'.`);
+  const shell =
+    typeof opts.s === 'string'
+      ? opts.s
+      : (await p.ask(
+          `Changing the login shell for ${name}\nEnter the new value, or press ENTER for the default\n\tLogin Shell [${user.shell}]: `
+        )) || user.shell;
+  const known = (await p.host.fs.readText('/etc/shells').catch(() => '/bin/sh\n/bin/bash')).split('\n');
+  if (p.uid && !known.includes(shell)) throw new Fatal(`${shell} is an invalid shell`);
+  if (!(await p.fs.exists(shell))) p.err(`chsh: Warning: ${shell} does not exist\n`);
+  await edit(p, PASSWD, (lines) =>
+    lines.map((l) => (l.startsWith(`${name}:`) ? [...l.split(':').slice(0, 6), shell].join(':') : l))
+  );
+};
+
 export const chpasswd: Program = async (p) => {
   const { opts } = options(p, 'ec:mR:', { encrypted: 'e', 'crypt-method:': 'c' });
   if (p.uid) throw new Fatal('Permission denied.\nchpasswd: cannot lock /etc/passwd; try again later.');

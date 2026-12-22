@@ -6,6 +6,7 @@ import { provide, tryService } from '@/kernel/services';
 import { accountsState } from '@/world/accounts-state';
 import { handleMailTo } from '@/world/comms';
 import { playerName } from '@/world/player';
+import { startVishing } from './vishing';
 import { startBounty } from './bounty';
 import { tellCrew } from './aftermath';
 import { addCheckout, enter, given } from './deeds';
@@ -100,6 +101,7 @@ export function startThreats(): () => void {
     ...startGrants(),
     ...startProwl(),
     ...startBounty(),
+    ...startVishing(),
     onTask('threats.enter', ({ host }, task) => void enter(host, task.at)),
     onTask('threats.takedown', ({ host }, task) => void takeDown(host, task.at)),
     onTask('threats.due', ({ incidentId }, task) => {

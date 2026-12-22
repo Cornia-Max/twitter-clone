@@ -1,5 +1,6 @@
 import { hash } from '@/kernel/rng';
 import { request } from '../host/network';
+import { cannotStart, commandFiles, packagesWith } from '../host/commands';
 import { APT, PREINSTALLED } from '../host/packages';
 import { Fatal, options } from '../host/proc';
 import { stamp } from './util';
@@ -731,6 +732,7 @@ export const apt: Program = async (p) => {
         progress(++step / steps);
         await wait(4 + Math.min(1500, entry.kb / 200));
       }
+      const still = host.kind === 'owned' && !host.personal ? cannotStart(wanted) : [];
       if (erase) p.out(erase);
       p.line(
         'Processing triggers for man-db (2.12.0-4build2) ...\nProcessing triggers for libc-bin (2.39-0ubuntu8.6) ...'
@@ -759,6 +761,10 @@ export const apt: Program = async (p) => {
         if (quiet < 2 && p.env.NEEDRESTART_SUSPEND === undefined)
           p.line(
             '\nRunning kernel seems to be up-to-date.\n\nNo services need to be restarted.\n\nNo containers need to be restarted.\n\nNo user sessions are running outdated binaries.\n\nNo VM guests are running outdated hypervisor (qemu) binaries on this host.'
+          );
+        if (still.length)
+          p.err(
+            `[mirrorworld] Installed, but this machine is a simulation and cannot start ${still.length > 1 ? 'these programs' : 'this program'}: ${still.slice(0, 12).join(' ')}${still.length > 12 ? ` and ${still.length - 12} more` : ''}\n`
           );
       }
       return 0;
@@ -1098,8 +1104,11 @@ export const dpkg: Program = async (p) => {
       );
     const { COMMAND_PACKAGE } = await import('../host/packages');
     p.line(`/.\n/usr\n/usr/bin`);
+    const files = commandFiles(rest[0]);
+    for (const file of files) p.line(file);
     for (const [command, name] of Object.entries(COMMAND_PACKAGE))
-      if (name === rest[0]) p.line((await p.shell.which(command)) ?? `/usr/bin/${command}`);
+      if (name === rest[0] && !files.some((f) => f.endsWith(`/${command}`)))
+        p.line((await p.shell.which(command)) ?? `/usr/bin/${command}`);
     return p.line(
       `/usr/share\n/usr/share/doc\n/usr/share/doc/${rest[0]}\n/usr/share/doc/${rest[0]}/copyright`
     );
@@ -1107,7 +1116,8 @@ export const dpkg: Program = async (p) => {
   if (opts.S) {
     const path = rest[0] ?? '';
     const name = path.split('/').pop() as string;
-    const owner = host.aptName(name);
+    const owner =
+      packagesWith(name).find((one) => one.base || host.hasPackage(one.name))?.name ?? host.aptName(name);
     if (!owner || !(await p.fs.exists(p.path(path))))
       throw new Fatal(`dpkg-query: no path found matching pattern ${path}`, 1, false);
     return p.line(`${owner}: ${path}`);

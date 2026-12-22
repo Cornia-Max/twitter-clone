@@ -98,7 +98,7 @@ export function truthAbout(one: Pick<Case, 'what' | 'lines' | 'place'>): string 
     near
       ? `What is happening around the player right now, as it really is:\n${around.text}`
       : heard && metresBetween(heard.place, one.place) < 120
-        ? 'The player is at that place. Nobody else is known to be there.'
+        ? 'The player is at that place. Who else lives, works or is visiting there is not recorded anywhere.'
         : 'The player is not at that place now.',
     ...machinesAt(one.place),
     ...publicTrouble(),

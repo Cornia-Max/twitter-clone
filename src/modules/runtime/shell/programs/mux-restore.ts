@@ -1,4 +1,5 @@
 import type { Host } from '../host/host';
+import type { SavedPane } from '../host/state';
 
 const restored = new Set<string>();
 
@@ -12,7 +13,15 @@ export async function restoreMux(host: Host): Promise<void> {
   for (const saved of mux) {
     const server = startServer(host, saved.kind, saved.user);
     if (server.sessions.some((s) => s.name === saved.name) || !saved.windows.length) continue;
-    const text = (screen: string): string | undefined => (screen ? `${screen}\x1b[0m\n` : undefined);
+    const text = (pane?: SavedPane): string | undefined => {
+      if (!pane) return undefined;
+      const { running, screen } = pane;
+      const ended = running && !host.record.daemons.some((d) => running.includes(d.command));
+      const note = ended
+        ? `[mirrorworld] Mirrorworld was closed or reloaded, and\nthis stopped with it: ${running}\n`
+        : '';
+      return screen || note ? `${screen}\x1b[0m\n${note}` : undefined;
+    };
     const [first, ...others] = saved.windows;
     const session = server.create({
       name: saved.name,
@@ -21,18 +30,18 @@ export async function restoreMux(host: Host): Promise<void> {
       rows: 23,
       createdAt: saved.createdAt,
       window: first.name || undefined,
-      screen: text(first.panes[0]?.screen ?? '')
+      screen: text(first.panes[0])
     });
     for (const pane of first.panes.slice(1))
-      session.active.split(true, { cwd: pane.cwd, screen: text(pane.screen) });
+      session.active.split(true, { cwd: pane.cwd, screen: text(pane) });
     for (const window of others) {
       session.open({
         cwd: window.panes[0]?.cwd ?? host.home,
         name: window.name || undefined,
-        screen: text(window.panes[0]?.screen ?? '')
+        screen: text(window.panes[0])
       });
       for (const pane of window.panes.slice(1))
-        session.active.split(true, { cwd: pane.cwd, screen: text(pane.screen) });
+        session.active.split(true, { cwd: pane.cwd, screen: text(pane) });
     }
     session.select(session.windows[saved.active] ?? session.windows[0]);
   }

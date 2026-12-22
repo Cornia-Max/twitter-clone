@@ -93,7 +93,7 @@ const field = (data: string | Uint8Array): Uint8Array => {
 };
 
 /** The public half of a machine's own Ed25519 key: made when it was created, the same for as long as it exists. */
-async function hostKeyOf(machineId: string): Promise<Uint8Array> {
+export async function hostKeyOf(machineId: string): Promise<Uint8Array> {
   const point = new Uint8Array(
     await crypto.subtle.digest('SHA-256', toBytes(`hostkey:${machineId}`).slice())
   );

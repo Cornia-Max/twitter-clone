@@ -43,6 +43,15 @@ const resultFor = (
 function operative(file: LegalCase, decision: Decision, payBy: Ms): string {
   const loser = file[other(decision.winner)].name;
   const winner = file[decision.winner].name;
+  if (decision.sentence)
+    return [
+      `1. ${decision.sentence}.`,
+      decision.amountCents > 0 &&
+        `2. The fine of ${usd(decision.amountCents)} is to be paid by ${longDay(payBy)}.`,
+      ...decision.orders.map(({ days }) => `2. To be done within ${days} days.`)
+    ]
+      .filter(Boolean)
+      .join('\n');
   const points = [
     decision.winner === 'plaintiff'
       ? decision.amountCents > 0 &&
@@ -85,9 +94,11 @@ export function enterJudgment(
       title:
         file.track === 'authority'
           ? 'Decision'
-          : byDefault
-            ? `Default judgment against ${file[loser].name}`
-            : `Judgment in favor of ${file[decision.winner].name}`,
+          : decision.sentence
+            ? `Judgment: ${decision.sentence}`
+            : byDefault
+              ? `Default judgment against ${file[loser].name}`
+              : `Judgment in favor of ${file[decision.winner].name}`,
       text: `${decision.reasons}\n\n${operative(file, decision, payBy)}`
     },
     null
@@ -105,7 +116,8 @@ export function enterJudgment(
         byDefault,
         payBy,
         paidCents: 0,
-        levies: 0
+        levies: 0,
+        ...(decision.sentence && { sentence: decision.sentence })
       };
       draft.orders.push(...orders);
       draft.outcome = {

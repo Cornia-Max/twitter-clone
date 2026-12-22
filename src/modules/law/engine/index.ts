@@ -8,6 +8,7 @@ import { complain, startAuthorities } from './authorities';
 import { startClerk } from './clerk';
 import { startCounsel } from './counsel';
 import { startCourse } from './course';
+import { defence, defenders, retain } from './defence';
 import { isPublic } from './docket';
 import { grievancesOf } from './grievance';
 import { startHearings } from './hearing';
@@ -52,7 +53,10 @@ export function startLaw(): Unsubscribe[] {
     cases: allCases,
     open,
     grievances: grievancesOf,
-    complain
+    complain,
+    defenders,
+    retain,
+    defence
   });
   contributeBrief('law', () =>
     allCases()

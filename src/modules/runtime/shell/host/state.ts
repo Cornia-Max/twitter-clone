@@ -14,6 +14,10 @@ export interface FileAttr {
   group?: string;
   /** Access control list entries beyond the mode: 'user:ubuntu:rwx'. */
   acl?: string[];
+  /** Made by mkfifo or mknod. */
+  node?: 'fifo' | 'char' | 'block';
+  /** 'major, minor' of a node. */
+  device?: string;
   /** chattr letters. */
   flags?: string;
 }
@@ -99,6 +103,8 @@ export interface SavedPane {
   cwd: string;
   /** Last lines on the screen, with colours. */
   screen: string;
+  /** What ran in it. It ended with the page. */
+  running?: string;
 }
 export interface SavedMux {
   name: string;
@@ -118,6 +124,10 @@ export interface HostRecord {
   pip: Record<string, string>;
   daemons: Daemon[];
   mux: SavedMux[];
+  /** Commands that have been running for a while. They end with the page, and the next login says so. */
+  running?: string[];
+  /** Files that such commands were writing to. They get a last line that says so. */
+  logs?: string[];
   services: Record<string, 'active' | 'inactive'>;
   lastLogin?: Ms;
   aptUpdated?: boolean;
@@ -130,6 +140,8 @@ export interface HostRecord {
   /** Values written to /proc/sys and /sys, by path. Gone after a restart. */
   kernel?: Record<string, string>;
   modules?: string[];
+  /** File capabilities (setcap), by path: 'cap_net_bind_service=ep' */
+  caps?: Record<string, string>;
   /** Jobs of at(1). */
   queue?: { id: number; at: Ms; user: string; cwd: string; script: string }[];
   /** The minute cron looked at last. */

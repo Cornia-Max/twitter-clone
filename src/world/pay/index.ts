@@ -15,9 +15,12 @@ export {
   payDetails,
   waysOf
 } from './accounts';
-export { askForMoney, gaveBefore, WAY_NAMES, waysFor } from './asks';
+export { askForMoney, gaveBefore, WAY_NAMES, waysFor, withoutCommand } from './asks';
 export type { PayRoom } from './arrive';
-export { meansOf, openPayRoom, paid, rememberPlace } from './arrive';
+export { openPayRoom, paid, rememberPlace, returned, sent, unsent } from './arrive';
+export { meansOf } from './means';
+export { askOnCard, asksThrough, isSettled } from './requests';
+export { showBalance, shownAccount } from './shown';
 export { harmless, passesAba, passesIban, REAL_NUMBER_WARNING, realNumbers } from './numbers';
 export { findPayables, saysOnly } from './text';
 export { accountScreen, bankName, cashAccounts, cashOf, reportTransit } from './total';

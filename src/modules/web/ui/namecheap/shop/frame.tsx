@@ -4,15 +4,21 @@ import { signOut, useAccount } from '@/world/accounts';
 import { Menu } from '@/ui/menu';
 import { css, focus, Logo, PANEL } from '../kit';
 import { namecheap, SERVICE } from '../engine/state';
+import { useProducts } from '../products/cart';
+import { MENU } from '../products/registry';
 import type { ReactNode } from 'react';
 
 export type Go = (to: string, options?: { replace?: boolean }) => void;
 
-const LINKS = [
+const LINKS: readonly (readonly [string, string])[] = [
   ['Domains', '/domains/'],
+  ['Market', '/market/'],
+  ['Offers', '/domains/offers/'],
   ['Transfer to Us', '/domains/transfer/'],
+  ['WHOIS', '/domains/whois/'],
+  ...MENU,
   ['Help Center', '/support/live-chat/']
-] as const;
+];
 
 export function ShopFrame({
   title,
@@ -24,7 +30,8 @@ export function ShopFrame({
   children: ReactNode;
 }): React.JSX.Element {
   const account = useAccount(SERVICE);
-  const { items } = namecheap.use((s) => ({ items: s.cart.length }));
+  const { domains } = namecheap.use((s) => ({ domains: s.cart.length }));
+  const items = domains + useProducts().length;
   const top = 'flex h-full items-center gap-1.5 px-3 text-[13px] hover:bg-white/10';
   return (
     <div

@@ -107,6 +107,7 @@ export function MailBody({
       <PayCards
         text={item.html ? item.text : body}
         authorId={item.provenance === 'player' ? undefined : item.actorId}
+        at={item.at}
         look='gmail'
         place={{ app: 'email', ref: item.threadId }}
         className='mt-4'

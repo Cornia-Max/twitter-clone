@@ -8,6 +8,7 @@ import { useMethodOnFile } from '@/world/methods';
 import { usd } from '@/world/money';
 import { cloud, useCredits, usePayments, useUsage } from '../../engine';
 import { balanceText, dateTime, disputeNote, download, rate, skuName } from '../shared/labels';
+import { useHeld } from '../shared/held';
 import { usageOf } from '../shared/owners';
 import { spendByResource, toCsv, totalCents } from '../shared/spend';
 import { Button, CARD, Field, Input, Modal, Note, Panel, PAY, Switch } from './kit';
@@ -67,6 +68,7 @@ export function VastBilling(): React.JSX.Element {
   const now = useNow(MINUTE);
   const { balanceCents, burnRateCents, runsOutAt, autoPay } = useCredits('vast');
   const method = useMethodOnFile('vast');
+  const held = useHeld('vast');
   const payments = [...usePayments('vast')].sort((a, b) => b.at - a.at);
   const [adding, setAdding] = useState(false);
   const [threshold, setThreshold] = useState(String(autoPay.thresholdCents / 100));
@@ -137,6 +139,21 @@ export function VastBilling(): React.JSX.Element {
           </Button>
         </form>
       </Panel>
+      {held.length > 0 && (
+        <Panel className='p-5 @3xl:col-span-2'>
+          <h2 className='mb-2 text-sm font-semibold'>Reserved GPUs</h2>
+          {held.map(({ id, lines }) => (
+            <dl key={id} className='border-t border-neutral-200 py-2 text-[13px] first:border-0'>
+              {lines.map(([label, value]) => (
+                <div key={label} className='flex justify-between gap-4 py-0.5'>
+                  <dt className='text-neutral-600'>{label}</dt>
+                  <dd className='text-right tabular-nums'>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          ))}
+        </Panel>
+      )}
       <Panel className='p-5 @3xl:col-span-2'>
         <div className='mb-2 flex items-center justify-between gap-3'>
           <h2 className='text-sm font-semibold'>

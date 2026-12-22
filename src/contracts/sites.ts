@@ -58,6 +58,8 @@ export interface SiteChange {
   images?: SiteImage[];
   /** Page that exists only in this world and that this change leads to or stands for. */
   pageUrl?: string;
+  /** For front pages that an app of this phone draws itself: a line above them, with the picture it is about. */
+  banner?: { text: string; url: string; image?: SiteImage };
 }
 
 /** A picture handed to a web team: a partner's logo, a product shot. `vfs:`, `data:`, `blob:` or https address. */
@@ -77,6 +79,8 @@ export interface SitePage {
   /** Markdown */
   body: string;
   heroUrl?: string;
+  /** Marks of the partners it is about, shown on the page. */
+  logos?: SiteImage[];
   /** Real page of the same site whose layout it takes over. */
   templateUrl?: string;
   /** What turns the real page at `templateUrl` into this one. */
@@ -97,6 +101,29 @@ export interface SiteLook {
   radius: string;
   /** Address of the logo in the header, when it is a picture. */
   logoUrl?: string;
+}
+
+/**
+ * A front page put together from what is publicly known about an organisation (name, mark, colours, its own words), for
+ * a real site that no other browser may show or that is empty without its programs. Changes are laid over it.
+ */
+export interface SiteFront {
+  title: string;
+  css: string;
+  header: string;
+  main: string;
+  footer: string;
+  icon?: string;
+  themeColor?: string;
+  at: Ms;
+}
+
+/** What has to be visible on the changed page, or the change does not go online. */
+export interface SiteProof {
+  /** One of the supplied pictures. */
+  picture: boolean;
+  /** Enough when no picture was asked for. */
+  name: string;
 }
 
 /** The website of a person or company that exists only in this world, designed by Claude on the first visit. */
@@ -148,7 +175,11 @@ export interface SitesService {
     agreementId?: Id;
     until?: Ms;
     at?: Ms;
+    /** Without this the change counts as done when anything changed. */
+    proof?: SiteProof;
   }): Promise<SiteChange | null>;
+  /** The front page that stands in for a real one which cannot be shown, as a document. Null when nobody made one. */
+  standIn(host: string): string | null;
   /** Colours, type and logo of the front page, read off the rendered page. Null when it cannot be shown. */
   look(host: string): Promise<SiteLook | null>;
   /** Writes and publishes a new page there. */

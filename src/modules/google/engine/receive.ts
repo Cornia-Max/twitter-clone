@@ -1,7 +1,7 @@
 import { bus } from '@/kernel/bus';
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
-import { dismissNotifications, mail, notify } from '@/world/comms';
+import { dismissNotifications, mail, mailArrives, notify } from '@/world/comms';
 import { domainOf, isUnattended, sameMailbox } from './addresses';
 import { change } from './actions';
 import { matches, parseQuery } from './search';
@@ -42,7 +42,7 @@ export const accountAt = (address: string): SimAccount | undefined =>
 /** Puts a message into the mailbox it is addressed to, whichever account happens to be open. */
 export function receive(input: Incoming): Email | null {
   const account = accountAt(input.to.email);
-  if (!account) return null;
+  if (!account || !mailArrives(input.to.email)) return null;
   const { to, spam, ...rest } = input;
   const id = newId('mail');
   const item: Email = {

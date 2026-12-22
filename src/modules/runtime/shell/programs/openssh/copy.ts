@@ -5,6 +5,8 @@ import { roundTrip } from '../../host/network';
 import { Fatal, options } from '../../host/proc';
 import { human } from '../util';
 import { connect, isPodProxy, targetFor } from './connect';
+import { filesFor } from '../../host/access';
+import type { Fs } from '../../host/fs';
 import type { Host } from '../../host/host';
 import type { Proc, Program } from '../../host/proc';
 import type { Stat } from '../../host/fs';
@@ -12,6 +14,8 @@ import type { Login } from './connect';
 
 interface Side {
   host: Host;
+  /** Its files, as whoever copies may use them there. */
+  fs: Fs;
   remote: boolean;
   path: string;
   /** Milliseconds to the machine and back. */
@@ -23,13 +27,13 @@ const URL_SPEC = /^s(?:cp|ftp):\/\/((?:[^@/]+@)?[^/:]+)(?::(\d+))?\/?(.*)$/;
 
 /** The two or more ends of a copy; every machine is logged into once. */
 async function sides(p: Proc, specs: string[], login: Login): Promise<Side[]> {
-  const open = new Map<string, { host: Host; trip: number }>();
+  const open = new Map<string, { host: Host; fs: Fs; trip: number }>();
   const out: Side[] = [];
   for (const spec of specs) {
     const url = URL_SPEC.exec(spec);
     const match = url ? [spec, url[1], url[3]] : SPEC.exec(spec);
     if (!match) {
-      out.push({ host: p.host, remote: false, path: p.path(spec), trip: 0 });
+      out.push({ host: p.host, fs: p.fs, remote: false, path: p.path(spec), trip: 0 });
       continue;
     }
     let far = open.get(match[1]);
@@ -38,7 +42,7 @@ async function sides(p: Proc, specs: string[], login: Login): Promise<Side[]> {
       const host = await connect(p, target, login);
       if (isPodProxy(target))
         throw new Fatal(`subsystem request failed on channel 0\n${p.name}: Connection closed`, 255, false);
-      far = { host, trip: roundTrip(p.host, target.host) };
+      far = { host, fs: filesFor(host), trip: roundTrip(p.host, target.host) };
       open.set(match[1], far);
     }
     const { home } = far.host;
@@ -102,7 +106,7 @@ async function transfer(
   target: string,
   how: Copying
 ): Promise<void> {
-  const data = await from.host.fs.read(stat.path);
+  const data = await from.fs.read(stat.path);
   const trip = Math.max(from.trip, to.trip);
   const seconds = stat.size / lineSpeed(from.host, to.host) + trip / 1000;
   const began = performance.now();
@@ -111,10 +115,10 @@ async function transfer(
     await p.sleep(Math.min(1, seconds - at) * 1000);
     if (how.shown && at + 1 < seconds) p.out(meter(p, stat.name, stat.size, (at + 1) / seconds, at + 1));
   }
-  await to.host.fs.save(target, data);
-  if (stat.size > stat.stored) await to.host.fs.setNominalSize(target, stat.size);
-  if (stat.mode & 0o111 || how.keep) await to.host.fs.chmod(target, stat.mode);
-  if (how.keep) await to.host.fs.utimes(target, stat.mtime);
+  await to.fs.save(target, data);
+  if (stat.size > stat.stored) await to.fs.setNominalSize(target, stat.size);
+  if (stat.mode & 0o111 || how.keep) await to.fs.chmod(target, stat.mode);
+  if (how.keep) await to.fs.utimes(target, stat.mtime);
   if (how.shown) p.line(meter(p, stat.name, stat.size, 1, (performance.now() - began) / 1000));
 }
 
@@ -122,7 +126,7 @@ async function transfer(
 async function matching(side: Side): Promise<string[]> {
   if (!/[*?[]/.test(side.path)) return [side.path];
   const { matchPaths } = await import('../../lang/expand');
-  const found = await matchPaths(side.path, side.host.fs, '/', {
+  const found = await matchPaths(side.path, side.fs, '/', {
     dotglob: false,
     globstar: false,
     nocaseglob: false
@@ -139,8 +143,8 @@ async function copyTree(
   how: Copying
 ): Promise<void> {
   if (stat.type !== 'dir') return transfer(p, from, stat, to, target, how);
-  await to.host.fs.mkdir(target, { parents: true });
-  for (const child of await from.host.fs.list(stat.path))
+  await to.fs.mkdir(target, { parents: true });
+  for (const child of await from.fs.list(stat.path))
     await copyTree(p, from, child, to, `${target}/${child.name}`, how);
 }
 
@@ -160,7 +164,7 @@ export const scp: Program = async (p) => {
     verbose: Boolean(opts.v)
   });
   const to = ends.pop() as Side;
-  const intoDir = await to.host.fs.isDir(to.path);
+  const intoDir = await to.fs.isDir(to.path);
   if (ends.length > 1 && !intoDir) throw new Fatal(`${to.path}: No such file or directory`);
   const how = { shown: !opts.q && p.isTty, keep: Boolean(opts.p) };
   let status = 0;
@@ -170,7 +174,7 @@ export const scp: Program = async (p) => {
   };
   for (const [i, from] of ends.entries())
     for (const path of await matching(from)) {
-      const stat = await from.host.fs.stat(path);
+      const stat = await from.fs.stat(path);
       if (!stat) {
         complain(
           from.remote
@@ -250,13 +254,13 @@ export const rsync: Program = async (p) => {
     keep.add(target);
     list.push({ from, stat, target, shown });
     if (stat.type === 'dir')
-      for (const child of await from.host.fs.list(stat.path))
+      for (const child of await from.fs.list(stat.path))
         await gather(from, child, `${target}/${child.name}`, shown ? `${shown}/${child.name}` : child.name);
   };
   let status = 0;
   for (const [i, from] of ends.entries())
     for (const path of await matching(from)) {
-      const stat = await from.host.fs.stat(path);
+      const stat = await from.fs.stat(path);
       if (!stat) {
         p.err(`rsync: [sender] link_stat "${path}" failed: No such file or directory (2)\n`);
         status = 23;
@@ -271,7 +275,7 @@ export const rsync: Program = async (p) => {
         const contents = rest[i].endsWith('/');
         await gather(from, stat, contents ? base : `${base}/${stat.name}`, contents ? '' : stat.name);
       } else {
-        const into = rest.at(-1)?.endsWith('/') || ends.length > 1 || (await to.host.fs.isDir(to.path));
+        const into = rest.at(-1)?.endsWith('/') || ends.length > 1 || (await to.fs.isDir(to.path));
         await gather(from, stat, into ? `${base}/${stat.name}` : to.path, stat.name);
       }
     }
@@ -280,10 +284,10 @@ export const rsync: Program = async (p) => {
   let total = 0;
   let count = 0;
   for (const [i, { from, stat, target, shown }] of list.entries()) {
-    const existing = await to.host.fs.stat(target);
+    const existing = await to.fs.stat(target);
     if (stat.type === 'dir') {
       if (!existing && (opts.v || opts.P)) p.line(`${shown || '.'}/`);
-      if (!opts.n) await to.host.fs.mkdir(target, { parents: true });
+      if (!opts.n) await to.fs.mkdir(target, { parents: true });
       continue;
     }
     total += stat.size;
@@ -304,11 +308,11 @@ export const rsync: Program = async (p) => {
       );
     }
   }
-  if (opts.delete && (await to.host.fs.isDir(to.path)))
-    for await (const { stat } of to.host.fs.walk(to.path)) {
-      if (stat.path === to.path || keep.has(stat.path) || !(await to.host.fs.exists(stat.path))) continue;
+  if (opts.delete && (await to.fs.isDir(to.path)))
+    for await (const { stat } of to.fs.walk(to.path)) {
+      if (stat.path === to.path || keep.has(stat.path) || !(await to.fs.exists(stat.path))) continue;
       if (opts.v) p.line(`deleting ${stat.path.slice(to.path.length).replace(/^\//, '')}`);
-      if (!opts.n) await to.host.fs.rm(stat.path);
+      if (!opts.n) await to.fs.rm(stat.path);
     }
   if (opts.v || opts.stats || overall) {
     const seconds = Math.max(0.5, (clock.now() - started) / 1000);
@@ -368,7 +372,7 @@ export const sftp: Program = async (p) => {
     verbose: Boolean(opts.v)
   });
   const { fs } = far.host;
-  const near: Side = { host: p.host, remote: false, path: p.cwd, trip: 0 };
+  const near: Side = { host: p.host, fs: p.fs, remote: false, path: p.cwd, trip: 0 };
   if (!opts.q) p.err(`Connected to ${rest[0].replace(/^.*@/, '').replace(/:.*$/, '')}.\n`);
   const batch = typeof opts.b === 'string' ? (await p.textOf(opts.b)).split('\n') : null;
   const at = (side: Side, path: string): string =>
@@ -376,7 +380,7 @@ export const sftp: Program = async (p) => {
   const move = async (side: Side, path: string): Promise<void> => {
     const { normalizePath } = await import('@/kernel/vfs');
     const next = normalizePath(path || side.host.home, side.path);
-    const stat = await side.host.fs.stat(next);
+    const stat = await side.fs.stat(next);
     if (!stat)
       throw new Error(
         side.remote
@@ -396,7 +400,7 @@ export const sftp: Program = async (p) => {
   ): Promise<void> => {
     const paths = await matching({ ...from, path: at(from, name) });
     for (const path of paths) {
-      const stat = await from.host.fs.stat(path);
+      const stat = await from.fs.stat(path);
       if (!stat)
         throw new Error(
           from.remote ? `File "${path}" not found.` : `stat ${name}: No such file or directory`
@@ -406,7 +410,7 @@ export const sftp: Program = async (p) => {
         continue;
       }
       const goal = target ? at(to, target) : at(to, stat.name);
-      const into = target && (await to.host.fs.isDir(goal)) ? `${goal}/${stat.name}` : goal;
+      const into = target && (await to.fs.isDir(goal)) ? `${goal}/${stat.name}` : goal;
       p.line(from.remote ? `Fetching ${path} to ${target ?? stat.name}` : `Uploading ${name} to ${into}`);
       await copyTree(p, from, stat, to, into, { shown: !opts.q && p.isTty, keep: Boolean(opts.p) });
     }
@@ -490,7 +494,7 @@ export const sftp: Program = async (p) => {
           await fs.mkdir(at(far, need()));
           break;
         case 'lmkdir':
-          await near.host.fs.mkdir(at(near, need()));
+          await near.fs.mkdir(at(near, need()));
           break;
         case 'rm':
         case 'delete':

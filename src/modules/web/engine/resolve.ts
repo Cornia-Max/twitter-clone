@@ -3,8 +3,10 @@ import { allSites, findSite, os } from '@/os/api';
 import { certificateDelay, isParkingTarget, isVercelTarget, stageAt } from './dns';
 import { isRegistered, knownRegistration, ownedDomain, route } from './domains';
 import { hasHandler } from './handlers';
+import { certificateProblem, hostedSite } from './hosted/hook';
 import { web } from './state';
 import { registrableDomain } from './tlds';
+import { previewAt } from './v0/hook';
 import type { Deployment, DomainConfig, HostingProject, Resolution } from '@/contracts/web';
 import type { Ms } from '@/contracts/common';
 
@@ -35,6 +37,8 @@ export function hostingFor(
   at: Ms = clock.now()
 ): { project: HostingProject; deployment?: Deployment; redirect?: string } | null {
   const wanted = host.toLowerCase();
+  const preview = previewAt(wanted);
+  if (preview) return preview;
   const projects = Object.values(web.get().projects);
   if (wanted.endsWith('.vercel.app')) {
     for (const project of projects) {
@@ -49,7 +53,8 @@ export function hostingFor(
     if (domain && pointsHere(wanted, at))
       return { project, deployment: productionOf(project), redirect: domain.redirect };
   }
-  return null;
+  const target = route(wanted, at);
+  return target?.addresses.length ? hostedSite(wanted, target.addresses, at) : null;
 }
 
 const pointsHere = (host: string, at: Ms): boolean => {
@@ -58,7 +63,7 @@ const pointsHere = (host: string, at: Ms): boolean => {
 };
 
 /** Every moment at which resolvers start to answer something else for a domain of the player, in order. */
-function dnsChanges(host: string): Ms[] {
+export function dnsChanges(host: string): Ms[] {
   const owned = ownedDomain(host);
   if (!owned) return [];
   return [
@@ -114,11 +119,12 @@ export function resolve(input: string): Resolution {
   if (isOffline()) return { kind: 'offline', host, reason: 'ERR_INTERNET_DISCONNECTED' };
 
   const bare = host.replace(/^www\./, '');
-  const exact = allSites().find(({ site }) => site.hosts.includes(bare));
+  // Whoever bought the address of something that exists puts their own site there.
+  const exact = !ownedDomain(host) && allSites().find(({ site }) => site.hosts.includes(bare));
   if (exact) return { kind: 'site', ...exact, url };
 
   const hosting = hostingFor(host);
-  if (hosting) {
+  if (hosting && !hosting.project.provider) {
     const { project } = hosting;
     if (!host.endsWith('.vercel.app') && clock.now() < certificateReadyAt(project, host))
       return { kind: 'offline', host, reason: 'ERR_SSL_PROTOCOL_ERROR' };
@@ -133,7 +139,12 @@ export function resolve(input: string): Resolution {
     if (isVercelTarget(target)) return { kind: 'deployment', projectId: '', url };
     if (isParkingTarget(target)) return { kind: 'parked', domain: owned.name, url };
     if (target.canonical && hasHandler(target.canonical)) return { kind: 'deployment', projectId: '', url };
-    if (target.addresses.some(hasHandler)) return { kind: 'deployment', projectId: '', url };
+    if (target.addresses.some(hasHandler)) {
+      const problem =
+        parsed.protocol === 'https:' ? certificateProblem(host, target.addresses, clock.now()) : null;
+      if (problem) return { kind: 'offline', host, reason: problem };
+      return { kind: 'deployment', projectId: hosting?.project.id ?? '', url };
+    }
     if (target.addresses.length) return { kind: 'offline', host, reason: 'ERR_CONNECTION_TIMED_OUT' };
     return { kind: 'nxdomain', host };
   }

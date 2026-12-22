@@ -9,11 +9,13 @@ import { publishHeadline } from '@/world/headlines';
 import { disclose, overlap, record, secretsOf } from '@/world/journal';
 import { credit, money, usd } from '@/world/money';
 import { orgOf, ORGS, orgActor, orgsIn } from '@/world/orgs';
+import { meansOf } from '@/world/pay';
 import { persona } from '@/world/personas';
+import { howTheyKnowPhone } from '@/world/phone-number';
 import { grantPowers } from '@/world/powers';
 import { playerName } from '@/world/player';
 import { shiftTie, stir, tiesOf } from './attention';
-import { contactPowers, howTheyKnowMail, howTheyKnowPhone, sendLetter, sendText } from './contact';
+import { contactPowers, howTheyKnowMail, sendLetter, sendText } from './contact';
 import { agency } from './state';
 import type { AbilityArgs, Actor } from '@/contracts/actors';
 import type { Cents, Id, Unsubscribe } from '@/contracts/common';
@@ -213,11 +215,11 @@ const mainAccount = (): MoneyAccount | undefined =>
     ({ kind, status, owner }) => kind === 'checking' && status === 'active' && owner === 'personal'
   );
 
-/** What a private person could spare for somebody they know, out of generosity and not out of a plan. */
+/** What a private person could spare for somebody they know, out of generosity and not out of a plan, and never more than they have. */
 export function couldSpare(actor: Actor): Cents {
   const { generosity } = actor.traits;
   const closeness = actor.relation.familiarity / 100;
-  return Math.round((20 + 1200 * generosity * closeness) * 100);
+  return Math.min(Math.round((20 + 1200 * generosity * closeness) * 100), meansOf(actor.id));
 }
 
 function moneyPowers(actor: Actor): Power[] {

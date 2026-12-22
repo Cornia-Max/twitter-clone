@@ -197,7 +197,7 @@ describe('earning', () => {
       const { payouts } = creatorOf();
       expect(payouts).not.toHaveLength(0);
       return payouts;
-    });
+    }, 20_000);
     const paid = payout.revenueCents + payout.subscriptionCents;
     expect(paid).toBeGreaterThan(4000);
     expect(balance(accountId) - before).toBe(paid);

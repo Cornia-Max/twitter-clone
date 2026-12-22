@@ -10,6 +10,7 @@ import { hasPayCards, PayCards } from '@/ui/pay';
 import { Media } from '@/ui/media';
 import { Overlay } from '@/os/surface';
 import { SimulatedEmergency } from '@/ui/real-help';
+import { textHelp } from '@/world/emergency-numbers';
 import { SimMark } from '@/ui/sim-mark';
 import { Popover } from '@/ui/popover';
 import { EmojiPicker } from '@/ui/emoji-picker';
@@ -471,7 +472,9 @@ export function Conversation({
           </div>
         ) : (
           <>
-            {kind === 'emergency' && <SimulatedEmergency what='texts' className='px-3 pb-2' />}
+            {kind === 'emergency' && (
+              <SimulatedEmergency what='texts' about={textHelp(thread.address)} className='px-3 pb-2' />
+            )}
             <Composer
               placeholder={rcs ? 'RCS message' : 'Text message'}
               value={draft}
@@ -699,7 +702,8 @@ function Bubble({
             onClick={onTap}
             onKeyDown={(event) => event.key === 'Enter' && onTap()}
             className={cn(
-              'cursor-default break-words whitespace-pre-wrap outline-none',
+              // A long link has no place to break: without this the bubble leaves the screen.
+              'max-w-full cursor-default wrap-anywhere whitespace-pre-wrap outline-none',
               onlyEmoji
                 ? 'py-1 text-[44px] leading-13'
                 : cn(
@@ -748,6 +752,7 @@ function Bubble({
           <PayCards
             text={message.body}
             authorId={mine ? undefined : message.actorId}
+            at={message.at}
             look='sms'
             place={{ app: 'sms', ref: message.thread }}
           />

@@ -21,6 +21,7 @@ import {
 } from './docket';
 import { notifyPlayer, nudge, stayUntil, submit, undoDefault, writeToPlayer } from './filing';
 import { absent, arrangeHearing, defaultJudgment, setHearing } from './hearing';
+import { isCriminal, writeVerdict } from './criminal';
 import { closeCase, enterJudgment, maybeClose, settlePayment } from './judgment';
 import { appealRuling, draft, judge, ruleOn, takeTurn } from './minds';
 import { debtorOf, levy, outstanding, reachable, receive } from './money';
@@ -280,6 +281,7 @@ function costs(file: LegalCase, payer: 'plaintiff' | 'defendant', cents: number,
 }
 
 async function decide(file: LegalCase, why: string | undefined, at: Ms): Promise<void> {
+  if (isCriminal(file)) return writeVerdict(file, why, at);
   if (file.judgment || file.stage === 'closed') return;
   const minutes = file.entries
     .filter(({ kind }) => kind === 'minutes')

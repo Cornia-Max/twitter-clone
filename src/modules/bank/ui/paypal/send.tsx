@@ -5,7 +5,7 @@ import { Avatar } from '@/ui/avatar';
 import { sameSource } from '@/ui/payment-sources';
 import { getActor } from '@/world/actors';
 import { availableCents, usd } from '@/world/money';
-import { legalName, ownerOf } from '@/world/pay';
+import { asksThrough, legalName, ownerOf } from '@/world/pay';
 import { openPayment } from '@/ui/pay';
 import { payPalAccount, PAYPAL_SEND_LIMIT, preferMethod, quoteSend, sendOnPayPal } from '../../engine/paypal';
 import { acquaintances, personBehind, requestMoney } from '../../engine/people';
@@ -13,7 +13,7 @@ import { bank } from '../../engine/state';
 import { useMoney } from '../kit/hooks';
 import { display, Facts, Input, Note, Page, Pill, sourceName, useNav } from './kit';
 import type { Actor } from '@/contracts/actors';
-import type { PaySource, Txn } from '@/contracts/money';
+import type { PaySource } from '@/contracts/money';
 
 export const centsOf = (text: string): number => Math.round(Number(text) * 100) || 0;
 
@@ -70,7 +70,7 @@ export function SendTab(): React.JSX.Element {
   const go = (mode: 'send' | 'request'): void => {
     if (cents < 1) return setProblem('Enter an amount first.');
     if (cents > PAYPAL_SEND_LIMIT) return setProblem(`Up to ${usd(PAYPAL_SEND_LIMIT)} in one payment.`);
-    const rest = ['to', 'handle', 'note'].flatMap((key) => {
+    const rest = ['to', 'handle', 'note', 'ask'].flatMap((key) => {
       const value = query.get(key);
       return value ? [`&${key}=${encodeURIComponent(value)}`] : [];
     });
@@ -219,6 +219,53 @@ export function Methods({
   );
 }
 
+/** The confirmation has an address of its own, so that a reload does not bring the filled in form back. */
+export function SendDone({ mode }: { mode: 'send' | 'request' }): React.JSX.Element {
+  const { navigate, path } = useNav();
+  const query = new URLSearchParams(path.split('?')[1]);
+  const actor = getActor(query.get('to') ?? '');
+  const txn = useMoney((s) => s.txns.find((t) => t.id === query.get('txn')));
+  const feeCents = Number(query.get('fee')) || 0;
+  const cents = txn ? -txn.amountCents - feeCents : centsOf(query.get('amount') ?? '');
+  const name = actor?.name ?? txn?.merchant.replace(/^PayPal \*/, '') ?? '';
+  if (!name || !cents)
+    return (
+      <Page title='Activity'>
+        <p>This payment is no longer available.</p>
+      </Page>
+    );
+  return (
+    <Page footer={<Pill onClick={() => navigate('/', { replace: true })}>Done</Pill>}>
+      <div className='flex flex-col items-center pt-10 pb-6 text-center'>
+        <span className='relative'>
+          <Avatar src={actor?.avatarUrl} name={name} size={88} />
+          <span className='absolute -right-1 -bottom-1 flex size-9 items-center justify-center rounded-full border-4 border-white bg-[#0a8051] text-white'>
+            <Check className='size-5' strokeWidth={3} />
+          </span>
+        </span>
+        <h1
+          role='status'
+          className={cn(display, 'pt-6 text-[28px] leading-tight font-bold tracking-[-0.02em]')}
+        >
+          {mode === 'send' ? `${usd(cents)} sent to ${name}` : `You asked ${name} for ${usd(cents)}`}
+        </h1>
+        <p className='pt-2 text-[15px] text-[#5f6166]'>
+          {mode === 'send' ? 'They get an email and a notification now.' : 'We let you know when they pay.'}
+        </p>
+      </div>
+      {txn && (
+        <Facts
+          rows={[
+            ['Paid with', sourceName(txn.cardId ? { cardId: txn.cardId } : { accountId: txn.accountId })],
+            ['Fee', usd(feeCents)],
+            ['Total', usd(cents + feeCents)]
+          ]}
+        />
+      )}
+    </Page>
+  );
+}
+
 export function SendFlow({ mode }: { mode: 'send' | 'request' }): React.JSX.Element {
   const { navigate, path } = useNav();
   const query = new URLSearchParams(path.split('?')[1]);
@@ -241,48 +288,14 @@ export function SendFlow({ mode }: { mode: 'send' | 'request' }): React.JSX.Elem
       : (paypal.preferred ?? paypal.linked[0] ?? (wallet && { accountId: wallet.id }))
   );
   const [problem, setProblem] = useState<string | null>(null);
-  const [done, setDone] = useState<{ txn?: Txn; feeCents: number }>();
   if (!who) return <Who onPick={(actor, handle) => setWho({ actor, handle })} />;
   const { actor, handle } = who;
-  if (done)
-    return (
-      <Page footer={<Pill onClick={() => navigate('/', { replace: true })}>Done</Pill>}>
-        <div className='flex flex-col items-center pt-10 pb-6 text-center'>
-          <span className='relative'>
-            <Avatar src={actor.avatarUrl} name={actor.name} size={88} />
-            <span className='absolute -right-1 -bottom-1 flex size-9 items-center justify-center rounded-full border-4 border-white bg-[#0a8051] text-white'>
-              <Check className='size-5' strokeWidth={3} />
-            </span>
-          </span>
-          <h1
-            role='status'
-            className={cn(display, 'pt-6 text-[28px] leading-tight font-bold tracking-[-0.02em]')}
-          >
-            {mode === 'send'
-              ? `${usd(cents)} sent to ${actor.name}`
-              : `You asked ${actor.name} for ${usd(cents)}`}
-          </h1>
-          <p className='pt-2 text-[15px] text-[#5f6166]'>
-            {mode === 'send' ? 'They get an email and a notification now.' : 'We let you know when they pay.'}
-          </p>
-        </div>
-        {done.txn && (
-          <Facts
-            rows={[
-              ['Paid with', sourceName(source)],
-              ['Fee', usd(done.feeCents)],
-              ['Total', usd(cents + done.feeCents)]
-            ]}
-          />
-        )}
-      </Page>
-    );
   const quote =
     goods || !source ? { feeCents: 0, totalCents: cents } : quoteSend({ amountCents: cents, source });
   const submit = (): void => {
     if (mode === 'request') {
       requestMoney({ rail: 'paypal', actorId: actor.id, handle, amountCents: cents, note: note.trim() });
-      return setDone({ feeCents: 0 });
+      return navigate(`/request/done?to=${actor.id}&amount=${query.get('amount')}`, { replace: true });
     }
     if (!source) return setProblem('Link a card or bank account first.');
     const result = sendOnPayPal({
@@ -290,9 +303,11 @@ export function SendFlow({ mode }: { mode: 'send' | 'request' }): React.JSX.Elem
       amountCents: cents,
       source,
       note: note.trim(),
-      commercial: goods
+      commercial: goods,
+      ask: actor.id === query.get('to') ? (query.get('ask') ?? undefined) : undefined
     });
-    if (result.ok) setDone({ txn: result.txn, feeCents: result.feeCents });
+    if (result.ok)
+      navigate(`/send/done?txn=${result.txn.id}&to=${actor.id}&fee=${result.feeCents}`, { replace: true });
     else setProblem(result.message);
   };
   return (
@@ -373,6 +388,7 @@ export function PayPalMe({ slug, amount }: { slug: string; amount?: string }): R
       name: actor.name,
       handle: slug,
       amountCents: cents || undefined,
+      ask: asksThrough('paypal', slug).find(({ amountCents }) => (amountCents ?? 0) === cents)?.key,
       text: ''
     });
   return (

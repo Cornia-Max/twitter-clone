@@ -1,5 +1,6 @@
 import cn from 'clsx';
-import { BadgeCheck, Lock } from 'lucide-react';
+import { BadgeCheck, Clock, Lock } from 'lucide-react';
+import { clock } from '@/kernel/clock';
 import { openUrl, toast } from '@/os/api';
 import { getActor } from '@/world/actors';
 import { inHomeTime } from '@/world/brief';
@@ -7,9 +8,12 @@ import { currentCompany } from '@/world/company';
 import { money, usd } from '@/world/money';
 import {
   accountLabel,
+  askOnCard,
   endWallet,
   findPayables,
+  isSettled,
   pay,
+  shownAccount,
   walletAccounts,
   walletCents,
   walletHolder,
@@ -20,11 +24,11 @@ import { Avatar } from '../avatar';
 import { SimMark } from '../sim-mark';
 import { LOOKS } from './looks';
 import { WAY_COLOUR, WayMark } from './marks';
-import { copyPayment, openPayment, payUrl } from './open';
+import { copyPayment, openPayment, openReceipt, payUrl } from './open';
 import type { ReactNode } from 'react';
-import type { Id } from '@/contracts/common';
+import type { Id, Ms } from '@/contracts/common';
 import type { Place } from '@/contracts/hands';
-import type { Payable, PayWay } from '@/contracts/pay';
+import type { PayAsk, Payable, PayWay } from '@/contracts/pay';
 import type { Look } from './looks';
 
 /** One frame for every app: what differs is in looks.ts. */
@@ -77,13 +81,58 @@ const BUTTON: Record<PayWay, string> = {
   invoice: 'View invoice'
 };
 
-function PayCard({ item, look, place }: { item: Payable; look: Look; place?: Place }): React.JSX.Element {
+const dayOf = (at: Ms): string => inHomeTime(at, { month: 'short', day: 'numeric' });
+
+/** How far the payment for a request is. Nothing while nobody has paid. */
+function Progress({ ask }: { ask: PayAsk }): React.JSX.Element | null {
+  const { sent, paid, amountCents } = ask;
+  if (sent) {
+    const sum = sent.cents === amountCents ? '' : `${usd(sent.cents)} `;
+    const text =
+      (sent.leavesAt ?? 0) > clock.now()
+        ? `${sum}planned for ${dayOf(sent.leavesAt!)}`
+        : `${sum}sent ${dayOf(sent.at)}, on its way`;
+    return (
+      <span className='flex items-center gap-1.5 text-[14px] font-medium opacity-80'>
+        <Clock size={17} />
+        {text.charAt(0).toUpperCase() + text.slice(1)}
+      </span>
+    );
+  }
+  if (!paid) return null;
+  return (
+    <span className='flex items-center gap-1.5 text-[14px] font-medium text-[#1a8754] dark:text-[#4ac98a]'>
+      <BadgeCheck size={18} />
+      {!amountCents
+        ? `You paid ${usd(paid.cents)}`
+        : isSettled(ask)
+          ? `Paid ${dayOf(paid.at)}`
+          : `${usd(paid.cents)} of ${usd(amountCents)} paid`}
+    </span>
+  );
+}
+
+function PayCard({
+  item: written,
+  at,
+  look,
+  place
+}: {
+  item: Payable;
+  at?: Ms;
+  look: Look;
+  place?: Place;
+}): React.JSX.Element {
   const style = LOOKS[look];
-  const ask = pay.use((s) => ({
-    ask: item.way === 'link' || item.way === 'invoice' ? s.asks[item.handle] : undefined
-  })).ask;
+  const { ask } = pay.use((s) => ({ ask: askOnCard(written, at, s.asks) }));
+  const closed = !!ask && (!!ask.sent || (!!ask.amountCents && isSettled(ask)));
+  // Whoever has paid a part of it pays the rest.
+  const item =
+    ask?.amountCents && ask.paid && !closed
+      ? { ...written, amountCents: ask.amountCents - ask.paid.cents }
+      : written;
   const actor = item.actorId ? getActor(item.actorId) : undefined;
-  const open = (): void => openPayment(item, place);
+  const open = (): void => (closed ? openReceipt(ask) : openPayment(item, place));
   const title =
     item.way === 'paypal'
       ? `Pay ${item.name} using PayPal.Me`
@@ -101,7 +150,7 @@ function PayCard({ item, look, place }: { item: Payable; look: Look; place?: Pla
       <button type='button' className={cn(style.title, 'block text-left break-words')} onClick={open}>
         {title}
       </button>
-      {item.amountCents && <p className={style.sum}>{usd(item.amountCents)}</p>}
+      {written.amountCents && <p className={style.sum}>{usd(written.amountCents)}</p>}
       {item.way === 'link' ? (
         <p className={style.text}>{item.name}</p>
       ) : (
@@ -119,19 +168,20 @@ function PayCard({ item, look, place }: { item: Payable; look: Look; place?: Pla
           ))}
         </dl>
       )}
-      <div className={style.row}>
-        {ask?.paid ? (
-          <span className='flex items-center gap-1.5 text-[14px] font-medium text-[#1a8754] dark:text-[#4ac98a]'>
-            <BadgeCheck size={18} /> Paid {inHomeTime(ask.paid.at, { month: 'short', day: 'numeric' })}
-          </span>
-        ) : (
+      <div className={cn(style.row, 'items-center')}>
+        {ask && <Progress ask={ask} />}
+        {!closed && (
           <button type='button' className={style.main} onClick={open}>
             {BUTTON[item.way]}
             {item.way === 'link' && item.amountCents ? ` ${usd(item.amountCents)}` : ''}
           </button>
         )}
-        <button type='button' className={style.second} onClick={() => void copyPayment(item)}>
-          Copy
+        <button
+          type='button'
+          className={style.second}
+          onClick={() => (closed ? openReceipt(ask) : void copyPayment(item))}
+        >
+          {closed ? 'View payment' : 'Copy'}
         </button>
       </div>
     </Frame>
@@ -139,7 +189,7 @@ function PayCard({ item, look, place }: { item: Payable; look: Look; place?: Pla
 }
 
 /** The player's own accounts, as everybody else sees them. */
-export function WalletCard({ slug, look }: { slug: string; look: Look }): React.JSX.Element | null {
+function OwnWallet({ slug, look }: { slug: string; look: Look }): React.JSX.Element | null {
   const style = LOOKS[look];
   const { wallet } = pay.use((s) => ({ wallet: s.wallets[slug] }));
   money.use((s) => s.accounts);
@@ -207,10 +257,36 @@ export function WalletCard({ slug, look }: { slug: string; look: Look }): React.
   );
 }
 
+/** What somebody else has in the bank, because they wanted the player to see it. */
+function BalanceCard({ slug, look }: { slug: string; look: Look }): React.JSX.Element | null {
+  const style = LOOKS[look];
+  const { shown } = pay.use((s) => ({ shown: s.shown[slug] }));
+  if (!shown) return null;
+  const { name, account } = shownAccount(shown);
+  return (
+    <Frame look={look} way='wallet' label={`Account of ${name}`} onOpen={() => openUrl(walletUrl(slug))}>
+      <p className={style.site}>Google Wallet</p>
+      <p className={cn(style.title, 'break-words')}>{name}</p>
+      <p className={style.sum}>
+        <span className='block text-[12px] leading-4 font-normal opacity-70'>Balance</span>
+        {usd(shown.cents)}
+      </p>
+      <p className={style.text}>{account}</p>
+      <p className={cn(style.text, 'mt-1.5')}>
+        As of {inHomeTime(shown.at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+      </p>
+    </Frame>
+  );
+}
+
+export const WalletCard = (props: { slug: string; look: Look }): React.JSX.Element =>
+  pay.get().shown[props.slug] ? <BalanceCard {...props} /> : <OwnWallet {...props} />;
+
 /** Draws a card for every way to pay and every wallet a message mentions; nothing when there is none. */
 export function PayCards({
   text,
   authorId,
+  at,
   look,
   place,
   className
@@ -218,17 +294,19 @@ export function PayCards({
   text: string;
   /** Whose words these are, when it is somebody else's message. */
   authorId?: Id;
+  /** When it was written: the same account can be asked for twice, and each card knows its own payment. */
+  at?: Ms;
   look: Look;
   place?: Place;
   className?: string;
 }): React.JSX.Element | null {
-  const found = findPayables(text, authorId);
+  const found = findPayables(text, authorId, at);
   const wallets = [...new Set(walletsIn(text))].slice(0, 2);
   if (!found.length && !wallets.length) return null;
   return (
     <div className={cn('grid w-full gap-1.5', className)}>
       {found.map((item) => (
-        <PayCard key={`${item.way}:${item.handle}`} item={item} look={look} place={place} />
+        <PayCard key={`${item.way}:${item.handle}`} item={item} at={at} look={look} place={place} />
       ))}
       {wallets.map((slug) => (
         <WalletCard key={slug} slug={slug} look={look} />

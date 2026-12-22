@@ -16,7 +16,7 @@ import { DAY, SECOND, useNow } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { isInstalled, openApp, openUrl, toast } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
-import { timeAgo } from '@/ui/format';
+import { plural, timeAgo } from '@/ui/format';
 import { PayWith } from '@/ui/pay-with';
 import { SimMark } from '@/ui/sim-mark';
 import { Spinner } from '@/ui/spinner';
@@ -77,6 +77,7 @@ const STAGE: Record<PartnerRow['stage'], { label: string; tone: Tone }> = {
   sign: { label: 'Contract to sign', tone: 'warn' },
   answered: { label: 'They answered', tone: 'accent' },
   waiting: { label: 'Waiting for them', tone: 'plain' },
+  unsaid: { label: 'Not talked yet', tone: 'plain' },
   drafting: { label: 'Writing the contract', tone: 'plain' },
   sent: { label: 'Contract is with them', tone: 'plain' },
   no: { label: 'They said no', tone: 'bad' },
@@ -123,7 +124,8 @@ function PartnerLine({ row, onClick }: { row: PartnerRow; onClick: () => void })
         )}
         <span className={cn('mt-1 block text-[12px]', QUIET)}>
           {row.state === 'now' && `Since ${day(row.since)} \u00b7 `}
-          Last contact {timeAgo(row.lastAt, { style: 'long' })}
+          {row.stage === 'unsaid' ? 'You wanted to talk to them' : 'Last contact'}{' '}
+          {timeAgo(row.lastAt, { style: 'long' })}
         </span>
       </span>
     </Row>
@@ -479,6 +481,7 @@ function Duty({
   const [error, setError] = useState('');
   const mine = duty.by === 'player';
   const kind = duty.check?.kind;
+  const before = duty.after && agreement.obligations.find(({ id }) => id === duty.after?.id);
   const open = agreement.status === 'signed' && (duty.status === 'open' || duty.status === 'missed');
   const late = duty.status === 'missed';
   const pay = (): void => {
@@ -502,18 +505,24 @@ function Duty({
                 : duty.dueInMs !== undefined
                   ? duty.dueInMs < DAY
                     ? 'On the day of signing'
-                    : `Within ${Math.round(duty.dueInMs / DAY)} days of signing`
-                  : 'After something else is done'}
-          {!!duty.everyMs && !!duty.done && ` \u00b7 done ${duty.done} times so far`}
+                    : `Within ${plural(Math.round(duty.dueInMs / DAY), 'day')} of signing`
+                  : before
+                    ? `Once this is done: ${before.text}`
+                    : 'No date was agreed'}
+          {!!duty.everyMs &&
+            !!duty.done &&
+            ` \u00b7 done ${duty.done === 1 ? 'once' : `${duty.done} times`} so far`}
         </span>
       </span>
-      {open && mine && agreement.handshake && (
+      {open && mine && (!duty.after || !!duty.dueAt) && (
         <span className='shrink-0'>
           {duty.check?.kind === 'payment' ? (
             <Button onClick={() => setPaying(true)}>Pay {usd(duty.check.amountCents)}</Button>
           ) : kind === 'x_post' ? (
             <Button onClick={() => openApp('x', '/compose/post')}>Write post</Button>
-          ) : kind === 'exclusivity' || kind === 'website' ? null : (
+          ) : kind === 'exclusivity' || kind === 'website' ? null : kind === 'shares' ? (
+            <Button onClick={() => openPapers(agreement)}>Issue shares</Button>
+          ) : (
             <Button onClick={onTell}>Tell them</Button>
           )}
         </span>
@@ -543,10 +552,11 @@ function Duty({
 }
 
 /** Like the link in the mail: the app when it is there, otherwise the website. */
-const openPapers = (id: Id): void =>
-  isInstalled('docusign')
-    ? openApp('docusign', `/sign/${id}`)
-    : openUrl(`https://account.docusign.com/sign/${id}`);
+function openPapers({ id, status }: Agreement): void {
+  const path = `/${status === 'offered' ? 'sign' : 'agreements'}/${id}`;
+  if (isInstalled('docusign')) openApp('docusign', path);
+  else openUrl(`https://account.docusign.com${path}`);
+}
 
 function Contract({ agreement, onTell }: { agreement: Agreement; onTell: () => void }): React.JSX.Element {
   const { id, title, handshake, status, obligations, counterpartyName, text, log } = agreement;
@@ -605,7 +615,7 @@ function Contract({ agreement, onTell }: { agreement: Agreement; onTell: () => v
         {!handshake && (
           <Button
             look={offered && agreement.sentBy !== 'player' ? 'main' : 'plain'}
-            onClick={() => openPapers(id)}
+            onClick={() => openPapers(agreement)}
           >
             {offered && agreement.sentBy !== 'player' ? 'Read and sign' : 'Open the contract'}
           </Button>
@@ -752,6 +762,12 @@ function Detail({ row, place }: { row: PartnerRow; place: PartnersPlace }): Reac
             {quiet
               ? 'Nobody can answer while Claude is not connected or the daily budget is used up. Your message waits for them.'
               : 'They have your message. They answer when they get to it, or not at all.'}
+          </p>
+        )}
+        {row.stage === 'unsaid' && (
+          <p className={cn('text-pretty', QUIET)}>
+            They do not know about it yet.{' '}
+            {canVisit ? 'Go there and tell them.' : 'Call them, or write to them.'}
           </p>
         )}
         {!said.length && !contracts.length && row.idea && (

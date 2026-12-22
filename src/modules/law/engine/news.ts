@@ -42,6 +42,14 @@ export const reportFiling = (file: LegalCase, at: Ms): void =>
 export function reportJudgment(file: LegalCase, at: Ms): void {
   const { judgment } = file;
   if (!judgment) return;
+  if (judgment.sentence)
+    return report(
+      file,
+      `${file.defendant.name}: ${judgment.sentence.toLowerCase()} in the ${file.cause} case`,
+      judgment.reasons.replace(/[#*]/g, '').slice(0, 500),
+      at,
+      3
+    );
   const winner = file[judgment.winner].name;
   const loser = file[judgment.winner === 'plaintiff' ? 'defendant' : 'plaintiff'].name;
   const won = judgment.winner === 'plaintiff';

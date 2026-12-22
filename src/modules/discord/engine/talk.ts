@@ -8,8 +8,18 @@ import { cancelTask, onTask, pendingTasks, schedule, squeeze } from '@/kernel/sc
 import { tryService } from '@/kernel/services';
 import { getActor, noteAbout } from '@/world/actors';
 import { keepPace } from '@/world/pace';
-import { askForMoney, canBePaid, harmless, isKnownAccount, rememberPlace, waysOf } from '@/world/pay';
-import { atComputer, jobNow, WHAT_HANDS_DO } from '@/world/hands';
+import {
+  askForMoney,
+  canBePaid,
+  harmless,
+  isKnownAccount,
+  meansOf,
+  rememberPlace,
+  showBalance,
+  waysOf
+} from '@/world/pay';
+import { usd } from '@/world/money';
+import { atComputer, didLately, jobNow, WHAT_HANDS_DO } from '@/world/hands';
 import { settings } from '@/world/settings';
 import { runPlannedAct } from './acts';
 import { planBurst, takeDue } from './burst';
@@ -216,7 +226,7 @@ const computerPart = (handles: string[]) => ({
         minutes: z
           .number()
           .describe(
-            'in how many minutes they start: 0 for right away, more if they say above that they do it later'
+            'in how many minutes they start: 0 for right away. Whoever names another time above ("tonight", "at 8", "tomorrow after work") gets the minutes from now until then, and it is done at that time'
           )
       })
     )
@@ -230,7 +240,7 @@ const payPart = (sellers: Actor[]) => ({
     .array(
       z.object({
         by: z.enum(some(sellers.map(({ id }) => userOf(id).username))),
-        way: z.enum(['zelle', 'paypal', 'bank', 'link', 'invoice']),
+        way: z.enum(['zelle', 'paypal', 'bank', 'link', 'invoice', 'show_balance']),
         amount: z.number().describe('US dollars they want, 0 when the other side decides'),
         what: z.string().describe('what it is for, 1 to 8 words')
       })
@@ -238,7 +248,11 @@ const payPart = (sellers: Actor[]) => ({
     .describe(
       `usually empty. Somebody who wants the player to pay them and is fine with telling where, in front of everybody here. The details are added as a message of theirs by themselves, so nobody ever types an address, number or link. Ways they have: ${sellers
         .map((actor) => `${userOf(actor.id).username}: ${waysOf(actor).join(', ')}`)
-        .join('; ')}.`
+        .join(
+          '; '
+        )}. show_balance is something else: somebody lets everybody here see what is in their own bank account, as a card with the real number, because they want to brag, joke about it or prove that they can pay. Some love to, others never would. They have: ${sellers
+        .map((actor) => `${userOf(actor.id).username}: ${usd(meansOf(actor.id))}`)
+        .join('; ')}; nobody says another number about their own account.`
     )
 });
 
@@ -307,6 +321,10 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
     ? people.filter((actor) => canBePaid(actor) && waysOf(actor).length).slice(0, 8)
     : [];
   const max = request.max ?? 6;
+  const touched = people.flatMap((actor) => {
+    const did = didLately(actor.id);
+    return did ? [`${userOf(actor.id).username}: ${did}`] : [];
+  });
   const schema = z.object({
     ...base(handles, `0 to ${max} messages`),
     ...(request.lane === 'react' ? deedPart(handles) : {}),
@@ -325,10 +343,14 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
       factsFor(server, now),
       `<place>\n${placeText(channel, server)}\n</place>`,
       `<people>\n${people.map((actor) => personLine(actor, server, now)).join('\n')}\n</people>`,
+      `<at_their_computers>\n${touched.length ? `${touched.join('\n')}\nNobody else here has looked at, run or changed anything of the player's.` : "Nobody here has looked at, run or changed anything of the player's so far."}\n</at_their_computers>`,
       `<messages>\n${text}\n</messages>`,
       atWork.length
         ? `At their computer right now, because of something asked here. They will come back with it themselves, so nobody speaks for them or says how it went:\n${atWork
-            .map((id) => `- ${userOf(id).username}: ${jobNow(id)?.goal.split('\n')[0].slice(0, 200)}`)
+            .map(
+              (id) =>
+                `- ${userOf(id).username}: ${jobNow(id, { app: 'discord', ref: channel.id })?.goal.split('\n')[0].slice(0, 200)}`
+            )
             .join('\n')}`
         : '',
       `<next>${next}</next>`,
@@ -406,7 +428,11 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
   }
   for (const { by, way, amount, what } of answer.pay?.slice(0, 2) ?? []) {
     const actor = byHandle.get(by);
-    const words = actor && askForMoney(actor.id, { way, what, amountCents: amount * 100 });
+    const words =
+      actor &&
+      (way === 'show_balance'
+        ? showBalance(actor.id)
+        : askForMoney(actor.id, { way, what, amountCents: amount * 100 }));
     if (!actor || !words) continue;
     keepActor(actor.id);
     rememberPlace(actor.id, 'discord', channelId);
@@ -435,7 +461,7 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
       at: lastSaid(actor.id) + 2 * SECOND,
       actorId: actor.id,
       act: 'hands',
-      args: { goal: what.trim(), minutes: clamp(minutes || 0, 0, 24 * 60) }
+      args: { goal: what.trim(), minutes: clamp(minutes || 0, 0, 7 * 24 * 60) }
     });
   }
   for (const { by, title, detail, skill } of answer.work?.slice(0, 3) ?? []) {
@@ -468,6 +494,8 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
   for (const { by, note, feeling } of answer.memory.slice(0, 2)) {
     const actor = byHandle.get(by);
     if (!actor || !note.trim()) continue;
+    // What they only now set out to do is remembered when it is done.
+    if (answer.computer?.some((job) => job.by === by)) continue;
     keepActor(actor.id);
     noteAbout(actor.id, note.trim().slice(0, 240), clamp(feeling, -10, 10), 3);
     maybeBefriend(actor.id);

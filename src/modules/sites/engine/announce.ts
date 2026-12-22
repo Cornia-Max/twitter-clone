@@ -10,7 +10,7 @@ import { DATE, dissect, leadsElsewhere } from './article';
 import { labelOf, PageView } from './dom';
 import { outlineOf } from './outline';
 import { makePictures } from './pictures';
-import { planOf, unitOf } from './plan';
+import { escapeText, planOf, unitOf } from './plan';
 import { selectorOf } from './selectors';
 import { openStudio } from './studio';
 import { folderFor, newsroomOf, preferArticle } from './templates';
@@ -19,7 +19,7 @@ import type { Outline } from './outline';
 import type { Draft, Plan, PlanContext } from './plan';
 import type { Studio } from './studio';
 import type { Id, Ms } from '@/contracts/common';
-import type { PageEdit, SiteLook, SitePage } from '@/contracts/sites';
+import type { PageEdit, SiteImage, SiteLook, SitePage } from '@/contracts/sites';
 import type { Lane } from '@/brain';
 
 export interface PageOrder {
@@ -28,6 +28,10 @@ export interface PageOrder {
   brief: string;
   kind?: SitePage['kind'];
   heroUrl?: string;
+  /** Marks of the partners it is about, set above the text. */
+  logos?: SiteImage[];
+  /** Where it goes, on a site whose articles are other people's: '/partners/'. It is then set plainly. */
+  folder?: string;
   headlineId?: Id;
   lane?: Lane;
   /** When it went online, for what happened during an absence. */
@@ -168,7 +172,7 @@ async function layOut(
     const element = around.refs.get(ref);
     return element && !element.contains(parts.title) && !parts.title.contains(element);
   });
-  const nothing: Plan = { edits: [], jobs: [], problems: [], copies: [] };
+  const nothing: Plan = { edits: [], jobs: [], problems: [], shown: [], copies: [] };
   const design: Draft = {
     edits: own.map(({ ref, text, remove }) => ({
       copy: null,
@@ -200,7 +204,7 @@ async function layOut(
   // The old picture shows something else.
   if (parts.hero && !edits.some(({ op }) => op === 'image'))
     edits.push({ ...where(parts.hero), op: 'remove', value: '' });
-  const html = parts.typeset(words.body);
+  const html = `${await marksOf(order.logos, view, look, parts.units[0])}${parts.typeset(words.body)}`;
   const [first, ...rest] = parts.units;
   if (parts.whole && first.parentElement && first.parentElement !== view.body)
     edits.push({ selector: selectorOf(first.parentElement, view.body), op: 'html', value: html });
@@ -218,6 +222,27 @@ async function layOut(
     problems.push('The title does not show.');
   if (after.seen.overflow > view.seen.overflow + 4) problems.push('The page became wider than the window.');
   return { edits: edits.filter((_, i) => done[i]), problems, left };
+}
+
+/** The partners' marks in one line above the text, made the way the web team makes them for a row of logos. */
+async function marksOf(
+  logos: SiteImage[] = [],
+  view: PageView,
+  look: SiteLook,
+  target: Element
+): Promise<string> {
+  const made: string[] = [];
+  for (const image of logos.slice(0, 3)) {
+    const put = (url: string, [width, height]: [number, number], alt: string): void =>
+      void made.push(
+        `<img src="${url}" alt="${escapeText(alt)}" width="${width}" height="${height}" style="display:inline-block;width:${width}px;height:${height}px;max-width:80%;object-fit:contain">`
+      );
+    const job = { image: 'L', kind: 'logo' as const, target, neighbours: [], put };
+    await makePictures([job], new Map([['L', image]]), view, look);
+  }
+  return made.length
+    ? `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:16px 28px;margin:0 0 28px">${made.join('')}</div>`
+    : '';
 }
 
 function promptFor(order: PageOrder, sample: string, around: string, notes: string[] = []): string {
@@ -243,7 +268,7 @@ export async function announcePage(
   const { host } = placeOf(order.host);
   const allowed = mayChange(order.byId, host);
   if (allowed !== true) return { error: allowed };
-  const room = await newsroomOf(host).catch(() => null);
+  const room = order.folder ? null : await newsroomOf(host).catch(() => null);
   const template = room ? await openTemplate(host, room.articles) : null;
   try {
     const lane = order.lane ?? 'react';
@@ -289,7 +314,8 @@ export async function announcePage(
       });
       words = list;
     }
-    const folder = template && room ? folderFor(room, template.studio.url) : `https://${host}/news/`;
+    const folder =
+      template && room ? folderFor(room, template.studio.url) : `https://${host}${order.folder ?? '/news/'}`;
     const slug = slugOf(words.slug) || slugOf(words.title) || 'announcement';
     let url = new URL(slug, folder).href;
     for (let n = 2; pageAt(url); n++) url = new URL(`${slug}-${n}`, folder).href;
@@ -301,6 +327,7 @@ export async function announcePage(
       publishedAt: order.at,
       body: words.body.trim(),
       heroUrl: order.heroUrl,
+      ...(order.logos?.length && { logos: order.logos }),
       headlineId: order.headlineId,
       ...(template && { templateUrl: template.studio.url, edits, look: lookOf(template) })
     });

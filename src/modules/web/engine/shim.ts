@@ -42,6 +42,8 @@ const line = (level, text) => { const at = performance.now(); if (at - second.at
 for (const [name, level] of [['log', 'info'], ['info', 'info'], ['debug', 'info'], ['warn', 'warning'], ['error', 'error']]) { const own = console[name].bind(console); console[name] = (...a) => { line(level, () => fmt(a)); if (name !== 'error' && name !== 'warn') own(...a); }; }
 // Lines of this script in front of the page's own.
 const extra = document.currentScript.textContent.split('\n').length - 1;
+// Missing outside of secure addresses, there on every real site.
+crypto.randomUUID ??= () => { const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128; return [...b].map((x) => x.toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-'); };
 const clean = (s) => String(s).replace(/data:text\/javascript[^\s):]*/g, 'module').replace(/about:srcdoc:(\d+)/g, (m, line) => cfg.url + ':' + Math.max(1, line - extra)).replace(/about:srcdoc/g, cfg.url).slice(0, 2000);
 addEventListener('error', (e) => { if (e.message) { line('error', () => clean('Uncaught ' + (e.error?.stack ?? e.message))); e.preventDefault(); } });
 addEventListener('unhandledrejection', (e) => { line('error', () => clean('Uncaught (in promise) ' + show(e.reason))); e.preventDefault(); });

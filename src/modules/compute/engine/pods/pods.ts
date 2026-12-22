@@ -7,7 +7,7 @@ import { restrictionOf } from '@/world/accounts';
 import { usd } from '@/world/money';
 import { sshKeys } from '../keys';
 import { burnRate, balanceNow, onEmpty, rateChanged } from '../market/billing';
-import { reservedFree } from '../market/coverage';
+import { gpuCentsIfStarted, reservedFree } from '../market/coverage';
 import { findOffer, refreshPrices, scarcity } from '../market/offers';
 import { POLICY, providerOf } from '../market/providers';
 import { rateIfRunning, storageHourlyCents } from '../market/rates';
@@ -125,7 +125,7 @@ export async function rent(offerId: Id, opts: RentOptions): Promise<Rented> {
     containerGb: containerDiskGb,
     running: true
   });
-  const hourly = (reserved ? 0 : gpuCents) + storage;
+  const hourly = gpuCentsIfStarted(provider, { ...offer, hourlyCents: gpuCents }) + storage;
   if (provider === 'runpod' && burnRate(provider) + hourly > core.get().spendLimitCents)
     return {
       ok: false,
@@ -207,7 +207,8 @@ async function rentVm(offerId: Id, opts: RentOptions): Promise<Rented> {
   await inTime(refreshSpheron());
   sync();
   const offer = findOffer(offerId);
-  if (!offer?.vm || offer.available < 1) return { ok: false, message: SOLD_OUT };
+  const held = !!offer && reservedFree('spheron', offer.skuId) >= offer.gpuCount;
+  if (!offer?.vm || (offer.available < 1 && !held)) return { ok: false, message: SOLD_OUT };
   const blocked = suspended('spheron');
   if (blocked) return { ok: false, message: blocked };
   const { vm } = offer;
@@ -228,7 +229,7 @@ async function rentVm(offerId: Id, opts: RentOptions): Promise<Rented> {
   const problem = opts.vmVolumeId && volumeProblem(opts.vmVolumeId, vm.operator, vm.cluster);
   if (problem) return { ok: false, message: problem };
   const storage = core.get().vmVolumes[opts.vmVolumeId ?? ''];
-  const needed = (offer.hourlyCents * vm.minimumMinutes) / 60;
+  const needed = (gpuCentsIfStarted('spheron', offer) * vm.minimumMinutes) / 60;
   if (balanceNow('spheron') < needed)
     return {
       ok: false,
@@ -344,7 +345,7 @@ export async function start(id: Id): Promise<Result> {
       ok: false,
       message: `Your balance is too low. You need at least ${minutes === 60 ? 'one hour' : `${minutes} minutes`} of runtime (${usd(Math.ceil(needed))}).`
     };
-  if (provider === 'runpod' && burnRate(provider) + machine.hourlyCents > core.get().spendLimitCents)
+  if (provider === 'runpod' && burnRate(provider) + rateIfRunning(machine) > core.get().spendLimitCents)
     return {
       ok: false,
       message: `This would exceed your spend limit of ${usd(core.get().spendLimitCents)} per hour.`
@@ -441,13 +442,14 @@ export function quoteStop(id: Id): { hourlyCents: number; breakdown: { label: st
 }
 
 /** Restarts the container in place. On Runpod the container disk starts from the image again, the volume is untouched. */
-export function restart(id: Id): Result {
+export function restart(id: Id, from: { inside?: boolean } = {}): Result {
   sync();
   const machine = machineById(id);
   if (!machine || machine.kind !== 'pod' || !isUp(machine.status))
     return { ok: false, message: 'It is not running.' };
   if (machine.vm) {
-    if (!machine.vm.canRestart) return { ok: false, message: 'This provider has no restart operation.' };
+    if (!machine.vm.canRestart && !from.inside)
+      return { ok: false, message: 'This provider has no restart operation.' };
     setStatus(id, 'starting', 'Restarting');
     beginBoot(id, bootTime('reboot', `${id}:${simNow()}`));
     return { ok: true };

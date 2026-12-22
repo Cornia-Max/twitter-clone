@@ -83,6 +83,12 @@ describe('company desks', () => {
     closeSales();
   });
 
+  it('leaves what is written to other departments to whoever sits there', () => {
+    expect(deskFor('help@testcloud.example')?.id).toBe('testcloud.support');
+    for (const mailbox of ['partnerships', 'press', 'legal'])
+      expect(deskFor(`${mailbox}@testcloud.example`)).toBeUndefined();
+  });
+
   it('does what it decided only when the answer arrives', async () => {
     json.mockResolvedValueOnce(
       answer('You now have $300/hr.', { actions: [{ id: 'raise_limit', amount: 300, text: null }] })

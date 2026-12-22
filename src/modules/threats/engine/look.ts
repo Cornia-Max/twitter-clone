@@ -8,6 +8,7 @@ import { accountsState } from '@/world/accounts-state';
 import { getActor } from '@/world/actors';
 import { playerEmail } from '@/world/comms';
 import { activeEmployees, companies } from '@/world/company';
+import { airedKeys } from '@/world/hands';
 import { getPlayer } from '@/world/player';
 import { publishedByPlayer } from '@/world/published';
 import { secrets } from '@/world/settings';
@@ -134,7 +135,7 @@ async function leakedKeys(found: { secret: string; where: string }[]): Promise<S
       where: `in ${where}`,
       worth: opens.can.includes('spend') ? 1 : opens.can.includes('write') ? 0.7 : 0.4,
       ref: opens.issuer.id,
-      remedy: `Revoke the key at ${opens.issuer.name} and use a new one. Deleting the file is not enough.`
+      remedy: `Revoke the key at ${opens.issuer.name} and use a new one. Deleting the file or message is not enough.`
     });
   }
   if (Object.keys(good).length || Object.keys(known).length) loot.set(() => ({ keys: good }));
@@ -427,6 +428,7 @@ export async function lookAround(): Promise<Opening[]> {
   const keys = [
     ...inPublic,
     ...said.flatMap((text) => findSecrets(text).map(({ secret }) => ({ secret, where: 'a post on X' }))),
+    ...airedKeys(),
     ...(tryService('hub')?.exposures() ?? []).map(({ secret, file, repoId }) => ({
       secret,
       where: `${file} of ${repoId} on Hugging Face`

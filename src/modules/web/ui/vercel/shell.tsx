@@ -29,7 +29,7 @@ import { useProjects } from '../../engine';
 import { SERVICE, vercel } from './engine/state';
 import { usePlan } from './engine/plan';
 import { Dropdown, IconButton, Input, ring } from './kit/controls';
-import { Orb, ProjectIcon, Triangle } from './kit/marks';
+import { Orb, ProjectIcon, Triangle, V0Mark } from './kit/marks';
 import { Pill } from './kit/surface';
 import { useTheme } from './kit/theme';
 import { useNav } from './nav';
@@ -63,6 +63,7 @@ const useItems = (project?: HostingProject): Item[] => {
     { id: 'overview', label: 'Overview', icon: <LayoutGrid size={16} />, to: team() },
     { id: 'deployments', label: 'Deployments', icon: <Box size={16} />, to: team('deployments') },
     { id: 'domains', label: 'Domains', icon: <Globe size={16} />, to: team('domains') },
+    { id: 'v0', label: 'v0', icon: <V0Mark size={18} />, to: 'https://v0.app/' },
     { id: 'usage', label: 'Usage', icon: <Gauge size={16} />, to: team('usage') },
     { id: 'support', label: 'Support', icon: <LifeBuoy size={16} />, to: '/support' },
     { id: 'settings', label: 'Settings', icon: <Settings size={16} />, to: team('settings') }
@@ -173,7 +174,7 @@ function Sidebar({
   /** Closes the drawer on narrow screens. */
   onLeave?: () => void;
 }): React.JSX.Element {
-  const { scope, go, team, project: page } = useNav();
+  const { scope, go, team, project: page, inApp } = useNav();
   const { plan, subscription } = usePlan();
   const projects = useProjects();
   const items = useItems(project);
@@ -183,7 +184,8 @@ function Sidebar({
   const open = (to: string): void => {
     setQuery('');
     onLeave?.();
-    go(to);
+    if (to.startsWith('https:')) openUrl(to, { preferApp: inApp, newTab: inApp });
+    else go(to);
   };
 
   useEffect(() => {

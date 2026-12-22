@@ -1,3 +1,4 @@
+import type { ComponentType } from 'react';
 import type { Ability } from './actors';
 import type { GeoPlace, Id, Ms, Unsubscribe } from './common';
 
@@ -45,6 +46,10 @@ export interface Visit {
   withIds: Id[];
   /** What everybody there knows, and what has to be settled. */
   situation: string;
+  /** What the plan says to the player, where `situation` is meant for the people who will be there. */
+  note?: string;
+  /** Not for the player to call off: a summons. Staying away has consequences instead. */
+  binding?: boolean;
   ref?: Id;
   /** The other side is fine with a video call: the player can join from wherever they are. */
   byVideo?: boolean;
@@ -74,6 +79,24 @@ export interface Arrival {
     }
   >;
   suggestions: string[];
+}
+
+/** How far a scene has come, for whoever directs it. */
+export interface SceneSoFar {
+  /** The front door between the player and the others, when there is one. */
+  door?: 'shut' | 'open';
+  /** Moments since it began. */
+  turns: number;
+  /** How often the player has said something. */
+  said: number;
+}
+
+/** What holds in a scene right now, beyond the situation it began with: whose turn it is, what is still to be done. */
+export interface Direction {
+  /** For the people of the scene. */
+  text: string;
+  /** Why the player cannot simply walk out, as it is told to them. */
+  stay?: string;
 }
 
 /** The world outside the phone: places, travel in real time, and scenes the player acts out. */
@@ -106,4 +129,8 @@ export interface OutsideService {
   drive(from: GeoPoint, to: GeoPoint): Promise<{ driveMs: Ms; path: [number, number][] }>;
   /** What people in a visit of this kind can really do. Register in `start()`. */
   outcomes(kind: string, abilities: (visit: Visit) => Ability[]): Unsubscribe;
+  /** Asked before every moment of a visit of this kind. */
+  direct?(kind: string, direction: (visit: Visit, so: SceneSoFar) => Direction | undefined): Unsubscribe;
+  /** Buttons of its own that a visit of this kind has, above the field the player types in. */
+  panel?(kind: string, component: ComponentType<{ visit: Visit }>): Unsubscribe;
 }

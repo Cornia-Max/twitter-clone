@@ -14,6 +14,7 @@ import { MetricsContext } from './metrics';
 import { clearSeen } from './notifications';
 import { Recents, RecentsBackdrop } from './recents';
 import { Shade } from './shade';
+import { Sirens } from './sirens';
 import { SkipScreen } from './skip-screen';
 import { stage } from './stage';
 import { Starting } from './starting';
@@ -115,6 +116,7 @@ export function Screen({
             {!setup && <EdgeBack screen={screen} />}
             {!setup && <LockScreen />}
             {!setup && awake && <Shade />}
+            {!setup && awake && <Sirens />}
             {metrics.view === 'full' ? <WindowBar /> : <StatusBar />}
             {metrics.view === 'phone' && !setup && awake && <GestureNav />}
             <VolumePanel />

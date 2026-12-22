@@ -10,13 +10,15 @@ export class Job {
   exitCode = 0;
   killedBy?: number;
   disowned = false;
+  /** Somebody typed it at a prompt; it is not part of a script. */
+  typed = false;
   /** nohup: a closed terminal does not matter. */
   ignoresHangup = false;
   readonly controller = new AbortController();
   /** Resolves when it ends, however it ends. */
   readonly finished: Promise<number>;
   private finish!: (code: number) => void;
-  private handlers = new Map<number, (() => void)[]>();
+  private handlers = new Map<number, ((alone: boolean) => void)[]>();
   private gate?: { promise: Promise<void>; open: () => void };
   private watchers = new Set<() => void>();
   private pendingOutput: (() => void)[] = [];
@@ -97,7 +99,7 @@ export class Job {
   }
 
   /** A program that cleans up on Ctrl-C itself (ping, servers). Returns the way to stop listening. */
-  trap(signal: number, handler: () => void): () => void {
+  trap(signal: number, handler: (alone: boolean) => void): () => void {
     const list = this.handlers.get(signal) ?? [];
     this.handlers.set(signal, [...list, handler]);
     return () =>
@@ -112,7 +114,8 @@ export class Job {
     return !!this.handlers.get(signal)?.length || [...this.nested].some((job) => job.catches(signal));
   }
 
-  kill(signal: number): void {
+  /** `alone`: sent to one process by its number, not to all of the group as the terminal does it. */
+  kill(signal: number, alone = false): void {
     if (this.state === 'done' || signal === 0) return;
     if (signal === SIGNALS.HUP) for (const job of [...this.followers]) job.kill(signal);
     if (signal === SIGNALS.STOP || signal === SIGNALS.TSTP) return this.stop();
@@ -120,7 +123,7 @@ export class Job {
     if (signal === SIGNALS.CHLD || signal === SIGNALS.WINCH) return;
     if (signal === SIGNALS.HUP && this.ignoresHangup) return;
     const handler = signal === SIGNALS.KILL ? undefined : this.handlers.get(signal)?.at(-1);
-    if (handler) return handler();
+    if (handler) return handler(alone);
     if (signal !== SIGNALS.KILL && [...this.nested].some((job) => job.catches(signal))) {
       // The terminal sends it to the whole group. Who does not catch it waits for the one that does.
       this.passedOn = signal;

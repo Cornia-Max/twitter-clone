@@ -95,7 +95,8 @@ export default function Chooser({
   appName: string;
   close: (account?: SimAccount) => void;
 }): React.JSX.Element {
-  const accounts = useGoogleAccounts();
+  // Mailboxes of another provider are in Gmail, but they are no Google accounts one could sign in elsewhere with.
+  const accounts = useGoogleAccounts().filter((a) => !a.data?.provider);
   const [stack, setStack] = useState<Screen[]>([
     accounts.length ? { at: 'choose' } : { at: 'signup', step: 'name' }
   ]);

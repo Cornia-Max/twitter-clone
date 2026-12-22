@@ -40,6 +40,7 @@ export interface Box {
 export class PageView {
   readonly body: HTMLElement;
   private readonly boxes: number[][];
+  private fills?: Map<number, string>;
 
   constructor(readonly seen: PageInspection) {
     this.body = new DOMParser().parseFromString(seen.html, 'text/html').body;
@@ -53,6 +54,15 @@ export class PageView {
   }
   visible(element: Element): boolean {
     return this.box(element).visible;
+  }
+  /** The colour that is seen behind an element: that of the nearest painted one around it, or of the page. */
+  ground(element: Element | null): string {
+    this.fills ??= new Map(this.seen.fills);
+    for (let one = element; one; one = one.parentElement) {
+      const color = this.fills.get(Number(one.getAttribute('data-mw-i') ?? -1));
+      if (color) return color;
+    }
+    return this.seen.look.background;
   }
   /** What can be read there, without words for screen readers and the second half of buttons that roll over on hover. */
   words(element: Element): string {

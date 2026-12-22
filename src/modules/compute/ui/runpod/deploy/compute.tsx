@@ -2,6 +2,7 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Cpu, Gpu, ListFilter, Scale, Search } from 'lucide-react';
 import { Popover } from '@/ui/popover';
+import { cloud } from '../../../engine';
 import { cityOf, dateOnly, rate } from '../../shared/labels';
 import { cardsOf } from '../catalogue';
 import { Button, IconButton, Input, Modal, Select, Tabs, THEME } from '../kit';
@@ -405,7 +406,7 @@ export function Compute({
                     <span className='flex justify-between gap-2 text-sm font-[450] text-neutral-50'>
                       {name}
                       <span className='tabular-nums'>
-                        {offer ? `${rate(offer.hourlyCents)}/hr` : 'Unavailable'}
+                        {offer ? `${rate(cloud.priceOf(offer))}/hr` : 'Unavailable'}
                       </span>
                     </span>
                     <span className='mt-1 block text-xs text-neutral-400'>{about}</span>

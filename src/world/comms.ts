@@ -142,9 +142,14 @@ export const mail = createSlice('mail', () => ({ items: [] as Email[] }), {
   compact: (s) => ({ items: s.items.slice(0, 4000) })
 });
 
+/** Whether mail for an address arrives at all: a mailbox on an own domain can be out of order. Its provider answers. */
+let arrives: (address: string) => boolean = () => true;
+export const setMailGate = (ask: typeof arrives): void => void (arrives = ask);
+export const mailArrives = (address: string): boolean => arrives(address);
+
 const mailboxes = (): SimAccount[] =>
   Object.values(accountsState.get().accounts)
-    .filter((a) => a.service === 'google' && a.email)
+    .filter((a) => a.service === 'google' && a.email && arrives(a.email))
     .sort((a, b) => a.createdAt - b.createdAt);
 const addressOf = (google: SimAccount): EmailAddress => ({
   name: google.displayName,
@@ -158,7 +163,7 @@ const addressOf = (google: SimAccount): EmailAddress => ({
 export function playerEmail(): EmailAddress | null {
   const { accounts, current } = accountsState.get();
   const signedIn = accounts[current.google ?? ''];
-  const google = signedIn?.email ? signedIn : mailboxes()[0];
+  const google = signedIn?.email && arrives(signedIn.email) ? signedIn : mailboxes()[0];
   return google ? addressOf(google) : null;
 }
 
@@ -190,6 +195,7 @@ export function deliverEmail(input: {
   const inbox = playerEmail();
   if (!inbox) return null;
   const { spam, to = inbox, ...rest } = input;
+  if (!arrives(to.email)) return null;
   const id = newId('mail');
   const email: Email = {
     ...rest,
@@ -219,6 +225,9 @@ export function deliverEmail(input: {
 }
 
 export function sendEmail(input: {
+  /** Another mailbox of the player than the one in use, with its account. */
+  from?: EmailAddress;
+  accountId?: Id;
   to: EmailAddress[];
   cc?: EmailAddress[];
   subject: string;
@@ -227,7 +236,7 @@ export function sendEmail(input: {
   threadId?: Id;
   attachments?: Email['attachments'];
 }): Email | null {
-  const from = playerEmail();
+  const from = input.from ?? playerEmail();
   if (!from) return null;
   const id = newId('mail');
   const email: Email = {

@@ -60,7 +60,9 @@ export function Voicemails({ onCall }: { onCall: (number: string) => void }): Re
               />
               <span className='min-w-0 flex-1'>
                 <span className={cn('flex items-center gap-1.5 text-base', !mail.heard && 'font-bold')}>
-                  <span className='truncate'>{shown.name}</span>
+                  <span className='truncate'>
+                    {mail.as && shown.business ? `${mail.as.name}, ${shown.name}` : shown.name}
+                  </span>
                   {shown.simulated && <SimMark provenance='simulated' />}
                 </span>
                 <span className='flex items-center gap-1 text-sm text-(--sub)'>
@@ -146,7 +148,15 @@ function Player({ mail }: { mail: Voicemail }): React.JSX.Element {
     }
     if (!canSpeak()) return void toast('This browser has no voices to read it aloud');
     setAt(0);
-    stop.current = speak(mail.text, mail.actorId ? `actor:${mail.actorId}` : mail.number, () => setAt(null));
+    stop.current = speak(
+      mail.text,
+      mail.as
+        ? `as:${mail.actorId ?? mail.number}:${mail.as.name}`
+        : mail.actorId
+          ? `actor:${mail.actorId}`
+          : mail.number,
+      () => setAt(null)
+    );
   };
   return (
     <div className='flex items-center gap-3 px-3 pb-2 text-xs text-(--sub) tabular-nums'>

@@ -203,6 +203,8 @@ async function detective(
   if (!brainAvailable('react')) return { retryIn: 2 * HOUR };
   const unit = one.units.find(({ force }) => force === 'police');
   if (!unit) return;
+  // Nobody works on a case while the patrol is still taking the statement.
+  if (one.units.some(({ status }) => status === 'there')) return { retryIn: 2 * MINUTE };
   const seed = `emergency:detective:${caseId}`;
   const base = persona(seed);
   const org = forceName(one, 'police');
@@ -314,6 +316,31 @@ function receive({
   const outside = tryService('outside');
   if (!one || !unit || !outside) return;
   const police = unit.force === 'police';
+  const justice = police ? tryService('justice') : undefined;
+  if (justice)
+    return justice.book({
+      ref: refOf(one, unit),
+      station: place,
+      country: one.country,
+      reason,
+      officers: unit.crew.map(({ actorId, name, rank, badge, presents, age }) => ({
+        actorId,
+        name,
+        rank,
+        badge,
+        presents,
+        age
+      })),
+      forceId: forceActor(one, 'police').id,
+      force: forceName(one, 'police'),
+      maxFineCents: customsOf(one.country).maxFineCents,
+      facts: [
+        `Emergency call to ${one.dialled} at ${inHomeTime(one.openedAt, { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}: ${one.what || 'a call without words'}`,
+        `Found on the spot: ${one.truth ?? 'nothing'}`,
+        ...one.log.slice(-10).map(({ text }) => text),
+        `The law: ${customsOf(one.country).misuse}`
+      ]
+    });
   const host = hostOf(one, place, police ? 'Sergeant' : 'Doctor', place.name);
   outside.arrive({
     kind: police ? 'emergency.station' : 'emergency.hospital',
@@ -329,8 +356,15 @@ function receive({
         .slice(-5)
         .map(({ text }) => text)
         .join(' ')}`,
-      `Law here: ${customsOf(one.country).misuse}`
-    ].join('\n'),
+      police &&
+        (one.log.some(({ text }) => text.includes(' charged '))
+          ? 'The player has been charged already; the court writes to them.'
+          : 'Nobody has charged the player yet. If this is to go to court the sergeant uses charge_player before saying so. Without it nothing follows and they are free to go.'),
+      `Law here: ${customsOf(one.country).misuse}`,
+      'They do not know whether the player is a man or a woman: they use the name, never sir or madam, Mr or Ms.'
+    ]
+      .filter(Boolean)
+      .join('\n'),
     ref: refOf(one, unit),
     arrival: {
       sign: police

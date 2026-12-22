@@ -12,6 +12,7 @@ import { SEED_MODES } from './server-files';
 import { attrsOf, dropAttrs, setAttr, shellState } from './state';
 import { Storage } from './storage';
 import { Units } from './units';
+import { isBase, loadCommands, packagesWith } from './commands';
 import { APT, COMMAND_PACKAGE, PIP_COMMANDS, PREINSTALLED, TOOL_COMMANDS } from './packages';
 import { loadSettings } from './settings';
 import { seedFiles, systemFiles } from './system-files';
@@ -44,6 +45,8 @@ export interface DiskUse {
 
 export interface ProcessEntry {
   pid: number;
+  /** The process that started it. */
+  ppid?: number;
   user: string;
   command: string;
   tty: string;
@@ -117,6 +120,8 @@ export class Host {
   readonly journal = new Journal(this);
   readonly units = new Units(this);
   readonly jobs = new Set<Job>();
+  /** What was still running when the page was closed or reloaded, until a login has told it. */
+  cutOff: string[];
   private measuring?: ReturnType<typeof setTimeout>;
   private readonly processes = new Map<number, ProcessEntry>();
   private pids: number;
@@ -145,6 +150,7 @@ export class Host {
           ? '/root'
           : `/home/${this.user}`;
     this.pids = 300 + (hash(key) % 900);
+    this.cutOff = this.record.running ?? [];
     const data = spec.volume;
     this.fs = new Fs(
       [
@@ -258,6 +264,7 @@ export class Host {
   }
   private async boot(): Promise<void> {
     const { record, machine } = this;
+    if (this.kind === 'owned' && !this.personal) await loadCommands();
     const restarted = !!machine?.startedAt && machine.startedAt > record.bootedAt + 1000;
     if (record.seeded && !restarted) return this.settle();
     // Runpod makes a new container at every start; a server and an instance of Vast.ai only boot again.
@@ -308,6 +315,7 @@ export class Host {
     if (this.kind === 'owned' && this.record.seeded && !(await this.fs.exists('/etc/sudoers')))
       await this.seed();
     await this.accounts.load();
+    if (this.record.logs?.length) await import('./cut-off').then((m) => m.endLogs(this));
     if (this.kind === 'owned') await this.units.resume();
   }
 
@@ -405,7 +413,11 @@ export class Host {
   /* ----------------------------------------------------- software ------------------------------------------------- */
 
   aptName(command: string): string | undefined {
-    return this.kind === 'phone' ? packageOf(command) : COMMAND_PACKAGE[command];
+    if (this.kind === 'phone') return packageOf(command);
+    const known = COMMAND_PACKAGE[command];
+    if (known || this.kind !== 'owned' || this.personal) return known;
+    const holders = packagesWith(command);
+    return holders.some(({ base }) => base) ? undefined : holders[0]?.name;
   }
   hasPackage(name: string): boolean {
     return (
@@ -414,6 +426,7 @@ export class Host {
         : PREINSTALLED[this.personal ? 'workspace' : this.kind].has(name)) ||
       // People who work with containers all day have it on their own machine.
       (this.personal && name === 'docker.io') ||
+      (this.kind === 'owned' && !this.personal && isBase(name)) ||
       name in this.record.packages
     );
   }
@@ -449,7 +462,8 @@ export class Host {
     if (/^(nvidia-|nvcc$)/.test(command)) return !!this.machine?.gpuCount;
     if (/^(systemctl|journalctl|loginctl)$/.test(command)) return this.kind !== 'phone';
     const apt = this.aptName(command);
-    return !apt || this.hasPackage(apt);
+    // Docker's own packages have other names than those of Ubuntu.
+    return !apt || this.hasPackage(apt) || (apt === 'docker.io' && 'docker-ce-cli' in this.record.packages);
   }
 
   /** What bash prints for an unknown command; null for the plain message. */
@@ -457,6 +471,9 @@ export class Host {
     if (this.kind === 'phone') return commandNotFound(this, command);
     const apt = this.aptName(command);
     if (this.kind !== 'owned' || !apt) return this.kind === 'owned' ? `${command}: command not found` : null;
+    const holders = COMMAND_PACKAGE[command] ? [] : packagesWith(command);
+    if (holders.length > 1)
+      return `Command '${command}' not found, but can be installed with:\n${holders.map(({ name }) => `${this.uid ? 'sudo ' : ''}apt install ${name}`).join('\n')}`;
     const version = APT[apt]?.version;
     return `Command '${command}' not found, but can be installed with:\n${this.uid ? 'sudo ' : ''}apt install ${apt}${version ? `  # version ${version}` : ''}`;
   }
@@ -480,6 +497,7 @@ export class Host {
   register(proc: Proc): ProcessEntry {
     const entry: ProcessEntry = {
       pid: proc.pid,
+      ppid: proc.shell.parentOf(proc.pid),
       user: proc.user,
       command: proc.argv.join(' '),
       tty: proc.tty?.name ?? '?',
@@ -576,8 +594,8 @@ export class Host {
       tryService('compute')?.detach(this.machineId as Id, entry.workId);
     }
     if (entry?.daemon) this.stopDaemon(entry.daemon.pid);
-    entry?.job?.kill(signal);
-    group?.kill(signal);
+    entry?.job?.kill(signal, true);
+    if (group !== entry?.job) group?.kill(signal, true);
     return null;
   }
 
@@ -606,6 +624,11 @@ export class Host {
     return [at1(1), at1(5), at1(15)];
   }
   /** Mebibytes. */
+  /** Swap space in MiB: what swapon was given. Phones come with some. */
+  get swap(): number {
+    if (this.kind === 'phone') return 6144;
+    return Math.round(this.storage.record.swaps.reduce((sum, s) => sum + s.size, 0) / 1048576);
+  }
   memory(): { total: number; used: number; cache: number; shared: number } {
     const total = Math.round(this.ramGb * 1024 * (this.kind === 'phone' ? 0.95 : 0.98));
     const telemetry = this.machineId ? tryService('compute')?.telemetry?.(this.machineId) : undefined;

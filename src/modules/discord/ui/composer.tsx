@@ -192,10 +192,7 @@ export function Composer({
       return;
     }
     const real = !extra && realNumberIn(text);
-    if (real) {
-      setText('');
-      return setProblem(real);
-    }
+    if (real) return setProblem(real);
     const mayPingEveryone = !server || permissionsIn(server, myId(), channel).has('mention_everyone');
     const draft = {
       text: extra ? '' : resolveText(text, { server, channel, mayPingEveryone }),

@@ -172,7 +172,13 @@ export function listen(host: Host, port: number, server: LocalServer): (() => vo
   const key = `${host.key}:${port}`;
   if (local.has(key)) return null;
   local.set(key, server);
-  return () => void local.delete(key);
+  // A port the machine has open to the internet leads to whatever listens on it, whoever wrote that program.
+  const open = host.machine?.ports?.find((p) => p.port === port);
+  const close = open && tryService('net')?.handle(open.url.replace(/^https?:\/\//, ''), server);
+  return () => {
+    local.delete(key);
+    close?.();
+  };
 }
 export const isListening = (host: Host, port: number): boolean =>
   local.has(`${host.key}:${port}`) || host.record.daemons.some((d) => d.data.port === String(port));

@@ -25,6 +25,7 @@ import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { undoForAgreement } from '@/world/sites';
 import { z } from 'zod';
+import { withdraw } from './deliver';
 import { DEALS, partyName, stateOf } from './parties';
 import { askAgain, planPerformance, reliability } from './perform';
 import { deals } from './state';
@@ -248,6 +249,7 @@ export function startClaims(): Unsubscribe[] {
       planPerformance(agreement, at);
       announce(agreement, event, obligationId, at);
       if (OVER.includes(event)) undoForAgreement(agreement.id);
+      if (event === 'breached' || event === 'terminated') withdraw(agreement, at);
       if (event === 'signed')
         noteAbout(agreement.counterpartyId, `Signed "${agreement.title}" with the player`, 4, 5);
       if (event === 'breached' && agreement.brokenBy === 'counterparty') {

@@ -9,12 +9,14 @@ import { inHomeTime, worldBrief } from './brief';
 import { activeEmployees } from './company';
 import { perform } from './deeds';
 import { deskWork } from './account-desk/hook';
-import { atComputer, atWork, handOver, nudge, sitDown, workOf } from './hands/begin';
+import { atComputer, atWork, handOver, leaveIt, nudge, PROMISED, sitDown, workOf } from './hands/begin';
 import { overlap, recall, record } from './journal';
-import { heard, standpoint, thinkFirst } from './partners';
-import { harmless, isKnownAccount, readable, rememberPlace } from './pay';
+import { heard, objectTo, standpoint, thinkFirst } from './partners';
+import { harmless, isKnownAccount, readable, rememberPlace, withoutCommand } from './pay';
+import { noticeNumber, wishForCall } from './phone-number';
 import { powersOf } from './powers';
 import { playerName } from './player';
+import { keepWords, lastCall } from './ringing';
 import type {
   Ability,
   AbilityArgs,
@@ -324,7 +326,9 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     return { decision: 'ignore', delayMs: 0, messages: [] };
 
   // Whoever reads a key has it. And whoever is at work for this very chat answers there: one mind, one voice.
-  for (const { from, text } of request.transcript) if (from === 'player') handOver(actor.id, text);
+  const spoken = request.transcript.filter(({ from }) => from === 'player');
+  spoken.forEach(({ text }, i) => handOver(actor.id, text, i === spoken.length - 1));
+  noticeNumber(actor.id, request.channel, spoken);
   const working = request.place && atWork(actor.id, request.place);
   if (working) {
     nudge(working, clock.now() + 2 * SECOND);
@@ -353,6 +357,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     .filter((line) => overlap(line, said) < 0.75)
     .map(oneLine);
   const insider = activeEmployees().some(({ actorId }) => actorId === actor.id);
+  const spokeOnPhone = request.channel === 'call' ? '' : lastCall(actor.id);
 
   const ask = async (abilities: Ability[], refusals: string[]) => {
     const blocks = [
@@ -360,6 +365,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
       `<you>\n${actorCard(actor)}\n</you>`,
       remembered.length > 0 &&
         `<known_about_player>\nWhat they lived through with the player or could have read somewhere:\n${remembered.join('\n')}\n</known_about_player>`,
+      spokeOnPhone && `<last_phone_call>\n${spokeOnPhone}\n</last_phone_call>`,
       `Channel: ${CHANNEL[request.channel]}`,
       request.situation && `<situation>\n${request.situation}\n</situation>`,
       desk?.block,
@@ -369,6 +375,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
       refusals.length > 0 &&
         `<not_possible>\nThey looked into this and it cannot be done, so the answer must not claim or promise it:\n${refusals.join('\n')}\n</not_possible>`,
       `<conversation>\n${transcript}\n</conversation>`,
+      request.channel !== 'call' && !desk && wishForCall(lastWords),
       request.mustReply || desk?.engaged
         ? 'They must answer: decision is "reply".'
         : request.theirJob
@@ -395,11 +402,12 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
 
   const offered = (request.abilities ?? []).filter(({ id }) => !desk?.taken(id));
   const computer = atComputer(actor, request.place);
+  const letGo = leaveIt(actor, request.place);
   const powers = powersOf(actor, 'talk').filter(
     ({ id, byHand }) =>
       !(byHand && computer) && !desk?.taken(id) && !offered.some((ability) => ability.id === id)
   );
-  let abilities = [...offered, ...(computer ? [computer] : []), ...powers];
+  let abilities = [...offered, ...(computer ? [computer] : []), ...(letGo ? [letGo] : []), ...powers];
   const refusals: string[] = [];
   let { answer, planned } = await ask(abilities, refusals);
   while (planned.some(({ refusal }) => refusal)) {
@@ -413,18 +421,34 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     ({ answer, planned } = await ask(abilities, refusals));
   }
 
-  const messages = answer.messages
+  const objection = objectTo(
+    actor.id,
+    answer.messages,
+    planned.map(({ abilityId }) => abilityId)
+  );
+  if (objection) {
+    const again = await ask(abilities, [...refusals, objection]);
+    if (!again.planned.some(({ refusal }) => refusal)) ({ answer, planned } = again);
+  }
+
+  const words = answer.messages
     .map((m) => harmless(m.trim(), isKnownAccount))
     .filter(Boolean)
     .slice(0, 3);
+  // What stands in a command is on its card, and nobody says it a second time.
+  const messages = planned.some(({ ability }) => ability.adds)
+    ? words.map(withoutCommand).filter(Boolean)
+    : [...words];
   const mustReply = request.mustReply || !!desk?.engaged;
-  if (messages.length && (mustReply || ['reply', 'later'].includes(answer.decision)))
+  if (words.length && (mustReply || ['reply', 'later'].includes(answer.decision)))
     for (const { ability, args } of planned) {
       const added = ability.adds?.(args, { channel: request.channel });
       if (added && request.place) rememberPlace(actor.id, request.place.app, request.place.ref);
-      if (added && request.channel === 'email') messages[messages.length - 1] += `\n\n${added}`;
+      if (added && request.channel === 'email' && messages.length)
+        messages[messages.length - 1] += `\n\n${added}`;
       else if (added) messages.push(added);
     }
+  if (!messages.length) messages.push(...words);
   const decision =
     mustReply && messages.length
       ? 'reply'
@@ -433,7 +457,12 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
         : answer.decision === 'block'
           ? 'block'
           : 'ignore';
-  noteAbout(actor.id, answer.memory, clamp(answer.sentimentDelta, -20, 20), decision === 'reply' ? 4 : 1);
+  const plans = planned.find(({ abilityId }) => abilityId === computer?.id);
+  // What they now set out to do has not happened yet, whatever they already see in front of them.
+  const memory = plans
+    ? `${PROMISED} ${(plans.args.text ?? '').split('\n')[0].slice(0, 160)}`
+    : answer.memory;
+  noteAbout(actor.id, memory, clamp(answer.sentimentDelta, -20, 20), decision === 'reply' ? 4 : 1);
   addStrike(actor.id, answer.conduct);
   heard(
     actor.id,
@@ -442,10 +471,16 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     decision === 'reply' || decision === 'later' ? messages : [],
     clamp(answer.delayMinutes, 0, 4320) * MINUTE
   );
+  keepWords(
+    actor.id,
+    request.channel,
+    request.transcript,
+    decision === 'reply' || decision === 'later' ? messages : []
+  );
   if (decision === 'block' && canBlock(actor, request.channel)) blockPlayer(actor);
 
   const delayMs = Math.max(2 * SECOND, clamp(answer.delayMinutes, 0, 4320) * MINUTE);
-  const plans = planned.find(({ abilityId }) => abilityId === computer?.id);
+  if (letGo && planned.some(({ abilityId }) => abilityId === letGo.id)) letGo.run({});
   if (plans) sitDown(actor.id, plans.args, delayMs, request.place);
   // Their own powers take effect by themselves; what the caller offered is the caller's to carry out.
   for (const { abilityId, args } of planned)

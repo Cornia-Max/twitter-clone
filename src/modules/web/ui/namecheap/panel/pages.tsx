@@ -10,10 +10,12 @@ import { usd } from '@/world/money';
 import { BrandLogo } from '@/ui/brand-logo';
 import { Menu } from '@/ui/menu';
 import { PayWith } from '@/ui/pay-with';
+import { names } from '../../../engine/names';
 import { namecheap, SERVICE } from '../engine/state';
 import { Button, css, Field, focus, Input, Modal, Notice, payLook, SHOP } from '../kit';
 import { SearchBox } from '../shop/search';
 import { useExpiring, useMyDomains } from './frame';
+import { ApiAccess } from './tools';
 import type { DomainRecord } from '@/contracts/web';
 import type { PaySource } from '@/contracts/money';
 import type { Go } from '../shop/frame';
@@ -282,10 +284,51 @@ export function DomainTable({
   );
 }
 
+/** The registrar has to know that the owner's address works, or the names go off the net. */
+function Unverified(): React.JSX.Element | null {
+  const { contact } = names.use((s) => ({ contact: s.contact }));
+  if (!contact || contact.done) return null;
+  return (
+    <div className='mb-6'>
+      <Notice kind={contact.dueAt < clock.now() ? 'error' : 'warning'}>
+        {contact.dueAt < clock.now()
+          ? 'Your domains are on hold. Open the email from us and confirm your address to bring them back.'
+          : `Confirm ${contact.email} by ${shortDay(contact.dueAt)}. We sent you an email with a link.`}
+      </Notice>
+    </div>
+  );
+}
+
+/** Bought from somebody and not handed over yet. */
+function OnTheirWay({ go }: { go: Go }): React.JSX.Element | null {
+  const moves = names.use((s) => ({ list: Object.values(s.moves) })).list;
+  if (!moves.length) return null;
+  return (
+    <section className='mb-8'>
+      <h2 className='text-xl font-light text-(--muted)'>On their way to you</h2>
+      <ul className='mt-3 border-t-2 border-(--teal)'>
+        {moves.map(({ id, name, via, dueAt, talkId }) => (
+          <li key={id} className='flex items-center gap-3 border-b border-(--line) py-3'>
+            <span className='min-w-0 flex-1'>
+              <b className='block truncate text-[15px] text-(--muted)'>{name}</b>
+              <span className='text-[13px] text-(--muted)'>
+                From {via}, expected by {shortDay(dueAt)}
+              </span>
+            </span>
+            {talkId && <Button onClick={() => go(`${SHOP}/domains/offers/?id=${talkId}`)}>View</Button>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function DomainListPage({ go }: { go: Go }): React.JSX.Element {
   const domains = useMyDomains();
   return (
     <>
+      <Unverified />
+      <OnTheirWay go={go} />
       <DomainTable domains={domains} go={go} title='Domain List' />
       {!domains.length && (
         <div className='mt-8 max-w-xl'>
@@ -411,6 +454,7 @@ export function ProfilePage(): React.JSX.Element {
           appearance={payLook}
         />
       </div>
+      <ApiAccess user={account.username ?? ''} />
     </>
   );
 }

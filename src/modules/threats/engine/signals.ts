@@ -110,8 +110,8 @@ const CODE_SENDERS: Record<string, string> = {
 };
 
 /** Two-factor login did its work: a code nobody here asked for. */
-export function strayCode(service: string, at: Ms): void {
-  if (!getPlayer()) return;
+export function strayCode(service: string, at: Ms): string {
+  if (!getPlayer()) return '';
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
   const thread = CODE_SENDERS[service] ?? '78836';
   receiveSms({
@@ -120,6 +120,7 @@ export function strayCode(service: string, at: Ms): void {
     body: `${service === 'google' ? `G-${code}` : code} is your ${nameOf(service)} verification code. Don't share it with anyone.`,
     at
   });
+  return code;
 }
 
 /** What a host writes when a site gets far more requests than usual. */

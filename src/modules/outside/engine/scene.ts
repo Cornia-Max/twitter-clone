@@ -11,8 +11,9 @@ import { heard, inTalks } from '@/world/partners';
 import { playerName } from '@/world/player';
 import { powersOf } from '@/world/powers';
 import { actorOfPerson, keepPerson, personCard, strangerFrom } from './cast';
-import { atTheDoor } from './arrivals';
+import { atTheDoor, letWaitingIn } from './arrivals';
 import { invitePower, numberOf } from './contact';
+import { directionOf } from './direction';
 import { metresBetween } from './geo';
 import { hoursText } from './hours';
 import { KIND_LABEL } from './kinds';
@@ -96,6 +97,7 @@ export function enterVisit(visitId: string): string | null {
   if (came) {
     begin(visitId);
     setScene(blank(visit.place, visit.situation, { visitId, ...came }));
+    letWaitingIn(true);
     return null;
   }
   if (ready.state === 'over') return 'This appointment is over.';
@@ -241,6 +243,7 @@ export async function openScene(): Promise<void> {
         block('spots', spotText(room)),
         block('expected_people', listed),
         block('why', scene.situation),
+        block('right_now', directionOf(scene)?.text),
         `${playerName()} (the player) has just ${scene.byVideo ? 'joined the call' : scene.passing ? 'looked up at who is around' : 'come in'}. Nothing has been said yet.`,
         !scene.visitId &&
           `Nobody expected the player. Decide who really is here at this hour, from this town, busy with what, and give them names, trades and troubles of their own that you would not think of first. Let chance decide how it is today: how full ${mood.int(1, 10)}/10, how tense ${mood.int(1, 10)}/10, how talkative ${mood.int(1, 10)}/10.`,
@@ -488,6 +491,7 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
           ),
         scene.bill && `Still to be paid by the player: ${scene.bill.item}, ${usd(scene.bill.amountCents)}.`,
         block('door', scene.door && DOOR[scene.door]),
+        block('right_now', directionOf(scene)?.text),
         block('so_far', [scene.setting, transcript(scene)].filter(Boolean).join('\n')),
         doing.leaving
           ? `The player ${scene.place.kind === 'home' ? 'turns away and goes to another room' : 'gets up and leaves'} now, whatever anybody thinks of it. One or two last beats, then the scene is over: fill over, memories and summary.`
@@ -531,6 +535,9 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
   const latest = currentScene();
   if (latest?.id !== scene.id || latest.status !== 'live') return;
   const done = planned().filter(({ refusal }) => !refusal);
+  // Somebody who was expected may have walked in while this was thought up: nobody comes in twice.
+  const there = new Set(latest.people.filter(({ present }) => present).map(({ name }) => name));
+  answer = { ...answer, enters: answer.enters.filter(({ name }) => !there.has(name)) };
   const played = play(latest, answer, clock.now(), spots);
   for (const person of played.scene.people)
     if (!person.actorId && !person.stranger)
@@ -547,24 +554,37 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
     }
   setScene(played.scene);
 
+  const results: string[] = [];
   for (const { offer, who, args } of done.slice(0, 4)) {
     const result = await carryOut(offer, who, args).catch((error: unknown) => {
       console.error('[outside] ability', offer.ability.id, error);
       return '';
     });
-    if (result) note(scene.id, result);
+    if (result) {
+      note(scene.id, result);
+      results.push(result);
+    }
   }
   for (const { id, text, feeling } of played.memories) remember(id, text, feeling);
   if (!doing.leaving && doing.text)
     for (const person of here) if (person.actorId) addStrike(person.actorId, answer.conduct);
 
   const { takenTo } = outside.get();
-  if (doing.leaving || answer.over || takenTo)
+  // Whoever is held is not done because the others say so: first somebody has to decide it for real.
+  const undecided = !!directionOf(scene)?.stay && scene.turns < 18;
+  if (doing.leaving || (answer.over && !undecided) || takenTo)
     finish(
       scene.id,
-      takenTo ? 'taken' : doing.leaving ? 'left' : answer.over?.thrownOut ? 'thrown_out' : 'over',
+      takenTo
+        ? 'taken'
+        : doing.leaving
+          ? 'left'
+          : answer.over?.thrownOut && !directionOf(scene)
+            ? 'thrown_out'
+            : 'over',
       answer.over?.why ?? '',
-      answer.summary,
+      // Being taken along ends a scene in the middle, before anybody has summed it up.
+      answer.summary?.trim() || (takenTo ? results.join(' ') : null),
       presentIds(scene)
     );
 }
@@ -718,6 +738,7 @@ function finish(sceneId: string, how: How, why: string, summary: string | null, 
 export async function leave(): Promise<void> {
   const scene = currentScene();
   if (!scene || scene.status === 'over') return dismiss();
+  if (directionOf(scene)?.stay && scene.status === 'live') return;
   const alone = !scene.people.some((person) => person.present);
   if (scene.status === 'opening' || !brainAvailable('live') || (alone && !scene.visitId)) {
     // Nobody was met. An appointment stays as open as it was.
@@ -754,7 +775,8 @@ export function stepBack(): void {
   const scene = currentScene();
   if (scene?.door !== 'shut') return;
   outside.set((s) => {
-    if (scene.visitId && s.visits[scene.visitId]?.status === 'here') s.visits[scene.visitId].status = 'open';
+    for (const id of [scene.visitId, ...(scene.joined ?? [])])
+      if (id && s.visits[id]?.status === 'here') s.visits[id].status = 'open';
     s.scene = null;
   });
 }
@@ -769,6 +791,26 @@ export function moveDoor(open: boolean): void {
 
 export const speak = (text: string, options: { to?: string } = {}): Promise<void> =>
   takeTurn({ text, ...options });
+
+/** The player has cut in: the sentence breaks off where it was, and what would have followed was never said. */
+export function cutShort(sceneId: string, lineId: string, heard: string): void {
+  outside.set((s) => {
+    if (s.scene?.id !== sceneId) return;
+    const at = s.scene.lines.findIndex(({ id }) => id === lineId);
+    if (at < 0) return;
+    const broken = s.scene.lines[at];
+    if (broken.say && heard.length < broken.say.length) broken.say = `${heard} \u2014`.trim();
+    // What was done stays done; only words can be missed.
+    s.scene.lines = s.scene.lines.filter(({ say: words }, i) => i <= at || !words);
+  });
+}
+
+/** From here on a silence is the player's. */
+export function everythingHeard(sceneId: string): void {
+  outside.set((s) => {
+    if (s.scene?.id === sceneId && !s.scene.thinking) s.scene.activeAt = clock.now();
+  });
+}
 
 /** Asks for the moment that could not be told once more. */
 export function retry(): void {
@@ -797,6 +839,7 @@ const helpComing = (scene: Scene): boolean =>
 export function settleScene(now: number): void {
   const scene = currentScene();
   if (!scene) return;
+  letWaitingIn();
   const patience = helpComing(scene) ? 90 * MINUTE : 10 * MINUTE;
   if (scene.status === 'live' && now - scene.activeAt > patience)
     finish(

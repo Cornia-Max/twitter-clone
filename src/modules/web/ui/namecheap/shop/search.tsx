@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import cn from 'clsx';
-import { Check, ChevronDown, Search, ShoppingCart } from 'lucide-react';
+import { ChevronDown, Search, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { usd } from '@/world/money';
 import { cleanDomain, domainProblem, relatedNames, TLDS } from '../../../engine';
+import { ideasFor } from '../../../engine/names/ideas';
+import { premiumPrice, priceOf } from '../../../engine/tlds';
 import { blend, useFreeNames } from '../../shared/free-names';
-import { addToCart, namecheap, priceFor, REGISTRAR, removeFromCart } from '../engine/state';
-import { Button, focus, Notice, PANEL } from '../kit';
+import { namecheap, REGISTRAR } from '../engine/state';
+import { Button, focus, Notice, Select, Switch } from '../kit';
+import { CartBar, NameRow } from './row';
 import type { Go } from './frame';
 
 export function SearchBox({
@@ -137,81 +140,109 @@ function namesFor(query: string): string[] {
   return first ? [first, ...blend(others, relatedNames(label))] : [];
 }
 
+const TABS = [
+  ['results', 'Results'],
+  ['ideas', 'Generator'],
+  ['all', 'All endings'],
+  ['favorites', 'Favorites']
+] as const;
+const PRICES = [5, 15, 50];
+const SORTS = {
+  best: 'Best match',
+  low: 'Price: low to high',
+  high: 'Price: high to low',
+  short: 'Shortest',
+  az: 'A to Z'
+};
+
+/** What an agency would call it, or undefined while it is thinking and [] when nobody could be asked. */
+function useIdeas(query: string): string[] | undefined {
+  const [ideas, setIdeas] = useState<string[]>();
+  useEffect(() => {
+    let open = true;
+    void ideasFor(query).then(
+      (names) => open && setIdeas(names),
+      () => open && setIdeas([])
+    );
+    return () => void (open = false);
+  }, [query]);
+  return ideas;
+}
+
+function Ideas({ query, go, want }: { query: string; go: Go; want: number }): React.JSX.Element | null {
+  const ideas = useIdeas(query);
+  const { quotes, free, taken } = useFreeNames(undefined, ideas ?? [], want, REGISTRAR);
+  if (ideas && !free.length && !(taken.length && want > 9))
+    return want > 9 ? (
+      <p className='py-10 text-center text-(--muted)'>No ideas right now. Try again in a moment.</p>
+    ) : null;
+  return (
+    <section>
+      <h2 className='mt-8 mb-2 flex items-center gap-2 text-xl font-light text-(--muted)'>
+        <Sparkles size={18} className='text-(--orange)' /> Ideas for you
+      </h2>
+      <ul className='border-t border-(--hair)'>
+        {ideas
+          ? [...free, ...(want > 9 ? taken : [])].map((name) => (
+              <NameRow key={name} name={name} quote={quotes[name]} go={go} />
+            ))
+          : Array.from({ length: 3 }, (_, i) => (
+              <li key={i} className='flex h-18 items-center border-b border-(--hair) px-4'>
+                <span className='h-5 w-44 animate-pulse rounded bg-(--hair)' />
+              </li>
+            ))}
+      </ul>
+    </section>
+  );
+}
+
 export function Results({ query, go }: { query: string; go: Go }): React.JSX.Element {
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>('results');
   const [want, setWant] = useState(10);
   const [showTaken, setShowTaken] = useState(false);
-  const cart = namecheap.use((s) => s.cart);
-  const [typed, ...others] = namesFor(query);
-  const { quotes, free, taken, more } = useFreeNames(typed, others, want, REGISTRAR);
-  const wantedTld = cleanDomain(query).split('.').slice(1).join('.');
-  const gone = quotes[typed] && !quotes[typed].available && !quotes[typed].unknown;
+  const [open, setOpen] = useState(false);
+  const [maxPrice, setMaxPrice] = useState(0);
+  const [ending, setEnding] = useState('');
+  const [sort, setSort] = useState<keyof typeof SORTS>('best');
+  const [premium, setPremium] = useState(true);
+  const { favourites = [] } = namecheap.use((s) => ({ favourites: s.favourites }));
+  const [typed, ...usual] = namesFor(query);
+  const label = typed?.split('.')[0] ?? '';
 
-  const row = (name: string, first: boolean): React.JSX.Element => {
-    const quote = quotes[name];
-    const inCart = cart.some((item) => item.name === name);
-    const mine = quote?.reason?.includes('own');
-    return (
-      <li
-        key={name}
-        className={cn(
-          'flex min-h-18 flex-wrap items-center gap-x-5 gap-y-2 border-b border-(--hair) px-4 py-3',
-          first && 'rounded border-0 bg-(--teal-soft) py-5'
-        )}
-      >
-        <div className='min-w-0 flex-1 basis-44'>
-          <p
-            className={cn(
-              'truncate',
-              first ? 'text-xl font-bold' : 'text-lg',
-              quote && !quote.available ? 'text-(--faint)' : 'text-(--strong)'
-            )}
-          >
-            {name}
-          </p>
-          {quote && !quote.available && <p className='text-[13px] text-(--muted)'>{quote.reason}</p>}
-          {quote?.available && quote.minYears > 1 && (
-            <p className='text-[13px] text-(--muted)'>Minimum registration: {quote.minYears} years</p>
-          )}
-          {quote?.available && quote.premium && (
-            <span className='mt-1 inline-block rounded-sm bg-[#ffc423] px-1.5 text-[11px] font-bold text-(--strong)'>
-              PREMIUM
-            </span>
-          )}
-        </div>
-        {quote === undefined ? (
-          <span className='h-9 w-40 animate-pulse rounded bg-(--hair)' />
-        ) : quote?.available ? (
-          <>
-            <p className='text-right'>
-              <span className='text-lg font-bold text-(--strong)'>{usd(quote.priceCents)}</span>
-              <span className='text-[13px] text-(--muted)'>/yr</span>
-              <span className='block text-[13px] text-(--muted)'>Retail {usd(quote.renewalCents)}/yr</span>
-            </p>
-            <Button
-              look={inCart ? 'grey' : 'orange'}
-              className='h-10 w-36'
-              aria-pressed={inCart}
-              onClick={() => (inCart ? removeFromCart(name) : addToCart(quote))}
-            >
-              {inCart ? (
-                <>
-                  <Check size={15} /> In cart
-                </>
-              ) : (
-                'Add to cart'
-              )}
-            </Button>
-          </>
-        ) : mine ? (
-          <Button onClick={() => go(`${PANEL}/Domains/DomainControlPanel/${name}/domain`)}>Manage</Button>
-        ) : (
-          <span className='text-xs font-bold text-(--muted) uppercase'>
-            {quote && !quote.unknown ? 'Taken' : 'No answer'}
-          </span>
-        )}
-      </li>
+  const firstCents = (name: string): number => priceOf(name, REGISTRAR).first;
+  const every = Object.keys(TLDS)
+    .map((tld) => `${label}.${tld}`)
+    .filter((name) => name !== typed && !domainProblem(name));
+  const pool = {
+    results: ending ? [`${label}.${ending}`, ...relatedNames(label, [ending])] : usual,
+    all: ending ? every.filter((name) => name.endsWith(`.${ending}`)) : every,
+    favorites: favourites,
+    ideas: []
+  }[tab];
+  const others = pool
+    .filter((name) => tab === 'favorites' || name !== typed)
+    .filter((name) => !maxPrice || firstCents(name) <= maxPrice * 100)
+    .filter((name) => premium || premiumPrice(name) === null);
+  if (sort !== 'best')
+    others.sort((a, b) =>
+      sort === 'az'
+        ? a.localeCompare(b)
+        : sort === 'short'
+          ? a.length - b.length
+          : (firstCents(a) - firstCents(b)) * (sort === 'low' ? 1 : -1)
     );
-  };
+  // Of the favourites none is hidden: they were chosen, taken or not.
+  const found = useFreeNames(typed, others, tab === 'favorites' ? Infinity : want, REGISTRAR);
+  const { quotes, more } = found;
+  const free = tab === 'favorites' ? others : found.free;
+  const taken = tab === 'favorites' ? [] : found.taken;
+  const wantedTld = cleanDomain(query).split('.').slice(1).join('.');
+  const typedQuote = typed ? quotes[typed] : undefined;
+  const gone = typedQuote && !typedQuote.available && !typedQuote.unknown;
+  const filters = Number(!!maxPrice) + Number(!!ending) + Number(sort !== 'best') + Number(!premium);
+  const row = (name: string): React.JSX.Element => (
+    <NameRow key={name} name={name} quote={quotes[name]} go={go} />
+  );
 
   return (
     <div className='mx-auto max-w-4xl px-4 py-8'>
@@ -230,17 +261,123 @@ export function Results({ query, go }: { query: string; go: Go }): React.JSX.Ele
         </div>
       ) : (
         <>
-          <ul className='mt-6'>{row(typed, true)}</ul>
-          <h2 className='mt-8 mb-2 text-xl font-light text-(--muted)'>
-            {gone ? 'You can have these' : 'More names for you'}
-          </h2>
-          <ul className='border-t border-(--hair)'>{free.map((name) => row(name, false))}</ul>
-          {more && (
-            <div className='mt-6 text-center'>
-              <Button onClick={() => setWant(want + 10)}>Show more</Button>
+          <div className='mt-4 flex items-center border-b border-(--line)'>
+            <div role='tablist' className='flex min-w-0 flex-1 overflow-x-auto'>
+              {TABS.map(([id, text]) => (
+                <button
+                  key={id}
+                  type='button'
+                  role='tab'
+                  aria-selected={tab === id}
+                  onClick={() => {
+                    setTab(id);
+                    setWant(id === 'all' ? 20 : 10);
+                  }}
+                  className={cn(
+                    focus,
+                    '-mb-px border-b-3 px-3 py-3 text-sm font-bold whitespace-nowrap',
+                    tab === id ? 'border-(--orange) text-(--strong)' : 'border-transparent text-(--muted)'
+                  )}
+                >
+                  {text}
+                </button>
+              ))}
+              <button
+                type='button'
+                onClick={() => go(`/domains/beast-mode/?keywords=${encodeURIComponent(label)}`)}
+                className={cn(focus, 'px-3 py-3 text-sm font-bold whitespace-nowrap text-(--teal-ink)')}
+              >
+                Beast Mode
+              </button>
+            </div>
+            {tab !== 'ideas' && (
+              <button
+                type='button'
+                aria-label='Filters'
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+                className={cn(
+                  focus,
+                  'flex h-11 min-w-11 items-center justify-center gap-1 text-sm font-bold',
+                  filters ? 'text-(--orange)' : 'text-(--muted)'
+                )}
+              >
+                <SlidersHorizontal size={18} /> {filters || ''}
+              </button>
+            )}
+          </div>
+          {open && tab !== 'ideas' && (
+            <div className='grid grid-cols-2 gap-3 bg-(--panel) p-4 @xl:grid-cols-4'>
+              <Select
+                aria-label='Price'
+                value={maxPrice}
+                onChange={(event) => setMaxPrice(Number(event.target.value))}
+              >
+                <option value={0}>Any price</option>
+                {PRICES.map((price) => (
+                  <option key={price} value={price}>
+                    Up to ${price}
+                  </option>
+                ))}
+              </Select>
+              <Select aria-label='Ending' value={ending} onChange={(event) => setEnding(event.target.value)}>
+                <option value=''>Any ending</option>
+                {Object.keys(TLDS).map((tld) => (
+                  <option key={tld} value={tld}>
+                    .{tld}
+                  </option>
+                ))}
+              </Select>
+              <Select
+                aria-label='Sort'
+                value={sort}
+                onChange={(event) => setSort(event.target.value as keyof typeof SORTS)}
+              >
+                {Object.entries(SORTS).map(([id, text]) => (
+                  <option key={id} value={id}>
+                    {text}
+                  </option>
+                ))}
+              </Select>
+              <span className='flex items-center gap-3 text-sm text-(--muted)'>
+                <Switch label='Premium names' on={premium} onChange={setPremium} /> Premium
+              </span>
             </div>
           )}
-          {taken.length > 0 && (
+          {tab !== 'favorites' && (
+            <ul className='mt-6'>
+              <NameRow name={typed} quote={typedQuote} first go={go} />
+            </ul>
+          )}
+          {tab === 'ideas' && <Ideas key={query} query={query} go={go} want={18} />}
+          {tab !== 'ideas' && (
+            <>
+              {tab === 'results' && !filters && <Ideas key={query} query={query} go={go} want={4} />}
+              <h2 className='mt-8 mb-2 text-xl font-light text-(--muted)'>
+                {tab === 'favorites'
+                  ? 'Your favorites'
+                  : tab === 'all'
+                    ? `${label} with every ending`
+                    : gone
+                      ? 'You can have these'
+                      : 'More names for you'}
+              </h2>
+              <ul className='border-t border-(--hair)'>{free.map(row)}</ul>
+              {!free.length && !more && (
+                <p className='py-10 text-center text-(--muted)'>
+                  {tab === 'favorites'
+                    ? 'Tap the heart next to a name to keep it here.'
+                    : 'Nothing fits these filters.'}
+                </p>
+              )}
+              {more && (
+                <div className='mt-6 text-center'>
+                  <Button onClick={() => setWant(want + 10)}>Show more</Button>
+                </div>
+              )}
+            </>
+          )}
+          {tab !== 'ideas' && taken.length > 0 && (
             <div className='mt-8 border-t border-(--hair)'>
               <button
                 type='button'
@@ -248,28 +385,15 @@ export function Results({ query, go }: { query: string; go: Go }): React.JSX.Ele
                 className={cn(focus, 'flex w-full items-center gap-2 px-4 py-4 text-left text-(--muted)')}
                 onClick={() => setShowTaken(!showTaken)}
               >
-                Already registered by others ({taken.length})
+                Owned by others ({taken.length}): make them an offer
                 <ChevronDown size={17} className={cn('transition-transform', showTaken && 'rotate-180')} />
               </button>
-              {showTaken && (
-                <ul className='border-t border-(--hair)'>{taken.map((name) => row(name, false))}</ul>
-              )}
+              {showTaken && <ul className='border-t border-(--hair)'>{taken.map(row)}</ul>}
             </div>
           )}
         </>
       )}
-      {cart.length > 0 && (
-        <div className='sticky bottom-3 mt-6 flex items-center gap-4 rounded bg-(--strong) px-4 py-3 text-white shadow-xl'>
-          <ShoppingCart size={18} />
-          <span className='min-w-0 flex-1'>
-            {cart.length} {cart.length === 1 ? 'item' : 'items'}
-            <b className='ml-3'>{usd(cart.reduce((sum, item) => sum + priceFor(item), 0))}</b>
-          </span>
-          <Button look='orange' className={focus} onClick={() => go('/shoppingcart/')}>
-            Checkout
-          </Button>
-        </div>
-      )}
+      <CartBar go={go} />
     </div>
   );
 }

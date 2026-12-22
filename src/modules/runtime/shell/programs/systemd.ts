@@ -603,9 +603,8 @@ async function showStatus(
       .filter((e) => e.pid === pid || (!!e.job && e.job === units.jobOf(name)));
     p.line(`   Main PID: ${pid} (${program})`);
     p.line(`      Tasks: ${Math.max(1, tree.length)} (limit: ${p.host.vcpus * 2400})`);
-    p.line(
-      `     Memory: ${(4 + (hash(name) % 200) / 10).toFixed(1)}M (peak: ${(6 + (hash(name) % 260) / 10).toFixed(1)}M)`
-    );
+    const memory = 4 + (hash(name) % 200) / 10;
+    p.line(`     Memory: ${memory.toFixed(1)}M (peak: ${(memory + 1 + (hash(name) % 26) / 10).toFixed(1)}M)`);
     p.line(`        CPU: ${((clock.now() - state.since) * 0.0004 + 24).toFixed(0)}ms`);
     p.line(`     CGroup: /system.slice/${name}`);
     const shown = tree.length
@@ -1459,8 +1458,10 @@ export const crontab: Program = async (p) => {
   const user = typeof opts.u === 'string' ? opts.u : p.user;
   if (opts.u && p.uid && user !== p.user) throw new Fatal('must be privileged to use -u', 1, false);
   if (!p.host.accounts.user(user)) throw new Fatal(`crontab:  user \`${user}' unknown`, 1, false);
+  // crontab belongs to the group of cron: it may write where the user may not.
+  const { fs } = p.host;
   const path = `/var/spool/cron/crontabs/${user}`;
-  const text = await p.fs.readText(path).catch(() => null);
+  const text = await fs.readText(path).catch(() => null);
   const install = async (next: string, name: string): Promise<number> => {
     if (next && !next.endsWith('\n')) {
       p.err("new crontab file is missing newline before EOF, can't install.\n");
@@ -1473,10 +1474,10 @@ export const crontab: Program = async (p) => {
       p.err(`"${name}":${line}: ${what}\nerrors in crontab file, can't install.\n`);
       return 1;
     }
-    await p.fs.mkdir('/var/spool/cron/crontabs', { parents: true });
-    await p.fs.write(path, next);
-    await p.fs.chmod(path, 0o600);
-    await p.fs.note(path, { owner: user, group: 'crontab' });
+    await fs.mkdir('/var/spool/cron/crontabs', { parents: true });
+    await fs.write(path, next);
+    await fs.chmod(path, 0o600);
+    await fs.note(path, { owner: user, group: 'crontab' });
     return 0;
   };
   if (opts.l) {
@@ -1492,7 +1493,7 @@ export const crontab: Program = async (p) => {
       p.err(`no crontab for ${user}\n`);
       return 1;
     }
-    await p.fs.rm(path);
+    await fs.rm(path);
     return 0;
   }
   if (opts.e) {

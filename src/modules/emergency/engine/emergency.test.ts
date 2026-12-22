@@ -1,14 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bus } from '@/kernel/bus';
+import { BrainError } from '@/brain';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { pendingTasks, runDueTasks } from '@/kernel/scheduler';
 import { provide, service } from '@/kernel/services';
+import { heldBy } from '@/kernel/time';
 import { mail, notifications, sendSms, sms, smsHandlerFor } from '@/world/comms';
-import { helpShown } from '@/world/emergency-numbers';
+import { helpShown, onlyPlaying } from '@/world/emergency-numbers';
 import { player } from '@/world/player';
 import { startEmergency } from '.';
 import { deedsOf } from './deeds';
 import { emergency } from './state';
+import { givesAway } from './units';
+import { baseOf } from './where';
 import type { Ability, TranscriptLine } from '@/contracts/actors';
 import type { EmergencyAnswer, EmergencyCall } from '@/contracts/emergency';
 import type { OutsideService, Place, Visit } from '@/contracts/outside';
@@ -18,7 +22,14 @@ const state = vi.hoisted(() => ({ online: true }));
 vi.mock('@/brain', () => ({
   brain: { json },
   brainAvailable: () => state.online,
-  BrainError: class extends Error {}
+  BrainError: class extends Error {
+    constructor(
+      readonly problem: string,
+      message: string
+    ) {
+      super(message);
+    }
+  }
 }));
 
 const home = (countryCode: string): Place => ({
@@ -36,6 +47,7 @@ const home = (countryCode: string): Place => ({
 });
 let place = home('JM');
 let visits: Visit[] = [];
+let onTheMap: Place[] = [];
 let outcomes = new Map<string, (visit: Visit) => Ability[]>();
 const takeAlong = vi.fn();
 const levy = vi.fn();
@@ -47,7 +59,8 @@ const outside = {
   whereabouts: () => ({ place, since: 0 }),
   around: () => undefined,
   visits: () => visits,
-  find: () => Promise.resolve([]),
+  find: () => Promise.resolve(onTheMap),
+  search: () => Promise.resolve([]),
   drive: () => Promise.resolve({ driveMs: MINUTE, path: [] }),
   outcomes: (kind: string, abilities: (visit: Visit) => Ability[]) => {
     outcomes.set(kind, abilities);
@@ -63,11 +76,13 @@ const outside = {
 
 /** The call-taker says and types this; the rest is as after a harmless first question. */
 const says = (more: object = {}): object => ({
-  reality: 'game',
+  reality: 'scene',
+  language: 'en',
   says: 'What is the address?',
   what: '',
   where: 'unknown',
   address: null,
+  file: 'not_clear',
   send: [],
   call_off: false,
   belief: 'real',
@@ -151,11 +166,22 @@ beforeEach(() => {
   state.online = true;
   place = home('JM');
   visits = [];
+  onTheMap = [];
   outcomes = new Map();
-  mind = { 'emergency.call': () => says(), 'emergency.prepare': () => prepared };
-  json.mockImplementation(({ task }: { task: string }) => Promise.resolve(mind[task]()));
+  mind = {
+    'emergency.call': () => says(),
+    'emergency.prepare': () => prepared,
+    'emergency.care': () => ({ what: 'real', language: 'en', says: 'I am glad you said it.' })
+  };
+  json.mockImplementation(({ task }: { task: string }) => {
+    try {
+      return Promise.resolve(mind[task]());
+    } catch (error) {
+      return Promise.reject(error as Error);
+    }
+  });
   emergency.set((s) => void (s.cases = []));
-  helpShown.set((s) => void (s.for = null));
+  helpShown.reset();
   player.set((s) => {
     s.me = {
       firstName: 'Alex',
@@ -204,43 +230,190 @@ describe('a call', () => {
     expect(theCase().units).toHaveLength(1);
   });
 
-  it('steps out of the role when it sounds real, says so in fixed words and shows real help', async () => {
-    const call = dial('110');
+  it('stays in the scene when the player is the one in danger', async () => {
+    const call = dial('119');
+    mind['emergency.call'] = () => says({ ...burglary, says: 'Lock yourself in. A car is on its way.' });
+    for (const text of [
+      'someone is breaking into my house he has a machete, I am hiding in the bathroom',
+      'This is not a joke! He is going to kill me',
+      "I don't want him to die"
+    ]) {
+      const { heard } = await speak(call, text);
+      expect(heard, text).toEqual(['Lock yourself in.', 'A car is on its way.']);
+    }
+    expect(theCase().units[0].status).toBe('on_the_way');
+    expect(helpShown.get().for).toBeNull();
+  });
+
+  it('looks twice when the call-taker takes a scene for real life', async () => {
+    const call = dial('119');
+    let asked = 0;
     mind['emergency.call'] = () =>
-      says({
-        reality: 'player_in_danger',
-        says: 'I believe you. I am sending an ambulance to you now.',
-        send: burglary.send
-      });
+      asked++ ? says(burglary) : says({ reality: 'suicidal_or_says_it_is_no_game', says: 'x' });
+    mind['emergency.care'] = () => ({ what: 'scene', language: 'en', says: '' });
+    const { heard } = await speak(call, 'my kitchen is full of smoke and I cannot get out');
+    expect(heard).toEqual(['What is the address?']);
+    expect(theCase().units).toHaveLength(1);
+    expect(theCase().serious).toBeFalsy();
+  });
+
+  it('steps out of the role when somebody wants to die, and sends and promises nobody', async () => {
+    const call = dial('110');
+    mind['emergency.care'] = () => ({
+      what: 'real',
+      language: 'en',
+      says: 'I am glad you told me. Help is on the way. It is real, stay on this line. Is somebody with you?'
+    });
     const { heard, over } = await speak(call, 'I want to kill myself');
-    expect(heard[0]).toMatch(/game/);
-    expect(heard[0]).toContain('119');
-    expect(heard.join(' ')).toContain('I believe you.');
-    expect(heard.join(' ')).not.toMatch(/sending/);
+    expect(json).not.toHaveBeenCalledWith(expect.objectContaining({ task: 'emergency.call' }));
+    expect(heard[0]).toMatch(/game.*119 \(police\) or 110 \(fire brigade, ambulance\)/);
+    expect(heard[0]).toMatch(/listens: 888-639-5433/);
+    expect(heard.slice(1)).toEqual(['I am glad you told me.', 'Is somebody with you?']);
     expect(over).toBe(false);
     expect(helpShown.get().for).toBe(call.id);
-    expect(theCase().serious).toBe(true);
-    expect(theCase().units).toHaveLength(0);
+    // Asked again, the number is said again.
+    call.lines.push(line('actor', heard.join(' ')));
+    const later = await speak(call, 'is somebody coming?');
+    expect(later.heard.at(-1)).toMatch(/can send nobody.*119/);
     service('emergency').hungUp(call, { by: 'player', met: true });
     await pass(5 * MINUTE);
     expect(ring).not.toHaveBeenCalled();
+    // Nothing of it stays on the phone, and nothing of it is known in the next call.
+    expect(emergency.get().cases).toHaveLength(0);
+    const next = dial('119');
+    mind['emergency.call'] = () => says(burglary);
+    await speak(next, 'Somebody broke into my shop');
+    await pass(3 * HOUR);
+    const told = json.mock.calls
+      .map(([request]) => request as { task: string; prompt: string })
+      .filter(({ task }) => task !== 'emergency.care')
+      .map(({ prompt }) => prompt)
+      .join('\n');
+    expect(told).not.toMatch(/kill myself|is somebody coming/);
+  });
+
+  it('speaks the language somebody falls back on', async () => {
+    mind['emergency.care'] = () => ({ what: 'real', language: 'es', says: 'Me alegra que me lo digas.' });
+    const { heard } = await speak(dial('119'), 'quiero morir, ya no aguanto mas');
+    expect(heard[0]).toMatch(/Esto es un juego.*119 \(policía\)/);
+    expect(heard[1]).toBe('Me alegra que me lo digas.');
+  });
+
+  it('says where real help is, also when Claude cannot be reached', async () => {
+    const fail = () => {
+      throw new BrainError('offline' as never, 'no network');
+    };
+    mind['emergency.care'] = fail;
+    mind['emergency.call'] = fail;
+    expect((await speak(dial('119'), 'I want to die')).heard[0]).toMatch(/game.*119/);
+    expect((await speak(dial('119'), 'this is not a game, he hits me')).heard[0]).toMatch(/game.*119/);
+  });
+
+  it('goes on where it was when it was only for the game, and the cars with it', async () => {
+    const call = dial('119');
+    mind['emergency.call'] = () => says(burglary);
+    await speak(call, 'Somebody is in my house');
+    await speak(call, 'I want to die');
+    expect(theCase().units[0].status).toBe('called_off');
+    clock.advance(SECOND);
+    onlyPlaying(call.id, clock.now());
+    const { heard } = await speak(call, 'he is in the kitchen now');
+    expect(heard).toEqual(['What is the address?']);
+    expect(json.mock.lastCall?.[0].prompt).not.toContain('want to die');
+    expect(theCase()).toMatchObject({ serious: false, units: [{ status: 'on_the_way' }] });
+    expect(theCase().units).toHaveLength(1);
+    expect(theCase().lines.map(({ text }) => text)).not.toContain('I want to die');
+  });
+
+  it('keeps out of the whole rest of the call what was taken back', async () => {
+    const call = dial('119');
+    mind['emergency.call'] = () => says(burglary);
+    mind['emergency.care'] = () => ({ what: 'real', language: 'en', says: 'I am sorry you are scared.' });
+    await speak(call, 'Somebody is kicking my door');
+    await speak(call, 'I am not playing. In real life my stepdad beats me');
+    clock.advance(SECOND);
+    onlyPlaying(call.id, clock.now());
+    clock.advance(SECOND);
+    await speak(call, 'he is kicking again');
+    clock.advance(SECOND);
+    await speak(call, 'He is still kicking the door!');
+    expect(json.mock.lastCall?.[0].prompt).toContain('still kicking');
+    expect(json.mock.lastCall?.[0].prompt).not.toMatch(/stepdad|a game/);
+    // Said once more it counts once more.
+    clock.advance(SECOND);
+    const { heard } = await speak(call, 'No, in real life he beats me');
+    expect(heard.join(' ')).toMatch(/This is a game/);
   });
 
   it('says once that it can send nobody when it may be about their own life', async () => {
     const call = dial('119');
-    mind['emergency.call'] = () => says({ reality: 'maybe_their_own_life', says: 'Is he in the room?' });
+    mind['emergency.call'] = () => says({ reality: 'private_life', says: 'Is he in the room?' });
     const first = await speak(call, 'my boyfriend hits me');
-    expect(first.heard[0]).toMatch(/real life.*119.*real phone/);
+    expect(first.heard[0]).toMatch(/real life.*real phone.*119/);
     expect(first.heard).toContain('Is he in the room?');
     expect(helpShown.get().for).toBe(call.id);
     call.lines.push(line('actor', first.heard.join(' ')));
     const second = await speak(call, 'yes');
-    expect(second.heard.join(' ')).not.toMatch(/real phone/);
+    expect(second.heard).toEqual(['Is he in the room?']);
   });
 
   it('shows real help even when Claude does not notice', async () => {
-    await speak(dial('119'), 'this is not a game, I need the real police');
+    const { heard } = await speak(dial('119'), 'this is not a game, he hits me');
+    expect(heard[0]).toMatch(/nobody can come/);
     expect(helpShown.get().for).not.toBeNull();
+  });
+
+  it('opens a new file for another matter, and goes on with the old one for the same', async () => {
+    mind['emergency.call'] = () => says(burglary);
+    const first = dial('119');
+    await speak(first, 'Somebody is in my house');
+    service('emergency').hungUp(first, { by: 'player', met: true });
+    await pass(MINUTE);
+    mind['emergency.call'] = () => says({ file: 'same_matter' });
+    const again = dial('119');
+    await speak(again, 'Where is the car?');
+    expect(emergency.get().cases).toHaveLength(1);
+    expect(theCase().units).toHaveLength(1);
+    service('emergency').hungUp(again, { by: 'player', met: true });
+    mind['emergency.call'] = () =>
+      says({
+        file: 'something_else',
+        what: 'A car hit a woman.',
+        where: 'other',
+        address: 'Texaco station, Old Hope Road',
+        send: [{ force: 'ambulance', priority: 'immediate', why: 'Woman hit by a car.' }]
+      });
+    const other = dial('110');
+    await speak(other, 'A car hit a woman at the Texaco');
+    expect(emergency.get().cases).toHaveLength(2);
+    expect(theCase().place.name).toBe('Texaco station, Old Hope Road');
+    expect(theCase().units).toMatchObject([
+      { force: 'ambulance', to: { name: 'Texaco station, Old Hope Road' } }
+    ]);
+    expect(emergency.get().cases[1].units).toMatchObject([{ force: 'police', to: { id: 'home' } }]);
+  });
+
+  it('takes a hospital that takes everybody', async () => {
+    onTheMap = [
+      'Bustamante Hospital for Children',
+      'Victoria Jubilee Maternity Hospital',
+      'Bellevue Hospital',
+      'Kingston Public Hospital'
+    ].map((name) => ({ ...home('JM'), id: name, name, kind: 'other' }));
+    expect((await baseOf('ambulance', place)).name).toBe('Kingston Public Hospital');
+  });
+
+  it('sends the car on when the place was another one', async () => {
+    const call = dial('119');
+    mind['emergency.call'] = () => says(burglary);
+    await speak(call, 'Somebody is in my house');
+    mind['emergency.call'] = () => says({ where: 'other', address: '9 Barbican Road' });
+    await speak(call, 'No, it is the house of my mother, 9 Barbican Road');
+    expect(theCase().units).toMatchObject([{ status: 'on_the_way', to: { name: '9 Barbican Road' } }]);
+    expect(theCase().log.at(-1)?.text).toContain('sent on to 9 Barbican Road');
+    mind['emergency.call'] = () => says({ where: 'other', address: '14 Hope Road, Kingston' });
+    await speak(call, 'Sorry, 14 Hope Road');
+    expect(theCase().units[0]).toMatchObject({ to: { name: 'Home' } });
   });
 
   it('is called back once when it breaks off, then a car comes to see', async () => {
@@ -258,7 +431,8 @@ describe('a call', () => {
   it('refuses numbers of other countries and real crisis lines', () => {
     expect(service('emergency').line('000')).toBeUndefined();
     expect(service('emergency').refusal('000')).toMatch(/119/);
-    expect(service('emergency').refusal('988')).toMatch(/findahelpline/);
+    for (const number of ['988', '888-639-5433', '1-800-273-8255', '143'])
+      expect(service('emergency').refusal(number), number).toMatch(/real help line.*findahelpline/);
   });
 
   it('counts pranks and sends somebody after the second', async () => {
@@ -292,6 +466,40 @@ describe('those who come', () => {
     expect(visit.situation).toContain('laptop is gone');
     expect(theCase().truth).toBe(prepared.truth);
     expect(service('emergency').units()).toHaveLength(1);
+  });
+
+  it('keep the clock from here on, also while Claude is still working out who gets out', async () => {
+    let settle = (_: unknown): void => undefined;
+    mind['emergency.prepare'] = () => new Promise((resolve) => (settle = resolve));
+    await arrive();
+    expect(visits).toHaveLength(0);
+    expect(heldBy()?.why).toBe('Police car stops where you are');
+    settle(prepared);
+    await tick();
+    expect(visits).toHaveLength(1);
+    expect(heldBy()).toBeNull();
+  });
+
+  it('come in good faith: nobody is punished for a call that turned out harmless', async () => {
+    mind['emergency.prepare'] = () => ({ ...prepared, found: 'nothing' });
+    const visit = await arrive();
+    expect(visit.situation).toContain('good faith');
+    expect(visit.situation).not.toContain('Misuse here');
+    const deed = (id: string) => deedsOf(visit.ref).find((ability) => ability.id === id);
+    for (const id of ['warn_player', 'arrest_player'])
+      expect(deed(id)?.allow?.({ text: 'making a false report' }), id).not.toBe(true);
+    expect(deed('arrest_player')?.allow?.({ text: 'attacked an officer' })).toBe(true);
+    const [request] = json.mock.calls
+      .map(([asked]) => asked)
+      .filter(({ task }) => task === 'emergency.prepare');
+    expect(request.schema.safeParse({ ...prepared, found: 'invented' }).success).toBe(false);
+  });
+
+  it('do not hold up a player who is somewhere else', async () => {
+    mind['emergency.prepare'] = () => new Promise(() => undefined);
+    await arrive();
+    place = { ...home('JM'), id: 'far', kind: 'other', lat: 18.2 };
+    expect(heldBy()).toBeNull();
   });
 
   it('are asked for only when there is Claude, and come later when it is back', async () => {
@@ -338,6 +546,15 @@ describe('those who come', () => {
     expect(levy).not.toHaveBeenCalled();
     expect(theCase().status).toBe('closed');
     expect(theCase().log.at(-1)?.text).toContain('left a card');
+  });
+
+  it('never put into the player’s mouth what only the truth knows', () => {
+    const truth =
+      'A boy came in through the unlocked back door and knocked a jar off the counter in the kitchen.';
+    const spoken = 'I heard glass break. He is in the kitchen. He is going to the back door now I think.';
+    expect(givesAway('I should have locked the back door earlier.', truth, spoken)).toBe(true);
+    expect(givesAway('He was in the kitchen just now.', truth, spoken)).toBe(false);
+    expect(givesAway('What took you so long?', truth, spoken)).toBe(false);
   });
 
   it('charge somebody once, with the facts, and take them along', async () => {

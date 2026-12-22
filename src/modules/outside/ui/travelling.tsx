@@ -16,6 +16,7 @@ import { canStopHere, positionAt } from '../engine/travel';
 import { goBack, stopHere, wayBack } from '../engine/trips';
 import { arrivalText, Legs, MODE_ICON, MODE_NAME, routesOfLegs } from './directions';
 import { distanceText, FLOAT, Pill, Round, Sheet, SOFT, SURFACE } from './kit';
+import { SkipAhead } from './skip-ahead';
 import type { PaySource } from '@/contracts/money';
 import type { Trip } from '../engine/types';
 
@@ -94,7 +95,7 @@ export function Travelling({ trip, wide }: { trip: Trip; wide: boolean }): React
         wide={wide}
         label='Your journey'
         snap={textOnly ? 'full' : 'peek'}
-        peek={176}
+        peek={228}
         onHeight={setCovered}
       >
         <div className='flex items-center gap-3 px-4'>
@@ -125,9 +126,18 @@ export function Travelling({ trip, wide }: { trip: Trip; wide: boolean }): React
           </Round>
         </div>
         <p className={cn('px-6 pt-3 pb-3 text-center text-[13px]', SOFT)}>
-          {trip.turnedBack ? 'On the way back' : MODE_NAME[trip.mode]} to {trip.to.name}. Your phone tells you
-          when you are there.
+          {trip.takenBy
+            ? `In the ${trip.takenBy.toLowerCase()}`
+            : trip.turnedBack
+              ? 'On the way back'
+              : MODE_NAME[trip.mode]}{' '}
+          to {trip.to.name}. Your phone tells you when you are there.
         </p>
+        {left > 20_000 && (
+          <div className='flex justify-center px-6 pb-4'>
+            <SkipAhead to={trip.arriveAt} label='Skip to your arrival' />
+          </div>
+        )}
         <Legs legs={trip.legs} startAt={trip.departAt} zone={trip.from.timezone} done={now - trip.departAt} />
         <p className={cn('px-6 pb-5 text-[13px]', SOFT)}>
           Left {trip.from.name} at {timeOf(trip.departAt, trip.from.timezone)}

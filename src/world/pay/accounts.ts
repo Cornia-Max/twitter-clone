@@ -1,5 +1,6 @@
 import { rng } from '@/kernel/rng';
-import { getActor } from '../actors';
+import { actors, getActor } from '../actors';
+import { getPlayer } from '../player';
 import { bankingPlace } from './countries';
 import { failingAba, failingIban } from './numbers';
 import { pay } from './state';
@@ -124,22 +125,106 @@ const slugOf = (actor: Actor, version: number): string => {
 
 const versionOf = (actorId: Id): number => pay.get().versions[actorId] ?? 0;
 
-export function payDetails(actor: Actor, version = versionOf(actor.id)): PayDetails {
+const AREAS =
+  `201 202 203 206 208 212 213 214 215 216 224 239 240 248 253 256 267 281 301 303 305 310 312 313 314 316
+317 318 319 321 323 330 334 336 339 347 352 360 385 401 402 404 405 407 408 410 412 414 415 417 419 423 425 434 440 443
+469 470 480 484 501 502 503 504 505 508 512 515 516 517 518 520 541 551 559 561 563 571 573 585 586 602 603 605 608 609
+612 614 615 616 617 619 626 630 646 650 661 678 702 703 704 713 714 717 718 720 727 732 734 757 760 770 773 774 786 801
+802 803 804 805 813 816 818 828 832 847 850 857 858 859 860 862 901 904 907 908 909 910 912 913 914 915 916 917 918 919
+925 949 951 954 970 971 972 973 978`.split(/\s+/);
+
+/** One address belongs to one person: whether somebody else already has this one. */
+function isTaken(way: PayWay, handle: string, actorId: Id): boolean {
+  const key = handleKey(way, handle);
+  const owner = pay.get().handles[key];
+  return !!owner && owner !== actorId;
+}
+/** A number nobody else in this world answers. */
+function freePhone(actorId: Id, r: ReturnType<typeof rng>): string {
+  const used = new Set(
+    [
+      getPlayer()?.phone,
+      ...Object.values(actors.get().byId).map(({ id, handles }) => (id === actorId ? '' : handles.phone))
+    ].map((number) => handleKey('zelle', number ?? ''))
+  );
+  for (;;) {
+    const number = `(${r.pick(AREAS)}) 555-01${String(r.int(0, 99)).padStart(2, '0')}`;
+    if (!used.has(handleKey('zelle', number)) && !isTaken('zelle', number, actorId)) return number;
+  }
+}
+function freeSlug(actor: Actor, version: number): string {
+  for (let next = version; ; next += 100) {
+    const slug = slugOf(actor, next);
+    if (!isTaken('paypal', slug, actor.id)) return slug;
+  }
+}
+
+/** Worlds from before details were kept still say in their requests what was handed out. */
+function lastHandle(way: 'zelle' | 'paypal', actorId: Id): string | undefined {
+  const [ask] = Object.values(pay.get().asks)
+    .filter((one) => one.actorId === actorId && one.way === way)
+    .sort((a, b) => b.at - a.at);
+  const handle = ask?.key.replace(/^\w+:|#\d+$/g, '');
+  return handle?.replace(/^(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3');
+}
+
+export function payDetails(actor: Actor): PayDetails {
+  const version = versionOf(actor.id);
+  const now = detailsNow(actor, version);
+  const kept = pay.get().kept[actor.id];
+  if (kept?.version === version)
+    return {
+      ...now,
+      zelle: kept.zelle ?? now.zelle,
+      payPal: kept.payPal ?? now.payPal,
+      bank: kept.bank ?? now.bank
+    };
+  const [zelle, payPal] = [lastHandle('zelle', actor.id), lastHandle('paypal', actor.id)];
+  return {
+    ...now,
+    zelle: zelle ?? now.zelle,
+    // Keys are in small letters; the name itself may not be.
+    payPal: payPal && payPal !== now.payPal?.toLowerCase() ? payPal : now.payPal
+  };
+}
+
+/** They have told somebody: from now on it is these. */
+export function keepDetails(actor: Actor): void {
+  hold(actor.id, versionOf(actor.id), payDetails(actor));
+}
+function hold(actorId: Id, version: number, { zelle, payPal, bank }: PayDetails): void {
+  pay.set((s) => {
+    s.versions[actorId] = version;
+    s.kept[actorId] = { version, zelle, payPal, bank };
+    // Theirs from now on, also what they have not told anybody yet.
+    if (zelle) s.handles[handleKey('zelle', zelle)] ??= actorId;
+    if (payPal) s.handles[handleKey('paypal', payPal)] ??= actorId;
+  });
+}
+
+/** They want their money somewhere else from now on. */
+export function switchDetails(actor: Actor): void {
+  const version = versionOf(actor.id) + 1;
+  hold(actor.id, version, detailsNow(actor, version));
+}
+
+function detailsNow(actor: Actor, version: number): PayDetails {
   const at = bankingPlace(actor);
   const r = rng(`ways:${actor.id}`);
   const usesPayPal = r.chance(0.85);
   const sells = /design|develop|engineer|freelanc|consult|photo|video|music|produc|writ|artist|market|edit/i;
   const usesStripe = r.chance(sells.test(actor.occupation ?? '') ? 0.7 : 0.15);
   if (actor.kind === 'org') return { name: actor.name, country: at.country, stripe: true };
-  const phone = `(${r.pick(['305', '404', '512', '646', '213', '312'])}) 555-01${String(r.int(0, 99)).padStart(2, '0')}`;
+  const { phone, email } = actor.handles;
+  const own = version % 2 ? undefined : [phone, email].find((it) => it && !isTaken('zelle', it, actor.id));
   return {
     name: legalName(actor),
     country: at.country,
     ...(at.form === 'us' &&
       isEnrolled(actor) && {
-        zelle: version % 2 ? phone : (actor.handles.phone ?? actor.handles.email ?? phone)
+        zelle: own ?? freePhone(actor.id, r)
       }),
-    ...(at.payPal && usesPayPal && { payPal: slugOf(actor, version) }),
+    ...(at.payPal && usesPayPal && { payPal: freeSlug(actor, version) }),
     bank: bankOf(actor, version),
     stripe: at.stripe && usesStripe
   };

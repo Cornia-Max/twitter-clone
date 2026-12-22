@@ -385,6 +385,7 @@ function Bubble({
           <PayCards
             text={m.text}
             authorId={m.from === 'player' ? undefined : id}
+            at={m.at}
             look='linkedin'
             place={{ app: 'linkedin', ref: id }}
             className='my-1.5'

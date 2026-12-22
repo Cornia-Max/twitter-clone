@@ -5,6 +5,7 @@ import { usd } from '@/world/money';
 import { web } from '../../../engine';
 import { refundAbility } from '../../shared/refunds';
 import { startHelp } from '../../shared/support';
+import { cancelAbility, productFacts } from '../products/support';
 import { namecheap, REGISTRAR, SERVICE } from './state';
 import type { Txn } from '@/contracts/money';
 import type { Unsubscribe } from '@/contracts/common';
@@ -26,6 +27,7 @@ function facts(): string {
         (d) =>
           `${d.name}: ${host.domainStage(d)}, registered ${date(d.registeredAt)}, expires ${date(d.expiresAt)}, auto-renew ${d.autoRenew ? 'on' : 'off'} at ${usd(d.renewalCents)} a year, registrar lock ${d.locked === false ? 'off' : 'on'}, nameservers ${d.nameservers.join(' ')}${d.nameserversLiveAt && d.nameserversLiveAt > clock.now() ? ' (still propagating)' : ''}, records ${d.dns.map((r) => `${r.type} ${r.name} ${r.value}${r.liveAt > clock.now() ? ' (propagating)' : ''}`).join('; ') || 'none'}`
       ),
+    ...productFacts(),
     ...namecheap
       .get()
       .orders.slice(0, 5)
@@ -58,7 +60,7 @@ export const startSupportDesk = (): Unsubscribe =>
       org: 'Namecheap',
       service: SERVICE,
       addresses: ['support@namecheap.com', 'renewals@namecheap.com', 'namecheap.com'],
-      role: 'live chat support of the domain registrar Namecheap, open around the clock. Friendly and thorough, checks the DNS records and nameservers in the account first and says exactly which record is wrong. Knows that DNS changes take 30 minutes and new nameservers up to 48 hours. A new registration can be cancelled and refunded within 5 days, a renewal within 5 days; premium domains never.',
+      role: 'live chat support of the domain registrar Namecheap, open around the clock. Friendly and thorough, checks the DNS records and nameservers in the account first and says exactly which record is wrong. Knows that DNS changes take 30 minutes and new nameservers up to 48 hours. A new registration can be cancelled and refunded within 5 days, a renewal within 5 days; premium domains never. Hosting and Private Email can be cancelled with money back within 30 days. A website needs an index file in the folder of its domain and the hosting nameservers or an A record; mail needs the MX records.',
       facts,
       abilities: () => {
         const ability = refundAbility({
@@ -68,7 +70,7 @@ export const startSupportDesk = (): Unsubscribe =>
           rule: 'Possible within 5 days of a registration or renewal. The domain is deleted, or loses the added year. Tell the customer before you do it.',
           after: giveUp
         });
-        return ability ? [ability] : [];
+        return [ability, cancelAbility()].filter((a) => !!a);
       }
     },
     situation: (now) =>

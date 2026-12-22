@@ -5,9 +5,12 @@ import { useAccount } from '@/world/accounts';
 import { useMethodOnFile } from '@/world/methods';
 import { usd } from '@/world/money';
 import { PayWith } from '@/ui/pay-with';
+import { names } from '../../../engine/names';
 import { placeOrder } from '../engine/order';
-import { changeItem, feeFor, namecheap, priceFor, removeFromCart, SERVICE, totals } from '../engine/state';
+import { changeItem, feeOf, namecheap, priceFor, removeFromCart, SERVICE, totals } from '../engine/state';
 import { Button, focus, Notice, PANEL, payLook, Select, Switch } from '../kit';
+import { productsTotal, useProducts } from '../products/cart';
+import { ProductLine, Welcome } from '../products/lines';
 import type { PaySource } from '@/contracts/money';
 import type { CartItem } from '../engine/state';
 import type { Go } from './frame';
@@ -20,20 +23,24 @@ function Line({ item }: { item: CartItem }): React.JSX.Element {
     <li className='border-b border-(--hair) py-5'>
       <div className='flex flex-wrap items-center gap-x-5 gap-y-3'>
         <div className='min-w-0 flex-1 basis-52'>
-          <p className='text-[13px] text-(--muted)'>Domain Registration</p>
+          <p className='text-[13px] text-(--muted)'>
+            {item.market ? `Domain for sale at ${item.market}` : 'Domain Registration'}
+          </p>
           <p className='text-lg font-bold break-all text-(--strong)'>{item.name}</p>
         </div>
-        <Select
-          aria-label={`Years for ${item.name}`}
-          value={item.years}
-          onChange={(event) => changeItem(item.name, { years: Number(event.target.value) })}
-        >
-          {options.map((n) => (
-            <option key={n} value={n}>
-              {n} {n === 1 ? 'year' : 'years'}
-            </option>
-          ))}
-        </Select>
+        {!item.market && (
+          <Select
+            aria-label={`Years for ${item.name}`}
+            value={item.years}
+            onChange={(event) => changeItem(item.name, { years: Number(event.target.value) })}
+          >
+            {options.map((n) => (
+              <option key={n} value={n}>
+                {n} {n === 1 ? 'year' : 'years'}
+              </option>
+            ))}
+          </Select>
+        )}
         <span className='w-20 text-right font-bold text-(--strong) tabular-nums'>{usd(priceFor(item))}</span>
         <button
           type='button'
@@ -61,7 +68,8 @@ function Line({ item }: { item: CartItem }): React.JSX.Element {
           />
           Domain Privacy <b className='text-(--green)'>FREE</b>
         </span>
-        {feeFor(item.name, item.years) > 0 && <span>ICANN fee: {usd(feeFor(item.name, item.years))}</span>}
+        {feeOf(item) > 0 && <span>ICANN fee: {usd(feeOf(item))}</span>}
+        {item.market && <span>The domain is in your account within a day.</span>}
       </div>
     </li>
   );
@@ -69,13 +77,14 @@ function Line({ item }: { item: CartItem }): React.JSX.Element {
 
 function Sum({ children }: { children?: React.ReactNode }): React.JSX.Element {
   const cart = namecheap.use((s) => s.cart);
+  const more = productsTotal(useProducts());
   const { subtotal, fee, total } = totals(cart);
   return (
     <aside className='h-fit rounded bg-(--panel) p-6'>
       <dl className='space-y-2 text-sm'>
         <div className='flex justify-between'>
           <dt>Subtotal</dt>
-          <dd className='tabular-nums'>{usd(subtotal)}</dd>
+          <dd className='tabular-nums'>{usd(subtotal + more)}</dd>
         </div>
         {fee > 0 && (
           <div className='flex justify-between'>
@@ -85,7 +94,7 @@ function Sum({ children }: { children?: React.ReactNode }): React.JSX.Element {
         )}
         <div className='flex justify-between border-t border-(--line) pt-3 text-lg font-bold text-(--strong)'>
           <dt>Total</dt>
-          <dd className='tabular-nums'>{usd(total)}</dd>
+          <dd className='tabular-nums'>{usd(total + more)}</dd>
         </div>
       </dl>
       {children}
@@ -107,7 +116,8 @@ function EmptyCart({ go }: { go: Go }): React.JSX.Element {
 
 export function Cart({ go }: { go: Go }): React.JSX.Element {
   const cart = namecheap.use((s) => s.cart);
-  if (!cart.length) return <EmptyCart go={go} />;
+  const extras = useProducts();
+  if (!cart.length && !extras.length) return <EmptyCart go={go} />;
   return (
     <div className='mx-auto max-w-5xl px-4 py-8'>
       <h1 className='text-3xl font-light text-(--muted)'>Shopping Cart</h1>
@@ -115,6 +125,9 @@ export function Cart({ go }: { go: Go }): React.JSX.Element {
         <ul className='border-t-2 border-(--teal)'>
           {cart.map((item) => (
             <Line key={item.name} item={item} />
+          ))}
+          {extras.map((item) => (
+            <ProductLine key={item.id} item={item} />
           ))}
         </ul>
         <Sum>
@@ -154,13 +167,14 @@ export function Steps({ at }: { at: number }): React.JSX.Element {
 
 export function Checkout({ go }: { go: Go }): React.JSX.Element {
   const cart = namecheap.use((s) => s.cart);
+  const extras = useProducts();
   const account = useAccount(SERVICE);
   const onFile = useMethodOnFile(SERVICE);
   const [source, setSource] = useState<PaySource | null>(onFile);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!cart.length && !busy) return <EmptyCart go={go} />;
-  const { total } = totals(cart);
+  if (!cart.length && !extras.length && !busy) return <EmptyCart go={go} />;
+  const total = totals(cart).total + productsTotal(extras);
   const pay = async (): Promise<void> => {
     if (!source) return;
     setBusy(true);
@@ -182,7 +196,7 @@ export function Checkout({ go }: { go: Go }): React.JSX.Element {
           <p className='mt-1 mb-5 text-sm text-(--muted)'>Signed in as {account?.email}</p>
           <PayWith value={source} onChange={setSource} autoSelect appearance={payLook} />
           <p className='mt-3 flex items-center gap-2 text-[13px] text-(--muted)'>
-            <Lock size={14} /> This method is also used for auto-renewals of these domains.
+            <Lock size={14} /> This method is also used for auto-renewals.
           </p>
           {error && (
             <div className='mt-5'>
@@ -196,8 +210,14 @@ export function Checkout({ go }: { go: Go }): React.JSX.Element {
               <li key={item.name} className='flex justify-between gap-3'>
                 <span className='truncate'>{item.name}</span>
                 <span className='shrink-0'>
-                  {item.years} {item.years === 1 ? 'year' : 'years'}
+                  {item.market ? 'one time' : `${item.years} ${item.years === 1 ? 'year' : 'years'}`}
                 </span>
+              </li>
+            ))}
+            {extras.map((item) => (
+              <li key={item.id} className='flex justify-between gap-3'>
+                <span className='truncate'>{item.title}</span>
+                <span className='shrink-0'>{item.period}</span>
               </li>
             ))}
           </ul>
@@ -221,8 +241,11 @@ export function Checkout({ go }: { go: Go }): React.JSX.Element {
 
 export function Confirmation({ id, go }: { id: string; go: Go }): React.JSX.Element {
   const { order } = namecheap.use((s) => ({ order: s.orders.find((o) => o.id === id) }));
+  const { moves } = names.use((s) => ({ moves: s.moves }));
   if (!order) return <EmptyCart go={go} />;
-  const bought = order.lines.filter(({ failed }) => !failed);
+  const bought = order.lines.filter(
+    ({ failed, name }) => !failed && !name.includes(' ') && !Object.values(moves).some((m) => m.name === name)
+  );
   return (
     <div className='mx-auto max-w-3xl px-4 py-8'>
       <Steps at={2} />
@@ -255,6 +278,7 @@ export function Confirmation({ id, go }: { id: string; go: Go }): React.JSX.Elem
           </tr>
         </tbody>
       </table>
+      <Welcome orderId={order.id} go={go} />
       <div className='mt-8 flex flex-wrap justify-center gap-3'>
         {bought.length > 0 && (
           <Button

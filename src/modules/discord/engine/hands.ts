@@ -3,7 +3,7 @@ import { clock, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { vfs } from '@/kernel/vfs';
 import { getActor } from '@/world/actors';
-import { handOver, jobNow, keysIn, nudge, openRoom, strangeKeys } from '@/world/hands';
+import { airKeys, handOver, jobNow, keysIn, nudge, openRoom, strangeKeys } from '@/world/hands';
 import { noticeWallets } from '@/world/pay';
 import { parseVfsUrl, vfsUrl } from '@/ui/media-url';
 import { planBurst } from './burst';
@@ -16,7 +16,7 @@ import { resolveText } from './resolve-text';
 import { canSee } from './servers';
 import { channelOf, messagesIn, myId, serverOf } from './state';
 import { enqueue } from './talk';
-import type { DeskFile, Room } from '@/contracts/hands';
+import type { DeskFile, Place, Room } from '@/contracts/hands';
 import type { Id, MediaItem, Unsubscribe } from '@/contracts/common';
 import type { Channel, Message, UserId } from './types';
 
@@ -86,6 +86,11 @@ const room: Room = {
     const channel = channelOf(ref);
     const server = serverOf(channel?.serverId);
     const handle = userOf(actorId).username;
+    if (channel?.kind === 'group')
+      return `a private group chat on Discord with the player and ${othersIn(channel)
+        .filter((id) => id !== actorId)
+        .map((id) => userOf(id).name)
+        .join(', ')}, where all of them read along; their name there is ${handle}`;
     if (!channel || !server) return `direct messages on Discord, their name there is ${handle}`;
     return `${channel.kind === 'thread' ? `the thread "${channel.name}"` : `#${channel.name}`} on the Discord server "${server.name}", where everybody in the channel reads along; their name there is ${handle}`;
   },
@@ -147,14 +152,20 @@ const room: Room = {
   typing: ({ actorId, ref, forMs }) => showTyping(ref, actorId, forMs)
 };
 
-/** Who reads along in a channel. In a private conversation that is up to `converse`, which knows whether they read it. */
+/** Who is in a channel, a thread or a group with the player, whether they are around or not. */
+const membersOf = (channel: Channel): UserId[] => {
+  const server = serverOf(channel.serverId);
+  return server ? Object.keys(server.members).filter((id) => id !== myId()) : othersIn(channel);
+};
+/** Who reads along. In a private conversation of two that is up to `converse`, which knows whether they read it. */
 const readersOf = (channel: Channel): UserId[] => {
   const server = serverOf(channel.serverId);
-  return server
-    ? Object.keys(server.members).filter((id) => id !== myId() && getActor(id) && canSee(server, channel, id))
-    : [];
+  return channel.kind === 'dm'
+    ? []
+    : membersOf(channel).filter((id) => getActor(id) && (!server || canSee(server, channel, id)));
 };
 
+const placeOf = (channelId: Id): Place => ({ app: 'discord', ref: channelId });
 const SERVICE_NAMES: Record<string, string> = { huggingface: 'huggingface.co', github: 'github.com' };
 
 function onWords(message: Message): void {
@@ -169,11 +180,15 @@ function onWords(message: Message): void {
           .map((id) => userOf(id).name)
           .join(', ')}`,
     public: !!server && server.kind !== 'company',
-    actorIds: server ? readersOf(channel) : othersIn(channel),
+    actorIds: channel.kind === 'dm' ? othersIn(channel) : readersOf(channel),
     place: { app: 'discord', ref: channel.id }
   });
-  if (keysIn(message.text).some(({ works }) => works))
-    for (const id of readersOf(channel)) handOver(id, message.text);
+  if (keysIn(message.text).some(({ works }) => works)) {
+    for (const id of readersOf(channel)) handOver(id, message.text, true);
+    // More people read there than those one knows by name.
+    if (server && server.kind !== 'company')
+      airKeys(message.text, `a message in #${channel.name} on the Discord server ${server.name}`);
+  }
   const [strange] = strangeKeys(message.text);
   if (strange)
     clyde(
@@ -183,7 +198,7 @@ function onWords(message: Message): void {
   // Whoever is at work for this channel looks up from it. In direct messages `converse` does that.
   if (channel.kind !== 'dm')
     for (const id of workingIn(channel.id)) {
-      const job = jobNow(id);
+      const job = jobNow(id, placeOf(channel.id));
       if (job) nudge(job, clock.now() + 3 * SECOND);
     }
 }
@@ -191,10 +206,10 @@ function onWords(message: Message): void {
 /** People who are doing something for this channel right now. They answer from there. */
 export const workingIn = (channelId: Id): UserId[] => {
   const channel = channelOf(channelId);
-  const server = serverOf(channel?.serverId);
-  return Object.keys(server?.members ?? {}).filter((id) => {
-    const job = jobNow(id);
-    return job?.place?.app === 'discord' && job.place.ref === channelId && job.startedAt <= clock.now();
+  if (!channel) return [];
+  return membersOf(channel).filter((id) => {
+    const job = jobNow(id, placeOf(channelId));
+    return !!job && job.startedAt <= clock.now();
   });
 };
 

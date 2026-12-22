@@ -6,12 +6,22 @@ import { getActor } from '@/world/actors';
 import { agreements, isOpen, payClaim } from '@/world/agreements';
 import { charge, credit, debit, looksLikeRealCard, money, usd } from '@/world/money';
 import { record } from '@/world/journal';
-import { isKnownAccount, isKnownCode, paid, passesAba, passesIban, REAL_NUMBER_WARNING } from '@/world/pay';
+import {
+  isKnownAccount,
+  isKnownCode,
+  paid,
+  passesAba,
+  passesIban,
+  REAL_NUMBER_WARNING,
+  sent,
+  unsent
+} from '@/world/pay';
 import { playerName } from '@/world/player';
 import { accountOf, ending, give, nameOf } from './accounts';
 import { addBankingDays, atHour, isBankingDay, monthsLater, wireLeavesAt } from './calendar';
 import { openDebts, payDebt } from './collections';
 import { payCard } from './credit-card';
+import { askAbout, doubtAbout, noLongerAsked } from './hold';
 import { loanOf, payLoan } from './loans';
 import { chaseMail, longDate, midDate, secureMessage } from './notice';
 import { isEnrolled } from './people';
@@ -85,16 +95,25 @@ export function wireProblem(form: { country: string; routing: string; number: st
 
 /** The money is there: whoever got it finds out now, and not a minute earlier. */
 function tellPayee(p: Payment, at: Ms): void {
-  if (p.actorId && (p.kind === 'zelle' || p.kind === 'wire'))
-    paid({
-      id: `payment:${p.id}`,
-      actorId: p.actorId,
-      cents: p.amountCents,
-      way: p.kind === 'wire' ? 'bank' : 'zelle',
-      note: p.memo,
-      business: accountOf(p.fromId)?.owner === 'business',
-      at
-    });
+  const money = toPerson(p, at);
+  if (money) paid({ ...money, note: p.memo, business: accountOf(p.fromId)?.owner === 'business' });
+}
+const railId = (id: Id): string => `payment:${id}`;
+const toPerson = ({ id, kind, actorId, amountCents, ask }: Payment, at: Ms) =>
+  actorId && (kind === 'zelle' || kind === 'wire')
+    ? {
+        id: railId(id),
+        actorId,
+        cents: amountCents,
+        way: kind === 'wire' ? ('bank' as const) : ('zelle' as const),
+        key: ask,
+        at
+      }
+    : undefined;
+/** The card in the chat that asked for it stops asking. */
+function markSent(p: Payment, at: Ms, leavesAt?: Ms): void {
+  const money = toPerson(p, at);
+  if (money) sent({ ...money, leavesAt });
 }
 
 const change = (id: Id, patch: Partial<Payment>): void =>
@@ -157,16 +176,41 @@ export function submitPayment(input: PaymentInput): Payment | string {
     sendAt,
     status: 'scheduled'
   };
+  const held = doubtAbout(payment);
+  if (held) payment.held = { at: now, why: held };
   bank.set((s) => void s.payments.unshift(payment));
-  if (sendAt <= now) execute(payment.id, now);
-  else schedule('bank.pay', { paymentId: payment.id }, { at: sendAt, key: `pay:${payment.id}` });
+  if (held) askAbout(payment);
+  else if (sendAt <= now) execute(payment.id, now);
+  else {
+    schedule('bank.pay', { paymentId: payment.id }, { at: sendAt, key: `pay:${payment.id}` });
+    markSent(payment, now, sendAt);
+  }
   return paymentOf(payment.id)!;
 }
 
 export function cancelPayment(id: Id): boolean {
   if (paymentOf(id)?.status !== 'scheduled') return false;
   cancelTask(`pay:${id}`);
-  change(id, { status: 'canceled' });
+  if (paymentOf(id)?.held) noLongerAsked(id);
+  change(id, { status: 'canceled', held: undefined });
+  unsent(railId(id));
+  return true;
+}
+
+/** The account holder has said that it is theirs: it takes the way it would have taken. */
+export function releasePayment(id: Id): boolean {
+  const payment = paymentOf(id);
+  if (payment?.status !== 'scheduled' || !payment.held) return false;
+  noLongerAsked(id);
+  const now = clock.now();
+  const sendAt =
+    payment.kind === 'wire' ? wireLeavesAt(Math.max(now, payment.sendAt)) : Math.max(now, payment.sendAt);
+  change(id, { held: undefined, sendAt });
+  if (sendAt <= now) execute(id, now);
+  else {
+    schedule('bank.pay', { paymentId: id }, { at: sendAt, key: `pay:${id}` });
+    markSent(payment, now, sendAt);
+  }
   return true;
 }
 
@@ -254,7 +298,7 @@ function execute(id: Id, at: Ms): void {
   if (!p) return;
   const done = book(p, at);
   if (p.repeat) {
-    const { txnId: _txn, problem: _problem, ...again } = p;
+    const { txnId: _txn, problem: _problem, ask: _ask, ...again } = p;
     const next: Payment = {
       ...again,
       id: newId('pay'),
@@ -267,6 +311,7 @@ function execute(id: Id, at: Ms): void {
   }
   if (!done.ok) {
     change(id, { status: 'failed', problem: done.message, sendAt: at });
+    unsent(railId(id));
     if (p.createdAt < at - MINUTE)
       secureMessage({
         subject: 'A scheduled payment was not made',
@@ -290,6 +335,7 @@ function execute(id: Id, at: Ms): void {
               : addBankingDays(at, 0, 12)
           : addBankingDays(at, p.kind === 'external' ? 2 : 1, 9);
   change(id, { status: 'sent', txnId: done.txnId, sendAt: at, arrivesAt });
+  markSent(p, at);
   if (arrivesAt <= at) change(id, { status: 'delivered' });
   else schedule('bank.deliver', { paymentId: id }, { at: arrivesAt, key: `deliver:${id}` });
   if (p.kind === 'wire') {
@@ -300,7 +346,7 @@ function execute(id: Id, at: Ms): void {
     });
     record({
       text: `${playerName()} wired ${usd(p.amountCents)} to ${p.payee}${p.memo ? ` for "${p.memo}"` : ''}.`,
-      who: p.actorId ? [p.actorId] : [],
+      // Whoever gets it learns of it when it is there, not from the bank of the player.
       weight: 0.3,
       at
     });
@@ -325,6 +371,7 @@ onTask('bank.deliver', ({ paymentId }, task) => {
       ref: `payment:${p.id}`,
       at: task.at
     });
+    unsent(railId(paymentId));
     return change(paymentId, {
       status: 'returned',
       problem: `${p.payee} did not enroll within 14 days. The money is back in your account.`
@@ -360,7 +407,9 @@ export const underway = (): Transit[] => [
     accountId: payload.accountId,
     cents: payload.amountCents,
     arrivesAt: at,
-    from: 'PayPal'
+    from:
+      payload.from ??
+      (money.get().accounts[payload.accountId]?.institution === 'paypal' ? 'your bank' : 'PayPal')
   }))
 ];
 

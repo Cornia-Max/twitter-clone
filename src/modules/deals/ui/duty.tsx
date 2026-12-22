@@ -95,7 +95,7 @@ export function Duty({ agreement, duty }: { agreement: Agreement; duty: Obligati
         </p>
         <p className='mt-1 text-[13px] leading-5 text-[#130032b3]'>
           {when && <span className={cn(when.late && 'font-medium text-[#c70547]')}>{when.text}</span>}
-          {waitsFor > 0 && `Starts when "${obligations[waitsFor - 1]?.text}" is done`}
+          {waitsFor > 0 && `Starts when this is done: ${obligations[waitsFor - 1]?.text}`}
           {!when && !waitsFor && duty.status === 'open' && `Due ${scheduleText(duty, () => 0)}`}
           {duty.status === 'met' && `Done${duty.metAt ? ` ${longDate(duty.metAt)}` : ''}`}
           {duty.status === 'waived' && 'Waived'}

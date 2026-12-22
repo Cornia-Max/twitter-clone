@@ -5,11 +5,14 @@ import { openUrl, os, toast } from '@/os/api';
 import { SiteSurface } from '@/os/surface';
 import { useSize } from '@/ui/gestures';
 import { LivePage } from '@/ui/live-page';
-import { internalPage, searchUrl } from '../../engine/address';
+import { internalPage, NEW_TAB, searchUrl } from '../../engine/address';
 import { arrived, currentEntry, move, tabTitle } from '../../engine/browser';
 import { RealPressArticle } from '../press/real-article';
 import { open, save, saveInstead } from './actions';
 import { BlockedPage, ErrorPage, ParkedPage } from './error-page';
+
+import { PrivacyPage } from './privacy-page';
+import { FrontBanner } from './front-banner';
 import { findIn } from './find-in-page';
 import { InternalPages } from './internal-pages';
 import { offerCommands, patchPage, reload, usePage } from './page-state';
@@ -165,14 +168,16 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
     };
     if (found.kind === 'site')
       return (
-        <SiteSurface
-          key={turn}
-          site={found.site}
-          host={host}
-          path={pathname + search + hash}
-          navigate={navigate}
-          back={() => void (move(id, -1) || navigate('/', { replace: true }))}
-        />
+        <FrontBanner url={url} onNavigate={(to) => open(id, to)}>
+          <SiteSurface
+            key={turn}
+            site={found.site}
+            host={host}
+            path={pathname + search + hash}
+            navigate={navigate}
+            back={() => void (move(id, -1) || navigate('/', { replace: true }))}
+          />
+        </FrontBanner>
       );
     if (found.kind === 'customer') {
       const area = tryService('customerArea');
@@ -205,6 +210,15 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
     return null;
   }, [found, id, url, turn, title]);
 
+  if (kind === 'offline' && found.reason.startsWith('NET::ERR_CERT'))
+    return (
+      <PrivacyPage
+        code={found.reason}
+        host={found.host}
+        onReload={() => reload(id)}
+        onBack={() => void (move(id, -1) || open(id, NEW_TAB, { replace: true }))}
+      />
+    );
   if (kind === 'offline')
     return <ErrorPage code={found.reason} host={found.host} onReload={() => reload(id)} />;
   if (kind === 'nxdomain')

@@ -5,9 +5,9 @@ import { offerTools, openDoor } from '@/world/hands';
 import { getHub } from '../data/client';
 import { apiOf } from '../data/api';
 import { personOf, proposeChange } from './community';
-import { accountNamed, myOrgs } from './me';
+import { accountNamed, colleagues, myOrgs } from './me';
 import { receiveLike, settled } from './repos';
-import { findRepo, keyOf, threads } from './state';
+import { findRepo, hub, keyOf, threads } from './state';
 import { addEvent, openThread, setStatus } from './threads';
 import { canWrite, findToken } from './tokens';
 import type { Actor } from '@/contracts/actors';
@@ -45,7 +45,7 @@ function keysIn(text: string): Key[] {
       secret,
       shown,
       works: true,
-      what: `${name}${orgs.length ? `, who also owns the organisations ${orgs.join(', ')}` : ''}: ${canWrite(token) ? 'may read and change every repo there' : 'may read private repos there, not change anything'}`
+      what: `${name}${orgs.length ? `, who is also in the organisations ${orgs.join(', ')}` : ''}: ${canWrite(token) ? 'may read and change every repo there' : 'may read private repos there, not change anything'}`
     };
   });
 }
@@ -55,12 +55,28 @@ const openTheDoor = (): Unsubscribe =>
     service: 'huggingface',
     keysIn,
     // Nobody can tell from a token what it may do. They find out when they use it, like everybody.
-    rights: (_actor, keys) =>
-      keys.map(
-        ({ shown }) =>
-          `${shown}, an access token for Hugging Face. Whose it is shows "hf auth whoami", whether it may write shows only when they try`
-      ),
-    env: ([key]): Record<string, string> => (key ? { HF_TOKEN: key.secret } : {})
+    rights: (actor, keys) => [
+      ...Object.values(hub.get().orgs)
+        .filter(({ invites }) => invites?.some(({ actorId }) => actorId === actor.id))
+        .map(
+          ({ name }) =>
+            `the player has invited them into the organisation ${name}. They answer that themselves with the button in the mail from Hugging Face, and are then signed in here with an account and a token of their own, which nobody else can give them`
+        ),
+      ...keys.map(({ shown, secret }) => {
+        const own = colleagues.get().byName[findToken(secret)?.owner.toLowerCase() ?? ''];
+        if (own?.actorId !== actor.id)
+          return `${shown}, an access token for Hugging Face. Whose it is shows "hf auth whoami", whether it may write shows only when they try`;
+        const orgs = Object.values(hub.get().orgs).flatMap(
+          ({ name, members }) =>
+            members?.flatMap((member) =>
+              member.actorId === actor.id ? `${name} of the player, role ${member.role}` : []
+            ) ?? []
+        );
+        return `${shown}, their own access token for Hugging Face, as ${own.username}${orgs.length ? `, a member of ${orgs.join(' and of ')}` : ''}`;
+      })
+    ],
+    env: ([key]): Record<string, string> => (key ? { HF_TOKEN: key.secret } : {}),
+    git: ([key]): Record<string, string> => (key ? { 'huggingface.co': key.secret } : {})
   });
 
 /* -------------------------------------------------- in their own name ---------------------------------------------- */
@@ -166,7 +182,9 @@ const comment: Tool<Spot & { number: number; text: string; close: boolean }> = {
     const story = `#${thread.num} ${thread.title} (${thread.pull ? 'pull request' : 'discussion'}, ${thread.status})\n${thread.events
       .filter(({ kind, hidden }) => kind === 'comment' && !hidden)
       .map(({ author, text: said }) => `${author.name}: ${said}`)
-      .join('\n')}`;
+      .join(
+        '\n'
+      )}${thread.patch ? `\nIt changes ${thread.patch.map(({ path }) => path).join(', ')}. To get it: hf download ${found.id}${spot.type === 'model' ? '' : ` --repo-type ${spot.type}`} --revision refs/pr/${number}` : ''}`;
     if (!text.trim() && !close) return { text: story, minutes: 1 };
     if (thread.locked) return refuse('403 This discussion is locked.');
     const author = accountOf(actor);

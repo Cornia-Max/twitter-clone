@@ -1,7 +1,9 @@
 import { lazy } from 'react';
 import { MINUTE, SECOND } from '@/kernel/clock';
 import { refreshDomains, startWeb } from './engine/start';
+import { tickHosting } from './engine/hosted/watch';
 import { settleTraffic } from './engine/visitors';
+import { startV0 } from './engine/v0';
 import { startCloudflare } from './ui/cloudflare/engine';
 import { settleZones } from './ui/cloudflare/engine/zones';
 import { startSupportDesk as startNamecheap } from './ui/namecheap/engine/support';
@@ -12,9 +14,14 @@ import { startVercel, tickVercel } from './ui/vercel/engine';
 import type { ModuleDef } from '@/contracts/module';
 
 const Cloudflare = lazy(() => import('./ui/cloudflare'));
+const Cpanel = lazy(() => import('./ui/namecheap/products/cpanel'));
+const Webmail = lazy(() => import('./ui/namecheap/products/webmail'));
 const Namecheap = lazy(() => import('./ui/namecheap'));
 const OpenRouter = lazy(() => import('./ui/openrouter'));
 const Vercel = lazy(() => import('./ui/vercel'));
+const V0 = lazy(() => import('./ui/v0'));
+const Turso = lazy(() => import('./ui/v0/services').then((m) => ({ default: m.Turso })));
+const Resend = lazy(() => import('./ui/v0/services').then((m) => ({ default: m.Resend })));
 
 /** Domains, DNS, hosting, the simulated network, and Vercel/Namecheap/Cloudflare/OpenRouter. */
 const definition: ModuleDef = {
@@ -37,9 +44,30 @@ const definition: ModuleDef = {
         description:
           'The Vercel dashboard on your phone: import a repository, upload a folder or start from a template, follow the build, connect a domain, and see logs and analytics of your live site.'
       }
+    },
+    {
+      id: 'v0',
+      name: 'v0',
+      brand: 'v0',
+      component: V0,
+      home: '/',
+      store: {
+        developer: 'Vercel',
+        category: 'Developer tools',
+        rating: 0,
+        reviews: 'No reviews yet',
+        downloads: '0+',
+        sizeMb: 11,
+        summary: 'Say what you need and get a working site',
+        description:
+          'v0 writes real websites and apps from a sentence or a picture: pages, sign-up, a database, payments. It connects the accounts your project needs by itself if you want, shows the result while it works, and publishes it to an address of your own.'
+      }
     }
   ],
   sites: [
+    { hosts: ['v0.app', 'v0.dev'], title: 'v0 by Vercel', brand: 'v0', component: V0, appId: 'v0' },
+    { hosts: ['app.turso.tech', 'turso.tech'], title: 'Turso', brand: 'turso', component: Turso },
+    { hosts: ['resend.com'], title: 'Resend', brand: 'resend', component: Resend },
     { hosts: ['vercel.com'], title: 'Vercel', brand: 'vercel', component: Vercel, appId: 'vercel' },
     {
       hosts: ['namecheap.com', 'ap.www.namecheap.com'],
@@ -47,6 +75,8 @@ const definition: ModuleDef = {
       brand: 'namecheap',
       component: Namecheap
     },
+    { hosts: ['privateemail.com', 'www.privateemail.com'], title: 'Private Email', component: Webmail },
+    { hosts: ['*.web-hosting.com'], title: 'cPanel', brand: 'cpanel', component: Cpanel },
     {
       hosts: ['dash.cloudflare.com', 'cloudflare.com'],
       title: 'Cloudflare',
@@ -59,6 +89,7 @@ const definition: ModuleDef = {
     ...startWeb(),
     ...startSupport(),
     ...startVercel(),
+    ...startV0(),
     startTransfers(),
     startNamecheap(),
     ...startCloudflare(),
@@ -70,6 +101,7 @@ const definition: ModuleDef = {
       run(now) {
         refreshDomains();
         settleZones(now);
+        tickHosting();
       }
     },
     {

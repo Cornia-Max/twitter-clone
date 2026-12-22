@@ -3,7 +3,7 @@ import { clock, DAY, HOUR } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { inHomeTime, worldBrief } from '@/world/brief';
-import { jobNow } from '@/world/hands';
+import { didLately, jobNow } from '@/world/hands';
 import { recall } from '@/world/journal';
 import { shown } from '@/world/pictures';
 import { usd } from '@/world/money';
@@ -46,7 +46,7 @@ export function personLine(ws: Workspace, id: UserId, now: Ms): string {
   const actor = getActor(id);
   const zone = zoneOf(ws, id);
   const busy = jobNow(id);
-  const did = '';
+  const did = didLately(id);
   return oneLine(
     [
       `${user.handle}: ${tryService('hq')?.insider(id) || `${user.name}, ${user.title ?? ''}`}`,

@@ -10,6 +10,7 @@ import { openAccount } from '@/world/money';
 import { partners as talks, talkWith } from '@/world/partners';
 import { persona } from '@/world/personas';
 import { powersOf } from '@/world/powers';
+import { settings } from '@/world/settings';
 import { partners } from './partners';
 import { startDeals } from './start';
 import { deals } from './state';
@@ -154,6 +155,7 @@ describe('partners', () => {
       worth: 'Two dollars a jar.',
       thinking: 'The jam is good.',
       says: 'Roy ate half the jar. Two dollars each and we do it.',
+      delivered: [],
       settles: null
     });
     await ask('Shall we be partners? I left a jar of my jam at the counter.');
@@ -176,7 +178,12 @@ describe('partners', () => {
 
   it('comes back when they said they would, even if they forgot to say who looks at it', async () => {
     mind['converse.email'] = () => reply(['Roy is still checking the price of flour. I will let you know.']);
-    mind['partners.inside'] = () => ({ ...VIEW, says: 'Flour went up. Two fifty a loaf.', settles: null });
+    mind['partners.inside'] = () => ({
+      ...VIEW,
+      says: 'Flour went up. Two fifty a loaf.',
+      delivered: [],
+      settles: null
+    });
     await ask('Shall we be partners? Twenty loaves a day.');
     clock.advance(DAY);
     await settle();
@@ -185,6 +192,79 @@ describe('partners', () => {
     clock.advance(9 * DAY);
     await settle();
     expect(callsOf('partners.inside')).toHaveLength(1);
+  });
+
+  it('answers once at instant speed, and no answer puts the player off', async () => {
+    settings.set((d) => Object.assign(d, { hurry: true, replyAfter: 0 }));
+    mind['converse.email'] = () => reply(['Two fifty a loaf, from Monday. Yes?']);
+    await ask('Shall we be partners? Twenty loaves a day.');
+    await settle();
+    expect(powersOf(getActor(baker.id)!, 'talk').map(({ id }) => id)).not.toContain('look_into_it');
+    expect(callsOf('converse.email')[0].prompt).toContain('say what came of it');
+    expect(callsOf('partners.inside')).toHaveLength(0);
+
+    mind['converse.email'] = () => reply(['Roy will check the oven and we let you know.']);
+    const says = ['We will come back to you soon.', 'The oven bakes forty. Two fifty, from Monday.'];
+    mind['partners.inside'] = () => ({ ...VIEW, says: says.shift(), delivered: [], settles: null });
+    await ask('Can you make forty?', clock.now() + 1);
+    clock.advance(DAY);
+    await settle();
+    await settle();
+    expect(callsOf('partners.inside')).toHaveLength(2);
+    expect(partners.rows()[0].last?.text).toContain('bakes forty');
+    // Nothing new was sent: nobody looks again and nobody writes again.
+    clock.advance(9 * DAY);
+    await settle();
+    expect(callsOf('partners.inside')).toHaveLength(2);
+    settings.reset();
+  });
+
+  it('asks for a decision after a few messages', async () => {
+    mind['converse.email'] = () => reply(['And how big is your van?']);
+    const transcript = ['Shall we be partners?', 'Two loaves.', 'A big van.'].map((text, i) => ({
+      from: 'player' as const,
+      text,
+      at: clock.now() + i
+    }));
+    for (const n of [1, 2, 3])
+      await converse({ actorId: baker.id, channel: 'email', transcript: transcript.slice(0, n) });
+    await converse({
+      actorId: baker.id,
+      channel: 'email',
+      transcript: [...transcript, { from: 'player', text: 'Well?', at: clock.now() + 9 }]
+    });
+    expect(callsOf('converse.email')[0].prompt).not.toContain('nothing is decided');
+    expect(callsOf('converse.email')[3].prompt).toContain('This answer decides it');
+  });
+
+  it('does not let them announce a contract without sending one', async () => {
+    const answers = [
+      'Agreed. The corrected contract is being sent to you now.',
+      'One thing is missing: which days do you deliver?'
+    ];
+    mind['converse.email'] = () => reply([answers.shift()!]);
+    const { messages } = await ask('Shall we be partners? Please send me the contract.');
+    expect(callsOf('converse.email')[1].prompt).toContain('sending none');
+    expect(messages).toEqual(['One thing is missing: which days do you deliver?']);
+  });
+
+  it('does not let them say that a contract was sent when none was', async () => {
+    const answers = ['The agreement was sent through DocuSign on Monday. Please look there.', 'Here it is.'];
+    mind['converse.email'] = () => reply([answers.shift()!]);
+    const { messages } = await ask('Let us be partners. Where is the contract?');
+    expect(callsOf('converse.email')[1].prompt).toContain('none lies with the player');
+    expect(messages).toEqual(['Here it is.']);
+  });
+
+  it('does not let them ask for the money before there is a contract', async () => {
+    const answers = [
+      'We agree. The contract follows once the money has cleared.',
+      'We agree, and here it is.'
+    ];
+    mind['converse.email'] = () => reply([answers.shift()!]);
+    const { messages } = await ask('Let us be partners. I pay on signing.');
+    expect(callsOf('converse.email')[1].prompt).toContain('before there is a contract');
+    expect(messages).toEqual(['We agree, and here it is.']);
   });
 
   it('takes a deposit from the account and settles what waited for it', async () => {
@@ -201,6 +281,7 @@ describe('partners', () => {
     mind['partners.inside'] = () => ({
       ...VIEW,
       says: 'It is in. See you at nine.',
+      delivered: [],
       settles: 'Pat bakes twenty loaves every weekday, Alex pays cash at nine.'
     });
     mind['deals.handshake'] = () => ({ agreed: false, title: '', text: '', obligations: [] });
@@ -253,6 +334,10 @@ describe('partners', () => {
     const [agreement] = Object.values(agreements.get().items);
     expect(agreement).toMatchObject({ handshake: true, status: 'signed', kind: 'partnership' });
     expect(agreement.penaltyCents).toBeUndefined();
+    await ask('And how is it going?', clock.now() + 1);
+    expect(callsOf('converse.email').at(-1)?.prompt).toMatch(
+      /on record[\s\S]*Bring the first lunch orders, open/
+    );
     expect(agreement.obligations).toHaveLength(2);
     expect(mail.get().items.some(({ from }) => /docusign/i.test(from.email))).toBe(false);
     expect(deals.get().envelopes).toEqual({});

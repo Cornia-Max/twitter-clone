@@ -10,7 +10,7 @@ import { findOrg, orgOf } from './orgs';
 import type {} from '@/contracts/events';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms } from '@/contracts/common';
-import type { InventedSite, PageEdit, SiteChange, SitePage } from '@/contracts/sites';
+import type { InventedSite, PageEdit, SiteChange, SiteFront, SitePage } from '@/contracts/sites';
 
 declare module '@/kernel/bus' {
   interface WorldEvents {
@@ -27,7 +27,9 @@ export const sites = createSlice(
     changes: [] as SiteChange[],
     pages: {} as Record<string, SitePage>,
     /** Where a site really lives when its address forwards to another host: { 'spacexsi.com': 'x.ai' }. */
-    moved: {} as Record<string, string>
+    moved: {} as Record<string, string>,
+    /** Front pages that stand in for real ones which cannot be shown. Only kept while something is changed on them. */
+    fronts: {} as Record<string, SiteFront>
   }),
   {
     compact: (s) => {
@@ -36,6 +38,9 @@ export const sites = createSlice(
       return {
         ...s,
         changes: s.changes.filter((change) => running.includes(change) || ended.includes(change)),
+        fronts: Object.fromEntries(
+          Object.entries(s.fronts).filter(([host]) => running.some((change) => change.host === host))
+        ),
         pages: Object.fromEntries(
           Object.entries(s.pages)
             .sort(([, a], [, b]) => b.publishedAt - a.publishedAt)
@@ -114,7 +119,26 @@ export function ownerOf(host: string): Actor | undefined {
     const site = actor.website && ownHost(actor.website);
     return !!site && (wanted === site || wanted.endsWith(`.${site}`));
   };
-  return all.find((actor) => isInstitution(actor) && owns(actor)) ?? all.find((a) => !a.real && owns(a));
+  const writesFrom = (actor: Actor): boolean => {
+    const site = siteOf(actor.id);
+    return !!site && (wanted === site || wanted.endsWith(`.${site}`));
+  };
+  return (
+    all.find((actor) => isInstitution(actor) && owns(actor)) ??
+    all.find((a) => !a.real && owns(a)) ??
+    all.find((a) => (isOwnStage(a, wanted) || (isInstitution(a) && a.real)) && writesFrom(a))
+  );
+}
+
+/** A star's own site carries their name and is run like a business. What else a profile links to is somebody else's. */
+export function isOwnStage({ kind, simulatable, name }: Actor, host: string): boolean {
+  if (kind !== 'public_figure' || !simulatable) return false;
+  const called = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const [base] = placeOf(host)
+    .host.replace(/[^a-z0-9.]/g, '')
+    .split('.')
+    .slice(-2);
+  return called.length > 3 && base.length > 3 && (base.includes(called) || called.includes(base));
 }
 
 const isInstitution = ({ kind }: Actor): boolean => kind === 'org' || kind === 'service';
@@ -136,7 +160,8 @@ export function mayChange(byId: Id, host: string, path = '/'): true | string {
   if (owner?.real && PRESS_WORDS.test(`${owner.bio ?? ''} ${owner.headline ?? ''}`))
     return 'a newspaper stays as it is';
   const by = getActor(byId);
-  if (by?.real && !isInstitution(by)) return 'the page of a private person stays as it is';
+  if (by?.real && !isInstitution(by) && !isOwnStage(by, place.host))
+    return 'the page of a private person stays as it is';
   const own =
     byId === `org:${place.host}` || (!!org && byId === `org:${org.domain}`) || (!!owner && owner.id === byId);
   const byPlayer = byId === 'player' || byId in companies.get().items;
@@ -196,6 +221,11 @@ export function publishPage(input: Omit<SitePage, 'publishedAt'> & { publishedAt
   bus.emit('site.changed', { host, page });
   return page;
 }
+
+/** What stands in for the front page of a real site that cannot be shown. */
+export const frontOf = (host: string): SiteFront | undefined => sites.get().fronts[placeOf(host).host];
+export const keepFront = (host: string, front: SiteFront): void =>
+  sites.set((s) => void (s.fronts[placeOf(host).host] = front));
 
 export const pageAt = (url: string): SitePage | undefined => sites.get().pages[keyOf(url)];
 /** Pages an organisation added, its news and documentation hosts included. Newest first. */

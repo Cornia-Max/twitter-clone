@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, Mail } from 'lucide-react';
 import { openUrl } from '@/os/api';
+import { currentAccount } from '@/world/accounts';
 import { playerEmail } from '@/world/comms';
 import { BrandLogo } from '@/ui/brand-logo';
 import { hasAccount, isEmail, useSignIn } from '../shared/sign-in';
@@ -9,6 +10,7 @@ import { Button, Input, ring, TextLink } from './kit/controls';
 import { Triangle } from './kit/marks';
 import { Note } from './kit/surface';
 import { useTheme } from './kit/theme';
+import { githubAsk } from './nav';
 import type { ReactNode } from 'react';
 
 export function AuthFrame({
@@ -51,11 +53,22 @@ export function AuthFrame({
 export function Login({
   mode,
   onDone,
-  go
+  go,
+  inApp,
+  next = '/',
+  arrived,
+  client = 'vercel'
 }: {
   mode: 'login' | 'signup';
   onDone: () => void;
   go: (to: string) => void;
+  inApp?: boolean;
+  /** Where the player wanted to go. */
+  next?: string;
+  /** Just back from GitHub. */
+  arrived?: boolean;
+  /** v0 is entered with the same account. */
+  client?: 'vercel' | 'v0';
 }): React.JSX.Element {
   const [step, setStep] = useState<'choose' | 'name' | 'code'>('choose');
   const [email, setEmail] = useState(() => playerEmail()?.email ?? '');
@@ -63,6 +76,20 @@ export function Login({
   const [code, setCode] = useState('');
   const auth = useSignIn({ service: SERVICE, label: 'Vercel', onDone });
   const fresh = !hasAccount(SERVICE, email);
+  const onGitHub = (): boolean => {
+    const account = currentAccount('github');
+    return !!account?.email && account.data?.verified !== false;
+  };
+  const viaGitHub = (): void => {
+    if (onGitHub()) return void auth.github();
+    const back = `/login?${new URLSearchParams({ ...(next !== '/' && { next }), with: 'github' }).toString()}`;
+    openUrl(githubAsk(client, back, !!inApp), { preferApp: inApp, newTab: inApp });
+  };
+  useEffect(() => {
+    if (arrived && onGitHub()) void auth.github();
+    // Once, on the way back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const send = (): void => {
     if (!isEmail(email)) return auth.setError('Please enter a valid email address.');
@@ -139,7 +166,7 @@ export function Login({
       }
     >
       <h1 className='mb-6 text-center text-[32px] leading-10 font-semibold tracking-[-0.04em]'>
-        {mode === 'login' ? 'Log in to Vercel' : 'Create your Vercel account'}
+        {mode === 'login' ? `Log in to ${client === 'v0' ? 'v0' : 'Vercel'}` : 'Create your Vercel account'}
       </h1>
       <form
         className='grid gap-4'
@@ -191,7 +218,7 @@ export function Login({
           look='secondary'
           size='large'
           icon={<BrandLogo brand='github' size={20} mono />}
-          onClick={() => void auth.github()}
+          onClick={viaGitHub}
         >
           Continue with GitHub
         </Button>

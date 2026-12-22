@@ -12,10 +12,34 @@ const missing = (path: string): string => `${path}: No such file or directory`;
 /** Whether something ran and how it ended is what they will be asked about later. */
 const TRIED =
   /(?:^|&&|;|\|)\s*(?:\w+=\S+\s+)*(?:python3?\s+(?!-c|-m\s+(?:pip|venv))\S+|pytest|node\s+\S+|npm\s+(?:run|test|start)|bash\s+\S+|\.\/\S+|make\b|cargo\s+\w+)/;
-const tried = (command: string, output: string, code: number): string | undefined => {
-  if (!TRIED.test(command)) return undefined;
-  const last = output.split('\n').findLast((line) => line.trim()) ?? '';
-  return `ran "${command.split('\n')[0].slice(0, 110)}" on their own computer: ${code ? `failed (exit code ${code})` : 'it ran'}${last && `, last line of output: ${last.trim().slice(0, 140)}`}`;
+/** `python3 x.py; echo exit=$?` ends well whatever became of x.py. */
+const EXIT = /^\W*(?:exit|status|rc|code|exit code)\W{0,3}(\d+)\W*$/i;
+const CRASH = /^(?:[\w.]*(?:Error|Exception|Interrupt)\b|.*(?:Segmentation fault|core dumped))/;
+export const tried = (command: string, output: string, code: number): string | undefined => {
+  const from = TRIED.exec(command);
+  if (!from) return undefined;
+  const [what] = command
+    .slice(from.index)
+    .replace(/^\s*(?:&&|;|\|)?\s*/, '')
+    .split(/\s*(?:&&|;|\n|\|\||2?>)/);
+  const lines = output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const ended = lines.flatMap((line) => EXIT.exec(line)?.[1] ?? []).find((n) => n !== '0');
+  // What came last may belong to something else in the same line.
+  const alone = !/(?:&&|;|\n)\s*(?!echo\b)\S/.test(command.slice(from.index).replace(/^\W+/, ''));
+  const crash =
+    code || ended || /^\s*Traceback \(most|core dumped/m.test(output)
+      ? lines.findLast((line) => CRASH.test(line))
+      : undefined;
+  const last = crash ?? (alone ? lines.findLast((line) => !EXIT.test(line)) : undefined) ?? '';
+  const how = code
+    ? `failed (exit code ${code})`
+    : ended || crash
+      ? `ended with an error${ended ? ` (exit code ${ended})` : ''}`
+      : 'it ran';
+  return `ran "${what.slice(0, 110)}" on their own computer: ${how}${last && `, ${crash ? '' : 'last line of output: '}${last.slice(0, 140)}`}`;
 };
 
 const run: Tool<{ command: string }> = {

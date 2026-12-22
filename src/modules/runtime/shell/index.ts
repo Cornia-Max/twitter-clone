@@ -20,7 +20,9 @@ class LineShell implements ShellSession {
 
   constructor(private readonly options: Parameters<RuntimeService['openShell']>[0]) {
     this.machine = getHost(options);
-    this.shell = new Shell(this.machine, { cwd: this.machine.home });
+    const { user } = options;
+    const other = user !== this.machine.user && this.machine.accounts.user(user);
+    this.shell = new Shell(this.machine, { cwd: this.machine.home, ...(other ? { user } : {}) });
   }
   get user(): string {
     return this.machine.user;

@@ -209,7 +209,7 @@ export function Composer({
   const sendWallet = async (): Promise<void> => {
     setTray(false);
     const url = await openShareWallet({ audience: 'Only the people in this chat will see it' });
-    if (url) insert(url);
+    if (url) insert(value && !/\s$/.test(value) ? ` ${url}` : url);
   };
 
   return (

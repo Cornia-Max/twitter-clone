@@ -1,4 +1,5 @@
 import type { Cents, Id, Ms } from './common';
+import type { PaySource } from './money';
 
 export type Side = 'plaintiff' | 'defendant';
 
@@ -102,6 +103,8 @@ export interface Judgment {
   stayedUntil?: Ms;
   /** How often a levy was tried. */
   levies: number;
+  /** What a criminal court decided, as it is said in one line. */
+  sentence?: string;
 }
 
 /** A dispute before a court or an authority. Broken contracts have their own `Claim` (agreements.ts) until they are sued. */
@@ -123,6 +126,10 @@ export interface LegalCase {
   plaintiff: CaseParty;
   defendant: CaseParty;
   playerIs: Side;
+  /** Who can say in court what they saw. */
+  witnessIds?: Id[];
+  /** What the accused is out on until the hearing. */
+  bail?: string;
   /** The player's company when it is the party. */
   companyId?: Id;
   /** Legal ground in plain words: 'copyright infringement', 'unpaid wages'. */
@@ -168,7 +175,30 @@ export type NewCase = Pick<LegalCase, 'cause' | 'facts' | 'demandCents' | 'playe
   /** Asks the court to stop something within days. */
   urgent?: boolean;
   at?: Ms;
+  /** Criminal charges: the day in court, what the accused is out on, who saw it, and the papers of the police. */
+  hearingAt?: Ms;
+  bail?: string;
+  witnessIds?: Id[];
+  papers?: { title: string; text: string }[];
 };
+
+/** Somebody who defends people accused of a crime. */
+export interface Defender {
+  id: Id;
+  name: string;
+  firm: string;
+  title: string;
+  /** What people know about them, in one or two sentences. */
+  known: string;
+  hourlyCents: Cents;
+  /** Paid before they do anything. */
+  retainerCents: Cents;
+  years: number;
+  /** Of ten cases like this one, how many ended better than they looked. */
+  good: number;
+  /** Until they are at the station. */
+  comesIn: Ms;
+}
 
 /** Something that really happened and that somebody could go to court or to an authority about. */
 export interface Grievance {
@@ -192,4 +222,13 @@ export interface LawService {
    * itself. `authority` is a name or domain; without it the one in charge is chosen by `about`.
    */
   complain(input: { byId?: Id; about: string; authority?: string }): void;
+  /** Who can be called to a police station where the player is: from free to very expensive. */
+  defenders?(): Defender[];
+  /** Hires one of them. Without a case yet they stand by the player until there is one. */
+  retain?(
+    lawyerId: Id,
+    input: { source: PaySource | null; about: string; caseId?: Id }
+  ): { ok: true } | { ok: false; message: string };
+  /** Who defends the player at the moment, and how well: for whoever plays them. */
+  defence?(caseId?: Id): { id: Id; name: string; how: string } | undefined;
 }

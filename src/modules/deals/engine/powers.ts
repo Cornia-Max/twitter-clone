@@ -191,7 +191,7 @@ export function contractPowers(actor: Actor): Power[] {
       },
       {
         id: 'withdraw_contract',
-        what: `take back "${offered.title}" before the player signs it: they haggle too much, somebody better came along, or you no longer trust them. text: the reason.`,
+        what: `take back "${offered.title}" before the player signs it: they haggle too much, somebody better came along, or you no longer trust them. Nothing in it is owed before both have signed, so money that has not come yet is no reason. text: the reason.`,
         run: ({ text }, moment) => {
           withdrawAgreement(offered.id, text, at(moment));
           return `${actor.name} withdrew the contract "${offered.title}"${text ? `: ${text}` : '.'}`;

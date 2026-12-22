@@ -1,16 +1,15 @@
 import { clock } from '@/kernel/clock';
 import { hash, rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
-import { SIGNALS, signalNumber } from '../host/errors';
+import { Killed, SIGNALS, signalNumber } from '../host/errors';
 import { Job } from '../host/job';
 import { Fatal, options } from '../host/proc';
-import { Capture, TextReader, toBytes } from '../host/streams';
+import { Capture, TextReader } from '../host/streams';
 import { strftime } from '../lang/printf';
 import { decodeKeys, press } from '../tty/keys';
 import { clip, padEnd, stripAnsi } from '../tty/width';
-import { parseDate } from './files';
+import { parseDate } from './dates';
 import { allHelp, helpFor, helpText } from './help';
-import { toBase64 } from './text';
 import { elapsed, human, stamp } from './util';
 import type { ProcessEntry } from '../host/host';
 import type { Proc, Program } from '../host/proc';
@@ -170,7 +169,7 @@ export const date: Program = (p) => {
       : p.host.zone;
   let at = clock.now();
   if (typeof opts.d === 'string') {
-    const parsed = parseDate(opts.d, at);
+    const parsed = parseDate(opts.d, at, zone.offsetMinutes);
     if (parsed === null) throw new Fatal(`invalid date '${opts.d}'`);
     at = parsed;
   }
@@ -292,6 +291,8 @@ export const timeout: Program = async (p) => {
     ms || null,
     signalNumber(String(opts.s ?? 'TERM')) ?? SIGNALS.TERM
   );
+  // KILL goes to the whole group, and timeout is in it.
+  if (expired && signalNumber(String(opts.s ?? '')) === SIGNALS.KILL) throw new Killed(SIGNALS.KILL);
   return expired && !opts.keep ? 124 : status;
 };
 export const nohup: Program = async (p) => {
@@ -371,6 +372,7 @@ const shortName = (e: ProcessEntry): string => {
 const startText = (p: Proc, at: number): string =>
   stamp(p.host, clock.now() - at < 864e5 ? '%H:%M' : '%b%d', at);
 
+const parentOf = (e: ProcessEntry): number => e.ppid ?? (e.pid === 1 ? 0 : 1);
 export const ps: Program = (p) => {
   const args = [...p.args];
   const letters = args
@@ -412,7 +414,7 @@ export const ps: Program = (p) => {
   if (format) {
     const columns: Record<string, [string, (e: ProcessEntry) => string, boolean?]> = {
       pid: ['PID', (e) => String(e.pid), true],
-      ppid: ['PPID', (e) => String(e.pid === 1 ? 0 : 1), true],
+      ppid: ['PPID', (e) => String(parentOf(e)), true],
       user: ['USER', (e) => e.user],
       '%cpu': ['%CPU', (e) => e.cpu.toFixed(1), true],
       '%mem': ['%MEM', (e) => ((e.memoryMb / memTotal) * 100).toFixed(1), true],
@@ -471,7 +473,7 @@ export const ps: Program = (p) => {
     for (const e of list)
       p.line(
         cut(
-          `${e.user.slice(0, 8).padEnd(8)} ${String(e.pid).padStart(7)} ${String(e.pid === 1 ? 0 : 1).padStart(7)} ${String(Math.round(Math.min(99, e.cpu))).padStart(2)} ${startText(p, e.startedAt)} ${e.tty.padEnd(8)} ${long(e)} ${e.command}`
+          `${e.user.slice(0, 8).padEnd(8)} ${String(e.pid).padStart(7)} ${String(parentOf(e)).padStart(7)} ${String(Math.round(Math.min(99, e.cpu))).padStart(2)} ${startText(p, e.startedAt)} ${e.tty.padEnd(8)} ${long(e)} ${e.command}`
         )
       );
     return;
@@ -480,20 +482,40 @@ export const ps: Program = (p) => {
   for (const e of list) p.line(`${String(e.pid).padStart(7)} ${e.tty.padEnd(8)} ${long(e)} ${shortName(e)}`);
 };
 
-const matching = (p: Proc, pattern: string, full: boolean, exact = false): ProcessEntry[] => {
+const matching = (
+  p: Proc,
+  pattern: string,
+  full: boolean,
+  exact = false,
+  narrow: Record<string, unknown> = {}
+): ProcessEntry[] => {
   const regex = new RegExp(exact ? `^(?:${pattern})$` : pattern);
-  return p.host.processList().filter((e) => e.job !== p.job && regex.test(full ? e.command : shortName(e)));
+  const among = (list: unknown, value: string): boolean =>
+    typeof list !== 'string' || list.split(',').includes(value);
+  const found = p.host
+    .processList()
+    .filter(
+      (e) =>
+        e.pid !== p.pid &&
+        e.job !== p.job &&
+        regex.test(full ? e.command : shortName(e)) &&
+        among(narrow.P, String(parentOf(e))) &&
+        among(narrow.u, e.user)
+    );
+  return narrow.n ? found.slice(-1) : narrow.o ? found.slice(0, 1) : found;
 };
+const NARROW = { 'parent:': 'P', 'euid:': 'u', newest: 'n', oldest: 'o' };
 export const pgrep: Program = (p) => {
-  const { opts, rest } = options(p, 'flaxu:cn', {
+  const { opts, rest } = options(p, 'flaxu:cnoP:', {
+    ...NARROW,
     full: 'f',
     'list-name': 'l',
     'list-full': 'a',
     exact: 'x',
     count: 'c'
   });
-  if (!rest.length) throw new Fatal('no matching criteria specified', 2);
-  const found = matching(p, rest[0], !!opts.f, !!opts.x);
+  if (!rest.length && !opts.P && !opts.u) throw new Fatal('no matching criteria specified', 2);
+  const found = matching(p, rest[0] ?? '', !!opts.f, rest.length > 0 && !!opts.x, opts);
   if (opts.c) p.line(String(found.length));
   else
     for (const e of found)
@@ -511,11 +533,12 @@ const killAll =
     });
     const { opts, rest } = options(
       p,
-      'fxqeiu:s:',
-      { full: 'f', exact: 'x', quiet: 'q', 'signal:': 's' },
+      'fxqeiu:s:noP:',
+      { ...NARROW, full: 'f', exact: 'x', quiet: 'q', 'signal:': 's' },
       { args }
     );
     if (typeof opts.s === 'string') signal = signalNumber(opts.s) ?? signal;
+    if (!rest.length && style === 'pkill' && (opts.P || opts.u)) rest.push('');
     if (!rest.length)
       throw new Fatal(
         style === 'pkill' ? 'no matching criteria specified' : 'Usage: killall [OPTION]... [--] NAME...',
@@ -524,7 +547,7 @@ const killAll =
       );
     let any = false;
     for (const name of rest) {
-      const found = matching(p, name, !!opts.f, style === 'killall' || !!opts.x);
+      const found = matching(p, name, !!opts.f, style === 'killall' || (name !== '' && !!opts.x), opts);
       if (!found.length && style === 'killall' && !opts.q) p.err(`${name}: no process found\n`);
       for (const e of found) {
         const problem = p.host.signal(e.pid, signal);
@@ -572,7 +595,7 @@ export const free: Program = async (p) => {
   };
   for (let i = 1; ; i++) {
     const m = p.host.memory();
-    const swap = p.host.kind === 'owned' ? 8192 : p.host.kind === 'phone' ? 6144 : 0;
+    const { swap } = p.host;
     const row = (label: string, cells: number[]): void =>
       p.line(`${label.padEnd(8)}${cells.map((c) => unit(c).padStart(12)).join('')}`);
     p.line(
@@ -651,7 +674,7 @@ function topScreen(
       `MiB Mem : ${mib(m.total)} total, ${mib(m.total - m.used - m.cache)} free, ${mib(m.used)} used, ${mib(m.cache)} buff/cache`
     ),
     bold(
-      `MiB Swap: ${mib(p.host.kind === 'owned' ? 8192 : 0)} total, ${mib(p.host.kind === 'owned' ? 8192 : 0)} free, ${mib(0)} used. ${mib(m.total - m.used)} avail Mem`
+      `MiB Swap: ${mib(p.host.swap)} total, ${mib(p.host.swap)} free, ${mib(0)} used. ${mib(m.total - m.used)} avail Mem`
     ),
     ''
   ];
@@ -1334,69 +1357,6 @@ export const factor: Program = (p) => {
   }
 };
 
-/* ------------------------------------------------------- openssl --------------------------------------------------- */
-
-const hexOf = (bytes: Uint8Array): string =>
-  Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-export const openssl: Program = async (p) => {
-  const [command, ...args] = p.args;
-  switch (command) {
-    case 'version':
-      return p.line('OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)');
-    case 'rand': {
-      const count = Number(args.find((a) => /^\d+$/.test(a)) ?? NaN);
-      if (!count) throw new Fatal('Usage: rand [options] num[K|M|G|T]', 1, false);
-      const bytes = crypto.getRandomValues(new Uint8Array(Math.min(count, 65536)));
-      if (args.includes('-hex')) return p.line(hexOf(bytes));
-      if (args.includes('-base64'))
-        return p.line(
-          toBase64(bytes)
-            .replace(/.{1,64}/g, '$&\n')
-            .trimEnd()
-        );
-      return p.out(bytes);
-    }
-    case 'base64':
-    case 'enc':
-      return p.exec(['base64', ...(args.includes('-d') ? ['-d'] : ['-w', args.includes('-A') ? '0' : '64'])]);
-    case 'dgst':
-    case 'sha256':
-    case 'sha1':
-    case 'md5': {
-      const hmacAt = args.indexOf('-hmac');
-      const kind =
-        command === 'dgst' ? (/-(sha1|sha256|sha512|md5)/.exec(args.join(' '))?.[1] ?? 'sha256') : command;
-      const file = args.find((a, i) => !a.startsWith('-') && i !== hmacAt + 1);
-      const data = file ? await p.fs.read(p.path(file)) : await p.stdin.bytes();
-      let digest: string;
-      if (hmacAt >= 0) {
-        const key = await crypto.subtle.importKey(
-          'raw',
-          toBytes(args[hmacAt + 1]).slice(),
-          { name: 'HMAC', hash: kind.replace('sha', 'SHA-') },
-          false,
-          ['sign']
-        );
-        digest = hexOf(new Uint8Array(await crypto.subtle.sign('HMAC', key, data.slice())));
-      } else
-        digest =
-          kind === 'md5'
-            ? (await import('./text')).md5(data)
-            : hexOf(new Uint8Array(await crypto.subtle.digest(kind.replace('sha', 'SHA-'), data.slice())));
-      return p.line(
-        args.includes('-r')
-          ? `${digest} *${file ?? 'stdin'}`
-          : `${hmacAt >= 0 ? 'HMAC-' : ''}${kind.toUpperCase().replace('SHA', 'SHA2-').replace('SHA2-1', 'SHA1')}(${file ?? 'stdin'})= ${digest}`
-      );
-    }
-    case undefined:
-      return p.line(
-        'help:\n\nStandard commands\nbase64            dgst              enc               rand              version'
-      );
-    default:
-      throw new Fatal(`Invalid command '${command}'; type "help" for a list.`, 1, false);
-  }
-};
 export const uuidgen: Program = (p) => p.line(crypto.randomUUID());
 
 /* ------------------------------------------------------ documentation ----------------------------------------------- */
@@ -1622,11 +1582,24 @@ export const reboot: Program = async (p) => {
     return 0;
   }
   const again = p.name === 'reboot' || !!opts.r;
+  const { machine } = host;
+  if (!again && machine?.vm && !machine.vm.canStop) {
+    const cost = ((machine.hourlyCents ?? 0) / 100).toFixed(2);
+    p.err(
+      `[mirrorworld] This provider cannot start a machine again once it is off, and it would go on costing $${cost} an hour. Nothing was switched off. To end it and the bill, terminate it on its page in Spheron. "reboot" works.\n`
+    );
+    return 1;
+  }
   const go = (): void => {
     host.shutdown = undefined;
     const id = host.machineId ?? '';
-    host.journal.add({ unit: 'init.scope', who: 'systemd', pid: 1, text: 'System is rebooting.' });
-    if (again) tryService('cloud')?.restart(id);
+    host.journal.add({
+      unit: 'init.scope',
+      who: 'systemd',
+      pid: 1,
+      text: again ? 'System is rebooting.' : 'System is powering down.'
+    });
+    if (again) tryService('cloud')?.restart(id, { inside: true });
     else tryService('compute')?.stop(id);
   };
   const time = planned ? (rest[0] ?? '+1') : 'now';

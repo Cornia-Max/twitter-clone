@@ -30,6 +30,19 @@ describe('at the prompt', () => {
     await t.shows(/^st=0$/m);
     expect(t.screen()).toMatch(/wrote \d+ parts/);
   }, 40_000);
+  it('keeps the last line end of a paste, whatever is typed or pasted after it', async () => {
+    const t = testTerminal();
+    await t.shows('#');
+    t.type(pasted("cat > two.sh <<'ALL'\necho one\n"));
+    t.type(pasted('echo two\n'));
+    t.type(pasted('ALL\n'));
+    t.type('\r');
+    t.type('wc -l two.sh; bash two.sh\r');
+    await t.shows(/^2 two\.sh\none\ntwo$/m);
+    t.type(pasted('echo a""b\n'));
+    t.type('\r');
+    expect(await t.shows(/^ab$/m)).not.toMatch(/# *\n.*# *$/);
+  });
   it('ends everything with ctrl-c, also a script that loops', async () => {
     const t = testTerminal();
     await t.shows('#');

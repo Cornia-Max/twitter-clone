@@ -1,5 +1,6 @@
 import { dirname } from '@/kernel/vfs';
 import { Fatal, options } from '../../host/proc';
+import { toBase64 } from '../text';
 import { fromHome } from './config';
 import { reason } from '../../host/errors';
 import {
@@ -13,6 +14,8 @@ import {
   typeName,
   writePrivate
 } from './keys';
+import { findMachine, isAddress, isLocal, resolveHost } from '../../host/network';
+import { hostKeyOf } from './connect';
 import type { KeyType, SshKey } from './keys';
 import type { Proc, Program } from '../../host/proc';
 
@@ -196,4 +199,40 @@ export const sshKeygen: Program = async (p) => {
     comment: text('C') ?? `${p.host.user}@${p.host.name}`,
     quiet: Boolean(opts.q)
   });
+};
+
+/** Asks machines for their public keys, mostly to put them into known_hosts before the first login. */
+export const sshKeyscan: Program = async (p) => {
+  const { opts, rest } = options(p, '46cDHqvO:p:T:t:f:');
+  const port = Number(opts.p ?? 22);
+  const names = [
+    ...rest.flatMap((r) => r.split(',')),
+    ...(typeof opts.f === 'string'
+      ? (await p.textOf(opts.f)).split('\n').flatMap((l) => l.trim().split(/\s+/)[0] || [])
+      : [])
+  ];
+  if (!names.length)
+    throw new Fatal(
+      'usage: ssh-keyscan [-46cDHqv] [-f file] [-O option] [-p port] [-T timeout]\n                   [-t type] [host | addrlist namelist]',
+      1,
+      false
+    );
+  for (const name of names) {
+    const machine = findMachine(name, port);
+    const address = isAddress(name) ? name : await p.race(resolveHost(p.host, name));
+    if (!address) {
+      p.err(`getaddrinfo ${name}: Name or service not known\n`);
+      continue;
+    }
+    if (!machine) {
+      if (isLocal(name)) continue;
+      // Other people's servers cannot be asked from a browser, and a made-up key would be worse than none.
+      await p.sleep(Number(opts.T ?? 5) * 1000);
+      continue;
+    }
+    if (typeof opts.t === 'string' && !opts.t.split(',').includes('ed25519')) continue;
+    const label = port === 22 ? name : `[${name}]:${port}`;
+    if (!opts.q) p.err(`# ${label} SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.14\n`);
+    p.line(`${label} ssh-ed25519 ${toBase64(await hostKeyOf(machine.id))}`);
+  }
 };

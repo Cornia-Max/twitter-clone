@@ -8,6 +8,7 @@ import { worldBrief } from '@/world/brief';
 import { deliverEmail } from '@/world/comms';
 import { enact } from '@/world/deeds';
 import { recall, record } from '@/world/journal';
+import { hurried } from '@/world/pace';
 import { z } from 'zod';
 import { fulfil, say } from './deliver';
 import { DEALS, stateOf, writesFrom } from './parties';
@@ -36,6 +37,15 @@ function lead({ check, dueAt = 0, everyMs }: Obligation, now: Ms): Ms {
   return Math.min(usual, (everyMs ?? Infinity) / 2, Math.max(0, dueAt - now) / 2);
 }
 
+/** Paid GPUs and credits: nobody at a cloud sits down for that, an order goes through as soon as the money is there. */
+const isOrder = ({ obligations }: Agreement, { check, after }: Obligation): boolean =>
+  (check?.kind === 'compute' || check?.kind === 'credits') &&
+  obligations.some((o) => o.id === after?.id && o.by === 'player' && o.check?.kind === 'payment');
+
+/** Whoever has asked others not to keep them waiting does not wait for the last day of a contract to see its page. */
+const soon = ({ check, everyMs }: Obligation): boolean =>
+  hurried() && !everyMs && (!check || ['website', 'x_post', 'introduction', 'credits'].includes(check.kind));
+
 /** Plans what the other side has to do next. Called whenever a contract changes; safe to call again. */
 export function planPerformance(agreement: Agreement, at: Ms = clock.now()): void {
   if (agreement.owner !== DEALS) return;
@@ -54,7 +64,10 @@ export function planPerformance(agreement: Agreement, at: Ms = clock.now()): voi
     schedule(
       'deals.decide',
       { id, obligationId: duty.id, dueAt, round: 0 },
-      { at: Math.max(at, dueAt - lead(duty, at)), key: decideKey(id, duty.id) }
+      {
+        at: isOrder(agreement, duty) || soon(duty) ? at : Math.max(at, dueAt - lead(duty, at)),
+        key: decideKey(id, duty.id)
+      }
     );
   }
 }
@@ -137,8 +150,9 @@ async function onDecide(
     return;
   const roll = rng(`perform:${duty.id}:${duty.done ?? 0}:${round}`);
   const luck = roll.next();
-  const sure = reliability(actor) + (duty.cureBy ? 0.1 : 0) + Math.min(round, 2) * 0.03;
-  const window = Math.max(0, dueAt - at);
+  const sold = isOrder(agreement, duty);
+  const sure = sold ? 1 : reliability(actor) + (duty.cureBy ? 0.1 : 0) + Math.min(round, 2) * 0.03;
+  const window = Math.min(Math.max(0, dueAt - at), sold ? 10 * MINUTE : soon(duty) ? 30 * MINUTE : Infinity);
   if (luck < sure && !theirDefault(agreement).length)
     return planDo(id, obligationId, at + window * roll.float(0.15, 0.95));
 
@@ -164,7 +178,27 @@ async function onDecide(
   if (choice.instead?.trim()) await enact(actor.id, choice.instead.trim(), { because: choice.why, at });
 }
 
+/** After that they try once a day: what a contract promises is owed until it is there or the contract is over. */
 const ATTEMPTS = 12;
+
+const ADMIT = `Somebody promised something in a contract, wanted to do it, and it has not worked. They now tell the player, unasked. One short plain mail with greeting and sign-off, in their own tone: what exactly is not there yet, the true reason as given, in words a customer understands, and what they do next. If it can never work, they say so and offer to settle it another way that is worth the same. They claim nothing as done, and invent no other reason and no date they cannot know.`;
+
+async function admit(actor: Actor, agreement: Agreement, duty: Obligation, reason: string, at: Ms) {
+  if (!brainAvailable('react')) return;
+  const { mail } = await brain.json({
+    task: 'deals.admit',
+    lane: 'react',
+    system: ADMIT,
+    prompt: [
+      `<who>\n${actorCard(actor)}\n</who>`,
+      `<contract>\n${stateOf(agreement)}\n</contract>`,
+      `What has not worked: ${duty.text}`,
+      `The reason: ${reason}`
+    ].join('\n'),
+    schema: z.object({ mail: z.string() })
+  });
+  if (mail.trim()) say(actor, agreement, mail.trim(), at);
+}
 
 async function onDo({ id, obligationId, attempt }: { id: Id; obligationId: Id; attempt: number }, at: Ms) {
   const agreement = getAgreement(id);
@@ -178,7 +212,11 @@ async function onDo({ id, obligationId, attempt }: { id: Id; obligationId: Id; a
     record({ text: `${result.done} ("${agreement.title}").`, who: [actor.id], weight: 0.3, mine: true, at });
     return;
   }
-  if ('impossible' in result || attempt >= ATTEMPTS) return;
+  const reason = 'impossible' in result ? result.impossible : result.wait;
+  // Nothing is dropped without a word: the player hears why it is not there, and it stays owed.
+  if (duty.check?.kind !== 'payment' && ('impossible' in result || attempt === 1 || attempt === ATTEMPTS))
+    await admit(actor, agreement, duty, reason, at);
+  if ('impossible' in result) return;
   if (duty.check?.kind === 'payment' && attempt === 0)
     deliverEmail({
       from: { name: agreement.counterpartyName, email: agreement.counterpartyEmail ?? writesFrom(actor) },
@@ -190,7 +228,10 @@ async function onDo({ id, obligationId, attempt }: { id: Id; obligationId: Id; a
   schedule(
     'deals.do',
     { id, obligationId, attempt: attempt + 1 },
-    { in: duty.check?.kind === 'payment' ? 8 * HOUR : 3 * HOUR, key: doKey(id, obligationId) }
+    {
+      in: attempt >= ATTEMPTS ? DAY : duty.check?.kind === 'payment' ? 8 * HOUR : 3 * HOUR,
+      key: doKey(id, obligationId)
+    }
   );
 }
 

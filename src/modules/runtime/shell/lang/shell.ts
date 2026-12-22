@@ -1,6 +1,7 @@
 import { bus } from '@/kernel/bus';
 import { clock } from '@/kernel/clock';
 import { normalizePath } from '@/kernel/vfs';
+import { filesFor, withMask } from '../host/access';
 import { Fatal, Proc } from '../host/proc';
 import { FsError, Killed, reason, signalName, SIGNALS } from '../host/errors';
 import { Job } from '../host/job';
@@ -29,7 +30,9 @@ import { renderPrompt } from './prompt';
 import {
   BadDescriptor,
   ClosedFd,
+  FileReader,
   FileWriter,
+  isFile,
   isReader,
   isWriter,
   openBoth,
@@ -38,7 +41,7 @@ import {
   settleFiles
 } from './redirect';
 import { compare, unaryTest } from './test-expr';
-import { elements, isMap, mapKeys, Variables } from './vars';
+import { elements, isMap, mapKeys, gapped, sizeOf, Variables } from './vars';
 import type { ArithScope } from './arith';
 import type {
   Assign,
@@ -206,9 +209,18 @@ export class Shell implements Scope {
   /** BASH_COMMAND: worked out only when somebody asks. */
   private running: Command | string = '';
   private vars: Variables;
-  private depth = 0;
+  depth = 0;
   private calls = 0;
-  private ownPid: number | null = null;
+  ownPid: number | null = null;
+  private readonly outer: Shell | null = null;
+  /** The number this process has in `ps`. */
+  private get process(): number {
+    return (this.depth && this.ownPid) || this.pid;
+  }
+  /** Who started a process: the shell, or the one around it when the program took the place of this one. */
+  parentOf(pid: number): number {
+    return this.process === pid ? (this.outer?.parentOf(pid) ?? this.parentPid) : this.process;
+  }
   private tolerant = 0;
   private lastYield = 0;
   private started = clock.now();
@@ -234,6 +246,7 @@ export class Shell implements Scope {
     this.options.braceexpand = this.options.hashall = this.options['interactive-comments'] = true;
     if (from) {
       this.pid = from.pid;
+      this.outer = from;
       this.vars = from.vars.fork();
       return;
     }
@@ -273,8 +286,9 @@ export class Shell implements Scope {
     if (this.interactive) vars.set('PS2', { value: '> ' });
   }
 
+  /** The files as this user may use them. On a server only root may do everything. */
   get fs(): Host['fs'] {
-    return this.host.fs;
+    return withMask(filesFor(this.host, this.user), this.mask);
   }
   get cols(): number {
     return this.tty?.cols ?? this.size.cols;
@@ -536,6 +550,12 @@ export class Shell implements Scope {
     if (Array.isArray(value)) return elements(value);
     return isMap(value) ? mapKeys(value).map((k) => value.get(k) as string) : undefined;
   }
+  /** ${#name[@]}: a loop asks for it at every turn. */
+  count(name: string): number | undefined {
+    const value = this.variable(name)?.value;
+    if (Array.isArray(value)) return sizeOf(value);
+    return isMap(value) ? value.size : this.array(name)?.length;
+  }
   keys(name: string): string[] | undefined {
     const value = this.variable(name)?.value;
     if (Array.isArray(value)) return Object.keys(value);
@@ -581,6 +601,7 @@ export class Shell implements Scope {
     let at = Number(index ?? 0);
     if (at < 0) at += list.length;
     if (!(at >= 0)) throw new ExpansionProblem(`${name}[${index}]: bad array subscript`);
+    if (at > list.length) gapped(list);
     list[at] = value;
   }
   /** Assigning to these does more than storing a value. */
@@ -648,6 +669,7 @@ export class Shell implements Scope {
       const list = this.vars.own<string[]>(variable as Variable);
       const at = Number(index);
       delete list[at < 0 ? list.length + at : at];
+      gapped(list);
       // Nothing behind the last element: ${a[-1]} is the last one that is set.
       while (list.length && !(list.length - 1 in list)) list.length--;
     } else if (Number(index) === 0) this.vars.unset(name);
@@ -899,9 +921,10 @@ export class Shell implements Scope {
       else if (error instanceof Killed && !job.signal.aborted) {
         // A signal nobody caught, but there are things to do before the end.
         killed = error;
-        this.status = 128 + error.signal;
+        this.pending.length = 0;
       } else {
         this.forget();
+        this.letGo();
         throw error;
       }
     }
@@ -924,8 +947,16 @@ export class Shell implements Scope {
       pipe.close();
       await this.settled(pipe);
     }
+    this.letGo();
+    // The rest belongs to whoever opened it and only has to be on the disk.
     for (const fd of [io.stdout, io.stderr, ...(io.extra?.values() ?? [])])
-      if (fd instanceof FileWriter) await fd.close();
+      if (fd instanceof FileWriter) await fd.flush();
+  }
+  /** Files this shell opened for itself with `exec`. */
+  private readonly opened = new Set<FileWriter | FileReader>();
+  private letGo(): void {
+    for (const file of this.opened) void file.close();
+    this.opened.clear();
   }
 
   async finishWithTrap(io: Io, job: Job): Promise<number> {
@@ -1108,11 +1139,13 @@ export class Shell implements Scope {
       if (signal && !this.listening.has(signal))
         this.listening.set(
           signal,
-          job.trap(signal, () => {
-            if (this.traps.get(signalName(signal)) === '') return;
+          job.trap(signal, (alone) => {
+            const action = this.traps.get(signalName(signal));
+            if (action === '') return;
             this.pending.push(signal);
             this.wake?.();
-            for (const child of [...this.children]) child.kill(signal);
+            // `kill <pid>` means the shell only: what it runs goes on, and the trap waits for its end.
+            if (!alone || !action) for (const child of [...this.children]) child.kill(signal);
           })
         );
   }
@@ -1221,12 +1254,17 @@ export class Shell implements Scope {
       this.source === null
     )
       return;
-    const text = SIGNAL_TEXT[own.killedBy as number];
-    if (text)
-      this.complain(
-        this.current.io,
-        `${String(own.pgid || this.host.newPid()).padStart(5)} ${text.padEnd(23)} ${commandText(this.running as Command)}`
-      );
+    if (own.killedBy === SIGNALS.TERM) this.current.io.stderr.write('Terminated\n');
+    else this.complain(this.current.io, this.obituary(own, commandText(this.running as Command)));
+  }
+  private obituary(job: Job, command: string): string {
+    const text = SIGNAL_TEXT[job.killedBy as number] ?? '';
+    return `${String(job.pgid || this.host.newPid()).padStart(5)} ${text.padEnd(23)} ${command}`;
+  }
+  /** Jobs in the background that a signal ended. A script says so before its next command. */
+  private readonly fallen: Job[] = [];
+  private mourn(io: Io): void {
+    for (const job of this.fallen.splice(0)) this.complain(io, this.obituary(job, job.command));
   }
 
   /* ------------------------------------------------------ running ------------------------------------------------- */
@@ -1268,9 +1306,15 @@ export class Shell implements Scope {
           if (only === 'subshell') this.running = commands[0];
           await this.event('ERR', io, job);
         }
-        if (this.options.errexit) throw new ExitShell(status);
+        if (this.options.errexit) {
+          if (this.pending.length) await this.poll(io, job);
+          throw new ExitShell(status);
+        }
       }
     }
+    if (this.fallen.length) this.mourn(io);
+    // A signal that came while it ran, also when nothing follows any more.
+    if (this.pending.length) await this.poll(io, job);
     return status;
   }
   private keepStatus(list: number[]): void {
@@ -1312,7 +1356,7 @@ export class Shell implements Scope {
     const held = [...new Set([io.stdout, io.stderr, ...(io.extra?.values() ?? [])])];
     const releases: (() => void)[] = [];
     for (const fd of held)
-      if (fd instanceof Pipe) releases.push(fd.hold());
+      if (fd instanceof Pipe || isFile(fd)) releases.push(fd.hold());
       else if (fd instanceof Capture) fd.waitFor(job.finished);
     const entry = program
       ? null
@@ -1323,6 +1367,7 @@ export class Shell implements Scope {
           pid: job.pgid,
           tty: this.tty?.name ?? '?',
           state: 'S',
+          ppid: this.process,
           job
         });
     void this.supervise(job, () =>
@@ -1333,6 +1378,15 @@ export class Shell implements Scope {
       )
     ).finally(() => {
       parent.followers.delete(job);
+      if (
+        job.killedBy &&
+        ![SIGNALS.INT, SIGNALS.TERM, SIGNALS.PIPE].includes(job.killedBy) &&
+        !job.disowned &&
+        !this.depth &&
+        !this.interactive &&
+        this.source !== null
+      )
+        this.fallen.push(job);
       this.reaped();
       if (entry) this.host.unregister(entry);
       for (const release of releases) release();
@@ -1358,6 +1412,7 @@ export class Shell implements Scope {
 
   /** Runs work as a job until it ends or is killed, and records how it ended. */
   async supervise(job: Job, work: () => Promise<number>): Promise<number> {
+    job.typed = this.interactive;
     this.host.jobs.add(job);
     let status: number;
     try {
@@ -1481,8 +1536,11 @@ export class Shell implements Scope {
               : '';
         this.complain(io, about + error.message);
         if (error instanceof ExpansionProblem && error.fatal && !this.interactive)
+          // bash -c ends with 127 here, a script, a subshell and set -e with 1.
           throw new ExitShell(
-            error.status === 127 && this.commandString === null ? (this.depth ? 1 : 1) : error.status
+            error.status === 127 && (this.commandString === null || this.depth || this.options.errexit)
+              ? 1
+              : error.status
           );
         if (about) return 1;
         throw new Discard();
@@ -1529,7 +1587,7 @@ export class Shell implements Scope {
       case 'if': {
         for (const { test, body } of command.arms)
           if (await this.test(test, io, job)) return this.script(body, io, job);
-        this.status = 0;
+        // `else` still sees how the last test ended.
         return command.otherwise ? this.script(command.otherwise, io, job) : 0;
       }
       case 'while': {
@@ -1755,7 +1813,7 @@ export class Shell implements Scope {
         return (await this.condition(expr.a, io)) || (await this.condition(expr.b, io));
       case 'unary': {
         const a = await expandString(expr.a, this);
-        if (this.options.xtrace) await this.trace(io, `[[ ${expr.op} ${traceQuote(a)} ]]`);
+        if (this.options.xtrace) await this.trace(io, `[[ ${expr.op} ${a || "''"} ]]`);
         return unaryTest(expr.op, a, this, io);
       }
       case 'binary': {
@@ -1763,7 +1821,7 @@ export class Shell implements Scope {
         const a = await expandString(expr.a, this);
         const ignoreCase = this.shopt.nocasematch;
         const show = async (b: string): Promise<void> => {
-          if (this.options.xtrace) await this.trace(io, `[[ ${traceQuote(a)} ${op} ${b} ]]`);
+          if (this.options.xtrace) await this.trace(io, `[[ ${a || "''"} ${op} ${b} ]]`);
         };
         if (op === '=~') {
           const text = await expandRegex(expr.b, this);
@@ -1788,7 +1846,7 @@ export class Shell implements Scope {
           return matches(pattern, a, ignoreCase) === (op !== '!=');
         }
         const b = await expandString(expr.b, this);
-        await show(traceQuote(b));
+        await show(b || "''");
         return compare(op, a, b, this, true);
       }
     }
@@ -1906,9 +1964,15 @@ export class Shell implements Scope {
             put(1, file);
             put(2, file);
           }
-        } else if (op === '<') put(await place(0), await this.openReader(name, next));
-        else if (op === '<>')
-          put(await place(0), (await this.device(name, next)) ?? (await openBoth(this.host, name, this.cwd)));
+        } else if (op === '<') {
+          const file = await this.openReader(name, next);
+          if (file instanceof FileReader) closers.push(() => file.close());
+          put(await place(0), file);
+        } else if (op === '<>')
+          put(
+            await place(0),
+            (await this.device(name, next)) ?? (await openBoth(this.host, name, this.cwd, this.fs))
+          );
         else {
           const known = /^\/dev\/(?:fd\/(\d+)|stdout|stderr)$/.exec(name);
           const own = known && get(known[1] ? Number(known[1]) : name.endsWith('out') ? 1 : 2);
@@ -2025,7 +2089,7 @@ export class Shell implements Scope {
   private async openReader(name: string, io: Io): Promise<Fd> {
     const known = await this.device(name, io);
     if (known) return known;
-    return openInput(this.host, name, this.cwd);
+    return openInput(this.fs, name, this.cwd);
   }
 
   async openFile(name: string, append: boolean, exclusive = false): Promise<Writer> {
@@ -2034,8 +2098,18 @@ export class Shell implements Scope {
       : name === '/dev/tty'
         ? this.tty
         : null;
-    if (isWriter(known ?? undefined)) return known as Writer;
-    return openOutput(this.host, name, this.cwd, { append, exclusive });
+    // What is open here already belongs to somebody else: whoever opens it by its name must not end it.
+    if (isWriter(known ?? undefined)) {
+      const writer = known as Writer;
+      return {
+        write: (data) => writer.write(data),
+        drain: () => writer.drain(),
+        close: () => undefined,
+        isTty: writer.isTty,
+        file: writer.file
+      };
+    }
+    return openOutput(this.host, name, this.cwd, { append, exclusive }, this.fs);
   }
 
   /* -------------------------------------------------- simple commands --------------------------------------------- */
@@ -2060,12 +2134,11 @@ export class Shell implements Scope {
 
     this.substituted = false;
     const compounds = words.some((w) => w.assign);
-    const argv: string[] = [];
+    const argv = compounds ? [] : await expandWords(words, this);
     const given = new Map<number, Assign>();
-    if (!compounds) argv.push(...(await expandWords(words, this)));
-    else
+    if (compounds)
       for (const word of words) {
-        if (!word.assign) argv.push(...(await expandWords([word], this)));
+        if (!word.assign) for (const text of await expandWords([word], this)) argv.push(text);
         else {
           const { assign } = word;
           const left = `${assign.name}${assign.index ? `[${assign.index.raw}]` : ''}${assign.append ? '+' : ''}=`;
@@ -2146,18 +2219,21 @@ export class Shell implements Scope {
   private readonly coprocs = new Set<Pipe>();
   /** `exec > file`: the shell itself writes there from now on. */
   private async keepOpen(io: Io, opened: Io): Promise<void> {
-    const open = (from: Io): Fd[] => [from.stdout, from.stderr, ...(from.extra?.values() ?? [])];
+    const open = (from: Io): Fd[] => [from.stdin, from.stdout, from.stderr, ...(from.extra?.values() ?? [])];
     const kept = new Set(open(opened));
     // Files that were open under these numbers get their last lines now.
     for (const old of open(io)) {
       if (kept.has(old)) continue;
-      if (old instanceof FileWriter) await old.close();
+      if (isFile(old) && this.opened.delete(old)) await old.close();
+      else if (old instanceof FileWriter) await old.flush();
       if (old instanceof Pipe && this.coprocs.has(old)) old.close();
       if (old instanceof Pipe && this.consumers.some((c) => c.pipe === old)) {
         old.close();
         await this.settled(old);
       }
     }
+    const before = new Set(open(io));
+    for (const fd of open(opened)) if (isFile(fd) && !before.has(fd)) this.opened.add(fd);
     Object.assign(io, opened);
     if (this.interactive)
       this.redirected = {
@@ -2293,7 +2369,7 @@ export class Shell implements Scope {
           const key = await expandString(item.index, this);
           const text = await expandString(item.value, this, true);
           map.set(key, item.append ? (map.get(key) ?? '') + text : text);
-        } else bare.push(...(await expandWords([item.value], this)));
+        } else for (const text of await expandWords([item.value], this)) bare.push(text);
       }
       for (let i = 0; i < bare.length; i += 2) map.set(bare[i], bare[i + 1] ?? '');
       return this.assignValue(name, map);
@@ -2326,6 +2402,7 @@ export class Shell implements Scope {
       } else for (const text of await expandWords([value], this)) set.push([at++, change(text)]);
     }
     for (const [i, text] of set) list[i] = text;
+    gapped(list);
     if (grown) variable.bare = undefined;
     else this.assignValue(name, list);
     if (this.options.allexport) this.mark(name, { exported: true });
@@ -2492,8 +2569,17 @@ export class Shell implements Scope {
       this.complain(io, `${name}: Permission denied`);
       return 126;
     }
-    const program = this.host.isBinary(stat.path) ? findProgram(stat.name) : undefined;
-    if (!program) return this.interpret(path, argv, io, job, env);
+    const binary = this.host.isBinary(stat.path);
+    const program = binary ? findProgram(stat.name) : undefined;
+    if (binary && !program) {
+      this.complain(io, `${path}: cannot execute binary file: Exec format error`);
+      io.stderr.write(
+        `[mirrorworld] ${stat.name} is installed, but it was compiled for a real processor. This machine is a simulation and can only run what it has a version of its own of.\n`
+      );
+      return 126;
+    }
+    // $0 of a script found in $PATH is where it was found.
+    if (!program) return this.interpret(path, [found, ...argv.slice(1)], io, job, env);
 
     if (argv[1] === '--help' && argv.length === 2) {
       const { helpText } = await import('../programs/help');
@@ -2590,7 +2676,18 @@ export class Shell implements Scope {
     env: Record<string, string>
   ): Promise<number> {
     const text = await this.fs.readText(path);
-    const shebang = /^#![ \t]*(\S+)(?:[ \t]+([^\n]+))?/.exec(text);
+    const shebang = /^#![ \t]*([^ \t\n]+)(?:[ \t]+([^\n]+))?/.exec(text);
+    // Saved on Windows: the kernel looks for an interpreter whose name ends in a carriage return.
+    if (shebang && /^#!.*\r\n/.test(text) && (!shebang[2] || shebang[1].endsWith('/env'))) {
+      if (!shebang[1].endsWith('/env')) {
+        this.complain(io, `${argv[0]}: cannot execute: required file not found`);
+        return 127;
+      }
+      io.stderr.write(
+        `/usr/bin/env: '${(shebang[2] ?? '').replace(/\r$/, '\\r')}': No such file or directory\n${/\s-/.test(shebang[2] ?? '') ? '/usr/bin/env: use -[v]S to pass options in shebang lines\n' : ''}`
+      );
+      return 127;
+    }
     let flags: string[] = [];
     let interpreter = 'bash';
     if (shebang) {
@@ -2625,6 +2722,7 @@ export class Shell implements Scope {
     const entry = this.host.addProcess({
       command: `${interpreter} ${[...flags, argv[0], ...argv.slice(1)].join(' ')}`,
       pid,
+      ppid: this.parentOf(pid),
       tty: this.tty?.name ?? '?',
       state: 'S+',
       user: this.user,

@@ -3,6 +3,8 @@ import { CheckCircleIcon as Good, ExclamationTriangleIcon } from '@heroicons/rea
 import { ClockIcon, FireIcon } from '@heroicons/react/24/solid';
 import { History } from 'lucide-react';
 import { SECOND, useNow } from '@/kernel/clock';
+import { service } from '@/kernel/services';
+import { SERVICE } from '../../engine/account';
 import { usageSince } from '../../engine/billing';
 import { useBalance, useInstances } from '../hooks';
 import { ServerIcon } from '../kit/icons';
@@ -111,6 +113,40 @@ export function Overview(): React.JSX.Element {
           {left === null ? 'N/A' : span(left)}
         </Stat>
       </div>
+      <Held />
     </div>
+  );
+}
+
+/** GPUs a partner keeps for the player, at the price the two agreed on. */
+function Held(): React.JSX.Element | null {
+  useNow(SECOND);
+  const cloud = service('cloud');
+  const held = cloud.reservations().filter((r) => r.provider === SERVICE && r.status !== 'ended');
+  if (!held.length) return null;
+  return (
+    <Panel className='p-5 @4xl:col-span-2'>
+      <Caps>Reserved for you</Caps>
+      <ul className='mt-2 divide-y divide-(--hair)'>
+        {held.map((r) => (
+          <li key={r.id} className='flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2.5'>
+            <span className='font-mono text-[15px]'>
+              {r.gpuCount.toLocaleString('en-US')}x {service('compute').sku(r.skuId)?.name ?? r.skuId}
+            </span>
+            <span className='font-mono text-[13px]'>
+              {r.hourlyCents === undefined
+                ? `${cash(r.monthlyCents)} / month`
+                : r.hourlyCents
+                  ? `${rate(r.hourlyCents)}/hr per GPU`
+                  : 'Free of charge'}
+            </span>
+            <span className='w-full text-[12px] text-(--muted)'>
+              {r.fromName ? `Agreed with ${r.fromName}, until ` : 'Until '}
+              {moment(r.endsAt)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Panel>
   );
 }

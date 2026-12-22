@@ -33,6 +33,15 @@ describe('a Hugging Face token in the startup script', () => {
     expect(parseStartup(withToken('#cloud-config\npackages:\n  - git', A)).runcmd).toEqual(lines(A));
   });
 
+  it('leaves the lines about the token alone that the script itself has', () => {
+    const script = `#!/bin/bash\r\nif [[ -n "\${1:-}" ]]; then\r\n  export HF_TOKEN="$1"\r\nfi\r\nexport HF_TOKEN=${B}\n`;
+    expect(tokenIn(script)).toBe('');
+    const filled = withToken(script, A);
+    expect(filled).toContain('  export HF_TOKEN="$1"');
+    expect(tokenIn(filled)).toBe(A);
+    expect(withToken(filled, '')).toBe(script);
+  });
+
   it('is not shown again', () => expect(hideTokens(withToken('', A))).toContain('HF_TOKEN=hf_...aaaa'));
 });
 

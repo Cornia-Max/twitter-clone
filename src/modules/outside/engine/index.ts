@@ -3,6 +3,7 @@ import { provide } from '@/kernel/services';
 import { followSpeed, holdTime } from '@/kernel/time';
 import { around, arrive, callerHere, takeAlong } from './arrivals';
 import { startContact } from './contact';
+import { direct, panel } from './direction';
 import { maybeSomething } from './encounters';
 import { settleHome } from './home';
 import { nearest, placesOf, searchPlaces } from './places';
@@ -56,7 +57,9 @@ export function startOutside(): Unsubscribe[] {
       const { driveMs, path } = await streetsBetween(from, to);
       return { driveMs, path };
     },
-    outcomes
+    outcomes,
+    direct,
+    panel
   });
   wakeScene();
   return [

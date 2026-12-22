@@ -141,11 +141,14 @@ export async function loadDocument(
 const ASSET = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|mp3|wav|ogg|mp4|webm)$/i;
 
 async function assetPaths(host: string): Promise<string[]> {
-  const volume = hostingFor(host)?.deployment?.volume;
+  const hosting = hostingFor(host);
+  const volume = hosting?.deployment?.volume;
   if (!volume) return [];
-  return (await vfs.tree(volume, '/'))
+  // A folder on a shared server is served as it is; a build has its own disk.
+  const root = hosting.project.provider ? hosting.project.root : '';
+  return (await vfs.tree(volume, root || '/'))
     .filter(({ type, path }) => type === 'file' && ASSET.test(path))
-    .map(({ path }) => path);
+    .map(({ path }) => path.slice(root.length));
 }
 
 /** Answers a request made by a script on the page; `reply` posts back into the frame. */

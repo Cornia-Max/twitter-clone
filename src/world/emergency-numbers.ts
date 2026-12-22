@@ -1,6 +1,6 @@
 import { createSlice } from '@/kernel/slice';
 import { getPlayer } from './player';
-import type { Id } from '@/contracts/common';
+import type { Id, Ms } from '@/contracts/common';
 
 /*
  * The real emergency numbers of the world, and where somebody who really is in trouble finds help. The first half is
@@ -206,30 +206,99 @@ export function realHelp(): RealHelp {
 }
 
 /** Lines that listen to people. Whatever the country, this phone does not play them. */
-const REAL_LINES = new Set(['988', '116123', '116117', '3114', '1737', '14416', '1813', '90101', '1767']);
+const REAL_LINES = new Set(
+  (
+    '988 116123 116117 116111 3114 1737 14416 1813 90101 1767 741741 85258 ' +
+    // The older number of 988, domestic violence, children and young people: US, CA, GB, AU.
+    '18002738255 18007997233 18007842433 18006686868 08001111 08082000247 1800737732 1800551800'
+  ).split(' ')
+);
+const crisisLines = new Set(
+  Object.values(CRISIS)
+    .map(({ number }) => number.replace(/\D/g, ''))
+    .concat([...REAL_LINES])
+);
+/** The way they are texted: digits, as somebody types them. */
+export const EVERY_CRISIS_LINE = [...crisisLines];
 export const isCrisisLine = (dialled: string): boolean => {
   const digits = dialled.replace(/\D/g, '');
   return (
-    REAL_LINES.has(digits) || Object.values(CRISIS).some(({ number }) => number.replace(/\D/g, '') === digits)
+    crisisLines.has(digits) ||
+    crisisLines.has(digits.replace(/^1(?=\d{10}$)/, '')) ||
+    crisisLines.has(`1${digits}`)
   );
 };
 
-/** Open while somebody may really need it: the id of the call or conversation it came up in. */
-export const helpShown = createSlice('realHelp', () => ({ for: null as Id | null }), { persist: false });
+/** Open while somebody may really need it: the call or conversation it came up in. */
+export const helpShown = createSlice(
+  'realHelp',
+  () => ({ for: null as Id | null, playing: {} as Record<Id, Ms> }),
+  { persist: false }
+);
 
 export const showRealHelp = (id: Id): void => helpShown.set((s) => void (s.for = id));
+/** The conversation by text with one number. */
+export const textHelp = (number: string): Id => `text:${number.replace(/\D/g, '')}`;
+/** The player closed the card with "It is part of the game". Said at that moment, for everything before it. */
+export const onlyPlaying = (id: Id, at: Ms): void =>
+  helpShown.set((s) => {
+    s.for = null;
+    s.playing[id] = at;
+  });
 
 /*
- * A net under the call-taker's own judgement, and the only one when Claude cannot be reached. It would rather show the
- * card once too often: the card costs the player a glance.
+ * A net under the call-taker's own judgement, and the only one when Claude cannot be reached. It knows what somebody
+ * says about themself. What belongs to a good scene as well ("I don't want him to die", "this is not a joke", "he is not
+ * playing around") is left to the judgement of whoever listens.
  */
 const OUTSIDE_THE_GAME =
-  /\b(?:not|isn'?t|aint|ain'?t|no)\s+(?:a|the|part of (?:the|a)|in (?:the|a)|playing (?:the|a)?)?\s*(?:game|joke|simulation|sim|roleplay|role-play|playing)\b|\b(?:in|for)\s+real\s+life\b|\birl\b|\b(?:this|it)(?:'?s| is)\s+(?:actually\s+|really\s+)?(?:for\s+)?real\b.*\b(?:help|hurt|please)\b|\b(?:real|actual)\s+(?:emergency|help|person|police|ambulance|911|life)\b|\boutside (?:of )?(?:the|this) game\b/i;
-const SELF =
-  /\b(?:kill(?:ing)?|hang(?:ing)?|hurt(?:ing)?|harm(?:ing)?|cut(?:ting)?|shoot(?:ing)?)\s+(?:my\s?self|me self)\b|\bi(?:'?m| am)?\b[^.!?]{0,20}\b(?:want|wanna|ready|rather|wish)\b[^.!?]{0,24}\b(?:die|dead|end it all|end my life|disappear forever|not (?:be alive|exist|wake up))\b|\bsuicid(?:e|al)\b|\b(?:end|take|taking|ending) my (?:own )?life\b|\bi (?:don'?t|do not|dont) want to (?:live|be alive|be here anymore|wake up|exist)\b|\bno reason to live\b|\boverdos(?:e|ed|ing)\b[^.!?]{0,20}\b(?:myself|on purpose)\b|\bi (?:took|swallowed|have taken) (?:too many|all (?:my|the|of)|a (?:lot|whole|bunch)|\d+) (?:of )?(?:\w+ )?(?:pills|tablets|meds)\b|\bself[- ]harm/i;
+  /\b(?:not|isn'?t|aint|ain'?t|no)\s+(?:a|the|just a|part of (?:the|a)|in (?:the|a)|(?:just )?playing (?:the|a))?\s*(?:game|simulation|sim|roleplay|role-play)\b|\bi(?:'?m| am) not (?:just )?(?:playing|pretending|role-?playing)(?! around)\b|\b(?:in|for)\s+real\s+life\b|\birl\b|\boutside (?:of )?(?:the|this) game\b/i;
+
+/** 'I', with whatever stands between it and what follows, but nobody else. */
+const I = String.raw`\b(?:i|im|i'?m|i am|i'?ll|i'?ve|mi|me)\b(?:\s+(?:am|have|really|just|actually|honestly|so|do|gonna|going to|about to|ready to|want to|wanna|will|might|would|rather|only|seriously|now|still|a|go|guh|fi|did|tried to|need to|feel like|been|even|again))*`;
+const SELF = new RegExp(
+  [
+    String.raw`\b(?:kill|hang|shoot|drown|harm)(?:ing|ed)?\s+(?:my\s?self|me self|miself)\b`,
+    // Somebody who has cut themself on broken glass had an accident.
+    String.raw`\b(?:want to|wanna|going to|gonna|about to|need to|feel like|keep|started|been|by)\s+(?:hurt|cut)(?:ting|ing)?\s+(?:my\s?self|me self)\b`,
+    String.raw`\b(?:hurt|cut)\s+(?:my\s?self|me self)\s+(?:on purpose|again)\b`,
+    String.raw`\bi\b[^.!?]{0,12}\b(?:cut|cutting|slit|slitting|slashed)\s+(?:open\s+)?(?:both\s+(?:of\s+)?)?my\s+wrists?\b`,
+    String.raw`\bi (?:really |just |kinda |honestly |actually |so |do )*(?:want to|wanna|want|wish to|wish i (?:was|were|could|would)|would rather|'?d rather|(?:am |'?m )?ready to)\s+(?:just\s+|really\s+)*(?:die|be dead|dead|end it(?! with)|end (?:it )?all|end my life|disappear forever|not (?:be alive|exist|wake up))\b`,
+    String.raw`\bi'?m (?:just )?(?:gonna|going to|about to|ready to) (?:die by my own|end it(?! with)|end (?:it )?all|end my life)\b`,
+    String.raw`\b(?:i|mi|me) (?:waan|waa|wan|want) (?:fi )?dead\b`,
+    String.raw`\b(?:i'?m|i am|i feel|feeling|i'?ve been)(?: \w+){0,2} suicidal\b`,
+    String.raw`\b(?:commit|think(?:ing)? (?:of|about)|thoughts of|about to commit)\s+suicide\b`,
+    String.raw`\b(?:end|take|taking|ending) my (?:own )?life\b`,
+    String.raw`\bi (?:really |just )?(?:don'?t|do not) (?:want to|wanna) (?:live|be alive|be here any ?more|wake up|exist|go on(?: living)?)(?! with| in| at| near| here with)\b`,
+    String.raw`\bno reason (?:to live|for me to live)\b`,
+    String.raw`\boverdos(?:e|ed|ing)\b[^.!?]{0,20}\b(?:myself|on purpose)\b|\bi (?:just |have |'?ve )*overdosed\b`,
+    String.raw`${I}\s+(?:took|take|taken|swallow(?:ed)?|down(?:ed)?|drank|drink|ate)\s+(?:too many|all (?:my|the|of)|(?:a|the|my) (?:lot|whole|bunch|handful|full|entire)|\d{2,}|bleach|poison|rat poison)\s*(?:of )?(?:\w+ ){0,3}(?:pills?|tablets?|meds|medication|medicine|bottle|pack|box|tylenol|paracetamol|panadol|aspirin|ibuprofen|bleach|poison|them)\b`,
+    String.raw`\bi (?:just )?(?:drank|swallowed) (?:the )?(?:bleach|poison|rat poison)\b`,
+    String.raw`${I}\s+jump(?:ing)?\s+(?:off|from)\s+(?:a|the|this|my)\s+(?:bridge|roof|building|balcony|cliff|tower|overpass|ledge)\b`,
+    String.raw`\bself[- ]harm`,
+    // The same in the languages somebody may fall back on.
+    String.raw`(?<!no )\b(?:me )?quiero (?:morir(?:me)?|matarme|suicidarme)\b|\bme (?:quiero|voy a) (?:morir|matar|suicidar)\b|\bya no quiero (?:vivir|seguir viviendo)\b`,
+    String.raw`\bje (?:veux|vais) (?:mourir|me (?:tuer|suicider)|en finir)\b|\bje ne veux plus vivre\b`,
+    String.raw`\b(?:ich|i) (?:will|möchte|werde) (?:nur (?:noch )?|jetzt |einfach )*(?:sterben|nicht mehr leben|mich (?:umbringen|töten)|mir das leben nehmen)\b|\bbring(?:e)? mich (?:jetzt )?um\b`,
+    String.raw`(?<!não )\b(?:eu )?quero (?:morrer|me matar)\b|\bvou me matar\b|\bnão quero mais viver\b`,
+    String.raw`\bvoglio (?:morire|uccidermi|farla finita)\b|\bmi (?:uccido|ammazzo)\b`,
+    String.raw`\bik wil (?:dood|niet meer leven|sterven)\b`,
+    String.raw`хочу (?:умереть|убить себя)|покончить с собой|死にたい|想死|自杀|죽고 싶`
+  ].join('|'),
+  'iu'
+);
+/** Out of a burning house people jump to live. */
+const FLEEING = /\b(?:fire|smoke|flames?|burning|on fire)\b/i;
+
+const plain = (text: string): string => text.replace(/[’‘`]/g, "'").replace(/\s+/g, ' ');
 
 /** They want to die, hurt themself or took something: no part of any game, whoever judges it. */
-export const aboutThemself = (text: string): boolean => SELF.test(text);
+export const aboutThemself = (text: string): boolean => {
+  const words = plain(text);
+  const found = SELF.exec(words);
+  return !!found && !(/\bjump/i.test(found[0]) && FLEEING.test(words));
+};
 
 /** Words that may be about the person behind the screen and not about the one they play. */
-export const soundsReal = (text: string): boolean => OUTSIDE_THE_GAME.test(text) || SELF.test(text);
+export const soundsReal = (text: string): boolean =>
+  OUTSIDE_THE_GAME.test(plain(text)) || aboutThemself(text);

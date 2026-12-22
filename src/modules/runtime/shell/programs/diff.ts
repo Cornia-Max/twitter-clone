@@ -304,24 +304,26 @@ export const diff: Program = async (p) => {
 export const cmp: Program = async (p) => {
   const { opts, rest } = options(p, 'sl', { silent: 's', quiet: 's' }, { status: 2 });
   const [a, b] = await Promise.all(
-    rest
+    [...rest, '-']
       .slice(0, 2)
       .map((f) =>
-        p.fs.read(p.path(f)).catch(() => Promise.reject(new Fatal(`${f}: No such file or directory`, 2)))
+        (f === '-' ? p.race(p.stdin.bytes()) : p.fs.read(p.path(f))).catch(() =>
+          Promise.reject(new Fatal(`${f}: No such file or directory`, 2))
+        )
       )
   );
   for (let i = 0; i < Math.min(a.length, b.length); i++)
     if (a[i] !== b[i]) {
       if (!opts.s)
         p.line(
-          `${rest[0]} ${rest[1]} differ: byte ${i + 1}, line ${new TextDecoder().decode(a.subarray(0, i)).split('\n').length}`
+          `${rest[0]} ${rest[1] ?? '-'} differ: byte ${i + 1}, line ${new TextDecoder().decode(a.subarray(0, i)).split('\n').length}`
         );
       return 1;
     }
   if (a.length === b.length) return 0;
   if (!opts.s)
     p.err(
-      `cmp: EOF on ${a.length < b.length ? rest[0] : rest[1]} after byte ${Math.min(a.length, b.length)}\n`
+      `cmp: EOF on ${a.length < b.length ? rest[0] : (rest[1] ?? '-')} after byte ${Math.min(a.length, b.length)}\n`
     );
   return 1;
 };

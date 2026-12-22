@@ -5,9 +5,11 @@ import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { chaos } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
+import { actorCard, getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { recall, record } from '@/world/journal';
 import { money, usd } from '@/world/money';
+import { returned } from '@/world/pay';
 import { playerName } from '@/world/player';
 import { notify } from '@/world/comms';
 import { give, take } from './accounts';
@@ -15,7 +17,8 @@ import { longDate, secureMessage } from './notice';
 import { payPalMail } from './paypal-mail';
 import { bank } from './state';
 import type { Id } from '@/contracts/common';
-import type { Dispute } from './types';
+import type { Txn } from '@/contracts/money';
+import type { Dispute, Payment } from './types';
 
 declare module '@/kernel/bus' {
   interface WorldEvents {
@@ -39,6 +42,24 @@ export const DISPUTE_REASONS = [
   'I returned it and got no refund'
 ];
 
+/** Money sent to a person is no purchase: other things go wrong with it. */
+export const TRANSFER_REASONS = [
+  'I did not send this',
+  'I sent it to the wrong person',
+  'I sent the wrong amount',
+  'I did not get what I paid for',
+  'I was scammed',
+  'Somebody pretended to be my bank or the government'
+];
+
+/** The Zelle payment or wire behind a line on the account. */
+export function transferBehind(txn: Txn): Payment | undefined {
+  const id = /^payment:(.+)/.exec(txn.ref ?? '')?.[1];
+  const payment = id ? bank.get().payments.find((p) => p.id === id) : undefined;
+  return payment?.txnId === txn.id && ['zelle', 'wire'].includes(payment.kind) ? payment : undefined;
+}
+const RAILS = { zelle: 'Zelle payment', wire: 'wire' };
+
 const txnOf = (id: Id) => money.get().txns.find((t) => t.id === id);
 export const disputeOf = (txnId: Id): Dispute | undefined =>
   bank.get().disputes.find((d) => d.txnId === txnId);
@@ -54,7 +75,8 @@ export function canDispute(txnId: Id): true | string {
     (!txn.cardId && txn.category === 'transfer')
   )
     return 'This is not a purchase. Please message us about it.';
-  if (clock.now() - txn.at > 120 * DAY) return 'Purchases can be disputed for 120 days.';
+  if (clock.now() - txn.at > 120 * DAY)
+    return 'This is more than 120 days ago. We cannot look into it any more.';
   if (disputeOf(txnId)) return 'You already opened a dispute for this transaction.';
   return true;
 }
@@ -63,11 +85,13 @@ export function openDispute(input: Pick<Dispute, 'txnId' | 'rail' | 'reason' | '
   const txn = txnOf(input.txnId);
   if (!txn || canDispute(input.txnId) !== true) return null;
   const now = clock.now();
-  const provisional = input.rail === 'chase';
+  const transfer = transferBehind(txn);
+  const provisional = input.rail === 'chase' && !transfer;
   const dispute: Dispute = {
     ...input,
     id: newId('dsp'),
-    merchant: txn.merchant,
+    merchant: transfer?.payee ?? txn.merchant,
+    ...(transfer && { transfer: transfer.kind as 'zelle' | 'wire' }),
     amountCents: -txn.amountCents,
     openedAt: now,
     provisional,
@@ -91,14 +115,23 @@ export function openDispute(input: Pick<Dispute, 'txnId' | 'rail' | 'reason' | '
     }
   );
   record({
-    text: `${playerName()} disputed a payment of ${usd(dispute.amountCents)} to ${txn.merchant}: ${input.reason}.`,
+    text: transfer
+      ? `${playerName()} reported a ${RAILS[dispute.transfer!]} of ${usd(dispute.amountCents)} to ${dispute.merchant} to Chase: ${input.reason}.`
+      : `${playerName()} disputed a payment of ${usd(dispute.amountCents)} to ${txn.merchant}: ${input.reason}.`,
     weight: 0.25
   });
   bus.emit('bank.dispute', { dispute, ref: txn.ref, event: 'opened' });
   return dispute;
 }
 
-function settle(id: Id, status: 'won' | 'lost' | 'withdrawn', letter: string, answer?: string): void {
+function settle(
+  id: Id,
+  status: 'won' | 'lost' | 'withdrawn',
+  letter: string,
+  answer?: string,
+  /** The person who got the money has given it back. */
+  byRecipient?: boolean
+): void {
   const dispute = bank.get().disputes.find((d) => d.id === id);
   if (dispute?.status !== 'open') return;
   const now = clock.now();
@@ -119,22 +152,34 @@ function settle(id: Id, status: 'won' | 'lost' | 'withdrawn', letter: string, an
     if (status === 'won' && !dispute.provisional)
       give(txn.accountId, {
         amountCents: dispute.amountCents,
-        merchant: txn.merchant,
-        memo: 'Refund, PayPal Purchase Protection',
+        merchant: !dispute.transfer
+          ? txn.merchant
+          : byRecipient
+            ? `${dispute.transfer === 'zelle' ? 'Zelle payment' : 'Wire'} returned by ${dispute.merchant}`
+            : 'CLAIM CREDIT',
+        memo: dispute.transfer ? undefined : 'Refund, PayPal Purchase Protection',
         category: 'refund',
         ref: `dispute:${id}`
       });
   }
   bus.emit('bank.dispute', { dispute: { ...dispute, status }, ref: txn?.ref, event: status });
   if (status === 'withdrawn') return;
-  const subject = status === 'won' ? 'Your dispute was decided in your favor' : 'Your dispute was closed';
+  const subject = dispute.transfer
+    ? status === 'won'
+      ? 'You got your money back'
+      : 'Your report was closed'
+    : status === 'won'
+      ? 'Your dispute was decided in your favor'
+      : 'Your dispute was closed';
   if (dispute.rail === 'chase') secureMessage({ subject, text: letter, mail: true });
   else {
     payPalMail({ subject, text: letter });
     notify({ appId: 'paypal', title: 'PayPal', body: subject, path: '/activity', group: 'paypal' });
   }
   record({
-    text: `The dispute of ${playerName()} over ${usd(dispute.amountCents)} at ${dispute.merchant} was ${status === 'won' ? 'won, the money is back' : 'lost'}.`,
+    text: dispute.transfer
+      ? `Chase closed the report of ${playerName()} about ${usd(dispute.amountCents)} sent to ${dispute.merchant}: ${status !== 'won' ? 'the money is not coming back' : byRecipient ? `${dispute.merchant} gave it back` : 'the bank paid it back'}.`
+      : `The dispute of ${playerName()} over ${usd(dispute.amountCents)} at ${dispute.merchant} was ${status === 'won' ? 'won, the money is back' : 'lost'}.`,
     weight: 0.25
   });
 }
@@ -142,12 +187,58 @@ export const withdrawDispute = (id: Id): void => settle(id, 'withdrawn', 'You wi
 
 const EXAMINER = `You examine payment disputes for a payment company. First answer as the merchant would: do they fight it, and with what evidence that such a company really has (delivery, logs, terms, usage, a refund already made)? Then decide by the card network's rules on the evidence of both sides.
 The facts come from this world. A service that was used was delivered. A customer who claims not to have made a payment they made themselves, on their own phone, for something they then used, loses. A merchant who did not deliver, charged twice or ignores a valid cancellation loses. If nothing speaks against the customer, the customer wins.
-letter is the decision as the company writes it to the customer: three to five plain sentences naming the merchant, the amount and the reason.`;
+letter is the decision as the company writes it to the customer: three to five plain sentences naming the merchant, the amount and the reason, without greeting or signature.`;
 const Ruling = z.object({
   merchantAnswer: z.string().describe('one or two sentences, or empty when they do not respond'),
   winner: z.enum(['customer', 'merchant']),
   letter: z.string()
 });
+
+const CLAIMS = `You handle reports about money a customer sent to a person by Zelle or by wire. This is not a purchase and not a card: there is no merchant, no temporary credit and no protection for what was agreed.
+First the bank of the recipient asks the recipient. recipientAnswer and givesBack are the recipient's own decision, as the person they are and by what really happened between them: honest people send a mistake back, people who earned the money keep it, somebody who cheated has usually emptied the account or does not answer.
+bankPays is true only in two cases: somebody else than the customer sent the money without permission, or the recipient posed as the bank, a government office or a known company's service desk. A payment the customer sent themselves is otherwise final, also when they were cheated about what they get for it.
+letter is what the bank writes to the customer: three to five plain sentences with the name, the amount, what the recipient's bank said and why the money comes back or not, without greeting or signature.`;
+const Claim = z.object({
+  recipientAnswer: z.string().describe('one or two sentences to the bank, or empty when they do not respond'),
+  givesBack: z.boolean(),
+  bankPays: z.boolean(),
+  letter: z.string()
+});
+
+async function decideTransfer(dispute: Dispute, txn: Txn, payment: Payment): Promise<void> {
+  const actor = getActor(payment.actorId ?? '');
+  const claim = await brain.json({
+    task: 'bank.claim',
+    lane: 'react',
+    system: CLAIMS,
+    schema: Claim,
+    prompt: `${worldBrief({ news: 0 })}
+<payment>
+${usd(dispute.amountCents)} by ${payment.kind === 'zelle' ? 'Zelle' : 'wire'} to ${payment.payee}${payment.detail ? ` (${payment.detail})` : ''} on ${longDate(txn.at)}${txn.memo ? `, "${txn.memo}"` : ''}, sent from the phone of the account holder with their code. Status: ${payment.status}.
+</payment>
+<claim>
+Reason chosen: ${dispute.reason}
+In the customer's words: ${dispute.text || 'nothing added'}
+</claim>
+<recipient>
+${actor ? actorCard(actor) : `${payment.payee}. Nothing else is known.`}
+</recipient>
+<what_happened>
+${recall({ actorId: actor?.id, about: `${payment.payee} ${txn.memo ?? ''}`, limit: 10, everything: true }).join('\n') || 'Nothing else is known.'}
+</what_happened>
+The bank of the customer is Chase.`
+  });
+  const back = claim.givesBack && payment.status !== 'returned';
+  settle(dispute.id, back || claim.bankPays ? 'won' : 'lost', claim.letter, claim.recipientAnswer, back);
+  if (!actor) return;
+  if (back) returned(actor.id, dispute.amountCents);
+  noteAbout(
+    actor.id,
+    `Your bank asked you about ${usd(dispute.amountCents)} from ${playerName()}, who reported it: ${dispute.reason}. You ${back ? 'gave it back' : claim.recipientAnswer ? `kept it and said: ${claim.recipientAnswer}` : 'did not answer'}.`,
+    back ? -2 : -8,
+    3
+  );
+}
 
 onTask('bank.dispute', async ({ disputeId }) => {
   const dispute = bank.get().disputes.find((d) => d.id === disputeId);
@@ -166,6 +257,14 @@ onTask('bank.dispute', async ({ disputeId }) => {
       `${dispute.merchant} already refunded ${usd(dispute.amountCents)}. We closed your dispute because nothing is owed.`
     );
   if (!brainAvailable('react')) return { retryIn: 6 * HOUR };
+  const payment = transferBehind(txn);
+  if (payment)
+    try {
+      return await decideTransfer(dispute, txn, payment);
+    } catch (error) {
+      if (error instanceof BrainError) return { retryIn: 30 * MINUTE };
+      throw error;
+    }
   const around = money
     .get()
     .txns.filter((t) => t.merchant === txn.merchant && t.id !== txn.id && Math.abs(t.at - txn.at) < 60 * DAY)

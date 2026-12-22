@@ -30,6 +30,8 @@ export interface Unit extends EmergencyUnit {
   visitId?: Id;
   /** Told that they can be heard. */
   heard?: boolean;
+  /** Stands still because the caller may have meant their real life. Goes on when it was only for the game. */
+  held?: boolean;
 }
 
 /** Everything that comes of one call for help. */
@@ -63,6 +65,12 @@ export interface Case {
   log: { at: Ms; text: string }[];
   /** The player stepped out of the game for a moment; nobody plays on until they say so. */
   serious?: boolean;
+  /** What they said about their real life, as fingerprints: these words never become part of a story. */
+  aside?: number[];
+  /** They made clear that everything until then was for the game. */
+  playing?: Ms;
+  /** A file that was open when this call came in, as long as nobody knows whether it is the same matter. */
+  after?: Id;
   status: 'open' | 'closed';
   /** Statement taken: the reference the player gets. */
   report?: { ref: string; by: Id; at: Ms; text: string };
@@ -99,6 +107,11 @@ export const emergency = createSlice(
     })
   }
 );
+
+/** Which file a call that is going on belongs to. */
+export const onThePhone = new Map<Id, Id>();
+/** Somebody is still telling the control room what happened. */
+export const stillTalking = (caseId: Id): boolean => [...onThePhone.values()].includes(caseId);
 
 export const caseOf = (id: Id): Case | undefined => emergency.get().cases.find((one) => one.id === id);
 

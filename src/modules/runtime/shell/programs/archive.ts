@@ -4,8 +4,10 @@ import { reason } from '../host/errors';
 import { Fatal, options } from '../host/proc';
 import { concat } from '../host/streams';
 import { globToRegex } from '../lang/glob';
-import { packedWith, unpackWith } from './packers';
+import { lz4Pack, lz4Unpack } from './lz4';
+import { packWith, packedWith, unpackWith } from './packers';
 import { modeString, stamp } from './util';
+import type { Packer } from './packers';
 import type { Stat } from '../host/fs';
 import type { Proc, Program } from '../host/proc';
 
@@ -131,6 +133,13 @@ const noFilter = (program: string): Fatal =>
     false
   );
 const GZIPS = /^(\/usr)?(\/bin\/)?(gzip|pigz|gunzip|unpigz)$/;
+const PACKERS: [RegExp, Packer | 'gzip' | 'lz4'][] = [
+  [GZIPS, 'gzip'],
+  [/(^|\/)(p|pl)?xz$/, 'xz'],
+  [/(^|\/)(p|lb)?bzip2$/, 'bzip2'],
+  [/(^|\/)p?zstd(mt)?$/, 'zstd'],
+  [/(^|\/)lz4$/, 'lz4']
+];
 
 const isGzip = (bytes: Uint8Array): boolean => bytes[0] === 0x1f && bytes[1] === 0x8b;
 
@@ -261,8 +270,17 @@ export const tar: Program = async (p) => {
     }
     let bytes = packTar(entries);
     const filter = filterOf(opts, file);
-    if (filter && !GZIPS.test(filter)) throw noFilter(filter);
-    if (filter) bytes = gzipSync(bytes);
+    if (filter) {
+      const how = PACKERS.find(([name]) => name.test(filter))?.[1];
+      if (!how) throw noFilter(filter);
+      const level = /-(\d+)/.exec(typeof opts.I === 'string' ? opts.I : '')?.[1];
+      bytes =
+        how === 'gzip'
+          ? gzipSync(bytes)
+          : how === 'lz4'
+            ? lz4Pack(bytes)
+            : await packWith(p, how, bytes, level === undefined ? undefined : Number(level));
+    }
     if (file)
       await p.fs
         .write(p.path(file), bytes)
@@ -293,6 +311,7 @@ export const tar: Program = async (p) => {
           )
         )
     : await p.race(p.stdin.bytes());
+  if (bytes[0] === 4 && bytes[1] === 0x22 && bytes[2] === 0x4d && bytes[3] === 0x18) bytes = lz4Unpack(bytes);
   const packed = packedWith(bytes);
   if (packed && packed !== 'gzip') {
     try {

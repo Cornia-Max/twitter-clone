@@ -3,7 +3,7 @@ import cn from 'clsx';
 import { ArrowRight, Check, Globe, Plus, Search, Star } from 'lucide-react';
 import { DAY, useNow } from '@/kernel/clock';
 import { service } from '@/kernel/services';
-import { toast } from '@/os/api';
+import { openUrl, toast } from '@/os/api';
 import { useAccount } from '@/world/accounts';
 import { setMethodOnFile, useMethodOnFile } from '@/world/methods';
 import { money, usd } from '@/world/money';
@@ -463,7 +463,17 @@ export function RegisterPage({ go }: { go: Go }): React.JSX.Element {
                       <Button onClick={() => setBuying(quote)}>Purchase</Button>
                     </>
                   ) : (
-                    <Pill>{quote.unknown ? 'No answer' : 'Unavailable'}</Pill>
+                    <>
+                      <Pill>{quote.unknown ? 'No answer' : 'Unavailable'}</Pill>
+                      {quote.taken && (
+                        // Cloudflare sells no names of others, so it leads to who does.
+                        <Button
+                          onClick={() => openUrl(`https://www.namecheap.com/domains/offers/?domain=${name}`)}
+                        >
+                          Ask the owner
+                        </Button>
+                      )}
+                    </>
                   )}
                 </li>
               );

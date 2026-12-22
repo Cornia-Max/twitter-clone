@@ -52,6 +52,48 @@ const ORGANISATION =
 const BUSINESS =
   /\b(we|our|us|team|teams|customers?|clients?|pricing|products?|software|apps?|tools?|shop|store|studio|group|solutions|inc|llc|ltd|gmbh|corp)\b/i;
 
+/** Clubs, schools and causes speak of members and not of customers. */
+const SOCIETY =
+  /\b(club|f\.?c\.?|football|cricket|association|society|federation|union|council|church|school|academy|museum|theatre|orchestra|charity|ngo|initiative|collective|members|community|programmes?|programs?|festival|clinic|hospital|centre|center|trust)\b/i;
+/** Nobody gets such an address for themselves. */
+const PUBLIC_ENDING = /\.(edu|gov|mil|int|coop|museum)$|\.(edu|ac|gov|gob|gouv|org|sch|mil)\.[a-z]{2}$/i;
+/** The homepage of one person says so. */
+const SOMEONES_OWN =
+  /\b(i am|i['\u2019]m|my (blog|portfolio|homepage|personal|name|resume|cv|work|projects)|personal (site|website|blog|page)|curriculum vitae)\b/i;
+
+const plain = (text: string): string =>
+  text
+    .replace(/&(amp|#0?38);/g, '&')
+    .replace(/&(quot|#34);/g, '"')
+    .replace(/&(apos|#0?39|#x27|rsquo|#8217);/g, "'")
+    .replace(/&\w+;|&#\d+;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** Name and self-description from the head of somebody's front page. */
+export function frontOf(html: string): { name?: string; says: string } {
+  const meta = (wanted: string): string | undefined => {
+    const tag = new RegExp(`<meta[^>]+(?:property|name)=["']${wanted}["'][^>]*>`, 'i').exec(html)?.[0];
+    const content = tag && /content=(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+    return content ? plain(content[1] ?? content[2] ?? '') || undefined : undefined;
+  };
+  const title = plain(/<title[^>]*>([^<]{2,300})/i.exec(html)?.[1] ?? '');
+  const called = meta('og:site_name') ?? meta('application-name');
+  const says = [title, meta('description') ?? meta('og:description')].filter(Boolean).join('. ');
+  // "Home | Kingston Creative": the part that is no menu entry.
+  const parts = title
+    .split(/\s+[|\u2013\u2014\u00b7:-]\s+/)
+    .filter((part) => !/^(home|homepage|welcome|index|start)\b/i.test(part));
+  const short = parts.sort((a, b) => a.length - b.length)[0];
+  const name =
+    called && !called.includes('.') && called.length <= 60
+      ? called
+      : short && short.length <= 40 && short.length > 2
+        ? short
+        : undefined;
+  return { ...(name && { name }), says: says.slice(0, 500) };
+}
+
 const about = async (name: string): Promise<string> => {
   const wiki = await mirror.wikiSummary(name);
   // "Mistral" the wind and "Apple" the fruit are not who we are looking for.
@@ -189,18 +231,35 @@ async function organisationAt(domain: string): Promise<Actor | null> {
   const registration = await mirror.domain(domain);
   if (!registration?.registered) return null;
   const [base] = domain.split('.');
-  const hit = (await mirror.webSearch(domain)).find(({ url }) => url.includes(domain));
-  const name = hit?.site && !hit.site.includes('.') ? hit.site : base.charAt(0).toUpperCase() + base.slice(1);
+  const [results, page] = await Promise.all([
+    mirror.webSearch(domain),
+    // What they call themselves stands at the top of their own page.
+    mirror.raw(`https://${domain}/`).catch(() => null)
+  ]);
+  const hit = results.find(({ url }) => url.includes(domain));
+  const front = page && page.status < 400 ? frontOf(page.body) : { name: undefined, says: '' };
+  const name =
+    front.name ??
+    (hit?.site && !hit.site.includes('.') ? hit.site : base.charAt(0).toUpperCase() + base.slice(1));
   const encyclopedia = await about(name);
+  const words = `${front.says} ${hit?.title ?? ''} ${hit?.snippet ?? ''}`;
   return rememberActor({
     id: `org:${domain}`,
     kind: 'org',
     name,
     real: true,
-    simulatable: !!encyclopedia || BUSINESS.test(`${hit?.title ?? ''} ${hit?.snippet ?? ''}`),
+    simulatable:
+      !!encyclopedia ||
+      PUBLIC_ENDING.test(domain) ||
+      (!SOMEONES_OWN.test(words) &&
+        (BUSINESS.test(words) || ORGANISATION.test(words) || SOCIETY.test(words))),
     handles: { email: domain },
     website: `https://${domain}`,
-    bio: encyclopedia || hit?.snippet || `Organisation behind ${domain}. Nothing more is known about it.`,
+    bio:
+      encyclopedia ||
+      front.says ||
+      hit?.snippet ||
+      `Organisation behind ${domain}. Nothing more is known about it.`,
     interests: [],
     voice: 'official and to the point',
     traits: {

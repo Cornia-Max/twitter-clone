@@ -28,6 +28,8 @@ export interface Talk {
   view?: { who: string; text: string; at: Ms };
   /** The last lines between them, in whatever app. What is on its way has a time in the future. */
   said: TranscriptLine[];
+  /** The newest words of the player that somebody inside has had a proper look at. They look again only at newer ones. */
+  lookedAt?: Ms;
   /** One side said no, or let it go. */
   over?: { at: Ms; by: 'player' | 'them'; why: string };
 }
@@ -83,21 +85,35 @@ export function standpoint(actorId: Id): string {
     talk.over
       ? `Talks about working together with the player ended (${talk.over.why}). Decides there: ${who}`
       : `About working together with the player it is not a help desk that answers, but whoever decides: ${who}`
-  } Their private thinking, which they never recite but act on: ${text}`;
+  } Their private thinking, which they never recite but act on: ${text}${talk.over ? '' : (standing?.(actorId) ?? '')}`;
 }
 
 type Thinking = (actor: Actor, transcript: TranscriptLine[]) => Promise<void>;
 let thinking: Thinking | undefined;
+/** Where the talks stand and what is possible there, for whoever answers next. Begins with a line break, or is ''. */
+let standing: ((actorId: Id) => string) | undefined;
+/** What is wrong with an answer before it is sent, in words for whoever writes it again. */
+let objection: ((actorId: Id, answer: string[], does: string[]) => string | undefined) | undefined;
 let afterwards: ((actorId: Id, answer: string[], at: Ms) => void) | undefined;
 
 /** The `deals` module works out what somebody thinks of a proposal before they answer it for the first time. */
-export function thinkWith(think: Thinking, answered: typeof afterwards): Unsubscribe {
+export function thinkWith(
+  think: Thinking,
+  answered: typeof afterwards,
+  stands?: typeof standing,
+  objects?: typeof objection
+): Unsubscribe {
   thinking = think;
+  standing = stands;
+  objection = objects;
   afterwards = answered;
   return () => {
-    if (thinking === think) thinking = afterwards = undefined;
+    if (thinking === think) thinking = afterwards = standing = objection = undefined;
   };
 }
+/** `does` names the abilities they use with this answer. */
+export const objectTo = (actorId: Id, answer: string[], does: string[]): string | undefined =>
+  objection?.(actorId, answer, does);
 export const thinkFirst: Thinking = async (actor, transcript) => thinking?.(actor, transcript);
 
 const words = (text: string): string =>

@@ -7,10 +7,10 @@ import { mustSku, SKUS } from '../catalog';
 import { mails } from '../mail';
 import { onPlan, plan, simNow, sync, unplan } from '../sim';
 import { core } from '../state';
-import { chargeCredits, rateChanged } from './billing';
+import { chargeCredits, ensureAccount, rateChanged } from './billing';
 import { offersNow } from './offers';
 import { POLICY } from './providers';
-import type { CloudProvider, Reservation } from '@/contracts/compute';
+import type { CloudProvider, HeldCapacity, Reservation } from '@/contracts/compute';
 import type { Cents, Id, Ms } from '@/contracts/common';
 
 declare module '../sim' {
@@ -18,17 +18,6 @@ declare module '../sim' {
     'reservation.fee': { id: Id; attempt: number };
     'reservation.end': { id: Id };
   }
-}
-
-/** The usual price per GPU on demand, for everything a provider has on its list. */
-export function listPrices(provider: CloudProvider): { skuId: string; hourlyCents: number }[] {
-  const prices = new Map<string, number[]>();
-  for (const { skuId, hourlyCents, gpuCount, tier } of offersNow({ provider }))
-    if (tier !== 'spot') prices.set(skuId, [...(prices.get(skuId) ?? []), hourlyCents / gpuCount]);
-  return [...prices].map(([skuId, all]) => ({
-    skuId,
-    hourlyCents: all.sort((a, b) => a - b)[Math.floor(all.length / 2)]
-  }));
 }
 
 const MONTH = 30 * DAY;
@@ -178,6 +167,85 @@ function collect(id: Id, attempt: number, at: Ms): void {
 }
 onPlan('reservation.fee', ({ id, attempt }, at) => collect(id, attempt, at));
 
+/* ---------------------------------------------- held under somebody's deal ----------------------------------------- */
+
+/** The usual price per GPU on demand, for everything a provider has on its list. */
+export function listPrices(provider: CloudProvider): { skuId: string; hourlyCents: number }[] {
+  const prices = new Map<string, number[]>();
+  for (const { skuId, hourlyCents, gpuCount, tier } of offersNow({ provider }))
+    if (tier !== 'spot') prices.set(skuId, [...(prices.get(skuId) ?? []), hourlyCents / gpuCount]);
+  return [...prices].map(([skuId, all]) => ({
+    skuId,
+    hourlyCents: all.sort((a, b) => a - b)[Math.floor(all.length / 2)]
+  }));
+}
+
+const perHour = (cents: number): string =>
+  cents ? `${usd(Math.round(cents))} per GPU and hour` : 'without a charge per hour';
+
+/** Capacity from a partnership: no fee and no contract of its own, the price holds while machines run on it. */
+export function hold(input: HeldCapacity): Reservation | null {
+  const { provider, skuId, gpuCount, days, agreementId, fromName } = input;
+  const sku = SKUS.find(({ id }) => id === skuId);
+  if (!POLICY[provider] || !sku || !(gpuCount >= 1) || !(days > 0)) return null;
+  sync();
+  ensureAccount(provider);
+  const now = simNow();
+  const hourlyCents = Math.max(0, input.hourlyCents);
+  const list = listPrices(provider).find((one) => one.skuId === skuId)?.hourlyCents ?? 0;
+  const reservation: Reservation = {
+    id: newId('rsv'),
+    provider,
+    skuId,
+    gpuCount: Math.round(gpuCount),
+    discount: list ? Math.max(0, 1 - hourlyCents / list) : 0,
+    monthlyCents: 0,
+    startsAt: now,
+    endsAt: now + days * DAY,
+    nextFeeAt: now + days * DAY,
+    agreementId,
+    status: 'active',
+    hourlyCents,
+    fromName
+  };
+  core.set((s) => {
+    s.reservations[reservation.id] = reservation;
+    // Nobody agrees on a thousand GPUs and then lets the limit of a new account stand in the way.
+    if (provider === 'runpod')
+      s.spendLimitCents = Math.max(
+        s.spendLimitCents,
+        Math.ceil(s.spendLimitCents + reservation.gpuCount * (hourlyCents + 10))
+      );
+  });
+  plan('reservation.end', { id: reservation.id }, reservation.endsAt, `reserve-end:${reservation.id}`);
+  mails.reservation(provider, `${gpuCount.toLocaleString('en-US')}x ${sku.name} are held for you`, [
+    `Under your agreement with ${fromName} we keep ${gpuCount.toLocaleString('en-US')}x ${sku.name} for you until ${new Date(reservation.endsAt).toLocaleDateString('en-US', { dateStyle: 'long' })}, ${perHour(hourlyCents)}.`,
+    `Deploy ${POLICY[provider].noun}s with this GPU as usual: the agreed price is applied automatically until all of them are in use, also when a region is sold out. ${POLICY[provider].storageExtra ? 'Storage is billed as usual. ' : ''}Spot machines are not covered.`
+  ]);
+  rateChanged();
+  return reservation;
+}
+
+export function release(agreementId: Id): Reservation[] {
+  const held = Object.values(core.get().reservations).filter(
+    (r) => r.agreementId === agreementId && r.hourlyCents !== undefined && r.status !== 'ended'
+  );
+  if (!held.length) return [];
+  sync();
+  for (const { id, provider, gpuCount, skuId, fromName } of held) {
+    end(id);
+    mails.reservation(
+      provider,
+      `${gpuCount.toLocaleString('en-US')}x ${mustSku(skuId).name} are no longer held for you`,
+      [
+        `Your agreement with ${fromName ?? POLICY[provider].name} has ended, and with it the agreed price. Machines that are still running are billed at the normal hourly price from now on. Stop the ones you do not need.`
+      ],
+      true
+    );
+  }
+  return held;
+}
+
 function end(id: Id): void {
   unplan(`reserve:${id}`);
   unplan(`reserve-end:${id}`);
@@ -190,7 +258,9 @@ onPlan('reservation.end', ({ id }) => {
   const reservation = core.get().reservations[id];
   if (!reservation || reservation.status === 'ended') return;
   end(id);
-  endAgreement(reservation.agreementId, 'completed', 'The reserved term is over');
+  // A partnership is about more than its GPUs and ends by its own terms.
+  if (reservation.hourlyCents === undefined)
+    endAgreement(reservation.agreementId, 'completed', 'The reserved term is over');
   mails.reservation(reservation.provider, 'Your reservation has ended', [
     `The term for ${reservation.gpuCount}x ${mustSku(reservation.skuId).name} is over. Machines that are still running are billed at the normal hourly price from now on.`
   ]);

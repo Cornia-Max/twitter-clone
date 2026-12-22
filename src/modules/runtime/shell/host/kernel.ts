@@ -339,6 +339,7 @@ export class Kernel {
     file('/proc/mounts', () => this.mountTable());
     file('/proc/self/mounts', () => this.mountTable());
     file('/proc/1/mounts', () => this.mountTable());
+    place('/proc/self/exe', { type: 'link', link: '/usr/bin/bash' });
     file('/proc/1/comm', () => 'systemd\n');
     file('/proc/1/cgroup', () => '0::/init.scope\n');
     file('/proc/self/cgroup', () => '0::/user.slice/user-1000.slice/session-1.scope\n');

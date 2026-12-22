@@ -131,14 +131,21 @@ export function Recents({
                       <Icon
                         name={arrow(entry)}
                         size={16}
-                        className={missed ? 'text-(--error)' : 'text-(--green-ink,var(--sub))'}
+                        className={cn(
+                          'shrink-0',
+                          missed ? 'text-(--error)' : 'text-(--green-ink,var(--sub))'
+                        )}
                       />
-                      {[
-                        WORD[entry.outcome] || (shown.business ? 'Business' : shown.known ? 'Mobile' : ''),
-                        shortTime(entry.at, now)
-                      ]
-                        .filter(Boolean)
-                        .join(' • ')}
+                      <span className='truncate'>
+                        {[
+                          entry.spam && 'Suspected spam',
+                          WORD[entry.outcome] || (shown.business ? 'Business' : shown.known ? 'Mobile' : ''),
+                          shown.business && entry.as && entry.subject,
+                          shortTime(entry.at, now)
+                        ]
+                          .filter(Boolean)
+                          .join(' • ')}
+                      </span>
                     </span>
                   </span>
                 </button>

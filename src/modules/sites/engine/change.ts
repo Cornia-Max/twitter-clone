@@ -14,7 +14,7 @@ import {
 } from '@/world/sites';
 import { designChange } from './design';
 import { PageView } from './dom';
-import { judge } from './judge';
+import { judge, UNSEEN } from './judge';
 import { outlineOf } from './outline';
 import { makePictures } from './pictures';
 import { planOf } from './plan';
@@ -23,7 +23,7 @@ import type { Design } from './design';
 import type { Plan, PlanContext } from './plan';
 import type { Studio } from './studio';
 import type { Id, Ms } from '@/contracts/common';
-import type { PageEdit, SiteChange, SiteImage } from '@/contracts/sites';
+import type { PageEdit, SiteChange, SiteImage, SiteProof } from '@/contracts/sites';
 import type { Lane } from '@/brain';
 
 export interface ChangeOrder {
@@ -43,6 +43,8 @@ export interface ChangeOrder {
   lane?: Lane;
   /** When it went online, for what happened during an absence. */
   at?: Ms;
+  /** What has to be visible afterwards. */
+  proof?: SiteProof;
   /** The page itself, for sites that exist only here and cannot be loaded from the web. */
   html?: string;
 }
@@ -51,6 +53,7 @@ export type Finished = { change: SiteChange; attention: number };
 export type Failure = { error: string };
 
 const LETTERS = 'ABCDEFGH';
+const BROKEN = /sticks out|wider than|Most of the page|still show/;
 const fold = (edit: PageEdit, group: string): PageEdit => ({ ...edit, group });
 
 /** Without the edits that cannot be done, if something worth keeping is left. */
@@ -76,8 +79,9 @@ export async function tryOut(input: {
   images: Map<string, SiteImage>;
   earlier: PageEdit[];
   group: string;
+  proof?: SiteProof;
 }): Promise<Attempt> {
-  const { studio, narrow, design, context, images, earlier, group } = input;
+  const { studio, narrow, design, context, images, earlier, group, proof } = input;
   const plan = planOf(design, context);
   if (!plan.edits.length) return { edits: [], problems: plan.problems };
   await makePictures(plan.jobs, images, context.view, context.look);
@@ -90,7 +94,7 @@ export async function tryOut(input: {
   const all = [...earlier, ...plan.edits.map((edit) => fold(edit, group))];
   const done = (await studio.apply(all)).slice(earlier.length);
   const after = new PageView(await studio.inspect());
-  const problems = [...plan.problems, ...judge({ before: context.view, after, plan, done, group })];
+  const problems = [...plan.problems, ...judge({ before: context.view, after, plan, done, group, proof })];
   if (narrow && !narrow.error) {
     await narrow.apply(earlier);
     const before = (await narrow.inspect()).overflow;
@@ -99,6 +103,22 @@ export async function tryOut(input: {
       problems.push('On a phone the page became wider than the screen. Something new is too wide.');
   }
   return { edits: salvage(plan, done), problems };
+}
+
+/** The earlier change through which a visitor sees the promised name or logo on the page. */
+export function standsThere(
+  view: PageView,
+  standing: SiteChange[],
+  proof?: SiteProof
+): SiteChange | undefined {
+  if (!proof) return undefined;
+  const seen = [...view.body.querySelectorAll('img')].some((img) => {
+    const { width, height } = view.box(img);
+    return (
+      !!img.getAttribute('alt')?.includes(proof.name) && view.visible(img) && width >= 14 && height >= 10
+    );
+  });
+  return seen ? standing.find(({ edits }) => JSON.stringify(edits).includes(proof.name)) : undefined;
 }
 
 /** Lets the web team of an organisation change one page of their site. */
@@ -148,10 +168,13 @@ export async function changeSite(order: ChangeOrder): Promise<Finished | Failure
     };
     const group = order.redo ?? newId('site');
     const attempt = (design: Design): Promise<Attempt> =>
-      tryOut({ studio, narrow, design, context, images, earlier, group });
+      tryOut({ studio, narrow, design, context, images, earlier, group, proof: order.proof });
 
     let design = await designChange(assignment);
     let result = await attempt(design);
+    // What was agreed can stand there already, from an earlier deal: then nothing has to be done for it to be true.
+    const already = result.edits.length ? undefined : standsThere(view, standing, order.proof);
+    if (already) return { change: already, attention: 0 };
     if (result.problems.length) {
       const second = await designChange(assignment, { draft: design, problems: result.problems });
       const better = await attempt(second);
@@ -161,7 +184,7 @@ export async function changeSite(order: ChangeOrder): Promise<Finished | Failure
     // A blemish may stay, something broken may not go live.
     if (
       !result.edits.length ||
-      result.problems.some((problem) => /sticks out|wider than|Most of the page|still show/.test(problem))
+      result.problems.some((problem) => BROKEN.test(problem) || UNSEEN.test(problem))
     )
       return { error: result.problems[0] ?? 'nothing changed' };
 

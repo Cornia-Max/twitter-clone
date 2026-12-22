@@ -428,6 +428,17 @@ export function sell(stockId: Id, quantity: number, to: Id): Result {
     message: `Pickup is booked. ${usd(unit * taken.quantity)} will be paid after inspection, usually within three business days.`
   };
 }
+/** Loose cards go back to whoever gave them. What is built into a server or was sold cannot be collected. */
+export function handBack(skuId: string, quantity: number): number {
+  sync();
+  let left = Math.floor(quantity);
+  for (const item of Object.values(dc.get().stock)) {
+    if (left <= 0) break;
+    if (item.kind !== 'gpu' || item.skuId !== skuId) continue;
+    left -= takeStock(item.id, Math.min(left, item.quantity))?.quantity ?? 0;
+  }
+  return Math.floor(quantity) - Math.max(0, left);
+}
 onPlan('resale.pay', ({ to, amountCents, title }, at) => {
   credit({
     accountId: to,

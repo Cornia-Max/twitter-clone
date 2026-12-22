@@ -79,7 +79,10 @@ export const threats = createSlice(
     cardLimitsAt: 0 as Ms,
     pages: {} as Record<string, FakePage>,
     /** Deployments whose routes were tried, with what they gave away. */
-    probed: {} as Record<Id, { path: string; records: number; fields: string[] }[]>
+    probed: {} as Record<Id, { path: string; records: number; fields: string[] }[]>,
+    /** When somebody last rang and said they were the bank, and the codes such people had sent to the player. */
+    rangAt: 0 as Ms,
+    codes: {} as Record<Id, string>
   }),
   {
     compact: (s) => {

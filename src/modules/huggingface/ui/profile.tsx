@@ -5,7 +5,7 @@ import { Markdown } from '@/ui/markdown';
 import { SimMark } from '@/ui/sim-mark';
 import { useTextOf } from './repo/text';
 import { useHub } from '../data/client';
-import { isPro, owns, useMe } from '../engine/me';
+import { colleagues, isPro, owns, useMe } from '../engine/me';
 import { canSee, ownerAvatar } from '../engine/repos';
 import { splitCard } from '../engine/card';
 import { hub, liveRepos, repos, threads } from '../engine/state';
@@ -31,6 +31,7 @@ import {
 import { fromDataset, fromModel, fromRecord, fromSpace, RepoCard, SpaceCard } from './cards';
 import { CollectionCard } from './collections';
 import { NotFound } from './frame';
+import type { OrgMember } from '../engine/types';
 import type { RepoType } from '@/contracts/hub';
 import type { Collection, DatasetsPage, ModelsPage, Overview, SpacesPage } from '../data/api';
 import type { Listed } from './cards';
@@ -59,7 +60,8 @@ export function Profile({ name, section }: { name: string; section?: string }): 
   const mine = me?.username.toLowerCase() === name.toLowerCase();
   const myOrg = state.orgs[name.toLowerCase()];
   const own = liveRepos().filter((repo) => repo.owner.toLowerCase() === name.toLowerCase() && canSee(repo));
-  const here = mine || !!myOrg;
+  const colleague = mine || myOrg ? undefined : colleagues.get().byName[name.toLowerCase()];
+  const here = mine || !!myOrg || !!colleague;
   const org = useHub<Overview>(here ? null : `/api/organizations/${name}/overview`);
   const user = useHub<Overview>(here || org.data || org.loading ? null : `/api/users/${name}/overview`);
   const person = org.data ?? user.data;
@@ -75,11 +77,22 @@ export function Profile({ name, section }: { name: string; section?: string }): 
   }
   const social: Social = state.profile[name.toLowerCase()] ?? {};
   const view = {
-    name: myOrg?.name ?? (mine ? (me?.username ?? name) : (person?.name ?? person?.user ?? name)),
+    name:
+      myOrg?.name ??
+      colleague?.username ??
+      (mine ? (me?.username ?? name) : (person?.name ?? person?.user ?? name)),
     fullName: myOrg?.fullName ?? (mine ? me?.displayName : person?.fullname) ?? name,
     avatarUrl:
-      myOrg?.avatarUrl ?? (mine ? me?.avatarUrl : person?.avatarUrl) ?? (invented && ownerAvatar(invented)),
-    provenance: here ? ('player' as const) : invented ? ('fictional' as const) : ('mirrored' as const),
+      myOrg?.avatarUrl ??
+      colleague?.avatarUrl ??
+      (mine ? me?.avatarUrl : person?.avatarUrl) ??
+      (invented && ownerAvatar(invented)),
+    provenance:
+      here && !colleague
+        ? ('player' as const)
+        : invented || colleague
+          ? ('fictional' as const)
+          : ('mirrored' as const),
     pro: mine ? isPro(state) : !!person?.isPro,
     kind: myOrg?.kind ?? (org.data ? '' : undefined),
     bio: social.bio ?? myOrg?.interests ?? person?.details,
@@ -144,6 +157,7 @@ export function Profile({ name, section }: { name: string; section?: string }): 
               count={person?.numUsers}
               me={myOrg ? me?.username : undefined}
               avatar={me?.avatarUrl}
+              others={myOrg?.members}
             />
           </aside>
           <div className='min-w-0 @3xl:col-span-6 @5xl:col-span-7'>
@@ -188,7 +202,7 @@ export function Profile({ name, section }: { name: string; section?: string }): 
             </A>
           ))}
         </p>
-        {invented && <SimMark provenance='fictional' verbose className='mb-4' />}
+        {(invented ?? colleague) && <SimMark provenance='fictional' verbose className='mb-4' />}
         {person && (
           <p className='mb-4 flex gap-1 text-sm text-gray-500'>
             {(
@@ -363,24 +377,38 @@ function Members({
   real,
   count,
   me,
-  avatar
+  avatar,
+  others = []
 }: {
   name: string;
   real: boolean;
   count?: number;
   me?: string;
   avatar?: string;
+  others?: OrgMember[];
 }): React.JSX.Element {
   const { data } = useHub<{ user: string; fullname?: string; avatarUrl?: string }[]>(
     real ? `/api/organizations/${name}/members?limit=30` : null
   );
-  const people = me ? [{ user: me, avatarUrl: avatar }] : (data ?? []);
+  const people = me
+    ? [
+        { user: me, avatarUrl: avatar },
+        ...others.map((member) => ({ user: member.name, avatarUrl: member.avatarUrl }))
+      ]
+    : (data ?? []);
   return (
     <>
       <h3 className={h3}>
         <Icon name='orgs' className='mr-2 text-gray-500' />
         Team members
-        <span className='ml-3 font-normal text-gray-400'>{me ? 1 : (count ?? people.length)}</span>
+        <span className='ml-3 font-normal text-gray-400'>
+          {me ? people.length : (count ?? people.length)}
+        </span>
+        {me && (
+          <A to={`/organizations/${name}/members`} className={cn(btn, 'ml-auto h-10 text-sm font-normal')}>
+            Manage
+          </A>
+        )}
       </h3>
       <p className='mb-6 flex flex-wrap'>
         {people.slice(0, 30).map((person) => (

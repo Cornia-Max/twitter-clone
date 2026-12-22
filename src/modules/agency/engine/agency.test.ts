@@ -83,6 +83,15 @@ vi.mock('@/mirror', () => ({
     news: async () => [],
     wikiSummary: async () => null,
     webSearch: async () => [],
+    raw: async (url: string) =>
+      url.includes('kingston')
+        ? {
+            status: 200,
+            body: '<title>Home | Kingston Creative</title><meta name="description" content="A non-profit arts organisation for the community &amp; its artists.">'
+          }
+        : url.includes('annlee')
+          ? { status: 200, body: "<title>Ann Lee - my portfolio</title><p>I'm a designer</p>" }
+          : null,
     domain: async (name: string) => ({ name, registered: !name.includes('zzz') })
   }
 }));
@@ -684,6 +693,13 @@ describe('who hears of it', () => {
     expect((await meet('Ann Lee'))?.id).toBe(ann.id);
     expect((await meet('acme-tools.com'))?.id).toBe('org:acme-tools.com');
     expect(await meet('zzz-nobody.com')).toBeNull();
+  });
+
+  it('knows an organisation by its own front page, and leaves the homepage of a person alone', async () => {
+    const club = await meet('kingstoncreative.org');
+    expect(club).toMatchObject({ name: 'Kingston Creative', simulatable: true });
+    expect(club?.bio).toContain('community & its artists');
+    expect((await meet('annlee-studio.com'))?.simulatable).toBe(false);
   });
 });
 

@@ -141,14 +141,38 @@ export function confirmLaunchCode(code: string): string | null {
   if (result === 'expired') return 'This code has expired. Resend the code and try again.';
   if (result === 'wrong') return 'The code you entered is incorrect. Please try again.';
   updateAccount(account.id, { data: { ...account.data, verified: true } });
+  welcome(account.username ?? '');
+  return null;
+}
+
+function welcome(username: string): void {
   deliverEmail({
     from: { name: 'GitHub', email: 'noreply@github.com' },
     brand: 'github',
-    subject: `Welcome to GitHub, @${account.username}!`,
-    text: `Hi @${account.username},\n\nYou're all set. A good way to start is a repository of your own:\n\nhttps://github.com/new\n\nTo push from the command line you need a personal access token instead of your password. Create one here:\n\nhttps://github.com/settings/tokens/new\n\nThanks,\nThe GitHub Team`,
+    subject: `Welcome to GitHub, @${username}!`,
+    text: `Hi @${username},\n\nYou're all set. A good way to start is a repository of your own:\n\nhttps://github.com/new\n\nTo push from the command line you need a personal access token instead of your password. Create one here:\n\nhttps://github.com/settings/tokens/new\n\nThanks,\nThe GitHub Team`,
     category: 'updates'
   });
-  return null;
+}
+
+/** Somebody Google vouches for, who only has to choose a user name. Forgotten when the page is closed. */
+let vouched: { name: string; email: string } | null = null;
+export const vouchedFor = (): typeof vouched => vouched;
+
+export async function signUpWithGoogle(username: string): Promise<void> {
+  if (!vouched) return;
+  const { email } = vouched;
+  vouched = null;
+  await createAccount({
+    service: SERVICE,
+    displayName: username,
+    username,
+    email,
+    via: 'google',
+    avatarUrl: identicon(username),
+    data: { verified: true, country: '' }
+  });
+  welcome(username);
 }
 
 /** Null when it worked or was closed; 'new' when no account has this address. */
@@ -160,6 +184,7 @@ export async function withGoogle(): Promise<'new' | 'signed-in' | null> {
     switchAccount(known.id);
     return 'signed-in';
   }
+  vouched = { name: google.name, email: google.email };
   return 'new';
 }
 

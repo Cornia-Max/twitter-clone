@@ -36,7 +36,18 @@ const trimLog = (d: Deployment): Deployment => (d.log.length > 400 ? { ...d, log
 export const registrations = createSlice(
   'web_rdap',
   () => ({
-    names: {} as Record<string, { registered: boolean; registrar?: string; createdAt?: Ms; at: Ms }>
+    names: {} as Record<
+      string,
+      {
+        registered: boolean;
+        registrar?: string;
+        createdAt?: Ms;
+        expiresAt?: Ms;
+        /** Absent in what was saved before they were kept. */
+        nameservers?: string[];
+        at: Ms;
+      }
+    >
   }),
   {
     compact: (s) => ({

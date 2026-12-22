@@ -73,6 +73,10 @@ export function cancelTask(idOrKey: string): void {
   });
 }
 
+/** Whether something of that key is still to come or being done right now. */
+export const isScheduled = (key: string): boolean =>
+  Object.values(slice.get().tasks).some((task) => task.key === key);
+
 export function onTask<K extends keyof TaskMap>(type: K, handler: TaskHandler<TaskMap[K]>): () => void {
   handlers.set(type as string, handler as TaskHandler<never>);
   return () => void handlers.delete(type as string);

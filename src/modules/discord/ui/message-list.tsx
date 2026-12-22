@@ -61,7 +61,8 @@ export function MessageList({
   // The line marks what came while nobody was looking. It stays until the player answers or marks something unread.
   const read = mine.read[channel.id] ?? 0;
   const unreadId = all[firstUnread(all, read, myId())]?.id;
-  const latest = all.at(-1);
+  // What the app tells only the player, right after their message, belongs to that message.
+  const latest = all.findLast(({ ephemeral }) => !ephemeral);
   const [line, setLine] = useState<string | undefined>(unreadId);
   const [lastRead, setLastRead] = useState<Ms>(read);
   if (read !== lastRead) {
@@ -89,7 +90,7 @@ export function MessageList({
   }, []);
 
   const lastId = all.at(-1)?.id;
-  const lastMine = all.at(-1)?.authorId === myId();
+  const lastMine = latest?.authorId === myId();
   // Whoever writes is looking at the end.
   const [endId, setEndId] = useState(lastId);
   if (endId !== lastId) {

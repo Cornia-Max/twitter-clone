@@ -60,7 +60,8 @@ export interface NetService {
  * - `deployment`  render the `deploymentView` service. `projectId` is '' for hosts without a project behind them: another
  *                 module's `net.handle` host, or Vercel's own 404 page.
  * - `offline`     no page at all. `reason` is Chrome's error name: ERR_INTERNET_DISCONNECTED, ERR_SSL_PROTOCOL_ERROR
- *                 (certificate not issued yet), ERR_CONNECTION_REFUSED, ERR_CONNECTION_TIMED_OUT.
+ *                 (certificate not issued yet), ERR_CONNECTION_REFUSED, ERR_CONNECTION_TIMED_OUT, or NET::ERR_CERT_* when the
+ *                 certificate is wrong and the visitor can still go on.
  */
 export type Resolution =
   | { kind: 'site'; moduleId: string; site: SiteManifest; url: string }
@@ -116,6 +117,12 @@ export interface DomainQuote {
   reason?: string;
   /** The registry gave no answer, so nobody knows whether the name is free. */
   unknown?: true;
+  /** It belongs to somebody else, who can be asked for it. */
+  taken?: true;
+  /** First registration of a taken name. */
+  createdAt?: Ms;
+  /** Its owner offers it on a marketplace, at a fixed price or, without one, for offers only. */
+  sale?: { market: string; priceCents: Cents | null };
 }
 
 /** Whether a domain on a project works, and the DNS records its owner still has to set. */
@@ -170,6 +177,8 @@ export interface RuntimeLog {
 export interface HostingProject {
   id: Id;
   name: string;
+  /** Hosted somewhere else than on Vercel: files on a shared server, changed there and not through `deploy`. */
+  provider?: 'namecheap';
   /** vfs volume with the editable source. */
   volume: string;
   root: string;
@@ -248,7 +257,13 @@ export interface WebService {
   /** Public DNS, as `dig` sees it right now: propagated records only. */
   dig(host: string, type: DnsRecord['type']): { name: string; type: string; value: string; ttl: number }[];
   /** True when mail to addresses at this host can be delivered (a live MX record on a domain the player owns). */
+  /** Opens a site in spite of its certificate from now on, as "Proceed" on Chrome's warning does. */
+  proceedTo?(host: string): void;
   acceptsMail(host: string): boolean;
+  /** Why a mailbox on an own domain gets and sends no mail now, or null. */
+  mailTrouble?(address: string): string | null;
+  /** Whether other mail servers take mail from this address for genuine: SPF or DKIM of its domain are visible. */
+  mailTrusted?(address: string): boolean;
   projects(): HostingProject[];
   project(id: Id): HostingProject | undefined;
   createProject(input: { name: string; volume: string; root?: string; framework?: string }): HostingProject;

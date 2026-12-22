@@ -12,7 +12,7 @@ import { hasMobile, openApp, os, osUi, toast } from '@/os/api';
 import { converse, getActor } from '@/world/actors';
 import { inHomeTime, worldBrief } from '@/world/brief';
 import { hurried } from '@/world/pace';
-import { notify, sendSms } from '@/world/comms';
+import { mail, notify, sendSms, sms } from '@/world/comms';
 import { askDesk, carryOut } from '@/world/desks';
 import { record } from '@/world/journal';
 import {
@@ -44,6 +44,10 @@ import {
 } from '@/world/voice';
 import { findOrg, localTime, zoneOf } from '@/world/orgs';
 import { getPlayer, playerName } from '@/world/player';
+import { inTalks, heard as partnerHears, talkWith } from '@/world/partners';
+import { fileOf } from '@/world/account-desk/files';
+import { tellDesk, writeTo } from '@/world/account-desk/settle';
+import { kindOfCall, startRinging, writtenBefore } from '@/world/ringing';
 import { contactsState } from '../contacts-state';
 import { isBlocked } from '../contacts';
 import { isOwnNumber, isPerson, numberOf, partyAt, partyOfActor, shownAt, strangerAt } from '../directory';
@@ -51,10 +55,20 @@ import { EMERGENCY_NUMBER, kindOfNumber, prettyNumber, REAL_NUMBER, storedNumber
 import { dtmf, LINE_SOUNDS, loop, openLine, wakeSound } from '../sound';
 import { lineVolume, speakingTime } from './speech';
 import { callNow, calls, logCall } from './state';
+import {
+  callersSide,
+  getsThrough,
+  leftMessage,
+  looksLikeSpam,
+  openFrom,
+  spoke,
+  talkedSince
+} from './callers';
 import { step } from './machine';
 import type {} from '@/contracts/emergency';
 import type { Ability, Actor, ConverseResult, PlannedAction, TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { IncomingCall } from '@/contracts/system';
 import type { DeskAction } from '@/world/desks';
 import type { EarHandlers, Speaker } from '@/world/voice';
 import type { Party } from '../directory';
@@ -64,7 +78,13 @@ import type { PhoneMenu } from './state';
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     /** They did not reach the player. Do they leave a message? */
-    'basics.call.voicemail': { actorId: Id; situation: string; opening?: string; declined: boolean };
+    'basics.call.voicemail': {
+      actorId: Id;
+      situation: string;
+      opening?: string;
+      declined: boolean;
+      callId?: Id;
+    };
     /** They hear what the player left on their voicemail. */
     'basics.call.heard': { actorId: Id; text: string; leftAt: Ms };
     /** The line is dead. What do they keep from it, and what do they do about it? */
@@ -139,7 +159,8 @@ function begin(call: Call): void {
   agent = null;
   talkedTo = undefined;
   typed = '';
-  callNow.set(() => ({
+  callNow.set(({ waiting }) => ({
+    waiting,
     call,
     minimized: false,
     thinking: false,
@@ -157,8 +178,14 @@ function end(id: Id, reason: EndReason): void {
   if (!send(id, { type: 'end', at: clock.now(), reason })) return;
   stopTalking();
   leaveRoom('phone');
+  buzz(false);
   const call = current();
   if (call) settle(call);
+  // Whoever was knocking during the call gets through now.
+  setTimeout(() => {
+    const { waiting } = callNow.get();
+    if (waiting && !current()) takeWaiting('ring');
+  }, 2400);
   setTimeout(
     () => {
       if (current()?.id === id) callNow.set((s) => void (s.call = null));
@@ -210,8 +237,11 @@ function settle(call: Call): void {
       { in: chaos.float(3, 90) * MINUTE }
     );
   }
+  const kind = kindOfCall(call.matter);
   if (call.direction === 'in' && (call.end === 'missed' || call.end === 'declined') && actor)
-    unanswered(actor, call.situation ?? '', call.opening, call.end === 'declined', call.startedAt);
+    unanswered(call, actor, call.end === 'declined');
+  else if (kind && call.matter && call.connectedAt !== undefined)
+    kind.over?.(call.matter.ref, { actorId: call.actorId ?? '', met: true, lines: transcript(call) });
 }
 
 /* ---------------------------------------------------- speaking ---------------------------------------------------- */
@@ -259,6 +289,13 @@ function stopTalking(): void {
 function speakerFor(call: Call, sentence: string): Speaker {
   const actor = call.party.startsWith('desk:') ? undefined : getActor(call.actorId ?? '');
   if (actor && isPerson(actor)) return speakerOf(actor);
+  // The same account manager sounds the same next week.
+  if (call.as)
+    return agentSpeaker(
+      `${call.actorId ?? call.party}:${call.as.name}`,
+      call.as.name,
+      partyNow(call).desk?.place ?? actor?.location
+    );
   // They say their name first, and sound like it from the first word on.
   return (agent ??= agentSpeaker(call.id, nameSaid(sentence), partyNow(call).desk?.place ?? actor?.location));
 }
@@ -400,7 +437,7 @@ function listenForSilence(id: Id): void {
     silences++;
     void answer(
       id,
-      `Nobody has said a word for ${Math.round(seconds)} seconds, but the line is open.${silences > 2 ? ' This is the third time in a row: they give up and hang up.' : ''}`,
+      `Nobody has said a word for ${Math.round(seconds)} seconds, but the line is open. Nothing was answered to what was said last: they ask whether anybody is there, or wait with a word.${silences > 2 ? ' This is the third time in a row: they give up and hang up.' : ''}`,
       silences > 2 ? 'leave' : silences < 2 ? 'stay' : undefined
     );
   }, seconds * SECOND);
@@ -490,13 +527,23 @@ async function connect(id: Id, party: Party): Promise<void> {
   send(id, { type: 'ring' });
   if (!brainAvailable('live')) return unreachable(id);
   if (party.kind === 'emergency') return reachControlRoom(id, party.number);
-  if (party.kind === 'business') return reachBusiness(id, party);
-  const actor = party.kind === 'stranger' ? strangerAt(party.number) : getActor(party.actorId ?? '');
+  // Whoever tried to reach the player and could not is the one who picks up.
+  const open = openFrom(party.number);
+  if (open)
+    callNow.set((s) => {
+      if (s.call?.id !== id) return;
+      const { as, subject, matter, situation } = open;
+      s.call = { ...s.call, as, subject, matter, situation, actorId: open.actorId ?? s.call.actorId };
+    });
+  if (party.kind === 'business') return open ? putThrough(id) : reachBusiness(id, party);
+  const actor =
+    (open?.actorId && getActor(open.actorId)) ||
+    (party.kind === 'stranger' ? strangerAt(party.number) : getActor(party.actorId ?? ''));
   if (!actor) return end(id, 'no_answer');
   callNow.set((s) => {
     if (s.call?.id === id) s.call.actorId = actor.id;
   });
-  await reachPerson(id, actor, party.kind === 'stranger');
+  await reachPerson(id, actor, party.kind === 'stranger' && !open);
 }
 
 const PROBLEM: Partial<Record<BrainError['problem'], string>> = {
@@ -504,12 +551,12 @@ const PROBLEM: Partial<Record<BrainError['problem'], string>> = {
   bad_key: 'Nobody can pick up: Anthropic rejected the Claude key in Settings.',
   budget: 'Nobody can pick up: the daily budget for Claude is used up.',
   no_credit: 'Nobody can pick up: the Anthropic account is out of credit.',
-  rate_limited: 'The line is dead: Claude is getting too many requests from your key. Try again in a minute.'
+  rate_limited: 'The line is dead: Claude is getting too many requests from your key. Try again in a minute.',
+  network: 'The call was dropped. No connection to Claude.'
 };
 function unreachable(id: Id, error?: unknown): void {
   const problem = error instanceof BrainError ? error.problem : 'no_key';
-  const text = !brainAvailable('live') || PROBLEM[problem] ? PROBLEM[problem] : undefined;
-  add(id, 'note', text ?? 'The call was dropped. No connection to Claude.');
+  add(id, 'note', PROBLEM[problem] ?? 'The call was dropped. Try again.');
   end(id, 'failed');
 }
 
@@ -532,6 +579,17 @@ const forRescue = (call: Call, words?: string) => ({
 const isRescue = (call: Pick<Call, 'party'>): boolean => call.party.startsWith('emergency:');
 
 const RING_OUT = 24 * SECOND;
+
+/** The player rings back: no menu, no queue, the one who had tried to reach them. */
+async function putThrough(id: Id): Promise<void> {
+  await wait(chaos.float(3, 6.5) * SECOND);
+  if (!send(id, { type: 'connect', at: clock.now(), stage: 'person' })) return;
+  listenToPlayer();
+  void answer(
+    id,
+    'Their phone rings and the display shows that it is the player, ringing back. They pick up, with the company and their first name, and are glad or not that it worked.'
+  );
+}
 
 /** With quick replies on nobody is made to wait for the evening. A reason of their own still counts. */
 const HANDY =
@@ -558,7 +616,7 @@ async function reachPerson(id: Id, actor: Actor, stranger: boolean): Promise<voi
           {
             from: 'other',
             name: 'Their phone',
-            text: `rings. The display says ${stranger ? `"${getPlayer()?.phone}", a number they do not know` : `"${playerName()}"`}.`,
+            text: `rings. The display says ${stranger ? `"${getPlayer()?.phone}", a number they do not know` : `"${playerName()}"`}.${current()?.situation ? ` They had tried to reach that number themselves not long ago. Why: ${current()?.situation}` : ''}`,
             at: clock.now()
           }
         ],
@@ -1030,11 +1088,16 @@ function think(
   const lines = transcript(call);
   if (words) lines.push({ from: 'player', text: words, at: clock.now() });
   const last = lines.at(-1);
+  const kind = kindOfCall(call.matter);
+  const rang = call.situation !== undefined;
+  const before = !rang && actor && !party.desk ? writtenBefore(actor, 2000) : '';
   const situation = [
-    call.direction === 'in'
-      ? `They called ${playerName()}. Why: ${call.situation}`
-      : `${playerName()} called them.${actor ? lastTalk(actor.id) : ''}`,
-    party.desk &&
+    ...(rang
+      ? callersSide(call, actor)
+      : [`${playerName()} called them.`, before && `<written_before>\n${before}\n</written_before>`]),
+    actor && lastTalk(actor.id).trim(),
+    !rang &&
+      party.desk &&
       `One person took this call${seat ? ` and sits in ${seat}, with a first name from there` : ''}; the same one all the way through.`,
     deeds.length > 0 && `<done>\n${deeds.join('\n')}\n</done>`,
     last?.from === 'player' &&
@@ -1063,19 +1126,21 @@ function think(
     }
   };
   const leave = stay ? [] : [HANG_UP];
-  const work: Promise<(ConverseResult & { actorId?: Id }) | undefined> = party.desk
-    ? askDesk(
-        {
-          ...party.desk,
-          abilities: (account) => [...(party.desk?.abilities?.(account) ?? []), ...leave]
-        },
-        request,
-        'live',
-        (asked, lane) => talk({ ...asked, ...aside }, lane)
-      )
-    : actor
-      ? talk({ ...request, ...aside, actorId: actor.id, abilities: leave }, 'live')
-      : Promise.resolve(undefined);
+  const own = (kind && call.matter && kind.abilities?.(call.matter.ref, lines)) ?? [];
+  const work: Promise<(ConverseResult & { actorId?: Id }) | undefined> =
+    party.desk && !rang
+      ? askDesk(
+          {
+            ...party.desk,
+            abilities: (account) => [...(party.desk?.abilities?.(account) ?? []), ...leave]
+          },
+          request,
+          'live',
+          (asked, lane) => talk({ ...asked, ...aside }, lane)
+        )
+      : actor
+        ? talk({ ...request, ...aside, actorId: actor.id, abilities: [...own, ...leave] }, 'live')
+        : Promise.resolve(undefined);
   void work.then(
     (result) => {
       mine.over = true;
@@ -1128,6 +1193,13 @@ function wrapUp(mine: Thought, out: Speech): void {
   const over = mine.actions.some(({ abilityId }) => abilityId === 'hang_up');
   const work = mine.actions.filter(({ abilityId, deskId }) => deskId && abilityId !== 'hang_up');
   if (work.length) void carryOut(work).then((done) => void deeds.push(...done.filter(Boolean)));
+  const call = current();
+  const own = (call?.matter && kindOfCall(call.matter)?.abilities?.(call.matter.ref, transcript(call))) ?? [];
+  for (const { abilityId, args, deskId } of mine.actions) {
+    const ability = deskId ? undefined : own.find((one) => one.id === abilityId);
+    if (ability && (ability.allow?.(args) ?? true) === true)
+      void Promise.resolve(ability.run(args)).then((done) => void (done && deeds.push(done)));
+  }
   if (over || out.then) {
     const then = out.then;
     out.then = () => {
@@ -1216,56 +1288,127 @@ export function setHoldMusic(on: boolean): void {
 
 const RING_FOR = 27 * SECOND;
 
-function ring({ actorId, situation, opening }: { actorId: Id; situation: string; opening?: string }): void {
-  const actor = getActor(actorId);
-  if (!actor?.simulatable) return;
-  const number = numberOf(actor);
-  if (isBlocked(number)) return;
-  // Without a signal the phone hears nothing of it; the caller is sent to the voicemail by the network.
-  if (!inReach() && kindOfNumber(number) !== 'emergency')
-    return awaitVoicemail(actor, situation, opening, false);
-  const starred = contactsState.get().favourites.includes(actorId);
-  const reachable =
-    inReach() &&
-    (!os.get().quick.dnd || starred || kindOfNumber(number) === 'emergency') &&
-    getPlayer()?.setupComplete &&
-    brainAvailable('live') &&
-    // Nobody can pick up while hours pass in a second.
-    !skipping() &&
-    !current();
-  const call: Call = {
+/** A phone that rings also shakes, where the device can. */
+let shaking: ReturnType<typeof setInterval> | undefined;
+function buzz(on: boolean): void {
+  clearInterval(shaking);
+  if (typeof navigator === 'undefined' || !navigator.vibrate) return;
+  if (!on) return void navigator.vibrate(0);
+  const once = (): void => void navigator.vibrate([900, 500, 900]);
+  once();
+  shaking = setInterval(once, 3600);
+}
+
+function incoming(input: IncomingCall, actor: Actor, at: Ms): Call {
+  const { situation, opening, as, subject, matter, from } = input;
+  const number = input.number ?? numberOf(actor);
+  return {
     id: newId('call'),
     direction: 'in',
     number,
     party: partyOfActor(actor).key,
-    actorId,
+    actorId: actor.id,
     phase: 'incoming',
-    startedAt: clock.now(),
+    startedAt: at,
     muted: false,
     lines: [],
     digits: '',
     situation,
-    opening
+    opening,
+    as,
+    subject,
+    matter,
+    from,
+    ...(looksLikeSpam(number, input.spam) && { spam: true })
   };
-  if (!reachable && isRescue(call)) {
-    logCall({ ...call, phase: 'ended', end: 'missed', endedAt: call.startedAt }, call.startedAt);
-    return tryService('emergency')?.hungUp(forRescue(call), { by: 'player', met: false });
+}
+
+function ring(input: IncomingCall): void {
+  const { actorId, matter } = input;
+  const actor = getActor(actorId);
+  if (!actor?.simulatable) return;
+  const now = clock.now();
+  const call = incoming(input, actor, input.at ?? now);
+  const { number } = call;
+  if (isBlocked(number)) return;
+  const sos = kindOfNumber(number) === 'emergency';
+  // Without a signal the phone hears nothing of it; the caller is sent to the voicemail by the network.
+  if (!inReach() && !sos) return awaitVoicemail(call, actor, false);
+  const running = current();
+  const picksUp = !!getPlayer()?.setupComplete && brainAvailable('live') && !skipping();
+  // Two at once: the second one knocks, if it is somebody the player waits for or something with a deadline.
+  if (
+    running &&
+    running.phase === 'connected' &&
+    picksUp &&
+    (input.expected || matter) &&
+    !callNow.get().waiting
+  ) {
+    callNow.set((s) => void (s.waiting = { input, number, at: now }));
+    sounds('knock');
+    setTimeout(() => {
+      if (sound?.name === 'knock') sounds(null);
+    }, 6 * SECOND);
+    setTimeout(() => {
+      if (callNow.get().waiting?.at === now) takeWaiting('miss');
+    }, RING_FOR);
+    return;
   }
+  const reachable =
+    inReach() &&
+    (!os.get().quick.dnd || contactsState.get().favourites.includes(actorId) || sos) &&
+    getsThrough(actor, input) &&
+    picksUp &&
+    input.at === undefined &&
+    !running;
   if (!reachable) {
     logCall({ ...call, phase: 'ended', end: 'missed', endedAt: call.startedAt }, call.startedAt);
-    return unanswered(actor, situation, opening, false, call.startedAt);
+    if (isRescue(call)) return tryService('emergency')?.hungUp(forRescue(call), { by: 'player', met: false });
+    return unanswered(call, actor, false);
   }
   osUi.set((s) => void (s.asleep = false));
   begin(call);
   sounds('ringtone');
+  buzz(true);
+  // A page that has just been opened may not make a sound before it is touched. Then the next touch, anywhere, is enough.
+  document.addEventListener('pointerdown', wakeSound, { capture: true, once: true });
   setTimeout(() => {
-    const now = current();
-    if (now?.id === call.id && now.phase === 'incoming' && now.stage !== 'screening') end(call.id, 'missed');
+    const later = current();
+    if (later?.id === call.id && later.phase === 'incoming' && later.stage !== 'screening')
+      end(call.id, 'missed');
   }, RING_FOR);
 }
 
+/** The second caller: taken instead of the one on the line, turned away, or put through once the line is free. */
+export function takeWaiting(how: 'take' | 'decline' | 'miss' | 'ring'): void {
+  const { waiting } = callNow.get();
+  if (!waiting) return;
+  callNow.set((s) => void (s.waiting = null));
+  if (sound?.name === 'knock') sounds(null);
+  const actor = getActor(waiting.input.actorId);
+  if (!actor) return;
+  if (how === 'ring') return ring(waiting.input);
+  if (how === 'take') {
+    const running = current();
+    if (running) end(running.id, 'hung_up');
+    callNow.set((s) => void (s.call = null));
+    ring(waiting.input);
+    return pickUp();
+  }
+  const declined = how === 'decline';
+  const call = incoming(waiting.input, actor, waiting.at);
+  logCall(
+    { ...call, phase: 'ended', end: declined ? 'declined' : 'missed', endedAt: waiting.at },
+    waiting.at
+  );
+  unanswered(call, actor, declined);
+}
+
 /** Stops the noise, not the call (the volume key does the same on a real phone). */
-export const silenceRinger = (): void => sounds(null);
+export const silenceRinger = (): void => {
+  sounds(null);
+  buzz(false);
+};
 
 export function pickUp(): void {
   const call = current();
@@ -1277,6 +1420,7 @@ export function pickUp(): void {
   unlockVoices();
   askForMicrophone();
   if (!send(call.id, { type: 'connect', at: clock.now(), stage: 'person' })) return;
+  buzz(false);
   talkedTo = call.actorId;
   listenToPlayer();
   const { opening } = call;
@@ -1286,11 +1430,20 @@ export function pickUp(): void {
   const first = think(now, {
     moment: screened
       ? 'The player heard what they told the screening and has picked up now. Go on from there.'
-      : 'The player has just picked up. They say hello, and who is calling unless the voice says it all; then what they want.'
+      : `The player has just picked up. ${call.as ? 'They say who they are, first name and company, and in the same breath why they ring, in the words of somebody who does this every day.' : 'They say hello, and who is calling unless the voice says it all; then what they want.'}${began(call)}`
   });
   // Whoever picks up says hello first, if they like. The caller waits that long.
   thought = first;
   setTimeout(() => thought === first && isLive(call.id) && voice(first), 900);
+}
+
+/** Nobody opens two calls with the same sentence. */
+function began({ actorId, id }: Call): string {
+  const last = calls
+    .get()
+    .log.find((e) => e.actorId === actorId && e.id !== id && e.direction === 'in' && e.lines?.length);
+  const first = last?.lines?.find(({ from }) => from === 'them')?.text;
+  return first ? ` Last time they began with "${first.slice(0, 120)}": not like that again.` : '';
 }
 
 const sayFirst = (id: Id, what: () => string): void => {
@@ -1343,19 +1496,16 @@ export async function screenCall(question?: string): Promise<void> {
 }
 
 /** Nobody picked up. The missed call shows at once; whether they leave a message is up to them. */
-function unanswered(
-  actor: Actor,
-  situation: string,
-  opening: string | undefined,
-  declined: boolean,
-  at: Ms
-): void {
-  const { name } = shownAt(numberOf(actor));
+function unanswered(call: Call, actor: Actor, declined: boolean): void {
+  const at = call.startedAt;
+  const { name } = shownAt(call.number);
   if (!declined)
     notify({
       appId: 'phone',
       title: 'Missed call',
-      body: name,
+      body: call.spam
+        ? `Suspected spam: ${name}`
+        : `${name}${call.subject && call.as ? `: ${call.subject}` : ''}`,
       path: '/recents',
       group: `calls:${actor.id}`,
       at,
@@ -1364,41 +1514,56 @@ function unanswered(
         { id: 'text', label: 'Message' }
       ]
     });
-  awaitVoicemail(actor, situation, opening, declined);
+  record({
+    text: `${actor.name} called ${playerName()} and ${declined ? 'the call was declined' : 'nobody picked up'}.`,
+    who: [actor.id],
+    weight: 0.1,
+    key: `call:${call.id}`,
+    at,
+    mine: true
+  });
+  const kind = kindOfCall(call.matter);
+  if (call.matter) kind?.over?.(call.matter.ref, { actorId: actor.id, met: false, lines: [] });
+  if (!kind?.quiet) awaitVoicemail(call, actor, declined);
 }
 
-const awaitVoicemail = (
-  actor: Actor,
-  situation: string,
-  opening: string | undefined,
-  declined: boolean
-): void =>
+const awaitVoicemail = (call: Call, actor: Actor, declined: boolean): void =>
   void schedule(
     'basics.call.voicemail',
-    { actorId: actor.id, situation, opening, declined },
-    { in: chaos.float(18, 50) * SECOND }
+    { actorId: actor.id, situation: call.situation ?? '', opening: call.opening, declined, callId: call.id },
+    // While days pass in a second, whoever tried three times leaves one message.
+    { in: chaos.float(18, 50) * SECOND, key: `voicemail:${actor.id}` }
   );
 
 async function leaveVoicemail(
-  { actorId, situation, declined }: { actorId: Id; situation: string; declined: boolean },
+  {
+    actorId,
+    situation,
+    declined,
+    callId
+  }: { actorId: Id; situation: string; declined: boolean; callId?: Id },
   at: Ms,
   waited: Ms
 ): Promise<void | { retryIn: Ms }> {
   const actor = getActor(actorId);
-  if (!actor || waited > DAY) return;
+  if (!actor || waited > DAY || leftMessage(actorId)) return;
   // The network keeps it until the phone is back.
   if (!inReach()) return { retryIn: 2 * MINUTE };
   if (!brainAvailable('react')) return;
+  const entry = calls.get().log.find(({ id }) => id === callId);
+  const { as } = entry ?? {};
+  const before = writtenBefore(actor, 1600);
   try {
     const { messages } = await converse({
       actorId,
       channel: 'call',
-      situation: `They called ${playerName()}. Why: ${situation}\nNobody picked up${declined ? ' (the call was declined)' : ''} and they hear: "Please leave a message after the tone." decision "reply" with one message: what they say on the voicemail, as spoken words, with their name if the player may not know the voice. "ignore": they hang up without a word, as most people do when it is not important.`,
+      situation: `They called ${playerName()}. Why: ${situation}\n${as ? `The one on the phone is ${as.name}, ${as.role} there.\n` : ''}${before ? `<written_before>\n${before}\n</written_before>\n` : ''}Nobody picked up${declined ? ' (the call was declined)' : ''} and they hear: "Please leave a message after the tone." decision "reply" with one message: what they say on the voicemail, as spoken words, with their name if the player may not know the voice, what it is about and what should happen now, short, the way one talks to a machine; no number is read out, it is on the display. "ignore": they hang up without a word, as most people do when it is not important.`,
       transcript: [{ from: 'other', name: 'Voicemail', text: 'Please leave a message after the tone.', at }]
     });
     const text = messages.join(' ');
-    if (!text) return;
-    const number = numberOf(actor);
+    // By now they are on the phone with each other, or have been.
+    if (!text || callNow.get().call?.actorId === actorId || talkedSince(actorId, at + SECOND)) return;
+    const number = entry?.number ?? numberOf(actor);
     calls.set(
       (s) =>
         void s.voicemails.unshift({
@@ -1408,7 +1573,8 @@ async function leaveVoicemail(
           actorId,
           text,
           durationMs: speakingTime(text) + 1500,
-          heard: false
+          heard: false,
+          ...(as && { as })
         })
     );
     notify({
@@ -1471,27 +1637,58 @@ async function hearVoicemail(
   }
 }
 
-/** What they keep from a call and do because of it: a text with the address, a complaint, nothing at all. */
+/** What they keep from a call and do because of it: a text with the address, the mail that sums it up, nothing at all. */
 async function afterCall(
   { callId, actorId, situation, done }: { callId: Id; actorId: Id; situation?: string; done: string[] },
   waited: Ms
 ): Promise<void | { retryIn: Ms }> {
-  const lines = calls.get().log.find(({ id }) => id === callId)?.lines;
+  const entry = calls.get().log.find(({ id }) => id === callId);
+  const lines = entry?.lines;
   const actor = getActor(actorId);
-  if (!lines?.length || !actor || waited > DAY) return;
+  if (!entry || !lines?.length || !actor || waited > DAY) return;
   if (!brainAvailable('react')) return { retryIn: 10 * MINUTE };
+  const { as, matter, direction } = entry;
+  const said = transcript({ lines });
+  // An office has the player's record open. What was agreed goes in there, and the letter about it comes from there.
+  const onRecord =
+    !isPerson(actor) && !matter && !inTalks(actorId) && (direction === 'in' || !!fileOf(actorId));
+  const texts = sms.get().messages.some((m) => m.actorId === actorId);
+  const mails = !texts && mail.get().items.some((m) => m.actorId === actorId);
   try {
-    const { text } = await afterTalk({
+    const { text, letter } = await afterTalk({
       actorId,
       channel: 'call',
-      situation: situation && `They were the one who called. Why: ${situation}`,
-      transcript: transcript({ lines }),
-      done
+      situation: [
+        as && `The one who spoke is ${as.name}, ${as.role} there.`,
+        situation && `They were the one who called. Why: ${situation}`,
+        onRecord &&
+          'What was agreed is put into the record by a colleague right now, who also writes the letter about it.'
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      transcript: said,
+      done,
+      mails: mails && !onRecord && !matter,
+      without: onRecord ? ['customer_account', 'mail_player'] : matter ? ['customer_account'] : []
     });
-    if (text)
+    // They go on writing where they were writing.
+    partnerHears(actorId, talkWith(actorId)?.channel ?? 'call', said, [], 0);
+    if (onRecord)
+      tellDesk(
+        actorId,
+        `${as ? `${as.name}, ${as.role},` : 'Somebody of yours'} has just been on the phone with the customer:\n${said
+          .map((one) => `${one.from === 'player' ? playerName() : (as?.name ?? 'Your side')}: ${one.text}`)
+          .join('\n')
+          .slice(
+            -4200
+          )}\nPut into effect what your side agreed to there, exactly that and with these numbers. letter: the mail ${as ? `${as.name} sends` : 'that is sent'} after such a call: what was agreed, what happens next and by when, in a few lines; null when nothing was agreed or promised.`,
+        hurried() ? 4 * SECOND : chaos.float(3, 12) * MINUTE
+      );
+    if (letter) writeTo(actor, { ...letter, at: clock.now() });
+    else if (text)
       schedule(
         'basics.text.say',
-        { thread: numberOf(actor), actorId, body: text },
+        { thread: entry.number, actorId, body: text },
         { in: chaos.float(12, 45) * SECOND }
       );
   } catch (error) {
@@ -1505,7 +1702,11 @@ function closeOpenCalls(): void {
   const cut = calls.get().log.filter(({ open }) => open);
   if (!cut.length) return;
   calls.set((s) => {
-    for (const entry of s.log) delete entry.open;
+    for (const entry of s.log)
+      if (entry.open) {
+        delete entry.open;
+        entry.broke = true;
+      }
   });
   for (const { id, number, actorId = partyAt(number).actorId, situation, lines = [], direction } of cut)
     if (kindOfNumber(number) === 'emergency')
@@ -1522,9 +1723,20 @@ function closeOpenCalls(): void {
 }
 
 export function startCalls(): Unsubscribe[] {
-  provide('calls', { ring, dial: placeCall });
+  provide('calls', {
+    ring,
+    busy: () => !!current() && current()?.phase !== 'ended',
+    spoke,
+    talkedSince,
+    dial: placeCall,
+    show: openCallScreen,
+    goOn: (id, moment) => {
+      if (current()?.id === id && current()?.stage === 'person') void answer(id, moment);
+    }
+  });
   closeOpenCalls();
   return [
+    ...startRinging(),
     onTask('basics.call.after', (payload, task) => afterCall(payload, waitedFor(task))),
     bus.on('notification.action', ({ item, action }) => {
       if (item.appId !== 'phone') return;

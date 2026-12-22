@@ -54,9 +54,10 @@ export const flock: Program = async (p) => {
     owner = open;
     // Files opened for reading only are known by the object itself.
     path = `${p.host.key}:${open.file ?? `fd:${target}:${p.job.pgid}`}`;
-    held = () => !open.closed && !p.job.finished;
+    held = () => !open.closed;
     if (opts.u) {
-      locks.delete(path);
+      const all = lockOf(path);
+      for (const lock of all) if (lock.owner === owner) all.delete(lock);
       return 0;
     }
   } else {

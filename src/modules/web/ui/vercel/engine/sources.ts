@@ -2,7 +2,6 @@ import { mirror } from '@/mirror';
 import { newId } from '@/kernel/ids';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
-import { currentAccount } from '@/world/accounts';
 import type { PickedFile } from '@/ui/file-picker';
 import type { Template } from '../templates';
 
@@ -53,6 +52,50 @@ export function readRepoUrl(input: string): { fullName: string; folder: string }
       input.trim()
     ) ?? [];
   return owner && name ? { fullName: `${owner}/${name}`, folder } : null;
+}
+
+/** A real key pasted by mistake: it is neither used nor kept. */
+export const looksLikeToken = (text: string): boolean =>
+  /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,})|:\/\/[^/\s]+:[^@\s]+@/.test(text);
+
+/** 'octocat', '@octocat' or 'github.com/octocat' to the user name. */
+export const readUserName = (text: string): string | null =>
+  /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/|@)?([a-z\d](?:[a-z\d-]{0,38}))\/?$/i.exec(text.trim())?.[1] ??
+  null;
+
+export interface PublicRepo {
+  fullName: string;
+  name: string;
+  description: string;
+  language?: string;
+  changedAt: number;
+}
+
+/** What somebody keeps in public on the real GitHub, most recently changed first. Read without any account. */
+export async function publicRepos(user: string): Promise<PublicRepo[]> {
+  const answer = await mirror.raw(
+    `https://api.github.com/users/${encodeURIComponent(user)}/repos?sort=pushed&per_page=100`
+  );
+  if (answer?.status === 404) throw new Error(`There is no user “${user}” on GitHub.`);
+  if (answer?.status !== 200)
+    throw new Error('GitHub cannot be reached right now. Paste the address of the repository instead.');
+  type Found = {
+    full_name: string;
+    name: string;
+    description: string | null;
+    language: string | null;
+    pushed_at: string;
+    size: number;
+  };
+  return (JSON.parse(answer.body) as Found[])
+    .filter(({ size }) => size > 0)
+    .map(({ full_name: fullName, name, description, language, pushed_at }) => ({
+      fullName,
+      name,
+      description: description ?? '',
+      language: language ?? undefined,
+      changedAt: Date.parse(pushed_at) || 0
+    }));
 }
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp3|mp4|webm|pdf)$/i;

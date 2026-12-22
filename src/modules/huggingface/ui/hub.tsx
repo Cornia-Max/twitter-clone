@@ -10,6 +10,7 @@ import { PaperPage, Papers } from './papers';
 import { Profile } from './profile';
 import { Spaces } from './spaces';
 import { Confirmed, Join, Login } from './account/auth';
+import { OrgMembers } from './account/members';
 import { NewOrg, NewRepo } from './account/new';
 import { Inbox, Pro, Settings } from './account/settings';
 import { Endpoints } from './endpoints';
@@ -88,6 +89,7 @@ function route(pathname: string, query: URLSearchParams, signedIn: boolean): Scr
       return { node: <Pro /> };
     case 'organizations':
       if (second === 'new') return { node: <NewOrg /> };
+      if (second && third === 'members') return { node: <OrgMembers key={second} name={second} /> };
       return second && third !== 'activity' ? { node: <Profile key={second} name={second} /> } : live;
   }
   if (PAGES.has(first)) return live;

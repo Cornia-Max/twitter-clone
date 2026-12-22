@@ -31,7 +31,11 @@ export function toRegex(pattern: string, kind: 'basic' | 'extended' | 'perl' | '
     }
     source = out;
   }
-  source = source.replace(/\\[<>]/g, '\\b').replace(/^\*/, '\\*');
+  if (kind === 'perl' && source.startsWith('(?i)')) {
+    source = source.slice(4);
+    if (!flags.includes('i')) flags += 'i';
+  }
+  source = kind === 'perl' ? fromPerl(source) : source.replace(/\\[<>]/g, '\\b').replace(/^\*/, '\\*');
   try {
     return new RegExp(source, flags);
   } catch (error) {
@@ -44,6 +48,50 @@ export function toRegex(pattern: string, kind: 'basic' | 'extended' | 'perl' | '
       2
     );
   }
+}
+/** What Perl's expressions have and JavaScript's do not. */
+function fromPerl(source: string): string {
+  source = source
+    .replace(/\\Q([\s\S]*?)(\\E|$)/g, (_, text: string) => escapeRegex(text))
+    .replace(/\(\?P?<(?=[A-Za-z_])/g, '(?<')
+    .replace(/\(\?P=(\w+)\)/g, '\\k<$1>')
+    .replace(/\\x\{([0-9a-fA-F]+)\}/g, (_, hex: string) =>
+      escapeRegex(String.fromCodePoint(parseInt(hex, 16)))
+    );
+  // Alternatives of the whole expression, and what stands before \K in each: it has to be there, but is not part of the find.
+  const found: string[] = [];
+  let [out, kept, depth, list] = ['', '', 0, false];
+  const end = (): void => void found.push(kept ? `(?<=${kept})(?:${out})` : out);
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (c === '\\') {
+      const next = source[++i] ?? '';
+      if (next === 'K' && !depth && !list) [kept, out] = [kept + out, ''];
+      else if (next === 'h') out += list ? ' \\t' : '[ \\t]';
+      else if (next === 'A' && !list) out += '^';
+      else if (/[zZ]/.test(next) && !list) out += '$';
+      else if (next === 'R' && !list) out += '(?:\\r\\n|\\n|\\r)';
+      else out += c + next;
+      continue;
+    }
+    if (list) list = c !== ']';
+    else if (c === '[') {
+      list = true;
+      out += c;
+      if (source[i + 1] === '^') out += source[++i];
+      if (source[i + 1] === ']') out += `\\${source[++i]}`;
+      continue;
+    } else if (c === '(') depth++;
+    else if (c === ')') depth--;
+    else if (c === '|' && !depth) {
+      end();
+      [out, kept] = ['', ''];
+      continue;
+    } else if (c === '+' && /[+*?}]/.test(source[i - 1] ?? '') && source[i - 2] !== '\\') continue;
+    out += c;
+  }
+  end();
+  return found.join('|');
 }
 const POSIX_CLASS: Record<string, string> = {
   alpha: 'a-zA-Z',
@@ -189,6 +237,7 @@ export const grep: Program = async (p) => {
     },
     { status: 2, numeric: 'C' }
   );
+  if (p.name === 'rgrep') opts.r = true;
   const files = [...rest];
   const patterns = [...(all.e ?? [])];
   if (typeof opts.f === 'string') patterns.push(...(await p.textOf(opts.f)).replace(/\n$/, '').split('\n'));
@@ -211,10 +260,10 @@ export const grep: Program = async (p) => {
           ? 'extended'
           : 'basic';
   const regexes = patterns.map((text) => {
-    const base = toRegex(text, kind).source;
+    const { source: base, flags } = toRegex(text, kind);
     return new RegExp(
       opts.x ? `^(?:${base})$` : opts.w ? `(?<!\\w)(?:${base})(?!\\w)` : base,
-      opts.i ? 'gi' : 'g'
+      opts.i || flags.includes('i') ? 'gi' : 'g'
     );
   });
   const deep = !!(opts.r || opts.R);
@@ -520,7 +569,8 @@ export const find: Program = async (p) => {
       }
       case '-type': {
         const kinds = take(flag).split(',');
-        return (s) => kinds.includes({ file: 'f', dir: 'd', link: 'l', char: 'c', block: 'b' }[s.type]);
+        return (s) =>
+          kinds.includes({ file: 'f', dir: 'd', link: 'l', char: 'c', block: 'b', fifo: 'p' }[s.type]);
       }
       case '-size': {
         const value = take(flag);
@@ -622,7 +672,7 @@ export const find: Program = async (p) => {
                   '%u': s.owner,
                   '%g': s.group,
                   '%d': String(depth),
-                  '%y': { file: 'f', dir: 'd', link: 'l', char: 'c', block: 'b' }[s.type],
+                  '%y': { file: 'f', dir: 'd', link: 'l', char: 'c', block: 'b', fifo: 'p' }[s.type],
                   '%t': stamp(p.host, '%a %b %e %H:%M:%S.%N %Y', s.mtime),
                   '%T@': (s.mtime / 1000).toFixed(10),
                   '%%': '%'

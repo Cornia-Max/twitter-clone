@@ -92,7 +92,11 @@ export const useGoogle = (): SimAccount | null => useAccount(GOOGLE);
 /** Every address that lands in this account's mailbox. */
 export const addressesOf = (account: SimAccount | null | undefined): string[] =>
   account
-    ? [account.email ?? '', ...prefsOf(account.id).sendAs.map(({ email }) => email)]
+    ? [
+        account.email ?? '',
+        ...((account.data?.aliases as string[] | undefined) ?? []),
+        ...prefsOf(account.id).sendAs.map(({ email }) => email)
+      ]
         .filter(Boolean)
         .map((a) => a.toLowerCase())
     : [];

@@ -26,6 +26,7 @@ const duty = (more: Partial<Duty>): Duty => ({
   provider: null,
   gpu: null,
   quantity: null,
+  days: null,
   percent: null,
   what: null,
   ...more
@@ -74,6 +75,44 @@ describe('what a contract may promise', () => {
     );
   });
 
+  it('holds exactly the GPUs, the price and the days that were agreed, and never quietly fewer', () => {
+    const cloudy = {
+      ...means,
+      capCents: 100_000_000,
+      shipsNothing: true,
+      clouds: [{ id: 'runpod', name: 'Runpod', skus: [{ id: 'rtx-5090', hourlyCents: 90 }] }]
+    };
+    const wish = duty({ check: 'compute', gpu: 'rtx-5090', quantity: 1024, usd: 0.25, days: 30 });
+    const { terms, problems } = readTerms(raw([wish]), cloudy);
+    expect(problems).toEqual([]);
+    expect(terms.obligations[0].check).toEqual({
+      kind: 'compute',
+      provider: 'runpod',
+      skuId: 'rtx-5090',
+      gpuCount: 1024,
+      hourlyCents: 25,
+      days: 30
+    });
+    expect(terms.obligations[0].text).toContain('1,024x');
+    const saying = (change: Partial<Duty>, by = cloudy) =>
+      readTerms(raw([{ ...wish, ...change }]), by).problems.join(' ');
+    expect(saying({ usd: 0, days: 1000 })).toMatch(/give away/);
+    expect(saying({ usd: 2 })).toMatch(/no advantage/);
+    expect(saying({ quantity: 50_000 })).toMatch(/16,384/);
+    expect(saying({ check: 'hardware' })).toMatch(/ship none/);
+    expect(saying({ check: 'credits', provider: 'runpod', usd: 5_000_000 })).toMatch(/beyond/);
+    expect(readTerms(raw([wish]), means).problems.join(' ')).toMatch(/no GPUs in a cloud/);
+    // Paid up front for the whole month, and then billed for every hour as well.
+    const prepaid = (usd: number) => [
+      duty({ by: 'player', check: 'payment', usd: 180_000, text: 'Pays for the month' }),
+      { ...wish, usd, afterDuty: 1 }
+    ];
+    expect(readTerms(raw(prepaid(0.25)), cloudy).problems.join(' ')).toMatch(
+      /prepaid, so usd of that duty is 0/
+    );
+    expect(readTerms(raw(prepaid(0)), cloudy).problems).toEqual([]);
+  });
+
   it('leaves out what this world cannot deliver and says why', () => {
     const { terms, problems } = readTerms(
       raw([
@@ -105,11 +144,19 @@ describe('what a contract may promise', () => {
     ).toHaveLength(0);
   });
 
+  it('promises a place on the one site they can really change', () => {
+    expect(
+      checksOf([duty({ check: 'website', what: 'partner page of deepseekfoundation.org: name and logo' })])
+    ).toEqual([
+      { kind: 'website', host: 'deepseek.com', what: 'partner page of deepseek.com: name and logo' }
+    ]);
+  });
+
   it('clamps amounts, times and damages', () => {
     const { terms } = readTerms(
       raw(
         [
-          duty({ check: 'hardware', gpu: 'rtx-5090', quantity: 9000, dueDays: 0 }),
+          duty({ check: 'hardware', gpu: 'rtx-5090', quantity: 50, dueDays: 0 }),
           duty({ by: 'player', check: 'shares', percent: 95, dueDays: -4 }),
           duty({ check: 'payment', usd: 100, dueDays: NaN, repeat: 'monthly', times: 1e9 })
         ],

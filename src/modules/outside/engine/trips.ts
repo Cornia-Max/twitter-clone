@@ -1,6 +1,7 @@
 import { clock, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { onTask, schedule, cancelTask } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
 import { os } from '@/os/api';
 import { record } from '@/world/journal';
@@ -12,6 +13,7 @@ import { currentPlace, currentSpot, outside, rememberPlace } from './state';
 import { streetsBetween } from './routes';
 import { bestOption, canStopHere, planTrips, positionAt, turnBack } from './travel';
 import type { Cents, GeoPlace, Id, Ms, Unsubscribe } from '@/contracts/common';
+import type {} from '@/contracts/justice';
 import type { PaySource } from '@/contracts/money';
 import type { Place } from '@/contracts/outside';
 import type { Mode, TravelOption, Trip } from './types';
@@ -136,6 +138,8 @@ function depart(option: TravelOption, from: Place, to: Place, extra: Partial<Tri
 /** Leaves now. Fares are paid on leaving; a declined card means standing where one was. */
 export function setOff(option: TravelOption, to: Place, source?: PaySource): Outcome {
   if (currentTrip()) return { ok: false, message: 'You are already on your way somewhere.' };
+  const held = tryService('justice')?.held();
+  if (held) return { ok: false, message: held.why };
   const from = start();
   const paid = pay(option, from, to, source);
   if (!paid.ok) return paid;

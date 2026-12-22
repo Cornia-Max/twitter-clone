@@ -42,6 +42,9 @@ const visit = (deployment: Deployment, url: string, form?: VisitorForm): Promise
     ? Promise.resolve({ page: null, errors: [HUNG], requests: [] })
     : noted(deployment.id, () => open(url, form));
 
+/** One look at a page without anybody watching: what it shows and what went wrong. */
+export const peek = (deployment: Deployment, url: string): Promise<Visit> => visit(deployment, url);
+
 async function open(url: string, form?: VisitorForm): Promise<Visit> {
   const errors: string[] = [];
   const requests: Visit['requests'] = [];
@@ -117,9 +120,9 @@ export function siteUrl(project: HostingProject): string {
   return `https://${domain?.name ?? project.defaultHost}/`;
 }
 
-async function sourceText(volume: string): Promise<string> {
+async function sourceText(volume: string, root: string): Promise<string> {
   let text = '';
-  for (const entry of await vfs.tree(volume, '/'))
+  for (const entry of await vfs.tree(volume, root))
     if (
       entry.type === 'file' &&
       isText(mimeOf(entry.path)) &&
@@ -166,7 +169,7 @@ export async function inspect(project: HostingProject): Promise<SiteFacts | null
   const pages = [first.page, next?.page].filter((page) => !!page);
   const forms = pages.flatMap(({ forms: list }) => list);
   const fields = forms.flatMap((form) => form.fields);
-  const text = await sourceText(deployment.volume);
+  const text = await sourceText(deployment.volume, project.provider ? project.root : '/');
   const env = Object.values(web.get().deployedEnv[deployment.id] ?? {}).join('\n');
   const { page } = first;
   const errors = [...new Set([...first.errors, ...(next?.errors ?? [])])].slice(0, 6);

@@ -68,7 +68,7 @@ export const gcc: Program = async (p) => {
         : 'cc1'
       : 'collect2';
   throw new Fatal(
-    `${name}: fatal error: cannot execute ‘${stage}’: execvp: No such file or directory\ncompilation terminated.`,
+    `${name}: fatal error: cannot execute ‘${stage}’: execvp: No such file or directory\ncompilation terminated.\n[mirrorworld] This machine is a simulation and has no compiler for C, C++ and CUDA. Python, shell, Perl and Node programs run on it.`,
     1,
     false
   );
@@ -132,7 +132,7 @@ export const cmake: Program = async (p) => {
     '-- The C compiler identification is unknown\n-- Detecting C compiler ABI info\n-- Detecting C compiler ABI info - failed\n-- Check for working C compiler: /usr/bin/cc\n-- Check for working C compiler: /usr/bin/cc - broken'
   );
   throw new Fatal(
-    `CMake Error at /usr/share/cmake-3.28/Modules/CMakeTestCCompiler.cmake:67 (message):\n  The C compiler\n\n    "/usr/bin/cc"\n\n  is not able to compile a simple test program.\n\n  It fails with the following output:\n\n    cc: fatal error: cannot execute ‘cc1’: execvp: No such file or directory\n    compilation terminated.\n\nCall Stack (most recent call first):\n  CMakeLists.txt (project)\n\n\n-- Configuring incomplete, errors occurred!`,
+    `CMake Error at /usr/share/cmake-3.28/Modules/CMakeTestCCompiler.cmake:67 (message):\n  The C compiler\n\n    "/usr/bin/cc"\n\n  is not able to compile a simple test program.\n\n  It fails with the following output:\n\n    cc: fatal error: cannot execute ‘cc1’: execvp: No such file or directory\n    compilation terminated.\n\nCall Stack (most recent call first):\n  CMakeLists.txt (project)\n\n\n-- Configuring incomplete, errors occurred!\n[mirrorworld] This machine is a simulation and has no compiler for C, C++ and CUDA.`,
     1,
     false
   );

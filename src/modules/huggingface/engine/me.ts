@@ -2,8 +2,10 @@ import { clock } from '@/kernel/clock';
 import { currentAccount, useAccount } from '@/world/accounts';
 import { accountsState } from '@/world/accounts-state';
 import { controls, holdings } from '@/world/holdings';
+import { createSlice } from '@/kernel/slice';
 import { hub } from './state';
 import type { SimAccount } from '@/contracts/identity';
+import type { Id } from '@/contracts/common';
 import type { HubOrg, Person } from './types';
 
 export const SERVICE = 'huggingface';
@@ -50,18 +52,45 @@ export const me = (): (SimAccount & { username: string }) | null => {
   const account = currentAccount(SERVICE);
   return account?.username ? (account as SimAccount & { username: string }) : null;
 };
+/** People of this world who have an account of their own there, because they work with the player. */
+export const colleagues = createSlice('huggingface.colleagues', () => ({
+  byName: {} as Record<string, { actorId: Id; username: string; avatarUrl?: string }>
+}));
+const colleagueNamed = (username: string): (SimAccount & { username: string }) | null => {
+  const found = colleagues.get().byName[username.toLowerCase()];
+  return found
+    ? {
+        id: found.actorId,
+        service: SERVICE,
+        username: found.username,
+        displayName: found.username,
+        avatarUrl: found.avatarUrl,
+        via: 'password',
+        twoFactor: false,
+        createdAt: 0
+      }
+    : null;
+};
+
 /** Whose name stands on a token, also when somebody else is signed in on the phone. */
 export const accountNamed = (username: string): (SimAccount & { username: string }) | null =>
   (Object.values(accountsState.get().accounts).find(
     (account) => account.service === SERVICE && account.username?.toLowerCase() === username.toLowerCase()
-  ) as (SimAccount & { username: string }) | undefined) ?? null;
+  ) as (SimAccount & { username: string }) | undefined) ?? colleagueNamed(username);
 export const useMe = (): (SimAccount & { username: string }) | null => {
   const account = useAccount(SERVICE);
   return account?.username ? (account as SimAccount & { username: string }) : null;
 };
 
 export const myOrgs = (account = me()): HubOrg[] =>
-  account ? Object.values(hub.get().orgs).filter((org) => org.ownerId === account.id) : [];
+  account
+    ? Object.values(hub.get().orgs).filter(
+        (org) => org.ownerId === account.id || org.members?.some(({ actorId }) => actorId === account.id)
+      )
+    : [];
+const mayWrite = (org: HubOrg, accountId: Id): boolean =>
+  org.ownerId === accountId ||
+  !!org.members?.some(({ actorId, role }) => actorId === accountId && role !== 'read');
 
 /** Real organisations the player bought: their Hub namespace comes with the company. */
 export const boughtNamespaces = (): string[] =>
@@ -72,17 +101,28 @@ export const boughtNamespaces = (): string[] =>
 
 /** Everywhere the player may create repos, their own name first. */
 export function namespaces(account = me()): string[] {
-  return account ? [account.username, ...myOrgs(account).map(({ name }) => name), ...boughtNamespaces()] : [];
+  if (!account) return [];
+  const orgs = myOrgs(account).filter((org) => mayWrite(org, account.id));
+  const theirs = !!colleagues.get().byName[account.username.toLowerCase()];
+  return [account.username, ...orgs.map(({ name }) => name), ...(theirs ? [] : boughtNamespaces())];
 }
+/** In an organisation they belong to, whatever they may do there. */
+export const belongs = (owner: string, account = me()): boolean =>
+  myOrgs(account).some(({ name }) => name.toLowerCase() === owner.toLowerCase());
 
 export const owns = (owner: string, account = me()): boolean =>
   namespaces(account).some((name) => name.toLowerCase() === owner.toLowerCase());
 
-export const asPerson = (account = me()): Person => ({
-  name: account?.username ?? 'deleted',
-  avatarUrl: account?.avatarUrl,
-  provenance: 'player'
-});
+export const asPerson = (account = me()): Person => {
+  const colleague = account && colleagues.get().byName[account.username.toLowerCase()];
+  return {
+    name: account?.username ?? 'deleted',
+    avatarUrl: account?.avatarUrl,
+    ...(colleague
+      ? { actorId: colleague.actorId, provenance: 'fictional' as const }
+      : { provenance: 'player' as const })
+  };
+};
 
 export const orgNamed = (name: string): HubOrg | undefined => hub.get().orgs[name.toLowerCase()];
 export const isPro = ({ proSince, proUntil } = hub.get()): boolean =>

@@ -1,4 +1,4 @@
-import { isEmergencyNumber } from '@/world/emergency-numbers';
+import { isCrisisLine, isEmergencyNumber } from '@/world/emergency-numbers';
 
 /** Phone numbers of this world. Only fictional ones, short codes and the lines listed here ever lead anywhere. */
 
@@ -44,7 +44,7 @@ export type NumberKind = 'emergency' | 'short' | 'line' | 'partial' | 'real';
 
 export function kindOfNumber(text: string): NumberKind {
   const digits = text.replace(/\D/g, '');
-  if (EMERGENCY.has(digits) || isEmergencyNumber(digits)) return 'emergency';
+  if (EMERGENCY.has(digits) || isEmergencyNumber(digits) || isCrisisLine(digits)) return 'emergency';
   if (companyLine(text)) return 'line';
   const national = /^(?:1?\d{3})?555(\d{4})$/.exec(digits);
   if (national && (digits.length === 7 || digits.length === 10 || digits.startsWith('1')))

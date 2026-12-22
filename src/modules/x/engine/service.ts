@@ -1,7 +1,7 @@
 import { accountById, localAccount, me, playerAccounts } from './accounts';
 import { postAs } from './ambient';
 import { companyAccount, openCompanyAccount } from './companies';
-import { sendMessage } from './dms';
+import { canMessage, sendMessage } from './dms';
 import { mentionsOf, repliesTo, storedPost, viewPost } from './posts';
 import * as publish from './publish';
 import { buzz, sentiment } from './reputation';
@@ -16,6 +16,7 @@ export const social: SocialService = {
     return found && accountById(found.id);
   },
   lookup,
+  mayMessage: canMessage,
   mine: playerAccounts,
   companyAccount,
   openCompanyAccount,

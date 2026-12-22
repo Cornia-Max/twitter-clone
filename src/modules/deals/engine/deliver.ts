@@ -2,21 +2,24 @@ import { brain } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { newId } from '@/kernel/ids';
 import { tryService } from '@/kernel/services';
+import { accountsOf } from '@/world/accounts';
 import { actorCard, rememberActor } from '@/world/actors';
 import { meetObligation, receivingAccount } from '@/world/agreements';
 import { worldBrief } from '@/world/brief';
 import { deliverEmail, notify, receiveSms } from '@/world/comms';
 import { holdingOf, setHolding } from '@/world/holdings';
-import { credit, money, usd } from '@/world/money';
+import { credit, debit, money, usd } from '@/world/money';
 import { talkWith } from '@/world/partners';
 import { persona } from '@/world/personas';
 import { playerName } from '@/world/player';
 import { z } from 'zod';
+import { spokenWith } from './draft';
 import { companyOf, hostOf, partyName, playerFacts, providerName, stateOf, writesFrom } from './parties';
 import { deals } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Agreement, Obligation } from '@/contracts/agreements';
 import type { Id, Ms } from '@/contracts/common';
+import type { MoneyAccount } from '@/contracts/money';
 import type { SiteImage } from '@/contracts/sites';
 
 /** done: the duty was fulfilled. Otherwise what stood in the way; `wait` is worth another attempt. */
@@ -71,16 +74,24 @@ function logoOf(agreement: Agreement): SiteImage[] {
   return company?.logoUrl ? [{ url: company.logoUrl, alt: company.name }] : [];
 }
 
+/** Whether the duty is about their mark and not only about being named. */
+const wantsMark = (what: string): boolean =>
+  /\b(logo|logos|mark|emblem|banner|co-?brand\w*|branding|badge|icon)\b/i.test(what);
+
 async function changeSite(actor: Actor, agreement: Agreement, duty: Obligation): Promise<Delivery> {
   const sites = tryService('sites');
   if (!sites || duty.check?.kind !== 'website') return { wait: 'the web team is not reachable' };
   const { host, what } = duty.check;
   const company = companyOf(agreement.companyId);
+  const images = logoOf(agreement);
+  const name = company?.name ?? playerName();
   const change = await sites.change({
     host,
     byId: actor.id,
+    // Online means that the player finds it there; anything else is not what was agreed.
+    proof: { picture: images.length > 0 && wantsMark(`${duty.text} ${what}`), name },
     brief: `Agreed in the contract "${agreement.title}" with ${partyName(agreement.companyId)}: ${what}\nAbout them: ${playerFacts(agreement.companyId)}${company?.domain ? `\nLink to https://${company.domain}` : ''}`,
-    images: logoOf(agreement),
+    images,
     agreementId: agreement.id,
     until: agreement.endsAt
   });
@@ -89,7 +100,7 @@ async function changeSite(actor: Actor, agreement: Agreement, duty: Obligation):
         done: `${host} changed: ${change.summary}`,
         evidence: change.pageUrl ?? `https://${host}${change.path === '*' ? '/' : change.path}`
       }
-    : { wait: 'the web team could not do it' };
+    : { wait: `our web team could not get it onto ${host} the way it was agreed` };
 }
 
 const INTRODUCTION = `Somebody promised to introduce the player to a person they know. Invent that person: fictional, plausible for the wish, with a job and a mind of their own, not an automatic yes. Never a real person, never a real person's name. mail is the first mail this new person writes to the player themselves: how they know the one who introduced them, what they would like to know, one concrete next step. Plain text with greeting and sign-off, under 130 words, no placeholders.`;
@@ -152,14 +163,27 @@ async function introduce(actor: Actor, agreement: Agreement, duty: Obligation, a
     : { wait: 'there is no address to write to' };
 }
 
+const CLOUDS = ['runpod', 'vast', 'spheron'] as const;
+const cloudNamed = (provider: string): (typeof CLOUDS)[number] | undefined =>
+  CLOUDS.find((id) => id === provider);
+
+/** Where credits at a provider are kept. Whoever has a login there has a balance, also before the first payment. */
+function creditAccount(provider: string): MoneyAccount | undefined {
+  const cloud = tryService('cloud');
+  const known = (): MoneyAccount | undefined =>
+    Object.values(money.get().accounts).find(
+      ({ kind, institution, status }) => kind === 'prepaid' && institution === provider && status === 'active'
+    );
+  const id = cloudNamed(provider);
+  if (!known() && id && cloud && accountsOf(id).length) cloud.openCredits(id);
+  return known();
+}
+
 /** Puts granted credits on the prepaid account at that provider, as soon as there is one. */
 export function redeemGrants(at?: Ms): void {
-  const open = deals.get().grants.filter(({ redeemedAt }) => !redeemedAt);
+  const open = deals.get().grants.filter(({ redeemedAt, withdrawnAt }) => !redeemedAt && !withdrawnAt);
   for (const grant of open) {
-    const account = Object.values(money.get().accounts).find(
-      ({ kind, institution, status }) =>
-        kind === 'prepaid' && institution === grant.provider && status === 'active'
-    );
+    const account = creditAccount(grant.provider);
     if (!account) continue;
     const when = at ?? grant.at;
     deals.set((s) => {
@@ -185,10 +209,21 @@ export function grantCredits(input: {
   from: { name: string; email: string; actorId?: Id };
   why: string;
   at: Ms;
+  agreementId?: Id;
 }): string {
-  const { provider, amountCents, from, why, at } = input;
+  const { provider, amountCents, from, why, at, agreementId } = input;
   const id = newId('grant');
-  deals.set((s) => void s.grants.push({ id, provider, amountCents, fromName: from.name, at }));
+  deals.set(
+    (s) =>
+      void s.grants.push({
+        id,
+        provider,
+        amountCents,
+        fromName: from.name,
+        at,
+        ...(agreementId && { agreementId })
+      })
+  );
   redeemGrants(at);
   const waiting = !deals.get().grants.find((g) => g.id === id)?.redeemedAt;
   const name = providerName(provider);
@@ -196,7 +231,7 @@ export function grantCredits(input: {
     from,
     actorId: from.actorId,
     subject: `${usd(amountCents)} in ${name} credits`,
-    text: `${why}\n\nAmount: ${usd(amountCents)}\nProvider: ${name}\n\n${waiting ? `The credit is reserved for you. It is added to your ${name} account as soon as you have one.` : `The credit has been added to your ${name} balance.`}\n\n${from.name}`,
+    text: `${why}\n\nAmount: ${usd(amountCents)}\nProvider: ${name}\n\n${waiting ? `The credit is reserved for you. It is added as soon as you sign in to ${name} for the first time.` : `The credit has been added to your ${name} balance.`}\n\n${from.name}`,
     category: 'primary',
     at
   });
@@ -239,6 +274,92 @@ function ship(actor: Actor, duty: Obligation, at: Ms): Delivery {
   return { done: `${actor.name} delivered ${quantity} x ${sku.name}` };
 }
 
+/** Keeps GPUs for the player in the console of that cloud. */
+function keepGpus(actor: Actor, agreement: Agreement, duty: Obligation): Delivery {
+  const { check } = duty;
+  const cloud = tryService('cloud');
+  const provider = check?.kind === 'compute' ? cloudNamed(check.provider) : undefined;
+  if (check?.kind !== 'compute' || !provider) return { impossible: 'there is no such cloud' };
+  if (!cloud) return { wait: 'the cloud cannot be reached' };
+  const { skuId, gpuCount, hourlyCents, days } = check;
+  const held = cloud.hold({
+    provider,
+    skuId,
+    gpuCount,
+    hourlyCents,
+    days,
+    agreementId: agreement.id,
+    fromName: actor.name
+  });
+  if (!held) return { impossible: 'that GPU does not exist there' };
+  const price = hourlyCents ? `${usd(Math.round(hourlyCents))} per GPU and hour` : 'no charge per hour';
+  return {
+    done: `${actor.name} keeps ${gpuCount.toLocaleString('en-US')}x ${tryService('compute')?.sku(skuId)?.name ?? skuId} for you at ${providerName(provider)}, ${price}, until ${new Date(held.endsAt).toLocaleDateString('en-US', { dateStyle: 'long' })}`
+  };
+}
+
+/** What was given under a contract that is over: GPUs are no longer kept, and whoever broke it gives back what is left. */
+export function withdraw(agreement: Agreement, at: Ms): void {
+  const cloud = tryService('cloud');
+  cloud?.release(agreement.id);
+  if (agreement.brokenBy !== 'player') return;
+  const taken: string[] = [];
+  for (const grant of deals.get().grants) {
+    if (grant.agreementId !== agreement.id || grant.withdrawnAt) continue;
+    deals.set((s) => {
+      const item = s.grants.find(({ id }) => id === grant.id);
+      if (item) item.withdrawnAt = at;
+    });
+    const name = providerName(grant.provider);
+    if (!grant.redeemedAt) {
+      taken.push(`${usd(grant.amountCents)} in ${name} credits that were still reserved for you`);
+      continue;
+    }
+    const memo = `Withdrawn by ${agreement.counterpartyName}`;
+    const id = cloudNamed(grant.provider);
+    const account = creditAccount(grant.provider);
+    let cents = 0;
+    if (id && cloud) cents = cloud.takeCredits(id, grant.amountCents, memo);
+    else if (account) {
+      cents = Math.min(grant.amountCents, Math.max(0, account.balanceCents));
+      if (cents)
+        debit({
+          accountId: account.id,
+          amountCents: cents,
+          merchant: agreement.counterpartyName,
+          memo,
+          category: 'other',
+          ref: `grant:${grant.id}`,
+          at
+        });
+    }
+    if (cents) taken.push(`${usd(cents)} in ${name} credits you had not used`);
+  }
+  for (const { by, check, done } of agreement.obligations) {
+    if (by !== 'counterparty' || check?.kind !== 'hardware' || !done) continue;
+    const count = tryService('datacenter')?.handBack(check.skuId, check.quantity * done) ?? 0;
+    if (count)
+      taken.push(
+        `${count}x ${tryService('compute')?.sku(check.skuId)?.name ?? check.skuId}, collected by a carrier`
+      );
+  }
+  if (taken.length)
+    deliverEmail({
+      from: {
+        name: agreement.counterpartyName,
+        email: agreement.counterpartyEmail ?? 'notices@docusign.net'
+      },
+      actorId: agreement.counterpartyId,
+      subject: `Taken back: ${agreement.title}`,
+      text: `"${agreement.title}" has ended because of a breach on your side. We have taken back:
+
+${taken.map((one) => `- ${one}`).join('\n')}
+
+${agreement.counterpartyName}`,
+      at
+    });
+}
+
 function transferShares(actor: Actor, agreement: Agreement, duty: Obligation, at: Ms): Delivery {
   if (duty.check?.kind !== 'shares') return { impossible: 'no shares' };
   const { share } = duty.check;
@@ -274,7 +395,7 @@ export function say(actor: Actor, agreement: Agreement, text: string, at: Ms): v
     });
 }
 
-const PART = `Somebody now does what they promised a partner. Decide what exactly they did: as big or small, as careful or careless as they really are, and nothing that was not promised.
+const PART = `Somebody now does what they promised a partner. Decide what exactly they did: as big or small, as careful or careless as they really are, and nothing that was not promised. It is over and done with this: a test has been passed, an approval is given, and what the contract hangs on it falls due now. So nothing is held back, repeated or made to wait for something else, and what they said to the player before still holds.
 did: what they did, as somebody who was there would report it. One or two factual sentences in the past tense with the place, the number or the name that matters.
 says: the short message they send the player about it, in their own words, or null when there is nothing to say.`;
 
@@ -289,6 +410,9 @@ async function doPart(actor: Actor, agreement: Agreement, duty: Obligation, at: 
       `<who>\n${actorCard(actor)}\n</who>`,
       `<partner>\n${playerFacts(agreement.companyId)}\n</partner>`,
       `<contract>\n${stateOf(agreement)}\n</contract>`,
+      `<conversation>\n${spokenWith(actor, undefined, 4)
+        .map(({ from, text }) => `${from === 'player' ? 'Player' : 'They'}: ${text.slice(0, 600)}`)
+        .join('\n')}\n</conversation>`,
       `They do now: ${duty.text}`,
       duty.done && `They have done it ${duty.done} times before; something is different this time.`
     ]
@@ -320,11 +444,14 @@ export async function deliver(
             actorId: actor.id
           },
           why: `As agreed in "${agreement.title}".`,
-          at
+          at,
+          agreementId: agreement.id
         })
       };
     case 'hardware':
       return ship(actor, duty, at);
+    case 'compute':
+      return keepGpus(actor, agreement, duty);
     case 'x_post':
       return postOnX(actor, agreement, duty, at);
     case 'website':

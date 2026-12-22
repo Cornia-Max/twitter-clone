@@ -216,6 +216,13 @@ export async function readline(
     row = 0;
   };
 
+  let pasted = false;
+  const entered = (): string => {
+    const text = chars.join('');
+    // The line break at the end of what was pasted is the one of Enter.
+    return pasted && text.endsWith('\n') ? text.slice(0, -1) : text;
+  };
+
   const press = async (key: Key): Promise<string | null | { interrupted: true } | void> => {
     if (key.name !== 'tab') tabs = 0;
     const chord = key.name === 'char' && (key.ctrl || key.alt);
@@ -297,7 +304,7 @@ export async function readline(
           return;
         case 'j':
         case 'm':
-          return chars.join('');
+          return entered();
         default:
           return;
       }
@@ -334,11 +341,12 @@ export async function readline(
       }
     switch (key.name) {
       case 'enter':
-        return chars.join('');
+        return entered();
       case 'char':
         return insert(key.ch);
       case 'paste':
-        return insert(key.ch.replace(/\n+$/, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ''));
+        pasted = true;
+        return insert(key.ch.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ''));
       case 'backspace':
         if (key.alt) return kill(wordLeft(), cursor);
         if (cursor > 0) chars.splice(--cursor, 1);

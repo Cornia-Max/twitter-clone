@@ -16,6 +16,7 @@ import {
   Utensils
 } from 'lucide-react';
 import { clock, MINUTE, useNow } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
 import { toast } from '@/os/api';
 import { Dialog } from '@/ui/dialog';
@@ -57,8 +58,10 @@ import { VisitSheet } from './plans';
 import { goPath, placeIn, placePath } from './routes';
 import { useUnits } from './units';
 import { PlaceLine, SearchBar } from './search';
+import { SkipAhead } from './skip-ahead';
 import { StreetView } from './street-view';
 import { useSkyAt } from './use-sky';
+import type {} from '@/contracts/justice';
 import type { Place } from '@/contracts/outside';
 import type { MapMarker, MapRoute } from '@/ui/map';
 import type { Spot } from '../engine/geo';
@@ -264,7 +267,13 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
 
   const pill =
     'pointer-events-auto flex items-center gap-3 rounded-[24px] p-3 pl-4 font-google shadow-[0_1px_3px_rgba(0,0,0,.3),0_2px_10px_rgba(0,0,0,.18)]';
-  const card = encounter ? (
+  const custody = tryService('justice')?.held();
+  const card = custody ? (
+    <div className={cn(pill, SURFACE, 'flex-col items-stretch gap-3 p-4')} role='status'>
+      <p className='text-[15px] leading-snug'>{custody.why}</p>
+      {custody.next && custody.next.at > now && <SkipAhead to={custody.next.at} label={custody.next.label} />}
+    </div>
+  ) : encounter ? (
     <div className={cn(pill, SURFACE, 'flex-col items-stretch gap-3 p-4')} role='alert'>
       <p className='text-[15px] leading-snug'>{encounter.what}</p>
       <div className='flex gap-2'>
@@ -306,7 +315,9 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
       <span className='min-w-0 flex-1'>
         <span className='block truncate text-[15.5px] font-medium'>{waiting.title}</span>
         <span className={cn('block truncate text-[13px]', SOFT)}>
-          You are expected here{waiting.at ? `, ${timeOf(waiting.at, waiting.place.timezone)}` : ''}
+          {waiting.at
+            ? `You are expected here, ${timeOf(waiting.at, waiting.place.timezone)}`
+            : 'Go in whenever you like'}
         </span>
       </span>
       <Pill

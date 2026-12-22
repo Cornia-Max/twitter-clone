@@ -348,8 +348,13 @@ const pageEditor = (doc) => {
       if (first !== undefined && !node.closest('[data-mw]')) node.setAttribute('data-mw-p', String(first));
     });
     const html = doc.body.outerHTML;
+    const fills = [];
+    nodes.forEach((node, i) => {
+      const { backgroundColor } = view.getComputedStyle(node);
+      if (solid(backgroundColor)) fills.push([i, backgroundColor]);
+    });
     for (const node of nodes) { node.removeAttribute('data-mw-i'); node.removeAttribute('data-mw-p'); }
-    return { html, boxes, look: lookOf(nodes, boxes), width, height: scroller.scrollHeight, overflow: scroller.scrollWidth - width };
+    return { html, boxes, fills, look: lookOf(nodes, boxes), width, height: scroller.scrollHeight, overflow: scroller.scrollWidth - width };
   };
 
   const solid = (color) => {

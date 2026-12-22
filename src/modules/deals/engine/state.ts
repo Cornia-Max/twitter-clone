@@ -52,6 +52,9 @@ export interface Grant {
   fromName: string;
   at: Ms;
   redeemedAt?: Ms;
+  /** The contract it belongs to. When the player breaks that, what is left of it goes back. */
+  agreementId?: Id;
+  withdrawnAt?: Ms;
 }
 
 export interface Overview {

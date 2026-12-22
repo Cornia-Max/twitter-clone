@@ -208,6 +208,8 @@ actions: other things they really do now because of this talk, out of <abilities
 export interface AfterTalk {
   /** A text message they send because of it. */
   text?: string;
+  /** The mail they write because of it, when `mails`. */
+  letter?: { subject: string; text: string };
 }
 
 /** What somebody takes away from a talk, asked once when it is over. Updates memory and mood, and starts what they do. */
@@ -217,21 +219,35 @@ export async function afterTalk(
     channel,
     situation,
     transcript,
-    done = []
+    done = [],
+    mails = false,
+    without = []
   }: Pick<ConverseRequest, 'actorId' | 'channel' | 'situation' | 'transcript'> & {
     /** What they did during the talk. */
     done?: string[];
+    /** The two write each other mails, so what follows a talk is one. */
+    mails?: boolean;
+    /** Powers somebody else uses because of this talk. */
+    without?: string[];
   },
   lane: Lane = 'react'
 ): Promise<AfterTalk> {
   const actor = getActor(actorId);
   if (!actor?.simulatable) return {};
-  const powers = powersOf(actor, 'talk');
+  const powers = powersOf(actor, 'talk').filter(({ id }) => !without.includes(id));
   const base = z.object({
     memory: z.string().nullable(),
     sentimentDelta: z.number().describe('-25 to 25'),
     conduct: z.enum(['fine', 'pointless', 'pushy', 'abusive', 'threatening', 'fraudulent']),
-    text: z.string().nullable()
+    text: z.string().nullable(),
+    ...(mails && {
+      letter: z
+        .object({ subject: z.string(), text: z.string() })
+        .nullable()
+        .describe(
+          'these two write each other emails: the mail they send after this talk, complete, saying what was really agreed and what happens next; null when nobody would write one. Then text is null.'
+        )
+    })
   });
   const answer = (await brain.json({
     task: 'talk.after',
@@ -256,7 +272,10 @@ export async function afterTalk(
     ]
       .filter(Boolean)
       .join('\n')
-  })) as z.infer<typeof base> & { actions?: RawAction[] };
+  })) as z.infer<typeof base> & {
+    actions?: RawAction[];
+    letter?: { subject: string; text: string } | null;
+  };
   noteAbout(actorId, answer.memory?.trim() || null, clamp(answer.sentimentDelta, -25, 25), 6);
   addStrike(actorId, answer.conduct);
   const seen = new Set<string>();
@@ -267,5 +286,10 @@ export async function afterTalk(
     seen.add(power.id);
     schedule('actor.act', { actorId, powerId: power.id, args }, { in: 20 * SECOND });
   }
-  return { text: answer.text?.trim() || undefined };
+  return {
+    text: answer.text?.trim() || undefined,
+    ...(answer.letter?.text.trim() && {
+      letter: { subject: answer.letter.subject.trim(), text: answer.letter.text.trim() }
+    })
+  };
 }

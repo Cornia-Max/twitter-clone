@@ -2,7 +2,8 @@ import { clock } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { getActor } from '../actors';
 import { bankingPlace } from './countries';
-import { canBePaid, handleKey, ownAccount, payDetails, waysOf } from './accounts';
+import { canBePaid, handleKey, keepDetails, ownAccount, payDetails, switchDetails, waysOf } from './accounts';
+import { asksThrough, isSettled } from './requests';
 import { pay } from './state';
 import { writeAsk } from './text';
 import { newSlug } from './wallets';
@@ -34,6 +35,20 @@ export function parseWish(text = ''): { way?: PayWay; what: string; fresh: boole
   return { way, what: what.replace(/^for\s+/i, '').slice(0, 120), fresh };
 }
 
+/** Their own words without the command that stands behind them: what it says is on the card. */
+export function withoutCommand(message: string): string {
+  return message
+    .split('\n')
+    .map((line) =>
+      line.replace(
+        /(^|[.!?,;]\s+)(?:new\s+)?(?:zelle|pay ?pal|bank|wire|link|stripe|invoice)\s?:(?!\s*\S*\/\/).*$/i,
+        (_, before: string) => (/[.!?]/.test(before) ? before.trim() : '')
+      )
+    )
+    .join('\n')
+    .trim();
+}
+
 /** Somebody decided to say where money goes. Returns the words that carry the details, or '' when they have no such account. */
 export function askForMoney(
   actorId: Id,
@@ -41,34 +56,44 @@ export function askForMoney(
 ): string {
   const actor = getActor(actorId);
   if (!canBePaid(actor) || !waysOf(actor).includes(input.way)) return '';
-  const known = Object.values(pay.get().asks).some((ask) => ask.actorId === actorId);
-  const changed = !!input.fresh && known;
-  if (changed) pay.set((s) => void (s.versions[actorId] = (s.versions[actorId] ?? 0) + 1));
+  const { asks } = pay.get();
+  const changed = !!input.fresh && Object.values(asks).some((ask) => ask.actorId === actorId);
+  if (changed) switchDetails(actor);
+  else keepDetails(actor);
   const { zelle, payPal, bank } = payDetails(actor);
   const page = input.way === 'link' || input.way === 'invoice';
   const handle = { zelle, paypal: payPal, bank: bank?.account, link: '', invoice: '' }[input.way] ?? '';
+  const amountCents = input.amountCents && input.amountCents > 0 ? Math.round(input.amountCents) : undefined;
+  const before = page ? [] : asksThrough(input.way, handle);
+  // Saying the same thing twice is not a second request.
+  const open = before.find((ask) => ask.amountCents === amountCents && !isSettled(ask) && !ask.sent);
+  const base = handleKey(input.way, handle);
+  const free = (): string => {
+    for (let n = 2; ; n++) if (!asks[`${base}#${n}`]) return `${base}#${n}`;
+  };
   const key = page
     ? input.way === 'link'
       ? newSlug(18)
       : `live_${newSlug(22)}`
-    : handleKey(input.way, handle);
+    : (open?.key ?? (asks[base] ? free() : base));
   const ask: PayAsk = {
     key,
     way: input.way,
     actorId,
-    amountCents: input.amountCents && input.amountCents > 0 ? Math.round(input.amountCents) : undefined,
-    what: input.what ?? '',
-    at: clock.now(),
+    amountCents,
+    what: input.what || open?.what || '',
+    at: open?.at ?? clock.now(),
     ...(changed && { changed }),
     ...(input.way === 'invoice' && {
       number: `${rng(`invoice:${actorId}`).int(0x100000, 0xffffff).toString(16).toUpperCase()}-${String(
-        Object.values(pay.get().asks).filter((a) => a.actorId === actorId && a.way === 'invoice').length + 1
+        Object.values(asks).filter((a) => a.actorId === actorId && a.way === 'invoice').length + 1
       ).padStart(4, '0')}`
-    })
+    }),
+    ...(open?.paid && { paid: open.paid })
   };
   pay.set((s) => {
     s.asks[key] = ask;
-    if (!page) s.handles[key] = actorId;
+    if (!page) s.handles[base] = actorId;
   });
   if (input.way === 'bank' && bank) ownAccount(bank, actorId);
   return writeAsk(ask);

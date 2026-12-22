@@ -116,6 +116,8 @@ export function enter(account: SimAccount, options: { trust?: boolean } = {}): v
   if (options.trust) google.set((s) => void (s.trusted.includes(account.id) || s.trusted.push(account.id)));
   switchAccount(account.id);
   recordEvent(account.id, `New sign-in on ${DEVICE}`, clock.now());
+  // A mailbox at another provider is no Google Account.
+  if (account.data?.provider) return;
   securityMail(
     account,
     `A new sign-in on ${DEVICE}`,

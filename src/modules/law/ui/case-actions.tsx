@@ -33,7 +33,12 @@ export function CaseActions({ file, skin }: { file: LegalCase; skin: Skin }): Re
           <b>{d.what}</b>: due {day(d.dueAt)}
         </p>
       ))}
-      {upcoming && file.hearingAt && (
+      {upcoming && file.hearingAt && file.kind === 'criminal' && (
+        <p className={skin.note}>
+          <b>Hearing: {courtTime(file.hearingAt)}</b>. You have to come yourself.
+        </p>
+      )}
+      {upcoming && file.hearingAt && file.kind !== 'criminal' && (
         <div className={skin.row}>
           <label className={skin.label} htmlFor='law-mode'>
             Hearing: {courtTime(file.hearingAt)}

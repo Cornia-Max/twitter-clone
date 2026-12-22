@@ -24,7 +24,11 @@ export function startVercel(): Unsubscribe[] {
     ...startOffline(),
     ...startSupportDesk(),
     bus.on('site.deployed', ({ project, deployment }) => {
-      if (deployment.target === 'production' && clock.now() - (deployment.readyAt ?? 0) < 60_000)
+      if (
+        !project.provider &&
+        deployment.target === 'production' &&
+        clock.now() - (deployment.readyAt ?? 0) < 60_000
+      )
         notify({
           appId: 'vercel',
           title: project.name,

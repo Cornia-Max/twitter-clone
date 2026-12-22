@@ -61,7 +61,8 @@ export async function fetchFrom(input: Partial<SimRequest> & { url: string }): P
   if (handler) return handler(request);
 
   const hosting = hostingFor(host);
-  if (hosting) {
+  // Another host's own server answers for its sites, by address, further down.
+  if (hosting && !hosting.project.provider) {
     const { project, deployment, redirect } = hosting;
     if (url.protocol === 'http:')
       return {

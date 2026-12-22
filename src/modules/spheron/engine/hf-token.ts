@@ -2,15 +2,15 @@
  * A Hugging Face token in the startup script. The form has no secrets of its own, so the token travels as two real lines
  * of the script: one for the script itself, one for every login afterwards.
  */
-const LINES =
-  /^[ \t]*(?:- )?(?:export HF_TOKEN=\S*|echo "HF_TOKEN=\$HF_TOKEN" >> \/etc\/environment)[ \t]*(?:\n|$)/gm;
-const VALUE = /^[ \t]*(?:- )?export HF_TOKEN=(\S*)[ \t]*$/m;
+const OWN =
+  /^([ \t]*- |)export HF_TOKEN=(\S*)\n\1echo "HF_TOKEN=\$HF_TOKEN" >> \/etc\/environment[ \t]*(?:\n|$)/m;
 
-export const tokenIn = (script: string): string => VALUE.exec(script)?.[1] ?? '';
+/** Only what this form wrote. A script may have lines of its own about HF_TOKEN: they stay as they are. */
+export const tokenIn = (script: string): string => OWN.exec(script)?.[2] ?? '';
 
 /** The script with this token in place of the one it had; an empty token takes the lines out again. */
 export function withToken(script: string, token: string): string {
-  const rest = script.replace(/\r\n?/g, '\n').replace(LINES, '');
+  const rest = script.replace(OWN, '');
   // What is left when the token was all there was.
   const empty = !rest.trim() || rest.trim() === '#!/bin/bash';
   if (!token) return empty ? '' : rest;

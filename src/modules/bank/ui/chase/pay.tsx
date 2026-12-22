@@ -21,7 +21,7 @@ import { getActor } from '@/world/actors';
 import { inHomeTime } from '@/world/brief';
 import { currentCompany } from '@/world/company';
 import { record } from '@/world/journal';
-import { usd } from '@/world/money';
+import { availableCents, usd } from '@/world/money';
 import { ownerOf } from '@/world/pay';
 import { playerName } from '@/world/player';
 import { accountOf, fundingAccounts, isDeposit, mainAccount } from '../../engine/accounts';
@@ -34,11 +34,13 @@ import {
   dailyLimit,
   LIMITS,
   openBills,
+  paidElsewhere,
   sentToday,
   submitPayment,
   WIRE_FEES,
   wireProblem
 } from '../../engine/payments';
+import { answerHold } from '../../engine/hold';
 import {
   acquaintances,
   cancelRequest,
@@ -93,7 +95,7 @@ const ZelleMark = ({ size = 24 }: { size?: number }): React.JSX.Element => (
 
 const statusOf = (p: Payment): string =>
   ({
-    scheduled: `Scheduled for ${midDate(p.sendAt)}`,
+    scheduled: p.held ? 'On hold until you confirm it' : `Scheduled for ${midDate(p.sendAt)}`,
     sent: p.problem ?? (p.arrivesAt ? `Sent, arrives ${midDate(p.arrivesAt)}` : 'Sent'),
     delivered: `Completed ${midDate(p.sendAt)}`,
     failed: `Not sent: ${p.problem ?? ''}`,
@@ -310,7 +312,7 @@ export function OwnTransfer(): React.JSX.Element {
   const [date, setDate] = useState('');
   const [repeat, setRepeat] = useState<PaymentRepeat>();
   const [problem, setProblem] = useProblem();
-  const [done, setDone] = useState<Payment>();
+  const showSent = useSent();
   const source = accountOf(from);
   const target = accountOf(to);
   const outside = source?.institution !== 'chase' || (target && target.institution !== 'chase');
@@ -328,21 +330,8 @@ export function OwnTransfer(): React.JSX.Element {
       repeat
     });
     if (typeof result === 'string') setProblem(result);
-    else setDone(result);
+    else showSent(result);
   };
-  if (done)
-    return (
-      <Sent
-        payment={done}
-        title={
-          done.status === 'scheduled'
-            ? 'Your transfer is scheduled.'
-            : done.status === 'failed'
-              ? 'Your transfer was not made.'
-              : 'Your transfer is done.'
-        }
-      />
-    );
   if (all.length < 2 && !loans.length)
     return (
       <Screen title='Schedule transfer' cancel='/transfer'>
@@ -385,26 +374,69 @@ export function OwnTransfer(): React.JSX.Element {
   );
 }
 
-function Sent({
-  payment,
-  title: heading,
-  children
-}: {
-  payment: Payment;
-  title: string;
-  children?: React.ReactNode;
-}): React.JSX.Element {
+/** The confirmation has an address of its own, so that whoever comes back or reloads does not find the filled in form. */
+function useSent(): (payment: Payment) => void {
   const { navigate } = useNav();
-  const live = bank.use((s) => s.payments.find((p) => p.id === payment.id)) ?? payment;
+  return ({ id }) => navigate(`/transfer/sent/${id}`, { replace: true });
+}
+
+/** The bank holds a payment and wants to hear from the player: on the phone, by text, or right here. */
+function Held({ payment }: { payment: Payment }): React.JSX.Element {
+  return (
+    <div className='mx-4 mb-4 rounded-lg border border-[#e3e6e8] bg-white p-4 text-left'>
+      <p className='pb-3 text-[14px] leading-5 text-[#414042]'>
+        This is your first payment to {payment.payee}, so we hold it until you answer: on the phone, by text
+        or here.
+      </p>
+      <div className='space-y-2'>
+        <Button onClick={() => toast(answerHold(payment.id, true))}>Yes, send it</Button>
+        <Button kind='danger' onClick={() => toast(answerHold(payment.id, false))}>
+          No, stop it
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function headingOf(p: Payment): string {
+  const own = p.kind === 'transfer' || p.kind === 'external';
+  if (p.status === 'failed') return `Your ${own ? 'transfer' : 'payment'} was not made.`;
+  if (p.status === 'canceled') return `Your ${own ? 'transfer' : 'payment'} was canceled.`;
+  if (p.status === 'returned') return 'Your money came back.';
+  if (p.held) return 'Was this you?';
+  if (p.status === 'scheduled')
+    return p.kind === 'wire'
+      ? `Your wire leaves on ${inHomeTime(p.sendAt, { weekday: 'long', month: 'long', day: 'numeric' })}.`
+      : p.kind === 'zelle'
+        ? `Your payment to ${p.payee} is scheduled.`
+        : `Your ${own && !p.settles ? 'transfer' : 'payment'} is scheduled.`;
+  if (p.kind === 'wire') return 'Your wire was sent.';
+  if (p.kind === 'zelle')
+    return p.status === 'delivered'
+      ? `${p.payee} has got your money.`
+      : p.problem
+        ? `Your money for ${p.payee} is waiting.`
+        : `We're sending your money now. ${p.payee} will get it in a few moments.`;
+  if (p.settles?.startsWith('card:')) return 'Thank you. Your payment was credited today.';
+  return own ? 'Your transfer is done.' : 'Your payment is on its way.';
+}
+
+export function Sent({ id }: { id: string }): React.JSX.Element {
+  const { navigate } = useNav();
+  const { live } = bank.use((s) => ({ live: s.payments.find((p) => p.id === id) }));
+  if (!live) return <PaymentActivity />;
   const from = accountOf(live.fromId);
   return (
     <Screen title='Confirmation'>
       <Done
-        title={heading}
+        title={headingOf(live)}
+        mark={
+          live.held ? 'asks' : ['failed', 'canceled', 'returned'].includes(live.status) ? 'stopped' : 'done'
+        }
         actions={
           <>
             <Button onClick={() => navigate('/transfer', { replace: true })}>Done</Button>
-            {live.status === 'scheduled' && (
+            {live.status === 'scheduled' && !live.held && (
               <Button
                 kind='secondary'
                 onClick={() => navigate(`/transfer/activity/${live.id}`, { replace: true })}
@@ -416,7 +448,7 @@ function Sent({
         }
       >
         <p className='pb-4 text-center text-[34px] font-light'>{usd(live.amountCents)}</p>
-        {children}
+        {live.held && <Held payment={live} />}
         <Card>
           <Facts
             rows={[
@@ -431,6 +463,75 @@ function Sent({
           />
         </Card>
       </Done>
+    </Screen>
+  );
+}
+
+/** The confirmation of a request for money. */
+export function Asked({ id }: { id: string }): React.JSX.Element {
+  const { navigate } = useNav();
+  const { request } = bank.use((s) => ({ request: s.requests.find((r) => r.id === id) }));
+  if (!request) return <PaymentActivity />;
+  return (
+    <Screen title='Confirmation'>
+      <Done
+        title={`We asked ${request.name} for ${usd(request.amountCents)}.`}
+        actions={
+          <Button onClick={() => navigate('/transfer/activity?tab=requests', { replace: true })}>Done</Button>
+        }
+      >
+        <p className='text-center text-[15px] text-[#414042]'>
+          They get a message now. The money appears in your checking account when they pay.
+        </p>
+      </Done>
+    </Screen>
+  );
+}
+
+/** The bank sees only what it carried out itself, but that is enough to notice that somebody's account is another one now. */
+function NewDetails({ payment }: { payment: Parameters<typeof paidElsewhere>[0] }): React.JSX.Element | null {
+  const last = paidElsewhere(payment);
+  if (!last) return null;
+  return (
+    <Note tone='warning'>
+      These are new details. Your last payment to {payment.payee} on {midDate(last.createdAt)} went to{' '}
+      {last.detail}. Ask them on a number you already had whether they really changed it.
+    </Note>
+  );
+}
+
+/** Says why there is no account to send from: closed for now by the bank, or the player has none of that kind. */
+function NothingToPayFrom({
+  title: heading,
+  what,
+  kinds
+}: {
+  title: string;
+  what: string;
+  kinds: MoneyAccount['kind'][];
+}): React.JSX.Element {
+  const { navigate } = useNav();
+  const held = useMoney((s) => Object.values(s.accounts)).filter(
+    (a) => a.institution === 'chase' && a.status === 'frozen' && kinds.includes(a.kind)
+  );
+  return (
+    <Screen title={heading} cancel='/transfer'>
+      {held.length ? (
+        <Empty title={held.length > 1 ? 'Your accounts are restricted' : 'Your account is restricted'}>
+          No money can leave {held.map(title).join(' and ')} right now. Money that comes in is still booked.
+          Message us and we tell you why and what we need.
+          <Button className='mt-5' onClick={() => navigate('/support/chat')}>
+            Message us
+          </Button>
+        </Empty>
+      ) : (
+        <Empty title={`${what} sent from a Chase checking account`}>
+          You do not have one that is open.
+          <Button className='mt-5' onClick={() => navigate('/open')}>
+            Open an account
+          </Button>
+        </Empty>
+      )}
     </Screen>
   );
 }
@@ -592,6 +693,12 @@ function AddRecipient({
   );
 }
 
+/** The account the player would rather pay a person from. */
+const fullest = (accounts: MoneyAccount[]): MoneyAccount | undefined => {
+  const own = accounts.filter((a) => a.owner === 'personal');
+  return (own.length ? own : accounts).toSorted((a, b) => availableCents(b) - availableCents(a))[0];
+};
+
 export function Zelle(): React.JSX.Element {
   const { path, navigate } = useNav();
   const accounts = useFunding('chase').filter((a) => a.kind === 'checking' || a.kind === 'savings');
@@ -603,16 +710,17 @@ export function Zelle(): React.JSX.Element {
   const [mode, setMode] = useState<'send' | 'request'>(
     param(path, 'mode') === 'request' ? 'request' : 'send'
   );
-  const [from, setFrom] = useState(param(path, 'from') ?? mainAccount('personal')?.id);
+  const [from, setFrom] = useState(param(path, 'from') ?? fullest(accounts)?.id);
   const [amount, setAmount] = useState(param(path, 'amount') ?? '');
   const [memo, setMemo] = useState(param(path, 'memo') ?? '');
   const [date, setDate] = useState('');
   const [repeat, setRepeat] = useState<PaymentRepeat>();
   const [review, setReview] = useState(false);
   const [problem, setProblem] = useProblem();
-  const [done, setDone] = useState<Payment>();
-  const [asked, setAsked] = useState(false);
+  const showSent = useSent();
   bank.use((s) => s.payments);
+  if (!accounts.length)
+    return <NothingToPayFrom title='Zelle' what='Zelle payments are' kinds={['checking', 'savings']} />;
   if (!who) return <Recipients onPick={setWho} />;
   const source = accountOf(from);
   const cents = parseCents(amount);
@@ -637,40 +745,13 @@ export function Zelle(): React.JSX.Element {
       </span>
     </div>
   );
-  if (asked)
-    return (
-      <Screen title='Confirmation'>
-        <Done
-          title={`We asked ${who.name} for ${usd(cents)}.`}
-          actions={
-            <Button onClick={() => navigate('/transfer/activity?tab=requests', { replace: true })}>
-              Done
-            </Button>
-          }
-        >
-          <p className='text-center text-[15px] text-[#414042]'>
-            They get a message now. The money appears in your checking account when they pay.
-          </p>
-        </Done>
-      </Screen>
-    );
-  if (done)
-    return (
-      <Sent
-        payment={done}
-        title={
-          done.status === 'scheduled'
-            ? `Your payment to ${who.name} is scheduled.`
-            : `We're sending your money now. ${who.name} will get it in a few moments.`
-        }
-      />
-    );
   const input = () => ({
     kind: 'zelle' as const,
     fromId: from ?? '',
     payee: who.name,
     detail: who.handle,
     actorId: who.actor.id,
+    ask: who.actor.id === param(path, 'to') ? (param(path, 'ask') ?? undefined) : undefined,
     amountCents: cents,
     memo: memo || undefined,
     sendAt: sendTime(date),
@@ -684,7 +765,7 @@ export function Zelle(): React.JSX.Element {
     } else if (result.status === 'failed') {
       setProblem(result.problem ?? 'This payment was not made.');
       setReview(false);
-    } else setDone(result);
+    } else showSent(result);
   };
   if (review && source)
     return (
@@ -696,14 +777,14 @@ export function Zelle(): React.JSX.Element {
               mode === 'send'
                 ? send
                 : () => {
-                    requestMoney({
+                    const { id } = requestMoney({
                       rail: 'zelle',
                       actorId: who.actor.id,
                       handle: who.handle,
                       amountCents: cents,
                       note: memo
                     });
-                    setAsked(true);
+                    navigate(`/transfer/asked/${id}`, { replace: true });
                   }
             }
           >
@@ -721,6 +802,7 @@ export function Zelle(): React.JSX.Element {
             memo && ['Memo', memo]
           ]}
         />
+        {mode === 'send' && <NewDetails payment={input()} />}
         {mode === 'send' && !isEnrolled(who.actor) && (
           <Note tone='warning'>
             {who.handle} is not enrolled with Zelle yet. They get a message how to do it and have 14 days.
@@ -832,7 +914,7 @@ export function Wire(): React.JSX.Element {
   const [amount, setAmount] = useState(param(path, 'amount') ?? '');
   const [memo, setMemo] = useState(param(path, 'memo') ?? '');
   const [problem, setProblem] = useProblem();
-  const [done, setDone] = useState<Payment>();
+  const showSent = useSent();
   const domestic = form.country === 'United States';
   const feeCents = domestic ? WIRE_FEES.domestic : WIRE_FEES.international;
   const cents = parseCents(amount);
@@ -844,23 +926,7 @@ export function Wire(): React.JSX.Element {
     setProblem(null)
   );
 
-  if (done)
-    return (
-      <Sent
-        payment={done}
-        title={
-          done.status === 'scheduled'
-            ? `Your wire leaves on ${inHomeTime(done.sendAt, { weekday: 'long', month: 'long', day: 'numeric' })}.`
-            : 'Your wire was sent.'
-        }
-      />
-    );
-  if (!accounts.length)
-    return (
-      <Screen title='Wire money'>
-        <Empty title='Wires are sent from a checking account' />
-      </Screen>
-    );
+  if (!accounts.length) return <NothingToPayFrom title='Wire money' what='Wires are' kinds={['checking']} />;
   if (step === 'who' && !adding)
     return (
       <Screen title='Wire money' cancel='/transfer'>
@@ -962,6 +1028,7 @@ export function Wire(): React.JSX.Element {
     payee: form.name,
     detail: `${form.bank}, ...${form.number.slice(-4)}`,
     actorId: ownerOf('bank', form.number)?.id,
+    ask: form.number === param(path, 'number') ? (param(path, 'ask') ?? undefined) : undefined,
     amountCents: cents,
     feeCents,
     memo: memo || undefined
@@ -979,7 +1046,7 @@ export function Wire(): React.JSX.Element {
         text: `${playerName()} ordered a wire of ${usd(cents)} to ${form.name}${memo ? `: ${memo}` : ''}.`,
         weight: 0.15
       });
-      setDone(result);
+      showSent(result);
     };
     return (
       <Screen title='Review your wire' footer={<Button onClick={() => void send()}>Schedule wire</Button>}>
@@ -1000,6 +1067,7 @@ export function Wire(): React.JSX.Element {
             memo && ['Message', memo]
           ]}
         />
+        <NewDetails payment={input()} />
         <Note tone='warning'>
           Did somebody ask you for this wire by phone, text or email, or change their account number? Call
           them on a number you already had. A wire cannot be taken back.
@@ -1191,7 +1259,7 @@ function PayBill({
   const [date, setDate] = useState('');
   const [repeat, setRepeat] = useState<PaymentRepeat>();
   const [problem, setProblem] = useProblem();
-  const [done, setDone] = useState<Payment>();
+  const showSent = useSent();
   const pay = (): void => {
     const result = submitPayment({
       kind: 'bill',
@@ -1206,15 +1274,8 @@ function PayBill({
     });
     if (typeof result === 'string') setProblem(result);
     else if (result.status === 'failed') setProblem(result.problem ?? 'This payment was not made.');
-    else setDone(result);
+    else showSent(result);
   };
-  if (done)
-    return (
-      <Sent
-        payment={done}
-        title={done.status === 'scheduled' ? 'Your payment is scheduled.' : 'Your payment is on its way.'}
-      />
-    );
   return (
     <Screen
       title='Pay a bill'
@@ -1280,7 +1341,7 @@ export function PayCard({ id }: { id: string }): React.JSX.Element {
   const [other, setOther] = useState('');
   const [date, setDate] = useState('');
   const [problem, setProblem] = useProblem();
-  const [done, setDone] = useState<Payment>();
+  const showSent = useSent();
   const [auto, setAuto] = useState(!!param(path, 'autopay'));
   const now = useNow(60_000);
   if (!account || !isCreditCard(account))
@@ -1298,17 +1359,6 @@ export function PayCard({ id }: { id: string }): React.JSX.Element {
     current: due.owedCents,
     other: parseCents(other)
   }[choice];
-  if (done)
-    return (
-      <Sent
-        payment={done}
-        title={
-          done.status === 'scheduled'
-            ? 'Your payment is scheduled.'
-            : 'Thank you. Your payment was credited today.'
-        }
-      />
-    );
   if (auto)
     return (
       <Screen title='Automatic payments' footer={<Button onClick={() => setAuto(false)}>Done</Button>}>
@@ -1357,7 +1407,7 @@ export function PayCard({ id }: { id: string }): React.JSX.Element {
     });
     if (typeof result === 'string') setProblem(result);
     else if (result.status === 'failed') setProblem(result.problem ?? 'This payment was not made.');
-    else setDone(result);
+    else showSent(result);
   };
   const options = [
     due.minimumCents > 0 &&
@@ -1468,6 +1518,7 @@ export function PaymentActivity({ id }: { id?: string }): React.JSX.Element {
       <Screen title='Payment details'>
         <p className='pt-6 text-center text-[36px] leading-tight font-light'>{usd(one.amountCents)}</p>
         <p className='px-6 pb-4 text-center text-[14px] text-[#5c5f61]'>{statusOf(one)}</p>
+        {one.held && <Held payment={one} />}
         <Facts
           rows={[
             ['To', one.payee],
@@ -1480,7 +1531,7 @@ export function PaymentActivity({ id }: { id?: string }): React.JSX.Element {
             ['Reference', one.id.slice(-10).toUpperCase()]
           ]}
         />
-        {one.status === 'scheduled' && (
+        {one.status === 'scheduled' && !one.held && (
           <div className='p-4'>
             <Button
               kind='danger'

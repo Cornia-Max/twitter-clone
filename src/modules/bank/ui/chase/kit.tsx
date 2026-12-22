@@ -1,6 +1,15 @@
 import { createContext, useContext, useId, useState } from 'react';
 import cn from 'clsx';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, CreditCard, Landmark } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  Landmark,
+  TriangleAlert,
+  X
+} from 'lucide-react';
 import { Menu } from '@/ui/menu';
 import { usd } from '@/world/money';
 import { ending, labelOf, nameOf } from '../../engine/accounts';
@@ -446,20 +455,28 @@ export function Note({
   );
 }
 
-/** Green tick and one sentence: where every payment and every request ends. */
+const MARKS = {
+  done: { icon: Check, color: 'bg-[#128842]' },
+  asks: { icon: TriangleAlert, color: 'bg-[#d97b0d]' },
+  stopped: { icon: X, color: 'bg-[#5c5f61]' }
+};
+/** A mark and one sentence: where every payment and every request ends. */
 export function Done({
   title: heading,
+  mark = 'done',
   children,
   actions
 }: {
   title: string;
+  mark?: keyof typeof MARKS;
   children?: ReactNode;
   actions: ReactNode;
 }): React.JSX.Element {
+  const { icon: Mark, color } = MARKS[mark];
   return (
     <div className='px-4 pt-8 text-center'>
-      <span className='mx-auto flex size-12 items-center justify-center rounded-full bg-[#128842] text-white'>
-        <Check className='size-7' strokeWidth={2.4} />
+      <span className={cn('mx-auto flex size-12 items-center justify-center rounded-full text-white', color)}>
+        <Mark className='size-7' strokeWidth={2.4} />
       </span>
       <h2 className='mt-4 text-[22px] leading-snug font-light' role='status'>
         {heading}

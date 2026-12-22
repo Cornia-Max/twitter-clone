@@ -35,6 +35,8 @@ import {
   setMuted,
   setSpeaker,
   setTyping,
+  silenceRinger,
+  takeWaiting,
   typing
 } from '../../engine/calls/calls';
 import { talkTime } from '../../engine/calls/machine';
@@ -129,8 +131,11 @@ function Incoming({ call }: { call: Call }): React.JSX.Element {
   const picture = useMediaUrl(shown.business ? undefined : shown.avatarUrl);
   const { thinking } = callNow.use((s) => ({ thinking: s.thinking }));
   const [texting, setTexting] = useState(false);
+  const [quiet, setQuiet] = useState(false);
   const screening = call.stage === 'screening';
-  const hue = cardHue(call.party);
+  const hue = call.spam ? 4 : cardHue(call.party);
+  // Only a line that belongs to a real company can be checked. A name somebody gives for themselves cannot.
+  const verified = shown.business && shown.simulated && !call.party.startsWith('emergency:');
   return (
     <div
       className='flex h-full flex-col'
@@ -150,7 +155,18 @@ function Incoming({ call }: { call: Call }): React.JSX.Element {
         </>
       )}
       <div className={cn('relative px-6 text-center', screening ? 'pt-14' : 'pt-[12cqh]')}>
-        <p className='text-sm text-white/85'>{screening ? 'Screening call from' : 'Call from'}</p>
+        {verified && !screening && (
+          <span className='mx-auto mb-4 grid w-fit rounded-full bg-white p-1'>
+            <Face name={shown.name} src={shown.avatarUrl} size={84} business />
+          </span>
+        )}
+        {call.spam ? (
+          <p className='mx-auto flex w-fit items-center gap-1.5 rounded-full bg-[#F9DEDC] px-3 py-1 text-sm font-medium text-[#8C1D18]'>
+            <Icon name='error_fill' size={18} /> Suspected spam
+          </p>
+        ) : (
+          <p className='text-sm text-white/85'>{screening ? 'Screening call from' : 'Call from'}</p>
+        )}
         <h1
           className={cn(
             'mt-2 font-bold tracking-tight break-words [font-stretch:125%]',
@@ -160,13 +176,21 @@ function Incoming({ call }: { call: Call }): React.JSX.Element {
         >
           {shown.name}
         </h1>
-        <p className='mt-2 flex items-center justify-center gap-2 text-lg'>
+        {verified && call.subject && (
+          <p className='mx-auto mt-2 max-w-[22rem] text-xl leading-7 text-balance'>{call.subject}</p>
+        )}
+        <p className='mt-2 flex flex-wrap items-center justify-center gap-x-2 text-lg'>
+          {verified && (
+            <span className='flex items-center gap-1 text-[#A8C7FA]'>
+              <Icon name='check_circle_fill' size={18} /> Verified
+            </span>
+          )}
           {shown.known
-            ? `${shown.business ? 'Business' : 'Mobile'} • ${prettyNumber(call.number)}`
+            ? `${shown.business ? (verified ? '' : 'Business • ') : 'Mobile • '}${prettyNumber(call.number)}`
             : 'Unknown caller'}
           {shown.simulated && <SimMark provenance='simulated' />}
         </p>
-        {call.party.startsWith('emergency:') && <SimulatedEmergency dark className='mt-4' />}
+        {call.party.startsWith('emergency:') && <SimulatedEmergency dark about={call.id} className='mt-4' />}
       </div>
       {screening ? (
         <div className='mx-auto mt-6 min-h-0 w-full max-w-[34rem] flex-1 space-y-3 overflow-y-auto px-5'>
@@ -213,6 +237,16 @@ function Incoming({ call }: { call: Call }): React.JSX.Element {
               </Pill>
               <Pill icon='chat_bubble' onClick={() => setTexting(true)}>
                 Message
+              </Pill>
+              <Pill
+                icon='notifications_off'
+                disabled={quiet}
+                onClick={() => {
+                  silenceRinger();
+                  setQuiet(true);
+                }}
+              >
+                {quiet ? 'Silenced' : 'Silence'}
               </Pill>
             </>
           )}
@@ -391,7 +425,7 @@ function status(call: Call, now: number): string {
 }
 
 function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): React.JSX.Element {
-  const { speaking, thinking, typing: writing } = callNow.use();
+  const { speaking, thinking, typing: writing, waiting } = callNow.use();
   const { speaker, holdMusic } = calls.use();
   const { captions, interrupt, microphone } = voiceSettings.use();
   const { words, status: ear } = earState.use();
@@ -442,6 +476,7 @@ function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): 
           className={captions ? 'text-[#FFB0D8]' : 'text-white/60'}
         />
       </header>
+      {waiting && <SecondCall number={waiting.number} subject={waiting.input.subject} />}
       <div
         className={cn(
           'flex shrink-0 flex-col items-center px-6 text-center transition-[padding] duration-300',
@@ -472,10 +507,17 @@ function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): 
           <span className='truncate'>{shown.name}</span>
           {shown.simulated && <SimMark provenance='simulated' />}
         </h1>
+        {call.as && live && (
+          <p className='mt-1 max-w-full truncate text-sm text-white/75'>
+            {call.as.name}, {call.as.role}
+          </p>
+        )}
         <p role='status' className='mt-1 text-base tabular-nums text-white/90'>
           {status(call, now)}
         </p>
-        {call.party.startsWith('emergency:') && <SimulatedEmergency dark className='mt-3 w-full' />}
+        {call.party.startsWith('emergency:') && (
+          <SimulatedEmergency dark about={call.id} className='mt-3 w-full' />
+        )}
       </div>
 
       <div
@@ -649,6 +691,47 @@ function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): 
       </div>
       {languages && <Languages onPick={pickLanguage} onClose={() => setLanguages(false)} />}
     </div>
+  );
+}
+
+/** Somebody else rings in the middle of a call. */
+function SecondCall({ number, subject }: { number: string; subject?: string }): React.JSX.Element {
+  const shown = shownAt(number);
+  return (
+    <section
+      role='alert'
+      className='mx-auto mt-1 mb-3 flex w-[calc(100%-2rem)] max-w-[34rem] shrink-0 flex-wrap items-center gap-3 rounded-[24px] bg-[#322329] p-3'
+    >
+      <Face
+        name={shown.name}
+        src={shown.avatarUrl}
+        size={44}
+        unknown={!shown.known}
+        business={shown.business}
+      />
+      <span className='min-w-0 flex-1 basis-32'>
+        <span className='block truncate font-medium'>{shown.name}</span>
+        <span className='block truncate text-sm text-white/75'>
+          {shown.business && subject ? subject : 'is calling you too'}
+        </span>
+      </span>
+      <span className='flex gap-2'>
+        <button
+          type='button'
+          onClick={() => takeWaiting('decline')}
+          className={cn('h-11 rounded-full bg-white/12 px-4 text-sm font-medium', TAP)}
+        >
+          Decline
+        </button>
+        <button
+          type='button'
+          onClick={() => takeWaiting('take')}
+          className={cn('h-11 rounded-full bg-[#B5F2C0] px-4 text-sm font-medium text-[#04210F]', TAP)}
+        >
+          End &amp; answer
+        </button>
+      </span>
+    </section>
   );
 }
 

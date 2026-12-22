@@ -350,6 +350,7 @@ export class MuxSession {
         name: w.name ?? '',
         panes: w.panes.map((pane) => ({
           cwd: pane.cwd,
+          running: pane.tty.foreground?.command.trim().slice(0, 120) || undefined,
           screen: pane.term.alternate
             ? ''
             : [...pane.term.history.slice(-60), ...pane.term.lines()].join('\n').trimEnd().slice(-12_000)

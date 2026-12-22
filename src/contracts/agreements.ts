@@ -12,6 +12,15 @@ export type ObligationCheck =
   | { kind: 'credits'; provider: string; amountCents: Cents }
   /** Graphics cards and accelerators, delivered to the other side's door. */
   | { kind: 'hardware'; skuId: string; quantity: number }
+  /** GPUs kept for the other side in the console of a cloud, for so many days at `hourlyCents` per GPU (0: free). */
+  | {
+      kind: 'compute';
+      provider: string;
+      skuId: string;
+      gpuCount: number;
+      hourlyCents: number;
+      days: number;
+    }
   | { kind: 'hub_repo'; name?: string }
   /** Something on the obliged side's website: a partner's logo, a link, a notice. The other side's web team really does it. */
   | { kind: 'website'; host: string; what: string }

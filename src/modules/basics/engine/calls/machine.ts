@@ -1,4 +1,5 @@
 import type { Id, Ms } from '@/contracts/common';
+import type { IncomingCall } from '@/contracts/system';
 
 export type Phase = 'dialing' | 'ringing' | 'incoming' | 'connected' | 'ended';
 /** Who or what is on the line while connected. */
@@ -14,7 +15,7 @@ export interface CallLine {
   at: Ms;
 }
 
-export interface Call {
+export interface Call extends Pick<IncomingCall, 'as' | 'subject' | 'matter' | 'from' | 'spam'> {
   id: Id;
   direction: 'in' | 'out';
   number: string;
@@ -32,7 +33,7 @@ export interface Call {
   lines: CallLine[];
   /** Keys pressed during the call. */
   digits: string;
-  /** Why they call, for incoming calls. */
+  /** Why they call, for incoming calls and for those that answer one. */
   situation?: string;
   opening?: string;
 }
