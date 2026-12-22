@@ -18,6 +18,8 @@ export interface Obligation {
     | { kind: 'credits'; provider: string; amountCents: Cents }
     | { kind: 'hardware'; skuId: string; quantity: number }
     | { kind: 'hub_repo'; name?: string }
+    /** Something on the obliged side's website: a partner's logo, a link, a notice. The other side's web team really does it. */
+    | { kind: 'website'; host: string; what: string }
     | { kind: 'report' };
 }
 
@@ -34,6 +36,8 @@ export interface Claim {
 
 export type AgreementKind =
   | 'service'
+  | 'partnership'
+  | 'acquisition'
   | 'sponsorship'
   | 'investment'
   | 'employment'
@@ -100,7 +104,8 @@ export interface DealsService {
   /**
    * For any conversation that can turn into business (mail, chat, a table in a restaurant): lets the other side send a
    * contract once terms are really agreed. It is drafted from what was said, arrives through DocuSign, and only promises
-   * what this world can deliver: money, cloud credits, hardware, a public mention, an introduction.
+   * what this world can deliver: money, cloud credits, hardware, a public mention, a change on their website, an
+   * introduction, shares.
    */
   contractAbility(input: {
     actorId: Id;

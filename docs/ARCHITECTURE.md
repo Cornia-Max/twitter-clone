@@ -1,5 +1,7 @@
 # Architecture and builder's guide
 
+> This guide is newer than most briefs. Where your brief says something else, the guide wins.
+
 Mirrorworld is a private, single-player, real-time world simulator. The player enters their own Claude API key; the
 cheapest model that key can use plays every other person and organisation. The player lives in it through X and a
 simulated Android phone full of apps that look and behave like the real ones: they register a company, rent GPUs, write
