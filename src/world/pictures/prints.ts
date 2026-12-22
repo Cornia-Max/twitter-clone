@@ -69,17 +69,20 @@ function paperOf(light: Float32Array, width: number, height: number): (x: number
 /** Longest side at which the outline is looked for. Finer than that is paper grain. */
 const OUTLINE = 900;
 
+export interface Outline {
+  /** One per pixel: does it belong to the object? */
+  mask: Uint8Array;
+  /** First and last column and row of the object. */
+  box: { left: number; top: number; right: number; bottom: number };
+  /** The sides of the picture that cut the object off. */
+  ends: string[];
+}
+
 /**
- * The object without the plain ground it was photographed or printed on, trimmed to what is left. Captions, numbers and
- * specks around it go as well. Null when there is no plain ground: nothing is torn out of a scene.
+ * Where the object ends and the plain ground begins that it was photographed or printed on. Captions, numbers and specks
+ * around it are not part of it. Null when there is no plain ground: nothing is torn out of a scene.
  */
-export function cutOut(source: HTMLCanvasElement): HTMLCanvasElement | null {
-  const scale = Math.min(1, OUTLINE / Math.max(source.width, source.height));
-  const { canvas: small, context } = canvasOf(source.width * scale, source.height * scale);
-  const { width, height } = small;
-  context.filter = 'blur(1.2px)';
-  context.drawImage(source, 0, 0, width, height);
-  const { data } = context.getImageData(0, 0, width, height);
+export function outlineOf(data: Uint8ClampedArray, width: number, height: number): Outline | null {
   const size = width * height;
   const off = (i: number, r: number, g: number, b: number): number =>
     Math.max(Math.abs(data[i] - r), Math.abs(data[i + 1] - g), Math.abs(data[i + 2] - b));
@@ -99,6 +102,7 @@ export function cutOut(source: HTMLCanvasElement): HTMLCanvasElement | null {
 
   // Runs inwards from the edges as long as the ground changes slowly, as it does on old paper and behind lit objects.
   const inside = new Uint8Array(size).fill(1);
+  // Every pixel has one place in it.
   const queue = new Int32Array(size);
   let end = 0;
   const flood = (start: number, joins: (from: number, to: number) => boolean): number => {
@@ -125,13 +129,17 @@ export function cutOut(source: HTMLCanvasElement): HTMLCanvasElement | null {
   if (ground > size * 0.985 || ground < size * 0.07) return null;
 
   // Between the legs of a chair there is paper as well: wherever the very same ground shows through in a larger spot.
+  // A dark spot on a dark ground is more likely a shadow.
+  const hole = size * (Math.max(r, g, b) < 48 ? 0.012 : 0.0012);
   for (let i = 0; i < size; i++) {
     if (inside[i] !== 1 || off(i * 4, r, g, b) > 9) continue;
     const start = end;
     inside[i] = 0;
     queue[end++] = i;
-    const count = flood(start, (_, to) => off(to * 4, r, g, b) < 20);
-    if (count < size * 0.0012) for (let at = start; at < end; at++) inside[queue[at]] = 2;
+    if (flood(start, (_, to) => off(to * 4, r, g, b) < 20) >= hole) continue;
+    // Not one. These will be queued again as a part of the object.
+    for (let at = start; at < end; at++) inside[queue[at]] = 2;
+    end = start;
   }
   for (let i = 0; i < size; i++) if (inside[i] === 2) inside[i] = 1;
 
@@ -151,8 +159,9 @@ export function cutOut(source: HTMLCanvasElement): HTMLCanvasElement | null {
     pieces.push({ start, count, cut });
   }
   const largest = Math.max(...pieces.map(({ count }) => count), 0);
-  let [x0, y0, x1, y1] = [width, height, 0, 0];
-  const mask = context.createImageData(width, height);
+  const mask = new Uint8Array(size);
+  const box = { left: width, top: height, right: 0, bottom: 0 };
+  const cuts = { left: 0, right: 0, top: 0, bottom: 0 };
   for (const { start, count, cut } of pieces) {
     // What the crop cut off beside the object belongs to something else.
     if (count < largest * (cut ? 0.45 : 0.04)) continue;
@@ -160,21 +169,47 @@ export function cutOut(source: HTMLCanvasElement): HTMLCanvasElement | null {
       const i = queue[at];
       const x = i % width;
       const y = (i / width) | 0;
-      if (x < x0) x0 = x;
-      if (x > x1) x1 = x;
-      if (y < y0) y0 = y;
-      if (y > y1) y1 = y;
-      mask.data[i * 4 + 3] = 255;
+      if (x < box.left) box.left = x;
+      if (x > box.right) box.right = x;
+      if (y < box.top) box.top = y;
+      if (y > box.bottom) box.bottom = y;
+      if (!x) cuts.left++;
+      if (!y) cuts.top++;
+      if (x === width - 1) cuts.right++;
+      if (y === height - 1) cuts.bottom++;
+      mask[i] = 1;
     }
   }
-  if (x1 - x0 < 8 || y1 - y0 < 8) return null;
+  const [wide, high] = [box.right - box.left, box.bottom - box.top];
+  if (wide < 8 || high < 8) return null;
+  const ends = Object.entries(cuts)
+    .filter(([side, count]) => count > (side === 'top' || side === 'bottom' ? wide : high) * 0.04)
+    .map(([side]) => side);
+  return { mask, box, ends };
+}
 
+/** The object without its ground, trimmed to what is left. `dataset.ends` says which sides of `source` had cut it off. */
+export function cutOut(source: HTMLCanvasElement): HTMLCanvasElement | null {
+  const scale = Math.min(1, OUTLINE / Math.max(source.width, source.height));
+  const { canvas: small, context } = canvasOf(source.width * scale, source.height * scale);
+  const { width, height } = small;
+  context.filter = 'blur(1.2px)';
+  context.drawImage(source, 0, 0, width, height);
+  const outline = outlineOf(context.getImageData(0, 0, width, height).data, width, height);
+  if (!outline) return null;
+
+  const { mask, box, ends } = outline;
+  const shape = context.createImageData(width, height);
+  mask.forEach((belongs, i) => void (shape.data[i * 4 + 3] = belongs * 255));
   context.filter = 'none';
-  context.putImageData(mask, 0, 0);
-  const { canvas, context: out } = canvasOf((x1 - x0 + 1) / scale, (y1 - y0 + 1) / scale);
-  const place = [-x0 / scale, -y0 / scale, width / scale, height / scale] as const;
+  context.putImageData(shape, 0, 0);
+  const { canvas, context: out } = canvasOf(
+    (box.right - box.left + 1) / scale,
+    (box.bottom - box.top + 1) / scale
+  );
+  const [x, y] = [-box.left / scale, -box.top / scale];
   out.filter = `blur(${Math.max(0.7, 0.9 / scale)}px)`;
-  out.drawImage(small, ...place);
+  out.drawImage(small, x, y, width / scale, height / scale);
   out.filter = 'none';
   // A hair smaller than found, so that no seam of the old ground remains.
   const soft = out.getImageData(0, 0, canvas.width, canvas.height);
@@ -182,8 +217,9 @@ export function cutOut(source: HTMLCanvasElement): HTMLCanvasElement | null {
     soft.data[i] = Math.min(255, Math.max(0, (soft.data[i] - 124) * 2.3));
   out.putImageData(soft, 0, 0);
   out.globalCompositeOperation = 'source-in';
-  out.drawImage(source, -x0 / scale, -y0 / scale);
+  out.drawImage(source, x, y);
   out.globalCompositeOperation = 'source-over';
+  canvas.dataset.ends = ends.join(' ');
   return canvas;
 }
 

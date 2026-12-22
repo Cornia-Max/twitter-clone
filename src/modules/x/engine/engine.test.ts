@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
-import { getActor } from '@/world/actors';
+import { getActor, rememberActor } from '@/world/actors';
 import { money, openAccount } from '@/world/money';
 import * as brainApi from '@/brain';
 import { mirror } from '@/mirror';
@@ -419,6 +419,54 @@ describe('living network', () => {
     expect(kindOfProfile(profile({ handle: 'star', verified: 'blue', followers: 3e6 })).simulatable).toBe(
       true
     );
+  });
+
+  it('knows a small company from a person by how it describes itself', () => {
+    const described = (bio: string, name = 'Somebody') =>
+      kindOfProfile(profile({ handle: 'somebody', name, verified: 'none', followers: 49_000, bio }));
+    const company = { kind: 'org', simulatable: true };
+    const person = { kind: 'public_figure', simulatable: false };
+    expect(
+      described('Public Service Company\n\nFor Customer Service:\nDM us, use the MyJPS App, or call', 'JPS')
+    ).toEqual(company);
+    expect(described('We run the trains. Our customers get updates here, 24/7.')).toEqual(company);
+    for (const bio of [
+      'Engineer at Acme Inc. We love cats.',
+      'Father of two. I sell cars. Customer service is everything!',
+      'We are a family of five from Leeds.',
+      'Bank of memories',
+      'Founder of a small company. Our products are great.',
+      ''
+    ])
+      expect(described(bio)).toEqual(person);
+  });
+
+  it('knows that the company on X is the one that sends the bills', () => {
+    rememberActor({
+      ...allPeople()[3],
+      id: 'org:power.example',
+      kind: 'org',
+      name: 'Island Power Company Limited',
+      real: true,
+      handles: { email: 'power.example' },
+      relation: { sentiment: -20, familiarity: 30, notes: [{ at: 1, text: 'Paid the March bill late.' }] }
+    });
+    const account = saveProfile(
+      profile({
+        handle: 'islandpower',
+        name: 'Island Power',
+        verified: 'none',
+        followers: 4_000,
+        bio: 'Our customers get help here. DM us.',
+        website: 'https://www.power.example/'
+      })
+    );
+    expect(account.actorId).toBe('org:power.example');
+    expect(getActor('org:power.example')).toMatchObject({
+      name: 'Island Power Company Limited',
+      handles: { x: 'islandpower', email: 'power.example' },
+      relation: { sentiment: -20 }
+    });
   });
 
   it('brings a conversation to a post once', async () => {

@@ -1,0 +1,249 @@
+@font-face {
+  font-family: 'wb-geist';
+  src: url('./fonts/geist.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'wb-geist-mono';
+  src: url('./fonts/geist-mono.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'wb-jakarta';
+  src: url('./fonts/jakarta.woff2') format('woff2');
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'wb-mulish';
+  src: url('./fonts/mulish.woff2') format('woff2');
+  font-weight: 200 1000;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'wb-outfit';
+  src: url('./fonts/outfit.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* Panels above a product live outside its root, so each of them carries these classes itself. */
+.vercel {
+  --font: 'wb-geist', Arial, sans-serif;
+  --mono: 'wb-geist-mono', Menlo, monospace;
+  --page: #fafafa;
+  --card: #ffffff;
+  --hover: #f2f2f2;
+  --fill: #ebebeb;
+  --chosen: #e4e4e4;
+  --line: #ebebeb;
+  --edge: #dedede;
+  --ink: #171717;
+  --soft: #4d4d4d;
+  --muted: #666666;
+  --faint: #8f8f8f;
+  --blue: #0072f5;
+  --blue-ink: #0068d6;
+  --blue-soft: #ebf5ff;
+  --blue-line: #c5e0ff;
+  --red: #da2f35;
+  --red-ink: #cb2a2f;
+  --red-soft: #ffefef;
+  --red-line: #ffcdcf;
+  --amber: #ff990a;
+  --amber-ink: #a35200;
+  --amber-soft: #fff4e5;
+  --amber-line: #ffe0b0;
+  --green-ink: #297a3a;
+  --good: #28b3a2;
+  --primary: #171717;
+  --primary-hover: #383838;
+  --primary-ink: #ffffff;
+  --chart-1: #0068ff;
+  color-scheme: light;
+}
+.vercelDark {
+  --page: #000000;
+  --card: #0a0a0a;
+  --hover: #1a1a1a;
+  --fill: #1f1f1f;
+  --chosen: #222222;
+  --line: #1f1f1f;
+  --edge: #2e2e2e;
+  --ink: #ededed;
+  --soft: #a1a1a1;
+  --muted: #a1a1a1;
+  --faint: #878787;
+  --blue-ink: #52a8ff;
+  --blue-soft: #0b1a2e;
+  --blue-line: #0f3058;
+  --red-ink: #ff6166;
+  --red-soft: #2a1314;
+  --red-line: #561a1e;
+  --amber-ink: #ff990a;
+  --amber-soft: #291800;
+  --amber-line: #4d2f00;
+  --green-ink: #62c073;
+  --good: #50e3c2;
+  --primary: #ededed;
+  --primary-hover: #cccccc;
+  --primary-ink: #0a0a0a;
+  --chart-1: #3291ff;
+  color-scheme: dark;
+}
+
+.namecheap {
+  --font: 'wb-mulish', 'Nunito Sans', Verdana, sans-serif;
+  --page: #ffffff;
+  --card: #ffffff;
+  --panel: #f5f5f5;
+  --line: #d9dada;
+  --hair: #e8e8e8;
+  --ink: #4a4a4c;
+  --strong: #323234;
+  --muted: #6d6e70;
+  --faint: #a1a2a4;
+  --teal: #8bc1c1;
+  --teal-ink: #2a7a7c;
+  --teal-soft: #e8f3f3;
+  --orange: #ff5b00;
+  --orange-hover: #e65200;
+  --red: #e53e2b;
+  --green: #4c9f38;
+  color-scheme: light;
+}
+
+.cloudflare {
+  --font: 'Inter Variable', Inter, sans-serif;
+  --mono: 'JetBrains Mono Variable', Menlo, monospace;
+  --page: #fbfbfb;
+  --card: #ffffff;
+  --hover: #f1f1f1;
+  --chosen: #ececec;
+  --line: #e5e5e5;
+  --edge: #d4d4d4;
+  --ink: #171717;
+  --soft: #404040;
+  --muted: #737373;
+  --faint: #a1a1a1;
+  --blue: #056dff;
+  --blue-ink: #0051c3;
+  --blue-soft: #eaf2ff;
+  --orange: #f6821f;
+  --red: #dc2626;
+  --red-soft: #fef1f1;
+  --amber-ink: #92520a;
+  --amber-soft: #fff7e8;
+  --amber-line: #f5d9a8;
+  --good: #15803d;
+  --good-soft: #e9f7ee;
+  --chart-1: #056dff;
+  color-scheme: light;
+}
+.cloudflareDark {
+  --page: #0a0a0a;
+  --card: #121212;
+  --hover: #1d1d1d;
+  --chosen: #262626;
+  --line: #262626;
+  --edge: #3a3a3a;
+  --ink: #f5f5f5;
+  --soft: #d4d4d4;
+  --muted: #a1a1a1;
+  --faint: #737373;
+  --blue-ink: #6ea8ff;
+  --blue-soft: #0c1f3d;
+  --red: #f87171;
+  --red-soft: #2b1414;
+  --amber-ink: #f5b85a;
+  --amber-soft: #261a07;
+  --amber-line: #51390f;
+  --good: #4ade80;
+  --good-soft: #0f2417;
+  --chart-1: #4d94ff;
+  color-scheme: dark;
+}
+
+.openrouter {
+  --font: 'wb-jakarta', ui-sans-serif, sans-serif;
+  --head: 'wb-outfit', 'wb-jakarta', sans-serif;
+  --mono: 'wb-geist-mono', ui-monospace, monospace;
+  --page: #fcfcfe;
+  --card: #ffffff;
+  --hover: rgb(3 8 10 / 0.04);
+  --chosen: rgb(118 36 244 / 0.09);
+  --line: rgb(3 8 10 / 0.08);
+  --edge: rgb(3 8 10 / 0.16);
+  --ink: #03080a;
+  --soft: #505456;
+  --muted: #6f7375;
+  --violet: #7624f4;
+  --primary: #7624f4;
+  --primary-ink: #ffffff;
+  --link: #0352c9;
+  --green: #00a35f;
+  --red: #d4262d;
+  --red-soft: #fff0f0;
+  --amber-ink: #985600;
+  --amber-soft: #fff6e5;
+  --chart-1: #7624f4;
+  color-scheme: light;
+}
+.openrouterDark {
+  --page: #03080a;
+  --card: #080d0f;
+  --hover: rgb(252 252 254 / 0.06);
+  --chosen: rgb(200 255 0 / 0.1);
+  --line: rgb(252 252 254 / 0.1);
+  --edge: rgb(252 252 254 / 0.2);
+  --ink: #fcfcfe;
+  --soft: #b4b9bc;
+  --muted: #8b9194;
+  --violet: #c8ff00;
+  --primary: #c8ff00;
+  --primary-ink: #03080a;
+  --link: #7fb2ff;
+  --green: #2fd58e;
+  --red: #ff7a7f;
+  --red-soft: #2a1113;
+  --amber-ink: #ffb84d;
+  --amber-soft: #261a05;
+  --chart-1: #a873ff;
+  color-scheme: dark;
+}
+
+.vercel,
+.namecheap,
+.cloudflare,
+.openrouter {
+  font-family: var(--font);
+  color: var(--ink);
+}
+.vercel button,
+.namecheap button,
+.cloudflare button,
+.openrouter button {
+  cursor: pointer;
+}
+.vercel button:disabled,
+.namecheap button:disabled,
+.cloudflare button:disabled,
+.openrouter button:disabled {
+  cursor: not-allowed;
+}
+
+.live {
+  animation: live 1.6s ease-in-out infinite;
+}
+@keyframes live {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .live {
+    animation: none;
+  }
+}

@@ -76,14 +76,21 @@ async function paint(
       full: () => dataUrlOf(url)
     }))
   );
-  const easel = await setUp(html, material, { width, height });
-  if (!easel) return null;
-  try {
-    const flaws = await easel.flaws();
-    return { flaws, picture: (await easel.paint(width)).toDataURL('image/png').split(',')[1] };
-  } finally {
-    easel.close();
-  }
+  const shot = async (
+    page: string
+  ): Promise<{ flaws: string[]; picture: string; mended: string[] } | null> => {
+    const easel = await setUp(page, material, { width, height });
+    if (!easel) return null;
+    try {
+      const flaws = await easel.flaws();
+      const picture = (await easel.paint(width)).toDataURL('image/png').split(',')[1];
+      return { flaws, picture, mended: easel.mended() };
+    } finally {
+      easel.close();
+    }
+  };
+  const first = await shot(html);
+  return first && { ...first, mended: await Promise.all(first.mended.map(shot)) };
 }
 
 /** For scripts: is it a photograph or a drawing? */

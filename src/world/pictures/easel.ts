@@ -3,6 +3,7 @@ import { contrast, hex, parseColour } from './colour';
 import { canvasOf, imageOf } from './files';
 import { logoSvg } from './marks';
 import { coverage, cutOut, cutSides, isPrint, print, snap, softness, surface, SURFACES } from './prints';
+import type { Box } from './prints';
 import { dress } from './typefaces';
 import type { Rgb } from './colour';
 import type { Loaded } from './files';
@@ -26,8 +27,8 @@ export interface Easel {
   title: string;
   /** What is wrong with it, as far as that can be measured. */
   flaws(): Promise<string[]>;
-  /** The same page with every picture that stops in the middle of its panel let out to the panel's edges, if any does. */
-  mended(): string | null;
+  /** When a picture ends in the middle of nowhere: the same page with it whole, at the rim, or filling its panel. */
+  mended(): string[];
   /** The picture with its longer side in pixels. */
   paint(side: number): Promise<HTMLCanvasElement>;
   close(): void;
@@ -192,12 +193,38 @@ const numbers = (text: string | null): number[] => (text?.match(/-?\d+(?:\.\d+)?
 
 /** Remembers where a thing is cut off. That side stands at the edge of its box, not somewhere inside it. */
 function endsOf(image: HTMLImageElement, picture: HTMLCanvasElement): void {
-  const ends = cutSides(picture);
+  const ends = picture.dataset.ends?.split(' ').filter(Boolean) ?? cutSides(picture);
   image.dataset.ends = ends.join(' ');
   if (image.ownerDocument.defaultView?.getComputedStyle(image).objectPosition !== '50% 50%') return;
   const lean = (low: string, high: string): string =>
     ends.includes(low) === ends.includes(high) ? '50%' : ends.includes(low) ? '0%' : '100%';
   image.style.objectPosition = `${lean('left', 'right')} ${lean('top', 'bottom')}`;
+}
+
+/** A part of a picture, and with `data-cut` the object in it without its ground. */
+function takeOut(
+  image: HTMLImageElement,
+  part: Box
+): { canvas: HTMLCanvasElement; cut: HTMLCanvasElement | null } {
+  const fine = Math.min(1, 1600 / Math.max(part.width, part.height));
+  const { canvas, context } = canvasOf(part.width * fine, part.height * fine);
+  context.drawImage(image, part.x, part.y, part.width, part.height, 0, 0, canvas.width, canvas.height);
+  return { canvas, cut: 'cut' in image.dataset ? cutOut(canvas) : canvas };
+}
+
+/** The part with some more room at the sides where a thing was cut off, or null when the sheet ends there. */
+function widen(
+  { x, y, width, height }: Box,
+  ends: string,
+  sheet: { left: number; top: number; right: number; bottom: number }
+): Box | null {
+  const [across, down] = [width * 0.05, height * 0.05];
+  const left = ends.includes('left') ? Math.max(sheet.left, x - across) : x;
+  const top = ends.includes('top') ? Math.max(sheet.top, y - down) : y;
+  const right = ends.includes('right') ? Math.min(sheet.right, x + width + across) : x + width;
+  const bottom = ends.includes('bottom') ? Math.min(sheet.bottom, y + height + down) : y + height;
+  const more = right - left - width + (bottom - top - height);
+  return more > 1 ? { x: left, y: top, width: right - left, height: bottom - top } : null;
 }
 
 /** The scissors: `data-crop` takes a part of a picture, `data-cut` an object out of its plain ground. */
@@ -221,11 +248,15 @@ async function cutPictures(page: Document, flaws: Set<string>): Promise<void> {
     };
     const exact = alone ? snap(image, { width: w, height: h }, mark) : null;
     if (exact) image.dataset.alone = '';
-    const part = exact ?? mark;
-    const fine = Math.min(1, 1600 / Math.max(part.width, part.height));
-    const { canvas, context } = canvasOf(part.width * fine, part.height * fine);
-    context.drawImage(image, part.x, part.y, part.width, part.height, 0, 0, canvas.width, canvas.height);
-    const cut = 'cut' in image.dataset ? cutOut(canvas) : canvas;
+    let part = exact ?? mark;
+    let { canvas, cut } = takeOut(image, part);
+    // The outline was found on a small copy. Whoever wants the whole thing gets the tips of its wings as well.
+    for (let tries = 0; exact && cut?.dataset.ends && tries < 3; tries++) {
+      const wider = widen(part, cut.dataset.ends, { left: rim, top: rim, right: w - rim, bottom: h - rim });
+      if (!wider) break;
+      part = wider;
+      ({ canvas, cut } = takeOut(image, part));
+    }
     if (!cut) {
       flaws.add(
         `${image.dataset.ref} has no plain ground around one object, so data-cut does nothing. Use it as a rectangle, or another picture.`
@@ -289,7 +320,7 @@ async function printPictures(page: Document, flaws: Set<string>): Promise<void> 
       paper: image.getAttribute('data-paper') ?? undefined,
       dot: (Number(image.getAttribute('data-dot')) || 7) * fine
     });
-    if (how === 'ink' || how === 'photocopy') endsOf(image, printed);
+    if ((how === 'ink' || how === 'photocopy') && !('cut' in image.dataset)) endsOf(image, printed);
     if (how === 'ink') image.dataset.solid = String(coverage(printed));
     image.src = printed.toDataURL('image/webp', 0.9);
     await image.decode().catch(() => undefined);
@@ -429,18 +460,78 @@ function brokenOff(page: Document, { width, height }: Size, strips: Strip[] = []
   });
 }
 
-/**
- * What a layouter does with a strip when nothing better is at hand: it fills the panel it lies in. Null when no strip can
- * be helped that way, because its ground is the whole picture or something else lies there too.
- */
-function letOut(answer: string, page: Document, size: Size): string | null {
-  const strips: Strip[] = [];
-  brokenOff(page, size, strips);
-  const again = strips.length ? readDraft(answer) : null;
-  if (!again) return null;
-  const view = page.defaultView as Window & typeof globalThis;
+/** The same page once more, to be changed. Its elements stand in the same order as those of the page on the easel. */
+function again(
+  answer: string,
+  page: Document
+): { twin: (element: Element) => HTMLElement | undefined; written: () => string } | null {
+  const draft = readDraft(answer);
+  if (!draft) return null;
   const here = [...page.body.querySelectorAll('*')];
-  const there = [...again.body.querySelectorAll<HTMLElement>('*')];
+  const there = [...draft.body.querySelectorAll<HTMLElement>('*')];
+  return {
+    twin: (element) => there[here.indexOf(element)],
+    written: () => `<title>${xml(draft.title)}</title><style>${draft.css}</style>${draft.body.outerHTML}`
+  };
+}
+
+const pin = (picture: HTMLElement, style: string): void =>
+  picture.setAttribute(
+    'style',
+    `${picture.getAttribute('style') ?? ''};position:absolute!important;max-width:none!important;max-height:none!important;margin:0!important;transform:none!important;${style}`
+  );
+
+/** The part of a thing that was taken shows a straight cut: take the whole thing instead. */
+function takeWhole(answer: string, page: Document, strips: Strip[]): string | null {
+  const copy = again(answer, page);
+  const parts = strips.filter(({ image }) => 'cut' in image.dataset && image.dataset.crop);
+  if (!copy || !parts.length) return null;
+  for (const { image } of parts) {
+    const picture = copy.twin(image);
+    picture?.removeAttribute('data-crop');
+    // Its box was made for the part. The thing keeps its own shape in it.
+    picture?.setAttribute('style', `${picture.getAttribute('style') ?? ''};object-fit:contain!important`);
+  }
+  return copy.written();
+}
+
+/** Things that are cut off belong to the edge: the picture moves until the cut lies on the rim of its panel. */
+function moveToRim(answer: string, page: Document, strips: Strip[]): string | null {
+  const copy = again(answer, page);
+  if (!copy) return null;
+  const view = page.defaultView as Window & typeof globalThis;
+  let moved = false;
+  for (const { image, ground } of strips) {
+    const [picture, panel] = [copy.twin(image), ground === page.body ? null : copy.twin(ground)];
+    const ends = image.dataset.ends?.split(' ').filter(Boolean) ?? [];
+    if (!picture || (ground !== page.body && !panel) || !(ground instanceof view.HTMLElement)) continue;
+    // Cut on opposite sides there is no rim for both.
+    if (ends.length > 2 || (ends.includes('left') && ends.includes('right'))) continue;
+    if (ends.includes('top') && ends.includes('bottom')) continue;
+    const [box, frame] = [image.getBoundingClientRect(), ground.getBoundingClientRect()];
+    const at = (low: string, high: string, now: number): string =>
+      ends.includes(high)
+        ? `${low}:auto!important;${high}:0!important`
+        : `${low}:${ends.includes(low) ? 0 : Math.round(now)}px!important;${high}:auto!important`;
+    pin(
+      picture,
+      `width:${Math.round(box.width)}px!important;height:${Math.round(box.height)}px!important;${at('left', 'right', box.left - frame.left)};${at('top', 'bottom', box.top - frame.top)}`
+    );
+    if (panel) {
+      panel.style.overflow = 'hidden';
+      if (view.getComputedStyle(ground).position === 'static') panel.style.position = 'relative';
+      if (picture.parentElement !== panel) panel.append(picture);
+    }
+    moved = true;
+  }
+  return moved ? copy.written() : null;
+}
+
+/** The picture fills the panel it lies in. Not possible when that is the whole format or something else lies there too. */
+function fillPanel(answer: string, page: Document, strips: Strip[], size: Size): string | null {
+  const copy = again(answer, page);
+  if (!copy) return null;
+  const view = page.defaultView as Window & typeof globalThis;
   const others = [
     ...linesOf(page).map(({ box }) => box),
     ...[...page.images]
@@ -449,17 +540,16 @@ function letOut(answer: string, page: Document, size: Size): string | null {
   ];
   const done = new Set<Element>();
   for (const { image, ground } of strips) {
-    const [picture, panel] = [there[here.indexOf(image)], there[here.indexOf(ground)]];
+    const [picture, panel] = [copy.twin(image), copy.twin(ground)];
     const box = ground.getBoundingClientRect();
     if (!picture || !panel || !(ground instanceof view.HTMLElement) || /^(?:IMG|TABLE)$/.test(ground.tagName))
       continue;
     if (done.has(ground) || box.width * box.height > size.width * size.height * 0.8) continue;
     if (box.width < 60 || box.height < 60 || others.some((other) => share(overlap(other, box), box) > 0.004))
       continue;
-    done.add(ground);
-
     const [w, h] = numbers(image.getAttribute('data-seen'));
     if (!w || !h) continue;
+    done.add(ground);
     const [x = 0, y = 0, wide = w, high = h] = numbers(image.dataset.crop ?? '');
     // The largest part of the sheet that has the shape of the panel, around what was meant.
     const rim = Math.min(w, h) * 0.015;
@@ -472,17 +562,27 @@ function letOut(answer: string, page: Document, size: Size): string | null {
       [within(x + wide / 2, partW, w), within(y + high / 2, partH, h), partW, partH].map(Math.round).join(' ')
     );
     for (const name of ['data-cut', 'width', 'height']) picture.removeAttribute(name);
-    picture.setAttribute(
-      'style',
-      `${picture.getAttribute('style') ?? ''};position:absolute!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;margin:0!important;transform:none!important;object-fit:cover!important`
+    pin(
+      picture,
+      'left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100%!important;height:100%!important;object-fit:cover!important'
     );
     panel.style.overflow = 'hidden';
     if (view.getComputedStyle(ground).position === 'static') panel.style.position = 'relative';
     panel.prepend(picture);
   }
-  return done.size
-    ? `<title>${xml(again.title)}</title><style>${again.css}</style>${again.body.outerHTML}`
-    : null;
+  return done.size ? copy.written() : null;
+}
+
+/** What a layouter does, one after the other, with pictures that end in the middle of nowhere. */
+function mend(answer: string, page: Document, size: Size): string[] {
+  const strips: Strip[] = [];
+  brokenOff(page, size, strips);
+  if (!strips.length) return [];
+  return [
+    takeWhole(answer, page, strips),
+    moveToRim(answer, page, strips),
+    fillPanel(answer, page, strips, size)
+  ].filter((page) => page !== null);
 }
 
 /** Cut-out and printed things have holes, so it takes their pixels to see whether they touch the letters. */
@@ -708,7 +808,7 @@ export async function setUp(answer: string, material: Material[], size: Size): P
       const flat = !lines.length && new Set(signature(ground).match(/\d+,\d+,\d+,\d+/g)).size < 3;
       return [...(flat ? ['The picture is empty.'] : []), ...wrong, ...flaws, ...dull].slice(0, 9);
     },
-    mended: () => letOut(answer, page, size),
+    mended: () => mend(answer, page, size),
     paint: (side) => paintPage(page, size, side),
     close: () => frame.remove()
   };

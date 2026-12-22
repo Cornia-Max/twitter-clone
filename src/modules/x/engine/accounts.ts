@@ -3,6 +3,7 @@ import { hash, rng } from '@/kernel/rng';
 import { mirror } from '@/mirror';
 import { accountsOf, updateAccount } from '@/world/accounts';
 import { actors, getActor, rememberActor } from '@/world/actors';
+import { actorOfDomain, ownHost } from '@/world/desks';
 import { getPlayer } from '@/world/player';
 import { listed } from './catalogue';
 import { followersAt } from './metrics';
@@ -173,6 +174,19 @@ export function localAccount(idOrHandle: string): StoredAccount | undefined {
 const ORG_BIO =
   /\b(official|we('re| are)|our|news|support|follow us|the home of|customer|company|foundation|agency|organi[sz]ation|university|institute|magazine|store|app)\b/i;
 
+/** Words of companies and offices, ... */
+const OFFICE =
+  /\b(ltd|inc|llc|plc|gmbh|limited|corporation|company|bank|utility|customer (?:service|care|support)|our (?:customers|clients|passengers|members|products|services)|official (?:account|page|handle|twitter|x)|(?:ministry|department|office|government|city|port) of|university|hospital|airport|municipal\w*|council|police)\b/i;
+/** ... which speak as a group ... */
+const AS_A_GROUP =
+  /\b(we|we['’]re|our|(?:dm|call|contact|email|message|visit|follow|reach|tag|ask|find) us|customer (?:service|care|support))\b/i;
+/** ... while a person says who they are. In doubt somebody is a person. */
+const ONE_PERSON =
+  /\b(i|i['’]m|my|me|myself|he\/him|she\/her|they\/them|dad|father|mom|mum|mother|husband|wife|ceo|c[oft]o|(?:co-?)?founder|owner|director|president|chair\w*|vp|manager|engineer|developer|designer|artist|author|writer|journalist|reporter|editor|photographer|actor|actress|singer|musician|student|phd|prof|professor|teacher|lecturer|dr|doctor|nurse|lawyer|attorney|researcher|scientist|consultant|freelance\w*|work(?:s|ing)? (?:at|for|with)|employee|formerly|ex-\w+|views|opinions?|retired|lover|fan|enthusiast)\b/i;
+
+const speaksForAnOffice = ({ name, bio }: MirrorXProfile): boolean =>
+  OFFICE.test(`${name}\n${bio}`) && AS_A_GROUP.test(bio) && !ONE_PERSON.test(`${name}\n${bio}`);
+
 export function kindOfProfile(profile: MirrorXProfile): {
   kind: 'org' | 'public_figure';
   simulatable: boolean;
@@ -181,7 +195,10 @@ export function kindOfProfile(profile: MirrorXProfile): {
   if (known) return { kind: known.kind, simulatable: true };
   const badge = profile.verified === 'gold' || profile.verified === 'grey';
   if (badge) return { kind: 'org', simulatable: !profile.protected };
-  if (profile.followers < PUBLIC_FIGURE_FOLLOWERS) return { kind: 'public_figure', simulatable: false };
+  if (profile.followers < PUBLIC_FIGURE_FOLLOWERS)
+    return speaksForAnOffice(profile)
+      ? { kind: 'org', simulatable: !profile.protected }
+      : { kind: 'public_figure', simulatable: false };
   return { kind: ORG_BIO.test(profile.bio) ? 'org' : 'public_figure', simulatable: !profile.protected };
 }
 
@@ -207,6 +224,13 @@ const findRealActor = (handle: string): Actor | undefined =>
     (actor) => actor.real && actor.handles.x?.toLowerCase() === cleanHandle(handle)
   );
 
+/** The company that already writes to the player, sends the bills or runs the website: its account on X is not a second one. */
+function knownByWebsite({ website }: MirrorXProfile, kind: Actor['kind']): Actor | undefined {
+  const host = website && kind === 'org' ? ownHost(website) : undefined;
+  const known = host ? actorOfDomain(host) : undefined;
+  return known?.real && !known.handles.x ? known : undefined;
+}
+
 /** Takes over a real profile exactly as it is, and makes organisations and public figures able to act. */
 export function saveProfile(profile: MirrorXProfile): StoredAccount {
   const { kind, simulatable } = kindOfProfile(profile);
@@ -215,11 +239,11 @@ export function saveProfile(profile: MirrorXProfile): StoredAccount {
     listed(profile.handle)?.topic ??
     topicOf(`${profile.bio} ${profile.latest.map(({ text }) => text).join(' ')}`);
   makeWay(profile.handle);
-  const known = findRealActor(profile.handle);
+  const known = findRealActor(profile.handle) ?? knownByWebsite(profile, kind);
   const actor = rememberActor({
     id: known?.id ?? id,
     kind: known?.kind ?? kind,
-    name: profile.name,
+    name: known && !known.handles.x ? known.name : profile.name,
     real: true,
     simulatable: known ? known.simulatable && simulatable : simulatable,
     handles: { x: profile.handle },

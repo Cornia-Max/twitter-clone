@@ -1,0 +1,328 @@
+import { useMemo } from 'react';
+import cn from 'clsx';
+import { MINUTE, useNow } from '@/kernel/clock';
+import { compact } from '../count';
+import { isMine } from '../../engine/repos';
+import { findRepo, github, threads } from '../../engine/state';
+import { useMe } from '../../engine/account';
+import { loadRepo, viewOwn } from '../../data/source';
+import { A, usePage } from '../context';
+import { Header } from '../header';
+import { Icon } from '../icon';
+import { Blank, Button, Counter, Loading, Offline } from '../kit';
+import { NotFound } from '../not-found';
+import { useAsync } from '../use';
+import { ActionsPage } from './actions';
+import { BranchesPage, TagsPage } from './branches';
+import { CodePage } from './code';
+import { CommitPage } from './commit';
+import { CommitsPage } from './commits';
+import { ComparePage } from './compare';
+import { RepoProvider } from './context';
+import { DeletePage, EditPage, UploadPage } from './edit';
+import { FilePage } from './file';
+import { InsightsPage } from './insights';
+import { LabelsPage } from './labels';
+import { NewIssuePage } from './new-issue';
+import { ForksPage, StargazersPage } from './people';
+import { ReleaseEditPage, ReleasesPage } from './releases';
+import { SettingsPage } from './settings';
+import { ThreadPage } from './thread';
+import { ThreadsPage } from './threads';
+import type { RepoView } from '../../data/source';
+import type { IconName } from '../icon';
+import type { RepoPage } from './context';
+
+const ACTIVE: Record<string, string> = {
+  issues: 'issues',
+  labels: 'issues',
+  pulls: 'pulls',
+  pull: 'pulls',
+  compare: 'pulls',
+  actions: 'actions',
+  graphs: 'insights',
+  settings: 'settings'
+};
+
+function Tabs({ page, view }: { page: RepoPage; view: string }): React.JSX.Element {
+  const { repo, base, mine } = page;
+  const tabs: { id: string; icon: IconName; label: string; to: string; count?: number }[] = [
+    { id: 'code', icon: 'code', label: 'Code', to: base }
+  ];
+  if (repo.hasIssues)
+    tabs.push({
+      id: 'issues',
+      icon: 'issue-opened',
+      label: 'Issues',
+      to: `${base}/issues`,
+      count: repo.openIssues
+    });
+  tabs.push({
+    id: 'pulls',
+    icon: 'git-pull-request',
+    label: 'Pull requests',
+    to: `${base}/pulls`,
+    count: repo.openPulls
+  });
+  if (repo.own) tabs.push({ id: 'actions', icon: 'play', label: 'Actions', to: `${base}/actions` });
+  if (mine)
+    tabs.push(
+      { id: 'insights', icon: 'graph', label: 'Insights', to: `${base}/graphs/traffic` },
+      { id: 'settings', icon: 'gear', label: 'Settings', to: `${base}/settings` }
+    );
+  const active = ACTIVE[view] ?? 'code';
+  return (
+    <nav
+      aria-label='Repository'
+      className='no-scrollbar flex h-12 shrink-0 gap-2 overflow-x-auto border-b border-(--c-line) bg-(--c-header) px-4'
+    >
+      {tabs.map(({ id, icon, label, to, count }) => (
+        <A
+          key={id}
+          to={to}
+          aria-current={id === active ? 'page' : undefined}
+          className={cn(
+            'relative flex h-12 shrink-0 items-center text-sm',
+            id === active &&
+              'font-semibold after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-(--c-tab)'
+          )}
+        >
+          <span className='flex h-8 items-center gap-2 rounded-md px-2 hover:bg-(--c-hover)'>
+            <Icon name={icon} className='text-(--c-fg2)' /> {label}
+            {!!count && <Counter>{count >= 5000 ? '5k+' : compact(count)}</Counter>}
+          </span>
+        </A>
+      ))}
+    </nav>
+  );
+}
+
+function Removed({ repo }: { repo: RepoView }): React.JSX.Element {
+  const removal = repo.own?.removal;
+  return (
+    <div className='mx-auto w-full max-w-3xl p-6'>
+      <Blank
+        icon='no-entry'
+        title={
+          removal?.reason === 'copyright'
+            ? 'Repository unavailable due to DMCA takedown.'
+            : 'This repository has been disabled.'
+        }
+      >
+        <p>
+          {removal?.reason === 'copyright'
+            ? 'This repository is currently disabled due to a DMCA takedown notice. We have disabled public access to the repository. '
+            : 'Access to this repository has been disabled by GitHub Staff. '}
+          {removal && `The request came from ${removal.by}.`}
+        </p>
+        {removal?.noticeUrl && (
+          <p className='mt-2'>
+            <A to={removal.noticeUrl} className='text-(--c-link) underline'>
+              Read the notice
+            </A>
+          </p>
+        )}
+        <p className='mt-2'>
+          If you are the repository owner, write to{' '}
+          <A to='mailto:copyright@github.com' className='text-(--c-link) underline'>
+            copyright@github.com
+          </A>
+          .
+        </p>
+      </Blank>
+    </div>
+  );
+}
+
+const decode = (part: string): string => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
+
+function View({
+  view,
+  rest,
+  query
+}: {
+  view: string;
+  rest: string[];
+  query: URLSearchParams;
+}): React.JSX.Element {
+  switch (view) {
+    case '':
+    case 'tree':
+      return <CodePage rest={rest} />;
+    case 'blob':
+    case 'blame':
+      return <FilePage rest={rest} blame={view === 'blame'} />;
+    case 'edit':
+      return <EditPage rest={rest} />;
+    case 'new':
+      return (
+        <EditPage
+          rest={rest}
+          fresh
+          suggested={query.get('filename') ?? ''}
+          value={query.get('value') ?? undefined}
+        />
+      );
+    case 'upload':
+      return <UploadPage rest={rest} />;
+    case 'delete':
+      return <DeletePage rest={rest} />;
+    case 'commits':
+      return <CommitsPage rest={rest} page={Number(query.get('page') ?? 1)} />;
+    case 'commit':
+      return <CommitPage sha={rest[0] ?? ''} />;
+    case 'branches':
+      return <BranchesPage />;
+    case 'tags':
+      return <TagsPage />;
+    case 'releases':
+      return rest[0] === 'new' || rest[0] === 'edit' ? (
+        <ReleaseEditPage tag={rest.slice(1).join('/')} suggested={query.get('tag') ?? ''} />
+      ) : (
+        <ReleasesPage tag={rest[0] === 'tag' ? rest.slice(1).join('/') : undefined} />
+      );
+    case 'compare':
+      return <ComparePage range={rest.join('/')} />;
+    case 'issues':
+      return rest[0] === 'new' ? (
+        <NewIssuePage query={query} />
+      ) : rest[0] ? (
+        <ThreadPage num={Number(rest[0])} tab='conversation' />
+      ) : (
+        <ThreadsPage kind='issue' query={query.get('q')} />
+      );
+    case 'pulls':
+      return <ThreadsPage kind='pull' query={query.get('q')} />;
+    case 'pull':
+      return (
+        <ThreadPage
+          num={Number(rest[0])}
+          tab={rest[1] === 'files' || rest[1] === 'commits' ? rest[1] : 'conversation'}
+        />
+      );
+    case 'labels':
+      return <LabelsPage />;
+    case 'actions':
+      return <ActionsPage rest={rest} />;
+    case 'graphs':
+      return <InsightsPage />;
+    case 'stargazers':
+      return <StargazersPage />;
+    case 'forks':
+    case 'network':
+      return <ForksPage />;
+    case 'settings':
+      return <SettingsPage section={rest[0] ?? 'general'} />;
+    default:
+      return <NotFound />;
+  }
+}
+
+export function RepoScreen({
+  owner,
+  name,
+  view,
+  rest,
+  query
+}: {
+  owner: string;
+  name: string;
+  view: string;
+  rest: string[];
+  query: URLSearchParams;
+}): React.JSX.Element {
+  const fullName = `${owner}/${name.replace(/\.git$/, '')}`;
+  const account = useMe();
+  const { navigate } = usePage();
+  // Own repositories are read straight from the state, so every change shows at once.
+  const state = github.use((s) => ({ repos: s.repos, stars: s.stars, watching: s.watching }));
+  const { byId } = threads.use((s) => ({ byId: s.byId }));
+  const now = useNow(MINUTE);
+  const loaded = useAsync(
+    () => loadRepo(fullName),
+    [state.repos[fullName.toLowerCase()]?.key, state.stars, account?.id],
+    fullName
+  );
+  const own = findRepo(fullName);
+  const value = loaded.data?.state === 'ok' ? loaded.data.data : null;
+  const repo = useMemo(
+    () => (own && value ? viewOwn(own) : value),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- counts depend on the clock, stars and threads
+    [own, value, now, byId, state]
+  );
+  const parts = rest.map(decode);
+
+  if (!repo) {
+    if (loaded.loading)
+      return (
+        <>
+          <Header crumb={fullName} />
+          <Loading />
+        </>
+      );
+    return (
+      <>
+        <Header />
+        {loaded.data?.state === 'offline' ? (
+          <div className='mx-auto w-full max-w-3xl p-6'>
+            <Offline retry={loaded.reload} what={fullName} />
+          </div>
+        ) : (
+          <NotFound />
+        )}
+      </>
+    );
+  }
+  const mine = isMine(own, account);
+  const page: RepoPage = {
+    repo,
+    base: `/${repo.fullName}`,
+    mine,
+    writable: mine && !repo.archived && !own?.removal,
+    version: own ? `${own.pushedAt}:${Object.values(own.pushes).join()}:${own.defaultBranch}` : '',
+    reload: loaded.reload
+  };
+  const crumb = (
+    <>
+      <A to={`/${repo.owner}`} className='rounded px-1 font-normal hover:bg-(--c-hover)'>
+        {repo.owner}
+      </A>
+      <span className='px-0.5 font-normal text-(--c-fg2)'>/</span>
+      <A to={`/${repo.fullName}`} className='rounded px-1 hover:bg-(--c-hover)'>
+        {repo.name}
+      </A>
+    </>
+  );
+  return (
+    <RepoProvider value={page}>
+      <Header crumb={crumb} plain />
+      {!account && (
+        <p className='shrink-0 truncate bg-(--c-header) px-5 pt-5 pb-1 text-sm font-semibold'>{crumb}</p>
+      )}
+      <Tabs page={page} view={view} />
+      {own?.removal ? (
+        <Removed repo={repo} />
+      ) : (
+        <>
+          {repo.archived && (
+            <div className='border-b border-(--c-line) bg-(--c-attention-bg) px-4 py-3 text-center text-sm'>
+              This repository was archived by the owner. It is now read-only.
+              {mine && (
+                <Button size='sm' className='ml-3' onClick={() => navigate(`${page.base}/settings`)}>
+                  Settings
+                </Button>
+              )}
+            </div>
+          )}
+          <View view={view} rest={parts} query={query} />
+        </>
+      )}
+    </RepoProvider>
+  );
+}

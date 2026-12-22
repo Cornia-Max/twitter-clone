@@ -294,13 +294,15 @@ ${logos.length ? `<logos>${logos.map((key) => `logo:${key}`).join(', ')}</logos>
       }
     }
     if (!easel) return null;
-    const mended = easel.mended();
-    const better = mended && (await setUp(mended, material, size));
-    if (mended && better) {
-      if ((await better.flaws()).length < worst) {
+    for (const mended of worst ? easel.mended() : []) {
+      const better = await setUp(mended, material, size);
+      const left = better ? (await better.flaws()).length : Infinity;
+      if (better && left < worst) {
         easel.close();
-        [easel, page] = [better, mended];
-      } else better.close();
+        [easel, page, worst] = [better, mended, left];
+        break;
+      }
+      better?.close();
     }
     const picture = await blobOf(await easel.paint(Math.min(2000, Math.max(width, height) * 1.5)));
     if (!picture) return null;
