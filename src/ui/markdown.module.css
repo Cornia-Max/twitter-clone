@@ -1,0 +1,203 @@
+/* In the components layer, so any utility a caller adds ('[&_h1]:text-3xl', 'text-sm') wins without !important. */
+@layer components {
+  .markdown {
+    --md-border: color-mix(in srgb, currentColor 18%, transparent);
+    --md-soft: color-mix(in srgb, currentColor 8%, transparent);
+    --md-link: #0969da;
+    overflow-wrap: break-word;
+    line-height: 1.6;
+  }
+  :global(.dark) .markdown {
+    --md-link: #4493f8;
+  }
+  .markdown :where(p, ul, ol, dl, blockquote, table, pre, details, figure, hr, .scroll, .alert) {
+    margin: 0 0 1em;
+  }
+  .markdown > :first-child {
+    margin-top: 0;
+  }
+  .markdown > :last-child {
+    margin-bottom: 0;
+  }
+  .markdown :where(h1, h2, h3, h4, h5, h6) {
+    margin: 1.5em 0 0.7em;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .markdown :where(h1) {
+    font-size: 1.875em;
+  }
+  .markdown :where(h2) {
+    font-size: 1.5em;
+  }
+  .markdown :where(h3) {
+    font-size: 1.25em;
+  }
+  .markdown :where(h5) {
+    font-size: 0.925em;
+  }
+  .markdown :where(h6) {
+    font-size: 0.875em;
+    opacity: 0.7;
+  }
+  .markdown :where(a) {
+    color: var(--md-link);
+    text-underline-offset: 0.15em;
+  }
+  .markdown :where(a:hover) {
+    text-decoration: underline;
+  }
+  .markdown :where(ul) {
+    list-style: disc;
+    padding-left: 1.75em;
+  }
+  .markdown :where(ol) {
+    list-style: decimal;
+    padding-left: 1.75em;
+  }
+  .markdown :where(ul ul, ol ul) {
+    list-style: circle;
+  }
+  .markdown :where(li > ul, li > ol) {
+    margin: 0.25em 0 0;
+  }
+  .markdown :where(li + li) {
+    margin-top: 0.25em;
+  }
+  .markdown :where(li > p) {
+    margin: 0.75em 0;
+  }
+  .markdown :where(li:has(> input[type='checkbox']), li:has(> p:first-child > input[type='checkbox'])) {
+    list-style: none;
+    margin-left: -1.4em;
+  }
+  .markdown :where(input[type='checkbox']) {
+    margin: 0 0.35em 0 0;
+    vertical-align: -0.1em;
+    accent-color: var(--md-link);
+  }
+  .markdown :where(blockquote) {
+    border-left: 0.25em solid var(--md-border);
+    padding: 0 1em;
+    color: color-mix(in srgb, currentColor 72%, transparent);
+  }
+  .markdown :where(blockquote, .alert, details, td, li, dd) > :where(:last-child) {
+    margin-bottom: 0;
+  }
+  .markdown :where(hr) {
+    height: 1px;
+    border: 0;
+    margin: 1.75em 0;
+    background: var(--md-border);
+  }
+  .markdown :where(code, kbd, samp) {
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+  }
+  .markdown :where(pre code) {
+    font-size: inherit;
+  }
+  .markdown :where(code):not(:where(pre code)) {
+    background: var(--md-soft);
+    border-radius: 0.35em;
+    padding: 0.17em 0.38em;
+    white-space: break-spaces;
+  }
+  .markdown :where(kbd) {
+    border: 1px solid var(--md-border);
+    border-bottom-width: 2px;
+    border-radius: 0.35em;
+    padding: 0.1em 0.4em;
+  }
+  .markdown :where(pre) {
+    border-radius: 0.5em;
+  }
+  .markdown :where(.scroll) {
+    overflow-x: auto;
+    scrollbar-width: thin;
+    max-width: 100%;
+  }
+  .markdown :where(table) {
+    border-collapse: collapse;
+    margin: 0;
+    font-size: 0.95em;
+  }
+  .markdown :where(p[align='center'] table, div[align='center'] table, table[align='center']) {
+    margin-inline: auto;
+  }
+  .markdown :where(th, td) {
+    border: 1px solid var(--md-border);
+    padding: 0.4em 0.8em;
+    text-align: start;
+  }
+  .markdown :where(th) {
+    font-weight: 600;
+    background: var(--md-soft);
+  }
+  .markdown :where([align='center']) {
+    text-align: center;
+  }
+  .markdown :where([align='right']) {
+    text-align: right;
+  }
+  .markdown :where([align='center'] ul, [align='center'] ol) {
+    list-style-position: inside;
+    padding: 0;
+  }
+  .markdown :where(img, video, svg) {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: middle;
+  }
+  .markdown :where(img[align='left']) {
+    float: left;
+    margin-right: 1em;
+  }
+  .markdown :where(img[align='right']) {
+    float: right;
+    margin-left: 1em;
+  }
+  .markdown :where(summary) {
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .markdown :where(details[open] > summary) {
+    margin-bottom: 0.6em;
+  }
+  .markdown :where(dt) {
+    font-weight: 600;
+  }
+  .markdown :where(dd) {
+    margin: 0 0 0.75em 1.5em;
+  }
+  .markdown :where(mark) {
+    background: #fff8c5;
+    color: #1f2328;
+  }
+  .markdown :where(sup, sub) {
+    font-size: 0.75em;
+  }
+  .markdown :where(.math) {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    white-space: pre-wrap;
+  }
+  .markdown :where(.alert) {
+    border-left: 0.25em solid var(--alert);
+    padding: 0.1em 1em;
+  }
+  .markdown :where(.alertTitle) {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    margin: 0.35em 0;
+    color: var(--alert);
+    font-weight: 600;
+  }
+  .markdown :where(.footnotes) {
+    margin-top: 2em;
+    border-top: 1px solid var(--md-border);
+    padding-top: 1em;
+    font-size: 0.875em;
+  }
+}

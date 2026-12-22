@@ -36,6 +36,16 @@ export const BRANDS = {
   news: b('Google News', 'news.google.com', '#174EA6', { icon: 'googlenews' }),
   messages: b('Messages', 'messages.google.com', '#1A73E8', { icon: 'googlemessages' }),
   wallet: b('Google Wallet', 'pay.google.com', '#4285F4', { icon: 'googlepay' }),
+  phone: b('Phone', 'phone', '#1A73E8'),
+  contacts: b('Contacts', 'contacts.google.com', '#1A73E8'),
+  clock: b('Clock', 'clock', '#4285F4'),
+  calculator: b('Calculator', 'calculator', '#4285F4'),
+  notes: b('Keep Notes', 'keep.google.com', '#FBBC04'),
+  drive: b('Drive', 'drive.google.com', '#1967D2'),
+  files: b('Files', 'files', '#4285F4'),
+  camera: b('Camera', 'camera', '#5F6368'),
+  weather: b('Weather', 'weather', '#FBBC04', { tile: '#4A90E2' }),
+  settings: b('Settings', 'settings', '#5F6368', { tile: '#E8EAED' }),
   discord: b('Discord', 'discord.com', '#5865F2', { icon: 'discord', tile: '#5865F2', glyph: '#ffffff' }),
   huggingface: b('Hugging Face', 'huggingface.co', '#FFD21E', {
     icon: 'huggingface',
@@ -48,6 +58,7 @@ export const BRANDS = {
   runpod: b('RunPod', 'runpod.io', '#673AB7', { tile: '#0b0b12' }),
   lambda: b('Lambda', 'lambda.ai', '#4027FF', { tile: '#ffffff' }),
   vast: b('Vast.ai', 'vast.ai', '#0B5FFF', { tile: '#ffffff' }),
+  spheron: b('Spheron', 'spheron.network', '#1A6CFF', { tile: '#0A0F1F' }),
   coreweave: b('CoreWeave', 'coreweave.com', '#2741E7', { tile: '#ffffff' }),
   nvidia: b('NVIDIA', 'nvidia.com', '#76B900', { icon: 'nvidia', tile: '#000000' }),
   wandb: b('Weights & Biases', 'wandb.ai', '#FFBE00', {
@@ -87,9 +98,7 @@ export const BRANDS = {
   techcrunch: b('TechCrunch', 'techcrunch.com', '#029E74', { icon: 'techcrunch' }),
   crunchbase: b('Crunchbase', 'crunchbase.com', '#0288D1', { icon: 'crunchbase' }),
   hackernews: b('Hacker News', 'news.ycombinator.com', '#F0652F', {
-    icon: 'ycombinator',
-    tile: '#F0652F',
-    glyph: '#ffffff'
+    icon: 'ycombinator'
   }),
   producthunt: b('Product Hunt', 'producthunt.com', '#DA552F', { icon: 'producthunt' }),
   youtube: b('YouTube', 'youtube.com', '#FF0000', { icon: 'youtube' }),
