@@ -1,0 +1,397 @@
+import { z } from 'zod';
+import { brain, BrainError } from '@/brain';
+import { bus } from '@/kernel/bus';
+import { clock, MINUTE, SECOND } from '@/kernel/clock';
+import { newId } from '@/kernel/ids';
+import { chaos, clamp } from '@/kernel/rng';
+import { onTask, schedule } from '@/kernel/scheduler';
+import { converse, noteAbout } from '@/world/actors';
+import { worldBrief } from '@/world/brief';
+import { dismissNotifications, notify } from '@/world/comms';
+import { accountById, accountOfActor, actorOfAccount, meet, playerLine } from './accounts';
+import { castLine, personOf } from './population';
+import { postLine, postsBy, storedPost } from './posts';
+import { chanceOfRead } from './dm-rules';
+import { buzz } from './reputation';
+import { dms, isMine, relationsOf, xSettings } from './state';
+import type { TranscriptLine } from '@/contracts/actors';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { XConversation, XMessage } from '@/contracts/social';
+import type { ActResult, OutgoingMessage } from './types';
+
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    'x.dm.answer': { conversationId: Id };
+    'x.dm.seen': { conversationId: Id };
+    'x.dm.typing': { conversationId: Id; byId: Id };
+    'x.dm.deliver': { conversationId: Id; fromId: Id; text: string; reactTo?: Id; emoji?: string };
+  }
+}
+
+export const conversationId = (accountId: Id, otherId: Id): Id => `dm_${accountId}_${otherId}`;
+export const conversationOf = (id: Id): XConversation | undefined => dms.get().conversations[id];
+export const messagesOf = (id: Id): XMessage[] => dms.get().messages.filter((m) => m.conversationId === id);
+
+const others = (conversation: XConversation): Id[] =>
+  conversation.memberIds.filter((id) => id !== conversation.accountId);
+
+/** Whether X offers the envelope button on a profile, and why not when somebody deep-links into a chat. */
+export function canMessage(accountId: Id, toId: Id): ActResult {
+  const to = accountById(toId);
+  const from = accountById(accountId);
+  const own = relationsOf(accountId);
+  if (!to || !from) return { ok: false, message: 'This account doesn’t exist.' };
+  if (own.blocked[toId])
+    return { ok: false, message: `You blocked @${to.handle}. Unblock them to send a message.` };
+  if (from.suspended) return { ok: false, message: 'Your account is suspended.' };
+  const refused = {
+    ok: false,
+    message: `You can no longer send messages to this person.`
+  } as const;
+  const actor = actorOfAccount(to);
+  if (to.suspended || actor?.relation.blockedPlayer) return refused;
+  if (!to.isPlayer && !actor?.simulatable) return { ok: false, message: `@${to.handle} can’t be messaged.` };
+  // Whoever wrote first, or follows you, can always be answered.
+  if (
+    own.followers[toId] ||
+    dms.get().messages.some((m) => m.fromId === toId && m.conversationId === conversationId(accountId, toId))
+  )
+    return { ok: true };
+  if (to.dms === 'closed') return { ok: false, message: `@${to.handle} can’t be messaged.` };
+  if (to.dms === 'verified' && from.verified === 'none')
+    return {
+      ok: false,
+      message: `Only verified users can send direct message requests to @${to.handle}. Get verified to send them a message.`
+    };
+  return { ok: true };
+}
+
+/** Finds or opens the chat with somebody. */
+export function startConversation(accountId: Id, toId: Id): XConversation {
+  const id = conversationId(accountId, toId);
+  const known = conversationOf(id);
+  if (known) return known;
+  const conversation: XConversation = {
+    id,
+    accountId,
+    memberIds: [accountId, toId],
+    request: false,
+    muted: false,
+    pinned: false,
+    lastReadAt: clock.now()
+  };
+  dms.set((s) => void (s.conversations[id] = conversation));
+  return conversation;
+}
+
+export function startGroup(accountId: Id, memberIds: Id[], name?: string): XConversation {
+  const conversation: XConversation = {
+    id: newId('dmg'),
+    accountId,
+    memberIds: [accountId, ...memberIds.filter((id) => id !== accountId)],
+    name,
+    request: false,
+    muted: false,
+    pinned: false,
+    lastReadAt: clock.now()
+  };
+  dms.set((s) => void (s.conversations[conversation.id] = conversation));
+  return conversation;
+}
+
+function addMessage(input: Omit<XMessage, 'id' | 'reactions'>): XMessage {
+  const message: XMessage = { ...input, id: newId('xm'), reactions: [] };
+  dms.set((s) => {
+    // Late deliveries slot in where they belong.
+    const index = s.messages.findLastIndex(({ at }) => at <= message.at);
+    s.messages.splice(index + 1, 0, message);
+  });
+  return message;
+}
+
+/** `toId` is an account or an existing (group) conversation. Rejects with X's message when they cannot be written to. */
+export async function sendMessage(input: OutgoingMessage): Promise<void> {
+  const { accountId, toId } = input;
+  const existing = conversationOf(toId);
+  if (!existing) {
+    const allowed = canMessage(accountId, toId);
+    if (!allowed.ok) throw new Error(allowed.message);
+  }
+  const conversation = existing ?? startConversation(accountId, toId);
+  const group = conversation.memberIds.length > 2;
+  if (existing && !group) {
+    const allowed = canMessage(conversation.accountId, others(conversation)[0]);
+    if (!allowed.ok) throw new Error(allowed.message);
+  }
+  const text = input.text.trim().slice(0, 10_000);
+  if (!text && !input.media?.length && !input.sharedPostId) return;
+  const now = clock.now();
+  addMessage({
+    conversationId: conversation.id,
+    fromId: conversation.accountId,
+    text,
+    media: input.media,
+    sharedPostId: input.sharedPostId,
+    at: now
+  });
+  dms.set((s) => {
+    s.conversations[conversation.id].request = false;
+    s.conversations[conversation.id].lastReadAt = now;
+  });
+  // Several messages in a row are read, and answered, together.
+  schedule(
+    'x.dm.answer',
+    { conversationId: conversation.id },
+    { in: chaos.float(5, 14) * SECOND, key: `x.dm:${conversation.id}` }
+  );
+}
+
+const lineOf = (message: XMessage, conversation: XConversation): TranscriptLine => {
+  const shared = storedPost(message.sharedPostId);
+  const extras = [
+    ...(message.media ?? []).map(({ kind, alt }) => `[${kind}${alt ? `: ${alt}` : ''}]`),
+    shared && `[shared post: ${postLine(shared, { limit: 240 })}]`
+  ].filter(Boolean);
+  return {
+    from: isMine(message.fromId) ? 'player' : conversation.memberIds.length > 2 ? 'other' : 'actor',
+    name: accountById(message.fromId)?.name,
+    text: [message.text, ...extras].filter(Boolean).join(' '),
+    at: message.at
+  };
+};
+
+async function answer(id: Id, at: Ms): Promise<void | { retryIn: Ms }> {
+  const conversation = conversationOf(id);
+  const history = messagesOf(id);
+  const last = history.at(-1);
+  if (!conversation || !last || !isMine(last.fromId)) return;
+  if (conversation.memberIds.length > 2) return answerInGroup(conversation, history, at);
+
+  const account = accountById(others(conversation)[0]);
+  const actor = account && meet(account);
+  const author = accountById(conversation.accountId);
+  if (!account || !actor?.simulatable || !author) return;
+  const accepted = history.some((m) => m.fromId === account.id);
+  const own = relationsOf(author.id);
+  const chance = chanceOfRead({
+    accepted,
+    follows: !!own.followers[account.id],
+    reach: account.followers,
+    kind: actor.kind,
+    familiarity: actor.relation.familiarity,
+    sentiment: actor.relation.sentiment,
+    playerFollowers: author.followers,
+    playerVerified: author.verified !== 'none',
+    buzz: buzz()
+  });
+  // It stays an unopened request, the way most messages to famous accounts do.
+  if (!chaos.chance(chance)) return;
+
+  const recent = postsBy(author.id).slice(0, 3);
+  let reply: Awaited<ReturnType<typeof converse>>;
+  try {
+    reply = await converse({
+      actorId: actor.id,
+      channel: 'x_dm',
+      transcript: history.map((m) => lineOf(m, conversation)),
+      situation: `${accepted ? 'You two have written before.' : 'This is a message request from someone you have never written with.'} Their X profile: ${playerLine(author)}.${recent.length ? ` Their latest posts: ${recent.map((p) => `"${p.text.replace(/\s+/g, ' ').slice(0, 120)}"`).join(' / ')}` : ''}`
+    });
+  } catch (error) {
+    if (error instanceof BrainError) return { retryIn: 10 * MINUTE };
+    throw error;
+  }
+  const now = Math.max(at, clock.now());
+  const delay = Math.max(8 * SECOND, reply.delayMs);
+  schedule('x.dm.seen', { conversationId: id }, { at: now + delay * chaos.float(0.3, 0.8) });
+  if (reply.reaction)
+    schedule(
+      'x.dm.deliver',
+      { conversationId: id, fromId: account.id, text: '', reactTo: last.id, emoji: reply.reaction },
+      { at: now + delay * 0.85 }
+    );
+  deliver(id, account.id, reply.messages, now + delay);
+}
+
+/** Types, sends, types again: every message takes as long as a thumb needs. */
+function deliver(id: Id, fromId: Id, messages: string[], start: Ms): void {
+  let at = start;
+  for (const text of messages) {
+    const typing = clamp(text.length * 55, 1800, 14_000);
+    if (at > start) at += typing;
+    schedule('x.dm.typing', { conversationId: id, byId: fromId }, { at: at - typing });
+    schedule('x.dm.deliver', { conversationId: id, fromId, text }, { at });
+    at += 1500;
+  }
+}
+
+const GROUP_SYSTEM = `You write what the members of a group chat on X answer to the latest messages. Everyone is themselves. Often one or two people answer, sometimes nobody; they talk to each other too. Short, casual, chat rhythm.
+seconds: 5 to 3600, how long after the last message each one is sent, increasing.`;
+
+async function answerInGroup(
+  conversation: XConversation,
+  history: XMessage[],
+  at: Ms
+): Promise<void | { retryIn: Ms }> {
+  const people = new Map(
+    others(conversation).flatMap((id) => {
+      const account = accountById(id);
+      const actor = account && meet(account);
+      return account && actor?.simulatable ? [[account.handle, { account, actor }] as const] : [];
+    })
+  );
+  if (!people.size) return;
+  const Chat = z.object({
+    messages: z
+      .array(
+        z.object({
+          by: z.enum([...people.keys()] as [string, ...string[]]),
+          text: z.string(),
+          seconds: z.number()
+        })
+      )
+      .describe('0 to 4 messages')
+  });
+  let reply: z.infer<typeof Chat>;
+  try {
+    reply = await brain.json({
+      task: 'x.group',
+      lane: 'react',
+      system: GROUP_SYSTEM,
+      prompt: `${worldBrief({ news: 3 })}\n<members>\n${[...people].map(([handle, { actor }]) => castLine(actor, handle)).join('\n')}\n</members>\n<chat name="${conversation.name ?? ''}">\n${history
+        .slice(-25)
+        .map((m) => lineOf(m, conversation))
+        .map((line) => `${line.from === 'player' ? `${line.name} [THE PLAYER]` : line.name}: ${line.text}`)
+        .join('\n')}\n</chat>`,
+      schema: Chat,
+      maxTokens: 2500
+    });
+  } catch (error) {
+    if (error instanceof BrainError) return { retryIn: 10 * MINUTE };
+    throw error;
+  }
+  const now = Math.max(at, clock.now());
+  schedule('x.dm.seen', { conversationId: conversation.id }, { at: now + 4 * SECOND });
+  let when = now;
+  for (const { by, text, seconds } of reply.messages.slice(0, 5)) {
+    const member = people.get(by);
+    if (!member || !text.trim()) continue;
+    when = Math.max(when + 5 * SECOND, now + clamp(seconds, 5, 3600) * SECOND);
+    deliver(conversation.id, member.account.id, [text], when);
+    noteAbout(member.actor.id, null, 0.3, 1);
+  }
+}
+
+/** Somebody writes to the player first. Lands in requests unless the player follows them. */
+function writeToPlayer(accountId: Id, actorId: Id, text: string, at: Ms): void {
+  const actor = personOf(actorId);
+  const player = accountById(accountId);
+  if (!actor || !player || xSettings.get().dmsFrom === 'nobody') return;
+  const account = accountOfActor(actor);
+  if (xSettings.get().dmsFrom === 'verified' && account.verified === 'none') return;
+  const conversation =
+    conversationOf(conversationId(accountId, account.id)) ?? startConversation(accountId, account.id);
+  if (!messagesOf(conversation.id).length)
+    dms.set((s) => {
+      s.conversations[conversation.id].request = !relationsOf(accountId).following[account.id];
+      s.conversations[conversation.id].lastReadAt = 0;
+    });
+  schedule('x.dm.deliver', { conversationId: conversation.id, fromId: account.id, text }, { at });
+}
+
+export function markRead(id: Id): void {
+  const conversation = conversationOf(id);
+  const last = messagesOf(id).at(-1);
+  if (!conversation || !last || conversation.lastReadAt >= last.at) return;
+  dms.set((s) => void (s.conversations[id].lastReadAt = clock.now()));
+  dismissNotifications((n) => n.group === `x:dm:${id}`);
+}
+
+export const acceptRequest = (id: Id): void =>
+  dms.set((s) => {
+    if (s.conversations[id]) s.conversations[id].request = false;
+  });
+export function deleteConversation(id: Id): void {
+  dms.set((s) => {
+    delete s.conversations[id];
+    s.messages = s.messages.filter((m) => m.conversationId !== id);
+  });
+}
+export const setConversation = (
+  id: Id,
+  patch: Partial<Pick<XConversation, 'muted' | 'pinned' | 'name'>>
+): void =>
+  dms.set((s) => {
+    if (s.conversations[id]) Object.assign(s.conversations[id], patch);
+  });
+export const deleteMessage = (messageId: Id): void =>
+  dms.set((s) => void (s.messages = s.messages.filter((m) => m.id !== messageId)));
+
+/** Tapping the same emoji again takes it back. */
+export function reactToMessage(messageId: Id, emoji: string, byId: Id): void {
+  dms.set((s) => {
+    const message = s.messages.find((m) => m.id === messageId);
+    if (!message) return;
+    const had = message.reactions.some((r) => r.byId === byId && r.emoji === emoji);
+    message.reactions = message.reactions.filter((r) => r.byId !== byId);
+    if (!had) message.reactions.push({ emoji, byId });
+  });
+}
+
+export function unreadIn(conversation: XConversation): number {
+  return dms
+    .get()
+    .messages.filter(
+      (m) =>
+        m.conversationId === conversation.id &&
+        m.fromId !== conversation.accountId &&
+        m.at > conversation.lastReadAt
+    ).length;
+}
+
+function announce(conversation: XConversation, fromId: Id, body: string, at: Ms): void {
+  if (conversation.muted || !xSettings.get().push.messages) return;
+  const from = accountById(fromId);
+  notify({
+    appId: 'x',
+    title: conversation.name ? `${from?.name} in ${conversation.name}` : (from?.name ?? 'X'),
+    body: conversation.request ? 'sent you a message request' : body,
+    path: `/messages/${conversation.id}`,
+    avatarUrl: from?.avatarUrl || undefined,
+    group: `x:dm:${conversation.id}`,
+    at
+  });
+}
+
+export const startDms = (): Unsubscribe[] => [
+  bus.on('x.stranger', ({ accountId, actorId, text, at }) => writeToPlayer(accountId, actorId, text, at)),
+  onTask('x.dm.answer', ({ conversationId: id }, task) => answer(id, task.at)),
+  onTask('x.dm.seen', ({ conversationId: id }, task) =>
+    dms.set((s) => {
+      for (const m of s.messages)
+        if (m.conversationId === id && m.fromId === s.conversations[id]?.accountId && m.at <= task.at)
+          m.seenAt ??= task.at;
+    })
+  ),
+  onTask('x.dm.typing', ({ conversationId: id, byId }) =>
+    dms.set((s) => {
+      if (s.conversations[id]) s.conversations[id].typingId = byId;
+    })
+  ),
+  onTask('x.dm.deliver', ({ conversationId: id, fromId, text, reactTo, emoji }, task) => {
+    const conversation = conversationOf(id);
+    if (!conversation || relationsOf(conversation.accountId).blocked[fromId]) return;
+    if (reactTo && emoji) {
+      reactToMessage(reactTo, emoji, fromId);
+      announce(conversation, fromId, `Reacted ${emoji} to your message`, task.at);
+      return;
+    }
+    dms.set((s) => {
+      delete s.conversations[id].typingId;
+      for (const m of s.messages)
+        if (m.conversationId === id && m.fromId === conversation.accountId && m.at <= task.at)
+          m.seenAt ??= task.at;
+    });
+    addMessage({ conversationId: id, fromId, text, at: task.at });
+    announce(conversation, fromId, text, task.at);
+  })
+];

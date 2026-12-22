@@ -1,0 +1,190 @@
+import { clock, DAY, MINUTE } from '@/kernel/clock';
+import { getActor } from '@/world/actors';
+import { finalMetrics } from './metrics';
+import { rankFeed } from './ranking';
+import { newestReal } from './sync';
+import {
+  accounts,
+  actionsOf,
+  feeds,
+  isOut,
+  life,
+  myId,
+  posts,
+  relationsOf,
+  session,
+  worldSeed,
+  xSettings
+} from './state';
+import type { Id, Ms } from '@/contracts/common';
+import type { Candidate } from './ranking';
+import type { Feed, FeedKind, StoredPost } from './types';
+
+const PAGE = 24;
+const LONGEST = 500;
+const NOBODY = 'guest';
+const owner = (): Id => myId() ?? NOBODY;
+
+export const feedOf = (kind: FeedKind, accountId = owner()): Feed | undefined =>
+  feeds.get().byAccount[accountId]?.[kind];
+
+function writeFeed(kind: FeedKind, change: (feed: Feed) => void): void {
+  feeds.set((s) => {
+    const mine = (s.byAccount[owner()] ??= {});
+    change((mine[kind] ??= { ids: [], pending: [], builtAt: clock.now() }));
+  });
+}
+
+const target = (post: StoredPost): StoredPost =>
+  (post.repostOfId ? posts.get().byId[post.repostOfId] : undefined) ?? post;
+
+/** Everything the player could be shown and has chosen not to avoid. */
+function eligible(kind: FeedKind, now: Ms): StoredPost[] {
+  const { byId } = posts.get();
+  const own = relationsOf(myId());
+  const { hidden, disliked } = actionsOf(myId());
+  const muted = xSettings.get().mutedWords.map((word) => word.toLowerCase());
+  return Object.values(byId).filter((post) => {
+    if (!isOut(post, now) || post.status !== 'live') return false;
+    if (post.repostOfId && !isOut(byId[post.repostOfId], now)) return false;
+    const shown = target(post);
+    for (const author of [post.authorId, shown.authorId])
+      if (own.blocked[author] || own.muted[author]) return false;
+    if (hidden[shown.id] || disliked[shown.id]) return false;
+    if (muted.length && muted.some((word) => shown.text.toLowerCase().includes(word))) return false;
+    if (kind === 'following')
+      return (
+        (!!own.following[post.authorId] || post.authorId === myId()) &&
+        (!post.replyToId || !!own.following[byId[post.replyToId]?.authorId ?? ''])
+      );
+    return !post.replyToId && !accounts.get().byId[post.authorId]?.isPlayer;
+  });
+}
+
+function toCandidate(post: StoredPost): Candidate {
+  const shown = target(post);
+  const { likes, reposts, replies } = finalMetrics(shown);
+  const account = accounts.get().byId[shown.authorId];
+  const taste = life.get().taste[owner()] ?? {};
+  const most = Math.max(3, ...Object.values(taste));
+  const topic = shown.topic ?? account?.topic;
+  return {
+    id: post.id,
+    authorId: shown.authorId,
+    createdAt: post.createdAt,
+    provenance: shown.provenance,
+    likes,
+    reposts,
+    replies,
+    hasMedia: shown.media.length > 0,
+    followed: !!relationsOf(myId()).following[post.authorId],
+    taste: topic ? (taste[topic] ?? 0) / most : 0,
+    familiarity: getActor(account?.actorId ?? shown.authorId)?.relation.familiarity ?? 0
+  };
+}
+
+function choose(kind: FeedKind, exclude: Set<Id>, limit: number, previousAuthors: Id[], now: Ms): Id[] {
+  const { byId } = posts.get();
+  // A post and its reposts are one thing to read.
+  const taken = new Set([...exclude].map((id) => byId[id]?.repostOfId ?? id));
+  const seen = new Set<Id>();
+  const open = eligible(kind, now)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .filter((post) => {
+      const key = post.repostOfId ?? post.id;
+      if (taken.has(key) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  if (kind === 'following') return open.slice(0, limit).map(({ id }) => id);
+  const recent = open.filter(({ createdAt }) => now - createdAt < 5 * DAY);
+  return rankFeed((recent.length >= limit ? recent : open).map(toCandidate), { now, limit, previousAuthors });
+}
+
+const authorsOf = (ids: Id[]): Id[] =>
+  ids.map((id) => posts.get().byId[id]).flatMap((post) => (post ? [target(post).authorId] : []));
+
+/**
+ * Looks for things worth showing. A thin timeline fills up directly; otherwise they wait behind "Show posts", so
+ * nothing moves under the player's thumb.
+ */
+export function refillFeed(kind: FeedKind): void {
+  const now = clock.now();
+  const feed = feedOf(kind);
+  const ids = feed?.ids ?? [];
+  if (ids.length < PAGE) {
+    // The first timeline waits for a few real posts, so it does not open with one world only.
+    if (kind === 'foryou' && !ids.length && session.get().busy.feed && newestReal(8).length < 8) return;
+    const more = choose(kind, new Set(ids), PAGE - ids.length, authorsOf(ids.slice(-9)), now);
+    if (more.length || !feed)
+      writeFeed(kind, (draft) => {
+        draft.ids = kind === 'following' ? byTime([...draft.ids, ...more]) : [...draft.ids, ...more];
+        draft.builtAt = now;
+        draft.pending = [];
+      });
+    return;
+  }
+  const { byId } = posts.get();
+  const newestShown = Math.max(0, ...ids.slice(0, 10).map((id) => byId[id]?.createdAt ?? 0));
+  const since = kind === 'following' ? newestShown : (feed?.builtAt ?? 0) - 90 * MINUTE;
+  const pending = choose(kind, new Set(ids), 60, [], now).filter((id) => byId[id].createdAt > since);
+  if (pending.join() !== feed?.pending.join()) writeFeed(kind, (draft) => void (draft.pending = pending));
+}
+
+const byTime = (ids: Id[]): Id[] => {
+  const { byId } = posts.get();
+  return [...ids].sort((a, b) => (byId[b]?.createdAt ?? 0) - (byId[a]?.createdAt ?? 0));
+};
+
+/** "Show 23 posts". */
+export function showPending(kind: FeedKind): void {
+  const { ids = [], pending = [] } = feedOf(kind) ?? {};
+  const batch = [...pending];
+  // Where the new batch meets the old one, the same author must not appear twice in a row; the post comes back later.
+  if (kind === 'foryou')
+    while (batch.length > 1 && authorsOf([batch[batch.length - 1]])[0] === authorsOf(ids.slice(0, 1))[0])
+      batch.pop();
+  writeFeed(kind, (feed) => {
+    feed.ids = [...batch, ...ids].slice(0, LONGEST);
+    feed.pending = [];
+    feed.builtAt = clock.now();
+  });
+}
+
+/** Older posts at the end of the list. Returns false when there is nothing left. */
+export function extendFeed(kind: FeedKind): boolean {
+  const ids = feedOf(kind)?.ids ?? [];
+  if (ids.length >= LONGEST) return false;
+  const pending = feedOf(kind)?.pending ?? [];
+  const more = choose(kind, new Set([...ids, ...pending]), PAGE, authorsOf(ids.slice(-9)), clock.now());
+  if (more.length) writeFeed(kind, (feed) => void feed.ids.push(...more));
+  return more.length > 0;
+}
+
+/** The player's own new post is on top at once. */
+export function prependOwn(id: Id): void {
+  for (const kind of ['foryou', 'following'] as const)
+    writeFeed(kind, (feed) => {
+      if (!feed.ids.includes(id)) feed.ids.unshift(id);
+    });
+}
+
+/** What the player engages with shapes what they see. */
+export function learnTaste(post: StoredPost | undefined, weight: number): void {
+  const topic = post && (post.topic ?? accounts.get().byId[post.authorId]?.topic);
+  if (!topic) return;
+  life.set((s) => {
+    const taste = (s.taste[owner()] ??= {});
+    for (const key of Object.keys(taste)) taste[key] *= 0.985;
+    taste[topic] = Math.max(0, (taste[topic] ?? 0) + weight);
+  });
+}
+
+/** Interests chosen while signing up. */
+export function setInterests(topics: string[]): void {
+  worldSeed();
+  life.set((s) => {
+    const taste = (s.taste[owner()] ??= {});
+    for (const topic of topics) taste[topic] = Math.max(taste[topic] ?? 0, 6);
+  });
+}

@@ -1,0 +1,379 @@
+import { clock, DAY, MINUTE } from '@/kernel/clock';
+import { rng } from '@/kernel/rng';
+import { mirror } from '@/mirror';
+import { freshnessOf } from '@/mirror/store';
+import { cleanHandle, realAccountId } from './accounts';
+import { finalMetrics, metricsAt, noMetrics } from './metrics';
+import { accounts, actionsOf, isOut, myId, postIndex, posts, session, setTrouble, statusId } from './state';
+import { topicOf } from './topics';
+import type { Actor } from '@/contracts/actors';
+import type { Id, MediaItem, Ms } from '@/contracts/common';
+import type { MirrorXPost } from '@/contracts/mirror';
+import type { Actions, StoredAccount, StoredPost, Wave, XPost } from './types';
+
+export function putPosts(list: StoredPost[]): void {
+  if (list.length)
+    posts.set((s) => {
+      for (const post of list) s.byId[post.id] = post;
+    });
+}
+export function patchPost(id: Id, change: (post: StoredPost) => void): void {
+  posts.set((s) => {
+    if (s.byId[id]) change(s.byId[id]);
+  });
+}
+export const storedPost = (id: Id | undefined): StoredPost | undefined =>
+  id ? posts.get().byId[id] : undefined;
+
+/** Posts by time, newest first, that are already out. */
+export const postsBy = (accountId: Id, now = clock.now()): StoredPost[] => {
+  const { byId } = posts.get();
+  return (postIndex().byAuthor.get(accountId) ?? [])
+    .map((id) => byId[id])
+    .filter((post) => isOut(post, now))
+    .sort((a, b) => b.createdAt - a.createdAt);
+};
+
+export const repliesTo = (id: Id, now = clock.now()): StoredPost[] => {
+  const { byId } = posts.get();
+  return (postIndex().children.get(id) ?? []).map((child) => byId[child]).filter((post) => isOut(post, now));
+};
+
+/** A post as the player sees it now: living numbers plus their own like, repost, bookmark. */
+export function viewPost(
+  post: StoredPost,
+  now = clock.now(),
+  mine: Actions = actionsOf(myId()),
+  visibleReplies = repliesTo(post.id, now).length
+): XPost {
+  const viewer = {
+    liked: !!mine.liked[post.id],
+    reposted: !!mine.reposted[post.id],
+    bookmarked: !!mine.bookmarked[post.id],
+    disliked: !!mine.disliked[post.id]
+  };
+  const grown = metricsAt(post.metrics, post.waves, now);
+  const quotes = (postIndex().quotes.get(post.id) ?? []).filter((id) =>
+    isOut(posts.get().byId[id], now)
+  ).length;
+  const { waves: _waves, topic: _topic, judgedAt: _judged, mirroredAt: _mirrored, ...plain } = post;
+  return {
+    ...plain,
+    viewer,
+    metrics: {
+      ...grown,
+      likes: grown.likes + Number(viewer.liked),
+      reposts: grown.reposts + Number(viewer.reposted),
+      bookmarks: grown.bookmarks + Number(viewer.bookmarked),
+      replies: Math.max(grown.replies, visibleReplies),
+      quotes: Math.max(grown.quotes, quotes)
+    },
+    ...(post.poll && { poll: pollAt(post, now) })
+  };
+}
+
+/** Votes come in as the post is seen and stop when the poll closes. */
+function pollAt(post: StoredPost, now: Ms): NonNullable<XPost['poll']> {
+  const poll = post.poll as NonNullable<XPost['poll']>;
+  const seen = metricsAt(post.metrics, post.waves, Math.min(now, poll.endsAt)).views;
+  const share = post.waves?.length ? seen / Math.max(1, finalMetrics(post).views) : 1;
+  return {
+    ...poll,
+    options: poll.options.map(({ label, votes }, i) => ({
+      label,
+      votes: Math.round(votes * share) + Number(poll.playerVote === i)
+    }))
+  };
+}
+
+/** Quoted tweet links look like https://x.com/<handle>/status/<id>. */
+export function parseStatusUrl(url: string | undefined): { handle: string; id: Id } | null {
+  const match = /(?:twitter|x)\.com\/(\w{1,15}|i)\/(?:web\/)?status\/(\d+)/.exec(url ?? '');
+  return match && { handle: match[1], id: match[2] };
+}
+
+/** A real post, copied unaltered. Reading it again only refreshes what X itself changes. */
+export function realPost(source: MirrorXPost): StoredPost {
+  const known = storedPost(source.id);
+  const quoteId = source.quote?.id ?? parseStatusUrl(source.quoteUrl)?.id;
+  const { card } = source;
+  const entry = !!source.repostOfId;
+  // Sources cache for different lengths of time: a lower number is an older reading, not a real drop.
+  const latest = (value: number | undefined, before = 0): number => Math.max(value ?? 0, before);
+  // The picture of a link preview also arrives as media; X shows it once, inside the card.
+  const media = source.media.filter(({ url }) => !card || url !== card.imageUrl);
+  return {
+    id: source.id,
+    authorId: realAccountId(source.handle),
+    text: entry ? '' : source.text,
+    createdAt: source.createdAt,
+    media: entry
+      ? []
+      : media.map((item, i): MediaItem => ({ ...item, id: `${source.id}_${i}`, provenance: 'mirrored' })),
+    replyToId: source.replyToId,
+    rootId: storedPost(source.replyToId)?.rootId ?? source.replyToId ?? source.id,
+    quoteId: entry ? undefined : quoteId,
+    repostOfId: source.repostOfId,
+    card: card ? { ...card, title: card.title || known?.card?.title || '' } : known?.card,
+    poll: source.poll && {
+      ...source.poll,
+      endsAt: source.poll.endsAt ?? source.createdAt + DAY,
+      playerVote: known?.poll?.playerVote
+    },
+    metrics: {
+      likes: latest(source.likes, known?.metrics.likes),
+      reposts: latest(source.reposts, known?.metrics.reposts),
+      replies: latest(source.replies, known?.metrics.replies),
+      quotes: latest(source.quotes, known?.metrics.quotes),
+      bookmarks: latest(source.bookmarks, known?.metrics.bookmarks),
+      views: latest(source.views, known?.metrics.views)
+    },
+    communityNote: source.communityNote
+      ? { text: source.communityNote, helpful: 0, notHelpful: 0, status: 'shown' }
+      : undefined,
+    provenance: 'mirrored',
+    sourceUrl: source.sourceUrl,
+    viewer: {},
+    whoCanReply: 'everyone',
+    status: known?.status ?? 'live',
+    topic: topicOf(`${source.text} ${card?.title ?? ''}`),
+    mirroredAt: clock.now()
+  };
+}
+
+/** Authors of real posts we have not mirrored yet: what came with the post is enough to show it. */
+function noteAuthors(sources: MirrorXPost[]): void {
+  const { byId } = accounts.get();
+  const fresh = sources.filter(({ handle }) => handle && !byId[realAccountId(handle)]);
+  if (!fresh.length) return;
+  accounts.set((s) => {
+    for (const source of fresh)
+      s.byId[realAccountId(source.handle)] = {
+        id: realAccountId(source.handle),
+        handle: source.handle,
+        name: source.name,
+        bio: '',
+        avatarUrl: source.avatarUrl,
+        joinedAt: 0,
+        followers: source.authorFollowers ?? 0,
+        following: 0,
+        posts: 0,
+        verified: source.verified ?? 'none',
+        provenance: 'mirrored',
+        sourceUrl: `https://x.com/${source.handle}`,
+        dms: 'closed'
+      };
+  });
+}
+
+/** Stores real posts with everything they quote or repost. Returns the ids of the posts themselves. */
+export function importPosts(list: MirrorXPost[]): Id[] {
+  const all = list.flatMap((post) =>
+    [post.quote, post.repostOf?.quote, post.repostOf, post].filter((p): p is MirrorXPost => !!p?.id)
+  );
+  noteAuthors(all);
+  // Older first, so a reply finds the root of its thread.
+  putPosts(all.sort((a, b) => a.createdAt - b.createdAt).map(realPost));
+  return list.map(({ id }) => id);
+}
+
+const asked = new Map<Id, Ms>();
+/** The question the mirror client files a post under. */
+const postKey = (id: Id, handle?: string): string =>
+  `x/post?id=${id}${handle && handle !== 'i' ? `&handle=${handle.toLowerCase()}` : ''}`;
+const UNREACHED = 'This post can’t be reached right now.';
+
+/** Fetches a real post the player is about to see (quoted, linked, or a parent higher up in a thread). */
+export async function fetchPost(id: Id, handle?: string): Promise<StoredPost | undefined> {
+  const known = storedPost(id);
+  if (known || !/^\d{6,}$/.test(id) || clock.now() - (asked.get(id) ?? 0) < 10 * MINUTE) return known;
+  asked.set(id, clock.now());
+  const source = await mirror.xPost(id, handle === 'i' ? undefined : handle);
+  const answered = !!source || freshnessOf(postKey(id, handle)) === 'fresh';
+  setTrouble(`post:${id}`, answered ? undefined : UNREACHED);
+  if (!answered) asked.set(id, clock.now() - 9 * MINUTE);
+  if (source) importPosts([source]);
+  return storedPost(id);
+}
+
+const counting: Id[] = [];
+const counted = new Map<Id, Ms>();
+let counters = 0;
+/**
+ * Timelines of real accounts come without view counts. They are looked up one by one for posts on screen, two at a time
+ * and at most once in ten minutes each; until then `metrics.views` is 0, which means unknown.
+ */
+export function countViews(id: Id): void {
+  const post = storedPost(id);
+  const now = clock.now();
+  if (post?.provenance !== 'mirrored' || post.repostOfId || post.metrics.views > 0) return;
+  if (now - (counted.get(id) ?? 0) < 10 * MINUTE) return;
+  counted.set(id, now);
+  counting.push(id);
+  while (counting.length > 40) counted.delete(counting.shift() as Id);
+  if (counters < 2) void countNext();
+}
+async function countNext(): Promise<void> {
+  counters++;
+  try {
+    // Newest request first: that is what the player is looking at.
+    for (let id = counting.pop(); id; id = counting.pop()) {
+      const handle = authorOf(storedPost(id))?.handle;
+      const source = await mirror.xPost(id, handle);
+      if (source && storedPost(id)) importPosts([source]);
+    }
+  } finally {
+    counters--;
+  }
+}
+
+const linkIn = (text: string): string | undefined => /https?:\/\/[^\s<>"')]+/.exec(text)?.[0];
+let cardsLoading = 0;
+/** Link previews are read from the real page once, when the post is on screen. */
+export async function loadCard(id: Id): Promise<void> {
+  const post = storedPost(id);
+  const url = post && linkIn(post.text);
+  if (!post || !url || post.card?.title || post.media.length || post.quoteId || parseStatusUrl(url)) return;
+  const key = `card:${id}`;
+  if (session.get().busy[key] || cardsLoading > 3) return;
+  cardsLoading++;
+  session.set((s) => void (s.busy[key] = true));
+  try {
+    const page = await mirror.article(url);
+    if (page?.title)
+      patchPost(id, (draft) => {
+        draft.card = {
+          url: page.url,
+          title: page.title,
+          description: page.text.slice(0, 160) || undefined,
+          imageUrl: page.heroImage,
+          domain: new URL(page.url).hostname.replace(/^www\./, '')
+        };
+      });
+  } catch {
+    // No preview: X shows the bare link then, too.
+  } finally {
+    cardsLoading--;
+  }
+}
+
+export interface Draft {
+  author: StoredAccount;
+  text: string;
+  at: Ms;
+  replyTo?: StoredPost;
+  quoteId?: Id;
+  media?: MediaItem[];
+  poll?: XPost['poll'];
+  card?: XPost['card'];
+  waves?: Wave[];
+}
+
+/** What Claude typed is a post, not a document: no wrapping quotes, no "@handle:" prefix, X's length limit. */
+export function cleanText(text: string, author?: string, limit = 280): string {
+  let out = text.replace(/\r/g, '').trim();
+  if (author) out = out.replace(new RegExp(`^@?${author}\\s*:\\s*`, 'i'), '');
+  if (/^["“].*["”]$/s.test(out)) out = out.slice(1, -1).trim();
+  out = out.replace(/\s*—\s*/g, ', ').replace(/\n{3,}/g, '\n\n');
+  if (out.length <= limit) return out;
+  const cut = out.slice(0, limit - 1);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), limit * 0.7)).trimEnd()}…`;
+}
+
+/** Something a simulated or fictional person wrote. */
+export function writtenPost(draft: Draft): StoredPost {
+  const { author, replyTo } = draft;
+  const id = statusId(draft.at);
+  const text = cleanText(draft.text, author.handle, author.verified === 'none' ? 280 : 900);
+  return {
+    id,
+    authorId: author.id,
+    text,
+    createdAt: draft.at,
+    media: draft.media ?? [],
+    replyToId: replyTo?.id,
+    rootId: replyTo?.rootId ?? id,
+    quoteId: draft.quoteId,
+    poll: draft.poll,
+    card: draft.card,
+    metrics: noMetrics(),
+    waves: draft.waves,
+    provenance: author.isPlayer ? 'player' : author.provenance === 'fictional' ? 'fictional' : 'simulated',
+    viewer: {},
+    whoCanReply: 'everyone',
+    status: 'live',
+    topic: topicOf(text) ?? replyTo?.topic
+  };
+}
+
+/**
+ * Numbers for something a bystander wrote. `appeal` 0..1 is how well it lands; `crowd` is how many people read the
+ * post it hangs under (0 for a post of its own).
+ */
+export function bystanderWave(options: {
+  actor: Pick<Actor, 'reach'>;
+  appeal: number;
+  at: Ms;
+  crowd?: number;
+  seed: string;
+  tau?: Ms;
+  /** A reply hardly ever outshines what it answers. */
+  parentLikes?: number;
+}): Wave {
+  const { actor, appeal, at, crowd = 0, seed, parentLikes = Infinity } = options;
+  const r = rng(`reach:${seed}`);
+  const luck = Math.min(60, r.pareto(0.6, 1.3));
+  const own = actor.reach * r.float(0.04, 0.16) * (0.4 + appeal);
+  const borrowed = crowd * r.float(0.002, 0.03) * (0.1 + appeal * appeal * 2);
+  const views = Math.round((8 + own + borrowed) * (1 + appeal ** 3 * luck * 2));
+  const rate = 0.006 + 0.05 * appeal ** 1.5 * r.float(0.5, 1.3);
+  const likes = Math.min(
+    Math.round(views * rate),
+    Math.round(parentLikes * r.float(0.02, 0.3)) + r.int(1, 6)
+  );
+  return {
+    at,
+    tau: options.tau ?? r.float(40, 240) * MINUTE,
+    views,
+    likes,
+    reposts: Math.round(likes * r.float(0.02, 0.18)),
+    replies: crowd ? 0 : Math.round(views * r.float(0.0005, 0.003)),
+    quotes: crowd ? 0 : Math.round(likes * r.float(0, 0.04)),
+    bookmarks: Math.round(likes * r.float(0.01, 0.12))
+  };
+}
+
+/** Everyone who has written in a conversation, by handle; for "@" resolution in what Claude returns. */
+export const mentionsIn = (text: string): string[] => [
+  ...new Set([...text.matchAll(/(?:^|[^\w@/])@(\w{1,15})/g)].map((m) => cleanHandle(m[1])))
+];
+
+export const authorOf = (post: XPost | undefined): StoredAccount | undefined =>
+  post && accounts.get().byId[post.authorId];
+
+/** How a post reads inside a prompt: who, what, how big. */
+export function postLine(post: XPost, options: { numbers?: boolean; limit?: number } = {}): string {
+  const author = authorOf(post);
+  const media = post.media.length
+    ? ` [${post.media.map(({ kind, alt }) => (alt ? `${kind}: ${alt}` : kind)).join('; ')}]`
+    : '';
+  const link = post.card ? ` [link: ${post.card.title} (${post.card.domain})]` : '';
+  const article = post.article
+    ? ` [article "${post.article.title}": ${post.article.body.slice(0, 700)}]`
+    : '';
+  const poll = post.poll ? ` [poll: ${post.poll.options.map(({ label }) => label).join(' / ')}]` : '';
+  const { likes, views } = finalMetrics(post);
+  const numbers = options.numbers ? ` (${likes} likes, ${views} views)` : '';
+  return `@${author?.handle ?? 'unknown'}${author?.isPlayer ? ' [THE PLAYER]' : ''}: ${post.text.slice(0, options.limit ?? 600)}${media}${link}${article}${poll}${numbers}`;
+}
+
+/** The posts above one, root first. */
+export function ancestorsOf(post: XPost, limit = 12): StoredPost[] {
+  const chain: StoredPost[] = [];
+  let next = storedPost(post.replyToId);
+  while (next && chain.length < limit && !chain.includes(next)) {
+    chain.unshift(next);
+    next = storedPost(next.replyToId);
+  }
+  return chain;
+}

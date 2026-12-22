@@ -1,4 +1,5 @@
 import type { Cents, Id, MediaItem, Ms, Provenance } from './common';
+import type { PaySource } from './money';
 
 export interface XAccount {
   id: Id;
@@ -15,7 +16,7 @@ export interface XAccount {
   following: number;
   posts: number;
   verified: 'none' | 'blue' | 'gold' | 'grey';
-  affiliation?: { name: string; avatarUrl: string; handle: string };
+  affiliation?: { name: string; avatarUrl: string; handle?: string };
   provenance: Provenance;
   sourceUrl?: string;
   mirroredAt?: Ms;
@@ -23,6 +24,10 @@ export interface XAccount {
   isPlayer?: boolean;
   protected?: boolean;
   suspended?: { at: Ms; reason: string; permanent: boolean };
+  /** Read-only until then after breaking the rules (12 hours or 7 days). */
+  locked?: { at: Ms; until: Ms; reason: string };
+  /** Who may message them. Absent means open. */
+  dms?: 'open' | 'verified' | 'closed';
   category?: string;
 }
 
@@ -196,6 +201,22 @@ export interface SocialService {
   buzz(): number;
   /** Public mood towards the player, -1..1. */
   sentiment(): number;
-  /** Ads and creator revenue live here too. */
-  boost(postId: Id, budgetCents: Cents, days: number): { ok: boolean; message?: string };
+  /** Promoted reach for one of the player's posts, charged to `source` or to the payment method X has on file. */
+  boost(postId: Id, budgetCents: Cents, days: number, source?: PaySource): { ok: boolean; message?: string };
+  /**
+   * Something another module has an actor say on X (a lab announcing its model, a reporter sharing an article). Creates
+   * the actor's X account when needed. Undefined for people Claude may not speak for.
+   */
+  postAs(input: {
+    actorId: Id;
+    text: string;
+    media?: MediaItem[];
+    url?: string;
+    card?: XPost['card'];
+    replyToId?: Id;
+    quoteId?: Id;
+    at?: Ms;
+    /** 0..1, how much attention it deserves next to what this author usually gets. Default 0.3. */
+    importance?: number;
+  }): XPost | undefined;
 }

@@ -1,0 +1,59 @@
+import { bus } from '@/kernel/bus';
+import { MINUTE, SECOND } from '@/kernel/clock';
+import { provide } from '@/kernel/services';
+import { accountsOf } from '@/world/accounts';
+import { contributeBrief } from '@/world/brief';
+import { openPlayerAccount } from './accounts';
+import { ambient, startAmbient } from './ambient';
+import { startConsequences } from './consequences';
+import { startDms } from './dms';
+import { refillFeed } from './feed';
+import { startModeration } from './moderation';
+import { startNotes } from './notes';
+import { startPublishing } from './publish';
+import { startReactions } from './react';
+import { xBrief } from './reputation';
+import { social } from './service';
+import { tidy, worldSeed, xInFront } from './state';
+import { rotate } from './sync';
+import { refreshTrends } from './trends';
+import type { ModuleDef } from '@/contracts/module';
+import type { Unsubscribe } from '@/contracts/common';
+
+export function startX(): Unsubscribe[] {
+  worldSeed();
+  provide('social', social);
+  contributeBrief('x', xBrief);
+  for (const login of accountsOf('x')) openPlayerAccount(login);
+  return [
+    bus.on('account.created', (login) => {
+      if (login.service === 'x') openPlayerAccount(login);
+    }),
+    ...startConsequences(),
+    ...startReactions(),
+    ...startModeration(),
+    ...startNotes(),
+    ...startDms(),
+    ...startPublishing(),
+    ...startAmbient()
+  ];
+}
+
+const quietly = (work: Promise<unknown>): void =>
+  void work.catch((error: unknown) => console.error('[x]', error));
+
+export const xTicks: NonNullable<ModuleDef['ticks']> = [
+  {
+    everyMs: 20 * SECOND,
+    run: (now) => {
+      quietly(ambient(now));
+      quietly(
+        rotate(now).then((found) => {
+          if (found && xInFront()) refillFeed('foryou');
+        })
+      );
+    }
+  },
+  { everyMs: 5 * MINUTE, run: () => void (xInFront() && quietly(refreshTrends())) },
+  { everyMs: 15 * MINUTE, run: tidy }
+];

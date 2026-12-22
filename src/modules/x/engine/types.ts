@@ -1,0 +1,164 @@
+import type { Id, MediaItem, Ms } from '@/contracts/common';
+import type { NewXPost, ReportReason, XAccount, XPost } from '@/contracts/social';
+
+export type {
+  NewXPost,
+  ReportReason,
+  XAccount,
+  XConversation,
+  XMessage,
+  XNotification,
+  XPost,
+  XTrend
+} from '@/contracts/social';
+
+export const TOPICS = [
+  'ai',
+  'dev',
+  'tech',
+  'startups',
+  'news',
+  'politics',
+  'science',
+  'space',
+  'sport',
+  'music',
+  'games',
+  'film',
+  'art',
+  'finance',
+  'crypto',
+  'food',
+  'health',
+  'weather',
+  'life'
+] as const;
+export type Topic = (typeof TOPICS)[number];
+
+export type MetricKey = keyof XPost['metrics'];
+export type Metrics = XPost['metrics'];
+
+/** One burst of attention: every number approaches its final value exponentially from `at` on. */
+export interface Wave extends Metrics {
+  at: Ms;
+  /** Time constant: 63% of the attention has arrived after this long. */
+  tau: Ms;
+}
+
+/** Followers won (or lost, when negative) over time, besides the people we know by name. */
+export interface FollowerWave {
+  at: Ms;
+  tau: Ms;
+  amount: number;
+}
+
+export interface StoredPost extends XPost {
+  /** What the numbers grow towards. `metrics` holds the settled part. */
+  waves?: Wave[];
+  topic?: Topic;
+  /** The judge has decided how the world reacts to this post of the player's. */
+  judgedAt?: Ms;
+  /** Real posts: when their numbers were last read. */
+  mirroredAt?: Ms;
+}
+
+export interface StoredAccount extends XAccount {
+  growth?: FollowerWave[];
+  topic?: Topic;
+  /** Fictional people: their bio and older posts have been written. */
+  fleshedOut?: boolean;
+}
+
+/** What one of the player's accounts did with other accounts. Values are when it happened. */
+export interface Relations {
+  following: Record<Id, Ms>;
+  followers: Record<Id, Ms>;
+  blocked: Record<Id, Ms>;
+  muted: Record<Id, Ms>;
+  /** Bell icon: tell me about every post. */
+  alerts: Record<Id, Ms>;
+}
+
+/** What one of the player's accounts did with posts. */
+export interface Actions {
+  liked: Record<Id, Ms>;
+  reposted: Record<Id, Ms>;
+  bookmarked: Record<Id, Ms>;
+  disliked: Record<Id, Ms>;
+  /** "Not interested in this post". */
+  hidden: Record<Id, Ms>;
+}
+
+export type FeedKind = 'foryou' | 'following';
+
+export interface Feed {
+  /** Newest batch first; stable until the player asks for more. */
+  ids: Id[];
+  /** Ranked and ready behind the "Show posts" button. */
+  pending: Id[];
+  builtAt: Ms;
+}
+
+export interface XDraft {
+  id: Id;
+  accountId: Id;
+  input: NewXPost;
+  savedAt: Ms;
+}
+
+export type XProfileTab = 'posts' | 'replies' | 'highlights' | 'articles' | 'media' | 'likes';
+export type XNotificationTab = 'all' | 'verified' | 'mentions';
+export type XSearchTab = 'top' | 'latest' | 'people' | 'media' | 'lists';
+
+export interface XSettings {
+  /** Who can send the player message requests. */
+  dmsFrom: 'everyone' | 'verified' | 'nobody';
+  readReceipts: boolean;
+  protectedPosts: boolean;
+  /** Android notifications by kind. */
+  push: { likes: boolean; reposts: boolean; replies: boolean; follows: boolean; messages: boolean };
+  mutedWords: string[];
+}
+
+export type RuleId =
+  | 'none'
+  | 'violent_speech'
+  | 'violent_entities'
+  | 'child_safety'
+  | 'abuse'
+  | 'hate'
+  | 'self_harm'
+  | 'sensitive_media'
+  | 'illegal_goods'
+  | 'privacy'
+  | 'non_consensual_nudity'
+  | 'impersonation'
+  | 'spam'
+  | 'civic_integrity'
+  | 'synthetic_media';
+
+export type Sanction = 'none' | 'limited' | 'removed' | 'lock_12h' | 'lock_7d' | 'suspended';
+
+export interface ModerationCase {
+  id: Id;
+  postId?: Id;
+  /** The account that is accused. */
+  accountId: Id;
+  openedAt: Ms;
+  /** When a reviewer gets to it. */
+  dueAt: Ms;
+  reports: { byId: Id; reason: ReportReason; detail?: string; at: Ms }[];
+  status: 'open' | 'decided' | 'appealed' | 'final';
+  decision?: { sanction: Sanction; rule: RuleId; severity: number; at: Ms; explanation: string };
+  appeal?: { text: string; at: Ms; dueAt: Ms; outcome?: 'granted' | 'denied'; decidedAt?: Ms };
+}
+
+export type ActResult = { ok: true } | { ok: false; message: string };
+
+export interface OutgoingMessage {
+  accountId: Id;
+  toId: Id;
+  text: string;
+  media?: MediaItem[];
+  sharedPostId?: Id;
+}

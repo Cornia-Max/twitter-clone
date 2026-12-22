@@ -1,0 +1,346 @@
+import { clock, DAY } from '@/kernel/clock';
+import { hash, rng } from '@/kernel/rng';
+import { mirror } from '@/mirror';
+import { accountsOf, updateAccount } from '@/world/accounts';
+import { findActor, getActor, rememberActor } from '@/world/actors';
+import { getPlayer } from '@/world/player';
+import { listed } from './catalogue';
+import { followersAt } from './metrics';
+import { personByHandle, personOf } from './population';
+import { accounts, emptyActions, emptyRelations, actions, myId, posts, postIndex, relations } from './state';
+import { topicOf } from './topics';
+import type { Actor } from '@/contracts/actors';
+import type { Id } from '@/contracts/common';
+import type { SimAccount } from '@/contracts/identity';
+import type { MirrorXProfile } from '@/contracts/mirror';
+import type { XAccount } from '@/contracts/social';
+import type { ActResult, StoredAccount } from './types';
+
+/** Below this, a real account that is not an organisation is a private person: shown, never spoken for. */
+export const PUBLIC_FIGURE_FOLLOWERS = 100_000;
+
+export const cleanHandle = (handle: string): string => handle.trim().replace(/^@/, '').toLowerCase();
+export const realAccountId = (handle: string): Id => `x_${cleanHandle(handle)}`;
+
+let byHandleCache: { source: Record<Id, StoredAccount>; map: Map<string, Id> } | undefined;
+function handleIndex(): Map<string, Id> {
+  const source = accounts.get().byId;
+  if (byHandleCache?.source !== source)
+    byHandleCache = {
+      source,
+      map: new Map(Object.values(source).map((a) => [a.handle.toLowerCase(), a.id]))
+    };
+  return byHandleCache.map;
+}
+
+export function findAccount(idOrHandle: string): StoredAccount | undefined {
+  const { byId } = accounts.get();
+  return byId[idOrHandle] ?? byId[handleIndex().get(cleanHandle(idOrHandle)) ?? ''];
+}
+
+/** The account as X shows it right now: follower counts move by themselves. */
+export function viewAccount(account: StoredAccount, now = clock.now()): StoredAccount {
+  if (!account.isPlayer)
+    return account.growth?.length
+      ? { ...account, followers: followersAt(account.followers, account.growth, now) }
+      : account;
+  const own = relations.get().byAccount[account.id];
+  const byId = posts.get().byId;
+  const written = (postIndex().byAuthor.get(account.id) ?? []).filter(
+    (id) => byId[id].status !== 'deleted' && byId[id].status !== 'removed' && byId[id].createdAt <= now
+  );
+  return {
+    ...account,
+    followers:
+      followersAt(account.followers, account.growth, now) +
+      Object.values(own?.followers ?? {}).filter((at) => at <= now).length,
+    following: Object.keys(own?.following ?? {}).length,
+    posts: written.length,
+    locked: account.locked && account.locked.until > now ? account.locked : undefined
+  };
+}
+
+export const accountById = (id: Id | undefined): StoredAccount | undefined => {
+  const found = id ? accounts.get().byId[id] : undefined;
+  return found && viewAccount(found);
+};
+export const me = (): StoredAccount | undefined => accountById(myId());
+
+export function patchAccount(id: Id, change: (account: StoredAccount) => void): void {
+  accounts.set((s) => {
+    if (s.byId[id]) change(s.byId[id]);
+  });
+}
+
+/* ------------------------------------------------------ people ---------------------------------------------------- */
+
+const YEAR = 365.25 * DAY;
+/** Ages count back from here, so a person's join date does not wander. */
+const NEWEST_JOIN = Date.UTC(2026, 0, 1);
+
+/** The X profile of someone who only exists in this world. Everything but the bio follows from who they are. */
+export function accountForActor(actor: Actor): StoredAccount {
+  const handle = actor.handles.x ?? actor.name.replace(/\W+/g, '').slice(0, 15);
+  const r = rng(`x-account:${actor.id}`);
+  const age = r.float(0.3, 14) * YEAR;
+  return {
+    id: actor.real ? realAccountId(handle) : actor.id,
+    actorId: actor.id,
+    handle,
+    name: actor.name,
+    bio: actor.bio ?? '',
+    avatarUrl: actor.avatarUrl ?? '',
+    bannerUrl: actor.bannerUrl,
+    location: actor.location,
+    website: actor.website,
+    joinedAt: Math.max(Date.UTC(2007, 2, 1), NEWEST_JOIN - age),
+    followers: actor.reach,
+    following: Math.round(Math.min(7000, 40 + r.pareto(60, 1.1))),
+    posts: Math.round((age / DAY) * r.pareto(0.2, 1.2)) + 3,
+    verified: actor.real
+      ? actor.kind === 'org'
+        ? 'gold'
+        : 'blue'
+      : r.chance(actor.reach > 5000 ? 0.5 : 0.12)
+        ? 'blue'
+        : 'none',
+    provenance: actor.real ? 'simulated' : 'fictional',
+    dms: actor.real
+      ? 'verified'
+      : r.weighted([
+          { item: 'open' as const, weight: 7 },
+          { item: 'verified' as const, weight: 2 },
+          { item: 'closed' as const, weight: 1 }
+        ]),
+    topic: topicOf(`${actor.occupation ?? ''} ${actor.interests.join(' ')}`)
+  };
+}
+/** The account an actor posts from, created the first time they show up. */
+export function accountOfActor(actor: Actor): StoredAccount {
+  const handle = actor.handles.x;
+  const known = accounts.get().byId[actor.id] ?? (handle ? findAccount(handle) : undefined);
+  if (known && !known.isPlayer) return known;
+  const account = accountForActor(actor);
+  if (known) account.handle = `${account.handle.slice(0, 12)}_${hash(actor.id) % 97}`;
+  accounts.set((s) => void (s.byId[account.id] = account));
+  return account;
+}
+
+/** Who is behind an account. */
+export const actorOfAccount = (account: XAccount | undefined): Actor | undefined =>
+  account && !account.isPlayer ? personOf(account.actorId ?? account.id) : undefined;
+
+/** Makes sure somebody the player dealt with is remembered from now on. */
+export function meet(account: XAccount): Actor | undefined {
+  const actor = actorOfAccount(account);
+  return actor && (getActor(actor.id) ?? rememberActor(actor));
+}
+
+/** Local people by handle, including regulars who have not posted yet. */
+export function localAccount(idOrHandle: string): StoredAccount | undefined {
+  const known = findAccount(idOrHandle);
+  if (known) return known;
+  const person = personByHandle(cleanHandle(idOrHandle)) ?? personOf(idOrHandle);
+  return person && accountOfActor(person);
+}
+
+/* ------------------------------------------------------- real ----------------------------------------------------- */
+
+const ORG_BIO =
+  /\b(official|we('re| are)|our|news|support|follow us|the home of|customer|company|foundation|agency|organi[sz]ation|university|institute|magazine|store|app)\b/i;
+
+export function kindOfProfile(profile: MirrorXProfile): {
+  kind: 'org' | 'public_figure';
+  simulatable: boolean;
+} {
+  const known = listed(profile.handle);
+  if (known) return { kind: known.kind, simulatable: true };
+  const badge = profile.verified === 'gold' || profile.verified === 'grey';
+  if (badge) return { kind: 'org', simulatable: !profile.protected };
+  if (profile.followers < PUBLIC_FIGURE_FOLLOWERS) return { kind: 'public_figure', simulatable: false };
+  return { kind: ORG_BIO.test(profile.bio) ? 'org' : 'public_figure', simulatable: !profile.protected };
+}
+
+/** How they write, shown rather than described: the model imitates examples better than adjectives. */
+export function voiceFrom(profile: MirrorXProfile, kind: Actor['kind']): string {
+  const samples = profile.latest
+    .filter(({ handle, text }) => handle.toLowerCase() === profile.handle.toLowerCase() && text.length > 12)
+    .slice(0, 3)
+    .map(
+      ({ text }) =>
+        `"${text
+          .replace(/https?:\/\/\S+/g, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 140)}"`
+    );
+  const register = kind === 'org' ? 'official account' : 'public figure, own words';
+  return samples.length ? `${register}, like ${samples.join(' / ')}` : register;
+}
+
+/** Takes over a real profile exactly as it is, and makes organisations and public figures able to act. */
+export function saveProfile(profile: MirrorXProfile): StoredAccount {
+  const { kind, simulatable } = kindOfProfile(profile);
+  const id = realAccountId(profile.handle);
+  const topic =
+    listed(profile.handle)?.topic ??
+    topicOf(`${profile.bio} ${profile.latest.map(({ text }) => text).join(' ')}`);
+  const known = findActor('x', profile.handle);
+  const actor = rememberActor({
+    id: known?.id ?? id,
+    kind: known?.kind ?? kind,
+    name: profile.name,
+    real: true,
+    simulatable: known ? known.simulatable && simulatable : simulatable,
+    handles: { x: profile.handle },
+    avatarUrl: profile.avatarUrl,
+    bannerUrl: profile.bannerUrl,
+    bio: profile.bio,
+    location: profile.location,
+    website: profile.website,
+    interests: known?.interests.length ? known.interests : topic ? [topic] : [],
+    voice: voiceFrom(profile, kind),
+    traits: known?.traits ?? {
+      warmth: 0.5,
+      skepticism: 0.6,
+      humor: 0.4,
+      generosity: 0.2,
+      techSavvy: 0.6,
+      temper: 0.2,
+      activity: 0.3
+    },
+    reach: profile.followers,
+    relation: { sentiment: 0, familiarity: 0, notes: [] }
+  });
+  const previous = accounts.get().byId[id];
+  const account: StoredAccount = {
+    id,
+    actorId: actor.id,
+    handle: profile.handle,
+    name: profile.name,
+    bio: profile.bio,
+    avatarUrl: profile.avatarUrl,
+    bannerUrl: profile.bannerUrl,
+    location: profile.location,
+    website: profile.website,
+    joinedAt: profile.joinedAt,
+    followers: profile.followers,
+    following: profile.following,
+    posts: profile.posts,
+    verified: profile.verified,
+    affiliation: profile.affiliation && {
+      name: profile.affiliation.name,
+      avatarUrl: profile.affiliation.imageUrl ?? ''
+    },
+    protected: profile.protected,
+    provenance: 'mirrored',
+    sourceUrl: profile.sourceUrl,
+    mirroredAt: clock.now(),
+    pinnedPostId: previous?.pinnedPostId,
+    // Nobody can write to a real private person here, so their inbox is shown as closed.
+    dms: !simulatable
+      ? 'closed'
+      : rng(`dms:${id}`).weighted([
+          { item: 'open' as const, weight: kind === 'org' ? 5 : 2 },
+          { item: 'verified' as const, weight: 3 },
+          { item: 'closed' as const, weight: kind === 'org' ? 2 : 5 }
+        ]),
+    topic
+  };
+  accounts.set((s) => void (s.byId[id] = account));
+  return account;
+}
+
+/* ------------------------------------------------------ player ---------------------------------------------------- */
+
+const HANDLE = /^[A-Za-z0-9_]{4,15}$/;
+
+/** What X says while you type a username. Asks the real X too: nobody gets to be @OpenAI here. */
+export async function checkHandle(handle: string): Promise<ActResult> {
+  const wanted = handle.trim().replace(/^@/, '');
+  if (wanted.length < 4) return { ok: false, message: 'Your username must be longer than 4 characters.' };
+  if (wanted.length > 15) return { ok: false, message: 'Your username must be shorter than 15 characters.' };
+  if (!HANDLE.test(wanted))
+    return { ok: false, message: "Your username can only contain letters, numbers and '_'" };
+  const taken = { ok: false, message: 'That username has been taken. Please choose another.' } as const;
+  if (/twitter|admin/i.test(wanted) || listed(wanted) || localAccount(wanted)) return taken;
+  return (await mirror.xProfile(wanted)) ? taken : { ok: true };
+}
+
+/** Usernames X would offer for a name; free in this world, not yet checked against the real one. */
+export function suggestHandles(name: string, count = 4): string[] {
+  const base =
+    name
+      .normalize('NFKD')
+      .replace(/[^A-Za-z0-9]+/g, '')
+      .slice(0, 10) || 'user';
+  const r = rng(`handles:${name}`);
+  const out = new Set<string>();
+  for (let i = 0; i < 40 && out.size < count; i++) {
+    const tail = String(r.int(10, 99999));
+    const option = r.pick([`${base}${tail}`, `${base}_${tail}`, `${base.slice(0, 8)}${tail}_`]).slice(0, 15);
+    if (!localAccount(option)) out.add(option);
+  }
+  return [...out];
+}
+
+/** Turns an X login into an X profile. Runs for every login, also ones made elsewhere. */
+export function openPlayerAccount(login: SimAccount): void {
+  if (accounts.get().byId[login.id]) return;
+  const text = (key: string): string =>
+    typeof login.data?.[key] === 'string' ? String(login.data[key]) : '';
+  const account: StoredAccount = {
+    id: login.id,
+    handle: login.username || suggestHandles(login.displayName, 1)[0],
+    name: login.displayName,
+    bio: text('bio'),
+    avatarUrl: login.avatarUrl ?? '',
+    bannerUrl: text('bannerUrl') || undefined,
+    location: text('location') || undefined,
+    website: text('website') || undefined,
+    joinedAt: login.createdAt,
+    followers: 0,
+    following: 0,
+    posts: 0,
+    verified: 'none',
+    provenance: 'player',
+    isPlayer: true
+  };
+  if (!login.username) updateAccount(login.id, { username: account.handle });
+  accounts.set((s) => void (s.byId[login.id] = account));
+  relations.set((s) => void (s.byAccount[login.id] ??= emptyRelations()));
+  actions.set((s) => void (s.byAccount[login.id] ??= emptyActions()));
+}
+
+export const playerAccounts = (): StoredAccount[] =>
+  accountsOf('x')
+    .map(({ id }) => accountById(id))
+    .filter((a): a is StoredAccount => !!a);
+
+/** Edit profile. Name, bio, location, website, avatar and banner. */
+export function updateProfile(
+  patch: Partial<
+    Pick<XAccount, 'name' | 'bio' | 'location' | 'website' | 'avatarUrl' | 'bannerUrl' | 'protected' | 'dms'>
+  >,
+  accountId = myId()
+): void {
+  if (!accountId) return;
+  patchAccount(accountId, (account) => void Object.assign(account, patch));
+  updateAccount(accountId, {
+    ...(patch.name && { displayName: patch.name }),
+    ...(patch.avatarUrl !== undefined && { avatarUrl: patch.avatarUrl })
+  });
+}
+
+export const setHandle = async (handle: string, accountId = myId()): Promise<ActResult> => {
+  const result = await checkHandle(handle);
+  if (!result.ok || !accountId) return result;
+  const username = handle.trim().replace(/^@/, '');
+  patchAccount(accountId, (account) => void (account.handle = username));
+  updateAccount(accountId, { username });
+  return result;
+};
+
+/** How the player's name is known to the world, for prompts. */
+export const playerLine = (account: XAccount): string =>
+  `@${account.handle} (${account.name}), ${account.followers.toLocaleString('en-US')} followers, ${account.verified === 'none' ? 'not verified' : 'verified'}, joined ${new Date(account.joinedAt).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}${account.bio ? `, bio: ${account.bio}` : ''}${getPlayer() ? '' : ' (new here)'}`;

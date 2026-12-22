@@ -1,0 +1,150 @@
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { chaos } from '@/kernel/rng';
+import { mirror } from '@/mirror';
+import { freshnessOf } from '@/mirror/store';
+import { cleanHandle, findAccount, localAccount, realAccountId, saveProfile } from './accounts';
+import { CATALOGUE, listed } from './catalogue';
+import { importPosts } from './posts';
+import { accounts, life, myId, posts, relationsOf, setBusy, setTrouble, xInFront } from './state';
+import type { Ms } from '@/contracts/common';
+import type { StoredAccount, StoredPost, Topic } from './types';
+
+/** How long a real profile is trusted while somebody looks at it. */
+const FRESH = 6 * MINUTE;
+const RETRY_MISSING = 15 * MINUTE;
+/** Handles whose source did not answer, and when. Not the same as an account that does not exist. */
+const unreached = new Map<string, Ms>();
+const inFlight = new Map<string, Promise<StoredAccount | null>>();
+
+let failures = 0;
+let pausedUntil: Ms = 0;
+export const mirrorResting = (): boolean => clock.now() < pausedUntil;
+
+/** The account behind a handle: local people first, then the real X. Known real accounts are refreshed when stale. */
+export function lookup(handle: string, maxAge = FRESH): Promise<StoredAccount | null> {
+  const wanted = cleanHandle(handle);
+  if (!/^\w{1,15}$/.test(wanted)) return Promise.resolve(null);
+  const known = findAccount(wanted) ?? localAccount(wanted);
+  if (known && known.provenance !== 'mirrored' && !known.id.startsWith('x_')) return Promise.resolve(known);
+  const now = clock.now();
+  if (known?.mirroredAt && now - known.mirroredAt < maxAge) return Promise.resolve(known);
+  if (!known && now - (life.get().missing[wanted] ?? 0) < RETRY_MISSING) return Promise.resolve(null);
+
+  if (now - (unreached.get(wanted) ?? 0) < MINUTE) return Promise.resolve(known ?? null);
+
+  const running = inFlight.get(wanted);
+  if (running) return running;
+  const work = fetchProfile(wanted)
+    .catch(() => null)
+    .then((found) => found ?? known ?? null)
+    .finally(() => inFlight.delete(wanted));
+  inFlight.set(wanted, work);
+  return work;
+}
+
+async function fetchProfile(handle: string): Promise<StoredAccount | null> {
+  const profile = await mirror.xProfile(handle);
+  if (!profile) {
+    failures++;
+    if (failures >= 6) {
+      pausedUntil = clock.now() + Math.min(30, 2 ** (failures - 5)) * MINUTE;
+      setTrouble('feed', 'Real posts can’t be reached right now.');
+    }
+    // "No such account" needs an actual answer, and even that is wrong now and then about accounts known to exist.
+    if (freshnessOf(`x/profile?handle=${handle}`) === 'fresh' && !listed(handle))
+      life.set((s) => void (s.missing[handle] = clock.now()));
+    else unreached.set(handle, clock.now());
+    return null;
+  }
+  unreached.delete(handle);
+  failures = 0;
+  pausedUntil = 0;
+  setTrouble('feed');
+  const account = saveProfile(profile);
+  if (life.get().missing[handle]) life.set((s) => void delete s.missing[handle]);
+  importPosts([...(profile.highlights ?? []), ...profile.latest]);
+  return account;
+}
+
+/** Runs jobs a few at a time: the mirror is a shared public resource. */
+export async function inParallel<T>(
+  items: T[],
+  width: number,
+  run: (item: T) => Promise<unknown>
+): Promise<void> {
+  const queue = [...items];
+  await Promise.all(
+    Array.from({ length: Math.min(width, queue.length) }, async () => {
+      for (let next = queue.shift(); next !== undefined; next = queue.shift()) await run(next);
+    })
+  );
+}
+
+/** Which real accounts to read next: whoever the player follows, then what they care about, then everybody else. */
+export function nextToRefresh(count: number, now = clock.now()): string[] {
+  const { byId } = accounts.get();
+  const following = relationsOf(myId()).following;
+  const taste = life.get().taste[myId() ?? ''] ?? {};
+  const liked = Math.max(1, ...Object.values(taste));
+  const wanted = new Map<string, number>();
+  for (const { handle, topic } of CATALOGUE)
+    wanted.set(handle.toLowerCase(), 1 + (2 * (taste[topic] ?? 0)) / liked);
+  for (const id of Object.keys(following)) {
+    const account = byId[id];
+    if (account?.provenance === 'mirrored') wanted.set(account.handle.toLowerCase(), 5);
+  }
+  return [...wanted]
+    .map(([handle, weight]) => {
+      const at = byId[realAccountId(handle)]?.mirroredAt ?? 0;
+      const age = Math.min(now - at, DAY);
+      const missing =
+        now - (life.get().missing[handle] ?? 0) < 6 * HOUR || now - (unreached.get(handle) ?? 0) < 5 * MINUTE;
+      return {
+        handle,
+        score: age < 8 * MINUTE || missing ? 0 : (age / HOUR + 1) * weight * chaos.float(0.5, 1.5)
+      };
+    })
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, count)
+    .map(({ handle }) => handle);
+}
+
+/** A first look at the real X: enough accounts across subjects to fill a timeline. */
+export async function fillFeed(onProgress: () => void, count = 26): Promise<void> {
+  if (mirrorResting()) return;
+  setBusy('feed', true);
+  try {
+    const seen = new Map<Topic, number>();
+    const varied = nextToRefresh(CATALOGUE.length).filter((handle) => {
+      const topic = CATALOGUE.find((entry) => entry.handle.toLowerCase() === handle)?.topic;
+      if (!topic) return true;
+      seen.set(topic, (seen.get(topic) ?? 0) + 1);
+      return (seen.get(topic) ?? 0) <= 3;
+    });
+    await inParallel(varied.slice(0, count), 4, async (handle) => {
+      if (mirrorResting()) return;
+      await lookup(handle);
+      onProgress();
+    });
+  } finally {
+    setBusy('feed', false);
+  }
+}
+
+let rotatedAt: Ms = 0;
+/** Keeps real posts coming: a couple of accounts every minute on screen, rarely when nobody looks. */
+export async function rotate(now: Ms): Promise<boolean> {
+  if (mirrorResting() || now - rotatedAt < (xInFront() ? 50_000 : 12 * MINUTE)) return false;
+  rotatedAt = now;
+  const handles = nextToRefresh(xInFront() ? 3 : 1);
+  await inParallel(handles, 3, (handle) => lookup(handle));
+  return handles.length > 0;
+}
+
+/** Newest real posts anywhere in the store, for prompts and tests. */
+export const newestReal = (limit: number): StoredPost[] =>
+  Object.values(posts.get().byId)
+    .filter((p) => p.provenance === 'mirrored' && !p.repostOfId && !p.replyToId && p.text.length > 20)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, limit);
