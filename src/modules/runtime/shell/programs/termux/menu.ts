@@ -48,8 +48,9 @@ export async function chooseFrom(
     const shown = Math.max(1, Math.min(items.length, rows - lines.length - 8));
     top = Math.max(Math.min(top, chosen), chosen - shown + 1);
     const height = lines.length + shown + 6;
-    const left = Math.max(0, Math.floor((cols - width) / 2));
-    const above = Math.max(0, Math.floor((rows - height) / 2));
+    // dialog keeps two columns and a row free for the shadow.
+    const left = Math.max(0, Math.floor((cols - 2 - width) / 2));
+    const above = Math.max(0, Math.floor((rows - 1 - height) / 2));
     const [light, dark, box] = ['\x1b[0;1;37;47m', '\x1b[0;30;47m', '\x1b[0;30;47m'];
     const out: string[] = [];
     const put = (row: number, text: string): void =>
@@ -87,7 +88,7 @@ export async function chooseFrom(
       `${' '.repeat(buttons)}${button('  OK  ', !cancel)}      ${button('Cancel', cancel)}${' '.repeat(Math.max(0, width - 2 - buttons - 22))}`
     );
     put(first + shown + 4, `${light}└${dark}${'─'.repeat(width - 2)}┘\x1b[0;40m  `);
-    put(first + shown + 5, `  \x1b[0;40m${' '.repeat(width)}\x1b[0m`);
+    put(first + shown + 5, `\x1b[2C\x1b[0;40m${' '.repeat(width)}\x1b[0m`);
     tty.write(`\x1b[?25l\x1b[0;44m\x1b[2J${out.join('')}\x1b[0m`);
   };
   try {

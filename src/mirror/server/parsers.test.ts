@@ -13,12 +13,12 @@ import {
   weatherFromMetNo,
   weatherFromOpenMeteo
 } from './earth';
+import { imagesFromCommons } from '../commons';
 import { mergeNews, parseBingNews, parseBingWeb, parseFeed, parseGoogleNews, parseTrends } from './feeds';
 import { hubListUrl, repoFromHub, trimCell, untar } from './hub';
 import {
   domainFromRdap,
   gpusFromRunpod,
-  imagesFromCommons,
   modelsFromOpenRouter,
   rdapBase,
   registrable,

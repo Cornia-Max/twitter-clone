@@ -67,6 +67,8 @@ export function pick(
     if (beside < 0.24 + slack && along - 0.2 < nearest)
       [hit, nearest] = [{ target: { kind: 'person', id: body.id } }, along - 0.2];
   }
+  // Faces show over desks and through counter glass: whoever is under the finger is meant.
+  if (hit) return hit;
   for (const item of plan.items) {
     if (item.h < 0.03 || item.y > 2.3) continue;
     const at = enter(ray, item);

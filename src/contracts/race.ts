@@ -28,6 +28,22 @@ export interface LabModel {
   provenance: Provenance;
   /** Player models point at their artifact and endpoint. */
   artifactId?: Id;
+  /** Results on well-known tests, with who measured them. Only for models that exist in this world alone. */
+  results?: TestResult[];
+  /** The model it takes the place of in its maker's line-up. */
+  replaces?: string;
+  /** Switched off by its maker. It still counts in history, nobody can call it any more. */
+  retiredAt?: Ms;
+  /** Something its maker changed in this world only: a price, the end of a real model. */
+  changedAt?: Ms;
+}
+
+/** Percent of a public test. `by` is the maker for its own claims, else the organisation that checked them. */
+export interface TestResult {
+  test: string;
+  score: number;
+  by: string;
+  at: Ms;
 }
 
 /** Who is ahead. Keeps moving whether or not the player does anything. */

@@ -1,4 +1,6 @@
 import { secrets } from '@/world/settings';
+import { best, subjectOf } from './archive';
+import { commons } from './commons';
 import { ask } from './store';
 import type { MirrorApi } from '@/contracts/mirror';
 
@@ -25,6 +27,15 @@ export const mirror: MirrorApi = {
     isHandle(cleanHandle(handle))
       ? ask('x.profile', 'x/profile', { handle: cleanHandle(handle) }, null, xToken())
       : null,
+  xPosts: async (handle, { kind = 'posts', cursor } = {}) =>
+    isHandle(cleanHandle(handle))
+      ? ask(
+          'x.post',
+          'x/posts',
+          { handle: cleanHandle(handle), kind: kind === 'posts' ? undefined : kind, cursor },
+          { posts: [] }
+        )
+      : { posts: [] },
   xPost: async (id, handle) =>
     /^\d+$/.test(id)
       ? ask('x.post', 'x/post', { id, handle: handle && cleanHandle(handle) }, null, xToken())
@@ -51,10 +62,22 @@ export const mirror: MirrorApi = {
     query.trim() ? ask('wiki', 'wiki/search', { q: query.trim(), limit }, []) : [],
   wikiSummary: async (title) =>
     title.trim() ? ask('wiki', 'wiki/summary', { title: title.trim() }, null) : null,
-  images: async (query, limit) =>
-    query.trim() ? ask('images', 'images', { q: query.trim(), limit }, []) : [],
-  archive: async (query, limit) =>
-    query.trim() ? ask('images', 'archive', { q: query.trim().toLowerCase(), limit }, []) : [],
+  images: async (query, limit = 20) => {
+    const q = query.trim();
+    if (!q) return [];
+    const [first, second] = await Promise.all([
+      commons.images(q, limit),
+      ask<Awaited<ReturnType<MirrorApi['images']>>>('images', 'images', { q, limit }, [])
+    ]);
+    return [...first, ...second].slice(0, limit);
+  },
+  archive: async (query, limit = 8) => {
+    const q = query.trim().toLowerCase();
+    if (!subjectOf(q).length) return [];
+    const museums = ask<Awaited<ReturnType<MirrorApi['archive']>>>('images', 'archive', { q, limit: 24 }, []);
+    return best(await Promise.all([commons.archive(q), museums]), q, limit);
+  },
+  gifs: (query) => ask('gifs', 'gifs', { q: query?.trim().toLowerCase() }, { gifs: [], topics: [] }),
   typeface: async ({ family, weight, italic, size, text }) =>
     text
       ? ask('images', 'typeface', { family, weight, italic: italic ? 1 : undefined, size, text }, null)

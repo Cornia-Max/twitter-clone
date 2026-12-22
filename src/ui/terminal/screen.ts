@@ -399,16 +399,14 @@ export class TerminalScreen {
 
   get selection(): ScreenSelection | null {
     const position = this.term.getSelectionPosition();
-    const text = this.term.getSelection();
-    return position && text ? { ...position, text } : null;
+    // Blank cells count: Paste and the menu are offered there too.
+    return position ? { ...position, text: this.term.getSelection() } : null;
   }
 
   copySelection(): string {
     const text = this.term.getSelection();
-    if (text) {
-      this.onCopy?.(text);
-      this.term.clearSelection();
-    }
+    if (text) this.onCopy?.(text);
+    this.term.clearSelection();
     return text;
   }
   onCopy?: (text: string) => void;

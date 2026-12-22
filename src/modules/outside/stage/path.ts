@@ -95,32 +95,39 @@ function eachNeighbour(grid: Grid, index: number, visit: (next: number, cost: nu
 export interface Reach {
   /** The reachable floor closest to a wish, no further than `within` from the anchor. */
   nearest(x: number, z: number, anchorX: number, anchorZ: number, within: number): Point | null;
+  /** Metres on foot to there, round whatever is in the way. */
+  walk(to: Point): number;
 }
 
 export function reachable(grid: Grid, x: number, z: number): Reach | null {
   const start = cellNear(grid, x, z, 0.6);
   if (start < 0) return null;
-  const seen = new Uint8Array(grid.free.length);
+  const far = new Float32Array(grid.free.length).fill(Infinity);
   const queue = [start];
-  seen[start] = 1;
-  while (queue.length)
-    eachNeighbour(grid, queue.pop()!, (next) => {
-      if (seen[next]) return;
-      seen[next] = 1;
+  far[start] = 0;
+  for (let i = 0; i < queue.length; i++)
+    eachNeighbour(grid, queue[i], (next, step) => {
+      const total = far[queue[i]] + step;
+      if (total >= far[next] - 1e-3) return;
+      far[next] = total;
       queue.push(next);
     });
   return {
     nearest(wishX, wishZ, anchorX, anchorZ, within) {
       let best: Point | null = null;
       let bestAt = Infinity;
-      for (let i = 0; i < seen.length; i++) {
-        if (!seen[i]) continue;
+      for (let i = 0; i < far.length; i++) {
+        if (far[i] === Infinity) continue;
         const point = centre(grid, i);
         if (Math.hypot(point[0] - anchorX, point[1] - anchorZ) > within) continue;
         const distance = Math.hypot(point[0] - wishX, point[1] - wishZ);
         if (distance < bestAt) [best, bestAt] = [point, distance];
       }
       return best;
+    },
+    walk(to) {
+      const cell = cellNear(grid, to[0], to[1], 0.6);
+      return cell < 0 ? Infinity : far[cell] * CELL;
     }
   };
 }
@@ -210,7 +217,10 @@ export function findPath(grid: Grid, from: Point, to: Point): Point[] | null {
 export const pathLength = (way: Point[]): number =>
   way.slice(1).reduce((sum, [x, z], i) => sum + Math.hypot(x - way[i][0], z - way[i][1]), 0);
 
-/** Floor next to somebody, in front of them if possible, at talking distance, that can be walked to. */
+/**
+ * Floor next to somebody, in front of them if possible, at talking distance,
+ * and on the side one comes from: nobody walks round a counter to talk to a customer.
+ */
 export function besidePerson(
   grid: Grid,
   from: Point,
@@ -229,7 +239,7 @@ export function besidePerson(
       const point = reach.nearest(x, z, x, z, 0.14);
       if (!point || taken.some((t) => Math.hypot(t[0] - point[0], t[1] - point[1]) < 0.6)) continue;
       const aside = 1 - Math.cos(turn);
-      const score = aside * 1.6 + distance + Math.hypot(point[0] - from[0], point[1] - from[1]) * 0.12;
+      const score = aside * 1.6 + distance + reach.walk(point) * 0.9;
       if (score < bestScore) [best, bestScore] = [point, score];
     }
   return best ?? reach.nearest(person.x, person.z, person.x, person.z, 2.4);

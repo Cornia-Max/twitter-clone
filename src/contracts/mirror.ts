@@ -408,6 +408,23 @@ export interface TickerItem {
   etf: boolean;
 }
 
+export interface Gif {
+  id: string;
+  /** A short film without sound, or a GIF file. Show it with `<Media>` as kind 'gif'. */
+  url: string;
+  /** Small and moving, for the grid. */
+  thumbUrl: string;
+  title: string;
+  width: number;
+  height: number;
+  sourceUrl: string;
+}
+export interface GifTopic {
+  term: string;
+  /** Moving. */
+  imageUrl: string;
+}
+
 export interface ArchivePicture {
   /** About 1000 pixels wide. */
   url: string;
@@ -430,6 +447,15 @@ export interface Typeface {
 
 export interface MirrorApi {
   xProfile(handle: string): Promise<MirrorXProfile | null>;
+  /**
+   * What an account really posted, newest first, about twenty entries at a time: posts and reposts, the same with its
+   * replies to others, or only posts with pictures and films. Pass `cursor` back for the older ones; no cursor in the
+   * answer means that there is nothing older. `[]` with a cursor of undefined also when X cannot be reached.
+   */
+  xPosts(
+    handle: string,
+    options?: { kind?: 'posts' | 'replies' | 'media'; cursor?: string }
+  ): Promise<{ posts: MirrorXPost[]; cursor?: string }>;
   xPost(id: string, handle?: string): Promise<MirrorXPost | null>;
   /** Real replies under a post, best first. */
   xReplies(postId: string): Promise<MirrorXPost[]>;
@@ -491,6 +517,8 @@ export interface MirrorApi {
       sourceUrl: string;
     }[]
   >;
+  /** Tenor. Without a query: what is popular right now, and what people look for. */
+  gifs(query?: string): Promise<{ gifs: Gif[]; topics: GifTopic[] }>;
   /** Public-domain pictures of museums and archives: old engravings, plates, photographs. May be cut up and changed. */
   archive(query: string, limit?: number): Promise<ArchivePicture[]>;
   /** A typeface of Google Fonts with only the characters of `text`. Null when there is no family of that name. */

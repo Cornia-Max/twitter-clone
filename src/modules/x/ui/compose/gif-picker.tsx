@@ -7,57 +7,39 @@ import { XDialog } from '../parts/dialog';
 import { Loading, Trouble } from '../parts/page';
 import type { MediaItem } from '@/contracts/common';
 
-const GIF = /\.gif(\?|$)/i;
-const IDEAS = [
-  'Applause',
-  'Excited',
-  'Facepalm',
-  'Happy dance',
-  'High five',
-  'Rocket launch',
-  'Robot',
-  'Cat'
-];
-
 function Results({ query, onPick }: { query: string; onPick: (item: MediaItem) => void }): React.JSX.Element {
-  // Wikimedia Commons understands `filemime:`, which leaves out the still pictures.
-  const { data, loading, failed, reload } = useMirror(
-    () => mirror.images(`${query} filemime:gif`, 40),
-    [query]
-  );
-  const found = data?.filter(({ url }) => GIF.test(url)) ?? [];
+  const { data, loading, failed, reload } = useMirror(() => mirror.gifs(query), [query]);
+  const found = data?.gifs ?? [];
   if (loading && !found.length) return <Loading />;
   if (failed) return <Trouble text='GIF search can’t be reached right now.' retry={reload} />;
   if (!found.length) return <Trouble text={`No GIFs found for “${query}”.`} />;
   return (
     <div className='columns-2 gap-1 p-1 @lg:columns-3'>
-      {found.map((image) => (
+      {found.map((gif) => (
         <button
-          key={image.url}
+          key={gif.id}
           type='button'
-          aria-label={image.title}
+          aria-label={gif.title}
           className='mb-1 block w-full overflow-hidden bg-(--x-field) hover:brightness-90'
           onClick={() => {
             onPick({
               id: newId('media'),
               kind: 'gif',
-              url: image.url,
-              width: image.width,
-              height: image.height,
-              alt: image.title,
+              url: gif.url,
+              width: gif.width,
+              height: gif.height,
+              alt: gif.title,
               provenance: 'mirrored'
             });
           }}
         >
           <img
-            src={image.thumbUrl}
+            src={gif.thumbUrl}
             alt=''
             loading='lazy'
             referrerPolicy='no-referrer'
             className='w-full'
-            style={{
-              aspectRatio: image.width && image.height ? `${image.width} / ${image.height}` : undefined
-            }}
+            style={{ aspectRatio: gif.width && gif.height ? `${gif.width} / ${gif.height}` : undefined }}
           />
         </button>
       ))}
@@ -65,7 +47,39 @@ function Results({ query, onPick }: { query: string; onPick: (item: MediaItem) =
   );
 }
 
-/** Animated pictures from the open image search; what cannot be reached is said, not faked. */
+/** What people look for today, each under a moving picture. */
+function Topics({ onChoose }: { onChoose: (term: string) => void }): React.JSX.Element {
+  const { data, loading, failed, reload } = useMirror(() => mirror.gifs(), []);
+  if (loading && !data?.topics.length) return <Loading />;
+  if (failed) return <Trouble text='GIF search can’t be reached right now.' retry={reload} />;
+  return (
+    <ul className='grid grid-cols-2 gap-px'>
+      {data?.topics.map(({ term, imageUrl }) => (
+        <li key={term}>
+          <button
+            type='button'
+            className='relative flex h-[120px] w-full items-end overflow-hidden bg-(--x-field) p-3 text-left hover:brightness-90'
+            onClick={() => onChoose(term)}
+          >
+            <img
+              src={imageUrl}
+              alt=''
+              loading='lazy'
+              referrerPolicy='no-referrer'
+              className='absolute inset-0 size-full object-cover'
+            />
+            <span className='absolute inset-0 bg-linear-to-t from-black/60 to-transparent' />
+            <span className='relative text-xl leading-6 font-bold text-white first-letter:uppercase'>
+              {term}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What cannot be reached is said, not faked. */
 export function GifPicker({
   onPick,
   onClose
@@ -105,24 +119,13 @@ export function GifPicker({
       </header>
       <div className='min-h-0 flex-1 overflow-y-auto'>
         {!query ? (
-          <ul className='grid h-full auto-rows-fr grid-cols-2 gap-px'>
-            {IDEAS.map((idea, i) => (
-              <li key={idea}>
-                <button
-                  type='button'
-                  className='flex h-full min-h-28 w-full items-end p-3 text-left text-xl font-bold text-white transition-[filter] hover:brightness-110'
-                  style={{ background: `hsl(${200 + i * 22} 55% ${34 + (i % 3) * 5}%)` }}
-                  onClick={() => {
-                    setText(idea);
-                    setQuery(idea);
-                    field.current?.focus();
-                  }}
-                >
-                  {idea}
-                </button>
-              </li>
-            ))}
-          </ul>
+          <Topics
+            onChoose={(term) => {
+              setText(term);
+              setQuery(term);
+              field.current?.focus();
+            }}
+          />
         ) : (
           <Results key={query} query={query} onPick={(item) => (onPick(item), onClose())} />
         )}

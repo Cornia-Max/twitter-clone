@@ -5,7 +5,7 @@ import { newId } from '@/kernel/ids';
 import { vfs } from '@/kernel/vfs';
 import { mirror } from '@/mirror';
 import { parseVfsUrl, vfsUrl } from '@/ui/media-url';
-import { load, SIDE, sightOf } from './files';
+import { dataUrlOf, load, SIDE, sightOf } from './files';
 import { setUp } from './easel';
 import { logosIn, LOGOS } from './marks';
 import { CRITIC_SYSTEM, DRAW_SYSTEM, PLAN_SYSTEM, redrawPrompt } from './prompts';
@@ -39,7 +39,12 @@ export interface DrawRequest {
 
 interface Given extends Material {
   what: string;
+  /** Where it was found. */
+  source?: string;
 }
+
+/** Large enough to see where the object ends and the caption begins. */
+const FIND_SIDE = 560;
 
 const SHAPES = [
   '1200x675',
@@ -58,6 +63,7 @@ const PLAN = z.object({
     z.object({
       search: z.string(),
       instead: z.string(),
+      look: z.enum(['photograph', 'engraving', 'object']),
       use: z.string().describe('what it is for in the picture')
     })
   ),
@@ -76,38 +82,51 @@ const artistOf = (by: Actor | undefined): string =>
     ? `${by.name}${by.real ? ' (real account, simulated)' : ''}, ${by.occupation ?? by.kind.replace('_', ' ')}${by.bio ? `. In their own words: ${by.bio.slice(0, 240)}` : ''}${by.voice ? `. Tone: ${by.voice}` : ''}`
     : 'whoever would make this';
 
-/** What the archives have under that name, seen small by Claude and fetched large when it is used. */
-async function find(name: string, use: string): Promise<Given[]> {
-  const results = (await mirror.archive(name, 6)).filter(
-    ({ width, height }) => !width || (width >= 500 && height >= 300)
+/** What the archives have under these names, seen small by Claude and fetched large when it is used. */
+async function find(names: string[], use: string, count: number, have: Given[] = []): Promise<Given[]> {
+  const answers = await Promise.all(
+    names.filter((name) => name.trim()).map((name) => mirror.archive(name.trim(), 10))
   );
+  // In turns, so that a name with many weak finds does not push out one with few good ones.
+  const results = Array.from({ length: 10 }, (_, i) => answers.flatMap((list) => list[i] ?? [])).flat();
+  const known = new Set(have.map(({ source }) => source));
+  const fresh = results.filter(({ url, width, height }) => {
+    if (known.has(url) || (width && (width < 500 || height < 300))) return false;
+    known.add(url);
+    return true;
+  });
   const pictures = await Promise.all(
-    results.slice(0, 5).map(async (result) => ({
+    fresh.slice(0, count + 2).map(async (result) => ({
       result,
-      picture: await load({ kind: 'image', url: result.thumbUrl }, 420)
+      picture: await load({ kind: 'image', url: result.thumbUrl }, FIND_SIDE)
     }))
   );
-  return pictures.flatMap(({ result, picture }) =>
-    picture
-      ? [
-          {
-            picture,
-            full: () => load({ kind: 'image', url: result.url }, 1500),
-            what: `for "${use}": ${result.title} (${result.credit})`
-          }
-        ]
-      : []
-  );
+  return pictures
+    .flatMap(({ result, picture }) =>
+      picture
+        ? [
+            {
+              picture,
+              source: result.url,
+              full: () => dataUrlOf(result.url),
+              what: `for "${use}": ${result.title} (${result.credit})`
+            }
+          ]
+        : []
+    )
+    .slice(0, count);
 }
 
 const searchArchives = async ({ archive }: Plan): Promise<Given[]> =>
   (
     await Promise.all(
-      archive.slice(0, 3).map(async ({ search, instead, use }) => {
-        const found = await find(search, use);
-        if (found.length < 3 && instead.trim()) found.push(...(await find(instead, use)));
-        return found.slice(0, 4);
-      })
+      archive.slice(0, 3).map(({ search, instead, look, use }) =>
+        find(
+          [search, instead].filter((name) => name.trim()).map((name) => `${name} ${look}`),
+          use,
+          5
+        )
+      )
     )
   ).flat();
 
@@ -247,8 +266,8 @@ ${logos.length ? `<logos>${logos.map((key) => `logo:${key}`).join(', ')}</logos>
             : null;
         const heard = verdict && !verdict.passes ? verdict.tells.slice(0, 4) : [];
         if (!flaws.length && !heard.length) break;
-        if (heard.length && verdict?.find.trim() && material.length < 14)
-          material.push(...(await find(verdict.find, 'the art director asked for this')).slice(0, 4));
+        if (heard.length && verdict?.find.trim() && material.length < 16)
+          material.push(...(await find([verdict.find], 'the art director asked for this', 4, material)));
         const again = await brain.text({
           ...call,
           history: [

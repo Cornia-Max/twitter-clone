@@ -173,12 +173,19 @@ export function useSwipe(options: SwipeOptions): SwipeHandlers {
   );
 }
 
-/** Live content size of an element; 0x0 until it is mounted and measured. Measured before the first paint. */
+/**
+ * Live content size of an element; 0x0 until it is mounted and measured. Measured before the first paint, also when the
+ * element only appears later or is replaced by another one.
+ */
 export function useSize(ref: RefObject<HTMLElement | SVGElement | null>): { width: number; height: number } {
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const watched = useRef<{ element: Element; observer?: ResizeObserver }>(undefined);
+  // On every render: a ref does not tell when it changes.
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!element) return;
+    if (!element || element === watched.current?.element) return;
+    watched.current?.observer?.disconnect();
+    watched.current = { element };
     const update = (width: number, height: number): void =>
       setSize((old) => (old.width === width && old.height === height ? old : { width, height }));
     const box = getComputedStyle(element);
@@ -191,7 +198,14 @@ export function useSize(ref: RefObject<HTMLElement | SVGElement | null>): { widt
       update(entry.contentRect.width, entry.contentRect.height)
     );
     observer.observe(element);
-    return () => observer.disconnect();
-  }, [ref]);
+    watched.current.observer = observer;
+  });
+  useLayoutEffect(
+    () => () => {
+      watched.current?.observer?.disconnect();
+      watched.current = undefined;
+    },
+    []
+  );
   return size;
 }

@@ -21,6 +21,7 @@ export type Kind =
   | 'raw'
   | 'wiki'
   | 'images'
+  | 'gifs'
   | 'hf.list'
   | 'hf.repo'
   | 'hf.rows'
@@ -44,6 +45,7 @@ const POLICY: Record<Kind, { ttl: number; keep?: number }> = {
   raw: { ttl: 0 },
   wiki: { ttl: DAY },
   images: { ttl: DAY },
+  gifs: { ttl: HOUR },
   'hf.list': { ttl: 10 * MINUTE, keep: 14 },
   'hf.repo': { ttl: 10 * MINUTE },
   'hf.rows': { ttl: DAY },
@@ -141,6 +143,9 @@ async function load(
     const response = await fetch(url, { headers, signal: AbortSignal.timeout(28_000) });
     if (!response.ok) throw new Error(String(response.status));
     const data = (await response.json()) as unknown;
+    // Some of the services the browser asks itself say 200 to everything.
+    if (url.startsWith('https:') && data && typeof data === 'object' && 'error' in data)
+      throw new Error('refused');
     // The server had to fall back to an old answer itself: use it, but ask again soon.
     const old = response.headers.get('x-mirror-stale') === '1';
     remember(key, { kind, at: old ? Date.now() - POLICY[kind].ttl : Date.now(), data });
@@ -153,7 +158,8 @@ async function load(
     throw error;
   } finally {
     running.delete(key);
-    for (const listener of [...listeners]) listener(key);
+    // Of what is never kept nobody can read the answer again: asking would only send the question once more.
+    if (POLICY[kind].ttl) for (const listener of [...listeners]) listener(key);
   }
 }
 
@@ -187,7 +193,9 @@ export async function ask<T>(
 
   let work = running.get(key);
   if (!work) {
-    work = load(kind, key, `/api/mirror/${key.replace(/\?$/, '')}`, headers);
+    // A few open services are asked by the browser itself.
+    const address = path.startsWith('https:') ? key : `/api/mirror/${key.replace(/\?$/, '')}`;
+    work = load(kind, key, address, headers);
     running.set(key, work);
     work.catch(() => undefined);
   }

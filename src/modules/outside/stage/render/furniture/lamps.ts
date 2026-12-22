@@ -184,7 +184,10 @@ const linearLamp: Maker = (k, i, s) => {
   });
   k.box(w - 0.02, 0.004, d - 0.014, 0, 0, 0, { mat: 'glow', color: '#fff1dc', rough: 1.7 });
   for (const x of [-1, 1])
-    k.bar([x * (w / 2 - 0.1), 0.05, 0], [x * (w / 2 - 0.1), s.ceiling - i.y, 0], 0.0015, { color: '#9a9a98', metal: 0.8 });
+    k.bar([x * (w / 2 - 0.1), 0.05, 0], [x * (w / 2 - 0.1), s.ceiling - i.y, 0], 0.0015, {
+      color: '#9a9a98',
+      metal: 0.8
+    });
   for (const x of w > 1.2 ? [-0.3, 0.3] : [0]) s.lamp(x * w, -0.05, 0, 1.7, 4, 0.35);
 };
 

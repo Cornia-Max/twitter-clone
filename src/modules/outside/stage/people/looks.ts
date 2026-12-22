@@ -72,18 +72,18 @@ const PEOPLE = [
 ] as const;
 
 const SOFT = [
-  '#e8e4da',
-  '#c9c2b2',
-  '#7f8d7a',
-  '#5d7488',
-  '#a65f46',
-  '#2f3a45',
-  '#8b8f94',
-  '#c9a35c',
-  '#6b4a4a',
-  '#46594e',
-  '#b8a58c',
-  '#dcd3c4'
+  '#e8e3d8',
+  '#c9bba4',
+  '#2f3b4c',
+  '#4a5a4a',
+  '#8c4634',
+  '#5d7a94',
+  '#33363a',
+  '#c99a45',
+  '#7a4a55',
+  '#6d7f6a',
+  '#a9b4bb',
+  '#b8775a'
 ];
 const SHIRTS = ['#eef0f1', '#dfe7ee', '#f1ede4', '#c9d6e2', '#e8dfd6', '#b9c4cc'];
 const SUITS = ['#23272e', '#2b3240', '#3d4046', '#1d1f23', '#4a4540', '#5b5f66', '#33383a'];

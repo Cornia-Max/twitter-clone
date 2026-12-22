@@ -56,6 +56,13 @@ export class Proc {
   get fs(): Fs {
     return this.host.fs;
   }
+  /** Who runs it: root under sudo. */
+  get user(): string {
+    return this.env.SUDO_USER ? (this.env.USER ?? 'root') : this.host.user;
+  }
+  get uid(): number {
+    return this.user === 'root' ? 0 : this.host.uid;
+  }
   /** The terminal, when there is one to draw on. */
   get tty(): Tty | null {
     return this.shell.tty;

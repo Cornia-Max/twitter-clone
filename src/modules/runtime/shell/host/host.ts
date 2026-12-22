@@ -311,11 +311,13 @@ export class Host {
   }
   pipPackages(): Record<string, string> {
     const base =
-      this.kind === 'phone' || this.kind === 'owned'
-        ? BASE_PIP.minimal
-        : this.kind === 'notebook'
-          ? { ...BASE_PIP.image, ...BASE_PIP.notebook }
-          : BASE_PIP.image;
+      this.kind === 'phone'
+        ? BASE_PIP.phone
+        : this.kind === 'owned'
+          ? BASE_PIP.minimal
+          : this.kind === 'notebook'
+            ? { ...BASE_PIP.image, ...BASE_PIP.notebook }
+            : BASE_PIP.image;
     const out: Record<string, string> = {};
     const torch = /torch-?v?(\d)\.?(\d+)\.?(\d)/.exec(this.machine?.image ?? '');
     for (const [name, version] of Object.entries({ ...base, ...this.record.pip }))
@@ -616,7 +618,8 @@ const SYSTEM_PROCESSES: Record<HostKind, [number, string, number, string?][]> = 
 };
 
 /** Python packages that come with the image. Names normalised like PyPI does. */
-const BASE_PIP: Record<'minimal' | 'image' | 'notebook', Record<string, string>> = {
+const BASE_PIP: Record<'phone' | 'minimal' | 'image' | 'notebook', Record<string, string>> = {
+  phone: { pip: '26.3.1' },
   minimal: { pip: '24.0', setuptools: '68.1.2', wheel: '0.42.0' },
   image: {
     pip: '25.2',

@@ -94,6 +94,21 @@ describe('walking', () => {
   });
 });
 
+it('talks to customers from their own side of the counter', () => {
+  for (const kind of ['cafe', 'shop', 'bank', 'hotel', 'airport'] as const)
+    for (const p of SEEDS.slice(0, 20).map((seed) => planOf(kind, seed))) {
+      const grid = walkGrid(p);
+      const door = p.spots.find((s) => s.kind === 'door')!;
+      const staff = p.spots.filter((s) => s.kind === 'counter');
+      for (const guest of p.spots.filter((s) => s.kind === 'stand' && s.top)) {
+        const at = besidePerson(grid, door.from, guest)!;
+        const nearest = Math.min(...staff.map((s) => Math.hypot(s.x - at[0], s.z - at[1])));
+        const own = Math.hypot(guest.x - at[0], guest.z - at[1]);
+        expect(nearest, `${kind} ${guest.id}`).toBeGreaterThan(Math.min(own, 0.9));
+      }
+    }
+});
+
 it('makes room for every machine of a data centre', () => {
   expect(planOf('datacenter', 'big', 40).bays.length).toBeGreaterThanOrEqual(40);
 });

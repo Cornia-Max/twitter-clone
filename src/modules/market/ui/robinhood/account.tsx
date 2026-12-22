@@ -250,7 +250,7 @@ export function LinkBank(): React.JSX.Element {
               : 'You don’t have a bank account yet. Open one first, then come back.'}
           </Notice>
           {!accounts.length && (
-            <Pill className='mt-5' onClick={() => openApp('chase')}>
+            <Pill className='mt-5' onClick={() => openApp('bank')}>
               Open a bank account
             </Pill>
           )}

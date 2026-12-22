@@ -355,15 +355,16 @@ export class Person {
     const { place, scale } = this;
     const seat = (place.seat ?? 0.45) / scale;
     const arc = Math.sin(amount * Math.PI);
-    const hipsY = seat + 0.108;
     const lounge = seat < 0.44 && !place.top ? 1 : 0;
-    const back = -0.085 - lounge * 0.05;
+    const hipsY = seat + 0.108 + lounge * 0.02;
+    // On a sofa far enough forward for the knees to clear the cushion, leaning back from there.
+    const back = -0.04 + lounge * 0.075;
     goal.hips.lerp(v(Math.sin(t * 0.21) * 0.006, hipsY, back), amount);
-    goal.hipsPitch = mix(goal.hipsPitch, -0.13 - lounge * 0.12, amount) + arc * 0.28;
+    goal.hipsPitch = mix(goal.hipsPitch, -0.09 - lounge * 0.2, amount) + arc * 0.28;
     goal.spinePitch = mix(goal.spinePitch, place.keys ? 0.2 : place.top ? 0.17 : 0.06, amount) + arc * 0.42;
     goal.hipsRoll *= 1 - amount;
     const floor = Math.max(0, seat - 0.5);
-    const out = seat > 0.62 ? 0.27 : 0.36 + lounge * 0.08;
+    const out = seat > 0.62 ? 0.28 : 0.38 + lounge * 0.15;
     for (const i of [0, 1] as const) {
       const side = i ? -1 : 1;
       const far = out + (this.offset % 1 > 0.5 === !!i ? 0.07 : 0);

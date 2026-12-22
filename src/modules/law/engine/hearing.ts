@@ -1,0 +1,283 @@
+import { bus } from '@/kernel/bus';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
+import { getActor } from '@/world/actors';
+import { usd } from '@/world/money';
+import { homeOf } from './cast';
+import { change, courtDay, enter, opponentOf, theirSide } from './docket';
+import { closeCase, dropVisit, enterJudgment } from './judgment';
+import { levy } from './money';
+import { recordOf } from './minds';
+import { postNotice } from './post';
+import { acceptOffer, makeOffer } from './settle';
+import { caseOf, courtOf, engagementFor } from './state';
+import { plan } from './steps';
+import type { Ability } from '@/contracts/actors';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { LegalCase } from '@/contracts/law';
+import type { Visit } from '@/contracts/outside';
+
+/* A day in court: the player goes there, or sends a lawyer, or joins by video, or lets it pass. */
+
+export const HEARING = 'law.hearing';
+const LENGTH = 90 * MINUTE;
+
+const nameOfHearing = (file: LegalCase): string =>
+  file.track === 'small'
+    ? 'Small claims hearing'
+    : file.track === 'urgent'
+      ? 'Injunction hearing'
+      : file.track === 'arbitration'
+        ? 'Arbitration hearing'
+        : 'Hearing';
+
+/** The court sets a date and tells everybody. */
+export function setHearing(caseId: Id, wanted: Ms, now: Ms = clock.now(), why?: string): void {
+  const file = caseOf(caseId);
+  if (!file || file.stage === 'closed') return;
+  const court = courtOf(file);
+  const at = courtDay(wanted, file.track === 'urgent' ? 9 : 10, homeOf().timezone);
+  dropVisit(file, 'The court moved the date');
+  const moved = !!file.hearingAt;
+  const mode = file.hearing?.mode ?? 'person';
+  const when = new Date(at).toLocaleString('en-US', {
+    dateStyle: 'full',
+    timeStyle: 'short',
+    timeZone: homeOf().timezone
+  });
+  change(caseId, (draft) => {
+    draft.hearingAt = at;
+    draft.hearing = { mode, ...(file.hearing?.counselAttends && { counselAttends: true }) };
+  });
+  const entry = enter(
+    caseId,
+    {
+      at: now,
+      by: 'court',
+      kind: 'notice',
+      title: `${moved ? 'Notice of new hearing date' : `Notice of ${nameOfHearing(file).toLowerCase()}`}: ${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: homeOf().timezone })}`,
+      text: `${why ? `${why}\n\n` : ''}The ${nameOfHearing(file).toLowerCase()} in this matter is set for **${when}** before ${file.judge?.name ?? 'the court'}, ${court.name}, ${court.city}.\n\nBring the documents you rely on. ${file.playerIs === 'defendant' ? 'If you do not appear, the court can decide against you in your absence.' : 'If you do not appear, the court can dismiss your claim.'} A request to attend by video or to have the matter decided on the papers must be made before the hearing.`
+    },
+    'moved'
+  );
+  const updated = caseOf(caseId);
+  if (updated) postNotice(updated, entry, now);
+  plan(caseId, 'hearing', Math.max(now, at - 45 * DAY));
+}
+
+/** Arranges the visit. From here on being there is a matter of getting there. */
+export async function arrangeHearing(file: LegalCase, now: Ms): Promise<void> {
+  const { hearingAt, hearing, judge } = file;
+  if (!hearingAt || file.stage === 'closed') return;
+  const outside = tryService('outside');
+  const lawyer = engagementFor(file.id);
+  const lawyerThere = !!lawyer && hearing?.counselAttends !== false;
+  if (hearing?.mode === 'papers' || !outside) {
+    plan(file.id, 'decide', Math.max(now, hearingAt + 4 * HOUR), { why: 'on the papers' });
+    if (hearing?.mode !== 'papers') change(file.id, (draft) => void (draft.hearing = { mode: 'papers' }));
+    return;
+  }
+  const place = await outside.nearest('court');
+  const party = opponentOf(file);
+  const opponent = party.actorId ? getActor(party.actorId) : undefined;
+  const court = courtOf(file);
+  const visit = outside.arrange({
+    kind: HEARING,
+    title: `${nameOfHearing(file)}: ${file.title}`,
+    place,
+    at: hearingAt,
+    until: hearingAt + 30 * MINUTE,
+    withIds: [
+      judge?.actorId,
+      party.counsel?.actorId,
+      opponent && opponent.kind !== 'org' ? opponent.id : undefined,
+      lawyerThere ? lawyer.lawyerId : undefined
+    ].filter((id): id is Id => !!id),
+    situation: situationOf(file, court.name),
+    ref: file.id,
+    byVideo: hearing?.mode === 'video'
+  });
+  change(file.id, (draft) => {
+    draft.hearing = { ...draft.hearing, mode: draft.hearing?.mode ?? 'person', visitId: visit.id };
+  });
+}
+
+function situationOf(file: LegalCase, court: string): string {
+  const party = opponentOf(file);
+  return `${nameOfHearing(file)} before ${file.judge?.name ?? 'the judge'} at the ${court}. The player is the ${file.playerIs}; the other side is ${party.name}${party.counsel ? `, represented by ${party.counsel.lawyer}` : ', without a lawyer'}. The judge runs it: opening, the claimant's case, questions to each side with the papers in hand, closing words, then a ruling or a date for one. Opposing counsel objects, quotes the player's own words back and pounces on contradictions. Nobody lets the player ramble; contempt has a price. A hearing takes a handful of exchanges, not an afternoon.\n${recordOf(file, { for: 'judge', room: 3200 })}`;
+}
+
+const caseOfVisit = (visit: Visit): LegalCase | undefined => caseOf(visit.ref);
+
+/** What can really come out of a hearing. The judge does these, or the other side offers the last one. */
+export function hearingOutcomes(visit: Visit): Ability[] {
+  const file = caseOfVisit(visit);
+  if (!file || file.stage === 'closed' || file.judgment) return [];
+  const undecided = (): true | string => (caseOf(file.id)?.judgment ? 'the case is already decided' : true);
+  const max = file.demandCents / 100;
+  return [
+    {
+      id: 'rule_from_the_bench',
+      what: `The judge decides the case now, after both sides have been heard. amount: dollars the defendant has to pay (0 = the claim is dismissed, at most ${max}). text: the reasons and any order besides money, 40 to 120 words.`,
+      allow: ({ amount, text }) =>
+        amount === undefined || amount < 0 || amount > max
+          ? `the amount must be between 0 and ${max}`
+          : !text
+            ? 'a ruling needs reasons'
+            : undecided(),
+      run: ({ amount = 0, text = '' }) => {
+        const wins =
+          amount > 0 || /\border(s|ed)? (the )?defendant|enjoin|shall (remove|stop|cease)/i.test(text);
+        enterJudgment(file.id, {
+          winner: wins ? 'plaintiff' : 'defendant',
+          amountCents: Math.round(amount * 100),
+          costsCents: 0,
+          orders: [],
+          reasons: text
+        });
+        return `${file.judge?.name ?? 'The judge'} ruled in ${file.title}: ${amount ? `${file.defendant.name} pays ${usd(Math.round(amount * 100))}` : wins ? 'the claimant prevails' : 'the claim is dismissed'}.`;
+      }
+    },
+    {
+      id: 'reserve_judgment',
+      what: 'The judge has heard enough and will decide in writing within days.',
+      allow: undecided,
+      run: () => {
+        plan(file.id, 'decide', clock.now() + 6 * DAY);
+        return `The decision in ${file.title} will come in writing.`;
+      }
+    },
+    {
+      id: 'adjourn',
+      what: 'The judge stops for today and sets another day, for a good reason only: missing documents or witnesses, an illness, talks that need time. amount: days from now, 7 to 60. text: the reason.',
+      allow: ({ amount = 0 }) => (amount < 7 || amount > 60 ? 'between 7 and 60 days' : undecided()),
+      run: ({ amount = 21, text = '' }) => {
+        setHearing(file.id, clock.now() + amount * DAY, clock.now(), text);
+        return `The hearing in ${file.title} was adjourned.`;
+      }
+    },
+    {
+      id: 'settle_in_the_corridor',
+      what: `The two sides agree on an amount the defendant pays to end it, spoken out loud and accepted by both. amount: dollars, up to ${max}. text: other terms, or nothing.`,
+      allow: ({ amount }) =>
+        amount === undefined || amount < 0 || amount > max ? `an amount up to ${max}` : undecided(),
+      run: ({ amount = 0, text = '' }) => {
+        const offer = makeOffer(file.id, theirSide(file), {
+          amountCents: Math.round(amount * 100),
+          terms: text
+        });
+        const agreement = offer && acceptOffer(file.id, offer.id);
+        return agreement
+          ? `Both sides agreed to settle ${file.title} for ${usd(Math.round(amount * 100))}; the agreement is out for signature.`
+          : 'The settlement talks led nowhere.';
+      }
+    },
+    {
+      id: 'fine_for_contempt',
+      what: 'The judge fines the player on the spot for insulting the court, lying openly or refusing to be quiet, after a warning. amount: 100 to 2000 dollars. text: what for.',
+      allow: ({ amount = 0 }) => (amount >= 100 && amount <= 2000 ? true : 'between 100 and 2000 dollars'),
+      run: ({ amount = 100, text = '' }) => {
+        const cents = Math.round(amount * 100);
+        const taken = levy(file, cents, clock.now());
+        const entry = enter(file.id, {
+          at: clock.now(),
+          by: 'court',
+          kind: 'order',
+          title: `Order holding ${file[file.playerIs].name} in contempt`,
+          text: `${text}\n\nA fine of ${usd(cents)} is imposed${taken < cents ? `; ${usd(taken)} could be collected` : ' and was collected'}.`
+        });
+        postNotice(caseOf(file.id) ?? file, entry, clock.now());
+        return `The judge fined the player ${usd(cents)} for contempt.`;
+      }
+    }
+  ];
+}
+
+function ended(visit: Visit, summary: string): void {
+  const file = caseOfVisit(visit);
+  if (visit.kind !== HEARING || !file || file.stage === 'closed') return;
+  /** A new date may have been set in the courtroom. */
+  const current = file.hearing?.visitId === visit.id;
+  const at = Math.min(clock.now(), (visit.until ?? clock.now()) + LENGTH);
+  if (visit.status === 'done') {
+    enter(file.id, {
+      at: clock.now(),
+      by: 'court',
+      kind: 'minutes',
+      title: `${nameOfHearing(file)} held`,
+      text: summary
+    });
+    const now = caseOf(file.id);
+    // Judgment, new date or settlement may already have come out of it.
+    if (current && now && !now.judgment) plan(file.id, 'decide', clock.now() + 5 * DAY, { why: summary });
+    return;
+  }
+  if (!current) return;
+  const lawyer = engagementFor(file.id);
+  if (lawyer && file.hearing?.counselAttends !== false) {
+    enter(file.id, {
+      at,
+      by: 'court',
+      kind: 'minutes',
+      title: `${nameOfHearing(file)} held`,
+      text: `${file[file.playerIs].name} did not appear in person and was represented by ${file[file.playerIs].counsel?.lawyer ?? 'counsel'}. ${opponentOf(file).name} appeared. Both sides were heard and the matter was submitted.`
+    });
+    plan(file.id, 'decide', at + 5 * DAY);
+    return;
+  }
+  absent(file.id, at);
+}
+
+/** The player did not come. A claimant who stays away loses the claim; a defendant loses the word. */
+export function absent(caseId: Id, at: Ms): void {
+  const file = caseOf(caseId);
+  if (!file || file.stage === 'closed' || file.judgment) return;
+  const { name } = file[file.playerIs];
+  enter(caseId, {
+    at,
+    by: 'court',
+    kind: 'minutes',
+    title: `${nameOfHearing(file)}: no appearance by ${name}`,
+    text: `The case was called. ${opponentOf(file).name} appeared. There was no appearance by or for ${name}, and no reason was given to the court.`
+  });
+  if (file.playerIs === 'plaintiff') {
+    const order = enter(caseId, {
+      at,
+      by: 'court',
+      kind: 'order',
+      title: 'Order of dismissal',
+      text: `${name} did not appear to prove the claim. The case is dismissed without prejudice: the claim has not been decided and can be brought again.`
+    });
+    postNotice(caseOf(caseId) ?? file, order, at);
+    closeCase(caseId, { result: 'dismissed', amountCents: 0, orders: [] }, at);
+    return;
+  }
+  const answered = file.entries.some(({ kind }) => kind === 'answer');
+  if (answered) plan(caseId, 'decide', at + 3 * DAY, { why: `${name} did not appear at the hearing.` });
+  else defaultJudgment(caseId, `${name} neither answered the claim nor appeared at the hearing.`, at);
+}
+
+/** Silence. What was claimed and not denied counts as true, so this needs no judge to think about it. */
+export function defaultJudgment(caseId: Id, why: string, at: Ms): void {
+  const file = caseOf(caseId);
+  if (!file || file.judgment || file.stage === 'closed') return;
+  const court = courtOf(file);
+  enterJudgment(
+    caseId,
+    {
+      winner: 'plaintiff',
+      amountCents: file.demandCents,
+      costsCents: court.feeCents,
+      orders: file.relief ? [{ text: file.relief, days: 14 }] : [],
+      reasons: `${why} The facts alleged in the claim are therefore taken as admitted. They support a claim for ${file.cause}, and the amount follows from the claim.\n\nA party that had a good reason for its silence can ask the court to set this judgment aside.`
+    },
+    { byDefault: true, at }
+  );
+}
+
+export function startHearings(): Unsubscribe[] {
+  return [
+    ...(tryService('outside') ? [tryService('outside')!.outcomes(HEARING, hearingOutcomes)] : []),
+    bus.on('visit.ended', ({ visit, summary }) => ended(visit, summary))
+  ];
+}

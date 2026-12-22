@@ -127,43 +127,6 @@ export async function wikiSummary(title: string): Promise<Result<'wikiSummary'>>
 
 /* ----------------------------------------------------- Images ---------------------------------------------------- */
 
-interface CommonsInfo {
-  url?: string;
-  thumburl?: string;
-  thumbwidth?: number;
-  descriptionurl?: string;
-  width?: number;
-  height?: number;
-  mime?: string;
-  extmetadata?: Record<string, { value?: string }>;
-}
-export const imagesFromCommons = (answer: {
-  query?: { pages?: { title?: string; index?: number; imageinfo?: CommonsInfo[] }[] };
-}): Result<'images'> =>
-  (answer.query?.pages ?? [])
-    .sort((a, b) => num(a.index) - num(b.index))
-    .flatMap((page) => {
-      const info = page.imageinfo?.[0];
-      const url = httpsUrl(info?.url);
-      const thumbUrl = httpsUrl(info?.thumburl) ?? url;
-      if (!info || !url || !thumbUrl || !/^image\/(jpeg|png|webp|gif)$/.test(info.mime ?? '')) return [];
-      const author = clip(plain(info.extmetadata?.Artist?.value ?? ''), 80) || 'Unknown author';
-      const license = plain(info.extmetadata?.LicenseShortName?.value ?? '');
-      return [
-        {
-          url,
-          thumbUrl,
-          title:
-            plain(info.extmetadata?.ObjectName?.value ?? '') ||
-            (page.title ?? '').replace(/^File:|\.\w+$/g, '').replace(/_/g, ' '),
-          width: num(info.width),
-          height: num(info.height),
-          credit: [author, license, 'via Wikimedia Commons'].filter(Boolean).join(', '),
-          sourceUrl: httpsUrl(info.descriptionurl) ?? url
-        }
-      ];
-    });
-
 export const imagesFromOpenverse = (answer: {
   results?: {
     url?: string;
@@ -199,35 +162,13 @@ export const imagesFromOpenverse = (answer: {
       : [];
   });
 
-export async function images(query: string, limit: number): Promise<Result<'images'>> {
-  const count = Math.min(Math.max(limit, 1), 50);
-  const commons = new URLSearchParams({
-    action: 'query',
-    generator: 'search',
-    gsrsearch: `filetype:bitmap ${query}`,
-    gsrnamespace: '6',
-    gsrlimit: String(count),
-    prop: 'imageinfo',
-    iiprop: 'url|size|mime|extmetadata',
-    iiextmetadatafilter: 'Artist|LicenseShortName|ObjectName',
-    iiurlwidth: '640',
-    format: 'json',
-    formatversion: '2'
-  });
-  const results = await Promise.allSettled([
-    getJson<Parameters<typeof imagesFromCommons>[0]>(
-      `https://commons.wikimedia.org/w/api.php?${commons}`
-    ).then(imagesFromCommons),
-    getJson<Parameters<typeof imagesFromOpenverse>[0]>(
-      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=${Math.min(count, 20)}`
-    ).then(imagesFromOpenverse)
-  ]);
-  const found = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
-  // Nothing found only counts when everybody was asked.
-  const failed = results.find((result) => result.status === 'rejected');
-  if (!found.length && failed) throw failed.reason;
-  return found.slice(0, count);
-}
+/** Without Wikimedia Commons, which the browser asks itself. */
+export const images = async (query: string, limit: number): Promise<Result<'images'>> =>
+  imagesFromOpenverse(
+    await getJson<Parameters<typeof imagesFromOpenverse>[0]>(
+      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=${Math.min(Math.max(limit, 1), 20)}`
+    )
+  );
 
 /* ----------------------------------------------------- GitHub ---------------------------------------------------- */
 

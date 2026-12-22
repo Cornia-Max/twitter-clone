@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { adapt } from './adapters';
 import { absolute, absoluteCss } from './css';
 import { hasDoctype, lowerCaseAttributes, openDocument, tagsIn } from './dom';
 import { dressed } from './fonts';
@@ -139,6 +140,7 @@ export function mirrorHtml(html: string, url: string, nonce: string): string {
   const document = openDocument(html);
   openTemplates(document);
   const base = httpsUrl(document.querySelector('base[href]')?.getAttribute('href'), url) ?? url;
+  const added = adapt(document, url);
   const content = (selector: string): string | undefined =>
     document.querySelector(selector)?.getAttribute('content')?.trim() || undefined;
 
@@ -242,7 +244,7 @@ export function mirrorHtml(html: string, url: string, nonce: string): string {
   const markup = document.toString().replace(/^\s*<!doctype[^>]*>/i, '');
   const extra = `<meta charset="utf-8"><meta name="referrer" content="no-referrer">${
     head.querySelector('meta[name="viewport"]') ? '' : '<meta name="viewport" content="width=device-width">'
-  }${injected(info, nonce)}`;
+  }${injected(info, nonce)}${added && `<script nonce="${nonce}">${added}</script>`}`;
   return (
     (hasDoctype(html) ? '<!DOCTYPE html>' : '') +
     markup.replaceAll(SHADOW, 'template').replace(/<head([^>]*)>/i, (tag) => tag + extra)

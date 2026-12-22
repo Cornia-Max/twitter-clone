@@ -62,10 +62,7 @@ async function client(p: Proc, session: MuxSession): Promise<End> {
           `${w.index}:${w.label}${w === current.active ? '*' : w === current.previous ? '-' : ''}${w.zoomed ? 'Z' : ''}`
       )
       .join(' ');
-    const right =
-      cols > 60
-        ? `"${p.host.name.slice(0, 21)}" ${stamp(p.host, '%H:%M %d-%b-%y', clock.now())}`
-        : stamp(p.host, '%H:%M', clock.now());
+    const right = `"${clip(p.host.name, 21)}" ${stamp(p.host, '%H:%M %d-%b-%y', clock.now())}`;
     const room = Math.max(0, cols - right.length - 1);
     return `\x1b[30;42m${padEnd(clip(left + windows, room), room)} ${right}\x1b[0m`;
   };

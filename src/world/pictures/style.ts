@@ -33,6 +33,17 @@ export function rememberWork(actor: Actor | undefined, url: string): void {
   });
 }
 
+/** Pictures real accounts made, by handle. When X does not answer, their design team still has a face. */
+const houses = createSlice('houses', () => ({ byHandle: {} as Record<string, { urls: string[]; at: Ms }> }), {
+  compact: (s) => ({
+    byHandle: Object.fromEntries(
+      Object.entries(s.byHandle)
+        .sort(([, a], [, b]) => b.at - a.at)
+        .slice(0, 80)
+    )
+  })
+});
+
 const hostOf = (address: string | undefined): string => {
   try {
     return address
@@ -82,16 +93,26 @@ export async function examplesOf(actor: Actor | undefined): Promise<Example[]> {
   const handle = actor.handles.x;
   if (!actor.real) urls = (works.get().byActor[actor.id] ?? []).map(({ url }) => url);
   else if (handle && actor.kind !== 'public_figure') {
-    const profile = await mirror.xProfile(handle);
+    const [profile, media] = await Promise.all([
+      mirror.xProfile(handle),
+      mirror.xPosts(handle, { kind: 'media' })
+    ]);
     const homes = [orgOf(actor)?.domain ?? '', hostOf(actor.website), hostOf(profile?.website)];
-    const own = [...(profile?.latest ?? []), ...(profile?.highlights ?? [])]
+    const own = [...media.posts, ...(profile?.latest ?? []), ...(profile?.highlights ?? [])]
       .filter((post) => isOwnWork(post, handle, homes))
-      .map(({ media }) => media[0]);
+      .map((post) => post.media[0]);
     // The first frame of a film is mostly its title card. Pictures say more about the look, so they go first.
     urls = [
       ...own.filter(({ kind }) => kind === 'image').map(({ url }) => url),
       ...own.flatMap(({ kind, posterUrl }) => (kind !== 'image' && posterUrl ? [posterUrl] : []))
     ];
+    const key = handle.toLowerCase();
+    const known = houses.get().byHandle[key]?.urls ?? [];
+    if (urls.length < 2) urls = [...urls, ...known];
+    else
+      houses.set((s) => {
+        s.byHandle[key] = { urls: [...new Set(urls)].slice(0, 6), at: clock.now() };
+      });
   }
   const loaded = await Promise.all(
     [...new Set(urls)].slice(0, 6).map((url) => load({ kind: 'image', url }, 768))

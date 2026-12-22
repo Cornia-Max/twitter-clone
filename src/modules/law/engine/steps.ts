@@ -1,0 +1,70 @@
+import { DAY, HOUR } from '@/kernel/clock';
+import { pendingTasks, schedule } from '@/kernel/scheduler';
+import { tryService } from '@/kernel/services';
+import { homeOf } from './cast';
+import { courtDay, setDeadline } from './docket';
+import { caseOf } from './state';
+import type { Id, Ms } from '@/contracts/common';
+import type { Task, TaskMap } from '@/kernel/scheduler';
+import type { Deadline, LegalCase } from '@/contracts/law';
+
+/** Something somebody has to do for a case: write, decide, serve, rule. Survives reloads and waits for Claude. */
+export type Step =
+  | 'letter'
+  | 'file'
+  | 'serve'
+  | 'plan'
+  | 'turn'
+  | 'rule'
+  | 'hearing'
+  | 'decide'
+  | 'appeal'
+  | 'collect'
+  | 'counsel';
+
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    'law.step': { caseId: Id; step: Step; entryId?: Id; why?: string; since?: Ms };
+  }
+}
+
+/** One pending step of a kind per case, or per paper it is about: planning it again replaces it. */
+export const stepKey = (caseId: Id, step: Step, entryId = ''): string => `law:${step}:${caseId}:${entryId}`;
+
+export function plan(
+  caseId: Id,
+  step: Step,
+  at: Ms,
+  more: { entryId?: Id; why?: string; since?: Ms } = {}
+): void {
+  schedule('law.step', { caseId, step, ...more }, { at, key: stepKey(caseId, step, more.entryId) });
+}
+
+export const planned = (caseId: Id, step: Step, entryId?: Id): Task<TaskMap['law.step']> | undefined =>
+  pendingTasks('law.step').find(({ key }) => key === stepKey(caseId, step, entryId));
+
+const office = (at: Ms): Ms => courtDay(at, 17, homeOf().timezone);
+
+export const recordLink = (file: LegalCase): string | undefined =>
+  file.host && file.filedAt ? `https://${file.host}/case/${file.id}` : undefined;
+
+/** A date somebody has to keep. The player's own ones go into the calendar, as every court letter tells one to. */
+export function setDate(
+  caseId: Id,
+  input: Omit<Deadline, 'id' | 'dueAt'> & { dueAt: Ms },
+  options: { remind?: boolean } = {}
+): Deadline {
+  const file = caseOf(caseId);
+  const deadline = setDeadline(caseId, { ...input, dueAt: office(input.dueAt) });
+  if (file && input.side === file.playerIs && input.kind !== 'appeal' && options.remind !== false)
+    tryService('calendar')?.add({
+      title: `Due: ${input.what}`,
+      startsAt: deadline.dueAt - HOUR,
+      endsAt: deadline.dueAt,
+      notes: `${file.title}${file.docket ? `, ${file.docket}` : ''}`,
+      link: recordLink(file),
+      remindBefore: (2 * DAY) / 60_000,
+      source: 'invite'
+    });
+  return deadline;
+}

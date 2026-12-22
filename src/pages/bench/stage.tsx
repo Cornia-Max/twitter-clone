@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { rng } from '@/kernel/rng';
 import { roomOf } from '@/modules/outside/stage/rooms';
@@ -41,7 +41,12 @@ function Lineup({ q }: { q: URLSearchParams }): React.JSX.Element {
   }, [q]);
   return (
     <div data-bench>
-      <canvas ref={box} aria-busy={!done} width={Number(q.get('w') ?? 1200)} height={Number(q.get('h') ?? 600)} />
+      <canvas
+        ref={box}
+        aria-busy={!done}
+        width={Number(q.get('w') ?? 1200)}
+        height={Number(q.get('h') ?? 600)}
+      />
     </div>
   );
 }
@@ -106,8 +111,12 @@ const outfitFor = (kind: PlaceKind, role: string | undefined, r: ReturnType<type
  * /bench/stage?kind=cafe&seed=1&people=4&racks=6&alt=35&az=200&clouds=0.2&w=900&h=600&quality=full&bare=1
  */
 export default function Page(): React.JSX.Element | null {
-  const [q, setQ] = useState<URLSearchParams>();
-  useEffect(() => setQ(new URLSearchParams(location.search)), []);
+  const search = useSyncExternalStore(
+    () => () => undefined,
+    () => location.search,
+    () => null
+  );
+  const q = useMemo(() => (search === null ? null : new URLSearchParams(search)), [search]);
   if (process.env.NODE_ENV === 'production' || !q) return null;
   return q.has('lineup') ? <Lineup q={q} /> : <Bench q={q} />;
 }

@@ -2,6 +2,7 @@ import { MirrorError } from '../guard';
 import { Lru } from '../limits';
 import { linkMetas } from '../meta';
 import { getJson, request, requestOk } from '../http';
+import { Provisional } from '../routes';
 import {
   fillParts,
   mergeProfiles,
@@ -10,7 +11,8 @@ import {
   postFromVx,
   profileFromFx,
   profileFromSyndication,
-  profileFromVx
+  profileFromVx,
+  timelineFromFx
 } from './embed';
 import { officialPost, officialProfile, officialSearch } from './official';
 import type { FxStatus, FxUser, VxUser } from './embed';
@@ -34,6 +36,49 @@ async function fxProfile(handle: string): Promise<MirrorXProfile | null> {
   if (response.status === 404) return null;
   if (response.status !== 200) throw new MirrorError('status', 'Profile source failed', response.status);
   return profileFromFx(response.json<{ user?: FxUser }>().user ?? {});
+}
+
+export interface XPage {
+  posts: MirrorXPost[];
+  /** Asks for the page after this one. */
+  cursor?: string;
+}
+
+/** Marks a cursor that belongs to the timeline with replies. */
+const WITH_REPLIES = 'r:';
+
+/** A page of an account's timeline: posts and reposts, everything with its replies, or only posts with pictures. */
+export async function xPosts(handle: string, kind = 'posts', cursor = ''): Promise<XPage> {
+  const load = async (replies: boolean): Promise<XPage> => {
+    const from = cursor.replace(WITH_REPLIES, '');
+    const query = new URLSearchParams({
+      count: '20',
+      ...(from && { cursor: from }),
+      ...(replies && { with_replies: '1' })
+    });
+    const path = kind === 'media' ? 'media' : 'statuses';
+    const { results = [], cursor: more } = await getJson<{
+      results?: FxStatus[];
+      cursor?: { bottom?: string | null } | null;
+    }>(`${FX}/profile/${handle}/${path}?${query}`, { redirects: 0 });
+    const posts = timelineFromFx(results, handle);
+    // The last page names itself as the next one.
+    const next = results.length && more?.bottom && more.bottom !== from ? more.bottom : undefined;
+    return {
+      posts:
+        kind === 'replies' || !replies
+          ? posts
+          : posts.filter((post) => (post.replyToHandle ?? handle).toLowerCase() === handle.toLowerCase()),
+      cursor: next && replies ? WITH_REPLIES + next : next
+    };
+  };
+  if (kind === 'media') return load(false);
+  if (kind === 'replies' || cursor.startsWith(WITH_REPLIES)) return load(true);
+  // The two timelines come from different places there, and one of them has a bad hour now and then.
+  return load(false).catch((error: unknown) => {
+    if (cursor) throw error;
+    return load(true);
+  });
 }
 
 /** The second source answers 404 for a missing account, and with a web page instead of data for a missing post. */
@@ -87,8 +132,9 @@ export async function expandLinks(text: string): Promise<string> {
   return targets.reduce((out, [link, target]) => out.replaceAll(link, () => target), text);
 }
 
-async function embedProfile(handle: string): Promise<MirrorXProfile | null> {
+async function embedProfile(handle: string): Promise<MirrorXProfile | Provisional | null> {
   const fx = settled(fxProfile(handle));
+  const timeline = settled(xPosts(handle));
   const vx = settled(
     getJson<VxUser>(`${VX}/${handle}?with_tweets=true`, { redirects: 0 }).then(profileFromVx)
   );
@@ -97,15 +143,22 @@ async function embedProfile(handle: string): Promise<MirrorXProfile | null> {
       timeoutMs: 5000
     }).then((response) => profileFromSyndication(response.text()))
   );
-  const [fromFx, fromVx] = await Promise.all([fx, vx]);
-  const fromSyndication = await within(syndication, fromVx.value?.latest.length ? 1200 : 5000);
+  const [fromFx, page] = await Promise.all([fx, timeline]);
+  const posts = page.value?.posts ?? [];
+  // The timeline has it all. The others are only waited for when it did not come.
+  const fromVx: Awaited<typeof vx> = (await (posts.length ? within(vx, 300) : vx)) ?? {};
+  const fromSyndication = await within(
+    syndication,
+    posts.length ? 300 : fromVx.value?.latest.length ? 1200 : 5000
+  );
   // The first source says 404 to big accounts too when it is busy, so it is only believed when another one agrees.
   if (fromFx.value === null && !fromVx.value && (denies(fromVx) || fromSyndication?.value === null))
     return null;
   const profile = mergeProfiles({
     fx: recall('fx', handle, fromFx.value),
     vx: fromVx.value,
-    syndication: recall('syndication', handle, fromSyndication?.value)
+    syndication: recall('syndication', handle, fromSyndication?.value),
+    timeline: posts
   });
   if (!profile)
     throw fromFx.error ?? fromVx.error ?? new MirrorError('unreachable', 'No profile source answered');
@@ -134,11 +187,13 @@ async function embedProfile(handle: string): Promise<MirrorXProfile | null> {
       ? { ...post, card: { ...post.card, ...metas.get(post.card.url), imageUrl: post.card.imageUrl } }
       : post
   );
-  return { ...profile, bio, latest: fillParts(latest, new Map(parts)) };
+  const whole = { ...profile, bio, latest: fillParts(latest, new Map(parts)) };
+  // Somebody who has posts, and none of them came: good for a moment only.
+  return whole.latest.length || !whole.posts || whole.protected ? whole : new Provisional(whole);
 }
 
 /** Official API first when the player has a token; the public embed sources otherwise and as a fallback. */
-export async function xProfile(handle: string, token?: string): Promise<MirrorXProfile | null> {
+export async function xProfile(handle: string, token?: string): Promise<MirrorXProfile | Provisional | null> {
   if (token) {
     const official = await officialProfile(handle, token).catch(() => null);
     if (official) return official;

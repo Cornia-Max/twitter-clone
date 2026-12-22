@@ -1,0 +1,66 @@
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { onTask, schedule } from '@/kernel/scheduler';
+import { handleSmsTo } from '@/world/comms';
+import { contributeBrief } from '@/world/brief';
+import { watchMoney } from './alerts';
+import { watchMeetings } from './bankruptcy/course';
+import './bankruptcy/petition';
+import { court } from './bankruptcy/state';
+import { addPart, runClockwork } from './clockwork';
+import { collectionsPart, watchSuits } from './collections';
+import { creditPart, liftSuspensions } from './credit-card';
+import { clearOverdrafts, depositsPart } from './deposits';
+import { openDesks } from './desk';
+import { onFraudReply } from './fraud';
+import { watchSolvency } from './insolvency';
+import { loansPart } from './loans';
+import { CHASE_FRAUD_SMS } from './notice';
+import './payments';
+import { grantBankPowers } from './powers';
+import { scorePart } from './score';
+import { postPending } from './settle';
+import { remindOfTaxes, taxPart } from './taxes';
+import type { ModuleDef } from '@/contracts/module';
+import type { Ms, Unsubscribe } from '@/contracts/common';
+
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    'bank.settle': Record<string, never>;
+  }
+}
+
+for (const part of [depositsPart, creditPart, loansPart, collectionsPart, taxPart, scorePart]) addPart(part);
+
+/** Brings everything the bank does by itself up to date. Safe to call at any time and any number of times. */
+export function settleBank(now: Ms = clock.now()): void {
+  postPending(now);
+  clearOverdrafts();
+  runClockwork(now);
+  liftSuspensions();
+  watchSolvency(now);
+}
+onTask('bank.settle', () => settleBank());
+
+export const bankTicks: ModuleDef['ticks'] = [
+  { everyMs: 5 * MINUTE, run: settleBank },
+  { everyMs: 6 * HOUR, run: remindOfTaxes }
+];
+/** Not at once: the other modules book their part of an absence first. */
+export const catchUpBank = (): void => void schedule('bank.settle', {}, { in: 2_000, key: 'bank.settle' });
+
+export function startBank(): Unsubscribe[] {
+  // What a customer owes stays between them and the bank. A bankruptcy is public record.
+  contributeBrief('bank', () => {
+    const [last] = court.get().cases;
+    if (!last || (last.closedAt && clock.now() - last.closedAt > 365 * DAY)) return null;
+    return `${last.name} ${last.closedAt ? 'went through' : 'is in'} a chapter ${last.chapter} bankruptcy (case ${last.number}, ${last.stage}).`;
+  });
+  return [
+    ...watchMoney(),
+    ...openDesks(),
+    watchSuits(),
+    grantBankPowers(),
+    handleSmsTo(CHASE_FRAUD_SMS, onFraudReply),
+    watchMeetings()
+  ];
+}

@@ -19,6 +19,8 @@ export class Cast {
   private readonly propMaterial: THREE.Material;
   private readonly figures = new Map<string, Figure>();
   private readonly queue: (() => void)[] = [];
+  /** Where everybody is or is on the way to, also those whose body is still being made. */
+  private readonly places = new Map<string, Place>();
   private readonly met = new Set<string>();
   private greeting: { id: string; until: number; at: THREE.Vector3 } | null = null;
   private target: StageTarget | null = null;
@@ -33,7 +35,7 @@ export class Cast {
   constructor(
     private readonly scene: THREE.Scene,
     private readonly plan: Plan,
-    private readonly materials: Materials,
+    private readonly materials: Pick<Materials, 'get' | 'person'>,
     private readonly onArrive: (target: StageTarget) => void
   ) {
     this.grid = walkGrid(plan);
@@ -66,7 +68,9 @@ export class Cast {
   /** Two at the same spot stand next to each other instead of in each other. */
   private placeAt(spotId: string, id: string): Place {
     const spot = this.spot(spotId);
-    const taken = [...this.people].some(([other]) => other !== id && this.spotOf(other) === spot.id);
+    const taken = [PLAYER, ...this.figures.keys()].some(
+      (other) => other !== id && this.spotOf(other) === spot.id
+    );
     if (!taken) {
       const near = (kind: string): boolean =>
         this.plan.items.some(
@@ -97,11 +101,12 @@ export class Cast {
   }
 
   private standingPoints(except: string): Point[] {
-    return [...this.people].filter(([id]) => id !== except).map(([, p]) => [p.place.x, p.place.z]);
+    return [...this.places].filter(([id]) => id !== except).map(([, p]) => [p.x, p.z]);
   }
 
   /** Bodies are made one per frame, so that nothing stutters. */
   private make(id: string, look: Look, place: Place, from?: Place): void {
+    this.places.set(id, place);
     this.queue.push(() => {
       if (this.people.has(id)) return;
       const person = new Person(
@@ -136,12 +141,15 @@ export class Cast {
       const person = this.people.get(figure.id);
       if (!old) {
         const place = this.placeAt(figure.spotId, figure.id);
-        this.make(
-          figure.id,
-          figure.look,
-          place,
-          this.entered && door ? this.placeAt(door.id, figure.id) : undefined
-        );
+        // Somebody on the way out who turns round.
+        if (person) this.walk(person, place);
+        else
+          this.make(
+            figure.id,
+            figure.look,
+            place,
+            this.entered && door ? this.placeAt(door.id, figure.id) : undefined
+          );
       } else if (old.spotId !== figure.spotId) {
         const place = this.placeAt(figure.spotId, figure.id);
         if (person) this.walk(person, place);
@@ -150,6 +158,9 @@ export class Cast {
             const now = this.people.get(figure.id);
             if (now) this.walk(now, place);
           });
+        // Whoever is on the way to them follows.
+        if (this.target?.kind === 'person' && this.target.id === figure.id && this.told !== this.target)
+          this.send(this.target);
       }
     }
     for (const id of [...this.figures.keys()])
@@ -173,6 +184,7 @@ export class Cast {
   private readonly leaving = new Set<string>();
 
   private walk(person: Person, place: Place): void {
+    this.places.set(person.id, place);
     const start = person.standing();
     const way = findPath(this.grid, start, place.from) ?? [start, place.from];
     person.go(way, place);
@@ -181,13 +193,16 @@ export class Cast {
   /** The player goes there; `onArrive` follows once they are there. */
   send(target: StageTarget): void {
     const player = this.people.get(PLAYER);
-    if (!player) return;
+    const other = target.kind === 'person' ? this.people.get(target.id) : undefined;
+    if (!player || (target.kind === 'person' && !other)) {
+      // Bodies still being made come first.
+      if (this.queue.length) this.queue.push(() => this.send(target));
+      return;
+    }
     this.target = target;
     this.greeting = null;
-    if (target.kind === 'person') {
-      const other = this.people.get(target.id);
-      if (!other) return;
-      const { x, z, face } = other.place;
+    if (other) {
+      const { x, z, face } = this.places.get(other.id)!;
       const from = player.standing();
       const near = besidePerson(
         this.grid,
@@ -202,7 +217,10 @@ export class Cast {
     }
     if (target.kind === 'rack') {
       const bay = this.plan.bays[this.racks.indexOf(target.id)];
-      if (!bay) return;
+      if (!bay) {
+        this.onArrive(target);
+        return;
+      }
       const at: Point = [bay.x + Math.sin(bay.rot) * 1.0, bay.z + Math.cos(bay.rot) * 1.0];
       this.playerSpot = null;
       this.walk(player, { x: at[0], z: at[1], face: bay.rot + Math.PI, from: at });
@@ -223,12 +241,14 @@ export class Cast {
     this.target = null;
     this.playerSpot = null;
     const [end, before] = [way[way.length - 1], way[way.length - 2]];
-    player.go(way, {
+    const place: Place = {
       x: end[0],
       z: end[1],
       face: Math.atan2(end[0] - before[0], end[1] - before[1]),
       from: end
-    });
+    };
+    this.places.set(PLAYER, place);
+    player.go(way, place);
     return true;
   }
 
@@ -300,6 +320,7 @@ export class Cast {
         this.leaving.delete(id);
         this.people.delete(id);
         this.met.delete(id);
+        this.places.delete(id);
         person.dispose();
         moved = true;
       }

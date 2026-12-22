@@ -271,7 +271,7 @@ export class Shell implements Scope {
         return '1';
       case 'UID':
       case 'EUID':
-        return String(this.host.uid);
+        return String(this.uid);
     }
     if (/^\d+$/.test(name)) return this.positional[Number(name) - 1];
     return this.get(name);
@@ -347,6 +347,13 @@ export class Shell implements Scope {
     for (const [name, { value, exported }] of this.variables)
       if (exported && typeof value === 'string') env[name] = value;
     return env;
+  }
+  /** Who the shell runs as: root after `sudo -i`. */
+  get user(): string {
+    return this.get('SUDO_USER') ? (this.get('USER') ?? 'root') : this.host.user;
+  }
+  get uid(): number {
+    return this.user === 'root' ? 0 : this.host.uid;
   }
   homeOf(user: string): string | null {
     if (user === 'root') return '/root';
@@ -1149,7 +1156,7 @@ export class Shell implements Scope {
     const text = template.replace(/\\(D\{[^}]*\}|[0-7]{3}|[\s\S])/g, (all, code: string) => {
       switch (code[0]) {
         case 'u':
-          return this.host.user;
+          return this.user;
         case 'h':
           return this.host.name.split('.')[0];
         case 'H':
@@ -1164,7 +1171,7 @@ export class Shell implements Scope {
         case 'W':
           return short === '~' ? '~' : short.split('/').pop() || '/';
         case '$':
-          return this.host.uid === 0 ? '#' : '\\$';
+          return this.uid === 0 ? '#' : '\\$';
         case 'n':
           return '\n';
         case 'r':

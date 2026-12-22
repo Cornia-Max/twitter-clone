@@ -17,9 +17,25 @@ export interface SimArticle {
   headlineId?: Id;
   tags: string[];
   provenance: Provenance;
+  /** Who wrote it: reachable at `handles.email`. */
+  authorId?: Id;
+  /** The outlet as somebody who acts in the world. */
+  outletId?: Id;
+  /** How much it matters, 0..1: that of the headline behind it. */
+  importance?: number;
+  corrections?: { at: Ms; text: string }[];
+  /** What was added when the story went on, newest last. */
+  updates?: { at: Ms; text: string }[];
 }
 
 export interface PressService {
   articles(): SimArticle[];
   article(url: string): SimArticle | undefined;
+}
+
+declare module '@/kernel/bus' {
+  interface WorldEvents {
+    /** An article got a correction or an update. */
+    'press.changed': { article: SimArticle; what: 'correction' | 'update'; text: string };
+  }
 }

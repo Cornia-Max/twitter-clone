@@ -166,6 +166,7 @@ export async function interact(host: Host, tty: Tty, options: InteractOptions): 
     let edit = '';
     let endings = 0;
     while (exit === null) {
+      parent.check();
       for (const job of sh.jobs.filter((j) => j.state === 'done')) tty.write(`${describeJob(sh, job)}\n`);
       sh.jobs = sh.jobs.filter((j) => j.state !== 'done');
 

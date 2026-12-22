@@ -475,7 +475,7 @@ export const hotel: Draw = (r) => {
     under: 0,
     must: true
   });
-  p.add('floorLamp', lx - 1.3, lz - 1.28, 0, [0.38, 0.38, 1.6]);
+  p.add('floorLamp', lx - 1.35, lz + 1.28, 0, [0.38, 0.38, 1.6]);
   p.add('luggageCart', w / 2 - 0.55, 0.05, 0, [0.62, 1.05, 1.75], { spotId: 'luggage' });
   p.add('plant', -w / 2 + 0.45, -d / 2 + 0.45, 0, [0.6, 0.6, r.float(1.6, 2.1)]);
   p.add('plant', w / 2 - 0.4, d / 2 - 0.4, 0, [0.55, 0.55, r.float(1.4, 1.9)]);

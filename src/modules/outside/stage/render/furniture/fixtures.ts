@@ -402,6 +402,14 @@ const atm: Maker = (k, i, s) => {
   k.box(0.1, 0.02, 0.02, 0.24, h - 0.36, d / 2 + 0.006, { mat: 'glow', color: '#7fc8a0', rough: 0.9 });
   k.box(0.3, 0.02, 0.02, 0, h - 0.78, d / 2, BLACK);
   k.box(w, 0.16, 0.02, 0, h - 0.17, d / 2 + 0.004, { color: s.style.accent, rough: 0.35, r: 0.006 });
+  // The bank's colour runs all the way round; behind it the door to the safe, with lock and vents.
+  k.box(w + 0.006, 0.05, d + 0.006, 0, h - 0.21, 0, { color: s.style.accent, rough: 0.35, r: 0.003 });
+  k.box(w - 0.1, h * 0.56, 0.012, 0, 0.1, -d / 2 - 0.004, { color: '#cfd1d1', rough: 0.45, r: 0.005 });
+  for (const y of [0.22, h * 0.56 - 0.06])
+    k.box(0.02, 0.09, 0.022, w / 2 - 0.05, y, -d / 2 - 0.008, { ...STEEL, r: 0.004 });
+  k.cyl(0.02, 0.02, 0.018, -w / 2 + 0.13, h * 0.34, -d / 2 - 0.019, { ...STEEL, rx: Math.PI / 2 });
+  for (let q = 0; q < 7; q++)
+    k.box(w - 0.3, 0.012, 0.008, 0, h * 0.56 + 0.16 + q * 0.034, -d / 2 - 0.003, { ...BLACK, r: 0.002 });
 };
 
 const serviceDesk: Maker = (k, i, s) => {
@@ -573,6 +581,17 @@ const bin: Maker = (k, i) => {
   k.box(i.w, i.h, i.d, 0, 0, 0, { color: '#c4c6c5', metal: 0.7, rough: 0.4, r: 0.012 });
   for (let j = 0; j < n; j++) {
     k.box(i.w / n - 0.05, 0.12, 0.01, ((j + 0.5) / n - 0.5) * i.w, i.h - 0.26, i.d / 2, BLACK);
+    // Lids of a darker metal, a seam between the three and a door behind each.
+    k.box(i.w / n - 0.02, 0.014, i.d - 0.03, ((j + 0.5) / n - 0.5) * i.w, i.h, 0, {
+      color: '#8f9291',
+      metal: 0.7,
+      rough: 0.45
+    });
+    k.box(i.w / n - 0.03, i.h - 0.12, 0.008, ((j + 0.5) / n - 0.5) * i.w, 0.06, -i.d / 2 - 0.003, {
+      color: '#b4b7b6',
+      metal: 0.7,
+      rough: 0.42
+    });
     k.box(i.w / n - 0.05, 0.05, 0.004, ((j + 0.5) / n - 0.5) * i.w, i.h - 0.1, i.d / 2 + 0.002, {
       color: ['#3a6ea8', '#d9a62e', '#5a5d60'][j],
       rough: 0.5
@@ -664,25 +683,17 @@ export const FIXTURES: Record<string, Maker> = {
     const color = s.r.pick([s.style.fabric2, '#c9bda6', '#8a5a48', '#5f6e74', '#d8cfbd']);
     k.box(i.w, i.h, i.d, 0, 0, 0, { mat: 'rug', color, r: 0.004 });
     const border = s.r.pick(['#e6dcc8', '#3b3f42', s.style.accent]);
-    for (const x of [-1, 1])
-      k.box(0.05, 0.002, i.d - 0.2, x * (i.w / 2 - 0.12), i.h - 0.001, 0, {
-        mat: 'rug',
-        color: border,
-        r: 0.001
-      });
-    for (const z of [-1, 1])
-      k.box(i.w - 0.19, 0.002, 0.05, 0, i.h - 0.001, z * (i.d / 2 - 0.12), {
-        mat: 'rug',
-        color: border,
-        r: 0.001
-      });
-    if (i.variant % 3 === 0)
-      for (let j = 0; j < 3; j++)
-        k.box(0.5, 0.0015, 0.5, (j - 1) * 0.75, i.h, 0, {
-          mat: 'rug',
-          color: border,
-          ry: Math.PI / 4,
-          r: 0.0005
-        });
+    const frame = (inset: number, wide: number): void => {
+      const look: Look = { mat: 'rug', color: border, r: 0.0008 };
+      for (const x of [-1, 1])
+        k.box(wide, 0.002, i.d - 2 * inset + wide, x * (i.w / 2 - inset), i.h - 0.001, 0, look);
+      for (const z of [-1, 1])
+        k.box(i.w - 2 * inset - wide, 0.002, wide, 0, i.h - 0.001, z * (i.d / 2 - inset), look);
+    };
+    frame(0.12, 0.05);
+    if (i.variant % 3 === 0) {
+      frame(0.2, 0.014);
+      frame(0.36, 0.014);
+    }
   }
 };

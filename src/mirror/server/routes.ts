@@ -67,6 +67,19 @@ export const ROUTES: Record<string, Route> = {
     key: (q) => (HANDLE.test(q.handle ?? '') ? { handle: q.handle.toLowerCase() } : null),
     run: async (q, token) => (await import('./x')).xProfile(q.handle, token)
   },
+  'x/posts': {
+    ttl: 5 * MINUTE,
+    swr: HOUR,
+    key: (q) =>
+      HANDLE.test(q.handle ?? '') && /^(r:)?[\w+/=-]{0,300}$/.test(q.cursor ?? '')
+        ? {
+            handle: q.handle.toLowerCase(),
+            kind: /^(replies|media)$/.test(q.kind ?? '') ? q.kind : 'posts',
+            cursor: q.cursor ?? ''
+          }
+        : null,
+    run: async (q) => (await import('./x')).xPosts(q.handle, q.kind, q.cursor)
+  },
   'x/post': {
     ttl: 5 * MINUTE,
     swr: DAY,
@@ -168,10 +181,16 @@ export const ROUTES: Record<string, Route> = {
     key: (q) => (words(q.q) ? { q: words(q.q).toLowerCase(), limit: int(q.limit, 20, 50) } : null),
     run: async (q) => (await import('./knowledge')).images(q.q, Number(q.limit))
   },
+  gifs: {
+    ttl: HOUR,
+    swr: 7 * DAY,
+    key: (q) => ({ q: words(q.q).toLowerCase().slice(0, 80) }),
+    run: async (q) => (await import('./gifs')).gifs(q.q)
+  },
   archive: {
     ttl: 7 * DAY,
     swr: 60 * DAY,
-    key: (q) => (words(q.q) ? { q: words(q.q).toLowerCase(), limit: int(q.limit, 8, 20) } : null),
+    key: (q) => (words(q.q) ? { q: words(q.q).toLowerCase(), limit: int(q.limit, 8, 24) } : null),
     run: async (q) => (await import('./studio')).archive(q.q, Number(q.limit))
   },
   typeface: {

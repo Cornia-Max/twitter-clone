@@ -5,7 +5,8 @@ export { Lru } from './lru';
 /** Requests per second we allow ourselves per upstream host, and how many may come at once. */
 const RATES: Record<string, { burst: number; perSecond: number }> = {
   'api.vxtwitter.com': { burst: 12, perSecond: 4 },
-  'api.fxtwitter.com': { burst: 12, perSecond: 4 },
+  // They allow a thousand a minute.
+  'api.fxtwitter.com': { burst: 30, perSecond: 12 },
   'syndication.twitter.com': { burst: 4, perSecond: 0.5 },
   'news.google.com': { burst: 8, perSecond: 1 },
   // Icons: a launcher full of apps asks for dozens at once, each of them only every 30 days.
@@ -17,10 +18,13 @@ const RATES: Record<string, { burst: number; perSecond: number }> = {
   'datasets-server.huggingface.co': { burst: 8, perSecond: 2 },
   'api.github.com': { burst: 10, perSecond: 1 },
   'codeload.github.com': { burst: 3, perSecond: 0.3 },
-  'commons.wikimedia.org': { burst: 4, perSecond: 1 },
+  // One search is fifteen questions here; they ask for less than 80 a second.
+  'collectionapi.metmuseum.org': { burst: 60, perSecond: 30 },
   'en.wikipedia.org': { burst: 6, perSecond: 2 },
   'api.openverse.org': { burst: 2, perSecond: 0.3 },
   'api.open-meteo.com': { burst: 5, perSecond: 1 },
+  // Its robots.txt asks for five seconds between two requests.
+  'www.loc.gov': { burst: 3, perSecond: 0.2 },
   'openrouter.ai': { burst: 2, perSecond: 0.1 },
   'api.runpod.io': { burst: 2, perSecond: 0.1 }
 };

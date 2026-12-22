@@ -12,7 +12,7 @@ import type { Proc, Program } from '../host/proc';
 import type { SimResponse } from '@/contracts/web';
 
 const preinstalled = (host: Host): Iterable<string> => (host.kind === 'phone' ? [] : PREINSTALLED[host.kind]);
-const isRoot = (p: Proc): boolean => p.host.uid === 0 || p.host.kind === 'phone' || 'SUDO_USER' in p.env;
+const isRoot = (p: Proc): boolean => p.uid === 0 || p.host.kind === 'phone';
 /** Bytes per second of the machine's line. */
 const lineSpeed = (p: Proc): number =>
   p.host.kind === 'phone' ? 9e6 : p.host.kind === 'owned' ? 60e6 : 95e6;
@@ -1006,7 +1006,7 @@ export const pip: Program = async (p) => {
           .sort()
           .join(' ')}\n`
       );
-      if (host.uid === 0 && !p.env.VIRTUAL_ENV && !opts.rua && !p.env.PIP_ROOT_USER_ACTION && !opts.q)
+      if (p.uid === 0 && !p.env.VIRTUAL_ENV && !opts.rua && !p.env.PIP_ROOT_USER_ACTION && !opts.q)
         p.err(
           `${p.isTty ? '\x1b[33m' : ''}WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.${p.isTty ? '\x1b[0m' : ''}\n`
         );

@@ -1,5 +1,20 @@
 import { unescapeAnsi } from './parser';
 
+const NAMED: Record<string, string> = {
+  '\x07': '\\a',
+  '\b': '\\b',
+  '\t': '\\t',
+  '\n': '\\n',
+  '\v': '\\v',
+  '\f': '\\f',
+  '\r': '\\r',
+  '\x1b': '\\E',
+  '\\': '\\\\',
+  "'": "\\'"
+};
+const controlEscape = (ch: string): string =>
+  NAMED[ch] ?? `\\${ch.charCodeAt(0).toString(8).padStart(3, '0')}`;
+
 /** printf(1). `warn` reports bad numbers. */
 export function formatPrintf(
   format: string,
@@ -41,7 +56,9 @@ export function formatPrintf(
           ? raw
           : raw === ''
             ? "''"
-            : raw.replace(/([^\w@%+=:,./-])/g, '\\$1');
+            : /[\x00-\x1f\x7f]/.test(raw)
+              ? `$'${raw.replace(/[\x00-\x1f\x7f\\']/g, controlEscape)}'`
+              : raw.replace(/([^\w@%+=:,./-])/g, '\\$1');
       } else if (type === 'c') body = [...(next() ?? '')][0] ?? '';
       else if (type.endsWith('T')) {
         const at = number(next() ?? '-1');

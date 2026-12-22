@@ -137,15 +137,25 @@ export const ssh: Program = async (p) => {
     await restoreMux(remote);
     if (isPodProxy(target)) p.out(`-- RUNPOD.IO --\nEnjoy your Pod #${remote.machineId} ^_^\n\n`);
     p.out(await welcome(remote));
-    // "~." after Enter hangs up, whatever the machine is doing.
-    let last = '\r';
+    // OpenSSH holds back a "~" typed right after Enter: "~." hangs up whatever the machine is doing, "~~" is one "~".
+    let fresh = true;
+    let held = false;
     tty.intercept = (data) => {
-      const at = `${last}${data}`.search(/[\r\n]~\./);
-      last = data.length > 1 ? data.slice(-2) : `${last}${data}`.slice(-2);
-      if (at < 0) return data;
-      left = true;
-      connection.kill(SIGNALS.KILL);
-      return '';
+      if (held) {
+        held = false;
+        if (data === '.') {
+          left = true;
+          p.err('~.\n');
+          connection.kill(SIGNALS.KILL);
+          return '';
+        }
+        fresh = false;
+        return data === '~' ? data : `~${data}`;
+      }
+      held = fresh && data === '~';
+      if (held) return '';
+      fresh = /[\r\n]$/.test(data);
+      return data;
     };
     tty.lag += trip;
     const status = await connection.race(

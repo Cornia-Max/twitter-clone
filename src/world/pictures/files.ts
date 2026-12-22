@@ -62,6 +62,18 @@ export function canvasOf(
   return { canvas, context };
 }
 
+/** The file itself, in an address that needs no network. Null when it is no picture or cannot be had. */
+export async function dataUrlOf(url: string): Promise<string | null> {
+  const file = await bytesOf(url).catch(() => null);
+  if (!file || !/^image\//.test(file.type)) return null;
+  return new Promise((done) => {
+    const reader = new FileReader();
+    reader.onload = () => done(typeof reader.result === 'string' ? reader.result : null);
+    reader.onerror = () => done(null);
+    reader.readAsDataURL(file);
+  });
+}
+
 /** The way Claude takes pictures. Null when the canvas cannot be read. */
 export function sightOf(canvas: HTMLCanvasElement): Pick<Loaded, 'sight' | 'dataUrl'> | null {
   const dataUrl = canvas.toDataURL('image/webp', 0.86);

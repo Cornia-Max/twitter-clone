@@ -1,3 +1,4 @@
+import { best, lookOf, subjectOf } from '../archive';
 import { getJson, requestOk } from './http';
 import { clip, httpsUrl, num, plain } from './text';
 import type { ArchivePicture, Typeface } from '@/contracts/mirror';
@@ -5,46 +6,6 @@ import type { ArchivePicture, Typeface } from '@/contracts/mirror';
 /* What designers work with: pictures that belong to everybody, and typefaces. */
 
 /* ------------------------------------------------- public domain ------------------------------------------------- */
-
-interface CommonsFile {
-  title?: string;
-  index?: number;
-  imageinfo?: {
-    url?: string;
-    thumburl?: string;
-    descriptionurl?: string;
-    width?: number;
-    height?: number;
-    mime?: string;
-    extmetadata?: Record<string, { value?: string }>;
-  }[];
-}
-
-/** Wikimedia only makes thumbnails of certain widths. */
-const thumb = (url: string, width: 330 | 1280): string => url.replace(/\/\d+px-/, `/${width}px-`);
-
-export const archiveFromCommons = (answer: { query?: { pages?: CommonsFile[] } }): ArchivePicture[] =>
-  (answer.query?.pages ?? [])
-    .sort((a, b) => num(a.index) - num(b.index))
-    .flatMap((file) => {
-      const info = file.imageinfo?.[0];
-      const url = httpsUrl(info?.thumburl?.split('?')[0]);
-      const free = /public domain|cc0|no restrictions|^pd/i.test(
-        plain(info?.extmetadata?.LicenseShortName?.value ?? '')
-      );
-      if (!info || !url || !free || !/^image\/(jpeg|png|webp)$/.test(info.mime ?? '')) return [];
-      return [
-        {
-          url: thumb(url, 1280),
-          thumbUrl: thumb(url, 330),
-          title: clip((file.title ?? '').replace(/^File:|\.\w+$/g, '').replace(/_/g, ' '), 120),
-          width: num(info.width),
-          height: num(info.height),
-          credit: `${clip(plain(info.extmetadata?.Artist?.value ?? ''), 60) || 'Unknown author'}, public domain, via Wikimedia Commons`,
-          sourceUrl: httpsUrl(info.descriptionurl) ?? url
-        }
-      ];
-    });
 
 export const archiveFromChicago = (answer: {
   data?: {
@@ -60,7 +21,7 @@ export const archiveFromChicago = (answer: {
       ? [
           {
             url: `https://www.artic.edu/iiif/2/${image_id}/full/843,/0/default.jpg`,
-            thumbUrl: `https://www.artic.edu/iiif/2/${image_id}/full/400,/0/default.jpg`,
+            thumbUrl: `https://www.artic.edu/iiif/2/${image_id}/full/600,/0/default.jpg`,
             title: clip(title ?? '', 120),
             width: num(thumbnail?.width),
             height: num(thumbnail?.height),
@@ -113,8 +74,9 @@ export const archiveFromWellcome = (answer: {
       `https://iiif.wellcomecollection.org/image/${image}/full/${width},/0/default.jpg`;
     return [
       {
-        url: at(1200),
-        thumbUrl: at(400),
+        // Whoever crops one leaf out of a plate needs all of its pixels.
+        url: at(2400),
+        thumbUrl: at(600),
         title: clip(source?.title ?? '', 120),
         width: aspectRatio ? 1200 : 0,
         height: aspectRatio ? Math.round(1200 / aspectRatio) : 0,
@@ -147,61 +109,98 @@ export const archiveFromNasa = (answer: {
       : [];
   });
 
-/** Words that say what kind of picture is wanted, not what is on it. */
-const KIND =
-  /^(?:old|vintage|antique|historic(?:al)?|early|public|domain|coloured|colored|engrav\w*|etchings?|lithographs?|woodcuts?|plates?|prints?|draw(?:n|ings?)|diagrams?|illustrat\w*|photo\w*|pictures?|images?|botanical|scientific|technical|patent|close|up|with|from|the|of|and|for|in|on|an?)$/;
-/** Designers want things here, and nobody has to meet the insides of a hospital because of a poster. */
-const PEOPLE =
-  /\b(?:m[ae]n|wom[ae]n|girls?|boys?|bab(?:y|ies)|child(?:ren)?|famil(?:y|ies)|lad(?:y|ies)|gentlem[ae]n|portraits?|self-portrait|nudes?|naked|saints?|st\.|virgin|christ|jesus|madonna|angels?|prisoners?|patients?|doctors?|physicians?|surgeons?|nurses?|soldiers?|sailors?|slaves?|vendors?|workers?|employees?|astronauts?|crew|commander|barber|player|hunters?|king|queen|monks?|priests?)\b/i;
-const GRIM =
-  /\b(?:diseas\w*|syphil\w*|leprosy|smallpox|tumou?rs?|cysts?|surg\w+|amput\w*|dissect\w*|corpses?|skulls?|wounds?|lesions?|urin\w*|f(?:o?e)t(?:al|us)|genital\w*|breasts?|navel|tortur\w*|execut\w*|punish\w*|sex|war|dead|death)\b/i;
+/**
+ * Photographs the American government had taken from 1935 to 1944, all of them free: mills, tools, fields, streets,
+ * machines, close up.
+ */
+export const archiveFromCongress = (answer: {
+  results?: { title?: string; image_url?: string[]; url?: string }[];
+}): ArchivePicture[] =>
+  (answer.results ?? []).flatMap(({ title = '', image_url = [], url: page }) => {
+    // "…/8b37022v.jpg#h=765&w=1024", with other letters for the smaller ones.
+    const sizes = image_url.flatMap((address) => {
+      const [, file, h, w] = /^(https:\/\/tile\.loc\.gov\/[^#]+\.jpg)#h=(\d+)&w=(\d+)/.exec(address) ?? [];
+      return file ? [{ file, w: Number(w), h: Number(h) }] : [];
+    });
+    const large = sizes.at(-1);
+    if (!large || large.w < 700) return [];
+    return [
+      {
+        url: large.file,
+        thumbUrl: (sizes.find(({ w }) => w >= 500) ?? large).file,
+        title: clip(title.replace(/^\[?Untitled photo, possibly related to: /, ''), 120),
+        width: large.w,
+        height: large.h,
+        credit: 'photograph, public domain, Library of Congress',
+        sourceUrl: httpsUrl(page) ?? large.file
+      }
+    ];
+  });
 
-const wordsIn = (text: string): string[] =>
-  text
-    .toLowerCase()
-    .normalize('NFKD')
-    .match(/[\p{L}\d]{2,}/gu) ?? [];
-const stem = (word: string): string => word.replace(/(?:ies|es|s|ing|y)$/, '');
+interface MetObject {
+  objectID?: number;
+  isPublicDomain?: boolean;
+  primaryImage?: string;
+  primaryImageSmall?: string;
+  title?: string;
+  objectName?: string;
+  artistDisplayName?: string;
+  objectURL?: string;
+}
 
-/** What a search is about, without the kind of picture. */
-export const subjectOf = (query: string): string[] => wordsIn(query).filter((word) => !KIND.test(word));
+export const archiveFromMet = (objects: MetObject[]): ArchivePicture[] =>
+  objects.flatMap((object) => {
+    const url = httpsUrl(object.primaryImage);
+    if (!url || !object.isPublicDomain) return [];
+    // The address the museum gives only leads to this one, without the header that lets a page read the picture.
+    const direct = (address: string): string =>
+      address.replace('https://images.metmuseum.org/', 'https://images2.metmuseum.org/');
+    const [title = '', kind = ''] = [object.title, object.objectName].map((text) => plain(text ?? ''));
+    return [
+      {
+        url: direct(url),
+        thumbUrl: direct(httpsUrl(object.primaryImageSmall) ?? url),
+        title: clip(
+          kind && !title.toLowerCase().includes(kind.toLowerCase()) ? `${title} (${kind})` : title,
+          120
+        ),
+        width: 0,
+        height: 0,
+        credit: `${object.artistDisplayName || 'Unknown maker'}, public domain, The Metropolitan Museum of Art`,
+        sourceUrl: httpsUrl(object.objectURL) ?? url
+      }
+    ];
+  });
 
-/** How much of the subject a title names. 0 when it is something else, or nothing for a designer. */
-export function fits(title: string, subject: string[]): number {
-  if (PEOPLE.test(title) || GRIM.test(title)) return 0;
-  const words = wordsIn(title).map(stem);
-  const hits = subject
-    .map(stem)
-    .filter((word) => words.some((other) => other === word || other.startsWith(word)));
-  return hits.length >= Math.ceil(subject.length / 3) ? hits.length : 0;
+async function met(about: string): Promise<ArchivePicture[]> {
+  const base = 'https://collectionapi.metmuseum.org/public/collection';
+  const { objectIDs } = await getJson<{ objectIDs?: number[] | null }>(
+    `${base}/v1.1/search?q=${about}&hasImages=true&isPublicDomain=true&limit=14`
+  );
+  const objects = await Promise.allSettled(
+    (objectIDs ?? []).slice(0, 14).map((id) => getJson<MetObject>(`${base}/v1/objects/${id}`))
+  );
+  return archiveFromMet(objects.flatMap((object) => (object.status === 'fulfilled' ? object.value : [])));
 }
 
 /** Pictures anybody may cut up and print over: public domain and CC0 only, and only what the words really name. */
 export async function archive(query: string, limit: number): Promise<ArchivePicture[]> {
-  const count = Math.min(Math.max(limit, 1), 20);
+  const count = Math.min(Math.max(limit, 1), 24);
   const subject = subjectOf(query);
   if (!subject.length) return [];
   const about = encodeURIComponent(subject.join(' '));
-  const commons = new URLSearchParams({
-    action: 'query',
-    generator: 'search',
-    gsrsearch: `filetype:bitmap haslicense:unrestricted ${query}`,
-    gsrnamespace: '6',
-    gsrlimit: '20',
-    prop: 'imageinfo',
-    iiprop: 'url|size|mime|extmetadata',
-    iiextmetadatafilter: 'Artist|LicenseShortName',
-    iiurlwidth: '1280',
-    format: 'json',
-    formatversion: '2'
-  });
   const results = await Promise.allSettled([
     getJson<Parameters<typeof archiveFromWellcome>[0]>(
       `https://api.wellcomecollection.org/catalogue/v2/images?query=${about}&locations.license=pdm,cc-0&pageSize=40`
     ).then(archiveFromWellcome),
-    getJson<Parameters<typeof archiveFromCommons>[0]>(
-      `https://commons.wikimedia.org/w/api.php?${commons}`
-    ).then(archiveFromCommons),
+    met(about),
+    // Takes its time, and is worth it for photographs only.
+    lookOf(query) === 'photograph'
+      ? getJson<Parameters<typeof archiveFromCongress>[0]>(
+          `https://www.loc.gov/collections/fsa-owi-black-and-white-negatives/?q=${about}&fo=json&c=25&at=results`,
+          { timeoutMs: 12_000 }
+        ).then(archiveFromCongress)
+      : [],
     getJson<Parameters<typeof archiveFromChicago>[0]>(
       `https://api.artic.edu/api/v1/artworks/search?q=${about}&query[term][is_public_domain]=true&limit=30&fields=id,title,image_id,artist_title,thumbnail`
     ).then(archiveFromChicago),
@@ -212,27 +211,13 @@ export async function archive(query: string, limit: number): Promise<ArchivePict
       `https://images-api.nasa.gov/search?q=${about}&media_type=image&page_size=20`
     ).then(archiveFromNasa)
   ]);
-  const found = results.map((result) =>
-    result.status === 'fulfilled'
-      ? result.value
-          .map((picture) => ({ picture, hits: fits(picture.title, subject) }))
-          .filter(({ hits }) => hits)
-          .sort((a, b) => b.hits - a.hits)
-      : []
-  );
   const failed = results.filter((result) => result.status === 'rejected');
   if (failed.length === results.length) throw failed[0].reason;
-  // The best of each first: they answer very different questions well.
-  const mixed = Array.from({ length: 40 }, (_, i) => found.flatMap((list) => list[i] ?? [])).flat();
-  const titles = new Set<string>();
-  return mixed
-    .sort((a, b) => b.hits - a.hits)
-    .flatMap(({ picture }) => {
-      if (titles.has(picture.title)) return [];
-      titles.add(picture.title);
-      return [picture];
-    })
-    .slice(0, count);
+  return best(
+    results.map((result) => (result.status === 'fulfilled' ? result.value : [])),
+    query,
+    count
+  );
 }
 
 /* --------------------------------------------------- typefaces --------------------------------------------------- */

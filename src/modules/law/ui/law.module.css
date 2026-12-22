@@ -1,0 +1,88 @@
+@font-face {
+  font-family: 'law-libre-franklin';
+  src: url('./assets/libre-franklin.woff2') format('woff2');
+  font-weight: 100 700;
+  font-display: swap;
+}
+
+.franklin {
+  font-family: 'law-libre-franklin', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+}
+
+.arial {
+  font-family: Arial, 'Liberation Sans', Helvetica, sans-serif;
+}
+
+.times {
+  font-family: 'Times New Roman', 'Liberation Serif', Times, serif;
+}
+
+/* The federal case system has the look browsers gave pages in 1996. */
+.plain a,
+.plain :global(.link) {
+  color: #0000ee;
+  text-decoration: underline;
+  cursor: pointer;
+  text-align: left;
+}
+
+.plain table {
+  border-collapse: collapse;
+}
+
+.system {
+  font:
+    13.333px Arial,
+    'Liberation Sans',
+    sans-serif;
+  color: #000;
+  background: #efefef;
+  border: 1px solid #767676;
+  border-radius: 3px;
+  padding: 2px 9px;
+}
+
+.system:hover {
+  background: #e5e5e5;
+}
+
+.system:disabled {
+  color: #9d9d9d;
+}
+
+.field {
+  font:
+    13.333px Arial,
+    'Liberation Sans',
+    sans-serif;
+  color: #000;
+  background: #fff;
+  border: 1px solid #767676;
+  padding: 2px 4px;
+  max-width: 100%;
+}
+
+.gavel {
+  background-color: #005ea2;
+  background-image: url('./assets/gavel.webp');
+  background-repeat: no-repeat;
+  background-position: right center;
+  background-size: auto 100%;
+}
+
+.clio {
+  font-family: 'Inter Variable', Inter, system-ui, sans-serif;
+}
+
+.kingston {
+  background: #ccc url('./assets/jamaica-ground.webp') center no-repeat;
+}
+
+.banner {
+  background: url('./assets/jamaica-banner.webp') left top / cover no-repeat;
+}
+
+/* The service's own stack once its licensed typeface is left out. */
+.govuk {
+  font-family: Arial, 'Liberation Sans', sans-serif;
+}

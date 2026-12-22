@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BONES, Flesh, profile, smooth } from './flesh';
+import { Flesh, profile, smooth } from './flesh';
 import { buildGlasses, buildHair, buildHead, EYE_AT } from './head';
 import type { BoneName, Ring, Skin, V3, Weights } from './flesh';
 import type { Traits } from './looks';
@@ -88,11 +88,12 @@ const WIDTH = [
   [1.2, 0.158, 0.134],
   [1.3, 0.166, 0.14],
   [1.37, 0.162, 0.138],
-  [1.405, 0.161, 0.136],
-  [1.425, 0.15, 0.126],
-  [1.448, 0.113, 0.095],
-  [1.466, 0.08, 0.067],
-  [1.48, 0.066, 0.055],
+  [1.4, 0.164, 0.139],
+  [1.418, 0.159, 0.134],
+  [1.434, 0.145, 0.121],
+  [1.451, 0.118, 0.098],
+  [1.468, 0.088, 0.073],
+  [1.482, 0.068, 0.057],
   [1.5, 0.06, 0.05]
 ];
 const DEPTH = [
@@ -103,7 +104,8 @@ const DEPTH = [
   [1.2, 0.109, 0.09],
   [1.3, 0.115, 0.094],
   [1.37, 0.106, 0.089],
-  [1.42, 0.088, 0.076],
+  [1.405, 0.1, 0.085],
+  [1.425, 0.09, 0.078],
   [1.45, 0.073, 0.064],
   [1.475, 0.063, 0.054],
   [1.5, 0.06, 0.05]
@@ -325,8 +327,8 @@ class Tailor {
     return (
       profile(
         [
-          [0, 0.047],
-          [0.12, 0.05],
+          [0, 0.0465],
+          [0.12, 0.0485],
           [0.3, 0.0455],
           [0.5, 0.0385],
           [0.62, 0.0405],
@@ -1189,5 +1191,3 @@ export function buildBody(
   }
   return { geometry: flesh.build(), joints: joints(t) };
 }
-
-export const boneIndex = (name: BoneName): number => BONES.indexOf(name);

@@ -10,6 +10,8 @@ import type { Shell } from '../lang/shell';
 
 export type Kind = 'tmux' | 'screen';
 
+const KEYWORDS = new Set(['while', 'until', 'for', 'if', 'case', 'select', 'function', 'time']);
+
 /** One terminal inside the multiplexer: a shell that runs whether or not anybody is attached. */
 export class Pane {
   readonly term: VTerm;
@@ -72,7 +74,9 @@ export class Pane {
         .trim()
         .split(/\s+/)
         .filter((w) => !/^\w+=/.test(w)) ?? [];
-    return words[0]?.split('/').pop() || 'bash';
+    const name = words[0]?.split('/').pop() ?? '';
+    // Loops, conditions and groups are run by the shell itself.
+    return /^\w[\w.+-]*$/.test(name) && !KEYWORDS.has(name) ? name : 'bash';
   }
   kill(): void {
     this.job.kill(SIGNALS.KILL);

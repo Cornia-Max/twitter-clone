@@ -16,22 +16,24 @@ import type { Proc, Program } from '../host/proc';
 
 /* ----------------------------------------------------- identity ---------------------------------------------------- */
 
-export const whoami: Program = (p) => p.line(p.host.user);
+export const whoami: Program = (p) => p.line(p.user);
 
 export const id: Program = (p) => {
   const { opts } = options(p, 'ugnG', { user: 'u', group: 'g', name: 'n', groups: 'G' });
-  const { uid, user } = p.host;
+  const { uid, user } = p;
   if (opts.u || opts.g || opts.G) return p.line(opts.n ? user : String(uid));
   const extra =
-    p.host.kind === 'owned'
-      ? ',4(adm),24(cdrom),27(sudo),30(dip),44(video),46(plugdev),992(render)'
-      : p.host.kind === 'phone'
-        ? ',3003(inet),9997(everybody),20287(u0_a287_cache),50287(all_a287)'
-        : '';
+    uid === 0
+      ? ''
+      : p.host.kind === 'owned'
+        ? ',4(adm),24(cdrom),27(sudo),30(dip),44(video),46(plugdev),992(render)'
+        : p.host.kind === 'phone'
+          ? ',3003(inet),9997(everybody),20287(u0_a287_cache),50287(all_a287)'
+          : '';
   p.line(`uid=${uid}(${user}) gid=${uid}(${user}) groups=${uid}(${user})${extra}`);
 };
 export const groups: Program = (p) =>
-  p.line(p.host.kind === 'owned' ? `${p.host.user} adm cdrom sudo dip video plugdev render` : p.host.user);
+  p.line(p.uid && p.host.kind === 'owned' ? `${p.user} adm cdrom sudo dip video plugdev render` : p.user);
 
 export const hostname: Program = (p) => {
   const { opts, rest } = options(p, 'fiIsd', {
@@ -203,7 +205,7 @@ export const date: Program = (p) => {
     p.line(strftime(format, new Date(when), zone));
   };
   if (rest[0] && !rest[0].startsWith('+'))
-    throw new Fatal(p.host.uid ? 'cannot set date: Operation not permitted' : `invalid date '${rest[0]}'`);
+    throw new Fatal(p.uid ? 'cannot set date: Operation not permitted' : `invalid date '${rest[0]}'`);
   if (typeof opts.r === 'string') return p.statOf(opts.r).then((s) => print(s.mtime));
   print(at);
 };
@@ -973,17 +975,36 @@ export const sudo: Program = async (p) => {
     const [name, ...value] = (rest.shift() as string).split('=');
     p.env[name] = value.join('=');
   }
+  const target = typeof opts.u === 'string' ? opts.u : 'root';
+  if (target !== 'root' && target !== p.host.user) {
+    p.err(`sudo: unknown user ${target}\nsudo: error initializing audit plugin sudoers_audit\n`);
+    return 1;
+  }
   if (opts.i || opts.s || !rest.length) {
     if (!opts.i && !opts.s)
       throw new Fatal('usage: sudo -h | -K | -k | -V\nusage: sudo [-u user] command [arg ...]', 1, false);
-    rest.unshift('bash');
+    if (rest.length) rest.splice(0, rest.length, 'bash', '-c', rest.join(' '));
+    else rest.push('bash');
   }
   const found = await p.shell.which(rest[0], p.env.PATH);
   if (!found) {
     p.err(`sudo: ${rest[0]}: command not found\n`);
     return 1;
   }
-  return p.exec(rest, { env: { ...p.env, SUDO_USER: p.host.user, SUDO_UID: String(p.host.uid) } });
+  const home = p.shell.homeOf(target) ?? p.host.home;
+  return p.exec(rest, {
+    env: {
+      ...p.env,
+      USER: target,
+      LOGNAME: target,
+      HOME: opts.E ? p.env.HOME : home,
+      SUDO_USER: p.user,
+      SUDO_UID: String(p.uid),
+      SUDO_GID: String(p.uid),
+      SUDO_COMMAND: [found, ...rest.slice(1)].join(' ')
+    },
+    ...(opts.i ? { cwd: home } : {})
+  });
 };
 export const su: Program = async (p) => {
   const target = p.args.filter((a) => !a.startsWith('-'))[0] ?? 'root';
@@ -991,12 +1012,21 @@ export const su: Program = async (p) => {
     throw new Fatal(
       `user ${target} does not exist or the user entry does not contain all the required fields`
     );
-  if (p.host.uid !== 0 && target === 'root') {
+  if (p.uid !== 0 && target === 'root') {
     await p.ask('Password: ', { secret: true });
     await p.sleep(1500);
     throw new Fatal('Authentication failure');
   }
-  return p.exec(['bash']);
+  if (target === p.user) return p.exec(['bash']);
+  return p.exec(['bash'], {
+    env: {
+      ...p.env,
+      USER: target,
+      LOGNAME: target,
+      HOME: p.shell.homeOf(target) ?? p.host.home,
+      SUDO_USER: p.user
+    }
+  });
 };
 
 export const env: Program = (p) => {
@@ -1173,7 +1203,7 @@ export const lsblk: Program = async (p) => {
 };
 export const mount: Program = async (p) => {
   if (p.args.length)
-    throw new Fatal(p.host.uid ? 'only root can do that' : `${p.args.at(-1)}: permission denied.`, 32);
+    throw new Fatal(p.uid ? 'only root can do that' : `${p.args.at(-1)}: permission denied.`, 32);
   for (const d of await p.host.disks()) p.line(`${d.device} on ${d.at} type ${d.type} (rw,relatime)`);
   p.line(
     'proc on /proc type proc (rw,nosuid,nodev,noexec,relatime)\ntmpfs on /dev type tmpfs (rw,nosuid,size=65536k,mode=755)\ndevpts on /dev/pts type devpts (rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=666)\nsysfs on /sys type sysfs (ro,nosuid,nodev,noexec,relatime)\nshm on /dev/shm type tmpfs (rw,nosuid,nodev,noexec,relatime)'
@@ -1370,7 +1400,7 @@ export const systemctl: Program = async (p) => {
       return on ? 0 : 3;
     }
     if (/^(start|stop|restart|reload|enable|disable)$/.test(verb)) {
-      if (p.host.uid && p.env.SUDO_USER === undefined)
+      if (p.uid)
         throw new Fatal(
           `Failed to ${verb} ${unit}.service: Interactive authentication required.\nSee system logs and 'systemctl status ${unit}.service' for details.`,
           1,
@@ -1466,11 +1496,11 @@ export const docker: Program = (p) => {
   return 1;
 };
 export const crontab: Program = async (p) => {
-  const path = `/var/spool/cron/crontabs/${p.host.user}`;
+  const path = `/var/spool/cron/crontabs/${p.user}`;
   const text = await p.fs.readText(path).catch(() => null);
   if (p.args[0] === '-l') {
     if (text === null) {
-      p.err(`no crontab for ${p.host.user}\n`);
+      p.err(`no crontab for ${p.user}\n`);
       return 1;
     }
     p.out(text);
@@ -1954,7 +1984,7 @@ export const cowsay: Program = async (p) => {
   );
 };
 export const reboot: Program = (p) => {
-  if (p.host.kind === 'phone' || p.host.uid)
+  if (p.host.kind === 'phone' || p.uid)
     throw new Fatal(
       p.host.kind === 'phone'
         ? 'Operation not permitted'
@@ -1967,7 +1997,7 @@ export const reboot: Program = (p) => {
   );
 };
 export const useradd: Program = (p) => {
-  if (p.host.uid) throw new Fatal('Permission denied.\nuseradd: cannot lock /etc/passwd; try again later.');
+  if (p.uid) throw new Fatal('Permission denied.\nuseradd: cannot lock /etc/passwd; try again later.');
   const name = p.args.filter((a) => !a.startsWith('-')).at(-1);
   if (!name) throw new Fatal('Usage: useradd [options] LOGIN', 2, false);
   return p.fs

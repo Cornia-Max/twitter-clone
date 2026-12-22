@@ -4,7 +4,7 @@ import type { MirrorXPost, MirrorXProfile } from '@/contracts/mirror';
 
 /* Parsers for the three public embed sources. Each knows something the others do not:
    - vx: the newest posts in order
-   - fx: check mark, banner, website, views, conversations
+   - fx: the whole timeline with reposts, link cards and views, older pages, check mark, banner, conversations
    - syndication (X's own embedded timeline): link cards, quoted posts, media sizes, affiliation */
 
 export type Badge = MirrorXProfile['verified'];
@@ -194,6 +194,15 @@ export interface FxStatus {
   replying_to?: string | { screen_name?: string; status?: string; post?: string } | null;
   replying_to_status?: string | null;
   quote?: FxStatus | null;
+  card?: {
+    url?: string;
+    domain?: string;
+    title?: string;
+    description?: string;
+    image?: { url?: string; width?: number; height?: number } | null;
+  } | null;
+  /** Set on an entry of a timeline: whose repost of this post it is. */
+  reposted_by?: FxUser | null;
 }
 
 const fxBadge = (user: FxUser | undefined): Badge => {
@@ -247,6 +256,26 @@ export function postFromFx(raw: FxStatus, depth = 0): MirrorXPost | null {
   });
   const parent = raw.replying_to;
   const quote = raw.quote && depth < 1 ? postFromFx(raw.quote, depth + 1) : null;
+  const picture = httpsUrl(raw.card?.image?.url);
+  const link = httpsUrl(raw.card?.url);
+  const card: MirrorXPost['card'] =
+    link && raw.card?.title
+      ? {
+          url: link,
+          domain: (raw.card.domain || hostOf(link)).replace(/^www\./, ''),
+          title: decodeEntities(raw.card.title),
+          description: decodeEntities(raw.card.description ?? '') || undefined,
+          imageUrl: picture
+        }
+      : undefined;
+  if (card && picture && !media.length)
+    media.push({
+      kind: 'image',
+      url: picture,
+      width: raw.card?.image?.width ?? 800,
+      height: raw.card?.image?.height ?? 419
+    });
+  const text = cleanText(raw.text ?? '', media.length > 0 || !!raw.quote, !!parent);
   return {
     id: raw.id,
     handle,
@@ -254,7 +283,8 @@ export function postFromFx(raw: FxStatus, depth = 0): MirrorXPost | null {
     avatarUrl: avatar(raw.author?.avatar_url),
     verified: fxBadge(raw.author),
     authorFollowers: raw.author?.followers,
-    text: cleanText(raw.text ?? '', media.length > 0 || !!raw.quote, !!parent),
+    // The link at the end is what became the card.
+    text: card && text.endsWith(card.url) ? text.slice(0, -card.url.length).trimEnd() : text,
     createdAt: num(raw.created_timestamp) * 1000,
     likes: num(raw.likes),
     reposts: num(raw.reposts ?? raw.retweets),
@@ -263,6 +293,7 @@ export function postFromFx(raw: FxStatus, depth = 0): MirrorXPost | null {
     quotes: raw.quotes,
     bookmarks: raw.bookmarks,
     media,
+    card,
     poll: raw.poll?.choices?.length
       ? {
           options: raw.poll.choices.map((c) => ({ label: c.label ?? '', votes: num(c.count) })),
@@ -277,6 +308,60 @@ export function postFromFx(raw: FxStatus, depth = 0): MirrorXPost | null {
     quote: quote ?? undefined,
     sourceUrl: postUrl(handle, raw.id)
   };
+}
+
+/** Reposts have no number of their own here, but need one that stays the same and is nobody else's. */
+const repostId = (id: string, handle: string): string => {
+  let hash = 0;
+  for (const letter of handle.toLowerCase()) hash = (hash * 31 + letter.charCodeAt(0)) % 9973;
+  return `${id}${String(hash).padStart(4, '0')}`;
+};
+
+/**
+ * A page of an account's timeline, newest first. When something was reposted is not said, but it lies between the
+ * entries around it.
+ */
+export function timelineFromFx(results: FxStatus[], handle: string, now = Date.now()): MirrorXPost[] {
+  const entries = results.flatMap((entry) => {
+    const post = postFromFx(entry);
+    const by = entry.reposted_by;
+    // A timeline with replies also carries what was replied to.
+    return post && (by || post.handle.toLowerCase() === handle.toLowerCase()) ? [{ post, by }] : [];
+  });
+  // Nobody reposts what is not there yet, and nothing in the list is older than what follows it.
+  const earliest = entries.map(({ post, by }) => post.createdAt + (by ? 60_000 : 0));
+  for (let i = entries.length - 2; i >= 0; i--)
+    if (entries[i].by) earliest[i] = Math.max(earliest[i], earliest[i + 1] + 1000);
+
+  let newer = now;
+  const timeline = entries.map(({ post, by }, i) => {
+    if (!by) {
+      newer = Math.min(newer, post.createdAt);
+      return post;
+    }
+    const next = entries.findIndex((other, j) => j > i && !other.by);
+    const steps = (next < 0 ? entries.length : next) - i + 1;
+    const older = next < 0 ? newer - steps * 2 * 3_600_000 : entries[next].post.createdAt;
+    newer = Math.round(Math.min(Math.max(newer - (newer - older) / steps, earliest[i]), newer));
+    const name = by.screen_name ?? handle;
+    return {
+      id: repostId(post.id, name),
+      handle: name,
+      name: by.name ?? name,
+      avatarUrl: avatar(by.avatar_url),
+      text: `RT @${post.handle}: ${post.text}`,
+      createdAt: newer,
+      likes: 0,
+      reposts: 0,
+      replies: 0,
+      media: [],
+      repostOfId: post.id,
+      repostOf: post,
+      sourceUrl: post.sourceUrl
+    };
+  });
+  // Threads come with their first post on top.
+  return timeline.sort((a, b) => b.createdAt - a.createdAt);
 }
 
 /* --------------------------------------------------- syndication -------------------------------------------------- */
@@ -490,13 +575,15 @@ export function mergeProfiles(sources: {
   vx?: MirrorXProfile | null;
   fx?: MirrorXProfile | null;
   syndication?: MirrorXProfile | null;
+  /** The timeline from fx. */
+  timeline?: MirrorXPost[];
 }): MirrorXProfile | null {
-  const { vx, fx, syndication } = sources;
+  const { vx, fx, syndication, timeline = [] } = sources;
   const base = fx ?? syndication ?? vx;
   if (!base) return null;
   const extras = new Map((syndication?.latest ?? []).map((post) => [post.id, post]));
   // X's embedded timeline is chronological for some accounts and a best-of for others; only the former fills gaps.
-  const recent = vx?.latest.length ? vx.latest : (syndication?.latest ?? []);
+  const recent = timeline.length ? timeline : vx?.latest.length ? vx.latest : (syndication?.latest ?? []);
   const oldest = Math.min(...recent.map((post) => post.createdAt));
   const known = new Set(recent.map((post) => post.id));
   const between = (syndication?.latest ?? []).filter((p) => !known.has(p.id) && p.createdAt > oldest);

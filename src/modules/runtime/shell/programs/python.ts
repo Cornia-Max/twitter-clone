@@ -381,7 +381,7 @@ export const jupyter: Program = async (p) => {
       false
     );
   if (args.includes('list')) return p.line('Currently running servers:');
-  if (p.host.uid === 0 && !args.includes('--allow-root')) {
+  if (p.uid === 0 && !args.includes('--allow-root')) {
     p.err(
       `[C ${stamp(p.host, '%Y-%m-%d %H:%M:%S', clock.now())}.${String(clock.now() % 1000).padStart(3, '0')} ServerApp] Running as root is not recommended. Use --allow-root to bypass.\n`
     );

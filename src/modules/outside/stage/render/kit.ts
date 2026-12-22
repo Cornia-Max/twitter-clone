@@ -16,6 +16,8 @@ export interface Look {
   r?: number;
   /** Fibres run across instead of along the longest side. */
   turn?: boolean;
+  /** Too small to throw a shadow anybody would see. Decided by size when left out. */
+  fine?: boolean;
 }
 
 interface Batch {
@@ -25,6 +27,8 @@ interface Batch {
   color: number[];
   surface: number[];
   index: number[];
+  /** Triangles that throw no shadow. */
+  fine: number[];
 }
 
 const v = new THREE.Vector3();
@@ -142,7 +146,7 @@ export class Kit {
     if (!batch)
       this.batches.set(
         mat,
-        (batch = { position: [], normal: [], uv: [], color: [], surface: [], index: [] })
+        (batch = { position: [], normal: [], uv: [], color: [], surface: [], index: [], fine: [] })
       );
     const p = geometry.getAttribute('position');
     const m = geometry.getAttribute('normal');
@@ -154,9 +158,11 @@ export class Kit {
     normals.getNormalMatrix(full);
     tint.set(color);
     let lengthwise = 0;
+    geometry.computeBoundingBox();
+    const size = geometry.boundingBox!.getSize(v);
+    const [thin, middle] = size.toArray().sort((a, b) => a - b);
+    const fine = look.fine ?? (middle < 0.022 || (thin < 0.007 && middle < 0.09));
     if (!own) {
-      geometry.computeBoundingBox();
-      const size = geometry.boundingBox!.getSize(v);
       lengthwise = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
     }
     const start = batch.position.length / 3;
@@ -182,8 +188,9 @@ export class Kit {
       batch.surface.push(rough, metal);
     }
     const index = geometry.getIndex();
-    if (index) for (let i = 0; i < index.count; i++) batch.index.push(start + index.getX(i));
-    else for (let i = 0; i < p.count; i++) batch.index.push(start + i);
+    const list = fine ? batch.fine : batch.index;
+    if (index) for (let i = 0; i < index.count; i++) list.push(start + index.getX(i));
+    else for (let i = 0; i < p.count; i++) list.push(start + i);
     geometry.dispose();
     return this;
   }
@@ -247,7 +254,7 @@ export class Kit {
       0,
       0,
       0,
-      look
+      radius < 0.0075 ? { fine: true, ...look } : look
     );
   }
 
@@ -270,7 +277,7 @@ export class Kit {
       new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.clone().normalize())
     );
     const middle = from.addScaledVector(along, 0.5);
-    return this.add(geometry, middle.x, middle.y, middle.z, look);
+    return this.add(geometry, middle.x, middle.y, middle.z, radius < 0.0075 ? { fine: true, ...look } : look);
   }
 
   /** A stuffed box: bulging sides, soft corners. Middle at x, z, underside at y. */
@@ -347,8 +354,13 @@ export class Kit {
       geometry.setAttribute('uv', new THREE.Float32BufferAttribute(batch.uv, 2));
       geometry.setAttribute('color', new THREE.Float32BufferAttribute(batch.color, 3));
       geometry.setAttribute('aSurface', new THREE.Float32BufferAttribute(batch.surface, 2));
-      geometry.setIndex(batch.index);
+      const casting = batch.index.length;
+      geometry.setIndex(batch.index.concat(batch.fine));
       const mesh = new THREE.Mesh(geometry, material(name));
+      if (batch.fine.length) {
+        mesh.onBeforeShadow = () => geometry.setDrawRange(0, casting);
+        mesh.onAfterShadow = () => geometry.setDrawRange(0, Infinity);
+      }
       mesh.name = name;
       const clear = name === 'glass' || name === 'glow';
       mesh.castShadow = !clear;

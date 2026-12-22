@@ -59,8 +59,7 @@ const ollama: Program = async (p) => {
 const nodesource =
   (version: string): Program =>
   async (p) => {
-    if (p.host.uid !== 0 && !p.env.SUDO_USER)
-      throw new Fatal('Error: This script must be run as root', 1, false);
+    if (p.uid !== 0) throw new Fatal('Error: This script must be run as root', 1, false);
     p.line(`${new Date().toISOString().slice(0, 19).replace('T', ' ')} - Installing pre-requisites`);
     await p.sleep(900);
     p.host.update((r) => {

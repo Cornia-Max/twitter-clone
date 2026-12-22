@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify';
 import { contrast, hex, parseColour } from './colour';
 import { canvasOf, imageOf } from './files';
 import { logoSvg } from './marks';
-import { isPrint, print, surface, SURFACES } from './prints';
+import { coverage, cutOut, cutSides, isPrint, print, snap, surface, SURFACES } from './prints';
 import { dress } from './typefaces';
 import type { Rgb } from './colour';
 import type { Loaded } from './files';
@@ -13,8 +13,8 @@ import type { Surface } from './prints';
 
 export interface Material {
   picture: Loaded;
-  /** A larger version, fetched when the picture is really used. */
-  full?: () => Promise<Loaded | null>;
+  /** The large version as a data: address, fetched when the picture is really used. */
+  full?: () => Promise<string | null>;
 }
 interface Size {
   width: number;
@@ -87,7 +87,7 @@ export function readDraft(answer: string): Draft | null {
 
 const POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:";
 const NOTHING = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-const HAND = `<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute"><defs><filter id="mw-hand" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.028" numOctaves="3" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="5"/></filter></defs></svg>`;
+const HAND = `<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute"><defs><filter id="mw-hand" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.011" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="11" xChannelSelector="R" yChannelSelector="G"/></filter></defs></svg>`;
 
 /** Weak on purpose (`:where`): whatever the artist writes wins. */
 const DEFAULTS = `
@@ -99,7 +99,7 @@ const DEFAULTS = `
 :where(p){text-wrap:pretty}
 :where(table){border-collapse:collapse;font-variant-numeric:tabular-nums}
 :where(img){display:block;object-fit:cover}
-:where(img[data-logo]){object-fit:contain}
+:where(img[data-logo],img[data-cut],img[data-alone]){object-fit:contain}
 :where(svg){display:block;overflow:visible}
 :where(.grain,.paper,.crumpled){position:relative}
 .hand{filter:url(#mw-hand)}`;
@@ -151,7 +151,7 @@ async function placeMaterial(draft: Draft, material: Material[], flaws: Set<stri
     const [, n] = /^ref:(\d+)$/i.exec(address) ?? [];
     if (n) {
       const item = material[Number(n) - 1];
-      if (item) file = ((await item.full?.()) ?? item.picture).dataUrl;
+      if (item) file = (await item.full?.()) ?? item.picture.dataUrl;
       else flaws.add(`There is no ${address}.`);
     } else if (/^logo:/i.test(address)) {
       const svg = logoSvg(address.slice(5), colour);
@@ -167,6 +167,11 @@ async function placeMaterial(draft: Draft, material: Material[], flaws: Set<stri
       const address = value.trim();
       if (/(^|:)href$|^src$/i.test(name) && /^(ref|logo):/i.test(address)) {
         if (/^logo:/i.test(address)) element.setAttribute('data-logo', address.slice(5));
+        else {
+          const seen = material[Number(address.slice(4)) - 1]?.picture;
+          element.setAttribute('data-ref', address);
+          if (seen) element.setAttribute('data-seen', `${seen.width} ${seen.height}`);
+        }
         element.setAttribute(name, await fileOf(address, colour));
       } else if (/url\(/i.test(value)) element.setAttribute(name, await fill(value, fileOf));
     }
@@ -181,6 +186,66 @@ async function fill(css: string, fileOf: (address: string) => Promise<string>): 
   return result;
 }
 
+const numbers = (text: string | null): number[] => (text?.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+
+/** Remembers where a thing is cut off. That side stands at the edge of its box, not somewhere inside it. */
+function endsOf(image: HTMLImageElement, picture: HTMLCanvasElement): void {
+  const ends = cutSides(picture);
+  image.dataset.ends = ends.join(' ');
+  if (image.ownerDocument.defaultView?.getComputedStyle(image).objectPosition !== '50% 50%') return;
+  const lean = (low: string, high: string): string =>
+    ends.includes(low) === ends.includes(high) ? '50%' : ends.includes(low) ? '0%' : '100%';
+  image.style.objectPosition = `${lean('left', 'right')} ${lean('top', 'bottom')}`;
+}
+
+/** The scissors: `data-crop` takes a part of a picture, `data-cut` an object out of its plain ground. */
+async function cutPictures(page: Document, flaws: Set<string>): Promise<void> {
+  for (const image of page.querySelectorAll<HTMLImageElement>('img[data-ref]')) {
+    const [w, h] = [image.naturalWidth, image.naturalHeight];
+    if (!w || !h || !(image.dataset.crop || 'cut' in image.dataset)) continue;
+    const [seen = w] = numbers(image.getAttribute('data-seen'));
+    const zoom = w / seen;
+    const [x = 0, y = 0, wide = w, high = h] = numbers(image.dataset.crop ?? '').map((n) => n * zoom);
+    // One thing is meant when it is cut out or printed in ink. The edges of old sheets are dirty.
+    const alone = 'cut' in image.dataset || image.dataset.print === 'ink';
+    const rim = alone ? Math.min(w, h) * 0.012 : 0;
+    const left = Math.min(Math.max(rim, x), w - rim - 8);
+    const top = Math.min(Math.max(rim, y), h - rim - 8);
+    const mark = {
+      x: left,
+      y: top,
+      width: Math.min(Math.max(8, x + wide - left), w - rim - left),
+      height: Math.min(Math.max(8, y + high - top), h - rim - top)
+    };
+    const exact = alone ? snap(image, { width: w, height: h }, mark) : null;
+    if (exact) image.dataset.alone = '';
+    const part = exact ?? mark;
+    const fine = Math.min(1, 1600 / Math.max(part.width, part.height));
+    const { canvas, context } = canvasOf(part.width * fine, part.height * fine);
+    context.drawImage(image, part.x, part.y, part.width, part.height, 0, 0, canvas.width, canvas.height);
+    const cut = 'cut' in image.dataset ? cutOut(canvas) : canvas;
+    if (!cut) {
+      flaws.add(
+        `${image.dataset.ref} has no plain ground around one object, so data-cut does nothing. Use it as a rectangle, or another picture.`
+      );
+      delete image.dataset.cut;
+    }
+    if (cut) endsOf(image, cut);
+    image.src = (cut ?? canvas).toDataURL('image/webp', 0.93);
+    await image.decode().catch(() => undefined);
+    const large = Math.max(image.clientWidth, image.clientHeight);
+    const there = Math.max(image.naturalWidth, image.naturalHeight);
+    if (there < large * 0.45)
+      flaws.add(
+        `The part taken from ${image.dataset.ref} is stretched to ${Math.round(large / there)} times its size and looks blurred. Take a larger part of it, or show it smaller.`
+      );
+  }
+}
+
+/** "30%" of the room that is left over, or "12px", as CSS means it. */
+const shift = (value = '50%', room: number, fine: number): number =>
+  value.endsWith('%') ? (parseFloat(value) / 100) * room : (parseFloat(value) || 0) * fine;
+
 /** Prints pictures the way `data-print` asks for, at the size and crop they have in the layout. */
 async function printPictures(page: Document): Promise<void> {
   for (const image of page.querySelectorAll<HTMLImageElement>('img[data-print]')) {
@@ -189,19 +254,29 @@ async function printPictures(page: Document): Promise<void> {
     if (!isPrint(how) || !w || !h || !image.naturalWidth) continue;
     const fine = Math.min(2, 1800 / Math.max(w, h));
     const { canvas, context } = canvasOf(w * fine, h * fine);
-    const fit = page.defaultView?.getComputedStyle(image).objectFit;
-    const cover = Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
-    const contain = Math.min(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
-    const scale = fit === 'contain' ? contain : cover;
+    const style = page.defaultView?.getComputedStyle(image);
+    const [across, down] = [canvas.width / image.naturalWidth, canvas.height / image.naturalHeight];
+    const scale = style?.objectFit === 'contain' ? Math.min(across, down) : Math.max(across, down);
     const [iw, ih] = [image.naturalWidth * scale, image.naturalHeight * scale];
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, (canvas.width - iw) / 2, (canvas.height - ih) / 2, iw, ih);
+    const [atX, atY] = style?.objectPosition.split(' ') ?? [];
+    if (!('cut' in image.dataset)) {
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    context.drawImage(
+      image,
+      shift(atX, canvas.width - iw, fine),
+      shift(atY, canvas.height - ih, fine),
+      iw,
+      ih
+    );
     const printed = print(canvas, how, {
       ink: image.getAttribute('data-ink') ?? undefined,
       paper: image.getAttribute('data-paper') ?? undefined,
       dot: (Number(image.getAttribute('data-dot')) || 7) * fine
     });
+    if (how === 'ink' || how === 'photocopy') endsOf(image, printed);
+    if (how === 'ink') image.dataset.solid = String(coverage(printed));
     image.src = printed.toDataURL('image/webp', 0.9);
     await image.decode().catch(() => undefined);
   }
@@ -261,6 +336,76 @@ function hides(element: Element, view: Window & typeof globalThis): boolean {
   if (element instanceof view.SVGGeometryElement)
     return style.fill !== 'none' && Number(style.fillOpacity) > 0.5;
   return (parseColour(style.backgroundColor)?.alpha ?? 0) > 0.5 || /url\(/.test(style.backgroundImage);
+}
+
+const brightness = ([r, g, b]: Rgb): number => 0.299 * r + 0.587 * g + 0.114 * b;
+
+/**
+ * Pictures that stop in the middle of nowhere: a printed or cut-out thing that ends in a straight line although the
+ * same ground goes on, and a photograph whose paper nearly has the colour of the ground around it.
+ */
+function brokenOff(page: Document, { width, height }: Size): string[] {
+  const view = page.defaultView as Window & typeof globalThis;
+  const groundAt = (x: number, y: number, self: Element): { ground: Element; hidden: boolean } => {
+    const stack = page.elementsFromPoint(x, y);
+    const own = stack.indexOf(self);
+    return {
+      hidden: stack.slice(0, Math.max(own, 0)).some((e) => hides(e, view)),
+      ground: stack.slice(own + 1).find((e) => e !== self && hides(e, view)) ?? page.body
+    };
+  };
+  return [...page.querySelectorAll<HTMLImageElement>('img[data-ref]')].flatMap((image) => {
+    const box = image.getBoundingClientRect();
+    if (box.width < 40 || box.height < 40) return [];
+    const [cx, cy] = [(box.left + box.right) / 2, (box.top + box.bottom) / 2];
+    // Just inside and just outside of each side.
+    const sides = {
+      left: [box.left + 3, cy, box.left - 4, cy],
+      right: [box.right - 3, cy, box.right + 4, cy],
+      top: [cx, box.top + 3, cx, box.top - 4],
+      bottom: [cx, box.bottom - 3, cx, box.bottom + 4]
+    };
+    const open = (Object.keys(sides) as (keyof typeof sides)[]).filter((side) => {
+      const [x, y, outX, outY] = sides[side];
+      if (
+        [x, outX].some((at) => at < 1 || at > width - 1) ||
+        [y, outY].some((at) => at < 1 || at > height - 1)
+      )
+        return false;
+      const inner = groundAt(x, y, image);
+      return !inner.hidden && inner.ground === groundAt(outX, outY, image).ground;
+    });
+    const name = `${image.dataset.ref} (${place(box)})`;
+    const ink = parseColour(image.dataset.ink ?? '');
+    const under = parseColour(view.getComputedStyle(groundAt(cx, cy, image).ground).backgroundColor);
+    if (ink && under && Number(image.dataset.solid) > 0.3 && brightness(ink.rgb) > brightness(under.rgb) + 40)
+      return [
+        `${name} is a shaded picture printed in light ink on a dark ground, so light and dark are exchanged like in a negative. Print it with data-print="duotone", the dark colour as data-ink and the light one as data-paper, filling its panel; or in dark ink on a light ground.`
+      ];
+    if (image.dataset.ends !== undefined) {
+      const ends = open.filter((side) => image.dataset.ends!.split(' ').includes(side));
+      return ends.length
+        ? [
+            `${name} is cut off in a straight line at the ${ends.join(' and ')}, in the middle of its ground. Take a larger part of it so that the whole thing shows, or let that side run off the edge of the panel.`
+          ]
+        : [];
+    }
+    const paper = parseColour(image.dataset.paper ?? '');
+    const behind = open.length
+      ? parseColour(
+          view.getComputedStyle(groundAt(...(sides[open[0]].slice(0, 2) as [number, number]), image).ground)
+            .backgroundColor
+        )
+      : null;
+    return image.dataset.print === 'duotone' &&
+      paper &&
+      behind &&
+      Math.max(...paper.rgb.map((c, i) => Math.abs(c - behind.rgb[i]))) < 34
+      ? [
+          `${name} ends at the ${open.join(' and ')} in a seam: its paper nearly has the colour of the ground. Let it fill its panel to all four edges, or print it in ink so that only the drawing remains.`
+        ]
+      : [];
+  });
 }
 
 function measure(page: Document, { width, height }: Size): { flaws: string[]; lines: Line[] } {
@@ -337,7 +482,7 @@ function measure(page: Document, { width, height }: Size): { flaws: string[]; li
       break;
     }
   }
-  return { flaws, lines };
+  return { flaws: [...brokenOff(page, { width, height }), ...flaws], lines };
 }
 
 /** Lines that hardly differ from the ground behind them, read from the picture itself. */
@@ -434,6 +579,7 @@ export async function setUp(answer: string, material: Material[], size: Size): P
     const unknown = await dress(page);
     for (const family of unknown) wrong.add(`Nobody has the typeface "${family}". Inter stood in for it.`);
     await Promise.all([...page.images].map((image) => image.decode().catch(() => undefined)));
+    await cutPictures(page, wrong);
     await printPictures(page);
   } catch (error) {
     frame.remove();

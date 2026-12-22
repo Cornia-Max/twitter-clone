@@ -1,0 +1,112 @@
+/* Docusign's own typeface comes from its server, as on its real pages. Figtree stands in while it is out of reach. */
+@font-face {
+  font-family: 'ds-indigo';
+  src: url('https://docucdn-a.akamaihd.net/www-static/assets/fonts/dsindigo-light.woff2') format('woff2');
+  font-weight: 300;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ds-indigo';
+  src: url('https://docucdn-a.akamaihd.net/www-static/assets/fonts/dsindigo-regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ds-indigo';
+  src: url('https://docucdn-a.akamaihd.net/www-static/assets/fonts/dsindigo-medium.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ds-indigo';
+  src: url('https://docucdn-a.akamaihd.net/www-static/assets/fonts/dsindigo-semibold.woff2') format('woff2');
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ds-figtree';
+  src: url('./fonts/figtree.woff2') format('woff2');
+  font-weight: 300 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ds-mrs-saint-delafield';
+  src: url('./fonts/mrs-saint-delafield.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ds-herr-von-muellerhoff';
+  src: url('./fonts/herr-von-muellerhoff.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ds-homemade-apple';
+  src: url('./fonts/homemade-apple.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ds-la-belle-aurore';
+  src: url('./fonts/la-belle-aurore.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ds-reenie-beanie';
+  src: url('./fonts/reenie-beanie.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ds-sacramento';
+  src: url('./fonts/sacramento.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ds-mr-de-haviland';
+  src: url('./fonts/mr-de-haviland.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+.root {
+  font-family: 'ds-indigo', 'ds-figtree', sans-serif;
+  color: rgba(19, 0, 50, 0.9);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Contracts are printed in Arial, whatever the page around them uses. */
+.paper {
+  font-family: Arial, Helvetica, sans-serif;
+  color: #111;
+  line-height: 1.5;
+}
+.paper :where(h1) {
+  text-align: center;
+  font-size: 1.35em;
+  font-weight: 700;
+  margin: 0 0 1.2em;
+}
+.paper :where(h2, h3) {
+  font-size: 1em;
+  font-weight: 700;
+  margin: 1.4em 0 0.6em;
+}
+
+.pulse {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    box-shadow: 0 0 0 4px rgba(255, 214, 91, 0.45);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}

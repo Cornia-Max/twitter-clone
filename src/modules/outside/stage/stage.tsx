@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Cast, PLAYER } from './people/cast';
 import { pick } from './pick';
@@ -27,12 +27,13 @@ export default function Stage(props: StageProps): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null);
   const engine = useRef<Engine | null>(null);
   const latest = useRef(props);
-  latest.current = props;
+  useLayoutEffect(() => {
+    latest.current = props;
+  });
   const bays = racks?.length ?? 0;
   const plan = useMemo(() => planOf(kind, seed, bays), [kind, seed, bays]);
 
   useEffect(() => {
-    setReady(false);
     let made: Engine;
     try {
       made = new Engine(
@@ -49,6 +50,7 @@ export default function Stage(props: StageProps): React.JSX.Element {
     engine.current = made;
     return () => {
       engine.current = null;
+      setReady(false);
       made.dispose();
     };
   }, [kind, seed, bays, life]);
@@ -119,7 +121,7 @@ export default function Stage(props: StageProps): React.JSX.Element {
               type='button'
               data-stage-tag={keyOf(c)}
               data-on={c.on || speaking || undefined}
-              className='group absolute left-0 top-0 flex h-7 min-w-7 flex-col items-center justify-end rounded-full outline-none will-change-transform'
+              className='group pointer-events-none absolute left-0 top-0 flex h-7 min-w-7 flex-col items-center justify-end rounded-full outline-none will-change-transform data-[on]:pointer-events-auto'
               style={{ zIndex: c.kind === 'person' ? 2 : 1 }}
               onClick={() => choose({ kind: c.kind, id: c.id })}
             >
@@ -182,6 +184,8 @@ class Engine {
   /** Measured frame times decide the resolution. */
   private ratio: number;
   private readonly most: number;
+  /** A phone or a small machine: less fine light, fewer shadow pictures. */
+  private readonly weak: boolean;
   private slow = 0;
   private frames = 0;
   private shadowTurn = 0;
@@ -203,13 +207,19 @@ class Engine {
     canvas.style.cssText =
       'position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity 500ms;';
     host.prepend(canvas);
-    const weak =
+    this.weak =
       quality !== 'full' &&
       (window.matchMedia('(pointer: coarse)').matches || navigator.hardwareConcurrency <= 4);
     this.most = quality === 'full' ? window.devicePixelRatio : Math.min(2, window.devicePixelRatio);
     this.ratio = this.most;
     try {
-      this.room = new RoomScene(canvas, { kind, seed, racks: racks?.length ?? 0, daylight, small: weak });
+      this.room = new RoomScene(canvas, {
+        kind,
+        seed,
+        racks: racks?.length ?? 0,
+        daylight,
+        small: this.weak
+      });
     } catch (error) {
       canvas.remove();
       throw error;
@@ -265,6 +275,7 @@ class Engine {
       'wheel',
       (e) => {
         e.preventDefault();
+        this.setHover(null);
         this.room.eye.pinch(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
         this.wake();
       },
@@ -362,7 +373,7 @@ class Engine {
     this.aim();
     const turning = room.eye.update(dt, still || !this.lit);
     // Shadows follow walkers at once, and small moves now and then.
-    const shadows = moved || !this.lit || ++this.shadowTurn % 12 === 0;
+    const shadows = !this.lit || ++this.shadowTurn % (moved ? (this.weak ? 2 : 1) : 12) === 0;
     if (!still || !this.lit || room.dirty || moved || turning) room.render(this.time, shadows);
     this.placeTags();
     if (!this.lit) {
@@ -541,6 +552,7 @@ class Engine {
     const [dx, dy] = [e.clientX - old.x, e.clientY - old.y];
     const others = [...this.fingers].filter(([id]) => id !== e.pointerId);
     this.moved += Math.abs(dx) + Math.abs(dy);
+    if (this.moved > 8) this.setHover(null);
     if (this.moved > 8 && !this.host.hasPointerCapture(e.pointerId)) this.host.setPointerCapture(e.pointerId);
     if (others.length) {
       const [, other] = others[0];

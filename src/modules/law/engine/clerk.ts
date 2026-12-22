@@ -1,0 +1,181 @@
+import { BrainError } from '@/brain';
+import { bus } from '@/kernel/bus';
+import { clock, DAY, HOUR } from '@/kernel/clock';
+import { rng } from '@/kernel/rng';
+import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
+import { deliverEmail, handleMailTo, mail } from '@/world/comms';
+import { enter, isAuthority, meet, openDeadlines } from './docket';
+import { nudge, objection, senderOf, submit } from './filing';
+import { readPaper } from './minds';
+import { allCases, courtOf, law } from './state';
+import type { Email } from '@/contracts/comms';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { LegalCase } from '@/contracts/law';
+import type { FilingType } from './state';
+
+/* The registry reads its mail. So a case can be run from the Gmail app alone, in every country. */
+
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    'law.registry': { mailId: Id; courtId: string };
+  }
+}
+
+/** The case a letter is about: by its thread, by its number, or because there is only one. */
+export function caseIn(
+  { threadId, subject, text }: Pick<Email, 'threadId' | 'subject' | 'text'>,
+  courtId: string
+): LegalCase | undefined {
+  const here = allCases().filter((c) => c.courtId === courtId);
+  const byThread = here.find((c) => threadId.startsWith(`law:${c.id}:`));
+  if (byThread) return byThread;
+  const words = `${subject} ${text}`.toLowerCase();
+  const number = here.find(
+    (c) => c.docket && words.includes((c.docket.split(' ').pop() ?? c.docket).toLowerCase())
+  );
+  const open = here.filter(({ stage }) => stage !== 'closed');
+  return number ?? (open.length === 1 ? open[0] : undefined);
+}
+
+const withoutQuote = (text: string): string =>
+  text
+    .split('\n')
+    .filter((line) => !/^\s*>/.test(line))
+    .join('\n')
+    .replace(/\nOn .{8,120} wrote:\s*$/s, '')
+    .trim();
+
+async function read(mailId: Id, courtId: string, at: Ms): Promise<void> {
+  const email = mail.get().items.find(({ id }) => id === mailId);
+  const court = law.get().courts[courtId];
+  if (!email || !court) return;
+  const file = caseIn(email, courtId);
+  const text = withoutQuote(email.text);
+  const exhibits = email.attachments?.map(({ name }) => name);
+  const respond = (body: string): void =>
+    void deliverEmail({
+      from: { name: `${court.name}, Registry`, email: court.registry },
+      subject: `Re: ${email.subject.replace(/^re:\s*/i, '')}`,
+      text: `${body}\n\n${court.name}\n${court.division ? `${court.division}\n` : ''}Registry`,
+      threadId: email.threadId,
+      category: 'primary',
+      provenance: 'simulated',
+      at
+    });
+  const due = file ? openDeadlines(file, file.playerIs) : [];
+  if (file && isAuthority(file)) {
+    const type = due.some(({ kind }) => kind === 'documents')
+      ? 'documents'
+      : file.judgment
+        ? 'appeal'
+        : 'letter';
+    const done = submit(file.id, file.playerIs, {
+      type,
+      title:
+        type === 'documents'
+          ? 'Reply to request for information'
+          : type === 'appeal'
+            ? 'Appeal'
+            : 'Statement',
+      text,
+      exhibits,
+      at
+    });
+    if (!done.ok) respond(done.message);
+    else if (type === 'letter') nudge(file.id, at, 'The player has written to you.');
+    return;
+  }
+  const answer = await readPaper(
+    file,
+    { subject: email.subject, text },
+    due.map((d) => ({ ref: d.id, what: `${d.kind}: ${d.what}` }))
+  );
+  if (!file || answer.type === 'question') return respond(answer.reply);
+  const type = answer.type as FilingType;
+  const problem = objection(file, file.playerIs, type);
+  if (problem) return respond(problem);
+  if (type === 'appeal' && court.appealDays && court.feeCents)
+    return respond(
+      `${answer.reply}\n\nAn appeal is only registered with its fee. It can be filed and paid${court.host ? ` at ${court.host}` : ' at the counter of the registry'}.`
+    );
+  const target = due.find(({ id }) => id === answer.ref)?.entryId;
+  submit(file.id, file.playerIs, { type, title: answer.title, text, replyTo: target, exhibits, at });
+  if (courtOf(file).system !== 'ecf') respond(answer.reply);
+}
+
+/** Every court somebody has a case at reads what is sent to its registry. */
+const boxes = new Map<string, () => void>();
+function listen(): void {
+  for (const court of Object.values(law.get().courts))
+    if (court.registry && !boxes.has(court.registry))
+      boxes.set(
+        court.registry,
+        handleMailTo(court.registry, (email) => {
+          schedule(
+            'law.registry',
+            { mailId: email.id, courtId: court.id },
+            { in: rng(email.id).float(1.5, 9) * HOUR }
+          );
+        })
+      );
+}
+
+/** What the player writes to the other side belongs into the file: they will quote it. */
+function correspondence(email: Email): void {
+  const to = email.to.map((address) => address.email.toLowerCase());
+  for (const file of allCases()) {
+    if (file.stage === 'closed') continue;
+    const sender = senderOf(file);
+    if (!sender || !to.includes(sender.from.email.toLowerCase())) continue;
+    enter(
+      file.id,
+      {
+        at: email.at,
+        by: file.playerIs,
+        kind: 'letter',
+        title: email.subject.replace(/^re:\s*/i, '') || 'Letter',
+        text: withoutQuote(email.text),
+        unfiled: true
+      },
+      null
+    );
+    if (file.stage === 'demand') meet(file.id, { kind: 'demand', side: file.playerIs }, email.at);
+    // Their answer comes in the conversation; whether they go on is decided when the date they set has come.
+    if (file.stage === 'demand' && file.playerIs === 'defendant')
+      nudge(file.id, email.at, 'The player has answered your letter. The deadline you set is over.', 9);
+    return;
+  }
+}
+
+export function startClerk(): Unsubscribe[] {
+  listen();
+  return [
+    law.subscribe(() => listen()),
+    bus.on('mail.sent', correspondence),
+    onTask('law.registry', async ({ mailId, courtId }, task) => {
+      try {
+        await read(mailId, courtId, task.at);
+      } catch (error) {
+        if (!(error instanceof BrainError) || error.problem === 'refused' || waitedFor(task) > 20 * DAY)
+          throw error;
+        // Without a clerk who can think, a paper that is clearly due is taken for what it has to be.
+        const file = caseIn(
+          mail.get().items.find(({ id }) => id === mailId) ?? { threadId: '', subject: '', text: '' },
+          courtId
+        );
+        const email = mail.get().items.find(({ id }) => id === mailId);
+        const answer = file && openDeadlines(file, file.playerIs).find(({ kind }) => kind === 'answer');
+        if (file && email && answer && answer.dueAt - clock.now() < 2 * DAY) {
+          submit(file.id, file.playerIs, {
+            type: 'answer',
+            title: 'Answer',
+            text: withoutQuote(email.text),
+            at: task.at
+          });
+          return;
+        }
+        return { retryIn: 2 * HOUR };
+      }
+    })
+  ];
+}

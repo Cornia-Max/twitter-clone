@@ -85,7 +85,8 @@ export function buildHead(flesh: Flesh, t: Traits, put: (p: V3) => V3, size: num
     for (const u of lon) {
       const d = direction(u, v);
       const r = skull(d, t);
-      let [x, y, z] = [d[0] * r, d[1] * r, d[2] * r];
+      const y = d[1] * r;
+      let [x, z] = [d[0] * r, d[2] * r];
       const front = smooth(0.1, 0.55, d[2]);
       const ax = Math.abs(x);
       let out = 0;

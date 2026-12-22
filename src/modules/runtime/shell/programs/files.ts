@@ -667,7 +667,7 @@ export const chown: Program = async (p) => {
   )
     throw new Fatal(`invalid user: '${owner}'`);
   for (const file of files) await p.statOf(file);
-  if (p.host.uid && user !== p.host.user)
+  if (p.uid && user !== p.user)
     throw new Fatal(`changing ownership of '${files[0]}': Operation not permitted`);
 };
 
