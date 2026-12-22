@@ -692,7 +692,7 @@ export function Billing({ program }: { program: Program }): React.JSX.Element {
         <PayWith
           appearance={PAY_LOOK}
           value={program.method}
-          onChange={(method) => editProgram((p) => void (p.method = method))}
+          onChange={(method) => method && editProgram((p) => void (p.method = method))}
         />
       </Card>
       <Card title='Transactions'>

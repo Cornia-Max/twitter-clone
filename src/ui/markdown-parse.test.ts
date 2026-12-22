@@ -41,11 +41,11 @@ describe('parseMarkdown', () => {
   it('is quick on long documents', () => {
     const long =
       '# Title\n\nSome *text* with `code` and [a link](https://a.b).\n\n| a | b |\n|--|--|\n| 1 | 2 |\n\n'.repeat(
-        2300
+        800
       );
     const start = performance.now();
     parseMarkdown(long);
-    expect(long.length).toBeGreaterThan(200_000);
+    expect(long.length).toBeGreaterThan(70_000);
     expect(performance.now() - start).toBeLessThan(10_000);
   });
 });

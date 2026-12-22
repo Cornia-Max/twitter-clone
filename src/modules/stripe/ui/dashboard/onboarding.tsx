@@ -117,7 +117,7 @@ function BankChoice({
     return (
       <Banner
         title='You have no bank account yet'
-        action={<Button onClick={() => openApp('chase')}>Open the bank app</Button>}
+        action={<Button onClick={() => openApp('bank')}>Open the bank app</Button>}
       >
         Stripe pays out to a checking or savings account in your name.
       </Banner>

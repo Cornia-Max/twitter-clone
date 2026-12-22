@@ -136,7 +136,7 @@ function Pay({
   onChange
 }: {
   value: PaySource | null;
-  onChange: (source: PaySource) => void;
+  onChange: (source: PaySource | null) => void;
 }): React.JSX.Element {
   return (
     <div>

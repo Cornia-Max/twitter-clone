@@ -1,6 +1,16 @@
 import { BatteryPlus, BellOff, Plane } from 'lucide-react';
-import { os } from '../api';
+import { hasMobile, os, wifiState } from '../api';
 import { useBattery } from './battery';
+
+/** Android's mark for a connection that leads nowhere. */
+const Nowhere = ({ children }: { children: React.ReactNode }): React.JSX.Element => (
+  <span className='relative flex'>
+    <span className='opacity-45'>{children}</span>
+    <span aria-hidden className='absolute -right-[2px] -bottom-[2px] text-[10px] leading-none font-black'>
+      !
+    </span>
+  </span>
+);
 
 function Wifi({ on }: { on: boolean }): React.JSX.Element {
   return (
@@ -54,7 +64,9 @@ function BatteryMark(): React.JSX.Element {
 
 /** Right side of the status bar. The carrier (shown on the left of the lock screen, like Android does) always reads "SIM", so a screenshot never passes for a real phone. */
 export function StatusIcons({ carrier = 'SIM' }: { carrier?: string }): React.JSX.Element {
-  const quick = os.use((s) => s.quick);
+  const lines = os.use((s) => ({ quick: s.quick, cut: s.cut }));
+  const { quick } = lines;
+  const wifi = wifiState(lines);
   return (
     <span className='flex items-center gap-[5px]'>
       {quick.dnd && <BellOff size={14} strokeWidth={2.3} aria-label='Do Not Disturb' />}
@@ -64,8 +76,26 @@ export function StatusIcons({ carrier = 'SIM' }: { carrier?: string }): React.JS
           {carrier}
         </span>
       )}
-      {quick.airplane ? <Plane size={14} fill='currentColor' aria-label='Airplane mode' /> : <Signal />}
-      {(quick.wifi || !quick.airplane) && <Wifi on={quick.wifi} />}
+      {quick.airplane ? (
+        <Plane size={14} fill='currentColor' aria-label='Airplane mode' />
+      ) : hasMobile(lines) ? (
+        <Signal />
+      ) : (
+        <span role='img' aria-label='No service'>
+          <Nowhere>
+            <Signal />
+          </Nowhere>
+        </span>
+      )}
+      {wifi === 'dead' ? (
+        <span role='img' aria-label='Wi-Fi has no internet'>
+          <Nowhere>
+            <Wifi on />
+          </Nowhere>
+        </span>
+      ) : (
+        (quick.wifi || !quick.airplane) && <Wifi on={wifi === 'on'} />
+      )}
       <BatteryMark />
     </span>
   );

@@ -1,14 +1,16 @@
 import { Bluetooth, Laptop, Phone, Plane, Signal, Smartphone, Wifi, WifiOff } from 'lucide-react';
-import { isOnline, os } from '@/os/api';
+import { hasMobile, isOnline, os, wifiState } from '@/os/api';
 import { usePlayer } from '@/world/player';
 import { Empty, Group, Line, MainSwitch, Page, Row, SwitchRow } from '../kit';
 
 const setQuick = (patch: Record<string, boolean>): void => os.set((s) => void Object.assign(s.quick, patch));
 
 export function NetworkPage(): React.JSX.Element {
-  const quick = os.use((s) => s.quick);
+  const lines = os.use((s) => ({ quick: s.quick, cut: s.cut }));
+  const { quick, cut } = lines;
   const me = usePlayer();
-  const online = isOnline({ ...os.get(), quick });
+  const online = isOnline(lines);
+  const mobile = hasMobile(lines);
   return (
     <Page title='Network & internet'>
       <Group
@@ -21,7 +23,14 @@ export function NetworkPage(): React.JSX.Element {
         <SwitchRow
           icon={<Line>{quick.wifi ? <Wifi /> : <WifiOff />}</Line>}
           title='Wi-Fi'
-          detail={quick.wifi ? 'Connected to Home' : quick.airplane ? 'Off' : 'Off, using mobile data'}
+          detail={
+            {
+              on: 'Connected to Home',
+              dead: `Home: connected, no internet${mobile ? '. Using mobile data' : ''}`,
+              gone: `Home is out of range: no power at home${mobile ? '. Using mobile data' : ''}`,
+              off: mobile ? 'Off, using mobile data' : 'Off'
+            }[wifiState(lines)]
+          }
           on={quick.wifi}
           onChange={(wifi) => setQuick({ wifi })}
         />
@@ -37,7 +46,13 @@ export function NetworkPage(): React.JSX.Element {
         <Row
           icon={<Line>{<Signal />}</Line>}
           title={me?.carrier ?? 'No SIM'}
-          detail={quick.airplane ? 'Off in airplane mode' : 'eSIM, active for calls, texts and data'}
+          detail={
+            quick.airplane
+              ? 'Off in airplane mode'
+              : cut.includes('mobile')
+                ? 'No service: suspended for an unpaid bill. Emergency calls only'
+                : 'eSIM, active for calls, texts and data'
+          }
         />
         {me && <Row icon={<Line>{<Phone />}</Line>} title='Phone number' detail={me.phone} />}
       </Group>

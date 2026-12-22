@@ -407,7 +407,7 @@ export function ProfilePage(): React.JSX.Element {
       <div className='max-w-xl'>
         <PayWith
           value={onFile}
-          onChange={(source) => setMethodOnFile(SERVICE, source)}
+          onChange={(source) => source && setMethodOnFile(SERVICE, source)}
           appearance={payLook}
         />
       </div>

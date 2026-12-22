@@ -3,6 +3,7 @@ import { MotionConfig } from 'framer-motion';
 import { bootWorld, runtimeState } from '@/kernel/world';
 import { player } from '@/world/player';
 import { getApp, openApp, os, osUi, registerModules } from '../api';
+import { followSupply } from '../connection';
 import { startBrowserBack } from './browser-back';
 import { BootScreen } from './boot';
 import { Device } from './device';
@@ -75,7 +76,7 @@ export function World({ modules, prepare }: WorldProps): React.JSX.Element {
 
   useEffect(() => {
     if (!ready || setup) return;
-    const stops = [startBrowserBack(), startSounds()];
+    const stops = [startBrowserBack(), startSounds(), followSupply()];
     return () => stops.forEach((stop) => stop());
   }, [ready, setup]);
 

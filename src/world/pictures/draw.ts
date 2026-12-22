@@ -10,7 +10,7 @@ import { setUp } from './easel';
 import { standsFree } from './prints';
 import { logosIn, LOGOS } from './marks';
 import { CRITIC_SYSTEM, DRAW_SYSTEM, PLAN_SYSTEM, redrawPrompt } from './prompts';
-import { describeTones, examplesOf, rememberWork } from './style';
+import { describeTones, examplesOf, rememberWork, tonesOf } from './style';
 import type { Lane, Sight } from '@/brain';
 import type { Actor } from '@/contracts/actors';
 import type { MediaItem } from '@/contracts/common';
@@ -136,6 +136,13 @@ const searchArchives = async ({ archive }: Plan): Promise<Given[]> =>
     )
   ).flat();
 
+/** Organisations show their logo as their profile picture. People show their face, which has no place in a layout. */
+async function markOf(by: Actor | undefined): Promise<Given | null> {
+  if (!by?.avatarUrl || (by.kind !== 'org' && by.kind !== 'service')) return null;
+  const picture = await load({ kind: 'image', url: by.avatarUrl }, 400);
+  return picture && { picture, what: 'their logo, as it stands in their profile picture' };
+}
+
 /** The page a picture was made from, when it was made here. */
 async function sourceOf(item: Visible): Promise<string | null> {
   const file = parseVfsUrl(item.url);
@@ -180,13 +187,15 @@ export async function draw(request: DrawRequest): Promise<MediaItem | null> {
   });
   // Without the original there is nothing to copy from, and guessing it would be a fake.
   if (from.length && !material.length) return null;
+  const mark = examples.length || from.length ? null : await markOf(by);
+  if (mark) material.push(mark);
 
   const theirs: Sight[] = examples.map(({ picture }, i) => ({
     label: `Example ${i + 1}, made by this account`,
     ...picture.sight
   }));
   const about = `<artist>${artistOf(by)}</artist>
-${examples.length ? `<examples>\n${examples.map(({ picture, tones, post }, i) => `Example ${i + 1} (${picture.width}x${picture.height}${post ? `, posted with "${post}"` : ''}): ${describeTones(tones)}`).join('\n')}\n</examples>\n` : ''}<brief>
+${examples.length ? `<examples>\n${examples.map(({ picture, tones, post }, i) => `Example ${i + 1} (${picture.width}x${picture.height}${post ? `, posted with "${post}"` : ''}): ${describeTones(tones)}`).join('\n')}\n</examples>\n` : ''}${mark ? `<logo>ref:1, with these colours: ${describeTones(tonesOf(mark.picture))}</logo>\n` : ''}<brief>
 ${brief}
 </brief>`;
   const thinking = care === 'full' ? 'medium' : 'low';
@@ -199,7 +208,7 @@ ${brief}
         lane,
         system: PLAN_SYSTEM,
         prompt: `${about}${request.width ? `\n<format>${request.width}x${request.height}</format>` : ''}`,
-        pictures: theirs,
+        pictures: mark ? [{ label: 'ref:1, their logo', ...mark.picture.sight }] : theirs,
         schema: PLAN,
         effort: thinking,
         maxTokens: 6000,

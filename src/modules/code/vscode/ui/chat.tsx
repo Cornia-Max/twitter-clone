@@ -185,7 +185,7 @@ function Checkout({
   onPay
 }: {
   source: PaySource | null;
-  onSource: (source: PaySource) => void;
+  onSource: (source: PaySource | null) => void;
   problem: string;
   onBack: () => void;
   onPay: () => void;

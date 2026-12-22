@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import cn from 'clsx';
 import { ChevronDown, Landmark, Plus } from 'lucide-react';
 import { openApp } from '@/os/api';
@@ -29,7 +29,8 @@ export interface PayWithAppearance {
 
 export interface PayWithProps {
   value: PaySource | null;
-  onChange: (source: PaySource) => void;
+  /** Null while the details of another card are being typed in: nothing can be paid with it yet. */
+  onChange: (source: PaySource | null) => void;
   /** Bank accounts and wallet balances as well as cards. On by default. */
   allowAccounts?: boolean;
   /** `list` radio rows; `select` one row that opens the list (settings pages, compact checkouts). */
@@ -84,6 +85,7 @@ export function PayWith({
 }: PayWithProps): React.JSX.Element {
   const sources = usePaymentSources({ accounts: allowAccounts });
   const [adding, setAdding] = useState(false);
+  const before = useRef<PaySource>(null);
   const [expanded, setExpanded] = useState(false);
   const group = useId();
   const selected = sources.find((source) => sameSource(source.source, value));
@@ -91,9 +93,19 @@ export function PayWith({
   const firstKey = first?.key;
 
   useEffect(() => {
-    if (autoSelect && !value && first) onChange(first.source);
+    if (autoSelect && !adding && !value && first) onChange(first.source);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a first method appears
-  }, [autoSelect, firstKey, value === null]);
+  }, [autoSelect, firstKey, value === null, adding]);
+
+  const typeIn = (): void => {
+    before.current = value;
+    setAdding(true);
+    if (value) onChange(null);
+  };
+  const cancel = (): void => {
+    setAdding(false);
+    if (before.current) onChange(before.current);
+  };
 
   const pick = (source: PaySource): void => {
     onChange(source);
@@ -155,7 +167,7 @@ export function PayWith({
             appearance.add ??
             'flex w-full items-center gap-3 px-3 py-3 text-left text-[15px] font-medium text-blue-600 hover:bg-current/5 dark:text-blue-400'
           }
-          onClick={() => setAdding(true)}
+          onClick={typeIn}
         >
           <Plus size={18} aria-hidden /> Add a card
         </button>
@@ -180,11 +192,7 @@ export function PayWith({
             autoFocus
             onCard={(card) => pick({ cardId: card.id })}
           />
-          <button
-            type='button'
-            className='mt-2 w-full py-2 text-sm opacity-75'
-            onClick={() => setAdding(false)}
-          >
+          <button type='button' className='mt-2 w-full py-2 text-sm opacity-75' onClick={cancel}>
             Cancel
           </button>
         </div>

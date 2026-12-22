@@ -21,7 +21,7 @@ import {
   WifiOff,
   AppWindow
 } from 'lucide-react';
-import { getApp, openApp, os, osUi, setMode } from '../api';
+import { getApp, hasMobile, openApp, os, osUi, setMode, wifiState } from '../api';
 import { useMetrics } from './metrics';
 import { NotificationCard } from './notification-card';
 import { dismiss, openNotification, useNotificationGroups } from './notifications';
@@ -72,8 +72,9 @@ function toggleFullscreen(): void {
 }
 
 function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
-  const { quick, theme, brightness, volume, mode, front } = os.use((s) => ({
+  const { quick, cut, theme, brightness, volume, mode, front } = os.use((s) => ({
     quick: s.quick,
+    cut: s.cut,
     theme: s.theme,
     brightness: s.brightness,
     volume: s.volume,
@@ -100,7 +101,12 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
     {
       key: 'internet',
       label: 'Internet',
-      detail: quick.wifi ? 'Wi-Fi' : quick.airplane ? 'Unavailable' : 'Mobile data',
+      detail: {
+        on: 'Home',
+        dead: 'No internet',
+        gone: hasMobile({ quick, cut }) ? 'Mobile data' : 'Unavailable',
+        off: hasMobile({ quick, cut }) ? 'Mobile data' : quick.airplane ? 'Unavailable' : 'No service'
+      }[wifiState({ quick, cut })],
       on: quick.wifi,
       icon: quick.wifi ? <Wifi size={22} /> : <WifiOff size={22} />,
       onClick: () => flip('wifi')

@@ -198,7 +198,7 @@ export interface Purpose {
 
 /** Teams make charts, launch pictures and event posters in different ways: which ones are models for this brief? */
 async function choose(works: Work[], { brief, task, lane, signal }: Purpose): Promise<Work[]> {
-  if (works.length < 5) return works;
+  if (!works.length) return works;
   const small = await Promise.all(
     works.map(async (work) => ({
       work,
@@ -209,7 +209,7 @@ async function choose(works: Work[], { brief, task, lane, signal }: Purpose): Pr
   const seen = small.flatMap(({ work, picture }) =>
     picture && (tonesOf(picture)[0]?.share ?? 0) < 0.96 ? [{ work, picture }] : []
   );
-  const sheet = seen.length > 4 && sheetOf(seen.map(({ picture }) => picture));
+  const sheet = seen.length > 0 && sheetOf(seen.map(({ picture }) => picture));
   if (!sheet) return seen.length ? seen.map(({ work }) => work) : works;
   try {
     const { same } = await brain.json({
@@ -224,7 +224,8 @@ async function choose(works: Work[], { brief, task, lane, signal }: Purpose): Pr
       signal
     });
     const chosen = [...new Set(same)].flatMap((n) => seen[n - 1]?.work ?? []);
-    if (chosen.length) return chosen;
+    // None is an answer as well: whoever only posts snapshots has shown no design to follow.
+    if (chosen.length || !same.length) return chosen;
   } catch (error) {
     if (!(error instanceof BrainError) || error.problem === 'aborted') throw error;
   }

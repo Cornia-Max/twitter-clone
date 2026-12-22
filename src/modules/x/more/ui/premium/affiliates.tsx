@@ -24,7 +24,7 @@ export function Affiliates(): React.JSX.Element | null {
   const free = !affiliated.length;
   const invite = (): void => {
     if (!adding) return;
-    const method = source ?? known;
+    const method = free ? known : source;
     if (!free && !method) return setError('Choose how to pay.');
     const result = addAffiliate(adding.id, method ?? undefined);
     if (!result.ok) return setError(result.message);
@@ -93,7 +93,7 @@ export function Affiliates(): React.JSX.Element | null {
               ? 'This one is included in your plan.'
               : `${usd(AFFILIATE_MONTH)} a month until you remove it.`}
           </p>
-          {!free && <PayWith value={source ?? known} onChange={setSource} autoSelect />}
+          {!free && <PayWith value={source} onChange={setSource} autoSelect />}
           {error && (
             <p role='alert' className='text-(--x-danger)'>
               {error}

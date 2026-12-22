@@ -654,7 +654,7 @@ function Payments({ account }: { account: SimAccount }): React.JSX.Element {
         />
         {choosing && (
           <div className='px-5 pb-5 @2xl:px-6'>
-            <PayWith value={source} onChange={(next) => setMethodOnFile('google', next)} />
+            <PayWith value={source} onChange={(next) => next && setMethodOnFile('google', next)} />
           </div>
         )}
       </Section>

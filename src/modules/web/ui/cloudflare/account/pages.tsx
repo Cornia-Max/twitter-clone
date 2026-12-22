@@ -741,7 +741,7 @@ export function BillingPage(): React.JSX.Element {
         <h2 className='mb-4 text-base font-semibold'>Payment method</h2>
         <PayWith
           value={onFile}
-          onChange={(source) => setMethodOnFile(SERVICE, source)}
+          onChange={(source) => source && setMethodOnFile(SERVICE, source)}
           appearance={payLook}
         />
       </Card>

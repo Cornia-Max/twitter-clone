@@ -91,6 +91,10 @@ export function BillingSettings(): React.JSX.Element {
   const list = invoicesIn(invoices);
   const [dialog, setDialog] = useState<'upgrade' | 'downgrade' | 'method' | null>(null);
   const [method, setMethod] = useState<PaySource | null>(null);
+  const openMethod = (): void => {
+    setMethod(onFile);
+    setDialog('method');
+  };
   const trial = subscription?.trialUntil && subscription.trialUntil > now;
   const over = plan === 'pro' ? overageCents(used) : 0;
   return (
@@ -99,7 +103,7 @@ export function BillingSettings(): React.JSX.Element {
         <Note
           kind='error'
           action={
-            <Button size='small' look='secondary' onClick={() => setDialog('method')}>
+            <Button size='small' look='secondary' onClick={openMethod}>
               Change
             </Button>
           }
@@ -144,7 +148,7 @@ export function BillingSettings(): React.JSX.Element {
         title='Payment Method'
         text='Used for your plan, on-demand usage and domains.'
         action={
-          <Button size='small' look='secondary' onClick={() => setDialog('method')}>
+          <Button size='small' look='secondary' onClick={openMethod}>
             {onFile ? 'Change' : 'Add Payment Method'}
           </Button>
         }
@@ -223,14 +227,14 @@ export function BillingSettings(): React.JSX.Element {
         onClose={() => setDialog(null)}
         title='Payment Method'
         action='Save'
-        disabled={!method && !onFile}
+        disabled={!method}
         onAction={() => {
           if (method) changeMethod(method);
           setDialog(null);
           setMethod(null);
         }}
       >
-        <PayWith value={method ?? onFile} onChange={setMethod} appearance={payLook} />
+        <PayWith value={method} onChange={setMethod} appearance={payLook} />
       </Modal>
     </>
   );

@@ -6,6 +6,7 @@ import { tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
 import { addToHome, removeFromHome } from './home-layout';
 import type { ReactNode } from 'react';
+import type { Bill } from '@/contracts/bills';
 import type { AppManifest, ModuleDef, SiteManifest } from '@/contracts/module';
 import type { Id, Ms } from '@/contracts/common';
 
@@ -69,7 +70,9 @@ export const os = createSlice('os', () => ({
     airplane: false,
     autoRotate: true,
     battery: false
-  } as Record<string, boolean>
+  } as Record<string, boolean>,
+  /** What is cut off at home right now (./connection.ts). */
+  cut: [] as Bill['kind'][]
 }));
 
 /** Per-session UI state that must not survive a reload. */
@@ -233,8 +236,7 @@ export function systemBack(): void {
   if (front && !closeAppOverlay(front)) backApp(front);
 }
 
-/** Airplane mode cuts the connection unless Wi-Fi was switched back on, as on a real phone. */
-export const isOnline = ({ quick } = os.get()): boolean => quick.wifi || !quick.airplane;
+export { hasMobile, isOnline, wifiState } from './connection';
 
 export function setMode(mode: DeviceMode): void {
   os.set((s) => {

@@ -243,7 +243,7 @@ export const Fee = ({
   what: string;
   cents: number;
   source: PaySource | null;
-  onChange: (source: PaySource) => void;
+  onChange: (source: PaySource | null) => void;
 }): React.JSX.Element => (
   <div className={skin.row}>
     <span className={skin.label}>
