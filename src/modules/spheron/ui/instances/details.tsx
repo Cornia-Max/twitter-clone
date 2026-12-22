@@ -246,7 +246,9 @@ function Overview({
               ? 'Runs as root when the machine boots for the first time.'
               : !run.finishedAt
                 ? `Running for ${span(now - run.startedAt)}.`
-                : `Finished after ${span(run.finishedAt - run.startedAt)} with exit code ${run.exitCode}.`}{' '}
+                : run.exitCode
+                  ? `Stopped with an error after ${span(run.finishedAt - run.startedAt)} (exit code ${run.exitCode}).`
+                  : `Finished after ${span(run.finishedAt - run.startedAt)}.`}{' '}
             Output: <code className='font-mono text-[11px]'>{LOG}</code>
           </p>
           <pre className='mt-3 max-h-48 overflow-auto border border-(--hair) bg-(--inner) p-3 font-mono text-[11px] leading-4'>

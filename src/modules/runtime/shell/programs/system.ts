@@ -1,6 +1,7 @@
 import { clock } from '@/kernel/clock';
 import { hash, rng } from '@/kernel/rng';
-import { reason, SIGNALS, signalNumber } from '../host/errors';
+import { tryService } from '@/kernel/services';
+import { SIGNALS, signalNumber } from '../host/errors';
 import { Job } from '../host/job';
 import { Fatal, options } from '../host/proc';
 import { Capture, TextReader, toBytes } from '../host/streams';
@@ -25,7 +26,14 @@ export const hostname: Program = (p) => {
     'ip-address': 'i',
     short: 's'
   });
-  if (rest.length) throw new Fatal('you must be root to change the host name');
+  if (rest.length) {
+    if (p.uid) throw new Fatal('you must be root to change the host name');
+    if (p.host.kind !== 'owned') throw new Fatal('sethostname: Operation not permitted');
+    if (!/^[a-z0-9]([a-z0-9.-]{0,62}[a-z0-9])?$/i.test(rest[0]))
+      throw new Fatal('the specified hostname is invalid');
+    p.host.update((r) => void (r.kernel = { ...r.kernel, 'unit:hostname': rest[0] }));
+    return 0;
+  }
   p.line(opts.I || opts.i ? `${privateIp(p)}${opts.I ? ' ' : ''}` : p.host.name);
 };
 export const privateIp = (p: Proc): string =>
@@ -876,74 +884,7 @@ export const htop: Program = async (p) => {
 
 /* ------------------------------------------------------- shells --------------------------------------------------- */
 
-export const bash: Program = async (p) => {
-  const args = [...p.args];
-  if (args[0] === '--version')
-    return p.line(
-      'GNU bash, version 5.2.21(1)-release (x86_64-pc-linux-gnu)\nCopyright (C) 2022 Free Software Foundation, Inc.\nLicense GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>\n\nThis is free software; you are free to change and redistribute it.\nThere is NO WARRANTY, to the extent permitted by law.'
-    );
-  const shell = p.shell.child(p.env);
-  shell.cwd = p.cwd;
-  const io = { stdin: p.stdin, stdout: p.stdout, stderr: p.stderr };
-  let command: string | null = null;
-  let interactive = false;
-  while (args.length && /^[-+]./.test(args[0]) && args[0] !== '--') {
-    const flag = args.shift() as string;
-    if (/^-[a-z]*c$/.test(flag)) command = args.shift() ?? null;
-    if (command === null && /c/.test(flag) && !flag.startsWith('--'))
-      throw new Fatal(`${flag}: option requires an argument`, 2);
-    if (/^-\w*x/.test(flag)) shell.options.xtrace = true;
-    if (/^-\w*e/.test(flag)) shell.options.errexit = true;
-    if (/^-\w*u/.test(flag)) shell.options.nounset = true;
-    if (/^-\w*i/.test(flag)) interactive = true;
-    if (/^-\w*n$/.test(flag) && args[0]) {
-      const { parse } = await import('../lang/parser');
-      try {
-        parse(await p.textOf(args[0]));
-        return 0;
-      } catch (error) {
-        p.err(`${args[0]}: ${reason(error)}\n`);
-        return 2;
-      }
-    }
-    if (flag === '-o') args.shift();
-  }
-  if (args[0] === '--') args.shift();
-  if (command !== null) {
-    shell.scriptName = args[0] ?? p.name;
-    shell.positional = args.slice(1);
-    shell.source = p.name;
-    const { parse, SyntaxProblem } = await import('../lang/parser');
-    try {
-      return await shell.isolated(parse(command), io, p.job);
-    } catch (error) {
-      if (!(error instanceof SyntaxProblem)) throw error;
-      p.err(`${p.name}: -c: line ${error.line}: ${error.message}\n`);
-      return 2;
-    }
-  }
-  if (args.length) {
-    const stat = await p.fs.stat(p.path(args[0]));
-    if (!stat || stat.type === 'dir')
-      throw new Fatal(
-        `${args[0]}: ${stat ? 'Is a directory' : 'No such file or directory'}`,
-        stat ? 126 : 127
-      );
-    const text = await p.textOf(args[0]);
-    const installer = await import('./installers').then((m) => m.recognise(text));
-    return installer ? installer(p) : p.shell.runFile(text, args[0], args.slice(1), io, p.job, p.env);
-  }
-  if (p.stdin.isTty && p.tty) {
-    const { interact } = await import('../interactive');
-    return interact(p.host, p.tty, { cwd: p.cwd, env: p.env, parent: p.job });
-  }
-  if (interactive) throw new Fatal('cannot set terminal process group: Inappropriate ioctl for device');
-  // Piped script: `curl ... | bash`.
-  const text = await p.race(p.stdin.text());
-  const installer = await import('./installers').then((m) => m.recognise(text));
-  if (installer) return installer(p);
-  return p.shell.runFile(text, p.name, [], { ...io, stdin: new TextReader('') }, p.job, p.env);
-};
+export { bash } from '../lang/program';
 
 export const env: Program = (p) => {
   const { opts, all, rest } = options(
@@ -1168,25 +1109,6 @@ export const lsof: Program = (p) => {
       `${l.process.slice(0, 9).padEnd(9)} ${String(l.pid).padStart(7)} ${p.host.user}    7u  IPv4  ${hash(String(l.port)) % 999999}      0t0  TCP *:${l.port} (LISTEN)`
     );
   return 0;
-};
-export const ip: Program = (p) => {
-  const [what = 'addr'] = p.args.filter((a) => !a.startsWith('-'));
-  const own = privateIp(p);
-  const gateway = own.replace(/\d+$/, '1');
-  if ('route'.startsWith(what))
-    return p.line(
-      `default via ${gateway} dev eth0\n${own.replace(/\d+$/, '0')}/24 dev eth0 proto kernel scope link src ${own}`
-    );
-  if (!'address'.startsWith(what) && what !== 'link' && what !== 'addr')
-    throw new Fatal(`Object "${what}" is unknown, try "ip help".`, 1, false);
-  p.line(
-    `1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000\n    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00\n    inet 127.0.0.1/8 scope host lo\n2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default\n    link/ether 02:42:${own
-      .split('.')
-      .map((n) => Number(n).toString(16).padStart(2, '0'))
-      .join(
-        ':'
-      )} brd ff:ff:ff:ff:ff:ff\n    inet ${own}/24 brd ${own.replace(/\d+$/, '255')} scope global eth0`
-  );
 };
 export const ifconfig: Program = (p) => {
   const own = privateIp(p);
@@ -1666,16 +1588,70 @@ export const cowsay: Program = async (p) => {
     ` ${'-'.repeat(width + 2)}\n        \\   ^__^\n         \\  (oo)\\_______\n            (__)\\       )\\/\\\n                ||----w |\n                ||     ||`
   );
 };
-export const reboot: Program = (p) => {
-  if (p.host.kind === 'phone' || p.uid)
+/** reboot, poweroff, halt and shutdown, for the machine itself: the console page shows it going down, too. */
+export const reboot: Program = async (p) => {
+  const { host } = p;
+  if (host.kind === 'phone') throw new Fatal('Operation not permitted');
+  if (host.kind !== 'owned')
     throw new Fatal(
-      p.host.kind === 'phone'
-        ? 'Operation not permitted'
-        : 'Call to Reboot failed: Interactive authentication required.'
+      "System has not been booted with systemd as init system (PID 1). Can't operate.\nFailed to connect to bus: Host is down",
+      1,
+      false
     );
-  throw new Fatal(
-    p.host.kind === 'owned'
-      ? "Failed to talk to init daemon: use the machine's own page to restart it."
-      : "System has not been booted with systemd as init system (PID 1). Can't operate."
+  const { opts, rest } = options(p, 'hPrHkcfp', {
+    reboot: 'r',
+    poweroff: 'P',
+    halt: 'H',
+    force: 'f',
+    help: 'help',
+    show: 'show',
+    'no-wall': 'x'
+  });
+  const planned = p.name === 'shutdown';
+  if (opts.help) return p.line(planned ? 'shutdown [OPTIONS...] [TIME] [WALL...]' : `${p.name} [OPTIONS...]`);
+  if (p.uid)
+    throw new Fatal(
+      `Call to ${planned && !opts.r ? 'PowerOff' : p.name === 'reboot' || opts.r ? 'Reboot' : 'PowerOff'} failed: Interactive authentication required.`,
+      1,
+      false
+    );
+  const waiting = host.shutdown;
+  if (opts.c) {
+    clearTimeout(waiting);
+    host.shutdown = undefined;
+    return 0;
+  }
+  const again = p.name === 'reboot' || !!opts.r;
+  const go = (): void => {
+    host.shutdown = undefined;
+    const id = host.machineId ?? '';
+    host.journal.add({ unit: 'init.scope', who: 'systemd', pid: 1, text: 'System is rebooting.' });
+    if (again) tryService('cloud')?.restart(id);
+    else tryService('compute')?.stop(id);
+  };
+  const time = planned ? (rest[0] ?? '+1') : 'now';
+  const minutes = /^\+?(\d+)$/.exec(time)?.[1] ?? (time === 'now' ? '0' : null);
+  const clockTime = /^(\d{1,2}):(\d\d)$/.exec(time);
+  if (minutes === null && !clockTime)
+    throw new Fatal(`Failed to parse time specification: ${time}`, 1, false);
+  let wait = Number(minutes ?? 0) * 60_000;
+  if (clockTime) {
+    const day = 86_400_000;
+    const here = (clock.now() + host.zone.offsetMinutes * 60_000) % day;
+    wait = ((Number(clockTime[1]) * 60 + Number(clockTime[2])) * 60_000 - here + day) % day;
+  }
+  if (wait) {
+    p.err(
+      `${again ? 'Reboot' : 'Shutdown'} scheduled for ${stamp(host, '%a %Y-%m-%d %H:%M:%S %Z', clock.now() + wait)}, use 'shutdown -c' to cancel.\n`
+    );
+    clearTimeout(waiting);
+    host.shutdown = setTimeout(go, wait / Math.max(1, clock.speed()));
+    return 0;
+  }
+  p.line(
+    `\nBroadcast message from root@${host.name} on ${p.tty?.name ?? 'pts/0'} (${stamp(host, '%a %Y-%m-%d %H:%M:%S %Z')}):\n\nThe system will ${again ? 'reboot' : 'power off'} now!\n`
   );
+  // The prompt comes back for a moment before the connection breaks.
+  host.shutdown = setTimeout(go, 800);
+  return 0;
 };

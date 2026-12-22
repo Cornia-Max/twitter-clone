@@ -2,10 +2,107 @@
 export type Chunk = string | Uint8Array;
 
 const encoder = new TextEncoder();
-export const toBytes = (chunk: Chunk): Uint8Array =>
-  typeof chunk === 'string' ? encoder.encode(chunk) : chunk;
-export const toText = (chunk: Chunk): string =>
-  typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);
+const strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+/** A byte that is no text travels in a string as a lone surrogate U+DC80 to U+DCFF, as Python does it. */
+const LONE = /(?<![\ud800-\udbff])[\udc80-\udcff]/;
+export const toBytes = (chunk: Chunk): Uint8Array => {
+  if (typeof chunk !== 'string') return chunk;
+  if (!LONE.test(chunk)) return encoder.encode(chunk);
+  const out = new Uint8Array(chunk.length * 3);
+  let at = 0;
+  for (let i = 0; i < chunk.length; i++) {
+    const code = chunk.charCodeAt(i);
+    if (code < 0x80) out[at++] = code;
+    else if (code >= 0xdc80 && code <= 0xdcff) out[at++] = code & 0xff;
+    else {
+      const pair = code >= 0xd800 && code < 0xdc00 && (chunk.charCodeAt(i + 1) & 0xfc00) === 0xdc00;
+      at += encoder.encodeInto(pair ? chunk.slice(i, ++i + 1) : chunk[i], out.subarray(at)).written;
+    }
+  }
+  return out.slice(0, at);
+};
+/** Length of the UTF-8 character that starts here, 0 when there is none. */
+function characterAt(bytes: Uint8Array, at: number): number {
+  const first = bytes[at];
+  const size =
+    first < 0x80 ? 1 : first < 0xc2 ? 0 : first < 0xe0 ? 2 : first < 0xf0 ? 3 : first < 0xf5 ? 4 : 0;
+  for (let i = 1; i < size; i++) if ((bytes[at + i] & 0xc0) !== 0x80) return 0;
+  if (first === 0xe0 && bytes[at + 1] < 0xa0) return 0;
+  if (first === 0xed && bytes[at + 1] > 0x9f) return 0;
+  if (first === 0xf0 && bytes[at + 1] < 0x90) return 0;
+  if (first === 0xf4 && bytes[at + 1] > 0x8f) return 0;
+  return size;
+}
+/** Bytes as text from which `toBytes` makes the same bytes again, whatever they are. */
+export const toText = (chunk: Chunk): string => {
+  if (typeof chunk === 'string') return chunk;
+  try {
+    return strict.decode(chunk);
+  } catch {
+    const units = new Uint16Array(chunk.length);
+    let size = 0;
+    for (let i = 0; i < chunk.length;) {
+      const length = characterAt(chunk, i);
+      if (length < 2) units[size++] = length ? chunk[i] : 0xdc00 | chunk[i];
+      else if (length === 2) units[size++] = ((chunk[i] & 0x1f) << 6) | (chunk[i + 1] & 0x3f);
+      else if (length === 3)
+        units[size++] = ((chunk[i] & 0x0f) << 12) | ((chunk[i + 1] & 0x3f) << 6) | (chunk[i + 2] & 0x3f);
+      else {
+        const point =
+          (((chunk[i] & 0x07) << 18) |
+            ((chunk[i + 1] & 0x3f) << 12) |
+            ((chunk[i + 2] & 0x3f) << 6) |
+            (chunk[i + 3] & 0x3f)) -
+          0x10000;
+        units[size++] = 0xd800 | (point >> 10);
+        units[size++] = 0xdc00 | (point & 0x3ff);
+      }
+      i += length || 1;
+    }
+    let out = '';
+    for (let i = 0; i < size; i += 8192)
+      out += String.fromCharCode.apply(
+        null,
+        units.subarray(i, Math.min(size, i + 8192)) as unknown as number[]
+      );
+    return out;
+  }
+};
+/** For people to look at: what is no text becomes the sign for it. */
+export const visible = (text: string): string =>
+  LONE.test(text) ? text.replace(new RegExp(LONE.source, 'g'), '\ufffd') : text;
+
+/** Decodes piece after piece; a character cut in two by the pieces waits for its other half. */
+class Decoder {
+  private rest = new Uint8Array();
+  decode(chunk: Uint8Array): string {
+    const bytes = this.rest.length ? concat([this.rest, chunk]) : chunk;
+    let end = bytes.length;
+    for (let back = 1; back <= Math.min(3, bytes.length); back++) {
+      const byte = bytes[bytes.length - back];
+      if ((byte & 0xc0) === 0x80) continue;
+      if (
+        (byte >= 0xc2 && byte < 0xe0
+          ? 2
+          : byte >= 0xe0 && byte < 0xf0
+            ? 3
+            : byte >= 0xf0 && byte < 0xf5
+              ? 4
+              : 1) > back
+      )
+        end -= back;
+      break;
+    }
+    this.rest = bytes.slice(end);
+    return toText(end === bytes.length ? bytes : bytes.subarray(0, end));
+  }
+  /** What still waited when nothing more comes. */
+  flush(): string {
+    const { rest } = this;
+    this.rest = new Uint8Array();
+    return toText(rest);
+  }
+}
 
 export function concat(chunks: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(chunks.reduce((sum, c) => sum + c.length, 0));
@@ -33,7 +130,7 @@ export interface Writer {
 export abstract class Reader {
   isTty = false;
   private left = '';
-  private decoder = new TextDecoder();
+  private decoder = new Decoder();
 
   /** Next chunk, or null at the end. */
   protected abstract pull(): Promise<Chunk | null>;
@@ -59,8 +156,8 @@ export abstract class Reader {
   async text(): Promise<string> {
     let out = '';
     for (let chunk = await this.read(); chunk !== null; chunk = await this.read())
-      out += typeof chunk === 'string' ? chunk : this.decoder.decode(chunk, { stream: true });
-    return out;
+      out += typeof chunk === 'string' ? chunk : this.decoder.decode(chunk);
+    return out + this.decoder.flush();
   }
 
   /** One line without its newline; the rest stays for whoever reads next. null at the end. */
@@ -68,15 +165,44 @@ export abstract class Reader {
     let line = '';
     for (;;) {
       const chunk = await this.read();
-      if (chunk === null) return line || null;
-      const text = typeof chunk === 'string' ? chunk : this.decoder.decode(chunk, { stream: true });
+      if (chunk === null) return line + this.decoder.flush() || null;
+      const text = typeof chunk === 'string' ? chunk : this.decoder.decode(chunk);
       const end = text.indexOf('\n');
       if (end >= 0) {
-        this.left = text.slice(end + 1);
+        this.unread(text.slice(end + 1));
         return line + text.slice(0, end);
       }
       line += text;
     }
+  }
+
+  /** Text up to one of these characters, or `limit` characters. The rest stays for whoever reads next. */
+  async readUntil(stop: string, limit = Infinity): Promise<{ text: string; ended: boolean }> {
+    let out = '';
+    for (;;) {
+      const chunk = await this.read();
+      if (chunk === null) return { text: out + this.decoder.flush(), ended: true };
+      const text = typeof chunk === 'string' ? chunk : this.decoder.decode(chunk);
+      const end = stop ? text.indexOf(stop) : -1;
+      const room = limit - out.length;
+      if (end >= 0 && end < room) {
+        this.unread(text.slice(end + 1));
+        return { text: out + text.slice(0, end), ended: false };
+      }
+      if (text.length >= room) {
+        this.unread(text.slice(room));
+        return { text: out + text.slice(0, room), ended: false };
+      }
+      out += text;
+    }
+  }
+  /** Puts text back that was read too far. */
+  unread(text: string): void {
+    this.left = this.left ? text + this.left : text;
+  }
+  /** Something can be read without waiting. */
+  get ready(): boolean {
+    return this.left !== '';
   }
 
   async *lines(): AsyncGenerator<string> {
@@ -84,11 +210,12 @@ export abstract class Reader {
     for (;;) {
       const chunk = await this.read();
       if (chunk === null) break;
-      buffer += typeof chunk === 'string' ? chunk : this.decoder.decode(chunk, { stream: true });
+      buffer += typeof chunk === 'string' ? chunk : this.decoder.decode(chunk);
       const parts = buffer.split('\n');
       buffer = parts.pop() ?? '';
       yield* parts;
     }
+    buffer += this.decoder.flush();
     if (buffer) yield buffer;
   }
 }
@@ -104,6 +231,9 @@ export class TextReader extends Reader {
     this.chunk = null;
     return Promise.resolve(chunk);
   }
+  override get ready(): boolean {
+    return true;
+  }
 }
 
 const HIGH_WATER = 64 * 1024;
@@ -114,15 +244,37 @@ export class Pipe extends Reader implements Writer {
   private size = 0;
   private ended = false;
   private broken = false;
-  private wakeReader?: () => void;
+  private wakeReaders: (() => void)[] = [];
   private wakeWriters: (() => void)[] = [];
+  private holders = 0;
+  private closed = false;
 
   write(data: Chunk): void {
     if (this.broken) throw new BrokenPipe();
     if (!data.length) return;
     this.queue.push(data);
     this.size += data.length;
-    this.wakeReader?.();
+    this.wake();
+  }
+  /** The writer is far ahead of the reader and should wait in `drain`. */
+  get full(): boolean {
+    return this.broken || this.size > HIGH_WATER;
+  }
+  override get ready(): boolean {
+    return super.ready || this.queue.length > 0 || this.ended || this.broken;
+  }
+  /** Somebody else can write to it, too, so it stays open until they let go. */
+  hold(): () => void {
+    this.holders++;
+    let held = true;
+    return () => {
+      if (held) this.holders--;
+      held = false;
+      if (this.closed) this.close();
+    };
+  }
+  private wake(): void {
+    for (const wake of this.wakeReaders.splice(0)) wake();
   }
   async drain(): Promise<void> {
     if (this.broken) throw new BrokenPipe();
@@ -130,15 +282,17 @@ export class Pipe extends Reader implements Writer {
     if (this.broken) throw new BrokenPipe();
   }
   close(): void {
+    this.closed = true;
+    if (this.holders > 0) return;
     this.ended = true;
-    this.wakeReader?.();
+    this.wake();
   }
-  cancel(): void {
+  override cancel(): void {
     this.broken = true;
     this.queue = [];
     this.size = 0;
     this.release();
-    this.wakeReader?.();
+    this.wake();
   }
   private release(): void {
     for (const wake of this.wakeWriters.splice(0)) wake();
@@ -146,9 +300,13 @@ export class Pipe extends Reader implements Writer {
   protected async pull(): Promise<Chunk | null> {
     while (!this.queue.length) {
       if (this.ended || this.broken) return null;
-      await new Promise<void>((resolve) => (this.wakeReader = resolve));
+      await new Promise<void>((resolve) => this.wakeReaders.push(resolve));
     }
-    const chunk = this.queue.shift() as Chunk;
+    // Everything that is there at once, as read(2) does: line after line would be slow with a hundred thousand of them.
+    let n = 1;
+    if (typeof this.queue[0] === 'string') while (typeof this.queue[n] === 'string') n++;
+    const taken = this.queue.splice(0, n);
+    const chunk = taken.length === 1 ? taken[0] : taken.join('');
     this.size -= chunk.length;
     if (this.size <= HIGH_WATER) this.release();
     return chunk;
@@ -159,6 +317,14 @@ export class Pipe extends Reader implements Writer {
 export class Capture implements Writer {
   isTty = false;
   private chunks: Chunk[] = [];
+  private readonly waiting: Promise<unknown>[] = [];
+  /** A background job that still writes here: $(...) ends when nobody can write any more. */
+  waitFor(writer: Promise<unknown>): void {
+    this.waiting.push(writer);
+  }
+  async finished(): Promise<void> {
+    while (this.waiting.length) await Promise.all(this.waiting.splice(0));
+  }
   write(data: Chunk): void {
     this.chunks.push(data);
   }
@@ -179,7 +345,7 @@ export class CallbackWriter implements Writer {
     readonly isTty = false
   ) {}
   write(data: Chunk): void {
-    this.sink(typeof data === 'string' ? data : this.decoder.decode(data, { stream: true }));
+    this.sink(typeof data === 'string' ? visible(data) : this.decoder.decode(data, { stream: true }));
   }
   drain = (): Promise<void> => Promise.resolve();
   close(): void {}

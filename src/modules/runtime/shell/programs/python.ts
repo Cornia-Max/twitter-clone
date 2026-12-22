@@ -205,7 +205,11 @@ export const python: Program = async (p) => {
           2,
           false
         );
-      if (p.host.kind === 'owned' && !Object.keys(p.host.record.packages).some((n) => /^python3(\.\d+)?-(venv|full)$/.test(n)) && !p.host.hasPackage('python3-venv'))
+      if (
+        p.host.kind === 'owned' &&
+        !Object.keys(p.host.record.packages).some((n) => /^python3(\.\d+)?-(venv|full)$/.test(n)) &&
+        !p.host.hasPackage('python3-venv')
+      )
         throw new Fatal(
           `The virtual environment was not created successfully because ensurepip is not\navailable.  On Debian/Ubuntu systems, you need to install the python3-venv\npackage using the following command.\n\n    apt install python3.14-venv\n\nYou may need to use sudo with that command.  After installing the python3-venv\npackage, recreate your virtual environment.\n\nFailing command: ${p.path(dir)}/bin/python3`,
           1,

@@ -106,7 +106,9 @@ export class Host {
   readonly machineId?: Id;
   readonly volume: string;
   readonly user: string;
-  readonly name: string;
+  private readonly given: string;
+  /** The reboot or power-off that is waiting for its time. */
+  shutdown?: ReturnType<typeof setTimeout>;
   readonly home: string;
   readonly fs: Fs;
   readonly accounts = new Accounts(this);
@@ -134,7 +136,7 @@ export class Host {
     this.user = this.kind === 'phone' ? 'u0_a287' : spec.user || 'root';
     // Containers are named after their id and servers after what the player called them, whatever address was used.
     const named = machine ? (this.kind === 'owned' ? machine.name : '') : spec.host;
-    this.name = this.kind === 'phone' ? 'localhost' : slug(named) || containerId(key);
+    this.given = this.kind === 'phone' ? 'localhost' : slug(named) || containerId(key);
     this.home =
       this.kind === 'phone'
         ? '/data/data/com.termux/files/home'
@@ -251,7 +253,9 @@ export class Host {
     shellState.set((s) => {
       const before = s.hosts[this.key];
       s.hosts[this.key] = {
-        ...(kept ? { ...before, kernel: keptSettings(before.kernel), modules: undefined, gpuSettings: undefined } : emptyRecord()),
+        ...(kept
+          ? { ...before, kernel: keptSettings(before.kernel), modules: undefined, gpuSettings: undefined }
+          : emptyRecord()),
         ...(this.kind === 'owned' && !kept ? { server: true } : {}),
         seeded: true,
         bootedAt: this.machine?.startedAt ?? clock.now()
@@ -270,7 +274,8 @@ export class Host {
       if (await vfs.exists(this.containerVolume, path)) continue;
       if (content === null) await vfs.mkdir(this.containerVolume, path);
       else await vfs.write(this.containerVolume, path, content);
-      if (this.kind === 'owned' && SEED_MODES[path]) setAttr(this.containerVolume, path, { mode: SEED_MODES[path] });
+      if (this.kind === 'owned' && SEED_MODES[path])
+        setAttr(this.containerVolume, path, { mode: SEED_MODES[path] });
     }
   }
 
@@ -281,7 +286,8 @@ export class Host {
     this.settled = true;
     this.storage.show();
     // Disks from before servers had accounts, units and an fstab.
-    if (this.kind === 'owned' && this.record.seeded && !(await this.fs.exists('/etc/sudoers'))) await this.seed();
+    if (this.kind === 'owned' && this.record.seeded && !(await this.fs.exists('/etc/sudoers')))
+      await this.seed();
     await this.accounts.load();
     if (this.kind === 'owned') await this.units.resume();
   }
@@ -349,19 +355,32 @@ export class Host {
     return match ? `${match[1]}.${match[2]}` : '12.8';
   }
 
-  /** The player's own time zone on the phone; servers run on UTC. */
+  get name(): string {
+    return this.record.kernel?.['unit:hostname'] ?? this.given;
+  }
+
+  /** The player's own time zone on the phone; servers run on UTC until somebody sets another one. */
   get zone(): { offsetMinutes: number; name: string } {
-    if (this.kind !== 'phone') return { offsetMinutes: 0, name: 'UTC' };
-    const timeZone = getPlayer()?.home.timezone;
+    const timeZone =
+      this.kind === 'phone' ? getPlayer()?.home.timezone : this.record.kernel?.['unit:timezone'];
     if (!timeZone) return { offsetMinutes: 0, name: 'UTC' };
     const now = clock.date();
     const local = new Date(now.toLocaleString('en-US', { timeZone }));
     const utc = new Date(now.toLocaleString('en-US', { timeZone: 'UTC' }));
+    const offsetMinutes = Math.round((local.getTime() - utc.getTime()) / 60_000);
+    // Every English knows the short names of its own part of the world only: EST, CET, AEDT, IST.
     const name =
-      new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'short' })
-        .formatToParts(now)
-        .find((p) => p.type === 'timeZoneName')?.value ?? 'UTC';
-    return { offsetMinutes: Math.round((local.getTime() - utc.getTime()) / 60_000), name };
+      ['en-US', 'en-GB', 'en-AU', 'en-IN']
+        .map(
+          (locale) =>
+            new Intl.DateTimeFormat(locale, { timeZone, timeZoneName: 'short' })
+              .formatToParts(now)
+              .find((p) => p.type === 'timeZoneName')?.value
+        )
+        .find((n) => n && /^[A-Z]{2,5}$/.test(n)) ??
+      EAST[timeZone] ??
+      `${offsetMinutes < 0 ? '-' : '+'}${String(Math.floor(Math.abs(offsetMinutes) / 60)).padStart(2, '0')}`;
+    return { offsetMinutes, name };
   }
 
   /* ----------------------------------------------------- software ------------------------------------------------- */
@@ -435,6 +454,9 @@ export class Host {
   newPid(): number {
     this.pids += 1 + Math.floor(Math.random() * 3);
     return this.pids;
+  }
+  hasProcess(pid: number): boolean {
+    return this.processes.has(pid);
   }
   register(proc: Proc): ProcessEntry {
     const entry: ProcessEntry = {
@@ -657,6 +679,15 @@ export class Host {
     return Math.max(0, clock.now() - this.bootedAt) || HOUR;
   }
 }
+
+/** Short names no English locale has. */
+const EAST: Record<string, string> = {
+  'Asia/Tokyo': 'JST',
+  'Asia/Seoul': 'KST',
+  'Asia/Shanghai': 'CST',
+  'Asia/Hong_Kong': 'HKT',
+  'Asia/Taipei': 'CST'
+};
 
 /** What was enabled stays enabled; values under /proc and /sys start anew. */
 const keptSettings = (kernel: HostRecord['kernel']): HostRecord['kernel'] =>

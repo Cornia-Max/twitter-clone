@@ -6,7 +6,7 @@ import { count } from '@/ui/format';
 import { pickFile } from '@/ui/file-picker';
 import { startupProblem } from '../../engine/deploy';
 import { tokenIn, withToken } from '../../engine/hf-token';
-import { startupLimit } from '../../engine/startup';
+import { STARTUP_LIMIT } from '../../engine/startup';
 import { Field, Input, inputClass, Modal, Outline, Primary, Tabs } from '../kit/controls';
 import { draft, patch } from './draft';
 import { EXAMPLES } from './examples';
@@ -88,6 +88,24 @@ function TokenLine({ script }: { script: string }): React.JSX.Element {
   );
 }
 
+/** Longer texts make a text field crawl on a phone. They are shown, not edited. */
+const EDITABLE = 60_000;
+
+function LongScript({ script }: { script: string }): React.JSX.Element {
+  let lines = 1;
+  for (let at = script.indexOf('\n'); at >= 0; at = script.indexOf('\n', at + 1)) lines++;
+  return (
+    <div className='border border-(--hair) bg-(--inner)'>
+      <pre className='max-h-56 overflow-auto p-3 font-mono text-[11px] leading-4'>
+        {script.slice(0, 3000).replace(/\n[^\n]*$/, '')}
+      </pre>
+      <p className='border-t border-(--hair) px-3 py-2 text-[11px] leading-4 text-(--muted)'>
+        {count(lines)} lines, {count(Math.round(script.length / 1000))} kB. Runs unchanged.
+      </p>
+    </div>
+  );
+}
+
 /** Runs as root on the first boot. */
 export function StartupScript({ offer }: { offer: VmOffer }): React.JSX.Element {
   const { script, scriptName } = draft.use((s) => s);
@@ -121,17 +139,21 @@ export function StartupScript({ offer }: { offer: VmOffer }): React.JSX.Element 
           </Outline>
         )}
       </div>
-      <textarea
-        aria-label='Startup script'
-        aria-invalid={problem ? true : undefined}
-        rows={script ? 10 : 4}
-        value={script}
-        spellCheck={false}
-        autoCapitalize='off'
-        placeholder={'#!/bin/bash\npip install -r requirements.txt'}
-        className={`${inputClass} h-auto resize-y py-2.5 font-mono text-xs leading-5`}
-        onChange={(event) => patch({ script: event.target.value, scriptName: '' })}
-      />
+      {script.length > EDITABLE ? (
+        <LongScript script={script} />
+      ) : (
+        <textarea
+          aria-label='Startup script'
+          aria-invalid={problem ? true : undefined}
+          rows={script ? 10 : 4}
+          value={script}
+          spellCheck={false}
+          autoCapitalize='off'
+          placeholder={'#!/bin/bash\npip install -r requirements.txt'}
+          className={`${inputClass} h-auto resize-y py-2.5 font-mono text-xs leading-5`}
+          onChange={(event) => patch({ script: event.target.value, scriptName: '' })}
+        />
+      )}
       <p className='flex flex-wrap justify-between gap-x-4 text-[11px] leading-4 text-(--muted)'>
         {problem ? (
           <span role='alert' className='text-(--bad)'>
@@ -144,7 +166,7 @@ export function StartupScript({ offer }: { offer: VmOffer }): React.JSX.Element 
           </span>
         )}
         <span className='font-mono'>
-          {count(script.length)} / {count(startupLimit(offer.vm.operator))}
+          {count(script.length)} / {count(STARTUP_LIMIT)}
         </span>
       </p>
       <TokenLine script={script} />

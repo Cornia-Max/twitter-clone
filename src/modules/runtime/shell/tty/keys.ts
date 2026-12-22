@@ -70,13 +70,20 @@ const CSI: Record<string, Key['name']> = {
   '21~': 'f10'
 };
 
+const PLAIN = /[^\x00-\x1f\x7f]+/y;
+/** Ordinary text from this position on, which needs no decoding. */
+export function plainRun(data: string, at: number): string {
+  PLAIN.lastIndex = at;
+  return PLAIN.exec(data)?.[0] ?? '';
+}
+
 /** Splits what a terminal sends into key presses. */
-export function decodeKeys(data: string): Key[] {
+export function decodeKeys(data: string, most = Infinity): Key[] {
   const keys: Key[] = [];
   const add = (name: Key['name'], raw: string, extra: Partial<Key> = {}): void =>
     void keys.push({ name, ch: '', ctrl: false, alt: false, shift: false, raw, ...extra });
   let at = 0;
-  while (at < data.length) {
+  while (at < data.length && keys.length < most) {
     const rest = data.slice(at);
     if (rest.startsWith('\x1b[200~')) {
       const end = rest.indexOf('\x1b[201~');
@@ -106,7 +113,7 @@ export function decodeKeys(data: string): Key[] {
         at++;
         continue;
       }
-      const [next] = decodeKeys(rest.slice(1));
+      const [next] = decodeKeys(rest.slice(1), 1);
       if (next.name === 'escape') add('escape', '\x1b');
       else {
         keys.push({ ...next, alt: true, raw: `\x1b${next.raw}` });

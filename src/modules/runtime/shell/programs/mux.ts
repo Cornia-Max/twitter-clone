@@ -580,8 +580,8 @@ export const tmux: Program = async (p) => {
   while (/^-[2uCq]$/.test(args[0] ?? '')) args = args.slice(1);
   if (args[0] === '-V') return p.line('tmux 3.4');
   const [verb = 'new-session', ...rest] = args;
-  const socket = `/tmp/tmux-${p.host.uid}/default`;
-  const running = serverOf(p.host, kind);
+  const socket = `/tmp/tmux-${p.uid}/default`;
+  const running = serverOf(p.host, kind, p.user);
   const none = (): Fatal => new Fatal(running ? 'no sessions' : `no server running on ${socket}`, 1, false);
 
   if (/^(new|new-session)$/.test(verb)) {
@@ -600,11 +600,11 @@ export const tmux: Program = async (p) => {
       words.length === 1
         ? words[0]
         : words.map((w) => (/\s/.test(w) ? `'${w.replace(/'/g, "'\\''")}'` : w)).join(' ');
-    const session = startServer(p.host, kind).create({
+    const session = startServer(p.host, kind, p.user).create({
       name,
       cwd: typeof opts.c === 'string' ? p.path(opts.c) : p.cwd,
       window: typeof opts.n === 'string' ? opts.n : undefined,
-      command: command ? `${command}; exit` : undefined,
+      command: command || undefined,
       cols: Number(opts.x ?? p.cols),
       rows: Number(opts.y ?? p.rows) - 1
     });
@@ -682,7 +682,7 @@ export const screen: Program = async (p) => {
   const kind = 'screen' as const;
   const { args } = p;
   if (args[0] === '-v' || args[0] === '--version') return p.line('Screen version 4.09.01 (GNU) 20-Aug-23');
-  const running = serverOf(p.host, kind);
+  const running = serverOf(p.host, kind, p.user);
   const sessions = running?.sessions ?? [];
   const id = (s: MuxSession): string => `${s.entry.pid + s.index}.${s.name}`;
   const listing = (): string =>
@@ -692,7 +692,7 @@ export const screen: Program = async (p) => {
           `\t${id(s)}\t(${stamp(p.host, '%m/%d/%y %H:%M:%S', s.createdAt)})\t(${s.attached ? 'Attached' : 'Detached'})\n`
       )
       .join('');
-  const directory = p.host.uid ? `/run/screen/S-${p.host.user}` : '/run/screen/S-root';
+  const directory = `/run/screen/S-${p.user}`;
   if (args.some((a) => /^-(ls|list)$/.test(a))) {
     p.out(
       sessions.length
@@ -742,10 +742,12 @@ export const screen: Program = async (p) => {
   const rest = at >= 0 ? words : args.filter((a) => !a.startsWith('-'));
   const detached =
     args.some((a) => /^-[dD]mS?$|^-dmS$/.test(a)) || (args.includes('-d') && args.includes('-m'));
-  const session = startServer(p.host, kind).create({
+  const session = startServer(p.host, kind, p.user).create({
     name: name ?? `${p.tty?.name.replace('/', '-') ?? 'tty'}.${p.host.name}`,
     cwd: p.cwd,
-    command: rest.length ? `${rest.join(' ')}; exit` : undefined,
+    command: rest.length
+      ? rest.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`)).join(' ')
+      : undefined,
     cols: p.cols,
     rows: p.rows
   });

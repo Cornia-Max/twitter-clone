@@ -10,7 +10,7 @@ export async function restoreMux(host: Host): Promise<void> {
   if (!mux.length) return;
   const { startServer } = await import('./mux-server');
   for (const saved of mux) {
-    const server = startServer(host, saved.kind);
+    const server = startServer(host, saved.kind, saved.user);
     if (server.sessions.some((s) => s.name === saved.name) || !saved.windows.length) continue;
     const text = (screen: string): string | undefined => (screen ? `${screen}\x1b[0m\n` : undefined);
     const [first, ...others] = saved.windows;

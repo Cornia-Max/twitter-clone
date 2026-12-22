@@ -1,5 +1,6 @@
 import { bus } from '@/kernel/bus';
-import { ExitShell, Shell } from './lang/shell';
+import { Discard, ExitShell, LoopControl, ReturnFrom } from './lang/control';
+import { Shell } from './lang/shell';
 import { SyntaxProblem, parse } from './lang/parser';
 import { describeJob, foreground } from './lang/builtins';
 import { Job } from './host/job';
@@ -26,6 +27,8 @@ export interface InteractOptions {
   onShell?: (shell: Shell) => void;
   /** Typed for the player at the first prompt. */
   command?: string;
+  /** Process it runs in, when a program started it. */
+  pid?: number;
 }
 
 /** !!, !$, !n, !-n, !text, ^a^b. null when nothing changed; throws when the event does not exist. */
@@ -36,20 +39,30 @@ export function expandHistory(line: string, history: string[]): string | null {
     if (!last.includes(swap[1])) throw new Error(`:s${line}: substitution failed`);
     return last.replace(swap[1], swap[2]);
   }
+  // The text of a here-document stays as it is.
+  const here = /<<-?\s*['"\\]?\w/.test(line) ? line.indexOf('\n') : -1;
+  if (here >= 0) {
+    const head = expandHistory(line.slice(0, here), history);
+    return head === null ? null : head + line.slice(here);
+  }
   if (!line.includes('!')) return null;
   let out = '';
   let single = false;
+  let double = false;
   let changed = false;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
-    if (c === "'") single = !single;
+    if (c === "'" && !double) single = !single;
+    if (c === '"' && !single) double = !double;
+    if (c === '#' && !single && !double && (!i || /[\s;&()|<>]/.test(line[i - 1])))
+      return changed ? out + line.slice(i) : null;
     if (c === '\\') {
       out += c + (line[++i] ?? '');
       continue;
     }
     const event =
       c === '!' && !single
-        ? /^!(!|\$|\^|\*|-?\d+|\?[^?\s]+\??|[A-Za-z./_][^\s;|&'":]*)/.exec(line.slice(i))
+        ? /^!(?!\()(!|\$|\^|\*|-?\d+|\?[^?\s]+\??|[A-Za-z./_][^\s;|&'":]*)/.exec(line.slice(i))
         : null;
     if (!event) {
       out += c;
@@ -94,24 +107,42 @@ export function expandHistory(line: string, history: string[]): string | null {
 /** Interactive bash on a terminal, until `exit`, Ctrl-D or the death of `parent`. Resolves with its exit status. */
 export async function interact(host: Host, tty: Tty, options: InteractOptions): Promise<number> {
   const { parent } = options;
-  const sh = new Shell(host, { cwd: options.cwd ?? host.home, tty, interactive: true, env: options.env, user: options.user });
+  const sh = new Shell(host, {
+    cwd: options.cwd ?? host.home,
+    tty,
+    interactive: true,
+    env: options.env,
+    user: options.user
+  });
+  if (options.pid) sh.pid = options.pid;
   sh.login = Boolean(options.login);
   options.onShell?.(sh);
-  const entry = host.addProcess({
-    command: options.login ? '-bash' : 'bash',
-    tty: tty.name,
-    pid: sh.pid,
-    state: 'Ss'
-  });
-  const historyFile = `${host.home}/.bash_history`;
+  // A program that is already in the list is this very shell.
+  const entry = options.pid
+    ? null
+    : host.addProcess({
+        command: options.login ? '-bash' : 'bash',
+        tty: tty.name,
+        pid: sh.pid,
+        state: 'Ss',
+        user: sh.user
+      });
+  const home = host.accounts.user(sh.user)?.home ?? host.home;
+  const historyFile = `${home}/.bash_history`;
   sh.history = (await host.fs.readText(historyFile).catch(() => '')).split('\n').filter(Boolean).slice(-1000);
   sh.assign('HISTFILE', historyFile);
 
-  const ioFor = (job: Job): Io => ({ stdin: new TtyReader(tty, job), stdout: tty, stderr: tty });
+  const ioFor = (job: Job): Io => {
+    const { extra, ...streams } = sh.redirected;
+    return { stdin: new TtyReader(tty, job), stdout: tty, stderr: tty, ...streams, extra: new Map(extra) };
+  };
   let exit: number | null = null;
+  /** The rest of the line is not run after an error in it. */
+  let abandoned = false;
 
   /** Runs a parsed line; each statement is a job of its own, so Ctrl-C and Ctrl-Z act on it alone. */
   const run = async (script: Script): Promise<void> => {
+    abandoned = false;
     for (const statement of script.statements) {
       const job = new Job(statement.source, parent);
       job.pgid = host.newPid();
@@ -124,13 +155,18 @@ export async function interact(host: Host, tty: Tty, options: InteractOptions): 
         try {
           return await sh.statement(statement, ioFor(job), job);
         } catch (error) {
+          if (error instanceof Discard || error instanceof ReturnFrom) {
+            abandoned = true;
+            return error.status;
+          }
+          if (error instanceof LoopControl) return 0;
           if (!(error instanceof ExitShell)) throw error;
           exit = error.status;
           return error.status;
         }
       });
       sh.status = await foreground(sh, job);
-      if (exit !== null) return;
+      if (exit !== null || abandoned) return;
       if (job.killedBy === SIGNALS.INT) return;
       // When the connection is gone nobody reads why the program ended.
       if (parent?.signal.aborted) return;
@@ -147,7 +183,11 @@ export async function interact(host: Host, tty: Tty, options: InteractOptions): 
     await sh.supervise(job, async () => {
       sh.source = path;
       try {
-        return await sh.runText(text, ioFor(job), job);
+        return await sh.sourceFile(text, path, null, ioFor(job), job);
+      } catch (error) {
+        if (error instanceof ExitShell) exit = error.status;
+        else if (!(error instanceof Discard)) throw error;
+        return error.status;
       } finally {
         sh.source = null;
       }
@@ -160,9 +200,9 @@ export async function interact(host: Host, tty: Tty, options: InteractOptions): 
     if (options.failsafe) sh.assign('PS1', ':$PWD $ ');
     else if (host.kind === 'phone') await source('/data/data/com.termux/files/usr/etc/bash.bashrc');
     if (options.login && host.kind !== 'phone') {
-      if (await host.fs.exists(`${host.home}/.bash_profile`)) await source(`${host.home}/.bash_profile`);
-      else await source(`${host.home}/.profile`);
-    } else if (!options.failsafe) await source(`${host.home}/.bashrc`);
+      if (await host.fs.exists(`${home}/.bash_profile`)) await source(`${home}/.bash_profile`);
+      else await source(`${home}/.profile`);
+    } else if (!options.failsafe) await source(`${home}/.bashrc`);
 
     let typed = options.command;
     let edit = '';
@@ -173,10 +213,11 @@ export async function interact(host: Host, tty: Tty, options: InteractOptions): 
       sh.jobs = sh.jobs.filter((j) => j.state !== 'done');
 
       const promptJob = new Job('prompt', parent);
-      const hook = sh.get('PROMPT_COMMAND');
-      if (hook) {
+      for (const hook of sh.array('PROMPT_COMMAND') ?? [sh.get('PROMPT_COMMAND')]) {
+        if (!hook) continue;
         const { status } = sh;
-        await sh.supervise(promptJob, () => sh.runText(hook, ioFor(promptJob), promptJob));
+        const job = new Job(hook, parent);
+        await sh.supervise(job, () => sh.runText(hook, ioFor(job), job));
         sh.status = status;
       }
       const prompt = await sh.promptText('PS1', promptJob, ioFor(promptJob));
@@ -222,22 +263,42 @@ export async function interact(host: Host, tty: Tty, options: InteractOptions): 
 
       let text: string = line;
       let script: Script | null = null;
+      const aliases = sh.shopt.expand_aliases ? sh.aliases : undefined;
       while (!script) {
         try {
-          script = parse(text);
+          script = parse(text, { open: true, aliases });
         } catch (error) {
           if (!(error instanceof SyntaxProblem)) throw error;
           if (error.incomplete) {
-            const more = await readline(tty, await sh.promptText('PS2', promptJob, ioFor(promptJob)), {
-              history: sh.history,
-              complete: (part) => complete(sh, part),
-              job: parent
-            });
+            const prompt2 = await sh.promptText('PS2', promptJob, ioFor(promptJob));
+            const added: string[] = [];
+            let more: Awaited<ReturnType<typeof readline>>;
+            // Inside a here-document nothing changes until its end is typed, so there is nothing to read again.
+            do {
+              more = await readline(tty, prompt2, {
+                history: sh.history,
+                complete: (part) => complete(sh, part),
+                job: parent
+              });
+              if (typeof more === 'string') added.push(more);
+            } while (
+              typeof more === 'string' &&
+              error.waitsFor !== undefined &&
+              !more.split('\n').some((l) => l.replace(/^\t+/, '') === error.waitsFor)
+            );
             if (typeof more === 'string') {
-              text += `\n${more}`;
+              text += `\n${added.join('\n')}`;
               continue;
             }
-            if (more === null) tty.write('bash: syntax error: unexpected end of file\n');
+            if (more === null) {
+              if (error.waitsFor !== undefined) {
+                // Ctrl-D ends the document, with a warning.
+                text += `\n${added.join('\n')}\n`;
+                script = parse(text, { aliases, warn: (message) => tty.write(`bash: ${message}\n`) });
+                break;
+              }
+              tty.write('bash: syntax error: unexpected end of file\n');
+            }
             sh.status = more === null ? 2 : 130;
           } else {
             tty.write(`bash: ${error.message}\n`);
@@ -260,11 +321,15 @@ export async function interact(host: Host, tty: Tty, options: InteractOptions): 
       sh.announce(text, sh.status);
     }
     const last = new Job('exit', parent);
-    await sh.supervise(last, () => sh.finishWithTrap(ioFor(last), last));
+    await sh.supervise(last, async () => {
+      const status = await sh.finishWithTrap(ioFor(last), last);
+      await sh.release(ioFor(last));
+      return status;
+    });
     return exit ?? sh.status;
   } finally {
     sh.hangUp();
-    host.unregister(entry);
+    if (entry) host.unregister(entry);
   }
 }
 

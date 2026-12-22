@@ -41,7 +41,8 @@ const emptyStorage = (): StorageRecord => ({
 
 export const uuidOf = (seed: string): string => {
   const r = rng(`uuid:${seed}`);
-  const hex = (n: number): string => Array.from({ length: n }, () => '0123456789abcdef'[r.int(0, 15)]).join('');
+  const hex = (n: number): string =>
+    Array.from({ length: n }, () => '0123456789abcdef'[r.int(0, 15)]).join('');
   return `${hex(8)}-${hex(4)}-4${hex(3)}-${'89ab'[r.int(0, 3)]}${hex(3)}-${hex(12)}`;
 };
 
@@ -69,11 +70,25 @@ export class Storage {
     const boot = virtual && host.ubuntu >= '24';
     const parts: [number, number, number, string, string, string?][] = virtual
       ? [
-          [1, boot ? 1024 * MIB : 113 * MIB, size - (boot ? 1025 : 114) * MIB, 'ext4', '/', 'cloudimg-rootfs'],
+          [
+            1,
+            boot ? 1024 * MIB : 113 * MIB,
+            size - (boot ? 1025 : 114) * MIB,
+            'ext4',
+            '/',
+            'cloudimg-rootfs'
+          ],
           [14, MIB, 4 * MIB, '', ''],
           [15, 5 * MIB, 106 * MIB, 'vfat', '/boot/efi', 'UEFI'],
           ...(boot
-            ? ([[16, 111 * MIB, 913 * MIB, 'ext4', '/boot', 'BOOT']] as [number, number, number, string, string, string][])
+            ? ([[16, 111 * MIB, 913 * MIB, 'ext4', '/boot', 'BOOT']] as [
+                number,
+                number,
+                number,
+                string,
+                string,
+                string
+              ][])
             : [])
         ]
       : [
@@ -92,19 +107,17 @@ export class Storage {
         model: virtual ? undefined : 'SAMSUNG MZQL2960HCJR-00A07',
         serial: virtual ? undefined : `S64FNE0T${rng(`disk:${host.key}`).int(100_000, 999_999)}`
       },
-      ...parts.map(
-        ([number, start, bytes]): Block => ({
-          name: part(number),
-          path: `/dev/${part(number)}`,
-          type: 'part',
-          size: bytes,
-          parents: [disk],
-          major,
-          minor: number,
-          number,
-          start
-        })
-      )
+      ...parts.map(([number, start, bytes]): Block => ({
+        name: part(number),
+        path: `/dev/${part(number)}`,
+        type: 'part',
+        size: bytes,
+        parents: [disk],
+        major,
+        minor: number,
+        number,
+        start
+      }))
     ];
     const content: Record<string, DiskContent> = {};
     const mounts: MountEntry[] = [];
@@ -113,7 +126,13 @@ export class Storage {
       const uuid = uuidOf(`${host.key}:${number}`);
       content[part(number)] = {
         type,
-        uuid: type === 'vfat' ? uuid.slice(0, 9).replace(/^(.{4})(.{4})-/, '$1-$2').toUpperCase() : uuid,
+        uuid:
+          type === 'vfat'
+            ? uuid
+                .slice(0, 9)
+                .replace(/^(.{4})(.{4})-/, '$1-$2')
+                .toUpperCase()
+            : uuid,
         ...(label ? { label } : {})
       };
       mounts.push({
@@ -131,7 +150,13 @@ export class Storage {
     if (extra) {
       blocks.push({ name: 'vdb', path: '/dev/vdb', type: 'disk', parents: [], major, minor: 16, ...extra });
       content.vdb = { type: 'ext4', uuid: uuidOf(`${host.key}:volume`) };
-      mounts.push({ device: '/dev/vdb', at: '/workspace', type: 'ext4', options: ['rw', 'relatime'], volume: '' });
+      mounts.push({
+        device: '/dev/vdb',
+        at: '/workspace',
+        type: 'ext4',
+        options: ['rw', 'relatime'],
+        volume: ''
+      });
     }
     return { blocks, content, mounts };
   }
@@ -250,7 +275,11 @@ export class Storage {
   }
 
   /** Puts something new on a device; what was there is lost. */
-  async format(name: string, type: string, options: { label?: string; uuid?: string } = {}): Promise<DiskContent> {
+  async format(
+    name: string,
+    type: string,
+    options: { label?: string; uuid?: string } = {}
+  ): Promise<DiskContent> {
     const old = this.record.content[name]?.volume;
     if (old) await vfs.removeVolume(old);
     const uuid = options.uuid ?? crypto.randomUUID();
@@ -368,7 +397,12 @@ export class Storage {
         device: line.device,
         at: line.at,
         type: line.type,
-        options: [mode, time, ...(line.options.some((o) => o.startsWith('size=')) ? [`size=${size / 1024}k`] : []), ...others],
+        options: [
+          mode,
+          time,
+          ...(line.options.some((o) => o.startsWith('size=')) ? [`size=${size / 1024}k`] : []),
+          ...others
+        ],
         volume: `${this.host.containerVolume}.tmp${clock.now().toString(36)}${this.record.mounts.length}`,
         size
       };
@@ -379,10 +413,15 @@ export class Storage {
     if (!block) throw new Error(`special device ${line.device} does not exist.`);
     const content = this.content(block.name);
     const usable = content && /^(ext[234]|xfs|btrfs|vfat|f2fs)$/.test(content.type);
-    if (!content) throw new Error(`wrong fs type, bad option, bad superblock on ${block.path}, missing codepage or helper program, or other error.`);
+    if (!content)
+      throw new Error(
+        `wrong fs type, bad option, bad superblock on ${block.path}, missing codepage or helper program, or other error.`
+      );
     if (!usable) throw new Error(`unknown filesystem type '${content.type}'.`);
     if (line.type && line.type !== 'auto' && line.type !== content.type)
-      throw new Error(`wrong fs type, bad option, bad superblock on ${block.path}, missing codepage or helper program, or other error.`);
+      throw new Error(
+        `wrong fs type, bad option, bad superblock on ${block.path}, missing codepage or helper program, or other error.`
+      );
     const extra = content.type === 'xfs' ? ['attr2', 'inode64', 'logbufs=8', 'logbsize=32k', 'noquota'] : [];
     const entry: MountEntry = {
       device: block.path,
@@ -407,7 +446,8 @@ export class Storage {
   capacity(mount: MountEntry): { size: number; own: number; reserved: number } {
     if (mount.size) return { size: mount.size, own: 0, reserved: 0 };
     const size = this.find(mount.device)?.size ?? 0;
-    if (mount.type === 'xfs') return { size: Math.floor(size * 0.9995), own: Math.floor(size * 0.0071), reserved: 0 };
+    if (mount.type === 'xfs')
+      return { size: Math.floor(size * 0.9995), own: Math.floor(size * 0.0071), reserved: 0 };
     if (mount.type.startsWith('ext'))
       return { size: Math.floor(size * 0.9835), own: 28 * 1024, reserved: Math.floor(size * 0.05) };
     return { size, own: 0, reserved: 0 };

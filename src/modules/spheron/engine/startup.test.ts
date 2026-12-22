@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseStartup, startupFile, toCloudConfig } from './startup';
+import { excerpt, parseStartup, toCloudConfig, userData } from './startup';
 
 describe('startup scripts', () => {
   it('takes the non-empty lines of a script and drops comments', () => {
@@ -35,10 +35,18 @@ runcmd:
     });
   });
 
-  it('runs as one file, with the shell the operator uses', () => {
-    const config = parseStartup('A=1\necho $A');
-    expect(startupFile(config, 'spheron-ai')).toBe('#!/bin/sh\nA=1\necho $A');
-    expect(startupFile(config, 'data-crunch')).toBe('#!/bin/bash\nset -e\nA=1\necho $A');
+  it('gives the machine the text as it is', () => {
+    const script = '#!/bin/bash\n# a comment\n  cat > /etc/x <<EOF\n    indented\n\nEOF\r\n';
+    expect(userData(script)).toBe(script);
+    expect(userData('#cloud-config\npackages: [git]')).toBe('#cloud-config\npackages: [git]');
+    expect(userData('A=1\necho $A')).toBe('#!/bin/bash\nA=1\necho $A');
+  });
+
+  it('keeps long scripts out of the record of the machine', () => {
+    const long = `#!/bin/bash\n${'echo hello\n'.repeat(90_000)}`;
+    expect(excerpt(long).length).toBeLessThan(5000);
+    expect(excerpt(long)).toContain('more characters');
+    expect(excerpt('#!/bin/bash\nls')).toBe('#!/bin/bash\nls');
   });
 
   it('keeps every line of what comes in through the API', () => {

@@ -39,14 +39,18 @@ function field(text: string, low: number, high: number, separator: string): Fiel
     if (step !== undefined && !/^\d+$/.test(step)) return undefined;
     if (span === '*') out.push(...range(low, high, Number(step)));
     else if (!/^\d+$/.test(a) || (b !== undefined && !/^\d+$/.test(b))) return undefined;
-    else out.push(...range(Number(a), b !== undefined ? Number(b) : step ? high : Number(a), Number(step ?? 1)));
+    else
+      out.push(...range(Number(a), b !== undefined ? Number(b) : step ? high : Number(a), Number(step ?? 1)));
   }
   return out.every((n) => n >= low && n <= high) ? out : undefined;
 }
 
 /** OnCalendar= of a timer. null when systemd would not understand it. */
 export function parseCalendar(text: string): CalendarSpec | null {
-  let words = (SHORT[text.trim().toLowerCase()] ?? text).trim().replace(/\s+UTC$/i, '').split(/\s+/);
+  let words = (SHORT[text.trim().toLowerCase()] ?? text)
+    .trim()
+    .replace(/\s+UTC$/i, '')
+    .split(/\s+/);
   let days: Field = null;
   if (/^[A-Za-z]/.test(words[0])) {
     days = [];
@@ -60,7 +64,12 @@ export function parseCalendar(text: string): CalendarSpec | null {
     }
     words = words.slice(1);
   }
-  let [date, time] = words.length > 1 ? words : words[0]?.includes(':') ? ['*-*-*', words[0]] : [words[0] ?? '*-*-*', '00:00:00'];
+  let [date, time] =
+    words.length > 1
+      ? words
+      : words[0]?.includes(':')
+        ? ['*-*-*', words[0]]
+        : [words[0] ?? '*-*-*', '00:00:00'];
   if (words.length > 2) return null;
   if (date.split('-').length === 2) date = `*-${date}`;
   if (time.split(':').length === 2) time += ':00';
@@ -148,7 +157,8 @@ export function parseCrontab(text: string, user: string, system = false): CronLi
       if (!words) return bad('minute');
       const number = (list: string[]) => (t: string) =>
         t.toLowerCase().replace(/[a-z]{3}/g, (n) => String(Math.max(0, list.indexOf(n))));
-      const get = (text: string, low: number, high: number, what: string): Field => field(text, low, high, '-') ?? (text === '*' ? null : bad(what));
+      const get = (text: string, low: number, high: number, what: string): Field =>
+        field(text, low, high, '-') ?? (text === '*' ? null : bad(what));
       when = {
         minutes: get(words[1], 0, 59, 'minute'),
         hours: get(words[2], 0, 23, 'hour'),

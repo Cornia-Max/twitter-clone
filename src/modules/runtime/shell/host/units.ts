@@ -45,54 +45,235 @@ interface OwnService {
   once?: boolean;
 }
 export const OWN: Record<string, OwnService> = {
-  'ssh.service': { about: 'OpenBSD Secure Shell server', exec: '/usr/sbin/sshd -D $SSHD_OPTS', who: 'sshd', docs: 'man:sshd(8)' },
-  'cron.service': { about: 'Regular background program processing daemon', exec: '/usr/sbin/cron -f -P $EXTRA_OPTS', docs: 'man:cron(8)' },
-  'rsyslog.service': { about: 'System Logging Service', exec: '/usr/sbin/rsyslogd -n -iNONE', who: 'rsyslogd' },
-  'dbus.service': { about: 'D-Bus System Message Bus', exec: '@dbus-daemon @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only', who: 'dbus-daemon', static: true },
-  'systemd-resolved.service': { about: 'Network Name Resolution', exec: '/usr/lib/systemd/systemd-resolved', docs: 'man:systemd-resolved.service(8)' },
+  'ssh.service': {
+    about: 'OpenBSD Secure Shell server',
+    exec: '/usr/sbin/sshd -D $SSHD_OPTS',
+    who: 'sshd',
+    docs: 'man:sshd(8)'
+  },
+  'cron.service': {
+    about: 'Regular background program processing daemon',
+    exec: '/usr/sbin/cron -f -P $EXTRA_OPTS',
+    docs: 'man:cron(8)'
+  },
+  'rsyslog.service': {
+    about: 'System Logging Service',
+    exec: '/usr/sbin/rsyslogd -n -iNONE',
+    who: 'rsyslogd'
+  },
+  'dbus.service': {
+    about: 'D-Bus System Message Bus',
+    exec: '@dbus-daemon @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only',
+    who: 'dbus-daemon',
+    static: true
+  },
+  'systemd-resolved.service': {
+    about: 'Network Name Resolution',
+    exec: '/usr/lib/systemd/systemd-resolved',
+    docs: 'man:systemd-resolved.service(8)'
+  },
   'systemd-networkd.service': { about: 'Network Configuration', exec: '/usr/lib/systemd/systemd-networkd' },
-  'systemd-networkd-wait-online.service': { about: 'Wait for Network to be Configured', exec: '/usr/lib/systemd/systemd-networkd-wait-online', once: true },
-  'systemd-timesyncd.service': { about: 'Network Time Synchronization', exec: '/usr/lib/systemd/systemd-timesyncd' },
-  'systemd-journald.service': { about: 'Journal Service', exec: '/usr/lib/systemd/systemd-journald', static: true },
-  'systemd-logind.service': { about: 'User Login Management', exec: '/usr/lib/systemd/systemd-logind', static: true },
-  'systemd-udevd.service': { about: 'Rule-based Manager for Device Events and Files', exec: '/usr/lib/systemd/systemd-udevd', static: true },
-  'systemd-sysctl.service': { about: 'Apply Kernel Variables', exec: '/usr/lib/systemd/systemd-sysctl', static: true, once: true },
-  'polkit.service': { about: 'Authorization Manager', exec: '/usr/lib/polkit-1/polkitd --no-debug', who: 'polkitd', static: true },
-  'unattended-upgrades.service': { about: 'Unattended Upgrades Shutdown', exec: '/usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal', who: 'unattended-upgr' },
-  'multipathd.service': { about: 'Device-Mapper Multipath Device Controller', exec: '/sbin/multipathd -d -s' },
+  'systemd-networkd-wait-online.service': {
+    about: 'Wait for Network to be Configured',
+    exec: '/usr/lib/systemd/systemd-networkd-wait-online',
+    once: true
+  },
+  'systemd-timesyncd.service': {
+    about: 'Network Time Synchronization',
+    exec: '/usr/lib/systemd/systemd-timesyncd'
+  },
+  'systemd-journald.service': {
+    about: 'Journal Service',
+    exec: '/usr/lib/systemd/systemd-journald',
+    static: true
+  },
+  'systemd-logind.service': {
+    about: 'User Login Management',
+    exec: '/usr/lib/systemd/systemd-logind',
+    static: true
+  },
+  'systemd-udevd.service': {
+    about: 'Rule-based Manager for Device Events and Files',
+    exec: '/usr/lib/systemd/systemd-udevd',
+    static: true
+  },
+  'systemd-sysctl.service': {
+    about: 'Apply Kernel Variables',
+    exec: '/usr/lib/systemd/systemd-sysctl',
+    static: true,
+    once: true
+  },
+  'polkit.service': {
+    about: 'Authorization Manager',
+    exec: '/usr/lib/polkit-1/polkitd --no-debug',
+    who: 'polkitd',
+    static: true
+  },
+  'unattended-upgrades.service': {
+    about: 'Unattended Upgrades Shutdown',
+    exec: '/usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal',
+    who: 'unattended-upgr'
+  },
+  'multipathd.service': {
+    about: 'Device-Mapper Multipath Device Controller',
+    exec: '/sbin/multipathd -d -s'
+  },
   'snapd.service': { about: 'Snap Daemon', exec: '/usr/lib/snapd/snapd', packages: ['snapd'] },
   'ufw.service': { about: 'Uncomplicated firewall', exec: '/usr/lib/ufw/ufw-init start quiet', once: true },
-  'apparmor.service': { about: 'Load AppArmor profiles', exec: '/lib/apparmor/apparmor.systemd reload', once: true },
-  'cloud-init-local.service': { about: 'Cloud-init: Local Stage (pre-network)', exec: '/usr/bin/cloud-init init --local', once: true },
+  'apparmor.service': {
+    about: 'Load AppArmor profiles',
+    exec: '/lib/apparmor/apparmor.systemd reload',
+    once: true
+  },
+  'cloud-init-local.service': {
+    about: 'Cloud-init: Local Stage (pre-network)',
+    exec: '/usr/bin/cloud-init init --local',
+    once: true
+  },
   'cloud-init.service': { about: 'Cloud-init: Network Stage', exec: '/usr/bin/cloud-init init', once: true },
-  'cloud-config.service': { about: 'Cloud-init: Config Stage', exec: '/usr/bin/cloud-init modules --mode=config', once: true },
-  'cloud-final.service': { about: 'Cloud-init: Final Stage', exec: '/usr/bin/cloud-init modules --mode=final', once: true },
-  'nvidia-persistenced.service': { about: 'NVIDIA Persistence Daemon', exec: '/usr/bin/nvidia-persistenced --user nvidia-persistenced --no-persistence-mode --verbose', gpu: true, static: true },
-  'nvidia-fabricmanager.service': { about: 'NVIDIA fabric manager service', exec: '/usr/bin/nv-fabricmanager -c /usr/share/nvidia/nvswitch/fabricmanager.cfg', who: 'nv-fabricmanager', packages: ['nvidia-fabricmanager-580', 'nvidia-fabricmanager'] },
-  'nvidia-dcgm.service': { about: 'NVIDIA DCGM service', exec: '/usr/bin/nv-hostengine -n --service-account nvidia-dcgm', who: 'nv-hostengine', packages: ['datacenter-gpu-manager', 'datacenter-gpu-manager-4-cuda13'], disabled: true },
-  'docker.service': { about: 'Docker Application Container Engine', exec: '/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock', who: 'dockerd', packages: ['docker.io', 'docker-ce'], docs: 'https://docs.docker.com' },
-  'docker.socket': { about: 'Docker Socket for the API', exec: '', type: 'socket', packages: ['docker.io', 'docker-ce'] },
-  'containerd.service': { about: 'containerd container runtime', exec: '/usr/bin/containerd', packages: ['docker.io', 'docker-ce', 'containerd', 'containerd.io'] },
-  'nginx.service': { about: 'A high performance web server and a reverse proxy server', exec: '/usr/sbin/nginx -g "daemon on; master_process on;"', packages: ['nginx'], docs: 'man:nginx(8)' },
-  'apache2.service': { about: 'The Apache HTTP Server', exec: '/usr/sbin/apachectl start', packages: ['apache2'] },
-  'redis-server.service': { about: 'Advanced key-value store', exec: '/usr/bin/redis-server 127.0.0.1:6379', packages: ['redis-server'] },
-  'fail2ban.service': { about: 'Fail2Ban Service', exec: '/usr/bin/python3 /usr/bin/fail2ban-server -xf start', packages: ['fail2ban'] },
+  'cloud-config.service': {
+    about: 'Cloud-init: Config Stage',
+    exec: '/usr/bin/cloud-init modules --mode=config',
+    once: true
+  },
+  'cloud-final.service': {
+    about: 'Cloud-init: Final Stage',
+    exec: '/usr/bin/cloud-init modules --mode=final',
+    once: true
+  },
+  'nvidia-persistenced.service': {
+    about: 'NVIDIA Persistence Daemon',
+    exec: '/usr/bin/nvidia-persistenced --user nvidia-persistenced --no-persistence-mode --verbose',
+    gpu: true,
+    static: true
+  },
+  'nvidia-fabricmanager.service': {
+    about: 'NVIDIA fabric manager service',
+    exec: '/usr/bin/nv-fabricmanager -c /usr/share/nvidia/nvswitch/fabricmanager.cfg',
+    who: 'nv-fabricmanager',
+    packages: ['nvidia-fabricmanager-580', 'nvidia-fabricmanager']
+  },
+  'nvidia-dcgm.service': {
+    about: 'NVIDIA DCGM service',
+    exec: '/usr/bin/nv-hostengine -n --service-account nvidia-dcgm',
+    who: 'nv-hostengine',
+    packages: ['datacenter-gpu-manager', 'datacenter-gpu-manager-4-cuda13'],
+    disabled: true
+  },
+  'docker.service': {
+    about: 'Docker Application Container Engine',
+    exec: '/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock',
+    who: 'dockerd',
+    packages: ['docker.io', 'docker-ce'],
+    docs: 'https://docs.docker.com'
+  },
+  'docker.socket': {
+    about: 'Docker Socket for the API',
+    exec: '',
+    type: 'socket',
+    packages: ['docker.io', 'docker-ce']
+  },
+  'containerd.service': {
+    about: 'containerd container runtime',
+    exec: '/usr/bin/containerd',
+    packages: ['docker.io', 'docker-ce', 'containerd', 'containerd.io']
+  },
+  'nginx.service': {
+    about: 'A high performance web server and a reverse proxy server',
+    exec: '/usr/sbin/nginx -g "daemon on; master_process on;"',
+    packages: ['nginx'],
+    docs: 'man:nginx(8)'
+  },
+  'apache2.service': {
+    about: 'The Apache HTTP Server',
+    exec: '/usr/sbin/apachectl start',
+    packages: ['apache2']
+  },
+  'redis-server.service': {
+    about: 'Advanced key-value store',
+    exec: '/usr/bin/redis-server 127.0.0.1:6379',
+    packages: ['redis-server']
+  },
+  'fail2ban.service': {
+    about: 'Fail2Ban Service',
+    exec: '/usr/bin/python3 /usr/bin/fail2ban-server -xf start',
+    packages: ['fail2ban']
+  },
   'atd.service': { about: 'Deferred execution scheduler', exec: '/usr/sbin/atd -f', packages: ['at'] },
-  'sysstat.service': { about: 'Resets System Activity Logs', exec: '/usr/lib/sysstat/debian-sa1 --boot', packages: ['sysstat'], once: true },
-  'mdmonitor.service': { about: 'MD array monitor', exec: '/sbin/mdadm --monitor --scan', packages: ['mdadm'], static: true },
-  'irqbalance.service': { about: 'irqbalance daemon', exec: '/usr/sbin/irqbalance', packages: ['irqbalance'] },
-  'rpcbind.service': { about: 'RPC bind portmap service', exec: '/sbin/rpcbind -f -w', packages: ['rpcbind'] },
+  'sysstat.service': {
+    about: 'Resets System Activity Logs',
+    exec: '/usr/lib/sysstat/debian-sa1 --boot',
+    packages: ['sysstat'],
+    once: true
+  },
+  'mdmonitor.service': {
+    about: 'MD array monitor',
+    exec: '/sbin/mdadm --monitor --scan',
+    packages: ['mdadm'],
+    static: true
+  },
+  'irqbalance.service': {
+    about: 'irqbalance daemon',
+    exec: '/usr/sbin/irqbalance',
+    packages: ['irqbalance']
+  },
+  'rpcbind.service': {
+    about: 'RPC bind portmap service',
+    exec: '/sbin/rpcbind -f -w',
+    packages: ['rpcbind']
+  },
   'ollama.service': { about: 'Ollama Service', exec: '/usr/local/bin/ollama serve', packages: ['ollama'] },
-  'apt-daily.service': { about: 'Daily apt download activities', exec: '/usr/lib/apt/apt.systemd.daily update', static: true, disabled: true },
-  'apt-daily-upgrade.service': { about: 'Daily apt upgrade and clean activities', exec: '/usr/lib/apt/apt.systemd.daily install', static: true, disabled: true },
-  'fstrim.service': { about: 'Discard unused blocks on filesystems from /etc/fstab', exec: '/sbin/fstrim --listed-in /etc/fstab:/proc/self/mountinfo --verbose --quiet-unsupported', static: true, disabled: true },
-  'logrotate.service': { about: 'Rotate log files', exec: '/usr/sbin/logrotate /etc/logrotate.conf', static: true, disabled: true },
-  'apt-daily.timer': { about: 'Daily apt download activities', exec: '', type: 'timer', calendar: '*-*-* 6,18:00' },
-  'apt-daily-upgrade.timer': { about: 'Daily apt upgrade and clean activities', exec: '', type: 'timer', calendar: '*-*-* 6:00' },
-  'fstrim.timer': { about: 'Discard unused filesystem blocks once a week', exec: '', type: 'timer', calendar: 'weekly' },
+  'apt-daily.service': {
+    about: 'Daily apt download activities',
+    exec: '/usr/lib/apt/apt.systemd.daily update',
+    static: true,
+    disabled: true
+  },
+  'apt-daily-upgrade.service': {
+    about: 'Daily apt upgrade and clean activities',
+    exec: '/usr/lib/apt/apt.systemd.daily install',
+    static: true,
+    disabled: true
+  },
+  'fstrim.service': {
+    about: 'Discard unused blocks on filesystems from /etc/fstab',
+    exec: '/sbin/fstrim --listed-in /etc/fstab:/proc/self/mountinfo --verbose --quiet-unsupported',
+    static: true,
+    disabled: true
+  },
+  'logrotate.service': {
+    about: 'Rotate log files',
+    exec: '/usr/sbin/logrotate /etc/logrotate.conf',
+    static: true,
+    disabled: true
+  },
+  'apt-daily.timer': {
+    about: 'Daily apt download activities',
+    exec: '',
+    type: 'timer',
+    calendar: '*-*-* 6,18:00'
+  },
+  'apt-daily-upgrade.timer': {
+    about: 'Daily apt upgrade and clean activities',
+    exec: '',
+    type: 'timer',
+    calendar: '*-*-* 6:00'
+  },
+  'fstrim.timer': {
+    about: 'Discard unused filesystem blocks once a week',
+    exec: '',
+    type: 'timer',
+    calendar: 'weekly'
+  },
   'logrotate.timer': { about: 'Daily rotation of log files', exec: '', type: 'timer', calendar: 'daily' },
   'motd-news.timer': { about: 'Message of the Day', exec: '', type: 'timer', calendar: '*-*-* 00,12:00:00' },
-  'systemd-tmpfiles-clean.timer': { about: 'Daily Cleanup of Temporary Directories', exec: '', type: 'timer', calendar: '*-*-* 03:12:00', static: true },
+  'systemd-tmpfiles-clean.timer': {
+    about: 'Daily Cleanup of Temporary Directories',
+    exec: '',
+    type: 'timer',
+    calendar: '*-*-* 03:12:00',
+    static: true
+  },
   'multi-user.target': { about: 'Multi-User System', exec: '', type: 'target', static: true },
   'graphical.target': { about: 'Graphical Interface', exec: '', type: 'target', static: true },
   'network.target': { about: 'Network', exec: '', type: 'target', static: true },
@@ -111,7 +292,9 @@ const ALIAS: Record<string, string> = {
 };
 
 export const unitName = (name: string): string => {
-  const full = /\.(service|timer|target|socket|mount|path|slice|scope|swap)$/.test(name) ? name : `${name}.service`;
+  const full = /\.(service|timer|target|socket|mount|path|slice|scope|swap)$/.test(name)
+    ? name
+    : `${name}.service`;
   return ALIAS[full] ?? full;
 };
 
@@ -141,9 +324,32 @@ export function parseUnit(text: string, into: UnitFile['sections'] = {}): UnitFi
 export function span(text: string | undefined, fallback: number): number {
   if (!text) return fallback;
   if (text === 'infinity') return Infinity;
-  const unit: Record<string, number> = { ms: 1, msec: 1, us: 0.001, s: 1000, sec: 1000, second: 1000, seconds: 1000, m: 60_000, min: 60_000, minute: 60_000, minutes: 60_000, h: 3_600_000, hr: 3_600_000, hour: 3_600_000, hours: 3_600_000, d: 86_400_000, day: 86_400_000, days: 86_400_000, w: 604_800_000, week: 604_800_000, weeks: 604_800_000 };
+  const unit: Record<string, number> = {
+    ms: 1,
+    msec: 1,
+    us: 0.001,
+    s: 1000,
+    sec: 1000,
+    second: 1000,
+    seconds: 1000,
+    m: 60_000,
+    min: 60_000,
+    minute: 60_000,
+    minutes: 60_000,
+    h: 3_600_000,
+    hr: 3_600_000,
+    hour: 3_600_000,
+    hours: 3_600_000,
+    d: 86_400_000,
+    day: 86_400_000,
+    days: 86_400_000,
+    w: 604_800_000,
+    week: 604_800_000,
+    weeks: 604_800_000
+  };
   let total = 0;
-  for (const [, n, u] of text.matchAll(/(\d+(?:\.\d+)?)\s*([a-z]*)/gi)) total += Number(n) * (unit[u.toLowerCase()] ?? 1000);
+  for (const [, n, u] of text.matchAll(/(\d+(?:\.\d+)?)\s*([a-z]*)/gi))
+    total += Number(n) * (unit[u.toLowerCase()] ?? 1000);
   return total;
 }
 
@@ -209,7 +415,12 @@ export class Units {
 
   /* ------------------------------------------------------ unit files ---------------------------------------------- */
 
-  private readonly dirs = ['/etc/systemd/system', '/run/systemd/system', '/usr/local/lib/systemd/system', '/usr/lib/systemd/system'];
+  private readonly dirs = [
+    '/etc/systemd/system',
+    '/run/systemd/system',
+    '/usr/local/lib/systemd/system',
+    '/usr/lib/systemd/system'
+  ];
 
   private async read(name: string): Promise<{ file: UnitFile; stamp: string } | null> {
     const { fs } = this.host;
@@ -232,7 +443,10 @@ export class Units {
             stamp += `:${entry.path}:${entry.mtime}:${entry.size}`;
           }
         }
-        return { file: { name, path: stat.path === '/dev/null' ? '/dev/null' : path, dropIns, text, sections }, stamp };
+        return {
+          file: { name, path: stat.path === '/dev/null' ? '/dev/null' : path, dropIns, text, sections },
+          stamp
+        };
       }
     return null;
   }
@@ -270,9 +484,11 @@ export class Units {
     const names = new Set(Object.keys(OWN).filter((n) => this.own(n)));
     for (const dir of this.dirs)
       if (await this.host.fs.isDir(dir))
-        for (const { name } of await this.host.fs.list(dir)) if (/\.(service|timer|target|socket|mount|path)$/.test(name)) names.add(name);
+        for (const { name } of await this.host.fs.list(dir))
+          if (/\.(service|timer|target|socket|mount|path)$/.test(name)) names.add(name);
     for (const name of this.transient.keys()) names.add(name);
-    for (const name of Object.keys(this.host.record.units ?? {})) if (await this.exists(name)) names.add(name);
+    for (const name of Object.keys(this.host.record.units ?? {}))
+      if (await this.exists(name)) names.add(name);
     return [...names].sort();
   }
 
@@ -288,19 +504,23 @@ export class Units {
     const file = await this.file(name);
     if (own && !file) {
       if (own.static) return 'static';
-      return (this.host.record.kernel?.[`unit:${name}`] ?? (own.disabled ? 'disabled' : 'enabled')) as 'enabled';
+      return (this.host.record.kernel?.[`unit:${name}`] ??
+        (own.disabled ? 'disabled' : 'enabled')) as 'enabled';
     }
     if (!file) return 'disabled';
     const install = file.sections.Install;
     if (!install) return 'static';
-    for (const target of this.wantedBy(file)) if (await this.host.fs.stat(`${target}/${name}`, { follow: false })) return 'enabled';
+    for (const target of this.wantedBy(file))
+      if (await this.host.fs.stat(`${target}/${name}`, { follow: false })) return 'enabled';
     return 'disabled';
   }
   private wantedBy(file: UnitFile): string[] {
     const install = file.sections.Install ?? {};
     return [
       ...(install.WantedBy ?? []).flatMap((w) => w.split(/\s+/)).map((t) => `/etc/systemd/system/${t}.wants`),
-      ...(install.RequiredBy ?? []).flatMap((w) => w.split(/\s+/)).map((t) => `/etc/systemd/system/${t}.requires`)
+      ...(install.RequiredBy ?? [])
+        .flatMap((w) => w.split(/\s+/))
+        .map((t) => `/etc/systemd/system/${t}.requires`)
     ];
   }
   /** Returns the lines systemctl prints. */
@@ -311,7 +531,9 @@ export class Units {
       const own = this.own(name);
       if (!own || own.static) return [];
       const before = await this.enabled(name);
-      this.host.update((r) => void (r.kernel = { ...r.kernel, [`unit:${name}`]: on ? 'enabled' : 'disabled' }));
+      this.host.update(
+        (r) => void (r.kernel = { ...r.kernel, [`unit:${name}`]: on ? 'enabled' : 'disabled' })
+      );
       if (before === (on ? 'enabled' : 'disabled')) return [];
       const link = `/etc/systemd/system/${own.type === 'timer' ? 'timers' : 'multi-user'}.target.wants/${name}`;
       return [on ? `Created symlink ${link} → /usr/lib/systemd/system/${name}.` : `Removed "${link}".`];
@@ -347,7 +569,8 @@ export class Units {
     const known = this.host.record.units?.[name];
     if (known) return known;
     if (own) {
-      const off = this.host.record.services[name.replace(/\.service$/, '')] === 'inactive' || (own.disabled ?? false);
+      const off =
+        this.host.record.services[name.replace(/\.service$/, '')] === 'inactive' || (own.disabled ?? false);
       return { active: off ? 'inactive' : 'active', since: this.host.bootedAt + 4000 + (hash(name) % 3000) };
     }
     return { active: 'inactive', since: 0 };
@@ -376,7 +599,9 @@ export class Units {
     const running = this.running.get(name);
     if (running) return running.entry?.pid;
     const own = this.own(name);
-    return own && !own.once && own.exec && this.state(name).active === 'active' ? 700 + (hash(name) % 400) : undefined;
+    return own && !own.once && own.exec && this.state(name).active === 'active'
+      ? 700 + (hash(name) % 400)
+      : undefined;
   }
   jobOf(name: string): Job | undefined {
     return this.running.get(name)?.job;
@@ -387,7 +612,11 @@ export class Units {
   private one(file: UnitFile, section: string, key: string): string | undefined {
     return file.sections[section]?.[key]?.at(-1);
   }
-  private specifiers(text: string, file: UnitFile, user: { name: string; home: string; uid: number }): string {
+  private specifiers(
+    text: string,
+    file: UnitFile,
+    user: { name: string; home: string; uid: number }
+  ): string {
     const instance = /@([^.]*)\./.exec(file.name)?.[1] ?? '';
     const values: Record<string, string> = {
       n: file.name,
@@ -425,13 +654,17 @@ export class Units {
       return null;
     }
     const about = this.about(name, file);
-    if (this.running.has(name) || (this.state(name).active === 'active' && !name.endsWith('.service') )) return null;
+    if (this.running.has(name) || (this.state(name).active === 'active' && !name.endsWith('.service')))
+      return null;
     for (const [key, values] of Object.entries(file.sections.Unit ?? {}))
       if (key === 'ConditionPathExists' || key === 'AssertPathExists')
         for (const raw of values) {
           const wanted = raw.replace(/^\|?!?/, '');
           if ((await host.fs.exists(wanted)) === /^\|?!/.test(raw)) {
-            host.journal.systemd(name, `${name} - ${about} was skipped because of an unmet condition check (${key}=${raw}).`);
+            host.journal.systemd(
+              name,
+              `${name} - ${about} was skipped because of an unmet condition check (${key}=${raw}).`
+            );
             return null;
           }
         }
@@ -443,7 +676,8 @@ export class Units {
           return `Failed to start ${name}: Unit ${other} not found.`;
         }
         const problem = await this.start(other);
-        if (problem && key !== 'Wants') return `A dependency job for ${name} failed. See 'journalctl -xe' for details.`;
+        if (problem && key !== 'Wants')
+          return `A dependency job for ${name} failed. See 'journalctl -xe' for details.`;
       }
     if (name.endsWith('.timer')) {
       this.set(name, { active: 'active', since: clock.now(), startedAt: clock.now(), firedAt: undefined });
@@ -457,7 +691,11 @@ export class Units {
     }
     const type = this.one(file, 'Service', 'Type') ?? 'simple';
     if (!file.sections.Service?.ExecStart?.length && type !== 'oneshot') {
-      host.journal.systemd(name, `${name}: Service has no ExecStart=, ExecStop=, or SuccessAction=. Refusing.`, 3);
+      host.journal.systemd(
+        name,
+        `${name}: Service has no ExecStart=, ExecStop=, or SuccessAction=. Refusing.`,
+        3
+      );
       return `Failed to start ${name}: Unit ${name} has a bad unit file setting.\nSee system logs and 'systemctl status ${name}' for details.`;
     }
     const timer = this.waiting.get(name);
@@ -465,8 +703,15 @@ export class Units {
     this.waiting.delete(name);
     if (!options.again) this.starts.delete(name);
     // Too many starts in a short time are given up on.
-    const window = span(this.one(file, 'Unit', 'StartLimitIntervalSec') ?? this.one(file, 'Unit', 'StartLimitInterval') ?? this.one(file, 'Service', 'StartLimitInterval'), 10 * SECOND);
-    const burst = Number(this.one(file, 'Unit', 'StartLimitBurst') ?? this.one(file, 'Service', 'StartLimitBurst') ?? 5);
+    const window = span(
+      this.one(file, 'Unit', 'StartLimitIntervalSec') ??
+        this.one(file, 'Unit', 'StartLimitInterval') ??
+        this.one(file, 'Service', 'StartLimitInterval'),
+      10 * SECOND
+    );
+    const burst = Number(
+      this.one(file, 'Unit', 'StartLimitBurst') ?? this.one(file, 'Service', 'StartLimitBurst') ?? 5
+    );
     const recent = (this.starts.get(name) ?? []).filter((t) => t > performance.now() - window);
     if (window > 0 && recent.length >= burst) {
       host.journal.systemd(name, `${name}: Start request repeated too quickly.`, 4);
@@ -511,11 +756,19 @@ export class Units {
     const login = this.one(file, 'Service', 'User');
     const account = host.accounts.find(login ?? 'root');
     if (!account) {
-      host.journal.add({ unit: name, who: `(${execName(service.ExecStart?.[0])})`, pid: job.pgid, text: `${name}: Failed to determine user credentials: No such process`, level: 3 });
+      host.journal.add({
+        unit: name,
+        who: `(${execName(service.ExecStart?.[0])})`,
+        pid: job.pgid,
+        text: `${name}: Failed to determine user credentials: No such process`,
+        level: 3
+      });
       void end(217, null);
       return failed(name);
     }
-    const env = await this.environmentOf(file, account).catch((error: unknown) => String((error as Error).message));
+    const env = await this.environmentOf(file, account).catch((error: unknown) =>
+      String((error as Error).message)
+    );
     if (typeof env === 'string') {
       host.journal.systemd(name, `${name}: Failed to load environment files: ${env}`, 4);
       host.journal.systemd(name, `${name}: Failed to run 'start' task: ${env}`, 4);
@@ -529,7 +782,13 @@ export class Units {
     if (!(await host.fs.isDir(cwd))) {
       if (optional) cwd = '/';
       else {
-        host.journal.add({ unit: name, who: `(${execName(service.ExecStart?.[0])})`, pid: job.pgid, text: `${name}: Changing to the requested working directory failed: No such file or directory`, level: 3 });
+        host.journal.add({
+          unit: name,
+          who: `(${execName(service.ExecStart?.[0])})`,
+          pid: job.pgid,
+          text: `${name}: Changing to the requested working directory failed: No such file or directory`,
+          level: 3
+        });
         void end(200, null);
         return failed(name);
       }
@@ -549,8 +808,12 @@ export class Units {
     const { Shell } = await import('../lang/shell');
     const shell = new Shell(host, { cwd, env, user: account.name, size: { cols: 80, rows: 24 } });
     const outputs: Writer[] = [];
-    const output = async (key: 'StandardOutput' | 'StandardError', fallback: Writer | null): Promise<Writer> => {
-      const spec = this.one(file, 'Service', key) ?? (key === 'StandardError' && fallback ? 'inherit' : 'journal');
+    const output = async (
+      key: 'StandardOutput' | 'StandardError',
+      fallback: Writer | null
+    ): Promise<Writer> => {
+      const spec =
+        this.one(file, 'Service', key) ?? (key === 'StandardError' && fallback ? 'inherit' : 'journal');
       if (spec === 'null') return devNull;
       if (spec === 'inherit' && fallback) return fallback;
       const target = /^(append|file|truncate):(.*)$/.exec(spec);
@@ -568,7 +831,13 @@ export class Units {
       const same = this.one(file, 'Service', 'StandardError') === this.one(file, 'Service', 'StandardOutput');
       stderr = same ? stdout : await output('StandardError', stdout);
     } catch (error) {
-      host.journal.add({ unit: name, who: `(${execName(service.ExecStart?.[0])})`, pid: job.pgid, text: `${name}: Failed to set up standard output: ${(error as Error).message}`, level: 3 });
+      host.journal.add({
+        unit: name,
+        who: `(${execName(service.ExecStart?.[0])})`,
+        pid: job.pgid,
+        text: `${name}: Failed to set up standard output: ${(error as Error).message}`,
+        level: 3
+      });
       void end(209, null);
       return failed(name);
     }
@@ -582,15 +851,31 @@ export class Units {
           argv.push(...(env[whole[1]] ?? '').split(/\s+/).filter(Boolean));
           continue;
         }
-        argv.push(text.replace(/\$\$|\$\{([A-Za-z_]\w*)\}/g, (all, v: string) => (all === '$$' ? '$' : (env[v] ?? ''))));
+        argv.push(
+          text.replace(/\$\$|\$\{([A-Za-z_]\w*)\}/g, (all, v: string) =>
+            all === '$$' ? '$' : (env[v] ?? '')
+          )
+        );
       }
       if (prefix.includes('@')) argv.splice(1, 1);
       const forgiven = prefix.includes('-');
       const found = await shell.which(argv[0], env.PATH);
       const stat = found ? await host.fs.stat(found) : null;
       if (!found || !stat || !(stat.mode & 0o111)) {
-        host.journal.add({ unit: name, who: `(${execName(argv[0])})`, pid: job.pgid, text: `${name}: Unable to locate executable '${argv[0]}': ${stat ? 'Permission denied' : 'No such file or directory'}`, level: 3 });
-        host.journal.add({ unit: name, who: `(${execName(argv[0])})`, pid: job.pgid, text: `${name}: Failed at step EXEC spawning ${argv[0]}: ${stat ? 'Permission denied' : 'No such file or directory'}`, level: 3 });
+        host.journal.add({
+          unit: name,
+          who: `(${execName(argv[0])})`,
+          pid: job.pgid,
+          text: `${name}: Unable to locate executable '${argv[0]}': ${stat ? 'Permission denied' : 'No such file or directory'}`,
+          level: 3
+        });
+        host.journal.add({
+          unit: name,
+          who: `(${execName(argv[0])})`,
+          pid: job.pgid,
+          text: `${name}: Failed at step EXEC spawning ${argv[0]}: ${stat ? 'Permission denied' : 'No such file or directory'}`,
+          level: 3
+        });
         return { code: 203, killed: null, forgiven };
       }
       const work = shell.execute(argv, { stdin: new TextReader(''), stdout, stderr }, job, { env, cwd });
@@ -602,7 +887,8 @@ export class Units {
             () => undefined
           ),
           new Promise<void>((resolve) => setTimeout(resolve, 30))
-        ]).then(() => host.processOf(job))) ?? host.addProcess({ command: argv.join(' '), user: account.name, job, state: 'Ss' });
+        ]).then(() => host.processOf(job))) ??
+        host.addProcess({ command: argv.join(' '), user: account.name, job, state: 'Ss' });
       running.entry = entry;
       try {
         return { code: await job.race(work), killed: null, forgiven };
@@ -622,7 +908,12 @@ export class Units {
         for (const line of service[key] ?? []) {
           const { code, killed, forgiven } = await run(line);
           if (code && !forgiven) {
-            if (key === 'ExecStartPre') host.journal.systemd(name, `${name}: Control process exited, code=exited, status=${code}/${EXIT_NAMES[code] ?? 'n/a'}`, 5);
+            if (key === 'ExecStartPre')
+              host.journal.systemd(
+                name,
+                `${name}: Control process exited, code=exited, status=${code}/${EXIT_NAMES[code] ?? 'n/a'}`,
+                5
+              );
             await end(code, killed, key === 'ExecStartPre' && !killed ? 'exit-code' : undefined);
             return false;
           }
@@ -663,12 +954,17 @@ export class Units {
     return type === 'simple' ? null : this.state(name).active === 'failed' ? failed(name) : null;
   }
 
-  private async environmentOf(file: UnitFile, account: { name: string; home: string; shell: string; uid: number }): Promise<Record<string, string>> {
+  private async environmentOf(
+    file: UnitFile,
+    account: { name: string; home: string; shell: string; uid: number }
+  ): Promise<Record<string, string>> {
     const service = file.sections.Service ?? {};
     const env: Record<string, string> = {
       LANG: 'C.UTF-8',
       PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin',
-      ...(service.User ? { HOME: account.home, LOGNAME: account.name, USER: account.name, SHELL: account.shell } : { HOME: '/root' }),
+      ...(service.User
+        ? { HOME: account.home, LOGNAME: account.name, USER: account.name, SHELL: account.shell }
+        : { HOME: '/root' }),
       INVOCATION_ID: this.host.journal.machineId,
       SYSTEMD_EXEC_PID: '1',
       ...this.environment
@@ -694,7 +990,14 @@ export class Units {
   }
 
   /** The main process is gone: note how, and start it again when the unit wants that. */
-  private async ended(file: UnitFile, about: string, running: Running, code: number, killed: number | null, why?: string): Promise<void> {
+  private async ended(
+    file: UnitFile,
+    about: string,
+    running: Running,
+    code: number,
+    killed: number | null,
+    why?: string
+  ): Promise<void> {
     const { host } = this;
     const { name } = file;
     if (this.running.get(name) !== running) return;
@@ -711,13 +1014,28 @@ export class Units {
     const clean = killed
       ? [SIGNALS.HUP, SIGNALS.INT, SIGNALS.TERM, SIGNALS.PIPE].includes(killed)
       : code === 0 || extra.includes(String(code)) || (running.stopping && code === 143);
-    if (killed && !(running.stopping && clean)) host.journal.systemd(name, `${name}: Main process exited, code=killed, status=${killed}/${signalName(killed)}`, clean ? 5 : 4);
-    else if (!killed && code && why !== 'resources') host.journal.systemd(name, `${name}: Main process exited, code=exited, status=${code}/${EXIT_NAMES[code] ?? 'n/a'}`, 5);
+    if (killed && !(running.stopping && clean))
+      host.journal.systemd(
+        name,
+        `${name}: Main process exited, code=killed, status=${killed}/${signalName(killed)}`,
+        clean ? 5 : 4
+      );
+    else if (!killed && code && why !== 'resources')
+      host.journal.systemd(
+        name,
+        `${name}: Main process exited, code=exited, status=${code}/${EXIT_NAMES[code] ?? 'n/a'}`,
+        5
+      );
     const result = why ?? (clean ? undefined : killed ? 'signal' : 'exit-code');
     if (result) host.journal.systemd(name, `${name}: Failed with result '${result}'.`, 4);
     else if (!oneshot || running.stopping) host.journal.systemd(name, `${name}: Deactivated successfully.`);
     if (running.stopping) host.journal.systemd(name, `Stopped ${name} - ${about}.`);
-    else if (oneshot) host.journal.systemd(name, result ? `Failed to start ${name} - ${about}.` : `Finished ${name} - ${about}.`, result ? 3 : 6);
+    else if (oneshot)
+      host.journal.systemd(
+        name,
+        result ? `Failed to start ${name} - ${about}.` : `Finished ${name} - ${about}.`,
+        result ? 3 : 6
+      );
     const note = killed ? `killed ${killed}` : `exited ${code}`;
     const policy = this.one(file, 'Service', 'Restart') ?? 'no';
     const again =
@@ -727,19 +1045,26 @@ export class Units {
         (policy === 'on-success' && clean) ||
         (policy === 'on-failure' && !clean) ||
         (policy === 'on-abnormal' && !!killed && !clean));
-    this.set(name, { active: again ? 'activating' : result ? 'failed' : 'inactive', since: clock.now(), result: note });
+    this.set(name, {
+      active: again ? 'activating' : result ? 'failed' : 'inactive',
+      since: clock.now(),
+      result: note
+    });
     if (!again) return;
     const wait = Math.max(100, span(this.one(file, 'Service', 'RestartSec'), 100));
     const restarts = (this.state(name).restarts ?? 0) + 1;
     this.waiting.set(
       name,
-      setTimeout(() => {
-        this.waiting.delete(name);
-        if (host.trouble !== null) return;
-        this.set(name, { restarts });
-        host.journal.systemd(name, `${name}: Scheduled restart job, restart counter is at ${restarts}.`);
-        void this.start(name, { again: true });
-      }, Math.min(wait, 2 ** 31 - 1))
+      setTimeout(
+        () => {
+          this.waiting.delete(name);
+          if (host.trouble !== null) return;
+          this.set(name, { restarts });
+          host.journal.systemd(name, `${name}: Scheduled restart job, restart counter is at ${restarts}.`);
+          void this.start(name, { again: true });
+        },
+        Math.min(wait, 2 ** 31 - 1)
+      )
     );
   }
 
@@ -756,7 +1081,10 @@ export class Units {
       if (this.state(name).active === 'active' || waited) {
         if (!file) host.update((r) => void (r.services[name.replace(/\.service$/, '')] = 'inactive'));
         this.set(name, { active: 'inactive', since: clock.now() });
-        host.journal.systemd(name, `${name.endsWith('.target') ? 'Stopped target' : 'Stopped'} ${name} - ${about}.`);
+        host.journal.systemd(
+          name,
+          `${name.endsWith('.target') ? 'Stopped target' : 'Stopped'} ${name} - ${about}.`
+        );
       }
       return null;
     }
@@ -766,21 +1094,31 @@ export class Units {
     const service = file?.sections.Service ?? {};
     if (service.ExecStop?.length) {
       const { Shell } = await import('../lang/shell');
-      const shell = new Shell(host, { cwd: '/', env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', MAINPID: String(running.entry?.pid ?? '') } });
+      const shell = new Shell(host, {
+        cwd: '/',
+        env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', MAINPID: String(running.entry?.pid ?? '') }
+      });
       for (const line of service.ExecStop) {
         const job = new Job(line);
-        const argv = words(line.replace(/^[-@:+!]*/, '')).map((w) => w.word.replace(/\$\{?MAINPID\}?/g, String(running.entry?.pid ?? '')));
+        const argv = words(line.replace(/^[-@:+!]*/, '')).map((w) =>
+          w.word.replace(/\$\{?MAINPID\}?/g, String(running.entry?.pid ?? ''))
+        );
         const log = host.journal.writer(name, execName(argv[0]), () => job.pgid);
-        await shell.supervise(job, () => shell.execute(argv, { stdin: new TextReader(''), stdout: log, stderr: log }, job));
+        await shell.supervise(job, () =>
+          shell.execute(argv, { stdin: new TextReader(''), stdout: log, stderr: log }, job)
+        );
       }
     }
     const signal = signalNumber(service.KillSignal?.at(-1) ?? 'TERM') ?? SIGNALS.TERM;
     const limit = span(service.TimeoutStopSec?.at(-1) ?? service.TimeoutSec?.at(-1), 90 * SECOND);
     running.job.kill(signal);
-    const late = setTimeout(() => {
-      host.journal.systemd(name, `${name}: State 'stop-sigterm' timed out. Killing.`, 4);
-      running.job.kill(SIGNALS.KILL);
-    }, Math.min(limit, 2 ** 31 - 1));
+    const late = setTimeout(
+      () => {
+        host.journal.systemd(name, `${name}: State 'stop-sigterm' timed out. Killing.`, 4);
+        running.job.kill(SIGNALS.KILL);
+      },
+      Math.min(limit, 2 ** 31 - 1)
+    );
     await running.done;
     clearTimeout(late);
     return null;
@@ -792,7 +1130,8 @@ export class Units {
   resetFailed(name?: string): void {
     this.host.update((r) => {
       for (const [unit, state] of Object.entries(r.units ?? {}))
-        if ((!name || unit === name) && state.active === 'failed') Object.assign(state, { active: 'inactive', result: undefined });
+        if ((!name || unit === name) && state.active === 'failed')
+          Object.assign(state, { active: 'inactive', result: undefined });
     });
     if (name) this.starts.delete(name);
     else this.starts.clear();
@@ -800,7 +1139,13 @@ export class Units {
 
   /** systemd-run: a unit that exists as long as it runs. */
   async run(name: string, sections: UnitFile['sections']): Promise<string | null> {
-    this.transient.set(name, { name, path: `/run/systemd/transient/${name}`, dropIns: [], text: '', sections });
+    this.transient.set(name, {
+      name,
+      path: `/run/systemd/transient/${name}`,
+      dropIns: [],
+      text: '',
+      sections
+    });
     return this.start(name);
   }
   forget(name: string): void {
@@ -859,7 +1204,8 @@ export class Units {
     for (const [name, state] of Object.entries(this.host.record.units ?? {})) {
       if (this.running.has(name) || !name.endsWith('.service')) continue;
       const file = await this.file(name);
-      if (!file || !/^(active|activating|deactivating)$/.test(state.active) || state.result === 'exited 0') continue;
+      if (!file || !/^(active|activating|deactivating)$/.test(state.active) || state.result === 'exited 0')
+        continue;
       const restarts = (state.restarts ?? 0) + 1;
       this.host.journal.systemd(name, `${name}: Main process exited, code=killed, status=9/KILL`, 4);
       this.host.journal.systemd(name, `${name}: Scheduled restart job, restart counter is at ${restarts}.`);
@@ -871,7 +1217,8 @@ export class Units {
   /** Start of the machine: nothing runs yet, and enabled units come up by themselves. */
   async boot(): Promise<void> {
     this.host.update((r) => {
-      for (const unit of Object.values(r.units ?? {})) Object.assign(unit, { active: 'inactive', result: undefined, restarts: 0, firedAt: undefined });
+      for (const unit of Object.values(r.units ?? {}))
+        Object.assign(unit, { active: 'inactive', result: undefined, restarts: 0, firedAt: undefined });
     });
     for (const name of await this.names()) {
       if (!(await this.file(name)) || (await this.enabled(name)) !== 'enabled') continue;

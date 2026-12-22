@@ -1,129 +1,282 @@
 import { clock } from '@/kernel/clock';
-import { unescapeAnsi } from './parser';
+import { toBytes } from '../host/streams';
+import { backslashQuote, fromBytes, unescape } from './escapes';
 
-const NAMED: Record<string, string> = {
-  '\x07': '\\a',
-  '\b': '\\b',
-  '\t': '\\t',
-  '\n': '\\n',
-  '\v': '\\v',
-  '\f': '\\f',
-  '\r': '\\r',
-  '\x1b': '\\E',
-  '\\': '\\\\',
-  "'": "\\'"
-};
-const controlEscape = (ch: string): string =>
-  NAMED[ch] ?? `\\${ch.charCodeAt(0).toString(8).padStart(3, '0')}`;
+const isAscii = (text: string): boolean => !/[^\x00-\x7f]/.test(text);
+/** Widths and precisions of %s count bytes, as in the C library. */
+const byteLength = (text: string): number => (isAscii(text) ? text.length : toBytes(text).length);
+const cutBytes = (text: string, count: number): string =>
+  isAscii(text) ? text.slice(0, count) : fromBytes([...toBytes(text).slice(0, count)]);
 
-/** printf(1). `warn` reports bad numbers. */
-export function formatPrintf(
+export interface Printed {
+  text: string;
+  /** Set when the format or an argument was wrong. */
+  failed: boolean;
+}
+/** The printf builtin. `warn` gets what goes to stderr. */
+export function printf(format: string, args: string[], warn: (message: string) => void): Printed {
+  let out = '';
+  let at = 0;
+  let failed = false;
+  const problem = (message: string): void => {
+    failed = true;
+    warn(message);
+  };
+  const next = (): string | undefined => args[at++];
+  const whole = (value: string | undefined): bigint => {
+    if (!value) return 0n;
+    if (/^['"]/.test(value)) return BigInt(value.codePointAt(1) ?? 0);
+    const [, blank, sign, digits] = /^(\s*)([+-]?)(0[xX][\da-fA-F]+|0[0-7]*|[1-9]\d*|)/.exec(
+      value
+    ) as RegExpExecArray;
+    if (blank.length + sign.length + digits.length < value.length || !digits)
+      problem(
+        `${value}: invalid ${/^\s*[+-]?0\d/.test(value) && !/^\s*[+-]?0[0-7]*$/.test(value) ? 'octal ' : ''}number`
+      );
+    let n = !digits ? 0n : /^0[0-7]/.test(digits) ? BigInt(`0o${digits.slice(1)}`) : BigInt(digits);
+    if (sign === '-') n = -n;
+    const [low, high] = [-(1n << 63n), (1n << 63n) - 1n];
+    if (n < low || n > high) {
+      problem(`warning: ${value}: Numerical result out of range`);
+      failed = false;
+      return n < low ? low : high;
+    }
+    return n;
+  };
+  const real = (value: string | undefined): Real => {
+    if (!value) return { n: 0n, d: 1n, negative: false };
+    if (/^['"]/.test(value)) return realOf(value.codePointAt(1) ?? 0);
+    const found = /^\s*([+-]?)(0[xX][\da-fA-F]+|(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?)/.exec(value);
+    if (/^\s*[+-]?(inf(inity)?|nan)$/i.test(value))
+      return {
+        n: 0n,
+        d: 1n,
+        negative: value.trim().startsWith('-'),
+        word: /nan/i.test(value) ? 'nan' : 'inf'
+      };
+    if (!found || found[0].length < value.length || !found[2] || !/\d/.test(found[2]))
+      problem(`${value}: invalid number`);
+    if (!found || !/\d/.test(found[2])) return { n: 0n, d: 1n, negative: false };
+    if (/^0[xX]/.test(found[2])) return { n: BigInt(found[2]), d: 1n, negative: found[1] === '-' };
+    const [, sign, , before = '', after = '', power = '0'] = found;
+    const e = Math.max(-5000, Math.min(5000, Number(power) - after.length));
+    const n = BigInt(before + after || '0');
+    return longDouble({
+      n: e > 0 ? n * 10n ** BigInt(e) : n,
+      d: e < 0 ? 10n ** BigInt(-e) : 1n,
+      negative: sign === '-'
+    });
+  };
+  do {
+    const before = at;
+    let i = 0;
+    while (i < format.length) {
+      const percent = format.indexOf('%', i);
+      const slash = format.indexOf('\\', i);
+      const stop = Math.min(percent < 0 ? format.length : percent, slash < 0 ? format.length : slash);
+      out += format.slice(i, stop);
+      i = stop;
+      if (i >= format.length) break;
+      if (format[i] === '\\') {
+        // One escape at a time: \045 is a percent sign, not the start of a directive.
+        const end = percent < 0 ? format.length : percent;
+        const { text, stop: ends } = unescape(format.slice(i, end), 'format');
+        out += text;
+        if (ends) return { text: out, failed };
+        i = end;
+        continue;
+      }
+      const spec = /^%([-+ 0#']*)(\*|\d+)?(?:\.(\*|-?\d*))?([hlLjzt]*)(\([^)]*\)T|[\s\S])?/.exec(
+        format.slice(i)
+      ) as RegExpExecArray;
+      let [, flags] = spec;
+      const [all, , width, precision, , type] = spec;
+      if (type === '%' && all === '%%') {
+        out += '%';
+        i += 2;
+        continue;
+      }
+      let w = width === '*' ? Number(whole(next())) : Number(width ?? 0);
+      if (w < 0) {
+        flags += '-';
+        w = -w;
+      }
+      let digits =
+        precision === '*'
+          ? Number(whole(next()))
+          : precision === undefined
+            ? undefined
+            : Number(precision || 0);
+      if (digits !== undefined && digits < 0) digits = undefined;
+      if (type === undefined) {
+        problem(`\`${format[format.length - 1]}': missing format character`);
+        return { text: out, failed };
+      }
+      i += all.length;
+      let body: string;
+      let numeric = false;
+      if (type === 's') body = next() ?? '';
+      else if (type === 'c') {
+        body = next() ?? '';
+        body = body && cutBytes(body, 1);
+      } else if (type === 'b') {
+        const { text, stop: ends } = unescape(next() ?? '', 'b');
+        body = digits === undefined ? text : cutBytes(text, digits);
+        if (ends) return { text: out + body, failed };
+      } else if (type === 'q' || type === 'Q') {
+        let raw = next() ?? '';
+        if (type === 'Q' && digits !== undefined) raw = cutBytes(raw, digits);
+        body = backslashQuote(raw);
+      } else if (type.length > 1) {
+        const given = next();
+        const seconds = given === undefined ? -1 : Number(whole(given));
+        const when = seconds === -1 ? clock.now() : seconds === -2 ? started : seconds * 1000;
+        body = strftime(type.slice(1, -2) || '%H:%M:%S', new Date(when));
+      } else if (/[diouxX]/.test(type)) {
+        numeric = digits === undefined;
+        body = formatInteger(whole(next()), type, digits, flags);
+      } else if (/[eEfFgGaA]/.test(type)) {
+        numeric = true;
+        body = formatReal(real(next()), type, digits, flags);
+      } else if (type === 'n') {
+        next();
+        continue;
+      } else {
+        problem(`\`${type}': invalid format character`);
+        return { text: out, failed };
+      }
+      if (digits !== undefined && /[sq]/.test(type)) body = cutBytes(body, digits);
+      const missing = w - byteLength(body);
+      if (missing > 0) {
+        if (flags.includes('-')) body += ' '.repeat(missing);
+        else if (flags.includes('0') && numeric && !/inf|nan/i.test(body)) {
+          const sign = /^([+ -]?(0[xX])?)/.exec(body)?.[0] ?? '';
+          body = sign + '0'.repeat(missing) + body.slice(sign.length);
+        } else body = ' '.repeat(missing) + body;
+      }
+      out += body;
+    }
+    if (at === before) break;
+  } while (at < args.length);
+  return { text: out, failed };
+}
+const started = clock.now();
+
+/** The same for programs that print on their own (awk, find): only the text. */
+export const formatPrintf = (
   format: string,
   args: string[],
   warn: (message: string) => void = () => undefined
-): string {
-  let out = '';
-  let at = 0;
-  const specs = /%(?:%|([-+ 0#]*)(\*|\d+)?(?:\.(\*|\d+))?([sdiouxXfFeEgGcbq]|\([^)]*\)T))/g;
-  const text = unescapeFormat(format);
-  const uses = [...text.matchAll(specs)].some((m) => m[4]);
-  const next = (): string | undefined => args[at++];
-  const number = (value: string | undefined): number => {
-    if (!value) return 0;
-    if (/^['"]/.test(value)) return value.codePointAt(1) ?? 0;
-    const parsed = /^[+-]?0[0-7]+$/.test(value) ? parseInt(value, 8) : Number(value);
-    if (!Number.isNaN(parsed)) return parsed;
-    warn(`${value}: invalid number`);
-    return parseFloat(value) || 0;
-  };
-  do {
-    let stop = false;
-    out += text.replace(specs, (all, flags: string, width: string, precision: string, type: string) => {
-      if (stop) return '';
-      if (!type) return '%';
-      const w = width === '*' ? number(next()) : Number(width ?? 0);
-      const digits =
-        precision === '*' ? number(next()) : precision === undefined ? undefined : Number(precision);
-      let body: string;
-      if (type === 's') body = (next() ?? '').slice(0, digits);
-      else if (type === 'b') {
-        const raw = next() ?? '';
-        const end = raw.indexOf('\\c');
-        if (end >= 0) stop = true;
-        body = unescapeAnsi(end >= 0 ? raw.slice(0, end) : raw);
-      } else if (type === 'q') {
-        const raw = next() ?? '';
-        body = /^[\w@%+=:,./-]+$/.test(raw)
-          ? raw
-          : raw === ''
-            ? "''"
-            : /[\x00-\x1f\x7f]/.test(raw)
-              ? `$'${raw.replace(/[\x00-\x1f\x7f\\']/g, controlEscape)}'`
-              : raw.replace(/([^\w@%+=:,./-])/g, '\\$1');
-      } else if (type === 'c') body = [...(next() ?? '')][0] ?? '';
-      else if (type.endsWith('T')) {
-        const at = number(next() ?? '-1');
-        body = strftime(type.slice(1, -2) || '%H:%M:%S', new Date(at < 0 ? clock.now() : at * 1000));
-      } else body = formatNumber(number(next()), type, digits, flags);
-      if (flags.includes('-')) return body.padEnd(w);
-      if (
-        flags.includes('0') &&
-        /[dioxXufFeEgG]/.test(type) &&
-        (digits === undefined || /[fFeEgG]/.test(type))
-      ) {
-        const sign = /^[+-]/.exec(body)?.[0] ?? '';
-        return sign + body.slice(sign.length).padStart(w - sign.length, '0');
-      }
-      return body.padStart(w);
-    });
-    if (stop) break;
-  } while (uses && at < args.length);
-  return out;
+): string => printf(format, args, warn).text;
+
+function formatInteger(value: bigint, type: string, digits: number | undefined, flags: string): string {
+  const signed = type === 'd' || type === 'i';
+  const negative = signed && value < 0n;
+  const size = signed ? (negative ? -value : value) : BigInt.asUintN(64, value);
+  const base = type === 'o' ? 8 : /x/i.test(type) ? 16 : 10;
+  let body = size.toString(base);
+  if (digits !== undefined) body = digits === 0 && size === 0n ? '' : body.padStart(digits, '0');
+  if (flags.includes('#') && size !== 0n) {
+    if (base === 16) body = `0x${body}`;
+    if (base === 8 && !body.startsWith('0')) body = `0${body}`;
+  }
+  if (flags.includes("'") && base === 10) body = body.replace(/\B(?=(\d{3})+$)/g, ',');
+  if (type === 'X') body = body.toUpperCase();
+  if (negative) return `-${body}`;
+  return signed && flags.includes('+') ? `+${body}` : signed && flags.includes(' ') ? ` ${body}` : body;
 }
 
-const unescapeFormat = (text: string): string => unescapeAnsi(text.replace(/\\c[\s\S]*$/, ''));
+/** A number as a fraction, so that every digit that is printed is right. */
+interface Real {
+  n: bigint;
+  d: bigint;
+  negative: boolean;
+  word?: string;
+}
+const realOf = (value: number): Real => {
+  const negative = value < 0 || Object.is(value, -0);
+  if (!Number.isFinite(value)) return { n: 0n, d: 1n, negative, word: Number.isNaN(value) ? 'nan' : 'inf' };
+  let v = Math.abs(value);
+  let down = 0;
+  while (!Number.isInteger(v)) {
+    v *= 2;
+    down++;
+  }
+  return { n: BigInt(v), d: 1n << BigInt(down), negative };
+};
+const halfEven = (n: bigint, d: bigint): bigint => {
+  const q = n / d;
+  const twice = (n % d) * 2n;
+  return twice > d || (twice === d && q & 1n) ? q + 1n : q;
+};
+/** Bash calculates with the 80 bit numbers of the processor: 64 binary digits. */
+function longDouble(r: Real): Real {
+  if (r.n === 0n || r.d === 1n) return r;
+  let shift = 64 - (r.n.toString(2).length - r.d.toString(2).length);
+  const scaled = (by: number): bigint =>
+    by >= 0 ? halfEven(r.n << BigInt(by), r.d) : halfEven(r.n, r.d << BigInt(-by));
+  let m = scaled(shift);
+  while (m >= 1n << 64n) m = scaled(--shift);
+  return shift >= 0 ? { ...r, n: m, d: 1n << BigInt(shift) } : { ...r, n: m << BigInt(-shift), d: 1n };
+}
+function fixed({ n, d }: Real, digits: number): string {
+  const text = halfEven(n * 10n ** BigInt(digits), d)
+    .toString()
+    .padStart(digits + 1, '0');
+  return digits ? `${text.slice(0, -digits)}.${text.slice(-digits)}` : text;
+}
+function scientific({ n, d }: Real, digits: number): [body: string, power: number] {
+  if (n === 0n) return [`0${digits ? `.${'0'.repeat(digits)}` : ''}`, 0];
+  let power = n.toString().length - d.toString().length;
+  const at = (e: number): bigint => {
+    const by = digits - e;
+    return by >= 0 ? halfEven(n * 10n ** BigInt(by), d) : halfEven(n, d * 10n ** BigInt(-by));
+  };
+  if (power >= 0 ? n < d * 10n ** BigInt(power) : n * 10n ** BigInt(-power) < d) power--;
+  let text = at(power).toString();
+  if (text.length > digits + 1) text = at(++power).toString();
+  return [digits ? `${text[0]}.${text.slice(1)}` : text, power];
+}
+const exponent = (power: number): string =>
+  `e${power < 0 ? '-' : '+'}${String(Math.abs(power)).padStart(2, '0')}`;
+
+function formatReal(value: Real, type: string, digits = 6, flags = ''): string {
+  let body: string;
+  if (value.word) body = value.word;
+  else
+    switch (type.toLowerCase()) {
+      case 'f':
+        body = fixed(value, digits);
+        break;
+      case 'e': {
+        const [text, power] = scientific(value, digits);
+        body = text + exponent(power);
+        break;
+      }
+      default: {
+        const p = digits || 1;
+        const [text, power] = scientific(value, p - 1);
+        const short = (t: string): string =>
+          flags.includes('#') || !t.includes('.') ? t : t.replace(/\.?0+$/, '');
+        body = power < -4 || power >= p ? short(text) + exponent(power) : short(fixed(value, p - 1 - power));
+      }
+    }
+  if (type < 'a') body = body.toUpperCase();
+  return value.negative
+    ? `-${body}`
+    : flags.includes('+')
+      ? `+${body}`
+      : flags.includes(' ')
+        ? ` ${body}`
+        : body;
+}
 
 export function formatNumber(value: number, type: string, digits: number | undefined, flags = ''): string {
-  let body: string;
-  switch (type) {
-    case 'd':
-    case 'i':
-    case 'u':
-      body = Math.trunc(value).toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 0 });
-      if (digits !== undefined) body = body.replace(/\d+/, (d) => d.padStart(digits, '0'));
-      break;
-    case 'o':
-      body = Math.trunc(value).toString(8);
-      break;
-    case 'x':
-    case 'X':
-      body = (flags.includes('#') ? '0x' : '') + Math.trunc(value).toString(16);
-      if (type === 'X') body = body.toUpperCase();
-      break;
-    case 'f':
-    case 'F':
-      body = value.toFixed(Math.min(100, digits ?? 6));
-      break;
-    case 'e':
-    case 'E':
-      body = value.toExponential(digits ?? 6).replace(/e([+-])(\d)$/, 'e$10$2');
-      if (type === 'E') body = body.toUpperCase();
-      break;
-    default: {
-      const p = digits === 0 ? 1 : (digits ?? 6);
-      const exponent = value === 0 ? 0 : Math.floor(Math.log10(Math.abs(value)));
-      if (exponent < -4 || exponent >= p)
-        body = value
-          .toExponential(p - 1)
-          .replace(/\.?0+e/, 'e')
-          .replace(/e([+-])(\d)$/, 'e$10$2');
-      else body = String(Number(value.toPrecision(p)));
-      if (type === 'G') body = body.toUpperCase();
-    }
+  if (/[diuoxX]/.test(type)) {
+    if (!Number.isFinite(value)) return formatReal(realOf(value), 'f', digits, flags);
+    return formatInteger(BigInt(Math.trunc(value)), type === 'u' ? 'd' : type, digits, flags);
   }
-  if (value >= 0 && flags.includes('+')) return `+${body}`;
-  if (value >= 0 && flags.includes(' ')) return ` ${body}`;
-  return body;
+  return formatReal(realOf(value), type, digits, flags);
 }
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];

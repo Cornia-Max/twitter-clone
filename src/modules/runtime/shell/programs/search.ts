@@ -1,6 +1,7 @@
 import { basename, dirname } from '@/kernel/vfs';
 import { reason } from '../host/errors';
 import { Fatal, options } from '../host/proc';
+import { toBytes, toText } from '../host/streams';
 import { escapeRegex, globToRegex } from '../lang/glob';
 import { isBinaryContent, modeString, stamp } from './util';
 import type { Stat } from '../host/fs';
@@ -64,6 +65,8 @@ interface SearchOptions {
   list: 'with' | 'without' | null;
   quiet: boolean;
   numbers: boolean;
+  /** -b: the byte a line or match starts at. */
+  bytes?: boolean;
   names: boolean;
   before: number;
   after: number;
@@ -96,10 +99,18 @@ function searchText(
       out = out.replace(r, (m) => (m ? `${o.heading ? '\x1b[1m\x1b[31m' : RED}${m}${OFF}` : m));
     return out;
   };
-  const prefix = (number: number, separator: string): string => {
+  // Where the lines start, counted only as far as somebody asks.
+  const starts = [0];
+  const startOf = (line: number): number => {
+    while (starts.length <= line)
+      starts.push((starts.at(-1) ?? 0) + toBytes(lines[starts.length - 1]).length + 1);
+    return starts[line];
+  };
+  const prefix = (number: number, separator: string, column = 0): string => {
+    const at = o.bytes ? startOf(number - 1) + column : 0;
     const sep = o.color && !o.heading ? `${CYAN}${separator}${OFF}` : separator;
     number += offset;
-    return `${o.names && !o.heading ? `${o.color ? PURPLE + name + OFF : name}${sep}` : ''}${o.numbers ? `${o.color ? GREEN + String(number) + OFF : number}${sep}` : ''}`;
+    return `${o.names && !o.heading ? `${o.color ? PURPLE + name + OFF : name}${sep}` : ''}${o.numbers ? `${o.color ? GREEN + String(number) + OFF : number}${sep}` : ''}${o.bytes ? `${o.color ? GREEN + String(at) + OFF : at}${sep}` : ''}`;
   };
   let found = 0;
   let printed = -1;
@@ -124,7 +135,11 @@ function searchText(
       if (o.only && !o.invert) {
         for (const r of o.regexes)
           for (const m of line.matchAll(new RegExp(r)))
-            if (m[0]) p.line(prefix(i + 1, ':') + (o.color ? `${RED}${m[0]}${OFF}` : m[0]));
+            if (m[0])
+              p.line(
+                prefix(i + 1, ':', o.bytes ? toBytes(line.slice(0, m.index)).length : 0) +
+                  (o.color ? `${RED}${m[0]}${OFF}` : m[0])
+              );
       } else p.line(prefix(i + 1, ':') + paint(line));
       printed = i;
       pending = o.after;
@@ -169,7 +184,8 @@ export const grep: Program = async (p) => {
       'exclude:': 'exclude',
       'exclude-dir:': 'excludeDir',
       'line-buffered': 'buffered',
-      text: 'a'
+      text: 'a',
+      'byte-offset': 'b'
     },
     { status: 2, numeric: 'C' }
   );
@@ -211,6 +227,7 @@ export const grep: Program = async (p) => {
     list: opts.l ? 'with' : opts.L ? 'without' : null,
     quiet: !!opts.q,
     numbers: !!opts.n,
+    bytes: !!opts.b,
     names: opts.h ? false : !!opts.H || deep || files.length > 1,
     before: Number(opts.B ?? context),
     after: Number(opts.A ?? context),
@@ -225,7 +242,7 @@ export const grep: Program = async (p) => {
   let failed = false;
   const one = (name: string, bytes: Uint8Array | null, text = ''): void => {
     const binary = bytes && isBinaryContent(bytes) && !opts.a;
-    const content = bytes ? new TextDecoder().decode(bytes) : text;
+    const content = bytes ? toText(bytes) : text;
     const lines = content.split('\n');
     if (lines.at(-1) === '') lines.pop();
     const found = searchText(p, name, lines, binary ? { ...o, quiet: true } : o, () => undefined);
@@ -293,6 +310,7 @@ export const grep: Program = async (p) => {
 };
 
 export const rg: Program = async (p) => {
+  if (p.args[0] === '--version' || p.args[0] === '-V') return p.line('ripgrep 14.1.0');
   const { opts, all, rest } = options(
     p,
     'inNvFowcle:g:t:A:B:C:SsuUHIm:L.p',
@@ -384,7 +402,7 @@ export const rg: Program = async (p) => {
     }
     const bytes = await p.fs.read(path);
     if (isBinaryContent(bytes)) return;
-    const lines = new TextDecoder().decode(bytes).replace(/\n$/, '').split('\n');
+    const lines = toText(bytes).replace(/\n$/, '').split('\n');
     const single = paths.length === 1 && !(await p.fs.isDir(p.path(paths[0])));
     const found = searchText(p, shown, lines, { ...o, names: !single, heading: heading && !single }, () => {
       if (heading && !single) p.line(`${any ? '\n' : ''}${color ? `${PURPLE}${shown}${OFF}` : shown}`);

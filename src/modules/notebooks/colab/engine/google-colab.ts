@@ -6,7 +6,7 @@ export const BOOT_FILE = '/usr/local/lib/python3.14/dist-packages/google/colab/_
 
 export const BOOT = `
 def _colab_boot():
-    import base64, builtins, os, sys, types
+    import base64, builtins, importlib.machinery, os, sys, types
     import _mirror
 
     def ask(name, payload=None):
@@ -15,10 +15,13 @@ def _colab_boot():
     package = types.ModuleType('google.colab', 'Colab-specific Python modules.')
     package.__path__ = []
     package.__version__ = '1.0.0'
+    # transformers looks for this package with find_spec, which refuses a module without one.
+    package.__spec__ = importlib.machinery.ModuleSpec('google.colab', None, is_package=True)
 
     def module(name, doc):
         made = types.ModuleType('google.colab.' + name, doc)
         made.__package__ = 'google.colab'
+        made.__spec__ = importlib.machinery.ModuleSpec(made.__name__, None)
         setattr(package, name, made)
         sys.modules['google.colab.' + name] = made
         return made

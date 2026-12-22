@@ -734,7 +734,8 @@ async function linkCommands(p: Proc, root: string | null): Promise<void> {
   for (const [command, dist] of Object.entries(PIP_COMMANDS)) {
     const at = `${root}/bin/${command}`;
     const there = await p.fs.stat(at, { follow: false }).catch(() => null);
-    if (p.host.hasPip(dist) && !there && (await p.fs.exists(`/usr/local/bin/${command}`))) await p.fs.symlink(`/usr/local/bin/${command}`, at);
+    if (p.host.hasPip(dist) && !there && (await p.fs.exists(`/usr/local/bin/${command}`)))
+      await p.fs.symlink(`/usr/local/bin/${command}`, at);
     else if (!p.host.hasPip(dist) && there?.type === 'link') await p.fs.rm(at);
   }
 }
@@ -783,7 +784,10 @@ export const uv: Program = async (p) => {
         )
     );
     const at = args.indexOf('--python') >= 0 ? args.indexOf('--python') : args.indexOf('-p');
-    const python = at >= 0 && args[at + 1]?.includes('/') ? p.path(args[at + 1]).replace(/\/bin\/python[\d.]*$/, '') : null;
+    const python =
+      at >= 0 && args[at + 1]?.includes('/')
+        ? p.path(args[at + 1]).replace(/\/bin\/python[\d.]*$/, '')
+        : null;
     for (const root of [python, p.env.VIRTUAL_ENV, p.path('.venv')])
       if (root && !args.includes('--system') && (await p.fs.exists(`${root}/pyvenv.cfg`))) {
         p.env.VIRTUAL_ENV = root;

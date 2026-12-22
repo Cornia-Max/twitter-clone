@@ -1,0 +1,3309 @@
+[
+  [
+    "p() { local n=$#; printf '%s@%s:' \"$BASH_LINENO\" \"$n\"; printf '<%s>' \"$@\"; echo; }\ne=; s='a b  c'; w=' lead trail '; path=/usr/local/lib/x.tar.gz; star='a*b?c'; q=\"it's \\\"q\\\" \\\\ \\$x\"; nl=$'one\\ntwo\\n'; u='Grüße 日本'; n=12; neg=-5\narr=(one 'two 2' three '' five); sp=([3]=c [7]=g); one=(x); declare -A m=([k]=v ['a b']='c d' [n]=9); empty=(); ref=s; col='a:b::c:'\nset -- p1 'p 2' '' p4\np ${col@K}; p \"${col@K}\"\np ${col@k}; p \"${col@k}\"",
+    "5@1:<'a:b::c:'>\n5@1:<'a:b::c:'>\n6@1:<'a:b::c:'>\n6@1:<'a:b::c:'>\n",
+    "",
+    0
+  ],
+  [
+    "arr=(1 \"2 3\")\nprintf '%s' a b c; echo\nprintf '%2$s\\n' a b; echo $?\nprintf '%-10s:%5.2f:%x\\n' name 3.14159 255 b 2 16",
+    "abc\n1\nname      : 3.14:ff\nb         : 2.00:10\n",
+    "./s.sh: line 3: printf: `$': invalid format character\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nfalse\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  (false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n{ false; }\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  { false; }\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nfalse || true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false || true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ntrue && false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  true && false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nfalse && true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false && true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n! true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ! true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 0\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n! false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ! false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nif false; then :; fi\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  if false; then :; fi\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nwhile false; do :; done\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  while false; do :; done\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nx=$(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  x=$(false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nx=$(false) y=1\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  x=$(false) y=1\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\necho $(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  echo $(false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "\nafter 0 0\n\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nlocal x=$(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  local x=$(false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 0\nend 0\n",
+    "./s.sh: line 3: local: can only be used in a function\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nfalse | true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false | true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ntrue | false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  true | false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 0 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nf\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  f\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nf2\nafter 0 0\nf1\nf2\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nf || true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  f || true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nf2\nafter 0 0\nf1\nf2\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nif f; then :; fi\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  if f; then :; fi\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nf2\nafter 0 0\nf1\nf2\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n(exit 3)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  (exit 3)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 3 3\nin g 3\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n( false; echo in )\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ( false; echo in )\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "in\nafter 0 0\nin\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n[[ a == b ]]\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  [[ a == b ]]\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n((0))\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ((0))\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n((0)) || true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ((0)) || true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n[ a = b ]\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  [ a = b ]\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ntest 1 -eq 2\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  test 1 -eq 2\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ncmd_nosuch\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  cmd_nosuch\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 127 127\nin g 127\nend 0\n",
+    "./s.sh: line 3: cmd_nosuch: command not found\n./s.sh: line 6: cmd_nosuch: command not found\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ncat /nope\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  cat /nope\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "cat: /nope: No such file or directory\ncat: /nope: No such file or directory\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ncd /nope\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  cd /nope\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "./s.sh: line 3: cd: /nope: No such file or directory\n./s.sh: line 6: cd: /nope: No such file or directory\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\neval false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  eval false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\neval \"false; echo x\"\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  eval \"false; echo x\"\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "x\nafter 0 0\nx\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nbash -c \"exit 4\"\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  bash -c \"exit 4\"\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 4 4\nin g 4\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nreturn 2\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  return 2\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 2 2\nend 2\n",
+    "./s.sh: line 3: return: can only `return' from a function or sourced script\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nexit 5\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exit 5\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    5
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ncommand false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  command false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nbuiltin false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  builtin false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n. /nope\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  . /nope\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "./s.sh: line 3: /nope: No such file or directory\n./s.sh: line 6: /nope: No such file or directory\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nsource /dev/null\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  source /dev/null\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nset -- $(exit 3)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  set -- $(exit 3)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nx=1; false; echo same\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  x=1; false; echo same\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "same\nafter 0 0\nsame\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nfor i in 1 2; do false; echo $i; done\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  for i in 1 2; do false; echo $i; done\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "1\n2\nafter 0 0\n1\n2\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ncase x in x) false;; esac\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  case x in x) false;; esac\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nuntil true; do :; done\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  until true; do :; done\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nfalse & wait $!\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false & wait $!\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nfalse & wait\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false & wait\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nwait 99999\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  wait 99999\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 127 127\nin g 127\nend 0\n",
+    "./s.sh: line 3: wait: pid 99999 is not a child of this shell\n./s.sh: line 6: wait: pid 99999 is not a child of this shell\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n{ false; } 2>/dev/null\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  { false; } 2>/dev/null\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nf | cat\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  f | cat\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nf2\nafter 0 0 0\nf1\nf2\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ncat <(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  cat <(false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ntrue; ! f\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  true; ! f\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nf2\nafter 1 0\nf1\nf2\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nx=$(f); echo $x\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  x=$(f); echo $x\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1 f2\nafter 0 0\nf1 f2\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ny=$(echo a; false; echo b); echo $y\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  y=$(echo a; false; echo b); echo $y\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "a b\nafter 0 0\na b\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ny=$(set -e; false; echo b)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  y=$(set -e; false; echo b)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ntrap \"echo T\" ERR; false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  trap \"echo T\" ERR; false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "T\nafter 1 1\nT\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ntrap \"echo X\" EXIT; false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  trap \"echo X\" EXIT; false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\nX\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n(( x = 1 / 0 ))\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  (( x = 1 / 0 ))\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "./s.sh: line 3: ((: x = 1 / 0 : division by 0 (error token is \"0 \")\n./s.sh: line 6: ((: x = 1 / 0 : division by 0 (error token is \"0 \")\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\necho ${nosuch:?msg}\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  echo ${nosuch:?msg}\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: nosuch: msg\n",
+    1
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\necho ${nosuch?}\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  echo ${nosuch?}\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: nosuch: parameter not set\n",
+    1
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\necho $nosuch\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  echo $nosuch\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "\nafter 0 0\n\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nreadonly r=1; r=2\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  readonly r=1; r=2\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nend 1\n",
+    "./s.sh: line 3: r: readonly variable\n./s.sh: line 6: r: readonly variable\n./s.sh: line 6: r: readonly variable\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nunset -f g; g\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  unset -f g; g\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 127 127\nin g 127\nend 0\n",
+    "./s.sh: line 3: g: command not found\n./s.sh: line 6: g: command not found\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nshift 5\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  shift 5\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nbreak\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  break\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "./s.sh: line 3: break: only meaningful in a `for', `while', or `until' loop\n./s.sh: line 6: break: only meaningful in a `for', `while', or `until' loop\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ndeclare -r q=1; declare q=2\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  declare -r q=1; declare q=2\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "./s.sh: line 3: declare: q: readonly variable\n./s.sh: line 6: declare: q: readonly variable\n./s.sh: line 6: declare: q: readonly variable\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nlet 0\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  let 0\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nread x < /dev/null\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  read x < /dev/null\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nkill -0 99999\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  kill -0 99999\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "./s.sh: line 3: kill: (99999) - No such process\n./s.sh: line 6: kill: (99999) - No such process\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nexec /nope\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exec /nope\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: /nope: No such file or directory\n",
+    127
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nexec nosuch_cmd\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exec nosuch_cmd\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: exec: nosuch_cmd: not found\n",
+    127
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n\"\" \necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  \"\" \n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 127 127\nin g 127\nend 0\n",
+    "./s.sh: line 3: : command not found\n./s.sh: line 6: : command not found\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n$nosuch\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  $nosuch\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n/etc\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  /etc\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 126 126\nin g 126\nend 0\n",
+    "./s.sh: line 3: /etc: Is a directory\n./s.sh: line 6: /etc: Is a directory\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n./s.sh.x\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ./s.sh.x\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 127 127\nin g 127\nend 0\n",
+    "./s.sh: line 3: ./s.sh.x: No such file or directory\n./s.sh: line 6: ./s.sh.x: No such file or directory\n",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nf() { return 3; }; f\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  f() { return 3; }; f\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 3 3\nin g 3\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\n! false | true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ! false | true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1 0\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nfalse |& cat\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false |& cat\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\ncoproc false; wait\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  coproc false; wait\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nexit 300\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exit 300\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    44
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nexit -1\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exit -1\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    255
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nexit abc\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exit abc\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: exit: abc: numeric argument required\n",
+    2
+  ],
+  [
+    "\nf() { echo f1; false; echo f2; }\nreturn abc\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  return abc\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 2 2\nend 2\n",
+    "./s.sh: line 3: return: abc: numeric argument required\n./s.sh: line 3: return: can only `return' from a function or sourced script\n./s.sh: line 6: return: abc: numeric argument required\n",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nfalse\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  (false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n{ false; }\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  { false; }\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nfalse || true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false || true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ntrue && false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  true && false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nfalse && true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false && true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n! true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ! true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 0\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n! false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ! false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nif false; then :; fi\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  if false; then :; fi\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nwhile false; do :; done\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  while false; do :; done\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nx=$(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  x=$(false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nx=$(false) y=1\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  x=$(false) y=1\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\necho $(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  echo $(false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "\nafter 0 0\n\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nlocal x=$(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  local x=$(false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: local: can only be used in a function\n",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nfalse | true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false | true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ntrue | false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  true | false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nf\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  f\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\n",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nf || true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  f || true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nf2\nafter 0 0\nf1\nf2\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nif f; then :; fi\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  if f; then :; fi\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nf2\nafter 0 0\nf1\nf2\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n(exit 3)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  (exit 3)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    3
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n( false; echo in )\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ( false; echo in )\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n[[ a == b ]]\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  [[ a == b ]]\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n((0))\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ((0))\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n((0)) || true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ((0)) || true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n[ a = b ]\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  [ a = b ]\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ntest 1 -eq 2\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  test 1 -eq 2\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ncmd_nosuch\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  cmd_nosuch\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: cmd_nosuch: command not found\n",
+    127
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ncat /nope\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  cat /nope\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "cat: /nope: No such file or directory\n",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ncd /nope\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  cd /nope\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: cd: /nope: No such file or directory\n",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\neval false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  eval false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\neval \"false; echo x\"\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  eval \"false; echo x\"\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nbash -c \"exit 4\"\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  bash -c \"exit 4\"\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    4
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nreturn 2\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  return 2\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: return: can only `return' from a function or sourced script\n",
+    2
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nexit 5\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exit 5\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    5
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ncommand false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  command false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nbuiltin false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  builtin false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n. /nope\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  . /nope\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: /nope: No such file or directory\n",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nsource /dev/null\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  source /dev/null\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nset -- $(exit 3)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  set -- $(exit 3)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nx=1; false; echo same\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  x=1; false; echo same\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nfor i in 1 2; do false; echo $i; done\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  for i in 1 2; do false; echo $i; done\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ncase x in x) false;; esac\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  case x in x) false;; esac\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nuntil true; do :; done\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  until true; do :; done\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nfalse & wait $!\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false & wait $!\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nfalse & wait\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false & wait\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nwait 99999\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  wait 99999\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: wait: pid 99999 is not a child of this shell\n",
+    127
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n{ false; } 2>/dev/null\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  { false; } 2>/dev/null\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nf | cat\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  f | cat\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nafter 0 1 0\nf1\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ncat <(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  cat <(false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ntrue; ! f\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  true; ! f\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nf2\nafter 1 0\nf1\nf2\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nx=$(f); echo $x\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  x=$(f); echo $x\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1 f2\nafter 0 0\nf1 f2\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ny=$(echo a; false; echo b); echo $y\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  y=$(echo a; false; echo b); echo $y\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "a b\nafter 0 0\na b\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ny=$(set -e; false; echo b)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  y=$(set -e; false; echo b)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ntrap \"echo T\" ERR; false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  trap \"echo T\" ERR; false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "T\n",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ntrap \"echo X\" EXIT; false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  trap \"echo X\" EXIT; false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "X\n",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n(( x = 1 / 0 ))\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  (( x = 1 / 0 ))\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: ((: x = 1 / 0 : division by 0 (error token is \"0 \")\n",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\necho ${nosuch:?msg}\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  echo ${nosuch:?msg}\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: nosuch: msg\n",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\necho ${nosuch?}\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  echo ${nosuch?}\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: nosuch: parameter not set\n",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\necho $nosuch\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  echo $nosuch\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "\nafter 0 0\n\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nreadonly r=1; r=2\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  readonly r=1; r=2\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: r: readonly variable\n",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nunset -f g; g\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  unset -f g; g\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: g: command not found\n",
+    127
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nshift 5\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  shift 5\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nbreak\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  break\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "./s.sh: line 3: break: only meaningful in a `for', `while', or `until' loop\n./s.sh: line 6: break: only meaningful in a `for', `while', or `until' loop\n",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ndeclare -r q=1; declare q=2\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  declare -r q=1; declare q=2\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: declare: q: readonly variable\n",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nlet 0\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  let 0\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nread x < /dev/null\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  read x < /dev/null\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nkill -0 99999\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  kill -0 99999\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: kill: (99999) - No such process\n",
+    1
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nexec /nope\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exec /nope\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: /nope: No such file or directory\n",
+    127
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nexec nosuch_cmd\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exec nosuch_cmd\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: exec: nosuch_cmd: not found\n",
+    127
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n\"\" \necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  \"\" \n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: : command not found\n",
+    127
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n$nosuch\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  $nosuch\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n/etc\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  /etc\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: /etc: Is a directory\n",
+    126
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n./s.sh.x\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ./s.sh.x\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: ./s.sh.x: No such file or directory\n",
+    127
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nf() { return 3; }; f\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  f() { return 3; }; f\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    3
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\n! false | true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ! false | true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1 0\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nfalse |& cat\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false |& cat\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\ncoproc false; wait\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  coproc false; wait\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nexit 300\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exit 300\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    44
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nexit -1\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exit -1\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    255
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nexit abc\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exit abc\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: exit: abc: numeric argument required\n",
+    2
+  ],
+  [
+    "set -e\nf() { echo f1; false; echo f2; }\nreturn abc\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  return abc\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: return: abc: numeric argument required\n./s.sh: line 3: return: can only `return' from a function or sourced script\n",
+    2
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nfalse\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  (false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\nE:1:3:( false )\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n{ false; }\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  { false; }\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nfalse || true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false || true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ntrue && false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  true && false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nfalse && true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false && true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 1\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n! true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ! true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 1 0\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n! false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ! false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nif false; then :; fi\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  if false; then :; fi\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nwhile false; do :; done\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  while false; do :; done\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nx=$(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  x=$(false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:x=$(false)\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nx=$(false) y=1\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  x=$(false) y=1\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:x=$(false) y=1\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\necho $(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  echo $(false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\nafter 0 0\nE:1:6:false\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nlocal x=$(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  local x=$(false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:local x=$(false)\n",
+    "./s.sh: line 3: local: can only be used in a function\n",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nfalse | true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false | true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:true\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ntrue | false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  true | false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nf\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  f\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nE:1:2:false\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nf || true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  f || true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nf2\nafter 0 0\nf1\nf2\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nif f; then :; fi\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  if f; then :; fi\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nf2\nafter 0 0\nf1\nf2\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n(exit 3)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  (exit 3)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:3:3:( exit 3 )\n",
+    "",
+    3
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n( false; echo in )\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ( false; echo in )\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\nE:1:3:( false; echo in )\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n[[ a == b ]]\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  [[ a == b ]]\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:[[ a == b ]]\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n((0))\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ((0))\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:((0))\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n((0)) || true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ((0)) || true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n[ a = b ]\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  [ a = b ]\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:[ a = b ]\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ntest 1 -eq 2\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  test 1 -eq 2\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:test 1 -eq 2\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ncmd_nosuch\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  cmd_nosuch\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:127:3:cmd_nosuch\n",
+    "./s.sh: line 3: cmd_nosuch: command not found\n",
+    127
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ncat /nope\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  cat /nope\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:cat /nope\n",
+    "cat: /nope: No such file or directory\n",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ncd /nope\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  cd /nope\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:cd /nope\n",
+    "./s.sh: line 3: cd: /nope: No such file or directory\n",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\neval false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  eval false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\neval \"false; echo x\"\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  eval \"false; echo x\"\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nbash -c \"exit 4\"\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  bash -c \"exit 4\"\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:4:3:bash -c \"exit 4\"\n",
+    "",
+    4
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nreturn 2\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  return 2\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:2:3:return 2\n",
+    "./s.sh: line 3: return: can only `return' from a function or sourced script\n",
+    2
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nexit 5\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exit 5\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    5
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ncommand false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  command false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:command false\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nbuiltin false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  builtin false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:builtin false\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nsource /dev/null\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  source /dev/null\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nset -- $(exit 3)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  set -- $(exit 3)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nx=1; false; echo same\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  x=1; false; echo same\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nfor i in 1 2; do false; echo $i; done\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  for i in 1 2; do false; echo $i; done\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ncase x in x) false;; esac\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  case x in x) false;; esac\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nuntil true; do :; done\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  until true; do :; done\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nfalse & wait $!\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false & wait $!\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:wait $!\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nfalse & wait\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false & wait\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nwait 99999\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  wait 99999\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:127:3:wait 99999\n",
+    "./s.sh: line 3: wait: pid 99999 is not a child of this shell\n",
+    127
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n{ false; } 2>/dev/null\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  { false; } 2>/dev/null\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nf | cat\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  f | cat\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nE:1:2:false\nE:1:3:cat\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ncat <(false)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  cat <(false)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\nafter 0 0\nE:1:6:false\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ntrue; ! f\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  true; ! f\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1\nf2\nafter 1 0\nf1\nf2\nin g 1\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nx=$(f); echo $x\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  x=$(f); echo $x\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "f1 E:1:2:false f2\nafter 0 0\nf1 E:1:2:false f2\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ny=$(echo a; false; echo b); echo $y\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  y=$(echo a; false; echo b); echo $y\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "a E:1:3:false b\nafter 0 0\na E:1:6:false b\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ny=$(set -e; false; echo b)\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  y=$(set -e; false; echo b)\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:y=$(set -e; false; echo b)\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ntrap \"echo T\" ERR; false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  trap \"echo T\" ERR; false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "T\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ntrap \"echo X\" EXIT; false\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  trap \"echo X\" EXIT; false\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:false\nX\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n(( x = 1 / 0 ))\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  (( x = 1 / 0 ))\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:(( x = 1 / 0 ))\n",
+    "./s.sh: line 3: ((: x = 1 / 0 : division by 0 (error token is \"0 \")\n",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\necho ${nosuch:?msg}\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  echo ${nosuch:?msg}\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: nosuch: msg\n",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\necho ${nosuch?}\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  echo ${nosuch?}\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: nosuch: parameter not set\n",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\necho $nosuch\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  echo $nosuch\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: nosuch: unbound variable\n",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nreadonly r=1; r=2\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  readonly r=1; r=2\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: r: readonly variable\n",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nunset -f g; g\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  unset -f g; g\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:127:3:g\n",
+    "./s.sh: line 3: g: command not found\n",
+    127
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nshift 5\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  shift 5\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:shift 5\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nbreak\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  break\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "./s.sh: line 3: break: only meaningful in a `for', `while', or `until' loop\n./s.sh: line 6: break: only meaningful in a `for', `while', or `until' loop\n",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ndeclare -r q=1; declare q=2\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  declare -r q=1; declare q=2\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:declare q=2\n",
+    "./s.sh: line 3: declare: q: readonly variable\n",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nlet 0\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  let 0\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:let 0\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nread x < /dev/null\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  read x < /dev/null\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:read x < /dev/null\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nkill -0 99999\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  kill -0 99999\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:kill -0 99999\n",
+    "./s.sh: line 3: kill: (99999) - No such process\n",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nexec /nope\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exec /nope\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: /nope: No such file or directory\n",
+    127
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nexec nosuch_cmd\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exec nosuch_cmd\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: exec: nosuch_cmd: not found\n",
+    127
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n\"\" \necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  \"\" \n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:127:3:\"\"\n",
+    "./s.sh: line 3: : command not found\n",
+    127
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n$nosuch\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  $nosuch\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: nosuch: unbound variable\n",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n/etc\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  /etc\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:126:3:/etc\n",
+    "./s.sh: line 3: /etc: Is a directory\n",
+    126
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n./s.sh.x\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ./s.sh.x\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:127:3:./s.sh.x\n",
+    "./s.sh: line 3: ./s.sh.x: No such file or directory\n",
+    127
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nf() { return 3; }; f\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  f() { return 3; }; f\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:3:3:return 3\n",
+    "",
+    3
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\n! false | true\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  ! false | true\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 1 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nfalse |& cat\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  false |& cat\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:1:3:cat\n",
+    "",
+    1
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\ncoproc false; wait\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  coproc false; wait\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "after 0 0\nin g 0\nend 0\n",
+    "",
+    0
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nexit 300\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exit 300\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    44
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nexit -1\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exit -1\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "",
+    255
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nexit abc\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  exit abc\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "",
+    "./s.sh: line 3: exit: abc: numeric argument required\n",
+    2
+  ],
+  [
+    "set -Eeuo pipefail; trap 'echo \"E:$?:$LINENO:$BASH_COMMAND\"' ERR\nf() { echo f1; false; echo f2; }\nreturn abc\necho \"after $? ${PIPESTATUS[*]}\"\ng() {\n  return abc\n  echo \"in g $?\"\n}\ng\necho \"end $?\"",
+    "E:2:3:return abc\n",
+    "./s.sh: line 3: return: abc: numeric argument required\n./s.sh: line 3: return: can only `return' from a function or sourced script\n",
+    2
+  ],
+  [
+    "echo start\nif true; then echo a",
+    "start\n",
+    "./s.sh: line 3: syntax error: unexpected end of file\n",
+    2
+  ],
+  [
+    "echo start\nif true; echo a; fi",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `fi'\n./s.sh: line 2: `if true; echo a; fi'\n",
+    2
+  ],
+  [
+    "echo start\nfor i in a b; echo $i; done",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `echo'\n./s.sh: line 2: `for i in a b; echo $i; done'\n",
+    2
+  ],
+  [
+    "echo start\nfor i in a b; do echo $i",
+    "start\n",
+    "./s.sh: line 3: syntax error: unexpected end of file\n",
+    2
+  ],
+  ["echo start\nwhile true; do", "start\n", "./s.sh: line 3: syntax error: unexpected end of file\n", 2],
+  [
+    "echo start\ndone",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `done'\n./s.sh: line 2: `done'\n",
+    2
+  ],
+  [
+    "echo start\nfi",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `fi'\n./s.sh: line 2: `fi'\n",
+    2
+  ],
+  [
+    "echo start\nesac",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `esac'\n./s.sh: line 2: `esac'\n",
+    2
+  ],
+  [
+    "echo start\n}",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `}'\n./s.sh: line 2: `}'\n",
+    2
+  ],
+  ["echo start\n{ echo a", "start\n", "./s.sh: line 3: syntax error: unexpected end of file\n", 2],
+  ["echo start\n( echo a", "start\n", "./s.sh: line 3: syntax error: unexpected end of file\n", 2],
+  [
+    "echo start\necho a )",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `)'\n./s.sh: line 2: `echo a )'\n",
+    2
+  ],
+  [
+    "echo start\necho (a)",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `a'\n./s.sh: line 2: `echo (a)'\n",
+    2
+  ],
+  ["echo start\ncase x in a) echo", "start\n", "./s.sh: line 3: syntax error: unexpected end of file\n", 2],
+  [
+    "echo start\ncase x in a echo;; esac",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `echo'\n./s.sh: line 2: `case x in a echo;; esac'\n",
+    2
+  ],
+  [
+    "echo start\necho \"abc",
+    "start\n",
+    "./s.sh: line 2: unexpected EOF while looking for matching `\"'\n",
+    2
+  ],
+  ["echo start\necho 'abc", "start\n", "./s.sh: line 2: unexpected EOF while looking for matching `''\n", 2],
+  ["echo start\necho `abc", "start\n", "./s.sh: line 2: unexpected EOF while looking for matching ``'\n", 2],
+  ["echo start\necho $(abc", "start\n", "./s.sh: line 3: unexpected EOF while looking for matching `)'\n", 2],
+  ["echo start\necho ${abc", "start\n", "./s.sh: line 2: unexpected EOF while looking for matching `}'\n", 2],
+  ["echo start\necho $((1+", "start\n", "./s.sh: line 2: unexpected EOF while looking for matching `)'\n", 2],
+  ["echo start\nf() ", "start\n", "./s.sh: line 3: syntax error: unexpected end of file\n", 2],
+  [
+    "echo start\nf( {",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `{'\n./s.sh: line 2: `f( {'\n",
+    2
+  ],
+  ["echo start\nf() { echo; ", "start\n", "./s.sh: line 3: syntax error: unexpected end of file\n", 2],
+  [
+    "echo start\nfunction { }",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `}'\n./s.sh: line 2: `function { }'\n",
+    2
+  ],
+  [
+    "echo start\n&& a",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `&&'\n./s.sh: line 2: `&& a'\n",
+    2
+  ],
+  [
+    "echo start\n| a",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `|'\n./s.sh: line 2: `| a'\n",
+    2
+  ],
+  ["echo start\na |", "start\n", "./s.sh: line 3: syntax error: unexpected end of file\n", 2],
+  ["echo start\na &&", "start\n", "./s.sh: line 3: syntax error: unexpected end of file\n", 2],
+  [
+    "echo start\na || ;",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `;'\n./s.sh: line 2: `a || ;'\n",
+    2
+  ],
+  [
+    "echo start\n; ;",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `;'\n./s.sh: line 2: `; ;'\n",
+    2
+  ],
+  [
+    "echo start\na ;; b",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `;;'\n./s.sh: line 2: `a ;; b'\n",
+    2
+  ],
+  [
+    "echo start\na & & b",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `&'\n./s.sh: line 2: `a & & b'\n",
+    2
+  ],
+  [
+    "echo start\na &; b",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `;'\n./s.sh: line 2: `a &; b'\n",
+    2
+  ],
+  [
+    "echo start\n<",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `<'\n",
+    2
+  ],
+  [
+    "echo start\necho >",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `echo >'\n",
+    2
+  ],
+  [
+    "echo start\necho > > a",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `>'\n./s.sh: line 2: `echo > > a'\n",
+    2
+  ],
+  [
+    "echo start\ncat <<EOF\nabc",
+    "start\nabc\n",
+    "./s.sh: line 3: warning: here-document at line 2 delimited by end-of-file (wanted `EOF')\n",
+    0
+  ],
+  [
+    "echo start\nx=(1 2))",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `)'\n./s.sh: line 2: `x=(1 2))'\n",
+    2
+  ],
+  [
+    "echo start\n[[ a b ]]",
+    "start\n",
+    "./s.sh: line 2: conditional binary operator expected\n./s.sh: line 2: syntax error near `b'\n./s.sh: line 2: `[[ a b ]]'\n",
+    2
+  ],
+  [
+    "echo start\n[[ -f ]]",
+    "start\n",
+    "./s.sh: line 2: unexpected argument `]]' to conditional unary operator\n./s.sh: line 2: syntax error near `]]'\n./s.sh: line 2: `[[ -f ]]'\n",
+    2
+  ],
+  ["echo start\n((1+2", "start\n", "./s.sh: line 2: unexpected EOF while looking for matching `)'\n", 2],
+  [
+    "echo start\n(( 1 + ))",
+    "start\n",
+    "./s.sh: line 2: ((: 1 + : syntax error: operand expected (error token is \"+ \")\n",
+    1
+  ],
+  [
+    "echo start\nfor ((i=0;i<3)); do :; done",
+    "start\n",
+    "./s.sh: line 2: syntax error: arithmetic expression required\n./s.sh: line 2: syntax error: `((i=0;i<3))'\n",
+    2
+  ],
+  ["echo start\nfor i do echo; done", "start\n", "", 0],
+  ["echo start\nfor i; do echo; done", "start\n", "", 0],
+  ["echo start\nfor 1x in a; do :; done", "start\n", "./s.sh: line 2: `1x': not a valid identifier\n", 1],
+  ["echo start\nselect x in; do :; done", "start\n", "", 0],
+  [
+    "echo start\nthen",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `then'\n./s.sh: line 2: `then'\n",
+    2
+  ],
+  [
+    "echo start\ndo",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `do'\n./s.sh: line 2: `do'\n",
+    2
+  ],
+  [
+    "echo start\nelse",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `else'\n./s.sh: line 2: `else'\n",
+    2
+  ],
+  [
+    "echo start\nelif",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `elif'\n./s.sh: line 2: `elif'\n",
+    2
+  ],
+  [
+    "echo start\nin",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `in'\n./s.sh: line 2: `in'\n",
+    2
+  ],
+  [
+    "echo start\nif ; then :; fi",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `;'\n./s.sh: line 2: `if ; then :; fi'\n",
+    2
+  ],
+  [
+    "echo start\nif true; then ; fi",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `;'\n./s.sh: line 2: `if true; then ; fi'\n",
+    2
+  ],
+  [
+    "echo start\nif true; then fi",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `fi'\n./s.sh: line 2: `if true; then fi'\n",
+    2
+  ],
+  [
+    "echo start\nwhile do done",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `do'\n./s.sh: line 2: `while do done'\n",
+    2
+  ],
+  [
+    "echo start\n{ }",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `}'\n./s.sh: line 2: `{ }'\n",
+    2
+  ],
+  [
+    "echo start\n()",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `)'\n./s.sh: line 2: `()'\n",
+    2
+  ],
+  [
+    "echo start\n( )",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `)'\n./s.sh: line 2: `( )'\n",
+    2
+  ],
+  [
+    "echo start\nf() { }",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `}'\n./s.sh: line 2: `f() { }'\n",
+    2
+  ],
+  ["echo start\n! ", "start\n", "", 1],
+  ["echo start\n!", "start\n", "", 1],
+  [
+    "echo start\na | | b",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `|'\n./s.sh: line 2: `a | | b'\n",
+    2
+  ],
+  [
+    "echo start\na |& & b",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `&'\n./s.sh: line 2: `a |& & b'\n",
+    2
+  ],
+  [
+    "echo start\necho a > ; b",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `;'\n./s.sh: line 2: `echo a > ; b'\n",
+    2
+  ],
+  [
+    "echo start\ncoproc",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `coproc'\n",
+    2
+  ],
+  ["echo start\nfunction f", "start\n", "./s.sh: line 3: syntax error: unexpected end of file\n", 2],
+  [
+    "echo start\nfunction f echo",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `echo'\n./s.sh: line 2: `function f echo'\n",
+    2
+  ],
+  [
+    "echo start\nif true; then echo; else fi",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `fi'\n./s.sh: line 2: `if true; then echo; else fi'\n",
+    2
+  ],
+  [
+    "echo start\nif true; then echo; elif; then x; fi",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `;'\n./s.sh: line 2: `if true; then echo; elif; then x; fi'\n",
+    2
+  ],
+  [
+    "echo start\ncase in esac",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `esac'\n./s.sh: line 2: `case in esac'\n",
+    2
+  ],
+  [
+    "echo start\ncase x esac",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `esac'\n./s.sh: line 2: `case x esac'\n",
+    2
+  ],
+  ["echo start\ncase x in esac", "start\n", "", 0],
+  ["echo start\ncase x in (a) echo ok;; esac", "start\n", "", 0],
+  ["echo start\necho ${x!y}", "start\n", "./s.sh: line 2: ${x!y}: bad substitution\n", 1],
+  ["echo start\necho ${}", "start\n", "./s.sh: line 2: ${}: bad substitution\n", 1],
+  ["echo start\necho ${x y}", "start\n", "./s.sh: line 2: ${x y}: bad substitution\n", 1],
+  ["echo start\necho ${1x}", "start\n", "./s.sh: line 2: ${1x}: bad substitution\n", 1],
+  ["echo start\n\"", "start\n", "./s.sh: line 2: unexpected EOF while looking for matching `\"'\n", 2],
+  ["echo start\n'", "start\n", "./s.sh: line 2: unexpected EOF while looking for matching `''\n", 2],
+  ["echo start\n`", "start\n", "./s.sh: line 2: unexpected EOF while looking for matching ``'\n", 2],
+  ["echo start\n\\", "start\n", "", 0],
+  ["echo start\n$(", "start\n", "./s.sh: line 3: unexpected EOF while looking for matching `)'\n", 2],
+  ["echo start\n${", "start\n", "./s.sh: line 2: unexpected EOF while looking for matching `}'\n", 2],
+  ["echo start\n$((", "start\n", "./s.sh: line 2: unexpected EOF while looking for matching `)'\n", 2],
+  [
+    "echo start\necho a\n\nif true\necho b\n",
+    "start\na\n",
+    "./s.sh: line 7: syntax error: unexpected end of file\n",
+    2
+  ],
+  [
+    "echo start\nx=1\ny=2\nfoo() {\n  echo\n",
+    "start\n",
+    "./s.sh: line 7: syntax error: unexpected end of file\n",
+    2
+  ],
+  [
+    "echo start\necho \"a\nb\nc",
+    "start\n",
+    "./s.sh: line 2: unexpected EOF while looking for matching `\"'\n",
+    2
+  ],
+  [
+    "echo start\n\n\necho 'x\ny",
+    "start\n",
+    "./s.sh: line 4: unexpected EOF while looking for matching `''\n",
+    2
+  ],
+  [
+    "echo start\ncat <<A <<B\na\nA\nb",
+    "start\nb\n",
+    "./s.sh: line 5: warning: here-document at line 4 delimited by end-of-file (wanted `B')\n",
+    0
+  ],
+  [
+    "echo start\nwhile read x; do\n if x; then\n  y\ndone",
+    "start\n",
+    "./s.sh: line 5: syntax error near unexpected token `done'\n./s.sh: line 5: `done'\n",
+    2
+  ],
+  [
+    "echo start\necho $(\necho a\n",
+    "start\n",
+    "./s.sh: line 5: unexpected EOF while looking for matching `)'\n",
+    2
+  ],
+  [
+    "echo start\nif [ 1 ]; then\necho }\n}\nfi",
+    "start\n",
+    "./s.sh: line 4: syntax error near unexpected token `}'\n./s.sh: line 4: `}'\n",
+    2
+  ],
+  ["echo start\nf() {\n{ echo\n}\n", "start\n", "./s.sh: line 6: syntax error: unexpected end of file\n", 2],
+  [
+    "echo start\ncase $1 in\n a) echo;;\n b) echo\n",
+    "start\n",
+    "./s.sh: line 6: syntax error: unexpected end of file\n",
+    2
+  ],
+  [
+    "echo start\n))",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `)'\n./s.sh: line 2: `))'\n",
+    2
+  ],
+  ["echo start\n((", "start\n", "./s.sh: line 2: unexpected EOF while looking for matching `)'\n", 2],
+  [
+    "echo start\necho a; ) b",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `)'\n./s.sh: line 2: `echo a; ) b'\n",
+    2
+  ],
+  ["echo start\nfor (( ; ; )); do break; done; echo", "start\n\n", "", 0],
+  [
+    "echo start\necho hi | while; do x; done",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `;'\n./s.sh: line 2: `echo hi | while; do x; done'\n",
+    2
+  ],
+  ["echo start\nuntil", "start\n", "./s.sh: line 3: syntax error: unexpected end of file\n", 2],
+  ["echo start\nif", "start\n", "./s.sh: line 3: syntax error: unexpected end of file\n", 2],
+  [
+    "echo start\nfor",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `for'\n",
+    2
+  ],
+  [
+    "echo start\ncase",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `case'\n",
+    2
+  ],
+  [
+    "echo start\nselect",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `select'\n",
+    2
+  ],
+  ["echo start\n{", "start\n", "./s.sh: line 3: syntax error: unexpected end of file\n", 2],
+  ["echo start\n(", "start\n", "./s.sh: line 3: syntax error: unexpected end of file\n", 2],
+  [
+    "echo start\nfunction",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `function'\n",
+    2
+  ],
+  [
+    "echo start\n&",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `&'\n./s.sh: line 2: `&'\n",
+    2
+  ],
+  [
+    "echo start\n|",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `|'\n./s.sh: line 2: `|'\n",
+    2
+  ],
+  [
+    "echo start\n||",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `||'\n./s.sh: line 2: `||'\n",
+    2
+  ],
+  [
+    "echo start\n&&",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `&&'\n./s.sh: line 2: `&&'\n",
+    2
+  ],
+  [
+    "echo start\n;",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `;'\n./s.sh: line 2: `;'\n",
+    2
+  ],
+  [
+    "echo start\n;;",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `;;'\n./s.sh: line 2: `;;'\n",
+    2
+  ],
+  [
+    "echo start\n>",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `>'\n",
+    2
+  ],
+  [
+    "echo start\n>>",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `>>'\n",
+    2
+  ],
+  [
+    "echo start\n<<",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `<<'\n",
+    2
+  ],
+  [
+    "echo start\n<<<",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `<<<'\n",
+    2
+  ],
+  [
+    "echo start\n>&",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `>&'\n",
+    2
+  ],
+  ["echo start\n(((", "start\n", "./s.sh: line 2: unexpected EOF while looking for matching `)'\n", 2],
+  [
+    "echo start\necho \"$(echo \"a)\"",
+    "start\n",
+    "./s.sh: line 3: unexpected EOF while looking for matching `)'\n",
+    2
+  ],
+  [
+    "echo start\na() b",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `b'\n./s.sh: line 2: `a() b'\n",
+    2
+  ],
+  [
+    "echo start\na() b() { :; }",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `b'\n./s.sh: line 2: `a() b() { :; }'\n",
+    2
+  ],
+  [
+    "echo start\nif true; then echo a; fi fi",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `fi'\n./s.sh: line 2: `if true; then echo a; fi fi'\n",
+    2
+  ],
+  [
+    "echo start\n{ echo a; } }",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `}'\n./s.sh: line 2: `{ echo a; } }'\n",
+    2
+  ],
+  [
+    "echo start\n{ echo a; } b",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `b'\n./s.sh: line 2: `{ echo a; } b'\n",
+    2
+  ],
+  [
+    "echo start\n(echo a) b",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `b'\n./s.sh: line 2: `(echo a) b'\n",
+    2
+  ],
+  [
+    "echo start\nif true; then :; fi b",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `b'\n./s.sh: line 2: `if true; then :; fi b'\n",
+    2
+  ],
+  [
+    "echo start\necho a > b c > ",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `echo a > b c > '\n",
+    2
+  ],
+  ["echo start\necho &&\n\n", "start\n", "./s.sh: line 5: syntax error: unexpected end of file\n", 2],
+  [
+    "echo start\necho ||\n)",
+    "start\n",
+    "./s.sh: line 3: syntax error near unexpected token `)'\n./s.sh: line 3: `)'\n",
+    2
+  ],
+  [
+    "echo start\nesac\n",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `esac'\n./s.sh: line 2: `esac'\n",
+    2
+  ],
+  [
+    "echo start\nx=$(if)",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `)'\n./s.sh: line 2: `x=$(if)'\n",
+    2
+  ],
+  [
+    "echo start\nx=$(echo a; done)",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `done'\n./s.sh: line 2: `x=$(echo a; done)'\n",
+    2
+  ],
+  ["echo start\neval \"if\"", "start\n", "./s.sh: eval: line 3: syntax error: unexpected end of file\n", 2],
+  [
+    "echo start\neval \"echo \\\"a\"",
+    "start\n",
+    "./s.sh: eval: line 2: unexpected EOF while looking for matching `\"'\n",
+    2
+  ],
+  [
+    "echo start\neval \")\"",
+    "start\n",
+    "./s.sh: eval: line 2: syntax error near unexpected token `)'\n./s.sh: eval: line 2: `)'\n",
+    2
+  ],
+  ["echo start\nbash -c \"if\"", "start\n", "bash: -c: line 2: syntax error: unexpected end of file\n", 2],
+  [
+    "echo start\nbash -c \"echo a; )\"",
+    "start\n",
+    "bash: -c: line 1: syntax error near unexpected token `)'\nbash: -c: line 1: `echo a; )'\n",
+    2
+  ],
+  ["echo start\n. ./nosuch", "start\n", "./s.sh: line 2: ./nosuch: No such file or directory\n", 1],
+  [
+    "echo start\nsource",
+    "start\n",
+    "./s.sh: line 2: source: filename argument required\nsource: usage: source filename [arguments]\n",
+    2
+  ],
+  [
+    "echo start\necho ok; if; echo",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `;'\n./s.sh: line 2: `echo ok; if; echo'\n",
+    2
+  ],
+  ["echo start\n\r", "start\n", "./s.sh: line 2: $'\\r': command not found\n", 127],
+  ["echo start\necho a\r\necho b\r", "start\na\r\nb\r\n", "", 0],
+  [
+    "echo start\nif true; then\r\necho a\r\nfi\r",
+    "start\n",
+    "./s.sh: line 5: syntax error: unexpected end of file\n",
+    2
+  ],
+  ["echo start\necho ‘a’", "start\n‘a’\n", "", 0],
+  [
+    "echo start\n#!/bin/bash\n<html>\n<body>",
+    "start\n",
+    "./s.sh: line 3: syntax error near unexpected token `newline'\n./s.sh: line 3: `<html>'\n",
+    2
+  ],
+  [
+    "echo start\n<!DOCTYPE html>",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `newline'\n./s.sh: line 2: `<!DOCTYPE html>'\n",
+    2
+  ],
+  ["echo start\n{\"error\": 1}", "start\n", "./s.sh: line 2: {error:: command not found\n", 127],
+  ["echo start\n404: Not Found", "start\n", "./s.sh: line 2: 404:: command not found\n", 127],
+  ["echo start\nPK\u0003\u0004", "start\n", "./s.sh: line 2: $'PK\\003\\004': command not found\n", 127],
+  ["echo start\necho a \\", "start\na\n", "", 0],
+  ["echo start\necho a \\\n", "start\na\n", "", 0],
+  [
+    "echo start\nx= (1)",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `('\n./s.sh: line 2: `x= (1)'\n",
+    2
+  ],
+  ["echo start\nx = 1", "start\n", "./s.sh: line 2: x: command not found\n", 127],
+  ["echo start\nx=1 y", "start\n", "./s.sh: line 2: y: command not found\n", 127],
+  ["echo start\n$x=1", "start\n", "./s.sh: line 2: =1: command not found\n", 127],
+  ["echo start\n1x=2", "start\n", "./s.sh: line 2: 1x=2: command not found\n", 127],
+  ["echo start\nx-y=1", "start\n", "./s.sh: line 2: x-y=1: command not found\n", 127],
+  [
+    "echo start\nif true; then echo a; fi; done",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `done'\n./s.sh: line 2: `if true; then echo a; fi; done'\n",
+    2
+  ],
+  [
+    "echo start\necho a;; ",
+    "start\n",
+    "./s.sh: line 2: syntax error near unexpected token `;;'\n./s.sh: line 2: `echo a;; '\n",
+    2
+  ],
+  ["echo a > f; echo b >> f; cat f", "a\nb\n", "", 0],
+  ["set -euo pipefail\necho a > f; echo b >> f; cat f", "a\nb\n", "", 0],
+  ["echo a > f; cat < f > g; cat g; cat f g | wc -l", "a\n2\n", "", 0],
+  ["set -euo pipefail\necho a > f; cat < f > g; cat g; cat f g | wc -l", "a\n2\n", "", 0],
+  [
+    "exec 3> f; echo x >&3; exec 3>&-; echo y >&3; cat f",
+    "x\n",
+    "./s.sh: line 1: 3: Bad file descriptor\n",
+    0
+  ],
+  [
+    "set -euo pipefail\nexec 3> f; echo x >&3; exec 3>&-; echo y >&3; cat f",
+    "",
+    "./s.sh: line 2: 3: Bad file descriptor\n",
+    1
+  ],
+  ["exec 3< <(printf \"1\\n2\\n\"); read a <&3; read b <&3; echo $a $b; exec 3<&-", "1 2\n", "", 0],
+  [
+    "set -euo pipefail\nexec 3< <(printf \"1\\n2\\n\"); read a <&3; read b <&3; echo $a $b; exec 3<&-",
+    "1 2\n",
+    "",
+    0
+  ],
+  ["exec {fd}> f; echo $((fd>=10)); echo hi >&$fd; exec {fd}>&-; cat f", "1\nhi\n", "", 0],
+  ["set -euo pipefail\nexec {fd}> f; echo $((fd>=10)); echo hi >&$fd; exec {fd}>&-; cat f", "1\nhi\n", "", 0],
+  ["echo err >&2 2>/dev/null; echo err2 2>/dev/null >&2", "", "err\n", 0],
+  ["set -euo pipefail\necho err >&2 2>/dev/null; echo err2 2>/dev/null >&2", "", "err\n", 0],
+  ["{ echo o; echo e >&2; } 2>&1 | sort", "e\no\n", "", 0],
+  ["set -euo pipefail\n{ echo o; echo e >&2; } 2>&1 | sort", "e\no\n", "", 0],
+  ["{ echo o; echo e >&2; } > f 2>&1; cat f", "o\ne\n", "", 0],
+  ["set -euo pipefail\n{ echo o; echo e >&2; } > f 2>&1; cat f", "o\ne\n", "", 0],
+  ["{ echo o; echo e >&2; } 2>&1 > f; cat f", "e\no\n", "", 0],
+  ["set -euo pipefail\n{ echo o; echo e >&2; } 2>&1 > f; cat f", "e\no\n", "", 0],
+  ["echo a > f; exec < f; read x; echo $x", "a\n", "", 0],
+  ["set -euo pipefail\necho a > f; exec < f; read x; echo $x", "a\n", "", 0],
+  [
+    "exec > f; echo hidden; exec > /dev/tty 2>/dev/null || true",
+    "",
+    "./s.sh: line 1: /dev/tty: No such device or address\n",
+    0
+  ],
+  [
+    "set -euo pipefail\nexec > f; echo hidden; exec > /dev/tty 2>/dev/null || true",
+    "",
+    "./s.sh: line 2: /dev/tty: No such device or address\n",
+    0
+  ],
+  ["exec 4>&1 > f; echo in; exec >&4 4>&-; echo out; cat f", "out\nin\n", "", 0],
+  ["set -euo pipefail\nexec 4>&1 > f; echo in; exec >&4 4>&-; echo out; cat f", "out\nin\n", "", 0],
+  ["exec > >(sed \"s/^/> /\"); echo a; echo b", "> a\n> b\n", "", 0],
+  ["set -euo pipefail\nexec > >(sed \"s/^/> /\"); echo a; echo b", "> a\n> b\n", "", 0],
+  [
+    "exec > >(tee -a log) 2>&1; echo a; ls /nope; echo b; (echo c); bash -c \"echo d; echo e >&2\"",
+    "a\nls: cannot access '/nope': No such file or directory\nb\nc\nd\ne\n",
+    "",
+    0
+  ],
+  [
+    "set -euo pipefail\nexec > >(tee -a log) 2>&1; echo a; ls /nope; echo b; (echo c); bash -c \"echo d; echo e >&2\"",
+    "a\nls: cannot access '/nope': No such file or directory\n",
+    "",
+    2
+  ],
+  ["exec 2> >(sed \"s/^/E: /\" >&2); echo x >&2; echo y >&2", "", "E: x\nE: y\n", 0],
+  ["set -euo pipefail\nexec 2> >(sed \"s/^/E: /\" >&2); echo x >&2; echo y >&2", "", "E: x\nE: y\n", 0],
+  ["diff <(echo a; echo b) <(echo a; echo c)", "2c2\n< b\n---\n> c\n", "", 1],
+  ["set -euo pipefail\ndiff <(echo a; echo b) <(echo a; echo c)", "2c2\n< b\n---\n> c\n", "", 1],
+  ["cat <(echo 1) - <(echo 3) <<< 2", "1\n2\n3\n", "", 0],
+  ["set -euo pipefail\ncat <(echo 1) - <(echo 3) <<< 2", "1\n2\n3\n", "", 0],
+  ["echo x | tee >(cat > f) > /dev/null; sleep 0.1; cat f", "x\n", "", 0],
+  ["set -euo pipefail\necho x | tee >(cat > f) > /dev/null; sleep 0.1; cat f", "x\n", "", 0],
+  ["while read -r x; do echo \"[$x]\"; done < <(printf \"a b\\n c \\n\")", "[a b]\n[c]\n", "", 0],
+  [
+    "set -euo pipefail\nwhile read -r x; do echo \"[$x]\"; done < <(printf \"a b\\n c \\n\")",
+    "[a b]\n[c]\n",
+    "",
+    0
+  ],
+  ["f() { cat; }; f <<< in; f < <(echo p); echo q | f", "in\np\nq\n", "", 0],
+  ["set -euo pipefail\nf() { cat; }; f <<< in; f < <(echo p); echo q | f", "in\np\nq\n", "", 0],
+  ["cat <<A; cat <<B\na\nA\nb\nB", "a\nb\n", "", 0],
+  ["set -euo pipefail\ncat <<A; cat <<B\na\nA\nb\nB", "a\nb\n", "", 0],
+  ["cat <<A - <<B\na\nA\nb\nB", "b\n", "", 0],
+  ["set -euo pipefail\ncat <<A - <<B\na\nA\nb\nB", "b\n", "", 0],
+  ["cat <<-E\n\t\ttab\n\t  x\n\tE\necho", "tab\n  x\n\n", "", 0],
+  ["set -euo pipefail\ncat <<-E\n\t\ttab\n\t  x\n\tE\necho", "tab\n  x\n\n", "", 0],
+  ["cat <<\"E\"\n$x `y` \\n \"q\"\nE", "$x `y` \\n \"q\"\n", "", 0],
+  ["set -euo pipefail\ncat <<\"E\"\n$x `y` \\n \"q\"\nE", "$x `y` \\n \"q\"\n", "", 0],
+  ["cat <<'E F'\na\nE F", "a\n", "", 0],
+  ["set -euo pipefail\ncat <<'E F'\na\nE F", "a\n", "", 0],
+  ["cat <<\\E\n$x\nE", "$x\n", "", 0],
+  ["set -euo pipefail\ncat <<\\E\n$x\nE", "$x\n", "", 0],
+  [
+    "x=5; cat <<E\n$x ${x}y $((x+1)) $(echo s) `echo b` \\$x \\\\ \\` \\q \"a\" 'b' ${x:-\"q\"} ${y:-\"q r\"}\na\\\nb\nE",
+    "5 5y 6 s b $x \\ ` \\q \"a\" 'b' 5 q r\nab\n",
+    "",
+    0
+  ],
+  [
+    "set -euo pipefail\nx=5; cat <<E\n$x ${x}y $((x+1)) $(echo s) `echo b` \\$x \\\\ \\` \\q \"a\" 'b' ${x:-\"q\"} ${y:-\"q r\"}\na\\\nb\nE",
+    "5 5y 6 s b $x \\ ` \\q \"a\" 'b' 5 q r\nab\n",
+    "",
+    0
+  ],
+  ["cat <<E | tr a-z A-Z\nabc\nE\necho done", "ABC\ndone\n", "", 0],
+  ["set -euo pipefail\ncat <<E | tr a-z A-Z\nabc\nE\necho done", "ABC\ndone\n", "", 0],
+  ["if true; then cat <<E\nin if\nE\nfi", "in if\n", "", 0],
+  ["set -euo pipefail\nif true; then cat <<E\nin if\nE\nfi", "in if\n", "", 0],
+  ["f() { cat <<E\nf $1\nE\n}; f 1; f 2", "f 1\nf 2\n", "", 0],
+  ["set -euo pipefail\nf() { cat <<E\nf $1\nE\n}; f 1; f 2", "f 1\nf 2\n", "", 0],
+  ["x=$(cat <<E\na )( \"\nE\n); echo \"$x\"", "a )( \"\n", "", 0],
+  ["set -euo pipefail\nx=$(cat <<E\na )( \"\nE\n); echo \"$x\"", "a )( \"\n", "", 0],
+  ["cat <<E\nEE\n E\nE \nE", "EE\n E\nE \n", "", 0],
+  ["set -euo pipefail\ncat <<E\nEE\n E\nE \nE", "EE\n E\nE \n", "", 0],
+  ["cat <<E\nE", "", "", 0],
+  ["set -euo pipefail\ncat <<E\nE", "", "", 0],
+  ["cat <<\"\"\nabc\n\necho after", "abc\nafter\n", "", 0],
+  ["set -euo pipefail\ncat <<\"\"\nabc\n\necho after", "abc\nafter\n", "", 0],
+  ["cat << \"$x\"\nabc\n$x", "abc\n", "", 0],
+  ["set -euo pipefail\ncat << \"$x\"\nabc\n$x", "abc\n", "", 0],
+  ["cat <<E && echo yes\nz\nE", "z\nyes\n", "", 0],
+  ["set -euo pipefail\ncat <<E && echo yes\nz\nE", "z\nyes\n", "", 0],
+  ["while read l; do echo \"$l\"; done <<E\n1\n2\nE", "1\n2\n", "", 0],
+  ["set -euo pipefail\nwhile read l; do echo \"$l\"; done <<E\n1\n2\nE", "1\n2\n", "", 0],
+  ["cat > f <<E\nl1\nl2\nE\nwc -l < f", "2\n", "", 0],
+  ["set -euo pipefail\ncat > f <<E\nl1\nl2\nE\nwc -l < f", "2\n", "", 0],
+  ["cat <<E >f 2>&1\nk\nE\ncat f", "k\n", "", 0],
+  ["set -euo pipefail\ncat <<E >f 2>&1\nk\nE\ncat f", "k\n", "", 0],
+  ["python3 - <<E 2>/dev/null || true\nE", "", "", 0],
+  ["set -euo pipefail\npython3 - <<E 2>/dev/null || true\nE", "", "", 0],
+  [
+    "set -C; echo a > f; echo b > f; echo $?; echo c >| f; cat f",
+    "1\nc\n",
+    "./s.sh: line 1: f: cannot overwrite existing file\n",
+    0
+  ],
+  [
+    "set -euo pipefail\nset -C; echo a > f; echo b > f; echo $?; echo c >| f; cat f",
+    "",
+    "./s.sh: line 2: f: cannot overwrite existing file\n",
+    1
+  ],
+  ["echo a > /nope/x; echo $?", "1\n", "./s.sh: line 1: /nope/x: No such file or directory\n", 0],
+  [
+    "set -euo pipefail\necho a > /nope/x; echo $?",
+    "",
+    "./s.sh: line 2: /nope/x: No such file or directory\n",
+    1
+  ],
+  ["echo a > /; echo $?", "1\n", "./s.sh: line 1: /: Is a directory\n", 0],
+  ["set -euo pipefail\necho a > /; echo $?", "", "./s.sh: line 2: /: Is a directory\n", 1],
+  ["cat < /nope; echo $?", "1\n", "./s.sh: line 1: /nope: No such file or directory\n", 0],
+  ["set -euo pipefail\ncat < /nope; echo $?", "", "./s.sh: line 2: /nope: No such file or directory\n", 1],
+  ["cat /nope 2>/dev/null; echo $?", "1\n", "", 0],
+  ["set -euo pipefail\ncat /nope 2>/dev/null; echo $?", "", "", 1],
+  ["echo a 1>&2 2>&1", "", "a\n", 0],
+  ["set -euo pipefail\necho a 1>&2 2>&1", "", "a\n", 0],
+  ["echo a >&9; echo $?", "1\n", "./s.sh: line 1: 9: Bad file descriptor\n", 0],
+  ["set -euo pipefail\necho a >&9; echo $?", "", "./s.sh: line 2: 9: Bad file descriptor\n", 1],
+  ["cat <&9; echo $?", "1\n", "./s.sh: line 1: 9: Bad file descriptor\n", 0],
+  ["set -euo pipefail\ncat <&9; echo $?", "", "./s.sh: line 2: 9: Bad file descriptor\n", 1],
+  ["echo a > \"$nosuch\"; echo $?", "1\n", "./s.sh: line 1: : No such file or directory\n", 0],
+  ["set -euo pipefail\necho a > \"$nosuch\"; echo $?", "", "./s.sh: line 2: nosuch: unbound variable\n", 1],
+  ["x=\"a b\"; echo c > $x; echo $?", "1\n", "./s.sh: line 1: $x: ambiguous redirect\n", 0],
+  ["set -euo pipefail\nx=\"a b\"; echo c > $x; echo $?", "", "./s.sh: line 2: $x: ambiguous redirect\n", 1],
+  ["for i in 1 2; do echo $i; done > f; cat f", "1\n2\n", "", 0],
+  ["set -euo pipefail\nfor i in 1 2; do echo $i; done > f; cat f", "1\n2\n", "", 0],
+  ["(echo a; echo b) > f; wc -l < f", "2\n", "", 0],
+  ["set -euo pipefail\n(echo a; echo b) > f; wc -l < f", "2\n", "", 0],
+  ["{ cat; echo x; } < f; echo $?", "1\n", "./s.sh: line 1: f: No such file or directory\n", 0],
+  ["echo a | { read x; echo \"got $x\"; }", "got a\n", "", 0],
+  ["set -euo pipefail\necho a | { read x; echo \"got $x\"; }", "got a\n", "", 0],
+  ["x=$(< /etc/hostname); [ -n \"$x\" ]; echo $?", "0\n", "", 0],
+  ["set -euo pipefail\nx=$(< /etc/hostname); [ -n \"$x\" ]; echo $?", "0\n", "", 0],
+  ["echo $(cat <<< \"a  b\")", "a b\n", "", 0],
+  ["set -euo pipefail\necho $(cat <<< \"a  b\")", "a b\n", "", 0],
+  [
+    "coproc cat; echo hi >&${COPROC[1]}; read r <&${COPROC[0]}; echo $r; exec {COPROC[1]}>&-; wait",
+    "hi\n",
+    "",
+    0
+  ],
+  [
+    "set -euo pipefail\ncoproc cat; echo hi >&${COPROC[1]}; read r <&${COPROC[0]}; echo $r; exec {COPROC[1]}>&-; wait",
+    "hi\n",
+    "",
+    0
+  ],
+  [
+    "coproc P { read x; echo \"p$x\"; }; echo 1 >&${P[1]}; read y <&${P[0]}; echo $y; wait $P_PID; echo $?",
+    "p1\n0\n",
+    "",
+    0
+  ],
+  [
+    "set -euo pipefail\ncoproc P { read x; echo \"p$x\"; }; echo 1 >&${P[1]}; read y <&${P[0]}; echo $y; wait $P_PID; echo $?",
+    "p1\n0\n",
+    "",
+    0
+  ],
+  ["printf \"a\\nb\\nc\\n\" | head -1", "a\n", "", 0],
+  ["set -euo pipefail\nprintf \"a\\nb\\nc\\n\" | head -1", "a\n", "", 0],
+  ["yes | head -3", "y\ny\ny\n", "", 0],
+  ["set -euo pipefail\nyes | head -3", "y\ny\ny\n", "", 141],
+  ["seq 100000 | head -2 | tail -1; echo ${PIPESTATUS[*]}", "2\n141 0 0\n", "", 0],
+  ["set -euo pipefail\nseq 100000 | head -2 | tail -1; echo ${PIPESTATUS[*]}", "2\n", "", 141],
+  ["echo abc | (read -n 1 c; echo $c; cat)", "a\nbc\n", "", 0],
+  ["set -euo pipefail\necho abc | (read -n 1 c; echo $c; cat)", "a\nbc\n", "", 0],
+  ["(echo a >&3) 3>&1", "a\n", "", 0],
+  ["set -euo pipefail\n(echo a >&3) 3>&1", "a\n", "", 0],
+  ["echo a 3>&1 >&3", "a\n", "", 0],
+  ["set -euo pipefail\necho a 3>&1 >&3", "a\n", "", 0],
+  ["exec 5<> f; echo rw >&5; cat f", "rw\n", "", 0],
+  ["set -euo pipefail\nexec 5<> f; echo rw >&5; cat f", "rw\n", "", 0],
+  ["echo test | cat > f; cat f | cat | cat", "test\n", "", 0],
+  ["set -euo pipefail\necho test | cat > f; cat f | cat | cat", "test\n", "", 0],
+  ["echo \"x\" &> f; cat f; ls /nope &>> f; wc -l < f", "x\n2\n", "", 0],
+  ["set -euo pipefail\necho \"x\" &> f; cat f; ls /nope &>> f; wc -l < f", "x\n", "", 2],
+  ["> empty; ls -s empty | cut -d\" \" -f2", "empty\n", "", 0],
+  ["set -euo pipefail\n> empty; ls -s empty | cut -d\" \" -f2", "empty\n", "", 0],
+  ["cat < f1 < /dev/null; echo $?", "1\n", "./s.sh: line 1: f1: No such file or directory\n", 0],
+  [
+    "set -euo pipefail\ncat < f1 < /dev/null; echo $?",
+    "",
+    "./s.sh: line 2: f1: No such file or directory\n",
+    1
+  ],
+  [": > a; [ -s a ]; echo $?", "1\n", "", 0],
+  ["set -euo pipefail\n: > a; [ -s a ]; echo $?", "", "", 1],
+  [
+    "ls /nope /etc/passwd 2>&1 | sort",
+    "/etc/passwd\nls: cannot access '/nope': No such file or directory\n",
+    "",
+    0
+  ],
+  [
+    "set -euo pipefail\nls /nope /etc/passwd 2>&1 | sort",
+    "/etc/passwd\nls: cannot access '/nope': No such file or directory\n",
+    "",
+    2
+  ],
+  ["echo \"a\" | while read x; do y=$x; done; echo \"[$y]\"", "[]\n", "", 0],
+  [
+    "set -euo pipefail\necho \"a\" | while read x; do y=$x; done; echo \"[$y]\"",
+    "",
+    "./s.sh: line 2: y: unbound variable\n",
+    1
+  ],
+  ["shopt -s lastpipe; echo a | read x; echo \"[$x]\"", "[a]\n", "", 0],
+  ["set -euo pipefail\nshopt -s lastpipe; echo a | read x; echo \"[$x]\"", "[a]\n", "", 0],
+  ["echo -n > f; echo $?", "0\n", "", 0],
+  ["set -euo pipefail\necho -n > f; echo $?", "0\n", "", 0],
+  ["cat <<< \"$(printf \"a\\n\\n\")\"", "a\n", "", 0],
+  ["set -euo pipefail\ncat <<< \"$(printf \"a\\n\\n\")\"", "a\n", "", 0],
+  ["echo a >f; { read x; echo $x; } <f", "a\n", "", 0],
+  ["set -euo pipefail\necho a >f; { read x; echo $x; } <f", "a\n", "", 0],
+  ["sort <<E | uniq -c | sed \"s/^ *//\"\nb\na\nb\nE", "1 a\n2 b\n", "", 0],
+  ["set -euo pipefail\nsort <<E | uniq -c | sed \"s/^ *//\"\nb\na\nb\nE", "1 a\n2 b\n", "", 0],
+  ["dd if=/dev/zero bs=10 count=2 2>/dev/null | wc -c", "20\n", "", 0],
+  ["set -euo pipefail\ndd if=/dev/zero bs=10 count=2 2>/dev/null | wc -c", "20\n", "", 0],
+  ["echo $(echo \"$(echo \"$(echo deep)\")\")", "deep\n", "", 0],
+  ["set -euo pipefail\necho $(echo \"$(echo \"$(echo deep)\")\")", "deep\n", "", 0],
+  ["echo \"$(cat <<E\n\"x\"\nE\n)\"", "\"x\"\n", "", 0],
+  ["set -euo pipefail\necho \"$(cat <<E\n\"x\"\nE\n)\"", "\"x\"\n", "", 0],
+  ["cat <<E\n$(for i in 1 2; do echo $i; done)\nE", "1\n2\n", "", 0],
+  ["set -euo pipefail\ncat <<E\n$(for i in 1 2; do echo $i; done)\nE", "1\n2\n", "", 0],
+  ["cat <<E\n${x:-$(echo d)} $[1+1]\nE", "d 2\n", "", 0],
+  ["set -euo pipefail\ncat <<E\n${x:-$(echo d)} $[1+1]\nE", "d 2\n", "", 0],
+  ["cat<<E;echo b\na\nE", "a\nb\n", "", 0],
+  ["set -euo pipefail\ncat<<E;echo b\na\nE", "a\nb\n", "", 0],
+  ["set -euo pipefail\n[ -t 0 ]; echo $?; [ -t 1 ]; echo $?", "", "", 1],
+  ["echo a >&1 | cat", "a\n", "", 0],
+  ["set -euo pipefail\necho a >&1 | cat", "a\n", "", 0],
+  ["cat /dev/fd/3 3<<< three", "three\n", "", 0],
+  ["set -euo pipefail\ncat /dev/fd/3 3<<< three", "three\n", "", 0],
+  ["cat /dev/stdin <<< in", "in\n", "", 0],
+  ["set -euo pipefail\ncat /dev/stdin <<< in", "in\n", "", 0],
+  ["echo x > /dev/null; echo $?", "0\n", "", 0],
+  ["set -euo pipefail\necho x > /dev/null; echo $?", "0\n", "", 0],
+  ["trap 'echo X $?' EXIT; exit 3", "X 3\n", "", 3],
+  ["trap 'echo X; exit 5' EXIT; exit 3", "X\n", "", 5],
+  ["trap 'echo X' EXIT; (echo in); echo out", "in\nout\nX\n", "", 0],
+  ["(trap 'echo sub' EXIT; echo in); echo out", "in\nsub\nout\n", "", 0],
+  [
+    "trap - EXIT; trap; trap 'a' INT TERM; trap; trap -p INT; trap - INT; trap",
+    "trap -- 'a' SIGINT\ntrap -- 'a' SIGTERM\ntrap -- 'a' SIGINT\ntrap -- 'a' SIGTERM\n",
+    "",
+    0
+  ],
+  ["trap 'echo x' NOPE; echo $?", "1\n", "./s.sh: line 1: trap: NOPE: invalid signal specification\n", 0],
+  ["trap 0; trap 'echo z' 0; trap", "trap -- 'echo z' EXIT\nz\n", "", 0],
+  [
+    "trap -l | head -3",
+    " 1) SIGHUP\t 2) SIGINT\t 3) SIGQUIT\t 4) SIGILL\t 5) SIGTRAP\n 6) SIGABRT\t 7) SIGBUS\t 8) SIGFPE\t 9) SIGKILL\t10) SIGUSR1\n11) SIGSEGV\t12) SIGUSR2\t13) SIGPIPE\t14) SIGALRM\t15) SIGTERM\n",
+    "",
+    0
+  ],
+  [
+    "kill -l | head -2; kill -l 9; kill -l TERM; kill -l 137",
+    " 1) SIGHUP\t 2) SIGINT\t 3) SIGQUIT\t 4) SIGILL\t 5) SIGTRAP\n 6) SIGABRT\t 7) SIGBUS\t 8) SIGFPE\t 9) SIGKILL\t10) SIGUSR1\nKILL\n15\nKILL\n",
+    "",
+    0
+  ],
+  ["(exit 200); echo $?; bash -c 'exit 257'; echo $?", "200\n1\n", "", 0],
+  ["{ sleep 0.05; exit 4; } & wait $!; echo $?", "4\n", "", 0],
+  ["(exit 1)& (exit 2)& (exit 3)& wait; echo $?", "0\n", "", 0],
+  ["(sleep 0.1; exit 1)& a=$!; (exit 2)& b=$!; wait -n; echo $?; wait $a; echo $?", "2\n1\n", "", 0],
+  ["(exit 5) & wait -n -p v; echo $? $((v==$!))", "5 1\n", "", 0],
+  ["jobs; sleep 0.2 & jobs; wait; jobs", "[1]+  Running                 sleep 0.2 &\n", "", 0],
+  ["sleep 0.1 & disown; jobs; wait; echo $?", "0\n", "", 0],
+  ["trap 'echo CH' CHLD; (exit 1); true", "CH\n", "", 0],
+  ["trap 'echo C' SIGCHLD; sleep 0.01 & wait; echo end", "C\nend\n", "", 0],
+  ["f() { trap 'echo R $LINENO' RETURN; echo in; }; f; f; echo end", "in\nR 1\nin\nR 1\nend\n", "", 0],
+  ["f() { echo in; }; trap 'echo R' RETURN; f; . /dev/null; echo end", "in\nR\nend\n", "", 0],
+  [
+    "trap 'echo D $LINENO' DEBUG; a=1\necho b\nfor i in 1 2; do echo $i; done",
+    "D 1\nD 2\nb\nD 3\nD 3\n1\nD 3\nD 3\n2\n",
+    "",
+    0
+  ],
+  ["set -T; trap 'echo D $BASH_COMMAND' DEBUG; f() { echo f; }; f", "D f\nD f\nD echo f\nf\n", "", 0],
+  ["trap 'echo E $LINENO; exit 7' ERR; f() { false; }; f; echo no", "E 1\n", "", 7],
+  ["set -e; trap 'echo E $LINENO ${FUNCNAME[*]}' ERR; f() { false; }; f; echo no", "", "", 1],
+  [
+    "set -Ee; trap 'echo E $LINENO ${FUNCNAME[*]}' ERR; f() { g; }; g() { false; }; f; echo no",
+    "E 1 g f main\n",
+    "",
+    1
+  ],
+  [
+    "set -Ee; trap 'echo E $LINENO $?' ERR; x=$(false; echo a); echo $x; x=$(false); echo no",
+    "E 1 1 a\nE 1 1\n",
+    "",
+    1
+  ],
+  [
+    "set -e; f() { false; echo f; }; f || echo or; if f; then echo t; fi; ! f; f && echo and; f; echo no",
+    "f\nf\nt\nf\nf\nand\n",
+    "",
+    1
+  ],
+  ["set -e; (false; echo a) || echo b; (false); echo no", "a\n", "", 1],
+  [
+    "set -e; x=$(false) || echo c; local_f() { local y=$(false); echo d; }; local_f; y=$(false); echo no",
+    "c\nd\n",
+    "",
+    1
+  ],
+  ["set -e; false | true; echo a; set -o pipefail; false | true; echo no", "a\n", "", 1],
+  ["set -e; [ a = b ] && echo x; echo y; f() { [ a = b ] && echo z; }; f; echo no", "y\n", "", 1],
+  [
+    "set -e; for i in 1 2; do [ $i = 1 ] && continue; echo $i; done; while false; do :; done; echo e",
+    "2\ne\n",
+    "",
+    0
+  ],
+  ["set -e; eval false; echo no", "", "", 1],
+  ["set -e; { false; } ; echo no", "", "", 1],
+  ["set -e; { false && true; }; echo yes; ( false && true ); echo q", "yes\n", "", 1],
+  ["set -e; case a in a) false;; esac; echo no", "", "", 1],
+  ["set -e; ((0)) || true; ((1)); echo a; ((0)); echo no", "a\n", "", 1],
+  ["set -e; let x=0; echo no", "", "", 1],
+  ["set -e; trap 'echo X $?' EXIT; false", "X 1\n", "", 1],
+  ["set -u; echo ${x-}; echo ${x:-d}; echo $x; echo no", "\nd\n", "./s.sh: line 1: x: unbound variable\n", 1],
+  [
+    "set -u; f() { echo $1; }; trap 'echo X $?' EXIT; f; echo no",
+    "X 1\n",
+    "./s.sh: line 1: $1: unbound variable\n",
+    1
+  ],
+  [
+    "set -u; a=(); echo \"${a[@]}\" ${#a[@]}; echo ${a[0]}; echo no",
+    "0\n",
+    "./s.sh: line 1: a[0]: unbound variable\n",
+    1
+  ],
+  ["set -u; declare -A m; echo ${m[x]}; echo no", "", "./s.sh: line 1: m[x]: unbound variable\n", 1],
+  ["set -u; echo $((nosuch+1)); echo no", "", "./s.sh: line 1: nosuch: unbound variable\n", 1],
+  [
+    "set -u; [[ -n ${x+x} ]]; echo $?; (( nosuch )); echo $?",
+    "1\n",
+    "./s.sh: line 1: nosuch: unbound variable\n",
+    1
+  ],
+  ["set -u; echo $# $* $@; echo $1", "0\n", "./s.sh: line 1: $1: unbound variable\n", 1],
+  [
+    "set -eu; y=${nosuch:-a}; echo $y; z=$nosuch; echo no",
+    "a\n",
+    "./s.sh: line 1: nosuch: unbound variable\n",
+    1
+  ],
+  ["f() { return; }; false; f; echo $?", "1\n", "", 0],
+  ["f() { false; return; }; f; echo $?", "1\n", "", 0],
+  ["f() { local x=1; return $x; }; f || echo $?", "1\n", "", 0],
+  ["exit $(echo 3)", "", "", 3],
+  ["false; exit", "", "", 1],
+  ["f() { exit 4; }; f; echo no", "", "", 4],
+  ["(f() { exit 4; }; f); echo $?", "4\n", "", 0],
+  ["x=$(exit 6); echo $?; echo $(exit 6) $?", "6\n6\n", "", 0],
+  [
+    "caller; f() { caller; caller 0; g; }; g() { caller 0; caller 1; caller 2; }; f",
+    "0 NULL\n1 ./s.sh\n1 main ./s.sh\n1 f ./s.sh\n1 main ./s.sh\n",
+    "",
+    1
+  ],
+  ["f() { echo ${FUNCNAME[@]} ${BASH_LINENO[@]} $LINENO; }; g() { f\n}; g", "f g main 1 2 0 1\n", "", 0],
+  ["echo $LINENO\necho $LINENO $(echo $LINENO)\neval 'echo $LINENO\necho $LINENO'", "1\n2 2\n4\n5\n", "", 0],
+  [
+    "f() { echo $BASH_SUBSHELL; (echo $BASH_SUBSHELL); }; f; (f); echo $(echo $BASH_SUBSHELL)",
+    "0\n1\n1\n2\n1\n",
+    "",
+    0
+  ],
+  ["echo $0 $# \"$-\"; echo ${BASH_SOURCE[0]} ${BASH_SOURCE##*/}", "./s.sh 0 hB\n./s.sh s.sh\n", "", 0],
+  [
+    "shopt -s expand_aliases\nalias ll='echo LL'\nll x\nunalias ll\nll\nalias a='echo ' b=c\na b",
+    "LL x\nc\n",
+    "./s.sh: line 5: ll: command not found\n",
+    0
+  ],
+  ["enable -n echo; echo a; enable echo; type echo", "a\necho is a shell builtin\n", "", 0],
+  [
+    "command -v echo ls nosuch; echo $?; command -V echo",
+    "echo\n/usr/bin/ls\n0\necho is a shell builtin\n",
+    "",
+    0
+  ],
+  ["type -t if echo ls f nosuch; f() { :; }; type -t f", "keyword\nbuiltin\nfile\nfunction\n", "", 0],
+  ["hash -r; hash; ls >/dev/null; hash -t ls", "hash: hash table empty\n/usr/bin/ls\n", "", 0],
+  [
+    "builtin echo a; builtin nosuch; echo $?",
+    "a\n1\n",
+    "./s.sh: line 1: builtin: nosuch: not a shell builtin\n",
+    0
+  ],
+  ["eval echo '\"a  b\"'; eval 'x=5; echo $x'; eval; echo $?", "a  b\n5\n0\n", "", 0],
+  ["source /dev/stdin <<< 'echo sourced $1; y=3; return 7' ; echo $? $y", "sourced\n7 3\n", "", 0],
+  [
+    "printf 'echo \"$0 $1 $#\"; set -- z' > inc; . ./inc a b; echo $# $1; . ./inc",
+    "./s.sh a 2\n1 z\n./s.sh z 1\n",
+    "",
+    0
+  ],
+  ["set -- a b; printf 'shift; echo $1' > inc; . ./inc; echo $1", "b\nb\n", "", 0],
+  [
+    "shopt -s nullglob; echo *.zz; shopt -u nullglob; echo *.zz; shopt -s failglob; echo *.zz; echo no",
+    "\n*.zz\n",
+    "./s.sh: line 1: no match: *.zz\n",
+    1
+  ],
+  [
+    "mkdir -p d/e .h; touch a1 a2 b1 d/x d/e/y .h/z; echo *; echo */; echo d/*; echo .*; shopt -s dotglob; echo *; shopt -s globstar; echo **; echo **/; echo d/**/y",
+    "a1 a2 b1 d s.sh\nd/\nd/e d/x\n.h\n.h a1 a2 b1 d s.sh\n.h .h/z a1 a2 b1 d d/e d/e/y d/x s.sh\n.h/ d/ d/e/\nd/e/y\n",
+    "",
+    0
+  ],
+  [
+    "touch a b c 'd e' A B; echo [a-c] [!a-c] ?; echo [[:upper:]]; for f in *; do echo \"<$f>\"; done; ls | wc -l",
+    "a b c A B A B a b c\nA B\n<A>\n<B>\n<a>\n<b>\n<c>\n<d e>\n<s.sh>\n7\n",
+    "",
+    0
+  ],
+  ["set -f; echo *; set +f; GLOBIGNORE='a*'; touch a1 b1; echo *", "*\nb1 s.sh\n", "", 0],
+  ["CDPATH=/usr; cd bin; pwd", "/usr/bin\n/usr/bin\n", "", 0],
+  [
+    "cd a b; echo $?; cd ''; echo $?; cd /etc/passwd; echo $?",
+    "1\n0\n1\n",
+    "./s.sh: line 1: cd: too many arguments\n./s.sh: line 1: cd: /etc/passwd: Not a directory\n",
+    0
+  ],
+  ["times | wc -l; ulimit -n | wc -l; ulimit -c", "2\n1\n0\n", "", 0],
+  ["declare -f; set | grep ^BASH_VERSINFO | cut -c1-20", "BASH_VERSINFO=([0]=\"\n", "", 0],
+  ["export FOO=1; env | grep FOO; unset FOO; env | grep FOO; echo $?", "FOO=1\n1\n", "", 0],
+  ["A=1 B=2 bash -c 'echo $A$B'; echo [$A]", "12\n[]\n", "", 0],
+  [
+    "export -f nosuch; f() { echo exported $1; }; export -f f; bash -c 'f 1'",
+    "exported 1\n",
+    "./s.sh: line 1: export: nosuch: not a function\n",
+    0
+  ],
+  [
+    "bash -c 'echo $0 $1' a b; bash -c 'echo $0'; echo 'echo $0 $1' | bash -s q r",
+    "a b\nbash\nbash q\n",
+    "",
+    0
+  ],
+  [
+    "bash -e -c 'false; echo no'; echo $?; bash -x -c 'echo a' 2>&1; bash -n -c 'echo a; if'; echo $?",
+    "1\n+ echo a\na\n2\n",
+    "bash: -c: line 2: syntax error: unexpected end of file\n",
+    0
+  ],
+  ["printf 'echo hi\\nexit 0\\n)(garbage' > s2; bash s2; echo $?", "hi\n0\n", "", 0],
+  [
+    "printf '#!/bin/bash\\necho s $1\\n' > s3; ./s3; echo $?; chmod +x s3; ./s3 a; printf 'echo noshebang' > s4; chmod +x s4; ./s4; printf '#!/no/such\\n' > s5; chmod +x s5; ./s5; echo $?",
+    "126\ns a\nnoshebang\n127\n",
+    "./s.sh: line 1: ./s3: Permission denied\n./s.sh: line 1: ./s5: cannot execute: required file not found\n",
+    0
+  ],
+  [
+    "mkdir dd; ./dd; echo $?; nosuch; echo $?; ./nosuch; echo $?; '' ; echo $?",
+    "126\n127\n127\n127\n",
+    "./s.sh: line 1: ./dd: Is a directory\n./s.sh: line 1: nosuch: command not found\n./s.sh: line 1: ./nosuch: No such file or directory\n./s.sh: line 1: : command not found\n",
+    0
+  ],
+  [
+    "command_not_found_handle() { echo cnf $*; return 3; }; nosuch a b; echo $?",
+    "cnf nosuch a b\n3\n",
+    "",
+    0
+  ],
+  ["select x in a b; do echo $x $REPLY; break; done <<< 2", "b 2\n", "1) a\n2) b\n#? ", 0],
+  [
+    "select x in a b; do echo \"[$x]\"; done <<< $'9\\n\\n1'",
+    "[]\n[a]\n\n",
+    "1) a\n2) b\n#? #? 1) a\n2) b\n#? #? ",
+    1
+  ],
+  [
+    "for i in 1 2 3; do for j in a b; do [ $j = b ] && continue 2; [ $i = 3 ] && break 2; echo $i$j; done; done",
+    "1a\n2a\n",
+    "",
+    0
+  ],
+  [
+    "for i in a; do break 5; done; echo $?; break; echo $?; continue; echo $?; for i in 1 2; do break 0; done; echo $?",
+    "0\n0\n0\n1\n",
+    "./s.sh: line 1: break: only meaningful in a `for', `while', or `until' loop\n./s.sh: line 1: continue: only meaningful in a `for', `while', or `until' loop\n./s.sh: line 1: break: 0: loop count out of range\n",
+    0
+  ],
+  ["case abc in a*) echo 1;;& *c) echo 2;& zz) echo 3;; *) echo 4;; esac", "1\n2\n3\n", "", 0],
+  [
+    "case 'a b' in 'a b') echo q;; esac; case $nosuch in '') echo empty;; esac; case x in [!x]) echo no;; ?) echo yes;; esac",
+    "q\nempty\nyes\n",
+    "",
+    0
+  ],
+  ["x='*'; case a in \"$x\") echo lit;; $x) echo pat;; esac", "pat\n", "", 0],
+  ["echo a#b #c\n# comment\necho 'a#b' \"#\" \\# #", "a#b\na#b # #\n", "", 0],
+  ["true;false;echo $?;:;echo $?", "1\n0\n", "", 0],
+  ["if ((1)) && [[ a ]]; then echo ok; fi; if ! ((0)); then echo k; fi", "ok\nk\n", "", 0],
+  [
+    "i=0; until ((i>=3)); do ((i++)); done; echo $i; while :; do ((i--)) || break; done; echo $i",
+    "3\n-1\n",
+    "",
+    0
+  ],
+  ["history | wc -l; fc -l; echo $?", "0\n0\n", "", 0],
+  [
+    "logout; echo $?; suspend; echo $?; bg; echo $?; fg; echo $?",
+    "1\n1\n1\n1\n",
+    "./s.sh: line 1: logout: not login shell: use `exit'\n./s.sh: line 1: suspend: cannot suspend: no job control\n./s.sh: line 1: bg: no job control\n./s.sh: line 1: fg: no job control\n",
+    0
+  ],
+  [
+    "printf '%s\\n' \"$BASH_VERSION\" | cut -d. -f1; echo $OSTYPE $MACHTYPE $HOSTTYPE; echo ${#HOSTNAME} | wc -l; echo $UID $EUID",
+    "5\nlinux-gnu x86_64-pc-linux-gnu x86_64\n1\n0 0\n",
+    "",
+    0
+  ],
+  [
+    "echo ${BASH_ALIASES[@]} ${#BASH_CMDS[@]}; let; echo $?; test -z; echo $?",
+    "0\n1\n0\n",
+    "./s.sh: line 1: let: expression expected\n",
+    0
+  ],
+  [
+    "alias; alias x=y; alias; alias x; alias nope; echo $?",
+    "alias x='y'\nalias x='y'\n1\n",
+    "./s.sh: line 1: alias: nope: not found\n",
+    0
+  ],
+  ["exec bash -c 'echo gone'; echo no", "gone\n", "", 0],
+  [
+    "exec 2>&1; nosuch; exec nosuch2; echo no",
+    "./s.sh: line 1: nosuch: command not found\n./s.sh: line 1: exec: nosuch2: not found\n",
+    "",
+    127
+  ],
+  ["echo ${x:=5} $x; echo ${y:?} ; echo no", "5 5\n", "./s.sh: line 1: y: parameter null or not set\n", 1],
+  ["echo \"${z:?need z}\"; echo no", "", "./s.sh: line 1: z: need z\n", 1],
+  ["(echo ${z:?sub}; echo no); echo $?", "1\n", "./s.sh: line 1: z: sub\n", 0],
+  ["while getopts :hf: o -h -f a -z -f; do echo $o $OPTARG; done", "h\nf a\n? z\n: f\n", "", 0],
+  [
+    "[ a -foo b ]; echo $?; [ 1 -eq a ]; echo $?; test a b c d e; echo $?; [ a; echo $?",
+    "2\n2\n2\n2\n",
+    "./s.sh: line 1: [: -foo: binary operator expected\n./s.sh: line 1: [: a: integer expression expected\n./s.sh: line 1: test: too many arguments\n./s.sh: line 1: [: missing `]'\n",
+    0
+  ],
+  ["tail -n +6 \"$0\" | head -2; exit 0\n\u0001binary )( `\nmore", "", "", 0],
+  ["sed -n '/^__DATA__$/,$p' \"$0\" | tail -n +2; exit\n__DATA__\na )(\nb\"", "a )(\nb\"\n", "", 0],
+  ["eval \"$(sed -n '3,$p' \"$0\" | sed 's/^#//')\"; exit\n#echo from self\n#echo two", "two\n", "", 0],
+  [
+    "f() ( x=2; echo $x ); x=1; f; echo $x; g() if true; then echo g; fi; g; h() for i in 1 2; do echo $i; done; h",
+    "2\n1\ng\n1\n2\n",
+    "",
+    0
+  ],
+  [
+    "f() { echo \"$#:$*\"; }; f \"$@\"; set -- '' ' '; f \"$@\"; f $@; f \"$*\"; f a\"$@\"b",
+    "0:\n2:  \n0:\n1:  \n2:a  b\n",
+    "",
+    0
+  ],
+  ["f () { unset -f f; echo once; }; f; f", "once\n", "./s.sh: line 1: f: command not found\n", 127],
+  [
+    "x=5; f() { x=6; }; f | cat; echo $x; (f; echo $x); echo $x; f; echo $x; { x=7; }; echo $x",
+    "5\n6\n5\n6\n7\n",
+    "",
+    0
+  ],
+  [
+    "echo \"$(<nosuch)\"; echo $?; x=$(nosuch 2>&1); echo \"$x\" $?",
+    "\n0\n./s.sh: line 1: nosuch: command not found 127\n",
+    "./s.sh: line 1: nosuch: No such file or directory\n",
+    0
+  ],
+  ["a=1; ((a++, a+=2)); echo $a; a=$((a**2 % 7)); echo $a; echo $((a>1&&a<9))", "4\n2\n1\n", "", 0],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\n( false; echo in )", "in\n", "", 0],
+  [
+    "q() {\n ( false; echo in )\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    ( false;\n    echo in );\n    echo end\n}\nq is a function\nq () \n{ \n    ( false;\n    echo in );\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\n( false; echo in )\n( ( false; echo in )\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n ( false; echo in )\n}\nq",
+    "in\n+ false\n+ echo in\nin\nin\n",
+    "+ false\n+ echo in\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: false\n+7:q: echo in\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\n{ echo a; false; }",
+    "D 2 [echo a]\na\nD 2 [false]\n",
+    "",
+    1
+  ],
+  [
+    "q() {\n { echo a; false; }\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    { \n        echo a;\n        false\n    };\n    echo end\n}\nq is a function\nq () \n{ \n    { \n        echo a;\n        false\n    };\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\n{ echo a; false; }\n( { echo a; false; }\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n { echo a; false; }\n}\nq",
+    "a\n+ echo a\na\n+ false\na\n",
+    "+ echo a\n+ false\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: echo a\n+7:q: false\n",
+    1
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\nif true; then echo a; echo b; fi",
+    "D 2 [true]\nD 2 [echo a]\na\nD 2 [echo b]\nb\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n if true; then echo a; echo b; fi\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    if true; then\n        echo a;\n        echo b;\n    fi;\n    echo end\n}\nq is a function\nq () \n{ \n    if true; then\n        echo a;\n        echo b;\n    fi;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\nif true; then echo a; echo b; fi\n( if true; then echo a; echo b; fi\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n if true; then echo a; echo b; fi\n}\nq",
+    "a\nb\n+ true\n+ echo a\na\n+ echo b\nb\na\nb\n",
+    "+ true\n+ echo a\n+ echo b\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: true\n+7:q: echo a\n+7:q: echo b\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\nfor i in 1 2; do echo $i; false; done",
+    "D 2 [for i in 1 2]\nD 2 [echo $i]\n1\nD 2 [false]\nD 2 [for i in 1 2]\nD 2 [echo $i]\n2\nD 2 [false]\n",
+    "",
+    1
+  ],
+  [
+    "q() {\n for i in 1 2; do echo $i; false; done\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    for i in 1 2;\n    do\n        echo $i;\n        false;\n    done;\n    echo end\n}\nq is a function\nq () \n{ \n    for i in 1 2;\n    do\n        echo $i;\n        false;\n    done;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\nfor i in 1 2; do echo $i; false; done\n( for i in 1 2; do echo $i; false; done\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n for i in 1 2; do echo $i; false; done\n}\nq",
+    "1\n2\n+ for i in 1 2\n+ echo 1\n1\n+ false\n+ for i in 1 2\n+ echo 2\n2\n+ false\n1\n2\n",
+    "+ for i in 1 2\n+ echo 1\n+ false\n+ for i in 1 2\n+ echo 2\n+ false\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: for i in 1 2\n+7:q: echo 1\n+7:q: false\n+7:q: for i in 1 2\n+7:q: echo 2\n+7:q: false\n",
+    1
+  ],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\nwhile false; do :; done", "D 2 [false]\n", "", 0],
+  [
+    "q() {\n while false; do :; done\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    while false; do\n        :;\n    done;\n    echo end\n}\nq is a function\nq () \n{ \n    while false; do\n        :;\n    done;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\nwhile false; do :; done\n( while false; do :; done\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n while false; do :; done\n}\nq",
+    "+ false\n",
+    "+ false\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: false\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\ncase x in x) echo 1; echo 2;; y|z) ;; esac",
+    "D 2 [case x in ]\nD 2 [echo 1]\n1\nD 2 [echo 2]\n2\n",
+    "",
+    0
+  ],
+  [
+    "set -x\ncase x in x) echo 1; echo 2;; y|z) ;; esac\n( case x in x) echo 1; echo 2;; y|z) ;; esac\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n case x in x) echo 1; echo 2;; y|z) ;; esac\n}\nq",
+    "1\n2\n+ case x in\n+ echo 1\n1\n+ echo 2\n2\n1\n2\n",
+    "+ case x in\n+ echo 1\n+ echo 2\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: case x in\n+7:q: echo 1\n+7:q: echo 2\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\nfor ((i=0;i<1;i++)); do :; done",
+    "D 2 [((i=0))]\nD 2 [((i<1))]\nD 2 [:]\nD 2 [((i++))]\nD 2 [((i<1))]\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n for ((i=0;i<1;i++)); do :; done\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    for ((i=0; i<1; i++))\n    do\n        :;\n    done;\n    echo end\n}\nq is a function\nq () \n{ \n    for ((i=0; i<1; i++))\n    do\n        :;\n    done;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\nfor ((i=0;i<1;i++)); do :; done\n( for ((i=0;i<1;i++)); do :; done\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n for ((i=0;i<1;i++)); do :; done\n}\nq",
+    "+ (( i=0 ))\n+ (( i<1 ))\n+ :\n+ (( i++ ))\n+ (( i<1 ))\n",
+    "+ (( i=0 ))\n+ (( i<1 ))\n+ :\n+ (( i++ ))\n+ (( i<1 ))\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: (( i=0 ))\n+7:q: (( i<1 ))\n+7:q: :\n+7:q: (( i++ ))\n+7:q: (( i<1 ))\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\n[[ a == b && ! -f x || ( 1 -eq 2 ) ]]",
+    "D 2 [[[ a == b && ! -f x || ( 1 -eq 2 ) ]]]\n",
+    "",
+    1
+  ],
+  [
+    "q() {\n [[ a == b && ! -f x || ( 1 -eq 2 ) ]]\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    [[ a == b && ! -f x || ( 1 -eq 2 ) ]];\n    echo end\n}\nq is a function\nq () \n{ \n    [[ a == b && ! -f x || ( 1 -eq 2 ) ]];\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\n[[ a == b && ! -f x || ( 1 -eq 2 ) ]]\n( [[ a == b && ! -f x || ( 1 -eq 2 ) ]]\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n [[ a == b && ! -f x || ( 1 -eq 2 ) ]]\n}\nq",
+    "+ [[ a == b ]]\n+ [[ 1 -eq 2 ]]\n",
+    "+ [[ a == b ]]\n+ [[ 1 -eq 2 ]]\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: [[ a == b ]]\n+7:q: [[ 1 -eq 2 ]]\n",
+    1
+  ],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\n((1+1 , 2))", "D 2 [((1+1 , 2))]\n", "", 0],
+  [
+    "q() {\n ((1+1 , 2))\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    ((1+1 , 2));\n    echo end\n}\nq is a function\nq () \n{ \n    ((1+1 , 2));\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\n((1+1 , 2))\n( ((1+1 , 2))\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n ((1+1 , 2))\n}\nq",
+    "+ (( 1+1 , 2 ))\n",
+    "+ (( 1+1 , 2 ))\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: (( 1+1 , 2 ))\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\necho a > /dev/null 2>&1",
+    "D 2 [echo a > /dev/null 2>&1]\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n echo a > /dev/null 2>&1\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    echo a > /dev/null 2>&1;\n    echo end\n}\nq is a function\nq () \n{ \n    echo a > /dev/null 2>&1;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\necho a > /dev/null 2>&1\n( echo a > /dev/null 2>&1\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n echo a > /dev/null 2>&1\n}\nq",
+    "+ echo a\n",
+    "+ echo a\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: echo a\n",
+    0
+  ],
+  [
+    "set -x\ncat <<EOF\nhi $x\nEOF\n( cat <<EOF\nhi $x\nEOF\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n cat <<EOF\nhi $x\nEOF\n}\nq",
+    "hi \n+ cat\nhi \nhi \n",
+    "+ cat\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+15:: q\n+11:q: cat\n",
+    0
+  ],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\ncat <<< \"a b\"", "D 2 [cat <<< \"a b\"]\na b\n", "", 0],
+  [
+    "q() {\n cat <<< \"a b\"\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    cat <<< \"a b\";\n    echo end\n}\nq is a function\nq () \n{ \n    cat <<< \"a b\";\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\ncat <<< \"a b\"\n( cat <<< \"a b\"\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n cat <<< \"a b\"\n}\nq",
+    "a b\n+ cat\na b\na b\n",
+    "+ cat\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: cat\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\necho a | cat -",
+    "D 2 [echo a]\nD 2 [cat -]\na\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n echo a | cat -\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    echo a | cat -;\n    echo end\n}\nq is a function\nq () \n{ \n    echo a | cat -;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\necho a | cat -\n( echo a | cat -\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n echo a | cat -\n}\nq",
+    "a\n+ echo a\n+ cat -\na\na\n",
+    "+ echo a\n+ cat -\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: echo a\n+7:q: cat -\n",
+    0
+  ],
+  [
+    "q() {\n echo a & wait\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    echo a & wait;\n    echo end\n}\nq is a function\nq () \n{ \n    echo a & wait;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\nx=1 y=(1 2) z[3]=4",
+    "D 2 [x=1 y=(1 2) z[3]=4]\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n x=1 y=(1 2) z[3]=4\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    x=1 y=(1 2) z[3]=4;\n    echo end\n}\nq is a function\nq () \n{ \n    x=1 y=(1 2) z[3]=4;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\nx=1 y=(1 2) z[3]=4\n( x=1 y=(1 2) z[3]=4\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n x=1 y=(1 2) z[3]=4\n}\nq",
+    "+ x=1\n+ y=(1 2)\n+ z[3]=4\n",
+    "+ x=1\n+ y=(1 2)\n+ z[3]=4\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: x=1\n+7:q: y=(1 2)\n+7:q: z[3]=4\n",
+    0
+  ],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\na=1 b=2 echo c", "D 2 [a=1 b=2 echo c]\nc\n", "", 0],
+  [
+    "q() {\n a=1 b=2 echo c\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    a=1 b=2 echo c;\n    echo end\n}\nq is a function\nq () \n{ \n    a=1 b=2 echo c;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\na=1 b=2 echo c\n( a=1 b=2 echo c\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n a=1 b=2 echo c\n}\nq",
+    "c\n+ a=1\n+ b=2\n+ echo c\nc\nc\n",
+    "+ a=1\n+ b=2\n+ echo c\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: a=1\n+7:q: b=2\n+7:q: echo c\n",
+    0
+  ],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\n! false", "D 2 [false]\n", "", 0],
+  [
+    "q() {\n ! false\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    ! false;\n    echo end\n}\nq is a function\nq () \n{ \n    ! false;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\n! false\n( ! false\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n ! false\n}\nq",
+    "+ false\n",
+    "+ false\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: false\n",
+    0
+  ],
+  [
+    "q() {\n select x in a; do break; done < /dev/null\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    select x in a;\n    do\n        break;\n    done < /dev/null;\n    echo end\n}\nq is a function\nq () \n{ \n    select x in a;\n    do\n        break;\n    done < /dev/null;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\nselect x in a; do break; done < /dev/null\n( select x in a; do break; done < /dev/null\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n select x in a; do break; done < /dev/null\n}\nq",
+    "\n+ select x in a\n1) a\n#? \n\n",
+    "+ select x in a\n1) a\n#? + PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: select x in a\n1) a\n#? ",
+    1
+  ],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\nuntil true; do echo; done", "D 2 [true]\n", "", 0],
+  [
+    "q() {\n until true; do echo; done\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    until true; do\n        echo;\n    done;\n    echo end\n}\nq is a function\nq () \n{ \n    until true; do\n        echo;\n    done;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\nuntil true; do echo; done\n( until true; do echo; done\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n until true; do echo; done\n}\nq",
+    "+ true\n",
+    "+ true\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: true\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\necho $(echo a; echo b) `echo c`",
+    "D 2 [echo $(echo a; echo b) `echo c`]\na b c\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n echo $(echo a; echo b) `echo c`\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    echo $(echo a; echo b) `echo c`;\n    echo end\n}\nq is a function\nq () \n{ \n    echo $(echo a; echo b) `echo c`;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\necho $(echo a; echo b) `echo c`\n( echo $(echo a; echo b) `echo c`\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n echo $(echo a; echo b) `echo c`\n}\nq",
+    "a b c\n++ echo a\n++ echo b\n++ echo c\n+ echo a b c\na b c\na b c\n",
+    "++ echo a\n++ echo b\n++ echo c\n+ echo a b c\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n++7:q: echo a\n++7:q: echo b\n++7:q: echo c\n+7:q: echo a b c\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\nif false; then a; elif true; then b=1; else c; fi",
+    "D 2 [false]\nD 2 [true]\nD 2 [b=1]\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n if false; then a; elif true; then b=1; else c; fi\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    if false; then\n        a;\n    else\n        if true; then\n            b=1;\n        else\n            c;\n        fi;\n    fi;\n    echo end\n}\nq is a function\nq () \n{ \n    if false; then\n        a;\n    else\n        if true; then\n            b=1;\n        else\n            c;\n        fi;\n    fi;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\nif false; then a; elif true; then b=1; else c; fi\n( if false; then a; elif true; then b=1; else c; fi\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n if false; then a; elif true; then b=1; else c; fi\n}\nq",
+    "+ false\n+ true\n+ b=1\n",
+    "+ false\n+ true\n+ b=1\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: false\n+7:q: true\n+7:q: b=1\n",
+    0
+  ],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\nf() { echo in; }", "", "", 0],
+  [
+    "q() {\n f() { echo in; }\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    function f () \n    { \n        echo in\n    };\n    echo end\n}\nq is a function\nq () \n{ \n    function f () \n    { \n        echo in\n    };\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\nf() { echo in; }\n( f() { echo in; }\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n f() { echo in; }\n}\nq",
+    "",
+    "+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n",
+    0
+  ],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\nfunction g { echo in; }", "", "", 0],
+  [
+    "q() {\n function g { echo in; }\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    function g () \n    { \n        echo in\n    };\n    echo end\n}\nq is a function\nq () \n{ \n    function g () \n    { \n        echo in\n    };\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\nfunction g { echo in; }\n( function g { echo in; }\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n function g { echo in; }\n}\nq",
+    "",
+    "+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n",
+    0
+  ],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\n(cd /; pwd) 2>/dev/null", "/\n", "", 0],
+  [
+    "q() {\n (cd /; pwd) 2>/dev/null\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    ( cd /;\n    pwd ) 2> /dev/null;\n    echo end\n}\nq is a function\nq () \n{ \n    ( cd /;\n    pwd ) 2> /dev/null;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\n(cd /; pwd) 2>/dev/null\n( (cd /; pwd) 2>/dev/null\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n (cd /; pwd) 2>/dev/null\n}\nq",
+    "/\n/\n/\n",
+    "+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\necho {a,b} \"x  y\" 'q'",
+    "D 2 [echo {a,b} \"x  y\" 'q']\na b x  y q\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n echo {a,b} \"x  y\" 'q'\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    echo {a,b} \"x  y\" 'q';\n    echo end\n}\nq is a function\nq () \n{ \n    echo {a,b} \"x  y\" 'q';\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\necho {a,b} \"x  y\" 'q'\n( echo {a,b} \"x  y\" 'q'\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n echo {a,b} \"x  y\" 'q'\n}\nq",
+    "a b x  y q\n+ echo a b 'x  y' q\na b x  y q\na b x  y q\n",
+    "+ echo a b 'x  y' q\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: echo a b 'x  y' q\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\nexec 3>&1 4>&- 5</dev/null",
+    "D 2 [exec 3>&1 4>&- 5< /dev/null]\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n exec 3>&1 4>&- 5</dev/null\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    exec 3>&1 4>&- 5< /dev/null;\n    echo end\n}\nq is a function\nq () \n{ \n    exec 3>&1 4>&- 5< /dev/null;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\nexec 3>&1 4>&- 5</dev/null\n( exec 3>&1 4>&- 5</dev/null\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n exec 3>&1 4>&- 5</dev/null\n}\nq",
+    "+ exec\n",
+    "+ exec\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: exec\n",
+    0
+  ],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\necho a >&2", "D 2 [echo a 1>&2]\n", "a\n", 0],
+  [
+    "q() {\n echo a >&2\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    echo a 1>&2;\n    echo end\n}\nq is a function\nq () \n{ \n    echo a 1>&2;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\necho a >&2\n( echo a >&2\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n echo a >&2\n}\nq",
+    "+ echo a\na\n",
+    "+ echo a\na\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: echo a\na\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\necho a &> /dev/null",
+    "D 2 [echo a &> /dev/null]\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n echo a &> /dev/null\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    echo a &> /dev/null;\n    echo end\n}\nq is a function\nq () \n{ \n    echo a &> /dev/null;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\necho a &> /dev/null\n( echo a &> /dev/null\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n echo a &> /dev/null\n}\nq",
+    "+ echo a\n",
+    "+ echo a\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: echo a\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\necho a &>> /dev/null",
+    "D 2 [echo a &>> /dev/null]\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n echo a &>> /dev/null\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    echo a &>> /dev/null;\n    echo end\n}\nq is a function\nq () \n{ \n    echo a &>> /dev/null;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\necho a &>> /dev/null\n( echo a &>> /dev/null\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n echo a &>> /dev/null\n}\nq",
+    "+ echo a\n",
+    "+ echo a\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: echo a\n",
+    0
+  ],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\n{ echo a; } 2>&1 | cat", "D 2 [cat]\na\n", "", 0],
+  [
+    "q() {\n { echo a; } 2>&1 | cat\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    { \n        echo a\n    } 2>&1 | cat;\n    echo end\n}\nq is a function\nq () \n{ \n    { \n        echo a\n    } 2>&1 | cat;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\n{ echo a; } 2>&1 | cat\n( { echo a; } 2>&1 | cat\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n { echo a; } 2>&1 | cat\n}\nq",
+    "+ echo a\na\n+ cat\n+ echo a\na\n+7:q: echo a\na\n",
+    "+ cat\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: cat\n",
+    0
+  ],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\ncat < <(echo x)", "D 2 [cat < <(echo x)]\nx\n", "", 0],
+  [
+    "q() {\n cat < <(echo x)\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    cat < <(echo x);\n    echo end\n}\nq is a function\nq () \n{ \n    cat < <(echo x);\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\ncat < <(echo x)\n( cat < <(echo x)\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n cat < <(echo x)\n}\nq",
+    "x\n+ cat\n++ echo x\nx\nx\n",
+    "+ cat\n++ echo x\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: cat\n++7:q: echo x\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\ncoproc cat; kill $!; wait",
+    "D 2 [kill $!]\nD 2 [wait]\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n coproc cat; kill $!; wait\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    coproc COPROC cat;\n    kill $!;\n    wait;\n    echo end\n}\nq is a function\nq () \n{ \n    coproc COPROC cat;\n    kill $!;\n    wait;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\neval \"echo q; echo r\"",
+    "D 2 [eval \"echo q; echo r\"]\nD 2 [echo q]\nq\nD 2 [echo r]\nr\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n eval \"echo q; echo r\"\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    eval \"echo q; echo r\";\n    echo end\n}\nq is a function\nq () \n{ \n    eval \"echo q; echo r\";\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\neval \"echo q; echo r\"\n( eval \"echo q; echo r\"\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n eval \"echo q; echo r\"\n}\nq",
+    "q\nr\n+ eval 'echo q; echo r'\n++ echo q\nq\n++ echo r\nr\nq\nr\n",
+    "+ eval 'echo q; echo r'\n++ echo q\n++ echo r\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: eval 'echo q; echo r'\n++7:q: echo q\n++7:q: echo r\n",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\ntrue && false || echo z",
+    "D 2 [true]\nD 2 [false]\nD 2 [echo z]\nz\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n true && false || echo z\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    true && false || echo z;\n    echo end\n}\nq is a function\nq () \n{ \n    true && false || echo z;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\ntrue && false || echo z\n( true && false || echo z\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n true && false || echo z\n}\nq",
+    "z\n+ true\n+ false\n+ echo z\nz\nz\n",
+    "+ true\n+ false\n+ echo z\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: true\n+7:q: false\n+7:q: echo z\n",
+    0
+  ],
+  ["trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\nfoo=$((1+2))", "D 2 [foo=$((1+2))]\n", "", 0],
+  [
+    "q() {\n foo=$((1+2))\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    foo=$((1+2));\n    echo end\n}\nq is a function\nq () \n{ \n    foo=$((1+2));\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\nfoo=$((1+2))\n( foo=$((1+2))\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n foo=$((1+2))\n}\nq",
+    "+ foo=3\n",
+    "+ foo=3\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: foo=3\n",
+    0
+  ],
+  [
+    "q() {\n echo a |& cat\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    echo a 2>&1 | cat;\n    echo end\n}\nq is a function\nq () \n{ \n    echo a 2>&1 | cat;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "trap 'echo \"D $LINENO [$BASH_COMMAND]\"' DEBUG\nwhile read -r l; do echo $l; done <<< x",
+    "D 2 [read -r l]\nD 2 [echo $l]\nx\nD 2 [read -r l]\n",
+    "",
+    0
+  ],
+  [
+    "q() {\n while read -r l; do echo $l; done <<< x\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    while read -r l; do\n        echo $l;\n    done <<< x;\n    echo end\n}\nq is a function\nq () \n{ \n    while read -r l; do\n        echo $l;\n    done <<< x;\n    echo end\n}\n",
+    "",
+    0
+  ],
+  [
+    "set -x\nwhile read -r l; do echo $l; done <<< x\n( while read -r l; do echo $l; done <<< x\n) 2>&1\nPS4='+$LINENO:${FUNCNAME[0]}: '\nq() {\n while read -r l; do echo $l; done <<< x\n}\nq",
+    "x\n+ read -r l\n+ echo x\nx\n+ read -r l\nx\n",
+    "+ read -r l\n+ echo x\n+ read -r l\n+ PS4='+$LINENO:${FUNCNAME[0]}: '\n+9:: q\n+7:q: read -r l\n+7:q: echo x\n+7:q: read -r l\n",
+    0
+  ],
+  [
+    "q() {\n { echo a & wait; }\n echo end\n}\ndeclare -f q\ntype q",
+    "q () \n{ \n    { \n        echo a & wait\n    };\n    echo end\n}\nq is a function\nq () \n{ \n    { \n        echo a & wait\n    };\n    echo end\n}\n",
+    "",
+    0
+  ]
+]

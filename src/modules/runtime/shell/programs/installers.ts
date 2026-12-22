@@ -93,12 +93,20 @@ const miniconda: Program = async (p) => {
   if (!p.args.includes('-b')) await p.exec(['conda', 'init']);
 };
 
-/** Well-known installer scripts people pipe into a shell. Their downloads are binaries, so the script itself is not run. */
+/**
+ * Well-known installer scripts people pipe into a shell. Their downloads are binaries, so the script itself is not run.
+ * Only the installers themselves: a script of the player that calls one of them has to run.
+ */
 export function recognise(text: string): Program | null {
-  if (/APP_NAME="uv"/.test(text) || /astral\.sh\/uv|uv-installer/.test(text.slice(0, 3000)))
-    return uv(/APP_VERSION="([\d.]+)"/.exec(text)?.[1] ?? '0.9.18');
-  if (/install(s|ing)? ollama/i.test(text.slice(0, 6000)) && /ollama\.com/.test(text)) return ollama;
-  if (/deb\.nodesource\.com/.test(text)) return nodesource(/node_(\d+)\.x/.exec(text)?.[1] ?? '22');
-  if (/^#\s*NAME:\s+Mini(conda|forge)3/m.test(text.slice(0, 3000))) return miniconda;
+  const head = text.slice(0, 3000);
+  if (/^APP_NAME="uv"$/m.test(head)) return uv(/^APP_VERSION="([\d.]+)"/m.exec(head)?.[1] ?? '0.9.18');
+  if (/^#!.*\n# This script installs Ollama /.test(head)) return ollama;
+  if (
+    text.length < 20_000 &&
+    /^NODE_VERSION="\d+\.x"$/m.test(text) &&
+    /^URIs: https:\/\/deb\.nodesource\.com\/|^\s*echo "deb .*deb\.nodesource\.com/m.test(text)
+  )
+    return nodesource(/^NODE_VERSION="(\d+)\.x"/m.exec(text)?.[1] ?? '22');
+  if (/^#\s*NAME:\s+Mini(conda|forge)3/m.test(head)) return miniconda;
   return null;
 }

@@ -4,6 +4,7 @@ import { reason } from '../host/errors';
 import { Fatal, options } from '../host/proc';
 import { concat } from '../host/streams';
 import { globToRegex } from '../lang/glob';
+import { packedWith, unpackWith } from './packers';
 import { modeString, stamp } from './util';
 import type { Stat } from '../host/fs';
 import type { Proc, Program } from '../host/proc';
@@ -15,7 +16,7 @@ interface TarEntry {
   name: string;
   mode: number;
   mtime: number;
-  type: 'file' | 'dir' | 'link';
+  type: 'file' | 'dir' | 'link' | 'hard';
   link?: string;
   data: Uint8Array;
 }
@@ -60,7 +61,12 @@ export function packTar(entries: TarEntry[]): Uint8Array {
       pad(concat([bytes, new Uint8Array(1)]));
     }
     out.push(
-      header(name, entry, entry.type === 'dir' ? '5' : entry.type === 'link' ? '2' : '0', entry.data.length)
+      header(
+        name,
+        entry,
+        entry.type === 'dir' ? '5' : entry.type === 'link' ? '2' : entry.type === 'hard' ? '1' : '0',
+        entry.data.length
+      )
     );
     if (entry.data.length) pad(entry.data);
   }
@@ -96,7 +102,7 @@ export function unpackTar(bytes: Uint8Array): TarEntry[] {
       name: long ?? (prefix ? `${prefix}/` : '') + text(0, 100),
       mode: octal(100, 8) & 0o7777,
       mtime: octal(136, 12) * 1000,
-      type: type === '5' ? 'dir' : type === '2' ? 'link' : 'file',
+      type: type === '5' ? 'dir' : type === '2' ? 'link' : type === '1' ? 'hard' : 'file',
       link: text(157, 100) || undefined,
       data
     });
@@ -105,6 +111,27 @@ export function unpackTar(bytes: Uint8Array): TarEntry[] {
   return entries;
 }
 
+/** The program that packs or unpacks for tar: from the letters, from -I, or from the name with -a. */
+function filterOf(opts: Record<string, string | boolean | undefined>, file: string | null): string | null {
+  if (typeof opts.I === 'string') return opts.I.trim().split(/\s+/)[0];
+  if (opts.z) return 'gzip';
+  if (opts.j) return 'bzip2';
+  if (opts.J) return 'xz';
+  if (opts.zstd) return 'zstd';
+  if (!opts.a || !file) return null;
+  if (/\.(tgz|gz|taz)$/.test(file)) return 'gzip';
+  if (/\.(tbz2?|bz2)$/.test(file)) return 'bzip2';
+  if (/\.(txz|xz)$/.test(file)) return 'xz';
+  return /\.(tzst|zst)$/.test(file) ? 'zstd' : null;
+}
+const noFilter = (program: string): Fatal =>
+  new Fatal(
+    `tar (child): ${program}: Cannot exec: No such file or directory\ntar (child): Error is not recoverable: exiting now\ntar: Child returned status 2\ntar: Error is not recoverable: exiting now`,
+    2,
+    false
+  );
+const GZIPS = /^(\/usr)?(\/bin\/)?(gzip|pigz|gunzip|unpigz)$/;
+
 const isGzip = (bytes: Uint8Array): boolean => bytes[0] === 0x1f && bytes[1] === 0x8b;
 
 export const tar: Program = async (p) => {
@@ -112,15 +139,15 @@ export const tar: Program = async (p) => {
   const args = [...p.args];
   if (args[0] && !args[0].startsWith('-')) {
     const [letters] = args.splice(0, 1);
-    const values = args.splice(0, [...letters].filter((c) => /[fC]/.test(c)).length);
+    const values = args.splice(0, [...letters].filter((c) => /[fCIXT]/.test(c)).length);
     const spread = [...letters].flatMap((c) =>
-      /[fC]/.test(c) ? [`-${c}`, values.shift() ?? ''] : [`-${c}`]
+      /[fCIXT]/.test(c) ? [`-${c}`, values.shift() ?? ''] : [`-${c}`]
     );
     args.unshift(...spread);
   }
   const { opts, all, rest } = options(
     p,
-    'cxtzjJvf:C:pkrmhPO',
+    'cxtzjJvf:C:pkrmhPOaI:X:T:SU',
     {
       create: 'c',
       extract: 'x',
@@ -138,6 +165,31 @@ export const tar: Program = async (p) => {
       'auto-compress': 'a',
       wildcards: 'w',
       'no-same-owner': 'n',
+      'same-owner': 'n',
+      'no-same-permissions': 'n',
+      'preserve-permissions': 'p',
+      'same-permissions': 'p',
+      'numeric-owner': 'n',
+      'owner:': 'x-owner',
+      'group:': 'x-group',
+      'mtime:': 'x-mtime',
+      'sort:': 'x-sort',
+      'files-from:': 'T',
+      'exclude-from:': 'X',
+      'use-compress-program:': 'I',
+      bzip2: 'j',
+      xz: 'J',
+      gunzip: 'z',
+      dereference: 'h',
+      'checkpoint?': 'x-checkpoint',
+      'checkpoint-action:': 'x-action',
+      'skip-old-files': 'k',
+      'no-overwrite-dir': 'n',
+      'warning:': 'x-warning',
+      'one-file-system': 'n',
+      'ignore-failed-read': 'n',
+      sparse: 'n',
+      'transform:': 'x-transform',
       overwrite: 'o'
     },
     { args, status: 2 }
@@ -157,7 +209,15 @@ export const tar: Program = async (p) => {
       false
     );
   const file = typeof opts.f === 'string' && opts.f !== '-' ? opts.f : null;
-  const exclude = (all.exclude ?? []).map((g) => globToRegex(g.replace(/^\.\//, '').replace(/\/$/, '')));
+  const linesOf = async (names: string[] = []): Promise<string[]> =>
+    (await Promise.all(names.map((n) => (n === '-' ? p.stdin.text() : p.textOf(n)))))
+      .join('\n')
+      .split('\n')
+      .filter(Boolean);
+  rest.push(...(await linesOf(all.T)));
+  const exclude = [...(all.exclude ?? []), ...(await linesOf(all.X))].map((g) =>
+    globToRegex(g.replace(/^\.\//, '').replace(/\/$/, ''))
+  );
   const skipped = (name: string): boolean =>
     exclude.some((g) => g.test(name.replace(/^\.\//, '')) || name.split('/').some((part) => g.test(part)));
 
@@ -200,7 +260,9 @@ export const tar: Program = async (p) => {
       }
     }
     let bytes = packTar(entries);
-    if (opts.z || (file && /\.t?gz$/.test(file) && (opts.z || opts.a))) bytes = gzipSync(bytes);
+    const filter = filterOf(opts, file);
+    if (filter && !GZIPS.test(filter)) throw noFilter(filter);
+    if (filter) bytes = gzipSync(bytes);
     if (file)
       await p.fs
         .write(p.path(file), bytes)
@@ -231,8 +293,29 @@ export const tar: Program = async (p) => {
           )
         )
     : await p.race(p.stdin.bytes());
-  if (isGzip(bytes)) bytes = gunzipSync(bytes);
-  else if (opts.z)
+  const packed = packedWith(bytes);
+  if (packed && packed !== 'gzip') {
+    try {
+      bytes = await p.race(unpackWith(packed, bytes));
+    } catch {
+      p.job.check();
+      throw new Fatal(
+        `${packed}: (stdin): Compressed data is corrupt\ntar: Child returned status 1\ntar: Error is not recoverable: exiting now`,
+        2,
+        false
+      );
+    }
+  } else if (packed) {
+    try {
+      bytes = gunzipSync(bytes);
+    } catch {
+      throw new Fatal(
+        '\ngzip: stdin: unexpected end of file\ntar: Unexpected EOF in archive\ntar: Error is not recoverable: exiting now',
+        2,
+        false
+      );
+    }
+  } else if (opts.z || (typeof opts.I === 'string' && GZIPS.test(opts.I.split(' ')[0])))
     throw new Fatal(
       '\ngzip: stdin: not in gzip format\ntar: Child returned status 1\ntar: Error is not recoverable: exiting now',
       2,
@@ -255,7 +338,7 @@ export const tar: Program = async (p) => {
     if (mode === 't') {
       p.line(
         opts.v
-          ? `${modeString(entry.mode, entry.type)} root/root ${String(entry.data.length).padStart(9)} ${stamp(p.host, '%Y-%m-%d %H:%M', entry.mtime)} ${entry.name}${entry.type === 'link' ? ` -> ${entry.link}` : ''}`
+          ? `${modeString(entry.mode, entry.type === 'hard' ? 'file' : entry.type)} root/root ${String(entry.data.length).padStart(9)} ${stamp(p.host, '%Y-%m-%d %H:%M', entry.mtime)} ${entry.name}${entry.type === 'link' ? ` -> ${entry.link}` : ''}`
           : entry.name
       );
       continue;
@@ -273,9 +356,21 @@ export const tar: Program = async (p) => {
       await p.fs.mkdir(dirname(path), { parents: true });
       if (entry.type === 'link') {
         if (!(await p.fs.stat(path, { follow: false }))) await p.fs.symlink(entry.link ?? '', path);
+      } else if (entry.type === 'hard') {
+        const from = (entry.link ?? '').split('/').slice(strip).join('/').replace(/^\/+/, '');
+        const data = await p.fs.read(`${base}/${from}`).catch(() => {
+          throw new Fatal(
+            `tar: ${name}: Cannot hard link to ‘${from}’: No such file or directory\ntar: Exiting with failure status due to previous errors`,
+            2,
+            false
+          );
+        });
+        await p.fs.write(path, data);
+        await p.fs.chmod(path, entry.mode);
       } else {
+        if (opts.k && (await p.fs.exists(path))) continue;
         await p.fs.write(path, entry.data);
-        if (entry.mode & 0o111) await p.fs.chmod(path, entry.mode);
+        if (entry.mode !== 0o644) await p.fs.chmod(path, p.uid && !opts.p ? entry.mode & ~0o022 : entry.mode);
         await p.fs.utimes(path, entry.mtime);
       }
     }
@@ -284,7 +379,14 @@ export const tar: Program = async (p) => {
 };
 
 export const gzip: Program = async (p) => {
-  const { opts, rest } = options(p, 'dkcfvrnl123456789', {
+  const parallel = /pigz/.test(p.name);
+  const { opts, rest } = options(p, parallel ? 'dkcfvrnlqt0123456789p:b:i' : 'dkcfvrnlqt123456789', {
+    test: 't',
+    quiet: 'q',
+    'processes:': 'p',
+    'no-name': 'n',
+    list: 'l',
+    recursive: 'r',
     decompress: 'd',
     uncompress: 'd',
     keep: 'k',
@@ -296,14 +398,19 @@ export const gzip: Program = async (p) => {
     fast: '1'
   });
   const cat = p.name === 'zcat' || !!opts.c;
-  const inflate = p.name !== 'gzip' || !!opts.d;
+  const inflate = !/^(gzip|pigz)$/.test(p.name) || !!opts.d || !!opts.t || !!opts.l;
   const level = Number(Object.keys(opts).find((k) => /^\d$/.test(k)) ?? 6) as 6;
   const unpack = (data: Uint8Array, name: string): Uint8Array => {
     if (!isGzip(data)) throw new Fatal(`\ngzip: ${name}: not in gzip format`, 1, false);
-    return gunzipSync(data);
+    try {
+      return gunzipSync(data);
+    } catch {
+      throw new Fatal(`\ngzip: ${name}: unexpected end of file`, 1, false);
+    }
   };
-  if (!rest.length) {
+  if (!rest.length || (rest.length === 1 && rest[0] === '-')) {
     const data = await p.race(p.stdin.bytes());
+    if (opts.t) return void unpack(data, 'stdin');
     p.out(inflate ? unpack(data, 'stdin') : gzipSync(data, { level }));
     return;
   }
@@ -316,12 +423,19 @@ export const gzip: Program = async (p) => {
       continue;
     }
     const data = await p.fs.read(path);
-    if (inflate && !/\.(t?gz|z)$/i.test(name) && !cat) {
+    if (inflate && !/\.(t?gz|z)$/i.test(name) && !cat && !opts.t) {
       p.err(`gzip: ${name}: unknown suffix -- ignored\n`);
       p.failed = true;
       continue;
     }
     const out = inflate ? unpack(data, name) : gzipSync(data, { level });
+    if (opts.t) continue;
+    if (opts.l) {
+      p.line(
+        `         compressed        uncompressed  ratio uncompressed_name\n${String(data.length).padStart(19)} ${String(out.length).padStart(19)} ${((1 - (data.length - 18) / Math.max(1, out.length)) * 100).toFixed(1).padStart(5)}% ${name.replace(/\.gz$/, '')}`
+      );
+      continue;
+    }
     if (cat) {
       p.out(out);
       continue;

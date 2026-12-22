@@ -103,6 +103,8 @@ export interface SavedPane {
 export interface SavedMux {
   name: string;
   kind: 'tmux' | 'screen';
+  /** Whose it is, when not the login user's. */
+  user?: string;
   createdAt: Ms;
   windows: { name: string; panes: SavedPane[] }[];
   active: number;

@@ -3,7 +3,13 @@ import type { Host } from './host';
 /** Files sysctl --system reads, in its order: the last one to name a key wins. */
 export async function sysctlFiles(host: Host): Promise<string[]> {
   const found = new Map<string, string>();
-  for (const dir of ['/etc/sysctl.d', '/run/sysctl.d', '/usr/local/lib/sysctl.d', '/usr/lib/sysctl.d', '/lib/sysctl.d'])
+  for (const dir of [
+    '/etc/sysctl.d',
+    '/run/sysctl.d',
+    '/usr/local/lib/sysctl.d',
+    '/usr/lib/sysctl.d',
+    '/lib/sysctl.d'
+  ])
     if (await host.fs.isDir(dir))
       for (const { name, type } of await host.fs.list(dir))
         if (name.endsWith('.conf') && type !== 'dir' && !found.has(name)) found.set(name, `${dir}/${name}`);
@@ -36,7 +42,9 @@ export async function loadSettings(host: Host): Promise<void> {
   const modules: string[] = [];
   const names = [
     '/etc/modules',
-    ...((await fs.isDir('/etc/modules-load.d')) ? (await fs.list('/etc/modules-load.d')).map((f) => f.path) : [])
+    ...((await fs.isDir('/etc/modules-load.d'))
+      ? (await fs.list('/etc/modules-load.d')).map((f) => f.path)
+      : [])
   ];
   for (const path of names)
     for (const line of (await fs.readText(path).catch(() => '')).split('\n'))

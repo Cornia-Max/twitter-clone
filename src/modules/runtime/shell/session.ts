@@ -93,6 +93,7 @@ class Session implements TerminalSession {
   get foreground(): string {
     const words =
       this.tty.foreground?.command
+        .slice(0, 300)
         .trim()
         .split(/\s+/)
         .filter((w) => !/^\w+=/.test(w)) ?? [];

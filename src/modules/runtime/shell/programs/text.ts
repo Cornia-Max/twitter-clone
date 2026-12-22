@@ -498,6 +498,35 @@ export const expand: Program = async (p) => {
     }
 };
 
+export const unexpand: Program = async (p) => {
+  const { opts, rest } = options(p, 'at:', { all: 'a', 'first-only': 'first', 'tabs:': 't' });
+  const size = Number(opts.t ?? 8);
+  const all = (opts.a || opts.t) && !opts.first;
+  for await (const { reader } of p.inputs(rest))
+    for await (const line of reader.lines()) {
+      let out = '';
+      let column = 0;
+      let blanks = 0;
+      let leading = true;
+      for (const c of `${line}\n`) {
+        if ((c === ' ' || c === '\t') && (leading || all)) {
+          blanks++;
+          column += c === '\t' ? size - (column % size) : 1;
+          if (column % size === 0) {
+            out += blanks > 1 || c === '\t' ? '\t' : ' ';
+            blanks = 0;
+          }
+          continue;
+        }
+        out += ' '.repeat(blanks) + (c === '\n' ? '' : c);
+        blanks = 0;
+        leading = false;
+        column++;
+      }
+      p.line(out);
+    }
+};
+
 export const column: Program = async (p) => {
   const { opts, rest } = options(p, 'ts:o:c:x', { table: 't', 'separator:': 's', 'output-separator:': 'o' });
   const lines: string[] = [];

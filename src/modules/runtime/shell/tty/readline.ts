@@ -1,4 +1,4 @@
-import { decodeKeys } from './keys';
+import { decodeKeys, plainRun } from './keys';
 import { charWidth, textWidth } from './width';
 import type { Key } from './keys';
 import type { Job } from '../host/job';
@@ -50,25 +50,55 @@ export async function readline(
   const raw = tty.raw(job ?? null);
   tty.write(`\x1b[?2004h${head}`);
 
-  const place = (text: string[], from: number): { row: number; col: number } => {
+  /** Where the cursor ends up behind this text; `starts` collects where each row begins. */
+  const place = (
+    text: string[],
+    from: number,
+    until = text.length,
+    starts?: number[]
+  ): { row: number; col: number } => {
     let r = 0;
     let c = from;
-    for (const ch of text) {
-      const w = ch === '\n' ? 0 : charWidth(ch);
+    for (let i = 0; i < until; i++) {
+      const ch = text[i];
+      const w = ch === '\n' ? 0 : ch === '\t' ? Math.min(8 - (c % 8), tty.cols - c) : charWidth(ch);
       if (ch === '\n') {
         r++;
         c = 0;
+        starts?.push(i + 1);
       } else if (c + w > tty.cols) {
         r++;
         c = w;
+        starts?.push(i);
       } else c += w;
     }
     if (c >= tty.cols) {
       r++;
       c = 0;
+      starts?.push(until);
     }
     return { row: r, col: c };
   };
+  /** Tabs as the blanks they stand for: a line that wraps would swallow them. */
+  const shownText = (text: string[], from: number): string => {
+    if (!text.includes('\t')) return text.join('');
+    let c = from;
+    let out = '';
+    for (const ch of text) {
+      if (ch === '\t') {
+        const w = Math.min(8 - (c % 8), Math.max(0, tty.cols - c));
+        out += ' '.repeat(w);
+        c += w;
+        continue;
+      }
+      out += ch;
+      const w = ch === '\n' ? -c : charWidth(ch);
+      c = c + w > tty.cols ? w : c + w;
+    }
+    return out;
+  };
+  /** The text went out once in full; when it is longer than the screen, only what is visible is drawn again. */
+  let tall = false;
 
   const paint = (): void => {
     let label = tail;
@@ -81,20 +111,39 @@ export async function readline(
     }
     const start = textWidth(label) % tty.cols;
     const labelRows = Math.floor(textWidth(label) / tty.cols);
-    const end = place(text, start);
-    const here = place(text.slice(0, at), start);
-    const out = [row ? `\x1b[${row}A` : '', '\r\x1b[J', label, text.join('')];
+    const starts: number[] = [0];
+    const end = place(text, start, text.length, starts);
+    const here = at === text.length ? end : place(text, start, at);
+    const total = labelRows + end.row + 1;
+    if (tall && total > tty.rows) {
+      // The rows around the cursor, as many as fit.
+      const first = Math.max(0, Math.min(here.row - (tty.rows >> 1), end.row - tty.rows + 1));
+      const last = Math.min(end.row, first + tty.rows - 1);
+      const lead = first ? '' : label;
+      const visible = text.slice(starts[first], starts[last + 1] ?? text.length);
+      while (visible.at(-1) === '\n') visible.pop();
+      tty.write(
+        `\x1b[H\x1b[J${lead}${shownText(visible, first ? 0 : start)}\x1b[${here.row - first + 1 + (first ? 0 : labelRows)};${here.col + 1}H`
+      );
+      row = Math.min(tty.rows - 1, here.row - first);
+      bottom = last - here.row;
+      return;
+    }
+    tall = total > tty.rows;
+    const out = [row ? `\x1b[${row}A` : '', '\r\x1b[J', label, shownText(text, start)];
     if (end.col === 0 && end.row > 0 && text.at(-1) !== '\n') out.push('\r\n');
     const up = end.row - here.row;
     if (up) out.push(`\x1b[${up}A`);
     out.push('\r', here.col ? `\x1b[${here.col}C` : '');
     row = labelRows + here.row;
+    bottom = up;
     tty.write(out.join(''));
   };
+  /** Rows of text below the cursor. */
+  let bottom = 0;
   const toEnd = (): void => {
-    const start = textWidth(tail) % tty.cols;
-    const down = Math.floor(textWidth(tail) / tty.cols) + place(chars, start).row - row;
-    if (down > 0) tty.write(`\x1b[${down}B`);
+    if (bottom > 0) tty.write(`\x1b[${bottom}B`);
+    bottom = 0;
   };
   const set = (text: string): void => {
     chars = [...text];
@@ -102,7 +151,9 @@ export async function readline(
   };
   const insert = (text: string): void => {
     const added = [...text];
-    chars.splice(cursor, 0, ...added);
+    // A pasted script can be longer than a call takes arguments.
+    if (added.length < 1000) chars.splice(cursor, 0, ...added);
+    else chars = chars.slice(0, cursor).concat(added, chars.slice(cursor));
     cursor += added.length;
   };
   const wordLeft = (blank = false): number => {
@@ -287,7 +338,7 @@ export async function readline(
       case 'char':
         return insert(key.ch);
       case 'paste':
-        return insert(key.ch.replace(/\t/g, '    ').replace(/\n+$/, ''));
+        return insert(key.ch.replace(/\n+$/, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ''));
       case 'backspace':
         if (key.alt) return kill(wordLeft(), cursor);
         if (cursor > 0) chars.splice(--cursor, 1);
@@ -322,16 +373,27 @@ export async function readline(
   try {
     paint();
     for (;;) {
-      const data = await raw.read();
+      let data = await raw.read();
       if (data === null) return null;
-      const keys = decodeKeys(data);
-      for (const [i, key] of keys.entries()) {
+      // A paste that arrives in pieces belongs together.
+      while (data.lastIndexOf('\x1b[200~') > data.lastIndexOf('\x1b[201~')) {
+        const more = await raw.read(2000);
+        if (!more) break;
+        data += more;
+      }
+      for (let at = 0; at < data.length;) {
+        const run = search ? '' : plainRun(data, at);
+        if (run.length > 1) {
+          tabs = 0;
+          insert(run);
+          at += run.length;
+          continue;
+        }
+        const [key] = decodeKeys(data.slice(at), 1);
+        at += key.raw.length;
         const outcome = await press(key);
         if (outcome === undefined) continue;
-        const rest = keys
-          .slice(i + 1)
-          .map((k) => k.raw)
-          .join('');
+        const rest = data.slice(at);
         if (typeof outcome === 'string') {
           paint();
           toEnd();

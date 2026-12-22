@@ -1,4 +1,5 @@
 import { Killed, SIGNALS } from './errors';
+import type { ProcessEntry } from './host';
 
 /** A process group: what Ctrl-C, Ctrl-Z, `kill` and `fg` act on. */
 export class Job {
@@ -21,6 +22,16 @@ export class Job {
   private pendingOutput: (() => void)[] = [];
   /** Rejects when killed, for racing. */
   readonly killed: Promise<never>;
+  /** What waits for something and has to hear when it is killed. */
+  private readonly racers = new Set<(reason: unknown) => void>();
+  /** Programs that run for this one: it cannot end or stop without them. */
+  private readonly nested = new Set<Job>();
+  /** Background jobs of a script. They are in its process group, but Ctrl-C does not reach them. */
+  readonly followers = new Set<Job>();
+  /** Signal that a nested program deals with itself, so this job waits to see how it ends. */
+  passedOn = 0;
+  /** nohup, env and the like: the program they start takes over this process. */
+  successor?: ProcessEntry;
 
   constructor(
     public command: string,
@@ -28,10 +39,15 @@ export class Job {
   ) {
     this.finished = new Promise((resolve) => (this.finish = resolve));
     this.killed = new Promise((_, reject) =>
-      this.controller.signal.addEventListener('abort', () => reject(this.controller.signal.reason as Error))
+      this.controller.signal.addEventListener('abort', () => {
+        const reason = this.controller.signal.reason as Error;
+        reject(reason);
+        for (const racer of [...this.racers]) racer(reason);
+        for (const job of [...this.nested]) job.kill(this.killedBy ?? SIGNALS.TERM);
+      })
     );
     this.killed.catch(() => undefined);
-    parent?.controller.signal.addEventListener('abort', () => this.kill(parent.killedBy ?? SIGNALS.TERM));
+    parent?.nested.add(this);
   }
 
   get signal(): AbortSignal {
@@ -49,7 +65,25 @@ export class Job {
   }
 
   race<T>(promise: Promise<T>): Promise<T> {
-    return Promise.race([promise, this.killed]);
+    // Not Promise.race with one promise for all: a script that waits a million times would never forget any of them.
+    const { signal } = this.controller;
+    if (signal.aborted) {
+      promise.catch(() => undefined);
+      return Promise.reject(signal.reason as Error);
+    }
+    return new Promise((resolve, reject) => {
+      this.racers.add(reject);
+      promise.then(
+        (value) => {
+          this.racers.delete(reject);
+          resolve(value);
+        },
+        (error: unknown) => {
+          this.racers.delete(reject);
+          reject(error as Error);
+        }
+      );
+    });
   }
 
   async sleep(ms: number): Promise<void> {
@@ -73,14 +107,26 @@ export class Job {
       );
   }
 
+  /** Whether it, or a program it waits for, catches this signal. */
+  private catches(signal: number): boolean {
+    return !!this.handlers.get(signal)?.length || [...this.nested].some((job) => job.catches(signal));
+  }
+
   kill(signal: number): void {
     if (this.state === 'done' || signal === 0) return;
+    if (signal === SIGNALS.HUP) for (const job of [...this.followers]) job.kill(signal);
     if (signal === SIGNALS.STOP || signal === SIGNALS.TSTP) return this.stop();
     if (signal === SIGNALS.CONT) return this.resume();
     if (signal === SIGNALS.CHLD || signal === SIGNALS.WINCH) return;
     if (signal === SIGNALS.HUP && this.ignoresHangup) return;
     const handler = signal === SIGNALS.KILL ? undefined : this.handlers.get(signal)?.at(-1);
     if (handler) return handler();
+    if (signal !== SIGNALS.KILL && [...this.nested].some((job) => job.catches(signal))) {
+      // The terminal sends it to the whole group. Who does not catch it waits for the one that does.
+      this.passedOn = signal;
+      for (const job of [...this.nested]) job.kill(signal);
+      return;
+    }
     this.killedBy = signal;
     this.controller.abort(new Killed(signal));
     this.resume();
@@ -88,6 +134,7 @@ export class Job {
 
   stop(): void {
     if (this.state !== 'running') return;
+    for (const job of this.nested) job.stop();
     this.state = 'stopped';
     let open!: () => void;
     this.gate = { promise: new Promise((resolve) => (open = resolve)), open };
@@ -95,6 +142,7 @@ export class Job {
   }
   resume(): void {
     if (this.state !== 'stopped') return;
+    for (const job of this.nested) job.resume();
     this.state = 'running';
     this.gate?.open();
     this.gate = undefined;
@@ -111,6 +159,7 @@ export class Job {
     if (this.state === 'done') return;
     this.exitCode = code;
     this.state = 'done';
+    this.parent?.nested.delete(this);
     this.gate?.open();
     this.finish(code);
     this.changed();

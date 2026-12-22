@@ -2,10 +2,10 @@ import { clock } from '@/kernel/clock';
 import { basename, dirname, normalizePath, vfs } from '@/kernel/vfs';
 import { attrsOf, dropAttrs, setAttr } from './state';
 import { FsError } from './errors';
-import { concat, toBytes, toText } from './streams';
+import { concat, Reader, toBytes, toText } from './streams';
 import type { Ms } from '@/contracts/common';
 import type { FileAttr } from './state';
-import type { Chunk } from './streams';
+import type { Chunk, Writer } from './streams';
 
 export { basename, dirname, normalizePath };
 
@@ -64,11 +64,15 @@ export class Fs {
     this.fixed = mounts;
     this.setMounts([]);
   }
+  /** Pipes that have a name for a while: /dev/fd/63 of <(...) */
+  readonly streams = new Map<string, Reader | Writer>();
   private readonly fixed: Mount[];
   mounts: Mount[] = [];
   /** Volumes mounted while the machine runs, on top of its own. The last one at a place hides the earlier ones. */
   setMounts(extra: Mount[]): void {
-    const all = [...this.fixed, ...extra].filter((m, i, list) => !list.slice(i + 1).some((o) => o.at === m.at));
+    const all = [...this.fixed, ...extra].filter(
+      (m, i, list) => !list.slice(i + 1).some((o) => o.at === m.at)
+    );
     this.mounts = all.sort((a, b) => b.at.length - a.at.length);
   }
 
@@ -118,6 +122,18 @@ export class Fs {
   }
 
   async stat(path: string, options: { follow?: boolean } = {}): Promise<Stat | null> {
+    if (this.streams.has(path))
+      return {
+        path,
+        name: basename(path),
+        type: 'char',
+        size: 0,
+        stored: 0,
+        mtime: clock.now(),
+        mode: 0o600,
+        owner: 'root',
+        group: 'root'
+      };
     const real = this.real(path, options.follow ?? true);
     const { volume, path: inner } = this.locate(real);
     const attr = attrsOf(volume)[inner];
@@ -195,6 +211,8 @@ export class Fs {
   }
 
   async read(path: string): Promise<Uint8Array> {
+    const stream = this.streams.get(path);
+    if (stream instanceof Reader) return stream.bytes();
     const real = this.real(path);
     const stat = await this.stat(real);
     if (!stat) throw new FsError('ENOENT', path);
@@ -235,7 +253,17 @@ export class Fs {
     return true;
   }
 
+  /** Hands data to a pipe that has a name. */
+  private async pour(path: string, data: Chunk): Promise<boolean> {
+    const stream = this.streams.get(path);
+    if (!stream || !('write' in stream)) return false;
+    stream.write(data);
+    await stream.drain();
+    return true;
+  }
+
   async write(path: string, data: Chunk): Promise<void> {
+    if (this.streams.size && (await this.pour(path, data))) return;
     if (this.isSink(path) || this.setting(path, data)) return;
     const { volume, path: inner } = await this.target(path);
     const attr = attrsOf(volume)[inner];
@@ -250,6 +278,7 @@ export class Fs {
   }
 
   async append(path: string, data: Chunk): Promise<void> {
+    if (this.streams.size && (await this.pour(path, data))) return;
     if (this.isSink(path) || this.setting(path, data)) return;
     const { volume, path: inner } = await this.target(path);
     if (!(await vfs.exists(volume, inner))) return vfs.write(volume, inner, data);

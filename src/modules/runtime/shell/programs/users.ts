@@ -13,7 +13,8 @@ const SHADOW = '/etc/shadow';
 
 const pick = (p: Proc, name: string | undefined): User => {
   const found = name === undefined ? p.host.accounts.user(p.user) : p.host.accounts.find(name);
-  if (!found) throw new Fatal(name === undefined ? `cannot find name for user ID ${p.uid}` : `‘${name}’: no such user`);
+  if (!found)
+    throw new Fatal(name === undefined ? `cannot find name for user ID ${p.uid}` : `‘${name}’: no such user`);
   return found;
 };
 
@@ -33,7 +34,8 @@ export const id: Program = (p) => {
   if (opts.g) return p.line(opts.n ? list[0].name : String(list[0].gid));
   if (opts.G) return p.line(list.map((g) => (opts.n ? g.name : g.gid)).join(' '));
   if (opts.n) throw new Fatal('cannot print only names or real IDs in default format');
-  const extra = host.kind === 'phone' ? ',3003(inet),9997(everybody),20287(u0_a287_cache),50287(all_a287)' : '';
+  const extra =
+    host.kind === 'phone' ? ',3003(inet),9997(everybody),20287(u0_a287_cache),50287(all_a287)' : '';
   p.line(
     `uid=${user.uid}(${user.name}) gid=${list[0].gid}(${list[0].name}) groups=${list.map((g) => `${g.gid}(${g.name})`).join(',')}${extra}`
   );
@@ -51,13 +53,18 @@ export const groups: Program = (p) => {
 export const getent: Program = async (p) => {
   const [base, ...keys] = p.args.filter((a) => !a.startsWith('-'));
   const { accounts, fs } = p.host;
-  if (!base) throw new Fatal("wrong number of arguments\nTry `getent --help' or `getent --usage' for more information.", 1);
+  if (!base)
+    throw new Fatal(
+      "wrong number of arguments\nTry `getent --help' or `getent --usage' for more information.",
+      1
+    );
   const file = (path: string): Promise<string> => fs.readText(path).catch(() => '');
   if (base === 'hosts' || /^ahosts/.test(base)) {
     const { lookupDns } = await import('../host/network');
     const text = await file('/etc/hosts');
     if (!keys.length) {
-      for (const line of text.split('\n')) if (/^\d/.test(line)) p.line(line.replace(/^(\S+)\s+/, (_, ip: string) => ip.padEnd(16)));
+      for (const line of text.split('\n'))
+        if (/^\d/.test(line)) p.line(line.replace(/^(\S+)\s+/, (_, ip: string) => ip.padEnd(16)));
       return 0;
     }
     let status = 0;
@@ -72,7 +79,9 @@ export const getent: Program = async (p) => {
       const ips = (found?.answers ?? []).filter((a) => a.type === 'A').map((a) => a.data);
       if (!ips.length) status = 2;
       else if (base === 'hosts') p.line(`${ips[0].padEnd(16)}${key}`);
-      else for (const ip of ips) p.line(`${ip.padEnd(16)}STREAM ${key}\n${ip.padEnd(16)}DGRAM  \n${ip.padEnd(16)}RAW    `);
+      else
+        for (const ip of ips)
+          p.line(`${ip.padEnd(16)}STREAM ${key}\n${ip.padEnd(16)}DGRAM  \n${ip.padEnd(16)}RAW    `);
     }
     return status;
   }
@@ -115,7 +124,8 @@ export const loginctl: Program = async (p) => {
   const user = p.host.accounts.user(name);
   if (/linger$/.test(verb)) {
     if (!user) throw new Fatal(`Failed to look up user ${name}: No such process`, 1, false);
-    if (p.uid && name !== p.user) throw new Fatal('Could not enable linger: Interactive authentication required.', 1, false);
+    if (p.uid && name !== p.user)
+      throw new Fatal('Could not enable linger: Interactive authentication required.', 1, false);
     const path = `/var/lib/systemd/linger/${user.name}`;
     if (verb === 'enable-linger') await p.fs.save(path, '');
     else if (verb === 'disable-linger') await p.fs.rm(path).catch(() => undefined);
@@ -123,10 +133,17 @@ export const loginctl: Program = async (p) => {
   }
   const linger = !!user && (await p.fs.exists(`/var/lib/systemd/linger/${user.name}`));
   if (verb === 'show-user')
-    return p.line(`UID=${user?.uid}\nGID=${user?.gid}\nName=${name}\nState=active\nLinger=${linger ? 'yes' : 'no'}`);
-  if (verb === 'list-users') return p.line(` UID USER       LINGER STATE\n${String(p.host.uid).padStart(4)} ${p.host.user.padEnd(10)} ${linger ? 'yes   ' : 'no    '} active\n\n1 users listed.`);
+    return p.line(
+      `UID=${user?.uid}\nGID=${user?.gid}\nName=${name}\nState=active\nLinger=${linger ? 'yes' : 'no'}`
+    );
+  if (verb === 'list-users')
+    return p.line(
+      ` UID USER       LINGER STATE\n${String(p.host.uid).padStart(4)} ${p.host.user.padEnd(10)} ${linger ? 'yes   ' : 'no    '} active\n\n1 users listed.`
+    );
   if (verb === 'list-sessions')
-    return p.line(`SESSION  UID USER       SEAT TTY   STATE  IDLE SINCE\n      1 ${String(p.host.uid).padStart(4)} ${p.host.user.padEnd(10)} -    pts/0 active no   -\n\n1 sessions listed.`);
+    return p.line(
+      `SESSION  UID USER       SEAT TTY   STATE  IDLE SINCE\n      1 ${String(p.host.uid).padStart(4)} ${p.host.user.padEnd(10)} -    pts/0 active no   -\n\n1 sessions listed.`
+    );
   throw new Fatal(`Unknown command verb '${verb}', did you mean 'list-sessions'?`, 1, false);
 };
 
@@ -141,7 +158,9 @@ const KEPT =
 
 /** Checks the password of an account. Only passwords set on this machine with passwd exist. */
 async function passwordFits(p: Proc, name: string, given: string | null): Promise<boolean> {
-  const line = (await p.fs.readText(SHADOW).catch(() => '')).split('\n').find((l) => l.startsWith(`${name}:`));
+  const line = (await p.fs.readText(SHADOW).catch(() => ''))
+    .split('\n')
+    .find((l) => l.startsWith(`${name}:`));
   const stored = line?.split(':')[1] ?? '!';
   if (given === null || !stored.startsWith('$')) return false;
   const [, , salt] = stored.split('$');
@@ -273,7 +292,9 @@ export const sudo: Program = async (p) => {
   if (opts.i || opts.s) {
     const shell = opts.i ? env.SHELL : (p.env.SHELL ?? '/bin/bash');
     const quoted = rest.map((a) => a.replace(/[^\w@%+=:,./$-]/g, '\\$&')).join(' ');
-    argv = rest.length ? [shell, ...(opts.i ? ['-l'] : []), '-c', quoted] : [shell, ...(opts.i ? ['-l'] : [])];
+    argv = rest.length
+      ? [shell, ...(opts.i ? ['-l'] : []), '-c', quoted]
+      : [shell, ...(opts.i ? ['-l'] : [])];
   }
   if (!argv.length) throw new Fatal(SUDO_USAGE, 1, false);
   const found = await p.shell.which(argv[0], path);
@@ -302,7 +323,13 @@ export const sudo: Program = async (p) => {
   return run;
 };
 
-async function become(p: Proc, name: string, login: boolean, command: string | null, shell?: string): Promise<number> {
+async function become(
+  p: Proc,
+  name: string,
+  login: boolean,
+  command: string | null,
+  shell?: string
+): Promise<number> {
   const target = p.host.accounts.user(name);
   if (!target)
     throw new Fatal(`user ${name} does not exist or the user entry does not contain all the required fields`);
@@ -312,9 +339,19 @@ async function become(p: Proc, name: string, login: boolean, command: string | n
     return 1;
   }
   const env: Record<string, string> = login
-    ? { TERM: p.env.TERM ?? 'xterm', PATH: target.uid ? '/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games' : '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'en_US.UTF-8' }
+    ? {
+        TERM: p.env.TERM ?? 'xterm',
+        PATH: target.uid
+          ? '/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games'
+          : '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+        LANG: 'en_US.UTF-8'
+      }
     : { ...p.env };
-  Object.assign(env, { HOME: target.home, SHELL: program }, target.uid || login ? { USER: name, LOGNAME: name } : {});
+  Object.assign(
+    env,
+    { HOME: target.home, SHELL: program },
+    target.uid || login ? { USER: name, LOGNAME: name } : {}
+  );
   delete env.SUDO_COMMAND;
   let cwd = p.cwd;
   if (login) {
@@ -347,7 +384,13 @@ export const su: Program = async (p) => {
       throw new Fatal('Authentication failure');
     }
   }
-  return become(p, name, !!opts.l, typeof opts.c === 'string' ? opts.c : null, typeof opts.s === 'string' ? opts.s : undefined);
+  return become(
+    p,
+    name,
+    !!opts.l,
+    typeof opts.c === 'string' ? opts.c : null,
+    typeof opts.s === 'string' ? opts.s : undefined
+  );
 };
 
 export const runuser: Program = async (p) => {
@@ -360,17 +403,30 @@ export const runuser: Program = async (p) => {
     { args, stopAtFirst: args.some((a) => /^(-u|--user)/.test(a)) }
   );
   if (typeof opts.u === 'string') {
-    if (!p.host.accounts.user(opts.u)) throw new Fatal(`user ${opts.u} does not exist or the user entry does not contain all the required fields`);
+    if (!p.host.accounts.user(opts.u))
+      throw new Fatal(
+        `user ${opts.u} does not exist or the user entry does not contain all the required fields`
+      );
     if (!rest.length) throw new Fatal('no command was specified');
     return p.exec(rest, { user: opts.u });
   }
-  return become(p, rest[0] ?? 'root', !!opts.l, typeof opts.c === 'string' ? opts.c : null, typeof opts.s === 'string' ? opts.s : undefined);
+  return become(
+    p,
+    rest[0] ?? 'root',
+    !!opts.l,
+    typeof opts.c === 'string' ? opts.c : null,
+    typeof opts.s === 'string' ? opts.s : undefined
+  );
 };
 
 /* ------------------------------------------------------- accounts -------------------------------------------------- */
 
 const needRoot = (p: Proc, file = PASSWD): void => {
-  if (p.uid) throw new Fatal(`Permission denied.\n${p.name}: cannot lock ${file}; try again later.`, file === GROUP ? 10 : 1);
+  if (p.uid)
+    throw new Fatal(
+      `Permission denied.\n${p.name}: cannot lock ${file}; try again later.`,
+      file === GROUP ? 10 : 1
+    );
 };
 async function edit(p: Proc, file: string, change: (lines: string[]) => string[]): Promise<void> {
   const text = await p.fs.readText(file).catch(() => '');
@@ -395,26 +451,36 @@ async function addMember(p: Proc, user: string, groupNames: string[]): Promise<v
     lines.map((line) => {
       const f = line.split(':');
       const members = (f[3] ?? '').split(',').filter(Boolean);
-      return groupNames.includes(f[0]) && !members.includes(user) ? [...f.slice(0, 3), [...members, user].join(',')].join(':') : line;
+      return groupNames.includes(f[0]) && !members.includes(user)
+        ? [...f.slice(0, 3), [...members, user].join(',')].join(':')
+        : line;
     })
   );
 }
 async function addUser(p: Proc, user: User, password: string): Promise<void> {
-  await edit(p, PASSWD, (lines) => [...lines, [user.name, 'x', user.uid, user.gid, user.gecos, user.home, user.shell].join(':')]);
-  await edit(p, SHADOW, (lines) => [...lines, `${user.name}:${password}:${Math.floor(clock.now() / 86_400_000)}:0:99999:7:::`]);
+  await edit(p, PASSWD, (lines) => [
+    ...lines,
+    [user.name, 'x', user.uid, user.gid, user.gecos, user.home, user.shell].join(':')
+  ]);
+  await edit(p, SHADOW, (lines) => [
+    ...lines,
+    `${user.name}:${password}:${Math.floor(clock.now() / 86_400_000)}:0:99999:7:::`
+  ]);
 }
 async function makeHome(p: Proc, user: User, skeleton = '/etc/skel'): Promise<void> {
   await p.fs.mkdir(user.home, { parents: true });
   const group = p.host.accounts.groups.find((g) => g.gid === user.gid)?.name ?? user.name;
   if (await p.fs.isDir(skeleton))
-    for (const { path, name, type } of await p.fs.list(skeleton)) if (type === 'file') await p.fs.copyFile(path, `${user.home}/${name}`);
+    for (const { path, name, type } of await p.fs.list(skeleton))
+      if (type === 'file') await p.fs.copyFile(path, `${user.home}/${name}`);
   await p.fs.chmod(user.home, 0o750);
   await giveTo(p, user.home, user.name, group);
 }
 /** chown -R */
 async function giveTo(p: Proc, path: string, owner: string, group: string): Promise<void> {
   await p.fs.note(path, { owner, group }, false);
-  if (await p.fs.isDir(path)) for await (const { stat } of p.fs.walk(path)) await p.fs.note(stat.path, { owner, group }, false);
+  if (await p.fs.isDir(path))
+    for await (const { stat } of p.fs.walk(path)) await p.fs.note(stat.path, { owner, group }, false);
 }
 const groupsNamed = (p: Proc, text: string, status = 6): Group[] =>
   text
@@ -457,21 +523,45 @@ export const useradd: Program = async (p) => {
     { status: 2 }
   );
   const { accounts } = p.host;
-  if (opts.D) return p.line('GROUP=100\nHOME=/home\nINACTIVE=-1\nEXPIRE=\nSHELL=/bin/sh\nSKEL=/etc/skel\nCREATE_MAIL_SPOOL=no\nLOG_INIT=yes');
+  if (opts.D)
+    return p.line(
+      'GROUP=100\nHOME=/home\nINACTIVE=-1\nEXPIRE=\nSHELL=/bin/sh\nSKEL=/etc/skel\nCREATE_MAIL_SPOOL=no\nLOG_INIT=yes'
+    );
   const [name] = rest;
-  if (!name) throw new Fatal("Usage: useradd [options] LOGIN\n       useradd -D\n       useradd -D [options]\n\nTry 'useradd --help' for the options.", 2, false);
-  if (!validName(name) && !opts.badname) throw new Fatal(`invalid user name '${name}': use --badname to ignore`, 3);
+  if (!name)
+    throw new Fatal(
+      "Usage: useradd [options] LOGIN\n       useradd -D\n       useradd -D [options]\n\nTry 'useradd --help' for the options.",
+      2,
+      false
+    );
+  if (!validName(name) && !opts.badname)
+    throw new Fatal(`invalid user name '${name}': use --badname to ignore`, 3);
   if (accounts.users.some((u) => u.name === name)) throw new Fatal(`user '${name}' already exists`, 9);
   const extra = typeof opts.G === 'string' ? groupsNamed(p, opts.G) : [];
   const main = typeof opts.g === 'string' ? groupsNamed(p, opts.g)[0] : undefined;
   const own = !main && !opts.N;
   if (own && accounts.groups.some((g) => g.name === name))
     throw new Fatal(`group ${name} exists - if you want to add this user to that group, use -g.`, 9);
-  const uid = opts.u ? Number(opts.u) : freeId(accounts.users.map((u) => u.uid), !!opts.r);
+  const uid = opts.u
+    ? Number(opts.u)
+    : freeId(
+        accounts.users.map((u) => u.uid),
+        !!opts.r
+      );
   if (Number.isNaN(uid)) throw new Fatal(`invalid user ID '${String(opts.u)}'`, 3);
-  if (opts.u && !opts.o && accounts.users.some((u) => u.uid === uid)) throw new Fatal(`UID ${uid} is not unique`, 4);
+  if (opts.u && !opts.o && accounts.users.some((u) => u.uid === uid))
+    throw new Fatal(`UID ${uid} is not unique`, 4);
   needRoot(p);
-  const gid = main?.gid ?? (own ? (accounts.groups.some((g) => g.gid === uid) ? freeId(accounts.groups.map((g) => g.gid), !!opts.r) : uid) : 100);
+  const gid =
+    main?.gid ??
+    (own
+      ? accounts.groups.some((g) => g.gid === uid)
+        ? freeId(
+            accounts.groups.map((g) => g.gid),
+            !!opts.r
+          )
+        : uid
+      : 100);
   const user: User = {
     name,
     uid,
@@ -482,7 +572,12 @@ export const useradd: Program = async (p) => {
   };
   if (own) await addGroup(p, name, gid);
   await addUser(p, user, typeof opts.p === 'string' ? opts.p : '!');
-  if (extra.length) await addMember(p, name, extra.map((g) => g.name));
+  if (extra.length)
+    await addMember(
+      p,
+      name,
+      extra.map((g) => g.name)
+    );
   if (!opts.r)
     for (const file of ['/etc/subuid', '/etc/subgid']) {
       const text = await p.fs.readText(file).catch(() => '');
@@ -491,7 +586,9 @@ export const useradd: Program = async (p) => {
     }
   if (opts.m && !opts.M) {
     if (await p.fs.exists(user.home))
-      p.err(`useradd: warning: the home directory ${user.home} already exists.\nuseradd: Not copying any file from skel directory into it.\n`);
+      p.err(
+        `useradd: warning: the home directory ${user.home} already exists.\nuseradd: Not copying any file from skel directory into it.\n`
+      );
     else await makeHome(p, user, typeof opts.k === 'string' ? opts.k : undefined);
   }
   return 0;
@@ -531,10 +628,12 @@ export const adduser: Program = async (p) => {
   if (!name) throw new Fatal('fatal: Only one or two names allowed.', 1, false);
   const say = (text: string): void => void (opts.q || p.line(`info: ${text}`));
   if (target) {
-    if (!accounts.users.some((u) => u.name === name)) throw new Fatal(`fatal: The user \`${name}' does not exist.`, 1, false);
+    if (!accounts.users.some((u) => u.name === name))
+      throw new Fatal(`fatal: The user \`${name}' does not exist.`, 1, false);
     const wanted = accounts.group(target);
     if (!wanted) throw new Fatal(`fatal: The group \`${target}' does not exist.`, 1, false);
-    if (wanted.members.includes(name)) return p.line(`info: The user \`${name}' is already a member of \`${target}'.`);
+    if (wanted.members.includes(name))
+      return p.line(`info: The user \`${name}' is already a member of \`${target}'.`);
     say(`Adding user \`${name}' to group \`${target}' ...`);
     return addMember(p, name, [wanted.name]);
   }
@@ -545,7 +644,9 @@ export const adduser: Program = async (p) => {
       false
     );
   const system = !!opts.system;
-  const gidWanted = opts.gid ? Number(opts.gid) : freeId([...accounts.groups.map((g) => g.gid), ...accounts.users.map((u) => u.uid)], system);
+  const gidWanted = opts.gid
+    ? Number(opts.gid)
+    : freeId([...accounts.groups.map((g) => g.gid), ...accounts.users.map((u) => u.uid)], system);
   if (group && (p.name === 'addgroup' || !system)) {
     if (accounts.groups.some((g) => g.name === name)) {
       if (system) return say(`The group \`${name}' already exists as a system group. Exiting.`);
@@ -561,9 +662,15 @@ export const adduser: Program = async (p) => {
     }
     throw new Fatal(`fatal: The user \`${name}' already exists.`, 1, false);
   }
-  const uid = opts.uid ? Number(opts.uid) : freeId([...accounts.users.map((u) => u.uid), ...(system ? accounts.groups.map((g) => g.gid) : [])], system);
+  const uid = opts.uid
+    ? Number(opts.uid)
+    : freeId(
+        [...accounts.users.map((u) => u.uid), ...(system ? accounts.groups.map((g) => g.gid) : [])],
+        system
+      );
   const inside = typeof opts.ingroup === 'string' ? accounts.group(opts.ingroup) : undefined;
-  if (opts.ingroup && !inside) throw new Fatal(`fatal: The group \`${String(opts.ingroup)}' does not exist.`, 1, false);
+  if (opts.ingroup && !inside)
+    throw new Fatal(`fatal: The group \`${String(opts.ingroup)}' does not exist.`, 1, false);
   const user: User = {
     name,
     uid,
@@ -577,12 +684,15 @@ export const adduser: Program = async (p) => {
     say(`Adding new group \`${name}' (GID ${user.gid}) ...`);
     await addGroup(p, name, user.gid);
   }
-  say(`Adding new user \`${name}' (UID ${uid}) with group \`${inside?.name ?? (system && !opts.group ? 'nogroup' : name)}${system ? "'" : ` (${user.gid})'`} ...`);
+  say(
+    `Adding new user \`${name}' (UID ${uid}) with group \`${inside?.name ?? (system && !opts.group ? 'nogroup' : name)}${system ? "'" : ` (${user.gid})'`} ...`
+  );
   let password = system ? '!' : '*';
   await addUser(p, user, password);
   if (!opts.nohome && user.home !== '/nonexistent') {
     say(`Creating home directory \`${user.home}' ...`);
-    if (await p.fs.exists(user.home)) p.line(`warn: The home directory \`${user.home}' already exists.  Not touching this directory.`);
+    if (await p.fs.exists(user.home))
+      p.line(`warn: The home directory \`${user.home}' already exists.  Not touching this directory.`);
     else {
       if (!system) say(`Copying files from \`/etc/skel' ...`);
       await makeHome(p, user, system ? '/nonexistent' : undefined);
@@ -596,10 +706,20 @@ export const adduser: Program = async (p) => {
   if (!system && opts.comment === undefined) {
     p.line(`Changing the user information for ${name}\nEnter the new value, or press ENTER for the default`);
     const values: string[] = [];
-    for (const field of ['Full Name', 'Room Number', 'Work Phone', 'Home Phone', 'Other']) values.push((await p.ask(`\t${field} []: `)) ?? '');
+    for (const field of ['Full Name', 'Room Number', 'Work Phone', 'Home Phone', 'Other'])
+      values.push((await p.ask(`\t${field} []: `)) ?? '');
     const sure = await p.ask('Is the information correct? [Y/n] ');
     if (sure !== null && !/^n/i.test(sure))
-      await edit(p, PASSWD, (lines) => lines.map((l) => (l.startsWith(`${name}:`) ? l.split(':').map((f, i) => (i === 4 ? values.join(',') : f)).join(':') : l)));
+      await edit(p, PASSWD, (lines) =>
+        lines.map((l) =>
+          l.startsWith(`${name}:`)
+            ? l
+                .split(':')
+                .map((f, i) => (i === 4 ? values.join(',') : f))
+                .join(':')
+            : l
+        )
+      );
   }
   if (!system) {
     say(`Adding new user \`${name}' to supplemental / extra groups \`users' ...`);
@@ -613,7 +733,9 @@ async function setPassword(p: Proc, name: string, stored: (before: string) => st
   await edit(p, SHADOW, (lines) =>
     lines.map((l) => {
       const f = l.split(':');
-      return f[0] === name ? [f[0], stored(f[1]), Math.floor(clock.now() / 86_400_000), ...f.slice(3)].join(':') : l;
+      return f[0] === name
+        ? [f[0], stored(f[1]), Math.floor(clock.now() / 86_400_000), ...f.slice(3)].join(':')
+        : l;
     })
   );
 }
@@ -621,11 +743,15 @@ async function newPassword(p: Proc, name: string): Promise<string | null> {
   const first = await p.ask('New password: ', { secret: true });
   const second = await p.ask('Retype new password: ', { secret: true });
   if (!first) {
-    p.err(`No password has been supplied.\n${p.name}: Authentication token manipulation error\n${p.name}: password unchanged\n`);
+    p.err(
+      `No password has been supplied.\n${p.name}: Authentication token manipulation error\n${p.name}: password unchanged\n`
+    );
     return null;
   }
   if (first !== second) {
-    p.err(`Sorry, passwords do not match.\n${p.name}: Authentication token manipulation error\n${p.name}: password unchanged\n`);
+    p.err(
+      `Sorry, passwords do not match.\n${p.name}: Authentication token manipulation error\n${p.name}: password unchanged\n`
+    );
     return null;
   }
   const hash = await crypted(first, newSalt());
@@ -644,17 +770,25 @@ export const passwd: Program = async (p) => {
     stdin: 'stdin'
   });
   const name = rest[0] ?? p.user;
-  if (!p.host.accounts.users.some((u) => u.name === name)) throw new Fatal(`user '${name}' does not exist`, 1);
-  if (p.uid && name !== p.user) throw new Fatal(`You may not view or modify password information for ${name}.`, 1);
+  if (!p.host.accounts.users.some((u) => u.name === name))
+    throw new Fatal(`user '${name}' does not exist`, 1);
+  if (p.uid && name !== p.user)
+    throw new Fatal(`You may not view or modify password information for ${name}.`, 1);
   if (opts.S) {
-    const line = (await p.fs.readText(SHADOW)).split('\n').find((l) => l.startsWith(`${name}:`))?.split(':') ?? [];
+    const line =
+      (await p.fs.readText(SHADOW))
+        .split('\n')
+        .find((l) => l.startsWith(`${name}:`))
+        ?.split(':') ?? [];
     const kind = line[1]?.startsWith('$') ? 'P' : line[1] ? 'L' : 'NP';
     const day = new Date(Number(line[2] ?? 0) * 86_400_000).toISOString().slice(0, 10);
     return p.line(`${name} ${kind} ${day} 0 99999 7 -1`);
   }
   if (p.uid && (opts.l || opts.u || opts.d || opts.e)) throw new Fatal('Permission denied.', 1);
   if (opts.d || opts.l || opts.u || opts.e) {
-    await setPassword(p, name, (before) => (opts.d ? '' : opts.l ? `!${before.replace(/^!/, '')}` : opts.u ? before.replace(/^!/, '') : before));
+    await setPassword(p, name, (before) =>
+      opts.d ? '' : opts.l ? `!${before.replace(/^!/, '')}` : opts.u ? before.replace(/^!/, '') : before
+    );
     return p.line('passwd: password changed.');
   }
   if (p.uid) {
@@ -724,7 +858,11 @@ export const usermod: Program = async (p) => {
   const user = accounts.users.find((u) => u.name === name);
   if (!user) throw new Fatal(`user '${name}' does not exist`, 6);
   needRoot(p);
-  if (opts.a && !opts.G) throw new Fatal("-a flag is only allowed with the -G flag\nTry 'usermod --help' for more information.", 2);
+  if (opts.a && !opts.G)
+    throw new Fatal(
+      "-a flag is only allowed with the -G flag\nTry 'usermod --help' for more information.",
+      2
+    );
   if (typeof opts.G === 'string') {
     const wanted = groupsNamed(p, opts.G).map((g) => g.name);
     if (opts.a) await addMember(p, name, wanted);
@@ -733,7 +871,9 @@ export const usermod: Program = async (p) => {
         lines.map((line) => {
           const f = line.split(':');
           const others = (f[3] ?? '').split(',').filter((m) => m && m !== name);
-          const inside = opts.r ? f[3]?.split(',').includes(name) && !wanted.includes(f[0]) : wanted.includes(f[0]);
+          const inside = opts.r
+            ? f[3]?.split(',').includes(name) && !wanted.includes(f[0])
+            : wanted.includes(f[0]);
           return [...f.slice(0, 3), [...others, ...(inside ? [name] : [])].join(',')].join(':');
         })
       );
@@ -752,33 +892,65 @@ export const usermod: Program = async (p) => {
   if (opts.U) await setPassword(p, name, (b) => b.replace(/^!/, ''));
   if (JSON.stringify(next) !== JSON.stringify(user))
     await edit(p, PASSWD, (lines) =>
-      lines.map((l) => (l.startsWith(`${name}:`) ? [next.name, 'x', next.uid, next.gid, next.gecos, next.home, next.shell].join(':') : l))
+      lines.map((l) =>
+        l.startsWith(`${name}:`)
+          ? [next.name, 'x', next.uid, next.gid, next.gecos, next.home, next.shell].join(':')
+          : l
+      )
     );
   if (next.name !== name) {
-    await edit(p, SHADOW, (lines) => lines.map((l) => (l.startsWith(`${name}:`) ? next.name + l.slice(name.length) : l)));
+    await edit(p, SHADOW, (lines) =>
+      lines.map((l) => (l.startsWith(`${name}:`) ? next.name + l.slice(name.length) : l))
+    );
     await edit(p, GROUP, (lines) =>
       lines.map((l) => {
         const f = l.split(':');
-        return [...f.slice(0, 3), (f[3] ?? '').split(',').map((m) => (m === name ? next.name : m)).join(',')].join(':');
+        return [
+          ...f.slice(0, 3),
+          (f[3] ?? '')
+            .split(',')
+            .map((m) => (m === name ? next.name : m))
+            .join(',')
+        ].join(':');
       })
     );
   }
-  if (opts.m && next.home !== user.home && (await p.fs.exists(user.home))) await p.fs.rename(user.home, next.home);
+  if (opts.m && next.home !== user.home && (await p.fs.exists(user.home)))
+    await p.fs.rename(user.home, next.home);
   return 0;
 };
 
 export const userdel: Program = async (p) => {
-  const { opts, rest } = options(p, 'rfq', { remove: 'r', force: 'f', 'remove-home': 'r', 'remove-all-files': 'r', quiet: 'q', system: 's', 'backup': 'b' }, { status: 2 });
+  const { opts, rest } = options(
+    p,
+    'rfq',
+    {
+      remove: 'r',
+      force: 'f',
+      'remove-home': 'r',
+      'remove-all-files': 'r',
+      quiet: 'q',
+      system: 's',
+      backup: 'b'
+    },
+    { status: 2 }
+  );
   const [name, from] = rest;
   const debian = p.name === 'deluser';
   if (!name) throw new Fatal('Usage: userdel [options] LOGIN', 2, false);
   const { accounts } = p.host;
   const user = accounts.users.find((u) => u.name === name);
-  if (!user) throw new Fatal(debian ? `fatal: The user \`${name}' does not exist.` : `user '${name}' does not exist`, debian ? 2 : 6, !debian);
+  if (!user)
+    throw new Fatal(
+      debian ? `fatal: The user \`${name}' does not exist.` : `user '${name}' does not exist`,
+      debian ? 2 : 6,
+      !debian
+    );
   needRoot(p);
   if (debian && from) {
     const group = accounts.group(from);
-    if (!group?.members.includes(name)) throw new Fatal(`fatal: The user \`${name}' is not a member of group \`${from}'.`, 6, false);
+    if (!group?.members.includes(name))
+      throw new Fatal(`fatal: The user \`${name}' is not a member of group \`${from}'.`, 6, false);
     p.line(`info: Removing user \`${name}' from group \`${from}' ...`);
     return dropMember(p, name, from);
   }
@@ -791,7 +963,13 @@ export const userdel: Program = async (p) => {
       .filter((l) => !(l.startsWith(`${name}:`) && l.split(':')[2] === String(user.gid)))
       .map((l) => {
         const f = l.split(':');
-        return [...f.slice(0, 3), (f[3] ?? '').split(',').filter((m) => m !== name).join(',')].join(':');
+        return [
+          ...f.slice(0, 3),
+          (f[3] ?? '')
+            .split(',')
+            .filter((m) => m !== name)
+            .join(',')
+        ].join(':');
       })
   );
   if (opts.r) {
@@ -804,12 +982,25 @@ const dropMember = (p: Proc, user: string, group: string): Promise<void> =>
   edit(p, GROUP, (lines) =>
     lines.map((l) => {
       const f = l.split(':');
-      return f[0] === group ? [...f.slice(0, 3), (f[3] ?? '').split(',').filter((m) => m !== user).join(',')].join(':') : l;
+      return f[0] === group
+        ? [
+            ...f.slice(0, 3),
+            (f[3] ?? '')
+              .split(',')
+              .filter((m) => m !== user)
+              .join(',')
+          ].join(':')
+        : l;
     })
   );
 
 export const groupadd: Program = async (p) => {
-  const { opts, rest } = options(p, 'fg:K:op:rR:P:U:', { force: 'f', 'gid:': 'g', 'key:': 'K', 'non-unique': 'o', system: 'r', 'users:': 'U' }, { status: 2 });
+  const { opts, rest } = options(
+    p,
+    'fg:K:op:rR:P:U:',
+    { force: 'f', 'gid:': 'g', 'key:': 'K', 'non-unique': 'o', system: 'r', 'users:': 'U' },
+    { status: 2 }
+  );
   const { accounts } = p.host;
   const [name] = rest;
   if (!name) throw new Fatal('Usage: groupadd [options] GROUP', 2, false);
@@ -818,11 +1009,19 @@ export const groupadd: Program = async (p) => {
     if (opts.f) return 0;
     throw new Fatal(`group '${name}' already exists`, 9);
   }
-  let gid = opts.g ? Number(opts.g) : freeId(accounts.groups.map((g) => g.gid), !!opts.r);
+  let gid = opts.g
+    ? Number(opts.g)
+    : freeId(
+        accounts.groups.map((g) => g.gid),
+        !!opts.r
+      );
   if (Number.isNaN(gid)) throw new Fatal(`invalid group ID '${String(opts.g)}'`, 3);
   if (opts.g && !opts.o && accounts.groups.some((g) => g.gid === gid)) {
     if (!opts.f) throw new Fatal(`GID '${gid}' already exists`, 4);
-    gid = freeId(accounts.groups.map((g) => g.gid), !!opts.r);
+    gid = freeId(
+      accounts.groups.map((g) => g.gid),
+      !!opts.r
+    );
   }
   needRoot(p, GROUP);
   await addGroup(p, name, gid);
@@ -830,8 +1029,14 @@ export const groupadd: Program = async (p) => {
   return 0;
 };
 export const groupmod: Program = async (p) => {
-  const { opts, rest } = options(p, 'g:n:o', { 'gid:': 'g', 'new-name:': 'n', 'non-unique': 'o' }, { status: 2 });
-  if (!p.host.accounts.groups.some((g) => g.name === rest[0])) throw new Fatal(`group '${rest[0]}' does not exist`, 6);
+  const { opts, rest } = options(
+    p,
+    'g:n:o',
+    { 'gid:': 'g', 'new-name:': 'n', 'non-unique': 'o' },
+    { status: 2 }
+  );
+  if (!p.host.accounts.groups.some((g) => g.name === rest[0]))
+    throw new Fatal(`group '${rest[0]}' does not exist`, 6);
   needRoot(p, GROUP);
   await edit(p, GROUP, (lines) =>
     lines.map((l) => {
@@ -850,10 +1055,16 @@ export const groupdel: Program = async (p) => {
   await edit(p, GROUP, (lines) => lines.filter((l) => !l.startsWith(`${name}:`)));
 };
 export const gpasswd: Program = async (p) => {
-  const { opts, rest } = options(p, 'a:d:rRA:M:', { 'add:': 'a', 'delete:': 'd', 'members:': 'M', 'administrators:': 'A' });
+  const { opts, rest } = options(p, 'a:d:rRA:M:', {
+    'add:': 'a',
+    'delete:': 'd',
+    'members:': 'M',
+    'administrators:': 'A'
+  });
   const { accounts } = p.host;
   const [name] = rest;
-  if (!accounts.groups.some((g) => g.name === name)) throw new Fatal(`group '${name}' does not exist in /etc/group`, 3);
+  if (!accounts.groups.some((g) => g.name === name))
+    throw new Fatal(`group '${name}' does not exist in /etc/group`, 3);
   if (p.uid) throw new Fatal('Permission denied.', 1);
   if (typeof opts.a === 'string') {
     if (!accounts.users.some((u) => u.name === opts.a)) throw new Fatal(`user '${opts.a}' does not exist`, 3);
@@ -862,12 +1073,15 @@ export const gpasswd: Program = async (p) => {
   }
   if (typeof opts.d === 'string') {
     p.line(`Removing user ${opts.d} from group ${name}`);
-    if (!accounts.group(name)?.members.includes(opts.d)) throw new Fatal(`user '${opts.d}' is not a member of '${name}'`, 3);
+    if (!accounts.group(name)?.members.includes(opts.d))
+      throw new Fatal(`user '${opts.d}' is not a member of '${name}'`, 3);
     return dropMember(p, opts.d, name);
   }
   if (typeof opts.M === 'string') {
     const members = opts.M;
-    return edit(p, GROUP, (lines) => lines.map((l) => (l.startsWith(`${name}:`) ? [...l.split(':').slice(0, 3), members].join(':') : l)));
+    return edit(p, GROUP, (lines) =>
+      lines.map((l) => (l.startsWith(`${name}:`) ? [...l.split(':').slice(0, 3), members].join(':') : l))
+    );
   }
   throw new Fatal('Usage: gpasswd [option] GROUP', 2, false);
 };
@@ -902,8 +1116,17 @@ function sudoersProblem(text: string): { line: number; near: string } | null {
   for (const [i, raw] of lines.entries()) {
     const line = raw.trim();
     if (!line || (line.startsWith('#') && !/^#include/.test(line)) || /^@include/.test(line)) continue;
-    if (/^Defaults([:@>!]\S+)?\s+\S/.test(line) || /^(User|Runas|Host|Cmnd|Cmd)_Alias\s+[A-Z]\w*\s*=\s*\S/.test(line)) continue;
-    if (/^[%+\w#"\\][^\s=]*(\s*,\s*[^\s=]+)*\s+[^=\s]+(\s*,\s*[^=\s]+)*\s*=\s*(\([^)]*\)\s*)?([A-Z_]+:\s*)*\S/.test(line)) continue;
+    if (
+      /^Defaults([:@>!]\S+)?\s+\S/.test(line) ||
+      /^(User|Runas|Host|Cmnd|Cmd)_Alias\s+[A-Z]\w*\s*=\s*\S/.test(line)
+    )
+      continue;
+    if (
+      /^[%+\w#"\\][^\s=]*(\s*,\s*[^\s=]+)*\s+[^=\s]+(\s*,\s*[^=\s]+)*\s*=\s*(\([^)]*\)\s*)?([A-Z_]+:\s*)*\S/.test(
+        line
+      )
+    )
+      continue;
     return { line: i + 1, near: raw };
   }
   return null;
@@ -917,7 +1140,10 @@ export const visudo: Program = async (p) => {
     if (text === null) throw new Fatal(`${shown}: No such file or directory`);
     const problem = sudoersProblem(text);
     if (problem) {
-      if (!opts.q) p.err(`${shown}:${problem.line}:${problem.near.length}: syntax error\n${problem.near}\n${' '.repeat(Math.max(0, problem.near.length - 1))}^\n`);
+      if (!opts.q)
+        p.err(
+          `${shown}:${problem.line}:${problem.near.length}: syntax error\n${problem.near}\n${' '.repeat(Math.max(0, problem.near.length - 1))}^\n`
+        );
       return false;
     }
     if (!opts.q) p.line(`${shown === '-' ? 'stdin' : shown}: parsed OK`);
@@ -926,7 +1152,8 @@ export const visudo: Program = async (p) => {
   if (opts.c) {
     if (!(await check(file, file))) return 1;
     if (opts.f || rest[0]) return 0;
-    for (const { path, name } of await p.fs.list('/etc/sudoers.d')) if (!/[.~]/.test(name) && !(await check(path, path))) return 1;
+    for (const { path, name } of await p.fs.list('/etc/sudoers.d'))
+      if (!/[.~]/.test(name) && !(await check(path, path))) return 1;
     return 0;
   }
   const copy = `${p.path(file)}.tmp`;
@@ -968,9 +1195,16 @@ export const chown: Program = async (p) => {
   const groupOnly = p.name === 'chgrp';
   const like = typeof opts.ref === 'string' ? await p.statOf(opts.ref) : null;
   const spec = like ? `${like.owner}:${like.group}` : rest.shift();
-  if (!spec || !rest.length) throw new Fatal(`missing operand${spec ? ` after ‘${spec}’` : ''}\nTry '${p.name} --help' for more information.`);
+  if (!spec || !rest.length)
+    throw new Fatal(
+      `missing operand${spec ? ` after ‘${spec}’` : ''}\nTry '${p.name} --help' for more information.`
+    );
   const cut = /[:.]/.exec(spec)?.index ?? -1;
-  const [ownerText, groupText] = groupOnly ? ['', spec] : cut < 0 || (accounts.find(spec) && !spec.includes(':')) ? [spec, null] : [spec.slice(0, cut), spec.slice(cut + 1)];
+  const [ownerText, groupText] = groupOnly
+    ? ['', spec]
+    : cut < 0 || (accounts.find(spec) && !spec.includes(':'))
+      ? [spec, null]
+      : [spec.slice(0, cut), spec.slice(cut + 1)];
   let owner: string | undefined;
   let group: string | undefined;
   if (ownerText) {
@@ -1003,9 +1237,15 @@ export const chown: Program = async (p) => {
     const moved = (owner && owner !== stat.owner) || (group && group !== stat.group);
     if (moved) await p.fs.note(path, { owner: owner ?? stat.owner, group: group ?? stat.group }, follow);
     if (opts.v || (opts.c && moved))
-      p.line(moved ? `changed ownership of '${shown}' from ${stat.owner}:${stat.group} to ${owner ?? ''}${group ? `:${group}` : ''}` : `ownership of '${shown}' retained as ${stat.owner}`);
+      p.line(
+        moved
+          ? `changed ownership of '${shown}' from ${stat.owner}:${stat.group} to ${owner ?? ''}${group ? `:${group}` : ''}`
+          : `ownership of '${shown}' retained as ${stat.owner}`
+      );
     if (opts.R && stat.type === 'dir')
-      for (const child of await p.fs.list(path)) if (!/^\/(proc|sys|dev)$/.test(child.path)) await change(child.path, `${shown.replace(/\/$/, '')}/${child.name}`, true);
+      for (const child of await p.fs.list(path))
+        if (!/^\/(proc|sys|dev)$/.test(child.path))
+          await change(child.path, `${shown.replace(/\/$/, '')}/${child.name}`, true);
   };
   for (const name of rest) await change(p.path(name), name);
   return status;
@@ -1028,9 +1268,15 @@ export const install: Program = async (p) => {
   const { accounts } = p.host;
   const mode = typeof opts.m === 'string' ? applyMode(opts.m, 0, !!opts.d) : 0o755;
   if (mode === null) throw new Fatal(`invalid mode ‘${String(opts.m)}’`);
-  const owner = typeof opts.o === 'string' ? (accounts.find(opts.o)?.name ?? (/^\d+$/.test(opts.o) ? opts.o : null)) : undefined;
+  const owner =
+    typeof opts.o === 'string'
+      ? (accounts.find(opts.o)?.name ?? (/^\d+$/.test(opts.o) ? opts.o : null))
+      : undefined;
   if (owner === null) throw new Fatal(`invalid user ‘${String(opts.o)}’`);
-  const group = typeof opts.g === 'string' ? (accounts.group(opts.g)?.name ?? (/^\d+$/.test(opts.g) ? opts.g : null)) : undefined;
+  const group =
+    typeof opts.g === 'string'
+      ? (accounts.group(opts.g)?.name ?? (/^\d+$/.test(opts.g) ? opts.g : null))
+      : undefined;
   if (group === null) throw new Fatal(`invalid group ‘${String(opts.g)}’`);
   const finish = async (path: string): Promise<void> => {
     await p.fs.chmod(path, mode);
@@ -1053,7 +1299,10 @@ export const install: Program = async (p) => {
   const into = typeof opts.t === 'string' ? opts.t : undefined;
   const files = into ? rest : rest.slice(0, -1);
   const last = into ?? rest.at(-1) ?? '';
-  if (!files.length) throw new Fatal(`missing destination file operand after '${rest[0]}'\nTry 'install --help' for more information.`);
+  if (!files.length)
+    throw new Fatal(
+      `missing destination file operand after '${rest[0]}'\nTry 'install --help' for more information.`
+    );
   const folder = !opts.T && (!!into || (await p.fs.isDir(p.path(last))));
   if (files.length > 1 && !folder) throw new Fatal(`target '${last}': No such file or directory`);
   if (opts.D) await p.fs.mkdir(into ? p.path(last) : p.path(`${last}/..`), { parents: true });
@@ -1062,11 +1311,18 @@ export const install: Program = async (p) => {
     const to = folder ? `${p.path(last)}/${basename(name)}` : p.path(last);
     const stat = await p.fs.stat(p.path(name));
     if (!stat || stat.type === 'dir') {
-      p.err(stat ? `install: omitting directory '${name}'\n` : `install: cannot stat '${name}': No such file or directory\n`);
+      p.err(
+        stat
+          ? `install: omitting directory '${name}'\n`
+          : `install: cannot stat '${name}': No such file or directory\n`
+      );
       status = 1;
       continue;
     }
-    if (!(await p.fs.isDir(p.path(`${to}/..`)))) throw new Fatal(`cannot create regular file '${folder ? `${last}/${basename(name)}` : last}': No such file or directory`);
+    if (!(await p.fs.isDir(p.path(`${to}/..`))))
+      throw new Fatal(
+        `cannot create regular file '${folder ? `${last}/${basename(name)}` : last}': No such file or directory`
+      );
     if (stat.type === 'char') await p.fs.write(to, name === '-' ? await p.stdin.bytes() : '');
     else await p.fs.copyFile(p.path(name), to, { preserve: !!opts.p });
     await finish(to);
@@ -1074,4 +1330,3 @@ export const install: Program = async (p) => {
   }
   return status;
 };
-

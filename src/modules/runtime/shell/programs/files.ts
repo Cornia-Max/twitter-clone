@@ -3,6 +3,7 @@ import type { DiskUse } from '../host/host';
 import { globToRegex } from '../lang/glob';
 import { FsError, reason } from '../host/errors';
 import { Fatal, options } from '../host/proc';
+import { toBytes, toText } from '../host/streams';
 import { columns } from '../tty/readline';
 import { textWidth } from '../tty/width';
 import { human, isBinaryContent, modeString, parseSize, stamp, table } from './util';
@@ -657,7 +658,6 @@ export const chmod: Program = async (p) => {
   return status;
 };
 
-
 /* ----------------------------------------------------- inspection -------------------------------------------------- */
 
 export const stat: Program = async (p) => {
@@ -796,7 +796,15 @@ export const df: Program = async (p) => {
   if (p.host.kind === 'owned')
     known.push(
       { device: 'tmpfs', type: 'tmpfs', at: '/run', size: (p.host.ramGb * gib) / 10, used: 1.4e6 },
-      { device: 'tmpfs', type: 'tmpfs', at: '/dev/shm', size: p.host.storage.memorySize(p.host.record.kernel?.['mount:/dev/shm']?.match(/size=([^,]+)/)?.[1] ?? '50%'), used: 0 },
+      {
+        device: 'tmpfs',
+        type: 'tmpfs',
+        at: '/dev/shm',
+        size: p.host.storage.memorySize(
+          p.host.record.kernel?.['mount:/dev/shm']?.match(/size=([^,]+)/)?.[1] ?? '50%'
+        ),
+        used: 0
+      },
       { device: 'tmpfs', type: 'tmpfs', at: '/run/lock', size: 5 * 1024 ** 2, used: 0 }
     );
   else if (p.host.kind !== 'phone')
@@ -835,7 +843,17 @@ export const df: Program = async (p) => {
   const free = (d: DiskUse): number => Math.max(0, d.size - d.used - (d.reserved ?? 0));
   if (opts.total) {
     const add = (get: (d: DiskUse) => number): number => disks.reduce((n, d) => n + get(d), 0);
-    disks = [...disks, { device: 'total', type: '-', at: '-', size: add((d) => d.size), used: add((d) => d.used), reserved: add((d) => d.reserved ?? 0) }];
+    disks = [
+      ...disks,
+      {
+        device: 'total',
+        type: '-',
+        at: '-',
+        size: add((d) => d.size),
+        used: add((d) => d.used),
+        reserved: add((d) => d.reserved ?? 0)
+      }
+    ];
   }
   let unit = opts.m ? 1024 ** 2 : 1024;
   let letter = '';
@@ -846,11 +864,22 @@ export const df: Program = async (p) => {
     if (!m[1]) letter = `${m[2].toUpperCase()}${m[3] ?? ''}`;
   }
   const size = (bytes: number): string =>
-    opts.h || opts.H ? (bytes ? human(bytes, opts.H ? 1000 : 1024) : '0') : `${Math.ceil(bytes / unit)}${letter}`;
-  const percent = (part: number, whole: number): string => (whole ? `${Math.min(100, Math.ceil((part / whole) * 100))}%` : '-');
+    opts.h || opts.H
+      ? bytes
+        ? human(bytes, opts.H ? 1000 : 1024)
+        : '0'
+      : `${Math.ceil(bytes / unit)}${letter}`;
+  const percent = (part: number, whole: number): string =>
+    whole ? `${Math.min(100, Math.ceil((part / whole) * 100))}%` : '-';
   const inodes = (d: DiskUse): number => (d.type === 'vfat' ? 0 : Math.floor(d.size / 16384));
-  const nodesUsed = (d: DiskUse): number => (d.type === 'vfat' ? 0 : d.at === '/' ? 214_000 : d.type === 'tmpfs' ? 1 : 3);
-  const block = opts.h || opts.H ? 'Size' : opts.P && unit === 1024 ? '1024-blocks' : `${unit === 1024 && !letter ? '1K' : unit === 1024 ** 2 && !letter ? '1M' : letter ? `1${letter}` : unit}-blocks`;
+  const nodesUsed = (d: DiskUse): number =>
+    d.type === 'vfat' ? 0 : d.at === '/' ? 214_000 : d.type === 'tmpfs' ? 1 : 3;
+  const block =
+    opts.h || opts.H
+      ? 'Size'
+      : opts.P && unit === 1024
+        ? '1024-blocks'
+        : `${unit === 1024 && !letter ? '1K' : unit === 1024 ** 2 && !letter ? '1M' : letter ? `1${letter}` : unit}-blocks`;
   const fields: Record<string, [string, (d: DiskUse) => string]> = {
     source: ['Filesystem', (d) => d.device],
     fstype: ['Type', (d) => d.type],
@@ -865,11 +894,14 @@ export const df: Program = async (p) => {
     file: ['File', (d) => rest[disks.indexOf(d)] ?? '-'],
     target: ['Mounted on', (d) => d.at]
   };
-  let names = opts.i ? ['source', 'itotal', 'iused', 'iavail', 'ipcent', 'target'] : ['source', ...(opts.T ? ['fstype'] : []), 'size', 'used', 'avail', 'pcent', 'target'];
+  let names = opts.i
+    ? ['source', 'itotal', 'iused', 'iavail', 'ipcent', 'target']
+    : ['source', ...(opts.T ? ['fstype'] : []), 'size', 'used', 'avail', 'pcent', 'target'];
   if (typeof opts.output === 'string') {
     names = opts.output.split(',');
     const bad = names.find((n) => !fields[n]);
-    if (bad) throw new Fatal(`option --output: field '${bad}' unknown\nTry 'df --help' for more information.`);
+    if (bad)
+      throw new Fatal(`option --output: field '${bad}' unknown\nTry 'df --help' for more information.`);
   } else if (opts.output) names = Object.keys(fields);
   p.out(
     table(
@@ -1033,37 +1065,101 @@ export const truncate: Program = async (p) => {
   }
 };
 
+/** 12 kB, 1.4 MB, 25 GB: rounded to the nearest, the way dd writes it. */
+const decimal = (bytes: number, base = 1000, units = 'kMGT'): string => {
+  let value = bytes;
+  let unit = -1;
+  while (value >= base && unit < 3) {
+    value /= base;
+    unit++;
+  }
+  return `${value < 10 && unit >= 0 ? value.toFixed(1) : Math.round(value)} ${units[unit] ?? ''}B`;
+};
 export const dd: Program = async (p) => {
-  const args = Object.fromEntries(p.args.map((a) => a.split('=', 2) as [string, string]));
-  const block = parseSize(args.bs ?? '512');
+  const args: Record<string, string> = {};
+  for (const word of p.args) {
+    const [, key, value] = /^(\w+)=([\s\S]*)$/.exec(word) ?? [];
+    if (!key || !/^(bs|ibs|obs|cbs|count|if|of|skip|iseek|seek|oseek|conv|iflag|oflag|status)$/.test(key))
+      throw new Fatal(`unrecognized operand '${word}'\nTry 'dd --help' for more information.`);
+    args[key] = value;
+  }
   const started = performance.now();
-  const count = args.count === undefined ? Infinity : Number(args.count);
+  const size = (key: string, or: number): number => {
+    const value = args[key];
+    if (value === undefined) return or;
+    // 512b, 2x4k, 1M, 100MB
+    const all = value.split('x').map((v) => (/^\d+b$/.test(v) ? parseInt(v, 10) * 512 : parseSize(v)));
+    if (all.some((n) => !Number.isFinite(n)) || !/^\d/.test(value))
+      throw new Fatal(`invalid number: '${value}'`);
+    return all.reduce((a, b) => a * b, 1);
+  };
+  const block = size('bs', size('ibs', 512));
+  const outBlock = args.bs === undefined ? size('obs', 512) : block;
+  const inFlags = (args.iflag ?? '').split(',');
+  const outFlags = (args.oflag ?? '').split(',');
+  const conv = (args.conv ?? '').split(',');
+  const bytesOf = (key: string, flag: string, flags: string[]): number =>
+    size(key, 0) *
+    (flags.includes(flag) || /B$/.test(args[key] ?? '') ? 1 : key === 'skip' ? block : outBlock);
+  const limit =
+    args.count === undefined
+      ? Infinity
+      : size('count', 0) * (inFlags.includes('count_bytes') || /B$/.test(args.count) ? 1 : block);
   const endless = /^\/dev\/(zero|u?random)$/.test(args.if ?? '');
-  if (endless && count === Infinity)
+  if (endless && limit === Infinity)
     throw new Fatal(`error writing '${args.of ?? 'standard output'}': No space left on device`);
   let data = args.if
     ? await p.fs
         .read(p.path(args.if))
         .catch((e) => Promise.reject(new Fatal(`failed to open '${args.if}': ${reason(e)}`)))
     : await p.stdin.bytes();
-  const total = endless ? block * count : Math.min(data.length, block * count);
+  if (!endless) data = data.subarray(bytesOf('skip', 'skip_bytes', inFlags));
+  const total = endless ? limit : Math.min(data.length, limit);
   if (total > 0 && !args.if?.includes('random') && endless) data = new Uint8Array(Math.min(total, 4 << 20));
   data = data.subarray(0, Math.min(total, data.length));
-  if (args.of) {
-    await p.fs.write(p.path(args.of), data);
-    if (total > data.length) await p.fs.setNominalSize(p.path(args.of), total);
+  if (conv.includes('ucase') || conv.includes('lcase'))
+    data = toBytes(
+      toText(data).replace(/[a-z]+/gi, (t) => (conv.includes('ucase') ? t.toUpperCase() : t.toLowerCase()))
+    );
+  if (args.of && args.of !== '/dev/stdout') {
+    const path = p.path(args.of);
+    const at = bytesOf('seek', 'seek_bytes', outFlags);
+    const old = await p.fs.stat(path).catch(() => null);
+    if (old && conv.includes('excl')) throw new Fatal(`failed to open '${args.of}': File exists`);
+    if (!old && conv.includes('nocreat'))
+      throw new Fatal(`failed to open '${args.of}': No such file or directory`);
+    const append = outFlags.includes('append');
+    if (
+      old?.type === 'file' &&
+      (at || append || conv.includes('notrunc')) &&
+      total <= data.length &&
+      old.size < 64 << 20
+    ) {
+      const before = await p.fs.read(path);
+      const from = append ? before.length : at;
+      const keep = conv.includes('notrunc') || append ? before.length : Math.min(from, before.length);
+      const out = new Uint8Array(Math.max(keep, from + data.length));
+      out.set(before.subarray(0, keep));
+      out.set(data, from);
+      await p.fs.write(path, out);
+    } else {
+      await p.fs.write(path, data);
+      // dd if=/dev/zero of=file bs=1M count=0 seek=10G makes a file full of nothing.
+      if (at + total > data.length) await p.fs.setNominalSize(path, at + total);
+    }
   } else p.out(data);
   const seconds = Math.max((performance.now() - started) / 1000, total / 2.1e9);
   await p.sleep(Math.min(4000, seconds * 1000));
   if (args.status === 'none') return;
-  const blocks = Math.floor(total / block);
-  const rest = total % block ? 1 : 0;
-  const parts =
-    total >= 1e6
-      ? ` (${human(total, 1000).replace(/([kMGT])$/, ' $1B')}, ${human(total).replace(/([KMGT])$/, ' $1iB')})`
-      : '';
+  const records = (n: number): string => `${Math.floor(total / n)}+${total % n ? 1 : 0}`;
+  p.err(`${records(block)} records in\n${records(outBlock)} records out\n`);
+  if (args.status === 'noxfer') return;
+  const parts = [
+    ...(total >= 1000 ? [decimal(total)] : []),
+    ...(total >= 1024 ? [decimal(total, 1024, 'KMGT').replace('B', 'iB')] : [])
+  ];
   p.err(
-    `${blocks}+${rest} records in\n${blocks}+${rest} records out\n${total} bytes${parts} copied, ${seconds.toPrecision(6)} s, ${human(total / seconds, 1000).replace(/([kMGT])$/, ' $1B')}/s\n`
+    `${total} byte${total === 1 ? '' : 's'}${parts.length ? ` (${parts.join(', ')})` : ''} copied, ${Number(seconds.toPrecision(6))} s, ${decimal(total / seconds)}/s\n`
   );
 };
 

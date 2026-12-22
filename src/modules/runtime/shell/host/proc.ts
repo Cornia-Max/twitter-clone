@@ -1,12 +1,12 @@
 import { normalizePath } from '@/kernel/vfs';
 import { FsError, reason } from './errors';
-import { TextReader, toText } from './streams';
+import { Reader, TextReader, toText } from './streams';
 import type { Shell } from '../lang/shell';
 import type { Tty } from '../tty/tty';
 import type { Host } from './host';
 import type { Fs, Stat } from './fs';
 import type { Job } from './job';
-import type { Chunk, Reader, Writer } from './streams';
+import type { Chunk, Writer } from './streams';
 
 /** Ends a program with a message on stderr and a status, like `exit(1)` after `perror`. */
 export class Fatal extends Error {
@@ -27,6 +27,8 @@ export interface Streams {
   stdout: Writer;
   stderr: Writer;
 }
+
+const STDIN = /^(\/dev\/stdin|(\/dev|\/proc\/self)\/fd\/0)$/;
 
 /** What a running program sees of the system. */
 export class Proc {
@@ -117,12 +119,16 @@ export class Proc {
   /** Contents of the named files, or stdin when there are none (or '-'); missing ones are reported and skipped. */
   async *inputs(files: string[]): AsyncGenerator<{ name: string; reader: Reader }> {
     for (const name of files.length ? files : ['-']) {
-      if (name === '-') {
-        yield { name: '-', reader: this.stdin };
+      if (name === '-' || STDIN.test(name)) {
+        yield { name, reader: this.stdin };
         continue;
       }
       try {
-        yield { name, reader: new TextReader(await this.fs.read(this.path(name))) };
+        const stream = this.fs.streams.get(name);
+        yield {
+          name,
+          reader: stream instanceof Reader ? stream : new TextReader(await this.fs.read(this.path(name)))
+        };
       } catch (error) {
         this.failed = true;
         this.warn(`${name}: ${reason(error)}`);
@@ -133,7 +139,7 @@ export class Proc {
   failed = false;
 
   async textOf(file: string): Promise<string> {
-    if (file === '-') return this.stdin.text();
+    if (file === '-' || STDIN.test(file)) return this.stdin.text();
     try {
       return toText(await this.fs.read(this.path(file)));
     } catch (error) {
@@ -157,10 +163,7 @@ export class Proc {
       argv,
       { stdin: this.stdin, stdout: this.stdout, stderr: this.stderr, ...options },
       this.job,
-      {
-        env: options.env ?? this.env,
-        cwd: options.cwd
-      }
+      { env: options.env ?? this.env, cwd: options.cwd }
     );
   }
 }

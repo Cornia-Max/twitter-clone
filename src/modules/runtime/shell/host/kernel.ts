@@ -132,7 +132,8 @@ const SYSCTL: Record<string, string | ((host: Host) => string)> = {
   'vm.watermark_scale_factor': '10',
   'vm.zone_reclaim_mode': '0'
 };
-const READ_ONLY = /^(fs\.(aio-nr|file-nr)|kernel\.(osrelease|ostype|version|ngroups_max)|net\.ipv4\.tcp_available_congestion_control)$/;
+const READ_ONLY =
+  /^(fs\.(aio-nr|file-nr)|kernel\.(osrelease|ostype|version|ngroups_max)|net\.ipv4\.tcp_available_congestion_control)$/;
 
 /** Modules loaded on a fresh machine: name, size, used by. */
 const MODULES: [string, number, string][] = [
@@ -232,7 +233,8 @@ export class Kernel {
     if (before === undefined) throw new FsError('ENOENT', key);
     if (READ_ONLY.test(key)) throw new FsError('EACCES', key);
     const text = value.trim().replace(/\s+/g, '\t');
-    if (key === 'net.ipv4.tcp_congestion_control' && !/^(reno|cubic|bbr)$/.test(text)) throw new FsError('ENOENT', key);
+    if (key === 'net.ipv4.tcp_congestion_control' && !/^(reno|cubic|bbr)$/.test(text))
+      throw new FsError('ENOENT', key);
     if (/^-?\d+(\t-?\d+)*$/.test(before) && !/^-?\d+(\t-?\d+)*$/.test(text)) throw new FsError('EINVAL', key);
     this.host.update((r) => {
       r.kernel = { ...r.kernel, [key]: text };
@@ -241,7 +243,11 @@ export class Kernel {
   }
 
   modules(): [string, number, string][] {
-    const own = (this.host.record.modules ?? []).map((m): [string, number, string] => [m, LOADABLE[m] ?? 16384, '']);
+    const own = (this.host.record.modules ?? []).map((m): [string, number, string] => [
+      m,
+      LOADABLE[m] ?? 16384,
+      ''
+    ]);
     const base = this.host.machine?.gpuCount ? [...NVIDIA, ...MODULES] : MODULES;
     return [...own, ...base.filter(([name]) => !own.some(([o]) => o === name))];
   }
@@ -257,13 +263,19 @@ export class Kernel {
 
   private tree(): NonNullable<Kernel['built']> {
     const { host } = this;
-    const from = [host.record.storage, host.record.modules, host.machine?.gpuCount, host.machine?.vcpus, host.machine?.diskGb];
+    const from = [
+      host.record.storage,
+      host.record.modules,
+      host.machine?.gpuCount,
+      host.machine?.vcpus,
+      host.machine?.diskGb
+    ];
     if (this.built && from.every((v, i) => v === this.built?.from[i])) return this.built;
     const nodes = new Map<string, SyntheticFile>();
     const children = new Map<string, Set<string>>();
     const place = (path: string, node: SyntheticFile): void => {
       nodes.set(path, node);
-      for (let at = path; at !== '/'; ) {
+      for (let at = path; at !== '/';) {
         const cut = at.lastIndexOf('/');
         const parent = at.slice(0, cut) || '/';
         const names = children.get(parent) ?? new Set();
@@ -273,7 +285,13 @@ export class Kernel {
       }
     };
     const file = (path: string, content: () => string, write?: (text: string) => void): void =>
-      place(path, { type: 'file', mode: write ? 0o644 : 0o444, size: 0, content, ...(write ? { write } : {}) });
+      place(path, {
+        type: 'file',
+        mode: write ? 0o644 : 0o444,
+        size: 0,
+        content,
+        ...(write ? { write } : {})
+      });
 
     if (host.kind === 'owned') this.server(file, place);
     this.built = { from, nodes, children };
@@ -281,7 +299,11 @@ export class Kernel {
   }
 
   /** Values without a name in SYSCTL, by their path. */
-  private choice(path: string, options: string[], start: string): { content: () => string; write: (text: string) => void } {
+  private choice(
+    path: string,
+    options: string[],
+    start: string
+  ): { content: () => string; write: (text: string) => void } {
     const now = (): string => this.host.record.kernel?.[path] ?? start;
     return {
       content: () => `${options.map((o) => (o === now() ? `[${o}]` : o)).join(' ')}\n`,
@@ -322,30 +344,54 @@ export class Kernel {
     file('/proc/self/cgroup', () => '0::/user.slice/user-1000.slice/session-1.scope\n');
     file('/proc/mdstat', () => this.mdstat());
     file('/proc/swaps', () => this.swaps());
-    file('/proc/modules', () =>
-      this.modules()
-        .map(([name, size, users]) => `${name} ${size} ${users ? users.split(',').length : 0} ${users ? `${users},` : '-'} Live 0x0000000000000000`)
-        .join('\n') + '\n'
+    file(
+      '/proc/modules',
+      () =>
+        this.modules()
+          .map(
+            ([name, size, users]) =>
+              `${name} ${size} ${users ? users.split(',').length : 0} ${users ? `${users},` : '-'} Live 0x0000000000000000`
+          )
+          .join('\n') + '\n'
     );
     file(
       '/proc/cmdline',
-      () => `BOOT_IMAGE=/vmlinuz-${host.kernel} root=UUID=${storage.content(machine?.vm ? 'vda1' : 'nvme0n1p2')?.uuid} ro console=tty1 console=ttyS0\n`
+      () =>
+        `BOOT_IMAGE=/vmlinuz-${host.kernel} root=UUID=${storage.content(machine?.vm ? 'vda1' : 'nvme0n1p2')?.uuid} ro console=tty1 console=ttyS0\n`
     );
-    file('/proc/partitions', () =>
-      `major minor  #blocks  name\n\n${blocks.map((b) => `${String(b.major).padStart(4)} ${String(b.minor).padStart(8)} ${String(Math.floor(b.size / 1024)).padStart(10)} ${b.name}`).join('\n')}\n`
+    file(
+      '/proc/partitions',
+      () =>
+        `major minor  #blocks  name\n\n${blocks.map((b) => `${String(b.major).padStart(4)} ${String(b.minor).padStart(8)} ${String(Math.floor(b.size / 1024)).padStart(10)} ${b.name}`).join('\n')}\n`
     );
-    file('/proc/filesystems', () =>
-      'nodev\tsysfs\nnodev\ttmpfs\nnodev\tbdev\nnodev\tproc\nnodev\tcgroup\nnodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tdebugfs\nnodev\ttracefs\nnodev\tsecurityfs\nnodev\tsockfs\nnodev\tbpf\nnodev\tpipefs\nnodev\tramfs\nnodev\thugetlbfs\nnodev\tdevpts\n\text3\n\text2\n\text4\n\tsquashfs\n\tvfat\nnodev\tecryptfs\n\tfuseblk\nnodev\tfuse\nnodev\toverlay\n\txfs\n'
+    file(
+      '/proc/filesystems',
+      () =>
+        'nodev\tsysfs\nnodev\ttmpfs\nnodev\tbdev\nnodev\tproc\nnodev\tcgroup\nnodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tdebugfs\nnodev\ttracefs\nnodev\tsecurityfs\nnodev\tsockfs\nnodev\tbpf\nnodev\tpipefs\nnodev\tramfs\nnodev\thugetlbfs\nnodev\tdevpts\n\text3\n\text2\n\text4\n\tsquashfs\n\tvfat\nnodev\tecryptfs\n\tfuseblk\nnodev\tfuse\nnodev\toverlay\n\txfs\n'
     );
-    file('/proc/devices', () =>
-      `Character devices:\n  1 mem\n  4 tty\n  5 /dev/tty\n 10 misc\n 13 input\n136 pts\n195 nvidia\n195 nvidiactl\n234 nvidia-uvm\n\nBlock devices:\n  7 loop\n  9 md\n252 virtblk\n253 device-mapper\n259 blkext\n`
+    file(
+      '/proc/devices',
+      () =>
+        `Character devices:\n  1 mem\n  4 tty\n  5 /dev/tty\n 10 misc\n 13 input\n136 pts\n195 nvidia\n195 nvidiactl\n234 nvidia-uvm\n\nBlock devices:\n  7 loop\n  9 md\n252 virtblk\n253 device-mapper\n259 blkext\n`
     );
-    file('/proc/interrupts', () => `           CPU0\n  24:   ${rng(`irq:${host.key}`).int(9000, 90000)}   PCI-MSI-edge      virtio0-req.0\n`);
+    file(
+      '/proc/interrupts',
+      () =>
+        `           CPU0\n  24:   ${rng(`irq:${host.key}`).int(9000, 90000)}   PCI-MSI-edge      virtio0-req.0\n`
+    );
 
     const thp = '/sys/kernel/mm/transparent_hugepage';
     const enabled = this.choice(`${thp}/enabled`, ['always', 'madvise', 'never'], 'madvise');
-    const defrag = this.choice(`${thp}/defrag`, ['always', 'defer', 'defer+madvise', 'madvise', 'never'], 'madvise');
-    const shmem = this.choice(`${thp}/shmem_enabled`, ['always', 'within_size', 'advise', 'never', 'deny', 'force'], 'never');
+    const defrag = this.choice(
+      `${thp}/defrag`,
+      ['always', 'defer', 'defer+madvise', 'madvise', 'never'],
+      'madvise'
+    );
+    const shmem = this.choice(
+      `${thp}/shmem_enabled`,
+      ['always', 'within_size', 'advise', 'never', 'deny', 'force'],
+      'never'
+    );
     file(`${thp}/enabled`, enabled.content, enabled.write);
     file(`${thp}/defrag`, defrag.content, defrag.write);
     file(`${thp}/shmem_enabled`, shmem.content, shmem.write);
@@ -390,7 +436,10 @@ export class Kernel {
       if (found) place(`/dev/disk/by-uuid/${found.uuid}`, { type: 'link', link: `../../${b.name}` });
       if (found?.label) place(`/dev/disk/by-label/${found.label}`, { type: 'link', link: `../../${b.name}` });
       if (b.model)
-        place(`/dev/disk/by-id/nvme-${b.model.replace(/ /g, '_')}_${b.serial}`, { type: 'link', link: `../../${b.name}` });
+        place(`/dev/disk/by-id/nvme-${b.model.replace(/ /g, '_')}_${b.serial}`, {
+          type: 'link',
+          link: `../../${b.name}`
+        });
     }
     for (const lv of storage.record.logical)
       place(`/dev/${lv.group}/${lv.name}`, {
@@ -406,7 +455,8 @@ export class Kernel {
 
     const cpus = host.vcpus;
     const nodes = cpus > 128 ? 2 : 1;
-    for (const name of ['online', 'present', 'possible']) file(`/sys/devices/system/cpu/${name}`, () => `0-${cpus - 1}\n`);
+    for (const name of ['online', 'present', 'possible'])
+      file(`/sys/devices/system/cpu/${name}`, () => `0-${cpus - 1}\n`);
     file('/sys/devices/system/cpu/offline', () => '\n');
     file('/sys/devices/system/cpu/smt/active', () => '1\n');
     file('/sys/devices/system/cpu/smt/control', () => 'on\n');
@@ -423,8 +473,9 @@ export class Kernel {
     for (let n = 0; n < nodes; n++) {
       const each = cpus / nodes;
       file(`/sys/devices/system/node/node${n}/cpulist`, () => `${n * each}-${(n + 1) * each - 1}\n`);
-      file(`/sys/devices/system/node/node${n}/meminfo`, () =>
-        `Node ${n} MemTotal:       ${Math.round((host.ramGb * 1024 * 1024) / nodes)} kB\n`
+      file(
+        `/sys/devices/system/node/node${n}/meminfo`,
+        () => `Node ${n} MemTotal:       ${Math.round((host.ramGb * 1024 * 1024) / nodes)} kB\n`
       );
     }
     for (const [name, mtu, mac, state] of [
@@ -443,11 +494,26 @@ export class Kernel {
     }
     for (const [name, value] of Object.entries(
       machine?.vm
-        ? { sys_vendor: 'QEMU', product_name: 'Standard PC (Q35 + ICH9, 2009)', board_name: '', bios_vendor: 'EDK II', chassis_vendor: 'QEMU' }
-        : { sys_vendor: 'Supermicro', product_name: 'SYS-821GE-TNHR', board_name: 'X13DEG-OAD', bios_vendor: 'American Megatrends International, LLC.', chassis_vendor: 'Supermicro' }
+        ? {
+            sys_vendor: 'QEMU',
+            product_name: 'Standard PC (Q35 + ICH9, 2009)',
+            board_name: '',
+            bios_vendor: 'EDK II',
+            chassis_vendor: 'QEMU'
+          }
+        : {
+            sys_vendor: 'Supermicro',
+            product_name: 'SYS-821GE-TNHR',
+            board_name: 'X13DEG-OAD',
+            bios_vendor: 'American Megatrends International, LLC.',
+            chassis_vendor: 'Supermicro'
+          }
     ))
       file(`/sys/class/dmi/id/${name}`, () => `${value}\n`);
-    file('/sys/class/dmi/id/product_uuid', () => `${storage.content(machine?.vm ? 'vda1' : 'nvme0n1p2')?.uuid}\n`);
+    file(
+      '/sys/class/dmi/id/product_uuid',
+      () => `${storage.content(machine?.vm ? 'vda1' : 'nvme0n1p2')?.uuid}\n`
+    );
     file('/sys/hypervisor/uuid', () => '\n');
     file('/sys/fs/cgroup/cgroup.controllers', () => 'cpuset cpu io memory hugetlb pids rdma misc\n');
     file('/sys/fs/cgroup/memory.max', () => 'max\n');
@@ -460,8 +526,10 @@ export class Kernel {
       place('/dev/nvidia-uvm-tools', { ...uvm, device: '234, 1' });
       place('/dev/nvidia-modeset', { ...uvm, device: '195, 254' });
       for (const [i, bus] of busIds(tryService('compute')?.nvidiaSmi(machine.id) ?? '').entries()) {
-        file(`/proc/driver/nvidia/gpus/${bus.slice(4).toLowerCase()}/information`, () =>
-          `Model: \t\t ${host.gpuName}\nIRQ:   \t\t ${120 + i}\nGPU UUID: \t ${gpuUuid(machine, i)}\nVideo BIOS: \t 97.10.3c.00.01\nBus Type: \t PCIe\nDevice Minor: \t ${i}\nGPU Excluded:\t No\n`
+        file(
+          `/proc/driver/nvidia/gpus/${bus.slice(4).toLowerCase()}/information`,
+          () =>
+            `Model: \t\t ${host.gpuName}\nIRQ:   \t\t ${120 + i}\nGPU UUID: \t ${gpuUuid(machine, i)}\nVideo BIOS: \t 97.10.3c.00.01\nBus Type: \t PCIe\nDevice Minor: \t ${i}\nGPU Excluded:\t No\n`
         );
       }
     }
@@ -482,7 +550,10 @@ export class Kernel {
     const levels = [...new Set(arrays.map((a) => `[raid${a.level}]`))];
     const rows = arrays.map((a) => {
       const size = Math.floor((storage.find(a.name)?.size ?? 0) / 1024);
-      const members = a.members.map((m, i) => `${m}[${i}]`).reverse().join(' ');
+      const members = a.members
+        .map((m, i) => `${m}[${i}]`)
+        .reverse()
+        .join(' ');
       const tail =
         a.level === '0'
           ? `super 1.2 ${a.chunkKb}k chunks`
@@ -502,5 +573,10 @@ export class Kernel {
 
 export const macOf = (host: Host): string => {
   const r = rng(`mac:${host.key}`);
-  return ['52', '54', '00', ...Array.from({ length: 3 }, () => r.int(0, 255).toString(16).padStart(2, '0'))].join(':');
+  return [
+    '52',
+    '54',
+    '00',
+    ...Array.from({ length: 3 }, () => r.int(0, 255).toString(16).padStart(2, '0'))
+  ].join(':');
 };

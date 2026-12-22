@@ -2,11 +2,11 @@ import { clock } from '@/kernel/clock';
 import { SIGNALS } from '../host/errors';
 import { Job } from '../host/job';
 import { interact } from '../interactive';
-import { Tty } from '../tty/tty';
+import { Shell } from '../lang/shell';
+import { Tty, TtyReader } from '../tty/tty';
 import { VTerm } from '../tty/vterm';
 import type { Host, ProcessEntry } from '../host/host';
 import type { SavedMux } from '../host/state';
-import type { Shell } from '../lang/shell';
 
 export type Kind = 'tmux' | 'screen';
 
@@ -29,6 +29,7 @@ export class Pane {
     options: { command?: string; screen?: string; cols: number; rows: number }
   ) {
     const { host, kind } = window.session;
+    const { user } = window.session.server;
     this.term = new VTerm(options.cols, options.rows);
     this.tty = new Tty(`pts/${20 + id}`, options.cols, options.rows, (data) => {
       this.term.write(data);
@@ -43,7 +44,7 @@ export class Pane {
     const env: Record<string, string> =
       kind === 'tmux'
         ? {
-            TMUX: `/tmp/tmux-${host.uid}/default,${window.session.entry.pid},${window.session.index}`,
+            TMUX: `/tmp/tmux-${uidOf(host, user)}/default,${window.session.entry.pid},${window.session.index}`,
             TMUX_PANE: `%${id}`,
             TERM: 'tmux-256color'
           }
@@ -52,18 +53,35 @@ export class Pane {
             WINDOW: String(window.index),
             TERM: 'screen'
           };
-    void interact(host, this.tty, {
-      cwd,
-      parent: this.job,
-      env,
-      command: options.command,
-      onShell: (sh) => (this.shell = sh)
-    })
+    void (
+      options.command
+        ? this.run(options.command, cwd, env, user)
+        : interact(host, this.tty, { cwd, parent: this.job, env, user, onShell: (sh) => (this.shell = sh) })
+    )
       .catch(() => undefined)
       .finally(() => {
         host.jobs.delete(this.job);
         window.drop(this);
       });
+  }
+  /** `tmux new -d 'command'`: sh runs it and the window closes with it. */
+  private async run(
+    command: string,
+    cwd: string,
+    env: Record<string, string>,
+    user: string
+  ): Promise<number> {
+    const { host } = this.window.session;
+    const sh = new Shell(host, { cwd, tty: this.tty, env, user });
+    this.shell = sh;
+    const job = new Job(command, this.job);
+    this.tty.foreground = job;
+    const io = { stdin: new TtyReader(this.tty, job), stdout: this.tty, stderr: this.tty };
+    try {
+      return await sh.supervise(job, () => sh.execute(['bash', '-c', command], io, job));
+    } finally {
+      this.tty.foreground = null;
+    }
   }
   get cwd(): string {
     return this.shell?.cwd ?? this.window.session.host.home;
@@ -350,9 +368,14 @@ export class MuxServer {
   readonly entry: ProcessEntry;
   constructor(
     readonly host: Host,
-    readonly kind: Kind
+    readonly kind: Kind,
+    readonly user: string
   ) {
-    this.entry = host.addProcess({ command: kind === 'tmux' ? 'tmux: server' : 'SCREEN', state: 'Ss' });
+    this.entry = host.addProcess({
+      command: kind === 'tmux' ? 'tmux: server' : 'SCREEN',
+      state: 'Ss',
+      user
+    });
   }
   find(name?: string): MuxSession | undefined {
     const wanted = name?.replace(/^=/, '').replace(/:.*$/, '');
@@ -397,28 +420,38 @@ export class MuxServer {
     this.save();
     if (this.sessions.length) return;
     this.host.unregister(this.entry);
-    servers.delete(serverKey(this.host, this.kind));
+    servers.delete(serverKey(this.host, this.kind, this.user));
   }
   save(): void {
-    const mine = this.sessions.map((s) => s.record());
-    this.host.update((r) => void (r.mux = [...r.mux.filter((m) => m.kind !== this.kind), ...mine]));
+    const mine = this.sessions.map((s) => ({ ...s.record(), user: this.user }));
+    this.host.update(
+      (r) =>
+        void (r.mux = [
+          ...r.mux.filter((m) => m.kind !== this.kind || (m.user ?? this.host.user) !== this.user),
+          ...mine
+        ])
+    );
   }
 }
 
 const servers = new Map<string, MuxServer>();
-const serverKey = (host: Host, kind: Kind): string => `${host.key}:${kind}`;
-export const serverOf = (host: Host, kind: Kind): MuxServer | undefined => servers.get(serverKey(host, kind));
-export function startServer(host: Host, kind: Kind): MuxServer {
-  const known = serverOf(host, kind);
+/** Every user has a server of their own: what `sudo tmux` started is not in the list of the login user. */
+const serverKey = (host: Host, kind: Kind, user: string): string => `${host.key}:${kind}:${user}`;
+const uidOf = (host: Host, user: string): number => host.accounts.user(user)?.uid ?? host.uid;
+export const serverOf = (host: Host, kind: Kind, user = host.user): MuxServer | undefined =>
+  servers.get(serverKey(host, kind, user));
+export function startServer(host: Host, kind: Kind, user = host.user): MuxServer {
+  const known = serverOf(host, kind, user);
   if (known) return known;
-  const server = new MuxServer(host, kind);
-  servers.set(serverKey(host, kind), server);
+  const server = new MuxServer(host, kind, user);
+  servers.set(serverKey(host, kind, user), server);
   return server;
 }
 /** The machine went down. */
 export function dropServers(host: Host): void {
-  for (const kind of ['tmux', 'screen'] as const) {
-    for (const session of [...(serverOf(host, kind)?.sessions ?? [])]) session.kill();
-    servers.delete(serverKey(host, kind));
+  for (const [key, server] of servers) {
+    if (server.host !== host) continue;
+    for (const session of [...server.sessions]) session.kill();
+    servers.delete(key);
   }
 }

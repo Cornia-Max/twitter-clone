@@ -2,6 +2,7 @@ import { bus } from '@/kernel/bus';
 import { clock } from '@/kernel/clock';
 import { service, tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
+import { vfs } from '@/kernel/vfs';
 import { liveInstances, note } from './instances';
 import type { Machine } from '@/contracts/compute';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -19,7 +20,7 @@ const scalar = (text: string): string => {
   return quoted[1] === '"' ? quoted[2].replace(/\\(["\\])/g, '$1') : quoted[2].replace(/''/g, "'");
 };
 
-/** What Spheron reads from the box: of a cloud-config only `packages` and `runcmd`, of a script its non-empty lines. */
+/** `packages` and `runcmd` of the box, for the API and to see whether there is anything in it. The machine reads the whole text itself. */
 export function parseStartup(text: string): StartupConfig {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const config: StartupConfig = { packages: [], runcmd: [] };
@@ -78,40 +79,42 @@ export const toCloudConfig = ({ packages, runcmd }: StartupConfig): string =>
     .filter(Boolean)
     .join('\n');
 
-/** Characters a startup script may have at each operator. */
-export const startupLimit = (operator: string): number =>
-  operator === 'spheron-es' ? 32_768 : operator === 'spheron-ms' ? 30_000 : 49_000;
+/** Characters a startup script may have. Whole programs travel in one file, so it is a few megabytes. */
+export const STARTUP_LIMIT = 8_000_000;
 
-/** What the machine runs as root: one file, so that variables carry over from line to line. */
-export function startupFile({ packages, runcmd }: StartupConfig, operator: string): string {
-  const bash = operator === 'spheron-ms' || operator === 'data-crunch';
-  return [
-    bash ? '#!/bin/bash' : '#!/bin/sh',
-    operator === 'data-crunch' && 'set -e',
-    packages.length &&
-      `export DEBIAN_FRONTEND=noninteractive\napt-get update -q\napt-get install -y -q ${packages.join(' ')}`,
-    ...runcmd
-  ]
-    .filter(Boolean)
-    .join('\n');
+/** The user data of the machine: exactly what was given. Bare commands get the line that makes them a script. */
+export const userData = (text: string): string =>
+  /^(#!|#cloud-config\b)/.test(text) ? text : `#!/bin/bash\n${text}`;
+
+/** Scripts longer than this stand in a file of their own instead of in the record of the machine. */
+const LONG = 20_000;
+const STORE = 'spheron-startup';
+/** What the record of the machine shows of a script. */
+export const excerpt = (text: string): string =>
+  text.length <= LONG
+    ? text
+    : `${text.slice(0, 4000).replace(/\n[^\n]*$/, '')}\n\n[${(text.length - 4000).toLocaleString('en-US')} more characters]`;
+export async function keepStartup(id: Id, text: string): Promise<void> {
+  if (text.length > LONG) await vfs.write(STORE, `/${id}`, text);
 }
+const startupOf = async (machine: Machine): Promise<string> =>
+  vfs.readText(STORE, `/${machine.id}`).catch(() => machine.startCommand ?? '');
 
 export const startup = createSlice('spheron_startup', () => ({
   runs: {} as Record<Id, { startedAt: Ms; finishedAt?: Ms; exitCode?: number }>
 }));
 
 export const LOG = '/var/log/cloud-init-output.log';
-const FOLDER = '/var/lib/cloud/instance/scripts';
+const FILE = '/var/lib/cloud/instance/user-data.txt';
 /** Marks the end of a pasted file. No script contains it. */
 const END = 'EOF_SPHERON_STARTUP';
 const busy = new Set<Id>();
 
-const quote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
-
 async function runStartup(machine: Machine): Promise<void> {
-  const text = machine.startCommand;
+  if (!machine.startCommand) return;
+  const text = userData(await startupOf(machine));
   const runtime = tryService('runtime');
-  if (!text || !runtime || busy.has(machine.id)) return;
+  if (!runtime || busy.has(machine.id)) return;
   busy.add(machine.id);
   const startedAt = clock.now();
   startup.set((s) => void (s.runs[machine.id] = { startedAt }));
@@ -124,28 +127,13 @@ async function runStartup(machine: Machine): Promise<void> {
     host: machine.ssh.host
   });
   const io = { out: () => undefined, err: () => undefined, readLine: async () => '', cols: 120, rows: 40 };
-  const stamp = (at: Ms): string => new Date(at).toUTCString().replace('GMT', '+0000');
   try {
-    const { operator = '' } = machine.vm ?? {};
-    const script = startupFile(parseStartup(text), operator);
-    const shellName = script.startsWith('#!/bin/bash') ? 'bash' : 'sh';
-    const log = (line: string): Promise<number> =>
-      shell.run(`echo ${quote(line)} | sudo tee -a ${LOG} > /dev/null`, io);
-    await shell.run(`sudo mkdir -p ${FOLDER} /var/log`, io);
-    await shell.run(`sudo tee ${FOLDER}/runcmd > /dev/null <<'${END}'\n${script}\n${END}`, io);
-    await shell.run(`sudo chmod 700 ${FOLDER}/runcmd`, io);
-    const upBy = (machine.startedAt ?? startedAt) - machine.createdAt;
-    await log(
-      `Cloud-init v. 24.4 running 'modules:final' at ${stamp(startedAt)}. Up ${(Math.min(upBy, 40_000) / 1000).toFixed(2)} seconds.`
-    );
-    const exitCode = await shell.run(
-      `sudo HOME=/root USER=root LOGNAME=root sh -c '${shellName} ${FOLDER}/runcmd >> ${LOG} 2>&1'`,
-      io
-    );
+    await shell.run(`sudo tee ${FILE} > /dev/null <<'${END}'\n${text.replace(/\n$/, '')}\n${END}`, io);
+    await shell.run(`sudo chmod 600 ${FILE}`, io);
+    // cloud-init does the rest as root, before anybody has logged in.
+    await shell.run(`sudo sh -c 'cloud-init init >> ${LOG} 2>&1'`, io);
+    const exitCode = await shell.run(`sudo sh -c 'cloud-init modules --mode=final >> ${LOG} 2>&1'`, io);
     const finishedAt = clock.now();
-    await log(
-      `Cloud-init v. 24.4 finished at ${stamp(finishedAt)}. Datasource DataSourceConfigDrive. Up ${((finishedAt - startedAt) / 1000 + 40).toFixed(2)} seconds`
-    );
     startup.set((s) => void (s.runs[machine.id] = { startedAt, finishedAt, exitCode }));
     note(machine.id, {
       title: exitCode ? 'Startup script failed' : 'Startup script finished',

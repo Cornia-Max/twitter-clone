@@ -366,7 +366,10 @@ export function seedFiles(host: Host): Record<string, string | null> {
   }
   if (host.kind === 'notebook') files['/root/.config'] = null;
   if (host.kind === 'owned')
-    Object.assign(files, serverFiles(host, { bashrc: files[`${home}/.bashrc`] ?? ROOT_BASHRC, profile: PROFILE }));
+    Object.assign(
+      files,
+      serverFiles(host, { bashrc: files[`${home}/.bashrc`] ?? ROOT_BASHRC, profile: PROFILE })
+    );
   return files;
 }
 

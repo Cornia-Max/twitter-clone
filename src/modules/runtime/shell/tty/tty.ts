@@ -1,4 +1,4 @@
-import { Reader } from '../host/streams';
+import { Reader, toText, visible } from '../host/streams';
 import { SIGNALS } from '../host/errors';
 import { charWidth } from './width';
 import type { Job } from '../host/job';
@@ -85,7 +85,7 @@ export class Tty implements Writer {
   }
 
   write(data: Chunk): void {
-    const text = typeof data === 'string' ? data : new TextDecoder().decode(data);
+    const text = visible(toText(data));
     if (!text) return;
     const last = text.lastIndexOf('\n');
     const tail = text.slice(Math.max(last, text.lastIndexOf('\r')) + 1);
@@ -174,7 +174,31 @@ export class Tty implements Writer {
     // Arrow keys and the like are echoed as ^[[A by a real tty; nobody wants them in their input.
 
     text = text.replace(/\x1b(?:\[[0-9;]*[A-Za-z~]|O[A-Z])/g, '');
-    for (const ch of text) this.cooked(ch);
+    // Runs of ordinary text go in at once: somebody pastes a file of a megabyte into `cat > file`.
+    const echoed: string[] = [];
+    let from = 0;
+    for (const { index } of text.matchAll(/[\x00-\x08\n-\x1f\x7f]/g)) {
+      if (index > from) {
+        this.line += text.slice(from, index);
+        if (this.echo) echoed.push(text.slice(from, index));
+      }
+      from = index + 1;
+      const ch = text[index];
+      if (ch === '\r' || ch === '\n') {
+        if (this.echo) echoed.push('\n');
+        this.ready.push(`${this.line}\n`);
+        this.line = '';
+        continue;
+      }
+      if (echoed.length) this.write(echoed.splice(0).join(''));
+      this.cooked(ch);
+    }
+    if (from < text.length) {
+      this.line += text.slice(from);
+      if (this.echo) echoed.push(text.slice(from));
+    }
+    if (echoed.length) this.write(echoed.join(''));
+    if (this.ready.length) this.wake?.();
   }
 
   private cooked(ch: string): void {
@@ -216,17 +240,6 @@ export class Tty implements Writer {
         show('\b \b'.repeat([...this.line].length));
         this.line = '';
         return;
-      case '\r':
-      case '\n':
-        if (this.echo) this.write('\n');
-        this.ready.push(`${this.line}\n`);
-        this.line = '';
-        this.wake?.();
-        return;
-      default:
-        if (ch < ' ' && ch !== '\t') return;
-        this.line += ch;
-        show(ch);
     }
   }
 

@@ -2,7 +2,7 @@ import { service } from '@/kernel/services';
 import { restrictionOf } from '@/world/accounts';
 import { usd } from '@/world/money';
 import { SERVICE } from './account';
-import { parseStartup, startupLimit } from './startup';
+import { excerpt, keepStartup, parseStartup, STARTUP_LIMIT } from './startup';
 import type { VmTimerInput } from '@/contracts/compute';
 import type { Machine } from '@/contracts/compute';
 import type { Id } from '@/contracts/common';
@@ -42,9 +42,8 @@ export const minimumCents = (offer: VmOffer): number =>
 export function startupProblem(text: string, { vm }: VmOffer): string | null {
   if (!text.trim()) return null;
   if (!vm.startupScripts) return `${vm.operatorName} does not run startup scripts on this machine.`;
-  const limit = startupLimit(vm.operator);
-  if (text.length > limit)
-    return `This script has ${text.length.toLocaleString('en-US')} characters. ${vm.operatorName} takes up to ${limit.toLocaleString('en-US')}.`;
+  if (text.length > STARTUP_LIMIT)
+    return `This script has ${text.length.toLocaleString('en-US')} characters. The limit is ${STARTUP_LIMIT.toLocaleString('en-US')}.`;
   const { packages, runcmd } = parseStartup(text);
   if (!packages.length && !runcmd.length) return 'There is no command in this script.';
   return null;
@@ -87,18 +86,22 @@ export async function deploy(input: DeployInput): Promise<Deployed> {
       balanceCents,
       message: `Insufficient credits. You have ${usd(Math.floor(balanceCents))} real-time balance but need at least ${usd(requiredCents)} for ${offer.vm.minimumMinutes} minutes minimum runtime. Please add credits to continue.`
     };
+  const script = input.startup?.trim() ?? '';
   const result = await service('compute').rent(offer.id, {
     name: input.name?.trim() || defaultName(offer),
     image: input.os,
     os: input.os,
     diskGb: offer.vm.storageGb,
     sshKeyIds: [input.sshKeyId],
-    startCommand: input.startup?.trim() || undefined,
+    startCommand: excerpt(script) || undefined,
     vmVolumeId: input.volumeId,
     timers: input.timers,
     maxHourlyCents: input.maxHourlyCents
   });
-  if (result.ok) return result;
+  if (result.ok) {
+    await keepStartup(result.machine.id, script);
+    return result;
+  }
   return {
     ok: false,
     code: /no longer|sold out/i.test(result.message)

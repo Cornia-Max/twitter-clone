@@ -17,18 +17,22 @@ group(
 );
 group(
   () => import('./text'),
-  'cat tac rev head tail wc sort shuf uniq comm cut paste join expand column nl fold tr tee split seq yes md5sum sha1sum sha256sum sha384sum sha512sum base64 xxd hexdump od strings envsubst'
+  'cat tac rev head tail wc sort shuf uniq comm cut paste join expand unexpand column nl fold tr tee split seq yes md5sum sha1sum sha256sum sha384sum sha512sum base64 xxd hexdump od strings envsubst'
 );
 group(() => import('./search'), 'grep egrep=grep fgrep=grep rg find xargs');
 group(() => import('./sed'), 'sed');
 group(() => import('./awk'), 'awk gawk=awk mawk=awk');
 group(() => import('./diff'), 'diff cmp patch');
 group(() => import('./jq'), 'jq');
-group(() => import('./archive'), 'tar gzip gunzip=gzip zcat=gzip zip unzip');
+group(() => import('./archive'), 'tar gzip gunzip=gzip zcat=gzip pigz=gzip unpigz=gzip zip unzip');
+group(
+  () => import('./packers'),
+  'xz=packer unxz=packer xzcat=packer bzip2=packer bunzip2=packer bzcat=packer zstd=packer unzstd=packer zstdcat=packer'
+);
 group(() => import('./less'), 'less more=less');
 group(
   () => import('./system'),
-  'whoami hostname uname arch nproc uptime w who tty=ttyName date cal sleep timeout nohup watch ps pgrep pkill killall pidof free vmstat top htop bash sh=bash dash=bash env printenv which whereis nice setsid stdbuf time clear reset tput stty lscpu lspci lsb_release=lsbRelease ss netstat=ss lsof ip ifconfig expr bc factor openssl uuidgen man apropos whatis info neofetch fastfetch=neofetch cowsay reboot shutdown=reboot'
+  'whoami hostname uname arch nproc uptime w who tty=ttyName date cal sleep timeout nohup watch ps pgrep pkill killall pidof free vmstat top htop bash sh=bash dash=bash env printenv which whereis nice setsid stdbuf time clear reset tput stty lscpu lspci lsb_release=lsbRelease ss netstat=ss lsof ifconfig expr bc factor openssl uuidgen man apropos whatis info neofetch fastfetch=neofetch cowsay reboot shutdown=reboot poweroff=reboot halt=reboot'
 );
 group(
   () => import('./users'),
@@ -50,6 +54,25 @@ group(
   () => import('./kernel'),
   'sysctl modprobe rmmod lsmod modinfo depmod taskset numactl ionice renice chrt prlimit cpupower fuser update-grub=updateGrub hwclock'
 );
+group(
+  () => import('./more'),
+  'locale-gen=localeGen update-locale=updateLocale locale update-ca-certificates=updateCaCertificates update-rc.d=updateRcD invoke-rc.d=invokeRcD dpkg-reconfigure=dpkgReconfigure needrestart unattended-upgrade=unattendedUpgrade last logname hostid dnsdomainname pstree pwdx b2sum sha224sum shasum base32 zgrep=zfile zegrep=zfile zfgrep=zfile zless=zfile zmore=zfile zdiff=zfile zcmp=zfile'
+);
+group(
+  () => import('./netadmin'),
+  'ip ethtool iptables iptables-save=iptables iptables-restore=iptables ip6tables=iptables ip6tables-save=iptables ip6tables-restore=iptables ufw resolvectl netplan networkctl'
+);
+group(() => import('./gpg'), 'gpg gpg2=gpg gpgconf');
+group(() => import('./cloud'), 'cloud-init=cloudInit');
+group(() => import('./make'), 'make gmake=make');
+group(
+  () => import('./build'),
+  'gcc g++=gcc cc=gcc c++=gcc gcc-13=gcc g++-13=gcc cmake ninja pkg-config=pkgConfig pkgconf=pkgConfig ld=binutils ar=binutils as=binutils nm=binutils strip=binutils objdump=binutils objcopy=binutils readelf=binutils ranlib=binutils ldd ldconfig'
+);
+group(
+  () => import('./gputools'),
+  'nvidia-ctk=nvidiaCtk nvidia-container-cli=nvidiaContainerCli nvidia-persistenced=nvidiaPersistenced nvidia-modprobe=nvidiaModprobe nvidia-bug-report.sh=nvidiaBugReport nv-hostengine=nvHostengine dcgmi ibstat=ibv ibstatus=ibv ibv_devinfo=ibv ibv_devices=ibv rdma=ibv'
+);
 group(() => import('./twins'), 'true=yes false=no echo printf pwd kill test [=bracket');
 group(() => import('./net'), 'curl wget ping dig nslookup host=hostCommand traceroute nc');
 group(() => import('./ssh'), 'ssh ssh-copy-id=sshCopyId');
@@ -61,10 +84,7 @@ group(
   () => import('./apt'),
   'apt apt-get=apt apt-cache=apt dpkg dpkg-query=dpkgQuery apt-mark=aptMark apt-config=aptConfig apt-key=aptKey add-apt-repository=addAptRepository apt-add-repository=addAptRepository debconf-set-selections=debconfSetSelections update-alternatives=updateAlternatives'
 );
-group(
-  () => import('./packages'),
-  'pip pip3=pip uv uvx conda mamba=conda npm npx pnpm=npm yarn=npm node'
-);
+group(() => import('./packages'), 'pip pip3=pip uv uvx conda mamba=conda npm npx pnpm=npm yarn=npm node');
 group(() => import('./termux/apt'), 'pkg=termuxPkg');
 group(
   () => import('./termux/commands'),
