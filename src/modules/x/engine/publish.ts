@@ -6,7 +6,7 @@ import { onTask, schedule, cancelTask } from '@/kernel/scheduler';
 import { charge } from '@/world/money';
 import { methodOnFile } from '@/world/methods';
 import { noteAbout } from '@/world/actors';
-import { accountById, actorOfAccount, meet, patchAccount } from './accounts';
+import { accountById, actorOfAccount, meet, patchAccount, wordsOf } from './accounts';
 import { addFollowers, collectVotes, setFollower, undoFuture } from './consequences';
 import { learnTaste, prependOwn } from './feed';
 import { poisson, promotedWave } from './impact';
@@ -143,7 +143,7 @@ export function createPost(input: NewXPost, accountId = myId(), at = clock.now()
       endsAt: at + clamp(input.poll.durationMs, 5 * MINUTE, 7 * DAY)
     },
     metrics: noMetrics(),
-    provenance: 'player',
+    provenance: wordsOf(accountById(accountId)!),
     viewer: {},
     whoCanReply: input.whoCanReply ?? 'everyone',
     status: 'live',
@@ -175,6 +175,8 @@ export function createThread(inputs: NewXPost[]): XPost[] {
 export function editPost(id: Id, text: string): ActResult {
   const post = storedPost(id);
   if (!post || !isMine(post.authorId)) return { ok: false, message: 'You can only edit your own posts.' };
+  // Written by the real company, on the real X.
+  if (post.provenance === 'mirrored') return { ok: false, message: 'This post can no longer be edited.' };
   if (!isSubscriber(post.authorId)) return { ok: false, message: 'Subscribe to Premium to edit posts.' };
   if (clock.now() - post.createdAt > HOUR)
     return { ok: false, message: 'Posts can only be edited within an hour of posting.' };
@@ -275,7 +277,7 @@ export function repost(id: Id): void {
         rootId: entry,
         repostOfId: id,
         metrics: noMetrics(),
-        provenance: 'player',
+        provenance: wordsOf(accountById(accountId)!),
         viewer: {},
         whoCanReply: 'everyone',
         status: 'live'

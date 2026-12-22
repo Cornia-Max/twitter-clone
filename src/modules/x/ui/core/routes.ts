@@ -85,7 +85,6 @@ export type Route =
     }
   | { screen: 'unsent'; tab: 'drafts' | 'scheduled' }
   | { screen: 'signup'; via?: string }
-  | { screen: 'login' }
   | { screen: 'note'; id: Id }
   | { screen: 'display' }
   | { screen: 'shortcuts' }
@@ -176,15 +175,12 @@ export function parseRoute(path: string): Route {
       };
     case 'intent':
       return { screen: 'compose', text: get('text'), url: get('url'), media: [] };
-    case 'login':
-      return { screen: 'login' };
     case 'signup':
       return { screen: 'signup' };
     case 'settings':
       return second === 'profile' ? { screen: 'edit-profile' } : { screen: 'missing' };
     case 'i':
-      if (second === 'flow')
-        return third === 'login' ? { screen: 'login' } : { screen: 'signup', via: get('via') };
+      if (second === 'flow') return { screen: 'signup', via: get('via') };
       if (second === 'display') return { screen: 'display' };
       if (second === 'keyboard_shortcuts') return { screen: 'shortcuts' };
       if (second === 'communitynotes' && third === 'write' && fourth) return { screen: 'note', id: fourth };

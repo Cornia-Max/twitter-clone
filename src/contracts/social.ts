@@ -22,6 +22,8 @@ export interface XAccount {
   mirroredAt?: Ms;
   pinnedPostId?: Id;
   isPlayer?: boolean;
+  /** Actor id of the company it speaks for, when the player runs that company. */
+  companyId?: Id;
   protected?: boolean;
   suspended?: { at: Ms; reason: string; permanent: boolean };
   /** Read-only until then after breaking the rules (12 hours or 7 days). */
@@ -178,9 +180,21 @@ export interface SocialService {
   account(idOrHandle: string): XAccount | undefined;
   /** Finds an account, mirroring it from the real X when unknown. */
   lookup(handle: string): Promise<XAccount | null>;
+  /** Every account the player can post from: their own, and those of the companies they run. */
+  mine(): XAccount[];
+  /**
+   * The account that speaks for a company the player runs. A bought company brings its own. For one they founded they
+   * name the account: with `accountId` one of their accounts takes that part, with null it stops.
+   */
+  companyAccount(companyId: Id, accountId?: Id | null): XAccount | undefined;
   posts(ids: Id[]): XPost[];
   post(id: Id): XPost | undefined;
-  createPost(input: NewXPost): XPost;
+  /** What stands under a post, oldest first. */
+  repliesTo(postId: Id): XPost[];
+  /** What others wrote to this account, under its posts or with its name in it, newest first. */
+  mentionsOf(accountId: Id): XPost[];
+  /** From the account in use, or from another one of `mine()`. Throws with X's own words when X refuses. */
+  createPost(input: NewXPost, accountId?: Id, at?: Ms): XPost;
   deletePost(id: Id): void;
   repost(id: Id): void;
   like(id: Id): void;

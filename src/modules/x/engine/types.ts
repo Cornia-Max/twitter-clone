@@ -79,6 +79,15 @@ export interface StoredAccount extends XAccount {
   deactivatedAt?: Ms;
   /** Fictional people: their bio and older posts have been written. */
   fleshedOut?: boolean;
+  /** Companies the player runs: followers at the last reading of the real profile. The rest was won or lost here. */
+  asRead?: number;
+  /** What the player changed on the profile of a company they run. Reading the real one again does not undo it. */
+  changed?: Partial<
+    Pick<
+      XAccount,
+      'handle' | 'name' | 'bio' | 'location' | 'website' | 'avatarUrl' | 'bannerUrl' | 'protected' | 'dms'
+    >
+  >;
 }
 
 /** What one of the player's accounts did with other accounts. Values are when it happened. */

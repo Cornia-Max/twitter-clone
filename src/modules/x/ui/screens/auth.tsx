@@ -3,9 +3,9 @@ import cn from 'clsx';
 import { clock } from '@/kernel/clock';
 import { continueWithGoogle, openUrl } from '@/os/api';
 import { BrandLogo } from '@/ui/brand-logo';
-import { accountsOf, createAccount, signIn, switchAccount } from '@/world/accounts';
+import { accountsOf, createAccount, switchAccount } from '@/world/accounts';
 import { getPlayer, playerName } from '@/world/player';
-import { checkHandle, suggestHandles, useMyAccounts } from '../../engine';
+import { checkHandle, suggestHandles } from '../../engine';
 import { LabelledSelect, numbers } from '../compose/attached';
 import { Icon } from '../core/icons';
 import { useNav } from '../core/nav';
@@ -389,120 +389,6 @@ export function Signup(): React.JSX.Element {
               </button>
             ))}
           </p>
-        </>
-      )}
-    </Frame>
-  );
-}
-
-/** Sign in to an account made in this world. */
-export function Login(): React.JSX.Element {
-  const { navigate, close } = useNav();
-  const { toast } = useActions();
-  const [wanted, setWanted] = useState('');
-  const [password, setPassword] = useState('');
-  const [asking, setAsking] = useState(false);
-  const [error, setError] = useState<string>();
-  const known = useMyAccounts();
-  const identifier = wanted.trim().toLowerCase().replace(/^@/, '');
-  const account = accountsOf('x').find((a) =>
-    [a.email, a.username].some((v) => v?.toLowerCase() === identifier)
-  );
-
-  const next = async (): Promise<void> => {
-    setError(undefined);
-    if (!asking) {
-      if (!account) return setError('Sorry, we could not find your account.');
-      if (account.passwordHash) return setAsking(true);
-    }
-    const result = await signIn('x', wanted, password);
-    if (!result.ok)
-      return setError(
-        result.error === 'password' ? 'Wrong password!' : 'Sorry, we could not find your account.'
-      );
-    toast(`Welcome back, @${result.account.username}`);
-    navigate(to.home, { replace: true });
-  };
-  return (
-    <Frame
-      back={asking}
-      onBack={() => (asking ? (setAsking(false), setError(undefined)) : close())}
-      onSubmit={() => void next()}
-      footer={
-        <>
-          <XButton size='xl' className='w-full' type='submit' disabled={asking ? !password : !wanted.trim()}>
-            {asking ? 'Log in' : 'Next'}
-          </XButton>
-          <p className='mt-6 text-(--x-dim)'>
-            Don’t have an account?{' '}
-            <button
-              type='button'
-              className='text-(--x-accent) hover:underline'
-              onClick={() => navigate(to.signup)}
-            >
-              Sign up
-            </button>
-          </p>
-        </>
-      }
-    >
-      {asking ? (
-        <>
-          <Title>Enter your password</Title>
-          <p className='mt-6 rounded-[4px] bg-(--x-card) px-2 pt-2 pb-2 text-(--x-dim)'>
-            <span className='block text-[13px]'>Username</span>
-            <span className='text-[17px]'>{wanted}</span>
-          </p>
-          <Field
-            label='Password'
-            type='password'
-            value={password}
-            onText={setPassword}
-            autoComplete='current-password'
-            error={error}
-            className='mt-4'
-            data-autofocus
-          />
-          <p className='mt-3 rounded-lg bg-(--x-card) px-3 py-2 text-[13px] text-(--x-dim)'>
-            {FAKE_PASSWORD}
-          </p>
-        </>
-      ) : (
-        <>
-          <Title>Sign in to X</Title>
-          <div className='mt-6 flex flex-col gap-4'>
-            <GoogleButton label='Sign in with Google' />
-            <Or />
-            <Field
-              label='Email or username'
-              value={wanted}
-              onText={setWanted}
-              autoComplete='off'
-              autoCapitalize='none'
-              error={error}
-            />
-            {known.length > 0 && (
-              <div className='flex flex-col gap-1'>
-                {known.map((item) => (
-                  <button
-                    key={item.id}
-                    type='button'
-                    className='flex items-center gap-3 rounded-full p-2 text-left transition-colors hover:bg-(--x-press)'
-                    onClick={() => {
-                      setWanted(item.handle);
-                      setError(undefined);
-                    }}
-                  >
-                    <AvatarImage account={item} size={32} />
-                    <span className='min-w-0'>
-                      <b className='block truncate'>{item.name}</b>
-                      <span className='block truncate text-(--x-dim)'>@{item.handle}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
         </>
       )}
     </Frame>

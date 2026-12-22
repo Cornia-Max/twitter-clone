@@ -314,11 +314,13 @@ export function startChronicle(): Unsubscribe[] {
       const social = tryService('social');
       const target = post.replyToId && social?.post(post.replyToId);
       const author = target ? social?.account(target.authorId) : undefined;
+      const from = social?.account(post.authorId);
+      const asCompany = from?.companyId ? ` as @${from.handle}, the account of ${from.name}` : '';
       note({
-        text: `${me()} ${author ? `replied to @${author.handle} on X` : 'posted on X'}: ${quote(post.text, 220) || 'a picture'}`,
-        who: [author?.actorId ?? undefined],
+        text: `${me()} ${author ? `replied to @${author.handle} on X` : 'posted on X'}${asCompany}: ${quote(post.text, 220) || 'a picture'}`,
+        who: [author?.actorId ?? undefined, from?.companyId],
         public: true,
-        weight: 0.12,
+        weight: asCompany ? 0.25 : 0.12,
         at: post.createdAt,
         key: `post:${post.id}`
       });

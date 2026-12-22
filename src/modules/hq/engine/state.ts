@@ -33,6 +33,8 @@ export interface FirmPost {
   by: Id | 'player';
   at: Ms;
   status: 'draft' | 'scheduled' | 'posted' | 'dropped' | 'failed';
+  /** What X said when it refused. */
+  why?: string;
   sendAt?: Ms;
   postId?: Id;
 }

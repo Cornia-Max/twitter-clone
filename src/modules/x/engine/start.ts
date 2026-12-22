@@ -5,6 +5,7 @@ import { accountsOf } from '@/world/accounts';
 import { contributeBrief } from '@/world/brief';
 import { openPlayerAccount } from './accounts';
 import { ambient, startAmbient } from './ambient';
+import { startCompanies } from './companies';
 import { startConsequences } from './consequences';
 import { startDms } from './dms';
 import { refillFeed } from './feed';
@@ -38,7 +39,8 @@ export function startX(): Unsubscribe[] {
     ...startDms(),
     ...startPublishing(),
     ...startAmbient(),
-    ...startPictures()
+    ...startPictures(),
+    ...startCompanies()
   ];
 }
 

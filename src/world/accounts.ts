@@ -77,6 +77,35 @@ export async function createAccount(input: {
   return account;
 }
 
+/**
+ * An account somebody else opened becomes one of the player's, such as that of a company they bought. It joins the others
+ * without being opened. Its id is the one the service already knows it by.
+ */
+export function joinAccount(
+  input: Pick<SimAccount, 'id' | 'service' | 'displayName'> & Partial<SimAccount>
+): void {
+  if (accountsState.get().accounts[input.id]) return;
+  accountsState.set((s) => {
+    s.accounts[input.id] = { via: 'system', twoFactor: false, createdAt: clock.now(), ...input };
+  });
+}
+
+/** It is no longer theirs. If it was open, another one of theirs on that service opens instead. */
+export function leaveAccount(id: Id): void {
+  const account = accountsState.get().accounts[id];
+  if (!account) return;
+  cancelTask(`restore:${id}`);
+  accountsState.set((s) => {
+    delete s.accounts[id];
+    if (s.current[account.service] !== id) return;
+    const [next] = Object.values(s.accounts)
+      .filter(({ service }) => service === account.service)
+      .sort((a, b) => a.createdAt - b.createdAt);
+    if (next) s.current[account.service] = next.id;
+    else delete s.current[account.service];
+  });
+}
+
 export function updateAccount(id: Id, patch: Partial<Omit<SimAccount, 'id' | 'service'>>): void {
   accountsState.set((s) => {
     if (s.accounts[id]) Object.assign(s.accounts[id], patch);

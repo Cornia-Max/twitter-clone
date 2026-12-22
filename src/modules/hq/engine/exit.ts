@@ -24,7 +24,7 @@ import { orgActor, ORGS } from '@/world/orgs';
 import { playerName } from '@/world/player';
 import { affect, book, cashOf, changeHeads, levelsNow, numbersLine } from './books';
 import { rebase } from './business';
-import { insideOf, later } from './talk';
+import { insideOf, later, mindOf } from './talk';
 import { mailFrom, tell } from './tell';
 import {
   activePeople,
@@ -74,6 +74,8 @@ export function endFirm(firmId: Id, why: string, at: Ms = clock.now()): void {
       if (post.status === 'draft' || post.status === 'scheduled') post.status = 'dropped';
   });
   cancelTask(`hq.lights:${firmId}`);
+  // The account the player opened for it stays theirs, but speaks for nobody any more.
+  if (firm.kind === 'own') tryService('social')?.companyAccount(mindOf(firm), null);
   for (const bid of firm.bids)
     if (bid.agreementId && getAgreement(bid.agreementId)?.status === 'offered')
       withdrawAgreement(bid.agreementId, why, at);

@@ -7,13 +7,13 @@ import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { useMirror } from '@/mirror/use-mirror';
 import { openApp } from '@/os/api';
+import { accountsState, switchAccount } from '@/world/accounts';
 import { getActor } from '@/world/actors';
 import { draw } from '@/world/pictures';
-import { getPlayer } from '@/world/player';
 import { compact, shortDate, timeAgo, timeOfDay } from '@/ui/format';
 import { pickFile } from '@/ui/file-picker';
 import { Media } from '@/ui/media';
-import { companyActorId, giveOrder } from '../../engine/talk';
+import { companyActorId, giveOrder, mindOf } from '../../engine/talk';
 import {
   dropPost,
   handleOf,
@@ -22,9 +22,10 @@ import {
   publish,
   replyAs,
   savePost,
-  schedulePost
+  schedulePost,
+  xAccountOf
 } from '../../engine/voice';
-import { nameOf, talks, unread, useThread } from '../../engine/state';
+import { getFirm, nameOf, talks, unread, useThread } from '../../engine/state';
 import { Chat } from '../chat';
 import {
   Area,
@@ -183,7 +184,10 @@ function Compose({ edit, onDone }: { edit?: FirmPost; onDone?: () => void }): Re
           onClick={() => {
             const id = store();
             if (id && publish(firm.id, id)) reset();
-            else setError('X did not take it. It is kept as a draft.');
+            else
+              setError(
+                `${getFirm(firm.id)?.posts.find((p) => p.id === id)?.why ?? 'X did not take it.'} It is kept as a draft.`
+              );
           }}
         >
           Post now
@@ -235,6 +239,7 @@ function PostCard({ post }: { post: FirmPost }): React.JSX.Element {
           {post.status === 'scheduled' && post.sendAt
             ? `goes out ${shortDate(post.sendAt)}, ${timeOfDay(post.sendAt)}`
             : `${STATUS[post.status]}, ${timeAgo(post.sendAt ?? post.at, { style: 'long' })}`}
+          {post.status === 'failed' && post.why && `: ${post.why}`}
         </span>
         {live && (
           <span className='tabular-nums'>
@@ -284,26 +289,33 @@ function Mentions(): React.JSX.Element {
   );
   const [answering, setAnswering] = useState<XPost>();
   const [text, setText] = useState('');
+  const [error, setError] = useState('');
   return (
     <div className='space-y-4'>
       <Block title='Replies and mentions' flush>
-        {inWorld?.map((p) => (
+        {inWorld.slice(0, 60).map((p) => (
           <Row key={p.id} className='items-start'>
             <span className='min-w-0 flex-1'>
               <span className='font-medium'>{tryService('social')?.account(p.authorId)?.name}</span>{' '}
               <span className={QUIET}>· {timeAgo(p.createdAt)}</span>
               <span className='block leading-[1.45] whitespace-pre-wrap'>{p.text}</span>
             </span>
-            <Button look='ghost' onClick={() => setAnswering(p)}>
+            <Button
+              look='ghost'
+              onClick={() => {
+                setError('');
+                setAnswering(p);
+              }}
+            >
               Reply
             </Button>
           </Row>
         ))}
-        {!inWorld?.length && (
+        {!inWorld.length && (
           <Empty
             action={handle && <Button onClick={() => openApp('x', `/${handle}`)}>Open @{handle} on X</Button>}
           >
-            {inWorld ? 'Nobody has replied to the company yet.' : 'Replies stand under the posts on X.'}
+            Nobody has replied to the company yet.
           </Empty>
         )}
       </Block>
@@ -332,10 +344,11 @@ function Mentions(): React.JSX.Element {
             look='main'
             disabled={!text.trim() || text.length > LONGEST}
             onClick={() => {
-              if (answering && replyAs(firm, answering, text)) {
-                setAnswering(undefined);
-                setText('');
-              }
+              if (!answering) return;
+              const { post, why } = replyAs(firm, answering, text);
+              if (!post) return setError(why ?? 'X did not take it.');
+              setAnswering(undefined);
+              setText('');
             }}
           >
             Reply
@@ -344,8 +357,64 @@ function Mentions(): React.JSX.Element {
       >
         <p className={cn('border-l-2 pl-3', LINE)}>{answering?.text}</p>
         <Area label='Reply' value={text} rows={4} autoFocus onChange={(e) => setText(e.target.value)} />
+        {error && <p className='mt-2 text-[#b3261e] dark:text-[#ff9b93]'>{error}</p>}
       </Modal>
     </div>
+  );
+}
+
+/** A company the player founded speaks through an account they opened for it on X. */
+function Connect(): React.JSX.Element {
+  const { firm } = useConsole();
+  // Another account opened on X shows up here by itself.
+  const logins = accountsState.use((s) => s.accounts);
+  const [, chosen] = useState(0);
+  const social = tryService('social');
+  const free = logins ? (social?.mine() ?? []).filter(({ companyId }) => !companyId) : [];
+  const signUp = (): void => openApp('x', '/i/flow/signup');
+  return (
+    <Page title='X account' sub={`${firm.name} has no account on X yet.`}>
+      <Block title='Which account speaks for the company?' flush>
+        {free.map((account) => (
+          <Row key={account.id}>
+            <span className='min-w-0 flex-1'>
+              <span className='block truncate font-medium'>{account.name}</span>
+              <span className={cn('block truncate', QUIET)}>
+                @{account.handle} · {compact(account.followers)} followers
+              </span>
+            </span>
+            <Button
+              onClick={() => {
+                social?.companyAccount(mindOf(firm), account.id);
+                chosen((n) => n + 1);
+              }}
+            >
+              Use this one
+            </Button>
+          </Row>
+        ))}
+        {free.length ? (
+          <Row>
+            <span className={cn('min-w-0 flex-1', QUIET)}>
+              Most companies have one of their own, next to that of the founder.
+            </span>
+            <Button look='main' onClick={signUp}>
+              Open one on X
+            </Button>
+          </Row>
+        ) : (
+          <Empty
+            action={
+              <Button look='main' onClick={signUp}>
+                Open one on X
+              </Button>
+            }
+          >
+            You have no account on X that could speak for {firm.name}.
+          </Empty>
+        )}
+      </Block>
+    </Page>
   );
 }
 
@@ -357,7 +426,10 @@ export function Social(): React.JSX.Element {
     .sort((a, b) => b.movedAt - a.movedAt);
   const thread = useThread(rest[0] === 'messages' ? rest[1] : undefined);
   const handle = handleOf(firm);
-  const account = handle ? tryService('social')?.account(handle) : undefined;
+  // Its account joins the player's own once X has answered.
+  const logins = accountsState.use((s) => s.accounts);
+  const account = xAccountOf(firm);
+  const mine = !!account && account.id in logins;
 
   if (thread?.kind === 'contact' && thread.firmId === firm.id)
     return (
@@ -393,25 +465,7 @@ export function Social(): React.JSX.Element {
   const waiting = firm.posts.filter(({ status }) => status === 'draft' || status === 'failed');
   const planned = firm.posts.filter(({ status }) => status === 'scheduled');
   const posted = firm.posts.filter(({ status }) => status === 'posted');
-  if (firm.kind === 'own' && !handle)
-    return (
-      <Page title='X account' sub={`${firm.name} speaks through your own account until it has one.`}>
-        <Block className='mb-4'>
-          <Compose />
-          <p className={cn('mt-3 text-[12px]', QUIET)}>
-            The first post opens an account in the name of {firm.name}.{' '}
-            {getPlayer() ? 'Yours stays as it is.' : ''}
-          </p>
-        </Block>
-        {firm.posts.length > 0 && (
-          <Block title='Drafts' flush>
-            {waiting.map((p) => (
-              <PostCard key={p.id} post={p} />
-            ))}
-          </Block>
-        )}
-      </Page>
-    );
+  if (firm.kind === 'own' && !account) return <Connect />;
   return (
     <Page
       title='X account'
@@ -428,7 +482,20 @@ export function Social(): React.JSX.Element {
             {account ? ` · ${compact(account.followers)} followers` : ''}
           </>
         ) : (
-          'No account yet. The first post opens one.'
+          'Its account could not be found on X.'
+        )
+      }
+      actions={
+        account &&
+        mine && (
+          <Button
+            onClick={() => {
+              switchAccount(account.id);
+              openApp('x', '/home');
+            }}
+          >
+            Use X as @{account.handle}
+          </Button>
         )
       }
     >

@@ -1,7 +1,8 @@
-import { accountById, localAccount, me } from './accounts';
+import { accountById, localAccount, me, playerAccounts } from './accounts';
 import { postAs } from './ambient';
+import { companyAccount } from './companies';
 import { sendMessage } from './dms';
-import { storedPost, viewPost } from './posts';
+import { mentionsOf, repliesTo, storedPost, viewPost } from './posts';
 import * as publish from './publish';
 import { buzz, sentiment } from './reputation';
 import { lookup } from './sync';
@@ -15,12 +16,16 @@ export const social: SocialService = {
     return found && accountById(found.id);
   },
   lookup,
+  mine: playerAccounts,
+  companyAccount,
   posts: (ids) => ids.map((id) => social.post(id)).filter((p): p is XPost => !!p),
   post: (id) => {
     const post = storedPost(id);
     return post && viewPost(post);
   },
-  createPost: (input) => publish.createPost(input),
+  repliesTo: (postId) => repliesTo(postId).map((post) => viewPost(post)),
+  mentionsOf: (accountId) => mentionsOf(accountId).map((post) => viewPost(post)),
+  createPost: (input, accountId, at) => publish.createPost(input, accountId, at),
   deletePost: publish.deletePost,
   repost: publish.repost,
   like: publish.like,

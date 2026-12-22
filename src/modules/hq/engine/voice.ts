@@ -10,7 +10,7 @@ import { companyActorId, answersFor, insideOf, mindOf } from './talk';
 import { edit, getFirm, logged, openThread, put, runs } from './state';
 import { tell } from './tell';
 import type { Id, MediaItem, Ms, Unsubscribe } from '@/contracts/common';
-import type { XPost } from '@/contracts/social';
+import type { NewXPost, XAccount, XPost } from '@/contracts/social';
 import type { Firm, FirmPost, Thread } from './state';
 
 /** The company's own account on X: what it says, and who writes to it. */
@@ -23,8 +23,34 @@ declare module '@/kernel/scheduler' {
 
 export const LONGEST = 280;
 
-/** Handle of its account, when it has one. Companies without one get theirs with the first post. */
-export const handleOf = (firm: Firm): string | undefined => getActor(mindOf(firm))?.handles.x;
+/**
+ * Its account on X. A bought company brings the one it has. A founded one has none until the player opens it on X and
+ * names it here.
+ */
+export function xAccountOf(firm: Firm): XAccount | undefined {
+  const social = tryService('social');
+  const mine = social?.companyAccount(mindOf(firm));
+  if (mine || firm.kind === 'own') return mine;
+  const handle = getActor(mindOf(firm))?.handles.x;
+  return handle ? social?.account(handle) : undefined;
+}
+export const handleOf = (firm: Firm): string | undefined =>
+  xAccountOf(firm)?.handle ?? (firm.kind === 'held' ? getActor(mindOf(firm))?.handles.x : undefined);
+
+/** Says something as the company. People who run a company post from its account; X may refuse, in its own words. */
+function say(firm: Firm, input: NewXPost, importance: number, at?: Ms): { post?: XPost; why?: string } {
+  const social = tryService('social');
+  const account = social?.companyAccount(mindOf(firm));
+  try {
+    if (social && account) return { post: social.createPost(input, account.id, at) };
+    // Its real profile could not be read yet. The company speaks all the same.
+    if (firm.kind === 'held')
+      return { post: social?.postAs({ ...input, actorId: companyActorId(firm), importance, at }) };
+    return { why: `${firm.name} has no account on X yet.` };
+  } catch (error) {
+    return { why: error instanceof Error ? error.message : undefined };
+  }
+}
 
 export function savePost(
   firmId: Id,
@@ -72,16 +98,11 @@ export function publish(firmId: Id, id: Id, at: Ms = clock.now()): boolean {
   const firm = getFirm(firmId);
   const draft = firm?.posts.find((p) => p.id === id);
   if (!firm || !draft || draft.status === 'posted' || !runs(firmId)) return false;
-  const post = tryService('social')?.postAs({
-    actorId: companyActorId(firm),
-    text: draft.text,
-    media: draft.media,
-    importance: 0.4,
-    at
-  });
+  const { post, why } = say(firm, { text: draft.text, media: draft.media }, 0.4, at);
   edit(firmId, (f) => {
     const p = f.posts.find((one) => one.id === id);
-    if (p) Object.assign(p, post ? { status: 'posted', postId: post.id, sendAt: at } : { status: 'failed' });
+    if (p)
+      Object.assign(p, post ? { status: 'posted', postId: post.id, sendAt: at } : { status: 'failed', why });
   });
   if (!post) return false;
   logged(firmId, playerName(), `Posted on X: ${oneLine(draft.text).slice(0, 80)}`, false, at);
@@ -96,33 +117,15 @@ export function publish(firmId: Id, id: Id, at: Ms = clock.now()): boolean {
   return true;
 }
 
-/** What X may offer one day; until then the post itself shows its answers. */
-interface MoreSocial {
-  repliesTo?: (postId: Id) => XPost[];
-  mentionsOf?: (accountId: Id) => XPost[];
-}
-export function mentionsFor(firm: Firm): XPost[] | null {
-  const social = tryService('social');
-  const more = social as (typeof social & MoreSocial) | undefined;
-  if (!more?.repliesTo && !more?.mentionsOf) return null;
-  const account = handleOf(firm) ? more.account(handleOf(firm)!) : undefined;
-  const found = [
-    ...(account ? (more.mentionsOf?.(account.id) ?? []) : []),
-    ...firm.posts.flatMap((p) => (p.postId ? (more.repliesTo?.(p.postId) ?? []) : []))
-  ];
-  return [...new Map(found.map((p) => [p.id, p])).values()].sort((a, b) => b.createdAt - a.createdAt);
+/** What people write to it on X. */
+export function mentionsFor(firm: Firm): XPost[] {
+  const account = xAccountOf(firm);
+  return account ? (tryService('social')?.mentionsOf(account.id) ?? []) : [];
 }
 
 /** Answers a post as the company. */
-export function replyAs(firm: Firm, post: XPost, text: string): boolean {
-  if (!runs(firm.id) || !text.trim()) return false;
-  return !!tryService('social')?.postAs({
-    actorId: companyActorId(firm),
-    text: text.trim(),
-    replyToId: post.id,
-    importance: 0.2
-  });
-}
+export const replyAs = (firm: Firm, post: XPost, text: string): { post?: XPost; why?: string } =>
+  runs(firm.id) && text.trim() ? say(firm, { text: text.trim(), replyToId: post.id }, 0.2) : {};
 
 /** Somebody writes to the company in a private message. */
 export function incoming(firm: Firm, actorId: Id, text: string, at: Ms): Thread {

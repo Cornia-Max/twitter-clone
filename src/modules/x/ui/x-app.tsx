@@ -36,7 +36,6 @@ import type { Page } from './shell/use-pages';
 
 const Landing = lazy(() => import('./screens/auth').then((m) => ({ default: m.Landing })));
 const Signup = lazy(() => import('./screens/auth').then((m) => ({ default: m.Signup })));
-const Login = lazy(() => import('./screens/auth').then((m) => ({ default: m.Login })));
 
 function Missing(): React.JSX.Element {
   const { navigate } = useNav();
@@ -185,7 +184,7 @@ export default function XApp(props: SurfaceProps): React.JSX.Element {
     return () => scroller.removeEventListener('scroll', follow);
   }, [scroller]);
 
-  const signing = !more && (route.screen === 'signup' || route.screen === 'login');
+  const signing = !more && route.screen === 'signup';
   const guestOnly = !me && !signing && !(more ? more.guests : PUBLIC.includes(route.screen));
   const bare = signing || guestOnly || more?.layout === 'bare';
   const tabs = narrow && !!me && !bare && !more?.hideTabs?.(page.path);
@@ -210,8 +209,6 @@ export default function XApp(props: SurfaceProps): React.JSX.Element {
                     <Landing />
                   ) : more ? (
                     screen
-                  ) : route.screen === 'login' ? (
-                    <Login />
                   ) : (
                     <Signup />
                   )

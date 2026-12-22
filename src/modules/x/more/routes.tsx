@@ -58,7 +58,7 @@ export const moreRoutes: MoreRoute[] = [
     keyOf: () => 'signup'
   },
   {
-    match: at(/^\/i\/flow\/login$/),
+    match: at(/^\/(?:i\/flow\/)?login$/),
     component: lazy(() => import('./ui/flow/login')),
     layout: 'bare',
     guests: true

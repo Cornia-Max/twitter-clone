@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { clock, MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { useActor } from '@/world/actors';
-import { cleanHandle, findAccount, localAccount, playerAccounts, viewAccount } from './accounts';
+import { cleanHandle, findAccount, isBrought, localAccount, playerAccounts, viewAccount } from './accounts';
 import { canMessage, conversationOf, markRead, messagesOf, sendMessage } from './dms';
 import { extendFeed, refillFeed, showPending } from './feed';
 import { stillGrowing } from './metrics';
@@ -140,7 +140,10 @@ export function useProfile(handle: string): ProfileView {
   const { busy, trouble } = useBusy(`profile:${wanted}`);
   const refreshAt = useNow(5 * MINUTE);
   useEffect(() => {
-    if (wanted && !findAccount(wanted)?.isPlayer) void openProfile(wanted);
+    const known = findAccount(wanted);
+    if (!wanted || (known?.isPlayer && !isBrought(known))) return;
+    // The real X knows a renamed company by its old name.
+    void openProfile(known?.changed?.handle ? known.id.replace(/^x_/, '') : wanted);
   }, [wanted, refreshAt]);
   const known = !!account || !!localAccount(wanted);
   const messaging = useMemo(

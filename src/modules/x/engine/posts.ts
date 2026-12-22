@@ -3,7 +3,7 @@ import { rng } from '@/kernel/rng';
 import { mirror } from '@/mirror';
 import { freshnessOf } from '@/mirror/store';
 import { shown } from '@/world/pictures/look';
-import { cleanHandle, makeWay, realAccountId } from './accounts';
+import { cleanHandle, makeWay, realAccountId, wordsOf } from './accounts';
 import { finalMetrics, metricsAt, noMetrics, progress } from './metrics';
 import { accounts, actionsOf, isOut, myId, postIndex, posts, session, setTrouble, statusId } from './state';
 import { topicOf } from './topics';
@@ -39,6 +39,23 @@ export const repliesTo = (id: Id, now = clock.now()): StoredPost[] => {
   const { byId } = posts.get();
   return (postIndex().children.get(id) ?? []).map((child) => byId[child]).filter((post) => isOut(post, now));
 };
+
+/** What others wrote under the posts of an account, or with its name in it, newest first. */
+export function mentionsOf(accountId: Id, now = clock.now()): StoredPost[] {
+  const { byId } = posts.get();
+  const handle = accounts.get().byId[accountId]?.handle.toLowerCase();
+  if (!handle) return [];
+  return Object.values(byId)
+    .filter(
+      (post) =>
+        post.authorId !== accountId &&
+        post.status === 'live' &&
+        !post.repostOfId &&
+        isOut(post, now) &&
+        (byId[post.replyToId ?? '']?.authorId === accountId || mentionsIn(post.text).includes(handle))
+    )
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
 
 /** A post as the player sees it now: living numbers plus their own like, repost, bookmark. */
 export function viewPost(
@@ -312,7 +329,7 @@ export function writtenPost(draft: Draft): StoredPost {
     card: draft.card,
     metrics: noMetrics(),
     waves: draft.waves,
-    provenance: author.isPlayer ? 'player' : author.provenance === 'fictional' ? 'fictional' : 'simulated',
+    provenance: wordsOf(author),
     viewer: {},
     whoCanReply: 'everyone',
     status: 'live',

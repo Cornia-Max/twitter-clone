@@ -11,7 +11,7 @@ import { personByHandle, personOf } from './population';
 import { accounts, emptyActions, emptyRelations, actions, myId, posts, postIndex, relations } from './state';
 import { topicOf } from './topics';
 import type { Actor } from '@/contracts/actors';
-import type { Id } from '@/contracts/common';
+import type { Id, Provenance } from '@/contracts/common';
 import type { SimAccount } from '@/contracts/identity';
 import type { MirrorXProfile } from '@/contracts/mirror';
 import type { XAccount } from '@/contracts/social';
@@ -47,19 +47,33 @@ export function viewAccount(account: StoredAccount, now = clock.now()): StoredAc
       : account;
   const own = relations.get().byAccount[account.id];
   const byId = posts.get().byId;
+  // A company brings what it had. Its posts copied from X are already in that number.
+  const before = isBrought(account);
   const written = (postIndex().byAuthor.get(account.id) ?? []).filter(
-    (id) => byId[id].status !== 'deleted' && byId[id].status !== 'removed' && byId[id].createdAt <= now
+    (id) =>
+      byId[id].status !== 'deleted' &&
+      byId[id].status !== 'removed' &&
+      byId[id].createdAt <= now &&
+      !(before && byId[id].provenance === 'mirrored')
   );
   return {
     ...account,
     followers:
       followersAt(account.followers, account.growth, now) +
       Object.values(own?.followers ?? {}).filter((at) => at <= now).length,
-    following: Object.keys(own?.following ?? {}).length,
-    posts: written.length,
+    following: Object.keys(own?.following ?? {}).length + (before ? account.following : 0),
+    posts: written.length + (before ? account.posts : 0),
     locked: account.locked && account.locked.until > now ? account.locked : undefined
   };
 }
+
+/** It existed before the player got it, together with the company it speaks for. */
+export const isBrought = (account: StoredAccount | undefined): boolean =>
+  !!account?.companyId && account.provenance !== 'player';
+
+/** Whose words a new post is. What the player writes in the name of a real company is a simulation like all else here. */
+export const wordsOf = ({ provenance }: StoredAccount): Provenance =>
+  provenance === 'player' || provenance === 'fictional' ? provenance : 'simulated';
 
 export const accountById = (id: Id | undefined): StoredAccount | undefined => {
   const found = id ? accounts.get().byId[id] : undefined;
@@ -136,6 +150,8 @@ export function makeWay(handle: string): void {
 
 /** The account an actor posts from, created the first time they show up. Nobody invented ever gets a real one. */
 export function accountOfActor(actor: Actor): StoredAccount {
+  const ran = accountOfCompany(actor.id);
+  if (ran) return ran;
   const own = accounts.get().byId[actor.id];
   if (own && !own.isPlayer) return own;
   const handle = actor.handles.x;
@@ -150,6 +166,10 @@ export function accountOfActor(actor: Actor): StoredAccount {
   accounts.set((s) => void (s.byId[account.id] = account));
   return account;
 }
+
+/** The account that speaks for a company the player runs. */
+export const accountOfCompany = (companyId: Id): StoredAccount | undefined =>
+  playerAccounts().find((account) => account.companyId === companyId);
 
 /** Who is behind an account. */
 export const actorOfAccount = (account: XAccount | undefined): Actor | undefined =>
@@ -267,6 +287,16 @@ export function saveProfile(profile: MirrorXProfile): StoredAccount {
     relation: { sentiment: 0, familiarity: 0, notes: [] }
   });
   const previous = accounts.get().byId[id];
+  const kept: Partial<StoredAccount> = previous?.companyId
+    ? {
+        isPlayer: true,
+        companyId: previous.companyId,
+        plan: previous.plan,
+        growth: previous.growth,
+        followers: profile.followers + previous.followers - (previous.asRead ?? previous.followers),
+        asRead: profile.followers
+      }
+    : {};
   const account: StoredAccount = {
     id,
     actorId: actor.id,
@@ -299,7 +329,10 @@ export function saveProfile(profile: MirrorXProfile): StoredAccount {
           { item: 'verified' as const, weight: 3 },
           { item: 'closed' as const, weight: kind === 'org' ? 2 : 5 }
         ]),
-    topic
+    topic,
+    ...kept,
+    changed: previous?.changed,
+    ...previous?.changed
   };
   accounts.set((s) => void (s.byId[id] = account));
   return account;
@@ -379,7 +412,10 @@ export function updateProfile(
   accountId = myId()
 ): void {
   if (!accountId) return;
-  patchAccount(accountId, (account) => void Object.assign(account, patch));
+  patchAccount(accountId, (account) => {
+    Object.assign(account, patch);
+    if (isBrought(account)) account.changed = { ...account.changed, ...patch };
+  });
   updateAccount(accountId, {
     ...(patch.name && { displayName: patch.name }),
     ...(patch.avatarUrl !== undefined && { avatarUrl: patch.avatarUrl })
@@ -390,11 +426,14 @@ export const setHandle = async (handle: string, accountId = myId()): Promise<Act
   const result = await checkHandle(handle);
   if (!result.ok || !accountId) return result;
   const username = handle.trim().replace(/^@/, '');
-  patchAccount(accountId, (account) => void (account.handle = username));
+  patchAccount(accountId, (account) => {
+    account.handle = username;
+    if (isBrought(account)) account.changed = { ...account.changed, handle: username };
+  });
   updateAccount(accountId, { username });
   return result;
 };
 
 /** How the player's name is known to the world, for prompts. */
 export const playerLine = (account: XAccount): string =>
-  `@${account.handle} (${account.name}), ${account.followers.toLocaleString('en-US')} followers, ${account.verified === 'none' ? 'not verified' : 'verified'}, joined ${new Date(account.joinedAt).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}${account.bio ? `, bio: ${account.bio}` : ''}${getPlayer() ? '' : ' (new here)'}`;
+  `@${account.handle} (${account.name})${account.companyId ? `, the official account of ${getActor(account.companyId)?.name ?? account.name}, a company the player runs` : ''}, ${account.followers.toLocaleString('en-US')} followers, ${account.verified === 'none' ? 'not verified' : 'verified'}, joined ${new Date(account.joinedAt).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}${account.bio ? `, bio: ${account.bio}` : ''}${getPlayer() ? '' : ' (new here)'}`;

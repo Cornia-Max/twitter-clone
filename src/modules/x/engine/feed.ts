@@ -1,5 +1,6 @@
 import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { getActor } from '@/world/actors';
+import { isBrought } from './accounts';
 import { finalMetrics } from './metrics';
 import { rankFeed } from './ranking';
 import { newestReal } from './sync';
@@ -59,7 +60,10 @@ function eligible(kind: FeedKind, now: Ms): StoredPost[] {
         (!!own.following[post.authorId] || post.authorId === myId()) &&
         (!post.replyToId || !!own.following[byId[post.replyToId]?.authorId ?? ''])
       );
-    return !post.replyToId && !accounts.get().byId[post.authorId]?.isPlayer;
+    if (post.replyToId || post.authorId === myId()) return false;
+    const author = accounts.get().byId[post.authorId];
+    // Their own are on their profile. A company they run is news like others.
+    return !author?.isPlayer || isBrought(author);
   });
 }
 
