@@ -211,6 +211,8 @@ interface Running {
   lane: Lane;
   /** The most it can still cost. Money that is not booked yet, but as good as spent. */
   usd: number;
+  /** Something worked on for a minute or more, like a drawing. */
+  long: boolean;
 }
 interface Waiting extends Running {
   run: () => void;
@@ -228,16 +230,17 @@ const limitOf = (lane: Lane): number => settings.get().dailyBudgetUsd * SHARE[la
 const promised = (except?: Running): number =>
   [...running].reduce((sum, call) => sum + (call === except ? 0 : call.usd), 0);
 
-function hasSlot(lane: Lane): boolean {
+function hasSlot({ lane, long }: Running): boolean {
   if (running.size >= parallel) return false;
   if (lane === 'live') return true;
   if (lane === 'ambient' && Date.now() < ambientFrom) return false;
   const crowd = [...running].filter((call) => call.lane !== 'live');
-  return (
-    // One place is always free, so the player never waits behind the crowd.
-    crowd.length < Math.max(1, parallel - 1) &&
-    (lane !== 'ambient' || crowd.filter((call) => call.lane === 'ambient').length < AMBIENT_LIMIT)
-  );
+  // One place is always free, so the player never waits behind the crowd.
+  if (crowd.length >= Math.max(1, parallel - 1)) return false;
+  if (lane !== 'ambient') return true;
+  const background = crowd.filter((call) => call.lane === 'ambient');
+  // One long job at a time, so that everybody else's life goes on next to it.
+  return background.length < AMBIENT_LIMIT && !(long && background.some((call) => call.long));
 }
 
 /** The rest of the budget may already be promised to running calls. Whether it is really gone shows when they are done. */
@@ -249,7 +252,7 @@ function pump(): void {
   queue.sort((a, b) => WEIGHT[a.lane] - WEIGHT[b.lane]);
   for (let i = 0; i < queue.length && running.size < parallel;) {
     const next = queue[i];
-    if (!hasSlot(next.lane) || mustWait(next.lane)) {
+    if (!hasSlot(next) || mustWait(next.lane)) {
       i++;
       continue;
     }
@@ -316,10 +319,10 @@ function report(error: unknown): BrainError {
 }
 
 /** Waits until it is this call's turn. */
-const turn = (lane: Lane, usd: number, signal?: AbortSignal): Promise<Running> =>
+const turn = ({ lane, effort = 'low', signal }: BrainRequest, usd: number): Promise<Running> =>
   new Promise((start, abort) => {
     if (signal?.aborted) return abort(new BrainError('aborted', 'Canceled'));
-    const waiting: Waiting = { lane, usd, run: () => start(waiting) };
+    const waiting: Waiting = { lane, usd, long: effort !== 'low', run: () => start(waiting) };
     queue.push(waiting);
     signal?.addEventListener('abort', () => {
       const index = queue.indexOf(waiting);
@@ -358,7 +361,7 @@ async function enqueue<T>(
     assertAvailable(request.lane);
     const model = currentModel();
     const wanted = base(request, model);
-    const mine = (call = await turn(request.lane, mostUsd(wanted, model), request.signal));
+    const mine = (call = await turn(request, mostUsd(wanted, model)));
     const key = assertAvailable(request.lane);
     if (request.lane === 'ambient') backgroundAsked();
     let first = true;

@@ -1,4 +1,5 @@
-import { addToHome, firstLayout, removeFromHome } from '../home-layout';
+import { current } from 'immer';
+import { addToHome, firstLayout, isFolder, isWidget, removeFromHome } from '../home-layout';
 import { allApps, os } from '../api';
 import type { HomeLayout } from '../home-layout';
 
@@ -68,9 +69,16 @@ export function prepareHome(): void {
       Object.assign(s, firstLayout(dock, [...others, ...extra]));
       return;
     }
-    let layout: HomeLayout = { dock: [...s.dock], pages: s.pages.map((page) => [...page]) };
-    for (const id of [...layout.dock, ...layout.pages.flat()])
-      if (id && !s.installed.includes(id) && !s.installing[id]) layout = removeFromHome(layout, id);
+    const { dock, pages, folders } = current(s);
+    let layout: HomeLayout = { dock, pages, folders };
+    const onHome = [
+      ...dock,
+      ...pages.flat(),
+      ...Object.values(folders).flatMap(({ apps: inside }) => inside)
+    ];
+    for (const id of onHome)
+      if (id && !isFolder(id) && !isWidget(id) && !s.installed.includes(id) && !s.installing[id])
+        layout = removeFromHome(layout, id);
     for (const app of visible) layout = addToHome(layout, app.id);
     Object.assign(s, layout);
   });

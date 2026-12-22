@@ -4,6 +4,7 @@ import { newId } from '@/kernel/ids';
 import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { accountsState } from './accounts-state';
+import { inHomeTime } from './brief';
 import { deliverEmail, mailboxAt, receiveSms } from './comms';
 import { getPlayer } from './player';
 import type { Restriction, SimAccount } from '@/contracts/identity';
@@ -159,11 +160,19 @@ export function signOut(service: string): void {
  */
 export function restrictAccount(
   id: Id,
-  input: { kind: Restriction['kind']; reason: string; until?: Ms; label: string; contact?: string }
+  input: {
+    kind: Restriction['kind'];
+    reason: string;
+    until?: Ms;
+    label: string;
+    contact?: string;
+    /** When, if that lies in the past. */
+    at?: Ms;
+  }
 ): void {
   if (!accountsState.get().accounts[id]) return;
-  const { kind, reason, until, label, contact } = input;
-  updateAccount(id, { restriction: { kind, reason, since: clock.now(), until } });
+  const { kind, reason, until, label, contact, at = clock.now() } = input;
+  updateAccount(id, { restriction: { kind, reason, since: at, until } });
   cancelTask(`restore:${id}`);
   if (until) schedule('accounts.restore', { id, label }, { at: until, key: `restore:${id}` });
   const account = accountsState.get().accounts[id];
@@ -177,8 +186,7 @@ export function restrictAccount(
     text: [
       `Your ${label} account${account.username || account.email ? ` (${account.username ?? account.email})` : ''} has been ${verb}.`,
       `Reason: ${reason}`,
-      until &&
-        `This ends on ${new Date(until).toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' })}.`,
+      until && `This ends on ${inHomeTime(until, { dateStyle: 'long', timeStyle: 'short' })}.`,
       kind === 'banned'
         ? 'This decision is final.'
         : contact && 'If you think this is a mistake, reply to this email and explain what happened.'
@@ -186,7 +194,8 @@ export function restrictAccount(
       .filter(Boolean)
       .join('\n\n'),
     category: 'updates',
-    important: true
+    important: true,
+    at
   });
 }
 

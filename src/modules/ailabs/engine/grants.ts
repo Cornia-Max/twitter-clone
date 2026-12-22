@@ -133,6 +133,8 @@ function labPowers(actor: Actor): Power[] {
   list.push(
     {
       id: 'announce_in_app',
+      public: true,
+      announces: true,
       what: `tell the people who use ${product.name} about something inside the app itself: a change, a new model, an apology. text: a short title, a colon, one or two sentences`,
       when: 'alone',
       weight: 0.2,

@@ -1,32 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import cn from 'clsx';
 import { AppWindow, Lock, Smartphone, TabletSmartphone } from 'lucide-react';
 import { os, setMode } from '../api';
-import { fitPhone, fitWide, isHandheld } from './fit';
+import { fitPhone, fitSize, fitWide, isHandheld } from './fit';
 import { holdPower, pressPower, pressVolume } from './hardware';
-import { metricsFor } from './metrics';
+import { iconFor, metricsFor } from './metrics';
 import { keepFocus, NAV_ACTIONS, NavMark } from './nav-buttons';
 import { Screen } from './screen';
+import { useViewport } from './viewport';
 import type { DeviceMode } from '../api';
 
 const RIM = 3;
 const BEZEL = 9;
 const RAIL = 76;
-
-function useWindowSize(): { width: number; height: number; coarse: boolean } {
-  const read = (): { width: number; height: number; coarse: boolean } => ({
-    width: innerWidth,
-    height: innerHeight,
-    coarse: matchMedia('(pointer: coarse)').matches
-  });
-  const [size, setSize] = useState(read);
-  useEffect(() => {
-    const update = (): void => setSize(read());
-    addEventListener('resize', update);
-    return () => removeEventListener('resize', update);
-  }, []);
-  return size;
-}
 
 /** A key on the edge of the phone. Holding power opens the power menu; holding volume repeats. */
 function SideKey({
@@ -116,20 +102,28 @@ function Rail(): React.JSX.Element {
 }
 
 /** The phone as an object on the desk, or, on a real phone, just its display. */
-export function Device({ setup }: { setup?: React.ReactNode }): React.JSX.Element {
-  const { width, height, coarse } = useWindowSize();
-  const { mode, front } = os.use((s) => ({ mode: s.mode, front: s.front }));
+export function Device({
+  awake = true,
+  setup
+}: {
+  /** The apps are loaded. */
+  awake?: boolean;
+  setup?: React.ReactNode;
+}): React.JSX.Element {
+  const { width, height, coarse, free } = useViewport();
+  const { mode, front, buttons, chosen } = os.use((s) => ({
+    chosen: s.size,
+    mode: s.mode,
+    front: s.front,
+    buttons: s.navigation === 'buttons'
+  }));
   const handheld = isHandheld(width, height, coarse);
   const view = handheld || setup ? 'phone' : mode === 'full' && !front ? 'phone' : mode;
   const framed = !handheld && view !== 'full';
 
   const hasSetup = Boolean(setup);
   const short = handheld && height < 520;
-  const metrics = useMemo(
-    () => ({ ...metricsFor(view, handheld), setup: hasSetup, short }),
-    [view, handheld, hasSetup, short]
-  );
-
+  const typing = Boolean(free);
   const edge = 2 * (RIM + BEZEL);
   const margin = height > 900 ? 24 : 12;
   const room = { width: width - 2 * RAIL - edge - 8, height: height - 2 * margin - edge };
@@ -138,12 +132,25 @@ export function Device({ setup }: { setup?: React.ReactNode }): React.JSX.Elemen
     : view === 'wide'
       ? fitWide({ ...room, width: width - RAIL - edge - 44 })
       : fitPhone(room);
+  const size = setup ? 1 : fitSize(chosen, fit.width);
+  const icon = short ? 42 : iconFor(view === 'phone' ? fit.width / size : Infinity);
+  const metrics = useMemo(
+    () => ({
+      ...metricsFor(view, handheld, { typing, buttons: buttons && !hasSetup }),
+      setup: hasSetup,
+      short,
+      icon,
+      starting: !awake
+    }),
+    [view, handheld, typing, buttons, hasSetup, short, icon, awake]
+  );
   const radius = !framed ? 0 : view === 'wide' ? 30 : 46;
 
   return (
     <div
       className={cn(
-        'relative flex h-full w-full items-center justify-center overflow-hidden',
+        'relative flex w-full justify-center overflow-hidden',
+        framed ? 'h-full items-center' : 'h-dvh items-start',
         framed && 'bg-[radial-gradient(120%_90%_at_50%_0%,#1b1e26_0%,#0d0f14_55%,#07080b_100%)]'
       )}
     >
@@ -153,7 +160,7 @@ export function Device({ setup }: { setup?: React.ReactNode }): React.JSX.Elemen
         style={
           framed
             ? { zoom: fit.scale, width: fit.width + edge, height: fit.height + edge }
-            : { width: '100%', height: '100dvh' }
+            : { width: '100%', height: free?.height ?? '100dvh', top: free?.top }
         }
       >
         {framed && (
@@ -167,7 +174,9 @@ export function Device({ setup }: { setup?: React.ReactNode }): React.JSX.Elemen
           </div>
         )}
         <div className='absolute' style={{ inset: framed ? RIM + BEZEL : 0 }} data-screen>
-          <Screen metrics={metrics} radius={radius} setup={setup} />
+          <div className='absolute inset-0' style={size === 1 ? undefined : { zoom: size }}>
+            <Screen metrics={metrics} radius={radius / size} setup={setup} />
+          </div>
           {framed && view === 'phone' && (
             <div
               aria-hidden
@@ -185,7 +194,7 @@ export function Device({ setup }: { setup?: React.ReactNode }): React.JSX.Elemen
           </>
         )}
       </div>
-      {framed && !setup && (
+      {framed && awake && !setup && (
         <div
           className='grid shrink-0 place-items-center'
           style={{ width: RAIL, marginLeft: view === 'wide' ? 8 : 0 }}
@@ -193,7 +202,7 @@ export function Device({ setup }: { setup?: React.ReactNode }): React.JSX.Elemen
           <Rail />
         </div>
       )}
-      {framed && setup && <div aria-hidden style={{ width: RAIL }} />}
+      {framed && (setup || !awake) && <div aria-hidden style={{ width: RAIL }} />}
     </div>
   );
 }

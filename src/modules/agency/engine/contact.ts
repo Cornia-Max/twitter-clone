@@ -1,5 +1,6 @@
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { hash } from '@/kernel/rng';
+import { pendingTasks } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { actors, getActor } from '@/world/actors';
 import { accountsState } from '@/world/accounts';
@@ -48,12 +49,17 @@ const isPerson = (actor: Actor): boolean => actor.kind === 'persona' || actor.ki
 export function lastMail(actor: Actor): Email | undefined {
   const latest = correspondence();
   const address = actor.handles.email?.toLowerCase();
-  return (
-    latest.get(actor.id) ??
-    (address ? latest.get(address) : undefined) ??
-    (address && !isPerson(actor) ? latest.get(domainOf(address)) : undefined)
-  );
+  // The player's own mail names the address only, theirs the actor as well.
+  return [actor.id, address, address && !isPerson(actor) ? domainOf(address) : undefined]
+    .flatMap((key) => (key && latest.get(key)) || [])
+    .sort((a, b) => b.at - a.at)[0];
 }
+
+/** Their answer to the player's last mail is being written or waits to be sent: no second one beside it. */
+export const isAnswering = (actor: Actor): boolean =>
+  [...pendingTasks('gmail.read'), ...pendingTasks('gmail.reply')].some(
+    ({ payload }) => payload.actorId === actor.id
+  );
 
 const worksForPlayer = (id: Id): boolean => activeEmployees().some(({ actorId }) => actorId === id);
 
@@ -195,7 +201,7 @@ export function contactPowers(actor: Actor): Power[] {
   const byMail = howTheyKnowMail(actor);
   const byPhone = howTheyKnowPhone(actor);
   const list: Power[] = [];
-  if (byMail) {
+  if (byMail && !isAnswering(actor)) {
     const before = lastMail(actor);
     const thread = before && clock.now() - before.at < 90 * DAY ? before.subject : undefined;
     list.push({

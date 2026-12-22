@@ -1,4 +1,5 @@
-import { MODULES } from '@/modules';
+import dynamic from 'next/dynamic';
+import { loadModules } from '@/modules';
 import device from '@/modules/device/module';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
@@ -8,10 +9,6 @@ import { Bench } from '@/os/bench';
 import { photos, rememberPlace } from '@/modules/device/photos/library';
 import { exifDate, writeExif } from '@/modules/device/photos/exif';
 import { getPlayer } from '@/world/player';
-
-/** The store needs something to sell: the apps of the others, without what they do in the background. */
-const shop = MODULES.filter(({ id }) => id !== 'device').map(({ id, apps, sites }) => ({ id, apps, sites }));
-const modules = [device, ...shop];
 
 const SUBJECTS = [
   'Baker Beach San Francisco',
@@ -134,6 +131,14 @@ async function seed(): Promise<void> {
 }
 
 /** Options besides those of every bench: `real` seeds photographs from Wikimedia Commons, `empty` seeds nothing. */
-export default function Page(): React.JSX.Element {
-  return <Bench modules={modules} seed={seed} />;
-}
+export default dynamic(
+  async () => {
+    // The store needs something to sell: the apps of the others, without what they do in the background.
+    const others = (await loadModules()).filter(({ id }) => id !== 'device');
+    const modules = [device, ...others.map(({ id, apps, sites }) => ({ id, apps, sites }))];
+    return function DeviceBench(): React.JSX.Element {
+      return <Bench modules={modules} seed={seed} />;
+    };
+  },
+  { ssr: false }
+);

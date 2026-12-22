@@ -17,6 +17,8 @@ export interface Desk {
   org: string;
   /** Exact addresses ('support@runpod.io') or whole domains ('runpod.io'). The first one is where appeals go. */
   addresses: string[];
+  /** The number printed on their letters: whoever dials it has this department on the line. */
+  phone?: string;
   /** Who they are, how they work, how long they take. */
   role: string;
   /** False for fictional organisations. */
@@ -64,6 +66,12 @@ export function deskFor(address: string): Desk | undefined {
     .filter(({ domain }) => host === domain || host.endsWith(`.${domain}`))
     .sort((a, b) => b.domain.length - a.domain.length)[0]?.desk;
 }
+
+const digits = (number: string): string => number.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+
+/** The department behind a business line, however the number is written. */
+export const deskAtNumber = (number: string): Desk | undefined =>
+  [...desks.values()].find(({ phone }) => phone && digits(phone) === digits(number));
 
 /** The host of a site that is theirs as a whole. A page on a platform (huggingface.co/tiny-lab) does not make them the platform. */
 export const ownHost = (url: string): string | undefined =>
@@ -120,6 +128,15 @@ function accountOf({ service }: Desk, id?: Id): SimAccount | undefined {
     all.find(({ restriction }) => restriction) ??
     (all.length === 1 ? all[0] : undefined)
   );
+}
+
+/** What the department of this company sees about the player, for when the company turns to them by itself. */
+export function customerFile(actor: Actor): string | undefined {
+  if (actor.kind !== 'org') return undefined;
+  const desk = [...desks.values()].find(
+    ({ addresses, facts }) => facts && actorOfDomain(addresses[0].split('@').pop() ?? '')?.id === actor.id
+  );
+  return desk?.facts?.(accountOf(desk));
 }
 
 /** What any company can do about a customer who misbehaves, or who had a point after all. */

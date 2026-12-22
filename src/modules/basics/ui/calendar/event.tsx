@@ -172,7 +172,10 @@ export function EventView({
         {card && <IconBtn icon='close' label='Close' size={40} iconSize={20} onClick={onClose} />}
       </header>
       <div
-        className={cn('min-h-0 flex-1 overflow-y-auto pb-4', scene && '-mt-5 rounded-t-3xl bg-(--grid) pt-3')}
+        className={cn(
+          'min-h-0 flex-1 overflow-y-auto pb-4',
+          scene && 'relative -mt-5 rounded-t-3xl bg-(--grid) pt-3'
+        )}
       >
         <div className='flex gap-6 px-6 pt-1 pb-3'>
           <span className='grid h-8 w-6 shrink-0 place-items-center'>
@@ -237,13 +240,17 @@ export function EventView({
               />
             )}
             {guests.map((guest) => {
-              const c = contacts.find((x) => x.actorId && x.actorId === guest.actorId);
+              const c = contacts.find(
+                (x) =>
+                  (x.actorId && x.actorId === guest.actorId) ||
+                  x.emails.some(({ value }) => value.toLowerCase() === guest.email.toLowerCase())
+              );
               return (
                 <Person
                   key={guest.email}
                   name={guest.name ?? guest.email}
                   photo={c?.photo}
-                  note={guest.note ?? (c ? undefined : 'No answer possible from this address')}
+                  note={guest.note ?? (guest.actorId ? undefined : 'No answer possible from this address')}
                   response={guest.response}
                   onClick={c && (() => openApp('contacts', `/person/${c.id}`))}
                 />

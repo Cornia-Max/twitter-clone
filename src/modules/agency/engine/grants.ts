@@ -21,9 +21,11 @@ import type { MoneyAccount } from '@/contracts/money';
 import type { JournalEntry } from '@/world/journal';
 import type { Power } from '@/world/powers';
 
+const ADDRESSED = /^\s*(?:to\s+)?@?([^:\n]{2,60}?)\s*[:\n]\s*([\s\S]{4,})$/i;
+
 /** 'Priya Nair: what they say' → who, and what. */
 export function addressed(text: string): { to: Actor; words: string } | null {
-  const match = /^\s*(?:to\s+)?@?([^:\n]{2,60}?)\s*[:\n]\s*([\s\S]{4,})$/i.exec(text);
+  const match = ADDRESSED.exec(text);
   const to = match && whoIsCalled(match[1]);
   return to && match ? { to, words: match[2].trim().slice(0, 500) } : null;
 }
@@ -122,11 +124,26 @@ function talkPowers(actor: Actor): Power[] {
       id: 'tell_somebody',
       when: 'alone',
       weight: 0.2,
-      what: 'talk to somebody else than the player about something: ask, offer, pass on what they know, complain, plan. They hear it and may act on it. text: the name of the person or organisation, a colon, then what is said to them.',
-      allow: needsAddressee(actor),
+      what: 'talk to somebody else than the player, outside their own house, about something: ask, offer, pass on what they know, complain, plan. They hear it and may act on it. text: the name of the person or organisation, a colon, then what is said to them.',
+      allow: ({ text = '' }) =>
+        addressed(text)
+          ? needsAddressee(actor)({ text })
+          : ADDRESSED.test(text) || 'start with a name, then a colon, then the words',
       run: ({ text = '' }, moment) => {
         const parsed = addressed(text);
-        if (!parsed) return '';
+        if (!parsed) {
+          // Their sister, the clerk at the counter: most people somebody talks to never become more than a name.
+          const [, name, words] = ADDRESSED.exec(text) ?? [];
+          if (name)
+            record({
+              text: `${actor.name} told ${name.trim()}: ${words.trim().slice(0, 300)}`,
+              who: [actor.id],
+              weight: 0.2,
+              at: moment?.at,
+              mine: false
+            });
+          return '';
+        }
         const { to, words } = parsed;
         const said = `${actor.name} told ${to.name}: ${words}`;
         record({ text: said, who: [actor.id, to.id], weight: 0.22, at: moment?.at, mine: false });

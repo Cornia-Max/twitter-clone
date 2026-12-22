@@ -134,7 +134,9 @@ const EXACT: Record<string, string> = {
   'converse.discord_dm': 'Chats on Discord',
   'converse.linkedin': 'Messages on LinkedIn',
   'converse.sms': 'Text messages',
+  'converse.work_chat': 'Chats at work',
   'converse.call': 'Phone calls',
+  'phone.cold': 'Texts and calls from strangers',
   'converse.interview': 'Job interviews',
   'converse.support_chat': 'Support chats',
   'converse.hf_discussion': 'Discussions on Hugging Face',
@@ -167,7 +169,26 @@ const AREA: Record<string, string> = {
   outside: 'Meetings in person',
   ailabs: 'AI labs and chatbots',
   race: 'AI labs and chatbots',
-  setup: 'Checking your key'
+  setup: 'Checking your key',
+  agency: 'People acting on their own',
+  world: 'Who exists in the world',
+  calendar: 'Calendar invitations',
+  phone: 'Phone calls',
+  colab: 'Assistants in Colab and VS Code',
+  vscode: 'Assistants in Colab and VS Code',
+  compute: 'Servers and GPUs',
+  github: 'GitHub',
+  hn: 'Hacker News',
+  hq: 'Your companies',
+  law: 'Lawyers, courts and offices',
+  takedowns: 'Lawyers, courts and offices',
+  local: 'Shops and trades in town',
+  market: 'Business for sale',
+  play: 'Play Store reviews',
+  property: 'Property',
+  search: 'Browsing',
+  sites: 'Browsing',
+  threats: 'Hackers and security'
 };
 
 /** 'x.ambient' as something a person would say. New tasks fall back to their area, then to their own name. */

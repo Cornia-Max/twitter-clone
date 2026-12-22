@@ -76,7 +76,9 @@ export async function dataUrlOf(url: string): Promise<string | null> {
 
 /** The way Claude takes pictures. Null when the canvas cannot be read. */
 export function sightOf(canvas: HTMLCanvasElement): Pick<Loaded, 'sight' | 'dataUrl'> | null {
-  const dataUrl = canvas.toDataURL('image/webp', 0.86);
+  let dataUrl = canvas.toDataURL('image/webp', 0.86);
+  // Safari cannot write WebP and answers with a PNG, which for a photo is ten times as large.
+  if (dataUrl.startsWith('data:image/png')) dataUrl = canvas.toDataURL('image/jpeg', 0.86);
   const [, mediaType, data] = /^data:(image\/(?:webp|png|jpeg));base64,(.+)$/.exec(dataUrl) ?? [];
   return data ? { sight: { mediaType: mediaType as Sight['mediaType'], data }, dataUrl } : null;
 }

@@ -29,19 +29,22 @@ export interface PaceInput {
   spentUsd: number;
   shareUsd: number;
   beatUsd: number;
+  /** Of the real day: that is what the budget is for. */
   msLeftToday: Ms;
+  /** How many times as fast as real time the world runs. */
+  speed?: number;
   hidden: boolean;
 }
 
 /** Time until the next round of decisions, or null when today's share is used up. */
 export function paceOf(input: PaceInput): { everyMs: Ms; because: string } | null {
-  const { activity, hour, waiting, spentUsd, shareUsd, beatUsd, msLeftToday, hidden } = input;
+  const { activity, hour, waiting, spentUsd, shareUsd, beatUsd, msLeftToday, speed = 1, hidden } = input;
   const affordable = (shareUsd - spentUsd) / Math.max(beatUsd, 1e-6);
   if (affordable < 1) return null;
   const night = hour >= 1 && hour < 6;
   const wish = BASE[activity] * (night ? 1.6 : 1) * (hidden ? 2 : 1) * (waiting >= 4 ? 0.6 : 1);
   // Spread what is left over the rest of the day, so an expensive model makes a slower world and not a dead evening.
-  const thrift = Math.max(0, msLeftToday) / affordable;
+  const thrift = (Math.max(0, msLeftToday) / affordable) * speed;
   return {
     everyMs: Math.max(wish, thrift),
     because:
@@ -55,11 +58,31 @@ export function paceOf(input: PaceInput): { everyMs: Ms; because: string } | nul
   };
 }
 
-/** Rounds to catch up on after an absence, at moments spread over it. */
-export function missedMoments(from: Ms, to: Ms, random: Rng = chaos): Ms[] {
-  const gone = to - from;
-  const count = gone < 30 * MINUTE ? 0 : gone < 3 * HOUR ? 1 : gone < 12 * HOUR ? 2 : gone < 2 * DAY ? 3 : 4;
-  return Array.from({ length: count }, (_, i) => from + ((i + random.float(0.15, 0.85)) / count) * gone);
+/** Rounds one absence may lead to: a month away fills a few pages, not a book. */
+const MOST_MISSED = 24;
+const LIVELY: Record<Activity, number> = { calm: 0.6, normal: 1, busy: 1.4 };
+
+/** Rounds to catch up on after an absence: 8 for a day, 21 for a week. */
+export const roundsFor = (gone: Ms, activity: Activity = 'normal', most = MOST_MISSED): number =>
+  gone < 30 * MINUTE
+    ? 0
+    : Math.min(Math.max(1, Math.round(1.6 * LIVELY[activity] * Math.sqrt(gone / HOUR))), most, MOST_MISSED);
+
+/** Moments spread over an absence. */
+export const missedMoments = (from: Ms, to: Ms, count: number, random: Rng = chaos): Ms[] =>
+  Array.from({ length: count }, (_, i) => from + ((i + random.float(0.15, 0.85)) / count) * (to - from));
+
+/** Leaves out moments where they lie closest together, so that what stays is spread over all of the time. */
+export function thinOut(moments: Ms[], most: number): Ms[] {
+  const kept = [...moments].sort((a, b) => a - b);
+  if (most < 2) return kept.slice(0, most);
+  while (kept.length > most) {
+    let tight = 1;
+    for (let i = 2; i < kept.length - 1; i++)
+      if (kept[i + 1] - kept[i - 1] < kept[tight + 1] - kept[tight - 1]) tight = i;
+    kept.splice(tight, 1);
+  }
+  return kept;
 }
 
 /* ------------------------------------------------------ hours ----------------------------------------------------- */

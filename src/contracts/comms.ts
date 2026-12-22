@@ -15,6 +15,10 @@ export interface OsNotification {
   /** Notifications with the same group collapse together. */
   group?: string;
   silent?: boolean;
+  /** Something that is still going on (a call, a program): it cannot be swiped away. */
+  ongoing?: boolean;
+  /** Buttons under it. `input` opens a line to write in. The sender listens to the bus event 'notification.action'. */
+  actions?: { id: string; label: string; input?: boolean }[];
   read: boolean;
 }
 

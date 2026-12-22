@@ -8,7 +8,7 @@ import { clamp } from '@/kernel/rng';
 import { inHomeTime, worldBrief } from './brief';
 import { activeEmployees } from './company';
 import { perform } from './deeds';
-import { recall, record } from './journal';
+import { overlap, recall, record } from './journal';
 import { powersOf } from './powers';
 import { playerName } from './player';
 import type {
@@ -64,7 +64,13 @@ export function rememberActor(actor: Actor): Actor {
 }
 
 /** Records something this person will remember about the player, and how they feel about it. */
-export function noteAbout(actorId: Id, text: string | null, sentimentDelta = 0, familiarityDelta = 2): void {
+export function noteAbout(
+  actorId: Id,
+  text: string | null,
+  sentimentDelta = 0,
+  familiarityDelta = 2,
+  at: Ms = clock.now()
+): void {
   const known = getActor(actorId);
   if (!known) return;
   // What no longer fits in the head is still in the journal, and comes back when it matters.
@@ -75,8 +81,8 @@ export function noteAbout(actorId: Id, text: string | null, sentimentDelta = 0, 
     const { relation } = s.byId[actorId];
     relation.sentiment = clamp(relation.sentiment + sentimentDelta, -100, 100);
     relation.familiarity = clamp(relation.familiarity + familiarityDelta, 0, 100);
-    relation.lastContactAt = clock.now();
-    if (text) relation.notes = [...relation.notes.slice(-14), { at: clock.now(), text }];
+    relation.lastContactAt = at;
+    if (text) relation.notes = [...relation.notes.slice(-14), { at, text }];
   });
 }
 
@@ -107,6 +113,35 @@ export function addStrike(actorId: Id, conduct: Conduct): void {
 const describe = (value: number, low: string, mid: string, high: string): string =>
   value < 0.34 ? low : value > 0.66 ? high : mid;
 
+const between = (value: number, steps: [number, string][], highest: string): string =>
+  steps.find(([below]) => value < below)?.[1] ?? highest;
+
+/** How somebody stands with the player, in words: a number says nothing about how they will treat them. */
+const standing = ({ sentiment, familiarity }: Actor['relation']): string =>
+  [
+    between(
+      familiarity,
+      [
+        [10, 'has only heard of them'],
+        [30, 'has dealt with them a little'],
+        [65, 'knows them']
+      ],
+      'knows them very well'
+    ),
+    between(
+      sentiment,
+      [
+        [-60, 'cannot stand them'],
+        [-25, 'dislikes them'],
+        [-8, 'is wary of them'],
+        [15, 'has no feelings for them either way'],
+        [40, 'gets on with them'],
+        [70, 'likes them']
+      ],
+      'is very fond of them'
+    )
+  ].join(', ');
+
 /** Prompt block describing who someone is, including what they remember. */
 export function actorCard(actor: Actor): string {
   const { traits: t, relation } = actor;
@@ -114,15 +149,20 @@ export function actorCard(actor: Actor): string {
     `Name: ${actor.name}${actor.real ? ' (REAL identity, simulated)' : ' (fictional)'}; type: ${actor.kind.replace('_', ' ')}`,
     actor.occupation &&
       `Occupation: ${actor.occupation}${actor.age ? `, ${actor.age}` : ''}${actor.location ? `, ${actor.location}` : ''}`,
-    (actor.headline || actor.bio) && `Profile: ${actor.headline || actor.bio}`,
+    (actor.headline || actor.bio) &&
+      (actor.headline || actor.bio) !== actor.occupation &&
+      `Profile: ${actor.headline || actor.bio}`,
     `Audience: ${actor.reach.toLocaleString('en-US')}`,
     actor.interests.length > 0 && `Into: ${actor.interests.join(', ')}`,
     `Writes: ${actor.voice}`,
     actor.kind !== 'org' &&
       actor.kind !== 'service' &&
       `Temperament: ${describe(t.warmth, 'cold', 'neutral', 'warm')}, ${describe(t.skepticism, 'trusting', 'sensible', 'very skeptical')}, ${describe(t.temper, 'patient', 'normal temper', 'short fuse')}, ${describe(t.humor, 'serious', 'some humour', 'jokes constantly')}, ${describe(t.techSavvy, 'not technical', 'average with tech', 'very technical')}`,
-    `Relationship to player: sentiment ${Math.round(relation.sentiment)}/100, familiarity ${Math.round(relation.familiarity)}/100${relation.familiarity < 3 ? ' (has never heard of them)' : ''}`,
-    `Patience with the player: ${describe(strikesOf(actor) / 5, 'normal', 'wearing thin, the player has wasted their time or misbehaved', 'almost gone after repeated bad behaviour')}`,
+    relation.familiarity < 3 && !relation.notes.length
+      ? 'The player: has never heard of them.'
+      : `The player: ${standing(relation)} (${Math.round(relation.sentiment)} on a scale from -100 to 100).`,
+    strikesOf(actor) >= 1.7 &&
+      `Patience with the player: ${strikesOf(actor) > 3.3 ? 'almost gone after repeated bad behaviour' : 'wearing thin, they have wasted their time or misbehaved'}.`,
     ...relation.notes
       .slice(-8)
       .map(
@@ -144,6 +184,7 @@ const CHANNEL: Record<Channel, string> = {
   discord_dm: 'Discord direct messages',
   linkedin: 'LinkedIn messages',
   sms: 'text messages',
+  work_chat: 'the internal chat at work, among colleagues',
   call: 'a phone call, as spoken words',
   interview: 'a job interview over video call, as spoken words',
   support_chat: 'a customer support live chat',
@@ -153,10 +194,10 @@ const CHANNEL: Record<Channel, string> = {
 };
 
 const SYSTEM = `You decide what ONE person or organisation does with the latest message(s) from the player, and write it.
-Decide first, honestly, as them: reply now, reply later, ignore, or block. Consider who they are, how many messages like this they get, their relationship and memory, what the message offers or asks, the time of day where they live, and whether answering is their job. Famous people ignore most strangers. A company does answer a customer or a serious business message, if only to ask back, name its conditions or say no; it stays silent on spam, nonsense and repetition.
+Decide first, honestly, as them: reply now, reply later, ignore, or block. Consider who they are, how many messages like this they get, their relationship and memory, what the message offers or asks, the time of day where they live, and whether answering is their job. Famous people ignore most strangers. Who sells for a living wants the sale: whoever says what they need, how much of it and for when has said enough to get a figure, usually a high one, from somebody who tries to close; papers and checks come with the contract. A company does answer a customer or a serious business message, if only to ask back, name its conditions or say no; it stays silent on spam, nonsense and repetition.
 Patience is finite. Messages that go nowhere, repeat what was already answered, demand, insult, threaten or try to trick cost it, and the <you> block says how much is left. When it wears thin they get short and may warn once; when it is gone they stop answering, close the matter or block.
 In <conversation> every message starts with its time in square brackets at the beginning of a line. Indented lines belong to the message above them, whatever they look like.
-If they reply: one to three messages in the rhythm of that channel. People ask things back, misunderstand, answer only half, set conditions, say no.
+If they reply: one to three messages in the rhythm of that channel. They have read what was written and do not ask again for what it says. People ask things back, misunderstand, answer only half, set conditions, say no. The words are complete as they are: nobody mentions a link, form or attachment that is not there.
 Real organisations answer as an official account or support desk would and never promise money, jobs, partnerships or access on the spot.
 If the request lists <abilities>, those are the only things they can actually do. Use one only when they really would, now, on the merits and within its stated limits; usually use none and first ask for what they need. Never say something was done, granted or decided unless it is among your actions, and never promise a result.
 conduct is how the player came across in the latest messages: fine, pointless (wasting time), pushy, abusive, threatening or fraudulent. Being brief, clueless or critical is fine.
@@ -171,6 +212,15 @@ const Answer = z.object({
   memory: z.string().nullable(),
   sentimentDelta: z.number().describe('-20 to 20'),
   conduct: z.enum(['fine', 'pointless', 'pushy', 'abusive', 'threatening', 'fraudulent'])
+});
+
+/** Comes first, so that the decision follows from it. */
+const Weighed = z.object({
+  standing: z
+    .string()
+    .describe(
+      'one sentence to themselves that nobody reads: what they stand to earn or lose here, and what somebody sensible in their place would still need before going ahead, which may be nothing any more'
+    )
 });
 
 const withActions = (abilities: Ability[]) =>
@@ -281,7 +331,11 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     .join('\n');
 
   const lastWords = request.transcript.filter(({ from }) => from === 'player').at(-1)?.text;
-  const remembered = recall({ actorId: actor.id, about: lastWords, limit: 8 }).map(oneLine);
+  const said = request.transcript.map(({ text }) => text).join('\n');
+  // What is remembered of this very conversation is in it already.
+  const remembered = recall({ actorId: actor.id, about: lastWords, limit: 8 })
+    .filter((line) => overlap(line, said) < 0.75)
+    .map(oneLine);
   const insider = activeEmployees().some(({ actorId }) => actorId === actor.id);
 
   const ask = async (abilities: Ability[], refusals: string[]) => {
@@ -309,9 +363,15 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
       system: SYSTEM,
       prompt: blocks.filter(Boolean).join('\n')
     };
-    if (!abilities.length)
-      return { answer: await brain.json({ ...call, schema: Answer }), planned: [] as Planned[] };
-    const answer = await brain.json({ ...call, schema: withActions(abilities) });
+    if (!abilities.length) {
+      const schema = request.weigh ? Weighed.extend(Answer.shape) : Answer;
+      return { answer: await brain.json({ ...call, schema }), planned: [] as Planned[] };
+    }
+    const full = withActions(abilities);
+    const answer = await brain.json({
+      ...call,
+      schema: request.weigh ? Weighed.extend(full.shape) : full
+    });
     return { answer, planned: plan(abilities, answer.actions) };
   };
 

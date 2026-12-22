@@ -46,8 +46,13 @@ export const agency = createSlice(
     /** Every turn of the last two days, to keep anyone from being everywhere. */
     turns: [] as { actorId: Id; at: Ms }[],
     ties: [] as Tie[],
+    /** What each of them was in the middle of when the world last looked at them. */
+    busy: {} as Record<Id, { text: string; at: Ms }>,
     proposals: [] as Proposal[],
     nextBeatAt: 0 as Ms,
+    /** Moments of an absence that still have to be lived through, and up to when absences are settled. */
+    missed: [] as Ms[],
+    caughtUpTo: 0 as Ms,
     /** What one round of decisions costs, as a moving average. */
     beatUsd: 0,
     /** Real milliseconds and dollars per round, for the hourly rate. */
@@ -78,6 +83,11 @@ export const agency = createSlice(
             .slice(0, 400)
         ),
         ties: s.ties.slice(-300),
+        busy: Object.fromEntries(
+          Object.entries(s.busy)
+            .sort(([, a], [, b]) => b.at - a.at)
+            .slice(0, 250)
+        ),
         proposals: s.proposals.slice(-60),
         bills: s.bills.slice(-60),
         things: s.things.slice(-40),
@@ -107,7 +117,15 @@ export interface LoggedBeat {
   at: Ms;
   why: string;
   usd: number;
-  cast: { actorId: Id; name: string; heard: string[]; knew: string[]; could: string[]; remembers?: string }[];
+  cast: {
+    actorId: Id;
+    name: string;
+    heard: string[];
+    knew: string[];
+    could: string[];
+    now?: string;
+    remembers?: string;
+  }[];
   deeds: LoggedDeed[];
 }
 

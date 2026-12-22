@@ -68,9 +68,11 @@ describe('castPeople', () => {
     json.mockResolvedValue({
       people: [life('p1', 'same_one'), life('p2', 'Same_One'), life('p3', 'much too long for a handle')]
     });
-    const [, second, third] = seeds(3).map((seed) => persona(seed).handles.x);
     await castPeople(seeds(3));
-    expect(seeds(3).map((seed) => persona(seed).handles.x)).toEqual(['same_one', second, third]);
+    const handles = seeds(3).map((seed) => persona(seed).handles.x ?? '');
+    expect(handles[0]).toBe('same_one');
+    expect(handles[1]).toMatch(/^Same_One\d+$/);
+    expect(handles[2]).toBe('much_too_long_f');
   });
 
   it('leaves out answers that say nothing', async () => {

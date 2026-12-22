@@ -1,12 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { adapt } from './adapters';
-import { absolute, absoluteCss } from './css';
+import { absolute, absoluteCss, wakeStyles } from './css';
 import { hasDoctype, lowerCaseAttributes, openDocument, tagsIn } from './dom';
 import { dressed } from './fonts';
 import { MirrorError } from './guard';
 import { requestPage } from './http';
 import { resolveNewsLink } from './news';
 import { PAGE_SCRIPT } from './page-script';
+import { finishStream } from './stream';
 import { decodeEntities, hostOf, httpsUrl } from './text';
 
 /* A real page as a read-only picture of itself: its markup and styles, none of its code. */
@@ -138,7 +139,9 @@ function openTemplates(document: Document): void {
 
 export function mirrorHtml(html: string, url: string, nonce: string): string {
   const document = openDocument(html);
+  finishStream(document);
   openTemplates(document);
+  wakeStyles(document);
   const base = httpsUrl(document.querySelector('base[href]')?.getAttribute('href'), url) ?? url;
   const added = adapt(document, url);
   const content = (selector: string): string | undefined =>
@@ -217,7 +220,7 @@ export function mirrorHtml(html: string, url: string, nonce: string): string {
     if (
       src &&
       image.localName === 'img' &&
-      (!current || current.startsWith('data:') || /blank|placeholder|spacer/i.test(current))
+      (!current || current.startsWith('data:') || /^#|blank|placeholder|spacer/i.test(current))
     )
       image.setAttribute('src', absolute(src, base)?.replace(/^http:/, 'https:') ?? '');
     if (srcset && !image.getAttribute('srcset')) image.setAttribute('srcset', absoluteSrcset(srcset, base));
@@ -244,7 +247,7 @@ export function mirrorHtml(html: string, url: string, nonce: string): string {
   const markup = document.toString().replace(/^\s*<!doctype[^>]*>/i, '');
   const extra = `<meta charset="utf-8"><meta name="referrer" content="no-referrer">${
     head.querySelector('meta[name="viewport"]') ? '' : '<meta name="viewport" content="width=device-width">'
-  }${injected(info, nonce)}${added && `<script nonce="${nonce}">${added}</script>`}`;
+  }${added && `<script nonce="${nonce}">${added}</script>`}${injected(info, nonce)}`;
   return (
     (hasDoctype(html) ? '<!DOCTYPE html>' : '') +
     markup.replaceAll(SHADOW, 'template').replace(/<head([^>]*)>/i, (tag) => tag + extra)

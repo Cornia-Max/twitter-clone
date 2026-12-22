@@ -1,6 +1,8 @@
+import { lazy } from 'react';
 import { allSites } from '@/os/api';
-import { LivePage } from '@/ui/live-page';
 import type { SurfaceComponent, SurfaceProps } from '@/contracts/module';
+
+const LivePage = lazy(() => import('@/ui/live-page').then((m) => ({ default: m.LivePage })));
 
 /**
  * The few pages of a big site that belong to this module. Everything else on the same host is shown by whoever builds

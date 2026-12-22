@@ -3,6 +3,7 @@ import cn from 'clsx';
 import { goHome, openApp, openRecents, os, osUi, systemBack } from '../api';
 import { tones } from './chrome-tone';
 import { useMetrics } from './metrics';
+import { keepFocus, NAV_ACTIONS, NavMark } from './nav-buttons';
 import { trackPan, usePan } from './pan';
 import { drawerPanel } from './panels';
 import { stage } from './stage';
@@ -36,8 +37,12 @@ function lift({ dx, dy }: Pan, id: string): void {
 
 /** The pill at the bottom: up goes home, up and hold shows recent apps, sideways switches to the previous app. */
 export function GestureNav(): React.JSX.Element | null {
-  const { navBar } = useMetrics();
-  const { front, theme } = os.use((s) => ({ front: s.front, theme: s.theme }));
+  const { navBar, handheld } = useMetrics();
+  const { front, theme, buttons } = os.use((s) => ({
+    front: s.front,
+    theme: s.theme,
+    buttons: s.navigation === 'buttons'
+  }));
   const { locked, covered, panel } = osUi.use((s) => ({
     locked: s.locked,
     covered: s.recents,
@@ -96,8 +101,30 @@ export function GestureNav(): React.JSX.Element | null {
   });
   useEffect(() => () => clearTimeout(press.current), []);
 
-  if (locked) return null;
+  if (locked || navBar === '0px') return null;
   const light = panel ? theme === 'dark' : covered || !front ? true : (tone ?? theme === 'dark');
+  if (buttons)
+    return (
+      <div
+        className={cn(
+          'absolute inset-x-0 bottom-0 z-[61] flex justify-around px-7 transition-colors',
+          light ? 'text-white' : 'text-[#1c1b1f]'
+        )}
+        style={{ height: navBar }}
+      >
+        {NAV_ACTIONS.map(({ id, label, run }) => (
+          <button
+            key={id}
+            aria-label={label}
+            className='grid h-12 w-20 place-items-center rounded-full outline-[var(--accent)] focus-visible:outline-2 active:bg-neutral-500/25'
+            onMouseDown={keepFocus}
+            onClick={run}
+          >
+            <NavMark id={id} size={20} />
+          </button>
+        ))}
+      </div>
+    );
   return (
     <button
       aria-label='Home. Press and hold for recent apps'
@@ -123,9 +150,10 @@ export function GestureNav(): React.JSX.Element | null {
     >
       <span
         className={cn(
-          'mb-[9px] h-[4.5px] w-[108px] rounded-full transition-[background-color,width] duration-200 group-hover:w-[124px] group-focus-visible:outline-2 group-focus-visible:outline-offset-4 group-focus-visible:outline-[var(--accent)]',
+          'h-[4.5px] w-[108px] rounded-full transition-[background-color,width] duration-200 group-hover:w-[124px] group-focus-visible:outline-2 group-focus-visible:outline-offset-4 group-focus-visible:outline-[var(--accent)]',
           light ? 'bg-white' : 'bg-[#1c1b1f]'
         )}
+        style={{ marginBottom: handheld ? 'calc(9px + env(safe-area-inset-bottom) * 0.7)' : 9 }}
       />
     </button>
   );

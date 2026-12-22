@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { bus } from '@/kernel/bus';
+import { notifications } from '@/world/comms';
 import { getApp, os, osUi } from '../api';
 import { useMetrics } from './metrics';
 import { NotificationCard, useTimeout } from './notification-card';
-import { openNotification } from './notifications';
+import { actOn, openNotification } from './notifications';
 import { usePan } from './pan';
 import { mayInterrupt } from './sound';
 import type { OsNotification } from '@/contracts/comms';
@@ -25,11 +26,18 @@ function Banner({ item, onGone }: { item: OsNotification; onGone: () => void }):
     }
   });
   const app = getApp(item.appId);
+  // The app may add its buttons right after sending it.
+  const live = notifications.use((s) => s.items.find(({ id }) => id === item.id));
+  const gone = !live;
+  // Taken back meanwhile: the alarm was stopped, the call answered.
+  useEffect(() => {
+    if (gone) onGone();
+  }, [gone]);
   return (
     <motion.div
       {...pan}
       role='alert'
-      className='pointer-events-auto w-full max-w-[440px] touch-none rounded-[24px] shadow-[0_6px_28px_rgb(0_0_0/.4)]'
+      className='pointer-events-auto w-full max-w-[440px] touch-none rounded-[28px] shadow-[0_6px_28px_rgb(0_0_0/.4)]'
       initial={{ y: -110, opacity: 0.4 }}
       animate={{ y: 0, opacity: 1 }}
       exit={{ y: -130, opacity: 0, transition: { duration: 0.16 } }}
@@ -38,12 +46,13 @@ function Banner({ item, onGone }: { item: OsNotification; onGone: () => void }):
       onPointerLeave={() => setHeld(false)}
     >
       <NotificationCard
-        className='[&_*]:[--card:#fff] dark:[&_*]:[--card:#2b2d33]'
+        first
         group={{
           appId: item.appId,
           name: app?.name ?? item.appId,
           brand: app?.brand ?? item.appId,
-          items: [item],
+          items: [live ?? item],
+          cards: [{ key: item.id, items: [live ?? item], chat: true }],
           silent: false
         }}
         onOpen={(n) => {
@@ -51,6 +60,10 @@ function Banner({ item, onGone }: { item: OsNotification; onGone: () => void }):
           openNotification(n);
         }}
         onDismiss={onGone}
+        onAct={(n, action, text) => {
+          onGone();
+          actOn(n, action, text);
+        }}
       />
     </motion.div>
   );

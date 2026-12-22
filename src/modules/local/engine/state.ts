@@ -288,4 +288,10 @@ export function inOfficeHours(at: Ms): Ms {
   return lands === 6 ? start + 2 * DAY : lands === 0 ? start + DAY : start;
 }
 
+/** A time people here would meet at: the full hour, and never in the night. */
+export function inWakingHours(at: Ms): Ms {
+  const { year, month, day, hour } = dateAt(at);
+  return hour < 8 ? onDay(year, month, day, 10) : onDay(year, month, day, Math.min(hour, 20));
+}
+
 export const now = (): Ms => clock.now();

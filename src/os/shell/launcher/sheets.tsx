@@ -2,7 +2,10 @@ import { Bell, BellOff, Ban, ExternalLink, Trash2 } from 'lucide-react';
 import { notifications } from '@/world/comms';
 import { BrandLogo } from '@/ui/brand-logo';
 import { closeTask, getApp, openApp, openSheet, os, toast, uninstallApp } from '../../api';
+import { addToHome, findSpot, WIDGETS } from '../../home-layout';
 import { Wallpaper, WALLPAPERS } from '../../wallpapers';
+import { WidgetFace } from './widgets';
+import type { WidgetId } from '../../home-layout';
 
 /** Preinstalled system apps without a store page stay, as on a real phone. */
 export const canUninstall = (id: string): boolean => Boolean(getApp(id)?.store) && id !== 'play';
@@ -186,4 +189,43 @@ function StyleSheet(): React.JSX.Element {
     </div>
   );
 }
+function WidgetSheet({ page, close }: { page: number; close: () => void }): React.JSX.Element {
+  const home = os.use((s) => ({ dock: s.dock, pages: s.pages, folders: s.folders }));
+  return (
+    <div className='px-5 pb-6'>
+      <h2 className='pb-4 text-center text-[20px]'>Widgets</h2>
+      <ul className='grid grid-cols-2 gap-3'>
+        {(Object.keys(WIDGETS) as WidgetId[]).map((id) => {
+          const there = Boolean(findSpot(home, id));
+          return (
+            <li key={id} className={WIDGETS[id].w > 2 ? 'col-span-2' : undefined}>
+              <button
+                disabled={there}
+                className='flex w-full flex-col items-center gap-3 rounded-[22px] bg-neutral-500/12 p-4 hover:bg-neutral-500/20 disabled:opacity-50'
+                onClick={() => {
+                  close();
+                  os.set((s) => void Object.assign(s, addToHome(home, id, page)));
+                }}
+              >
+                <span className='block h-32' style={{ width: WIDGETS[id].w > 2 ? 220 : 128 }} aria-hidden>
+                  <WidgetFace id={id} />
+                </span>
+                <span className='text-[14px] font-medium'>
+                  {WIDGETS[id].name}
+                  <span className='block text-[12px] font-normal opacity-65'>
+                    {there ? 'On your home screen' : `${WIDGETS[id].w} × ${WIDGETS[id].h}`}
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+/** New widgets go to the page the player was looking at, or the next one with room. */
+export const openWidgetPicker = (page: number): void =>
+  void openSheet<void>((close) => <WidgetSheet page={page} close={() => close()} />);
+
 export const openWallpaperPicker = (): void => void openSheet<void>(() => <StyleSheet />);

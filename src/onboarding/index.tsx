@@ -1,7 +1,9 @@
 import { useEffect } from 'react';
 import { tryService } from '@/kernel/services';
+import { runtimeState } from '@/kernel/world';
 import { useMaterial } from '@/modules/settings/shared/theme';
 import { checkBirthday } from './birthday';
+import { Starting } from '@/os/shell/starting';
 import { setup, stepAfter } from './state';
 import { About } from './steps/about';
 import { Capital } from './steps/capital';
@@ -30,7 +32,10 @@ function missingBefore(step: Step): Step | null {
 export default function Onboarding({ onDone }: { onDone: () => void }): React.JSX.Element {
   const step = setup.use((s) => s.step);
   const vars = useMaterial();
-  const skip: Step[] = tryService('googleSignIn') ? [] : ['google'];
+  /** The first questions need no app; Google and the bank do, and on a slow line they may still be loading. */
+  const running = runtimeState.use((s) => s.phase === 'running');
+  const waiting = !running && (step === 'google' || step === 'ready');
+  const skip: Step[] = !running || tryService('googleSignIn') ? [] : ['google'];
   const go = (to: Step): void => setup.set((s) => void (s.step = to));
 
   useEffect(() => {
@@ -53,9 +58,10 @@ export default function Onboarding({ onDone }: { onDone: () => void }): React.JS
       {step === 'about' && <About {...move} />}
       {step === 'capital' && <Capital {...move} />}
       {step === 'sim' && <Sim {...move} />}
-      {step === 'google' && <Google {...move} />}
+      {waiting && <Starting />}
+      {step === 'google' && !waiting && <Google {...move} />}
       {step === 'pin' && <Pin {...move} />}
-      {step === 'ready' && <Ready onDone={onDone} />}
+      {step === 'ready' && !waiting && <Ready onDone={onDone} />}
     </div>
   );
 }

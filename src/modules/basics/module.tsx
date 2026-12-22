@@ -2,6 +2,7 @@ import { lazy } from 'react';
 import { startCalendar } from './engine/calendar/calendar';
 import { startCalls } from './engine/calls/calls';
 import { startClocks } from './engine/clock/clocks';
+import { startCold } from './engine/cold';
 import { startNotes } from './engine/notes/notes';
 import { startTexting } from './engine/texting';
 import { startSystemScreens } from './ui/system-screens';
@@ -193,6 +194,7 @@ const definition: ModuleDef = {
   start: () => [
     ...startTexting(),
     ...startCalls(),
+    startCold(),
     ...startCalendar(),
     ...startClocks(),
     ...startNotes(),

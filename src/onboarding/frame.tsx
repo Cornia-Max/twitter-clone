@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { onSetupBack } from '@/os/api';
 import { Button, FOCUS } from '@/modules/settings/shared/controls';
 import type { ReactNode } from 'react';
 
@@ -33,6 +34,7 @@ export function Frame({
     const form = heading.current?.closest('form');
     if (!form?.contains(document.activeElement)) heading.current?.focus({ preventScroll: true });
   }, []);
+  useEffect(() => onSetupBack(() => onBack?.()), [onBack]);
 
   return (
     <form

@@ -13,6 +13,8 @@ export interface Outline {
 export interface RadarChart {
   axes: { label: string; href: string }[];
   outlines: Outline[];
+  /** For the page's script: which list of models this is. */
+  from: string;
 }
 
 /** The place of `share` of the radius on an axis; the first one points up and the next ones follow clockwise. */
@@ -21,7 +23,7 @@ function placeOn(axis: number, count: number, share: number): string {
   return `${tidy(100 * share * Math.sin(turn))} ${tidy(-100 * share * Math.cos(turn))}`;
 }
 
-export function radarChart({ axes, outlines }: RadarChart): string {
+export function radarChart({ axes, outlines, from }: RadarChart): string {
   const around = (shareOf: (axis: number) => number): string[] =>
     axes.map((_, i) => placeOn(i, axes.length, shareOf(i)));
   const rings = [25, 50, 75, 100]
@@ -41,7 +43,7 @@ export function radarChart({ axes, outlines }: RadarChart): string {
     return `<a href="${escape(href)}" data-x="${side(x)}" data-y="${side(y)}" style="--x:${x};--y:${y}"><span>${escape(label)}</span></a>`;
   });
   const numbers = [25, 50, 75, 100].map((ring) => `<small style="--ring:${ring}">${ring}</small>`);
-  return `<div class="aa-radar"><svg viewBox="-100 -100 200 200" aria-hidden="true"><g>${rings}${spokes}</g>${shapes.join('')}</svg>${numbers.join('')}${names.join('')}</div>`;
+  return `<div class="aa-radar" data-from="${from}"><svg viewBox="-100 -100 200 200" aria-hidden="true"><g>${rings}${spokes}</g>${shapes.join('')}</svg>${numbers.join('')}${names.join('')}</div>`;
 }
 
 /** The same names again as a list: on a phone the chart has only their numbers. */

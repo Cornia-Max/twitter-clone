@@ -23,10 +23,12 @@ export const world = createSlice('world', () => ({
 }));
 
 /**
+ * - `waking`      the saved state is there and can be shown, the modules are still being fetched
  * - `elsewhere`   another tab runs the world
  * - `unreadable`  the browser did not hand over the saved world. It was left untouched; reloading tries again.
+ * - `unreachable` the modules could not be fetched: no network, or the site has been updated in the meantime
  */
-type Phase = 'cold' | 'booting' | 'running' | 'elsewhere' | 'unreadable';
+type Phase = 'cold' | 'booting' | 'waking' | 'running' | 'elsewhere' | 'unreadable' | 'unreachable';
 export const runtimeState = createSlice('runtimeState', () => ({ phase: 'cold' as Phase }), {
   persist: false
 });
@@ -133,7 +135,7 @@ function rewind(now: Ms): void {
 }
 
 function beat(): void {
-  if (settling || skipping()) return;
+  if (settling || !loop || skipping()) return;
   const awake = Date.now() - beatAt < AWAKE;
   beatAt = Date.now();
   followSpeed();
@@ -171,15 +173,18 @@ const onVisibility = (): void => {
   else beat();
 };
 
-export async function bootWorld(defs: ModuleDef[], { steal = false } = {}): Promise<void> {
-  if (runtimeState.get().phase === 'running' || runtimeState.get().phase === 'booting') return;
+/** `source`: the modules, or how to get them once the saved state is there. Nothing that is due happens before that. */
+export async function bootWorld(
+  source: ModuleDef[] | (() => Promise<ModuleDef[]>),
+  { steal = false } = {}
+): Promise<void> {
+  if (['booting', 'waking', 'running'].includes(runtimeState.get().phase)) return;
   runtimeState.set((s) => void (s.phase = 'booting'));
   if (!(await takeLeadership(steal))) {
     runtimeState.set((s) => void (s.phase = 'elsewhere'));
     return;
   }
 
-  modules = defs;
   try {
     await slices.hydrateAll();
   } catch (error) {
@@ -190,6 +195,22 @@ export async function bootWorld(defs: ModuleDef[], { steal = false } = {}): Prom
     return;
   }
   startTime(world.get().lastTickAt);
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pagehide', flush);
+  listenForHandover();
+  runtimeState.set((s) => void (s.phase = 'waking'));
+  /** Another tab may take the world over while this one is still waking up. */
+  const awake = (): boolean => runtimeState.get().phase === 'waking';
+  try {
+    modules = Array.isArray(source) ? source : await source();
+  } catch (error) {
+    console.error('[world] the modules could not be loaded', error);
+    if (!awake()) return;
+    await stopWorld();
+    runtimeState.set((s) => void (s.phase = 'unreachable'));
+    return;
+  }
+  if (!awake()) return;
   void vfs.sweep().catch((error: unknown) => console.error('[world] old files stay for now', error));
   for (const module of modules)
     try {
@@ -206,15 +227,13 @@ export async function bootWorld(defs: ModuleDef[], { steal = false } = {}): Prom
     s.lastTickAt = now;
   });
   if (lastTickAt && now - lastTickAt > 2 * MINUTE) await settle(lastTickAt, now);
+  if (!awake()) return;
 
   runtimeState.set((s) => void (s.phase = 'running'));
   bus.emit('world.booted', { firstTime: !bornAt });
   beatAt = Date.now();
   runTime();
   loop = setInterval(beat, SECOND);
-  document.addEventListener('visibilitychange', onVisibility);
-  window.addEventListener('pagehide', flush);
-  listenForHandover();
 }
 
 /** Resolves once everything is saved. */

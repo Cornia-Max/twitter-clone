@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { addToHome, findSpot, firstLayout, moveOnHome, PAGE_SIZE, removeFromHome } from './home-layout';
+import {
+  addToHome,
+  findSpot,
+  firstLayout,
+  joinOnHome,
+  moveOnHome,
+  occupied,
+  PAGE_SIZE,
+  removeFromHome
+} from './home-layout';
 
 const ids = (n: number, prefix = 'a'): string[] => Array.from({ length: n }, (_, i) => `${prefix}${i}`);
 const count = (layout: { dock: string[]; pages: string[][] }): number =>
@@ -68,5 +77,46 @@ describe('home layout', () => {
   it('keeps the row of At a Glance free', () => {
     const layout = { dock: ['d'], pages: [[]] };
     expect(moveOnHome(layout, 'd', { area: 'page', page: 0, cell: 3 })).toBe(layout);
+  });
+});
+
+describe('folders', () => {
+  const fresh = { id: 'folder:1', name: 'Social' };
+  const layout = { dock: ['d'], pages: [[], ['a', 'b', 'c']] };
+  const two = joinOnHome(layout, 'c', 'a', fresh);
+
+  it('are made of an app dropped on another one, and take more', () => {
+    expect(two.pages[1]).toEqual(['folder:1', 'b']);
+    expect(two.folders).toEqual({ 'folder:1': { name: 'Social', apps: ['a', 'c'] } });
+    const three = joinOnHome(two, 'b', 'folder:1', { id: 'folder:2', name: '' });
+    expect(three.folders?.['folder:1'].apps).toEqual(['a', 'c', 'b']);
+    expect(addToHome(three, 'b')).toBe(three);
+    expect(moveOnHome(three, 'folder:1', { area: 'dock', index: 0 }).dock).toEqual(['folder:1', 'd']);
+  });
+
+  it('fall apart when one app is left', () => {
+    const one = moveOnHome(two, 'c', { area: 'page', page: 1, cell: 4 });
+    expect(one.pages[1]).toEqual(['a', 'b', '', '', 'c']);
+    expect(one.folders).toEqual({});
+    expect(removeFromHome(two, 'a').pages[1]).toEqual(['c', 'b']);
+  });
+});
+
+describe('widgets', () => {
+  it('take their whole area and push icons aside, but not each other', () => {
+    const layout = { dock: [], pages: [[], ['a', 'b', 'c', 'd', 'e', 'f']] };
+    const placed = moveOnHome(layout, 'widget:clock', { area: 'page', page: 1, cell: 0 });
+    expect(findSpot(placed, 'widget:clock')).toEqual({ area: 'page', page: 1, cell: 0 });
+    expect([...occupied(placed.pages[1]).values()].filter((id) => id === 'widget:clock')).toHaveLength(4);
+    expect(count(placed)).toBe(7);
+    for (const id of ['a', 'b', 'f']) expect(findSpot(placed, id)).not.toBeNull();
+    expect(moveOnHome(placed, 'c', { area: 'page', page: 1, cell: 1 })).toBe(placed);
+    expect(moveOnHome(placed, 'widget:clock', { area: 'page', page: 1, cell: 4 })).toBe(placed);
+    expect(addToHome(placed, 'widget:calendar').pages.flat()).toContain('widget:calendar');
+  });
+
+  it('keep free of the row of At a Glance', () => {
+    const layout = addToHome({ dock: [], pages: [[]] }, 'widget:weather', 0);
+    expect(findSpot(layout, 'widget:weather')).toEqual({ area: 'page', page: 0, cell: 5 });
   });
 });

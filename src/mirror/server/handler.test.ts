@@ -66,6 +66,13 @@ describe('visitors', () => {
     expect(refused({ 'sec-fetch-site': 'cross-site' }, false)).toBe('cross-site');
     expect(refused({ 'x-forwarded-proto': 'http' }, true)).toBeUndefined();
   });
+
+  it('shows the copy of a page only inside the phone', () => {
+    const typed = { 'sec-fetch-site': 'none', 'sec-fetch-dest': 'document' };
+    expect(refusal(requestFrom('10.0.0.1', typed), true)).toEqual({ status: 403, error: 'framed-only' });
+    const framed = { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'iframe' };
+    expect(refusal(requestFrom('10.0.0.1', framed), true)).toBeUndefined();
+  });
 });
 
 describe('the door', () => {
@@ -85,6 +92,18 @@ describe('the door', () => {
     const page = await ask('page', url, {}, '8.8.1.1');
     expect(page.headers['content-security-policy']).toContain('sandbox');
     expect(page.body).toContain('HTTP ERROR 429');
+  });
+
+  it('answers before the host ends it, and tells other sites to keep off', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(ROUTES.trends, 'run').mockReturnValue(new Promise(() => undefined));
+    const answer = ask('trends', { country: 'FJ' });
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(await answer).toMatchObject({
+      status: 504,
+      headers: { 'cache-control': 'no-store', 'cross-origin-resource-policy': 'same-origin' }
+    });
+    vi.useRealTimers();
   });
 
   it('packs what would be too large for the host', async () => {

@@ -18,7 +18,7 @@ import type { ArticleParts } from './article';
 import type { Outline } from './outline';
 import type { Draft, Plan, PlanContext } from './plan';
 import type { Studio } from './studio';
-import type { Id } from '@/contracts/common';
+import type { Id, Ms } from '@/contracts/common';
 import type { PageEdit, SiteLook, SitePage } from '@/contracts/sites';
 import type { Lane } from '@/brain';
 
@@ -30,6 +30,8 @@ export interface PageOrder {
   heroUrl?: string;
   headlineId?: Id;
   lane?: Lane;
+  /** When it went online, for what happened during an absence. */
+  at?: Ms;
 }
 
 const SYSTEM = `You are the communications team of an organisation and publish one page on its own website: an announcement, a product page or a notice. It appears in the layout of an article that is already there; your words replace all of its words.
@@ -222,7 +224,7 @@ function promptFor(order: PageOrder, sample: string, around: string, notes: stri
   const by = getActor(order.byId);
   const company = siteOf(order.byId) ?? order.host;
   return [
-    worldBrief({ only: [], news: 0 }),
+    worldBrief({ only: [], news: 0, at: order.at }),
     `<organisation>\n${by?.name ?? order.host}, ${company}${by?.bio ? `. ${by.bio.slice(0, 300)}` : ''}\n</organisation>`,
     `<facts>\n${recall({ actorId: order.byId, about: order.brief, limit: 5 }).join('\n')}\n</facts>`,
     `<brief kind="${order.kind ?? 'announcement'}">\n${order.brief.slice(0, 2400)}\n</brief>`,
@@ -271,7 +273,7 @@ export async function announcePage(
         const better = await layOut(template, second, second.changes, order);
         if (better.problems.length <= result.problems.length) [answer, result] = [second, better];
         // Nobody may stand as author of something they never wrote, whatever the answer was.
-        result.edits.unshift(...withoutOldAuthors(result.left, template));
+        result.edits.unshift(...withoutOldAuthors(result.left, template, order.at));
       }
       words = answer;
       edits = result.edits;
@@ -296,7 +298,7 @@ export async function announcePage(
       title: words.title.trim(),
       kind: order.kind ?? 'announcement',
       byId: order.byId,
-      publishedAt: clock.now(),
+      publishedAt: order.at,
       body: words.body.trim(),
       heroUrl: order.heroUrl,
       headlineId: order.headlineId,
@@ -308,9 +310,9 @@ export async function announcePage(
   }
 }
 
-function withoutOldAuthors(left: Leftover[], template: Template): PageEdit[] {
+function withoutOldAuthors(left: Leftover[], template: Template, at = clock.now()): PageEdit[] {
   const { body } = template.view;
-  const today = new Date(clock.now()).toLocaleDateString('en-US', { dateStyle: 'long' });
+  const today = new Date(at).toLocaleDateString('en-US', { dateStyle: 'long' });
   const cards = new Set(
     left
       .filter(({ what }) => what === 'author' || what === 'subtitle')

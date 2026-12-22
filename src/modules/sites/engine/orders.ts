@@ -32,6 +32,9 @@ declare module '@/kernel/scheduler' {
 
 /** Pages we may not or cannot show: the change is then told on a page of its own. */
 const CLOSED = /^(needs-js|forbidden|status|busy|download)$/;
+/** Front pages that an app of this phone draws itself. Nobody would see a change of the real one. */
+const DRAWN =
+  /^(?:(?:huggingface|hf)\.co|(?:github|discord|x|twitter|youtube|linkedin|amazon|gofundme|google|paypal|chase|reddit)\.com|news\.ycombinator\.com)$/;
 /** How long a new announcement stays on the front page, and how many of them there are at most. */
 const FRESH: Ms = 45 * DAY;
 const MOST_ON_FRONT = 2;
@@ -55,6 +58,7 @@ function meet(host: string): void {
 async function onPage(order: ChangeOrder): Promise<Finished | Failure> {
   const { host } = placeOf(order.host);
   const path = order.path ?? '/';
+  if (path === '/' && DRAWN.test(host)) return { error: 'needs-js' };
   const url = `https://${host}${path === '*' ? '/' : path}`;
   // A page of an invented site is not on the web: its web team gets it from the drawer.
   const invented = inventedOwner(host) && (await visit(url));
@@ -76,6 +80,7 @@ export function change(order: ChangeOrder): Promise<SiteChange | null> {
       host,
       path,
       byId: told.page.byId,
+      at: order.at,
       summary: told.teaser.trim().slice(0, 240) || told.page.title,
       edits: [],
       agreementId: order.agreementId,

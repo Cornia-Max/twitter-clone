@@ -1,4 +1,4 @@
-import { clock, MINUTE, SECOND } from './clock';
+import { clock, DAY, MINUTE, SECOND } from './clock';
 import { newId } from './ids';
 import { createSlice } from './slice';
 import type { Id, Ms } from '@/contracts/common';
@@ -23,12 +23,15 @@ export interface Task<P = unknown> {
   key?: string;
   /** How often it was started without coming to an end. */
   starts?: number;
+  /** The real moment at which it asked for the first time to be run again. */
+  triedAt?: Ms;
 }
 
 /**
  * Return `{ retryIn }` to run the same task again later (e.g. Claude is out of budget). A task stays saved until its
  * handler has finished: when the page is closed in the middle, or the handler throws, it starts again from the top. So
- * look at the state of things first, and change it in one go after the last `await`. Give up some day: `waitedFor(task)`.
+ * look at the state of things first, and change it in one go after the last `await`. Decide with `waitedFor(task)` when it
+ * is too late for it to make sense; after three weeks of trying it is given up in any case.
  */
 export type TaskHandler<P> = (
   payload: P,
@@ -44,6 +47,7 @@ const handlers = new Map<string, TaskHandler<never>>();
 const running = new Set<Id>();
 /** A task that never gets to its end is given up, or it would come back at every start for ever. */
 const MAX_STARTS = 4;
+const GIVE_UP: Ms = 21 * DAY;
 
 /** `key` makes a task unique: scheduling the same key again replaces the one that is still waiting. */
 export function schedule<K extends keyof TaskMap>(
@@ -151,11 +155,14 @@ async function run(task: Task): Promise<void> {
     if (starts < MAX_STARTS) again = MINUTE * 5 ** (starts - 1);
   }
   running.delete(task.id);
+  const now = clock.now();
+  // Three weeks of the player's life: a month skipped in ten seconds has not given anybody a fair chance.
+  const triedAt = task.triedAt ?? Date.now();
   slice.set((draft) => {
     // Cancelled in the meantime.
     if (!draft.tasks[task.id]) return;
-    if (again === null) delete draft.tasks[task.id];
-    else draft.tasks[task.id] = { ...task, at: clock.now() + again, since: task.since ?? task.at, starts };
+    if (again === null || Date.now() - triedAt > GIVE_UP) delete draft.tasks[task.id];
+    else draft.tasks[task.id] = { ...task, at: now + again, since: task.since ?? task.at, starts, triedAt };
   });
 }
 

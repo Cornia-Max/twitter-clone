@@ -109,6 +109,25 @@ describe('tasks', () => {
     expect(saved()).toHaveLength(0);
   });
 
+  it('stop asking for another try after three weeks', async () => {
+    let tries = 0;
+    onTask('test.answer', () => {
+      tries++;
+      return { retryIn: DAY };
+    });
+    schedule('test.answer', { mailId: 'a' }, { in: -40 * DAY });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    for (let i = 0; i < 30; i++) {
+      runDueTasks(clock.now());
+      await settle();
+      vi.setSystemTime(Date.now() + DAY);
+    }
+    vi.useRealTimers();
+    expect(tries).toBeGreaterThan(20);
+    expect(tries).toBeLessThan(24);
+    expect(saved()).toHaveLength(0);
+  });
+
   it('are given up when they never come to an end, however often the page starts', async () => {
     onTask('test.answer', () => new Promise<void>(() => undefined));
     schedule('test.answer', { mailId: 'a' }, { in: 0 });

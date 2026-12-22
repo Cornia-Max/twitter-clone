@@ -3,13 +3,14 @@ import { createSlice } from '@/kernel/slice';
 import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { actors, getActor, rememberActor } from '@/world/actors';
+import { inHomeTime } from '@/world/brief';
 import { whoIsCalled } from '@/world/deeds';
 import { actorOfDomain } from '@/world/desks';
 import { journal } from '@/world/journal';
 import { findOrg, orgActor, orgOf } from '@/world/orgs';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms } from '@/contracts/common';
-import type { MirrorXPost } from '@/contracts/mirror';
+import type { MirrorXPost, NewsItem } from '@/contracts/mirror';
 
 /** What the real world says about an organisation. Real content, never edited, only shortened. */
 interface Known {
@@ -60,6 +61,12 @@ const about = async (name: string): Promise<string> => {
 /** An authority is read for what it does in its field, not for its party or its people. */
 const POLICY = ' (AI OR technology OR chips OR data OR energy OR competition OR trade)';
 
+/** A search for a name finds a lot in which it is only the shop window. The long names of offices go by initials. */
+const isAbout = ({ title, source }: NewsItem, name: string): boolean =>
+  source !== name &&
+  (name.split(' ').length > 2 ||
+    title.toLowerCase().includes(name.toLowerCase().replace(/ (ai|group)$/, '')));
+
 const pending = new Map<Id, Promise<Known>>();
 
 async function look(actor: Actor): Promise<Known> {
@@ -74,7 +81,7 @@ async function look(actor: Actor): Promise<Known> {
     const office = sector === 'government' || sector === 'regulator';
     const [profile, news, what] = await Promise.all([
       handle ? mirror.xProfile(handle) : null,
-      mirror.news({ query: `"${actor.name}"${office ? POLICY : ''}`, limit: 6 }),
+      mirror.news({ query: `"${actor.name}"${office ? POLICY : ''}`, limit: 9 }),
       // Whoever is in the directory is famous enough to be known by name; the encyclopedia is for the others.
       old?.what || (orgOf(actor) ? '' : about(actor.name))
     ]);
@@ -95,7 +102,7 @@ async function look(actor: Actor): Promise<Known> {
         : (old?.posts ?? []),
       news: news.length
         ? news
-            .filter((n) => now - n.publishedAt < 14 * DAY)
+            .filter((n) => now - n.publishedAt < 14 * DAY && isAbout(n, actor.name))
             .slice(0, 5)
             .map((n) => ({ at: n.publishedAt, title: short(n.title, 140), source: n.source }))
         : (old?.news ?? [])
@@ -117,7 +124,7 @@ async function look(actor: Actor): Promise<Known> {
   return job;
 }
 
-const day = (at: Ms): string => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const day = (at: Ms): string => inHomeTime(at, { month: 'short', day: 'numeric' });
 
 /** The models of a lab as they stand in this world, its own releases included. */
 function models(actor: Actor): string {

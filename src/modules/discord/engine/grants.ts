@@ -60,12 +60,12 @@ function powers(actor: Actor): Power[] {
       id: 'report_discord',
       what: `report the player's Discord server "${server.name}" to Discord Trust & Safety, for something that really happened there and breaks the rules (harassment, scams, stolen data, hate). text: what happened.`,
       allow: ({ text }) => (text && text.length > 10 ? true : 'a report has to say what happened'),
-      run: ({ text = '' }) => {
+      run: ({ text = '' }, moment) => {
         talk.set(
           (s) =>
             void (s.reports = [
               ...s.reports,
-              { serverId: server.id, byId: actor.id, text, at: clock.now() }
+              { serverId: server.id, byId: actor.id, text, at: moment?.at ?? clock.now() }
             ].slice(-60))
         );
         schedule(
@@ -100,8 +100,8 @@ function powers(actor: Actor): Power[] {
       when: 'alone',
       what: 'write the player a direct message on Discord. text: the message itself, the way they chat.',
       allow: ({ text }) => (text ? true : 'an empty message is no message'),
-      run: ({ text = '' }) => {
-        say(actor.id, text);
+      run: ({ text = '' }, moment) => {
+        say(actor.id, text, moment?.at);
         return `${actor.name} wrote to the player on Discord: "${text.slice(0, 200)}"`;
       }
     });

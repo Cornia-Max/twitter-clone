@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import cn from 'clsx';
 import { clock } from '@/kernel/clock';
+import { findActor } from '@/world/actors';
 import { Dialog } from '@/ui/dialog';
 import { calendar, COLORS, EVENT_COLORS } from '../../engine/calendar/calendar';
 import { describeRule, weekdayInMonth } from '../../engine/calendar/recurrence';
-import { useContacts, findContacts } from '../../engine/contacts';
+import { actorBehind, findContacts, useContacts } from '../../engine/contacts';
 import {
   addMonths,
   dayText,
@@ -595,6 +596,10 @@ export function Guests({ form, set, onDone }: FieldsProps & { onDone?: () => voi
     set({ ...form, guests: [...form.guests, { ...guest, response: 'pending' }] });
     setText('');
   };
+  const addTyped = (): void => {
+    const actor = findActor('email', wanted);
+    add({ email: wanted, name: actor?.name, actorId: actor?.id });
+  };
   return (
     <div className='flex min-h-0 flex-1 flex-col'>
       <div className='flex h-14 shrink-0 items-center gap-3 border-b border-(--line) px-5'>
@@ -607,8 +612,8 @@ export function Guests({ form, set, onDone }: FieldsProps & { onDone?: () => voi
             if (event.key !== 'Enter') return;
             event.preventDefault();
             const [first] = found;
-            if (first) add({ email: first.emails[0].value, name: first.name, actorId: first.actorId });
-            else if (isMail) add({ email: wanted });
+            if (first) add({ email: first.emails[0].value, name: first.name, actorId: actorBehind(first) });
+            else if (isMail) addTyped();
             else if (!wanted) onDone?.();
           }}
           placeholder='Add people'
@@ -621,7 +626,7 @@ export function Guests({ form, set, onDone }: FieldsProps & { onDone?: () => voi
           <button
             key={c.id}
             type='button'
-            onClick={() => add({ email: c.emails[0].value, name: c.name, actorId: c.actorId })}
+            onClick={() => add({ email: c.emails[0].value, name: c.name, actorId: actorBehind(c) })}
             className={cn('flex min-h-15 w-full items-center gap-4 px-5 text-left', TAP)}
           >
             <Face name={c.name} src={c.photo} size={36} />
@@ -634,7 +639,7 @@ export function Guests({ form, set, onDone }: FieldsProps & { onDone?: () => voi
         {isMail && !found.length && (
           <button
             type='button'
-            onClick={() => add({ email: wanted })}
+            onClick={addTyped}
             className={cn('flex min-h-15 w-full items-center gap-4 px-5 text-left', TAP)}
           >
             <Face name={wanted} size={36} />

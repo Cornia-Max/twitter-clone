@@ -54,7 +54,7 @@ const DARK = `${BASE}body{color:#e3e3e3}a{color:#a8c7fa}blockquote.gmail_quote{b
 const FIT = `@media(max-width:620px){${[4, 5, 6, 7, 8].map((n) => `table[width^="${n}"]:not([width$="%"])`).join(',')}{width:100%!important}table{max-width:100%!important}img{max-width:100%!important;height:auto}}`;
 /** Designed mails bring their own light colours; turned around like Gmail does it, with pictures left alone. */
 const INVERTED = `${BASE}html{background:#fff;filter:invert(.925) hue-rotate(180deg)}body{color:#222}a{color:#0b57d0}img,video,[style*="background-image"]{filter:invert(1) hue-rotate(180deg)}`;
-const isDesigned = (html: string): boolean => /bgcolor=|background(-color)?\s*:|<table/i.test(html);
+const isDesigned = (html: string): boolean => /<table|<[^>]*\b(background|color)\s*[:=]|bgcolor=/i.test(html);
 
 export function Html({ html, compose }: { html: string; compose: (to: string) => void }): React.JSX.Element {
   const dark = os.use((s) => s.theme === 'dark');

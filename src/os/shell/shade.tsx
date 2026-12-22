@@ -3,10 +3,11 @@ import cn from 'clsx';
 import { AnimatePresence, motion, useTransform } from 'framer-motion';
 import {
   BatteryPlus,
-  BellOff,
+  Bell,
   Bluetooth,
   BluetoothOff,
   ChevronDown,
+  CircleMinus,
   FastForward,
   History,
   Maximize,
@@ -34,38 +35,88 @@ import { usePan } from './pan';
 import { shadePanel, usePanel } from './panels';
 import { Slider } from './slider';
 import { playSound } from './sound';
-import { clockDate, clockTime, useMinute } from './time';
 
 const flip = (key: string): void => os.set((s) => void (s.quick[key] = !s.quick[key]));
 const closeShade = (): void => osUi.set((s) => void (s.shade = false));
 
 interface TileProps {
   label: string;
-  detail: string;
+  /** Only when the name does not say it all. */
+  detail?: string;
   on: boolean;
   icon: React.ReactNode;
   disabled?: boolean;
   onClick: () => void;
+  /** The page of the settings that has more. Then the icon switches, and the rest of the tile leads there. */
+  page?: string;
+  /** Filled as a whole when on, like the internet tile. */
+  whole?: boolean;
 }
 
-function Tile({ label, detail, on, icon, disabled, onClick }: TileProps): React.JSX.Element {
+const openSettings = (path: string): void =>
+  whenUnlocked(() => {
+    closeShade();
+    openApp('settings', path);
+  });
+
+const SOFT =
+  'bg-[color-mix(in_oklab,var(--accent)_7%,#fff)] text-neutral-900 dark:bg-[color-mix(in_oklab,var(--accent)_14%,#0b0b14)] dark:text-[#e6e7f2]';
+const RING = 'outline-[var(--accent)] focus-visible:outline-2 focus-visible:outline-offset-2';
+
+function Tile({ label, detail, on, icon, disabled, onClick, page, whole }: TileProps): React.JSX.Element {
+  const text = (
+    <span className='min-w-0 flex-1'>
+      <span className='block truncate text-[15px] leading-5 font-medium'>{label}</span>
+      {detail && <span className='block truncate text-[12.5px] leading-4 opacity-80'>{detail}</span>}
+    </span>
+  );
+  const shape =
+    'flex h-[72px] min-w-0 items-center text-left transition-[background-color,border-radius,scale] duration-200';
+  if (page && !whole)
+    return (
+      <div className={cn(shape, SOFT, 'rounded-[28px] pl-2')}>
+        <button
+          aria-label={label}
+          aria-pressed={on}
+          onClick={onClick}
+          className={cn(
+            'grid h-14 w-14 shrink-0 place-items-center transition-[background-color,border-radius] duration-200',
+            RING,
+            on
+              ? 'rounded-[18px] bg-[var(--accent)] text-[var(--on-accent)]'
+              : 'rounded-full bg-black/6 dark:bg-white/14'
+          )}
+        >
+          {icon}
+        </button>
+        <button
+          aria-label={`${label} settings`}
+          onClick={() => openSettings(page)}
+          className={cn('flex h-full min-w-0 flex-1 items-center rounded-[24px] pr-2 pl-2.5 text-left', RING)}
+        >
+          {text}
+        </button>
+      </div>
+    );
   return (
     <button
       aria-pressed={on}
       disabled={disabled}
       onClick={onClick}
+      onContextMenu={(event) => {
+        if (!page) return;
+        event.preventDefault();
+        openSettings(page);
+      }}
       className={cn(
-        'disabled:opacity-45 flex h-[68px] min-w-0 items-center gap-3 px-4 text-left transition-[background-color,border-radius,scale] duration-200 outline-[var(--accent)] focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-[.97]',
-        on
-          ? 'rounded-[22px] bg-[var(--accent)] text-[var(--on-accent)]'
-          : 'rounded-[34px] bg-neutral-900/10 text-neutral-900 dark:bg-white/15 dark:text-white'
+        shape,
+        RING,
+        'gap-4 px-5 active:scale-[.97] disabled:opacity-45',
+        on ? 'rounded-[20px] bg-[var(--accent)] text-[var(--on-accent)]' : cn(SOFT, 'rounded-[28px]')
       )}
     >
       <span className='shrink-0'>{icon}</span>
-      <span className='min-w-0'>
-        <span className='block truncate text-[14px] leading-[18px] font-medium'>{label}</span>
-        <span className='block truncate text-[12px] leading-4 opacity-80'>{detail}</span>
-      </span>
+      {text}
     </button>
   );
 }
@@ -104,27 +155,36 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
     });
   };
 
+  const wifi = wifiState({ quick, cut });
+  const mobile = hasMobile({ quick, cut });
   const tiles: (TileProps & { key: string })[] = [
     {
       key: 'internet',
-      label: 'Internet',
-      detail: {
-        on: 'Home',
-        dead: 'No internet',
-        gone: hasMobile({ quick, cut }) ? 'Mobile data' : 'Unavailable',
-        off: hasMobile({ quick, cut }) ? 'Mobile data' : quick.airplane ? 'Unavailable' : 'No service'
-      }[wifiState({ quick, cut })],
+      label: wifi === 'on' || wifi === 'dead' ? 'Home' : 'Internet',
+      detail:
+        wifi === 'dead'
+          ? 'No internet'
+          : wifi === 'on'
+            ? undefined
+            : mobile
+              ? 'Mobile data'
+              : quick.airplane
+                ? 'Unavailable'
+                : 'No service',
       on: quick.wifi,
-      icon: quick.wifi ? <Wifi size={22} /> : <WifiOff size={22} />,
-      onClick: () => flip('wifi')
+      icon: quick.wifi ? <Wifi size={24} /> : <WifiOff size={24} />,
+      onClick: () => flip('wifi'),
+      page: '/network',
+      whole: true
     },
     {
       key: 'hurry',
       label: 'Speed up',
       detail: onTheWay ? `${onTheWay} on the way` : replyTimeInWords(replyTime),
       on: replyTime !== null,
-      icon: <FastForward size={22} />,
-      onClick: () => setHurried(replyTime === null)
+      icon: <FastForward size={24} />,
+      onClick: () => setHurried(replyTime === null),
+      page: '/time'
     },
     {
       key: 'time',
@@ -141,41 +201,40 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
     {
       key: 'bluetooth',
       label: 'Bluetooth',
-      detail: quick.bluetooth ? 'On' : 'Off',
       on: quick.bluetooth,
-      icon: quick.bluetooth ? <Bluetooth size={22} /> : <BluetoothOff size={22} />,
-      onClick: () => flip('bluetooth')
+      icon: quick.bluetooth ? <Bluetooth size={24} /> : <BluetoothOff size={24} />,
+      onClick: () => flip('bluetooth'),
+      page: '/devices'
     },
     {
       key: 'dnd',
-      label: 'Do Not Disturb',
-      detail: quick.dnd ? 'On' : 'Off',
+      label: quick.dnd ? 'Do Not Disturb' : 'Modes',
+      detail: quick.dnd ? 'On' : undefined,
       on: quick.dnd,
-      icon: <BellOff size={22} />,
-      onClick: () => flip('dnd')
+      icon: <CircleMinus size={24} />,
+      onClick: () => flip('dnd'),
+      page: '/dnd'
     },
     {
       key: 'dark',
       label: 'Dark theme',
-      detail: theme === 'dark' ? 'On' : 'Off',
       on: theme === 'dark',
-      icon: <Moon size={22} />,
+      icon: <Moon size={24} />,
       onClick: () => os.set((s) => void (s.theme = s.theme === 'dark' ? 'light' : 'dark'))
     },
     {
       key: 'battery',
       label: 'Battery Saver',
-      detail: quick.battery ? 'On · Less motion' : 'Off',
+      detail: quick.battery ? 'Less motion' : undefined,
       on: quick.battery,
-      icon: <BatteryPlus size={22} />,
+      icon: <BatteryPlus size={24} />,
       onClick: () => flip('battery')
     },
     {
       key: 'airplane',
       label: 'Airplane mode',
-      detail: quick.airplane ? 'On' : 'Off',
       on: quick.airplane,
-      icon: <Plane size={22} />,
+      icon: <Plane size={24} />,
       onClick: toggleAirplane
     }
   ];
@@ -186,7 +245,7 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
         label: mode === 'wide' ? 'Unfolded' : 'Unfold',
         detail: mode === 'wide' ? 'Tap to fold' : 'Tablet size',
         on: mode === 'wide',
-        icon: mode === 'wide' ? <TabletSmartphone size={22} /> : <Smartphone size={22} />,
+        icon: mode === 'wide' ? <TabletSmartphone size={24} /> : <Smartphone size={24} />,
         onClick: () => view(mode === 'wide' ? 'phone' : 'wide')
       },
       {
@@ -194,7 +253,7 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
         label: 'Full window',
         detail: front ? (getApp(front)?.name ?? '') : 'Open an app first',
         on: mode === 'full',
-        icon: <AppWindow size={22} />,
+        icon: <AppWindow size={24} />,
         disabled: !front,
         onClick: () => view(mode === 'full' ? os.get().beforeFull : 'full')
       }
@@ -203,9 +262,8 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
     tiles.push({
       key: 'fullscreen',
       label: 'Hide browser',
-      detail: fullscreen ? 'On' : 'Off',
       on: fullscreen,
-      icon: <Maximize size={22} />,
+      icon: <Maximize size={24} />,
       onClick: () => {
         toggleFullscreen();
         setFullscreen(!fullscreen);
@@ -214,14 +272,16 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
 
   return (
     <div className='flex flex-col gap-2'>
-      <Slider
-        label='Display brightness'
-        className='h-12 rounded-full'
-        value={brightness}
-        min={0.1}
-        icon={<Sun size={20} />}
-        onChange={(value) => os.set((s) => void (s.brightness = value))}
-      />
+      {expanded && (
+        <Slider
+          label='Display brightness'
+          className='mb-1 h-12 rounded-full'
+          value={brightness}
+          min={0.1}
+          icon={<Sun size={20} />}
+          onChange={(value) => os.set((s) => void (s.brightness = value))}
+        />
+      )}
       <div className='grid grid-cols-2 gap-2'>
         {(expanded ? tiles : tiles.slice(0, 4)).map(({ key, ...tile }) => (
           <Tile key={key} {...tile} />
@@ -230,7 +290,7 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
       {expanded && (
         <Slider
           label='Volume'
-          className='h-12 rounded-full'
+          className='mt-1 h-12 rounded-full'
           value={volume}
           icon={volume ? <Volume2 size={20} /> : <VolumeX size={20} />}
           onChange={(value) => os.set((s) => void (s.volume = value))}
@@ -245,33 +305,27 @@ function RoundButton({
   label,
   onClick,
   children,
-  expanded
+  className = 'h-11 w-11'
 }: {
   label: string;
   onClick: () => void;
   children: React.ReactNode;
-  expanded?: boolean;
+  className?: string;
 }): React.JSX.Element {
   return (
     <button
       aria-label={label}
-      aria-expanded={expanded}
       title={label}
       onClick={onClick}
-      className='grid h-10 w-10 place-items-center rounded-full bg-neutral-900/10 text-neutral-900 outline-[var(--accent)] hover:bg-neutral-900/15 focus-visible:outline-2 dark:bg-white/15 dark:text-white dark:hover:bg-white/25'
+      className={cn(
+        'grid place-items-center rounded-full hover:brightness-95 dark:hover:brightness-125',
+        SOFT,
+        RING,
+        className
+      )}
     >
       {children}
     </button>
-  );
-}
-
-function ShadeHeader(): React.JSX.Element {
-  const now = useMinute();
-  return (
-    <div className='flex items-baseline gap-3 px-2 text-neutral-900 dark:text-white'>
-      <span className='text-[28px] leading-9 font-medium tracking-tight'>{clockTime(now)}</span>
-      <span className='text-[14px] font-medium opacity-80'>{clockDate(now)}</span>
-    </div>
   );
 }
 
@@ -297,7 +351,7 @@ export function Shade(): React.JSX.Element | null {
     return null;
   }
 
-  const all = groups.flatMap((g) => g.items.map((i) => i.id));
+  const all = groups.flatMap((g) => g.items.filter((i) => !i.ongoing).map((i) => i.id));
   const wide = view !== 'phone';
   return (
     <motion.section
@@ -305,11 +359,11 @@ export function Shade(): React.JSX.Element | null {
       className={cn('absolute inset-0 z-[58] font-google', theme)}
       style={{ opacity: shadePanel.progress }}
     >
-      <div className='absolute inset-0 bg-[#e6e8ee]/88 backdrop-blur-2xl dark:bg-[#101218]/84' />
+      <div className='absolute inset-0 bg-[color-mix(in_oklab,color-mix(in_oklab,var(--accent)_16%,#eceef6)_90%,transparent)] backdrop-blur-2xl dark:bg-[color-mix(in_oklab,color-mix(in_oklab,var(--accent)_26%,#07081a)_90%,transparent)]' />
       <motion.div
         {...pan}
-        className='thin-scrollbar relative h-full touch-pan-down overflow-y-auto overscroll-contain px-3.5 pb-10'
-        style={{ y, paddingTop: `calc(${statusBar} + 2px)` }}
+        className='thin-scrollbar relative h-full touch-pan-down overflow-y-auto overscroll-contain px-4 pb-10'
+        style={{ y, paddingTop: `calc(${statusBar} + 6px)` }}
         onClick={(e) => (e.target as HTMLElement).dataset.blank !== undefined && closeShade()}
         data-blank
       >
@@ -321,44 +375,39 @@ export function Shade(): React.JSX.Element | null {
           )}
         >
           <div className={cn('flex flex-col gap-3', wide && 'order-2')}>
-            <ShadeHeader />
             <QuickSettings expanded={expanded || wide} />
-            <div className='flex items-center justify-between px-1'>
-              <RoundButton
-                label='Settings'
-                onClick={() =>
-                  whenUnlocked(() => {
-                    closeShade();
-                    openApp('settings');
-                  })
-                }
-              >
-                <Settings size={19} />
-              </RoundButton>
+            <div className={cn('flex items-center justify-between', !(expanded || wide) && '-my-1.5')}>
+              {(expanded || wide) && (
+                <RoundButton label='Settings' onClick={() => openSettings('/')}>
+                  <Settings size={20} />
+                </RoundButton>
+              )}
               {!wide && (
                 <button
                   aria-expanded={expanded}
                   aria-label={expanded ? 'Fewer quick settings' : 'All quick settings'}
-                  className='grid h-8 w-20 place-items-center rounded-full text-neutral-900 outline-[var(--accent)] hover:bg-neutral-900/10 focus-visible:outline-2 dark:text-white dark:hover:bg-white/10'
+                  className='mx-auto grid h-8 w-24 place-items-center rounded-full text-neutral-800 outline-[var(--accent)] hover:bg-neutral-900/10 focus-visible:outline-2 dark:text-neutral-200 dark:hover:bg-white/10'
                   onClick={() => setExpanded(!expanded)}
                 >
                   <ChevronDown size={20} className={cn('transition-transform', expanded && 'rotate-180')} />
                 </button>
               )}
-              <RoundButton
-                label='Power menu'
-                onClick={() =>
-                  osUi.set((s) => {
-                    s.shade = false;
-                    s.powerMenu = true;
-                  })
-                }
-              >
-                <Power size={19} />
-              </RoundButton>
+              {(expanded || wide) && (
+                <RoundButton
+                  label='Power menu'
+                  onClick={() =>
+                    osUi.set((s) => {
+                      s.shade = false;
+                      s.powerMenu = true;
+                    })
+                  }
+                >
+                  <Power size={20} />
+                </RoundButton>
+              )}
             </div>
           </div>
-          <div data-blank className={cn('flex flex-col gap-1.5', !wide && 'pt-3')}>
+          <div data-blank className={cn('flex flex-col gap-2', !wide && 'pt-2.5')}>
             <AnimatePresence initial={false}>
               {groups.map((group, i) => (
                 <motion.div
@@ -372,14 +421,38 @@ export function Shade(): React.JSX.Element | null {
                       Silent
                     </p>
                   )}
-                  <NotificationCard group={group} onOpen={openNotification} onDismiss={dismiss} />
+                  <NotificationCard
+                    group={group}
+                    onOpen={openNotification}
+                    onDismiss={dismiss}
+                    first={i === 0}
+                  />
                 </motion.div>
               ))}
             </AnimatePresence>
-            {all.length ? (
-              <div className='flex justify-end pt-1'>
+            {!groups.length && (
+              <p
+                data-blank
+                className='py-7 text-center text-[14px] font-medium text-neutral-700 dark:text-neutral-300'
+              >
+                No notifications
+              </p>
+            )}
+            <div className='flex gap-2'>
+              <RoundButton
+                label='Notification history'
+                className='h-12 w-[68px]'
+                onClick={() => openSettings('/notifications/history')}
+              >
+                <History size={19} />
+              </RoundButton>
+              {all.length > 0 ? (
                 <button
-                  className='rounded-full bg-neutral-900/10 px-4 py-2 text-[13px] font-medium text-neutral-900 outline-[var(--accent)] hover:bg-neutral-900/15 focus-visible:outline-2 dark:bg-white/15 dark:text-white dark:hover:bg-white/25'
+                  className={cn(
+                    'h-12 flex-1 rounded-full text-[15px] font-medium hover:brightness-95 dark:hover:brightness-125',
+                    SOFT,
+                    RING
+                  )}
                   onClick={() => {
                     dismiss(all);
                     closeShade();
@@ -387,15 +460,20 @@ export function Shade(): React.JSX.Element | null {
                 >
                   Clear all
                 </button>
-              </div>
-            ) : (
-              <p
-                data-blank
-                className='py-8 text-center text-[14px] font-medium text-neutral-700 dark:text-neutral-300'
+              ) : (
+                <span data-blank className='flex-1' />
+              )}
+              <RoundButton
+                label='Notification settings'
+                className='h-12 w-[68px]'
+                onClick={() => openSettings('/notifications')}
               >
-                No notifications
-              </p>
-            )}
+                <span className='relative'>
+                  <Bell size={19} fill='currentColor' />
+                  <Settings size={11} strokeWidth={3} className='absolute -top-1.5 -right-2' />
+                </span>
+              </RoundButton>
+            </div>
           </div>
         </div>
       </motion.div>

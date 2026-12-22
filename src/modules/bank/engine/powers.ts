@@ -96,7 +96,8 @@ function payPalPowers(): Power[] {
           kind: 'limited',
           reason: text,
           label: 'PayPal',
-          contact: 'service@paypal.com'
+          contact: 'service@paypal.com',
+          at: moment?.at
         });
         payPalMail({
           subject: 'Your account access is limited',

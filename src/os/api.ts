@@ -5,6 +5,7 @@ import { newId } from '@/kernel/ids';
 import { tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
 import { addToHome, removeFromHome } from './home-layout';
+import type { Folder } from './home-layout';
 import type { ReactNode } from 'react';
 import type { Bill } from '@/contracts/bills';
 import type { AppManifest, ModuleDef, SiteManifest } from '@/contracts/module';
@@ -58,14 +59,19 @@ export const os = createSlice('os', () => ({
   theme: 'dark' as 'dark' | 'light',
   wallpaper: 'aurora',
   dock: [] as string[],
-  /** Launcher pages of app ids, 5 x 5 cells each; '' is an empty cell. Change them with ./home-layout. */
+  /** Launcher pages, 5 x 5 cells each: an app id, a folder, a widget or '' for nothing. Change them with ./home-layout. */
   pages: [[]] as string[][],
+  folders: {} as Record<string, Folder>,
   /** Preinstalled apps already handed to this phone, so an uninstalled one does not come back after an update. */
   known: [] as string[],
   /** Apps whose notifications are switched off (App info). */
   muted: [] as string[],
   brightness: 1,
+  /** Android's display size: how large everything is drawn. */
+  size: 1,
   volume: 0.6,
+  /** How to get around: Android's gestures, or its three buttons at the bottom. */
+  navigation: 'gestures' as 'gestures' | 'buttons',
   quick: {
     wifi: true,
     bluetooth: true,
@@ -222,14 +228,25 @@ export function sleep(): void {
   });
 }
 
-const backHandlers: (() => boolean)[] = [];
+const backHandlers: { app: string | null; handler: () => boolean }[] = [];
+let setupBack: (() => void) | null = null;
 /**
  * First refusal on the Back gesture, for screens that hold something back should close first (a full-screen photo, a
- * selection). Return true when it was handled. Dialogs and menus from src/ui need none of this. Returns unregister.
+ * selection). Return true when it was handled. Only asked while the app it was registered in is in front. Dialogs and
+ * menus from src/ui need none of this. Returns unregister.
  */
 export function onBack(handler: () => boolean): () => void {
-  backHandlers.push(handler);
-  return () => void backHandlers.splice(backHandlers.indexOf(handler), 1);
+  const entry = { app: os.get().front, handler };
+  backHandlers.push(entry);
+  return () => void backHandlers.splice(backHandlers.indexOf(entry), 1);
+}
+
+/** What Back does while the phone is being set up, when no app is open yet. */
+export function onSetupBack(handler: () => void): () => void {
+  setupBack = handler;
+  return () => {
+    if (setupBack === handler) setupBack = null;
+  };
 }
 
 /** An open dialog, sheet or menu of the app in front gets Back as Escape. True when one took it. */
@@ -253,11 +270,12 @@ export function systemBack(): void {
   if (sheet) return closeSheet(sheet.id);
   if (ui.shade) return osUi.set((s) => void (s.shade = false));
   if (ui.unlocking) return osUi.set((s) => void (s.unlocking = null));
+  if (setupBack) return setupBack();
   if (ui.locked) return;
   if (ui.recents) return osUi.set((s) => void (s.recents = false));
   if (ui.drawer) return osUi.set((s) => void (s.drawer = false));
-  for (const handler of [...backHandlers].reverse()) if (handler()) return;
   const { front } = os.get();
+  for (const { app, handler } of [...backHandlers].reverse()) if (app === front && handler()) return;
   if (front && !closeAppOverlay(front)) backApp(front);
 }
 
@@ -275,8 +293,8 @@ export function openUrl(url: string, options: { newTab?: boolean; preferApp?: bo
   const full = /^[a-z]+:\/\//i.test(url) ? url : `https://${url}`;
   if (options.preferApp) {
     const { host, pathname, search } = new URL(full);
-    const appId = findSite(host)?.site.appId;
-    if (appId && isInstalled(appId)) return openApp(appId, pathname + search);
+    const { appId, notInApp } = findSite(host)?.site ?? {};
+    if (appId && isInstalled(appId) && !notInApp?.test(pathname)) return openApp(appId, pathname + search);
   }
   bus.emit('os.openUrl', { url: full, newTab: options.newTab ?? true });
   openApp('chrome', undefined, 'link');
@@ -320,7 +338,8 @@ export function completeInstall(appId: string): void {
   os.set((s) => {
     delete s.installing[appId];
     if (!s.installed.includes(appId)) s.installed.push(appId);
-    if (!getApp(appId)?.hidden) Object.assign(s, addToHome({ dock: s.dock, pages: s.pages }, appId));
+    if (!getApp(appId)?.hidden)
+      Object.assign(s, addToHome({ dock: s.dock, pages: s.pages, folders: s.folders }, appId));
   });
   bus.emit('os.appInstalled', { appId });
 }
@@ -329,7 +348,7 @@ export function uninstallApp(appId: string): void {
   closeTask(appId);
   os.set((s) => {
     s.installed = s.installed.filter((id) => id !== appId);
-    Object.assign(s, removeFromHome({ dock: s.dock, pages: s.pages }, appId));
+    Object.assign(s, removeFromHome({ dock: s.dock, pages: s.pages, folders: s.folders }, appId));
   });
   bus.emit('os.appUninstalled', { appId });
 }

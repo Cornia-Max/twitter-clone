@@ -29,3 +29,14 @@ export function absoluteCss(css: string, base: string): string {
     )
     .replace(/expression\s*\(|-moz-binding\s*:/gi, 'none(');
 }
+
+/** Style sheets that a line of script switches on once they have loaded are ordinary ones here. */
+export function wakeStyles(document: Document): void {
+  for (const link of document.querySelectorAll('link[onload]')) {
+    const then = link.getAttribute('onload') ?? '';
+    if (/\brel\s*=\s*['"]?stylesheet/i.test(then)) link.setAttribute('rel', 'stylesheet');
+    const media = /\bmedia\s*=\s*['"]([^'"]*)/i.exec(then)?.[1];
+    if (media !== undefined || (/stylesheet/i.test(then) && link.getAttribute('media') === 'print'))
+      link.setAttribute('media', media || 'all');
+  }
+}

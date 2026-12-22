@@ -30,6 +30,10 @@ export function fitWide(room: { width: number; height: number }): Fit {
   return { width, height, scale: Math.floor(scale * 1000) / 1000 };
 }
 
+/** The largest `size` the player's choice can have here: below 320 logical px apps no longer fit. */
+export const fitSize = (size: number, width: number): number =>
+  size > 1 ? Math.max(1, Math.min(size, width / 320)) : size;
+
 /** On a real phone the frame disappears: the page is the display. */
 export const isHandheld = (width: number, height: number, coarse: boolean): boolean =>
   width < 600 || (coarse && height < 500);

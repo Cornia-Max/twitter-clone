@@ -1,3 +1,4 @@
+import { byteLength } from './source';
 import type { FileData } from './source';
 
 /** What a build leaves behind, next to the files themselves (`/.vercel/output.json` in the snapshot). */
@@ -28,6 +29,12 @@ export const MANIFEST = '/.vercel/output.json';
 export interface BuildOutput {
   files: Map<string, FileData>;
   manifest: Manifest;
+}
+
+/** Files and bytes visitors can download. */
+export function outputSize(output: BuildOutput): { files: number; bytes: number } {
+  const visible = [...output.files].filter(([path]) => !path.startsWith('/.vercel/'));
+  return { files: visible.length, bytes: visible.reduce((sum, [, data]) => sum + byteLength(data), 0) };
 }
 
 /** Collects the build log. `wait` is how long the real tool sits there before printing the line. */

@@ -571,9 +571,3 @@ async function buildFunctions(
     );
   return { files, functions };
 }
-
-/** Files and bytes visitors can download. */
-export function outputSize(output: BuildOutput): { files: number; bytes: number } {
-  const visible = [...output.files].filter(([path]) => !path.startsWith('/.vercel/'));
-  return { files: visible.length, bytes: visible.reduce((sum, [, data]) => sum + byteLength(data), 0) };
-}

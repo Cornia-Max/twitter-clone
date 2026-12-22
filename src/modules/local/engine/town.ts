@@ -16,7 +16,7 @@ import { cash } from './money';
 import { adjust, editAccount } from './billing';
 import { complain, homeLoad } from './civic';
 import { ownerPowers } from './property';
-import { homeAccount, local, owedOn } from './state';
+import { homeAccount, inWakingHours, local, owedOn } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Power } from '@/world/powers';
@@ -246,6 +246,7 @@ function neighbourPowers(actor: Actor): Power[] {
       : []),
     {
       id: 'start_petition',
+      toPlayer: true,
       what: 'collect signatures in the neighbourhood for something the player should do or stop. Only over something that really bothers people here. text: the demand, one sentence.',
       when: 'alone',
       public: true,
@@ -276,6 +277,7 @@ function neighbourPowers(actor: Actor): Power[] {
     },
     {
       id: 'tell_the_paper',
+      toPlayer: true,
       what: 'tell the local paper something about the player that you know and that people here would want to read. text: what happened, one or two factual sentences.',
       when: 'alone',
       weight: 0.25,
@@ -298,13 +300,15 @@ function neighbourPowers(actor: Actor): Power[] {
       ? [
           {
             id: 'invite_over',
-            what: 'invite the player to something in the neighbourhood: coffee, a game, a street party, a meeting of the association. amount: hours from now, 3 to 200. text: what it is, a few words.',
+            what: 'invite the player to something in the neighbourhood: coffee, a game, a street party, a meeting of the association. amount: hours from now, 3 to 200; the day and the hour come from this and do not belong in the text. text: what it is, a few words.',
             weight: 0.2,
             allow: ({ text }: { text?: string }) => (text ? true : 'say what it is'),
             run: async ({ amount = 30, text }: { amount?: number; text?: string }, moment?: { at: Ms }) => {
               const outside = tryService('outside');
               if (!outside) return '';
-              const at = (moment?.at ?? clock.now()) + clamp(amount, 3, 200) * HOUR;
+              const asked = moment?.at ?? clock.now();
+              const wanted = inWakingHours(asked + clamp(amount, 3, 200) * HOUR);
+              const at = wanted > asked + HOUR ? wanted : wanted + DAY;
               outside.arrange({
                 kind: 'town.invitation',
                 title: sentence(text).slice(0, 60),

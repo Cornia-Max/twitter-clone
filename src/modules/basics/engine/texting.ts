@@ -3,18 +3,22 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { cancelTask, onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
-import { isOnline, toast } from '@/os/api';
+import { hasMobile, os, toast } from '@/os/api';
+import { copyText } from '@/os/share-sheet';
 import { converse, getActor } from '@/world/actors';
 import { dismissNotifications, notifications, receiveSms, sendSms, sms, smsHandlerFor } from '@/world/comms';
 import { askDesk, carryOut } from '@/world/desks';
 import { look, shown as inPicture } from '@/world/pictures';
 import { playerName } from '@/world/player';
+import { codeIn } from './codes';
+import { coldReason } from './cold';
 import { isBlocked } from './contacts';
 import { inService, isOwnNumber, partyAt, strangerAt } from './directory';
 import { isNumber, kindOfNumber, storedNumber, threadKey } from './numbers';
 import { threadsState } from './threads-state';
-import { changeThread, folderOf, threadOf } from './threads';
+import { changeThread, folderOf, markRead, threadOf } from './threads';
 import type { Actor, TranscriptLine } from '@/contracts/actors';
+import type { WorldEvents } from '@/kernel/bus';
 import type { Id, MediaItem, Unsubscribe } from '@/contracts/common';
 import type { SmsMessage } from '@/contracts/comms';
 import type { DeskAction } from '@/world/desks';
@@ -32,7 +36,7 @@ declare module '@/kernel/scheduler' {
 export function sendText(address: string, body: string, media?: MediaItem): void {
   const known = threadOf(address);
   const thread = known.last?.thread ?? (isNumber(address) ? storedNumber(address) : address);
-  if (!isOnline()) {
+  if (!hasMobile(os.get())) {
     threadsState.set(
       (s) => void s.pending.push({ id: newId('sms'), thread, body, media, at: clock.now(), state: 'failed' })
     );
@@ -57,7 +61,13 @@ let enclosed: MediaItem | undefined;
 export function retry(pendingId: Id): void {
   const item = threadsState.get().pending.find(({ id }) => id === pendingId);
   if (!item) return;
-  if (!isOnline()) return toast('No connection. Turn off airplane mode or turn on Wi-Fi.');
+  if (!hasMobile(os.get())) {
+    if (item.state === 'failed')
+      return toast(os.get().quick.airplane ? 'Turn off airplane mode to send texts' : 'No mobile service');
+    return threadsState.set((s) => {
+      for (const waiting of s.pending) if (waiting.id === pendingId) waiting.state = 'failed';
+    });
+  }
   threadsState.set((s) => void (s.pending = s.pending.filter(({ id }) => id !== pendingId)));
   deliver(item.thread, item.body, item.media);
 }
@@ -175,11 +185,14 @@ async function think(thread: string, waited: number): Promise<void | { retryIn: 
   try {
     if (pictures.length) await look(pictures);
     const transcript = transcriptOf(key);
-    const situation = stranger
-      ? `A text from a number they do not have saved. They have never heard of ${playerName()} and see only the number. ${mood(actor)}`
-      : actor?.relation.familiarity && actor.relation.familiarity >= 12
-        ? undefined
-        : `They see ${playerName()}'s number on their phone.`;
+    const reason = coldReason(key);
+    const situation = reason
+      ? `They themselves wrote to this number first, out of nowhere; the owner of the number only answers. ${reason} They go on being exactly that person: whoever is after something keeps at it, adapts, and drops people who waste their time; whoever got the wrong number notices, may be embarrassed or short, and is done.`
+      : stranger
+        ? `A text from a number they do not have saved. They have never heard of ${playerName()} and see only the number. ${mood(actor)}`
+        : actor?.relation.familiarity && actor.relation.familiarity >= 12
+          ? undefined
+          : `They see ${playerName()}'s number on their phone.`;
     const result = party.desk
       ? await askDesk(party.desk, { channel: 'sms', transcript, situation })
       : actor && (await converse({ actorId: actor.id, channel: 'sms', transcript, situation }));
@@ -239,29 +252,48 @@ function onReceived(message: SmsMessage): void {
   if (thread.meta.archived) changeThread(key, (meta) => void delete meta.archived);
 }
 
-/** Names on notifications are the ones from the contacts. */
-function nameNotification(message: SmsMessage): void {
+/** Names on notifications are the ones from the contacts, and the buttons are what the message calls for. */
+function finishNotification(message: SmsMessage): void {
   const { shown, meta } = threadOf(message.thread);
-  if (shown.name === message.threadName && !meta.muted) return;
+  const kind = isNumber(message.thread) ? kindOfNumber(message.thread) : 'short';
+  const code = codeIn(message.body);
+  const actions = [
+    ...(code ? [{ id: `copy:${code}`, label: `Copy "${code}"` }] : []),
+    { id: 'read', label: 'Mark as read' },
+    ...(kind === 'line' || !!smsHandlerFor(message.thread)
+      ? [{ id: 'reply', label: 'Reply', input: true }]
+      : [])
+  ];
   notifications.set((s) => {
     const item = s.items.find(
       (n) => n.appId === 'messages' && n.at === message.at && n.body === message.body
     );
-    if (item) {
-      item.title = shown.name;
-      if (meta.muted) item.silent = true;
-    }
+    if (!item) return;
+    item.title = shown.name;
+    if (shown.avatarUrl) item.avatarUrl ??= shown.avatarUrl;
+    if (meta.muted) item.silent = true;
+    item.actions = actions;
   });
+}
+
+async function press({ item, action, text }: WorldEvents['notification.action']): Promise<void> {
+  const thread = item.group?.slice('sms:'.length);
+  if (item.appId !== 'messages' || !thread) return;
+  if (action.startsWith('copy:'))
+    toast((await copyText(action.slice(5))) ? 'Code copied' : 'Your browser did not allow copying');
+  markRead(threadKey(thread));
+  if (action === 'reply' && text) sendText(thread, text);
 }
 
 export function startTexting(): Unsubscribe[] {
   return [
     bus.on('sms.sent', onSent),
+    bus.on('notification.action', (pressed) => void press(pressed)),
     bus.on('sms.received', (message) => {
       // The notification follows the event, in the same step.
       queueMicrotask(() => {
         onReceived(message);
-        nameNotification(message);
+        finishNotification(message);
       });
     }),
     onTask('basics.text.think', ({ thread }, task) => think(thread, waitedFor(task))),

@@ -1,25 +1,34 @@
 import type { Flight, Props, Value } from '../flight';
 import type { Pattern } from './colors';
 
-/* The lists of models the page brings along, each with the ones its charts start with. */
+/* The lists of models the page brings along. */
 
 export interface Entry {
   id: string;
   /** 'claude-opus-5-6' */
   model: string;
   name: string;
+  /** With everything there is to say: 'Claude Opus 5.6 (Max, Default Fallback)'. */
+  fullName: string;
   href?: string;
   logos: string[];
   color: string;
   lab: string;
   /** 'checkered': no publicly available API. 'crosshatch': only for those the lab trusts. */
   pattern?: Pattern;
+  /** Not one of those the charts start with. */
+  hidden?: boolean;
+  /** Of another kind than the others: only there while the switch of its chart is on. */
+  extra?: boolean;
   record: Props;
 }
 export type Sources = Record<
-  'models' | 'agents' | 'safety' | 'cyber' | 'decisions' | 'capabilities',
+  'models' | 'agents' | 'safety' | 'cyber' | 'decisions' | 'capabilities' | 'ranks' | 'personality',
   Entry[]
 >;
+
+/** Whether the charts start with it. */
+export const isShown = ({ hidden, extra }: Entry): boolean => !hidden && !extra;
 
 export const isRecord = (value: Value): value is Props =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -50,7 +59,7 @@ const best = (records: Props[], path: string): Props[] =>
   [...records].sort((a, b) => (numberAt(b, path) ?? 0) - (numberAt(a, path) ?? 0));
 
 /** Some charts start with a choice, the `leaders` best releases, and then the next best ones until there are 27. */
-function filledUp(records: Props[], isChosen: (record: Props) => boolean, leaders: number): Props[] {
+function filledUp(records: Props[], isChosen: (record: Props) => boolean, leaders: number): Set<Props> {
   const chosen = records.filter(isChosen);
   const releases = new Set(chosen.map((record) => textAt(record, 'release.slug')));
   const seen = new Set<string>();
@@ -61,7 +70,21 @@ function filledUp(records: Props[], isChosen: (record: Props) => boolean, leader
     if (seen.size > leaders && chosen.length >= 27) break;
     if (!releases.has(release)) chosen.push(record);
   }
-  return chosen;
+  return new Set(chosen);
+}
+
+/** The ranks are about those with a number for every capability, and start with the best 15 of them. */
+function rankedOf(entries: Entry[]): Entry[] {
+  const scores = (record: Props): number[] =>
+    Object.values(isRecord(record.capabilities) ? record.capabilities : {}).filter(
+      (score) => typeof score === 'number'
+    );
+  const sum = (entry: Entry): number => scores(entry.record).reduce((total, score) => total + score, 0);
+  const count = Math.max(0, ...entries.map(({ record }) => scores(record).length));
+  return entries
+    .filter(({ record }) => scores(record).length === count)
+    .sort((a, b) => sum(b) - sum(a))
+    .map((entry, i) => ({ ...entry, hidden: i >= 15 }));
 }
 
 /** Who runs a coding agent, where the site has another word for it than the page's data. */
@@ -113,6 +136,7 @@ export function sourcesOf(flight: Flight): Sources {
     id: textAt(record, 'id'),
     model: textAt(record, 'slug'),
     name: textAt(record, 'shortName') || textAt(record, 'name'),
+    fullName: textAt(record, 'name'),
     href: `/models/${textAt(record, 'slug')}`,
     logos: [textAt(record, 'creator.logo')],
     color: textAt(record, 'creator.color'),
@@ -129,6 +153,7 @@ export function sourcesOf(flight: Flight): Sources {
     id: textAt(record, 'id'),
     model: slug(textAt(record, 'shortLabel')),
     name: textAt(record, 'shortLabel'),
+    fullName: textAt(record, 'displayLabel') || textAt(record, 'shortLabel'),
     href: `/agents/coding-agents/${textAt(record, 'agentSlug')}`,
     logos: [
       textAt(record, 'agentCreator.logo'),
@@ -137,18 +162,26 @@ export function sourcesOf(flight: Flight): Sources {
     color: textAt(recordsIn(record.modelCreators)[0], 'color'),
     lab: textAt(recordsIn(record.modelCreators)[0], 'name'),
     pattern: record.isUnavailable === true ? 'checkered' : undefined,
+    hidden: !record.isDefault,
+    extra: record.isRouter === true,
     record
   });
   const decision = (record: Props): Entry => ({
     id: textAt(record, 'contestantSlug'),
     model: textAt(record, 'modelSlug'),
     name: textAt(record, 'name'),
+    fullName: textAt(record, 'name'),
     href: `/decision-models/${textAt(record, 'modelSlug')}`,
     logos: [textAt(record, 'creatorLogo')],
     color: textAt(record, 'creatorColor'),
     lab: textAt(record, 'creatorName'),
+    hidden: !record.isDefault,
+    extra: record.kind !== 'decisionModel',
     record
   });
+  /** All of a list, of which the charts start with some. */
+  const startingWith = (records: Props[], shown: Set<Props>): Entry[] =>
+    records.map((record) => ({ ...model(record), hidden: !shown.has(record) }));
 
   const models = (
     components.some(({ name }) => name === 'HomeModelContextProvider')
@@ -158,24 +191,26 @@ export function sourcesOf(flight: Flight): Sources {
   const capabilities = list('HomeCapabilityModelContextProvider', 'initialData')
     .filter((record) => record.chartDefaultSelected)
     .map(model);
+  const safety = list('HomeSafetyIndexModelContextProvider', 'models');
+  const cyber = list('HomeCyberIndexModelContextProvider', 'models');
   return {
     models,
-    agents: list('HomeCodingAgentsContextProvider', 'benchmarkRows')
-      .filter((record) => record.isDefault && !record.isRouter)
-      .map(agent),
-    safety: filledUp(
-      list('HomeSafetyIndexModelContextProvider', 'models'),
-      (record) => record.chartDefaultSelected === true,
-      3
-    ).map(model),
-    cyber: filledUp(
-      list('HomeCyberIndexModelContextProvider', 'models'),
-      (record) => record.chartDefaultSelected === true || record.mitigationStatus === 'unmitigated',
-      0
-    ).map(model),
-    decisions: list('HomeDecisionContestantsContextProvider', 'contestants')
-      .filter((record) => record.isDefault && record.kind === 'decisionModel')
-      .map(decision),
-    capabilities: capabilities.length ? capabilities : models
+    agents: list('HomeCodingAgentsContextProvider', 'benchmarkRows').map(agent),
+    safety: startingWith(
+      safety,
+      filledUp(safety, (record) => record.chartDefaultSelected === true, 3)
+    ),
+    cyber: startingWith(
+      cyber,
+      filledUp(
+        cyber,
+        (record) => record.chartDefaultSelected === true || record.mitigationStatus === 'unmitigated',
+        0
+      )
+    ),
+    decisions: list('HomeDecisionContestantsContextProvider', 'contestants').map(decision),
+    capabilities: capabilities.length ? capabilities : models,
+    ranks: rankedOf(capabilities),
+    personality: models.filter(({ record }) => isRecord(at(record, 'personalitybench.indexScores')))
   };
 }

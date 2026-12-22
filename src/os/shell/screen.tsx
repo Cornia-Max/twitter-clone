@@ -16,6 +16,7 @@ import { Recents, RecentsBackdrop } from './recents';
 import { Shade } from './shade';
 import { SkipScreen } from './skip-screen';
 import { stage } from './stage';
+import { Starting } from './starting';
 import { StatusBar } from './status-bar';
 import { Taskbar, WindowBar } from './taskbar';
 import type { Metrics } from './metrics';
@@ -69,6 +70,7 @@ export function Screen({
   radius: number;
   setup?: React.ReactNode;
 }): React.JSX.Element {
+  const awake = !metrics.starting;
   const { theme, wallpaper } = os.use((s) => ({ theme: s.theme, wallpaper: s.wallpaper }));
   const [screen, setScreen] = useState<HTMLElement | null>(null);
   const attach = useCallback((el: HTMLDivElement | null) => {
@@ -103,18 +105,18 @@ export function Screen({
         {screen && (
           <>
             <Backdrop />
-            {!setup && <Launcher />}
+            {!setup && (awake ? <Launcher /> : <Starting />)}
             <RecentsBackdrop />
-            <AppWindows />
+            {awake && <AppWindows />}
             <Recents />
-            <Taskbar />
+            {awake && <Taskbar />}
             {setup && <SetupWindow>{setup}</SetupWindow>}
-            <HeadsUp />
+            {awake && <HeadsUp />}
             {!setup && <EdgeBack screen={screen} />}
             {!setup && <LockScreen />}
-            {!setup && <Shade />}
+            {!setup && awake && <Shade />}
             {metrics.view === 'full' ? <WindowBar /> : <StatusBar />}
-            {metrics.view === 'phone' && !setup && <GestureNav />}
+            {metrics.view === 'phone' && !setup && awake && <GestureNav />}
             <VolumePanel />
             <SystemOverlays />
             <PowerMenu />

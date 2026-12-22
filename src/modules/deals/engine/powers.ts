@@ -240,6 +240,7 @@ export function contractPowers(actor: Actor): Power[] {
   }
   powers.push({
     ...SEND_CONTRACT,
+    toPlayer: true,
     allow: allowContract,
     weight: 0.4,
     run: ({ amount, text }, moment) => {

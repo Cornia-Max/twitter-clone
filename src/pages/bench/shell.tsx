@@ -200,11 +200,29 @@ async function prepare(): Promise<void> {
   });
   notify({
     appId: 'messages',
-    title: '22395',
+    title: 'Google',
     body: 'G-481920 is your Google verification code.',
     path: '/thread/22395',
+    group: 'sms:22395',
+    actions: [
+      { id: 'copy', label: 'Copy "481920"' },
+      { id: 'read', label: 'Mark as read' }
+    ],
     at: at - 61 * MINUTE
   });
+  for (const [i, body] of ['Are you coming over?', 'I made way too much rice'].entries())
+    notify({
+      appId: 'messages',
+      title: 'Robin Vasquez',
+      body,
+      path: '/thread/robin',
+      group: 'sms:+1 (415) 555-0142',
+      actions: [
+        { id: 'read', label: 'Mark as read' },
+        { id: 'reply', label: 'Reply', input: true }
+      ],
+      at: at - (3 - i) * MINUTE
+    });
   notify({ appId: 'files', title: 'Download complete', body: 'train.py', silent: true, at: at - 2 * HOUR });
 }
 

@@ -34,7 +34,11 @@ function useEdges(id: string, ref: React.RefObject<HTMLDivElement | null>): void
       const surface = root.querySelector('[data-surface]')?.getBoundingClientRect();
       if (!surface || root.style.transform || document.hidden) return;
       const top = colourAt(root, surface.left + 3, surface.top + 2);
-      const bottom = colourAt(root, surface.left + 3, surface.bottom - 2) ?? top;
+      // The rounded corner of a drawn phone cuts the edge off.
+      const bottom =
+        colourAt(root, surface.left + 3, surface.bottom - 2) ??
+        colourAt(root, surface.left + surface.width / 5, surface.bottom - 2) ??
+        top;
       const old = tones.get().byApp[id];
       const next = {
         top: fixed?.background ?? (top ? css(top) : (old?.top ?? '')),

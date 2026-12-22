@@ -21,6 +21,7 @@ const ITEMS: Item[] = [
   item('/time', 'How fast time runs', 'Speed & time', 'clock speed faster slower forward'),
   item('/time', 'Instant replies', 'Speed & time', 'fast quick answers speed up at once delay minute'),
   item('/activity', 'World activity', 'Claude & world', 'calls queue problems log'),
+  item('/memory', 'Memory of the world', 'Claude & world', 'journal chronicle history diary past remember'),
   item('/data', 'Export world', 'Claude & world, Backup', 'save zip download copy'),
   item('/data', 'Import world', 'Claude & world, Backup', 'restore load zip'),
   item('/data', 'Keep data safe', 'Claude & world, Backup', 'persistent storage eviction'),
@@ -45,11 +46,19 @@ const ITEMS: Item[] = [
   item('/location', 'Location', 'Settings', 'city weather time zone move home'),
   item('/google', 'Google Account', 'Settings', 'gmail sign in email'),
   item('/accounts', 'Passwords & accounts', 'Settings', 'login sign out suspended'),
+  item('/display', 'Display size and text', 'Display', 'font big small zoom accessibility larger'),
+  item('/system', 'Navigation mode', 'System', 'gestures buttons back home recents'),
   item('/system', 'Units', 'System', 'celsius fahrenheit metric imperial temperature'),
   item('/system', 'Date & time', 'System', 'clock time zone'),
   item('/system', 'Restart', 'System', 'reboot power'),
   item('/about', 'About phone', 'Settings', 'build version number name birthday'),
   item('/about/credits', 'Credits and licences', 'About phone', 'open source mit legal trademarks'),
+  item(
+    '/about/services',
+    'Outside services',
+    'About phone',
+    'privacy hosts requests tracking google anthropic'
+  ),
   item('/about/safety', 'Safety', 'About phone', 'privacy sim mark real cards passwords help')
 ];
 

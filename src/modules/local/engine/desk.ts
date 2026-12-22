@@ -194,6 +194,7 @@ const deskFor = (company: Provider): Desk => ({
   id: `local.${company.id}`,
   org: company.name,
   addresses: [company.mail, company.domain],
+  phone: company.phone,
   role: company.authority
     ? 'the customer counter. Applies the rules, knows the file, works office hours, is polite and does not bend.'
     : 'customer service. Sees the account and meter, follows company policy, does not know what is wrong in the building of the customer, and never invents a visit or a refund that is not among its actions.',

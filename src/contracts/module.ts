@@ -54,6 +54,10 @@ export interface SiteManifest {
   component: SurfaceComponent;
   /** Native app to offer ("Open in app") when it is installed. */
   appId?: string;
+  /** Paths the app does not have, such as contact forms: links to them open in the browser. */
+  notInApp?: RegExp;
+  /** What the site is for, as the grey text below a search result: how Google finds it for people who do not know its name. */
+  about?: string;
 }
 
 export interface ModuleDef {

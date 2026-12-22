@@ -71,6 +71,7 @@ export type Channel =
   | 'discord_dm'
   | 'linkedin'
   | 'sms'
+  | 'work_chat'
   | 'call'
   | 'interview'
   | 'support_chat'
@@ -123,6 +124,8 @@ export interface ConverseRequest {
   mustReply?: boolean;
   /** Reading and answering this is somebody's job there: silence is left for spam and lost patience. True for `askDesk`. */
   theirJob?: boolean;
+  /** For matters that run over several letters: they weigh where it stands before they decide. Nobody gets to read it. */
+  weigh?: boolean;
   /**
    * What they can really do because of this conversation. For companies use `askDesk` from src/world/desks.ts. What they
    * can do anyway (src/world/powers.ts) is added and carried out by `converse` itself.

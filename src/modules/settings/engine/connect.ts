@@ -71,7 +71,7 @@ export function explain(problem: BrainProblem, message = ''): Trouble {
     case 'bad_key':
       return {
         title: 'Anthropic does not accept this key',
-        text: 'It may be incomplete, deleted or disabled. Copy it again, or create a new one.',
+        text: 'It may be incomplete or deleted, or its organization may be disabled. Copy it again, or create a new one.',
         link: { label: 'Open your API keys', url: KEYS_URL }
       };
     case 'no_credit':

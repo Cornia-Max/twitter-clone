@@ -6,12 +6,12 @@ import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
 import { actorCard, actors, getActor, noteAbout } from './actors';
-import { worldBrief } from './brief';
+import { inHomeTime, worldBrief } from './brief';
 import { currentCompany } from './company';
 import { publishHeadline } from './headlines';
 import { overlap, recall, record } from './journal';
 import { controls } from './holdings';
-import { findOrg, orgActor } from './orgs';
+import { findOrg, orgActor, ORGS } from './orgs';
 import { grantPowers, powersOf } from './powers';
 import { getPlayer, playerName } from './player';
 import type { AbilityArgs, Actor } from '@/contracts/actors';
@@ -21,7 +21,15 @@ import type { Lane } from '@/brain';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
-    'deeds.later': { actorId: Id; what: string; depth: number; cause?: string; unless?: string };
+    'deeds.later': {
+      actorId: Id;
+      what: string;
+      depth: number;
+      cause?: string;
+      unless?: string;
+      /** When it was set in motion, by the real clock: a skipped week is long for the world and short for the deed. */
+      askedAt?: Ms;
+    };
   }
 }
 
@@ -49,8 +57,8 @@ const KINDS = [
  * side works out what that really does to this world, with the powers they have, and what follows from it later.
  */
 const REFEREE = `You are the referee of the world. Somebody decided to do something; you decide what really happens. You take nobody's side and have no interest in a good story, only in what would really follow.
-check comes first: in a few words, what in the facts this depends on or contradicts, and whether they have the means, the access, the right, the people and the time. What they cannot do fails, or works only partly, and trying has a price too. Large things take weeks and start with a first step: rule on that step now and put the next one under "later". What was already done is not done a second time.
-outcome is what actually happened, one factual sentence in the past tense with names, numbers and places, as a chronicler would write it down. No feelings, no moral, nothing that contradicts the supplied facts.
+check comes first: in a few words, what in the facts this depends on or contradicts, and whether they have the means, the access, the right, the people and the time. What they cannot do fails, or works only partly, and trying has a price too. Large things take weeks and start with a first step: rule on that step now and put the next one under "later". What was already done is not done a second time. <because> is what happened to them before; it is true, also when the other facts do not mention it, because nobody writes down everybody's day.
+outcome is what actually happened, one factual sentence in the past tense with names, numbers and places, as a chronicler would write it down. It stands in the paper, so it does not speak of facts, records or notes that were supplied to you, and what did not happen is no news. No feelings, no moral, nothing that contradicts the facts.
 The player is a free person. Never rule that the player agreed, signed, paid, received, answered, said or lost something, and never invent what the player has or did. What reaches the player or takes something from them needs a listed power among effects; without one the player hears nothing and nothing of theirs changes.
 Others are free too: whoever is approached has not answered yet. Rule on the approach, name them under touches, and they will answer for themselves.
 Elections, wars, party politics, deaths, crimes by real people or organisations, and words of named politicians do not take place here. A deed that needs them is not possible.
@@ -85,17 +93,22 @@ export interface Outcome {
 
 /** Whoever the player means or a text names: a known actor, or an organisation of the directory. */
 export function whoIsCalled(name: string): Actor | undefined {
-  const wanted = name.toLowerCase().replace(/^@/, '').trim();
+  const wanted = name.toLowerCase().replace(/^@/, '').replace(/^the /, '').trim();
   if (wanted.length < 2) return undefined;
-  const org = findOrg(wanted);
+  const org = findOrg(wanted) ?? findOrg(`the ${wanted}`);
   if (org) return orgActor(org);
-  return Object.values(actors.get().byId)
+  const known = Object.values(actors.get().byId)
     .filter(
       (actor) =>
         actor.name.toLowerCase() === wanted ||
         Object.values(actor.handles).some((handle) => handle?.toLowerCase() === wanted)
     )
     .sort((a, b) => b.relation.familiarity - a.relation.familiarity)[0];
+  // 'Meta India', 'OpenAI press office': a part of a house is the house. Chase Miller is no bank, though.
+  const house = ORGS.filter(
+    ({ name: whole }) => whole.length > 2 && whole !== 'Chase' && wanted.startsWith(`${whole.toLowerCase()} `)
+  ).sort((a, b) => b.name.length - a.name.length)[0];
+  return known ?? (house && orgActor(house));
 }
 
 /** Whether a sentence is about the player or their company. */
@@ -148,7 +161,7 @@ export async function enact(
     return null;
 
   const powers = powersOf(actor).filter(({ id }) => id !== OWN_IDEA);
-  const known = recall({ actorId, about: `${deed} ${because ?? ''}`, limit: 12 });
+  const known = recall({ actorId, about: `${deed} ${because ?? ''}`, limit: 12, at });
   const Ruling = z.object({
     check: z.string().describe('under 25 words'),
     possible: z.boolean(),
@@ -175,7 +188,7 @@ export async function enact(
     lane,
     system: REFEREE,
     prompt: [
-      worldBrief(),
+      worldBrief({ at }),
       `<who>\n${actorCard(actor)}\n</who>`,
       controls(actorId) && `${playerName()} owns and runs ${actor.name}.`,
       known.length > 0 && `<facts>\n${known.join('\n')}\n</facts>`,
@@ -186,7 +199,6 @@ export async function enact(
           .join('\n')}\n</did_lately>`,
       powers.length > 0 &&
         `<powers>\n${powers.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</powers>`,
-      `Moment: ${new Date(at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}`,
       because && `<because>\n${because}\n</because>`,
       `<deed>\n${deed.slice(0, 1200)}\n</deed>`
     ]
@@ -214,7 +226,7 @@ export async function enact(
     weight: 0.2 + importance * 0.8,
     at
   });
-  noteAbout(actorId, null, clamp(ruling.towardsPlayer, -20, 20), 1);
+  noteAbout(actorId, null, clamp(ruling.towardsPlayer, -20, 20), 1, at);
   if (!ruling.possible) return { happened: false, text, public: ruling.public, importance };
 
   for (const { id, amount, text: argument } of ruling.effects.slice(0, 4))
@@ -253,6 +265,7 @@ export async function enact(
             what: what.trim(),
             depth: depth + 1,
             cause: text,
+            askedAt: Date.now(),
             ...(unless?.trim() && { unless: unless.trim() })
           },
           { at: at + clamp(hours, 0.2, 24 * 120) * HOUR }
@@ -281,8 +294,9 @@ export function startDeeds(): Unsubscribe[] {
       ],
       { always: true }
     ),
-    onTask('deeds.later', async ({ actorId, what, depth, cause, unless }, task) => {
-      if (waitedFor(task) > 7 * DAY) return;
+    onTask('deeds.later', async ({ actorId, what, depth, cause, unless, askedAt = 0 }, task) => {
+      const waited = Math.min(waitedFor(task), Date.now() - askedAt);
+      if (waited > 7 * DAY) return;
       if (!brainAvailable('ambient')) return { retryIn: 20 * MINUTE };
       try {
         await enact(actorId, what, {
@@ -290,7 +304,7 @@ export function startDeeds(): Unsubscribe[] {
           depth,
           at: task.at,
           because: [
-            `This was set in motion earlier${cause ? ` ("${cause}")` : ''} and is due since ${new Date(task.at).toLocaleString('en-US')}.`,
+            `This was set in motion earlier${cause ? ` ("${cause}")` : ''} and is due since ${inHomeTime(task.at, { dateStyle: 'medium', timeStyle: 'short' })}.`,
             unless && `It would be stopped by: ${unless}.`,
             'If the facts changed in the meantime, it happens differently or not at all.'
           ]
@@ -298,7 +312,7 @@ export function startDeeds(): Unsubscribe[] {
             .join(' ')
         });
       } catch (error) {
-        if (error instanceof BrainError && waitedFor(task) < 48 * HOUR) return { retryIn: 20 * MINUTE };
+        if (error instanceof BrainError && waited < 48 * HOUR) return { retryIn: 20 * MINUTE };
       }
     })
   ];

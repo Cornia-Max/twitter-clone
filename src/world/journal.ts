@@ -2,7 +2,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { createSlice } from '@/kernel/slice';
 import { inHomeTime } from './brief';
-import { playerName } from './player';
+import { getPlayer, playerName } from './player';
 import type { Id, Ms } from '@/contracts/common';
 
 /** One thing that happened, in one factual sentence. The memory of the world: nothing the player does is forgotten. */
@@ -59,6 +59,9 @@ export const journal = createSlice(
 /** The same sentence within this time is the same event, told by two modules. */
 const SAME_EVENT: Ms = DAY;
 
+/** Those who write for the prompts say "the player"; whoever reads the memory of the world finds a name. */
+const named = (text: string): string => (getPlayer() ? text.replace(/\bthe player\b/gi, playerName()) : text);
+
 /** Writes something down. Returns the id of the entry, also when it was known already; null for an empty text. */
 export function record(entry: {
   text: string;
@@ -69,7 +72,7 @@ export function record(entry: {
   mine?: boolean;
   key?: string;
 }): Id | null {
-  const clean = entry.text.trim().replace(/\s+/g, ' ');
+  const clean = named(entry.text).trim().replace(/\s+/g, ' ');
   if (!clean) return null;
   const text = clean.length > 400 ? `${clean.slice(0, 397)}...` : clean;
   const at = entry.at ?? clock.now();
@@ -163,10 +166,17 @@ export function overlap(a: string, b: string): number {
  * is public. Without: only what is public. `everything` ignores secrecy (the player's own assistant, staff with access).
  */
 export function recall(
-  options: { actorId?: Id; about?: string; limit?: number; since?: Ms; everything?: boolean } = {}
+  options: {
+    actorId?: Id;
+    about?: string;
+    limit?: number;
+    since?: Ms;
+    /** What was known at that moment, which may lie in the past after an absence. */
+    at?: Ms;
+    everything?: boolean;
+  } = {}
 ): string[] {
-  const { actorId, about = '', limit = 12, since = 0, everything = false } = options;
-  const now = clock.now();
+  const { actorId, about = '', limit = 12, since = 0, at: now = clock.now(), everything = false } = options;
   const wanted = wordsOf(about);
   const score = (item: { text: string }, at: Ms, weight: number, involved: boolean): number => {
     let hits = 0;
@@ -179,7 +189,7 @@ export function recall(
 
   const recent = entries.flatMap((entry) => {
     const involved = actorId !== undefined && entry.who.includes(actorId);
-    if (entry.at < since || !(everything || entry.public || involved)) return [];
+    if (entry.at < since || entry.at > now || !(everything || entry.public || involved)) return [];
     const day = inHomeTime(entry.at, {
       month: 'short',
       day: 'numeric',
@@ -194,7 +204,7 @@ export function recall(
     ];
   });
   const old = chapters.flatMap((chapter) => {
-    if (chapter.to < since) return [];
+    if (chapter.to < since || chapter.from > now) return [];
     const part = chapter.parts?.find((p) => p.actorId === actorId);
     const text = everything ? chapter.text : [part?.text, chapter.open].filter(Boolean).join(' ');
     if (!text) return [];

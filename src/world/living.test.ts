@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { pendingTasks, runDueTasks } from '@/kernel/scheduler';
 import { actors, converse, getActor, noteAbout, rememberActor } from './actors';
-import { deedsState, enact, perform, startDeeds } from './deeds';
+import { deedsState, enact, perform, startDeeds, whoIsCalled } from './deeds';
 import { headlines } from './headlines';
 import { closeChapter, disclose, journal, readJournal, recall, record, secretsOf } from './journal';
 import { findOrg, orgActor, orgOf, ORGS } from './orgs';
@@ -148,6 +148,24 @@ describe('the list of powers', () => {
     expect(await perform(ann.id, 'fly')).toEqual({ refused: 'no wings' });
     expect(await perform(ann.id, 'wave')).toMatchObject({ done: 'Ann waved.', public: true });
     expect(recall().join()).toContain('Ann waved.');
+  });
+});
+
+describe('knowing', () => {
+  it('does not know in the middle of an absence what happened at its end', () => {
+    const now = clock.now();
+    record({ text: 'The mill burned down.', public: true, weight: 0.9, at: now - 20 * DAY });
+    record({ text: 'The mill was built up again.', public: true, weight: 0.9, at: now - DAY });
+    const then = recall({ at: now - 10 * DAY }).join();
+    expect(then).toContain('burned down');
+    expect(then).not.toContain('built up again');
+    expect(recall().join()).toContain('built up again');
+  });
+
+  it('finds a house by the name of one of its parts, and no bank behind a first name', () => {
+    expect(whoIsCalled('OpenAI press office')?.name).toBe('OpenAI');
+    expect(whoIsCalled('Chase Miller')).toBeUndefined();
+    expect(whoIsCalled('the bus company')).toBeUndefined();
   });
 });
 

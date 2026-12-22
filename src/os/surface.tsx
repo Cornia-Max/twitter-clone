@@ -1,8 +1,9 @@
-import { Component, createContext, Suspense, useContext, useState } from 'react';
+import { Component, createContext, Suspense, useContext, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import cn from 'clsx';
 import { BrandLogo } from '@/ui/brand-logo';
 import { backApp, getApp, navigateApp, os } from './api';
+import { isOutdated, reload } from './shell/updates';
 import type { ErrorInfo, ReactNode } from 'react';
 import type { SiteManifest, SurfaceComponent, SurfaceProps } from '@/contracts/module';
 
@@ -32,6 +33,28 @@ export function OverlayHost({ children }: { children: ReactNode }): React.JSX.El
   );
 }
 
+/** Screens are fetched when they are first opened. That fails without a connection, or once the site has been updated. */
+function NotLoaded({ name }: { name: string }): React.JSX.Element {
+  const [outdated, setOutdated] = useState(false);
+  useEffect(() => void isOutdated().then(setOutdated), []);
+  return (
+    <div className='flex h-full flex-col items-center justify-center gap-3 bg-white p-8 text-center font-google text-neutral-800 dark:bg-neutral-950 dark:text-neutral-200'>
+      <p className='text-lg font-medium'>{name} could not be loaded</p>
+      <p className='max-w-xs text-sm opacity-60'>
+        {outdated
+          ? 'There is a newer version of this phone. Restart it to go on. Everything is saved, but programs running in the terminal stop.'
+          : 'Check your internet connection, then restart the phone. Everything is saved, but programs running in the terminal stop.'}
+      </p>
+      <button
+        className='rounded-full bg-blue-600 px-5 py-2 text-sm font-medium text-white'
+        onClick={() => void reload()}
+      >
+        Restart phone
+      </button>
+    </div>
+  );
+}
+
 class Boundary extends Component<{ name: string; children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error): { error: Error } {
@@ -41,11 +64,13 @@ class Boundary extends Component<{ name: string; children: ReactNode }, { error:
     console.error(`[app] ${this.props.name} crashed`, error, info.componentStack);
   }
   render(): ReactNode {
-    if (!this.state.error) return this.props.children;
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    if (error.name === 'ChunkLoadError') return <NotLoaded name={this.props.name} />;
     return (
       <div className='flex h-full flex-col items-center justify-center gap-3 bg-white p-8 text-center font-google text-neutral-800 dark:bg-neutral-950 dark:text-neutral-200'>
         <p className='text-lg font-medium'>{this.props.name} keeps stopping</p>
-        <p className='max-w-xs text-sm opacity-60'>{this.state.error.message}</p>
+        <p className='max-w-xs text-sm opacity-60'>{error.message}</p>
         <button
           className='rounded-full bg-blue-600 px-5 py-2 text-sm font-medium text-white'
           onClick={() => this.setState({ error: null })}

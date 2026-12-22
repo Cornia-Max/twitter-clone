@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bot, CreditCard, HardDrive, Newspaper } from 'lucide-react';
+import { Bot, CreditCard, HardDrive, Newspaper, SquarePlus } from 'lucide-react';
 import { SimMark } from '@/ui/sim-mark';
 import { Frame, Point } from '../frame';
 import { Restore } from './restore';
@@ -12,6 +12,10 @@ const Mark = (): React.JSX.Element => (
     <circle cx='45' cy='17' r='15' fill='none' stroke='currentColor' strokeWidth='2' />
   </svg>
 );
+
+/** Safari on an iPhone, not started from the home screen. */
+const inSafari = (): boolean =>
+  /iP(hone|od)/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches;
 
 export function Welcome({ next }: StepProps): React.JSX.Element {
   const [restoring, setRestoring] = useState(false);
@@ -26,6 +30,13 @@ export function Welcome({ next }: StepProps): React.JSX.Element {
       onSubmit={next}
     >
       <ul className='flex flex-col gap-6'>
+        {inSafari() && (
+          <Point icon={<SquarePlus size={24} />} title='Best from your home screen'>
+            Tap Share in Safari, then Add to Home Screen, and start it from there: it fills the whole screen.
+            Do it before you go on: iPhones keep that one apart from the one in Safari, and Safari erases a
+            world that was not opened for seven days.
+          </Point>
+        )}
         <Point icon={<Bot size={24} />} title='Everyone else is played by AI'>
           Claude plays real companies and public figures next to invented people. Whatever it says in a real
           name carries this mark: <SimMark provenance='simulated' className='mx-0.5' /> They never said it.
@@ -34,7 +45,8 @@ export function Welcome({ next }: StepProps): React.JSX.Element {
           News, posts, prices and weather from the outside are shown unaltered, with a link to their source.
         </Point>
         <Point icon={<CreditCard size={24} />} title='Never enter a real password or card'>
-          Every sign-up, bank and shop on this phone is make-believe. Real card numbers are refused.
+          Every sign-up, bank and shop on this phone is make-believe. This is not X, Google or Chase, and none
+          of them has anything to do with it. Real card numbers are refused.
         </Point>
         <Point icon={<HardDrive size={24} />} title='It stays in this browser'>
           There is no account and no copy on a server. What the characters need to know goes to Anthropic with

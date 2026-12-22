@@ -1,11 +1,11 @@
-import type { Component, Flight, Props } from '../flight';
+import type { Component, Flight, Props, Value } from '../flight';
 import { barChart, type Bar, type BarChart, type Part } from './bars';
 import { BARS, evaluationParts, pick, POINTS, type BarSpec, type PartSpec, type PointSpec } from './charts';
 import { lighter } from './colors';
-import { percent, whole } from './numbers';
+import { write } from './numbers';
 import { pointChart } from './points';
 import { axisList, radarChart, type Outline } from './radar';
-import { isRecord, numberAt, recordsIn, slug, textAt, type Entry, type Sources } from './sources';
+import { isRecord, isShown, numberAt, recordsIn, slug, textAt, type Entry, type Sources } from './sources';
 
 /** A chart with the words that belong around it. */
 export interface Drawing {
@@ -13,7 +13,10 @@ export interface Drawing {
   title: string;
   link?: string;
   subtitle: string;
-  legend: { label: string; color: string }[];
+  /** `of` says what an entry stands for: 'color:#cc785c', 'lab:Anthropic', 'part:2', 'model:claude-opus-5-6'. */
+  legend: { label: string; color: string; of: string }[];
+  /** Which list of models this is, and how many of them are there to begin with. */
+  from: keyof Sources;
   /** Some of its bars stand for a model without a public API. */
   checkered?: boolean;
   html: string;
@@ -56,15 +59,14 @@ export const barOf = (entry: Entry, value: number, label: string): Bar => ({
   logos: entry.logos,
   color: entry.color,
   pattern: entry.pattern,
+  hidden: !isShown(entry),
   value,
   label
 });
 
-type BarsSpec = Pick<BarSpec, 'value' | 'label' | 'order' | 'partLabel' | 'group' | 'grouped' | 'name'> & {
-  parts?: PartSpec[];
-};
+type BarsSpec = Omit<BarSpec, 'title' | 'subtitle' | 'parts'> & { parts?: PartSpec[] };
 /** The bars of a list of models: those the page has a number for, in the order of the chart. */
-export function barsOf(entries: Entry[], spec: BarsSpec): Bar[] {
+export function barsOf(entries: Entry[], spec: BarsSpec, words?: Value): Bar[] {
   const sign = spec.order === 'shortest first' ? 1 : -1;
   return entries
     .flatMap((entry) => {
@@ -73,20 +75,34 @@ export function barsOf(entries: Entry[], spec: BarsSpec): Bar[] {
       const color = spec.group?.(entry.record).color ?? entry.color;
       const parts = spec.parts?.map((part): Part => {
         const size = pick(entry.record, part.value);
-        const label = size === undefined ? '' : (spec.partLabel ?? spec.label)(size);
+        const label = size === undefined ? '' : write[spec.partLabel ?? spec.label](size);
         return { value: size ?? 0, label, color: toned(color, part.tone) };
       });
       // Parts that do not add up would say something else than the number above them.
       const all = parts?.reduce((sum, part) => sum + part.value, 0) ?? value;
       if (!spec.grouped && Math.abs(all - value) > value / 50) return [];
       const name = spec.name?.(entry) ?? entry.name;
-      return [{ ...barOf(entry, value, spec.label(value)), name, color, parts }];
+      const other =
+        entry.record.isRouter === undefined ? undefined : textAt(entry.record, 'agentCreator.color');
+      const note = spec.note?.(entry, words);
+      return [{ ...barOf(entry, value, write[spec.label](value)), name, color, other, parts, note }];
     })
     .sort((a, b) => sign * (a.value - b.value));
 }
 
+/** On the page of a model all the others step back. */
+export function stepBack(bars: Bar[], entries: Entry[], focus: Value | undefined): Bar[] {
+  if (!Array.isArray(focus) || !focus.length) return bars;
+  const near = new Set(entries.filter(({ id }) => focus.includes(id)).map(({ model }) => model));
+  return bars.map((bar) => ({ ...bar, faded: !near.has(bar.model) }));
+}
+
 const labLegend = (entries: Entry[]): Drawing['legend'] =>
-  [...new Map(entries.map(({ lab, color }) => [lab, color]))].map(([label, color]) => ({ label, color }));
+  [...new Map(entries.map(({ lab, color }) => [lab, color]))].map(([label, color]) => ({
+    label,
+    color,
+    of: `lab:${label}`
+  }));
 
 /** What a component of the page draws, as far as the page brings the numbers for it. */
 export function painter(flight: Flight, sources: Sources): (component: Component) => Drawing | undefined {
@@ -139,39 +155,53 @@ export function painter(flight: Flight, sources: Sources): (component: Component
     });
 
     const bars = (spec: BarSpec): Drawing | undefined => {
-      const entries = sources[spec.from ?? 'models'];
+      const from = spec.from ?? 'models';
+      const entries = sources[from];
       const parts = spec.parts === 'evaluations' ? evaluations(entries) : spec.parts;
-      const faded = new Set(entries.filter(isFaded).map((entry) => entry.model));
-      const list = barsOf(entries, { ...spec, parts }).map((bar) => ({
-        ...bar,
-        faded: faded.has(bar.model)
-      }));
-      if (!list.length || parts?.length === 0) return undefined;
+      const list = stepBack(barsOf(entries, { ...spec, parts }, props.messages), entries, focus);
+      const shown = list.filter((bar) => !bar.hidden);
+      if (!shown.length || parts?.length === 0) return undefined;
       const kind: BarChart['kind'] = spec.grouped ? 'grouped' : parts ? 'stacked' : 'plain';
-      const legend = new Map<string, string>();
+      const legend = new Map<string, Drawing['legend'][number]>();
       if (spec.group)
-        for (const bar of list) {
+        for (const bar of shown) {
           const { label, color } = spec.group(entries.find((entry) => entry.model === bar.model)!.record);
-          legend.set(say(label), color);
+          legend.set(label, { label: say(label), color, of: `color:${color}` });
         }
-      for (const { label, tone } of (spec.grouped ? parts : parts?.toReversed()) ?? [])
-        legend.set(say(label), typeof tone === 'string' ? tone : grey(tone));
+      const pieces = (parts ?? []).map(({ label, tone }, i) => ({
+        label: say(label),
+        color: typeof tone === 'string' ? tone : grey(tone),
+        of: `part:${i}`
+      }));
       return {
         kind: 'bars',
         ...around(spec),
-        legend: [...legend].map(([label, color]) => ({ label, color })),
-        checkered: list.some((bar) => bar.pattern),
-        html: barChart({ bars: list, kind })
+        from,
+        legend: [...legend.values(), ...(spec.grouped ? pieces : pieces.toReversed())],
+        checkered: shown.some((bar) => bar.pattern),
+        html: barChart({
+          bars: list,
+          kind,
+          from,
+          format: spec.label,
+          partFormat: spec.partLabel,
+          names: pieces.map(({ label }) => label),
+          exact: spec.exact,
+          tip: textAt(props.messages, spec.tip ?? ''),
+          namesLabs: spec.namesLabs
+        })
       };
     };
 
     const points = (spec: PointSpec): Drawing | undefined => {
-      const entries = sources[spec.from ?? 'models'];
-      const shown = entries.flatMap((entry) => {
+      const from = spec.from ?? 'models';
+      const entries = sources[from];
+      const placed = entries.flatMap((entry) => {
         const [x, y] = [pick(entry.record, spec.x.value), pick(entry.record, spec.y.value)];
         if (x === undefined || y === undefined || (spec.x.log && x <= 0) || (spec.y.log && y <= 0)) return [];
         return [{ entry, x, y }];
       });
+      const shown = placed.filter(({ entry }) => isShown(entry));
       if (!shown.length) return undefined;
       const sign = spec.best.startsWith('top') ? -1 : 1;
       const named = spec.ranked ? shown.toSorted((a, b) => sign * (a.y - b.y)) : shown;
@@ -181,21 +211,24 @@ export function painter(flight: Flight, sources: Sources): (component: Component
           ? [{ label: String(label), models: models.map(({ entry }) => entry.model) }]
           : [];
       });
-      const missing = entries.length - shown.length;
+      const chosen = entries.filter(isShown).length;
+      const missing = chosen - shown.length;
       return {
         kind: 'points',
         ...around(spec),
+        from,
         legend: labLegend(named.map(({ entry }) => entry)),
         lines: lines.map(({ label }) => label),
         below:
-          spec.from === 'safety' && missing
-            ? `<div class="mt-5"><p class="text-xs text-neutral-500">Only ${shown.length} of ${entries.length} models shown: Intelligence Index scores aren't available for ${missing} model${missing > 1 ? 's' : ''}.</p></div>`
+          from === 'safety' && missing
+            ? `<div class="mt-5"><p data-aa-missing class="text-xs text-neutral-500">Only ${shown.length} of ${chosen} models shown: Intelligence Index scores aren't available for ${missing} model${missing > 1 ? 's' : ''}.</p></div>`
             : undefined,
         html: pointChart({
-          points: shown.map(({ entry, x, y }) => {
-            const { model, name, href, color } = entry;
-            return { model, name, href, color, x, y, faded: isFaded(entry) };
+          points: placed.map(({ entry, x, y }) => {
+            const { model, name, href, color, lab } = entry;
+            return { model, name, href, color, lab, x, y, faded: isFaded(entry), hidden: !isShown(entry) };
           }),
+          from,
           x: { ...spec.x, title: say(spec.x.title) },
           y: { ...spec.y, title: say(spec.y.title) },
           best: spec.best,
@@ -211,27 +244,38 @@ export function painter(flight: Flight, sources: Sources): (component: Component
         const refused = numberAt(entry.record, 'refusalRate');
         if (score === undefined || refused === undefined) return [];
         const { color } = entry;
-        const label = percent(score / 100);
-        const failed = Math.max(0, 100 - score - 100 * refused);
+        const solved = score / 100;
+        const label = write.percent(solved);
+        const failed = Math.max(0, 1 - solved - refused);
         const parts: Part[] = [
-          { value: score, label, color },
+          { value: solved, label, color },
           { value: failed, label: '', color, look: 'pale' },
-          { value: 100 * refused, label: percent(refused), color, look: 'hatched' }
+          { value: refused, label: write.percent(refused), color, look: 'hatched' }
         ];
-        return [{ ...barOf(entry, score, label), parts }];
+        return [{ ...barOf(entry, solved, label), parts }];
       });
       if (!list.length) return undefined;
       return {
         kind: 'bars',
         title: 'Artificial Analysis Cyber Index',
         subtitle: say('metricLabels.cyberIndex.cyberIndexDescription'),
-        legend: [],
-        html: barChart({ bars: list.sort((a, b) => b.value - a.value), kind: 'share' })
+        from: 'cyber',
+        legend: [
+          { label: 'Successes', color: '', of: 'part:0' },
+          { label: 'Safety blocks', color: '', of: 'part:2' }
+        ],
+        html: barChart({
+          bars: list.sort((a, b) => b.value - a.value),
+          kind: 'share',
+          from: 'cyber',
+          format: 'percent',
+          names: ['Successes', 'Failures', 'Safety blocks']
+        })
       };
     };
 
     const personality = (): Drawing | undefined => {
-      const outlines = sources.models.flatMap((entry): Outline[] => {
+      const outlines = sources.personality.flatMap((entry): Outline[] => {
         const values = TRAITS.map((trait) => numberAt(entry.record, `personalitybench.indexScores.${trait}`));
         if (values.some((value) => value === undefined)) return [];
         const { model, name: label, color } = entry;
@@ -246,8 +290,9 @@ export function painter(flight: Flight, sources: Sources): (component: Component
         kind: 'radar',
         title: say('charts.indexRadar.title'),
         subtitle: say('charts.indexRadar.subtitle'),
-        legend: outlines.map(({ name: label, color }) => ({ label, color })),
-        html: radarChart({ axes, outlines }),
+        from: 'personality',
+        legend: outlines.map(({ model, name: label, color }) => ({ label, color, of: `model:${model}` })),
+        html: radarChart({ axes, outlines, from: 'personality' }),
         below: axisList(axes)
       };
     };
@@ -264,7 +309,7 @@ export function painter(flight: Flight, sources: Sources): (component: Component
         subtitle: ['subtitle'],
         link: `/indexes/${slug(say(`config.${capability}.shortName`))}`,
         value: `capabilities.${capability}`,
-        label: whole,
+        label: 'whole',
         order: 'highest first'
       });
     return undefined;

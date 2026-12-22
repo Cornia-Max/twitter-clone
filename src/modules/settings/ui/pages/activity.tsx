@@ -1,16 +1,18 @@
 import { useState } from 'react';
-import { CircleAlert, CirclePause, CirclePlay, History } from 'lucide-react';
+import { CircleAlert, CirclePause, CirclePlay, Footprints, History } from 'lucide-react';
 import { brainAvailable, brainState, usage } from '@/brain';
 import { backgroundMay } from '@/brain/background';
-import { useRealNow } from '@/kernel/clock';
+import { HOUR, MINUTE, useNow, useRealNow } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { world } from '@/kernel/world';
 import { secrets, settings } from '@/world/settings';
-import { compact, fullDate, timeAgo } from '@/ui/format';
+import { compact, fullDate, plural, timeAgo } from '@/ui/format';
 import { explain } from '../../engine/connect';
 import { dayKey, money, taskLabel } from '../../engine/spend';
 import { callLog } from '../../engine/state';
 import { Button } from '../../shared/controls';
-import { Cell, Empty, Group, Line, Page, Row } from '../kit';
+import { Cell, Empty, Group, Line, Meter, Page, Row } from '../kit';
+import type { Ms } from '@/contracts/common';
 
 function useStatus(): { live: boolean; title: string; detail: string } {
   const { active, queued, problem } = brainState.use((s) => ({
@@ -48,10 +50,59 @@ const status = (...args: Parameters<typeof explain>): { title: string; detail: s
   return { title, detail: text };
 };
 
+/** 'every 12 minutes', 'every 2 hours'. */
+const rhythm = (ms: Ms): string =>
+  ms < 90 * MINUTE
+    ? `every ${plural(Math.max(1, Math.round(ms / MINUTE)), 'minute')}`
+    : `every ${plural(Math.round(ms / HOUR), 'hour')}`;
+
+/** How fast people and organisations act on their own, and what that costs. */
+function PaceGroup({ now }: { now: Ms }): React.JSX.Element | null {
+  const pace = tryService('agency')?.pace();
+  if (!pace) return null;
+  const { nextAt, everyMs, because, waiting, spentUsd, shareUsd, usdPerHour } = pace;
+  const soon = nextAt !== null && nextAt - now < MINUTE;
+  return (
+    <Group
+      title='Life of its own'
+      note='People and companies who act without being asked. It slows down when you are away, and stops before it touches the part of the budget kept for answering you.'
+    >
+      <Row
+        icon={<Line>{<Footprints />}</Line>}
+        title={
+          nextAt === null
+            ? 'Nobody acts on their own right now'
+            : `Somebody gets a chance to act about ${rhythm(everyMs)}`
+        }
+        detail={
+          nextAt === null
+            ? `Because ${because}.`
+            : `Because ${because}. Next ${soon ? 'within a minute' : `around ${new Date(nextAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}.${
+                waiting ? ` ${waiting} ${waiting === 1 ? 'has' : 'have'} heard something and may react.` : ''
+              }`
+        }
+      />
+      <Cell>
+        <div className='mb-3 flex justify-between gap-4 text-[15px]'>
+          <span>Spent on this today</span>
+          <span className='tabular-nums'>
+            {money(spentUsd)} of at most {money(shareUsd)}
+          </span>
+        </div>
+        <Meter share={shareUsd ? spentUsd / shareUsd : 1} label='Spent on life of its own today' />
+        {usdPerHour > 0 && (
+          <p className='mt-3 text-[13px] text-(--m-sub)'>About {money(usdPerHour)} an hour lately.</p>
+        )}
+      </Cell>
+    </Group>
+  );
+}
+
 const PAGE = 25;
 
 export function ActivityPage(): React.JSX.Element {
   const now = useRealNow(10_000);
+  const here = useNow(10_000);
   const { calls, problems } = callLog.use();
   const today = usage.use((s) => s.days[dayKey(now)]);
   const bornAt = world.use((s) => s.bornAt);
@@ -77,6 +128,8 @@ export function ActivityPage(): React.JSX.Element {
           </dl>
         </Cell>
       </Group>
+
+      <PaceGroup now={here} />
 
       {problems.length > 0 && (
         <Group title='Problems'>

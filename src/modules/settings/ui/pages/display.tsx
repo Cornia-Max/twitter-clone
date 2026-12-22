@@ -1,4 +1,4 @@
-import { AppWindow, Moon, Palette, Smartphone, Sun, TabletSmartphone } from 'lucide-react';
+import { AppWindow, Moon, Palette, Smartphone, Sun, TabletSmartphone, ZoomIn } from 'lucide-react';
 import { clock } from '@/kernel/clock';
 import { os, setMode } from '@/os/api';
 import { getWallpaper, Wallpaper, WALLPAPERS } from '@/os/wallpapers';
@@ -7,6 +7,14 @@ import { FOCUS, RangeSlider } from '../../shared/controls';
 import { Cell, Group, Line, Page, RadioRow, Row, SwitchRow } from '../kit';
 import type { DeviceMode } from '@/os/api';
 
+const SIZES = [
+  { size: 0.9, name: 'Small' },
+  { size: 1, name: 'Default' },
+  { size: 1.1, name: 'Large' },
+  { size: 1.2, name: 'Larger' },
+  { size: 1.3, name: 'Largest' }
+];
+
 const MODES: { mode: DeviceMode; title: string; detail: string; icon: React.ReactNode }[] = [
   { mode: 'phone', title: 'Phone', detail: 'A phone in the middle of the window', icon: <Smartphone /> },
   { mode: 'wide', title: 'Unfolded', detail: 'The same phone as a tablet', icon: <TabletSmartphone /> },
@@ -14,7 +22,8 @@ const MODES: { mode: DeviceMode; title: string; detail: string; icon: React.Reac
 ];
 
 export function DisplayPage(): React.JSX.Element {
-  const { theme, brightness, mode, wallpaper } = os.use((s) => ({
+  const { theme, brightness, mode, wallpaper, size } = os.use((s) => ({
+    size: s.size,
     theme: s.theme,
     brightness: s.brightness,
     mode: s.mode,
@@ -22,6 +31,10 @@ export function DisplayPage(): React.JSX.Element {
   }));
   // On a real phone the page is the display, so there is no size to choose.
   const handheld = isHandheld(innerWidth, innerHeight, matchMedia('(pointer: coarse)').matches);
+  const step = Math.max(
+    0,
+    SIZES.findIndex((each) => each.size === size)
+  );
   return (
     <Page title='Display'>
       <Group>
@@ -53,6 +66,27 @@ export function DisplayPage(): React.JSX.Element {
           title='Wallpaper & style'
           detail={getWallpaper(wallpaper).name}
         />
+      </Group>
+      <Group
+        title='Display size and text'
+        note='Makes text, buttons and pictures larger or smaller in every app.'
+      >
+        <Cell>
+          <div className='mb-3 flex items-center gap-3 text-[16px]'>
+            <Line>{<ZoomIn />}</Line>
+            <span className='flex-1'>Size</span>
+            <span className='text-[14px] text-(--m-sub)'>{SIZES[step].name}</span>
+          </div>
+          <RangeSlider
+            label='Display size'
+            valueText={SIZES[step].name}
+            value={step}
+            min={0}
+            max={SIZES.length - 1}
+            stops={SIZES.length}
+            onChange={(i) => os.set((s) => void (s.size = SIZES[i].size))}
+          />
+        </Cell>
       </Group>
       {!handheld && (
         <Group title='Screen size' role='radiogroup' label='Screen size'>

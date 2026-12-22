@@ -27,7 +27,7 @@ const forecastUrl = (lat: number, lon: number): string =>
     hourly: 'temperature_2m,weather_code,precipitation_probability,uv_index,visibility',
     daily:
       'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,snowfall_sum,wind_gusts_10m_max,sunrise,sunset',
-    forecast_days: '8',
+    forecast_days: '10',
     timezone: 'auto',
     timeformat: 'unixtime'
   })}`;

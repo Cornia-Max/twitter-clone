@@ -18,7 +18,7 @@ import { playerHandle } from './prompt';
 import { account, channelOf, guilds, me, messagesIn, myId, serverOf, setMe } from './state';
 import { dropUnsaid, emojiOnly, enqueue } from './talk';
 import type { Message, UserId } from './types';
-import type { Id, Unsubscribe } from '@/contracts/common';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 
 const UNREACHABLE =
   "Your message could not be delivered. This is usually because you don't share a server with the recipient or the recipient is only accepting direct messages from friends.";
@@ -228,7 +228,7 @@ async function decideFriend({ accountId, userId }: { accountId: UserId; userId: 
 }
 
 /** Someone writes to the player on their own. */
-export function say(actorId: UserId, text: string): Id {
+export function say(actorId: UserId, text: string, at: Ms = clock.now()): Id {
   keepActor(actorId);
   const channel = dmWith(actorId);
   const message: Message = {
@@ -240,7 +240,7 @@ export function say(actorId: UserId, text: string): Id {
     text,
     provenance: getActor(actorId)?.real ? 'simulated' : 'fictional'
   };
-  enqueue(channel.id, planBurst({ lines: [{ waitSec: 4, message }], reactions: [], start: clock.now() }));
+  enqueue(channel.id, planBurst({ lines: [{ waitSec: 4, message }], reactions: [], start: at }));
   return channel.id;
 }
 

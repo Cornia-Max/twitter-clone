@@ -11,6 +11,8 @@ import type { Id, Ms } from '@/contracts/common';
 declare module '@/kernel/bus' {
   interface WorldEvents {
     notification: OsNotification;
+    /** A button on a notification was pressed; `text` is what was written in its line. */
+    'notification.action': { item: OsNotification; action: string; text?: string };
     'sms.received': SmsMessage;
     'sms.sent': SmsMessage;
     'mail.received': Email;
@@ -21,27 +23,50 @@ declare module '@/kernel/bus' {
 
 /* -------------------------------------------------- notifications ------------------------------------------------- */
 
-export const notifications = createSlice('notifications', () => ({ items: [] as OsNotification[] }), {
-  compact: (s) => ({ items: s.items.slice(0, 200) })
-});
+export const notifications = createSlice(
+  'notifications',
+  () => ({
+    items: [] as OsNotification[],
+    /** Sent while the phone had no connection. They come when it has one again. */
+    held: [] as OsNotification[]
+  }),
+  { compact: (s) => ({ items: s.items.slice(0, 200), held: s.held.slice(0, 100) }) }
+);
+
+/** Whether something for this app can reach the phone right now; the phone answers that (src/os/connection.ts). */
+let reaches: (appId: string) => boolean = () => true;
+export const setReach = (ask: typeof reaches): void => void (reaches = ask);
 
 /** Android notification: heads-up banner, shade, lock screen and launcher badge. */
 export function notify(input: Omit<OsNotification, 'id' | 'at' | 'read'> & { at?: Ms }): Id {
   const item: OsNotification = { ...input, id: newId('ntf'), at: input.at ?? clock.now(), read: false };
+  if (!reaches(item.appId)) {
+    notifications.set((s) => void s.held.unshift(item));
+    return item.id;
+  }
   notifications.set((s) => void s.items.unshift(item));
   bus.emit('notification', item);
   return item.id;
 }
 
 export function dismissNotifications(match: (n: OsNotification) => boolean): void {
-  notifications.set((s) => void (s.items = s.items.filter((n) => !match(n))));
+  notifications.set((s) => {
+    s.items = s.items.filter((n) => !match(n));
+    if (s.held.length) s.held = s.held.filter((n) => !match(n));
+  });
 }
 
 /* ------------------------------------------------------- SMS ------------------------------------------------------ */
 
-export const sms = createSlice('sms', () => ({ messages: [] as SmsMessage[] }), {
-  compact: (s) => ({ messages: s.messages.slice(-3000) })
-});
+export const sms = createSlice(
+  'sms',
+  () => ({
+    messages: [] as SmsMessage[],
+    /** Sent while the phone had no service. The carrier keeps them until it has. */
+    held: [] as SmsMessage[]
+  }),
+  { compact: (s) => ({ messages: s.messages.slice(-3000), held: s.held.slice(-200) }) }
+);
 
 export function receiveSms(input: {
   thread: string;
@@ -60,6 +85,12 @@ export function receiveSms(input: {
     read: false,
     actorId: input.actorId
   };
+  if (reaches('messages')) arrive(message);
+  else sms.set((s) => void s.held.push(message));
+  return message;
+}
+
+function arrive(message: SmsMessage): void {
   sms.set((s) => void s.messages.push(message));
   bus.emit('sms.received', message);
   notify({
@@ -70,7 +101,24 @@ export function receiveSms(input: {
     group: `sms:${message.thread}`,
     at: message.at
   });
-  return message;
+}
+
+/** The connection is back: what was sent in the meantime arrives now. */
+export function deliverHeld(): void {
+  for (const message of sms.get().held.filter(() => reaches('messages'))) {
+    sms.set((s) => void (s.held = s.held.filter(({ id }) => id !== message.id)));
+    arrive({ ...message, at: clock.now() });
+  }
+  for (const item of notifications
+    .get()
+    .held.filter(({ appId }) => reaches(appId))
+    .reverse()) {
+    notifications.set((s) => {
+      s.held = s.held.filter(({ id }) => id !== item.id);
+      s.items.unshift(item);
+    });
+    bus.emit('notification', item);
+  }
 }
 
 export function sendSms(thread: string, body: string, threadName = thread): SmsMessage {

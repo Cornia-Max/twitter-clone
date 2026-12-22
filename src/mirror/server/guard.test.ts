@@ -299,6 +299,22 @@ describe('limits', () => {
     await takeTurn('trends.google.com', now + 6000);
   });
 
+  it('counts made-up subdomains together, but not two companies below one ending', async () => {
+    const now = Date.now();
+    const flood = Array.from({ length: 80 }, (_, i) => takeTurn(`a${i}.victim.co.uk`, now - 60_000));
+    const refused = (await Promise.allSettled(flood)).filter(({ status }) => status === 'rejected');
+    expect(refused.length).toBeGreaterThan(10);
+    await takeTurn('www.other.co.uk', now - 60_000);
+  });
+
+  it('does not forget who asked to be left alone when many others are visited', async () => {
+    const now = Date.now();
+    backOff('tired.example', '600', now);
+    for (let i = 0; i < 1500; i++)
+      await takeTurn(`www.site-${i}.example.org`.replace('example', `e${i}`), now);
+    await expect(takeTurn('tired.example', now + 1000)).rejects.toMatchObject({ reason: 'busy' });
+  });
+
   it('understands both forms of Retry-After and caps them at an hour', async () => {
     const now = Date.UTC(2026, 0, 1);
     backOff('a.example', new Date(now + 30_000).toUTCString(), now);

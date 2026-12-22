@@ -112,6 +112,8 @@ export interface MirrorXPost {
   }[];
   /** Link preview. */
   card?: { url: string; domain: string; title?: string; description?: string; imageUrl?: string };
+  /** An Article published with it. `body` is Markdown; a timeline only brings the `preview`, `xPost` the whole text. */
+  article?: { title: string; preview: string; coverUrl?: string; body?: string };
   poll?: { options: { label: string; votes: number }[]; endsAt?: Ms };
   communityNote?: string;
   replyToId?: string;
@@ -360,6 +362,8 @@ export type PageMessage =
   | { type: 'mirror:edited'; results: { group: string; ok: boolean }[] }
   /** Answer to 'mirror:inspect'. */
   | ({ type: 'mirror:inspected' } & PageInspection)
+  /** Somebody left a mail address in the newsletter box of a page. Answer with 'mirror:formDone'. */
+  | { type: 'mirror:subscribe'; email: string; name: string }
   /** A form of an invented site was sent. Answer with 'mirror:formDone'. Real sites only ever report 'mirror:blocked'. */
   | { type: 'mirror:form'; url: string; fields: [name: string, value: string][] };
 

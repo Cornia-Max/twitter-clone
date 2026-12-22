@@ -15,6 +15,8 @@ export interface PickOptions {
    */
   directory?: boolean;
   title?: string;
+  /** Where to begin instead of the recent files: 'drive', 'camera', 'pictures', 'downloads'. */
+  start?: string;
   /** At most this many files (4 pictures on a post). */
   max?: number;
 }

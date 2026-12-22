@@ -404,6 +404,7 @@ function memberPowers(actor: Actor): Power[] {
   if (!connections[actor.id] && !invites.some((i) => i.actorId === actor.id))
     list.push({
       id: 'connect_on_linkedin',
+      toPlayer: true,
       when: 'alone',
       weight: 0.08,
       what: `send ${playerName()} an invitation to connect on LinkedIn. text: a note of one or two sentences, or empty.`,
@@ -415,6 +416,7 @@ function memberPowers(actor: Actor): Power[] {
   if (connections[actor.id] || memberOf(actor.id)?.investor)
     list.push({
       id: 'write_on_linkedin',
+      toPlayer: true,
       when: 'alone',
       weight: 0.15,
       what: `send ${playerName()} a private message on LinkedIn. text: the message.`,

@@ -39,6 +39,8 @@ const definition: ModuleDef = {
     {
       hosts: ['pacer.uscourts.gov'],
       title: 'PACER: Federal Court Records',
+      about:
+        'Public Access to Court Electronic Records: look up cases and documents of the federal appellate, district and bankruptcy courts.',
       component: pages(() => import('./ui/pacer/home'))
     },
     {
@@ -65,6 +67,8 @@ const definition: ModuleDef = {
     {
       hosts: ['supremecourt.gov.jm', 'www.supremecourt.gov.jm'],
       title: 'The Supreme Court of Jamaica',
+      about:
+        'Court lists, judgments, forms and fees of the Supreme Court in Kingston, and how to file a claim.',
       component: pages(() => import('./ui/portals/jamaica'))
     },
     {
@@ -77,6 +81,8 @@ const definition: ModuleDef = {
     {
       hosts: ['www.upcounsel.com', 'upcounsel.com'],
       title: 'UpCounsel',
+      about:
+        'Hire a lawyer online. Post what you need for free, get proposals from attorneys near you, compare them and choose: contracts, disputes, business, employment, intellectual property.',
       brand: 'upcounsel',
       component: pages(() => import('./ui/upcounsel'))
     }

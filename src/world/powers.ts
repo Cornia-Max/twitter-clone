@@ -14,6 +14,8 @@ export interface Moment {
 export interface Power extends Ability {
   /** 'talk': only makes sense while dealing with the player. 'alone': only on their own initiative. Default: both. */
   when?: 'talk' | 'alone';
+  /** Turns to the player in person. On their own initiative only those do it who have met or heard of them. */
+  toPlayer?: boolean;
   /** Outsiders can see that it was done. The sentence `run` returns then becomes public knowledge. */
   public?: boolean;
   /** How memorable it is, 0..1. Default 0.3. */

@@ -1,5 +1,5 @@
 import { useRef, useSyncExternalStore } from 'react';
-import { clear as idbClear, entries as idbEntries, keys as idbKeys, set as idbSet } from 'idb-keyval';
+import { clear as idbClear, entries as idbEntries, keys as idbKeys } from 'idb-keyval';
 import { produce, setAutoFreeze } from 'immer';
 import { clock, SECOND } from './clock';
 import { DISKS_KEY, stateStore } from './db';
@@ -53,6 +53,21 @@ interface Registered {
 }
 
 const registry = new Map<string, Registered>();
+
+/** Committed at once: a page that is being closed does not live to see its transactions through. */
+const put = (name: string, saved: Saved): Promise<void> =>
+  stateStore(
+    'readwrite',
+    (table) =>
+      new Promise<void>((resolve, reject) => {
+        const { transaction } = table;
+        transaction.oncomplete = () => resolve();
+        transaction.onabort = transaction.onerror = () => reject(transaction.error);
+        table.put(saved, name);
+        // Safari learned it late; there the browser commits by itself.
+        transaction.commit?.();
+      })
+  );
 
 /* ----------------------------------------------------- reading ---------------------------------------------------- */
 
@@ -135,7 +150,7 @@ export function createSlice<T extends object>(
 
   const save = async (): Promise<void> => {
     try {
-      await idbSet(name, asSaved(dump()), stateStore);
+      await put(name, asSaved(dump()));
       saveWorked(name);
     } catch (error) {
       if (released) return;

@@ -89,7 +89,7 @@ async function speak(items: Said[]): Promise<void> {
     task: 'agency.voice',
     lane: 'ambient',
     system: SYSTEM,
-    prompt: `${worldBrief()}\n${cards.join('\n')}`,
+    prompt: `${worldBrief({ at: Math.max(...items.map(({ at }) => at)) })}\n${cards.join('\n')}`,
     schema: z.object({
       words: z.array(
         z.object({
@@ -111,7 +111,9 @@ async function speak(items: Said[]): Promise<void> {
     let url: string | undefined;
     if (page?.trim() && host && sites && item.importance >= WORTH_A_PAGE && mayPublish(actor))
       try {
-        url = (await sites.announce({ host, byId: actor.id, brief: `${item.did}\n${page.trim()}` }))?.url;
+        url = (
+          await sites.announce({ host, byId: actor.id, brief: `${item.did}\n${page.trim()}`, at: item.at })
+        )?.url;
       } catch (error) {
         if (!(error instanceof BrainError)) throw error;
       }

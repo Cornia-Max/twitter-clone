@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, Eraser, ShieldCheck, Upload } from 'lucide-react';
+import { CalendarX2, Download, Eraser, ShieldCheck, Upload } from 'lucide-react';
 import { createSlice } from '@/kernel/slice';
 import { eraseWorld, runtimeState } from '@/kernel/world';
 import { os, toast } from '@/os/api';
 import { playerName, usePlayer } from '@/world/player';
 import { bytes, plural } from '@/ui/format';
+import { forgetsUnvisited } from '@/kernel/compat';
 import { backupName, exportWorld, readBackup, restoreWorld, saveToDevice } from '../../engine/backup';
 import { browserStorage } from '../../engine/volumes';
 import { Button, MaterialDialog, TextField } from '../../shared/controls';
@@ -201,6 +202,13 @@ export function DataPage(): React.JSX.Element {
             detail='When your device runs out of space, browsers delete data of sites that did not ask for this.'
             on={false}
             onChange={() => void persist()}
+          />
+        )}
+        {forgetsUnvisited() && (
+          <Row
+            icon={<Line>{<CalendarX2 />}</Line>}
+            title='Safari erases what is not opened for seven days'
+            detail='This does not happen on the home screen: tap Share, then Add to Home Screen. That one starts empty, so export this world first and import it there.'
           />
         )}
       </Group>

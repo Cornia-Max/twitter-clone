@@ -59,7 +59,7 @@ export function Recents({
     calls.set((s) => {
       for (const entry of s.log) entry.seen = true;
     });
-    dismissNotifications((n) => n.appId === 'phone' && n.group === 'calls');
+    dismissNotifications((n) => n.appId === 'phone' && Boolean(n.group?.startsWith('calls')));
   }, [log]);
 
   if (!log.length)

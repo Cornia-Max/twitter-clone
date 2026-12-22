@@ -22,10 +22,13 @@ export function contributeBrief(id: string, lines: Contributor): void {
 
 /**
  * What everyone in the world could know right now. Goes into the user turn of most calls. `insider`: for the player's own
- * people, who see the business from the inside; `only` names corners and gets them whatever they are.
+ * people, who see the business from the inside; `only` names corners and gets them whatever they are; `at`: the moment it
+ * is read, when that lies in the past.
  */
-export function worldBrief(options: { only?: string[]; news?: number; insider?: boolean } = {}): string {
-  const now = clock.now();
+export function worldBrief(
+  options: { only?: string[]; news?: number; insider?: boolean; at?: Ms } = {}
+): string {
+  const now = options.at ?? clock.now();
   const me = getPlayer();
   const company = currentCompany();
   const lines = [
@@ -48,7 +51,7 @@ export function worldBrief(options: { only?: string[]; news?: number; insider?: 
   }
   const recent = headlines
     .get()
-    .items.filter(({ at }) => now - at < 14 * DAY)
+    .items.filter(({ at }) => at <= now && now - at < 14 * DAY)
     .slice(0, options.news ?? 6);
   if (recent.length) {
     lines.push('Recent events in this world:');

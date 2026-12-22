@@ -50,10 +50,17 @@ export function websitePowers(actor: Actor): Power[] {
       weight: 0.35,
       announces: true,
       allow,
-      run: async ({ text = '' }) => {
+      run: async ({ text = '' }, moment) => {
         const [, path] = /^\s*(\/[\w/-]*)\s*:/.exec(text) ?? [];
         const allowed = path && mayChange(actor.id, host, path) === true ? path : '/';
-        const done = await change({ host, path: allowed, byId: actor.id, brief: text, lane: 'ambient' });
+        const done = await change({
+          host,
+          path: allowed,
+          byId: actor.id,
+          brief: text,
+          lane: 'ambient',
+          at: moment?.at
+        });
         return done ? `${actor.name} changed ${done.host}: ${short(done.summary)}` : '';
       }
     },
@@ -64,13 +71,14 @@ export function websitePowers(actor: Actor): Power[] {
       weight: 0.4,
       announces: true,
       allow,
-      run: async ({ text = '' }) => {
+      run: async ({ text = '' }, moment) => {
         const page = await announce({
           host,
           byId: actor.id,
           brief: text,
           kind: kindOf(text),
-          lane: 'ambient'
+          lane: 'ambient',
+          at: moment?.at
         });
         return page ? `${actor.name} published "${page.title}" on ${host}.` : '';
       }

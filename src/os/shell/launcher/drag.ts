@@ -1,14 +1,17 @@
 import { motionValue } from 'framer-motion';
 import { createSlice } from '@/kernel/slice';
-import { moveOnHome, removeFromHome } from '../../home-layout';
+import { newId } from '@/kernel/ids';
+import { isFolder, isWidget, joinOnHome, moveOnHome, occupied, removeFromHome } from '../../home-layout';
 import { os, osUi } from '../../api';
 import { swallowClick } from '../pan';
 import { stage } from '../stage';
 import { askUninstall } from './sheets';
-import type { Spot } from '../../home-layout';
+import { folderName } from './folder';
+import type { HomeLayout, Spot } from '../../home-layout';
 import type { IconPress } from './app-icon';
 
-type Target = Spot | { area: 'remove' } | { area: 'uninstall' };
+/** `onto`: right over an app or a folder, which makes a folder instead of changing places. */
+type Target = (Spot & { onto?: string }) | { area: 'remove' } | { area: 'uninstall' };
 
 /** The icon in the air, if any. */
 export const dragging = createSlice(
@@ -23,11 +26,28 @@ export const dragY = motionValue(0);
 export const sameTarget = (a: Target | null, b: Target | null): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 
-export const setHome = (layout: { dock: string[]; pages: string[][] }): void =>
-  os.set((s) => void Object.assign(s, layout));
+export const homeNow = (): HomeLayout => {
+  const { dock, pages, folders } = os.get();
+  return { dock, pages, folders };
+};
+export const setHome = (layout: HomeLayout): void => os.set((s) => void Object.assign(s, layout));
 
 /** `data-spot` of whatever is under the pointer: 'dock:2', 'page:0:7', 'remove', 'uninstall'. */
-function targetAt(x: number, y: number): Target | null {
+function targetAt(x: number, y: number, id: string): Target | null {
+  const target = spotAt(x, y);
+  if (!target || !('index' in target || 'cell' in target) || isFolder(id) || isWidget(id)) return target;
+  const under =
+    target.area === 'dock'
+      ? os.get().dock[target.index]
+      : occupied(os.get().pages[target.page]).get(target.cell);
+  if (!under || under === id || isWidget(under)) return target;
+  const tile = stage.launcher?.querySelector(`[data-icon="${under}"]`)?.getBoundingClientRect();
+  if (!tile) return target;
+  const off = Math.hypot(x - tile.left - tile.width / 2, y - tile.top - tile.height / 2);
+  return off < tile.width * 0.42 ? { ...target, onto: under } : target;
+}
+
+function spotAt(x: number, y: number): Target | null {
   for (const el of document.elementsFromPoint(x, y)) {
     const [area, a, b] = (el as HTMLElement).dataset?.spot?.split(':') ?? [];
     if (area === 'dock') return { area, index: Number(a) };
@@ -38,10 +58,13 @@ function targetAt(x: number, y: number): Target | null {
 }
 
 function drop(id: string, over: Target | null): void {
-  const { dock, pages } = os.get();
+  const home = homeNow();
   if (over?.area === 'uninstall') return void askUninstall(id);
-  if (over?.area === 'remove') return setHome(removeFromHome({ dock, pages }, id));
-  if (over) setHome(moveOnHome({ dock, pages }, id, over));
+  if (over?.area === 'remove') return setHome(removeFromHome(home, id));
+  if (!over) return;
+  const { onto } = over;
+  if (!onto) return setHome(moveOnHome(home, id, over));
+  setHome(joinOnHome(home, id, onto, { id: `folder:${newId('home')}`, name: folderName([onto, id]) }));
 }
 
 /**
@@ -61,7 +84,7 @@ export function armDrag(
     const left = (event.clientX - box.left) / stage.scale;
     dragX.set(left);
     dragY.set((event.clientY - box.top) / stage.scale);
-    const over = targetAt(event.clientX, event.clientY);
+    const over = targetAt(event.clientX, event.clientY, id);
     if (!sameTarget(over, dragging.get().over)) dragging.set((s) => void (s.over = over));
     const direction = left < 22 ? -1 : left > stage.width - 22 ? 1 : 0;
     if (!direction) {

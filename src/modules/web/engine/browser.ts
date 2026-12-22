@@ -1,6 +1,5 @@
 import { vfs } from '@/kernel/vfs';
 import { handledHosts } from './handlers';
-import { assemblePage, pageScript } from './html';
 import { chromeError, fetchFrom } from './net';
 import { errorPage, plainDocument, unreachablePage } from './pages';
 import { hostingFor } from './resolve';
@@ -120,6 +119,7 @@ export async function loadDocument(
     probe: options.probe,
     form: options.form
   };
+  const { assemblePage } = await import('./html');
   const page = await assemblePage(response.body || errorPage(response.status, 'NO_RESPONSE', ''), config, {
     hosts: handledHosts(),
     assets: await assetPaths(url.hostname),
@@ -165,7 +165,7 @@ export async function bridge(
     });
     if (signal.aborted) return;
     const { stream, ...rest } = response;
-    const body = destination === 'script' ? pageScript(rest.body) : rest.body;
+    const body = destination === 'script' ? (await import('./html')).pageScript(rest.body) : rest.body;
     const { 'set-cookie': _cookie, ...visible } = response.headers;
     reply({
       type: 'head',

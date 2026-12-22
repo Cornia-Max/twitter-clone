@@ -15,6 +15,19 @@ const cache = new Lru<Answer>(800, 40_000_000);
 const running = new Map<string, Promise<Answer>>();
 const PROVISIONAL_MS = 5 * 60_000;
 
+/** Functions of the host end after thirty seconds, without a word. */
+const LONGEST_MS = 25_000;
+const inTime = <T>(work: Promise<T>): Promise<T> => {
+  let timer: NodeJS.Timeout;
+  const over = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new MirrorError('timeout', 'Took too long to respond')), LONGEST_MS);
+  });
+  return Promise.race([work, over]).finally(() => clearTimeout(timer));
+};
+
+/** What a visitor can point at any address there is. */
+const DOCUMENTS = new Set(['page', 'raw', 'article']);
+
 const ICON_AGE = 30 * 86_400;
 
 const pack = promisify(gzip);
@@ -57,10 +70,14 @@ async function sendPage(
   const { errorPage, page, securityPolicy } = await import('./page');
   const snapshot = problem
     ? { ...errorPage(query.url ?? '', problem, query.theme), error: problem }
-    : await page(query.url ?? '', query.theme);
+    : await inTime(page(query.url ?? '', query.theme)).catch((error: unknown) => {
+        if (!(error instanceof MirrorError)) throw error;
+        return { ...errorPage(query.url ?? '', error.reason, query.theme), error: error.reason };
+      });
   res.setHeader('Content-Security-Policy', securityPolicy(snapshot.nonce));
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Referrer-Policy', 'no-referrer');
+  res.appendHeader('Vary', 'Sec-Fetch-Dest');
   res.setHeader(
     'Cache-Control',
     snapshot.error ? 'no-store' : 'public, max-age=60, s-maxage=600, stale-while-revalidate=3600'
@@ -72,7 +89,9 @@ async function sendPage(
 export async function handler(req: NextApiRequest, res: NextApiResponse): Promise<void> {
   const name = [req.query.path ?? []].flat().join('/');
   const query = flatQuery(req.query);
-  const refused = refusal(req, name === 'page' || name === 'raw');
+  // Copies of answers wait at the edge, where nobody asks who wants them: other sites may not embed them either.
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  const refused = refusal(req, DOCUMENTS.has(name));
   if (refused?.error === 'busy' && name === 'page') return sendPage(req, query, res, 'busy');
   if (refused) return turnAway(res, refused);
   if (name === 'favicon') return sendFavicon(query, res);
@@ -119,7 +138,7 @@ export async function handler(req: NextApiRequest, res: NextApiResponse): Promis
       running.set(key, work);
       void work.catch(() => undefined).finally(() => running.delete(key));
     }
-    const answer = await work;
+    const answer = await inTime(work);
     await reply(answer.body, answer.provisional);
   } catch (error) {
     const old = cache.stale(key);

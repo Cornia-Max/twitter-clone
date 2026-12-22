@@ -12,6 +12,8 @@ import { DisplayPage, WallpaperPage } from './pages/display';
 import { AccountsPage, GooglePage } from './pages/google';
 import { ConnectedPage, NetworkPage } from './pages/network';
 import { DndPage, HistoryPage, NotificationsPage } from './pages/notifications';
+import { MemoryPage } from './pages/memory';
+import { ServicesPage } from './pages/services';
 import { LocationPage } from './pages/location';
 import { SecurityPage } from './pages/security';
 import { SoundPage } from './pages/sound';
@@ -43,11 +45,13 @@ const PAGES: Record<string, () => React.JSX.Element> = {
   '/system': SystemPage,
   '/about': AboutPage,
   '/about/credits': CreditsPage,
-  '/about/safety': SafetyPage
+  '/about/safety': SafetyPage,
+  '/about/services': ServicesPage,
+  '/memory': MemoryPage
 };
 
 /** Pages that are opened from another page, not from the list. */
-const DEEPER = /^\/(activity|data|\w+\/.+)$/;
+const DEEPER = /^\/(activity|memory|data|\w+\/.+)$/;
 
 function Route({ path }: { path: string }): React.JSX.Element {
   const [, app] = /^\/apps\/([^/]+)$/.exec(path) ?? [];

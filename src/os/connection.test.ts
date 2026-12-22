@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bus } from '@/kernel/bus';
 import { provide } from '@/kernel/services';
+import { notifications, notify, receiveSms, sms } from '@/world/comms';
 import { os } from './api';
 import { followSupply, hasMobile, isOnline, wifiState } from './connection';
 import type { Bill, LocalService } from '@/contracts/bills';
@@ -41,6 +42,37 @@ describe('followSupply', () => {
     cutOff.mockReturnValue([]);
     bus.emit('local.supply', { at: 1 });
     expect(os.get().cut).toEqual([]);
+    stop();
+  });
+});
+
+describe('what is sent to a phone without a connection', () => {
+  const quick = (change: Record<string, boolean>): void => os.set((s) => void Object.assign(s.quick, change));
+  afterEach(() => {
+    os.reset();
+    sms.reset();
+    notifications.reset();
+  });
+
+  it('waits and arrives when the phone is back', () => {
+    const stop = followSupply();
+    quick({ airplane: true });
+    receiveSms({ thread: '22395', threadName: 'Google', body: 'G-123456 is your code' });
+    notify({ appId: 'x', title: 'Ana', body: 'liked your post' });
+    expect(notifications.get().items.map(({ appId }) => appId)).toEqual(['x']);
+    expect(sms.get().messages).toEqual([]);
+    quick({ wifi: false });
+    notify({ appId: 'gmail', title: 'Ana', body: 'Hello' });
+    notify({ appId: 'clock', title: 'Alarm', body: '7:00' });
+    expect(notifications.get().items.map(({ appId }) => appId)).toEqual(['clock', 'x']);
+    const heard = vi.fn();
+    const quiet = bus.on('notification', heard);
+    quick({ airplane: false });
+    expect(sms.get().messages.map(({ body }) => body)).toEqual(['G-123456 is your code']);
+    expect(notifications.get().items.map(({ appId }) => appId)).toEqual(['gmail', 'messages', 'clock', 'x']);
+    expect(notifications.get().held).toEqual([]);
+    expect(heard).toHaveBeenCalledTimes(2);
+    quiet();
     stop();
   });
 });

@@ -13,6 +13,48 @@ const fine = (form: Form): boolean => {
   return endsAt >= startsAt;
 };
 
+/** One line that wraps when it gets long; Enter saves. */
+function Title({
+  value,
+  onChange,
+  onEscape,
+  className,
+  autoFocus
+}: {
+  value: string;
+  onChange: (title: string) => void;
+  onEscape?: () => void;
+  className: string;
+  autoFocus: boolean;
+}): React.JSX.Element {
+  const field = useAutoGrow(value, 160);
+  return (
+    <textarea
+      ref={field}
+      rows={1}
+      autoFocus={autoFocus}
+      enterKeyHint='done'
+      value={value}
+      onChange={(event) => onChange(event.target.value.replace(/\s*\n\s*/g, ' '))}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && onEscape) {
+          event.stopPropagation();
+          onEscape();
+        }
+        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        event.currentTarget.form?.requestSubmit();
+      }}
+      placeholder='Add title'
+      aria-label='Title'
+      className={cn(
+        'block w-full resize-none bg-transparent outline-none placeholder:text-(--sub)',
+        className
+      )}
+    />
+  );
+}
+
 const GuestNames = ({ form }: { form: Form }): React.JSX.Element => (
   <span className='flex min-w-0 flex-wrap gap-1.5 py-2'>
     {form.guests.map((g) => (
@@ -69,13 +111,11 @@ export function Editor({
       <div className='min-h-0 flex-1 overflow-y-auto'>
         <div className='mx-auto max-w-[46rem] pb-10 *:border-(--rule)'>
           <div className='border-b pr-5 pb-4 pl-16'>
-            <input
+            <Title
               autoFocus={!o}
               value={form.title}
-              onChange={(e) => set({ ...form, title: e.target.value })}
-              placeholder='Add title'
-              aria-label='Title'
-              className={cn(input, 'h-14 text-[26px]')}
+              onChange={(title) => set({ ...form, title })}
+              className='min-h-14 py-3 text-[26px] leading-8'
             />
             {!o && <KindChips form={form} set={set} />}
           </div>
@@ -202,14 +242,12 @@ export function QuickCreate({
         )}
       </header>
       <div className='pr-5 pl-15'>
-        <input
+        <Title
           autoFocus
           value={form.title}
-          onChange={(event) => set({ ...form, title: event.target.value })}
-          onKeyDown={(event) => event.key === 'Escape' && (event.stopPropagation(), void close())}
-          placeholder='Add title'
-          aria-label='Title'
-          className='h-13 w-full border-b border-transparent bg-transparent text-[22px] outline-none placeholder:text-(--sub) focus:border-(--primary)'
+          onChange={(title) => set({ ...form, title })}
+          onEscape={() => void close()}
+          className='min-h-13 border-b border-transparent py-2.5 text-[22px] leading-8 focus:border-(--primary)'
         />
         <div className='py-2'>
           <KindChips form={form} set={set} />

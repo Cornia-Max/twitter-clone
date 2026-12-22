@@ -1,11 +1,11 @@
 import { useEffect } from 'react';
 import { clock, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
-import { actors, getActor } from '@/world/actors';
+import { actors, findActor, getActor } from '@/world/actors';
 import { activeEmployees, currentCompany } from '@/world/company';
 import { getPlayer } from '@/world/player';
 import { contactsState } from './contacts-state';
-import { handOutNumbers, isPerson, knows, nameOfEntry } from './directory';
+import { actorAt, handOutNumbers, isPerson, knows, nameOfEntry } from './directory';
 import { numberKey } from './numbers';
 import type { Actor } from '@/contracts/actors';
 import type { Id } from '@/contracts/common';
@@ -78,14 +78,23 @@ function fromActor(actor: Actor, entry: Entry | undefined): Contact {
   };
 }
 
+/** Who is behind a contact the player typed in: whoever has one of its addresses or numbers. */
+export const actorBehind = ({ actorId, emails, phones }: Pick<Contact, 'actorId' | 'emails' | 'phones'>) =>
+  actorId ??
+  [
+    ...emails.map(({ value }) => findActor('email', value)),
+    ...phones.map(({ value }) => actorAt(value))
+  ].find(Boolean)?.id;
+
 function fromEntry(entry: Entry): Contact {
+  const actor = getActor(actorBehind(entry) ?? '');
   const { favourites, labels } = contactsState.get();
   return {
     id: entry.id,
     first: entry.first,
     last: entry.last,
     name: nameOfEntry(entry) || entry.emails[0]?.value || entry.phones[0]?.value || '(No name)',
-    photo: entry.photo,
+    photo: entry.photo ?? (actor?.avatarUrl || undefined),
     company: entry.company,
     title: entry.title,
     phones: entry.phones,

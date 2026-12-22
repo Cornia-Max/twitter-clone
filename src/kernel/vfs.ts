@@ -110,6 +110,16 @@ function touched(volume: string, paths: string[]): void {
   for (const watcher of [...(watchers.get(volume) ?? [])]) watcher(paths);
 }
 
+/** A single value of more than about 100 MB does not get into the database. A Blob does, whatever its size. */
+const LARGE = 64e6;
+const pack = (data: string | Uint8Array): string | Uint8Array | Blob =>
+  data.length > LARGE ? new Blob([data as BlobPart], { type: typeof data === 'string' ? 'text' : '' }) : data;
+async function load(key: string): Promise<string | Uint8Array | undefined> {
+  const data = await idbGet<string | Uint8Array | Blob>(key, fileStore);
+  if (!(data instanceof Blob)) return data;
+  return data.type === 'text' ? data.text() : new Uint8Array(await data.arrayBuffer());
+}
+
 const enoent = (path: string): Error => new Error(`ENOENT: no such file or directory, '${path}'`);
 
 function ensureDirs(map: Index, path: string): void {
@@ -129,7 +139,7 @@ export const vfs = {
     const meta = (await index(volume)).get(full);
     if (!meta) throw enoent(full);
     if (meta.t === 'd') throw new Error(`EISDIR: illegal operation on a directory, read '${full}'`);
-    const data = await idbGet<string | Uint8Array>(contentKey(volume, full), fileStore);
+    const data = await load(contentKey(volume, full));
     return typeof data === 'string' ? encoder.encode(data) : (data ?? new Uint8Array());
   },
   async readText(volume: string, path: string): Promise<string> {
@@ -137,14 +147,14 @@ export const vfs = {
     const meta = (await index(volume)).get(full);
     if (!meta) throw enoent(full);
     if (meta.t === 'd') throw new Error(`EISDIR: illegal operation on a directory, read '${full}'`);
-    const data = await idbGet<string | Uint8Array>(contentKey(volume, full), fileStore);
+    const data = await load(contentKey(volume, full));
     return typeof data === 'string' ? data : decoder.decode(data);
   },
   async write(volume: string, path: string, data: string | Uint8Array): Promise<void> {
     const full = normalizePath(path);
     const map = await index(volume);
     if (map.get(full)?.t === 'd') throw new Error(`EISDIR: illegal operation on a directory, open '${full}'`);
-    await idbSet(contentKey(volume, full), data, writable());
+    await idbSet(contentKey(volume, full), pack(data), writable());
     ensureDirs(map, full);
     map.set(full, {
       t: 'f',
@@ -244,7 +254,7 @@ export const vfs = {
   async raw(volume: string, path: string): Promise<string | Uint8Array> {
     const full = normalizePath(path);
     await locate();
-    const data = await idbGet<string | Uint8Array>(contentKey(volume, full), fileStore);
+    const data = await load(contentKey(volume, full));
     if (data === undefined) throw enoent(full);
     return data;
   },
@@ -311,7 +321,7 @@ export const vfs = {
       for (const [i, { volume, path, data }] of content.files.entries()) {
         onProgress?.(i);
         const full = normalizePath(path);
-        await idbSet(contentKey(volume, full, setOf(id)), data, writable());
+        await idbSet(contentKey(volume, full, setOf(id)), pack(data), writable());
         const map = mapOf(volume);
         ensureDirs(map, full);
         map.set(full, { t: 'f', s: data.length, m: clock.now() });

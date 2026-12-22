@@ -246,7 +246,7 @@ async function read(threadId: Id): Promise<void | { retryIn: Ms }> {
   try {
     const answer = await converse({
       actorId: thread.withId,
-      channel: there?.channel ?? 'sms',
+      channel: there?.channel ?? 'work_chat',
       transcript: thread.messages
         .filter(({ from }) => from !== 'note')
         .map((m) => ({

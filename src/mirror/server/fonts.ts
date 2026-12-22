@@ -1,4 +1,5 @@
 import { absoluteCss } from './css';
+import { withDrawings } from './drawings';
 import { request } from './http';
 import { Lru } from './limits';
 
@@ -163,9 +164,10 @@ export async function dressed(html: string, document: Document, announced: strin
     const media = /\bmedia="[^"]*"/i.exec(tag)?.[0];
     return `<style${media ? ` ${media}` : ''}>${contained(css.replace(/^\uFEFF|@charset [^;]+;/g, ''))}</style>`;
   });
-  if (!fonts) return whole;
+  const drawn = await withDrawings(whole);
+  if (!fonts) return drawn;
   // The rules these replace would only be asked for in vain.
-  return whole
+  return drawn
     .replace(/@font-face\s*\{[^}]*\}/gi, (rule) => (inside.some((url) => rule.includes(url)) ? '' : rule))
     .replace(/<\/head>/i, () => `${fonts}</head>`);
 }

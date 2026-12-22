@@ -6,12 +6,12 @@ import { vfs } from '@/kernel/vfs';
 import { deliverEmail } from '@/world/comms';
 import { currentAccount } from '@/world/accounts';
 import type {} from '@/contracts/events';
-import { outputSize, runBuild } from './builder/build';
-import { BuildLog } from './builder/output';
+import { BuildLog, outputSize } from './builder/output';
 import { BuildError, SourceTree } from './builder/source';
 import { forgetManifest } from './routes';
 import { runtimeLogs, siteStorage, traffic, web } from './state';
 import { cleanDomain } from './tlds';
+import type { BuildOutput } from './builder/output';
 import type { Deployment, HostingProject, WebService } from '@/contracts/web';
 import type { Id, Ms } from '@/contracts/common';
 
@@ -257,9 +257,11 @@ async function runDeployment(projectId: Id, id: Id): Promise<Deployment> {
       : 'Previous build caches not available.'
   );
 
-  let settled: { error?: BuildError; output?: Awaited<ReturnType<typeof runBuild>> } | undefined;
+  let settled: { error?: BuildError; output?: BuildOutput } | undefined;
   const work = (async () => {
     try {
+      // With a parser for JavaScript and TypeScript in it, too much to load for a phone that never deploys anything.
+      const { runBuild } = await import('./builder/build');
       const output = await runBuild(
         { tree: source, framework: web.get().projects[projectId]?.framework, env, seed: id },
         new BuildLog(push)
@@ -318,7 +320,7 @@ const deployed = (projectId: Id): boolean =>
 function settle(
   projectId: Id,
   id: Id,
-  result: { error?: BuildError; output?: Awaited<ReturnType<typeof runBuild>> },
+  result: { error?: BuildError; output?: BuildOutput },
   at: Ms
 ): Deployment {
   const { error, output } = result;

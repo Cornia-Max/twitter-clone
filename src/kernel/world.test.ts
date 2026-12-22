@@ -74,4 +74,39 @@ describe('the world', () => {
     await slices.flushAll();
     expect(await get('t_mail', disk)).toMatchObject({ state: { items: ['letter'] } });
   });
+
+  const until = async (done: () => boolean): Promise<void> => {
+    for (let i = 0; i < 60 && !done(); i++) {
+      await vi.advanceTimersByTimeAsync(50);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+
+  it('shows what was saved while the modules are still on their way, and starts nothing before', async () => {
+    await set('t_look', { version: 1, state: { theme: 'dark' } }, disk);
+    const { bootWorld, runtimeState, stopWorld } = await import('./world');
+    const { createSlice } = await import('./slice');
+    const look = createSlice('t_look', () => ({ theme: 'light' }));
+    const start = vi.fn();
+    let arrive = (_: ModuleDef[]): void => undefined;
+    const boot = bootWorld(() => new Promise((resolve) => (arrive = resolve)));
+    await until(() => runtimeState.get().phase === 'waking');
+    expect(runtimeState.get().phase).toBe('waking');
+    expect(look.get().theme).toBe('dark');
+    arrive([{ id: 't', start } as unknown as ModuleDef]);
+    await until(() => runtimeState.get().phase === 'running');
+    await boot;
+    expect(start).toHaveBeenCalledTimes(1);
+    await stopWorld();
+  });
+
+  it('says so when the modules cannot be had, and loses nothing', async () => {
+    await set('t_mail', { version: 1, state: { items: ['letter'] } }, disk);
+    const { bootWorld, runtimeState } = await import('./world');
+    const boot = bootWorld(() => Promise.reject(new Error('Failed to load chunk')));
+    await until(() => runtimeState.get().phase === 'unreachable');
+    await boot;
+    expect(runtimeState.get().phase).toBe('unreachable');
+    expect(await get('t_mail', disk)).toMatchObject({ state: { items: ['letter'] } });
+  });
 });

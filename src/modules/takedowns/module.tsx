@@ -30,6 +30,7 @@ const definition: ModuleDef = {
       title: 'GitHub',
       brand: 'github',
       appId: 'github',
+      notInApp: /^\/(?:contact|github\/dmca|site-policy)(?:\/|$)/,
       component: front(
         'github.com',
         (path) => GITHUB.test(path) || (DMCA.test(path) && isOurs(path.replace(/\/$/, ''))),
@@ -41,6 +42,7 @@ const definition: ModuleDef = {
       title: 'Hugging Face',
       brand: 'huggingface',
       appId: 'huggingface',
+      notInApp: /^\/(?:private-report|dmca-policy)\/?$/,
       component: front('huggingface.co', (path) => /^\/private-report\/?$/.test(path), PrivateReport)
     },
     {
@@ -48,6 +50,7 @@ const definition: ModuleDef = {
       title: 'Vercel',
       brand: 'vercel',
       appId: 'vercel',
+      notInApp: /^\/(?:abuse|legal)(?:\/|$)/,
       component: front('vercel.com', (path) => /^\/abuse\/?$/.test(path), VercelAbuse)
     },
     {

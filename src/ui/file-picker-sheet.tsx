@@ -109,9 +109,12 @@ export function FilePickerSheet({
   directory = false,
   title,
   max = Infinity,
+  start,
   close
 }: PickOptions & { close: (files?: PickedFile[]) => void }): React.JSX.Element {
-  const [place, setPlace] = useState<Place>(PLACES[directory ? 1 : 0]);
+  const [place, setPlace] = useState<Place>(
+    PLACES.find(({ id }) => id === start) ?? PLACES[directory ? 1 : 0]
+  );
   const [dir, setDir] = useState(place.dir);
   const [entries, setEntries] = useState<VStat[]>();
   const [grid, setGrid] = useState(!directory);

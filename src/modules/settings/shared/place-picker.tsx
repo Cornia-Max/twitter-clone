@@ -2,12 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, LocateFixed, MapPin, Search, X } from 'lucide-react';
 import { useNow, MINUTE } from '@/kernel/clock';
 import { mirror, useMirror } from '@/mirror';
+import { computerZone } from '@/os/phone-zone';
 import { settings } from '@/world/settings';
 import { cityForZone, findCities, placeDetail } from './cities';
 import { Button, FOCUS } from './controls';
 import type { GeoPlace } from '@/contracts/common';
-
-export const browserZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 const DENIED: Record<number, string> = {
   1: 'Location is blocked for this page. Allow it in your browser, or search for your city.',
@@ -30,7 +29,7 @@ async function locate(): Promise<GeoPlace> {
   const place = await mirror.reverseGeocode(lat, lon);
   if (!place)
     throw new Error('Your position is known, but the map service did not answer. Search for your city.');
-  return { ...place, timezone: place.timezone || browserZone() };
+  return { ...place, timezone: place.timezone || computerZone() };
 }
 
 const samePlace = (a: GeoPlace | null, b: GeoPlace | null): boolean =>
@@ -77,7 +76,7 @@ export function PlacePicker({
   const [found, setFound] = useState<{ query: string; places: GeoPlace[] } | null>(null);
   const [locating, setLocating] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [guess] = useState(() => cityForZone(browserZone()));
+  const [guess] = useState(() => cityForZone(computerZone()));
   const turn = useRef(0);
   const wanted = query.trim();
 

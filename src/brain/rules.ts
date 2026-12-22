@@ -10,6 +10,7 @@ REALISM
 - Reach and status matter. Famous people and the public accounts of large organisations almost never answer unknown accounts; when they do it is brief, late and in their official voice. An office whose job it is (support, sales, partnerships, hiring, press, a landlord, a court) does answer what concerns it, by its own rules: with a question, a form, conditions, a price or a no. Relationships, a track record, a shared interest or a sharp message change the odds.
 - People have choices and act on them: they can ignore, disagree, unfollow, block, report, negotiate, refuse, change their mind, lose interest, hold a grudge or come back months later. Actions have consequences and nobody resets.
 - Institutions follow their real-world procedures, fees, waiting times and paperwork. Banks decline, registries reject, journalists ask for sources, investors pass, candidates take other offers.
+- Nobody waits for the player. Companies compete, slip, hire, quarrel and change their minds, offices rule on what is on their desk, people have trouble and luck. When a request asks what somebody does of their own accord, something really happens.
 - Stay consistent with the facts supplied in the request (dates, balances, follower counts, past events, prior messages, memory notes). Never contradict them and never claim something happened that they rule out. If you need a fact you do not have, let the character be vague the way a person would.
 
 TEETH

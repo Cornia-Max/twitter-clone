@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { animate, motion, useMotionValue, useMotionValueEvent, useTransform } from 'framer-motion';
-import { Camera, Info, LayoutGrid, Mic, Palette, Trash2, X } from 'lucide-react';
+import { Blocks, Camera, Info, LayoutGrid, Mic, Palette, Pencil, Trash2, X } from 'lucide-react';
 import { useLongPress } from '@/ui/gestures';
 import { BrandLogo } from '@/ui/brand-logo';
 import {
   findSpot,
+  isFolder,
   isReserved,
+  isWidget,
   moveOnHome,
+  occupied,
   PAGE_SIZE,
   removeFromHome,
+  sizeOf,
+  WIDGETS,
   DOCK_SIZE,
   COLUMNS,
   ROWS
@@ -21,10 +26,12 @@ import { drawerPanel, shadePanel } from '../panels';
 import { calm, stage } from '../stage';
 import { AppIcon } from './app-icon';
 import { AtAGlance } from './at-a-glance';
-import { armDrag, dragging, dragX, dragY, setHome } from './drag';
+import { armDrag, dragging, dragX, dragY, homeNow, setHome } from './drag';
 import { Drawer } from './drawer';
+import { FolderIcon, FolderSheet, FolderTile, openFolder } from './folder';
 import { IconMenu } from './icon-menu';
-import { askUninstall, canUninstall, openAppInfo, openWallpaperPicker } from './sheets';
+import { askUninstall, canUninstall, openAppInfo, openWallpaperPicker, openWidgetPicker } from './sheets';
+import { Widget, WidgetFace } from './widgets';
 import type { Spot } from '../../home-layout';
 import type { IconPress } from './app-icon';
 import type { MenuItem } from './icon-menu';
@@ -38,7 +45,7 @@ interface OpenMenu {
 /** The icon under the finger, and where it may be thrown away. */
 function DragLayer(): React.JSX.Element | null {
   const { id, fromDrawer, over } = dragging.use();
-  const { statusBar } = useMetrics();
+  const { statusBar, icon: size } = useMetrics();
   if (!id) return null;
   const bin = (area: 'remove' | 'uninstall', label: string, icon: React.ReactNode): React.JSX.Element => (
     <div
@@ -63,7 +70,21 @@ function DragLayer(): React.JSX.Element | null {
       </div>
       <motion.div className='absolute top-0 left-0' style={{ x: dragX, y: dragY }}>
         <div className='-translate-x-1/2 -translate-y-1/2 scale-115 drop-shadow-[0_10px_18px_rgb(0_0_0/.45)]'>
-          <BrandLogo brand={getApp(id)?.brand ?? id} size={58} variant='tile' className='rounded-full!' />
+          {isFolder(id) ? (
+            <FolderTile id={id} />
+          ) : isWidget(id) ? (
+            <span
+              className='block'
+              style={{
+                width: (stage.width / COLUMNS - 14) * sizeOf(id).w,
+                height: (stage.width / COLUMNS - 14) * 2
+              }}
+            >
+              <WidgetFace id={id} />
+            </span>
+          ) : (
+            <BrandLogo brand={getApp(id)?.brand ?? id} size={size} variant='tile' className='rounded-full!' />
+          )}
         </div>
       </motion.div>
     </div>
@@ -71,7 +92,7 @@ function DragLayer(): React.JSX.Element | null {
 }
 
 const nudge = (id: string, key: string): void => {
-  const layout = { dock: os.get().dock, pages: os.get().pages };
+  const layout = homeNow();
   const from = findSpot(layout, id);
   if (!from) return;
   const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -COLUMNS, ArrowDown: COLUMNS }[key] ?? 0;
@@ -108,10 +129,12 @@ function Page({
   onHold: (press: IconPress) => void;
 }): React.JSX.Element {
   const { short } = useMetrics();
-  const { lifted, over } = dragging.use((s) => ({
+  const { lifted, over, onto } = dragging.use((s) => ({
     lifted: s.id,
-    over: s.over?.area === 'page' && s.over.page === page ? s.over.cell : -1
+    over: s.over?.area === 'page' && s.over.page === page ? s.over.cell : -1,
+    onto: s.over?.area === 'page' && Boolean(s.over.onto)
   }));
+  const taken = occupied(cells);
   return (
     <div
       inert={offscreen}
@@ -123,34 +146,42 @@ function Page({
           <AtAGlance />
         </div>
       )}
-      {Array.from({ length: PAGE_SIZE }, (_, cell) =>
-        isReserved(page, cell) ? null : (
+      {Array.from({ length: PAGE_SIZE }, (_, cell) => {
+        const id = cells[cell] ?? '';
+        const under = !id && taken.has(cell);
+        // While something is in the air every cell can take it; otherwise a widget fills all of its own.
+        if (isReserved(page, cell) || (under && !lifted)) return null;
+        const { w, h } = lifted && lifted !== id && !isWidget(id) ? { w: 1, h: 1 } : sizeOf(id);
+        const shared = { lifted: lifted === id, onHold, onNudge: (key: string) => nudge(id, key) };
+        return (
           <div
             key={cell}
             data-spot={`page:${page}:${cell}`}
-            className='relative grid min-w-0 place-items-center'
+            className={cn('relative grid min-h-0 min-w-0 place-items-center', under && 'pointer-events-none')}
+            style={{
+              gridColumn: `${(cell % COLUMNS) + 1} / span ${w}`,
+              gridRow: `${Math.floor(cell / COLUMNS) + 1} / span ${h}`
+            }}
           >
             {lifted && over === cell && (
               <span
                 aria-hidden
-                className='absolute h-[62px] w-[62px] -translate-y-2.5 rounded-full border-2 border-white/70'
+                className={cn(
+                  'absolute -translate-y-2.5 rounded-full transition-[width,height] duration-150',
+                  onto ? 'h-[76px] w-[76px] bg-white/30' : 'h-[62px] w-[62px] border-2 border-white/70'
+                )}
               />
             )}
-            {cells[cell] && (
-              <AppIcon
-                id={cells[cell]}
-                home
-                size={short ? 42 : undefined}
-                label={!short}
-                lifted={lifted === cells[cell]}
-                className='w-full'
-                onHold={onHold}
-                onNudge={(key) => nudge(cells[cell], key)}
-              />
+            {isWidget(id) ? (
+              <Widget id={id} {...shared} />
+            ) : isFolder(id) ? (
+              <FolderIcon id={id} label={!short} className='w-full' {...shared} />
+            ) : (
+              id && <AppIcon id={id} home label={!short} className='w-full' {...shared} />
             )}
           </div>
-        )
-      )}
+        );
+      })}
     </div>
   );
 }
@@ -177,15 +208,25 @@ function Dock({ onHold }: { onHold: (press: IconPress) => void }): React.JSX.Ele
             lifted && over === index && 'bg-white/20'
           )}
         >
-          {id && (
-            <AppIcon
+          {isFolder(id) ? (
+            <FolderIcon
               id={id}
-              home
               label={false}
               lifted={lifted === id}
               onHold={onHold}
               onNudge={(key) => nudge(id, key)}
             />
+          ) : (
+            id && (
+              <AppIcon
+                id={id}
+                home
+                label={false}
+                lifted={lifted === id}
+                onHold={onHold}
+                onNudge={(key) => nudge(id, key)}
+              />
+            )
           )}
         </div>
       ))}
@@ -283,21 +324,36 @@ export function Launcher(): React.JSX.Element {
   };
   const onHold = useCallback((press: IconPress, fromDrawer = false): void => {
     const { id, tile } = press;
-    const items: MenuItem[] = [
-      { label: 'App info', icon: <Info size={20} />, onSelect: () => openAppInfo(id) }
-    ];
+    const items: MenuItem[] = isFolder(id)
+      ? [
+          {
+            label: 'Edit name',
+            icon: <Pencil size={20} />,
+            onSelect: () => openFolder.set((s) => void (s.id = id))
+          }
+        ]
+      : isWidget(id)
+        ? []
+        : [{ label: 'App info', icon: <Info size={20} />, onSelect: () => openAppInfo(id) }];
     if (!fromDrawer)
       items.push({
         label: 'Remove',
         icon: <X size={20} />,
-        onSelect: () => setHome(removeFromHome({ dock: os.get().dock, pages: os.get().pages }, id))
+        onSelect: () => setHome(removeFromHome(homeNow(), id))
       });
     if (canUninstall(id))
       items.push({ label: 'Uninstall', icon: <Trash2 size={20} />, onSelect: () => void askUninstall(id) });
-    setMenu({ anchor: boxOf(tile), label: getApp(id)?.name ?? id, items });
+    setMenu({
+      anchor: boxOf(tile),
+      label: isWidget(id) ? WIDGETS[id].name : (getApp(id)?.name ?? 'Folder'),
+      items
+    });
     armDrag(press, {
       fromDrawer,
-      onLift: () => setMenu(null),
+      onLift: () => {
+        setMenu(null);
+        openFolder.set((s) => void (s.id = null));
+      },
       flip: (direction) => flip.current(current.current + direction)
     });
   }, []);
@@ -311,6 +367,7 @@ export function Launcher(): React.JSX.Element {
       label: 'Home screen',
       items: [
         { label: 'Wallpaper & style', icon: <Palette size={20} />, onSelect: openWallpaperPicker },
+        { label: 'Widgets', icon: <Blocks size={20} />, onSelect: () => openWidgetPicker(current.current) },
         {
           label: 'All apps',
           icon: <LayoutGrid size={20} />,
@@ -408,6 +465,7 @@ export function Launcher(): React.JSX.Element {
         <Dock onHold={holdHome} />
         {!short && <SearchPill />}
       </motion.div>
+      <FolderSheet onHold={holdHome} />
       <Drawer onHold={onHold} />
       <DragLayer />
       {menu && <IconMenu {...menu} onClose={() => setMenu(null)} />}

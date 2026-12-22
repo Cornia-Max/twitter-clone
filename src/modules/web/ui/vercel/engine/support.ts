@@ -132,12 +132,13 @@ function powers(actor: Actor): Power[] {
       what: `suspend the player's Vercel account, which takes all their projects offline. Cause on record: ${reversed.length} payments went back after the plan had been used. text: the reason given to the player, one sentence`,
       allow: ({ text }) => (text ? true : 'needs the reason'),
       weight: 0.7,
-      run: ({ text = '' }) => {
+      run: ({ text = '' }, moment) => {
         restrictAccount(account.id, {
           kind: 'suspended',
           reason: text,
           label: 'Vercel',
-          contact: 'support@vercel.com'
+          contact: 'support@vercel.com',
+          at: moment?.at
         });
         return `Vercel suspended the player's account: ${text}`;
       }

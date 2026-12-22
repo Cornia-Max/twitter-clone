@@ -1,10 +1,23 @@
 import type { Component, Flight, Props } from '../flight';
 import { barChart, type Bar } from './bars';
-import { cellOf } from './cells';
-import { barOf, barsOf, painter, type Drawing } from './draw';
+import { camel, cellOf } from './cells';
+import { clear } from './clear';
+import { barOf, barsOf, painter, stepBack, type Drawing } from './draw';
 import { escape } from './html';
+import { listOf, type Lists } from './lists';
 import { rankChart, type Ranked } from './ranks';
-import { numberAt, recordsIn, slug, sourcesOf, textAt, type Entry, type Sources } from './sources';
+import {
+  at,
+  isRecord,
+  isShown,
+  numberAt,
+  recordsIn,
+  slug,
+  sourcesOf,
+  textAt,
+  type Entry,
+  type Sources
+} from './sources';
 
 /*
  * Puts the drawings into the cards of the page. The server of the site delivers a card with its words and an empty box
@@ -29,8 +42,8 @@ const legendOf = ({ legend }: Drawing): string =>
   legend.length
     ? `<div class="text-sm flex flex-wrap items-start">${legend
         .map(
-          ({ label, color }) =>
-            `<span class="flex items-start gap-1 px-1.5 py-0.5 text-left"><span class="mt-1.5 shrink-0"><svg width="8" height="8" viewBox="0 0 16 16" class="shrink-0" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="${escape(color)}"/></svg></span><span>${escape(label)}</span></span>`
+          ({ label, color, of }) =>
+            `<button type="button" data-aa-of="${escape(of)}" class="flex items-start gap-1 px-1.5 py-0.5 text-left"><span class="mt-1.5 shrink-0"><svg width="8" height="8" viewBox="0 0 16 16" class="shrink-0" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="${escape(color)}"/></svg></span><span>${escape(label)}</span></button>`
         )
         .join('')}</div>`
     : '';
@@ -47,10 +60,28 @@ function bodyOf(drawing: Drawing): string {
 const idOf = ({ title }: Drawing): string => `${slug(title)}-chart`;
 const boxOf = (card: Element): Element | null => card.querySelector('[data-chart-scroll] > div');
 
+/** Says for each entry of the legend that came with a card what it stands for. */
+function nameLegend(card: Element, { legend }: Drawing): void {
+  for (const text of card.querySelectorAll('.flex-wrap span:last-child')) {
+    const entry = legend.find(({ label }) => label === text.textContent);
+    if (entry) text.parentElement!.setAttribute('data-aa-of', entry.of);
+  }
+}
+
+/** '30 of 826 models' counts all models of the site, but some lists come with the page as a whole. */
+function count(card: Element, entries: Entry[]): void {
+  const text = card.querySelector('[role=combobox] > span');
+  const total = /^\d+ of (\d+) models$/.exec(text?.textContent ?? '')?.[1];
+  if (!text || !total || Number(total) > 100) return;
+  const all = entries.filter(({ extra }) => !extra);
+  text.textContent = `${all.filter(isShown).length} of ${all.length} models`;
+}
+
 /** The same card with another chart in it. */
-function cardLike(card: Element, drawing: Drawing): Element {
+function cardLike(card: Element, drawing: Drawing, entries: Entry[]): Element {
   const copy = card.cloneNode(true) as Element;
   copy.id = idOf(drawing);
+  count(copy, entries);
   const title = escape(drawing.title);
   const heading = copy.querySelector('h3 > span') ?? copy.querySelector('h3');
   if (heading)
@@ -64,20 +95,13 @@ function cardLike(card: Element, drawing: Drawing): Element {
   return copy;
 }
 
-/** Takes an element off the page together with everything around it that would be empty then. */
-function takeOff(element: Element): void {
-  let target = element;
-  for (;;) {
-    const parent = target.parentElement;
-    if (!parent || parent.id || /^(MAIN|BODY|SECTION)$/.test(parent.tagName) || parent.children.length > 1)
-      break;
-    target = parent;
-  }
-  target.remove();
-}
-
 /** A chart that comes with its finished labels, at the top of a page. */
-function highlight({ props }: Component, read: Flight['read'], modelOf: Map<string, string>): string {
+function highlight(
+  { props }: Component,
+  read: Flight['read'],
+  modelOf: Map<string, string>,
+  measure: string
+): string {
   const focus = read(props.focusIds);
   const bars = recordsIn(read(props.data)).flatMap((row): Bar[] => {
     const value = numberAt(row, 'value');
@@ -87,6 +111,7 @@ function highlight({ props }: Component, read: Flight['read'], modelOf: Map<stri
       id,
       model: modelOf.get(id) ?? textAt(row, 'url').split('/').at(-1) ?? '',
       name: textAt(row, 'label'),
+      fullName: textAt(row, 'label'),
       href: textAt(row, 'url'),
       logos: [textAt(row, 'logo')],
       color: textAt(row, 'color'),
@@ -98,7 +123,7 @@ function highlight({ props }: Component, read: Flight['read'], modelOf: Map<stri
     const faded = Array.isArray(focus) && focus.length > 0 && !focus.includes(id);
     return [{ ...barOf(entry, value, label), faded }];
   });
-  return barChart({ bars, size: 'card' });
+  return barChart({ bars, size: 'card', measure });
 }
 
 /** The cards at the top, once for every choice of the switch above them. */
@@ -112,7 +137,8 @@ function fillHighlights(document: Document, flight: Flight, sources: Sources): v
   const fill = (grid: ParentNode, charts: Component[]): void =>
     boxesIn(grid).forEach((box, i) => {
       if (!charts[i]) return;
-      box.outerHTML = highlight(charts[i], flight.read, modelOf);
+      const measure = box.closest('.border')?.querySelector('h3')?.textContent ?? '';
+      box.outerHTML = highlight(charts[i], flight.read, modelOf, measure);
     });
 
   const grid = boxesIn(document)[0]?.closest('.grid');
@@ -130,20 +156,57 @@ function fillHighlights(document: Document, flight: Flight, sources: Sources): v
   if (shown) grid.setAttribute('data-aa-option', textAt(shown, 'value'));
 }
 
+/** What each benchmark is about, in the words of the page: 'Coding', 'Tool Use', 'Private Dataset' … */
+function subjectsOf(flight: Flight): (path: string) => string[] {
+  const components = flight.components();
+  const evaluations = flight.read(components.find(({ name }) => name === 'Nav')?.props.evaluations);
+  const words = components
+    .map(({ name, props }) => (/CompactBarChartsGrid$/.test(name) ? flight.read(props.messages) : undefined))
+    .find((messages) => isRecord(at(messages, 'evaluations.skills')));
+  const known = recordsIn(at(evaluations, 'generalEvaluations'));
+  return (path) => {
+    const evaluation = known.find(({ href }) => path.replace(/\?.*/, '') === href);
+    const subjects = ['skills', 'knowledge', 'attributes'].flatMap((kind) =>
+      ((evaluation?.[kind] ?? []) as string[]).map((subject) =>
+        textAt(words, `evaluations.${kind}.${subject}`)
+      )
+    );
+    return [...new Set(subjects)].filter(Boolean);
+  };
+}
+
 /** Many small charts in one card, each under a heading that says which benchmark it is. */
-function fillCells(document: Document, sources: Sources): void {
+function fillCells(document: Document, flight: Flight, sources: Sources): void {
+  const subjects = subjectsOf(flight);
+  const focus = flight
+    .components()
+    .map(({ props }) => flight.read(props.focusModelIds))
+    .find(Array.isArray);
   for (const cell of [...document.querySelectorAll('.text-left')]) {
     const box = boxOf(cell);
     const heading = cell.querySelector('a[href]');
     if (!box || !heading) continue;
-    const spec = cellOf(heading.getAttribute('href') ?? '', heading.textContent ?? '');
-    const bars = spec ? barsOf(sources.models, { ...spec, order: 'highest first' }) : [];
-    if (bars.length) box.innerHTML = barChart({ bars, size: 'cell' });
+    const path = heading.getAttribute('href') ?? '';
+    const from = path.includes('aa-personalitybench/') ? 'personality' : 'models';
+    const spec = cellOf(path, heading.textContent ?? '');
+    const all = spec ? barsOf(sources[from], { ...spec, order: 'highest first' }) : [];
+    const bars = stepBack(all, sources[from], focus).map((bar) =>
+      spec!.unmarked ? { ...bar, pattern: undefined } : bar
+    );
+    if (bars.length) box.innerHTML = barChart({ bars, size: 'cell', from, format: spec!.label });
     else cell.remove();
+    cell.setAttribute('data-aa-cell', subjects(path).join('|'));
   }
+  const known = new Set(
+    [...document.querySelectorAll('[data-aa-cell]')].flatMap((cell) =>
+      cell.getAttribute('data-aa-cell')!.split('|')
+    )
+  );
+  for (const chip of document.querySelectorAll('button.rounded-full > .truncate'))
+    if (known.has(chip.textContent ?? '')) chip.parentElement!.setAttribute('data-aa-subject', '');
 }
 
-/** The ranks stand in the page as a table for screen readers: '1 (70)' is the first place with 70 points. */
+/** The ranks also stand in the page as a table for screen readers, whose head names the columns. */
 function fillRanks(document: Document, sources: Sources): void {
   for (const table of document.querySelectorAll('.sr-only > table')) {
     const card = table.closest('[id$="-chart"]');
@@ -153,21 +216,21 @@ function fillRanks(document: Document, sources: Sources): void {
       label: textContent ?? '',
       href: `/indexes/${slug(textContent ?? '')}`
     }));
-    const rows = [...table.querySelectorAll('tbody tr')].flatMap((row): Ranked[] => {
-      const name = row.querySelector('th')?.textContent;
-      const entry = sources.capabilities.find(({ record }) => textAt(record, 'name') === name);
-      const ranks = [...row.querySelectorAll('td')].flatMap(({ textContent }) => {
-        const [, rank, score] = /^(\d+) \((.+)\)$/.exec(textContent ?? '') ?? [];
-        return rank ? [{ rank: Number(rank), score }] : [];
-      });
-      if (!entry || ranks.length !== columns.length) return [];
-      return [{ ...entry, logo: entry.logos[0], ranks }];
+    const rows = sources.ranks.flatMap((entry): Ranked[] => {
+      const scores = columns.map(({ label }) => numberAt(entry.record, `capabilities.${camel(slug(label))}`));
+      if (scores.some((score) => score === undefined)) return [];
+      return [{ ...entry, logo: entry.logos[0], scores: scores as number[] }];
     });
     if (rows.length) box.innerHTML = rankChart({ columns, rows });
   }
 }
 
-function fillTabs(document: Document, flight: Flight, draw: ReturnType<typeof painter>): void {
+function fillTabs(
+  document: Document,
+  flight: Flight,
+  sources: Sources,
+  draw: ReturnType<typeof painter>
+): void {
   for (const { name, props } of flight.components()) {
     const group = name === 'ChartTabs' && document.getElementById(`${String(props.param)}-tabs`);
     if (!group) continue;
@@ -181,38 +244,15 @@ function fillTabs(document: Document, flight: Flight, draw: ReturnType<typeof pa
       column.className = 'flex flex-col gap-8';
       for (const component of flight.components(tab.panel)) {
         const drawing = draw(component);
-        if (drawing) column.append(cardLike(template, drawing));
+        if (drawing) column.append(cardLike(template, drawing, sources[drawing.from]));
       }
       if (column.children.length) panel.append(column);
     }
   }
 }
 
-const CONTENT = 'a[href], p, table, [data-model]';
-
-/** Boxes that stayed empty, tabs with nothing behind them, and sections with nothing in them. */
-function clear(document: Document): void {
-  for (const box of [...document.querySelectorAll('[data-chart-scroll] > div')])
-    if (!box.children.length) takeOff(box.closest('[id$="-chart"]') ?? box);
-  for (const label of [...document.querySelectorAll('span')])
-    if (label.textContent === 'Pareto line') label.parentElement?.remove();
-  for (const placeholder of [...document.querySelectorAll('.animate-pulse')])
-    if (placeholder.isConnected) takeOff(placeholder.closest('.border.rounded-lg') ?? placeholder);
-  for (const panel of [...document.querySelectorAll('[role=tabpanel]')]) {
-    if (panel.children.length) continue;
-    document.getElementById(panel.getAttribute('aria-labelledby') ?? '')?.remove();
-    panel.remove();
-  }
-  for (const group of [...document.querySelectorAll('[id$="-tabs"]')])
-    if (!group.querySelector('[role=tab]')) takeOff(group);
-  for (const section of [...document.querySelectorAll('section[id]')]) {
-    if (section.querySelector(CONTENT)) continue;
-    for (const link of [...document.querySelectorAll(`a[href="#${section.id}"]`)]) link.remove();
-    section.remove();
-  }
-}
-
-export function fillCards(document: Document, flight: Flight): void {
+/** Draws all charts, and says which models they are about. */
+export function fillCards(document: Document, flight: Flight): Lists {
   const sources = sourcesOf(flight);
   const draw = painter(flight, sources);
   for (const component of flight.components()) {
@@ -221,11 +261,16 @@ export function fillCards(document: Document, flight: Flight): void {
     const box = card && (boxOf(card) ?? card.querySelector('[style*="aspect-ratio"]'));
     if (!box || box.querySelector('[data-model]')) continue;
     box.innerHTML = drawing.html;
+    nameLegend(card, drawing);
     if (drawing.below) box.parentElement?.insertAdjacentHTML('afterend', drawing.below);
   }
   fillHighlights(document, flight, sources);
-  fillCells(document, sources);
+  fillCells(document, flight, sources);
   fillRanks(document, sources);
-  fillTabs(document, flight, draw);
+  fillTabs(document, flight, sources, draw);
   clear(document);
+  const used = [...document.querySelectorAll('[data-from]')].map((chart) => chart.getAttribute('data-from'));
+  return Object.fromEntries(
+    [...new Set(used as (keyof Sources)[])].map((from) => [from, listOf(sources[from])])
+  );
 }

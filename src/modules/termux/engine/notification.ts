@@ -1,14 +1,7 @@
 import { bus } from '@/kernel/bus';
-import { dismissNotifications, notifications, notify } from '@/world/comms';
+import { dismissNotifications, notify } from '@/world/comms';
 import { APP, exitApp } from './sessions';
 import { service } from './state';
-
-declare module '@/kernel/bus' {
-  interface WorldEvents {
-    /** A button on a notification was pressed. */
-    'notification.action': { appId: string; action: string };
-  }
-}
 
 const GROUP = 'termux-service';
 
@@ -18,20 +11,18 @@ function show(): void {
   dismissNotifications((n) => n.appId === APP && n.group === GROUP);
   if (!sessions.length && !wakeLock) return;
   const count = `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}`;
-  const notification = {
+  notify({
     appId: APP,
     title: 'Termux',
     body: `${count}${wakeLock ? ' (wake lock held)' : ''}`,
     group: GROUP,
     silent: true,
-    /** For a shade that knows ongoing notifications and their buttons. */
     ongoing: true,
     actions: [
       { id: 'exit', label: 'Exit' },
       { id: 'wakelock', label: wakeLock ? 'Release wakelock' : 'Acquire wakelock' }
     ]
-  };
-  notify(notification);
+  });
 }
 
 export function setWakeLock(on: boolean): void {
@@ -48,21 +39,11 @@ export function watchNotification(): () => void {
     show();
   };
   update();
-  /** An app that keeps running cannot be swiped away: tapped or dismissed, its notification comes back. */
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const keep = (): void => {
-    clearTimeout(timer);
-    const { sessions, wakeLock } = service.get();
-    if (!sessions.length && !wakeLock) return;
-    if (!notifications.get().items.some((n) => n.appId === APP && n.group === GROUP))
-      timer = setTimeout(show, 300);
-  };
   const stop = [
     service.subscribe(update),
-    notifications.subscribe(keep),
     bus.on('termux.wakeLock', ({ on }) => setWakeLock(on)),
-    bus.on('notification.action', ({ appId, action }) => {
-      if (appId !== APP) return;
+    bus.on('notification.action', ({ item, action }) => {
+      if (item.appId !== APP) return;
       if (action === 'exit') exitApp();
       if (action === 'wakelock') setWakeLock(!service.get().wakeLock);
     })

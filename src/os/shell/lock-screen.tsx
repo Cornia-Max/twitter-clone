@@ -5,7 +5,7 @@ import { Camera, ChevronUp, LockKeyhole, Wallet } from 'lucide-react';
 import { player } from '@/world/player';
 import { BrandLogo } from '@/ui/brand-logo';
 import { getApp, isInstalled, openApp, os, osUi } from '../api';
-import { Wallpaper } from '../wallpapers';
+import { accentVars, Wallpaper } from '../wallpapers';
 import { eventLine, useNextEvent } from './launcher/at-a-glance';
 import { whenUnlocked } from './lock';
 import { useMetrics } from './metrics';
@@ -17,19 +17,25 @@ import { calm } from './stage';
 import { clockDate, clockTime, useMinute } from './time';
 import { SkyIcon, useWeather } from './weather';
 
-function DateLine({ className }: { className?: string }): React.JSX.Element {
+function DateLine({ className, stacked }: { className?: string; stacked?: boolean }): React.JSX.Element {
   const now = useMinute();
   const event = useNextEvent();
   const { weather, temperature } = useWeather();
   return (
-    <div className={cn('flex flex-col gap-1 text-[16px] font-medium', className)}>
-      <span className='flex items-center gap-2'>
+    <div
+      className={cn(
+        'flex flex-col font-medium',
+        stacked ? 'gap-0.5 text-[14px]' : 'gap-1 text-[16px]',
+        className
+      )}
+    >
+      <span className={cn('flex', stacked ? 'flex-col gap-0.5' : 'items-center gap-2')}>
         {clockDate(now)}
         {weather && (
-          <>
-            <SkyIcon code={weather.code} isDay={weather.isDay} size={19} />
+          <span className='flex items-center gap-1.5'>
+            <SkyIcon code={weather.code} isDay={weather.isDay} size={stacked ? 17 : 19} />
             {temperature}
-          </>
+          </span>
         )}
       </span>
       {event && (
@@ -42,17 +48,23 @@ function DateLine({ className }: { className?: string }): React.JSX.Element {
 }
 
 /** Two stacked lines while the screen is empty, one line at the top once there is something to read. */
-function BigClock({ small }: { small: boolean }): React.JSX.Element {
+function BigClock({ small, wallpaper }: { small: boolean; wallpaper: string }): React.JSX.Element {
   const [hours, minutes] = clockTime(useMinute()).split(/[:.]/);
+  // It stands on the picture, which is dark in both themes.
+  const colour = accentVars(wallpaper, 'dark');
   if (small)
     return (
-      <span className='text-[68px] leading-none font-medium tracking-[-0.02em] tabular-nums'>
+      <span
+        style={colour}
+        className='text-[56px] leading-none font-medium text-[var(--accent)] tracking-[-0.02em] tabular-nums'
+      >
         {hours}:{minutes}
       </span>
     );
   return (
     <span
       aria-label={`${hours}:${minutes}`}
+      style={colour}
       className='flex flex-col items-center text-[168px] leading-[0.86] font-medium tracking-[-0.04em] text-[var(--accent)] tabular-nums [@container(height<620px)]:text-[120px]'
     >
       <span aria-hidden>{hours.padStart(2, '0')}</span>
@@ -70,7 +82,8 @@ function Shortcut({
   icon: React.ReactNode;
   label: string;
 }): React.JSX.Element {
-  if (!getApp(appId) || !isInstalled(appId)) return <span className='h-14 w-14' />;
+  const { starting } = useMetrics();
+  if (starting || !getApp(appId) || !isInstalled(appId)) return <span className='h-14 w-14' />;
   return (
     <button
       aria-label={label}
@@ -144,20 +157,20 @@ function LockedScreen(): React.JSX.Element {
           <LockKeyhole size={18} aria-label={hasPin ? 'Locked' : 'Not secured'} />
         </div>
         {groups.length ? (
-          <div className='mx-auto flex w-full max-w-[520px] flex-col gap-2 px-7 pt-2 pb-5'>
-            <BigClock small />
-            <DateLine />
+          <div className='mx-auto flex w-full max-w-[520px] items-center gap-4 px-7 pt-2 pb-5'>
+            <BigClock small wallpaper={wallpaper} />
+            <DateLine stacked className='min-w-0' />
           </div>
         ) : (
           <div className='flex min-h-0 flex-1 flex-col'>
             <DateLine className='px-7 pt-2 @3xl:items-center' />
             <div className='grid min-h-0 flex-1 place-items-center'>
-              <BigClock small={false} />
+              <BigClock small={false} wallpaper={wallpaper} />
             </div>
           </div>
         )}
         {groups.length > 0 && (
-          <div className='no-scrollbar mx-auto flex min-h-0 w-full max-w-[520px] flex-1 flex-col gap-1.5 overflow-y-auto px-3.5 [text-shadow:none]'>
+          <div className='no-scrollbar mx-auto flex min-h-0 w-full max-w-[520px] flex-1 flex-col gap-2 overflow-y-auto px-4 [text-shadow:none]'>
             {groups.map((group) => (
               <NotificationCard
                 key={group.appId}

@@ -54,6 +54,16 @@ export const PAGE_SCRIPT = `(() => {
       for (const [key, value] of new FormData(form)) if (typeof value === 'string' && value.trim()) fields.push([key, value]);
       return send({ type: 'mirror:form', url: info.url, fields });
     }
+    // A box for one mail address and nothing else is how newsletters are ordered, whatever the page's own code does with it.
+    const typed = [...form.elements].filter((node) => node.localName === 'input' && /^(text|email|tel|search|url|password)$/i.test(node.type) && node.getClientRects().length);
+    const mail = typed.length < 3 && typed.find((node) => node.type === 'email' || /e-?mail/i.test(node.name + node.placeholder));
+    const wants = (form.innerText + ' ' + (form.getAttribute('action') || '') + ' ' + form.id + ' ' + form.className).toLowerCase();
+    if (mail && /subscri|newsletter|updates|inbox|mailing|sign ?up|join/.test(wants) && !/log ?in|sign ?in|password/.test(wants)) {
+      if (!mail.value.trim() || !mail.checkValidity()) return void (mail.reportValidity(), mail.focus());
+      sending = form;
+      const site = document.querySelector('meta[property="og:site_name"]');
+      return send({ type: 'mirror:subscribe', email: mail.value.trim(), name: (site && site.content) || '' });
+    }
     const read = (own, shared) => (button && button.getAttribute(own)) || form.getAttribute(shared) || '';
     if ((read('formmethod', 'method') || 'get').toLowerCase() !== 'get' || form.querySelector('[data-mirror-password]'))
       return send({ type: 'mirror:blocked', reason: form.querySelector('[data-mirror-password]') ? 'sign-in' : 'post-form' });
@@ -143,7 +153,9 @@ export const PAGE_SCRIPT = `(() => {
     for (let node = root; node && node !== document.documentElement; node = node.parentElement)
       if (Number(getComputedStyle(node).opacity) < 0.05) node.style.setProperty('opacity', '1', 'important');
     const closed = (node) => {
-      if (node.closest('[aria-hidden="true"],nav,dialog,[role="dialog"],[role="menu"],[role="tooltip"]')) return true;
+      const aside = node.closest('[aria-hidden="true"],nav,dialog,[role="dialog"],[role="menu"],[role="tooltip"]');
+      // A headline that is animated letter by letter is hidden from screen readers, which get a plain copy.
+      if (aside && !(aside === node && /^(h1|h2|p)$/.test(node.localName))) return true;
       // The bar of the site folds things away in its header; the head of an article does not.
       const header = node.closest('header');
       return !!header && !header.parentElement.closest('main,article');
@@ -153,16 +165,36 @@ export const PAGE_SCRIPT = `(() => {
       const inline = node.style;
       if (inline.visibility === 'hidden' && !closed(node)) inline.visibility = 'visible';
       const style = getComputedStyle(node);
-      if (Number(style.opacity) > 0.05 || style.pointerEvents === 'none' || style.visibility === 'hidden') continue;
-      if (style.position === 'absolute' || style.position === 'fixed' || closed(node)) continue;
+      const flows = style.position !== 'absolute' && style.position !== 'fixed';
+      if (style.visibility === 'hidden') {
+        // Keeps its place in the text and shows nothing there: that waits for a script, too.
+        if (flows && node.offsetHeight > 40 && node.offsetWidth > 160 && !closed(node) && node.textContent.trim())
+          inline.setProperty('visibility', 'visible', 'important');
+        else continue;
+      }
+      if (Number(style.opacity) > 0.05 || style.pointerEvents === 'none') continue;
+      if (!flows || closed(node)) continue;
       inline.setProperty('opacity', '1', 'important');
       inline.setProperty('transform', 'none', 'important');
     }
   };
-  addEventListener('load', settle);
+  // An empty sheet over the whole window waits for a script to take it away.
+  const uncover = () => {
+    if (info.error || !document.body) return;
+    for (const node of [...document.body.querySelectorAll('div,section,aside,span')].slice(0, 6000)) {
+      if (node.childElementCount > 3 || node.textContent.trim()) continue;
+      const style = getComputedStyle(node);
+      if (style.position !== 'fixed' || style.display === 'none' || Number(style.zIndex) < 1) continue;
+      const box = node.getBoundingClientRect();
+      if (box.width < innerWidth * 0.95 || box.height < innerHeight * 0.95 || node.querySelector('img,video,canvas,svg,input')) continue;
+      if (style.backgroundImage === 'none') node.style.setProperty('display', 'none', 'important');
+    }
+  };
+  addEventListener('load', () => { settle(); uncover(); });
 
   const start = () => {
     if (given.length) { lay(given); show(); } else settle();
+    uncover();
     if (location.hash || info.hash) reveal(info.hash || location.hash);
     loaded();
   };

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { brain, brainAvailable, BrainError } from '@/brain';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { getActor } from '@/world/actors';
+import { inHomeTime } from '@/world/brief';
 import { closeChapter, isMine, journal } from '@/world/journal';
 import { playerName } from '@/world/player';
 import { agency } from './state';
@@ -62,7 +63,7 @@ export async function condense(now: Ms = clock.now()): Promise<boolean> {
       lane: 'ambient',
       system: SYSTEM,
       prompt: [
-        `The player is ${playerName()}. Month: ${new Date(from).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}.`,
+        `The player is ${playerName()}. Month: ${inHomeTime(from, { month: 'long', year: 'numeric' })}.`,
         people.length > 0 && `Parts for: ${people.map(({ name }, i) => `${refs[i]} = ${name}`).join(', ')}`,
         ...lines.map((entry) => {
           const who = people.flatMap(({ id }, i) => (entry.who.includes(id) ? [refs[i]] : []));

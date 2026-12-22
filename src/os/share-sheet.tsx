@@ -47,6 +47,16 @@ export function shareTargets({ text, url, media, title }: ShareContent): Target[
       path: `/compose${query({ subject: title, body, attach: files.join(',') })}`
     },
     { appId: 'messages', label: 'Messages', path: `/new${query({ body })}` },
+    ...(files.length
+      ? []
+      : [
+          { appId: 'notes', label: 'Keep', path: `/new${query({ title, text: body })}` },
+          {
+            appId: 'calendar',
+            label: 'Calendar',
+            path: `/new${query({ title: title ?? text?.split('\n')[0].slice(0, 120), notes: body })}`
+          }
+        ]),
     { appId: 'discord', label: 'Discord', path: '/channels/@me', paste: true },
     {
       appId: 'linkedin',

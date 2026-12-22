@@ -46,7 +46,7 @@ export function Voicemails({ onCall }: { onCall: (number: string) => void }): Re
                   if (item) item.heard = true;
                 });
                 dismissNotifications(
-                  (n) => n.appId === 'phone' && n.group === 'voicemail' && n.at === mail.at
+                  (n) => n.appId === 'phone' && Boolean(n.group?.startsWith('voicemail')) && n.at === mail.at
                 );
               }}
               className={cn('flex w-full items-start gap-4 rounded-3xl p-3 text-left', TAP)}

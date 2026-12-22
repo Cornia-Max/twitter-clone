@@ -1,3 +1,4 @@
+import { bus } from '@/kernel/bus';
 import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
@@ -240,7 +241,7 @@ function ringAlarm(id: Id, at: Ms): void {
     });
     return finishAlarm(id);
   }
-  notify({ appId: 'clock', title, body: time, path: '/alarms', group: `clock:${id}`, at });
+  notify({ appId: 'clock', title, body: time, path: '/alarms', group: `clock:${id}`, at, silent: true });
   start({ kind: 'alarm', id, since: clock.now() });
 }
 
@@ -284,7 +285,8 @@ export function snooze(entry: Ringing): Ms {
     body: `Rings again at ${time}`,
     path: '/alarms',
     group: `clock:${entry.id}`,
-    silent: true
+    silent: true,
+    actions: [{ id: 'off', label: 'Dismiss' }]
   });
   return until;
 }
@@ -392,7 +394,15 @@ function timerDone(id: Id, at: Ms): void {
     });
     return resetTimer(id);
   }
-  notify({ appId: 'clock', title, body: "Time's up", path: '/timers', group: `clock:${id}`, at });
+  notify({
+    appId: 'clock',
+    title,
+    body: "Time's up",
+    path: '/timers',
+    group: `clock:${id}`,
+    at,
+    silent: true
+  });
   start({ kind: 'timer', id, since: at });
 }
 
@@ -491,6 +501,9 @@ export function startClocks(): Unsubscribe[] {
     else planAlarm(alarm.id);
   }
   return [
+    bus.on('notification.action', ({ item, action }) => {
+      if (item.appId === 'clock' && action === 'off') finishAlarm(item.group?.slice('clock:'.length) ?? '');
+    }),
     onTask('basics.alarm', ({ id }, task) => ringAlarm(id, task.at)),
     onTask('basics.timer', ({ id }, task) => timerDone(id, task.at)),
     onTask('basics.bedtime', ({ what }, task) => bedtimeCame(what, task.at))

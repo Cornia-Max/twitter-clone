@@ -48,6 +48,8 @@ const quote = (text: string, max = 180): string => {
   const clean = text.replace(/\s+/g, ' ').trim();
   return clean.length > max ? `${clean.slice(0, max).trimEnd()}…` : clean;
 };
+/** What somebody wrote themselves, without the conversation their mail program put below it. */
+const ownWords = (mail: Email): string => mail.text.split(/\n+On [^\n]{6,160}wrote:\s*\n\s*>/)[0];
 const dayOf = (at: Ms): string => new Date(at).toLocaleDateString('en-CA');
 const list = (items: string[]): string => items.filter(Boolean).join(', ');
 
@@ -71,12 +73,13 @@ const actorAt = (address: string): Id | undefined =>
 
 const flat = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/** 'huggingface' → Hugging Face, 'x' → X. */
+/** 'huggingface' → Hugging Face, 'x' → X and not xAI, 'google' → Google and not its cloud. */
 export const orgOfService = (service: string): Id | undefined => {
   const wanted = flat(service);
-  const org = ORGS.find(
-    ({ name, domain }) => flat(name) === wanted || flat(domain.split('.').at(-2) ?? '') === wanted
-  );
+  const org =
+    ORGS.find(({ name }) => flat(name) === wanted) ??
+    ORGS.find(({ domain }) => domain === `${wanted}.com`) ??
+    ORGS.find(({ domain }) => flat(domain.split('.').at(-2) ?? '') === wanted);
   return org && orgActor(org).id;
 };
 
@@ -169,7 +172,7 @@ function onMail(email: Email, sent: boolean): void {
       return { id, label: `${(id && getActor(id)?.name) || to.name || to.email} (${to.email})` };
     });
     return note({
-      text: `${playerName()} emailed ${list(names.map(({ label }) => label))}: "${quote(email.subject, 80)}". ${quote(email.text)}`,
+      text: `${playerName()} emailed ${list(names.map(({ label }) => label))}: "${quote(email.subject, 80)}". ${quote(ownWords(email))}`,
       who: names.map(({ id }) => id),
       weight: 0.22,
       at: email.at,
@@ -181,7 +184,7 @@ function onMail(email: Email, sent: boolean): void {
   if (email.folder === 'spam' || email.provenance === 'system' || email.provenance === 'mirrored') return;
   if (email.category === 'promotions' || email.category === 'social') return;
   note({
-    text: `${email.from.name} emailed ${playerName()}: "${quote(email.subject, 80)}". ${quote(email.text)}`,
+    text: `${email.from.name} emailed ${playerName()}: "${quote(email.subject, 80)}". ${quote(ownWords(email))}`,
     who: [email.actorId ?? actorAt(email.from.email)],
     weight: 0.22,
     at: email.at,
@@ -587,14 +590,26 @@ export function startChronicle(): Unsubscribe[] {
           event === 'closed' && outcome
             ? `${suit.title} ended: ${me()} ${{ won: 'won', lost: 'lost', settled: 'settled', dismissed: 'saw it dismissed', default: 'lost by not answering' }[outcome.result]}${outcome.amountCents ? `, ${usd(outcome.amountCents)}` : ''}${outcome.orders.length ? `. Ordered: ${quote(outcome.orders.join('; '))}` : ''}.`
             : event === 'opened'
-              ? `${suit.plaintiff.name} went after ${suit.defendant.name} over ${suit.cause}, demanding ${usd(suit.demandCents)}. ${quote(suit.facts)}`
+              ? `${suit.plaintiff.name} went after ${suit.defendant.name} over ${suit.cause}${suit.demandCents ? `, demanding ${usd(suit.demandCents)}` : ''}. ${quote(suit.facts)}`
               : `${suit.title} (${suit.court}), now at the stage of ${suit.stage}${last ? `: ${quote(last.title, 120)}` : ''}.`,
         who: [suit.plaintiff.actorId, suit.defendant.actorId],
-        public: suit.stage !== 'demand',
+        // Letters, arbitration and what an authority looks into are nobody else's business.
+        public: !!suit.filedAt && suit.track !== 'arbitration' && suit.track !== 'authority',
         weight: event === 'moved' ? 0.3 : 0.8,
-        at: last?.at,
+        at: event === 'opened' ? suit.openedAt : last?.at,
         key: `case:${suit.id}:${event}:${event === 'moved' ? suit.entries.length : ''}`,
         tell: event === 'closed'
+      });
+    }),
+    bus.on('calendar.responded', ({ event, response }) => {
+      if (response === 'pending') return;
+      const invited = `${event.title} ${event.notes ?? ''}`;
+      note({
+        text: `${me()} ${{ yes: 'accepted', no: 'declined', maybe: 'answered "maybe" to' }[response]} the invitation "${event.title}".`,
+        who: Object.values(actors.get().byId).flatMap(({ id, name, relation }) =>
+          relation.familiarity >= 3 && name.length > 3 && invited.includes(name) ? [id] : []
+        ),
+        weight: 0.25
       });
     }),
     bus.on('visit.ended', ({ visit, summary }) =>

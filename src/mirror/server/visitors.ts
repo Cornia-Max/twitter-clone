@@ -36,7 +36,7 @@ function mayAsk(visitor: string, kind: keyof typeof ALLOWANCE, now: number): boo
   return tokens >= 1;
 }
 
-export type Refusal = { status: 403 | 405 | 429; error: 'method' | 'cross-site' | 'busy' };
+export type Refusal = { status: 403 | 405 | 429; error: 'method' | 'cross-site' | 'framed-only' | 'busy' };
 
 /** Why a request is not answered, if it is not. `document`: it wants a whole page or file from anywhere. */
 export function refusal(req: NextApiRequest, document = false, now = Date.now()): Refusal | undefined {
@@ -45,6 +45,9 @@ export function refusal(req: NextApiRequest, document = false, now = Date.now())
   // Other websites do not get to use this as their proxy. Browsers name themselves wherever the connection is secure.
   const secure = [req.headers['x-forwarded-proto'] ?? []].flat().join(',').startsWith('https');
   if (site === 'cross-site' || (document && secure && !site)) return { status: 403, error: 'cross-site' };
+  // A copy of a real page belongs into the browser of the phone. On its own, behind a link somebody sent, it would
+  // look like the real one at the wrong address.
+  if (document && req.headers['sec-fetch-dest'] === 'document') return { status: 403, error: 'framed-only' };
   const visitor = visitorOf(req);
   return visitor && !mayAsk(visitor, document ? 'documents' : 'answers', now)
     ? { status: 429, error: 'busy' }

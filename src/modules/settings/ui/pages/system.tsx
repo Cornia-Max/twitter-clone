@@ -1,17 +1,22 @@
 import { useState } from 'react';
-import { Archive, Calendar, HeartHandshake, Info, RotateCcw, ShieldCheck } from 'lucide-react';
+import { Archive, Calendar, Globe, HeartHandshake, Info, RotateCcw, ShieldCheck } from 'lucide-react';
 import { SECOND, useNow } from '@/kernel/clock';
 import { slices } from '@/kernel/slice';
 import { vfs } from '@/kernel/vfs';
 import { world } from '@/kernel/world';
+import { os } from '@/os/api';
 import { player, usePlayer } from '@/world/player';
 import { settings } from '@/world/settings';
 import { fullDate, timeAgo } from '@/ui/format';
 import { SimMark } from '@/ui/sim-mark';
 import { Button, MaterialDialog, TextField } from '../../shared/controls';
 import { RealLink } from '../../shared/key-form';
-import { Cell, Group, Line, Page, RadioRow, Row } from '../kit';
+import { Cell, Group, Line, Page, RadioRow, Row, useNav } from '../kit';
 
+const NAVIGATION = [
+  { id: 'gestures', title: 'Gesture navigation', detail: 'Swipe up to go home, from the side to go back' },
+  { id: 'buttons', title: '3-button navigation', detail: 'Back, Home and Recents at the bottom' }
+] as const;
 const UNITS = [
   { id: 'auto', title: 'Automatic', detail: 'As usual where you live' },
   { id: 'metric', title: 'Metric', detail: 'Celsius, kilometres' },
@@ -25,6 +30,7 @@ async function restart(): Promise<void> {
 
 export function SystemPage(): React.JSX.Element {
   const units = settings.use((s) => s.units);
+  const navigation = os.use((s) => s.navigation);
   const now = useNow(SECOND);
   return (
     <Page title='System'>
@@ -41,6 +47,17 @@ export function SystemPage(): React.JSX.Element {
           })}
           detail={`${new Date(now).toLocaleDateString([], { dateStyle: 'full' })} · ${Intl.DateTimeFormat().resolvedOptions().timeZone.replace(/_/g, ' ')}`}
         />
+      </Group>
+      <Group title='Navigation mode' role='radiogroup' label='Navigation mode'>
+        {NAVIGATION.map(({ id, title, detail }) => (
+          <RadioRow
+            key={id}
+            title={title}
+            detail={detail}
+            on={navigation === id}
+            onSelect={() => os.set((s) => void (s.navigation = id))}
+          />
+        ))}
       </Group>
       <Group title='Units' role='radiogroup' label='Units'>
         {UNITS.map(({ id, title, detail }) => (
@@ -157,6 +174,12 @@ export function AboutPage(): React.JSX.Element {
           detail='What is real, what is not, and what leaves this browser'
         />
         <Row
+          to='/about/services'
+          icon={<Line>{<Globe />}</Line>}
+          title='Outside services'
+          detail='Who gets a request from this app, and what it says'
+        />
+        <Row
           to='/about/credits'
           icon={<Line>{<HeartHandshake />}</Line>}
           title='Credits and trademarks'
@@ -176,6 +199,7 @@ const Text = ({ title, children }: { title: string; children: React.ReactNode })
 );
 
 export function SafetyPage(): React.JSX.Element {
+  const { navigate } = useNav();
   return (
     <Page title='Safety'>
       <Group>
@@ -199,8 +223,16 @@ export function SafetyPage(): React.JSX.Element {
           </p>
           <p>
             To the original sites: pictures and videos in mirrored posts and pages load straight from them, so
-            they see your address on the internet, as on any visit. Domain names you check are looked up at
-            Google.
+            they see your address on the internet, as on any visit. The same goes for maps, routes, fonts and
+            a few other helpers.
+          </p>
+          <p>
+            <button
+              className='font-medium text-(--m-accent) underline-offset-4 hover:underline'
+              onClick={() => navigate('/about/services')}
+            >
+              Every outside service, and what it sees
+            </button>
           </p>
           <p>
             Code you run in the terminal or a notebook can fetch the addresses you give it. Apart from that,

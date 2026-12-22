@@ -30,7 +30,9 @@ async function showCall(): Promise<void> {
     body: incoming ? 'Incoming call' : 'Ongoing call',
     path: '/call',
     group: 'call:now',
-    silent: true
+    silent: true,
+    ongoing: true,
+    actions: [{ id: 'end', label: incoming ? 'Decline' : 'Hang up' }]
   });
 }
 

@@ -1,7 +1,7 @@
-import type { Props } from '../flight';
+import type { Props, Value } from '../flight';
 import type { AxisKind } from './axis';
-import * as write from './numbers';
-import { hostOf, numberAt, textAt, type Entry, type Sources } from './sources';
+import type { Format } from './numbers';
+import { hostOf, isRecord, numberAt, textAt, type Entry, type Sources } from './sources';
 
 /*
  * What each chart of the site shows, by the name of the part that draws it there (without the 'Home' or 'Language' in
@@ -28,13 +28,19 @@ export interface PartSpec {
 }
 export interface BarSpec extends Words {
   value: Pick;
-  label: (value: number) => string;
+  label: Format;
   order: 'shortest first' | 'highest first';
   /** From the bottom up. 'evaluations': one for each benchmark of the index. */
   parts?: PartSpec[] | 'evaluations';
   /** The parts stand next to each other. */
   grouped?: boolean;
-  partLabel?: (value: number) => string;
+  partLabel?: Format;
+  /** How the box over a bar writes its numbers, and the path of the sentence there. */
+  exact?: Format;
+  tip?: string;
+  /** What else it says about a number, in the words the page brings along. */
+  note?: (entry: Entry, words: Value) => string;
+  namesLabs?: boolean;
   /** Colours by kind instead of by lab. */
   group?: (record: Props) => { label: string; color: string };
   name?: (entry: Entry) => string;
@@ -42,7 +48,8 @@ export interface BarSpec extends Words {
 interface AxisSpec extends AxisKind {
   title: string;
   value: Pick;
-  format: (value: number) => string;
+  format: Format;
+  exact?: Format;
 }
 export interface PointSpec extends Words {
   x: AxisSpec;
@@ -62,10 +69,6 @@ const BLEND = [
   'metricLabels.performance.usdPer1MTokensBlended'
 ];
 const SPEED = 'metricLabels.performance.outputSpeedOverTotalRequestTime';
-
-/** `$0.1`, `$20`, `$1k` on an axis. */
-const money = (value: number): string => `$${value < 1000 ? value : write.short(value)}`;
-const plain = (value: number): string => value.toLocaleString('en-US');
 
 const perTask =
   (part: string) =>
@@ -100,8 +103,9 @@ const index: BarSpec = {
   subtitle: ['metricLabels.intelligence.intelligenceIndexDescription'],
   link: '/evaluations/artificial-analysis-intelligence-index',
   value: 'intelligenceIndex',
-  label: write.whole,
-  order: 'highest first'
+  label: 'whole',
+  order: 'highest first',
+  tip: 'intelligence.tooltip'
 };
 const LICENSES: Record<string, string> = {
   proprietary: '#000000',
@@ -120,6 +124,24 @@ const COUNTRIES: Record<string, [string, string]> = {
   in: ['India', '#FF9933'],
   nz: ['New Zealand', '#000000'],
   es: ['Spain', '#f1bf00']
+};
+
+const DAY = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
+/** 'Coverage: 3/3 · Agent Release: Dec 9, 2026' */
+const coverage = ({ record }: Entry, words: Value): string => {
+  const { evalCount, indexComponentCount, versions } = record;
+  const latest = Object.values(isRecord(versions) ? versions : {})
+    .flatMap((version) => ['min', 'max'].map((end) => textAt(version, `${end}.dateReleased`)))
+    .sort()
+    .at(-1);
+  const say = (what: string, value: string): string =>
+    textAt(words, `codingAgents.tooltip.${what}`).replace(/\{[^}]*\}/, value);
+  return [
+    say('coverage', `${evalCount}/${indexComponentCount}`),
+    latest ? say('agentRelease', DAY.format(new Date(latest))) : ''
+  ]
+    .filter(Boolean)
+    .join(' · ');
 };
 
 const tokens = (path: string): PartSpec[] => [
@@ -171,7 +193,7 @@ export function evaluationParts(description: string, slugs: string[]): PartSpec[
 }
 
 export const BARS: Record<string, BarSpec> = {
-  IntelligenceIndexSimpleBarChart: index,
+  IntelligenceIndexSimpleBarChart: { ...index, namesLabs: true },
   IntelligenceIndexByLicenseSimpleBarChart: {
     ...index,
     link: undefined,
@@ -201,6 +223,7 @@ export const BARS: Record<string, BarSpec> = {
     title: 'title',
     subtitle: [INDEX, 'leadingModels'],
     link: undefined,
+    tip: 'tooltip',
     group: (record) => {
       const [label, color] = COUNTRIES[textAt(record, 'creator.country')] ?? ['other', '#888888'];
       return { label, color };
@@ -215,7 +238,8 @@ export const BARS: Record<string, BarSpec> = {
     ],
     link: '/models#price-cost',
     value: costPerTask,
-    label: write.dollars,
+    label: 'dollars',
+    exact: 'finerDollars',
     order: 'shortest first',
     parts: [
       { label: 'cost.input', value: perTask('nonCacheInput'), tone: 4 },
@@ -231,7 +255,8 @@ export const BARS: Record<string, BarSpec> = {
       'Weighted average cost (USD) per Artificial Analysis Intelligence Index task, segmented by contribution'
     ],
     value: costPerTask,
-    label: write.dollars,
+    label: 'dollars',
+    exact: 'finerDollars',
     order: 'shortest first',
     parts: 'evaluations'
   },
@@ -239,7 +264,8 @@ export const BARS: Record<string, BarSpec> = {
     title: 'title',
     subtitle: ['Cost (USD) to run all evaluations in the Artificial Analysis Intelligence Index'],
     value: 'intelligenceIndexCost.total',
-    label: write.wholeDollars,
+    label: 'wholeDollars',
+    exact: 'dollars',
     order: 'shortest first',
     parts: [
       { label: 'nonCacheInput', value: 'intelligenceIndexCost.nonCacheInput', tone: 4 },
@@ -254,7 +280,8 @@ export const BARS: Record<string, BarSpec> = {
     subtitle: [TIME, ENDPOINT, LOWER],
     link: '/models#performance',
     value: minutesPerTask,
-    label: write.tenths,
+    label: 'minutes',
+    tip: 'performance.tooltip',
     order: 'shortest first'
   },
   OutputTokensPerTaskStackedBarChart: {
@@ -262,7 +289,8 @@ export const BARS: Record<string, BarSpec> = {
     subtitle: ['subtitle'],
     link: '/models#token-use',
     value: 'intelligenceIndexOutputTokensPerTask.output',
-    label: write.short,
+    label: 'brief',
+    exact: 'count',
     order: 'shortest first',
     parts: tokens('intelligenceIndexOutputTokensPerTask')
   },
@@ -270,7 +298,8 @@ export const BARS: Record<string, BarSpec> = {
     title: 'title',
     subtitle: ['Tokens used to run all evaluations in the Artificial Analysis Intelligence Index'],
     value: 'canonicalIntelligenceIndexTokenCount.output',
-    label: write.short,
+    label: 'brief',
+    exact: 'count',
     order: 'shortest first',
     parts: tokens('canonicalIntelligenceIndexTokenCount').map((part) => ({
       ...part,
@@ -281,7 +310,8 @@ export const BARS: Record<string, BarSpec> = {
     title: 'pricing.title',
     subtitle: ['metricLabels.performance.priceUsdPerMTokens'],
     value: inAndOut,
-    label: write.price,
+    label: 'price',
+    exact: 'finerDollars',
     order: 'shortest first',
     grouped: true,
     parts: [
@@ -294,15 +324,18 @@ export const BARS: Record<string, BarSpec> = {
     title: 'pricing.title',
     subtitle: [...BLEND, LOWER],
     value: blended,
-    label: write.hundredths,
+    label: 'price',
+    exact: 'finerDollars',
+    tip: 'pricing.tooltip',
     order: 'shortest first'
   },
   PricingStackedBarChart: {
     title: 'pricing.title',
     subtitle: [...BLEND, LOWER],
     value: blended,
-    label: write.finerDollars,
-    partLabel: write.hundredths,
+    label: 'finerDollars',
+    partLabel: 'price',
+    exact: 'finerDollars',
     order: 'shortest first',
     parts: [
       price('cacheHitPrice', 'cacheHit', 4, 0.7),
@@ -314,46 +347,53 @@ export const BARS: Record<string, BarSpec> = {
     title: 'pricing.title',
     subtitle: ['pricing.formula', HIGHER],
     value: (record) => numberAt(record, 'cacheHitDiscountPercent') ?? 0,
-    label: write.percent,
+    label: 'percent',
+    tip: 'pricing.tooltip',
     order: 'highest first'
   },
   ImageInputPricingSimpleBarChart: {
     title: 'pricing.title',
     subtitle: ['metricLabels.performance.imageInputPriceUsdPer1kImages'],
     value: 'pricePer1k1mpImages',
-    label: write.dollars,
+    label: 'hundredths',
+    exact: 'dollars',
+    tip: 'pricing.tooltip',
     order: 'shortest first'
   },
   OutputSpeedSimpleBarChart: {
     title: 'performance.title',
     subtitle: ['metricLabels.performance.outputTokensOverTotalRequestTime', HIGHER],
     value: 'headline.outputSpeed',
-    label: write.whole,
+    label: 'count',
+    tip: 'performance.tooltip',
     order: 'highest first'
   },
   LatencyStackedBarChart: {
     title: 'title',
     subtitle: ['subtitle'],
     value: 'headline.timeToFirstAnswerToken',
-    label: write.hundredths,
+    label: 'hundredths',
+    exact: 'inSeconds',
     order: 'shortest first',
     parts: [
-      { label: 'inputProcessing', value: 'headline.timeToFirstToken', tone: 0 },
-      { label: 'thinkingReasoningModelsWhenApplicable', value: thinking, tone: 4 }
+      { label: 'thinkingReasoningModelsWhenApplicable', value: thinking, tone: 0 },
+      { label: 'inputProcessing', value: 'headline.timeToFirstToken', tone: 4 }
     ]
   },
   LatencySimpleBarChart: {
     title: 'performance.title',
     subtitle: ['metricLabels.performance.secondsToFirstTokenReceived', LOWER],
     value: 'headline.timeToFirstToken',
-    label: write.hundredths,
+    label: 'hundredths',
+    tip: 'performance.tooltip',
     order: 'shortest first'
   },
   TimeToFirstTokenByWorkloadClusteredBarChart: {
     title: 'title',
     subtitle: ['description', 'sortedByAverage', 'lowerIsBetter'],
     value: 'headline.timeToFirstToken',
-    label: write.hundredths,
+    label: 'hundredths',
+    exact: 'inSeconds',
     order: 'shortest first',
     grouped: true,
     parts: [
@@ -367,14 +407,16 @@ export const BARS: Record<string, BarSpec> = {
     title: 'title',
     subtitle: ['metricLabels.intelligence.contextWindowTokensLimit', HIGHER],
     value: 'contextWindowTokens',
-    label: write.short,
+    label: 'brief',
+    exact: 'count',
+    tip: 'tooltip',
     order: 'highest first'
   },
   ParametersStackedBarChart: {
     title: 'title',
     subtitle: ['Comparison between total model parameters and parameters active during inference (billions)'],
     value: 'parameters',
-    label: write.billions,
+    label: 'about',
     order: 'highest first',
     parts: [
       {
@@ -390,7 +432,8 @@ export const BARS: Record<string, BarSpec> = {
     title: 'title',
     subtitle: [],
     value: share('indexScore', 100),
-    label: write.whole,
+    label: 'whole',
+    note: coverage,
     order: 'highest first'
   },
   CodingAgentsCostSimpleBarChart: {
@@ -398,7 +441,9 @@ export const BARS: Record<string, BarSpec> = {
     title: 'title',
     subtitle: ['codingAgents.subtitles.costPerTask', 'Lower is better'],
     value: 'mean.costUsd',
-    label: write.dollars,
+    label: 'dollars',
+    exact: 'finerDollars',
+    note: coverage,
     order: 'shortest first',
     name: ({ name, record }) => `${name} (${hostOf(record)})`
   },
@@ -407,7 +452,9 @@ export const BARS: Record<string, BarSpec> = {
     title: 'title',
     subtitle: ['codingAgents.subtitles.wallTime', 'Lower is better'],
     value: 'mean.agentWallTimeSec',
-    label: write.duration,
+    label: 'duration',
+    tip: 'codingAgents.tooltip.durationAverage',
+    note: coverage,
     order: 'shortest first',
     name: ({ name, record }) => `${name} (${hostOf(record)})`
   },
@@ -416,7 +463,7 @@ export const BARS: Record<string, BarSpec> = {
     title: 'Artificial Analysis Safety Index',
     subtitle: [],
     value: 'score',
-    label: write.whole,
+    label: 'whole',
     order: 'highest first'
   },
   DecisionScoreSimpleBarChart: {
@@ -424,32 +471,36 @@ export const BARS: Record<string, BarSpec> = {
     title: 'title',
     subtitle: ['subtitle'],
     value: 'indexScore',
-    label: write.whole,
+    label: 'whole',
+    note: ({ record }) => textAt(record, 'hostName'),
     order: 'highest first'
   }
 };
 
-const intelligence: AxisSpec = { title: INDEX, value: 'intelligenceIndex', format: write.whole };
+const intelligence: AxisSpec = { title: INDEX, value: 'intelligenceIndex', format: 'whole' };
 const perIndexTask: AxisSpec = {
   title: 'costPerTaskUsdLogScale',
   value: costPerTask,
-  format: money,
+  format: 'money',
+  exact: 'finerDollars',
   log: true
 };
 const minutes: AxisSpec = {
   title: 'intelligence.timePerTaskMinutes',
   value: minutesPerTask,
-  format: write.whole
+  format: 'about',
+  exact: 'inMinutes'
 };
 const blendedPrice: AxisSpec = {
   title: 'metricLabels.performance.priceUsdPerMTokens',
   value: blended,
-  format: money
+  format: 'money',
+  exact: 'finerDollars'
 };
 const outputSpeed: AxisSpec = {
   title: 'metricLabels.performance.outputSpeedOutputTokensPerSecond',
   value: 'headline.outputSpeed',
-  format: write.whole
+  format: 'count'
 };
 
 export const POINTS: Record<string, PointSpec> = {
@@ -476,7 +527,8 @@ export const POINTS: Record<string, PointSpec> = {
     x: {
       title: 'outputTokensPerIntelligenceIndexTaskLogScale',
       value: 'intelligenceIndexOutputTokensPerTask.output',
-      format: write.short,
+      format: 'short',
+      exact: 'count',
       log: true
     },
     y: intelligence,
@@ -488,7 +540,8 @@ export const POINTS: Record<string, PointSpec> = {
     x: {
       title: 'costToRunIntelligenceIndexUsdLogScale',
       value: 'intelligenceIndexCost.total',
-      format: money,
+      format: 'money',
+      exact: 'dollars',
       log: true
     },
     y: intelligence,
@@ -511,7 +564,8 @@ export const POINTS: Record<string, PointSpec> = {
     x: {
       title: 'metricLabels.performance.priceUsdPerMTokensLogScaleMoreExpensiveToCheaper',
       value: blended,
-      format: money,
+      format: 'money',
+      exact: 'finerDollars',
       log: true,
       reverse: true
     },
@@ -521,8 +575,12 @@ export const POINTS: Record<string, PointSpec> = {
   CostVsTimePerTaskScatterChart: {
     title: 'cost.title',
     subtitle: ['cost.subtitle', TIME, ENDPOINT],
-    x: { title: 'cost.timePerTaskMinutes', value: minutesPerTask, format: write.whole, fit: true },
-    y: { title: 'cost.costPerTaskUsdLogScale', value: costPerTask, format: money, log: true, fit: true },
+    x: { ...minutes, title: 'cost.timePerTaskMinutes', fit: true },
+    y: {
+      ...perIndexTask,
+      title: 'cost.costPerTaskUsdLogScale',
+      fit: true
+    },
     best: 'bottom-left'
   },
   OutputSpeedVsPriceScatterChart: {
@@ -540,7 +598,8 @@ export const POINTS: Record<string, PointSpec> = {
     y: {
       title: 'performance.timeToFirstAnswerTokenSeconds',
       value: 'headline.timeToFirstAnswerToken',
-      format: write.whole
+      format: 'about',
+      exact: 'hundredths'
     },
     best: 'bottom-right',
     ranked: true
@@ -551,7 +610,8 @@ export const POINTS: Record<string, PointSpec> = {
     x: {
       title: 'outputTokensUsedInArtificialAnalysisIntelligenceIndexLogScale',
       value: 'canonicalIntelligenceIndexTokenCount.output',
-      format: write.short,
+      format: 'short',
+      exact: 'count',
       log: true
     },
     y: intelligence,
@@ -563,7 +623,8 @@ export const POINTS: Record<string, PointSpec> = {
     x: {
       title: 'metricLabels.intelligence.contextWindowTokens',
       value: 'contextWindowTokens',
-      format: write.short
+      format: 'short',
+      exact: 'count'
     },
     y: intelligence,
     best: 'top-right',
@@ -575,7 +636,7 @@ export const POINTS: Record<string, PointSpec> = {
     x: {
       title: 'metricLabels.intelligence.activeParametersBillionsLogScale',
       value: active,
-      format: plain,
+      format: 'about',
       log: true
     },
     y: intelligence,
@@ -588,7 +649,7 @@ export const POINTS: Record<string, PointSpec> = {
     x: {
       title: 'metricLabels.intelligence.totalParametersBillionsLogScale',
       value: 'parameters',
-      format: plain,
+      format: 'about',
       log: true
     },
     y: intelligence,
@@ -603,7 +664,7 @@ export const POINTS: Record<string, PointSpec> = {
     y: {
       title: 'Artificial Analysis Safety Index',
       value: 'score',
-      format: write.whole,
+      format: 'whole',
       ends: [50, 100]
     },
     best: 'top-right'
@@ -615,8 +676,14 @@ export const POINTS: Record<string, PointSpec> = {
       'Artificial Analysis Cyber Index score vs. average cost per task (USD)',
       'refusalEstimateNote'
     ],
-    x: { title: 'axes.costPerTaskUsdLogScale', value: 'costPerTask', format: money, log: true },
-    y: { title: 'Artificial Analysis Cyber Index', value: 'score', format: write.whole, ends: [0, 100] },
+    x: {
+      title: 'axes.costPerTaskUsdLogScale',
+      value: 'costPerTask',
+      format: 'money',
+      exact: 'finerDollars',
+      log: true
+    },
+    y: { title: 'Artificial Analysis Cyber Index', value: 'score', format: 'whole', ends: [0, 100] },
     best: 'top-left'
   },
   DecisionScoreVsCostPer1MTasksScatterChart: {
@@ -629,10 +696,11 @@ export const POINTS: Record<string, PointSpec> = {
         const cost = numberAt(record, 'costPerTaskUsd');
         return cost ? cost * 1e6 : undefined;
       },
-      format: money,
+      format: 'money',
+      exact: 'roundDollars',
       log: true
     },
-    y: { title: 'yLabel', value: 'indexScore', format: write.whole },
+    y: { title: 'yLabel', value: 'indexScore', format: 'whole' },
     best: 'top-left'
   }
 };

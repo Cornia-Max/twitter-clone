@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Activity, Archive, FastForward, KeyRound, RefreshCw, Trash2 } from 'lucide-react';
+import { Activity, Archive, BookOpen, FastForward, KeyRound, RefreshCw, Trash2 } from 'lucide-react';
 import { brainState, usage } from '@/brain';
 import { MINUTE, useRealNow } from '@/kernel/clock';
 import { toast } from '@/os/api';
@@ -474,7 +474,13 @@ export function ClaudePage(): React.JSX.Element {
           to='/activity'
           icon={<Line>{<Activity />}</Line>}
           title='What the world is doing'
-          detail='Recent calls, queue and problems'
+          detail='Its pace, recent calls and problems'
+        />
+        <Row
+          to='/memory'
+          icon={<Line>{<BookOpen />}</Line>}
+          title='Memory of the world'
+          detail='What has happened, as people will remember it'
         />
         <Row
           to='/data'

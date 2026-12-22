@@ -23,6 +23,7 @@ import {
   missedMoments,
   paceOf,
   presence,
+  roundsFor,
   shiftTie,
   stir,
   waitingFor
@@ -103,7 +104,7 @@ const deed = (does: string, text: string, more: object = {}) => ({
   because: 'they felt like it',
   ...more
 });
-const nothing = () => ({ turns: [] });
+const nothing = () => ({ heard: [] });
 const calls = (task: string) => brain.calls.filter((call) => call.task === task);
 /** The part of a prompt one participant sees. */
 const blockOf = (prompt: string, name: string): { ref: string; block: string } => {
@@ -220,14 +221,16 @@ describe('pace', () => {
     expect(paceOf({ ...usual, spentUsd: 0.7 })).toBeNull();
   });
 
-  it('catches up on an absence with four rounds at most, spread over it', () => {
-    expect(missedMoments(0, 10 * MINUTE)).toHaveLength(0);
-    expect(missedMoments(0, 2 * HOUR)).toHaveLength(1);
-    const month = missedMoments(0, 30 * DAY);
-    expect(month).toHaveLength(4);
+  it('catches up on an absence with a few rounds, spread over it', () => {
+    expect(roundsFor(10 * MINUTE)).toBe(0);
+    expect(roundsFor(HOUR)).toBe(2);
+    expect(roundsFor(DAY)).toBe(8);
+    expect(roundsFor(DAY, 'normal', 3)).toBe(3);
+    expect(roundsFor(90 * DAY)).toBe(24);
+    const month = missedMoments(0, 30 * DAY, 24);
     expect(month).toEqual([...month].sort((a, b) => a - b));
-    expect(month[0]).toBeLessThan(8 * DAY);
-    expect(month[3]).toBeGreaterThan(22 * DAY);
+    expect(month[0]).toBeLessThan(2 * DAY);
+    expect(month[23]).toBeGreaterThan(28 * DAY);
   });
 
   it('keeps office hours where the office is', () => {
@@ -240,7 +243,7 @@ describe('pace', () => {
   it('lives through a week with the page open without exceeding its share', async () => {
     brain.price = 0.0015;
     for (let i = 0; i < 60; i++) rememberActor(persona(`regular${i}`));
-    brain.answers['agency.beat'] = () => ({ turns: [turn('p1', [])] });
+    brain.answers['agency.beat'] = () => ({ heard: [turn('p1', [])] });
     const cast = new Set<string>();
     let spentMost = 0;
     for (let minute = 0; minute < 7 * 24 * 60; minute++) {
@@ -270,13 +273,14 @@ describe('absence', () => {
     const from = clock.now();
     vi.setSystemTime(from + 9 * DAY);
     brain.answers['agency.beat'] = () => ({
-      turns: [turn('p1', [deed('tell_somebody', 'Ann Lee: we should talk')])]
+      heard: [turn('p1', [deed('tell_somebody', 'Ann Lee: we should talk')])]
     });
     missed(from, clock.now());
     missed(from, clock.now()); // the same absence, settled twice
-    expect(pendingTasks('agency.beat')).toHaveLength(4);
-    await flush();
-    expect(calls('agency.beat')).toHaveLength(4);
+    expect(pendingTasks('agency.beat')).toHaveLength(1);
+    while (pendingTasks('agency.beat').length) await flush();
+    const rounds = calls('agency.beat').length;
+    expect(rounds).toBeGreaterThan(15);
     const told = journal.get().entries.filter(({ text }) => text.includes('we should talk'));
     expect(told.length).toBeGreaterThan(0);
     for (const { at } of told) {
@@ -284,7 +288,20 @@ describe('absence', () => {
       expect(at).toBeLessThan(clock.now());
     }
     await flush();
-    expect(calls('agency.beat')).toHaveLength(4);
+    expect(calls('agency.beat')).toHaveLength(rounds);
+  });
+
+  it('makes one absence of many short ones', () => {
+    const from = clock.now() - 30 * DAY;
+    for (let day = 0; day < 30; day++) missed(from + day * DAY, from + (day + 1) * DAY);
+    const { missed: moments } = agency.get();
+    expect(moments.length).toBeGreaterThan(15);
+    expect(moments.length).toBeLessThanOrEqual(24);
+    expect(moments[0]).toBeLessThan(from + 4 * DAY);
+    expect(moments.at(-1)).toBeGreaterThan(clock.now() - 4 * DAY);
+    const gaps = moments.slice(1).map((at, i) => at - moments[i]);
+    expect(Math.max(...gaps)).toBeLessThan(4 * DAY);
+    expect(pendingTasks('agency.beat')).toHaveLength(1);
   });
 
   it('pretends nothing without a key', async () => {
@@ -329,7 +346,7 @@ describe('deciding', () => {
     stir({ actorIds: [ann.id], about: 'Alex Rivera sold the company.', within: MINUTE });
     vi.setSystemTime(Date.now() + 2 * DAY);
     brain.answers['agency.beat'] = (prompt) => ({
-      turns: [
+      heard: [
         turn(
           blockOf(prompt, 'Ann Lee').ref,
           [deed('text_player', 'did you really sell it??', { hours: 3 }), deed('sue_everybody', 'x')],
@@ -357,7 +374,7 @@ describe('deciding', () => {
     stir({ actorIds: [ann.id], about: 'Alex Rivera forgot the birthday.', within: MINUTE });
     vi.setSystemTime(Date.now() + 2 * DAY);
     brain.answers['agency.beat'] = (prompt) => ({
-      turns: [
+      heard: [
         turn(blockOf(prompt, 'Ann Lee').ref, [], { comesBack: { days: 10, what: 'ask for the money back' } })
       ]
     });
@@ -401,7 +418,7 @@ describe('deciding', () => {
     stir({ actorIds: [openai.id], about: 'A rival cut its prices.', within: MINUTE });
     vi.setSystemTime(Date.now() + DAY);
     brain.answers['agency.beat'] = (prompt) => ({
-      turns: [
+      heard: [
         turn(blockOf(prompt, 'OpenAI').ref, [deed('own_idea', 'cut the price of the small model by a third')])
       ]
     });

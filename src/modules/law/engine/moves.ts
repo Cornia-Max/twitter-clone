@@ -86,7 +86,7 @@ export function movesIn(file: LegalCase): Power[] {
         if (offer && entry) notifyPlayer(now(), entry, at);
         if (offer) acceptOffer(id, offer.id, at);
         return offer
-          ? `${file[side].name} offered to settle ${file.title} for ${usd(offer.amountCents)}.`
+          ? `${file[side].name} offered to settle ${file.title} ${offer.amountCents ? `for ${usd(offer.amountCents)}` : `without money${text ? `: ${text.replace(/\.\s*$/, '')}` : ''}`}.`
           : '';
       }
     });

@@ -135,6 +135,7 @@ export interface SitesService {
     images?: SiteImage[];
     agreementId?: Id;
     until?: Ms;
+    at?: Ms;
   }): Promise<SiteChange | null>;
   /** Writes and publishes a new page there. */
   announce(input: {
@@ -144,6 +145,8 @@ export interface SitesService {
     kind?: SitePage['kind'];
     heroUrl?: string;
     headlineId?: Id;
+    /** When it went online, when that lies in the past. */
+    at?: Ms;
   }): Promise<SitePage | null>;
   /**
    * A page of an invented site, written on the first visit and kept for good. Null when nobody in this world owns the

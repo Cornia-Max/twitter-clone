@@ -170,5 +170,7 @@ export function jobs(): Job[] {
 export async function completeSetup(): Promise<void> {
   player.set((s) => void (s.me && (s.me.setupComplete = true)));
   setup.reset();
+  // Otherwise a browser that runs short of space may throw the world away. Firefox asks, the others decide by themselves.
+  void navigator.storage?.persist?.().catch(() => false);
   await slices.flushAll();
 }

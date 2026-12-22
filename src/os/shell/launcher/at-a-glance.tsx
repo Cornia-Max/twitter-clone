@@ -12,6 +12,7 @@ import type { CalendarEvent } from '@/contracts/system';
 /** The next thing in the calendar that is worth showing now: under way, or starting within twelve hours. */
 export function useNextEvent(): CalendarEvent | null {
   const now = useMinute();
+  const { starting } = useMetrics();
   const [event, setEvent] = useState<CalendarEvent | null>(null);
   useEffect(() => {
     const read = (): void => {
@@ -23,7 +24,7 @@ export function useNextEvent(): CalendarEvent | null {
       setEvent(soon ?? null);
     };
     read();
-  }, [now]);
+  }, [now, starting]);
   return event;
 }
 
@@ -73,7 +74,7 @@ export function AtAGlance(): React.JSX.Element {
             {clockDate(now)}
           </button>
           {weather && (
-            <Weather onClick={open('weather')} className={link} text={temperature} weather={weather} />
+            <Weather sky onClick={open('weather')} className={link} text={temperature} weather={weather} />
           )}
         </>
       )}
@@ -93,9 +94,12 @@ export function AtAGlance(): React.JSX.Element {
 function Weather({
   weather,
   text,
+  sky,
   onClick,
   className
 }: {
+  /** In words, when nothing else needs the line. */
+  sky?: boolean;
   weather: { code: number; isDay: boolean };
   text: string;
   onClick: () => void;
@@ -109,6 +113,7 @@ function Weather({
     >
       <SkyIcon code={weather.code} isDay={weather.isDay} size={20} />
       {text}
+      {sky && <span>• {SKY_LABEL[skyOf(weather.code)]}</span>}
     </button>
   );
 }

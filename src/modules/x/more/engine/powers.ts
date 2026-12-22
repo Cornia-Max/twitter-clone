@@ -33,6 +33,9 @@ const words =
     (text?.trim().length ?? 0) >= min ? true : 'say it in words';
 const line = (post: StoredPost): string => postLine(post, { limit: 160 }).replace(/\s+/g, ' ');
 
+/** Deeds are often done hours after they were decided on, so a post keeps its number whatever is posted meanwhile. */
+const numberOf = ({ id }: StoredPost): number => Number(id.slice(-4)) || 10_000;
+
 /** The player account people mean: the one in use, else the first. */
 const target = (): Id | undefined => myId() ?? playerAccounts()[0]?.id;
 
@@ -45,15 +48,17 @@ export function xPowers(actor: Actor): Power[] {
   const account = accountOfActor(actor);
   if (isSilenced(account)) return [];
   const now = clock.now();
-  const recent = playerId
-    ? postsBy(playerId, now)
-        .filter((p) => p.status === 'live' && !p.repostOfId && now - p.createdAt < 5 * DAY)
-        .slice(0, 3)
+  const theirs = playerId
+    ? postsBy(playerId, now).filter(
+        (p) => p.status === 'live' && !p.repostOfId && now - p.createdAt < 9 * DAY
+      )
     : [];
+  const recent = theirs.filter((p) => now - p.createdAt < 5 * DAY).slice(0, 3);
   const sees =
     !!player && !player.protected && !player.suspended && !player.deactivatedAt && !own.blocked[account.id];
-  const pick = (n?: number): StoredPost | undefined => recent[Math.round(n ?? 1) - 1] ?? recent[0];
-  const numbered = recent.map((p, i) => `${i + 1} = ${line(p)}`).join('; ');
+  const pick = (n?: number | null): StoredPost | undefined =>
+    n ? theirs.find((p) => numberOf(p) === Math.round(n)) : recent[0];
+  const numbered = recent.map((p) => `${numberOf(p)} = ${line(p)}`).join('; ');
   const powers: Power[] = [
     {
       id: 'post_on_x',
@@ -85,12 +90,14 @@ export function xPowers(actor: Actor): Power[] {
         weight: 0.2,
         allow: words(2),
         run: ({ amount, text = '' }, moment) => {
-          const post = pick(amount);
+          // Now and then somebody writes the number in front of their words as well.
+          const [, number, quote, said] = /^(?:(\d{4,5})\s*:\s*)?(quote:\s*)?(.*)$/is.exec(text.trim())!;
+          const named = number ? theirs.find((p) => numberOf(p) === Number(number)) : undefined;
+          const post = named ?? pick(amount);
           if (!post) return '';
-          const quote = /^quote:\s*/i.test(text);
           const answer = postAs({
             actorId: rememberActor(actor).id,
-            text: text.replace(/^quote:\s*/i, ''),
+            text: number && !named ? `${number}: ${said}` : said,
             at: when(moment),
             ...(quote ? { quoteId: post.id } : { replyToId: post.id })
           });
@@ -110,6 +117,8 @@ export function xPowers(actor: Actor): Power[] {
         allow: words(4),
         run: ({ amount, text = '' }, moment) => {
           const post = amount === 0 ? undefined : pick(amount);
+          // The post they mean is gone by now.
+          if (!post && amount !== 0) return '';
           const reason = (REPORT_REASONS.find(({ id }) => text.toLowerCase().includes(id))?.id ??
             'abuse') as ReportReason;
           fileReport({
@@ -124,7 +133,7 @@ export function xPowers(actor: Actor): Power[] {
         }
       }
     );
-  const noted = recent.find((p) => !p.communityNote && p.metrics.views >= 0);
+  const noted = recent.find((p) => !p.communityNote);
   if (noted && actor.kind === 'persona' && actor.traits.skepticism > 0.5)
     powers.push({
       id: 'propose_note',
@@ -150,6 +159,7 @@ export function xPowers(actor: Actor): Power[] {
   else
     powers.push({
       id: 'follow_on_x',
+      toPlayer: true,
       what: 'follow the player on X, because you want to read more from them.',
       weight: 0.1,
       run: (_, moment) => {
@@ -174,6 +184,7 @@ export function xPowers(actor: Actor): Power[] {
   if (!wrote && dmsFrom !== 'nobody' && (dmsFrom === 'everyone' || account.verified !== 'none'))
     powers.push({
       id: 'message_on_x',
+      toPlayer: true,
       when: 'alone',
       what: 'write the player a private message on X. text: exactly what you send.',
       weight: 0.15,

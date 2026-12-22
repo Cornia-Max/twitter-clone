@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { Check, CircleDashed, Clock, Smartphone } from 'lucide-react';
+import { useMetrics } from '@/os/shell/metrics';
 import { Spinner } from '@/ui/spinner';
 import { Frame } from '../frame';
 import { completeSetup, jobs } from '../provision';
@@ -10,6 +11,7 @@ type State = 'waiting' | 'running' | 'done' | 'later';
 /** Sets the phone up for real, one job after another, and shows exactly that. */
 export function Ready({ onDone }: { onDone: () => void }): React.JSX.Element {
   const [list] = useState(jobs);
+  const { handheld } = useMetrics();
   const [states, setStates] = useState<Record<string, State>>({});
   const started = useRef(false);
 
@@ -42,7 +44,7 @@ export function Ready({ onDone }: { onDone: () => void }): React.JSX.Element {
       title={over ? 'Your phone is ready' : 'Getting your phone ready'}
       lead={
         over
-          ? 'It opens on X. Swipe up from the bottom edge, or press Home beside the phone, to reach everything else.'
+          ? `It opens on X. ${handheld ? 'Tap the line at the bottom, or swipe it up,' : 'Swipe up from the bottom edge, or press Home beside the phone,'} to reach everything else.`
           : 'This takes a few seconds.'
       }
       primary={{ label: 'Start', disabled: !over }}

@@ -191,6 +191,22 @@ describe('the queue', () => {
     }
     await Promise.all(crowd);
   });
+
+  it('lets the background draw one picture at a time, and think next to it', async () => {
+    const open = gated();
+    const drawings = [1, 2].map(() => ask('ambient', { effort: 'medium' }));
+    await settled();
+    expect(open).toHaveLength(1);
+    const thought = ask('ambient');
+    await settled();
+    expect(open).toHaveLength(2);
+    open[1]();
+    expect(await thought).toEqual({ ok: true });
+    open[0]();
+    await settled();
+    open[2]();
+    await Promise.all(drawings);
+  });
 });
 
 describe('the budget', () => {

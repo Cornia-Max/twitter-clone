@@ -1,9 +1,10 @@
+import { mirror } from '@/mirror';
 import { hash } from '@/kernel/rng';
 import { areaCodes } from '@/world/area-codes';
 import { actors, getActor, rememberActor } from '@/world/actors';
-import { actorOfDomain, deskFor } from '@/world/desks';
+import { actorOfDomain, deskAtNumber, deskFor } from '@/world/desks';
 import { activeEmployees } from '@/world/company';
-import { persona } from '@/world/personas';
+import { persona, personaId } from '@/world/personas';
 import { getPlayer } from '@/world/player';
 import { contactsState } from './contacts-state';
 import { companyLine, isNumber, kindOfNumber, numberKey, prettyNumber, storedNumber } from './numbers';
@@ -116,6 +117,10 @@ export function partyAt(number: string): Party {
       number
     };
   }
+  const desk = deskAtNumber(number);
+  const domain = desk?.addresses[0]?.split('@').pop();
+  if (desk && domain)
+    return { key: `desk:${domain}`, kind: 'business', desk, actorId: actorOfDomain(domain)?.id, number };
   const actor = actorAt(number);
   if (actor) return partyOfActor(actor);
   return {
@@ -149,7 +154,12 @@ export interface Shown {
 
 /** People the player really knows are in the phone's contacts by themselves (accounts, colleagues, friends). */
 export const knows = (actor: Actor): boolean =>
-  actor.relation.familiarity >= 12 || activeEmployees().some(({ actorId }) => actorId === actor.id);
+  (actor.relation.familiarity >= 12 && !isStranger(actor)) ||
+  activeEmployees().some(({ actorId }) => actorId === actor.id);
+
+/** Known by nothing but their number. Such people get into the contacts when the player saves them. */
+const isStranger = ({ id, handles }: Actor): boolean =>
+  !!handles.phone && id === personaId(`number:${numberKey(handles.phone)}`);
 
 /** `said` is the name the sender gave itself (a service's sender name). */
 export function shownAt(number: string, said?: string): Shown {
@@ -180,10 +190,18 @@ export function shownAt(number: string, said?: string): Shown {
       avatarUrl: entry.photo ?? actor?.avatarUrl,
       contactId: entry.id
     };
-  if (line) return { ...base, name: line.name, known: true, avatarUrl: actor?.avatarUrl };
+  if (line)
+    return {
+      ...base,
+      name: line.name,
+      known: true,
+      avatarUrl: actor?.avatarUrl || mirror.faviconUrl(line.domain, 128)
+    };
   if (actor && !removed.includes(actor.id) && (business || knows(actor)))
     return { ...base, name: actor.name, known: true, avatarUrl: actor.avatarUrl, contactId: actor.id };
-  if (said && said !== number && !isNumber(said)) return { ...base, name: said, known: true };
+  // Senders can be words: 'JPS'.
+  if (said && !isNumber(said)) return { ...base, name: said, known: true };
+  if (!isNumber(number)) return { ...base, name: number, known: true };
   return { ...base, name: prettyNumber(number), known: false };
 }
 

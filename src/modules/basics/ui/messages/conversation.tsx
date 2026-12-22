@@ -430,13 +430,17 @@ export function Conversation({
         {silent && (
           <p className='mx-4 mb-1 flex items-center gap-3 rounded-2xl bg-(--page) px-4 py-2.5 text-xs leading-4 text-(--sub) dark:bg-(--high)'>
             <Icon name='info' size={18} />
-            <span className='flex-1'>Messages arrive, but nobody can answer until Claude is connected.</span>
+            <span className='flex-1'>
+              {secrets.get().anthropicKey
+                ? 'Today\u2019s Claude budget is used up. Answers come tomorrow, or when you raise it.'
+                : 'Messages arrive, but nobody can answer until Claude is connected.'}
+            </span>
             <button
               type='button'
               className='font-medium text-(--primary)'
               onClick={() => openApp('settings', '/claude')}
             >
-              Connect
+              {secrets.get().anthropicKey ? 'Budget' : 'Connect'}
             </button>
           </p>
         )}

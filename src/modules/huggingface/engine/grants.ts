@@ -35,12 +35,20 @@ function powers(actor: Actor): Power[] {
   const out: Power[] = [
     {
       id: 'hf_discuss',
+      public: true,
+      announces: true,
       what: `open a public discussion on ${where}: a problem they ran into, a question, a complaint, credit that is missing. text: first line is the title, the rest the post`,
       allow: ({ text }) =>
         !text ? 'needs a text' : repo.discussionsOff ? 'discussions are switched off there' : true,
-      run: ({ text = '' }) => {
+      run: ({ text = '' }, moment) => {
         const [title, ...rest] = text.trim().split('\n');
-        const thread = openThread({ key: repo.key, title, text: rest.join('\n').trim(), author: person });
+        const thread = openThread({
+          key: repo.key,
+          title,
+          text: rest.join('\n').trim(),
+          author: person,
+          at: moment?.at
+        });
         return `${actor.name} opened "${thread.title}" on ${repo.id} on Hugging Face.`;
       }
     },

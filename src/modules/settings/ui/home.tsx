@@ -65,7 +65,7 @@ function useEntries(): Entry[][] {
           ? `${model ?? 'Connected'}, budget, activity, backup`
           : 'Not connected: the world is quiet',
         icon: <BrandLogo brand='claude' size={40} variant='tile' className='rounded-full!' />,
-        covers: ['/activity', '/data']
+        covers: ['/activity', '/data', '/memory']
       },
       {
         to: '/time',

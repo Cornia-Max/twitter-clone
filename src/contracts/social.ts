@@ -55,8 +55,8 @@ export interface XPost {
   /** Set on pure reposts: this entry is `authorId` reposting `repostOfId`. */
   repostOfId?: Id;
   poll?: XPoll;
-  /** Long-form Article attached to the post. */
-  article?: { title: string; coverUrl?: string; body: string };
+  /** Long-form Article attached to the post, in Markdown. `partial`: only its beginning is here. */
+  article?: { title: string; coverUrl?: string; body: string; partial?: boolean };
   /** Link card scraped from the first URL. */
   card?: { url: string; title: string; description?: string; imageUrl?: string; domain: string };
   metrics: {
@@ -73,6 +73,8 @@ export interface XPost {
   whoCanReply: 'everyone' | 'following' | 'verified' | 'mentioned';
   status: 'live' | 'deleted' | 'removed' | 'limited';
   statusReason?: string;
+  /** Where the complaint or order behind a removal can be read. */
+  noticeUrl?: string;
   communityNote?: {
     text: string;
     helpful: number;

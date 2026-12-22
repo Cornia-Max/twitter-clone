@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import { brain, brainAvailable, BrainError } from '@/brain';
-import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
+import { bus } from '@/kernel/bus';
+import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { chaos, hash, rng } from '@/kernel/rng';
 import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { followSpeed, holdTime, skipping } from '@/kernel/time';
 import { provide, tryService } from '@/kernel/services';
-import { os, osUi, toast } from '@/os/api';
+import { hasMobile, openApp, os, osUi, toast } from '@/os/api';
 import { converse, getActor } from '@/world/actors';
 import { inHomeTime, worldBrief } from '@/world/brief';
 import { hurried } from '@/world/pace';
@@ -66,6 +67,9 @@ declare module '@/kernel/scheduler' {
 }
 
 /* ----------------------------------------------------- the line --------------------------------------------------- */
+
+/** The phone is on and has a signal. */
+const inReach = (): boolean => hasMobile(os.get()) && !osUi.get().off;
 
 const current = (): Call | null => callNow.get().call;
 const isLive = (id: Id): boolean => current()?.id === id && current()?.phase !== 'ended';
@@ -395,6 +399,8 @@ export function placeCall(input: string): string | null {
     // An emergency call switches the radio on by itself.
     os.set((s) => void (s.quick.airplane = false));
   }
+  // Any network takes an emergency call.
+  if (!sos && !inReach()) return 'Mobile network not available.';
   const number = sos
     ? sos.number
     : prettyNumber(input) === input
@@ -1103,12 +1109,13 @@ function ring({ actorId, situation, opening }: { actorId: Id; situation: string;
   if (!actor?.simulatable) return;
   const number = numberOf(actor);
   if (isBlocked(number)) return;
-  const { quick } = os.get();
+  // Without a signal the phone hears nothing of it; the caller is sent to the voicemail by the network.
+  if (!inReach() && kindOfNumber(number) !== 'emergency')
+    return awaitVoicemail(actor, situation, opening, false);
   const starred = contactsState.get().favourites.includes(actorId);
   const reachable =
-    !quick.airplane &&
-    (!quick.dnd || starred || kindOfNumber(number) === 'emergency') &&
-    !osUi.get().off &&
+    inReach() &&
+    (!os.get().quick.dnd || starred || kindOfNumber(number) === 'emergency') &&
     getPlayer()?.setupComplete &&
     brainAvailable('live') &&
     // Nobody can pick up while hours pass in a second.
@@ -1232,13 +1239,32 @@ function unanswered(
 ): void {
   const { name } = shownAt(numberOf(actor));
   if (!declined)
-    notify({ appId: 'phone', title: 'Missed call', body: name, path: '/recents', group: 'calls', at });
-  schedule(
+    notify({
+      appId: 'phone',
+      title: 'Missed call',
+      body: name,
+      path: '/recents',
+      group: `calls:${actor.id}`,
+      at,
+      actions: [
+        { id: 'call', label: 'Call back' },
+        { id: 'text', label: 'Message' }
+      ]
+    });
+  awaitVoicemail(actor, situation, opening, declined);
+}
+
+const awaitVoicemail = (
+  actor: Actor,
+  situation: string,
+  opening: string | undefined,
+  declined: boolean
+): void =>
+  void schedule(
     'basics.call.voicemail',
     { actorId: actor.id, situation, opening, declined },
     { in: chaos.float(18, 50) * SECOND }
   );
-}
 
 async function leaveVoicemail(
   { actorId, situation, declined }: { actorId: Id; situation: string; declined: boolean },
@@ -1246,7 +1272,9 @@ async function leaveVoicemail(
   waited: Ms
 ): Promise<void | { retryIn: Ms }> {
   const actor = getActor(actorId);
-  if (!actor || waited > 2 * HOUR) return;
+  if (!actor || waited > DAY) return;
+  // The network keeps it until the phone is back.
+  if (!inReach()) return { retryIn: 2 * MINUTE };
   if (!brainAvailable('react')) return;
   try {
     const { messages } = await converse({
@@ -1275,8 +1303,12 @@ async function leaveVoicemail(
       title: `Voicemail from ${shownAt(number).name}`,
       body: text,
       path: '/voicemail',
-      group: 'voicemail',
-      at
+      group: `voicemail:${actorId}`,
+      at,
+      actions: [
+        { id: 'call', label: 'Call back' },
+        { id: 'text', label: 'Message' }
+      ]
     });
     record({
       text: `${actor.name} left ${playerName()} a voicemail: "${text}"`,
@@ -1381,6 +1413,21 @@ export function startCalls(): Unsubscribe[] {
   closeOpenCalls();
   return [
     onTask('basics.call.after', (payload, task) => afterCall(payload, waitedFor(task))),
+    bus.on('notification.action', ({ item, action }) => {
+      if (item.appId !== 'phone') return;
+      if (action === 'end') return hangUp();
+      const actor = getActor(item.group?.replace(/^(calls|voicemail):/, '') ?? '');
+      if (!actor) return;
+      if (action === 'text') return openApp('messages', `/new?to=${encodeURIComponent(numberOf(actor))}`);
+      const problem = callActor(actor.id);
+      if (problem) toast(problem);
+    }),
+    os.subscribe((now) => {
+      const call = current();
+      if (!call || call.phase === 'ended' || hasMobile(now) || isRescue(call)) return;
+      add(call.id, 'note', 'The connection was lost.');
+      end(call.id, call.phase === 'incoming' ? 'missed' : 'failed');
+    }),
     holdTime('call', () => {
       const call = current();
       if (!call || call.phase === 'ended') return null;

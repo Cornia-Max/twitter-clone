@@ -41,6 +41,8 @@ export interface ChangeOrder {
   /** Part of something that is reported anyway. */
   quiet?: boolean;
   lane?: Lane;
+  /** When it went online, for what happened during an absence. */
+  at?: Ms;
   /** The page itself, for sites that exist only here and cannot be loaded from the web. */
   html?: string;
 }
@@ -165,7 +167,7 @@ export async function changeSite(order: ChangeOrder): Promise<Finished | Failure
 
     const change = saveSiteChange({
       id: group,
-      at: sites.get().changes.find(({ id }) => id === order.redo)?.at,
+      at: sites.get().changes.find(({ id }) => id === order.redo)?.at ?? order.at,
       host,
       path,
       byId: order.byId === 'player' ? (ownerOf(host)?.id ?? order.byId) : order.byId,

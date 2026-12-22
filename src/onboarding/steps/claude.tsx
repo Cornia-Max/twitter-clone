@@ -66,6 +66,7 @@ export function ClaudeKey({ next, back }: StepProps): React.JSX.Element {
   const [leaving, setLeaving] = useState(false);
   const hasKey = secrets.use((s) => Boolean(s.anthropicKey));
   const model = settings.use((s) => ({ model: s.model })).model;
+  const unpaid = brainState.use((s) => s.problem?.kind === 'no_credit');
 
   if (hasKey && model && !replacing && !connect.busy)
     return (
@@ -73,7 +74,7 @@ export function ClaudeKey({ next, back }: StepProps): React.JSX.Element {
         key='connected'
         icon={<BrandLogo brand='claude' size={40} />}
         title='Claude is connected'
-        lead='The world now has people in it.'
+        lead={unpaid ? 'People answer as soon as there is credit.' : 'The world now has people in it.'}
         onBack={back}
         secondary={{ label: 'Use another key', onClick: () => setReplacing(true) }}
         primary={{ label: 'Next' }}

@@ -4,6 +4,7 @@ import { notifications } from '@/world/comms';
 import { BrandLogo } from '@/ui/brand-logo';
 import { useLongPress } from '@/ui/gestures';
 import { getApp, openApp, os } from '../../api';
+import { useMetrics } from '../metrics';
 import { stage } from '../stage';
 
 /** Ring that fills while the Play Store installs the app; computed from its timestamps. */
@@ -53,7 +54,6 @@ export interface IconPress {
 /** One launcher icon: tap opens, press and hold (or right-click) asks what to do with it. */
 export function AppIcon({
   id,
-  size = 58,
   label = true,
   onHold,
   onOpen,
@@ -63,7 +63,6 @@ export function AppIcon({
   className
 }: {
   id: string;
-  size?: number;
   label?: boolean;
   onHold?: (press: IconPress) => void;
   onOpen?: () => void;
@@ -75,6 +74,7 @@ export function AppIcon({
   home?: boolean;
   className?: string;
 }): React.JSX.Element | null {
+  const { icon: size } = useMetrics();
   const app = getApp(id);
   const installing = os.use((s) => s.installing[id]);
   const dot = notifications.use((s) => s.items.some((n) => n.appId === id && !n.read)) && !installing;

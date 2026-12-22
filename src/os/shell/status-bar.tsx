@@ -11,7 +11,7 @@ import { useNotificationGroups } from './notifications';
 import { usePan } from './pan';
 import { shadePanel } from './panels';
 import { StatusIcons } from './status-icons';
-import { clockTime, useMinute } from './time';
+import { clockDate, clockTime, useMinute } from './time';
 
 /** Light icons over dark content and the other way round, from the app in front. */
 function useLightIcons(): boolean {
@@ -36,7 +36,15 @@ function NotificationIcons(): React.JSX.Element {
   );
 }
 
-const Clock = (): React.JSX.Element => <span>{clockTime(useMinute())}</span>;
+function Clock({ date }: { date: boolean }): React.JSX.Element {
+  const now = useMinute();
+  return (
+    <span>
+      {clockTime(now)}
+      {date && ` ${clockDate(now)}`}
+    </span>
+  );
+}
 
 /** Shown while the clock runs faster than the real one. */
 function SpeedMark(): React.JSX.Element | null {
@@ -58,7 +66,7 @@ function SpeedMark(): React.JSX.Element | null {
 
 /** Pull (or press) it to open the notification shade. */
 export function StatusBar(): React.JSX.Element {
-  const { statusBar, handheld, view, setup } = useMetrics();
+  const { statusBar, handheld, view, setup, starting } = useMetrics();
   const light = useLightIcons();
   const { locked, shade } = osUi.use((s) => ({ locked: s.locked, shade: s.shade }));
   const pan = usePan({
@@ -71,7 +79,7 @@ export function StatusBar(): React.JSX.Element {
       {...pan}
       aria-label={shade ? 'Close notification shade' : 'Open notification shade'}
       aria-expanded={shade}
-      disabled={setup}
+      disabled={setup || starting}
       onClick={(event) => {
         if ((event.target as Element).closest('[data-speed]'))
           return whenUnlocked(() => openApp('settings', '/time'));
@@ -92,11 +100,11 @@ export function StatusBar(): React.JSX.Element {
         )}
       >
         <span className='flex items-center gap-2.5'>
-          {locked && !setup ? <span className='text-[12.5px]'>SIM</span> : <Clock />}
+          {locked && !setup && !shade ? <span className='text-[12.5px]'>SIM</span> : <Clock date={shade} />}
           <SpeedMark />
-          <NotificationIcons />
+          {!shade && <NotificationIcons />}
         </span>
-        <StatusIcons carrier={locked && !setup ? '' : 'SIM'} />
+        <StatusIcons carrier={locked && !setup && !shade ? '' : 'SIM'} />
       </span>
     </button>
   );
