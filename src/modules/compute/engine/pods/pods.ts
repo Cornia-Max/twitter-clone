@@ -27,7 +27,7 @@ import {
 } from '../machines';
 import { core } from '../state';
 import { simNow, sync, unplan } from '../sim';
-import { beginBoot, beginPull, endAt, freezeMinimum, inspectImage, pullTime } from './boot';
+import { beginBoot, beginPull, bootTime, endAt, freezeMinimum, inspectImage, pullTime } from './boot';
 import { dispose, halt } from './end';
 import { writeLog } from './logs';
 import { randomName } from './names';
@@ -182,7 +182,7 @@ export async function rent(offerId: Id, opts: RentOptions): Promise<Rented> {
     facility: offer.host?.id ?? offer.regionId,
     reliability: offer.reliability
   });
-  await vfs.mkdir(machine.volume, '/').catch(() => undefined);
+  void vfs.mkdir(machine.volume, '/').catch(() => undefined);
   beginPull(id, pullTime(image, gb, offer, id));
   planTrouble(id);
   rateChanged();
@@ -192,7 +192,8 @@ export async function rent(offerId: Id, opts: RentOptions): Promise<Rented> {
 
 /** Spheron hands out whole virtual machines: an operating system instead of an image, and a key to log in with. */
 async function rentVm(offerId: Id, opts: RentOptions): Promise<Rented> {
-  await refreshSpheron();
+  // The list is a few minutes old at most: nobody waits long for a newer one.
+  await Promise.race([refreshSpheron(), new Promise((resolve) => setTimeout(resolve, 2 * SECOND))]);
   sync();
   const offer = findOffer(offerId);
   if (!offer?.vm || offer.available < 1) return { ok: false, message: SOLD_OUT };
@@ -283,8 +284,8 @@ async function rentVm(offerId: Id, opts: RentOptions): Promise<Rented> {
   if (storage) core.set((s) => void (s.vmVolumes[storage.id].lastAttachedAt = at));
   if (opts.timers) applyTimers(id, opts.timers);
   if (vm.liveSpotPrice) followSpotPrice(id, offer.hourlyCents);
-  await vfs.mkdir(machine.volume, '/').catch(() => undefined);
-  beginBoot(id, rng(`boot:${id}`).float(1.6, 5.5) * MINUTE);
+  void vfs.mkdir(machine.volume, '/').catch(() => undefined);
+  beginBoot(id, bootTime('create', id));
   planTrouble(id);
   rateChanged();
   watchRegions();
@@ -336,7 +337,7 @@ export async function start(id: Id): Promise<Result> {
 
   if (machine.vm) {
     setStatus(id, 'starting', 'Starting', { unbilled: true });
-    beginBoot(id, rng(`${id}:${now}`).float(1, 3.2) * MINUTE);
+    beginBoot(id, bootTime('start', `${id}:${now}`));
     rateChanged();
     return { ok: true };
   }
@@ -426,7 +427,7 @@ export function restart(id: Id): Result {
   if (machine.vm) {
     if (!machine.vm.canRestart) return { ok: false, message: 'This provider has no restart operation.' };
     setStatus(id, 'starting', 'Restarting');
-    beginBoot(id, rng(`${id}:${simNow()}`).float(0.8, 2.4) * MINUTE);
+    beginBoot(id, bootTime('reboot', `${id}:${simNow()}`));
     return { ok: true };
   }
   writeLog(id, 'system', [`stop container ${id}`, 'remove container']);

@@ -74,7 +74,8 @@ export function advance(to: Ms = clock.now(), settle = false): void {
   if (current !== null) return;
   const start = core.get().settledUntil || to;
   if (!core.get().settledUntil) core.set((s) => void (s.settledUntil = to));
-  if (to < start) return;
+  // The clock was put back. Waiting until it is that late again would hold up everything.
+  if (to < start) return core.set((s) => void (s.settledUntil = to));
 
   const flow = (from: Ms, until: Ms): void => {
     if (until > from) for (const settleFlow of flows) settleFlow(from, until);

@@ -170,6 +170,8 @@ export interface Machine {
   load: { workId: Id; label: string; gpuUtil: number; vramGb: number }[];
   /** When it entered `status`. After an absence this lies in the past: stamp consequences with it, not with now. */
   statusSince?: Ms;
+  /** When a machine that is `provisioning` or `starting` will be up. */
+  readyAt?: Ms;
   tier?: CloudOffer['tier'] | 'owned';
   ports?: MachinePort[];
   /** The other half of storage: container disk is wiped on stop, `diskGb` (the volume) is kept. */

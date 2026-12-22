@@ -63,6 +63,7 @@ import {
 } from './pods/pods';
 import { setMaxPrice } from './pods/spot-price';
 import { setTimers } from './pods/timers';
+import { tendBoots } from './pods/boot';
 import { closeNotebook, forgetTerminated, openNotebook } from './pods/notebooks';
 import { createVolume, removeVolume } from './pods/volumes';
 import { acceptsKey, addSshKey, removeSshKey, setAuthorizedKeys, sshKeys } from './keys';
@@ -310,6 +311,7 @@ export function startCompute(): (() => void)[] {
   rateChanged();
   watchRegions();
   watchNodes();
+  tendBoots();
   return [
     listenForParcels(),
     ...watchSites(),
@@ -322,6 +324,7 @@ export function startCompute(): (() => void)[] {
 
 export const computeTicks: NonNullable<ModuleDef['ticks']> = [
   { everyMs: SECOND, run: (now) => advance(now) },
+  { everyMs: 10 * SECOND, run: tendBoots },
   { everyMs: 15 * MINUTE, run: () => void pollLive() },
   { everyMs: HOUR, run: forgetTerminated }
 ];

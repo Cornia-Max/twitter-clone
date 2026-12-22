@@ -45,7 +45,7 @@ function FirstSteps({ go }: { go: Go }): React.JSX.Element | null {
     {
       done: instances.length > 0,
       title: 'Deploy a GPU',
-      text: 'Pick a GPU below. Provisioning usually takes a few minutes and is not billed.',
+      text: 'Pick a GPU below. Provisioning usually takes less than a minute and is not billed.',
       action: null,
       to: ''
     }

@@ -11,7 +11,7 @@ import { VendorMark } from '../kit/icons';
 import { PageHead, Panel } from '../kit/panel';
 import { moment, rate, span } from '../labels';
 import { Details } from './details';
-import { Countdown, lookOf, rateNow, StatusBadge, TypeBadge } from './state';
+import { BootProgress, Countdown, lookOf, rateNow, StatusBadge, TypeBadge } from './state';
 import type { Machine } from '@/contracts/compute';
 import type { Id, Ms } from '@/contracts/common';
 import type { Bill } from '../../engine/instances';
@@ -100,15 +100,15 @@ function InstanceCard({
           </IconButton>
         </div>
       ) : (
-        <p className='mt-3 flex h-9 items-center border border-(--hair) bg-(--inner) px-3 text-xs text-(--muted)'>
-          {look === 'deploying'
-            ? `Waiting for the provider, ${span(now - machine.createdAt)}`
-            : look === 'stopped'
-              ? `IP ${machine.ssh.host}, kept while stopped`
-              : look === 'down'
-                ? (machine.statusReason ?? 'The host cannot be reached')
-                : 'Booting'}
-        </p>
+        <div className='mt-3 flex h-9 items-center border border-(--hair) bg-(--inner) px-3 text-xs text-(--muted)'>
+          {look === 'stopped' ? (
+            `IP ${machine.ssh.host}, kept while stopped`
+          ) : look === 'down' ? (
+            (machine.statusReason ?? 'The host cannot be reached')
+          ) : (
+            <BootProgress machine={machine} now={now} />
+          )}
+        </div>
       )}
       <Outline className='mt-3 h-9' onClick={onOpen}>
         Details <ArrowRight aria-hidden size={13} />

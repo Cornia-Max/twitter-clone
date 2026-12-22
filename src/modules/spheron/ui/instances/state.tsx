@@ -1,7 +1,8 @@
-import { HOUR, MINUTE } from '@/kernel/clock';
+import { HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { service } from '@/kernel/services';
 import { Spinner } from '@/ui/spinner';
 import { isResuming } from '../../engine/api/views';
+import { operatorOf } from '../../engine/catalog';
 import { Badge } from '../kit/controls';
 import { moment, span } from '../labels';
 import type { Machine } from '@/contracts/compute';
@@ -81,6 +82,47 @@ export function Countdown({ machine, now }: { machine: Machine; now: Ms }): Reac
     >
       {next.text} in {span(left)}
     </span>
+  );
+}
+
+/** How far a machine is on its way up: what happens right now, 0..1, and the time left. */
+export function progressOf(machine: Machine, now: Ms): { step: string; share: number; left: Ms } {
+  const from = machine.statusSince ?? machine.createdAt;
+  const until = machine.readyAt ?? from + MINUTE / 2;
+  const left = Math.max(0, until - now);
+  const share = Math.min(1, Math.max(0, (now - from) / Math.max(1, until - from)));
+  const { operator = '', os = 'the system' } = machine.vm ?? {};
+  const fresh = machine.status === 'provisioning';
+  const steps: [upTo: number, step: string][] = fresh
+    ? [
+        [0.22, `Reserving ${machine.gpuCount} GPU${machine.gpuCount > 1 ? 's' : ''}`],
+        [0.55, `Creating the machine${operator ? ` at ${operatorOf(machine)}` : ''}`],
+        [0.85, `Booting ${os}`],
+        [1, 'Adding your SSH key']
+      ]
+    : [
+        [0.7, `Booting ${os}`],
+        [1, 'Starting SSH']
+      ];
+  return { step: (steps.find(([upTo]) => share < upTo) ?? steps[steps.length - 1])[1], share, left };
+}
+export function BootProgress({ machine, now }: { machine: Machine; now: Ms }): React.JSX.Element {
+  const { step, share, left } = progressOf(machine, now);
+  return (
+    <div role='status' className='min-w-0 flex-1 text-xs'>
+      <p className='flex justify-between gap-3'>
+        <span className='truncate'>{step}</span>
+        <span className='shrink-0 font-mono text-(--muted) tabular-nums'>
+          {left > 0 ? `${Math.ceil(left / SECOND)}s` : 'any moment'}
+        </span>
+      </p>
+      <div className='mt-1.5 h-1 bg-(--raised)'>
+        <div
+          className='h-full bg-(--accent) transition-[width] duration-1000 ease-linear'
+          style={{ width: `${Math.max(3, share * 100)}%` }}
+        />
+      </div>
+    </div>
   );
 }
 

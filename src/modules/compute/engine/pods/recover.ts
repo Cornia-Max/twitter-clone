@@ -1,5 +1,3 @@
-import { MINUTE } from '@/kernel/clock';
-import { rng } from '@/kernel/rng';
 import { hazardRecovered } from '../hazards/engine';
 import { machineById, metaOf, recoverNode, setStatus } from '../machines';
 import { alert } from '../mail';
@@ -7,7 +5,7 @@ import { rateChanged } from '../market/billing';
 import { machinePath, providerOf } from '../market/providers';
 import { onPlan, simNow } from '../sim';
 import { isOwned } from '../state';
-import { beginBoot, beginPull, pullTime } from './boot';
+import { beginBoot, beginPull, bootTime, pullTime } from './boot';
 import { bootLines, startLines, writeLog } from './logs';
 import { planSpotEnd } from './trouble';
 import type { Machine } from '@/contracts/compute';
@@ -19,7 +17,7 @@ function startAgain(machine: Machine): void {
   if (machine.vm) {
     if (startedAt) setStatus(id, 'starting', 'Starting');
     else setStatus(id, 'provisioning', 'Deploying');
-    beginBoot(id, rng(`boot:${seed}`).float(1.6, 5.5) * MINUTE);
+    beginBoot(id, bootTime('create', seed));
     return;
   }
   setStatus(id, 'provisioning', 'Pulling image');

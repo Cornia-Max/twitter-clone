@@ -8,9 +8,10 @@ import { machineById } from '../machines';
 import { balanceNow, runsOutAt } from '../market/billing';
 import { offersNow } from '../market/offers';
 import { imageOfOs, readOffers } from '../market/spheron';
-import { stop } from './pods';
+import { beginBoot, tendBoots } from './boot';
+import { restart, stop } from './pods';
 import { strike, raiseHazard } from '../hazards/engine';
-import { advance } from '../sim';
+import { advance, unplan } from '../sim';
 import { calm, freshWorld } from '../testing';
 import type { CloudOffer, Machine } from '@/contracts/compute';
 
@@ -114,6 +115,37 @@ describe('Spheron instances', () => {
     expect(acceptsKey(id, OTHER)).toBe(false);
   });
 
+  it('is up within half a minute, and says when', async () => {
+    const { id } = await deploy(50_00, dedicated);
+    const { readyAt = 0, status } = machineById(id) as Machine;
+    expect(status).toBe('provisioning');
+    expect(readyAt - clock.now()).toBeGreaterThan(5_000);
+    wait(30_000);
+    expect(machineById(id)).toMatchObject({ status: 'running', statusSince: readyAt });
+  });
+
+  it('comes up although its plan got lost, was made for later, or the clock was put back', async () => {
+    const { id } = await deploy(50_00, dedicated);
+    unplan(`pod:${id}`);
+    wait(HOUR);
+    expect(machineById(id)?.status).toBe('provisioning');
+    tendBoots();
+    wait(30_000);
+    expect(machineById(id)?.status).toBe('running');
+
+    restart(id);
+    beginBoot(id, 5 * MINUTE);
+    tendBoots();
+    wait(30_000);
+    expect(machineById(id)?.status).toBe('running');
+
+    restart(id);
+    wait(-3 * HOUR);
+    tendBoots();
+    wait(30_000);
+    expect(machineById(id)?.status).toBe('running');
+  });
+
   it('holds an early terminate until the minimum runtime is met; stopping does not count', async () => {
     const { id } = await deploy(50_00, dedicated);
     wait(6 * MINUTE);
@@ -177,7 +209,7 @@ describe('Spheron instances', () => {
 
   it('goes on deploying after an outage, and is billed from the moment it runs', async () => {
     const { id } = await deploy(50_00, dedicated);
-    wait(30_000);
+    wait(4_000);
     outage(id);
     wait(30 * MINUTE);
     expect(machineById(id)?.status).toBe('offline');

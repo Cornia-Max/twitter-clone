@@ -30,7 +30,17 @@ import { Box } from '../kit/panel';
 import { useTheme } from '../kit/theme';
 import { cash, moment, rate, span } from '../labels';
 import { ActionDialog } from './dialogs';
-import { Countdown, keyFile, keyName, lookOf, rateNow, StatusBadge, TypeBadge, upcoming } from './state';
+import {
+  BootProgress,
+  Countdown,
+  keyFile,
+  keyName,
+  lookOf,
+  rateNow,
+  StatusBadge,
+  TypeBadge,
+  upcoming
+} from './state';
 import type { ReactNode } from 'react';
 import type { Machine, VmVolume } from '@/contracts/compute';
 import type { Ms } from '@/contracts/common';
@@ -83,11 +93,12 @@ function Connection({ machine, now }: { machine: Machine; now: Ms }): React.JSX.
   return (
     <Group icon={<Wifi size={15} />} title='Connection Information'>
       {look === 'deploying' ? (
-        <Note>
-          The provider is creating your machine. This usually takes a few minutes, so far{' '}
-          <span className='font-mono text-(--ink)'>{span(now - machine.createdAt)}</span>. The IP address and
-          the SSH command appear here once it runs. Nothing is billed yet.
-        </Note>
+        <>
+          <BootProgress machine={machine} now={now} />
+          <Note className='mt-3'>
+            The IP address and the SSH command appear here as soon as it runs. Nothing is billed until then.
+          </Note>
+        </>
       ) : (
         <>
           <dl>

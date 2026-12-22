@@ -1,11 +1,12 @@
 import { MINUTE, SECOND } from '@/kernel/clock';
 import { clamp, hash, rng } from '@/kernel/rng';
 import { mirror } from '@/mirror';
-import { inEpoch, machineById, metaOf, patchMachine, setStatus } from '../machines';
+import { hurried } from '@/world/pace';
+import { inEpoch, liveMachines, machineById, metaOf, patchMachine, setStatus } from '../machines';
 import { rateChanged } from '../market/billing';
 import { isCached, knownImageGb } from '../market/templates';
-import { onPlan, plan, simNow, unplan } from '../sim';
-import { core } from '../state';
+import { onPlan, plan, planned, simNow, unplan } from '../sim';
+import { core, isOwned } from '../state';
 import { dispose, epochOf } from './end';
 import { bootLines, missingLines, pulledLines, pullLines, startLines, writeLog } from './logs';
 import { planSpotEnd } from './trouble';
@@ -46,7 +47,22 @@ export async function inspectImage(image: string): Promise<{ gb: number; missing
   }
 }
 
-/** Download and unpacking, which take about the same time, on the host's line. */
+/** Whoever does not want to wait for others does not wait for machines either. */
+const wait = (ms: Ms): Ms => (hurried() ? Math.max(1.5 * SECOND, ms / 4) : ms);
+
+const BOOT_SECONDS: Record<'create' | 'start' | 'reboot', [least: number, most: number]> = {
+  create: [11, 24],
+  start: [6, 13],
+  reboot: [5, 11]
+};
+/** How long a virtual machine takes until it answers. The player sits in front of it, so it is seconds, not minutes. */
+export const bootTime = (kind: keyof typeof BOOT_SECONDS, seed: string): Ms =>
+  wait(rng(`boot:${seed}`).float(...BOOT_SECONDS[kind]) * SECOND);
+
+/**
+ * Download and unpacking, which take about the same time, on the host's line. Large images take longer than small ones, but
+ * nobody has to watch them for minutes.
+ */
 export function pullTime(
   image: string,
   gb: number,
@@ -55,13 +71,14 @@ export function pullTime(
 ): Ms {
   const r = rng(`pull:${seed}`);
   if (offer.provider === 'runpod' && isCached(image) && r.chance(offer.tier === 'community' ? 0.6 : 0.88))
-    return r.float(4, 13) * SECOND;
+    return wait(r.float(4, 13) * SECOND);
   const mbs = offer.host
     ? clamp((offer.host.inetDownMbps / 8) * 0.6, 8, 160)
     : offer.tier === 'community'
       ? r.float(28, 70)
       : r.float(70, 150);
-  return ((gb * 1000) / mbs) * SECOND + r.float(3, 9) * SECOND;
+  const really = ((gb * 1000) / mbs) * SECOND + r.float(3, 9) * SECOND;
+  return wait(Math.min(really, 14 * SECOND + really / 9));
 }
 
 export function beginPull(id: Id, pullMs: Ms): void {
@@ -72,6 +89,7 @@ export function beginPull(id: Id, pullMs: Ms): void {
   writeLog(id, 'system', pullLines(machine.image, cached));
   if (meta.imageMissing) plan('pod.pullRetry', { id, epoch: meta.epoch }, simNow() + 6 * SECOND, `pod:${id}`);
   else plan('pod.starting', { id, epoch: meta.epoch }, simNow() + pullMs, `pod:${id}`);
+  patchMachine(id, (m) => void (m.readyAt = simNow() + pullMs));
 }
 /** Like the real thing: it keeps trying, with growing pauses, and the pod keeps costing money. */
 onPlan('pod.pullRetry', ({ id, epoch }, at) => {
@@ -88,7 +106,9 @@ onPlan('pod.starting', ({ id, epoch }, at) => {
   if (at - (machine.statusSince ?? at) > 15 * SECOND) writeLog(id, 'system', pulledLines(machine.image));
   writeLog(id, 'system', startLines(machine.image));
   setStatus(id, 'starting', 'Starting container');
-  plan('pod.running', { id, epoch: epochOf(id) }, at + rng(`${id}:${at}`).float(3, 11) * SECOND, `pod:${id}`);
+  const readyAt = at + wait(rng(`${id}:${at}`).float(3, 8) * SECOND);
+  patchMachine(id, (m) => void (m.readyAt = readyAt));
+  plan('pod.running', { id, epoch: epochOf(id) }, readyAt, `pod:${id}`);
 });
 onPlan('pod.running', ({ id, epoch }) => {
   if (!inEpoch(id, epoch)) return;
@@ -102,9 +122,29 @@ export const onVmRunning = (hook: (id: Id, at: Ms) => void): void => void runnin
 
 /* -------------------------------------------------- virtual machines ---------------------------------------------- */
 
-/** Creating a virtual machine takes minutes, starting or rebooting one a little less. Nothing is billed before it runs. */
+/** Nothing is billed before it runs. */
 export function beginBoot(id: Id, ms: Ms): void {
-  plan('vm.running', { id, epoch: epochOf(id) }, simNow() + ms, `pod:${id}`);
+  const readyAt = simNow() + ms;
+  patchMachine(id, (m) => void (m.readyAt = readyAt));
+  plan('vm.running', { id, epoch: epochOf(id) }, readyAt, `pod:${id}`);
+}
+
+/** Longer than any machine takes to come up. */
+const TOO_LONG: Ms = 3 * MINUTE;
+/**
+ * No machine may hang on its way up. Its plan can be missing (the page was closed at the very moment it was rented) or far
+ * away (made when this still took minutes, or before the clock was put back): then it comes up from here.
+ */
+export function tendBoots(): void {
+  const now = simNow();
+  for (const machine of liveMachines()) {
+    const { id, kind, status, vm } = machine;
+    if (isOwned(machine) || kind !== 'pod' || (status !== 'provisioning' && status !== 'starting')) continue;
+    const due = planned(`pod:${id}`);
+    if (due !== undefined && (due - now < TOO_LONG || metaOf(id)?.imageMissing)) continue;
+    if (vm) beginBoot(id, bootTime('start', `${id}:${now}`));
+    else beginPull(id, wait(6 * SECOND));
+  }
 }
 onPlan('vm.running', ({ id, epoch }, at) => {
   if (!inEpoch(id, epoch)) return;
