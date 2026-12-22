@@ -1,0 +1,67 @@
+import { Bluetooth, Laptop, Phone, Plane, Signal, Smartphone, Wifi, WifiOff } from 'lucide-react';
+import { isOnline, os } from '@/os/api';
+import { usePlayer } from '@/world/player';
+import { Empty, Group, Line, MainSwitch, Page, Row, SwitchRow } from '../kit';
+
+const setQuick = (patch: Record<string, boolean>): void => os.set((s) => void Object.assign(s.quick, patch));
+
+export function NetworkPage(): React.JSX.Element {
+  const quick = os.use((s) => s.quick);
+  const me = usePlayer();
+  const online = isOnline({ ...os.get(), quick });
+  return (
+    <Page title='Network & internet'>
+      <Group
+        note={
+          online
+            ? undefined
+            : 'This phone is offline: pages, calls and messages do not load. Your companies, servers and bills keep running without you.'
+        }
+      >
+        <SwitchRow
+          icon={<Line>{quick.wifi ? <Wifi /> : <WifiOff />}</Line>}
+          title='Wi-Fi'
+          detail={quick.wifi ? 'Connected to Home' : quick.airplane ? 'Off' : 'Off, using mobile data'}
+          on={quick.wifi}
+          onChange={(wifi) => setQuick({ wifi })}
+        />
+        <SwitchRow
+          icon={<Line>{<Plane />}</Line>}
+          title='Airplane mode'
+          detail={quick.airplane ? 'On' : 'Turns off mobile data, Wi-Fi and Bluetooth'}
+          on={quick.airplane}
+          onChange={(airplane) => setQuick({ airplane, wifi: !airplane, bluetooth: !airplane })}
+        />
+      </Group>
+      <Group title='SIM'>
+        <Row
+          icon={<Line>{<Signal />}</Line>}
+          title={me?.carrier ?? 'No SIM'}
+          detail={quick.airplane ? 'Off in airplane mode' : 'eSIM, active for calls, texts and data'}
+        />
+        {me && <Row icon={<Line>{<Phone />}</Line>} title='Phone number' detail={me.phone} />}
+      </Group>
+    </Page>
+  );
+}
+
+export function ConnectedPage(): React.JSX.Element {
+  const { on, name } = os.use((s) => ({ on: s.quick.bluetooth, name: s.mode }));
+  const me = usePlayer();
+  return (
+    <Page title='Connected devices'>
+      <MainSwitch label='Use Bluetooth' on={on} onChange={(bluetooth) => setQuick({ bluetooth })} />
+      {on ? (
+        <Group note='Sound plays through whatever your real device is connected to. Nothing pairs with the simulated phone.'>
+          <Row
+            icon={<Line>{name === 'phone' ? <Smartphone /> : <Laptop />}</Line>}
+            title='Device name'
+            detail={`${me?.firstName ?? 'My'}${me ? '’s' : ''} phone`}
+          />
+        </Group>
+      ) : (
+        <Empty icon={<Bluetooth />} title='Bluetooth is off' />
+      )}
+    </Page>
+  );
+}
