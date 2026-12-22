@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, HOUR, MINUTE } from '@/kernel/clock';
 import { notifications } from '@/world/comms';
 import { cloud, compute } from '..';
-import { acceptsKey, keyProblem } from '../keys';
+import { acceptsKey, keyProblem, wholeKey } from '../keys';
 import { machineById } from '../machines';
 import { balanceNow, runsOutAt } from '../market/billing';
 import { offersNow } from '../market/offers';
@@ -76,6 +76,8 @@ describe('public keys', () => {
     expect(keyProblem(KEY)).toBeNull();
     expect(keyProblem(KEY.slice(0, 40))).toMatch(/incomplete/);
     expect(keyProblem('-----BEGIN OPENSSH PRIVATE KEY-----')).toMatch(/private key/);
+    expect(keyProblem('SHA256:UzQg2z9YWyZIvAknQ7jaPZadRmkh4ZzNQZXiJZmh3cg')).toMatch(/fingerprint/);
+    expect(wholeKey(`${KEY.slice(0, 30)}\n${KEY.slice(30, 60)}\r\n${KEY.slice(60)}`)).toBe(KEY);
     expect(keyProblem('hello')).toMatch(/Invalid/);
   });
 });

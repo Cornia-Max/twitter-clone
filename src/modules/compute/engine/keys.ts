@@ -17,11 +17,20 @@ const TYPES = [
 /** The part of a key line that identifies it: type and body, without the comment. */
 export const keyBody = (line: string): string => line.trim().split(/\s+/).slice(0, 2).join(' ');
 
+/** A key copied from a narrow terminal comes in pieces: they belong on one line. */
+export function wholeKey(text: string): string {
+  const pieces = text.trim().split(/\s*[\r\n]+\s*/);
+  if (pieces.length < 2 || !TYPES.includes(pieces[0].split(/\s+/)[0])) return text.trim();
+  return [pieces.join(''), pieces.join(' ')].find((line) => !keyProblem(line)) ?? text.trim();
+}
+
 /** Null when the text is a usable public key, otherwise what is wrong with it. */
 export function keyProblem(text: string): string | null {
   const line = text.trim();
   if (/PRIVATE KEY/.test(line))
     return 'This is a private key. Paste the contents of the .pub file and never share the private key.';
+  if (/\b(SHA256|MD5):/.test(line))
+    return 'This is the fingerprint of your key, not the key. Run cat ~/.ssh/id_ed25519.pub and paste the whole line it prints. It starts with ssh-ed25519.';
   if (/[\r\n]/.test(line)) return 'A public key is a single line.';
   const [type, body] = line.split(/\s+/);
   if (!TYPES.includes(type))
@@ -53,9 +62,9 @@ export function addSshKey(
   input: { name: string; publicKey: string },
   provider: CloudProvider = 'runpod'
 ): { ok: true; key: SshKey } | { ok: false; message: string } {
-  const problem = keyProblem(input.publicKey);
+  const publicKey = wholeKey(input.publicKey);
+  const problem = keyProblem(publicKey);
   if (problem) return { ok: false, message: problem };
-  const publicKey = input.publicKey.trim();
   if (sshKeys(provider).some((key) => keyBody(key.publicKey) === keyBody(publicKey)))
     return { ok: false, message: 'This key is already saved.' };
   const key: SshKey = {
