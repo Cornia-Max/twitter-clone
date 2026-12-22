@@ -1,6 +1,7 @@
 import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
 import { startDeeds } from '@/world/deeds';
+import { startPace } from '@/world/pace';
 import { stir } from './attention';
 import { beatTick, missed, startBeats, worldPace } from './beat';
 import { condense } from './chapters';
@@ -16,6 +17,7 @@ import type { Unsubscribe } from '@/contracts/common';
 export function startAgency(): Unsubscribe[] {
   provide('agency', { stir, meet, dossier, pace: worldPace });
   return [
+    startPace(),
     ...startDeeds(),
     ...startGrants(),
     ...startChronicle(),

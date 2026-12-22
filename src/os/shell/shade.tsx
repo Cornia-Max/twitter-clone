@@ -7,6 +7,7 @@ import {
   Bluetooth,
   BluetoothOff,
   ChevronDown,
+  FastForward,
   Maximize,
   Moon,
   Plane,
@@ -21,6 +22,7 @@ import {
   WifiOff,
   AppWindow
 } from 'lucide-react';
+import { setHurried, useHurried, useMessagesOnTheWay } from '@/world/pace';
 import { getApp, hasMobile, openApp, os, osUi, setMode, wifiState } from '../api';
 import { useMetrics } from './metrics';
 import { NotificationCard } from './notification-card';
@@ -82,6 +84,8 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
     front: s.front
   }));
   const { handheld } = useMetrics();
+  const hurried = useHurried();
+  const onTheWay = useMessagesOnTheWay();
   const [fullscreen, setFullscreen] = useState(() => Boolean(document.fullscreenElement));
 
   const toggleAirplane = (): void =>
@@ -110,6 +114,14 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
       on: quick.wifi,
       icon: quick.wifi ? <Wifi size={22} /> : <WifiOff size={22} />,
       onClick: () => flip('wifi')
+    },
+    {
+      key: 'hurry',
+      label: 'Speed up',
+      detail: onTheWay ? `${onTheWay} on the way` : hurried ? 'Quick answers' : 'Answers',
+      on: hurried,
+      icon: <FastForward size={22} />,
+      onClick: () => setHurried(!hurried)
     },
     {
       key: 'bluetooth',

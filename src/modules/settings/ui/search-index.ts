@@ -15,6 +15,7 @@ const ITEMS: Item[] = [
   item('/claude', 'Daily budget', 'Claude & world', 'limit spend cost money usage'),
   item('/claude', 'Spending', 'Claude & world', 'usage cost today month chart bill'),
   item('/claude', 'Activity level', 'Claude & world', 'calm normal busy lively speed'),
+  item('/claude', 'Speed up answers', 'Claude & world', 'fast quick wait reply slow time'),
   item('/claude', 'X API token', 'Claude & world', 'twitter bearer search'),
   item('/activity', 'World activity', 'Claude & world', 'calls queue problems log'),
   item('/data', 'Export world', 'Claude & world, Backup', 'save zip download copy'),

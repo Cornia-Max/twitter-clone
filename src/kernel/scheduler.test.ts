@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, MINUTE } from './clock';
-import { cancelTask, onTask, pendingTasks, runDueTasks, schedule, waitedFor } from './scheduler';
+import { cancelTask, hurry, onTask, pendingTasks, runDueTasks, schedule, waitedFor } from './scheduler';
 import { slices } from './slice';
 import type * as SchedulerModule from './scheduler';
 
@@ -118,5 +118,25 @@ describe('tasks', () => {
     runDueTasks(clock.now());
     expect(handler).not.toHaveBeenCalled();
     expect(saved()).toHaveLength(0);
+  });
+
+  it('come sooner in the same order when they are hurried, and those that are near stay where they are', () => {
+    const now = clock.now();
+    for (const [mailId, minutes] of [
+      ['week', 7 * 24 * 60],
+      ['soon', 1],
+      ['day', 24 * 60]
+    ] as const)
+      schedule('test.answer', { mailId }, { in: minutes * MINUTE });
+    hurry(['test.answer'], 2 * MINUTE);
+    const planned = pendingTasks('test.answer').toSorted((a, b) => a.at - b.at);
+    expect(planned.map(({ payload }) => payload.mailId)).toEqual(['day', 'soon', 'week']);
+    expect(planned.at(-1)!.at).toBeLessThan(now + 2 * MINUTE + 1000);
+
+    const before = pendingTasks('test.answer');
+    hurry(['test.answer'], 2 * MINUTE);
+    expect(pendingTasks('test.answer')).toEqual(before);
+    hurry([], MINUTE);
+    expect(pendingTasks('test.answer')).toEqual(before);
   });
 });

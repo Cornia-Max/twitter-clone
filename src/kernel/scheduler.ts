@@ -80,6 +80,24 @@ export function pendingTasks<K extends keyof TaskMap>(type: K): Task<TaskMap[K]>
   ) as Task<TaskMap[K]>[];
 }
 
+/** Tasks of these kinds that are due later than `within` from now come within that time, in the same order. */
+export function hurry(types: (keyof TaskMap)[], within: Ms): void {
+  const now = clock.now();
+  const late = Object.values(slice.get().tasks)
+    .filter(({ id, type, at }) => at > now + within && isOneOf(types, type) && !running.has(id))
+    .sort((a, b) => a.at - b.at);
+  if (!late.length) return;
+  slice.set((draft) => {
+    late.forEach(({ id }, i) => void (draft.tasks[id].at = now + (within * (i + 1)) / (late.length + 1)));
+  });
+}
+
+const isOneOf = (types: (keyof TaskMap)[], type: string): boolean => (types as string[]).includes(type);
+
+/** How many tasks of these kinds are waiting. */
+export const useWaiting = (types: (keyof TaskMap)[]): number =>
+  slice.use(({ tasks }) => Object.values(tasks).filter(({ type }) => isOneOf(types, type)).length);
+
 async function run(task: Task): Promise<void> {
   let again: Ms | null = null;
   let starts = 0;

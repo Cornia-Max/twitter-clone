@@ -29,6 +29,8 @@ export const settings = createSlice('settings', () => ({
   dailyBudgetUsd: 2,
   /** How lively the world is when the player is not doing anything. */
   activity: 'normal' as Activity,
+  /** People and companies answer at once instead of when they really would, see `pace.ts`. */
+  hurry: false,
   /** Let Claude use Anthropic's web search tool ($10 per 1,000 searches) when free sources have no answer. */
   allowWebSearch: true,
   units: 'auto' as 'auto' | 'metric' | 'imperial'
