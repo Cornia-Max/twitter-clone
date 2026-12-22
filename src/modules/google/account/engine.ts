@@ -8,12 +8,14 @@ import {
   createAccount,
   switchAccount
 } from '@/world/accounts';
+import { mail } from '@/world/comms';
 import { getPlayer } from '@/world/player';
 import { receive } from '../engine/receive';
 import { currentGoogle, google, GOOGLE, googleAccounts, recordEvent } from '../engine/state';
 import { digitsOf } from './names';
 import type { SimAccount } from '@/contracts/identity';
 import type { Id, Unsubscribe } from '@/contracts/common';
+import type { WorldEvents } from '@/kernel/bus';
 
 export interface GoogleProfile {
   firstName?: string;
@@ -141,7 +143,17 @@ export function removeFromPhone(id: Id): void {
   setProfile(id, { removed: true });
 }
 
+/** Whose mail a link or notification points to: Gmail then changes to that account, as the real one does. */
+function changeToOwner({ appId, path, asked }: WorldEvents['os.appOpened']): void {
+  const id = asked && appId === 'gmail' && /^\/thread\/([^/?]+)/.exec(path)?.[1];
+  const item = id && mail.get().items.find((m) => m.threadId === id && m.accountId);
+  const owner = item && googleAccounts().find((account) => account.id === item.accountId);
+  if (!owner || owner.id === currentGoogle()?.id || !isSignedIn(owner) || profileOf(owner).removed) return;
+  switchAccount(owner.id);
+}
+
 export const startAccounts = (): Unsubscribe[] => [
+  bus.on('os.appOpened', changeToOwner),
   bus.on('account.signedOut', ({ id, service }) => {
     if (service === GOOGLE) google.set((s) => void (s.signedOut.includes(id) || s.signedOut.push(id)));
   }),

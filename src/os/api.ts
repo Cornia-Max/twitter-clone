@@ -14,7 +14,8 @@ declare module '@/kernel/bus' {
   interface WorldEvents {
     /** Chrome listens and opens a tab. */
     'os.openUrl': { url: string; newTab: boolean };
-    'os.appOpened': { appId: string; path: string };
+    /** `asked`: a link or a notification led to this screen, as opposed to the app being opened where it was. */
+    'os.appOpened': { appId: string; path: string; asked: boolean };
     'os.appInstalled': { appId: string };
     'os.appUninstalled': { appId: string };
   }
@@ -34,6 +35,8 @@ export interface OsTask {
   appId: string;
   stack: string[];
   openedAt: Ms;
+  /** The app whose link opened this one, and how many screens it had then. Back from there returns to that app. */
+  from?: { appId: string; depth: number };
 }
 
 /**
@@ -127,15 +130,27 @@ export function findSite(host: string): { moduleId: string; site: SiteManifest }
 
 /* --------------------------------------------------- navigation --------------------------------------------------- */
 
-/** Opens an app like tapping its icon, or at a route like tapping a notification. */
-export function openApp(appId: string, path?: string): void {
+/**
+ * Opens an app like tapping its icon, or at a route like following a link in the app in front, which Back then leads to.
+ * What a notification points to lies above the app's first screen instead, as on Android.
+ */
+export function openApp(
+  appId: string,
+  path?: string,
+  by: 'link' | 'notification' = path ? 'link' : 'notification'
+): void {
   const app = getApp(appId);
   if (!app) return toast('App not found');
   if (!isInstalled(appId) && appId !== 'play') return openApp('play', `/details/${appId}`);
+  const home = app.home ?? '/';
   os.set((s) => {
     const existing = s.tasks.find((t) => t.appId === appId);
-    const task = existing ?? { appId, stack: [path ?? app.home ?? '/'], openedAt: clock.now() };
+    const fresh = path && path !== home && by === 'notification' ? [home, path] : [path ?? home];
+    const task: OsTask = existing ?? { appId, stack: fresh, openedAt: clock.now() };
     if (existing && path && existing.stack.at(-1) !== path) existing.stack.push(path);
+    if (by === 'link' && s.front && s.front !== appId)
+      task.from = { appId: s.front, depth: task.stack.length };
+    else delete task.from;
     task.openedAt = clock.now();
     s.tasks = [task, ...s.tasks.filter((t) => t !== existing)].slice(0, 12);
     s.front = appId;
@@ -143,7 +158,7 @@ export function openApp(appId: string, path?: string): void {
   osUi.set((s) => {
     s.shade = s.drawer = s.recents = false;
   });
-  bus.emit('os.appOpened', { appId, path: os.get().tasks[0].stack.at(-1) ?? '/' });
+  bus.emit('os.appOpened', { appId, path: os.get().tasks[0].stack.at(-1) ?? '/', asked: !!path });
 }
 
 export function navigateApp(appId: string, to: string, options: { replace?: boolean } = {}): void {
@@ -155,11 +170,21 @@ export function navigateApp(appId: string, to: string, options: { replace?: bool
   });
 }
 
-/** Back gesture inside an app; from its first screen it returns to the launcher. */
+/** Back gesture inside an app; from its first screen it returns to the app with the link, or to the launcher. */
 export function backApp(appId: string): void {
-  const task = os.get().tasks.find((t) => t.appId === appId);
-  if (!task || task.stack.length <= 1) return goHome();
-  os.set((s) => void s.tasks.find((t) => t.appId === appId)?.stack.pop());
+  const { tasks } = os.get();
+  const task = tasks.find((t) => t.appId === appId);
+  const from = task?.from;
+  const before = from && task.stack.length <= from.depth && tasks.some((t) => t.appId === from.appId);
+  if (!task || (task.stack.length <= 1 && !before)) return goHome();
+  os.set((s) => {
+    const left = s.tasks.find((t) => t.appId === appId)!;
+    if (left.stack.length > 1) left.stack.pop();
+    if (!before) return;
+    delete left.from;
+    s.tasks.sort((a, b) => Number(b.appId === from.appId) - Number(a.appId === from.appId));
+    s.front = from.appId;
+  });
 }
 
 export function goHome(): void {
@@ -254,7 +279,7 @@ export function openUrl(url: string, options: { newTab?: boolean; preferApp?: bo
     if (appId && isInstalled(appId)) return openApp(appId, pathname + search);
   }
   bus.emit('os.openUrl', { url: full, newTab: options.newTab ?? true });
-  openApp('chrome');
+  openApp('chrome', undefined, 'link');
 }
 
 /* ------------------------------------------------- toasts & dialogs ----------------------------------------------- */

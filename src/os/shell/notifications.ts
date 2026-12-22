@@ -46,7 +46,7 @@ export function useNotificationGroups(): NotificationGroup[] {
 export function openNotification(item: OsNotification): void {
   whenUnlocked(() => {
     dismissNotifications((n) => n.id === item.id);
-    if (item.path) openApp(item.appId, item.path);
+    if (item.path) openApp(item.appId, item.path, 'notification');
     else if (item.url) openUrl(item.url, { preferApp: true });
     else openApp(item.appId);
   });
