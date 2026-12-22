@@ -26,21 +26,33 @@ export interface ThreadView {
   groups: Id[][];
   /** Behind "Show probable spam": limited or downvoted. */
   hidden: Id[];
+  /** Came while the page is being read in an order of the player's choice, and would push the rest down. */
+  waiting: number;
 }
+export type ReplyOrder = 'relevant' | 'recent' | 'likes';
 
-/** The conversation around a post in the order X shows it. */
-export function threadOf(post: StoredPost, now = clock.now()): ThreadView {
+/**
+ * The conversation around a post in the order X shows it. `shown` is what somebody is reading at this moment: likes grow
+ * all the time, but nothing that is on the page changes its place or gives it to somebody else. What is new comes below,
+ * except for what the player just wrote.
+ */
+export function threadOf(
+  post: StoredPost,
+  now = clock.now(),
+  { order: by = 'relevant', shown }: { order?: ReplyOrder; shown?: ThreadView } = {}
+): ThreadView {
   const own = relationsOf(myId());
   const { disliked } = actionsOf(myId());
   const { byId } = accounts.get();
   const visible = (p: StoredPost): boolean => !own.blocked[p.authorId] && !own.muted[p.authorId];
+  const likes = (p: StoredPost): number => metricsAt(p.metrics, p.waves, now).likes;
   const order = (list: StoredPost[]): Id[] =>
     rankReplies(
       list.map((p) => ({
         id: p.id,
         authorId: p.authorId,
         createdAt: p.createdAt,
-        likes: metricsAt(p.metrics, p.waves, now).likes,
+        likes: likes(p),
         byThreadAuthor: p.authorId === post.authorId,
         byPlayer: !!byId[p.authorId]?.isPlayer,
         followed: !!own.following[p.authorId],
@@ -52,19 +64,55 @@ export function threadOf(post: StoredPost, now = clock.now()): ThreadView {
     );
   const replies = repliesTo(post.id, now).filter(visible);
   const buried = replies.filter((p) => p.status === 'limited' || disliked[p.id]);
+  const below = new Map(shown?.groups.flatMap((ids) => ids.slice(1).map((id, i) => [ids[i], id] as const)));
   const chain = (id: Id): Id[] => {
     const out = [id];
     while (out.length < 4) {
-      const answers = repliesTo(out[out.length - 1], now).filter((p) => visible(p) && p.status === 'live');
+      const last = out[out.length - 1];
+      const answers = repliesTo(last, now).filter((p) => visible(p) && p.status === 'live');
       if (!answers.length) break;
-      out.push(order(answers)[0]);
+      const kept = answers.find((p) => p.id === below.get(last));
+      out.push(kept?.id ?? order(answers)[0]);
     }
     return out;
   };
+  const open = replies.filter((p) => !buried.includes(p));
+  const ranked =
+    by === 'relevant'
+      ? order(open)
+      : open
+          .toSorted((a, b) => (by === 'likes' && likes(b) - likes(a)) || b.createdAt - a.createdAt)
+          .map(({ id }) => id);
+  const byPlayer = (id: Id): boolean => !!byId[posts.get().byId[id].authorId]?.isPlayer;
+  const {
+    own: written,
+    kept,
+    fresh
+  } = inPlace(ranked, shown?.groups.map(([first]) => first) ?? [], byPlayer);
+  const held = by !== 'relevant' && kept.length > 0;
   return {
     ancestors: ancestorsOf(post).map(({ id }) => id),
-    groups: order(replies.filter((p) => !buried.includes(p))).map(chain),
-    hidden: order(buried)
+    groups: [...written, ...kept, ...(held ? [] : fresh)].map(chain),
+    hidden: order(buried),
+    waiting: held ? fresh.length : 0
+  };
+}
+
+/** Splits a new order into what stands on the page already, in the places it has there, and what is new. */
+export function inPlace(
+  ranked: Id[],
+  shown: Id[],
+  own: (id: Id) => boolean
+): { own: Id[]; kept: Id[]; fresh: Id[] } {
+  const there = new Set(shown);
+  const left = new Set(ranked);
+  const added = ranked.filter((id) => !there.has(id));
+  // At first nothing stands there: the player's own come where they belong.
+  if (!shown.length) return { own: [], kept: [], fresh: added };
+  return {
+    own: added.filter(own),
+    kept: shown.filter((id) => left.has(id)),
+    fresh: added.filter((id) => !own(id))
   };
 }
 

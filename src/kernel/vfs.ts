@@ -101,7 +101,11 @@ async function saveIndex(volume: string): Promise<void> {
   }
 }
 
+/** How often a file has changed since the page was loaded. */
+let changes = 0;
+
 function touched(volume: string, paths: string[]): void {
+  changes++;
   if (!pendingIndexWrites.has(volume))
     pendingIndexWrites.set(
       volume,
@@ -288,6 +292,12 @@ export const vfs = {
     return () => void set.delete(listener);
   },
   flush: async (): Promise<void> => void (await Promise.all([...pendingIndexWrites.keys()].map(saveIndex))),
+  changes: (): number => changes,
+  /** The set of disks in use, see `prepare`. */
+  async inUse(): Promise<string> {
+    await locate();
+    return disks.replace(/\/$/, '');
+  },
   /** Another tab runs the world now: nothing in this one may write any more. */
   release(): void {
     released = true;

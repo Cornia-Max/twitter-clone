@@ -4,6 +4,8 @@ import { produce, setAutoFreeze } from 'immer';
 import { clock, SECOND } from './clock';
 import { DISKS_KEY, stateStore } from './db';
 import { whileSeen } from './rest';
+import { playerOf, readSpare } from './spare';
+import type { SavedPart, SpareState } from './spare';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 
 setAutoFreeze(false);
@@ -35,11 +37,7 @@ export interface Slice<T> {
 }
 
 /** What is on disk for a slice. */
-interface Saved {
-  version: number;
-  state: unknown;
-  secret?: boolean;
-}
+type Saved = SavedPart;
 
 interface Registered {
   name: string;
@@ -48,6 +46,10 @@ interface Registered {
   adopt: (disk: Map<string, Saved>) => void;
   flush: () => Promise<void>;
   dump: () => unknown;
+  /** The way it is written to disk, right now. */
+  saved: () => Saved;
+  /** It has to be written again, changed or not. */
+  mark: () => void;
   load: (data: unknown) => void;
   /** `data` the way it is written to disk; without it, the state a new world starts with. */
   record: (data?: unknown) => Saved;
@@ -56,7 +58,8 @@ interface Registered {
 const registry = new Map<string, Registered>();
 
 /** Committed at once: a page that is being closed does not live to see its transactions through. */
-const put = (name: string, saved: Saved): Promise<void> =>
+const put = (name: string, saved: Saved): Promise<void> => putAll([[name, saved]]);
+const putAll = (entries: Iterable<[string, Saved | string]>, { only = false } = {}): Promise<void> =>
   stateStore(
     'readwrite',
     (table) =>
@@ -64,9 +67,15 @@ const put = (name: string, saved: Saved): Promise<void> =>
         const { transaction } = table;
         transaction.oncomplete = () => resolve();
         transaction.onabort = transaction.onerror = () => reject(transaction.error);
-        table.put(saved, name);
-        // Safari learned it late; there the browser commits by itself.
-        transaction.commit?.();
+        try {
+          if (only) table.clear();
+          for (const [name, saved] of entries) table.put(saved, name);
+          // Safari learned it late; there the browser commits by itself.
+          transaction.commit?.();
+        } catch (error) {
+          transaction.abort();
+          reject(error);
+        }
       })
   );
 
@@ -82,12 +91,35 @@ const writable = (): boolean => known && !released;
 
 const READ_AGAIN: Ms[] = [0.2 * SECOND, SECOND, 2.5 * SECOND];
 
+/** The world as this page found it, for the copy from before an update. */
+let found: SpareState | undefined;
+/** The database was empty and the world came back from the copy beside it. */
+let rescued = false;
+
+const entriesOf = ({ parts, disks }: SpareState): [string, Saved | string][] => [
+  ...parts,
+  ...(disks ? [[DISKS_KEY, disks] as [string, string]] : [])
+];
+
 async function readDisk(): Promise<Map<string, Saved>> {
   if (typeof indexedDB === 'undefined') return new Map();
   for (let attempt = 0; ; attempt++)
     try {
-      const all = await idbEntries<string, Saved>(stateStore);
-      return new Map(all.filter(([name]) => name !== DISKS_KEY));
+      const all = await idbEntries<string, Saved | string>(stateStore);
+      const parts = new Map(all.filter((entry): entry is [string, Saved] => entry[0] !== DISKS_KEY));
+      const disks = String(all.find(([name]) => name === DISKS_KEY)?.[1] ?? '');
+      found = { parts, disks };
+      // A phone nobody has set up, and beside it the copy of one that somebody lived with: the browser has deleted the
+      // database. Whoever erases a world on purpose erases the copy too.
+      if (playerOf(parts) === null) {
+        const spare = await readSpare('now');
+        if (spare && playerOf(spare.parts) !== null) {
+          await putAll(entriesOf(spare));
+          found = spare;
+          rescued = true;
+        }
+      }
+      return new Map(found.parts);
     } catch (error) {
       if (attempt >= READ_AGAIN.length) throw error;
       await new Promise((resolve) => setTimeout(resolve, READ_AGAIN[attempt]));
@@ -110,6 +142,8 @@ async function hydrateAll(): Promise<void> {
 /* ----------------------------------------------------- saving ----------------------------------------------------- */
 
 const SAVE_AGAIN: Ms = 5 * SECOND;
+/** How often anything that is saved has changed since the page was loaded. */
+let changes = 0;
 const unsaved = new Set<string>();
 
 /** Something could not be written. Whoever reports it keeps trying and says when it worked. */
@@ -175,6 +209,7 @@ export function createSlice<T extends object>(
     const previous = state;
     state = next;
     if (persist) {
+      changes++;
       dirty = true;
       timer ??= setTimeout(() => void flush(), 700);
     }
@@ -231,6 +266,8 @@ export function createSlice<T extends object>(
     adopt,
     flush,
     dump,
+    saved: () => asSaved(dump()),
+    mark: () => void (dirty = true),
     load: (data) => replace({ ...initial(), ...(data as T) }),
     record: (data) => asSaved({ ...initial(), ...(data as T) })
   });
@@ -248,6 +285,22 @@ export const saving = createSlice(
 
 export const slices = {
   hydrateAll,
+  /** What was on disk when the page was loaded. Once: it is as large as the world itself. */
+  takeFound(): SpareState | undefined {
+    const taken = found;
+    found = undefined;
+    return taken;
+  },
+  /** Did the world have to be brought back from its copy? */
+  wasRescued: (): boolean => rescued,
+  changes: (): number => changes,
+  mayWrite: writable,
+  /** Everything the way it would be written now, keys included: for the copy in the same browser, never for a file. */
+  snapshot: (): Map<string, SavedPart> =>
+    new Map([
+      ...(waiting ?? []),
+      ...[...registry.values()].filter((s) => s.persist).map((s) => [s.name, s.saved()] as const)
+    ]),
   isSecret: (name: string): boolean => registry.get(name)?.secret ?? false,
   flushAll: async (): Promise<void> => void (await Promise.all([...registry.values()].map((s) => s.flush()))),
   /** Everything except secrets, for backups. */
@@ -294,6 +347,28 @@ export const slices = {
     );
     for (const name of waiting?.keys() ?? []) if (!kept.has(name)) waiting?.delete(name);
     for (const slice of mine) slice.load(data[slice.name]);
+  },
+  /**
+   * A browser may delete the database under a page that is open. What changes afterwards is saved into an empty one, and
+   * the rest of the world would be missing at the next start: so it is written once more. True when that was necessary.
+   */
+  async heal(): Promise<boolean> {
+    if (!writable() || playerOf(this.snapshot()) === null) return false;
+    await this.flushAll();
+    if ((await idbKeys<string>(stateStore)).includes('player')) return false;
+    for (const slice of registry.values()) if (slice.persist) slice.mark();
+    await this.flushAll();
+    return true;
+  },
+  /** Puts a copy in the place of everything that is saved. Reload the page afterwards. */
+  async goBackTo(copy: SpareState): Promise<void> {
+    released = true;
+    try {
+      await putAll(entriesOf(copy), { only: true });
+    } catch (error) {
+      released = false;
+      throw error;
+    }
   },
   /** Another tab runs the world now: nothing in this one may write any more. */
   release(): void {

@@ -5,6 +5,7 @@ import {
   FastForward,
   GitBranch,
   Globe,
+  HardDriveDownload,
   LayoutGrid,
   MessageCircleReply,
   PhoneCall,
@@ -36,6 +37,22 @@ export interface WhatsNew {
 }
 
 export const WHATS_NEW: WhatsNew[] = [
+  {
+    id: 'second-copy',
+    at: '2026-12-22T20:25Z',
+    title: 'Your world is backed up by itself',
+    text: 'The phone keeps a second copy every few minutes. If your browser deletes your world, it comes back from that copy. You can also save it to a file on your real phone.',
+    icon: HardDriveDownload,
+    open: { label: 'Open Backup', app: 'settings', path: '/data' }
+  },
+  {
+    id: 'comments-stay',
+    at: '2026-12-22T20:25Z',
+    title: 'Comments no longer jump around',
+    text: 'On X, comments under a post keep their place while you read them. New ones come in below.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x' }
+  },
   {
     id: 'phone-rings',
     at: '2026-12-22T19:30Z',

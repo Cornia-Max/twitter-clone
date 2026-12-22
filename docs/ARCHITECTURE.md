@@ -156,6 +156,14 @@ and split hot from cold state. Slice names are global: prefix with your module i
 
 ### A world that is already running
 
+**A second copy.** `src/kernel/spare.ts` packs every saved slice (keys included, `mirrorCache` left out) and the small
+files into `localStorage`, `src/kernel/keep.ts` does so every three minutes, when the page is hidden and before an update.
+Chrome deletes IndexedDB when space runs out and drops it when it is damaged; it does neither to `localStorage`. At the
+start `readDisk` (`slice.ts`) sees that there is no finished player on disk and puts the copy back before anything else
+runs. `before` is the world as the previous version left it (Settings, Backup & erase, "Go back to before the update").
+A slice that can grow by megabytes needs `compact`, or the copy no longer fits; what can be fetched again belongs into
+`FETCHED`. "Restart now" also puts the world into a file on the real device (`src/os/shell/save-file.ts`).
+
 The app is on a public address, and the player has a world saved in their browser. The shape of saved state is a promise:
 a new top-level key in a slice needs nothing, any other change needs `version` and `migrate`, or code that copes with what
 was saved before. Volumes, event names and actor ids are saved too. An update must never cost somebody their world, their

@@ -1,5 +1,5 @@
 import { IDBFactory } from 'fake-indexeddb';
-import { createStore, get, set } from 'idb-keyval';
+import { clear as stateClear, createStore, get, set } from 'idb-keyval';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as SliceModule from './slice';
 
@@ -126,5 +126,92 @@ describe('saving the world', () => {
     expect(await onDisk('t_key')).toEqual({ key: 'mine' });
     expect(await onDisk('t_new')).toEqual({ b: 1 });
     expect(await onDisk('t_lazy')).toBeUndefined();
+  });
+});
+
+describe('a world the browser has deleted', () => {
+  const mine = { me: { setupComplete: true, firstName: 'Ada', lastName: 'Byron' } };
+  /** What compresses the copy works outside the clock of these tests. */
+  const settled = async <T>(work: Promise<T>): Promise<T> => {
+    let over = false;
+    void work.finally(() => (over = true)).catch(() => undefined);
+    while (!over) await pass(0.5);
+    return work;
+  };
+  /** A phone that is lived with, and its copy. */
+  async function lived(): Promise<void> {
+    const { createSlice, slices } = await load();
+    const { keepSpare } = await import('./spare');
+    await slices.hydrateAll();
+    const player = createSlice('player', () => ({ me: null as object | null }));
+    const money = createSlice('t_money', () => ({ cash: 0 }));
+    const key = createSlice('t_key', () => ({ key: '' }), { secret: true });
+    player.set((s) => void Object.assign(s, mine));
+    money.set((s) => void (s.cash = 140e6));
+    key.set((s) => void (s.key = 'mine'));
+    await slices.flushAll();
+    const copy = { parts: slices.snapshot(), disks: 'disks_7' };
+    expect(await settled(keepSpare('now', copy, 'abc'))).toBe(true);
+  }
+  beforeEach(() => localStorage.clear());
+
+  it('comes back from the copy, keys and disks included, and is on disk again', async () => {
+    await lived();
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    const { createSlice, slices } = await load();
+    const money = createSlice('t_money', () => ({ cash: 0 }));
+    const key = createSlice('t_key', () => ({ key: '' }), { secret: true });
+    await settled(slices.hydrateAll());
+    expect(slices.wasRescued()).toBe(true);
+    expect(money.get()).toEqual({ cash: 140e6 });
+    expect(key.get()).toEqual({ key: 'mine' });
+    expect(await onDisk('t_money')).toEqual({ cash: 140e6 });
+    expect(await get('#disks', disk())).toBe('disks_7');
+  });
+
+  it('is left alone while it is there, however old the copy', async () => {
+    await lived();
+    await set('t_money', { version: 1, state: { cash: 3 } }, disk());
+    const { createSlice, slices } = await load();
+    const money = createSlice('t_money', () => ({ cash: 0 }));
+    await settled(slices.hydrateAll());
+    expect(slices.wasRescued()).toBe(false);
+    expect(money.get()).toEqual({ cash: 3 });
+  });
+
+  it('goes back to an older copy in one step, or not at all', async () => {
+    await lived();
+    const { createSlice, slices } = await load();
+    const { readSpare } = await import('./spare');
+    const money = createSlice('t_money', () => ({ cash: 0 }));
+    await settled(slices.hydrateAll());
+    const copy = (await settled(readSpare('now')))!;
+    money.set((s) => void (s.cash = 1));
+    await set('t_newer', { version: 1, state: {} }, disk());
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(quota);
+    await expect(slices.goBackTo(copy)).rejects.toThrow();
+    put.mockRestore();
+    expect(slices.mayWrite()).toBe(true);
+    expect(await onDisk('t_newer')).toEqual({});
+
+    await slices.goBackTo(copy);
+    money.set((s) => void (s.cash = 2));
+    await slices.flushAll();
+    expect(await onDisk('t_money')).toEqual({ cash: 140e6 });
+    expect(await onDisk('t_newer')).toBeUndefined();
+  });
+
+  it('is written once more when the database goes while the page is open', async () => {
+    await lived();
+    const { createSlice, slices } = await load();
+    const money = createSlice('t_money', () => ({ cash: 0 }));
+    createSlice('player', () => ({ me: null as object | null }));
+    await settled(slices.hydrateAll());
+    expect(await settled(slices.heal())).toBe(false);
+    await stateClear(disk());
+    money.set((s) => void (s.cash = 9));
+    expect(await settled(slices.heal())).toBe(true);
+    expect(await onDisk('t_money')).toEqual({ cash: 9 });
+    expect(await onDisk('player')).toEqual(mine);
   });
 });

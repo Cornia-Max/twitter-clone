@@ -1,7 +1,9 @@
 import { HOUR, SECOND } from '@/kernel/clock';
+import { keepNow } from '@/kernel/keep';
 import { saving, slices, createSlice } from '@/kernel/slice';
 import { vfs } from '@/kernel/vfs';
 import { dismissNotifications, notifications } from '@/world/comms';
+import { fileIsDue, saveFile } from './save-file';
 import type { Ms } from '@/contracts/common';
 
 /** The part of an entry of ./whats-new.ts that outlives the entry itself. */
@@ -45,6 +47,8 @@ export const update = createSlice(
     /** It did not answer the last time. */
     unreachable: false,
     installing: false,
+    /** Before that, the world goes into a file on the real phone. */
+    filing: false,
     /**
      * - `offline`  the site did not answer
      * - `cached`   somebody on the way still hands out the old version
@@ -163,6 +167,15 @@ export async function installUpdate(ifStill?: () => boolean): Promise<boolean> {
     return stay('unsaved');
   }
   if (saving.get().problem) return stay('unsaved');
+  // The world as this version leaves it. The next one keeps it apart, in case it breaks something.
+  await within(10 * SECOND, keepNow({ files: true })).catch(() => undefined);
+  if (!ifStill && fileIsDue()) {
+    update.set((s) => void (s.filing = true));
+    const filed = await within(45 * SECOND, saveFile({ quick: true })).catch(() => null);
+    // The browser has to have taken it over before the page goes.
+    if (filed) await new Promise((resolve) => setTimeout(resolve, 2.5 * SECOND));
+    update.set((s) => void (s.filing = false));
+  }
   await new Promise((resolve) => setTimeout(resolve, Math.max(0, SHOW_FOR - (performance.now() - began))));
   sessionStorage.setItem(INSTALLING, '1');
   await reload();

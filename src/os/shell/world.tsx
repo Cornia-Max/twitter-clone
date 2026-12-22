@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
+import { startFromCopy } from '@/kernel/keep';
+import { spareInfo } from '@/kernel/spare';
 import { bootWorld, runtimeState } from '@/kernel/world';
 import { player } from '@/world/player';
 import { getApp, openApp, os, osUi, registerModules } from '../api';
@@ -12,7 +14,7 @@ import { Device } from './device';
 import { prepareHome } from './first-boot';
 import { startSounds } from './sound';
 import { calm } from './stage';
-import { installed, isInstalling, update } from './updates';
+import { buildId, installed, isInstalling, update } from './updates';
 import type { ModuleDef } from '@/contracts/module';
 
 const loadOnboarding = () => import('@/onboarding');
@@ -38,7 +40,10 @@ let onScreen = (): void => undefined;
 const shown = new Promise<void>((resolve) => (onScreen = resolve));
 
 const boot = (source: Source, steal: boolean): Promise<void> =>
-  bootWorld(Array.isArray(source) ? register(source) : () => shown.then(source).then(register), { steal });
+  bootWorld(Array.isArray(source) ? register(source) : () => shown.then(source).then(register), {
+    steal,
+    build: buildId()
+  });
 
 /** Takes the world over from the other tab. A tab that ran before reloads first: its copy of the world is outdated. */
 function takeOver(ranBefore: boolean, modules: Source): void {
@@ -57,6 +62,20 @@ const BootButton = ({ label, onClick }: { label: string; onClick: () => void }):
   </button>
 );
 
+/** For a database that stays broken however often the page is loaded. */
+function CopyButton(): React.JSX.Element | null {
+  const [copy] = useState(() => spareInfo('now'));
+  if (!copy) return null;
+  return (
+    <button
+      className='mt-3 rounded-full px-6 py-2.5 text-[15px] font-medium text-white outline-offset-4 outline-white hover:bg-white/10 focus-visible:outline-2'
+      onClick={startFromCopy}
+    >
+      Use the copy from {new Date(copy.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+    </button>
+  );
+}
+
 interface WorldProps {
   /** A function loads them while the phone already shows its lock screen. */
   modules: Source;
@@ -73,7 +92,7 @@ export function World({ modules, prepare }: WorldProps): React.JSX.Element {
   const [awake, setAwake] = useState(false);
   const [setup, setSetup] = useState(false);
   const quiet = os.use((s) => s.quick.battery);
-  const installing = update.use((s) => s.installing);
+  const { installing, filing } = update.use((s) => ({ installing: s.installing, filing: s.filing }));
   /** This page came up because the phone installed a newer version of itself. */
   const [arriving] = useState(isInstalling);
 
@@ -140,6 +159,7 @@ export function World({ modules, prepare }: WorldProps): React.JSX.Element {
     return (
       <BootScreen note='Your world could not be read from this browser. Nothing was changed.'>
         <BootButton label='Try again' onClick={() => location.reload()} />
+        <CopyButton />
       </BootScreen>
     );
   if (phase === 'unreachable')
@@ -172,7 +192,7 @@ export function World({ modules, prepare }: WorldProps): React.JSX.Element {
       />
       {installing && (
         <div role='status' className='absolute inset-0 z-[90]'>
-          <BootScreen note={INSTALLING} />
+          <BootScreen note={filing ? 'Saving your world to a file on this phone' : INSTALLING} />
         </div>
       )}
     </MotionConfig>

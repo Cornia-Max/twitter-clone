@@ -16,10 +16,28 @@ function lastingStore(database: string, table: string): UseStore {
   };
 }
 
+const STATE = 'mirrorworld';
+const FILES = 'mirrorworld-fs';
 /** State: one entry per slice, plus `DISKS_KEY`. */
-export const stateStore = lastingStore('mirrorworld', 'slices');
+export const stateStore = lastingStore(STATE, 'slices');
 /** The player's files (vfs). */
-export const fileStore = lastingStore('mirrorworld-fs', 'files');
+export const fileStore = lastingStore(FILES, 'files');
+
+/** For databases that cannot be opened any more. */
+export const deleteDatabases = async (): Promise<void> =>
+  void (await Promise.all(
+    [STATE, FILES].map(
+      (name) =>
+        new Promise<void>((resolve, reject) => {
+          const gone = indexedDB.deleteDatabase(name);
+          gone.onsuccess = () => resolve();
+          gone.onerror = () =>
+            reject(gone.error ?? new Error('The browser cannot delete the broken database.'));
+          gone.onblocked = () =>
+            reject(new Error('Close every other tab this world is open in, and try again.'));
+        })
+    )
+  ));
 
 /** Which set of disks belongs to the saved state. It is kept with the state so that both change in one transaction. */
 export const DISKS_KEY = '#disks';

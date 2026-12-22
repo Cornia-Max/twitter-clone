@@ -49,8 +49,9 @@ export function Welcome({ next }: StepProps): React.JSX.Element {
           of them has anything to do with it. Real card numbers are refused.
         </Point>
         <Point icon={<HardDrive size={24} />} title='It stays in this browser'>
-          There is no account and no copy on a server. What the characters need to know goes to Anthropic with
-          your own key, and clearing your browser’s data ends the world.
+          There is no account and no copy on a server. The phone keeps a second copy in this browser and
+          offers you a file of your world. What the characters need to know goes to Anthropic with your own
+          key.
         </Point>
       </ul>
     </Frame>

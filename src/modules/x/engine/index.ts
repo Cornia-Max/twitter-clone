@@ -4,7 +4,7 @@
  */
 export * from './hooks';
 export type * from './types';
-export type { ConversationView, ThreadView } from './selectors';
+export type { ConversationView, ReplyOrder, ThreadView } from './selectors';
 export { TOPICS } from './types';
 
 export {

@@ -22,6 +22,8 @@ export interface Manifest {
   exportedAt: string;
   player: string | null;
   files: number;
+  /** How many files were too large for it. */
+  leftOut?: number;
 }
 
 /** Already compressed: storing them is faster and no larger. */
@@ -43,16 +45,27 @@ async function readIfThere(volume: string, path: string): Promise<Uint8Array | n
   }
 }
 
-/** Everything except keys. Files are added one by one, so a large world does not have to fit in memory twice. */
-export async function exportWorld(player: string | null, onProgress?: Progress): Promise<Blob> {
+/**
+ * Everything except keys. Files are added one by one, so a large world does not have to fit in memory twice. `largest`:
+ * leaves out files above so many bytes, for a copy that has to be quick.
+ */
+export async function exportWorld(
+  player: string | null,
+  onProgress?: Progress,
+  { largest = Infinity } = {}
+): Promise<Blob> {
   await vfs.flush();
   const state = slices.exportAll();
   const folders: Record<string, string[]> = {};
   const files: { volume: string; path: string }[] = [];
+  let leftOut = 0;
   for (const volume of await vfs.volumes()) {
     const tree = await vfs.tree(volume);
     folders[volume] = tree.filter((entry) => entry.type === 'dir').map((entry) => entry.path);
-    files.push(...tree.filter((entry) => entry.type === 'file').map(({ path }) => ({ volume, path })));
+    const all = tree.filter((entry) => entry.type === 'file');
+    const fit = all.filter(({ size }) => size <= largest);
+    leftOut += all.length - fit.length;
+    files.push(...fit.map(({ path }) => ({ volume, path })));
   }
 
   const parts: Uint8Array<ArrayBuffer>[] = [];
@@ -89,7 +102,8 @@ export async function exportWorld(player: string | null, onProgress?: Progress):
     format: FORMAT,
     exportedAt: new Date().toISOString(),
     player,
-    files: packed
+    files: packed,
+    ...(leftOut && { leftOut })
   };
   add('manifest.json', strToU8(JSON.stringify(manifest, null, 2)));
   zip.end();

@@ -1,5 +1,6 @@
 import { bus } from './bus';
 import { clock, DAY, MINUTE, SECOND } from './clock';
+import { bringFilesBack, clearBroken, startKeeping } from './keep';
 import { runDueTasks } from './scheduler';
 import { createSlice, slices } from './slice';
 import { followSpeed, runTime, skipping, startTime, stopTime } from './time';
@@ -173,10 +174,13 @@ const onVisibility = (): void => {
   else beat();
 };
 
-/** `source`: the modules, or how to get them once the saved state is there. Nothing that is due happens before that. */
+/**
+ * `source`: the modules, or how to get them once the saved state is there. Nothing that is due happens before that.
+ * `build`: the version of the site.
+ */
 export async function bootWorld(
   source: ModuleDef[] | (() => Promise<ModuleDef[]>),
-  { steal = false } = {}
+  { steal = false, build = '' } = {}
 ): Promise<void> {
   if (['booting', 'waking', 'running'].includes(runtimeState.get().phase)) return;
   runtimeState.set((s) => void (s.phase = 'booting'));
@@ -185,6 +189,7 @@ export async function bootWorld(
     return;
   }
 
+  await clearBroken().catch((error: unknown) => console.error('[world] the broken database stays', error));
   try {
     await slices.hydrateAll();
   } catch (error) {
@@ -194,6 +199,8 @@ export async function bootWorld(
     runtimeState.set((s) => void (s.phase = 'unreadable'));
     return;
   }
+  await bringFilesBack().catch((error: unknown) => console.error('[world] some files stay away', error));
+  stops.push(startKeeping(build));
   startTime(world.get().lastTickAt);
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('pagehide', flush);
@@ -265,7 +272,9 @@ export async function fastForward(ms: Ms): Promise<void> {
 
 export async function eraseWorld(): Promise<void> {
   clearInterval(loop);
-  await Promise.all([slices.eraseAll(), vfs.eraseAll()]);
+  const erased = Promise.all([slices.eraseAll(), vfs.eraseAll()]);
+  // The copies are in there, and would bring everything back.
   localStorage.clear();
+  await erased;
   location.assign(location.pathname);
 }

@@ -11,6 +11,8 @@ import {
   versions
 } from '@/os/shell/updates';
 import { newSince, WHATS_NEW } from '@/os/shell/whats-new';
+import { fileIsDue } from '@/os/shell/save-file';
+import { settings } from '@/world/settings';
 import { BrandLogo } from '@/ui/brand-logo';
 import { Button } from '../../shared/controls';
 import { Cell, Group, Line, Page, Row } from '../kit';
@@ -33,11 +35,17 @@ export function SystemUpdatePage(): React.JSX.Element {
     problem: s.problem,
     loss: s.loss
   }));
+  const filed = settings.use((s) => s.fileBeforeUpdate) && fileIsDue();
   useEffect(() => void checkForUpdate(), []);
 
   const news = problem ? PROBLEMS[problem] : null;
   const [title, text] = ready
-    ? ['Update ready', news ?? (lossInWords(loss) || 'Restart to get what is new. Everything is saved.')]
+    ? [
+        'Update ready',
+        news ??
+          (lossInWords(loss) ||
+            `Restart to get what is new. Everything is saved${filed ? ', and a file of your world goes to your downloads first' : ''}.`)
+      ]
     : unreachable
       ? ['Could not check for an update', 'Check your internet connection and try again.']
       : ['Your phone is up to date', news ?? ''];
@@ -67,6 +75,11 @@ export function SystemUpdatePage(): React.JSX.Element {
             )}
           </div>
         </Cell>
+        <Row
+          to='/data'
+          title='Backup'
+          detail='Your world is copied by itself. Save it to a file, or go back to before an update.'
+        />
         <Row title='Version' detail={versionName()} />
         <Row title='Last check' detail={checkedAt ? moment(new Date(checkedAt)) : 'Not yet'} />
       </Group>

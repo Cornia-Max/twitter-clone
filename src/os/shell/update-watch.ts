@@ -1,6 +1,7 @@
 import { brainState } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { MINUTE, SECOND } from '@/kernel/clock';
+import { keeping } from '@/kernel/keep';
 import { tryService } from '@/kernel/services';
 import { skip } from '@/kernel/skip';
 import { heldBy, runningPrograms } from '@/kernel/time';
@@ -125,8 +126,22 @@ function tellWhatIsNew(): void {
   });
 }
 
+/** The browser had deleted the world, and the phone brought it back from its copy (kernel/keep.ts). */
+function tellOfRescue(): void {
+  const { rescuedFrom } = keeping.get();
+  if (!rescuedFrom || !player.get().me?.setupComplete) return;
+  notify({
+    appId: APP,
+    title: 'Your world is back',
+    body: `Your browser had deleted it. This is the copy from ${new Date(rescuedFrom).toLocaleString([], { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.`,
+    path: '/data',
+    group: 'world-back'
+  });
+}
+
 export function followUpdates(): Unsubscribe {
   withdraw();
+  tellOfRescue();
   tellWhatIsNew();
   if (!buildId()) return () => undefined;
 

@@ -47,7 +47,7 @@ import { openTimeline, partOf, readOn } from './timeline';
 import { mixTrends, refreshTrends, worldTrends } from './trends';
 import type { Id, MediaItem } from '@/contracts/common';
 import type { XNotification, XPost, XTrend } from '@/contracts/social';
-import type { ConversationView, ThreadView } from './selectors';
+import type { ConversationView, ReplyOrder, ThreadView } from './selectors';
 import type {
   ActResult,
   FeedKind,
@@ -387,10 +387,13 @@ export interface ThreadState extends ThreadView {
   absence?: string;
   /** It does not exist, as opposed to X not answering. */
   missing: boolean;
+  /** Puts everything in its order again, with what was `waiting`. */
+  showNew: () => void;
   /** Asks X for the post once more. */
   retry: () => void;
 }
-export function useThread(id: Id): ThreadState {
+const NOTHING: ThreadView = { ancestors: [], groups: [], hidden: [], waiting: 0 };
+export function useThread(id: Id, order: ReplyOrder = 'relevant'): ThreadState {
   useXVisible();
   const post = usePost(id);
   const now = useNow(4 * SECOND);
@@ -407,11 +410,16 @@ export function useThread(id: Id): ThreadState {
   const byId = posts.use((s) => s.byId);
   const own = relations.use((s) => s.byAccount);
   const mine = actions.use((s) => s.byAccount);
+  // What is on the page, so that nothing in it moves while it is being read. Another order starts afresh.
+  const [round, setRound] = useState(0);
+  const [page, setPage] = useState({ id, order, round: -1, view: NOTHING });
+  const shown = page.id === id && page.order === order && page.round === round ? page.view : undefined;
   const view = useMemo<ThreadView>(
-    () => (byId[id] ? threadOf(byId[id], now) : { ancestors: [], groups: [], hidden: [] }),
+    () => (byId[id] ? threadOf(byId[id], now, { order, shown }) : NOTHING),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [byId, id, now, own, mine]
+    [byId, id, order, round, now, own, mine]
   );
+  if (page.view !== view || !shown) setPage({ id, order, round, view });
   return {
     ...view,
     post,
@@ -419,6 +427,7 @@ export function useThread(id: Id): ThreadState {
     trouble,
     absence: post ? undefined : absence,
     missing: !post && absence === GONE,
+    showNew: useCallback(() => setRound((n) => n + 1), []),
     retry: useCallback(() => void fetchPost(id, undefined, true), [id])
   };
 }

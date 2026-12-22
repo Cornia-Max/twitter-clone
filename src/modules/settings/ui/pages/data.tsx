@@ -1,11 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
-import { CalendarX2, Download, Eraser, ShieldCheck, Upload } from 'lucide-react';
+import {
+  CalendarX2,
+  CopyCheck,
+  Download,
+  Eraser,
+  FileDown,
+  History,
+  ShieldCheck,
+  Upload
+} from 'lucide-react';
+import { askToStay, keeping, keepNow, undoUpdate } from '@/kernel/keep';
 import { createSlice } from '@/kernel/slice';
 import { eraseWorld, runtimeState } from '@/kernel/world';
 import { os, toast } from '@/os/api';
 import { playerName, usePlayer } from '@/world/player';
-import { bytes, plural } from '@/ui/format';
+import { settings } from '@/world/settings';
+import { bytes, plural, timeAgo } from '@/ui/format';
 import { forgetsUnvisited } from '@/kernel/compat';
+import { fileMade } from '@/os/shell/save-file';
 import { backupName, exportWorld, readBackup, restoreWorld, saveToDevice } from '../../engine/backup';
 import { browserStorage } from '../../engine/volumes';
 import { Button, MaterialDialog, TextField } from '../../shared/controls';
@@ -72,6 +84,86 @@ function EraseDialog({ open, onClose }: { open: boolean; onClose: () => void }):
   );
 }
 
+const moment = (at: number): string =>
+  new Date(at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+
+/** The copy the phone makes by itself, and the one from before the last update. */
+function Copies({ disabled }: { disabled: boolean }): React.JSX.Element {
+  const { now, before, failed } = keeping.use((s) => ({ now: s.now, before: s.before, failed: s.failed }));
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const copy = async (): Promise<void> => {
+    setBusy(true);
+    await keepNow({ files: true });
+    setBusy(false);
+    toast(keeping.get().failed ? 'The copy could not be made' : 'The copy is up to date');
+  };
+  const undo = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await undoUpdate();
+      location.reload();
+    } catch (error) {
+      setProblem((error as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Row
+        icon={<Line>{<CopyCheck />}</Line>}
+        title='Automatic copy'
+        detail={
+          failed
+            ? 'The last copy could not be made: this browser has no room for it. Export your world instead.'
+            : now
+              ? `Made ${timeAgo(now.at, { now: Date.now(), style: 'long' })}. If your browser deletes your world, it comes back from this copy by itself. Tap to copy now.`
+              : 'The first one is made in a moment. If your browser deletes your world, it comes back from it by itself.'
+        }
+        disabled={disabled || busy}
+        onClick={() => void copy()}
+      />
+      {before && (
+        <Row
+          icon={<Line>{<History />}</Line>}
+          title='Go back to before the update'
+          detail={`Your world as the last version left it, copied ${moment(before.at)}`}
+          disabled={disabled || busy}
+          onClick={() => setAsking(true)}
+        />
+      )}
+      <MaterialDialog
+        open={asking}
+        onClose={() => !busy && setAsking(false)}
+        title='Go back to before the update?'
+        icon={<History size={26} />}
+        actions={
+          <>
+            <Button look='text' size='s' disabled={busy} onClick={() => setAsking(false)}>
+              Cancel
+            </Button>
+            <Button size='s' busy={busy} onClick={() => void undo()}>
+              Go back
+            </Button>
+          </>
+        }
+      >
+        <p>
+          Accounts, messages, companies and money go back to how they were when the last update was installed
+          {before && ` (${moment(before.at)})`}. What happened since then is gone. The phone keeps its new
+          version, and files stay as they are.
+        </p>
+        {problem && (
+          <p role='alert' className='mt-3 text-(--m-error)'>
+            {problem}
+          </p>
+        )}
+      </MaterialDialog>
+    </>
+  );
+}
+
 type Work = { kind: 'export' | 'import'; done: number; total: number } | null;
 /** What is being packed or restored. It goes on when the player leaves this page. */
 const job = createSlice('settings_backup', () => ({ work: null as Work }), { persist: false });
@@ -80,6 +172,10 @@ const setWork = (work: Work): void => job.set((s) => void (s.work = work));
 export function DataPage(): React.JSX.Element {
   const me = usePlayer();
   const work = job.use((s) => s.work);
+  const { fileBeforeUpdate, fileSavedAt } = settings.use((s) => ({
+    fileBeforeUpdate: s.fileBeforeUpdate,
+    fileSavedAt: s.fileSavedAt
+  }));
   /** By an import that failed at the very end. Only a reload starts the world again. */
   const stopped = runtimeState.use((s) => s.phase === 'cold') && !work;
   const input = useRef<HTMLInputElement>(null);
@@ -99,6 +195,7 @@ export function DataPage(): React.JSX.Element {
       );
       const name = backupName();
       saveToDevice(blob, name);
+      fileMade();
       toast(`Saved ${name} (${bytes(blob.size)})`);
     } catch (error) {
       setProblem(`The backup could not be made: ${(error as Error).message}`);
@@ -130,7 +227,7 @@ export function DataPage(): React.JSX.Element {
     }
   };
   const persist = async (): Promise<void> => {
-    const granted = await navigator.storage?.persist?.();
+    const granted = (await navigator.storage?.persist?.()) || (await askToStay());
     setStorage(await browserStorage());
     if (!granted) toast('The browser declined. It usually agrees once you bookmark or install this page.');
   };
@@ -144,7 +241,7 @@ export function DataPage(): React.JSX.Element {
         <Row
           icon={<Line>{<Download />}</Line>}
           title='Export world'
-          detail='Saves a zip file to your real device'
+          detail={`Saves a zip file to your real device.${fileSavedAt ? ` The last one is from ${moment(fileSavedAt)}.` : ''}`}
           disabled={work !== null}
           onClick={() => void save()}
         />
@@ -154,6 +251,13 @@ export function DataPage(): React.JSX.Element {
           detail='Replaces this world with one from a backup'
           disabled={work !== null}
           onClick={() => input.current?.click()}
+        />
+        <SwitchRow
+          icon={<Line>{<FileDown />}</Line>}
+          title='Export before updates'
+          detail='Restart now, on a new version, saves a file to your real device first.'
+          on={fileBeforeUpdate}
+          onChange={(on) => settings.set((s) => void (s.fileBeforeUpdate = on))}
         />
         {work && (
           <Cell>
@@ -189,6 +293,7 @@ export function DataPage(): React.JSX.Element {
             : undefined
         }
       >
+        <Copies disabled={work !== null} />
         {storage?.persisted ? (
           <Row
             icon={<Line>{<ShieldCheck />}</Line>}

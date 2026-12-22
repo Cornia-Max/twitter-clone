@@ -37,7 +37,12 @@ export const settings = createSlice('settings', () => ({
   replyAfter: MINUTE as Ms,
   /** Let Claude use Anthropic's web search tool ($10 per 1,000 searches) when free sources have no answer. */
   allowWebSearch: true,
-  units: 'auto' as 'auto' | 'metric' | 'imperial'
+  units: 'auto' as 'auto' | 'metric' | 'imperial',
+  /** Once a day the phone puts the world into a file on the player's real device before it installs a new version. */
+  fileBeforeUpdate: true,
+  /** Really, not in the time of the world: when the last file was made, and until when the phone does not ask for one. */
+  fileSavedAt: 0 as Ms,
+  fileAskAt: 0 as Ms
 }));
 
 /** Kept apart so it can never end up in a world export. */

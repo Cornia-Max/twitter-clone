@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
 import { MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { openApp } from '@/os/api';
+import { plural } from '@/ui/format';
 import { Spinner } from '@/ui/spinner';
 import { brainAvailable } from '@/brain';
 import { secrets } from '@/world/settings';
@@ -26,10 +27,9 @@ import { FocusedPost, PostCard } from '../post/post-card';
 import { PostList } from '../post/post-list';
 import { PostMenu } from '../post/post-menu';
 import type { Id } from '@/contracts/common';
-import type { XAccount, XPost } from '../../engine';
+import type { ReplyOrder, XAccount, XPost } from '../../engine';
 
-type Order = 'relevant' | 'recent' | 'likes';
-const ORDERS: Record<Order, string> = { relevant: 'Relevant', recent: 'Recent', likes: 'Likes' };
+const ORDERS: Record<ReplyOrder, string> = { relevant: 'Relevant', recent: 'Recent', likes: 'Likes' };
 
 /** Whether the author lets this visitor answer, in X's words. */
 function useReplyLimit(post: XPost, author: XAccount | undefined): string | null {
@@ -105,14 +105,15 @@ function Related({ post }: { post: XPost }): React.JSX.Element | null {
 }
 
 export function PostPage({ id }: { id: Id }): React.JSX.Element {
-  const { ancestors, groups, hidden, post, writing, trouble, absence, missing, retry } = useThread(id);
+  const [order, setOrder] = useState<ReplyOrder>('relevant');
+  const { ancestors, groups, hidden, waiting, showNew, post, writing, trouble, absence, missing, retry } =
+    useThread(id, order);
   const { scroller, memory, layout, navigate } = useNav();
-  const [order, setOrder] = useState<Order>('relevant');
   const [spam, setSpam] = useState(false);
   const focused = useRef<HTMLDivElement>(null);
   const noKey = !secrets.use((s) => s.anthropicKey);
   const now = useNow(30 * SECOND);
-  const waiting = !!post && now - post.createdAt < 5 * MINUTE;
+  const young = !!post && now - post.createdAt < 5 * MINUTE;
 
   // Opens on the post itself, with what it answers a scroll above it.
   const above = ancestors.length;
@@ -121,15 +122,6 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
     if (placed.current || !scroller || !focused.current || !above) return;
     if (scroller.scrollTop < 5) scroller.scrollTo({ top: focused.current.offsetTop - 53 });
   }, [above, scroller]);
-
-  const sorted = useMemo(() => {
-    if (order === 'relevant') return groups;
-    const rank = ([first]: Id[]): number => {
-      const reply = storedPost(first);
-      return (order === 'recent' ? reply?.createdAt : reply?.metrics.likes) ?? 0;
-    };
-    return [...groups].sort((a, b) => rank(b) - rank(a));
-  }, [groups, order]);
 
   const phone = layout === 'narrow';
   const sorting = (
@@ -149,7 +141,7 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
           {phone && <Icon name='chevronDown' size={13} />}
         </button>
       }
-      items={(Object.keys(ORDERS) as Order[]).map((value) => ({
+      items={(Object.keys(ORDERS) as ReplyOrder[]).map((value) => ({
         label: ORDERS[value],
         checked: value === order,
         onSelect: () => setOrder(value)
@@ -203,8 +195,17 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
           </div>
         )}
         <ReplyBox key={id} post={post} />
-        {sorted.length > 0 && <PostList groups={sorted} />}
-        {writing && !sorted.length && (
+        {waiting > 0 && (
+          <button
+            type='button'
+            className='h-12 w-full border-b border-(--x-line) text-(--x-accent) transition-colors hover:bg-(--x-hover)'
+            onClick={showNew}
+          >
+            Show {plural(waiting, 'new reply', 'new replies')}
+          </button>
+        )}
+        {groups.length > 0 && <PostList groups={groups} />}
+        {writing && !groups.length && (
           <p className='flex items-center justify-center gap-3 py-8 text-(--x-dim)' role='status'>
             <Spinner size={18} strokeWidth={4} variant='ring' color='var(--x-accent)' label='Loading' />{' '}
             Loading replies
@@ -222,11 +223,11 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
               Show probable spam
             </button>
           ))}
-        {!sorted.length && !writing && (
+        {!groups.length && !writing && (
           <Quiet
             trouble={trouble}
             noKey={noKey}
-            waiting={waiting}
+            waiting={young}
             real={post.provenance === 'mirrored'}
             url={post.sourceUrl}
           />

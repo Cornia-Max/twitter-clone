@@ -6,15 +6,30 @@ import { runtimeState } from '@/kernel/world';
 import { notifications } from '@/world/comms';
 import { player } from '@/world/player';
 import { os, osUi } from '../api';
+import { settings } from '@/world/settings';
+import { fileMade } from './save-file';
 import { followUpdates } from './update-watch';
 import { installUpdate, isOutdated, reload, update, versions } from './updates';
 import { latest, newSince, WHATS_NEW } from './whats-new';
 import type { Player } from '@/contracts/identity';
 
+const order: string[] = [];
+vi.mock('@/kernel/keep', async (original) => ({
+  ...(await original<object>()),
+  keepNow: () => Promise.resolve(void order.push('copy'))
+}));
+vi.mock('./save-file', async (original) => ({
+  ...(await original<object>()),
+  saveFile: () => {
+    order.push('file');
+    return Promise.resolve({ name: 'world.zip', size: 1 });
+  }
+}));
+
 /** The version a manifest is asked for, and the one the page itself has. */
 let online = 'abc';
 let connected = true;
-const restarted = vi.fn();
+const restarted = vi.fn(() => void order.push('restart'));
 const visible = (on: boolean): void => {
   Object.defineProperty(document, 'hidden', { configurable: true, value: !on });
   document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
@@ -36,6 +51,7 @@ beforeEach(() => {
   vi.stubGlobal('location', { pathname: '/', reload: restarted });
   sessionStorage.clear();
   restarted.mockClear();
+  order.length = 0;
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -92,7 +108,7 @@ describe('a phone that is open', () => {
     await wait(2 * MINUTE);
     visible(true);
     await wait(3 * SECOND);
-    expect(restarted).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['copy', 'restart']);
     expect(versions.get().tried).toBe('abc');
   });
 
@@ -136,6 +152,27 @@ describe('a phone that is open', () => {
     field.value = '';
     await wait(10 * SECOND);
     expect(restarted).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts the world into a file first when the player restarts it, unless there is a fresh one', async () => {
+    online = 'def';
+    settings.reset();
+    void installUpdate();
+    await wait(4 * SECOND);
+    expect(order).toEqual(['copy', 'file', 'restart']);
+    order.length = 0;
+    fileMade();
+    update.set((s) => void (s.installing = false));
+    void installUpdate();
+    await wait(4 * SECOND);
+    expect(order).toEqual(['copy', 'restart']);
+    settings.reset();
+    settings.set((s) => void (s.fileBeforeUpdate = false));
+    order.length = 0;
+    update.set((s) => void (s.installing = false));
+    void installUpdate();
+    await wait(4 * SECOND);
+    expect(order).toEqual(['copy', 'restart']);
   });
 
   it('never restarts into nothing', async () => {
