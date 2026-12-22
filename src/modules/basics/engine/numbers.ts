@@ -1,3 +1,5 @@
+import { isEmergencyNumber } from '@/world/emergency-numbers';
+
 /** Phone numbers of this world. Only fictional ones, short codes and the lines listed here ever lead anywhere. */
 
 /** Digits only. North American numbers always carry their leading 1, so one number has one key. */
@@ -32,7 +34,7 @@ const LINES: Record<string, CompanyLine> = {
 export const companyLine = (number: string): CompanyLine | undefined => LINES[numberKey(number)];
 
 /**
- * - `emergency` real help lines: never simulated
+ * - `emergency` a control room, or a help line that is never simulated: `contracts/emergency.ts` knows which
  * - `short`     a short code: texts only
  * - `line`      answered in this world
  * - `partial`   too short to be anything
@@ -42,7 +44,7 @@ export type NumberKind = 'emergency' | 'short' | 'line' | 'partial' | 'real';
 
 export function kindOfNumber(text: string): NumberKind {
   const digits = text.replace(/\D/g, '');
-  if (EMERGENCY.has(digits)) return 'emergency';
+  if (EMERGENCY.has(digits) || isEmergencyNumber(digits)) return 'emergency';
   if (companyLine(text)) return 'line';
   const national = /^(?:1?\d{3})?555(\d{4})$/.exec(digits);
   if (national && (digits.length === 7 || digits.length === 10 || digits.startsWith('1')))

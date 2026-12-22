@@ -1,10 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { clock, SECOND, useNow } from '@/kernel/clock';
-import { openApp, toast } from '@/os/api';
+import { openApp } from '@/os/api';
+import { useMetrics } from '@/os/shell/metrics';
+import { StatusIcons } from '@/os/shell/status-icons';
+import { clockTime, useMinute } from '@/os/shell/time';
 import { Overlay } from '@/os/surface';
+import { SimulatedEmergency } from '@/ui/real-help';
 import { SimMark } from '@/ui/sim-mark';
 import { useMediaUrl } from '@/ui/media';
+import {
+  canListen,
+  cutIn,
+  earState,
+  LANGUAGES,
+  mouthState,
+  retryEar,
+  speechService,
+  spokenLanguage,
+  unlockVoices,
+  voiceSettings
+} from '@/world/voice';
 import {
   cardHue,
   decline,
@@ -17,14 +33,14 @@ import {
   setHoldMusic,
   setMuted,
   setSpeaker,
-  wordsSoFar
+  heardOf,
+  typing
 } from '../../engine/calls/calls';
 import { talkTime } from '../../engine/calls/machine';
-import { canListen, listen } from '../../engine/calls/speech';
 import { callNow, calls } from '../../engine/calls/state';
 import { shownAt } from '../../engine/directory';
 import { prettyNumber } from '../../engine/numbers';
-import { Face, Icon, IconBtn, More, TAP } from '../kit';
+import { choose, Face, Icon, IconBtn, More, TAP } from '../kit';
 import { Keys } from './dial-pad';
 import type { Call } from '../../engine/calls/machine';
 import type { IconName } from '../kit';
@@ -70,9 +86,38 @@ export default function CallScreen({ close }: { close: () => void }): React.JSX.
         }}
         className='dark @container absolute inset-0 overflow-hidden bg-[#111111] font-google text-white outline-none [color-scheme:dark]'
       >
+        <StatusLine />
         {call.phase === 'incoming' ? <Incoming call={call} /> : <Running call={call} onMinimize={close} />}
       </div>
     </Overlay>
+  );
+}
+
+/** Calls lie over everything, the phone's own status bar included. */
+function StatusLine(): React.JSX.Element {
+  const { statusBar, handheld, view } = useMetrics();
+  return (
+    <div
+      className={cn(
+        'pointer-events-none absolute inset-x-0 top-0 z-10 flex items-end text-[14px] leading-none font-medium text-white [--status-inverse:#111]',
+        view === 'wide' ? 'px-6' : handheld ? 'px-4' : 'px-7'
+      )}
+      style={{ height: statusBar }}
+    >
+      <span
+        className={cn(
+          'flex w-full items-center justify-between',
+          view === 'wide' ? 'h-8' : 'h-[30px]',
+          !handheld && view === 'phone' && 'mb-2'
+        )}
+      >
+        <span className='flex items-center gap-2'>
+          {clockTime(useMinute())}
+          <Icon name='call_fill' size={13} />
+        </span>
+        <StatusIcons />
+      </span>
+    </div>
   );
 }
 
@@ -120,6 +165,7 @@ function Incoming({ call }: { call: Call }): React.JSX.Element {
             : 'Unknown caller'}
           {shown.simulated && <SimMark provenance='simulated' />}
         </p>
+        {call.party.startsWith('emergency:') && <SimulatedEmergency dark className='mt-4' />}
       </div>
       {screening ? (
         <div className='mx-auto mt-6 min-h-0 w-full max-w-[34rem] flex-1 space-y-3 overflow-y-auto px-5'>
@@ -346,50 +392,85 @@ function status(call: Call, now: number): string {
 function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): React.JSX.Element {
   const { speaking, thinking } = callNow.use();
   const { speaker, holdMusic } = calls.use();
-  const now = useNow(speaking ? 100 : SECOND / 2);
+  const { captions, interrupt, microphone } = voiceSettings.use();
+  const { words, status: ear } = earState.use();
+  const { statusBar } = useMetrics();
+  const now = useNow(SECOND / 2);
   const shown = shownAt(call.number);
   const [keypad, setKeypad] = useState(false);
+  const [writing, setWriting] = useState(!canListen() || !microphone);
   const live = call.phase === 'connected';
   const spoken = call.lines.filter(({ from }) => from !== 'screen' || call.lines.length < 4);
-  const talk = spoken.length > 0;
+  // Without them only what the phone itself has to say is on the screen.
+  const lines = captions ? spoken : spoken.filter(({ from }) => from === 'note');
+  const small = keypad || (captions && spoken.length > 0);
+  const talking = live && ['person', 'menu', 'voicemail'].includes(call.stage ?? '');
   const box = useRef<HTMLDivElement>(null);
+  const heard = speaking?.heard;
   useEffect(() => {
     box.current?.scrollTo({ top: box.current.scrollHeight, behavior: 'smooth' });
-  }, [spoken.length, thinking, keypad]);
+  }, [lines.length, thinking, keypad, words, heard]);
 
   const buttons: [IconName, string, boolean, () => void][] = [
     ['dialpad', 'Keypad', keypad, () => setKeypad(!keypad)],
     [call.muted ? 'mic_off_fill' : 'mic_off', 'Mute', call.muted, () => setMuted(!call.muted)],
     [speaker ? 'volume_up_fill' : 'volume_up', 'Speaker', speaker, () => setSpeaker(!speaker)]
   ];
+  const pickLanguage = async (): Promise<void> => {
+    const language = await choose({
+      title: 'What do you speak?',
+      options: LANGUAGES.map(([value, label]) => ({ value, label })),
+      value: spokenLanguage()
+    });
+    if (!language) return;
+    voiceSettings.set((s) => void (s.language = language));
+    if (microphone && ear === 'on') retryEar();
+  };
 
   return (
     <div className='flex h-full flex-col'>
-      <header className='flex shrink-0 items-center justify-between px-1 pt-9 @min-[44rem]:pt-2'>
+      <header
+        className='flex shrink-0 items-center justify-between px-1'
+        style={{ paddingTop: `calc(${statusBar} + 2px)` }}
+      >
         <IconBtn
           icon='collapse_content'
           label='Go on in the background'
           onClick={onMinimize}
           className='text-white/80'
         />
+        <IconBtn
+          icon='closed_caption'
+          label={captions ? 'Hide captions' : 'Show captions'}
+          onClick={() => voiceSettings.set((s) => void (s.captions = !s.captions))}
+          className={captions ? 'text-[#FFB0D8]' : 'text-white/60'}
+        />
       </header>
       <div
         className={cn(
           'flex shrink-0 flex-col items-center px-6 text-center transition-[padding] duration-300',
-          talk || keypad ? 'pt-0' : 'pt-[7cqh]'
+          small ? 'pt-0' : 'pt-[6cqh]'
         )}
       >
-        <Face
-          name={shown.name}
-          src={shown.avatarUrl}
-          size={talk || keypad ? 64 : 98}
-          unknown={!shown.known}
-          business={shown.business}
-        />
+        <span className='relative'>
+          {speaking && (
+            <span
+              aria-hidden
+              className='absolute -inset-2 animate-pulse rounded-full border-2 border-[#FFB0D8]/70'
+            />
+          )}
+          <Face
+            name={shown.name}
+            src={shown.avatarUrl}
+            size={small ? 64 : 98}
+            unknown={!shown.known}
+            business={shown.business}
+          />
+        </span>
         <h1
           className={cn(
             'mt-3 flex max-w-full items-center gap-2 leading-10',
-            talk || keypad ? 'text-2xl' : 'text-[32px]'
+            small ? 'text-2xl' : 'text-[32px]'
           )}
         >
           <span className='truncate'>{shown.name}</span>
@@ -398,6 +479,7 @@ function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): 
         <p role='status' className='mt-1 text-base tabular-nums text-white/90'>
           {status(call, now)}
         </p>
+        {call.party.startsWith('emergency:') && <SimulatedEmergency dark className='mt-3 w-full' />}
       </div>
 
       <div
@@ -406,8 +488,7 @@ function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): 
         className='mx-auto min-h-0 w-full max-w-[40rem] flex-1 overflow-y-auto px-4 pt-5 pb-3'
       >
         <div className='flex min-h-full flex-col justify-end gap-2'>
-          {spoken.map((line) => {
-            const now_ = speaking?.id === line.id ? wordsSoFar(line.text, speaking, now) : line.text;
+          {lines.map((line) => {
             if (line.from === 'note')
               return (
                 <p
@@ -417,24 +498,32 @@ function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): 
                   {line.text}
                 </p>
               );
-            const mine = line.from === 'player';
+            // It appears as it is heard. A line of which nothing has been heard is still on its way.
+            const text = speaking?.id === line.id ? heardOf(line.text, speaking.heard) : line.text;
             return (
-              <p
-                key={line.id}
-                className={cn(
-                  'max-w-[84%] rounded-[20px] px-4 py-2.5 text-[17px] leading-6',
-                  mine
-                    ? 'self-end rounded-br-md bg-[#FFD8E8] text-[#3E001D]'
-                    : line.from === 'line'
-                      ? 'self-start rounded-bl-md bg-transparent px-1 text-white/70 italic'
-                      : 'self-start rounded-bl-md bg-[#2D2429] text-white'
-                )}
-              >
-                {now_}
-              </p>
+              text && (
+                <p
+                  key={line.id}
+                  className={cn(
+                    'max-w-[84%] rounded-[20px] px-4 py-2.5 text-[17px] leading-6',
+                    line.from === 'player'
+                      ? 'self-end rounded-br-md bg-[#FFD8E8] text-[#3E001D]'
+                      : line.from === 'line'
+                        ? 'self-start rounded-bl-md bg-transparent px-1 text-white/70 italic'
+                        : 'self-start rounded-bl-md bg-[#2D2429] text-white'
+                  )}
+                >
+                  {text}
+                </p>
+              )
             );
           })}
-          {thinking && live && (
+          {captions && words && (
+            <p className='max-w-[84%] self-end rounded-[20px] rounded-br-md bg-[#FFD8E8]/25 px-4 py-2.5 text-[17px] leading-6 text-[#FFD8E8]'>
+              {words}
+            </p>
+          )}
+          {captions && thinking && live && !words && (
             <span
               aria-label='The other side is about to speak'
               className='flex h-9 items-center gap-1 self-start rounded-[20px] bg-[#2D2429] px-4'
@@ -453,11 +542,16 @@ function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): 
 
       <div className='shrink-0 rounded-t-[28px] bg-[#221A1F] px-4 pt-4 pb-8'>
         <div className='mx-auto max-w-[30rem]'>
-          {live &&
-            !keypad &&
-            (call.stage === 'person' || call.stage === 'menu' || call.stage === 'voicemail') && (
-              <Speak call={call} />
-            )}
+          {!keypad &&
+            (talking && writing ? (
+              <Write call={call} onTalk={() => setWriting(false)} />
+            ) : (
+              call.phase !== 'ended' &&
+              call.stage !== 'queue' &&
+              call.stage !== 'announcement' && (
+                <Talk call={call} talking={talking} onWrite={() => setWriting(true)} />
+              )
+            ))}
           {keypad && (
             <div className='pb-4'>
               <p
@@ -511,6 +605,18 @@ function Running({ call, onMinimize }: { call: Call; onMinimize: () => void }): 
                   icon: <Icon name='music_note' />,
                   checked: holdMusic,
                   onSelect: () => setHoldMusic(!holdMusic)
+                },
+                canListen() && {
+                  label: 'Your language',
+                  icon: <Icon name='language' />,
+                  onSelect: () => void pickLanguage()
+                },
+                canListen() && {
+                  label: 'Talk over them (headphones)',
+                  icon: <Icon name='hearing' />,
+                  checked: interrupt === 'on',
+                  onSelect: () =>
+                    voiceSettings.set((s) => void (s.interrupt = interrupt === 'on' ? 'auto' : 'on'))
                 },
                 {
                   label: 'Send a message',
@@ -583,59 +689,110 @@ function Round({
   );
 }
 
-/** The player's side: typed, or spoken into the microphone. */
-function Speak({ call }: { call: Call }): React.JSX.Element {
-  const [text, setText] = useState('');
-  const [hearing, setHearing] = useState(false);
-  const stop = useRef<(() => void) | null>(null);
-  const keep = useRef(false);
-  useEffect(
-    () => () => {
-      keep.current = false;
-      stop.current?.();
-    },
-    []
+const ROUND = 'grid size-13 shrink-0 place-items-center rounded-full';
+
+/** The player just talks. This says whether they can be heard, and what to do when not. */
+function Talk({
+  call,
+  talking,
+  onWrite
+}: {
+  call: Call;
+  talking: boolean;
+  onWrite: () => void;
+}): React.JSX.Element {
+  const { status: ear, words } = earState.use();
+  const { captions, told, microphone } = voiceSettings.use();
+  const { blocked } = mouthState.use();
+  // Read once, on the first call.
+  const [explain] = useState(!told);
+  useEffect(() => {
+    if (talking) voiceSettings.set((s) => void (s.told = true));
+  }, [talking]);
+
+  const where = `${speechService()} turns your voice into text, and the text goes to Claude.`;
+  let line: string;
+  let onTap: (() => void) | undefined;
+  let icon: IconName = 'mic_fill';
+  if (blocked) [line, icon, onTap] = ['Tap to turn the sound on', 'volume_up', unlockVoices];
+  else if (call.heldAt) [line, icon] = ['The call is on hold', 'pause'];
+  else if (call.muted) [line, icon, onTap] = ['You are muted', 'mic_off_fill', () => setMuted(false)];
+  else if (ear === 'denied')
+    [line, icon, onTap] = [
+      'The microphone is blocked. Allow it for this page in your browser, then tap here.',
+      'mic_off_fill',
+      retryEar
+    ];
+  else if (ear === 'silent')
+    [line, icon, onTap] = ['No microphone found. Tap to try again.', 'mic_off_fill', retryEar];
+  else if (ear === 'missing')
+    [line, icon, onTap] = [
+      'This browser cannot understand speech right now. Tap to type instead.',
+      'keyboard',
+      onWrite
+    ];
+  else if (!microphone) [line, onTap] = ['Tap to talk', retryEar];
+  else if (ear === 'asking') line = `Allow the microphone, then just talk. ${where}`;
+  else if (!talking) line = explain ? `Just talk when they pick up. ${where}` : 'Just talk when they pick up';
+  else if (ear === 'waiting') [line, icon, onTap] = ['Tap to interrupt', 'graphic_eq', cutIn];
+  else
+    line =
+      (!captions && words) ||
+      (explain && !words && !call.lines.some(({ from }) => from === 'player')
+        ? `Listening. ${where}`
+        : 'Listening…');
+  const open = talking && ear === 'on' && !call.muted && !call.heldAt;
+
+  const inside = (
+    <>
+      <Icon
+        name={icon}
+        className={cn(open ? 'text-[#FFB0D8]' : 'text-white/70', open && words && 'animate-pulse')}
+      />
+      <span
+        className={cn(
+          'min-w-0 flex-1 text-left',
+          line.length > 60 ? 'text-[13px] leading-[17px]' : 'truncate'
+        )}
+      >
+        {line}
+      </span>
+    </>
   );
+  const look =
+    'flex min-h-13 min-w-0 flex-1 items-center gap-3 rounded-[26px] bg-white/10 px-4 py-2 text-base';
+  return (
+    <div className='mb-5 flex items-center gap-2'>
+      {onTap ? (
+        <button type='button' onClick={onTap} className={cn(look, TAP)}>
+          {inside}
+        </button>
+      ) : (
+        <p className={look}>{inside}</p>
+      )}
+      <button
+        type='button'
+        aria-label='Type instead'
+        onClick={onWrite}
+        className={cn(ROUND, 'bg-[#432E3A] text-[#FFB0D8]', TAP)}
+      >
+        <Icon name='keyboard' />
+      </button>
+    </div>
+  );
+}
+
+/** The same with the keyboard. */
+function Write({ call, onTalk }: { call: Call; onTalk: () => void }): React.JSX.Element {
+  const [text, setText] = useState('');
+  const { status: ear } = earState.use();
+  const field = useRef<HTMLInputElement>(null);
   const off = call.muted || !!call.heldAt;
-
-  const hear = (): void => {
-    let heard = '';
-    setHearing(true);
-    stop.current = listen({
-      onText: (words) => {
-        heard = words;
-        setText(words);
-      },
-      onDone: (problem) => {
-        stop.current = null;
-        setText('');
-        const { call: now } = callNow.get();
-        if (heard.trim() && now && !now.muted) say(heard);
-        if (problem) {
-          keep.current = false;
-          toast(problem === 'denied' ? 'Allow the microphone to talk' : 'The microphone stopped working');
-        }
-        // The line stays open until the player turns the microphone off.
-        if (keep.current && now?.phase === 'connected') hear();
-        else setHearing(false);
-      }
-    });
-  };
-  const toggle = (): void => {
-    if (hearing) {
-      keep.current = false;
-      stop.current?.();
-      return;
-    }
-    if (!canListen())
-      return void toast('Speech recognition is not available in this browser. Type what you want to say.');
-    keep.current = true;
-    hear();
-  };
-
+  const deaf = !canListen() || ear === 'missing';
+  useEffect(() => field.current?.focus({ preventScroll: true }), []);
   return (
     <form
-      className='mb-5 flex items-center gap-2'
+      className='mb-5'
       onSubmit={(event) => {
         event.preventDefault();
         if (!text.trim() || off) return;
@@ -643,55 +800,59 @@ function Speak({ call }: { call: Call }): React.JSX.Element {
         setText('');
       }}
     >
-      <input
-        autoFocus={matchMedia('(pointer: fine)').matches}
-        value={text}
-        disabled={off}
-        onChange={(event) => setText(event.target.value)}
-        aria-label='What you say'
-        placeholder={
-          call.heldAt
-            ? 'The call is on hold'
-            : call.muted
-              ? 'You are muted'
-              : hearing
-                ? 'Listening…'
+      {deaf && (
+        <p className='mb-2 px-2 text-[13px] leading-[17px] text-white/70'>
+          This browser cannot understand speech, so type what you want to say. Chrome, Edge and Safari can.
+        </p>
+      )}
+      <div className='flex items-center gap-2'>
+        <input
+          ref={field}
+          value={text}
+          disabled={off}
+          enterKeyHint='send'
+          onChange={(event) => {
+            setText(event.target.value);
+            typing();
+          }}
+          aria-label='What you say'
+          placeholder={
+            call.heldAt
+              ? 'The call is on hold'
+              : call.muted
+                ? 'You are muted'
                 : call.stage === 'voicemail'
                   ? 'Say your message'
                   : call.stage === 'menu'
                     ? 'Say what you need, or use the keypad'
                     : 'Say something'
-        }
-        className='h-13 min-w-0 flex-1 rounded-full bg-white/10 px-5 text-base outline-none placeholder:text-white/60 focus:bg-white/14 disabled:opacity-60'
-      />
-      {text.trim() && !hearing ? (
-        <button
-          type='submit'
-          aria-label='Say it'
-          disabled={off}
-          className={cn(
-            'grid size-13 shrink-0 place-items-center rounded-full bg-[#FFD8E8] text-[#3E001D]',
-            TAP
-          )}
-        >
-          <Icon name='send' />
-        </button>
-      ) : (
-        <button
-          type='button'
-          aria-label={hearing ? 'Stop listening' : 'Talk'}
-          aria-pressed={hearing}
-          disabled={off}
-          onClick={toggle}
-          className={cn(
-            'grid size-13 shrink-0 place-items-center rounded-full',
-            hearing ? 'animate-pulse bg-[#FF5449] text-[#1A0000]' : 'bg-[#432E3A] text-[#FFB0D8]',
-            TAP
-          )}
-        >
-          <Icon name={hearing ? 'mic_fill' : 'mic'} />
-        </button>
-      )}
+          }
+          className='h-13 min-w-0 flex-1 rounded-full bg-white/10 px-5 text-base outline-none placeholder:text-white/60 focus:bg-white/14 disabled:opacity-60'
+        />
+        {text.trim() || deaf ? (
+          <button
+            type='submit'
+            aria-label='Say it'
+            disabled={off || !text.trim()}
+            className={cn(ROUND, 'bg-[#FFD8E8] text-[#3E001D] disabled:opacity-40', TAP)}
+          >
+            <Icon name='send' />
+          </button>
+        ) : (
+          <button
+            type='button'
+            aria-label='Talk'
+            onClick={() => {
+              unlockVoices();
+              if (ear !== 'on') retryEar();
+              onTalk();
+            }}
+            className={cn(ROUND, 'bg-[#432E3A] text-[#FFB0D8]', TAP)}
+          >
+            <Icon name='mic' />
+          </button>
+        )}
+      </div>
     </form>
   );
 }

@@ -6,16 +6,16 @@ import { activeEmployees } from '@/world/company';
 import { persona } from '@/world/personas';
 import { getPlayer } from '@/world/player';
 import { contactsState } from './contacts-state';
-import { companyLine, isNumber, numberKey, prettyNumber, storedNumber } from './numbers';
+import { companyLine, isNumber, kindOfNumber, numberKey, prettyNumber, storedNumber } from './numbers';
 import type { Actor } from '@/contracts/actors';
 import type { Id } from '@/contracts/common';
 import type { Desk } from '@/world/desks';
 
 /** Who is behind a number, as far as the world knows; what the phone may show is `nameOf`. */
 export interface Party {
-  /** `actor:<id>`, `desk:<domain>` or `number:<digits>` */
+  /** `actor:<id>`, `desk:<domain>`, `number:<digits>` or `emergency:<number>` */
   key: string;
-  kind: 'person' | 'business' | 'stranger' | 'nobody';
+  kind: 'person' | 'business' | 'stranger' | 'nobody' | 'emergency';
   actorId?: Id;
   desk?: Desk;
   number: string;
@@ -84,6 +84,7 @@ const domainOf = (actor: Actor): string | undefined =>
 
 export function partyOfActor(actor: Actor): Party {
   const number = numberOf(actor);
+  if (kindOfNumber(number) === 'emergency') return emergencyParty(number);
   if (isPerson(actor)) return { key: `actor:${actor.id}`, kind: 'person', actorId: actor.id, number };
   const domain = domainOf(actor);
   return {
@@ -95,7 +96,15 @@ export function partyOfActor(actor: Actor): Party {
   };
 }
 
+/** A control room: `contracts/emergency.ts` speaks for it. */
+export const emergencyParty = (number: string): Party => ({
+  key: `emergency:${numberKey(number)}`,
+  kind: 'emergency',
+  number
+});
+
 export function partyAt(number: string): Party {
+  if (kindOfNumber(number) === 'emergency') return emergencyParty(number);
   const line = companyLine(number);
   if (line) {
     const desk = deskFor(line.domain);
@@ -145,6 +154,8 @@ export const knows = (actor: Actor): boolean =>
 /** `said` is the name the sender gave itself (a service's sender name). */
 export function shownAt(number: string, said?: string): Shown {
   const { own, removed } = contactsState.get();
+  if (kindOfNumber(number) === 'emergency')
+    return { name: `Emergency ${number.replace(/\D/g, '')}`, known: true, business: true, simulated: true };
   const key = numberKey(number);
   const entry = isNumber(number)
     ? Object.values(own).find((c) => c.phones.some(({ value }) => numberKey(value) === key))

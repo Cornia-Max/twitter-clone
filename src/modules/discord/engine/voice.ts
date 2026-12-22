@@ -4,6 +4,7 @@ import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp, hash } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
+import { agentSpeaker, canSpeak, hush, say as sayAloud, speakable, speakerOf } from '@/world/voice';
 import { factsFor } from './facts';
 import { othersIn } from './dms';
 import { clyde, receive } from './messages';
@@ -74,7 +75,7 @@ export function leaveVoice(): void {
   const { voice } = live.get();
   if (!voice) return;
   stopLoop();
-  globalThis.speechSynthesis?.cancel();
+  hush();
   live.set((s) => void (s.voice = null));
 }
 /** Also works before joining: the choice is taken along. */
@@ -83,7 +84,7 @@ function setMic(muted: boolean, deafened: boolean): void {
     s.mic = { muted, deafened };
     if (s.voice) Object.assign(s.voice, s.mic);
   });
-  if (deafened) globalThis.speechSynthesis?.cancel();
+  if (deafened) hush();
 }
 export function toggleMute(): void {
   const { muted, deafened } = live.get().mic;
@@ -217,13 +218,9 @@ async function think(): Promise<void> {
 }
 
 function speakAloud(line: VoiceLine): void {
-  const synth = globalThis.speechSynthesis;
-  if (!synth || !me().speech || live.get().voice?.deafened || line.userId === myId()) return;
-  const words = new SpeechSynthesisUtterance(line.text);
-  const voices = synth.getVoices().filter(({ lang }) => lang.startsWith('en'));
-  words.voice = voices[hash(line.userId) % Math.max(1, voices.length)] ?? null;
-  words.pitch = 0.75 + (hash(`pitch:${line.userId}`) % 60) / 100;
-  synth.speak(words);
+  if (!canSpeak() || !me().speech || live.get().voice?.deafened || line.userId === myId()) return;
+  const actor = actorOf(line.userId);
+  sayAloud({ text: speakable(line.text), who: actor ? speakerOf(actor) : agentSpeaker(line.userId) });
 }
 
 let timer: ReturnType<typeof setInterval> | undefined;

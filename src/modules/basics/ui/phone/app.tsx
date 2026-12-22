@@ -2,10 +2,31 @@ import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { openApp } from '@/os/api';
 import { getActor } from '@/world/actors';
+import {
+  canInterrupt,
+  canListen,
+  LANGUAGES,
+  speechService,
+  spokenLanguage,
+  voiceSettings
+} from '@/world/voice';
 import { openCallScreen } from '../../engine/calls/calls';
 import { callNow, calls } from '../../engine/calls/state';
 import { numberOf } from '../../engine/directory';
-import { Fab, Icon, IconBtn, More, Nav, routeOf, SearchField, Setting, Switch, TAP } from '../kit';
+import {
+  Btn,
+  choose,
+  Fab,
+  Icon,
+  IconBtn,
+  More,
+  Nav,
+  routeOf,
+  SearchField,
+  Setting,
+  Switch,
+  TAP
+} from '../kit';
 import { Root } from '../root';
 import { CallBar } from './call-screen';
 import { DialPad, useCall } from './dial-pad';
@@ -138,15 +159,66 @@ export default function Phone({ path, navigate, back }: SurfaceProps): React.JSX
   );
 }
 
+/** The same for calls, Discord, Meet and Spaces. */
+function VoiceSettings(): React.JSX.Element {
+  const { microphone, captions } = voiceSettings.use();
+  const spoken = spokenLanguage();
+  const pick = async (): Promise<void> => {
+    const language = await choose({
+      title: 'What do you speak?',
+      options: LANGUAGES.map(([value, label]) => ({ value, label })),
+      value: spoken
+    });
+    if (language) voiceSettings.set((s) => void (s.language = language));
+  };
+  return (
+    <>
+      <h2 className='px-4 pt-6 pb-2 text-sm font-medium text-(--primary)'>Talking</h2>
+      <div className='mb-6 overflow-hidden rounded-3xl bg-(--surface)'>
+        <Setting
+          title='Talk with your voice'
+          text={
+            canListen()
+              ? `${speechService()} turns it into text, and the text goes to Claude`
+              : 'This browser cannot understand speech. Chrome, Edge and Safari can.'
+          }
+        >
+          <Switch
+            label='Talk with your voice'
+            on={microphone && canListen()}
+            disabled={!canListen()}
+            onChange={(on) => voiceSettings.set((s) => void (s.microphone = on))}
+          />
+        </Setting>
+        <Setting title='Captions' text='What everybody says, as text'>
+          <Switch
+            label='Captions'
+            on={captions}
+            onChange={(on) => voiceSettings.set((s) => void (s.captions = on))}
+          />
+        </Setting>
+        <Setting
+          title='Talk over others'
+          text='The microphone stays open while they talk. Best with headphones; without it you tap to interrupt on a phone.'
+        >
+          <Switch
+            label='Talk over others'
+            on={canInterrupt()}
+            onChange={(on) => voiceSettings.set((s) => void (s.interrupt = on ? 'on' : 'off'))}
+          />
+        </Setting>
+        <Setting title='Your language' text={LANGUAGES.find(([tag]) => tag === spoken)?.[1] ?? spoken}>
+          <Btn onClick={() => void pick()}>Change</Btn>
+        </Setting>
+      </div>
+    </>
+  );
+}
+
 function PhoneSettings({ back }: { back: () => void }): React.JSX.Element {
   const { speaker, holdMusic, keypadTones } = calls.use();
   const rows = [
-    [
-      'speaker',
-      'Read the other side aloud',
-      'Uses your computer’s voices. Captions are always shown.',
-      speaker
-    ],
+    ['speaker', 'Speakerphone', 'Voices on a call are louder', speaker],
     ['holdMusic', 'Play hold music', 'While you wait in a company’s queue', holdMusic],
     ['keypadTones', 'Keypad tones', 'The sounds of the dial pad', keypadTones]
   ] as const;
@@ -156,7 +228,7 @@ function PhoneSettings({ back }: { back: () => void }): React.JSX.Element {
         <IconBtn icon='arrow_back' label='Back' onClick={back} />
         <h1 className='px-2 text-[22px]'>Settings</h1>
       </header>
-      <div className='mx-auto w-full max-w-[40rem] px-3'>
+      <div className='mx-auto min-h-0 w-full max-w-[40rem] flex-1 overflow-y-auto px-3'>
         <h2 className='px-4 pt-4 pb-2 text-sm font-medium text-(--primary)'>Sounds and voices</h2>
         <div className='overflow-hidden rounded-3xl bg-(--surface)'>
           {rows.map(([name, title, text, on]) => (
@@ -165,6 +237,7 @@ function PhoneSettings({ back }: { back: () => void }): React.JSX.Element {
             </Setting>
           ))}
         </div>
+        <VoiceSettings />
       </div>
     </section>
   );

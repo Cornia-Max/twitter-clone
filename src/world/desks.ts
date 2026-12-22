@@ -21,6 +21,8 @@ export interface Desk {
   role: string;
   /** False for fictional organisations. */
   real?: boolean;
+  /** Where the people sit who pick up the phone there ('Kingston, Jamaica'). It decides how they sound. */
+  place?: string;
   /** Brand key of the login the player has there. With it, abuse can cost the player that account. */
   service?: string;
   /**
@@ -193,12 +195,14 @@ export async function askDesk(
     /** The login it is about, where that is known, like on the page of a closed account. */
     accountId?: Id;
   },
-  lane: Lane = 'react'
+  lane: Lane = 'react',
+  /** Who thinks it over: `talk` (src/world/voice) for somebody who is listening. */
+  mind: typeof converse = converse
 ): Promise<ConverseResult & { actorId: Id; actions: DeskAction[] }> {
   const actor = actorOf(desk);
   const account = accountOf(desk, accountId);
   const facts = desk.facts?.(account);
-  const result = await converse(
+  const result = await mind(
     {
       theirJob: true,
       ...request,

@@ -106,7 +106,7 @@ export function useCall(): { call: (number: string) => void; refused: React.JSX.
       setNote({
         title:
           kind === 'emergency'
-            ? 'Use a real phone for emergencies'
+            ? 'This number does not work here'
             : kind === 'real'
               ? 'Can’t call this number'
               : 'Call not sent',
@@ -117,7 +117,7 @@ export function useCall(): { call: (number: string) => void; refused: React.JSX.
       <Alert
         open={!!note}
         title={note?.title ?? ''}
-        icon={note?.title.startsWith('Use a real') ? 'warning' : undefined}
+        icon={note?.title.startsWith('This number') ? 'warning' : undefined}
         onClose={() => setNote(null)}
         actions={<Btn onClick={() => setNote(null)}>OK</Btn>}
       >
@@ -256,7 +256,9 @@ export function DialPad({
             aria-label='Number'
             className={cn(
               'min-w-0 flex-1 truncate text-center tabular-nums',
-              number.length > 13 ? 'text-2xl' : 'text-[34px]'
+              ['text-[34px]', 'text-[28px]', 'text-[22px]', 'text-[17px]'][
+                [12, 15, 18].filter((most) => typedNumber(number).length > most).length
+              ]
             )}
           >
             {typedNumber(number)}

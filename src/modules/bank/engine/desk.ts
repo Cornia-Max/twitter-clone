@@ -38,6 +38,13 @@ function chaseFacts(): string {
       const last = txnsOf(a.id).slice(0, 4).map(line).join('; ');
       return `${nameOf(a)} ${ending(a)}: balance ${usd(a.balanceCents)}, ${a.status}${isCreditCard(a) ? `, limit ${usd(a.creditLimitCents ?? 0)}, APR ${(a.aprBps ?? 0) / 100}%, autopay ${settingsOf(a.id).autopay}` : ''}${overdrafts[a.id] ? `, overdrawn since ${longDate(overdrafts[a.id].since)}` : ''}. Last: ${last || 'nothing'}`;
     }),
+    // Callers know the digits on their card, not those of the account behind it.
+    ...Object.values(money.get().cards)
+      .filter((c) => accounts.some((a) => a.id === c.accountId) && !c.label.endsWith('(replaced)'))
+      .map(
+        (c) =>
+          `Card ending ${c.last4} belongs to ${nameOf(accounts.find((a) => a.id === c.accountId)!)}${c.frozen ? ', locked' : ''}`
+      ),
     ...Object.values(loans)
       .filter((l) => !['paid', 'closed'].includes(l.status))
       .map(

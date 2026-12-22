@@ -4,6 +4,8 @@ import type { Id, Ms } from './common';
 export interface CallsService {
   /** Makes the player's phone ring. If they pick up, the actor speaks through `converse({ channel: 'call' })`. */
   ring(input: { actorId: Id; situation: string; opening?: string }): void;
+  /** Dials a number as if the player had, and opens the call. Returns why not, when the phone refuses. */
+  dial(number: string): string | null;
 }
 
 export interface CalendarEvent {

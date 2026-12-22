@@ -7,7 +7,8 @@ function audio(): AudioContext | null {
   if (typeof AudioContext === 'undefined') return null;
   try {
     context ??= new AudioContext();
-    if (context.state === 'suspended') void context.resume();
+    // Besides 'suspended' an iPhone knows 'interrupted', after the screen was off.
+    if (context.state !== 'running') void context.resume().catch(() => undefined);
     return context;
   } catch {
     return null;
@@ -24,6 +25,52 @@ interface Sound {
   /** Rings out like a bell instead of stopping like a tone. */
   bell?: boolean;
   loudness?: number;
+  /** Comes down the telephone line, which carries nothing below 300 Hz and nothing above 3400. */
+  line?: boolean;
+}
+
+/** Call it from a tap, and sounds may start later without one. */
+export const wakeSound = (): void => void audio();
+
+/** What is left of a sound at the other end of a telephone line. */
+function narrow(ctx: AudioContext, into: AudioNode): AudioNode {
+  const low = ctx.createBiquadFilter();
+  low.type = 'highpass';
+  low.frequency.value = 300;
+  const high = ctx.createBiquadFilter();
+  high.type = 'lowpass';
+  high.frequency.value = 3400;
+  low.connect(high).connect(into);
+  return low;
+}
+
+/** An open line is never quite silent. One hears that somebody is there before they say a word. */
+export function openLine(gainOf: () => number = volume): () => void {
+  const ctx = audio();
+  if (!ctx) return () => undefined;
+  const buffer = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate);
+  const samples = buffer.getChannelData(0);
+  let drift = 0;
+  for (let i = 0; i < samples.length; i++) {
+    drift = drift * 0.97 + (Math.random() * 2 - 1) * 0.03;
+    // The end runs into the beginning, so that the loop does not click.
+    samples[i] = drift * Math.min(1, i / 2000, (samples.length - i) / 2000);
+  }
+  const noise = ctx.createBufferSource();
+  noise.buffer = buffer;
+  noise.loop = true;
+  const out = ctx.createGain();
+  out.gain.setValueAtTime(0, ctx.currentTime);
+  out.gain.linearRampToValueAtTime(gainOf() * 0.09, ctx.currentTime + 0.05);
+  noise.connect(narrow(ctx, out));
+  out.connect(ctx.destination);
+  noise.start();
+  return () => {
+    // A line goes dead at once.
+    out.gain.cancelScheduledValues(ctx.currentTime);
+    out.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
+    noise.stop(ctx.currentTime + 0.1);
+  };
 }
 
 function play(sound: Sound, gainOf: () => number): () => void {
@@ -31,7 +78,7 @@ function play(sound: Sound, gainOf: () => number): () => void {
   if (!ctx) return () => undefined;
   const out = ctx.createGain();
   out.gain.value = gainOf() * (sound.loudness ?? 0.14);
-  out.connect(ctx.destination);
+  out.connect(sound.line ? narrow(ctx, ctx.destination) : ctx.destination);
   const start = ctx.currentTime + 0.03;
   for (const [at, pitch, length] of sound.notes)
     for (const hz of [pitch].flat()) {
@@ -81,8 +128,8 @@ export function dtmf(key: string): void {
 
 export const LINE_SOUNDS = {
   /** North American ringback: two seconds on, four off. */
-  ringback: { notes: [[0, [440, 480], 2]], every: 6, loudness: 0.05 },
-  busy: { notes: [[0, [480, 620], 0.5]], every: 1, loudness: 0.05 },
+  ringback: { notes: [[0, [440, 480], 2]], every: 6, loudness: 0.05, line: true },
+  busy: { notes: [[0, [480, 620], 0.5]], every: 1, loudness: 0.05, line: true },
   /** "The number you have dialed": three rising tones. */
   notInService: {
     notes: [
@@ -91,9 +138,10 @@ export const LINE_SOUNDS = {
       [0.7, 1776.7, 0.38]
     ],
     every: 3600,
-    loudness: 0.05
+    loudness: 0.05,
+    line: true
   },
-  beep: { notes: [[0, 1000, 0.4]], every: 3600, loudness: 0.06 },
+  beep: { notes: [[0, 1000, 0.4]], every: 3600, loudness: 0.06, line: true },
   ringtone: {
     notes: [
       [0, 659.26, 0.9],
@@ -127,7 +175,8 @@ export const LINE_SOUNDS = {
     ]),
     every: 16,
     bell: true,
-    loudness: 0.05
+    loudness: 0.09,
+    line: true
   }
 } satisfies Record<string, Sound>;
 

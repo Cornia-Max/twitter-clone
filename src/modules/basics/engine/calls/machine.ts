@@ -42,6 +42,8 @@ export type CallEvent =
   | { type: 'connect'; at: Ms; stage: Stage }
   | { type: 'stage'; stage: Stage }
   | { type: 'say'; line: CallLine }
+  /** A line goes on while it is being spoken, or ends where somebody cut in. Empty: it was never heard. */
+  | { type: 'text'; id: Id; text: string }
   | { type: 'digit'; digit: string }
   | { type: 'mute'; on: boolean }
   | { type: 'hold'; at: Ms | null }
@@ -80,6 +82,13 @@ export function step(call: Call, event: CallEvent): Call {
       return live || event.line.from === 'note' || call.stage === 'screening'
         ? { ...call, lines: [...call.lines, event.line] }
         : call;
+    case 'text':
+      return {
+        ...call,
+        lines: call.lines.flatMap((line) =>
+          line.id !== event.id ? [line] : event.text ? [{ ...line, text: event.text }] : []
+        )
+      };
     case 'digit':
       return live && /^[\d*#]$/.test(event.digit)
         ? { ...call, digits: (call.digits + event.digit).slice(-40) }

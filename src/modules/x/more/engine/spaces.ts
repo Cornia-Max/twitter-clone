@@ -3,11 +3,12 @@ import { brain, BrainError } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
-import { chaos, clamp, hash } from '@/kernel/rng';
+import { chaos, clamp } from '@/kernel/rng';
 import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
+import { agentSpeaker, canSpeak, hush, say, speakable, speakerOf } from '@/world/voice';
 import {
   accountById,
   accountOfActor,
@@ -257,18 +258,13 @@ export function speak(id: Id, text: string): void {
   void keepTalking(id, true);
 }
 
-/** Reads a line out in a voice that stays with its speaker, where the browser has voices. */
+/** Reads a line out in the voice of its speaker. */
 export function sayAloud({ by, text }: SpaceLine): void {
-  const synth = globalThis.speechSynthesis;
-  if (!synth || isMine(by) || spaces.get().silent) return;
-  const words = new SpeechSynthesisUtterance(text);
-  const voices = synth.getVoices().filter(({ lang }) => lang.startsWith('en'));
-  words.voice = voices[hash(by) % Math.max(1, voices.length)] ?? null;
-  words.pitch = 0.75 + (hash(`pitch:${by}`) % 60) / 100;
-  words.rate = 1.1;
-  synth.speak(words);
+  if (!canSpeak() || isMine(by) || spaces.get().silent) return;
+  const actor = getActor(accountById(by)?.actorId ?? by);
+  say({ text: speakable(text), who: actor ? speakerOf(actor) : agentSpeaker(by) });
 }
-export const hush = (): void => globalThis.speechSynthesis?.cancel();
+export { hush };
 
 const talking = new Set<Id>();
 /** Writes the next minute or so when the room is about to fall silent. Only runs while the player listens. */

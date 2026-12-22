@@ -1,7 +1,12 @@
-import { hash } from '@/kernel/rng';
 import { os } from '@/os/api';
+import { getActor } from '@/world/actors';
+import { agentSpeaker, say, speakerOf, spokenLanguage, unlockVoices } from '@/world/voice';
+import type { Speaker } from '@/world/voice';
 
-/** What the browser can do with voices. Both sides are optional; a call works without either. */
+/* Dictation into a text field, and single texts read aloud. Conversations use the voice kit (src/world/voice) itself. */
+
+export { canListen, canSpeak, speakingTime } from '@/world/voice';
+
 interface Recognition {
   lang: string;
   interimResults: boolean;
@@ -14,27 +19,19 @@ interface Recognition {
 }
 type RecognitionClass = new () => Recognition;
 
-const recognitionClass = (): RecognitionClass | undefined =>
-  typeof window === 'undefined'
-    ? undefined
-    : ((window as unknown as Record<string, RecognitionClass | undefined>).SpeechRecognition ??
-      (window as unknown as Record<string, RecognitionClass | undefined>).webkitSpeechRecognition);
-
-export const canListen = (): boolean => !!recognitionClass();
-export const canSpeak = (): boolean => typeof speechSynthesis !== 'undefined';
-
 /** Listens to one utterance. `onText` gets what was understood so far, `onDone` the end of it. */
 export function listen(input: {
   onText: (text: string, final: boolean) => void;
   onDone: (problem?: 'denied' | 'failed') => void;
 }): () => void {
-  const Class = recognitionClass();
+  const host = window as unknown as Record<string, RecognitionClass | undefined>;
+  const Class = host.SpeechRecognition ?? host.webkitSpeechRecognition;
   if (!Class) {
     input.onDone('failed');
     return () => undefined;
   }
   const recognition = new Class();
-  recognition.lang = navigator.language || 'en-US';
+  recognition.lang = spokenLanguage();
   recognition.interimResults = true;
   recognition.continuous = false;
   let problem: 'denied' | 'failed' | undefined;
@@ -55,34 +52,19 @@ export function listen(input: {
   return () => recognition.abort();
 }
 
-/** How long it takes to say something: about 165 words a minute. */
-export const speakingTime = (text: string): number =>
-  Math.max(900, text.trim().split(/\s+/).length * 365 + (text.match(/[.!?,;:]/g)?.length ?? 0) * 140);
+/** How loud a call is. A telephone is never quite silent, whatever the media volume says. */
+export const lineVolume = (loud: boolean): number =>
+  Math.max(0.3, Math.min(1, os.get().volume * (loud ? 1.6 : 1)));
 
-/** Reads a line aloud in a voice that belongs to `seed`. Returns how to stop it. */
-export function speak(text: string, seed: string, onEnd: () => void): () => void {
-  let over = false;
-  const end = (): void => {
-    if (over) return;
-    over = true;
-    clearTimeout(guard);
-    onEnd();
-  };
-  // Some browsers have no voices and never say that they are done.
-  const guard = setTimeout(end, speakingTime(text) * 1.8 + 1500);
-  const utterance = new SpeechSynthesisUtterance(text);
-  const voices = speechSynthesis.getVoices().filter(({ lang }) => lang.startsWith('en'));
-  if (voices.length) utterance.voice = voices[hash(`voice:${seed}`) % voices.length];
-  utterance.pitch = 0.85 + (hash(`pitch:${seed}`) % 30) / 100;
-  utterance.rate = 1.02;
-  utterance.volume = Math.min(1, os.get().volume + 0.15);
-  utterance.onend = end;
-  utterance.onerror = end;
-  speechSynthesis.cancel();
-  speechSynthesis.speak(utterance);
-  return () => {
-    over = true;
-    clearTimeout(guard);
-    speechSynthesis.cancel();
-  };
+/** Whoever has this number, as a voice. `key` is 'actor:<id>' or a number. */
+export function voiceOfKey(key: string): Speaker {
+  const actor = key.startsWith('actor:') ? getActor(key.slice(6)) : undefined;
+  return actor ? speakerOf(actor) : agentSpeaker(key);
+}
+
+/** Reads a text aloud in the voice of `key`. Call it from a tap. Returns how to stop it. */
+export function speak(text: string, key: string, onEnd: () => void): () => void {
+  unlockVoices();
+  const spoken = say({ text, who: voiceOfKey(key), volume: lineVolume(true), onEnd });
+  return () => void spoken.stop();
 }

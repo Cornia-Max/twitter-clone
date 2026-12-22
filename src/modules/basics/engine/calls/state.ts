@@ -14,6 +14,10 @@ export interface LogEntry {
   seen: boolean;
   /** Live captions of the call, for a while. */
   lines?: Pick<CallLine, 'from' | 'text' | 'at'>[];
+  /** Somebody was still talking when this was written. Found at the next start, the page was closed in the middle. */
+  open?: boolean;
+  /** Why they called. */
+  situation?: string;
 }
 
 export interface Voicemail {
@@ -40,7 +44,7 @@ export const calls = createSlice(
     log: [] as LogEntry[],
     voicemails: [] as Voicemail[],
     menus: {} as Record<string, PhoneMenu>,
-    /** Reads the other side aloud through the computer's speaker. */
+    /** Louder. Everybody is heard without it, too. */
     speaker: false,
     holdMusic: false,
     keypadTones: true
@@ -63,8 +67,8 @@ export const callNow = createSlice(
     minimized: false,
     /** The other side is thinking about what to say. */
     thinking: false,
-    /** The line being spoken, revealed word by word. */
-    speaking: null as { id: Id; at: Ms; ms: Ms } | null
+    /** The line being spoken, and how many of its characters have been heard. */
+    speaking: null as { id: Id; heard: number } | null
   }),
   { persist: false }
 );
@@ -86,6 +90,8 @@ export function logCall(call: Call, now: Ms): void {
     number: call.number,
     actorId: call.actorId,
     seen: call.direction === 'out' || outcome !== 'missed',
+    ...(call.phase === 'connected' && call.stage === 'person' && { open: true }),
+    ...(call.situation && { situation: call.situation }),
     ...(call.lines.length && {
       lines: call.lines.slice(-120).map(({ from, text, at }) => ({ from, text, at }))
     })
