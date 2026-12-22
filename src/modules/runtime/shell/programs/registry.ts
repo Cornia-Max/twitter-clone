@@ -30,6 +30,7 @@ group(
   () => import('./system'),
   'whoami id groups hostname uname arch nproc uptime w who tty=ttyName date cal sleep timeout nohup watch ps pgrep pkill killall pidof free vmstat top htop bash sh=bash dash=bash sudo su env printenv which whereis nice setsid stdbuf time clear reset tput stty lscpu lspci lsblk mount dmesg lsb_release=lsbRelease ss netstat=ss lsof ip ifconfig systemctl service journalctl docker crontab expr bc factor openssl uuidgen man apropos whatis info neofetch fastfetch=neofetch cowsay reboot shutdown=reboot useradd'
 );
+group(() => import('./twins'), 'true=yes false=no echo printf pwd kill test [=bracket');
 group(() => import('./net'), 'curl wget ping dig nslookup host=hostCommand traceroute nc');
 group(() => import('./ssh'), 'ssh ssh-copy-id=sshCopyId');
 group(() => import('./openssh/keygen'), 'ssh-keygen=sshKeygen');

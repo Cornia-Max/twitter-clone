@@ -10,4 +10,22 @@ describe('sudo', () => {
     expect((await $('sudo -u ubuntu whoami')).out).toBe('ubuntu\n');
     expect((await $('sudo nothing-here')).err).toContain('sudo: nothing-here: command not found');
   });
+
+  it('runs the programs that share their name with a shell builtin', async () => {
+    const { $ } = testShell({ user: 'shadeform' });
+    expect(await $('sudo -n true && echo SUDO-OK')).toEqual({ out: 'SUDO-OK\n', err: '', status: 0 });
+    expect((await $('sudo false; echo $?')).out).toBe('1\n');
+    expect((await $('sudo echo hi there')).out).toBe('hi there\n');
+    expect((await $(`sudo printf '%s-%03d\\n' a 7`)).out).toBe('a-007\n');
+    expect(
+      (await $('cd /tmp && sudo pwd; sudo test -d /etc && echo yes; sudo [ 1 -gt 2 ] || echo no')).out
+    ).toBe('/tmp\nyes\nno\n');
+    expect((await $('which true echo test; ls /bin/true')).out).toBe(
+      '/usr/bin/true\n/usr/bin/echo\n/usr/bin/test\n/bin/true\n'
+    );
+    expect(
+      (await $('timeout 5 true; echo $?; env X=1 echo a; nohup true; echo b | xargs -I{} echo {}{}')).out
+    ).toBe('0\na\nbb\n');
+    expect((await $('sudo -u nobody true')).status).toBe(1);
+  });
 });
