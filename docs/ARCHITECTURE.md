@@ -136,6 +136,21 @@ and split hot from cold state. Slice names are global: prefix with your module i
   notices: X argues, reporters write, candidates apply. Honest `importance`: an unknown's first LoRA is 0.02, a
   bankruptcy of a funded start-up 0.35, a frontier model 0.95.
 - `contributeBrief('mod', () => 'one factual line')` so every character can know the state of your corner.
+- Services that are easily overlooked, all through `tryService`:
+  - `calls`: `ring({ actorId, situation, opening? })` makes the phone ring; whoever calls speaks for themselves.
+  - `calendar`: `add({ title, startsAt, endsAt, link, source: 'invite' })`; the answer arrives as `calendar.responded`.
+  - `social`: `postAs({ actorId, text, media, url })`, with a picture from `draw()` where the real account would post one.
+  - `outside`: `arrange(visit)` for an appointment in person, and `outcomes(kind, (visit) => [...])` in `start()` for what can
+    really be settled there. A kind nobody registered can only end in talk.
+  - `github`: `mine()` and `repo(fullName)`; `hub` for Hugging Face; `web`: `lookup(url)`, `acceptsMail(domain)`.
+  - `takedowns` and `property`: read the comments in their contracts before you build anything about copyright or buildings.
+
+### A world that is already running
+
+The app is on a public address, and the player has a world saved in their browser. The shape of saved state is a promise:
+a new top-level key in a slice needs nothing, any other change needs `version` and `migrate`, or code that copes with what
+was saved before. Volumes, event names and actor ids are saved too. An update must never cost somebody their world, their
+money or a message.
 
 ## Claude
 
