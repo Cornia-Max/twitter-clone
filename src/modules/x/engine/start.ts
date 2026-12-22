@@ -4,7 +4,7 @@ import { provide } from '@/kernel/services';
 import { accountsOf } from '@/world/accounts';
 import { contributeBrief } from '@/world/brief';
 import { keepPace } from '@/world/pace';
-import { openPlayerAccount } from './accounts';
+import { openPlayerAccount, wakeCompanies } from './accounts';
 import { ambient, startAmbient } from './ambient';
 import { startCompanies } from './companies';
 import { startConsequences } from './consequences';
@@ -27,6 +27,7 @@ import type { Unsubscribe } from '@/contracts/common';
 
 export function startX(): Unsubscribe[] {
   worldSeed();
+  wakeCompanies();
   provide('social', social);
   contributeBrief('x', xBrief);
   for (const login of accountsOf('x')) openPlayerAccount(login);

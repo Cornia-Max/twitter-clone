@@ -4,6 +4,7 @@ import { mirror } from '@/mirror';
 import { accountsOf, updateAccount } from '@/world/accounts';
 import { actors, getActor, rememberActor } from '@/world/actors';
 import { actorOfDomain, ownHost } from '@/world/desks';
+import { ORGS } from '@/world/orgs';
 import { getPlayer } from '@/world/player';
 import { listed } from './catalogue';
 import { followersAt } from './metrics';
@@ -44,6 +45,15 @@ export const isReal = ({ id }: Pick<StoredAccount, 'id'>): boolean => id.startsW
 /** Nobody has read its numbers yet, so nobody knows them. */
 export const isUnread = (account: StoredAccount): boolean =>
   isReal(account) && !account.isPlayer && !account.mirroredAt && !account.countedAt;
+/** An account nobody uses. Whoever moves to another handle leaves one behind under the old name. */
+export const isShell = ({ followers, posts }: Pick<StoredAccount, 'followers' | 'posts'>): boolean =>
+  !followers && !posts;
+/** How many people see what somebody posts. Of somebody real only what X says, never a guess. */
+export function audienceOf(actor: Actor): number {
+  const account = actor.real && actor.handles.x ? findAccount(actor.handles.x) : undefined;
+  if (!actor.real || account?.isPlayer) return actor.reach;
+  return account ? viewAccount(account).followers : 0;
+}
 
 /** How many of the player's accounts follow somebody: the only follower the real X does not know of. */
 const mineFollowing = (id: Id): number =>
@@ -239,12 +249,19 @@ const ONE_PERSON =
 const speaksForAnOffice = ({ name, bio }: MirrorXProfile): boolean =>
   OFFICE.test(`${name}\n${bio}`) && AS_A_GROUP.test(bio) && !ONE_PERSON.test(`${name}\n${bio}`);
 
+/** Companies of the directory also write mails, send bills and pick up the phone, however few follow them on X. */
+const inDirectory = (handle: string): boolean =>
+  ORGS.some(({ x }) => x?.toLowerCase() === cleanHandle(handle));
+/** Met through a mail address or a website: a company or an office, never a private person. */
+const isOrganisation = (actor: Actor | undefined): boolean => !!actor?.id.startsWith('org:');
+
 export function kindOfProfile(profile: MirrorXProfile): {
   kind: 'org' | 'public_figure';
   simulatable: boolean;
 } {
   const known = listed(profile.handle);
   if (known) return { kind: known.kind, simulatable: true };
+  if (inDirectory(profile.handle)) return { kind: 'org', simulatable: true };
   const badge = profile.verified === 'gold' || profile.verified === 'grey';
   if (badge) return { kind: 'org', simulatable: !profile.protected };
   if (profile.followers < PUBLIC_FIGURE_FOLLOWERS)
@@ -332,27 +349,50 @@ export function saveTop(profile: MirrorXProfile, actorId?: Id): StoredAccount {
   return viewAccount(account);
 }
 
+/** Worlds in which a company was once taken for a private person, and fell silent everywhere: it speaks again. */
+export function wakeCompanies(): void {
+  const silenced = Object.values(actors.get().byId).filter(
+    (actor) =>
+      actor.real &&
+      !actor.simulatable &&
+      (isOrganisation(actor) || (!!actor.handles.x && inDirectory(actor.handles.x)))
+  );
+  if (!silenced.length) return;
+  actors.set((s) => {
+    for (const { id } of silenced) {
+      const actor = s.byId[id];
+      actor.kind = 'org';
+      actor.simulatable = true;
+      actor.voice = actor.voice.replace(/^public figure, own words/, 'official account');
+      if (isOrganisation(actor)) actor.website ??= `https://${id.slice('org:'.length)}`;
+    }
+  });
+}
+
 /** Takes over a real profile exactly as it is, and makes organisations and public figures able to act. */
 export function saveProfile(profile: MirrorXProfile): StoredAccount {
-  const { kind, simulatable } = kindOfProfile(profile);
+  const read = kindOfProfile(profile);
   const id = realAccountId(profile.handle);
   const topic =
     listed(profile.handle)?.topic ??
     topicOf(`${profile.bio} ${profile.latest.map(({ text }) => text).join(' ')}`);
   makeWay(profile.handle);
-  const known = findRealActor(profile.handle) ?? knownByWebsite(profile, kind);
+  const known = findRealActor(profile.handle) ?? knownByWebsite(profile, read.kind);
+  const company = inDirectory(profile.handle) || isOrganisation(known);
+  const kind = company ? 'org' : read.kind;
+  const simulatable = company || (read.simulatable && known?.simulatable !== false);
   const actor = rememberActor({
     id: known?.id ?? id,
     kind: known?.kind ?? kind,
     name: known && !known.handles.x ? known.name : profile.name,
     real: true,
-    simulatable: known ? known.simulatable && simulatable : simulatable,
+    simulatable,
     handles: { x: profile.handle },
     avatarUrl: profile.avatarUrl,
     bannerUrl: profile.bannerUrl,
     bio: profile.bio,
     location: profile.location,
-    website: profile.website,
+    website: profile.website ?? known?.website,
     interests: known?.interests.length ? known.interests : topic ? [topic] : [],
     voice: voiceFrom(profile, kind),
     traits: known?.traits ?? {

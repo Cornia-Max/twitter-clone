@@ -4,7 +4,7 @@ import { mirror } from '@/mirror';
 import { getActor, rememberActor } from '@/world/actors';
 import { orgActor, ORGS } from '@/world/orgs';
 import { persona } from '@/world/personas';
-import { accountById, accountOfActor, saveTop } from './accounts';
+import { accountById, accountOfActor, saveProfile, saveTop, wakeCompanies } from './accounts';
 import { hasAccount, seekAccount, wantCounts } from './counts';
 import { movedOn } from './metrics';
 import { putPosts, viewPost, writtenPost } from './posts';
@@ -160,4 +160,43 @@ it('counts answers written here on top of the real ones', () => {
   const mine = Object.values(accounts.get().byId).find(({ isPlayer }) => isPlayer)!;
   putPosts([{ ...writtenPost({ author: mine, text: 'Nice', at: clock.now() }), replyToId: post.id }]);
   expect(viewPost(post).metrics.replies).toBe(8);
+});
+
+it('lets a company of the directory answer however small its account on X is', () => {
+  const spheron = orgActor(ORGS.find(({ domain }) => domain === 'spheron.network')!);
+  const small = { verified: 'none', followers: 18, website: undefined, bio: 'Compute, on demand' } as const;
+  saveProfile(profile({ handle: spheron.handles.x, name: 'Spheron', ...small }));
+  expect(getActor(spheron.id)).toMatchObject({
+    kind: 'org',
+    simulatable: true,
+    website: 'https://spheron.network',
+    voice: expect.stringMatching(/^official account/)
+  });
+  // Met on X first and by mail later: still the same company.
+  const runpod = ORGS.find(({ domain }) => domain === 'runpod.io')!;
+  saveProfile(profile({ handle: runpod.x, name: 'Runpod', ...small }));
+  expect(orgActor(runpod)).toMatchObject({ kind: 'org', simulatable: true });
+  // Somebody with as few followers who is in no directory is left alone.
+  const jane = saveProfile(profile({ handle: 'jane_doe', name: 'Jane', ...small }));
+  expect(getActor(jane.actorId!)?.simulatable).toBe(false);
+});
+
+it('gives companies their voice back that an older world had silenced', () => {
+  const spheron = orgActor(ORGS.find(({ domain }) => domain === 'spheron.network')!);
+  rememberActor({
+    ...spheron,
+    simulatable: false,
+    website: undefined,
+    voice: 'public figure, own words, like "gm"'
+  });
+  const jane = saveProfile(
+    profile({ handle: 'jane_doe', name: 'Jane', verified: 'none', followers: 30, bio: '' })
+  );
+  wakeCompanies();
+  expect(getActor(spheron.id)).toMatchObject({
+    simulatable: true,
+    website: 'https://spheron.network',
+    voice: 'official account, like "gm"'
+  });
+  expect(getActor(jane.actorId!)?.simulatable).toBe(false);
 });
