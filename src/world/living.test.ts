@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { pendingTasks, runDueTasks } from '@/kernel/scheduler';
 import { actors, converse, getActor, noteAbout, rememberActor } from './actors';
-import { enact, startDeeds } from './deeds';
+import { deedsState, enact, perform, startDeeds } from './deeds';
 import { headlines } from './headlines';
-import { journal, recall, record } from './journal';
+import { closeChapter, disclose, journal, readJournal, recall, record, secretsOf } from './journal';
 import { findOrg, orgActor, ORGS } from './orgs';
 import { persona } from './personas';
 import { grantPowers, powersOf } from './powers';
@@ -44,6 +44,7 @@ beforeEach(() => {
   journal.reset();
   headlines.reset();
   sites.reset();
+  deedsState.reset();
   ann = rememberActor(persona('ann'));
   stops = startDeeds();
 });
@@ -73,7 +74,7 @@ describe('powers', () => {
 
     clock.advance(31 * 60_000);
     await settle();
-    expect(report).toHaveBeenCalledWith({ text: 'spam' });
+    expect(report).toHaveBeenCalledWith({ text: 'spam' }, { at: expect.any(Number) as number });
     expect(recall({ actorId: ann.id }).join()).toContain("reported the player's post");
     expect(recall().join()).not.toContain('reported'); // not public
   });
@@ -115,6 +116,29 @@ describe('powers', () => {
   });
 });
 
+describe('the list of powers', () => {
+  it('never loses a part of reality or the own idea when it gets long', () => {
+    const many = (prefix: string, count: number) => () =>
+      Array.from({ length: count }, (_, i) => ({ id: `${prefix}${i}`, what: '', run: () => '' }));
+    stops.push(grantPowers('loud', many('loud', 40)), grantPowers('quiet', many('quiet', 2)));
+    const ids = powersOf(ann, 'alone').map(({ id }) => id);
+    expect(ids).toHaveLength(16);
+    expect(ids).toEqual(expect.arrayContaining(['loud0', 'quiet0', 'quiet1', 'own_idea']));
+  });
+
+  it('refuses what is not allowed any more, and makes visible deeds public', async () => {
+    stops.push(
+      grantPowers('test', () => [
+        { id: 'wave', what: '', public: true, run: () => 'Ann waved.' },
+        { id: 'fly', what: '', allow: () => 'no wings', run: () => 'Ann flew.' }
+      ])
+    );
+    expect(await perform(ann.id, 'fly')).toEqual({ refused: 'no wings' });
+    expect(await perform(ann.id, 'wave')).toMatchObject({ done: 'Ann waved.', public: true });
+    expect(recall().join()).toContain('Ann waved.');
+  });
+});
+
 describe('own ideas', () => {
   const ruling = (patch: object = {}) => ({
     possible: true,
@@ -123,7 +147,9 @@ describe('own ideas', () => {
     public: true,
     importance: 0.3,
     touches: [],
-    later: [{ hours: 48, what: 'Ann raises the prices of the noodle bar' }],
+    headline: 'Noodle bar opens',
+    kind: 'other',
+    later: [{ hours: 48, what: 'Ann raises the prices of the noodle bar', unless: 'she runs out of money' }],
     towardsPlayer: -5,
     ...patch
   });
@@ -134,7 +160,7 @@ describe('own ideas', () => {
     json.mockResolvedValue(ruling());
 
     await enact(ann.id, 'open a noodle bar next door');
-    expect(sing).toHaveBeenCalledWith({ text: 'loudly' });
+    expect(sing).toHaveBeenCalledWith({ text: 'loudly' }, { at: expect.any(Number) });
     expect(recall().join()).toContain('noodle bar');
     expect(headlines.get().items[0]).toMatchObject({ importance: 0.3, actorId: ann.id });
     expect(getActor(ann.id)?.relation.sentiment).toBe(-5);
@@ -145,6 +171,40 @@ describe('own ideas', () => {
     runDueTasks(clock.now());
     await vi.waitFor(() => expect(json).toHaveBeenCalledTimes(2));
     expect(json.mock.calls[1][0].prompt).toContain('raises the prices');
+    expect(json.mock.calls[1][0].prompt).toContain('runs out of money');
+  });
+
+  it('does not rule on the same deed twice, and keeps the pipeline finite', async () => {
+    json.mockResolvedValue(ruling());
+    await enact(ann.id, 'open a noodle bar next door to the office');
+    expect(await enact(ann.id, 'open the noodle bar next door to the office')).toBeNull();
+    expect(json).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 12; i++)
+      await enact(ann.id, `unique${i} plan${i} number${i} with${i} other${i} words${i}`, { lane: 'ambient' });
+    expect(json).toHaveBeenCalledTimes(6); // five a day per person when nobody is waiting
+  });
+
+  it('lets whoever is concerned know, and nobody else', async () => {
+    const bob = rememberActor({ ...persona('bob'), name: 'Bob Stone' });
+    json.mockResolvedValue(
+      ruling({
+        outcome: 'Ann told Bob Stone she is moving out.',
+        public: false,
+        touches: ['Bob Stone'],
+        effects: []
+      })
+    );
+    await enact(ann.id, 'tell the flatmate she is moving out');
+    expect(recall({ actorId: bob.id }).join()).toContain('moving out');
+    expect(recall({ actorId: 'somebody else' }).join()).not.toContain('moving out');
+  });
+
+  it('backdates what happened during an absence', async () => {
+    json.mockResolvedValue(ruling({ later: [] }));
+    const at = clock.now() - 5 * HOUR;
+    await enact(ann.id, 'open a noodle bar', { at });
+    expect(journal.get().entries[0].at).toBe(at);
+    expect(headlines.get().items[0].at).toBe(at);
   });
 
   it('lets impossible things fail without effects', async () => {
@@ -154,7 +214,7 @@ describe('own ideas', () => {
       ruling({ possible: false, outcome: 'Ann was turned away at the airport.', public: false })
     );
     const waiting = pendingTasks('deeds.later').length;
-    expect(await enact(ann.id, 'fly to the moon')).toEqual({
+    expect(await enact(ann.id, 'fly to the moon')).toMatchObject({
       happened: false,
       text: 'Ann was turned away at the airport.'
     });
@@ -180,6 +240,57 @@ describe('memory', () => {
     );
     expect(recall({ actorId: 'b', about: 'H100s promised' }).join()).not.toContain('40 H100s');
     expect(recall({ about: 'hackathon', limit: 3 }).join()).toContain('hackathon');
+  });
+
+  it('writes an event down once, however many tell of it', () => {
+    record({ text: 'Alex signed.', who: ['a'], key: 'k', weight: 0.2 });
+    record({ text: 'Alex signed the contract.', who: ['b'], key: 'k', weight: 0.5 });
+    record({ text: 'Alex signed.', public: true });
+    const { entries } = journal.get();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ text: 'Alex signed.', who: ['a', 'b'], public: true, weight: 0.5 });
+  });
+
+  it('keeps secrets until they are given away', () => {
+    const id = record({ text: 'The bridge is broken.', who: ['a'], weight: 0.5 });
+    expect(secretsOf('a').map(({ text }) => text)).toEqual(['The bridge is broken.']);
+    expect(secretsOf('b')).toEqual([]);
+    disclose(id!);
+    expect(secretsOf('a')).toEqual([]);
+    expect(recall().join()).toContain('bridge');
+  });
+
+  it('shows the player what they lived through or could read, not what others do in secret', () => {
+    record({ text: 'You bought a car.', mine: true });
+    record({ text: 'Ann plans to sue.', who: ['a'], weight: 0.6 });
+    record({ text: 'A lab opened an office.', public: true });
+    const texts = readJournal().entries.map(({ text }) => text);
+    expect(texts).toEqual(['A lab opened an office.', 'You bought a car.']);
+    expect(readJournal({ about: 'car bought' }).entries).toHaveLength(1);
+    expect(readJournal({ everything: true }).entries).toHaveLength(3);
+  });
+
+  it('remembers condensed months: everyone only their own part and what was open', () => {
+    const at = clock.now() - 90 * DAY;
+    record({ text: 'You had lunch.', mine: true, at, weight: 0.1 });
+    record({ text: 'You founded Zeta.', mine: true, at, weight: 0.8 });
+    record({ text: 'Ann plots against Zeta.', who: ['a'], at, weight: 0.3 });
+    closeChapter({
+      from: at - DAY,
+      to: at + DAY,
+      text: 'Founded Zeta, promised Ann a truck.',
+      open: 'Zeta was founded.',
+      parts: [{ actorId: 'a', text: 'Was promised a truck by the founder of Zeta.' }]
+    });
+    expect(journal.get().entries.map(({ text }) => text)).toEqual([
+      'You founded Zeta.',
+      'Ann plots against Zeta.'
+    ]);
+    expect(recall({ actorId: 'a', about: 'truck promised' }).join()).toContain('Was promised a truck');
+    const outsider = recall({ actorId: 'b', about: 'truck promised Zeta founded' }).join();
+    expect(outsider).toContain('Zeta was founded');
+    expect(outsider).not.toContain('truck');
+    expect(recall({ everything: true, about: 'truck' }).join()).toContain('promised Ann a truck');
   });
 
   it('moves what no longer fits in the head to the journal', () => {

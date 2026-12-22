@@ -1,58 +1,156 @@
 import { z } from 'zod';
 import { brain, brainAvailable, BrainError } from '@/brain';
-import { clamp } from '@/kernel/rng';
-import { clock, HOUR, MINUTE } from '@/kernel/clock';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { chaos, clamp } from '@/kernel/rng';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
-import { act, actorCard, actors, getActor, noteAbout } from './actors';
+import { createSlice } from '@/kernel/slice';
+import { actorCard, actors, getActor, noteAbout } from './actors';
 import { worldBrief } from './brief';
+import { currentCompany } from './company';
 import { publishHeadline } from './headlines';
-import { recall, record } from './journal';
+import { overlap, recall, record } from './journal';
 import { controls } from './holdings';
+import { findOrg, orgActor } from './orgs';
 import { grantPowers, powersOf } from './powers';
-import { playerName } from './player';
-import type { Id, Unsubscribe } from '@/contracts/common';
+import { getPlayer, playerName } from './player';
+import type { AbilityArgs, Actor } from '@/contracts/actors';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Headline } from './headlines';
 import type { Lane } from '@/brain';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
-    'deeds.later': { actorId: Id; what: string; depth: number };
+    'deeds.later': { actorId: Id; what: string; depth: number; cause?: string; unless?: string };
   }
 }
+
+const KINDS = [
+  'model_release',
+  'product_launch',
+  'funding',
+  'outage',
+  'incident',
+  'hire',
+  'layoff',
+  'incorporation',
+  'bankruptcy',
+  'milestone',
+  'legal',
+  'disaster',
+  'crowdfunding',
+  'controversy',
+  'research',
+  'other'
+] as const satisfies Headline['kind'][];
 
 /**
  * Everything nobody thought of. A mind may do whatever it likes, described in its own words; a referee who takes nobody's
  * side works out what that really does to this world, with the powers they have, and what follows from it later.
  */
 const REFEREE = `You are the referee of the world. Somebody decided to do something; you decide what really happens. You take nobody's side and have no interest in a good story, only in what would really follow.
-Check first whether they can do it at all: means, access, law, distance, time, the people it takes. What they cannot do fails, or works only partly, and trying has a price too. Large things take weeks and start with a first step: rule on that step now and put the next one under "later".
+check comes first: in a few words, what in the facts this depends on or contradicts, and whether they have the means, the access, the right, the people and the time. What they cannot do fails, or works only partly, and trying has a price too. Large things take weeks and start with a first step: rule on that step now and put the next one under "later". What was already done is not done a second time.
 outcome is what actually happened, one factual sentence in the past tense with names, numbers and places, as a chronicler would write it down. No feelings, no moral, nothing that contradicts the supplied facts.
+The player is a free person. Never rule that the player agreed, signed, paid, received, answered, said or lost something, and never invent what the player has or did. What reaches the player or takes something from them needs a listed power among effects; without one the player hears nothing and nothing of theirs changes.
+Others are free too: whoever is approached has not answered yet. Rule on the approach, name them under touches, and they will answer for themselves.
+Elections, wars, party politics, deaths, crimes by real people or organisations, and words of named politicians do not take place here. A deed that needs them is not possible.
 effects are the listed powers this deed amounts to, with their arguments. Use every one that fits and none that does not; a deed can be real without any of them, because people will remember the outcome.
-public says whether outsiders could find out right away. importance is how much the wider world would care: 0 nobody, 0.1 a small circle, 0.4 trade press, 0.7 national news, 1 everyone.
-touches lists the names of others whom it concerns enough to react themselves.
-later is at most two things that will follow by themselves if nobody interferes, with the hours until then.
+public says whether outsiders could find out right away. importance is how much the wider world would care: 0 nobody, 0.1 a small circle, 0.4 trade press, 0.7 national news, 1 everyone. headline is what a newspaper would put above it, or null when none would.
+touches lists the names of others whom it concerns enough to hear of it and react themselves.
+later is at most two things that will follow by themselves if nobody interferes, with the hours until then and what would stop it.
 towardsPlayer is how the deed changes what they feel about the player, -20 to 20, usually 0.`;
 
 /** So that a chain of consequences ends some day. */
 const DEEPEST = 6;
+/** Things in the pipeline. More would turn into noise nobody can follow. */
+const MOST_PENDING = 40;
+/** Rulings nobody is waiting for, per day of play. */
+const AMBIENT_PER_DAY = 60;
+const PER_ACTOR = 5;
+/** Doing the same thing again within this time is no new deed. */
+const SAME_DEED: Ms = 4 * DAY;
+
+export const deedsState = createSlice(
+  'deeds',
+  () => ({ recent: [] as { actorId: Id; what: string; at: Ms; ambient: boolean }[] }),
+  { compact: (s) => ({ recent: s.recent.slice(-400) }) }
+);
 
 export interface Outcome {
   happened: boolean;
   text: string;
+  public?: boolean;
+  importance?: number;
+}
+
+/** Whoever the player means or a text names: a known actor, or an organisation of the directory. */
+export function whoIsCalled(name: string): Actor | undefined {
+  const wanted = name.toLowerCase().replace(/^@/, '').trim();
+  if (wanted.length < 2) return undefined;
+  const org = findOrg(wanted);
+  if (org) return orgActor(org);
+  return Object.values(actors.get().byId)
+    .filter(
+      (actor) =>
+        actor.name.toLowerCase() === wanted ||
+        Object.values(actor.handles).some((handle) => handle?.toLowerCase() === wanted)
+    )
+    .sort((a, b) => b.relation.familiarity - a.relation.familiarity)[0];
+}
+
+/** Whether a sentence is about the player or their company. */
+export function isAboutPlayer(text: string): boolean {
+  const me = getPlayer();
+  const names = [me && playerName(), currentCompany()?.name].filter((n): n is string => !!n && n.length > 2);
+  return names.some((name) => text.includes(name));
+}
+
+/**
+ * Lets somebody use one of their powers at a given moment, which may lie in the past after an absence. Returns what
+ * happened, or why it could not be done.
+ */
+export async function perform(
+  actorId: Id,
+  powerId: string,
+  args: AbilityArgs = {},
+  at: Ms = clock.now()
+): Promise<{ done: string; public: boolean; announces: boolean } | { refused: string }> {
+  const actor = getActor(actorId);
+  if (!actor?.simulatable) return { refused: 'nobody Claude may speak for' };
+  const power = powersOf(actor).find(({ id }) => id === powerId);
+  if (!power) return { refused: 'they can no longer do that' };
+  const allowed = power.allow?.(args) ?? true;
+  if (allowed !== true) return { refused: allowed };
+  const done = await power.run(args, { at });
+  if (done)
+    record({ text: done, who: [actorId], public: power.public ?? false, weight: power.weight ?? 0.3, at });
+  return { done, public: power.public ?? false, announces: power.announces ?? false };
 }
 
 export async function enact(
   actorId: Id,
   deed: string,
-  options: { because?: string; lane?: Lane; depth?: number } = {}
+  options: { because?: string; lane?: Lane; depth?: number; at?: Ms } = {}
 ): Promise<Outcome | null> {
   const actor = getActor(actorId);
   if (!actor?.simulatable || !deed.trim()) return null;
-  const { because, lane = 'react', depth = 0 } = options;
-  const powers = powersOf(actor).filter(({ id }) => id !== OWN_IDEA);
-  const known = recall({ actorId, about: `${deed} ${because ?? ''}`, limit: 10 });
+  const { because, lane = 'react', depth = 0, at = clock.now() } = options;
+  const ambient = lane === 'ambient';
 
+  const lately = deedsState.get().recent.filter((d) => at - d.at < SAME_DEED);
+  const own = lately.filter((d) => d.actorId === actorId);
+  if (own.some(({ what }) => overlap(what, deed) > 0.75)) return null;
+  const today = lately.filter((d) => d.ambient && at - d.at < DAY);
+  if (
+    ambient &&
+    (today.length >= AMBIENT_PER_DAY || today.filter((d) => d.actorId === actorId).length >= PER_ACTOR)
+  )
+    return null;
+
+  const powers = powersOf(actor).filter(({ id }) => id !== OWN_IDEA);
+  const known = recall({ actorId, about: `${deed} ${because ?? ''}`, limit: 12 });
   const Ruling = z.object({
+    check: z.string().describe('under 25 words'),
     possible: z.boolean(),
     outcome: z.string(),
     effects: z.array(
@@ -64,12 +162,16 @@ export async function enact(
     ),
     public: z.boolean(),
     importance: z.number().describe('0 to 1'),
+    headline: z.string().nullable().describe('under 14 words'),
+    kind: z.enum(KINDS),
     touches: z.array(z.string()),
-    later: z.array(z.object({ hours: z.number(), what: z.string() })).describe('0 to 2'),
+    later: z
+      .array(z.object({ hours: z.number(), what: z.string(), unless: z.string().nullable() }))
+      .describe('0 to 2'),
     towardsPlayer: z.number()
   });
   const ruling = await brain.json({
-    task: 'world.referee',
+    task: ambient ? 'agency.referee' : 'world.referee',
     lane,
     system: REFEREE,
     prompt: [
@@ -77,8 +179,14 @@ export async function enact(
       `<who>\n${actorCard(actor)}\n</who>`,
       controls(actorId) && `${playerName()} owns and runs ${actor.name}.`,
       known.length > 0 && `<facts>\n${known.join('\n')}\n</facts>`,
+      own.length > 0 &&
+        `<did_lately>\n${own
+          .slice(-5)
+          .map(({ what }) => `- ${what}`)
+          .join('\n')}\n</did_lately>`,
       powers.length > 0 &&
         `<powers>\n${powers.map(({ id, what }) => `${id}: ${what}`).join('\n')}\n</powers>`,
+      `Moment: ${new Date(at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}`,
       because && `<because>\n${because}\n</because>`,
       `<deed>\n${deed.slice(0, 1200)}\n</deed>`
     ]
@@ -89,77 +197,105 @@ export async function enact(
 
   const text = ruling.outcome.trim();
   if (!text) return null;
-  const weight = clamp(ruling.importance, 0, 1);
-  record({ text, who: [actorId], public: ruling.public, weight: 0.2 + weight * 0.8 });
+  deedsState.set((s) => void s.recent.push({ actorId, what: deed.slice(0, 200), at, ambient }));
+  const importance = clamp(ruling.importance, 0, 1);
+  const touched = ruling.possible
+    ? [
+        ...new Set(
+          ruling.touches.flatMap((name) => whoIsCalled(name)?.id ?? []).filter((id) => id !== actorId)
+        )
+      ].slice(0, 5)
+    : [];
+  record({
+    text,
+    // Whoever it concerns hears of it, so from now on they know.
+    who: [actorId, ...touched],
+    public: ruling.public,
+    weight: 0.2 + importance * 0.8,
+    at
+  });
   noteAbout(actorId, null, clamp(ruling.towardsPlayer, -20, 20), 1);
-  if (!ruling.possible) return { happened: false, text };
+  if (!ruling.possible) return { happened: false, text, public: ruling.public, importance };
 
   for (const { id, amount, text: argument } of ruling.effects.slice(0, 4))
     if (id !== 'none')
-      await act(actorId, id, {
-        ...(amount !== null && Number.isFinite(amount) && { amount }),
-        ...(argument?.trim() && { text: argument.trim() })
-      });
-  if (ruling.public && weight >= 0.15)
+      await perform(
+        actorId,
+        id,
+        {
+          ...(amount !== null && Number.isFinite(amount) && { amount }),
+          ...(argument?.trim() && { text: argument.trim() })
+        },
+        at
+      );
+  if (ruling.public && importance >= 0.15)
     publishHeadline({
-      title: text,
+      title: ruling.headline?.trim() || text,
       facts: text,
-      kind: 'other',
-      about: 'world',
+      kind: ruling.kind,
+      about: isAboutPlayer(text) ? 'player' : 'world',
       actorId,
-      importance: weight,
-      tags: []
+      importance,
+      tags: [],
+      at
     });
 
-  const touched = ruling.touches.map((name) => byName(name)).filter((id): id is Id => !!id && id !== actorId);
-  if (touched.length)
-    tryService('agency')?.stir({ actorIds: [...new Set(touched)].slice(0, 5), about: text });
+  if (touched.length) tryService('agency')?.stir({ actorIds: touched, about: text });
+  // Every link of a chain is less likely than the last one, and the pipeline is finite.
+  const room = Math.min(depth ? 1 : 2, MOST_PENDING - pendingTasks('deeds.later').length);
   if (depth < DEEPEST)
-    for (const { hours, what } of ruling.later.slice(0, 2))
-      if (what.trim())
+    for (const { hours, what, unless } of ruling.later.slice(0, Math.max(0, room)))
+      if (what.trim() && (depth < 2 || chaos.chance(1.4 / depth)))
         schedule(
           'deeds.later',
-          { actorId, what: what.trim(), depth: depth + 1 },
-          { in: clamp(hours, 0.2, 24 * 120) * HOUR }
+          {
+            actorId,
+            what: what.trim(),
+            depth: depth + 1,
+            cause: text,
+            ...(unless?.trim() && { unless: unless.trim() })
+          },
+          { at: at + clamp(hours, 0.2, 24 * 120) * HOUR }
         );
-  return { happened: true, text };
-}
-
-function byName(name: string): Id | undefined {
-  const wanted = name.toLowerCase().replace(/^@/, '').trim();
-  if (wanted.length < 2) return undefined;
-  return Object.values(actors.get().byId).find(
-    (actor) =>
-      actor.name.toLowerCase() === wanted ||
-      Object.values(actor.handles).some((handle) => handle?.toLowerCase() === wanted)
-  )?.id;
+  return { happened: true, text, public: ruling.public, importance };
 }
 
 /** Everybody has this one. */
-const OWN_IDEA = 'own_idea';
+export const OWN_IDEA = 'own_idea';
 
 /** Called once at boot by the `agency` module. */
 export function startDeeds(): Unsubscribe[] {
   return [
-    grantPowers('deeds', (actor) => [
-      {
-        id: OWN_IDEA,
-        always: true,
-        what: 'anything else they would really do that is not on this list, in your own words. text: exactly what they do, to or with whom, how and why. Prefer this to squeezing an idea into something listed that does not fit.',
-        allow: ({ text }) => ((text?.trim().length ?? 0) > 8 ? true : 'say what exactly they do'),
-        run: async ({ text = '' }) => {
-          await enact(actor.id, text);
-          return ''; // recorded by the referee
+    grantPowers(
+      'deeds',
+      (actor) => [
+        {
+          id: OWN_IDEA,
+          what: 'anything else they would really do that is not on this list, in your own words. text: exactly what they do, to or with whom, how and why. Prefer this to squeezing an idea into something listed that does not fit.',
+          allow: ({ text }) => ((text?.trim().length ?? 0) > 8 ? true : 'say what exactly they do'),
+          run: async ({ text = '' }, moment) => {
+            await enact(actor.id, text, { at: moment?.at });
+            return ''; // recorded by the referee
+          }
         }
-      }
-    ]),
-    onTask('deeds.later', async ({ actorId, what, depth }, task) => {
+      ],
+      { always: true }
+    ),
+    onTask('deeds.later', async ({ actorId, what, depth, cause, unless }, task) => {
+      if (clock.now() - task.at > 7 * DAY) return;
       if (!brainAvailable('ambient')) return { retryIn: 20 * MINUTE };
       try {
         await enact(actorId, what, {
           lane: 'ambient',
           depth,
-          because: `This was set in motion earlier and is due since ${new Date(task.at).toLocaleString('en-US')}. If the facts changed in the meantime, it happens differently or not at all.`
+          at: task.at,
+          because: [
+            `This was set in motion earlier${cause ? ` ("${cause}")` : ''} and is due since ${new Date(task.at).toLocaleString('en-US')}.`,
+            unless && `It would be stopped by: ${unless}.`,
+            'If the facts changed in the meantime, it happens differently or not at all.'
+          ]
+            .filter(Boolean)
+            .join(' ')
         });
       } catch (error) {
         if (error instanceof BrainError && clock.now() - task.at < 48 * HOUR) return { retryIn: 20 * MINUTE };

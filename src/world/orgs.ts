@@ -1,6 +1,7 @@
 import { actors, findActor, rememberActor } from './actors';
 import { actorOfDomain } from './desks';
 import type { Actor, Traits } from '@/contracts/actors';
+import type { Ms } from '@/contracts/common';
 
 export type Sector =
   | 'ai'
@@ -217,6 +218,55 @@ export function findOrg(key: string): Org | undefined {
       (a, b) => b.domain.length - a.domain.length
     )[0]
   );
+}
+
+/** One zone per country: where the people sit who decide. */
+const ZONES: Record<string, string> = {
+  US: 'America/Los_Angeles',
+  CA: 'America/Toronto',
+  GB: 'Europe/London',
+  FR: 'Europe/Paris',
+  DE: 'Europe/Berlin',
+  SE: 'Europe/Stockholm',
+  EU: 'Europe/Brussels',
+  CN: 'Asia/Shanghai',
+  TW: 'Asia/Taipei',
+  JP: 'Asia/Tokyo',
+  KR: 'Asia/Seoul',
+  IN: 'Asia/Kolkata',
+  AE: 'Asia/Dubai',
+  QA: 'Asia/Qatar',
+  JM: 'America/Jamaica',
+  UN: 'America/New_York'
+};
+const EAST_COAST: Sector[] = ['government', 'regulator', 'finance', 'media'];
+
+export const zoneOf = (org: Org): string =>
+  org.country === 'US' && EAST_COAST.includes(org.sector)
+    ? 'America/New_York'
+    : (ZONES[org.country] ?? 'UTC');
+
+const formats = new Map<string, Intl.DateTimeFormat>();
+
+/** Wall clock somewhere: hour 0..24 with minutes as fraction, weekday 0 (Sunday) .. 6. */
+export function localTime(zone: string, at: Ms): { hour: number; weekday: number; text: string } {
+  let format = formats.get(zone);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    });
+    formats.set(zone, format);
+  }
+  const parts = Object.fromEntries(format.formatToParts(at).map(({ type, value }) => [type, value]));
+  return {
+    hour: Number(parts.hour) + Number(parts.minute) / 60,
+    weekday: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(parts.weekday),
+    text: `${parts.weekday} ${parts.hour}:${parts.minute}`
+  };
 }
 
 export const orgsIn = (...sectors: Sector[]): Org[] => ORGS.filter(({ sector }) => sectors.includes(sector));

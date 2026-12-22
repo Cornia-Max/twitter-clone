@@ -186,6 +186,10 @@ grantPowers('discord', (actor) =>
 );
 ```
 
+`run(args, moment)`: stamp what you create with `moment.at` (after an absence that is hours ago, and `clock.now()` would be
+wrong). `public: true` when outsiders can see that it was done; `announces: true` when `run` already lets them say it (a post,
+an article), otherwise `agency` may have them announce it. Return `''` when the result is recorded elsewhere.
+
 They are used in two ways, both by the actor's own decision and never by a script: in the middle of any conversation
 (`converse` adds them by itself and carries them out), and on their own initiative (the `agency` module asks the people and
 organisations that matter, at realistic intervals and when something concerns them). So for **every** kind of person or
@@ -203,23 +207,23 @@ facts and its powers, and let it come up with the rest: what people want, what a
 angry about, what the next possible steps in a scene are. The same holds for looks: logos, pictures, pages and documents
 of invented people and companies are designed by the model (SVG, HTML), not picked from a set.
 
-| Module           | Powers it grants (at least)                                                                                                                            |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `agency`         | contact the player by mail, text or call; tell somebody else; warn others; tip off the press                                                           |
-| `x` (`x-more`)   | post, reply, quote, follow, unfollow, block, report a post or account, propose a community note, ask to join, message                                  |
-| `ailabs`         | release, rename, retire or reprice a model; change the product; publish a benchmark or an incident report; answer a rival; restrict an account         |
-| `chrome` (press) | ask the player for comment, publish a story, correct it, follow up                                                                                     |
-| `sites`          | change their own website, publish an announcement                                                                                                      |
-| `market`         | offer to buy the player's company or a stake, bid against the player, sell shares, refuse for good                                                     |
-| `law`            | send a legal letter, sue, settle, appeal, complain to an authority; authorities: open an inquiry, demand documents, fine                               |
-| `people`         | apply, ask for a raise, slack off, resign, recommend a friend, join a competitor, review the company; investors: ask for numbers, invest, block a sale |
-| `discord`        | join, leave, stir up a channel, help others, report the server                                                                                         |
-| `huggingface`    | like, download, open a discussion or pull request, build on a model, call out a problem, ask for a takedown                                            |
-| `bank`, `stripe` | dispute a payment, freeze, ask for documents, change a limit or a rate, call in a loan                                                                 |
-| `shopping`       | donate or ask for the money back, review, report a campaign                                                                                            |
-| `web`, `compute` | complain about abuse, change prices, end a service, offer a deal                                                                                       |
-| `local`          | send bills, cut off a service, invite, ask for sponsorship, complain about noise or heat                                                               |
-| `threats`        | only invented attackers: whatever the player's real setup leaves open                                                                                  |
+| Module           | Powers it grants (at least)                                                                                                                                                   |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agency`         | contact the player by mail, text or call; tell somebody else; warn others; tip off the press                                                                                  |
+| `x` (`x-more`)   | post, reply, quote, follow, unfollow, block, report a post or account, propose a community note, ask to join, message (`message_on_x`: strangers reach the player through it) |
+| `ailabs`         | release, rename, retire or reprice a model; change the product; publish a benchmark or an incident report; answer a rival; restrict an account                                |
+| `chrome` (press) | ask the player for comment, publish a story, correct it, follow up                                                                                                            |
+| `sites`          | change their own website, publish an announcement                                                                                                                             |
+| `market`         | offer to buy the player's company or a stake, bid against the player, sell shares, refuse for good                                                                            |
+| `law`            | send a legal letter, sue, settle, appeal, complain to an authority; authorities: open an inquiry, demand documents, fine                                                      |
+| `people`         | apply, ask for a raise, slack off, resign, recommend a friend, join a competitor, review the company; investors: ask for numbers, invest, block a sale                        |
+| `discord`        | join, leave, stir up a channel, help others, report the server                                                                                                                |
+| `huggingface`    | like, download, open a discussion or pull request, build on a model, call out a problem, ask for a takedown                                                                   |
+| `bank`, `stripe` | dispute a payment, freeze, ask for documents, change a limit or a rate, call in a loan                                                                                        |
+| `shopping`       | donate or ask for the money back, review, report a campaign                                                                                                                   |
+| `web`, `compute` | complain about abuse, change prices, end a service, offer a deal                                                                                                              |
+| `local`          | send bills, cut off a service, invite, ask for sponsorship, complain about noise or heat                                                                                      |
+| `threats`        | only invented attackers: whatever the player's real setup leaves open                                                                                                         |
 
 **Free will** (`service('agency')`). Organisations of the directory (`src/world/orgs.ts`: labs, chip makers, clouds,
 platforms, banks, investors, governments, regulators, newsrooms), people the player knows and strangers act by themselves,

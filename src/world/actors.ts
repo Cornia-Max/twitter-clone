@@ -5,6 +5,7 @@ import { onTask, schedule } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { clamp } from '@/kernel/rng';
 import { worldBrief } from './brief';
+import { perform } from './deeds';
 import { recall, record } from './journal';
 import { powersOf } from './powers';
 import { playerName } from './player';
@@ -210,18 +211,19 @@ declare module '@/kernel/scheduler' {
  * Lets someone use one of their powers (src/world/powers.ts), if they still have it and it is still possible. Returns what
  * happened in one sentence, which they and the world remember.
  */
-export async function act(actorId: Id, powerId: string, args: AbilityArgs = {}): Promise<string | null> {
-  const actor = getActor(actorId);
-  const power = actor && powersOf(actor).find(({ id }) => id === powerId);
-  if (!power || (power.allow?.(args) ?? true) !== true) return null;
-  const done = await power.run(args);
-  if (done) record({ text: done, who: [actorId], weight: 0.3 });
-  return done;
+export async function act(
+  actorId: Id,
+  powerId: string,
+  args: AbilityArgs = {},
+  at: Ms = clock.now()
+): Promise<string | null> {
+  const result = await perform(actorId, powerId, args, at);
+  return ('done' in result && result.done) || null;
 }
 
 onTask('actor.act', async ({ actorId, powerId, args }, task) => {
   try {
-    await act(actorId, powerId, args);
+    await act(actorId, powerId, args, task.at);
   } catch (error) {
     if (error instanceof BrainError && clock.now() - task.at < DAY) return { retryIn: 10 * MINUTE };
     throw error;

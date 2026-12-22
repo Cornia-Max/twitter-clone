@@ -1,0 +1,235 @@
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { createSlice } from '@/kernel/slice';
+import { tryService } from '@/kernel/services';
+import { mirror } from '@/mirror';
+import { actors, getActor, rememberActor } from '@/world/actors';
+import { whoIsCalled } from '@/world/deeds';
+import { actorOfDomain } from '@/world/desks';
+import { journal } from '@/world/journal';
+import { findOrg, orgActor, orgOf } from '@/world/orgs';
+import type { Actor } from '@/contracts/actors';
+import type { Id, Ms } from '@/contracts/common';
+import type { MirrorXPost } from '@/contracts/mirror';
+
+/** What the real world says about an organisation. Real content, never edited, only shortened. */
+interface Known {
+  at: Ms;
+  /** False when nothing could be reached: ask again soon. */
+  complete: boolean;
+  what: string;
+  place?: string;
+  followers?: number;
+  posts: { at: Ms; text: string }[];
+  news: { at: Ms; title: string; source: string }[];
+}
+
+const FRESH: Ms = 8 * HOUR;
+const RETRY: Ms = 30 * MINUTE;
+
+export const dossiers = createSlice('agencyDossiers', () => ({ byActor: {} as Record<Id, Known> }), {
+  compact: (s) => ({
+    byActor: Object.fromEntries(
+      Object.entries(s.byActor)
+        .sort(([, a], [, b]) => b.at - a.at)
+        .slice(0, 90)
+    )
+  })
+});
+
+const short = (text: string, max: number): string => {
+  const clean = text
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
+};
+
+const ORGANISATION =
+  /\b(company|corporation|organi[sz]ation|university|college|newspaper|magazine|website|start-?up|firm|agency|foundation|bank|institute|developer|publisher|platform|service|non-?profit|broadcaster|retailer|network|laboratory|lab|ministry|department|government|commission|authority|office|regulator|manufacturer)\b/i;
+
+/** Signs that a small site belongs to a business and not to a private person, who must never be made to act. */
+const BUSINESS =
+  /\b(we|our|us|team|teams|customers?|clients?|pricing|products?|software|apps?|tools?|shop|store|studio|group|solutions|inc|llc|ltd|gmbh|corp)\b/i;
+
+const about = async (name: string): Promise<string> => {
+  const wiki = await mirror.wikiSummary(name);
+  // "Mistral" the wind and "Apple" the fruit are not who we are looking for.
+  return wiki && ORGANISATION.test(wiki.extract) ? short(wiki.extract, 260) : '';
+};
+
+/** An authority is read for what it does in its field, not for its party or its people. */
+const POLICY = ' (AI OR technology OR chips OR data OR energy OR competition OR trade)';
+
+const pending = new Map<Id, Promise<Known>>();
+
+async function look(actor: Actor): Promise<Known> {
+  const old = dossiers.get().byActor[actor.id];
+  const now = clock.now();
+  if (old && now - old.at < (old.complete ? FRESH : RETRY)) return old;
+  const running = pending.get(actor.id);
+  if (running) return running;
+  const job = (async (): Promise<Known> => {
+    const handle = actor.handles.x;
+    const sector = orgOf(actor)?.sector;
+    const office = sector === 'government' || sector === 'regulator';
+    const [profile, news, what] = await Promise.all([
+      handle ? mirror.xProfile(handle) : null,
+      mirror.news({ query: `"${actor.name}"${office ? POLICY : ''}`, limit: 6 }),
+      // Whoever is in the directory is famous enough to be known by name; the encyclopedia is for the others.
+      old?.what || (orgOf(actor) ? '' : about(actor.name))
+    ]);
+    const posts: MirrorXPost[] = profile?.latest ?? [];
+    const found: Known = {
+      at: now,
+      complete: !!profile || news.length > 0,
+      what: what || short(profile?.bio ?? actor.bio ?? '', 260),
+      place: profile?.location ?? old?.place,
+      followers: profile?.followers ?? old?.followers,
+      posts: profile
+        ? posts
+            .filter(
+              (p) => !p.repostOfId && !p.replyToId && p.text.length > 20 && now - p.createdAt < 21 * DAY
+            )
+            .slice(0, 5)
+            .map((p) => ({ at: p.createdAt, text: short(p.text, 190) }))
+        : (old?.posts ?? []),
+      news: news.length
+        ? news
+            .filter((n) => now - n.publishedAt < 14 * DAY)
+            .slice(0, 5)
+            .map((n) => ({ at: n.publishedAt, title: short(n.title, 140), source: n.source }))
+        : (old?.news ?? [])
+    };
+    dossiers.set((s) => void (s.byActor[actor.id] = found));
+    if (profile)
+      actors.set((s) => {
+        const target = s.byId[actor.id];
+        if (!target) return;
+        target.avatarUrl ??= profile.avatarUrl;
+        target.bannerUrl ??= profile.bannerUrl;
+        target.bio ||= profile.bio;
+        target.location ??= profile.location;
+        target.reach = Math.max(1, profile.followers);
+      });
+    return found;
+  })().finally(() => pending.delete(actor.id));
+  pending.set(actor.id, job);
+  return job;
+}
+
+const day = (at: Ms): string => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+/** The models of a lab as they stand in this world, its own releases included. */
+function models(actor: Actor): string {
+  const race = tryService('race');
+  if (!race) return '';
+  const handle = actor.handles.x?.toLowerCase();
+  const lab = race
+    .labs()
+    .find((l) => (handle && l.xHandle?.toLowerCase() === handle) || l.name === actor.name);
+  if (!lab) return '';
+  return race
+    .models()
+    .filter(({ labId }) => labId === lab.id)
+    .sort((a, b) => b.releasedAt - a.releasedAt)
+    .slice(0, 4)
+    .map(
+      (m) =>
+        `${m.name} (${day(m.releasedAt)}, $${m.inputPerMUsd}/$${m.outputPerMUsd} per M tokens${m.openWeights ? ', open weights' : ''})`
+    )
+    .join('; ');
+}
+
+/** What they did in this world, which outsiders may not know. */
+const own = (actorId: Id): string[] =>
+  journal
+    .get()
+    .entries.filter((e) => e.who[0] === actorId && !e.mine && e.weight >= 0.2)
+    .slice(-4)
+    .map((e) => `${day(e.at)}: ${e.text}`);
+
+/** Lines for a prompt. '' for private people, who have no public record. */
+export async function dossier(actorId: Id): Promise<string> {
+  const actor = getActor(actorId);
+  if (!actor) return '';
+  const did = own(actorId);
+  const past = did.length > 0 && `Did in this world:\n${did.map((line) => `- ${line}`).join('\n')}`;
+  if (!actor.real || actor.kind !== 'org') return past || '';
+  const known = await look(actor);
+  const org = orgOf(actor);
+  const lab = models(actor);
+  return [
+    [known.what || (org ? `${org.name}, ${org.sector}, ${org.country}` : ''), known.place]
+      .filter(Boolean)
+      .join(' | '),
+    lab && `Its models now: ${lab}`,
+    known.posts.length > 0 &&
+      `Really posted lately:\n${known.posts.map((p) => `- ${day(p.at)}: ${p.text}`).join('\n')}`,
+    known.news.length > 0 &&
+      `Really in the news lately:\n${known.news.map((n) => `- ${day(n.at)}: ${n.title} (${n.source})`).join('\n')}`,
+    past
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+const DOMAIN = /^(?:https?:\/\/)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:\/.*)?$/i;
+
+/** An organisation outside the directory, known only by its address. */
+async function organisationAt(domain: string): Promise<Actor | null> {
+  const known = actorOfDomain(domain);
+  if (known) return known;
+  const registration = await mirror.domain(domain);
+  if (!registration?.registered) return null;
+  const [base] = domain.split('.');
+  const hit = (await mirror.webSearch(domain)).find(({ url }) => url.includes(domain));
+  const name = hit?.site && !hit.site.includes('.') ? hit.site : base.charAt(0).toUpperCase() + base.slice(1);
+  const encyclopedia = await about(name);
+  return rememberActor({
+    id: `org:${domain}`,
+    kind: 'org',
+    name,
+    real: true,
+    simulatable: !!encyclopedia || BUSINESS.test(`${hit?.title ?? ''} ${hit?.snippet ?? ''}`),
+    handles: { email: domain },
+    website: `https://${domain}`,
+    bio: encyclopedia || hit?.snippet || `Organisation behind ${domain}. Nothing more is known about it.`,
+    interests: [],
+    voice: 'official and to the point',
+    traits: {
+      warmth: 0.4,
+      skepticism: 0.7,
+      humor: 0.1,
+      generosity: 0.2,
+      techSavvy: 0.6,
+      temper: 0.4,
+      activity: 0.5
+    },
+    reach: hit ? 5000 : 300,
+    relation: { sentiment: 0, familiarity: 0, notes: [] }
+  });
+}
+
+/** The one actor behind a name, a domain or an X handle, looked up in reality when this world has not met them yet. */
+export async function meet(nameOrDomain: string): Promise<Actor | null> {
+  const wanted = nameOrDomain.trim();
+  if (wanted.length < 2) return null;
+  const org = findOrg(wanted);
+  let actor: Actor | null = org ? orgActor(org) : (whoIsCalled(wanted) ?? null);
+  if (!actor && wanted.startsWith('@')) {
+    const account = await tryService('social')?.lookup(wanted.slice(1));
+    actor = getActor(account?.actorId ?? account?.id ?? '') ?? null;
+  }
+  const domain = DOMAIN.exec(wanted)?.[1].toLowerCase();
+  if (!actor && domain) actor = await organisationAt(domain);
+  if (!actor && !domain && !wanted.startsWith('@')) {
+    // A name nobody here knows: the first result that is their own site settles who they are.
+    const base = wanted.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const hit = (await mirror.webSearch(`${wanted} official site`)).find(({ url }) =>
+      new URL(url).hostname.replace(/[^a-z0-9]/g, '').includes(base)
+    );
+    if (hit) actor = await organisationAt(new URL(hit.url).hostname.replace(/^www\./, ''));
+  }
+  if (actor?.real && actor.kind === 'org') await look(actor);
+  return actor ? (getActor(actor.id) ?? actor) : null;
+}
