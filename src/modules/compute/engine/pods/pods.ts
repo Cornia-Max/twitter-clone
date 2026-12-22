@@ -283,7 +283,7 @@ async function rentVm(offerId: Id, opts: RentOptions): Promise<Rented> {
   if (storage) core.set((s) => void (s.vmVolumes[storage.id].lastAttachedAt = at));
   if (opts.timers) applyTimers(id, opts.timers);
   if (vm.liveSpotPrice) followSpotPrice(id, offer.hourlyCents);
-  await vfs.mkdir(machine.volume, '/workspace').catch(() => undefined);
+  await vfs.mkdir(machine.volume, '/').catch(() => undefined);
   beginBoot(id, rng(`boot:${id}`).float(1.6, 5.5) * MINUTE);
   planTrouble(id);
   rateChanged();

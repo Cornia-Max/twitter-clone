@@ -96,15 +96,98 @@ export const archiveFromCleveland = (answer: {
       : [];
   });
 
-/** Pictures anybody may cut up and print over: public domain and CC0 only. */
+export const archiveFromWellcome = (answer: {
+  results?: {
+    id?: string;
+    thumbnail?: { url?: string };
+    locations?: { license?: { id?: string } }[];
+    source?: { id?: string; title?: string };
+    aspectRatio?: number;
+  }[];
+}): ArchivePicture[] =>
+  (answer.results ?? []).flatMap(({ thumbnail, locations, source, aspectRatio }) => {
+    const [, image] =
+      /^https:\/\/iiif\.wellcomecollection\.org\/image\/([\w.-]+)\//.exec(thumbnail?.url ?? '') ?? [];
+    if (!image || !locations?.some(({ license }) => /^(?:pdm|cc-0)$/.test(license?.id ?? ''))) return [];
+    const at = (width: number): string =>
+      `https://iiif.wellcomecollection.org/image/${image}/full/${width},/0/default.jpg`;
+    return [
+      {
+        url: at(1200),
+        thumbUrl: at(400),
+        title: clip(source?.title ?? '', 120),
+        width: aspectRatio ? 1200 : 0,
+        height: aspectRatio ? Math.round(1200 / aspectRatio) : 0,
+        credit: 'public domain, Wellcome Collection',
+        sourceUrl: `https://wellcomecollection.org/works/${source?.id ?? ''}`
+      }
+    ];
+  });
+
+export const archiveFromNasa = (answer: {
+  collection?: {
+    items?: { data?: { nasa_id?: string; title?: string }[]; links?: { href?: string; rel?: string }[] }[];
+  };
+}): ArchivePicture[] =>
+  (answer.collection?.items ?? []).flatMap(({ data, links }) => {
+    const url = httpsUrl(links?.find(({ href }) => /~thumb\.jpg$/i.test(href ?? ''))?.href);
+    const { nasa_id, title } = data?.[0] ?? {};
+    return url && nasa_id
+      ? [
+          {
+            url: url.replace(/~thumb(\.jpg)$/i, '~medium$1'),
+            thumbUrl: url,
+            title: clip(title ?? '', 120),
+            width: 0,
+            height: 0,
+            credit: 'NASA',
+            sourceUrl: `https://images.nasa.gov/details/${encodeURIComponent(nasa_id)}`
+          }
+        ]
+      : [];
+  });
+
+/** Words that say what kind of picture is wanted, not what is on it. */
+const KIND =
+  /^(?:old|vintage|antique|historic(?:al)?|early|public|domain|coloured|colored|engrav\w*|etchings?|lithographs?|woodcuts?|plates?|prints?|draw(?:n|ings?)|diagrams?|illustrat\w*|photo\w*|pictures?|images?|botanical|scientific|technical|patent|close|up|with|from|the|of|and|for|in|on|an?)$/;
+/** Designers want things here, and nobody has to meet the insides of a hospital because of a poster. */
+const PEOPLE =
+  /\b(?:m[ae]n|wom[ae]n|girls?|boys?|bab(?:y|ies)|child(?:ren)?|famil(?:y|ies)|lad(?:y|ies)|gentlem[ae]n|portraits?|self-portrait|nudes?|naked|saints?|st\.|virgin|christ|jesus|madonna|angels?|prisoners?|patients?|doctors?|physicians?|surgeons?|nurses?|soldiers?|sailors?|slaves?|vendors?|workers?|employees?|astronauts?|crew|commander|barber|player|hunters?|king|queen|monks?|priests?)\b/i;
+const GRIM =
+  /\b(?:diseas\w*|syphil\w*|leprosy|smallpox|tumou?rs?|cysts?|surg\w+|amput\w*|dissect\w*|corpses?|skulls?|wounds?|lesions?|urin\w*|f(?:o?e)t(?:al|us)|genital\w*|breasts?|navel|tortur\w*|execut\w*|punish\w*|sex|war|dead|death)\b/i;
+
+const wordsIn = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .normalize('NFKD')
+    .match(/[\p{L}\d]{2,}/gu) ?? [];
+const stem = (word: string): string => word.replace(/(?:ies|es|s|ing|y)$/, '');
+
+/** What a search is about, without the kind of picture. */
+export const subjectOf = (query: string): string[] => wordsIn(query).filter((word) => !KIND.test(word));
+
+/** How much of the subject a title names. 0 when it is something else, or nothing for a designer. */
+export function fits(title: string, subject: string[]): number {
+  if (PEOPLE.test(title) || GRIM.test(title)) return 0;
+  const words = wordsIn(title).map(stem);
+  const hits = subject
+    .map(stem)
+    .filter((word) => words.some((other) => other === word || other.startsWith(word)));
+  return hits.length >= Math.ceil(subject.length / 3) ? hits.length : 0;
+}
+
+/** Pictures anybody may cut up and print over: public domain and CC0 only, and only what the words really name. */
 export async function archive(query: string, limit: number): Promise<ArchivePicture[]> {
   const count = Math.min(Math.max(limit, 1), 20);
+  const subject = subjectOf(query);
+  if (!subject.length) return [];
+  const about = encodeURIComponent(subject.join(' '));
   const commons = new URLSearchParams({
     action: 'query',
     generator: 'search',
     gsrsearch: `filetype:bitmap haslicense:unrestricted ${query}`,
     gsrnamespace: '6',
-    gsrlimit: String(count),
+    gsrlimit: '20',
     prop: 'imageinfo',
     iiprop: 'url|size|mime|extmetadata',
     iiextmetadatafilter: 'Artist|LicenseShortName',
@@ -112,24 +195,43 @@ export async function archive(query: string, limit: number): Promise<ArchivePict
     format: 'json',
     formatversion: '2'
   });
-  const words = encodeURIComponent(query);
   const results = await Promise.allSettled([
+    getJson<Parameters<typeof archiveFromWellcome>[0]>(
+      `https://api.wellcomecollection.org/catalogue/v2/images?query=${about}&locations.license=pdm,cc-0&pageSize=40`
+    ).then(archiveFromWellcome),
     getJson<Parameters<typeof archiveFromCommons>[0]>(
       `https://commons.wikimedia.org/w/api.php?${commons}`
     ).then(archiveFromCommons),
     getJson<Parameters<typeof archiveFromChicago>[0]>(
-      `https://api.artic.edu/api/v1/artworks/search?q=${words}&query[term][is_public_domain]=true&limit=${count}&fields=id,title,image_id,artist_title,thumbnail`
+      `https://api.artic.edu/api/v1/artworks/search?q=${about}&query[term][is_public_domain]=true&limit=30&fields=id,title,image_id,artist_title,thumbnail`
     ).then(archiveFromChicago),
     getJson<Parameters<typeof archiveFromCleveland>[0]>(
-      `https://openaccess-api.clevelandart.org/api/artworks/?q=${words}&cc0&has_image=1&limit=${count}&fields=title,creators,images,url`
-    ).then(archiveFromCleveland)
+      `https://openaccess-api.clevelandart.org/api/artworks/?q=${about}&cc0&has_image=1&limit=30&fields=title,creators,images,url`
+    ).then(archiveFromCleveland),
+    getJson<Parameters<typeof archiveFromNasa>[0]>(
+      `https://images-api.nasa.gov/search?q=${about}&media_type=image&page_size=20`
+    ).then(archiveFromNasa)
   ]);
-  const found = results.map((result) => (result.status === 'fulfilled' ? result.value : []));
-  const failed = results.find((result) => result.status === 'rejected');
-  if (failed && !found.some((list) => list.length)) throw failed.reason;
+  const found = results.map((result) =>
+    result.status === 'fulfilled'
+      ? result.value
+          .map((picture) => ({ picture, hits: fits(picture.title, subject) }))
+          .filter(({ hits }) => hits)
+          .sort((a, b) => b.hits - a.hits)
+      : []
+  );
+  const failed = results.filter((result) => result.status === 'rejected');
+  if (failed.length === results.length) throw failed[0].reason;
   // The best of each first: they answer very different questions well.
-  return Array.from({ length: count }, (_, i) => found.flatMap((list) => list[i] ?? []))
-    .flat()
+  const mixed = Array.from({ length: 40 }, (_, i) => found.flatMap((list) => list[i] ?? [])).flat();
+  const titles = new Set<string>();
+  return mixed
+    .sort((a, b) => b.hits - a.hits)
+    .flatMap(({ picture }) => {
+      if (titles.has(picture.title)) return [];
+      titles.add(picture.title);
+      return [picture];
+    })
     .slice(0, count);
 }
 

@@ -24,6 +24,16 @@ function takeOver(ranBefore: boolean, modules: ModuleDef[]): void {
   location.reload();
 }
 
+const BootButton = ({ label, onClick }: { label: string; onClick: () => void }): React.JSX.Element => (
+  <button
+    autoFocus
+    className='mt-6 rounded-full bg-white px-6 py-2.5 text-[15px] font-medium text-black outline-offset-4 outline-white hover:bg-neutral-200 focus-visible:outline-2'
+    onClick={onClick}
+  >
+    {label}
+  </button>
+);
+
 interface WorldProps {
   modules: ModuleDef[];
   /** Runs after the world is up and before the phone shows (workbench). */
@@ -72,13 +82,13 @@ export function World({ modules, prepare }: WorldProps): React.JSX.Element {
   if (phase === 'elsewhere')
     return (
       <BootScreen note='This world is running in another tab. It can only run in one place at a time.'>
-        <button
-          autoFocus
-          className='mt-6 rounded-full bg-white px-6 py-2.5 text-[15px] font-medium text-black outline-offset-4 outline-white hover:bg-neutral-200 focus-visible:outline-2'
-          onClick={() => takeOver(ready, modules)}
-        >
-          Use here
-        </button>
+        <BootButton label='Use here' onClick={() => takeOver(ready, modules)} />
+      </BootScreen>
+    );
+  if (phase === 'unreadable')
+    return (
+      <BootScreen note='Your world could not be read from this browser. Nothing was changed.'>
+        <BootButton label='Try again' onClick={() => location.reload()} />
       </BootScreen>
     );
   if (!ready) return <BootScreen />;

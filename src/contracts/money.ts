@@ -104,6 +104,8 @@ export interface Subscription {
   source: PaySource;
   category: TxnCategory;
   startedAt: Ms;
+  /** Free until then. The day of this first payment is the billing day. */
+  trialUntil?: Ms;
   nextAt: Ms;
   status: 'active' | 'past_due' | 'canceled';
   failedAttempts: number;

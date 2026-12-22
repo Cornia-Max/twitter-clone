@@ -3,7 +3,7 @@ import { brain, brainAvailable, BrainError, usage } from '@/brain';
 import { chaos, clamp } from '@/kernel/rng';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { actorCard, getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { enact, OWN_IDEA, perform, whoIsCalled } from '@/world/deeds';
@@ -389,7 +389,7 @@ export const startBeats = (): Unsubscribe[] => [
   onTask('agency.beat', async ({ at }) => void (await runBeat(at, 'while the world was closed'))),
   onTask('agency.act', (payload, task) =>
     inLine(async () => {
-      const age = clock.now() - task.at;
+      const age = waitedFor(task);
       if (age > TOO_LATE && payload.powerId === OWN_IDEA)
         return logDeed(payload.deedId, { status: 'dropped', outcome: 'It was too late for that.' });
       if (payload.powerId === OWN_IDEA && !brainAvailable('ambient')) return { retryIn: 30 * MINUTE };

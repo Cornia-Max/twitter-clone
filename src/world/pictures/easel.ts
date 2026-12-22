@@ -2,10 +2,11 @@ import DOMPurify from 'dompurify';
 import { contrast, hex, parseColour } from './colour';
 import { canvasOf, imageOf } from './files';
 import { logoSvg } from './marks';
-import { grain, isPrint, print } from './prints';
+import { isPrint, print, surface, SURFACES } from './prints';
 import { dress } from './typefaces';
 import type { Rgb } from './colour';
 import type { Loaded } from './files';
+import type { Surface } from './prints';
 
 /* Where a picture is made: a page of exactly its size, in a frame that runs no scripts and reaches nothing outside. It
    is measured there like by a layouter with a ruler, and then turned into pixels. */
@@ -33,6 +34,8 @@ export interface Easel {
 /* ---------------------------------------------------- reading ---------------------------------------------------- */
 
 const OURS = /^(?:ref:\d+$|logo:[\w .&-]+$|#[\w-]+$|data:image\/(?:png|jpe?g|webp|gif);)/i;
+/** DOMPurify asks this about every attribute, also about "0 0 400 300" and "none". */
+const OURS_OR_NO_ADDRESS = new RegExp(`${OURS.source}|^(?!\\s*[a-z][a-z\\d+.-]*:)`, 'i');
 
 /** Leaves only what the picture brings itself: no imports, no files from elsewhere. */
 export const cleanCss = (css: string): string =>
@@ -66,8 +69,9 @@ export function readDraft(answer: string): Draft | null {
     USE_PROFILES: { html: true, svg: true, svgFilters: true },
     FORBID_TAGS: ['form', 'input', 'button', 'textarea', 'select', 'video', 'audio', 'dialog', 'style'],
     FORBID_ATTR: ['srcset', 'ping', 'background'],
+    ADD_TAGS: ['use'],
     ADD_ATTR: ['dominant-baseline', 'vector-effect', 'href', 'xlink:href'],
-    ALLOWED_URI_REGEXP: OURS,
+    ALLOWED_URI_REGEXP: OURS_OR_NO_ADDRESS,
     RETURN_DOM: true
   }) as HTMLElement;
   for (const element of [body, ...body.querySelectorAll('*')]) {
@@ -86,7 +90,7 @@ const NOTHING = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAA
 const HAND = `<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute"><defs><filter id="mw-hand" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.028" numOctaves="3" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="5"/></filter></defs></svg>`;
 
 /** Weak on purpose (`:where`): whatever the artist writes wins. */
-const defaults = (tile: string): string => `
+const DEFAULTS = `
 :where(*,*::before,*::after){box-sizing:border-box}
 :where(body){background:#fff;color:#111;font-family:sans-serif;font-size:24px;line-height:1.35;text-rendering:geometricPrecision}
 :where(h1,h2,h3,h4,p,figure,ul,ol,dl,dd,blockquote,pre){margin:0;padding:0}
@@ -97,9 +101,23 @@ const defaults = (tile: string): string => `
 :where(img){display:block;object-fit:cover}
 :where(img[data-logo]){object-fit:contain}
 :where(svg){display:block;overflow:visible}
-:where(.grain){position:relative}
-.grain::after{content:"";position:absolute;inset:0;pointer-events:none;mix-blend-mode:overlay;opacity:.38;background:url(${tile}) 0 0/180px 180px}
+:where(.grain,.paper,.crumpled){position:relative}
 .hand{filter:url(#mw-hand)}`;
+
+const layer = (kind: Surface, strength = ''): string =>
+  `content:"";position:absolute;inset:0;z-index:9;pointer-events:none;mix-blend-mode:${kind === 'grain' ? 'overlay' : 'multiply'};background:url(${surface(kind)}) 0 0/${{ grain: 180, paper: 320, crumpled: 720 }[kind]}px;${strength}`;
+
+/** Paper and grain lie over everything in the element they were asked for. */
+const surfacesOf = (html: string, css: string): string => {
+  const wanted = SURFACES.filter((kind) => new RegExp(`\\b${kind}\\b`).test(html));
+  return [
+    ...wanted.map((kind) => `.${kind}::after{${layer(kind, kind === 'grain' ? 'opacity:.38' : '')}}`),
+    // Large soft gradients show steps on screens. A trace of grain hides them.
+    ...(!wanted.length && /blur\(\s*(?:[3-9]\d|\d{3,})(?:\.\d+)?px/.test(css + html)
+      ? [`body::after{${layer('grain', 'opacity:.16')}}`]
+      : [])
+  ].join('\n');
+};
 
 const frameOf = ({ width, height }: Size): string =>
   `body{margin:0!important;position:relative!important;width:${width}px!important;height:${height}px!important;min-height:0!important;max-width:none!important;overflow:hidden!important;transform:none!important;zoom:1!important}`;
@@ -402,13 +420,13 @@ export async function setUp(answer: string, material: Material[], size: Size): P
   const draft = readDraft(answer);
   if (!draft) return null;
   const wrong = new Set<string>();
-  const wantsGrain = /\bgrain\b/.test(draft.body.outerHTML);
+  const surfaces = surfacesOf(draft.body.outerHTML, draft.css);
   const wantsHand = /\bhand\b/.test(draft.body.outerHTML);
   await placeMaterial(draft, material, wrong);
   const { frame, page } = await openRoom(size);
   try {
     const style = page.createElement('style');
-    style.textContent = [defaults(wantsGrain ? grain() : NOTHING), draft.css, frameOf(size)].join('\n');
+    style.textContent = [DEFAULTS, draft.css, surfaces, frameOf(size)].join('\n');
     page.head.append(style);
     for (const { name, value } of draft.body.attributes) page.body.setAttribute(name, value);
     page.body.append(...[...draft.body.childNodes].map((node) => page.importNode(node, true)));

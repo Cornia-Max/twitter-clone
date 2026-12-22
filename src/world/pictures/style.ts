@@ -43,6 +43,10 @@ const hostOf = (address: string | undefined): string => {
   }
 };
 
+/** Pages there are designed by the platform, whoever they belong to. */
+const SHARED =
+  /(^|\.)(github\.com|github\.io|huggingface\.co|modelscope\.cn|youtube\.com|x\.com|twitter\.com|linktr\.ee|medium\.com|substack\.com|notion\.site|discord\.gg|apple\.com|play\.google\.com)$/;
+
 /**
  * Does the account's own team stand behind the picture of this post? A link preview is designed by the site it leads
  * to, so it only counts when that is their own.
@@ -52,7 +56,11 @@ export function isOwnWork(post: MirrorXPost, handle: string, homes: string[]): b
   if (!post.media[0] || !/^(image|video|gif)$/.test(post.media[0].kind)) return false;
   const to = post.card && hostOf(post.card.domain || post.card.url);
   return (
-    !to || homes.some((home) => home && (to === home || to.endsWith(`.${home}`) || home.endsWith(`.${to}`)))
+    !to ||
+    homes.some(
+      (home) =>
+        home && !SHARED.test(home) && (to === home || to.endsWith(`.${home}`) || home.endsWith(`.${to}`))
+    )
   );
 }
 
@@ -86,9 +94,15 @@ export async function examplesOf(actor: Actor | undefined): Promise<Example[]> {
     ];
   }
   const loaded = await Promise.all(
-    [...new Set(urls)].slice(0, 4).map((url) => load({ kind: 'image', url }, 768))
+    [...new Set(urls)].slice(0, 6).map((url) => load({ kind: 'image', url }, 768))
   );
-  return loaded.flatMap((picture) => (picture ? [{ picture, tones: tonesOf(picture) }] : []));
+  return (
+    loaded
+      .flatMap((picture) => (picture ? [{ picture, tones: tonesOf(picture) }] : []))
+      // A film that opens on an empty page teaches nothing.
+      .filter(({ tones }) => !tones.length || tones[0].share < 0.96)
+      .slice(0, 4)
+  );
 }
 
 export const describeTones = (tones: Tone[]): string =>

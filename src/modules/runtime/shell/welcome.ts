@@ -1,0 +1,50 @@
+import { clock } from '@/kernel/clock';
+import { stamp } from './programs/util';
+import { motd } from './programs/termux/files';
+import type { Host } from './host/host';
+
+const RUNPOD = `
+  _____                 _____            _
+ |  __ \\               |  __ \\          | |
+ | |__) |   _ _ __     | |__) |__   __ _| |
+ |  _  / | | | '_ \\    |  ___/ _ \\ / _\` | |
+ | | \\ \\ |_| | | | |   | |  | (_) | (_| |_|
+ |_|  \\_\\__,_|_| |_|   |_|   \\___/ \\__,_(_)
+
+For detailed documentation and guides, please visit:
+\x1b[1;34mhttps://docs.runpod.io/\x1b[0m and \x1b[1;34mhttps://blog.runpod.io/\x1b[0m
+
+`;
+
+/** What a login prints before the first prompt. */
+export async function welcome(host: Host, cols = 80): Promise<string> {
+  const { fs, home, machine } = host;
+  if (await fs.exists(`${home}/.hushlogin`)) return '';
+  if (host.kind === 'phone') return motd(cols, host.environment().TERMUX_VERSION);
+  if (host.kind === 'workspace' || host.kind === 'notebook') return '';
+
+  const before = host.record.lastLogin;
+  host.update((r) => void (r.lastLogin = clock.now()));
+  const last = before ? `Last login: ${stamp(host, '%a %b %e %H:%M:%S %Y', before)} from 100.64.0.23\n` : '';
+  if (host.kind === 'pod' && machine?.provider === 'runpod') return `${RUNPOD}${last}`;
+
+  const release =
+    /PRETTY_NAME="([^"]+)"/.exec(await fs.readText('/etc/os-release').catch(() => ''))?.[1] ??
+    'Ubuntu 24.04 LTS';
+  const head = `Welcome to ${release} (GNU/Linux ${host.kernel} x86_64)\n\n * Documentation:  https://help.ubuntu.com\n * Management:     https://landscape.canonical.com\n * Support:        https://ubuntu.com/pro\n\n`;
+  if (host.kind === 'pod')
+    return `${head}This system has been minimized by removing packages and content that are\nnot required on a system that users do not log into.\n\nTo restore this content, you can run the 'unminimize' command.\n${last}`;
+  const [disk] = await host.disks();
+  const memory = host.memory();
+  const facts: [string, string][] = [
+    ['System load:', host.loadAverage()[0].toFixed(2)],
+    [
+      'Usage of /:',
+      `${((disk.used / disk.size) * 100).toFixed(1)}% of ${(disk.size / 1024 ** 3).toFixed(2)}GB`
+    ],
+    ['Memory usage:', `${Math.round((memory.used / memory.total) * 100)}%`],
+    ['Processes:', String(host.processList().length)],
+    ['Users logged in:', '0']
+  ];
+  return `${head} System information as of ${stamp(host, '%a %b %e %H:%M:%S %Z %Y', clock.now())}\n\n${facts.map(([k, v]) => `  ${k.padEnd(17)}${v}`).join('\n')}\n\n${last}`;
+}

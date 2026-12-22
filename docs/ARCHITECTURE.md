@@ -119,7 +119,8 @@ and split hot from cold state. Slice names are global: prefix with your module i
 
 - `clock.now()`, never `Date.now()`, for anything that happens in the world. In React use `useNow(everyMs)`.
 - One-off future things: `schedule('mod.thing', payload, { in, at, key })` + `onTask('mod.thing', handler)`. They
-  survive reloads. After an absence they run late: stamp what they create with `task.at`.
+  survive reloads. After an absence they run late: stamp what they create with `task.at`. `{ retryIn }` runs them again,
+  and `waitedFor(task)` says for how long they have been trying: give up some day (`task.at` moves with every try).
 - Continuous things (training, billing, traffic, likes) are a pure function of time. Store parameters and a "settled
   until" timestamp; compute on read; settle in `ticks` and `catchUp`.
 - Test long spans with `await __world.fastForward(ms)` in a bench page or `fastForward()` in a unit test.

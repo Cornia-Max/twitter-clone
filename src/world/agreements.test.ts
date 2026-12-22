@@ -289,4 +289,16 @@ describe('when the other side does not deliver', () => {
     expect(getAgreement(third.id)?.status).toBe('signed');
     expect(getAgreement(first.id)?.status).toBe('terminated');
   });
+
+  it('forgets that something was late when it turns out to have arrived in time', async () => {
+    const { id, obligations } = offer();
+    signAgreement(id, 'Alex Rivera');
+    const { dueAt = 0 } = obligations[0];
+    await away(3 * DAY + MINUTE);
+    const lines = (): string[] => getAgreement(id)?.log.map(({ text }) => text) ?? [];
+    expect(lines()).toContain('Not done in time: Publish one post');
+    meetObligation(id, obligations[0].id, undefined, { at: dueAt - HOUR });
+    expect(lines()).not.toContain('Not done in time: Publish one post');
+    expect(getAgreement(id)?.status).toBe('completed');
+  });
 });

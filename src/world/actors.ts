@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { brain, BrainError } from '@/brain';
 import { oneLine, quoted } from '@/brain/quote';
 import { clock, DAY, MINUTE, SECOND, WEEK } from '@/kernel/clock';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { clamp } from '@/kernel/rng';
 import { inHomeTime, worldBrief } from './brief';
@@ -235,7 +235,7 @@ onTask('actor.act', async ({ actorId, powerId, args }, task) => {
   try {
     await act(actorId, powerId, args, task.at);
   } catch (error) {
-    if (error instanceof BrainError && clock.now() - task.at < DAY) return { retryIn: 10 * MINUTE };
+    if (error instanceof BrainError && waitedFor(task) < DAY) return { retryIn: 10 * MINUTE };
     throw error;
   }
 });

@@ -1,0 +1,68 @@
+import type { PythonExecOptions, PythonOutput, PythonResult } from '@/contracts/runtime';
+
+/** Messages between this module and public/py/worker.js. */
+
+/** One file, directory or link on its way between a disk and an interpreter. */
+export interface FileEntry {
+  path: string;
+  type: 'file' | 'dir' | 'link' | 'gone';
+  mtime?: number;
+  size?: number;
+  data?: Uint8Array;
+  /** Read by the worker when the file is opened. */
+  blob?: Blob;
+  /** Stands in for `data` where messages have to be text. */
+  base64?: string;
+  target?: string;
+}
+
+export interface MachineInfo {
+  env: Record<string, string>;
+  cwd: string;
+  hostname: string;
+  pid: number;
+  pip: Record<string, string>;
+  /** Installed by the player, oldest first; the rest came with the image. */
+  added: string[];
+  machine: {
+    gpus: { name: string; vram_gb: number; tflops: number; mem_bw_gbs: number }[];
+    vcpus: number;
+    ram_gb: number;
+    kernel: string;
+    arch: string;
+    load: number[];
+  };
+}
+
+export type RunRequest = Omit<PythonExecOptions, 'onOutput' | 'readLine'> & {
+  code: string;
+  interactive: boolean;
+};
+
+export type ToWorker =
+  | { type: 'boot'; bridge: BridgeKind }
+  | { type: 'bind'; sid: string; now: number; zone: number; files: FileEntry[]; host: MachineInfo }
+  | { type: 'run'; id: number; now: number; request: RunRequest }
+  | {
+      type: 'ask';
+      id: number;
+      method: 'complete' | 'inspect' | 'packages' | 'prepare';
+      args: (string | number)[];
+    }
+  | { type: 'reply'; id: number; reply: string }
+  | { type: 'files'; entries: FileEntry[] }
+  | { type: 'interrupt' };
+
+export type FromWorker =
+  | { type: 'booted'; jspi: boolean }
+  | { type: 'bound' }
+  | { type: 'progress'; text: string }
+  | { type: 'out'; outputs: PythonOutput[] }
+  | { type: 'done'; id: number; result: PythonResult & { fatal?: boolean } }
+  | { type: 'answer'; id: number; value?: string }
+  | { type: 'call'; id: number; name: string; payload: string }
+  | { type: 'files'; entries: FileEntry[] }
+  | { type: 'crash'; error: string };
+
+/** How Python waits for the page: WebAssembly stack switching, or a service worker that holds synchronous requests. */
+export type BridgeKind = 'auto' | 'service-worker';

@@ -1,0 +1,304 @@
+"""The parts of the standard library that need an operating system, connected to the simulated machine."""
+import asyncio
+import builtins
+import errno
+import getpass
+import importlib
+import io
+import os
+import platform
+import signal
+import sys
+import sysconfig
+import threading
+import time
+
+import _mirror
+from _mirror import _process, _sockets
+
+
+def sleep(seconds, /):
+    seconds = float(seconds) if not hasattr(seconds, '__index__') else seconds.__index__()
+    if seconds < 0:
+        raise ValueError('sleep length must be non-negative')
+    if seconds < 0.001:
+        end = time.perf_counter() + seconds
+        while time.perf_counter() < end:
+            pass
+        return
+    _mirror.nap(seconds)
+
+
+def _input(prompt='', /):
+    from _mirror._kernel import ask
+    if sys.stdin is not sys.__stdin__ and sys.stdin is not None:
+        sys.stdout.write(str(prompt))
+        sys.stdout.flush()
+        line = sys.stdin.readline()
+        if not line:
+            raise EOFError('EOF when reading a line')
+        return line.rstrip('\n')
+    return ask(prompt)
+
+
+def _getpass(prompt='Password: ', stream=None, *, echo_char=None):
+    from _mirror._kernel import ask
+    return ask(prompt, secret=True)
+
+
+# ------------------------------------------------------------------------------------------------------- files
+
+_real_open = io.open
+_real_os_open = os.open
+
+
+def _fetch_large(file):
+    """Big files stay on the machine's disk until a program opens them."""
+    from _mirror_js import fill, isRemote
+    try:
+        path = os.path.realpath(os.fspath(file))
+        path = path.decode() if isinstance(path, bytes) else path
+    except TypeError:
+        return
+    if isRemote(path):
+        fill(path, _mirror.call('fs.read', {'path': path}))
+
+
+def _open(file, mode='r', buffering=-1, encoding=None, errors=None, newline=None, closefd=True, opener=None):
+    from _mirror_js import remoteCount
+    if not isinstance(file, int) and 'w' not in mode and remoteCount():
+        _fetch_large(file)
+    return _real_open(file, mode, buffering, encoding, errors, newline, closefd, opener)
+
+
+def _os_open(path, flags, mode=0o777, *, dir_fd=None):
+    from _mirror_js import remoteCount
+    if not flags & os.O_TRUNC and remoteCount():
+        _fetch_large(path)
+    return _real_os_open(path, flags, mode)
+
+
+# ----------------------------------------------------------------------------------------------------- threads
+
+_threads = []
+#: Watchers that loop until the program ends. Nothing depends on what they do.
+_ENDLESS = {'TMonitor'}
+
+
+def _start(self):
+    """
+    One interpreter, one thread: a thread runs when it is started, until it is finished. Producers and consumers that
+    share a queue, streamers and pools work; two endless loops next to each other do not.
+    """
+    if not self._initialized:
+        raise RuntimeError('thread.__init__() not called')
+    if self._started.is_set():
+        raise RuntimeError('threads can only be started once')
+    self._started.set()
+    self._ident = id(self)
+    self._native_id = self._ident & 0xFFFF
+    if type(self).__name__ in _ENDLESS:
+        return
+    with threading._active_limbo_lock:
+        threading._active[self._ident] = self
+    current = threading.current_thread
+    threading.current_thread = threading.currentThread = lambda: self
+    try:
+        self.run()
+    except SystemExit:
+        pass
+    except KeyboardInterrupt:
+        raise
+    except BaseException:
+        threading.excepthook(threading.ExceptHookArgs([*sys.exc_info(), self]))
+    finally:
+        threading.current_thread = threading.currentThread = current
+        threading._active.pop(self._ident, None)
+        self._mirror_done = True
+
+
+def _is_alive(self):
+    if self is threading.main_thread():
+        return True
+    return self._started.is_set() and not getattr(self, '_mirror_done', False)
+
+
+def _join(self, timeout=None):
+    if not self._started.is_set():
+        raise RuntimeError('cannot join thread before it is started')
+
+
+def _timer_start(self):
+    """threading.Timer waits first; it runs once the program has nothing else to do."""
+    self._started.set()
+    self._due = time.monotonic() + self.interval
+    _threads.append(self)
+
+
+def _timer_join(self, timeout=None):
+    if self in _threads:
+        _threads.remove(self)
+        wait = self._due - time.monotonic()
+        if timeout is not None and wait > timeout:
+            _threads.append(self)
+            return sleep(max(0, timeout))
+        if not self.finished.is_set():
+            if wait > 0:
+                sleep(wait)
+            self.function(*self.args, **self.kwargs)
+        self.finished.set()
+        self._mirror_done = True
+
+
+def join_threads():
+    while _threads:
+        timer = min(_threads, key=lambda t: t._due)
+        if timer.daemon:
+            _threads.remove(timer)
+        else:
+            timer.join()
+
+
+def _submit(self, fn, /, *args, **kwargs):
+    from concurrent.futures import Future
+    if self._shutdown:
+        raise RuntimeError('cannot schedule new futures after shutdown')
+    future = Future()
+    future.set_running_or_notify_cancel()
+    try:
+        future.set_result(fn(*args, **kwargs))
+    except KeyboardInterrupt:
+        raise
+    except BaseException as error:
+        future.set_exception(error)
+    return future
+
+
+# ----------------------------------------------------------------------------------------------------- asyncio
+
+
+class _Selector:
+    """Never ready: an event loop over it only sleeps until its next timer, during which JavaScript can run."""
+
+    def __init__(self):
+        self._map = {}
+
+    def select(self, timeout=None):
+        _mirror.nap(0.05 if timeout is None else timeout)
+        return []
+
+    def get_map(self):
+        return self._map
+
+    def close(self):
+        pass
+
+
+class Loop(asyncio.base_events.BaseEventLoop):
+    def __init__(self):
+        super().__init__()
+        self._selector = _Selector()
+        self._clock_resolution = 1e-3
+
+    def _process_events(self, events):
+        pass
+
+    def _write_to_self(self):
+        pass
+
+    def add_signal_handler(self, sig, callback, *args):
+        signal.signal(sig, lambda *_: callback(*args))
+
+    def remove_signal_handler(self, sig):
+        signal.signal(sig, signal.default_int_handler)
+
+    async def create_server(self, factory, host=None, port=None, *, sock=None, **options):
+        return await _sockets.serve(self, factory, host, port, sock)
+
+    async def create_connection(self, factory, host=None, port=None, *, ssl=None, sock=None, server_hostname=None,
+                                **options):
+        return await _sockets.connect(self, factory, host, port, ssl, sock, server_hostname)
+
+    async def getaddrinfo(self, host, port, **options):
+        return _sockets.getaddrinfo(host, port, **options)
+
+    async def run_in_executor(self, executor, func, *args):
+        return func(*args)
+
+
+class Policy(asyncio.events._BaseDefaultEventLoopPolicy):
+    _loop_factory = Loop
+
+
+
+def wait_for(coroutine):
+    """Runs a coroutine to its end from synchronous code, on the loop of this session."""
+    loop = _mirror._host.get('loop')
+    if loop is None or loop.is_closed():
+        loop = _mirror._host['loop'] = Loop()
+    asyncio.events._set_running_loop(None)
+    try:
+        return loop.run_until_complete(coroutine)
+    finally:
+        asyncio.events._set_running_loop(None)
+
+
+# ------------------------------------------------------------------------------------------------------ system
+
+
+def _terminal_size(fd=1):
+    from _mirror._kernel import _options
+    tty = _options.get('tty')
+    if not tty:
+        raise OSError(errno.ENOTTY, 'Inappropriate ioctl for device')
+    return os.terminal_size((tty['cols'], tty['rows']))
+
+
+def _uname():
+    machine = _mirror.machine()
+    return os.uname_result(('Linux', _mirror.host().get('hostname', 'localhost'), machine.get('kernel', '6.8.0-60-generic'),
+                            '#63-Ubuntu SMP PREEMPT_DYNAMIC', machine.get('arch', 'x86_64')))
+
+
+def _cpus():
+    return _mirror.machine().get('vcpus', 4)
+
+
+def install():
+    time.sleep = sleep
+    builtins.input = _input
+    getpass.getpass = getpass.unix_getpass = _getpass
+    getpass.getuser = lambda: os.environ.get('USER', 'root')
+    builtins.open = io.open = _open
+    os.open = _os_open
+    os.cpu_count = _cpus
+    os.process_cpu_count = _cpus
+    os.sched_getaffinity = lambda pid: set(range(_cpus()))
+    os.getloadavg = lambda: tuple(_mirror.machine().get('load', (0.1, 0.1, 0.1)))
+    os.get_terminal_size = _terminal_size
+    os.uname = _uname
+    os.getpid = lambda: _mirror.host().get('pid', 4242)
+    os.getuid = os.geteuid = lambda: 0 if os.environ.get('USER', 'root') == 'root' else 1000
+    threading.Thread.start = _start
+    threading.Thread.is_alive = _is_alive
+    threading.Thread.join = _join
+    threading.Timer.start = _timer_start
+    threading.Timer.join = _timer_join
+    import concurrent.futures.thread
+    concurrent.futures.thread.ThreadPoolExecutor.submit = _submit
+    platform.libc_ver = lambda *a, **k: ('glibc', '2.39')
+    platform._uname_cache = None
+    # The interpreter's description of its own build is a module named after the real platform.
+    build = sysconfig._get_sysconfigdata_name()
+    sys.platform = 'linux'
+    sys.version = sys.version.partition('[')[0].strip() + ' [GCC 13.3.0]'
+    platform._sys_version_cache.clear()
+    sys.modules[sysconfig._get_sysconfigdata_name()] = importlib.import_module(build)
+    _mirror._browser_loop = asyncio.get_event_loop()
+    asyncio.events._event_loop_policy = Policy()
+    asyncio.events._set_running_loop(None)
+    asyncio.new_event_loop = asyncio.events.new_event_loop = Loop
+    from pyodide.webloop import _orig_run
+    asyncio.run = asyncio.runners.run = _orig_run
+    _process.install()
+    _sockets.install()

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, MINUTE } from './clock';
-import { cancelTask, onTask, pendingTasks, runDueTasks, schedule } from './scheduler';
+import { cancelTask, onTask, pendingTasks, runDueTasks, schedule, waitedFor } from './scheduler';
 import { slices } from './slice';
 import type * as SchedulerModule from './scheduler';
 
@@ -83,6 +83,27 @@ describe('tasks', () => {
       clock.advance(DAY);
     }
     expect(handler).toHaveBeenCalledTimes(4);
+    expect(saved()).toHaveLength(0);
+  });
+
+  it('know how long they have been waiting, over all their tries', async () => {
+    const due = clock.now();
+    const waits: number[] = [];
+    const stamps: number[] = [];
+    onTask('test.answer', (_, task) => {
+      waits.push(waitedFor(task));
+      stamps.push(task.at);
+      return waitedFor(task) < 2 * DAY ? { retryIn: DAY } : undefined;
+    });
+    schedule('test.answer', { mailId: 'a' }, { at: due });
+    for (let i = 0; i < 5; i++) {
+      runDueTasks(clock.now());
+      await settle();
+      clock.advance(DAY);
+    }
+    expect(waits.map((ms) => Math.round(ms / DAY))).toEqual([0, 1, 2]);
+    // What they create carries the time of the try that made it.
+    expect(stamps.map((at) => Math.round((at - due) / DAY))).toEqual([0, 1, 2]);
     expect(saved()).toHaveLength(0);
   });
 

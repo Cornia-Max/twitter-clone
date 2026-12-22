@@ -166,7 +166,8 @@ function keptWithKey(): Record<string, unknown> {
 /**
  * Replaces this world with the one in the backup. Reload the page afterwards; the Claude key, its budget and what it has
  * spent stay. Everything is written beside the current world first. When that fails the current world is unchanged, a
- * notification in it says so, and this rejects with a message for the player.
+ * notification in it says so, and this rejects with a sentence for the player. A failure at the very end leaves the world
+ * stopped (`runtimeState`), and only a reload starts it again.
  */
 export async function restoreWorld(backup: Backup, onProgress?: Progress): Promise<void> {
   try {
@@ -182,10 +183,11 @@ export async function restoreWorld(backup: Backup, onProgress?: Progress): Promi
     );
     vfs.adopt(disks);
   } catch (error) {
+    const { name, message } = (error ?? {}) as Partial<Error>;
     const why =
-      (error as Error | null)?.name === 'QuotaExceededError'
+      name === 'QuotaExceededError'
         ? 'This browser does not have enough space for it.'
-        : ((error as Error | null)?.message ?? 'The browser could not save it.');
+        : (message || 'The browser could not save it.').replace(/[^.!?]$/, '$&.');
     notify({
       appId: 'settings',
       title: 'The backup was not imported',

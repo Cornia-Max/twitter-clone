@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Eraser, ShieldCheck, Upload } from 'lucide-react';
-import { eraseWorld } from '@/kernel/world';
-import { toast } from '@/os/api';
+import { createSlice } from '@/kernel/slice';
+import { eraseWorld, runtimeState } from '@/kernel/world';
+import { os, toast } from '@/os/api';
 import { playerName, usePlayer } from '@/world/player';
 import { bytes, plural } from '@/ui/format';
 import { backupName, exportWorld, readBackup, restoreWorld, saveToDevice } from '../../engine/backup';
@@ -71,11 +72,16 @@ function EraseDialog({ open, onClose }: { open: boolean; onClose: () => void }):
 }
 
 type Work = { kind: 'export' | 'import'; done: number; total: number } | null;
+/** What is being packed or restored. It goes on when the player leaves this page. */
+const job = createSlice('settings_backup', () => ({ work: null as Work }), { persist: false });
+const setWork = (work: Work): void => job.set((s) => void (s.work = work));
 
 export function DataPage(): React.JSX.Element {
   const me = usePlayer();
+  const work = job.use((s) => s.work);
+  /** By an import that failed at the very end. Only a reload starts the world again. */
+  const stopped = runtimeState.use((s) => s.phase === 'cold') && !work;
   const input = useRef<HTMLInputElement>(null);
-  const [work, setWork] = useState<Work>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [found, setFound] = useState<Backup | null>(null);
   const [erasing, setErasing] = useState(false);
@@ -112,10 +118,15 @@ export function DataPage(): React.JSX.Element {
     setWork({ kind: 'import', done: 0, total: backup.files.length });
     try {
       await restoreWorld(backup, (done, total) => setWork({ kind: 'import', done, total }));
+      location.reload();
     } catch (error) {
-      console.error('[settings] import failed', error);
+      console.warn('[settings] import failed', error);
+      const seen = input.current && os.get().front === 'settings';
+      // With nobody here to read that the world has stopped it starts again at once. A notification in it says why.
+      if (runtimeState.get().phase === 'cold' && !seen) return location.reload();
+      setProblem(`The backup was not imported. ${(error as Error).message} Your world is unchanged.`);
+      setWork(null);
     }
-    location.reload();
   };
   const persist = async (): Promise<void> => {
     const granted = await navigator.storage?.persist?.();
@@ -153,7 +164,7 @@ export function DataPage(): React.JSX.Element {
           </Cell>
         )}
       </Group>
-      {problem && (
+      {problem && !stopped && (
         <p role='alert' className='-mt-2 px-3 text-[14px] leading-5 text-(--m-error)'>
           {problem}
         </p>
@@ -205,6 +216,18 @@ export function DataPage(): React.JSX.Element {
         />
       </Group>
       <EraseDialog open={erasing} onClose={() => setErasing(false)} />
+      <MaterialDialog
+        open={stopped}
+        onClose={() => undefined}
+        title='Your world has stopped'
+        actions={
+          <Button size='s' onClick={() => location.reload()} data-autofocus>
+            Reload
+          </Button>
+        }
+      >
+        {problem ?? 'The backup was not imported. Your world is unchanged.'} Reload the page to go on.
+      </MaterialDialog>
       <MaterialDialog
         open={found !== null}
         onClose={() => setFound(null)}

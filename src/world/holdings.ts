@@ -9,7 +9,7 @@ export const holdings = createSlice('holdings', () => ({ items: {} as Record<Id,
 
 export const holdingOf = (companyId: Id): Holding | undefined => holdings.get().items[companyId];
 export const controls = (companyId: Id): boolean => holdingOf(companyId)?.control ?? false;
-export const useHoldings = (): Holding[] => holdings.use((s) => ({ all: Object.values(s.items) })).all;
+export const useHoldings = (): Holding[] => Object.values(holdings.use((s) => s.items));
 
 /** Adds, changes or (with share 0) ends a holding. Move the money first. */
 export function setHolding(input: Holding): void {

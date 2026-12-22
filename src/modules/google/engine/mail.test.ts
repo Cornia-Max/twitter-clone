@@ -4,6 +4,7 @@ import { runDueTasks } from '@/kernel/scheduler';
 import { accountsState, createAccount, currentAccount } from '@/world/accounts';
 import { actors } from '@/world/actors';
 import { deliverEmail, handleMailTo, mail, notifications, sendEmail } from '@/world/comms';
+import { openDesk } from '@/world/desks';
 import { archive, mute, snooze, startActions, trash } from './actions';
 import { bounceMail } from './bounce';
 import { cancelSend, createDraft, getMail, saveDraft, send, startSending } from './compose';
@@ -123,6 +124,46 @@ describe('answers', () => {
     expect(reply).toMatchObject({ subject: 'Re: Partnership', provenance: 'simulated', folder: 'inbox' });
     expect(splitText(reply.text)).toMatchObject({ body: 'Thanks, noted.\n\nThe team' });
     expect(splitText(reply.text).quote).toContain('> Shall we talk?');
+  });
+
+  it('keep what the first one promised when a second mail gets one answer for both', async () => {
+    const credit = vi.fn(() => 'Credit added.');
+    const raise = vi.fn(() => 'Limit raised.');
+    stops.push(
+      openDesk({
+        id: 'testcloud.support',
+        org: 'TestCloud',
+        addresses: ['help@testcloud.com'],
+        role: 'support',
+        abilities: () => [
+          { id: 'credit', what: 'add credit', run: credit },
+          { id: 'raise_limit', what: 'raise the limit', run: raise }
+        ]
+      })
+    );
+    const promise = (text: string, amounts: Record<string, number>): object => ({
+      ...answer(text, 2 * 24 * 60),
+      actions: Object.entries(amounts).map(([id, amount]) => ({ id, amount, text: null }))
+    });
+    json
+      .mockResolvedValueOnce(promise('A credit, and a limit of $200.', { credit: 50, raise_limit: 200 }))
+      .mockResolvedValueOnce(promise('We made it $500.', { raise_limit: 500 }));
+
+    const { threadId, to } = write('help@testcloud.com', 'Limit', 'Can you raise it?');
+    await settle(2 * MINUTE);
+    await settle(2 * MINUTE);
+    sendEmail({ to, subject: 'Re: Limit', text: 'Could it be $500?', threadId });
+    await settle(2 * MINUTE);
+    await settle(2 * MINUTE);
+    expect(json).toHaveBeenCalledTimes(2);
+    expect(raise).not.toHaveBeenCalled();
+
+    for (let day = 0; day < 7; day++) await settle(DAY);
+    const texts = mail.get().items.map(({ text }) => splitText(text).body);
+    expect(texts).toContain('We made it $500.');
+    expect(texts).not.toContain('A credit, and a limit of $200.');
+    expect(raise.mock.calls).toEqual([[{ amount: 500 }]]);
+    expect(credit.mock.calls).toEqual([[{ amount: 50 }]]);
   });
 
   it('judge a crowd of strangers with a single call', async () => {

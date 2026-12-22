@@ -69,6 +69,20 @@ describe('backup', () => {
     expect(notifications.get().items[0]).toMatchObject({ appId: 'settings', path: '/data' });
   });
 
+  it.each([
+    ['Connection is closing', 'Connection is closing.'],
+    ['', 'The browser could not save it.']
+  ])('gives the reason of a failure as a sentence: "%s"', async (message, sentence) => {
+    await vfs.write('phone', '/notes.txt', 'theirs');
+    const backup = await readBackup(await exportWorld('Alex'));
+    const put = IDBObjectStore.prototype.put;
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (String(key).endsWith('/notes.txt')) throw new DOMException(message, 'UnknownError');
+      return put.call(this, value, key);
+    });
+    await expect(restoreWorld(backup)).rejects.toHaveProperty('message', sentence);
+  });
+
   it('never touches what the key has really spent, nor its limit', async () => {
     settings.set((s) => void (s.dailyBudgetUsd = 50));
     usage.reset();
@@ -86,6 +100,20 @@ describe('backup', () => {
     await restoreWorld(backup);
     expect(spentToday()).toBe(1.99);
     expect(settings.get().dailyBudgetUsd).toBe(2);
+  });
+
+  it('ignores the bill that older backups still contain', async () => {
+    const file = blob({
+      'manifest.json': JSON.stringify({ app: 'mirrorworld', format: 1 }),
+      'state/player.json': '{}',
+      'state/world.json': '{}',
+      'state/usage.json': JSON.stringify({ days: {}, totalUsd: 0 })
+    });
+    usage.set((s) => void (s.totalUsd = 4.2));
+    const backup = await readBackup(file);
+    expect(backup.state.usage).toBeUndefined();
+    await restoreWorld(backup);
+    expect(usage.get().totalUsd).toBe(4.2);
   });
 
   it('packs what is left when files disappear meanwhile', async () => {

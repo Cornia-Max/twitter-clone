@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { nextRenewal } from './money';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { clock, DAY } from '@/kernel/clock';
+import { runDueTasks } from '@/kernel/scheduler';
+import { money, nextRenewal, openAccount, subscribe } from './money';
 import type { Subscription } from '@/contracts/money';
 
 const local = (year: number, month: number, day: number): number =>
@@ -39,5 +41,55 @@ describe('renewals', () => {
   it('keep the day after a late payment moved it', () => {
     const paid = local(2027, 3, 10);
     expect(new Date(nextRenewal(paid, 'month', local(2026, 12, 31))).getDate()).toBe(10);
+  });
+});
+
+describe('a plan that begins with a trial', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    clock.resetOffset();
+    money.reset();
+  });
+
+  const chargesOf = async (signUp: number, trialUntil: number): Promise<string[]> => {
+    vi.useFakeTimers({ now: signUp, toFake: ['Date'] });
+    clock.resetOffset();
+    const { id: accountId } = openAccount({
+      kind: 'checking',
+      institution: 'bank',
+      name: 'Checking',
+      balanceCents: 100_000
+    });
+    subscribe({
+      merchant: 'Google Workspace',
+      plan: 'Business Starter',
+      amountCents: 700,
+      interval: 'month',
+      source: { accountId },
+      category: 'software',
+      trialUntil
+    });
+    while (money.get().txns.length < 3) {
+      clock.advance(DAY);
+      if (runDueTasks(clock.now())) await new Promise((r) => setTimeout(r, 0));
+    }
+    return money
+      .get()
+      .txns.map(({ at }) => new Date(at).toLocaleDateString('en-CA'))
+      .reverse();
+  };
+
+  it('is billed on the day the trial ended, not on the day of the sign-up', async () => {
+    expect(await chargesOf(local(2027, 1, 17), local(2027, 1, 31))).toEqual([
+      '2027-01-31',
+      '2027-02-28',
+      '2027-03-31'
+    ]);
+    money.reset();
+    expect(await chargesOf(local(2027, 1, 31), local(2027, 2, 28))).toEqual([
+      '2027-02-28',
+      '2027-03-28',
+      '2027-04-28'
+    ]);
   });
 });

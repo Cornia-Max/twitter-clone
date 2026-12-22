@@ -93,20 +93,62 @@ export function print(
   return canvas;
 }
 
-let noise: string | undefined;
-/** A tile of film grain, transparent in between. */
-export function grain(): string {
-  if (noise) return noise;
-  const size = 180;
+/* --------------------------------------------------- surfaces --------------------------------------------------- */
+
+export const SURFACES = ['grain', 'paper', 'crumpled'] as const;
+export type Surface = (typeof SURFACES)[number];
+const SIZE: Record<Surface, number> = { grain: 180, paper: 320, crumpled: 720 };
+const tiles = new Map<Surface, string>();
+
+/** Smooth random hills, 0 to 1, that continue at the opposite edge. */
+function hills(size: number, cell: number, random: () => number): (x: number, y: number) => number {
+  const n = Math.round(size / cell);
+  const at = Float32Array.from({ length: n * n }, random);
+  const soft = (t: number): number => t * t * (3 - 2 * t);
+  return (x, y) => {
+    const [u, v] = [x / cell, y / cell];
+    const [i, j] = [Math.floor(u), Math.floor(v)];
+    const [a, b] = [soft(u - i), soft(v - j)];
+    const get = (p: number, q: number): number => at[(q % n) * n + (p % n)];
+    const top = get(i, j) * (1 - a) + get(i + 1, j) * a;
+    const low = get(i, j + 1) * (1 - a) + get(i + 1, j + 1) * a;
+    return top * (1 - b) + low * b;
+  };
+}
+
+/** One tile of a surface. Film grain is transparent in between, the papers are white with grey shadows. */
+export function surface(kind: Surface): string {
+  const known = tiles.get(kind);
+  if (known) return known;
+  const size = SIZE[kind];
   const { canvas, context } = canvasOf(size, size);
   const tile = context.createImageData(size, size);
-  const random = rng('grain');
-  for (let i = 0; i < size * size; i++) {
-    const v = random.next();
-    const tone = v < 0.5 ? 0 : 255;
-    tile.data.set([tone, tone, tone, Math.abs(v - 0.5) * 2 * 150], i * 4);
+  const source = rng(kind);
+  const random = (): number => source.next();
+  if (kind === 'grain')
+    for (let i = 0; i < size * size; i++) {
+      const v = random();
+      const tone = v < 0.5 ? 0 : 255;
+      tile.data.set([tone, tone, tone, Math.abs(v - 0.5) * 2 * 150], i * 4);
+    }
+  else {
+    const [fine, middle, wide] = [hills(size, 2, random), hills(size, 5, random), hills(size, 80, random)];
+    const folds = [180, 90, 45].map((cell) => hills(size, cell, random));
+    // Folds are where two hills meet.
+    const height = (x: number, y: number): number =>
+      folds.reduce((sum, hill, i) => sum + Math.abs(hill(x % size, y % size) * 2 - 1) * [46, 22, 9][i], 0);
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        let tone = 255 - (fine(x, y) * 13 + middle(x, y) * 9 + wide(x, y) * 7);
+        if (kind === 'crumpled') {
+          const slope = height(x + 2, y + 2) - height(x, y);
+          tone = Math.min(255, tone - 6 - Math.max(-14, Math.min(slope * 9, 64)));
+        }
+        tile.data.set([tone, tone, tone, 255], (y * size + x) * 4);
+      }
   }
   context.putImageData(tile, 0, 0);
-  noise = canvas.toDataURL('image/png');
-  return noise;
+  const url = canvas.toDataURL(kind === 'grain' ? 'image/png' : 'image/webp', 0.8);
+  tiles.set(kind, url);
+  return url;
 }

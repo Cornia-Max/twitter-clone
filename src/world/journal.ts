@@ -1,6 +1,7 @@
 import { clock, DAY } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { createSlice } from '@/kernel/slice';
+import { inHomeTime } from './brief';
 import { playerName } from './player';
 import type { Id, Ms } from '@/contracts/common';
 
@@ -179,7 +180,7 @@ export function recall(
   const recent = entries.flatMap((entry) => {
     const involved = actorId !== undefined && entry.who.includes(actorId);
     if (entry.at < since || !(everything || entry.public || involved)) return [];
-    const day = new Date(entry.at).toLocaleDateString('en-US', {
+    const day = inHomeTime(entry.at, {
       month: 'short',
       day: 'numeric',
       year: now - entry.at > 300 * DAY ? 'numeric' : undefined
@@ -197,10 +198,7 @@ export function recall(
     const part = chapter.parts?.find((p) => p.actorId === actorId);
     const text = everything ? chapter.text : [part?.text, chapter.open].filter(Boolean).join(' ');
     if (!text) return [];
-    const month = new Date((chapter.from + chapter.to) / 2).toLocaleDateString('en-US', {
-      month: 'long',
-      year: 'numeric'
-    });
+    const month = inHomeTime((chapter.from + chapter.to) / 2, { month: 'long', year: 'numeric' });
     return [
       { at: chapter.from, score: score({ text }, chapter.to, 0.3, !!part), line: `- ${month}: ${text}` }
     ];

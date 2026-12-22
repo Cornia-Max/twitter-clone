@@ -3,10 +3,12 @@ import { clock } from '@/kernel/clock';
 import { allSites } from '@/os/api';
 import { isParkingTarget, isVercelTarget, stageAt } from './dns';
 import { isRegistered, ownedDomain, route } from './domains';
+import { fromBase64 } from './files';
 import { handle, handlerFor, hasHandler } from './handlers';
 import { certificateReadyAt, hostingFor, isOffline, parseUrl } from './resolve';
 import { latency, notFound, serve } from './routes';
 import { registrableDomain } from './tlds';
+import type { RawResponse } from '@/contracts/mirror';
 import type { NetFailure, NetService, SimRequest, SimResponse } from '@/contracts/web';
 
 const MESSAGES: Record<NetFailure['code'], (host: string, port: string) => string> = {
@@ -103,6 +105,18 @@ export async function fetchFrom(input: Partial<SimRequest> & { url: string }): P
   return realWeb(request, host, port);
 }
 
+/** What the server says about its answer. The length only where it still holds: the mirror unpacks compressed answers. */
+function headersOf({ headers, contentType, body, encoding, truncated }: RawResponse): Record<string, string> {
+  const { 'content-length': length, ...others } = headers ?? {};
+  const size = (): number => (encoding ? fromBase64(body) : new TextEncoder().encode(body)).length;
+  return {
+    ...others,
+    ...(length && !truncated && size() === Number(length) && { 'content-length': length }),
+    'content-type': contentType,
+    'access-control-allow-origin': '*'
+  };
+}
+
 /** Outside the world: public pages can be read, never written to. */
 async function realWeb(request: SimRequest, host: string, port: string): Promise<SimResponse> {
   if (request.method === 'OPTIONS')
@@ -122,11 +136,15 @@ async function realWeb(request: SimRequest, host: string, port: string): Promise
     };
   }
   const real = await mirror.raw(request.url).catch(() => null);
+  if (real && request.method === 'HEAD') return { status: real.status, headers: headersOf(real), body: '' };
+  // The first part of a large file would look like the whole of it.
+  if (real?.truncated) throw netFailure('ETIMEDOUT', host, port);
   if (real)
     return {
       status: real.status,
-      headers: { 'content-type': real.contentType, 'access-control-allow-origin': '*' },
-      body: request.method === 'HEAD' ? '' : real.body
+      headers: headersOf(real),
+      body: real.body,
+      ...(real.encoding && { encoding: real.encoding })
     };
   const registered = await isRegistered(registrableDomain(host));
   throw netFailure(registered === false ? 'ENOTFOUND' : 'ETIMEDOUT', host, port);

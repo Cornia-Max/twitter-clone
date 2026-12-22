@@ -1,7 +1,7 @@
 import { bus } from '@/kernel/bus';
-import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { chaos } from '@/kernel/rng';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { provide, tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { currentCompany } from '@/world/company';
@@ -103,7 +103,7 @@ export function start(): Unsubscribe[] {
       if (result) return result;
     }),
     onTask('sites.release', async ({ model }, task) => {
-      if (clock.now() - task.at > 3 * DAY) return;
+      if (waitedFor(task) > 3 * DAY) return;
       const result = await whileAwake(() => announceModel(model), RETRY);
       if (result) return result;
     }),

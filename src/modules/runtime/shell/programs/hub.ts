@@ -1,0 +1,671 @@
+import { clock } from '@/kernel/clock';
+import { hash } from '@/kernel/rng';
+import { tryService } from '@/kernel/services';
+import { mirror } from '@/mirror';
+import { basename, dirname } from '@/kernel/vfs';
+import { failureCode, request } from '../host/network';
+import { Fatal, options } from '../host/proc';
+import { globToRegex } from '../lang/glob';
+import { bodyBytes } from './net';
+import { said, table, tqdm } from './util';
+import type { Proc, Program } from '../host/proc';
+import type { HubFile, RepoType } from '@/contracts/hub';
+
+const tokenPath = (p: Proc): string => `${p.env.HF_HOME ?? `${p.host.home}/.cache/huggingface`}/token`;
+export const hubToken = async (p: Proc): Promise<string | null> =>
+  p.env.HF_TOKEN ??
+  p.env.HUGGING_FACE_HUB_TOKEN ??
+  ((await p.fs.readText(tokenPath(p)).catch(() => '')).trim() || null);
+
+async function identity(p: Proc): Promise<{ username: string; role: string } | null> {
+  const token = await hubToken(p);
+  return token ? (tryService('hub')?.verifyToken(token) ?? null) : null;
+}
+const kindOf = (value: string | true | undefined): RepoType => {
+  const type = typeof value === 'string' ? value : 'model';
+  if (!/^(model|dataset|space)$/.test(type))
+    throw new Fatal(
+      `Error: Invalid value for '--repo-type': '${type}' is not one of 'model', 'dataset', 'space'.`,
+      2,
+      false
+    );
+  return type as RepoType;
+};
+const webPath = (type: RepoType, id: string): string => `${type === 'model' ? '' : `${type}s/`}${id}`;
+const offline = (): Fatal =>
+  new Fatal(
+    `Error: Cannot send a request to huggingface.co: [Errno -3] Temporary failure in name resolution`,
+    1,
+    false
+  );
+
+async function login(p: Proc, given: string | null): Promise<number> {
+  const hub = tryService('hub');
+  if (!hub) throw offline();
+  let token = given;
+  if (!token) {
+    p.out(
+      `
+    _|    _|  _|    _|    _|_|_|    _|_|_|  _|_|_|  _|      _|    _|_|_|      _|_|_|_|    _|_|      _|_|_|  _|_|_|_|
+    _|    _|  _|    _|  _|        _|          _|    _|_|    _|  _|            _|        _|    _|  _|        _|
+    _|_|_|_|  _|    _|  _|  _|_|  _|  _|_|    _|    _|  _|  _|  _|  _|_|      _|_|_|    _|_|_|_|  _|        _|_|_|
+    _|    _|  _|    _|  _|    _|  _|    _|    _|    _|    _|_|  _|    _|      _|        _|    _|  _|        _|
+    _|    _|    _|_|      _|_|_|    _|_|_|  _|_|_|  _|      _|    _|_|_|      _|        _|    _|    _|_|_|  _|_|_|_|
+
+`
+        .replace(/^ {4}.*$/gm, (line) => (p.cols >= 118 ? line : ''))
+        .replace(/\n{3,}/g, '\n')
+    );
+    if (await hubToken(p))
+      p.line(
+        '    A token is already saved on your machine. Run `hf auth whoami` to get more information or `hf auth logout` if you want to log out.\n    Setting a new token will erase the existing one.'
+      );
+    p.line(
+      '    To log in, `huggingface_hub` requires a token generated from https://huggingface.co/settings/tokens .'
+    );
+    token = ((await p.ask('Enter your token (input will not be visible): ', { secret: true })) ?? '').trim();
+    if (!token) throw new Fatal('\nAborted!', 1, false);
+  }
+  await p.sleep(400);
+  const user = hub.verifyToken(token);
+  if (!user)
+    throw new Fatal(
+      token.startsWith('hf_')
+        ? 'Error: Invalid user token. Check it on https://huggingface.co/settings/tokens and try again.'
+        : 'ValueError: Invalid token passed!',
+      1,
+      false
+    );
+  if (!given && said(await p.ask('Add token as git credential? [y/N] '), false)) {
+    await p.fs.append(`${p.host.home}/.git-credentials`, `https://hf_user:${token}@huggingface.co\n`);
+    p.line('Token has been saved in your configured git credential helpers (store).');
+  }
+  await p.fs.save(tokenPath(p), token);
+  await p.fs.chmod(tokenPath(p), 0o600);
+  p.line(
+    `Token is valid (permission: ${user.role}).\nThe token \`${user.username}\` has been saved to ${dirname(tokenPath(p))}/stored_tokens\nYour token has been saved to ${tokenPath(p)}\nLogin successful.\nThe current active token is: \`${user.username}\``
+  );
+  return 0;
+}
+
+interface Listing {
+  files: HubFile[];
+  volume?: string;
+  gated: boolean;
+  private: boolean;
+  commit: string;
+  owner: string;
+}
+async function listing(p: Proc, id: string, type: RepoType): Promise<Listing | null> {
+  const hub = tryService('hub');
+  const commit = Array.from({ length: 5 }, (_, i) => hash(`${id}:${i}`).toString(16).padStart(8, '0'))
+    .join('')
+    .slice(0, 40);
+  const repo = await p.race(hub?.repo(id, type).catch(() => null) ?? Promise.resolve(null));
+  if (repo)
+    return {
+      files: repo.files,
+      volume: repo.volume,
+      gated: repo.gated,
+      private: repo.private,
+      commit,
+      owner: repo.owner
+    };
+  if (hub) return null;
+  const real = await p.race(mirror.hfRepo(`${type}s`, id));
+  return (
+    real && {
+      files: real.siblings.map((s) => ({ path: s.path, size: s.size ?? 0 })),
+      gated: false,
+      private: false,
+      commit,
+      owner: id.split('/')[0]
+    }
+  );
+}
+
+/** Bigger files keep their real size on disk but not their bytes. */
+const KEEP_BYTES = 4_500_000;
+
+export interface Download {
+  repo: string;
+  type?: RepoType;
+  only?: string[];
+  include?: string[];
+  exclude?: string[];
+  localDir?: string;
+  quiet?: boolean;
+}
+/** snapshot_download: real small files, weights with their real size. Returns the directory. */
+export async function download(p: Proc, input: Download): Promise<string> {
+  const { repo, type = 'model', only = [], include = [], exclude = [] } = input;
+  if (!/^[\w.-]+(\/[\w.-]+)?$/.test(repo))
+    throw new Fatal(
+      `HFValidationError: Repo id must be in the form 'repo_name' or 'namespace/repo_name': '${repo}'. Use \`repo_type\` argument if needed.`,
+      1,
+      false
+    );
+  let found: Listing | null;
+  try {
+    found = await listing(p, repo, type);
+  } catch {
+    p.job.check();
+    throw offline();
+  }
+  const user = await identity(p);
+  if (!found || (found.private && user?.username !== found.owner))
+    throw new Fatal(
+      `404 Client Error. (Request ID: Root=1-${hash(repo + clock.now()).toString(16)}-${hash(`${clock.now()}`).toString(16)})\n\nRepository Not Found for url: https://huggingface.co/api/${type}s/${repo}/revision/main.\nPlease make sure you specified the correct \`repo_id\` and \`repo_type\`.\nIf you are trying to access a private or gated repo, make sure you are authenticated. For more details, see https://huggingface.co/docs/huggingface_hub/authentication`,
+      1,
+      false
+    );
+  if (found.gated && !user)
+    throw new Fatal(
+      `Access denied. This repository requires approval.\n401 Client Error.\n\nCannot access gated repo for url https://huggingface.co/${webPath(type, repo)}/resolve/main/config.json.\nAccess to ${type} ${repo} is restricted. You must have access to it and be authenticated to access it. Please log in.`,
+      1,
+      false
+    );
+  const match = (globs: string[], path: string): boolean =>
+    globs.some((g) => globToRegex(g.replace(/\/$/, '/*')).test(path) || globToRegex(g).test(basename(path)));
+  const files = found.files.filter(
+    (f) =>
+      (!only.length || only.includes(f.path)) &&
+      (!include.length || match(include, f.path)) &&
+      !match(exclude, f.path)
+  );
+  for (const wanted of only)
+    if (!found.files.some((f) => f.path === wanted))
+      throw new Fatal(
+        `404 Client Error.\n\nEntry Not Found for url: https://huggingface.co/${webPath(type, repo)}/resolve/main/${wanted}.`,
+        1,
+        false
+      );
+
+  const cache = `${p.env.HF_HUB_CACHE ?? `${p.env.HF_HOME ?? `${p.host.home}/.cache/huggingface`}/hub`}/${type}s--${repo.replace('/', '--')}`;
+  const target = input.localDir ? p.path(input.localDir) : `${cache}/snapshots/${found.commit}`;
+  const speed = p.host.kind === 'phone' ? 11e6 : 420e6;
+  const started = clock.now();
+  const bars = p.stderr.isTty && !input.quiet;
+  let done = 0;
+  const overall = (): string =>
+    tqdm({
+      label: `Fetching ${files.length} files`,
+      done,
+      total: files.length,
+      seconds: (clock.now() - started) / 1000,
+      cols: p.cols
+    });
+  if (bars && files.length > 1) p.err(`\r${overall()}`);
+  for (const file of files) {
+    const path = `${target}/${file.path}`;
+    const existing = await p.fs.stat(path);
+    if (!existing || (file.size > 0 && existing.size !== file.size)) {
+      const seconds = file.size / speed;
+      if (seconds > 0.3) {
+        const from = clock.now();
+        for (;;) {
+          const spent = (clock.now() - from) / 1000;
+          const got = Math.min(file.size, spent * speed);
+          if (bars)
+            p.err(
+              `\r\x1b[K${tqdm({ label: basename(file.path), done: got, total: file.size, seconds: spent, bytes: true, cols: p.cols })}`
+            );
+          if (got >= file.size) break;
+          await p.sleep(Math.min(500, Math.max(20, (seconds - spent) * 1000)));
+        }
+        if (bars) p.err('\n');
+      }
+      await store(p, { repo, type, file, path, volume: found.volume });
+    }
+    done++;
+    if (bars && files.length > 1) p.err(`\r\x1b[K${overall()}`);
+  }
+  if (bars && files.length > 1) p.err('\n');
+  if (!input.localDir) await p.fs.save(`${cache}/refs/main`, found.commit);
+  return target;
+}
+
+async function store(
+  p: Proc,
+  {
+    repo,
+    type,
+    file,
+    path,
+    volume
+  }: { repo: string; type: RepoType; file: HubFile; path: string; volume?: string }
+): Promise<void> {
+  if (volume) {
+    const { vfs } = await import('@/kernel/vfs');
+    await p.fs.save(path, await vfs.read(volume, `/${file.path}`));
+  } else {
+    let data: Uint8Array | null = null;
+    if (file.size <= KEEP_BYTES)
+      try {
+        const answer = await p.race(
+          request(p.host, {
+            url: `https://huggingface.co/${webPath(type, repo)}/resolve/main/${file.path.split('/').map(encodeURIComponent).join('/')}`
+          })
+        );
+        if (answer.status === 200) data = bodyBytes(answer);
+      } catch (error) {
+        p.job.check();
+        if (!failureCode(error)) throw error;
+      }
+    if (data) return p.fs.save(path, data);
+    // Same text git-lfs keeps in place of a big file.
+    await p.fs.save(
+      path,
+      `version https://git-lfs.github.com/spec/v1\noid sha256:${Array.from({ length: 8 }, (_, i) => hash(`${repo}/${file.path}:${i}`).toString(16).padStart(8, '0')).join('')}\nsize ${file.size}\n`
+    );
+  }
+  if (file.size > ((await p.fs.stat(path))?.stored ?? 0)) await p.fs.setNominalSize(path, file.size);
+}
+
+async function upload(p: Proc, args: string[]): Promise<number> {
+  const { opts, all, rest } = options(
+    p,
+    'q',
+    {
+      'repo-type:': 'type',
+      'commit-message:': 'message',
+      'commit-description:': 'description',
+      private: 'private',
+      'include:': 'include',
+      'exclude:': 'exclude',
+      'token:': 'token',
+      'revision:': 'revision',
+      quiet: 'q',
+      'create-pr': 'pr',
+      'delete:': 'delete'
+    },
+    { args, status: 2 }
+  );
+  const hub = tryService('hub');
+  if (!hub) throw offline();
+  const [id, local = '.', inRepo] = rest;
+  if (!id)
+    throw new Fatal(
+      "Usage: hf upload [OPTIONS] REPO_ID [LOCAL_PATH] [PATH_IN_REPO]\nTry 'hf upload --help' for help.\n\nError: Missing argument 'REPO_ID'.",
+      2,
+      false
+    );
+  const type = kindOf(opts.type);
+  const token = typeof opts.token === 'string' ? opts.token : await hubToken(p);
+  const user = token ? hub.verifyToken(token) : null;
+  if (!user)
+    throw new Fatal(
+      token
+        ? '401 Client Error: Unauthorized for url: https://huggingface.co/api/repos/create\nInvalid username or password.'
+        : '401 Client Error: Unauthorized for url: https://huggingface.co/api/repos/create\n\nRepository Not Found or not logged in. Run `hf auth login` first.',
+      1,
+      false
+    );
+  if (user.role === 'read')
+    throw new Fatal(
+      `403 Forbidden: You don't have the rights to create a ${type} under the namespace "${user.username}".\nCannot access content at: https://huggingface.co/api/repos/create.\nMake sure your token has the correct permissions.`,
+      1,
+      false
+    );
+  const repoId = id.includes('/') ? id : `${user.username}/${id}`;
+  const stat = await p.statOf(local);
+  if (!(await hub.repo(repoId, type))) {
+    const made = hub.createRepo({ id: repoId, type, private: !!opts.private });
+    if (!made.ok) throw new Fatal(made.error, 1, false);
+  }
+  const files: { path: string; name: string; size: number; stored: number }[] = [];
+  const include = all.include ?? [];
+  const exclude = [...(all.exclude ?? []), '.git/*', '.cache/*'];
+  const keep = (name: string): boolean =>
+    (!include.length ||
+      include.some((g) => globToRegex(g).test(name) || globToRegex(g).test(basename(name)))) &&
+    !exclude.some((g) => name.startsWith(g.replace(/\*$/, '')) || globToRegex(g).test(name));
+  if (stat.type === 'dir') {
+    for await (const { stat: f } of p.fs.walk(stat.path)) {
+      const name = f.path.slice(stat.path.length).replace(/^\//, '');
+      if (f.type === 'file' && keep(name))
+        files.push({
+          path: f.path,
+          name: `${inRepo ? `${inRepo.replace(/^\.?\/?|\/$/g, '')}/` : ''}${name}`.replace(/^\//, ''),
+          size: f.size,
+          stored: f.stored
+        });
+    }
+  } else files.push({ path: stat.path, name: inRepo ?? stat.name, size: stat.size, stored: stat.stored });
+  if (!files.length)
+    throw new Fatal(
+      `Error: No files have been modified since last commit. Skipping to prevent empty commit.`,
+      0,
+      false
+    );
+
+  const total = files.reduce((sum, f) => sum + f.size, 0);
+  const speed = p.host.kind === 'phone' ? 5e6 : 190e6;
+  const began = clock.now();
+  if (!opts.q) p.err(`Start hashing ${files.length} files.\nFinished hashing ${files.length} files.\n`);
+  for (;;) {
+    const spent = (clock.now() - began) / 1000;
+    const sent = Math.min(total, spent * speed);
+    if (p.stderr.isTty && !opts.q)
+      p.err(
+        `\r\x1b[K${tqdm({ label: `Processing Files (${files.filter((f) => f.size <= sent).length} / ${files.length})`, done: sent, total, seconds: spent, bytes: true, cols: p.cols })}`
+      );
+    if (sent >= total) break;
+    await p.sleep(Math.min(500, Math.max(20, ((total - sent) / speed) * 1000)));
+  }
+  if (p.stderr.isTty && !opts.q) p.err('\n');
+
+  // The Hub copies a directory of one volume, so what goes up is laid out in one first.
+  const spot = p.fs.locate(stat.path);
+  const staging = `/.hf-upload-${p.pid}`;
+  const { vfs } = await import('@/kernel/vfs');
+  const direct =
+    stat.type === 'dir' &&
+    !inRepo &&
+    !include.length &&
+    !(all.exclude ?? []).length &&
+    !(await p.fs.exists(`${stat.path}/.git`));
+  if (!direct)
+    for (const f of files) await vfs.write(spot.volume, `${staging}/${f.name}`, await p.fs.read(f.path));
+  try {
+    const artifact = tryService('ml')
+      ?.artifacts()
+      .find((a) => a.volume === spot.volume && (a.path === spot.path || spot.path.startsWith(`${a.path}/`)));
+    const result = await p.race(
+      hub.uploadFolder({
+        repoId,
+        type,
+        volume: spot.volume,
+        dir: direct ? spot.path : staging,
+        message:
+          typeof opts.message === 'string'
+            ? opts.message
+            : `Upload ${stat.type === 'dir' ? 'folder' : files[0].name} using huggingface_hub`,
+        artifactId: artifact?.id,
+        sizes: Object.fromEntries(files.filter((f) => f.size !== f.stored).map((f) => [f.name, f.size]))
+      })
+    );
+    if (!result.ok) throw new Fatal(result.error, 1, false);
+  } finally {
+    if (!direct) await vfs.rm(spot.volume, staging).catch(() => undefined);
+  }
+  p.line(
+    `https://huggingface.co/${webPath(type, repoId)}/${stat.type === 'dir' ? `tree/main/${inRepo ?? '.'}` : `blob/main/${files[0].name}`}`
+  );
+  return 0;
+}
+
+export const hf: Program = async (p) => {
+  const legacy = p.name === 'huggingface-cli';
+  let [verb, ...args] = p.args;
+  if (legacy && verb) {
+    const now =
+      { login: 'auth login', logout: 'auth logout', whoami: 'auth whoami', 'scan-cache': 'cache ls' }[verb] ??
+      verb;
+    p.err(
+      `${p.stderr.isTty ? '\x1b[33m' : ''}Warning: \`huggingface-cli ${verb}\` is deprecated. Use \`hf ${now}\` instead.${p.stderr.isTty ? '\x1b[0m' : ''}\n`
+    );
+    if (/^(login|logout|whoami)$/.test(verb)) [verb, args] = ['auth', [verb, ...args]];
+    if (verb === 'scan-cache') [verb, args] = ['cache', ['ls', ...args]];
+  }
+  const version = p.host.pipPackages()['huggingface-hub'] ?? '0.36.0';
+  switch (verb) {
+    case 'auth': {
+      const [action, ...more] = args;
+      if (action === 'login') {
+        const { opts } = options(
+          p,
+          '',
+          { 'token:': 'token', 'add-to-git-credential': 'git' },
+          { args: more, status: 2 }
+        );
+        return login(p, typeof opts.token === 'string' ? opts.token : null);
+      }
+      if (action === 'logout') {
+        if (!(await p.fs.exists(tokenPath(p)))) return p.line('Not logged in!');
+        await p.fs.rm(tokenPath(p));
+        return p.line('Successfully logged out from all access tokens.');
+      }
+      if (action === 'whoami') {
+        const token = await hubToken(p);
+        if (!token) {
+          p.line('Not logged in');
+          return 1;
+        }
+        const user = await identity(p);
+        if (!user)
+          throw new Fatal(
+            'Invalid user token.\n401 Client Error: Unauthorized for url: https://huggingface.co/api/whoami-v2',
+            1,
+            false
+          );
+        const orgs = tryService('hub')?.whoami()?.orgs ?? [];
+        return p.line(`${user.username}${orgs.length ? `\norgs:  ${orgs.join(',')}` : ''}`);
+      }
+      if (action === 'list')
+        return p.line(
+          (await hubToken(p))
+            ? `  name    token\n- ------- ----------\n* ${(await identity(p))?.username ?? 'default'}  hf_****${(await hubToken(p))?.slice(-4)}`
+            : 'No access tokens found.'
+        );
+      break;
+    }
+    case 'download': {
+      const { opts, all, rest } = options(
+        p,
+        'q',
+        {
+          'repo-type:': 'type',
+          'local-dir:': 'dir',
+          'include:': 'include',
+          'exclude:': 'exclude',
+          'revision:': 'revision',
+          'token:': 'token',
+          'cache-dir:': 'cache',
+          quiet: 'q',
+          'force-download': 'force',
+          'max-workers:': 'workers',
+          'local-dir-use-symlinks:': 'links',
+          'resume-download': 'resume'
+        },
+        { args, status: 2 }
+      );
+      const [repo, ...only] = rest;
+      if (!repo)
+        throw new Fatal(
+          "Usage: hf download [OPTIONS] REPO_ID [FILENAMES]...\nTry 'hf download --help' for help.\n\nError: Missing argument 'REPO_ID'.",
+          2,
+          false
+        );
+      const dir = await download(p, {
+        repo,
+        type: kindOf(opts.type),
+        only,
+        include: all.include,
+        exclude: all.exclude,
+        localDir: typeof opts.dir === 'string' ? opts.dir : undefined,
+        quiet: !!opts.q
+      });
+      return p.line(only.length === 1 ? `${dir}/${only[0]}` : dir);
+    }
+    case 'upload':
+    case 'upload-large-folder':
+      return upload(p, args);
+    case 'repo':
+    case 'repos': {
+      const [action, ...more] = args;
+      if (action !== 'create') break;
+      const { opts, rest } = options(
+        p,
+        'y',
+        {
+          'repo-type:': 'type',
+          'type:': 'type',
+          private: 'private',
+          'exist-ok': 'ok',
+          'organization:': 'org',
+          yes: 'y',
+          'token:': 'token',
+          space_sdk: 'sdk',
+          'space-sdk:': 'sdk'
+        },
+        { args: more, status: 2 }
+      );
+      const hub = tryService('hub');
+      const user = await identity(p);
+      if (!hub) throw offline();
+      if (!user)
+        throw new Fatal(
+          '401 Client Error: Unauthorized for url: https://huggingface.co/api/repos/create\nInvalid username or password.',
+          1,
+          false
+        );
+      const id = rest[0]?.includes('/') ? rest[0] : `${opts.org ?? user.username}/${rest[0] ?? ''}`;
+      if (!rest[0]) throw new Fatal("Error: Missing argument 'REPO_ID'.", 2, false);
+      const type = kindOf(opts.type);
+      const made = hub.createRepo({ id, type, private: !!opts.private });
+      if (!made.ok && !opts.ok) throw new Fatal(made.error, 1, false);
+      return p.line(
+        `Successfully created ${id} on the Hub.\nYour repo is now available at https://huggingface.co/${webPath(type, id)}`
+      );
+    }
+    case 'cache': {
+      const root = `${p.env.HF_HOME ?? `${p.host.home}/.cache/huggingface`}/hub`;
+      const repos = (await p.fs.isDir(root))
+        ? (await p.fs.list(root)).filter((s) => /^(model|dataset|space)s--/.test(s.name))
+        : [];
+      if (args[0] === 'rm') {
+        for (const target of args.slice(1).filter((a) => !a.startsWith('-'))) {
+          const dir = repos.find((r) =>
+            r.name.endsWith(target.replace(/^(model|dataset|space)s?\//, '').replace('/', '--'))
+          );
+          if (!dir) throw new Fatal(`Error: No cached repo matches '${target}'.`, 1, false);
+          await p.fs.rm(dir.path);
+          p.line(`Deleted ${target}`);
+        }
+        return 0;
+      }
+      if (!repos.length) return p.line('No cached repositories found.');
+      const rows = [['ID', 'SIZE', 'NB FILES', 'LOCAL PATH']];
+      for (const repo of repos) {
+        let size = 0;
+        let count = 0;
+        for await (const { stat } of p.fs.walk(repo.path))
+          if (stat.type === 'file' && stat.path.includes('/snapshots/')) {
+            size += stat.size;
+            count++;
+          }
+        rows.push([
+          repo.name.replace(/^(\w+)s--/, '$1/').replace('--', '/'),
+          size > 1e9 ? `${(size / 1e9).toFixed(1)}G` : `${(size / 1e6).toFixed(1)}M`,
+          String(count),
+          repo.path
+        ]);
+      }
+      return p.out(table(rows, [1, 2], 2));
+    }
+    case 'env':
+      return p.line(
+        `\nCopy-and-paste the text below in your GitHub issue.\n\n- huggingface_hub version: ${version}\n- Platform: Linux-${p.host.kernel}-x86_64-with-glibc2.39\n- Python version: 3.14.2\n- Running in iPython ?: No\n- Running in notebook ?: No\n- Token path ?: ${tokenPath(p)}\n- Has saved token ?: ${(await hubToken(p)) ? 'True' : 'False'}\n- Who am I ?: ${(await identity(p))?.username ?? 'None'}`
+      );
+    case 'version':
+    case '--version':
+      return p.line(legacy ? `huggingface_hub version: ${version}` : version);
+    case undefined:
+    case '--help':
+      return p.line(
+        'Usage: hf [OPTIONS] COMMAND [ARGS]...\n\n  Hugging Face Hub CLI\n\nCommands:\n  auth      Manage authentication (login, logout, whoami).\n  cache     Manage local cache directory.\n  download  Download files from the Hub.\n  repo      Manage repos on the Hub.\n  upload    Upload a file or a folder to the Hub.\n  env       Print information about the environment.\n  version   Print information about the hf version.'
+      );
+  }
+  throw new Fatal(
+    `Usage: hf [OPTIONS] COMMAND [ARGS]...\nTry 'hf --help' for help.\n\nError: No such command '${[verb, ...args.slice(0, 1)].filter((a) => a && !a.startsWith('-')).join(' ')}'.`,
+    2,
+    false
+  );
+};
+
+/* ---------------------------------------------------------- wandb -------------------------------------------------- */
+
+export const wandb: Program = async (p) => {
+  const [verb, ...args] = p.args;
+  const version = p.host.pipPackages().wandb ?? '0.23.1';
+  const settings = p.path('wandb/settings');
+  const say = (text: string): void =>
+    p.err(`${p.stderr.isTty ? '\x1b[34;1mwandb\x1b[0m' : 'wandb'}: ${text}\n`);
+  switch (verb) {
+    case '--version':
+      return p.line(`wandb, version ${version}`);
+    case 'login': {
+      const { opts, rest } = options(
+        p,
+        '',
+        { relogin: 'relogin', 'host:': 'host', cloud: 'cloud', verify: 'verify', 'anonymously:': 'anon' },
+        { args, status: 2 }
+      );
+      const netrc = `${p.host.home}/.netrc`;
+      const known = await p.fs.readText(netrc).catch(() => '');
+      if (known.includes('api.wandb.ai') && !opts.relogin && !rest[0])
+        return say(
+          'Currently logged in to https://api.wandb.ai. Use `wandb login --relogin` to force relogin'
+        );
+      let key = rest[0];
+      if (!key) {
+        say(
+          'Logging into https://api.wandb.ai. (Learn how to deploy a W&B server locally: https://wandb.me/wandb-server)'
+        );
+        say('Create a new API key at: https://wandb.ai/authorize');
+        say('Paste an API key from your profile and hit enter:');
+        key = ((await p.ask('', { secret: true })) ?? '').trim();
+      }
+      if (!key) throw new Fatal('Aborted!', 1, false);
+      if (!/^([0-9a-f]{40}|wandb_v1_\w{20,})$/.test(key.replace(/^local-/, '')))
+        throw new Fatal(`Error: API key must be 40 characters long, yours was ${key.length}`, 1, false);
+      // Only a fingerprint stays on disk: whatever was typed might open a real account.
+      const digest = Array.from({ length: 5 }, (_, i) =>
+        hash(`${key}:${i}`).toString(16).padStart(8, '0')
+      ).join('');
+      await p.fs.save(
+        netrc,
+        `${known.replace(/machine api\.wandb\.ai\n(?:\s+.*\n?)*/, '')}machine api.wandb.ai\n  login user\n  password ${digest}\n`
+      );
+      await p.fs.chmod(netrc, 0o600);
+      return say(`Appending key for api.wandb.ai to your netrc file: ${netrc}`);
+    }
+    case 'offline':
+    case 'online':
+    case 'disabled':
+    case 'enabled':
+      await p.fs.save(settings, `[default]\nmode = ${verb === 'enabled' ? 'online' : verb}\n`);
+      return p.line(
+        {
+          offline:
+            'W&B offline. Running your script from this directory will only write metadata locally. Use wandb disabled to completely turn off W&B.',
+          online: 'W&B online. Running your script from this directory will now sync to the cloud.',
+          disabled: 'W&B disabled.',
+          enabled: 'W&B enabled.'
+        }[verb]
+      );
+    case 'status':
+      return p.line(
+        `Current Settings\n${JSON.stringify({ base_url: 'https://api.wandb.ai', mode: /mode = (\w+)/.exec(await p.fs.readText(settings).catch(() => ''))?.[1] ?? 'online' }, null, 2)}`
+      );
+    case 'sync': {
+      const runs = tryService('ml')?.runs() ?? [];
+      if (!args.length)
+        return p.line(
+          `Number of runs to be synced: 0\n${runs.length ? `Synced runs: ${runs.length}` : ''}`.trim()
+        );
+      throw new Fatal(`Error: Path '${args[0]}' does not contain a .wandb file`, 1, false);
+    }
+    case undefined:
+      return p.line(
+        'Usage: wandb [OPTIONS] COMMAND [ARGS]...\n\n  Use wandb.\n\nCommands:\n  disabled  Disable W&B.\n  enabled   Enable W&B.\n  login     Login to Weights & Biases\n  offline   Disable W&B sync\n  online    Enable W&B sync\n  status    Show configuration settings\n  sync      Upload existing W&B run data to the cloud'
+      );
+    default:
+      throw new Fatal(
+        `Usage: wandb [OPTIONS] COMMAND [ARGS]...\nTry 'wandb --help' for help.\n\nError: No such command '${verb}'.`,
+        2,
+        false
+      );
+  }
+};

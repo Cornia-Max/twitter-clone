@@ -4,6 +4,7 @@ import { newId } from '@/kernel/ids';
 import { createSlice } from '@/kernel/slice';
 import { actors, getActor } from './actors';
 import { companies } from './company';
+import { ownHost } from './desks';
 import { controls } from './holdings';
 import { findOrg, orgOf } from './orgs';
 import type {} from '@/contracts/events';
@@ -110,7 +111,7 @@ export function ownerOf(host: string): Actor | undefined {
   const all = Object.values(actors.get().byId);
   if (org) return all.find((actor) => isInstitution(actor) && orgOf(actor)?.domain === org.domain);
   const owns = (actor: Actor): boolean => {
-    const site = actor.website && placeOf(actor.website).host;
+    const site = actor.website && ownHost(actor.website);
     return !!site && (wanted === site || wanted.endsWith(`.${site}`));
   };
   return all.find((actor) => isInstitution(actor) && owns(actor)) ?? all.find((a) => !a.real && owns(a));
@@ -271,12 +272,12 @@ export function inventedOwner(host: string): Actor | undefined {
   const byId = known && getActor(known.ownerId);
   if (byId) return byId;
   const at = (actor: Actor): boolean =>
-    (!!actor.website && placeOf(actor.website).host === wanted) || mailHost(actor) === wanted;
+    (!!actor.website && ownHost(actor.website) === wanted) || mailHost(actor) === wanted;
   const there = all.filter(at);
   if (there.some(({ real }) => real)) return undefined;
   return (
     there.find((actor) => isInstitution(actor)) ??
-    there.find(({ website }) => website && placeOf(website).host === wanted) ??
+    there.find(({ website }) => website && ownHost(website) === wanted) ??
     there[0]
   );
 }
@@ -288,7 +289,8 @@ export const inventedSite = (host: string): InventedSite | undefined =>
 export function siteOf(actorId: Id): string | undefined {
   const actor = getActor(actorId);
   if (!actor) return undefined;
-  if (actor.website) return placeOf(actor.website).host || undefined;
+  const own = actor.website && ownHost(actor.website);
+  if (own) return own;
   const host = mailHost(actor);
   return host && !FREEMAIL.test(host) && (actor.real || inventedOwner(host)) ? host : undefined;
 }

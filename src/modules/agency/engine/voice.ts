@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { brain, brainAvailable, BrainError } from '@/brain';
 import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { chaos } from '@/kernel/rng';
-import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
+import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { actorCard, getActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
@@ -126,7 +126,7 @@ async function speak(items: Said[]): Promise<void> {
 
 export const startVoice = (): Unsubscribe[] => [
   onTask('agency.voice', async ({ items }, task) => {
-    if (clock.now() - task.at > DAY) return;
+    if (waitedFor(task) > DAY) return;
     if (!brainAvailable('ambient')) return { retryIn: 30 * MINUTE };
     try {
       await speak(items);

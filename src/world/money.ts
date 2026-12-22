@@ -333,8 +333,8 @@ export function refund(txnId: Id, amountCents?: Cents): Txn | null {
 const lastDayOf = (year: number, month: number): number => new Date(year, month + 1, 0).getDate();
 
 /**
- * The same day one interval later, or the last day of a month that is too short for it. `since` is when it all began: it
- * brings a plan from the 31st back to the 31st after a February.
+ * The same day one interval later, or the last day of a month that is too short for it. `since` is when the first period
+ * began: it brings a plan from the 31st back to the 31st after a February.
  */
 export function nextRenewal(from: Ms, interval: Subscription['interval'], since: Ms = from): Ms {
   if (interval === 'day') return from + DAY;
@@ -352,13 +352,12 @@ export function nextRenewal(from: Ms, interval: Subscription['interval'], since:
   return date.getTime();
 }
 
-/** Charges the first period immediately and renews by itself until cancelled or unpayable. */
+/** Charges the first period immediately, or after the trial, and renews by itself until cancelled or unpayable. */
 export function subscribe(
-  input: Omit<Subscription, 'id' | 'startedAt' | 'nextAt' | 'status' | 'failedAttempts'> & { trialUntil?: Ms }
+  plan: Omit<Subscription, 'id' | 'startedAt' | 'nextAt' | 'status' | 'failedAttempts'>
 ): { ok: true; subscription: Subscription } | { ok: false; message: string } {
-  const { trialUntil, ...plan } = input;
   const now = clock.now();
-  if (!trialUntil) {
+  if (!plan.trialUntil) {
     const first = charge({
       source: plan.source,
       amountCents: plan.amountCents,
@@ -373,7 +372,7 @@ export function subscribe(
     ...plan,
     id: newId('sub'),
     startedAt: now,
-    nextAt: trialUntil ?? nextRenewal(now, plan.interval),
+    nextAt: plan.trialUntil ?? nextRenewal(now, plan.interval),
     status: 'active',
     failedAttempts: 0
   };
@@ -410,12 +409,13 @@ onTask('money.renew', ({ subscriptionId }, task) => {
     ref: sub.ref,
     at: task.at
   });
+  const since = sub.trialUntil ?? sub.startedAt;
   money.set((s) => {
     const target = s.subscriptions[subscriptionId];
     if (result.ok) {
       target.status = 'active';
       target.failedAttempts = 0;
-      target.nextAt = nextRenewal(sub.failedAttempts ? task.at : sub.nextAt, sub.interval, sub.startedAt);
+      target.nextAt = nextRenewal(sub.failedAttempts ? task.at : sub.nextAt, sub.interval, since);
     } else if (target.failedAttempts >= RETRY_DAYS.length) target.status = 'canceled';
     else {
       target.status = 'past_due';

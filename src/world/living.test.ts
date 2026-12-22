@@ -9,7 +9,17 @@ import { findOrg, orgActor, orgOf, ORGS } from './orgs';
 import { persona } from './personas';
 import { player } from './player';
 import { grantPowers, powersOf } from './powers';
-import { changesOn, pageAt, placeOf, publishPage, saveSiteChange, sites, undoSiteChange } from './sites';
+import {
+  changesOn,
+  ownerOf,
+  pageAt,
+  placeOf,
+  publishPage,
+  saveSiteChange,
+  siteOf,
+  sites,
+  undoSiteChange
+} from './sites';
 import type { Actor } from '@/contracts/actors';
 import type { Player } from '@/contracts/identity';
 
@@ -373,6 +383,15 @@ describe('websites', () => {
     clock.advance(2 * DAY);
     undoSiteChange(home.id);
     expect(changesOn('https://www.deepseek.com/')).toHaveLength(0);
+  });
+
+  it('belong to whoever has the whole site, not to whoever has a page there', () => {
+    rememberActor({ ...ann, handles: {}, website: 'https://writers.example/@ann' });
+    expect(ownerOf('writers.example')).toBeUndefined();
+    expect(siteOf(ann.id)).toBeUndefined();
+    rememberActor({ ...ann, website: 'https://www.annbakes.example/?ref=x' });
+    expect(ownerOf('shop.annbakes.example')?.id).toBe(ann.id);
+    expect(siteOf(ann.id)).toBe('annbakes.example');
   });
 
   it('finds pages that exist only here', () => {

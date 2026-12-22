@@ -18,6 +18,8 @@ export interface Task<P = unknown> {
   payload: P;
   /** When it is due. After an absence handlers run late: stamp what they create with `task.at`, not `clock.now()`. */
   at: Ms;
+  /** When it was due the first time, once it had to be run again. */
+  since?: Ms;
   key?: string;
   /** How often it was started without coming to an end. */
   starts?: number;
@@ -26,12 +28,15 @@ export interface Task<P = unknown> {
 /**
  * Return `{ retryIn }` to run the same task again later (e.g. Claude is out of budget). A task stays saved until its
  * handler has finished: when the page is closed in the middle, or the handler throws, it starts again from the top. So
- * look at the state of things first, and change it in one go after the last `await`.
+ * look at the state of things first, and change it in one go after the last `await`. Give up some day: `waitedFor(task)`.
  */
 export type TaskHandler<P> = (
   payload: P,
   task: Task<P>
 ) => void | { retryIn: Ms } | Promise<void | { retryIn: Ms }>;
+
+/** How long a task has been waiting for its end, over all its tries. Decide with this when to give up, not with `at`. */
+export const waitedFor = ({ at, since }: Pick<Task, 'at' | 'since'>): Ms => clock.now() - (since ?? at);
 
 const slice = createSlice('scheduler', () => ({ tasks: {} as Record<Id, Task> }));
 const handlers = new Map<string, TaskHandler<never>>();
@@ -91,7 +96,7 @@ async function run(task: Task): Promise<void> {
     // Cancelled in the meantime.
     if (!draft.tasks[task.id]) return;
     if (again === null) delete draft.tasks[task.id];
-    else draft.tasks[task.id] = { ...task, at: clock.now() + again, starts };
+    else draft.tasks[task.id] = { ...task, at: clock.now() + again, since: task.since ?? task.at, starts };
   });
 }
 

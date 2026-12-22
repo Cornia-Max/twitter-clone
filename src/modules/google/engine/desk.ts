@@ -1,15 +1,16 @@
-import { clock, DAY } from '@/kernel/clock';
+import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { BrainError } from '@/brain';
-import { accountsState, liftRestriction, updateAccount } from '@/world/accounts';
+import { accountsState, updateAccount } from '@/world/accounts';
 import { mail } from '@/world/comms';
 import { askDesk, carryOut, openDesk } from '@/world/desks';
 import { cancelWorkspace } from './workspace';
 import { APPEALS } from './correspondence';
-import { recentEvents, google, gmail, currentGoogle, planOf } from './state';
+import { recentEvents, google, gmail, planOf } from './state';
 import { DAEMON } from './bounce';
 import type { Desk, DeskAction } from '@/world/desks';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { SimAccount } from '@/contracts/identity';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -25,11 +26,17 @@ export interface Appeal {
   status: 'review' | 'answered';
   answer?: string;
 }
-export const appealOf = (accountId: Id | undefined): Appeal | undefined =>
-  accountsState.get().accounts[accountId ?? '']?.data?.appeal as Appeal | undefined;
+/** One from before the present suspension was about an earlier one. */
+export function appealOf(accountId: Id | undefined): Appeal | undefined {
+  const { data, restriction } = accountsState.get().accounts[accountId ?? ''] ?? {};
+  const last = data?.appeal as Appeal | undefined;
+  return last && last.at >= (restriction?.since ?? 0) ? last : undefined;
+}
 
-const facts = (): string => {
-  const account = currentGoogle();
+/** An appeal nobody could read for this long goes back to the player. */
+const GIVE_UP = 10 * DAY;
+
+const facts = (account?: SimAccount): string => {
   if (!account) return 'The writer has no Google account.';
   const now = clock.now();
   const sent = mail
@@ -79,8 +86,8 @@ const DESK: Desk = {
   role: 'the Google Accounts and Workspace policy team. Decides appeals in one to three days on the evidence, in two or three formal sentences without a personal name. Free accounts get no other support and are pointed to the Help Center. Appeals that deny what the logs show, or that are copied pleas without explanation, are rejected.',
   service: 'google',
   facts,
-  abilities: () => {
-    const workspace = Object.values(gmail.get().workspaces).find((w) => w.accountId === currentGoogle()?.id);
+  abilities: (account) => {
+    const workspace = Object.values(gmail.get().workspaces).find((w) => w.accountId === account?.id);
     return workspace
       ? [
           {
@@ -111,6 +118,7 @@ export const startDesk = (): Unsubscribe[] => [
     if (!restriction) return;
     try {
       const answer = await askDesk(DESK, {
+        accountId,
         channel: 'email',
         transcript: [{ from: 'player', text, at: clock.now() }],
         situation:
@@ -123,15 +131,17 @@ export const startDesk = (): Unsubscribe[] => [
         { in: Math.max(answer.delayMs, DAY / 6), key: `verdict:${accountId}` }
       );
     } catch (error) {
-      if (error instanceof BrainError) return { retryIn: 30 * 60_000 };
-      throw error;
+      if (!(error instanceof BrainError)) throw error;
+      const sentAt = appealOf(accountId)?.at ?? 0;
+      if (error.problem !== 'refused' && clock.now() - sentAt < GIVE_UP) return { retryIn: 30 * MINUTE };
+      const answer =
+        'No decision was made, because your appeal could not be reviewed. Your account stays disabled. You can write a new appeal.';
+      setAppeal(accountId, { at: clock.now(), text, status: 'answered', answer });
     }
   }),
   onTask('google.verdict', async ({ accountId, text, actions }) => {
-    const previous = appealOf(accountId);
-    // The desk acts on the account that is signed in; an appeal is about this one.
-    if (actions.some(({ abilityId }) => abilityId === 'restore_account')) liftRestriction(accountId);
-    await carryOut(actions.filter(({ abilityId }) => abilityId !== 'restore_account'));
-    setAppeal(accountId, { at: clock.now(), text: previous?.text ?? '', status: 'answered', answer: text });
+    await carryOut(actions);
+    const sent = appealOf(accountId)?.text ?? '';
+    setAppeal(accountId, { at: clock.now(), text: sent, status: 'answered', answer: text });
   })
 ];

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { brain, brainAvailable, BrainError } from '@/brain';
 import { chaos, clamp } from '@/kernel/rng';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
-import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
+import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
 import { actorCard, actors, getActor, noteAbout } from './actors';
@@ -282,7 +282,7 @@ export function startDeeds(): Unsubscribe[] {
       { always: true }
     ),
     onTask('deeds.later', async ({ actorId, what, depth, cause, unless }, task) => {
-      if (clock.now() - task.at > 7 * DAY) return;
+      if (waitedFor(task) > 7 * DAY) return;
       if (!brainAvailable('ambient')) return { retryIn: 20 * MINUTE };
       try {
         await enact(actorId, what, {
@@ -298,7 +298,7 @@ export function startDeeds(): Unsubscribe[] {
             .join(' ')
         });
       } catch (error) {
-        if (error instanceof BrainError && clock.now() - task.at < 48 * HOUR) return { retryIn: 20 * MINUTE };
+        if (error instanceof BrainError && waitedFor(task) < 48 * HOUR) return { retryIn: 20 * MINUTE };
       }
     })
   ];

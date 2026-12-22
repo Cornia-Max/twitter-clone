@@ -1,0 +1,662 @@
+import { clock, HOUR } from '@/kernel/clock';
+import { hash, rng } from '@/kernel/rng';
+import { tryService } from '@/kernel/services';
+import { vfs } from '@/kernel/vfs';
+import { containerVolume } from '@/contracts/runtime';
+import { getPlayer } from '@/world/player';
+import { Fs } from './fs';
+import { shellState } from './state';
+import { APT, COMMAND_PACKAGE, PIP_COMMANDS, PREINSTALLED, TOOL_COMMANDS } from './packages';
+import { seedFiles, systemFiles } from './system-files';
+import { BOOTSTRAP, commandNotFound, packageOf } from '../programs/termux/repo';
+import type { GpuSku, Machine } from '@/contracts/compute';
+import type { Id, Ms } from '@/contracts/common';
+import type { Daemon, HostRecord } from './state';
+import type { Job } from './job';
+import type { Proc } from './proc';
+
+/** 'workspace' is a plain container for editing something that has no machine (a site's source). */
+export type HostKind = 'pod' | 'owned' | 'notebook' | 'phone' | 'workspace';
+
+export interface HostSpec {
+  machineId?: Id;
+  volume: string;
+  user: string;
+  host: string;
+}
+
+export interface ProcessEntry {
+  pid: number;
+  user: string;
+  command: string;
+  tty: string;
+  startedAt: Ms;
+  /** Percent of one core. */
+  cpu: number;
+  memoryMb: number;
+  state: string;
+  job?: Job;
+  /** Compute work or daemon behind the entry. */
+  workId?: Id;
+  daemon?: Daemon;
+  system?: boolean;
+}
+
+const CPUS = [
+  { model: 'AMD EPYC 7763 64-Core Processor', mhz: 2450, vendor: 'AuthenticAMD', cache: 512 },
+  { model: 'AMD EPYC 9554 64-Core Processor', mhz: 3100, vendor: 'AuthenticAMD', cache: 1024 },
+  { model: 'Intel(R) Xeon(R) Platinum 8480+', mhz: 2000, vendor: 'GenuineIntel', cache: 2048 },
+  { model: 'AMD EPYC 7443 24-Core Processor', mhz: 2850, vendor: 'AuthenticAMD', cache: 512 }
+];
+
+const hosts = new Map<Id, Host>();
+export const allHosts = (): Host[] => [...hosts.values()];
+
+export function hostKey({ machineId, volume }: Pick<HostSpec, 'machineId' | 'volume'>): Id {
+  return machineId ?? (volume === 'phone' ? 'phone' : `ws_${volume}`);
+}
+
+export function getHost(spec: HostSpec): Host {
+  const key = hostKey(spec);
+  let host = hosts.get(key);
+  if (!host) {
+    host = new Host(key, spec);
+    hosts.set(key, host);
+  }
+  return host;
+}
+
+/** Tests. */
+export const forgetHosts = (): void => hosts.clear();
+
+const slug = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 63);
+
+/** One Linux machine: identity, files, processes, installed software. Outlives every terminal opened on it. */
+export class Host {
+  readonly kind: HostKind;
+  readonly machineId?: Id;
+  readonly volume: string;
+  readonly user: string;
+  readonly name: string;
+  readonly home: string;
+  readonly fs: Fs;
+  readonly jobs = new Set<Job>();
+  private readonly processes = new Map<number, ProcessEntry>();
+  private pids: number;
+  private booting?: Promise<void>;
+
+  constructor(
+    readonly key: Id,
+    spec: HostSpec
+  ) {
+    this.machineId = spec.machineId;
+    this.volume = spec.volume;
+    const { machine } = this;
+    this.kind = machine?.kind ?? (spec.volume === 'phone' ? 'phone' : spec.machineId ? 'pod' : 'workspace');
+    this.user = this.kind === 'phone' ? 'u0_a287' : spec.user || 'root';
+    // Containers are named after their id and servers after what the player called them, whatever address was used.
+    const named = machine ? (this.kind === 'owned' || machine.vm ? machine.name : '') : spec.host;
+    this.name = this.kind === 'phone' ? 'localhost' : slug(named) || containerId(key);
+    this.home =
+      this.kind === 'phone'
+        ? '/data/data/com.termux/files/home'
+        : this.user === 'root'
+          ? '/root'
+          : `/home/${this.user}`;
+    this.pids = 300 + (hash(key) % 900);
+    const data = spec.volume;
+    this.fs = new Fs(
+      [
+        { at: '/', volume: this.containerVolume },
+        ...(this.kind === 'phone'
+          ? [{ at: '/storage/emulated/0', volume: data }]
+          : [
+              { at: '/workspace', volume: data },
+              ...(this.kind === 'notebook' ? [{ at: '/content', volume: data }] : [])
+            ])
+      ],
+      systemFiles(this),
+      {
+        owner: this.user,
+        bootedAt: () => this.bootedAt,
+        nominal: (volume, path) => this.nominalSize(volume, path)
+      }
+    );
+  }
+
+  get containerVolume(): string {
+    return containerVolume(this.key);
+  }
+  get machine(): Machine | undefined {
+    return this.machineId ? tryService('compute')?.machine(this.machineId) : undefined;
+  }
+  get sku(): GpuSku | undefined {
+    const { machine } = this;
+    return machine && machine.gpuCount > 0 ? tryService('compute')?.sku(machine.skuId) : undefined;
+  }
+  /** What the driver calls the card: 'NVIDIA H100 80GB HBM3'. */
+  get gpuName(): string {
+    const { sku, machineId } = this;
+    if (!sku || !machineId) return '';
+    const named = /^\|\s+\d+ {2}(\S.*?)\s+(?:On|Off)\s/m.exec(
+      tryService('compute')?.nvidiaSmi(machineId) ?? ''
+    )?.[1];
+    return named && !named.endsWith('...')
+      ? named
+      : /^(NVIDIA|AMD|Tesla)/.test(sku.name)
+        ? sku.name
+        : `NVIDIA ${sku.name}`;
+  }
+  get uid(): number {
+    return this.kind === 'phone' ? 10287 : this.user === 'root' ? 0 : 1000;
+  }
+
+  /** null when the machine answers, otherwise why it does not. */
+  get trouble(): 'refused' | 'timeout' | 'gone' | null {
+    if (!this.machineId || !tryService('compute')) return null;
+    const { machine } = this;
+    if (!machine || machine.status === 'terminated') return 'gone';
+    if (machine.status === 'running' || machine.status === 'degraded') return null;
+    return machine.status === 'offline' || machine.status === 'maintenance' ? 'timeout' : 'refused';
+  }
+
+  get record(): HostRecord {
+    return shellState.get().hosts[this.key] ?? emptyRecord();
+  }
+  update(change: (record: HostRecord) => void): void {
+    shellState.set((s) => change((s.hosts[this.key] ??= emptyRecord())));
+  }
+
+  get bootedAt(): Ms {
+    const { machine } = this;
+    return machine?.startedAt ?? machine?.createdAt ?? (this.record.bootedAt || clock.now());
+  }
+  get vcpus(): number {
+    return this.machine?.vcpus ?? (this.kind === 'phone' ? 8 : 4);
+  }
+  get ramGb(): number {
+    return this.machine?.ramGb ?? (this.kind === 'phone' ? 12 : 16);
+  }
+  get cpu(): (typeof CPUS)[number] {
+    return CPUS[hash(this.machine?.datacenterId ?? this.key) % CPUS.length];
+  }
+  get kernel(): string {
+    if (this.kind === 'phone') return '6.6.77-android15-8-g3f1c5ab2d9e4-ab13396122-4k';
+    return this.kind === 'owned' ? '6.8.0-90-generic' : '6.8.0-79-generic';
+  }
+  /** '24.04' etc., read from the container image. */
+  get ubuntu(): string {
+    const match = /ubuntu[- ]?(?:server )?(\d\d)\.?(\d\d)/i.exec(
+      this.machine?.vm?.os ?? this.machine?.image ?? ''
+    );
+    return match ? `${match[1]}.${match[2]}` : this.kind === 'notebook' ? '22.04' : '24.04';
+  }
+
+  /** Brings the container disk in line with reality: fresh after creation, stop or restart. */
+  ready(): Promise<void> {
+    return (this.booting ??= this.boot().finally(() => (this.booting = undefined)));
+  }
+  private async boot(): Promise<void> {
+    const { record, machine } = this;
+    const restarted =
+      this.kind !== 'owned' &&
+      !machine?.vm &&
+      !!machine?.startedAt &&
+      machine.startedAt > record.bootedAt + 1000;
+    if (record.seeded && !restarted) return;
+    if (restarted && record.seeded) await vfs.removeVolume(this.containerVolume);
+    shellState.set(
+      (s) =>
+        void (s.hosts[this.key] = {
+          ...emptyRecord(),
+          seeded: true,
+          bootedAt: this.machine?.startedAt ?? clock.now()
+        })
+    );
+    for (const [path, content] of Object.entries(seedFiles(this))) {
+      if (await vfs.exists(this.containerVolume, path)) continue;
+      if (content === null) await vfs.mkdir(this.containerVolume, path);
+      else await vfs.write(this.containerVolume, path, content);
+    }
+  }
+
+  environment(): Record<string, string> {
+    const { machine } = this;
+    if (this.kind === 'phone')
+      return {
+        HOME: this.home,
+        USER: this.user,
+        LOGNAME: this.user,
+        PREFIX: '/data/data/com.termux/files/usr',
+        PATH: '/data/data/com.termux/files/usr/bin',
+        SHELL: '/data/data/com.termux/files/usr/bin/bash',
+        TMPDIR: '/data/data/com.termux/files/usr/tmp',
+        TERMUX_VERSION: '0.118.3',
+        ANDROID_ROOT: '/system',
+        ANDROID_DATA: '/data',
+        EXTERNAL_STORAGE: '/sdcard',
+        LANG: 'en_US.UTF-8',
+        TERM: 'xterm-256color',
+        COLORTERM: 'truecolor'
+      };
+    const env: Record<string, string> = {
+      HOME: this.home,
+      USER: this.user,
+      LOGNAME: this.user,
+      SHELL: '/bin/bash',
+      PATH: `${this.uid ? `${this.home}/.local/bin:` : ''}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
+      LANG: this.kind === 'owned' ? 'en_US.UTF-8' : 'C.UTF-8',
+      TERM: 'xterm-256color'
+    };
+    if (machine?.gpuCount) {
+      env.CUDA_VERSION = this.cudaVersion;
+      env.NVIDIA_VISIBLE_DEVICES = this.kind === 'pod' ? 'void' : 'all';
+      env.LD_LIBRARY_PATH = '/usr/local/cuda/lib64';
+      env.PATH = `/usr/local/cuda/bin:${env.PATH}`;
+    }
+    if (machine && this.kind === 'pod' && machine.provider === 'runpod')
+      Object.assign(env, {
+        RUNPOD_POD_ID: machine.id,
+        RUNPOD_POD_HOSTNAME: `${machine.id}-${containerId(machine.id).slice(0, 8)}`,
+        RUNPOD_DC_ID: machine.regionId.toUpperCase(),
+        RUNPOD_GPU_COUNT: String(machine.gpuCount),
+        RUNPOD_GPU_NAME: this.sku?.name.replace(/\s+/g, '+') ?? '',
+        RUNPOD_CPU_COUNT: String(machine.vcpus),
+        RUNPOD_MEM_GB: String(machine.ramGb),
+        RUNPOD_PUBLIC_IP: machine.ssh.host,
+        RUNPOD_TCP_PORT_22: String(machine.ssh.port)
+      });
+    if (this.kind === 'notebook') Object.assign(env, { COLAB_GPU: '1', PYTHONPATH: '/env/python' });
+    return { ...env, ...machine?.env };
+  }
+
+  get cudaVersion(): string {
+    const match = /cu(?:da)?(\d\d)\.?(\d)/.exec(this.machine?.image ?? '');
+    return match ? `${match[1]}.${match[2]}` : '12.8';
+  }
+
+  /** The player's own time zone on the phone; servers run on UTC. */
+  get zone(): { offsetMinutes: number; name: string } {
+    if (this.kind !== 'phone') return { offsetMinutes: 0, name: 'UTC' };
+    const timeZone = getPlayer()?.home.timezone;
+    if (!timeZone) return { offsetMinutes: 0, name: 'UTC' };
+    const now = clock.date();
+    const local = new Date(now.toLocaleString('en-US', { timeZone }));
+    const utc = new Date(now.toLocaleString('en-US', { timeZone: 'UTC' }));
+    const name =
+      new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'short' })
+        .formatToParts(now)
+        .find((p) => p.type === 'timeZoneName')?.value ?? 'UTC';
+    return { offsetMinutes: Math.round((local.getTime() - utc.getTime()) / 60_000), name };
+  }
+
+  /* ----------------------------------------------------- software ------------------------------------------------- */
+
+  aptName(command: string): string | undefined {
+    return this.kind === 'phone' ? packageOf(command) : COMMAND_PACKAGE[command];
+  }
+  hasPackage(name: string): boolean {
+    return (
+      (this.kind === 'phone' ? name in BOOTSTRAP : PREINSTALLED[this.kind].has(name)) ||
+      name in this.record.packages
+    );
+  }
+  hasPip(name: string): boolean {
+    return normalizeDist(name) in this.pipPackages();
+  }
+  pipPackages(): Record<string, string> {
+    const base =
+      this.kind === 'phone' || this.kind === 'owned'
+        ? BASE_PIP.minimal
+        : this.kind === 'notebook'
+          ? { ...BASE_PIP.image, ...BASE_PIP.notebook }
+          : BASE_PIP.image;
+    const out: Record<string, string> = {};
+    const torch = /torch-?v?(\d)\.?(\d+)\.?(\d)/.exec(this.machine?.image ?? '');
+    for (const [name, version] of Object.entries({ ...base, ...this.record.pip }))
+      if (version) out[name] = version;
+    if (torch && !this.record.pip.torch && out.torch)
+      out.torch = `${torch[1]}.${torch[2]}.${torch[3]}+cu${this.cudaVersion.replace('.', '')}`;
+    return out;
+  }
+  /** Can this command be run here? */
+  provides(command: string): boolean {
+    if (this.kind === 'phone') {
+      const own = packageOf(command);
+      if (own && this.hasPackage(own)) return true;
+      if (own === '') return false;
+    } else if (/^(pkg|termux-)/.test(command)) return false;
+    if (PIP_COMMANDS[command]) return this.hasPip(PIP_COMMANDS[command]) || command in this.record.packages;
+    if (TOOL_COMMANDS[command]) return TOOL_COMMANDS[command] in this.record.packages;
+    if (/^(nvidia-|nvcc$)/.test(command)) return !!this.machine?.gpuCount;
+    if (/^(systemctl|journalctl|loginctl)$/.test(command)) return this.kind !== 'phone';
+    const apt = this.aptName(command);
+    return !apt || this.hasPackage(apt);
+  }
+
+  /** What bash prints for an unknown command; null for the plain message. */
+  async notFound(command: string): Promise<string | null> {
+    if (this.kind === 'phone') return commandNotFound(this, command);
+    const apt = this.aptName(command);
+    if (this.kind !== 'owned' || !apt) return this.kind === 'owned' ? `${command}: command not found` : null;
+    const version = APT[apt]?.version;
+    return `Command '${command}' not found, but can be installed with:\n${this.uid ? 'sudo ' : ''}apt install ${apt}${version ? `  # version ${version}` : ''}`;
+  }
+
+  isBinary(path: string): boolean {
+    return (
+      /^(\/data\/data\/com\.termux\/files)?(\/usr(\/local(\/cuda[^/]*)?)?)?\/s?bin\/[^/]+$/.test(path) &&
+      !!systemBinary(this, path)
+    );
+  }
+
+  /* ---------------------------------------------------- processes ------------------------------------------------- */
+
+  newPid(): number {
+    this.pids += 1 + Math.floor(Math.random() * 3);
+    return this.pids;
+  }
+  register(proc: Proc): ProcessEntry {
+    const entry: ProcessEntry = {
+      pid: proc.pid,
+      user: this.user,
+      command: proc.argv.join(' '),
+      tty: proc.tty?.name ?? '?',
+      startedAt: clock.now(),
+      cpu: 0,
+      memoryMb: 4,
+      state: 'S+',
+      job: proc.job
+    };
+    this.processes.set(entry.pid, entry);
+    return entry;
+  }
+  unregister(entry: ProcessEntry): void {
+    this.processes.delete(entry.pid);
+  }
+  /** A process that is not a running program object: login shells, tmux server. */
+  addProcess(entry: Partial<ProcessEntry> & { command: string }): ProcessEntry {
+    const full: ProcessEntry = {
+      pid: this.newPid(),
+      user: this.user,
+      tty: '?',
+      startedAt: clock.now(),
+      cpu: 0,
+      memoryMb: 5,
+      state: 'Ss',
+      ...entry
+    };
+    this.processes.set(full.pid, full);
+    return full;
+  }
+
+  /** Everything `ps aux` shows. */
+  processList(): ProcessEntry[] {
+    const boot = this.bootedAt;
+    const system = SYSTEM_PROCESSES[this.kind].map(([pid, command, memoryMb, user]) => ({
+      pid,
+      command,
+      memoryMb,
+      user: user ?? (this.kind === 'phone' ? this.user : 'root'),
+      tty: '?',
+      startedAt: boot,
+      cpu: 0,
+      state: pid === 1 ? 'Ss' : 'S',
+      system: true
+    }));
+    const work = (this.machine?.load ?? []).map((load) => ({
+      pid: workPid(load.workId),
+      user: this.user,
+      command: load.label.includes(' ') ? load.label : `python3 ${load.label}`,
+      tty: '?',
+      startedAt: tryService('ml')?.job(load.workId)?.startedAt ?? boot,
+      cpu: 60 + load.gpuUtil * 220,
+      memoryMb: Math.min(this.ramGb * 300, 3000 + load.vramGb * 220),
+      state: 'Rl',
+      workId: load.workId
+    }));
+    const daemons = this.record.daemons
+      .filter((d) => !work.some((w) => w.workId === d.data.workId))
+      .map((daemon) => ({
+        pid: daemon.pid,
+        user: daemon.user,
+        command: daemon.command,
+        tty: '?',
+        startedAt: daemon.startedAt,
+        cpu: 0.4,
+        memoryMb: 900,
+        state: 'Sl',
+        daemon
+      }));
+    const known = new Set([...system, ...work, ...daemons].map((p) => p.pid));
+    return [
+      ...system,
+      ...work,
+      ...daemons,
+      ...[...this.processes.values()].filter((p) => !known.has(p.pid))
+    ].sort((a, b) => a.pid - b.pid);
+  }
+
+  /** kill(2). Returns the error text, or null. */
+  signal(pid: number, signal: number): string | null {
+    const entry = this.processList().find((p) => p.pid === pid);
+    const group = [...this.jobs].find((j) => j.pgid === pid);
+    if (!entry && !group) return 'No such process';
+    if (signal === 0) return null;
+    if (entry?.system) return this.uid === 0 ? null : 'Operation not permitted';
+    if (entry?.workId) {
+      const ml = tryService('ml');
+      if (ml?.job(entry.workId)) ml.cancel(entry.workId);
+      else tryService('inference')?.remove(entry.workId);
+      tryService('compute')?.detach(this.machineId as Id, entry.workId);
+    }
+    if (entry?.daemon) this.stopDaemon(entry.daemon.pid);
+    entry?.job?.kill(signal);
+    group?.kill(signal);
+    return null;
+  }
+
+  addDaemon(daemon: Omit<Daemon, 'pid' | 'user' | 'startedAt'> & { pid?: number }): Daemon {
+    const full: Daemon = { user: this.user, startedAt: clock.now(), pid: this.newPid(), ...daemon };
+    this.update((r) => void (r.daemons = [...r.daemons, full]));
+    return full;
+  }
+  stopDaemon(pid: number): void {
+    const daemon = this.record.daemons.find((d) => d.pid === pid);
+    if (!daemon) return;
+    if (daemon.data.endpointId) tryService('inference')?.remove(daemon.data.endpointId);
+    this.update((r) => void (r.daemons = r.daemons.filter((d) => d.pid !== pid)));
+  }
+
+  /* ----------------------------------------------------- resources ------------------------------------------------ */
+
+  /** 1, 5 and 15 minute averages, from what is running. */
+  loadAverage(at = clock.now()): [number, number, number] {
+    const at1 = (minutes: number): number => {
+      const slot = Math.floor(at / (minutes * 20_000));
+      const noise = rng(`${this.key}:load:${minutes}:${slot}`).float(0.6, 1.4);
+      const busy = (this.machine?.load ?? []).reduce((sum, l) => sum + 0.6 + l.gpuUtil * 3.2, 0);
+      return (busy + 0.012 * this.vcpus + [...this.jobs].length * 0.04) * noise;
+    };
+    return [at1(1), at1(5), at1(15)];
+  }
+  /** Mebibytes. */
+  memory(): { total: number; used: number; cache: number; shared: number } {
+    const total = Math.round(this.ramGb * 1024 * (this.kind === 'phone' ? 0.95 : 0.98));
+    const telemetry = this.machineId ? tryService('compute')?.telemetry?.(this.machineId) : undefined;
+    const processes = this.processList().reduce((sum, p) => sum + p.memoryMb, 0);
+    const used = Math.min(total * 0.97, telemetry ? telemetry.ramUsedGb * 1024 : 600 + processes);
+    return { total, used: Math.round(used), cache: Math.round((total - used) * 0.21), shared: 24 };
+  }
+  async disks(): Promise<{ device: string; type: string; at: string; size: number; used: number }[]> {
+    const { machine } = this;
+    const gib = 1024 ** 3;
+    const [container, data] = await Promise.all([
+      this.fs.usage('/root'),
+      this.fs.usage(this.kind === 'phone' ? '/storage/emulated/0' : '/workspace')
+    ]);
+    const packages =
+      (Object.keys(this.record.packages).length * 9 + Object.keys(this.record.pip).length * 60) * 1024 * 1024;
+    if (this.kind === 'phone')
+      return [
+        {
+          device: '/dev/block/dm-52',
+          type: 'f2fs',
+          at: '/data',
+          size: 228 * gib,
+          used: 61 * gib + data + container
+        }
+      ];
+    if (this.kind === 'owned')
+      return [
+        {
+          device: '/dev/nvme0n1p2',
+          type: 'ext4',
+          at: '/',
+          size: (machine?.diskGb ?? 960) * gib,
+          used: 21 * gib + data + container + packages
+        }
+      ];
+    return [
+      {
+        device: 'overlay',
+        type: 'overlay',
+        at: '/',
+        size: (machine?.containerDiskGb ?? (this.kind === 'notebook' ? (machine?.diskGb ?? 108) : 20)) * gib,
+        used: 0.11 * gib + container + packages
+      },
+      { device: '/dev/md0', type: 'xfs', at: '/workspace', size: (machine?.diskGb ?? 20) * gib, used: data }
+    ];
+  }
+
+  private nominalSize(volume: string, path: string): number | undefined {
+    if (!/\.(safetensors|bin|gguf|pth?|ckpt)$/.test(path)) return undefined;
+    const artifact = tryService('ml')
+      ?.artifacts()
+      .find(
+        (a) => a.volume === volume && (a.path === path || path.startsWith(`${a.path.replace(/\/$/, '')}/`))
+      );
+    if (!artifact || artifact.realWeights) return undefined;
+    const shard = /-of-0*(\d+)\./.exec(path);
+    return Math.round(artifact.sizeBytes / (shard ? Number(shard[1]) : 1));
+  }
+
+  uptimeMs(): Ms {
+    return Math.max(0, clock.now() - this.bootedAt) || HOUR;
+  }
+}
+
+function systemBinary(host: Host, path: string): boolean {
+  return !!systemFiles(host).get(path)?.binary;
+}
+
+const emptyRecord = (): HostRecord => ({
+  bootedAt: 0,
+  seeded: false,
+  packages: {},
+  pip: {},
+  daemons: [],
+  mux: [],
+  services: {}
+});
+
+export const containerId = (seed: string): string => {
+  const r = rng(`container:${seed}`);
+  return Array.from({ length: 12 }, () => '0123456789abcdef'[r.int(0, 15)]).join('');
+};
+/** Stable process id for a piece of compute work, the same in ps, top and nvidia-smi. */
+export const workPid = (workId: Id): number => 1200 + (hash(workId) % 28_000);
+export const normalizeDist = (name: string): string => name.toLowerCase().replace(/[-_.]+/g, '-');
+
+const SYSTEM_PROCESSES: Record<HostKind, [number, string, number, string?][]> = {
+  pod: [
+    [1, '/bin/bash /start.sh', 3],
+    [26, 'nginx: master process /usr/sbin/nginx', 6],
+    [27, 'nginx: worker process', 4, 'www-data'],
+    [58, 'sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups', 5],
+    [
+      63,
+      '/usr/bin/python3 /usr/local/bin/jupyter-lab --allow-root --no-browser --port=8888 --ip=* --FileContentsManager.delete_to_trash=False',
+      118
+    ],
+    [64, 'sleep infinity', 1]
+  ],
+  notebook: [
+    [1, '/sbin/docker-init -- /datalab/run.sh', 1],
+    [7, 'node /datalab/web/app.js', 92],
+    [
+      18,
+      '/usr/bin/python3 /usr/local/bin/jupyter-notebook -y --no-window-size --port=9000 --FileContentsManager.root_dir=/',
+      121
+    ],
+    [42, '/usr/bin/python3 -m colab_kernel_launcher -f /root/.local/share/jupyter/runtime/kernel.json', 410]
+  ],
+  owned: [
+    [1, '/sbin/init', 13],
+    [412, '/lib/systemd/systemd-journald', 38],
+    [468, '/lib/systemd/systemd-udevd', 8],
+    [702, '/lib/systemd/systemd-resolved', 14, 'systemd-resolve'],
+    [811, '/usr/sbin/cron -f -P', 3],
+    [824, '/usr/lib/polkit-1/polkitd --no-debug', 8],
+    [
+      838,
+      '/usr/bin/nvidia-persistenced --user nvidia-persistenced --no-persistence-mode --verbose',
+      3,
+      'nvidia-persistenced'
+    ],
+    [901, 'sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups', 9]
+  ],
+  phone: [],
+  workspace: [[1, '/sbin/docker-init -- sleep infinity', 1]]
+};
+
+/** Python packages that come with the image. Names normalised like PyPI does. */
+const BASE_PIP: Record<'minimal' | 'image' | 'notebook', Record<string, string>> = {
+  minimal: { pip: '24.0', setuptools: '68.1.2', wheel: '0.42.0' },
+  image: {
+    pip: '25.2',
+    setuptools: '80.9.0',
+    wheel: '0.45.1',
+    torch: '2.8.0+cu128',
+    torchvision: '0.23.0+cu128',
+    torchaudio: '2.8.0+cu128',
+    numpy: '2.1.2',
+    pillow: '11.0.0',
+    sympy: '1.13.3',
+    networkx: '3.3',
+    jinja2: '3.1.4',
+    'typing-extensions': '4.12.2',
+    filelock: '3.13.1',
+    fsspec: '2024.6.1',
+    jupyterlab: '4.4.7',
+    ipython: '9.5.0',
+    ipykernel: '6.30.1',
+    ipywidgets: '8.1.7',
+    requests: '2.32.5',
+    pyyaml: '6.0.2',
+    tqdm: '4.67.1'
+  },
+  notebook: {
+    transformers: '4.57.3',
+    datasets: '4.0.0',
+    accelerate: '1.12.0',
+    peft: '0.18.0',
+    tokenizers: '0.22.1',
+    safetensors: '0.7.0',
+    'huggingface-hub': '0.36.0',
+    sentencepiece: '0.2.1',
+    pandas: '2.2.2',
+    matplotlib: '3.10.0',
+    'scikit-learn': '1.6.1',
+    scipy: '1.16.3',
+    seaborn: '0.13.2',
+    wandb: '0.23.1',
+    tensorboard: '2.19.0',
+    openai: '2.9.0'
+  }
+};

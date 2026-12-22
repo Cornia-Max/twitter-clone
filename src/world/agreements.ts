@@ -241,6 +241,8 @@ function afterChange(before: Agreement, now: Agreement, at: Ms): void {
     endAgreement(now.id, 'completed', 'Everything agreed was done', at);
 }
 
+const lateNote = ({ text }: Obligation): string => `Not done in time: ${text}`;
+
 /** Called by the module that can tell: the post is up, the money arrived. Also puts a missed one right in time. */
 export function meetObligation(
   id: Id,
@@ -278,6 +280,9 @@ export function meetObligation(
         if (next) o.dueAt = next;
         release(draft, o, at);
       });
+      // It had arrived in time after all: the deadline passed before word of it got here.
+      if (obligation.status === 'missed' && dueAt && at <= dueAt)
+        draft.log = draft.log.filter((entry) => entry.text !== lateNote(obligation) || entry.at < dueAt);
       if (check?.kind === 'payment') {
         draft.paid ??= { byPlayer: 0, byCounterparty: 0 };
         draft.paid[obligation.by === 'player' ? 'byPlayer' : 'byCounterparty'] +=
@@ -700,7 +705,7 @@ onTask('agreements.due', ({ id, obligationId }, task) => {
     id,
     'missed',
     at,
-    `Not done in time: ${obligation.text}`,
+    lateNote(obligation),
     (draft) => changeDuty(draft, obligationId, (o) => void (o.status = 'missed')),
     obligationId
   );

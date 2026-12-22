@@ -1,0 +1,191 @@
+/* Typography of model cards and comments, with the values of the Hub's own stylesheet. */
+.prose {
+  --rule: #f3f4f6;
+  --head: #364153;
+  --strong: #101828;
+  --bullet: #d1d5dc;
+  --code: #f3f4f6b3;
+  --block: #f9fafb;
+  font-size: 1.05rem;
+  line-height: 1.75;
+  color: #4a5565;
+}
+:global(.dark) .prose {
+  --rule: #1e2939;
+  --head: #e5e7eb;
+  --strong: #d1d5dc;
+  --bullet: #4a5565;
+  --code: #1e2939b3;
+  --block: #101623;
+  color: #99a1af;
+}
+.small {
+  font-size: 1rem;
+  line-height: 1.5;
+}
+.prose :where(p, ul, ol, dl) {
+  margin: 1.25em 0;
+}
+.small :where(p, ul, ol, dl) {
+  margin: 0.75em 0;
+}
+.prose > :first-child {
+  margin-top: 0;
+}
+.prose > :last-child {
+  margin-bottom: 0;
+}
+.prose :where(a) {
+  color: var(--strong);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+}
+.prose :where(strong, b) {
+  font-weight: 600;
+  color: var(--strong);
+}
+.prose :where(h1 strong, h2 strong, h3 strong, a strong, th strong) {
+  color: inherit;
+}
+.prose :where(h1, h2, h3, h4, h5, h6) {
+  color: var(--head);
+  font-weight: 600;
+  opacity: 1;
+}
+.prose :where(h1) {
+  margin: 0 0 1.7rem;
+  font-size: 1.25rem;
+  line-height: 1.111;
+}
+.prose :where(h2) {
+  margin: 2em 0 1.45rem;
+  font-size: 1.16rem;
+  line-height: 1.333;
+}
+.prose :where(h3) {
+  margin: 1.6em 0 1.3rem;
+  font-size: 1.1rem;
+  line-height: 1.6;
+}
+.prose :where(h4, h5, h6) {
+  margin: 1.5em 0 1.2rem;
+  font-size: 1.05rem;
+  line-height: 1.5;
+}
+.prose :where(h2 + *, h3 + *, h4 + *) {
+  margin-top: 0;
+}
+.prose :where(ul, ol) {
+  padding-left: 1.625em;
+}
+.prose :where(ul ul, ul ol, ol ul, ol ol) {
+  margin: 0.75em 0;
+}
+.prose :where(ul ul, ol ul) {
+  list-style: disc;
+}
+.prose :where(li) {
+  margin: 0.5em 0;
+  padding-left: 0.375em;
+}
+.prose :where(li)::marker {
+  color: var(--bullet);
+}
+.prose :where(hr) {
+  margin: 3rem 0;
+  background: var(--rule);
+}
+.prose :where(blockquote) {
+  margin: 1.6em 0;
+  padding: 0.75rem 1em;
+  border-left: 0.25rem solid var(--rule);
+  background: linear-gradient(to right, var(--block), transparent);
+  color: inherit;
+}
+.prose :where(code) {
+  font-family: var(--font-plex-mono);
+  font-size: 0.875rem;
+}
+.prose :where(code):not(:where(pre code, a code)) {
+  padding: 0 0.125rem;
+  border-radius: 0.25rem;
+  background: var(--code);
+  color: var(--strong);
+}
+.prose :where(pre) {
+  margin: 1.714em 0;
+  border-radius: 0.375rem;
+  font-size: 0.875rem;
+  line-height: 1.714;
+}
+.prose :where(table) {
+  font-size: 0.875em;
+  line-height: 1.714;
+}
+.prose :where(th, td) {
+  padding: 0.5rem;
+  border: 1px solid var(--rule);
+  vertical-align: top;
+}
+.prose :where(th) {
+  background: none;
+  color: var(--strong);
+}
+.prose :where(th:not([align])) {
+  text-align: center;
+}
+.prose :where(p > img:only-child, p > a > img:only-child) {
+  margin: 1em 0;
+}
+.prose :where(img[src*='shields.io'], img[src*='badge']) {
+  margin: 0;
+}
+
+/* The shared code block tints itself with a class of its own. */
+.prose [class*='--code-bg'] {
+  --code-bg: var(--block);
+}
+
+/* Source files, in the two highlight.js themes that the Hub uses. */
+.code {
+  --code-bg: #ffffff;
+  --code-fg: #383a42;
+  --code-gutter: #99a1af;
+  --code-gutter-active: #99a1af;
+  --code-line: transparent;
+  --code-keyword: #a626a4;
+  --code-control: #a626a4;
+  --code-string: #50a14f;
+  --code-escape: #50a14f;
+  --code-regexp: #50a14f;
+  --code-number: #986801;
+  --code-comment: #a0a1a7;
+  --code-function: #4078f2;
+  --code-type: #986801;
+  --code-variable: #986801;
+  --code-constant: #0184bb;
+  --code-tag: #e45649;
+  --code-attribute: #986801;
+  --code-punctuation: #383a42;
+}
+:global(.dark) .code {
+  --code-bg: #101623;
+  --code-fg: #d6deeb;
+  --code-gutter: #6a7282;
+  --code-gutter-active: #6a7282;
+  --code-keyword: #c792ea;
+  --code-control: #c792ea;
+  --code-string: #ecc48d;
+  --code-escape: #ecc48d;
+  --code-regexp: #5ca7e4;
+  --code-number: #f78c6c;
+  --code-comment: #637777;
+  --code-function: #dcdcaa;
+  --code-type: #82aaff;
+  --code-variable: #7fdbca;
+  --code-constant: #ff5874;
+  --code-tag: #7fdbca;
+  --code-attribute: #7fdbca;
+  --code-punctuation: #d6deeb;
+}

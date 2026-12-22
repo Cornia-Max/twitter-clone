@@ -6,6 +6,7 @@ import { Media } from '@/ui/media';
 import { parseVfsUrl } from '@/ui/media-url';
 import { findOrg, orgActor } from '@/world/orgs';
 import { draw, look, shown } from '@/world/pictures';
+import { setUp } from '@/world/pictures/easel';
 import { secrets } from '@/world/settings';
 import type { Actor } from '@/contracts/actors';
 import type { MediaItem } from '@/contracts/common';
@@ -50,6 +51,18 @@ async function deliver(job: Job): Promise<unknown> {
   };
 }
 
+/** For scripts: turns a page that Claude wrote into a picture again, without asking anybody. */
+async function paint(html: string, width: number, height: number): Promise<unknown> {
+  const easel = await setUp(html, [], { width, height });
+  if (!easel) return null;
+  try {
+    const flaws = await easel.flaws();
+    return { flaws, picture: (await easel.paint(width)).toDataURL('image/png').split(',')[1] };
+  } finally {
+    easel.close();
+  }
+}
+
 /** Development: what Claude sees in a picture, and what it draws for whom. */
 function Studio(): React.JSX.Element {
   const [handle, setHandle] = useState('AnthropicAI');
@@ -60,7 +73,7 @@ function Studio(): React.JSX.Element {
   const [result, setResult] = useState<MediaItem | null>();
   const [sight, setSight] = useState('');
   const problem = brainState.use((s) => s.problem);
-  useEffect(() => void Object.assign(window, { __studio: deliver }), []);
+  useEffect(() => void Object.assign(window, { __studio: deliver, __paint: paint }), []);
 
   const run = async (): Promise<void> => {
     setResult(undefined);

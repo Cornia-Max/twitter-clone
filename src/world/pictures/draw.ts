@@ -8,7 +8,7 @@ import { parseVfsUrl, vfsUrl } from '@/ui/media-url';
 import { load, SIDE, sightOf } from './files';
 import { setUp } from './easel';
 import { logosIn, LOGOS } from './marks';
-import { DRAW_SYSTEM, PLAN_SYSTEM, reviewPrompt } from './prompts';
+import { CRITIC_SYSTEM, DRAW_SYSTEM, PLAN_SYSTEM, redrawPrompt } from './prompts';
 import { describeTones, examplesOf, rememberWork } from './style';
 import type { Lane, Sight } from '@/brain';
 import type { Actor } from '@/contracts/actors';
@@ -23,11 +23,12 @@ export interface DrawRequest {
   by?: Actor;
   /** Pictures to work with: an original to copy and change, a logo, a screenshot, something to write on. */
   from?: { item: Visible; what: string }[];
+  /** Leave both out to let the artist choose the shape their pictures have. */
   width?: number;
   height?: number;
   /**
-   * 'full' plans the picture first, looks for material in public archives and improves the result twice. 'quick' is for
-   * what people dash off. Organisations get 'full' unless told otherwise.
+   * 'full' has an art director compare the result with what the account really posts, and improves it twice. 'quick' is
+   * for what people dash off. Organisations get 'full' unless told otherwise.
    */
   care?: 'quick' | 'full';
   /** For the usage meter. */
@@ -40,11 +41,34 @@ interface Given extends Material {
   what: string;
 }
 
+const SHAPES = [
+  '1200x675',
+  '1200x630',
+  '1200x800',
+  '1200x500',
+  '1080x1080',
+  '1080x1350',
+  '900x1400'
+] as const;
 const PLAN = z.object({
+  recipe: z.string(),
   idea: z.string(),
-  archive: z
-    .array(z.object({ search: z.string(), use: z.string().describe('what it is for in the picture') }))
-    .max(3)
+  words: z.array(z.string()),
+  archive: z.array(
+    z.object({
+      search: z.string(),
+      instead: z.string(),
+      use: z.string().describe('what it is for in the picture')
+    })
+  ),
+  shape: z.enum(SHAPES).describe('width x height, as close as possible to their pictures of this kind')
+});
+type Plan = z.infer<typeof PLAN>;
+
+const CRITIQUE = z.object({
+  tells: z.array(z.object({ seen: z.string(), instead: z.string(), example: z.number().int() })),
+  find: z.string(),
+  passes: z.boolean()
 });
 
 const artistOf = (by: Actor | undefined): string =>
@@ -52,35 +76,40 @@ const artistOf = (by: Actor | undefined): string =>
     ? `${by.name}${by.real ? ' (real account, simulated)' : ''}, ${by.occupation ?? by.kind.replace('_', ' ')}${by.bio ? `. In their own words: ${by.bio.slice(0, 240)}` : ''}${by.voice ? `. Tone: ${by.voice}` : ''}`
     : 'whoever would make this';
 
-/** Finds for each search, seen small by Claude and fetched large when they are used. */
-async function searchArchives(plan: z.infer<typeof PLAN>): Promise<Given[]> {
-  const found = await Promise.all(
-    plan.archive.map(async ({ search, use }) => {
-      const results = await mirror.archive(search, 8);
-      const usable = results.filter(({ width, height }) => !width || (width >= 500 && height >= 300));
-      const pictures = await Promise.all(
-        usable.slice(0, 5).map(async (result) => ({
-          result,
-          picture: await load({ kind: 'image', url: result.thumbUrl }, 420)
-        }))
-      );
-      return pictures
-        .flatMap(({ result, picture }) =>
-          picture
-            ? [
-                {
-                  picture,
-                  full: () => load({ kind: 'image', url: result.url }, 1500),
-                  what: `found for "${use}": ${result.title} (${result.credit})`
-                }
-              ]
-            : []
-        )
-        .slice(0, 4);
-    })
+/** What the archives have under that name, seen small by Claude and fetched large when it is used. */
+async function find(name: string, use: string): Promise<Given[]> {
+  const results = (await mirror.archive(name, 6)).filter(
+    ({ width, height }) => !width || (width >= 500 && height >= 300)
   );
-  return found.flat();
+  const pictures = await Promise.all(
+    results.slice(0, 5).map(async (result) => ({
+      result,
+      picture: await load({ kind: 'image', url: result.thumbUrl }, 420)
+    }))
+  );
+  return pictures.flatMap(({ result, picture }) =>
+    picture
+      ? [
+          {
+            picture,
+            full: () => load({ kind: 'image', url: result.url }, 1500),
+            what: `for "${use}": ${result.title} (${result.credit})`
+          }
+        ]
+      : []
+  );
 }
+
+const searchArchives = async ({ archive }: Plan): Promise<Given[]> =>
+  (
+    await Promise.all(
+      archive.slice(0, 3).map(async ({ search, instead, use }) => {
+        const found = await find(search, use);
+        if (found.length < 3 && instead.trim()) found.push(...(await find(instead, use)));
+        return found.slice(0, 4);
+      })
+    )
+  ).flat();
 
 /** The page a picture was made from, when it was made here. */
 async function sourceOf(item: Visible): Promise<string | null> {
@@ -112,32 +141,22 @@ const blobOf = (canvas: HTMLCanvasElement): Promise<Blob | null> =>
  * corrected until it is right. The result is a file on the disk 'pictures'; show it with `<Media>`.
  */
 export async function draw(request: DrawRequest): Promise<MediaItem | null> {
-  const {
-    brief,
-    by,
-    from = [],
-    width = 1200,
-    height = 675,
-    task = 'world.draw',
-    lane = 'react',
-    signal
-  } = request;
+  const { brief, by, from = [], task = 'world.draw', lane = 'react', signal } = request;
   const care = request.care ?? (by && (by.kind === 'org' || by.kind === 'service') ? 'full' : 'quick');
   if (!brainAvailable(lane)) return null;
-  const size = { width, height };
   const [examples, loaded, sources] = await Promise.all([
     examplesOf(by),
     Promise.all(from.map(({ item }) => load(item, 1500))),
     Promise.all(from.map(({ item }) => sourceOf(item)))
   ]);
-  const given: Given[] = from.flatMap(({ what }, i) => {
+  const material: Given[] = from.flatMap(({ what }, i) => {
     const picture = loaded[i];
     return picture ? [{ what, picture }] : [];
   });
   // Without the original there is nothing to copy from, and guessing it would be a fake.
-  if (from.length && !given.length) return null;
+  if (from.length && !material.length) return null;
 
-  const shownExamples: Sight[] = examples.map(({ picture }, i) => ({
+  const theirs: Sight[] = examples.map(({ picture }, i) => ({
     label: `Example ${i + 1}, made by this account`,
     ...picture.sight
   }));
@@ -145,48 +164,55 @@ export async function draw(request: DrawRequest): Promise<MediaItem | null> {
 ${examples.length ? `<examples>\n${examples.map(({ picture, tones }, i) => `Example ${i + 1} (${picture.width}x${picture.height}): ${describeTones(tones)}`).join('\n')}\n</examples>\n` : ''}<brief>
 ${brief}
 </brief>`;
+  const thinking = care === 'full' ? 'medium' : 'low';
   let easel: Easel | null = null;
   try {
-    const material = [...given];
-    let idea = '';
-    if (care === 'full' && !from.length) {
-      const plan = await brain.json({
+    let plan: Plan | undefined;
+    if (!from.length) {
+      plan = await brain.json({
         task,
         lane,
         system: PLAN_SYSTEM,
-        prompt: `${about}\n<format>${width}x${height}</format>`,
-        pictures: shownExamples,
+        prompt: `${about}${request.width ? `\n<format>${request.width}x${request.height}</format>` : ''}`,
+        pictures: theirs,
         schema: PLAN,
-        maxTokens: 3000,
+        effort: thinking,
+        maxTokens: 6000,
         signal
       });
-      idea = plan.idea;
       material.push(...(await searchArchives(plan)));
     }
-    const names = logosIn(`${brief} ${by?.name ?? ''} ${idea}`).map(({ key }) => key);
-    const home = LOGOS.filter((key) => names.includes(key));
+    const original = material[0]?.picture;
+    const [planned, plannedHeight] = (plan?.shape ?? '1200x675').split('x').map(Number);
+    const width = request.width ?? (plan || !original ? planned : 1200);
+    const height =
+      request.height ??
+      (plan || !original ? plannedHeight : Math.round((1200 * original.height) / original.width));
+    const size = { width, height };
+
+    const names = logosIn(`${brief} ${by?.name ?? ''} ${plan?.idea ?? ''}`).map(({ key }) => key);
+    const logos = LOGOS.filter((key) => names.includes(key));
     const source = sources.find(Boolean);
-    const prompt = `${about}
-<format>${width} px wide, ${height} px high</format>
-${home.length ? `<logos>${home.map((key) => `logo:${key}`).join(', ')}</logos>\n` : ''}${
+    const listed = (): string =>
       material.length
         ? `<material>\n${material.map(({ what, picture }, i) => `ref:${i + 1} (${picture.width}x${picture.height}): ${what}`).join('\n')}\n</material>\n`
+        : '';
+    const assignment = (): string => `${about}
+<format>${width} px wide, ${height} px high</format>
+${logos.length ? `<logos>${logos.map((key) => `logo:${key}`).join(', ')}</logos>\n` : ''}${listed()}${
+      source ? `<source>\n${source.slice(0, 16_000)}\n</source>\n` : ''
+    }${
+      plan
+        ? `<recipe>${plan.recipe}</recipe>\n<idea>${plan.idea}</idea>\n<words>${plan.words.length ? `\n${plan.words.join('\n')}\n` : 'none'}</words>\n`
         : ''
-    }${source ? `<source>\n${source.slice(0, 16_000)}\n</source>\n` : ''}${idea ? `<idea>${idea}</idea>\n` : ''}Design the picture.`;
-    const pictures: Sight[] = [
-      ...shownExamples,
+    }Design the picture.`;
+    const given = (): Sight[] => [
+      ...theirs,
       ...material.map(({ picture }, i) => ({ label: `ref:${i + 1}`, ...picture.sight }))
     ];
-    const call = {
-      task,
-      lane,
-      system: DRAW_SYSTEM,
-      effort: care === 'full' ? 'medium' : 'low',
-      maxTokens: 14_000,
-      signal
-    } as const;
+    const call = { task, lane, system: DRAW_SYSTEM, effort: thinking, maxTokens: 14_000, signal } as const;
 
-    let answer = await brain.text({ ...call, pictures, prompt });
+    let answer = await brain.text({ ...call, pictures: given(), prompt: assignment() });
     let page = '';
     let worst = Infinity;
     for (let round = care === 'full' ? 2 : 1; ; round--) {
@@ -200,26 +226,45 @@ ${home.length ? `<logos>${home.map((key) => `logo:${key}`).join(', ')}</logos>\n
         page = answer;
         worst = flaws.length;
       } else next?.close();
-      if (!round || !easel || (care === 'quick' && !flaws.length)) break;
+      if (!round || !easel) break;
       const seen = sightOf(await easel.paint(SIDE));
       if (!seen) break;
-      const review = await brain
-        .text({
+      const mine: Sight = { label: 'The new picture', ...seen.sight };
+      try {
+        const verdict =
+          care === 'full'
+            ? await brain.json({
+                task,
+                lane,
+                system: CRITIC_SYSTEM,
+                prompt: `${about}\n${listed()}What gives the new picture away?`,
+                pictures: [...theirs, mine],
+                schema: CRITIQUE,
+                effort: 'low',
+                maxTokens: 4000,
+                signal
+              })
+            : null;
+        const heard = verdict && !verdict.passes ? verdict.tells.slice(0, 4) : [];
+        if (!flaws.length && !heard.length) break;
+        if (heard.length && verdict?.find.trim() && material.length < 14)
+          material.push(...(await find(verdict.find, 'the art director asked for this')).slice(0, 4));
+        const again = await brain.text({
           ...call,
           history: [
-            { role: 'user', content: prompt },
+            { role: 'user', content: assignment() },
             { role: 'assistant', content: page }
           ],
-          pictures: [...shownExamples, { label: 'Your picture', ...seen.sight }],
-          prompt: reviewPrompt(flaws, examples.length > 0)
-        })
-        .catch((error: unknown) => {
-          // What is there is good enough to be shown.
-          if (error instanceof BrainError && error.problem !== 'aborted') return 'OK';
-          throw error;
+          pictures: [...given(), mine],
+          prompt: redrawPrompt(heard, flaws)
         });
-      if (!/<(?:body|div|main|section|svg|html)\b/i.test(review)) break;
-      answer = review;
+        if (!/<(?:body|div|main|section|svg|html)\b/i.test(again)) break;
+        answer = again;
+      } catch (error) {
+        if (!(error instanceof BrainError) || error.problem === 'aborted') throw error;
+        // What is there is good enough to be shown.
+        break;
+      }
     }
     if (!easel) return null;
     const picture = await blobOf(await easel.paint(Math.min(2000, Math.max(width, height) * 1.5)));

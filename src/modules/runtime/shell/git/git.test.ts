@@ -1,0 +1,133 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { provide } from '@/kernel/services';
+import { vfs } from '@/kernel/vfs';
+import { testShell } from '../harness';
+import type { GitHubService } from '@/contracts/runtime';
+
+type Run = ReturnType<typeof testShell>['$'];
+const IDENTITY =
+  'git config --global user.name Ada; git config --global user.email ada@example.com; git config --global init.defaultBranch main';
+
+let $: Run;
+let repos = 0;
+beforeEach(async () => {
+  $ = testShell().$;
+  await $(IDENTITY);
+  await $('mkdir repo && cd repo && git init -q && echo one > a.txt && git add . && git commit -qm first');
+});
+
+describe('git', () => {
+  it('hashes objects like git does', async () => {
+    expect((await $('git rev-parse HEAD^{tree}; git hash-object a.txt; git ls-files -s')).out).toBe(
+      '20e50a07feffafe7699bf38ff4027a606f406eaa\n5626abf0f72e58d7a153368ba57db4c673c0e171\n100644 5626abf0f72e58d7a153368ba57db4c673c0e171 0\ta.txt\n'
+    );
+  });
+
+  it('follows files through add, commit and status', async () => {
+    expect((await $('git status -s')).out).toBe('');
+    await $(
+      'echo two >> a.txt; echo new > b.txt; echo skip > c.log; echo "*.log" > .gitignore; git add a.txt'
+    );
+    expect((await $('git status -s | cat')).out).toBe('M  a.txt\n?? .gitignore\n?? b.txt\n');
+    expect((await $('git diff --cached | tail -n +5')).out).toBe('@@ -1 +1,2 @@\n one\n+two\n');
+    expect((await $('git commit -m second')).out).toMatch(
+      /^\[main [0-9a-f]{7}\] second\n 1 file changed, 1 insertion\(\+\)\n$/
+    );
+    expect((await $('git log --format="%s by %an" | cat')).out).toBe('second by Ada\nfirst by Ada\n');
+  });
+
+  it('refuses to commit without a name', async () => {
+    const { err, status } = await testShell().$(
+      'git init -q x && cd x && touch f && git add f && git commit -m x'
+    );
+    expect(status).toBe(128);
+    expect(err).toContain('*** Please tell me who you are.');
+  });
+
+  it('switches branches and fast-forwards', async () => {
+    await $(
+      'git checkout -b work && echo b > b.txt && git add . && git commit -qm work && git checkout main'
+    );
+    expect((await $('ls')).out.trim()).toBe('a.txt');
+    expect((await $('git merge work')).out).toMatch(/^Updating [0-9a-f]{7}\.\.[0-9a-f]{7}\nFast-forward\n/);
+    expect((await $('cat b.txt; git branch | cat')).out).toBe('b\n* main\n  work\n');
+  });
+
+  it('merges both sides, or marks the conflict', async () => {
+    await $(
+      'git checkout -qb work && echo b > b.txt && git add . && git commit -qm b && git checkout -q main && echo c > c.txt && git add . && git commit -qm c'
+    );
+    expect((await $('git merge work')).out).toContain("Merge made by the 'ort' strategy.");
+    await $(
+      'git checkout -qb x && echo x > a.txt && git commit -qam x && git checkout -q main && echo y > a.txt && git commit -qam y'
+    );
+    const clash = await $('git merge x');
+    expect(clash).toMatchObject({
+      status: 1,
+      out: 'Auto-merging a.txt\nCONFLICT (content): Merge conflict in a.txt\nAutomatic merge failed; fix conflicts and then commit the result.\n'
+    });
+    expect((await $('cat a.txt')).out).toBe('<<<<<<< HEAD\ny\n=======\nx\n>>>>>>> x\n');
+    expect((await $('git commit -m no')).status).toBe(128);
+    await $('git merge --abort');
+    expect((await $('cat a.txt; git status -s')).out).toBe('y\n');
+  });
+
+  it('stashes and resets', async () => {
+    await $('echo dirty >> a.txt; git stash');
+    expect((await $('cat a.txt')).out).toBe('one\n');
+    await $('git stash pop');
+    expect((await $('cat a.txt')).out).toBe('one\ndirty\n');
+    await $('git commit -qam d; git reset -q --hard HEAD~1');
+    expect((await $('cat a.txt')).out).toBe('one\n');
+  });
+});
+
+describe('remotes', () => {
+  const remote = (): { volume: string; pushed: ReturnType<typeof vi.fn> } => {
+    const volume = `hosted${++repos}`;
+    const pushed = vi.fn();
+    const github: GitHubService = {
+      verifyToken: (token) => (token === 'ghp_good' ? { login: 'ada' } : null),
+      repo: (name) =>
+        name === 'ada/tool' ? { fullName: name, volume, defaultBranch: 'main', private: false } : null,
+      pushed
+    };
+    provide('github', github);
+    return { volume, pushed };
+  };
+
+  it('pushes with a token, and another machine clones and pulls it', async () => {
+    const { volume, pushed } = remote();
+    await $('git remote add origin https://github.com/ada/tool.git');
+    const denied = await $('git push https://ada:ghp_bad@github.com/ada/tool.git main');
+    expect(denied.status).toBe(128);
+    expect(denied.err).toContain('Authentication failed');
+    const push = await $('git push -u https://ada:ghp_good@github.com/ada/tool.git main');
+    expect(push.err).toContain(' * [new branch]      main -> main');
+    expect(pushed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fullName: 'ada/tool',
+        branch: 'main',
+        commits: [expect.objectContaining({ message: 'first' })]
+      })
+    );
+    expect(await vfs.readText(volume, '/a.txt')).toBe('one\n');
+
+    const other = testShell();
+    expect((await other.$('git clone https://github.com/ada/tool && cd tool && cat a.txt')).out).toBe(
+      'one\n'
+    );
+    await $(
+      'echo two >> a.txt; git commit -qam second; git push -q https://ada:ghp_good@github.com/ada/tool.git main'
+    );
+    expect((await other.$('git pull')).out).toContain('Fast-forward');
+    expect((await other.$('git log --oneline | wc -l; git status -s')).out.trim()).toBe('2');
+  });
+
+  it('says so when a repository does not exist', async () => {
+    remote();
+    const { err, status } = await $('git clone git@github.com:ada/tool.git');
+    expect(status).toBe(128);
+    expect(err).toContain('Permission denied (publickey)');
+  });
+});

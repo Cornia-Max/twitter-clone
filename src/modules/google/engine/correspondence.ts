@@ -302,7 +302,7 @@ function planReply(input: {
   institution: boolean;
   actions?: DeskAction[];
 }): void {
-  const { item, address, actorId, messages, institution } = input;
+  const { item, address, actorId, messages, institution, actions = [] } = input;
   const text = messages
     .join('\n\n')
     .replace(/^subject:.*\n+/i, '')
@@ -315,6 +315,10 @@ function planReply(input: {
   // Writing again before they answered does not push the answer further away.
   const pending = pendingTasks('gmail.reply').find(({ key }) => key === replyKey(item.threadId, address));
   if (pending) at = Math.min(at, Math.max(pending.at, now + 2 * MINUTE));
+  // Nor does it cancel what they had decided to do. Only a new decision about the same thing replaces the old one.
+  const decided = (pending?.payload.actions ?? []).filter(
+    (old) => !actions.some(({ deskId, abilityId }) => deskId === old.deskId && abilityId === old.abilityId)
+  );
   schedule(
     'gmail.reply',
     {
@@ -323,7 +327,7 @@ function planReply(input: {
       from: { name: input.name, email: address },
       text,
       actorId,
-      actions: input.actions ?? []
+      actions: [...decided, ...actions]
     },
     { at, key: replyKey(item.threadId, address) }
   );

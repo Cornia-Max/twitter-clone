@@ -1,0 +1,60 @@
+/* The console's palette. Overlays live outside the console's own root, so every panel carries the class itself. */
+.vars {
+  --font-mono: Menlo, 'DejaVu Sans Mono', 'JetBrains Mono Variable', monospace;
+  --accent: #2458f6;
+  --accent-ink: #2458f6;
+  --page: #ffffff;
+  --card: #fafafa;
+  --inner: #ffffff;
+  --raised: #ececee;
+  --line: #cfcfd4;
+  --hair: #e2e2e6;
+  --dot: #ececef;
+  --ink: #09090b;
+  --soft: #3f3f46;
+  --muted: #5f5f68;
+  --faint: #7c7c86;
+  --good: #15803d;
+  --warn: #b45309;
+  --bad: #b3261e;
+  --bad-line: #b3261e;
+  color: var(--ink);
+  color-scheme: light;
+}
+.dark {
+  --accent-ink: #4d79ff;
+  --page: #000000;
+  --card: #0d0d0d;
+  --inner: #000000;
+  --raised: #27272a;
+  --line: #333333;
+  --hair: #262626;
+  --dot: #191919;
+  --ink: #fafafa;
+  --soft: #d4d4d8;
+  --muted: #a1a1a9;
+  --faint: #7d7d86;
+  --good: #5fc794;
+  --warn: #f0a05a;
+  --bad: #f0625a;
+  --bad-line: #7c211b;
+  color-scheme: dark;
+}
+.blue {
+  background-image: linear-gradient(183deg, #4a9df6 0%, #2355ee 5%, #0c26c6 13%, #2458f6 96%, #163bab 100%);
+}
+.balance {
+  background-image:
+    radial-gradient(circle at 96% 0, #4ca7f6 0, transparent 45%),
+    linear-gradient(183deg, #2f6df0 0%, #0c26c6 30%, #2458f6 100%);
+}
+.grid {
+  background-image:
+    linear-gradient(to right, var(--dot) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--dot) 1px, transparent 1px);
+  background-size: 28.75px 28.75px;
+}
+.dots {
+  background-image: radial-gradient(circle at 7px 7px, var(--dot) 1px, transparent 1.3px);
+  background-size: 14px 14px;
+}
