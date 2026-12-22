@@ -22,6 +22,7 @@ const disk = createStore('mirrorworld', 'slices');
 
 describe('the world', () => {
   it('goes on when the clock of the computer is put back', async () => {
+    const { clock: itsClock } = await import('./clock');
     const { bootWorld, stopWorld, world } = await import('./world');
     const run = vi.fn();
     const slow = vi.fn();
@@ -39,11 +40,16 @@ describe('the world', () => {
     const usual = run.mock.calls.length;
     expect(usual).toBeGreaterThanOrEqual(6);
 
+    const before = itsClock.now();
     vi.setSystemTime(clock.now() - 6 * HOUR);
+    expect(itsClock.now()).toBeGreaterThanOrEqual(before);
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(run.mock.calls.length - usual).toBeGreaterThanOrEqual(5);
     expect(slow).toHaveBeenCalledTimes(1);
-    expect(world.get().lastTickAt).toBeLessThanOrEqual(clock.now());
+    expect(world.get().lastTickAt).toBeLessThanOrEqual(itsClock.now());
+    // One minute later, not six hours earlier.
+    expect(itsClock.now() - before).toBeGreaterThanOrEqual(MINUTE);
+    expect(itsClock.now() - before).toBeLessThan(2 * MINUTE);
     await stopWorld();
   });
 

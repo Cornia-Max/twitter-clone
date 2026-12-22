@@ -123,6 +123,12 @@ and split hot from cold state. Slice names are global: prefix with your module i
   and `waitedFor(task)` says for how long they have been trying: give up some day (`task.at` moves with every try).
 - Continuous things (training, billing, traffic, likes) are a pure function of time. Store parameters and a "settled
   until" timestamp; compute on read; settle in `ticks` and `catchUp`.
+- The player can skip ahead and let time run up to 600 times as fast (Settings, "Speed & time"; `kernel/time.ts`,
+  `kernel/skip.ts`). The world then lives through that time step by step on a frozen clock, so a handler sees the very
+  moment it was due. What needs real time (a call, a meeting) says so with `holdTime(id, ask)`; while `skipping()`
+  nobody can pick up a phone or hear a sound. Real dates (`Date.now()`) are for caches, rate limits, animation and
+  Claude's budget only. A date from the real world becomes one of this world with `clock.fromReal(ms)`; answers of
+  `mirror.*` have been through it already.
 - Test long spans with `await __world.fastForward(ms)` in a bench page or `fastForward()` in a unit test.
 
 ### Talking to other modules
@@ -349,6 +355,18 @@ stealing, make its state readable and its defences real (rotate a key, turn on 2
 **Money and scale stay honest.** Bargaining positions, budgets and prices come from public facts, not from what the player
 can afford.
 
+### Hands
+
+Whoever says "I'll do it" on a chat really does it, at a computer of their own (`src/world/hands`, contract in `src/contracts/hands.ts`). Nobody has to: it is one power among others (`at_computer`), and they can say no, later, or not for free.
+
+- **Beginning.** `converse({ place: { app, ref } })` offers the power by itself; a channel in which many read along has its own list (`computer` in Discord's `talk.ts`). `startJob()` begins the job. A person has one job at a time.
+- **The work** (`loop.ts`, task `hands.step`). One question to Claude is one decision: a thought, words for the chat, the next one to three actions, and whether it goes on, waits, is done or is dropped. The actions really run, and what came out goes into the next question. Every step is saved, so a closed page only makes a pause. At 25 steps they are told to come to an end; without budget the job rests.
+- **One mind.** While somebody is at work for a chat, `converse()` does not answer there: `nudge()` lets them look up, and the loop answers.
+- **Their computer** (`desk.ts`). A Linux machine with their name, a shell and Python, kept in the volume `desk_<actorId>`, where a path in the volume is the path on the machine.
+- **Keys** (`doors.ts`). A service opens a door: it finds its keys in a text and says what they may do. `handOver(actorId, text)` gives somebody what they just read. The keys go into the environment of their machine, never to Claude: `src/brain` runs `mask()` over everything it sends, and `unmask()` puts them back into what that person types. Who somebody is on a service follows from their keys, never from who is signed in on the phone (`service('hub').as(token)`). A key that opens nothing here may be a real one: it is not kept, not used and not sent, and the app says so.
+- **What they may claim.** Services call `witnessed(volume, line)` when something happened from that machine. `job.did` is made of these lines only, and so is what the person remembers and what stands in the journal.
+- **Rooms.** A place where people talk calls `openRoom({ app, say, heard, … })`; `src/modules/discord/engine/hands.ts` is the model. **Tools** come from `offerTools()`, by whoever owns the service.
+
 ### What the player asked for, and who builds it
 
 Every line has to be true in the end, without a script and without the player having to ask for it again. The module in
@@ -404,6 +422,10 @@ bold leads, the others do their part. Read the lines with your name on them befo
 - **Any conversation can become a deal.** Where the other side might do business (a sponsor, client, landlord, partner,
   provider), add `tryService('deals')?.contractAbility({ … })` to the abilities of `converse` or a desk. They can then send
   a contract for what was agreed; the `deals` module drafts it, checks that both sides deliver, and moves the money.
+- **Everybody decides from where they stand.** `src/world/partners.ts` keeps who the player is in talks with. Before
+  somebody answers a proposal for the first time, they work out a private view (`thinkFirst`); it is part of `actorCard`, so
+  they mean the same in a mail, a DM, a text and face to face. `heard` keeps what was said across apps. Code never decides a
+  yes or a no. The list, the search for anybody and the handshake are in `service('deals').partners`.
 - **A company the player runs speaks for itself.** Its X account belongs to the player's accounts: `social.mine()`,
   `companyAccount(companyId)`, `mentionsOf(accountId)`, `repliesTo(postId)`, `createPost(input, accountId, at)`. Posts written
   in the name of a real company are marked as simulated.
@@ -586,6 +608,7 @@ Other modules rely on these routes; keep them stable. `openApp(id, path)` or `op
 | `wallet`                                               | `pay.google.com`                                                              | `/`                                                                                                                                                                                                                      |
 | `stripe`                                               | `dashboard.stripe.com`, `checkout.stripe.com`, `buy.stripe.com`, `stripe.com` | `/`, `/payments`, `/products`, `/payment-links`, `/developers/keys`, `/atlas`                                                                                                                                            |
 | `docusign`                                             | `docusign.com`, `account.docusign.com`                                        | `/`, `/sign/<agreementId>`                                                                                                                                                                                               |
+| `partners`                                             | none (the same page is a section of every company console)                    | `/`, `/new`, `/new/<actorId>`, `/with/<actorId>`                                                                                                                                                                         |
 | `outside`                                              | none                                                                          | `/`, `/visit/<visitId>`, `/go?lat=&lon=&name=&kind=`                                                                                                                                                                     |
 | none                                                   | `corp.delaware.gov`, `irs.gov`, `uscourts.gov`                                | `/search?name=`, `/ein`, `/bankruptcy`                                                                                                                                                                                   |
 | `amazon`                                               | `amazon.com`                                                                  | `/s?k=`, `/dp/<id>`, `/orders`                                                                                                                                                                                           |

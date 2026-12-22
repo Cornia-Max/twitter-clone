@@ -1,3 +1,4 @@
+import { clock } from '@/kernel/clock';
 import { mirror } from '@/mirror';
 import type { Ms } from '@/contracts/common';
 
@@ -46,7 +47,7 @@ export const readBoard = (board: string, body: string): RealJob[] =>
     company: j.company_name ?? board,
     domain: BOARDS[board] ?? '',
     location: j.location?.name ?? '',
-    at: Date.parse(j.first_published ?? j.updated_at ?? '') || 0,
+    at: clock.fromReal(Date.parse(j.first_published ?? j.updated_at ?? '') || 0),
     url: j.absolute_url
   })) ?? [];
 

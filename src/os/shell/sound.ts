@@ -1,5 +1,6 @@
 import { bus } from '@/kernel/bus';
 import { clock, MINUTE } from '@/kernel/clock';
+import { skipping } from '@/kernel/time';
 import { os } from '../api';
 
 let context: AudioContext | undefined;
@@ -56,7 +57,11 @@ export function playSound(name: keyof typeof SOUNDS): void {
 
 /** True while a notification may interrupt: not muted, not Do Not Disturb, and not old news after an absence. */
 export const mayInterrupt = (n: { appId: string; at: number; silent?: boolean }): boolean =>
-  !n.silent && !os.get().quick.dnd && !os.get().muted.includes(n.appId) && clock.now() - n.at < MINUTE;
+  !skipping() &&
+  !n.silent &&
+  !os.get().quick.dnd &&
+  !os.get().muted.includes(n.appId) &&
+  clock.now() - n.at < MINUTE;
 
 export function startSounds(): () => void {
   let last = 0;

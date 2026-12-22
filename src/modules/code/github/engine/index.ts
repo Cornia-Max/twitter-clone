@@ -1,5 +1,5 @@
 import { bus } from '@/kernel/bus';
-import { MINUTE } from '@/kernel/clock';
+import { clock, MINUTE } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
 import { SERVICE } from './account';
 import { startActions } from './actions/runner';
@@ -23,7 +23,7 @@ export function startGitHub(): Unsubscribe[] {
     bus.on('account.restricted', (account) => {
       if (account.service !== SERVICE || account.restriction?.kind === 'limited') return;
       for (const { key } of myRepos().filter(({ accountId }) => accountId === account.id))
-        patchRepo(key, (r) => void (r.growth = stop(r.growth, account.restriction?.since ?? Date.now())));
+        patchRepo(key, (r) => void (r.growth = stop(r.growth, account.restriction?.since ?? clock.now())));
     })
   ];
 }

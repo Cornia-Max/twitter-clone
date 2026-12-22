@@ -136,8 +136,12 @@ export async function fillFeed(onProgress: () => void, count = 26): Promise<void
 }
 
 let rotatedAt: Ms = 0;
-/** Keeps real posts coming: a couple of accounts every minute on screen, rarely when nobody looks. */
-export async function rotate(now: Ms): Promise<boolean> {
+/**
+ * Keeps real posts coming: a couple of accounts every minute on screen, rarely when nobody looks. By the real clock: the
+ * real X does not post faster because this world runs faster.
+ */
+export async function rotate(): Promise<boolean> {
+  const now = Date.now();
   if (mirrorResting() || now - rotatedAt < (xInFront() ? 50_000 : 12 * MINUTE)) return false;
   rotatedAt = now;
   const handles = nextToRefresh(xInFront() ? 3 : 1);

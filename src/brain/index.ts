@@ -1,20 +1,21 @@
-import { DAY, MINUTE, SECOND } from "@/kernel/clock";
-import { bus } from "@/kernel/bus";
-import { createSlice } from "@/kernel/slice";
-import { secrets, settings } from "@/world/settings";
-import { costUsd, DEFAULT_MODEL, priceOf } from "./models";
-import { WORLD_RULES } from "./rules";
-import { clean, recase, turnsOf } from "./wire";
-import type { Anthropic } from "@anthropic-ai/sdk";
-import type { z } from "zod";
-import type { BrainModel } from "@/world/settings";
-import type { Ms } from "@/contracts/common";
-import type { TokenUsage } from "./models";
+import { DAY, MINUTE, SECOND } from '@/kernel/clock';
+import { bus } from '@/kernel/bus';
+import { createSlice } from '@/kernel/slice';
+import { secrets, settings } from '@/world/settings';
+import { backgroundAsked, backgroundMay } from './background';
+import { costUsd, DEFAULT_MODEL, priceOf } from './models';
+import { WORLD_RULES } from './rules';
+import { clean, recase, turnsOf } from './wire';
+import type { Anthropic } from '@anthropic-ai/sdk';
+import type { z } from 'zod';
+import type { BrainModel } from '@/world/settings';
+import type { Ms } from '@/contracts/common';
+import type { TokenUsage } from './models';
 
-declare module "@/kernel/bus" {
+declare module '@/kernel/bus' {
   interface WorldEvents {
-    "brain.offline": { reason: BrainProblem; message: string };
-    "brain.online": { model: string };
+    'brain.offline': { reason: BrainProblem; message: string };
+    'brain.online': { model: string };
   }
 }
 
@@ -23,26 +24,26 @@ declare module "@/kernel/bus" {
  * - `react`    a consequence of something the player did (replies, emails, applications)
  * - `ambient`  the world living its own life; first to be dropped when budget runs low
  */
-export type Lane = "live" | "react" | "ambient";
+export type Lane = 'live' | 'react' | 'ambient';
 
 export type BrainProblem =
-  | "no_key"
-  | "bad_key"
-  | "budget"
-  | "rate_limited"
-  | "network"
-  | "refused"
-  | "bad_output"
-  | "aborted"
-  | "no_credit";
+  | 'no_key'
+  | 'bad_key'
+  | 'budget'
+  | 'rate_limited'
+  | 'network'
+  | 'refused'
+  | 'bad_output'
+  | 'aborted'
+  | 'no_credit';
 
 export class BrainError extends Error {
   constructor(
     readonly problem: BrainProblem,
-    message: string,
+    message: string
   ) {
     super(message);
-    this.name = "BrainError";
+    this.name = 'BrainError';
   }
 }
 
@@ -55,14 +56,14 @@ export interface BrainRequest {
   /** Everything specific to this call. */
   prompt: string;
   /** Default 'low'. Use 'medium' for judgement-heavy work (hiring decisions, code review, long articles). */
-  effort?: "low" | "medium" | "high";
+  effort?: 'low' | 'medium' | 'high';
   /** Room for the answer alone. What Claude thinks before it gets room of its own. */
   maxTokens?: number;
   signal?: AbortSignal;
   /** What Claude looks at before it reads the prompt. `label` names each one ('Picture 1') so the prompt can refer to it. */
   pictures?: Sight[];
   /** Earlier turns of a chat, oldest first; `prompt` is then the newest user turn. */
-  history?: { role: "user" | "assistant"; content: string }[];
+  history?: { role: 'user' | 'assistant'; content: string }[];
   /** Replaces WORLD_RULES + system entirely (used when Claude plays a chatbot product, which has its own persona). */
   bareSystem?: string;
   /** Words of somebody who is being listened to right now: no thinking before the first one, where the model allows that. */
@@ -72,7 +73,7 @@ export interface BrainRequest {
 /** A picture the way Claude takes it: base64 without the data: prefix. `src/world/pictures.ts` makes them. */
 export interface Sight {
   label: string;
-  mediaType: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+  mediaType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif';
   data: string;
 }
 
@@ -84,45 +85,30 @@ interface DayUsage {
   byTask: Record<string, { usd: number; calls: number }>;
 }
 
-const emptyDay = (): DayUsage => ({
-  usd: 0,
-  calls: 0,
-  tokensIn: 0,
-  tokensOut: 0,
-  byTask: {},
-});
-const dayKey = (at: Ms): string => new Date(at).toLocaleDateString("en-CA");
+const emptyDay = (): DayUsage => ({ usd: 0, calls: 0, tokensIn: 0, tokensOut: 0, byTask: {} });
+const dayKey = (at: Ms): string => new Date(at).toLocaleDateString('en-CA');
 
 /** The meter of a real bill. It belongs to the player's Anthropic account, not to a world, so it stays out of backups. */
-export const usage = createSlice(
-  "usage",
-  () => ({ days: {} as Record<string, DayUsage>, totalUsd: 0 }),
-  {
-    secret: true,
-  },
-);
+export const usage = createSlice('usage', () => ({ days: {} as Record<string, DayUsage>, totalUsd: 0 }), {
+  secret: true
+});
 export const brainState = createSlice(
-  "brainState",
-  () => ({
-    active: 0,
-    queued: 0,
-    problem: null as { kind: BrainProblem; message: string; at: Ms } | null,
-  }),
-  { persist: false },
+  'brainState',
+  () => ({ active: 0, queued: 0, problem: null as { kind: BrainProblem; message: string; at: Ms } | null }),
+  { persist: false }
 );
 
-export const spentToday = (): number =>
-  usage.get().days[dayKey(Date.now())]?.usd ?? 0;
+export const spentToday = (): number => usage.get().days[dayKey(Date.now())]?.usd ?? 0;
 
 const baseURL = process.env.NEXT_PUBLIC_CLAUDE_BASE_URL || undefined;
 
-type Sdk = typeof import("./sdk");
+type Sdk = typeof import('./sdk');
 let sdk: Sdk | undefined;
 async function loadSdk(): Promise<Sdk> {
   try {
-    return (sdk ??= await import("./sdk"));
+    return (sdk ??= await import('./sdk'));
   } catch {
-    throw new BrainError("network", "Could not reach Anthropic.");
+    throw new BrainError('network', 'Could not reach Anthropic.');
   }
 }
 
@@ -138,8 +124,8 @@ async function api(key: string): Promise<Anthropic> {
         baseURL,
         dangerouslyAllowBrowser: true,
         // What takes longer is up to the queue: it knows who is more urgent.
-        maxRetries: 1,
-      }),
+        maxRetries: 1
+      })
     };
   return client.api;
 }
@@ -147,47 +133,33 @@ async function api(key: string): Promise<Anthropic> {
 function toProblem(error: unknown): BrainError {
   if (error instanceof BrainError) return error;
   const kinds = sdk?.Anthropic;
-  if (!kinds)
-    return new BrainError(
-      "bad_output",
-      error instanceof Error ? error.message : String(error),
-    );
-  if (error instanceof kinds.APIUserAbortError)
-    return new BrainError("aborted", "Canceled");
-  if (
-    error instanceof kinds.AuthenticationError ||
-    error instanceof kinds.PermissionDeniedError
-  )
-    return new BrainError("bad_key", "Anthropic rejected this API key.");
+  if (!kinds) return new BrainError('bad_output', error instanceof Error ? error.message : String(error));
+  if (error instanceof kinds.APIUserAbortError) return new BrainError('aborted', 'Canceled');
+  if (error instanceof kinds.AuthenticationError || error instanceof kinds.PermissionDeniedError)
+    return new BrainError('bad_key', 'Anthropic rejected this API key.');
   if (error instanceof kinds.RateLimitError)
     return new BrainError(
-      "rate_limited",
-      "Anthropic is rate limiting this key. The world will pick up again shortly.",
+      'rate_limited',
+      'Anthropic is rate limiting this key. The world will pick up again shortly.'
     );
   if (error instanceof kinds.APIConnectionError)
-    return new BrainError("network", "Could not reach Anthropic.");
+    return new BrainError('network', 'Could not reach Anthropic.');
   if (error instanceof kinds.APIError) {
     if (error.status === 402 || /credit balance/i.test(error.message))
-      return new BrainError(
-        "no_credit",
-        "Your Anthropic account is out of credit.",
-      );
+      return new BrainError('no_credit', 'Your Anthropic account is out of credit.');
     // The request itself is unacceptable: sending it again changes nothing. Limits of the account come as 400 too, but end.
     const hopeless =
       (error.status === 400 || error.status === 413) &&
       !/usage limit|organization|workspace/i.test(error.message);
-    return new BrainError(hopeless ? "refused" : "network", error.message);
+    return new BrainError(hopeless ? 'refused' : 'network', error.message);
   }
-  return new BrainError(
-    "bad_output",
-    error instanceof Error ? error.message : String(error),
-  );
+  return new BrainError('bad_output', error instanceof Error ? error.message : String(error));
 }
 
 /** Validates a key, records which models it can use and picks the cheapest one. */
 export async function connectClaude(key: string): Promise<BrainModel> {
   const trimmed = key.trim();
-  if (!trimmed) throw new BrainError("no_key", "Enter an API key.");
+  if (!trimmed) throw new BrainError('no_key', 'Enter an API key.');
   const models: BrainModel[] = [];
   try {
     for await (const model of (await api(trimmed)).models.list({ limit: 100 }))
@@ -196,30 +168,26 @@ export async function connectClaude(key: string): Promise<BrainModel> {
         name: model.display_name,
         price: priceOf(model.id),
         supportsEffort:
-          model.capabilities?.effort?.supported ??
-          /haiku-5|sonnet-5|opus-5|fable|mythos/.test(model.id),
+          model.capabilities?.effort?.supported ?? /haiku-5|sonnet-5|opus-5|fable|mythos/.test(model.id)
       });
   } catch (error) {
     throw toProblem(error);
   }
-  models.sort(
-    (a, b) => a.price.input + a.price.output - (b.price.input + b.price.output),
-  );
+  models.sort((a, b) => a.price.input + a.price.output - (b.price.input + b.price.output));
   const cheapest = models[0] ?? {
     id: DEFAULT_MODEL,
-    name: "Claude Haiku 5.5",
+    name: 'Claude Haiku 5.5',
     price: priceOf(DEFAULT_MODEL),
-    supportsEffort: true,
+    supportsEffort: true
   };
 
   secrets.set((s) => void (s.anthropicKey = trimmed));
   settings.set((s) => {
     s.availableModels = models;
-    if (s.autoCheapest || !s.model || !models.some((m) => m.id === s.model?.id))
-      s.model = cheapest;
+    if (s.autoCheapest || !s.model || !models.some((m) => m.id === s.model?.id)) s.model = cheapest;
   });
   brainState.set((s) => void (s.problem = null));
-  bus.emit("brain.online", { model: cheapest.id });
+  bus.emit('brain.online', { model: cheapest.id });
   return settings.get().model ?? cheapest;
 }
 
@@ -229,12 +197,12 @@ const WEIGHT: Record<Lane, number> = { live: 0, react: 1, ambient: 2 };
 const MAX_PARALLEL = 5;
 const AMBIENT_LIMIT = 2;
 /** What a question can run into that has nothing to do with the question: asked a little later it works. */
-type Passing = "busy" | "too_fast";
+type Passing = 'busy' | 'too_fast';
 /** How often it is then asked again. The background gives up its turn instead. */
 const PATIENCE: Record<Lane, Record<Passing, number>> = {
   live: { busy: 1, too_fast: 3 },
   react: { busy: 3, too_fast: 6 },
-  ambient: { busy: 0, too_fast: 0 },
+  ambient: { busy: 0, too_fast: 0 }
 };
 /** How much of the daily budget each lane may use up. */
 const SHARE: Record<Lane, number> = { live: 1, react: 0.92, ambient: 0.7 };
@@ -256,21 +224,19 @@ let inARow = 0;
 /** After a refusal the background stays silent for a while, so that what the player waits for gets through. */
 let ambientFrom = 0;
 
-const limitOf = (lane: Lane): number =>
-  settings.get().dailyBudgetUsd * SHARE[lane];
+const limitOf = (lane: Lane): number => settings.get().dailyBudgetUsd * SHARE[lane];
 const promised = (except?: Running): number =>
   [...running].reduce((sum, call) => sum + (call === except ? 0 : call.usd), 0);
 
 function hasSlot(lane: Lane): boolean {
   if (running.size >= parallel) return false;
-  if (lane === "live") return true;
-  if (lane === "ambient" && Date.now() < ambientFrom) return false;
-  const crowd = [...running].filter((call) => call.lane !== "live");
+  if (lane === 'live') return true;
+  if (lane === 'ambient' && Date.now() < ambientFrom) return false;
+  const crowd = [...running].filter((call) => call.lane !== 'live');
   return (
     // One place is always free, so the player never waits behind the crowd.
     crowd.length < Math.max(1, parallel - 1) &&
-    (lane !== "ambient" ||
-      crowd.filter((call) => call.lane === "ambient").length < AMBIENT_LIMIT)
+    (lane !== 'ambient' || crowd.filter((call) => call.lane === 'ambient').length < AMBIENT_LIMIT)
   );
 }
 
@@ -279,8 +245,7 @@ const mustWait = (lane: Lane): boolean =>
   spentToday() < limitOf(lane) && spentToday() + promised() >= limitOf(lane);
 
 function pump(): void {
-  if (Date.now() < pausedUntil)
-    return void setTimeout(pump, pausedUntil - Date.now() + 50);
+  if (Date.now() < pausedUntil) return void setTimeout(pump, pausedUntil - Date.now() + 50);
   queue.sort((a, b) => WEIGHT[a.lane] - WEIGHT[b.lane]);
   for (let i = 0; i < queue.length && running.size < parallel;) {
     const next = queue[i];
@@ -299,24 +264,19 @@ function pump(): void {
 }
 
 /** Can a call of this kind be made right now? Check before starting optional work. */
-export function brainAvailable(lane: Lane = "react"): boolean {
+export function brainAvailable(lane: Lane = 'react'): boolean {
   if (!secrets.get().anthropicKey) return false;
+  if (lane === 'ambient' && !backgroundMay()) return false;
   return spentToday() < limitOf(lane);
 }
 
 const outOfBudget = (): BrainError =>
-  new BrainError(
-    "budget",
-    "Today's Claude budget is used up. Raise it in Settings or wait until tomorrow.",
-  );
+  new BrainError('budget', "Today's Claude budget is used up. Raise it in Settings or wait until tomorrow.");
 
 function assertAvailable(lane: Lane): string {
   const { anthropicKey } = secrets.get();
   if (!anthropicKey)
-    throw new BrainError(
-      "no_key",
-      "Add your Claude API key in Settings to bring people to life.",
-    );
+    throw new BrainError('no_key', 'Add your Claude API key in Settings to bring people to life.');
   if (!brainAvailable(lane)) throw outOfBudget();
   return anthropicKey;
 }
@@ -329,16 +289,13 @@ function record(task: string, model: BrainModel, used: TokenUsage): void {
     day.usd += usd;
     day.calls++;
     day.tokensIn +=
-      used.input_tokens +
-      (used.cache_creation_input_tokens ?? 0) +
-      (used.cache_read_input_tokens ?? 0);
+      used.input_tokens + (used.cache_creation_input_tokens ?? 0) + (used.cache_read_input_tokens ?? 0);
     day.tokensOut += used.output_tokens;
     const entry = (day.byTask[task] ??= { usd: 0, calls: 0 });
     entry.usd += usd;
     entry.calls++;
     s.totalUsd += usd;
-    for (const old of Object.keys(s.days))
-      if (Date.parse(old) < Date.now() - 60 * DAY) delete s.days[old];
+    for (const old of Object.keys(s.days)) if (Date.parse(old) < Date.now() - 60 * DAY) delete s.days[old];
   });
 }
 
@@ -346,40 +303,29 @@ function record(task: string, model: BrainModel, used: TokenUsage): void {
 function report(error: unknown): BrainError {
   const problem = toProblem(error);
   const { problem: kind, message } = problem;
-  if (kind === "budget") {
+  if (kind === 'budget') {
     // The background stopping early is how it should be. What is left of the budget shows by itself, see brainAvailable().
-    if (!brainAvailable("live"))
-      bus.emit("brain.offline", { reason: kind, message });
+    if (!brainAvailable('live')) bus.emit('brain.offline', { reason: kind, message });
     return problem;
   }
-  const declined = kind === "refused" && error instanceof BrainError;
-  if (
-    declined ||
-    kind === "bad_output" ||
-    kind === "aborted" ||
-    kind === "no_key"
-  )
-    return problem;
+  const declined = kind === 'refused' && error instanceof BrainError;
+  if (declined || kind === 'bad_output' || kind === 'aborted' || kind === 'no_key') return problem;
   brainState.set((s) => void (s.problem = { kind, message, at: Date.now() }));
-  bus.emit("brain.offline", { reason: kind, message });
+  bus.emit('brain.offline', { reason: kind, message });
   return problem;
 }
 
 /** Waits until it is this call's turn. */
-const turn = (
-  lane: Lane,
-  usd: number,
-  signal?: AbortSignal,
-): Promise<Running> =>
+const turn = (lane: Lane, usd: number, signal?: AbortSignal): Promise<Running> =>
   new Promise((start, abort) => {
-    if (signal?.aborted) return abort(new BrainError("aborted", "Canceled"));
+    if (signal?.aborted) return abort(new BrainError('aborted', 'Canceled'));
     const waiting: Waiting = { lane, usd, run: () => start(waiting) };
     queue.push(waiting);
-    signal?.addEventListener("abort", () => {
+    signal?.addEventListener('abort', () => {
       const index = queue.indexOf(waiting);
       if (index < 0) return;
       queue.splice(index, 1);
-      abort(new BrainError("aborted", "Canceled"));
+      abort(new BrainError('aborted', 'Canceled'));
     });
     pump();
   });
@@ -387,22 +333,19 @@ const turn = (
 const currentModel = (): BrainModel =>
   settings.get().model ?? {
     id: DEFAULT_MODEL,
-    name: "Claude Haiku 5.5",
+    name: 'Claude Haiku 5.5',
     price: priceOf(DEFAULT_MODEL),
-    supportsEffort: true,
+    supportsEffort: true
   };
 
-type Params = Omit<Anthropic.MessageCreateParamsNonStreaming, "messages"> & {
+type Params = Omit<Anthropic.MessageCreateParamsNonStreaming, 'messages'> & {
   messages: Anthropic.MessageParam[];
 };
-type Send = (
-  params: Params,
-  onDelta?: (delta: string) => void,
-) => Promise<Anthropic.Message>;
+type Send = (params: Params, onDelta?: (delta: string) => void) => Promise<Anthropic.Message>;
 
 async function enqueue<T>(
   request: BrainRequest,
-  work: (send: Send, params: Params) => Promise<T>,
+  work: (send: Send, params: Params) => Promise<T>
 ): Promise<T> {
   let call: Running | undefined;
   const leave = (): void => {
@@ -415,16 +358,12 @@ async function enqueue<T>(
     assertAvailable(request.lane);
     const model = currentModel();
     const wanted = base(request, model);
-    const mine = (call = await turn(
-      request.lane,
-      mostUsd(wanted, model),
-      request.signal,
-    ));
+    const mine = (call = await turn(request.lane, mostUsd(wanted, model), request.signal));
     const key = assertAvailable(request.lane);
+    if (request.lane === 'ambient') backgroundAsked();
     let first = true;
     const send: Send = (params, onDelta) => {
-      if (!first && spentToday() + promised(mine) >= limitOf(request.lane))
-        throw outOfBudget();
+      if (!first && spentToday() + promised(mine) >= limitOf(request.lane)) throw outOfBudget();
       first = false;
       mine.usd = mostUsd(params, model);
       return ask(key, model, params, { ...request, onDelta });
@@ -432,7 +371,7 @@ async function enqueue<T>(
     const result = await work(send, wanted);
     if (brainState.get().problem) {
       brainState.set((s) => void (s.problem = null));
-      bus.emit("brain.online", { model: model.id });
+      bus.emit('brain.online', { model: model.id });
     }
     speedUp();
     return result;
@@ -457,28 +396,22 @@ async function enqueue<T>(
 function passing(error: unknown): Passing | null {
   const kinds = sdk?.Anthropic;
   if (!kinds || error instanceof kinds.APIUserAbortError) return null;
-  if (error instanceof kinds.RateLimitError) return "too_fast";
-  if (error instanceof kinds.APIConnectionError) return "busy";
-  return error instanceof kinds.APIError && (error.status ?? 0) >= 500
-    ? "busy"
-    : null;
+  if (error instanceof kinds.RateLimitError) return 'too_fast';
+  if (error instanceof kinds.APIConnectionError) return 'busy';
+  return error instanceof kinds.APIError && (error.status ?? 0) >= 500 ? 'busy' : null;
 }
 
 /** Seconds Anthropic asks to wait, if it says so. */
 function retryAfter(error: unknown): number | undefined {
   const { headers } = error as { headers?: Headers };
-  const seconds = Number(headers?.get?.("retry-after"));
+  const seconds = Number(headers?.get?.('retry-after'));
   return seconds > 0 ? seconds : undefined;
 }
 
-function slowDown(
-  trouble: Passing,
-  tries: number,
-  seconds = Math.min(60, 4 * 2 ** tries),
-): void {
+function slowDown(trouble: Passing, tries: number, seconds = Math.min(60, 4 * 2 ** tries)): void {
   const now = Date.now();
   pausedUntil = Math.max(pausedUntil, now + Math.min(seconds, 90) * SECOND);
-  if (trouble === "busy") return;
+  if (trouble === 'busy') return;
   inARow = 0;
   parallel = Math.max(2, parallel - 1);
   ambientFrom = Math.max(ambientFrom, pausedUntil + MINUTE);
@@ -497,60 +430,34 @@ function speedUp(): void {
 const THINKING_ROOM = { low: 1500, medium: 4000, high: 10_000 } as const;
 
 function base(request: BrainRequest, model: BrainModel): Params {
-  const effort = request.effort ?? "low";
+  const effort = request.effort ?? 'low';
   const atOnce = !!request.atOnce && /haiku-5/.test(model.id);
   const system: Anthropic.TextBlockParam[] = request.bareSystem
-    ? [
-        {
-          type: "text",
-          text: request.bareSystem,
-          cache_control: { type: "ephemeral" },
-        },
-      ]
+    ? [{ type: 'text', text: request.bareSystem, cache_control: { type: 'ephemeral' } }]
     : [
-        {
-          type: "text",
-          text: WORLD_RULES,
-          cache_control: { type: "ephemeral" },
-        },
-        {
-          type: "text",
-          text: request.system,
-          cache_control: { type: "ephemeral" },
-        },
+        { type: 'text', text: WORLD_RULES, cache_control: { type: 'ephemeral' } },
+        { type: 'text', text: request.system, cache_control: { type: 'ephemeral' } }
       ];
   return {
     model: model.id,
-    max_tokens:
-      (request.maxTokens ?? 6000) + (atOnce ? 0 : THINKING_ROOM[effort]),
-    ...(atOnce && { thinking: { type: "disabled" as const } }),
+    max_tokens: (request.maxTokens ?? 6000) + (atOnce ? 0 : THINKING_ROOM[effort]),
+    ...(atOnce && { thinking: { type: 'disabled' as const } }),
     system,
-    messages: [
-      ...turnsOf(request.history),
-      { role: "user", content: newest(request) },
-    ],
-    ...(model.supportsEffort && { output_config: { effort } }),
+    messages: [...turnsOf(request.history), { role: 'user', content: newest(request) }],
+    ...(model.supportsEffort && { output_config: { effort } })
   };
 }
 
-const newest = ({
-  prompt,
-  pictures,
-}: BrainRequest): Anthropic.MessageParam["content"] =>
+const newest = ({ prompt, pictures }: BrainRequest): Anthropic.MessageParam['content'] =>
   pictures?.length
     ? [
-        ...pictures.flatMap(
-          ({ label, mediaType, data }): Anthropic.ContentBlockParam[] => [
-            { type: "text", text: `${label}:` },
-            {
-              type: "image",
-              source: { type: "base64", media_type: mediaType, data },
-            },
-          ],
-        ),
-        ...(prompt.trim() ? [{ type: "text" as const, text: prompt }] : []),
+        ...pictures.flatMap(({ label, mediaType, data }): Anthropic.ContentBlockParam[] => [
+          { type: 'text', text: `${label}:` },
+          { type: 'image', source: { type: 'base64', media_type: mediaType, data } }
+        ]),
+        ...(prompt.trim() ? [{ type: 'text' as const, text: prompt }] : [])
       ]
-    : prompt.trim() || "(says nothing)";
+    : prompt.trim() || '(says nothing)';
 
 /** Tokens of the largest picture we send (1024 pixels a side). */
 const PICTURE_TOKENS = 1500;
@@ -558,21 +465,17 @@ const PICTURE_TOKENS = 1500;
 function tokensIn({ system, messages }: Params): number {
   let pictures = 0;
   const text = JSON.stringify([system, messages], (key, value: unknown) =>
-    key === "data" ? void pictures++ : value,
+    key === 'data' ? void pictures++ : value
   );
   return Math.ceil(text.length / 4) + pictures * PICTURE_TOKENS;
 }
 const mostUsd = (params: Params, model: BrainModel): number =>
-  costUsd(model.price, {
-    input_tokens: tokensIn(params),
-    output_tokens: params.max_tokens,
-  });
+  costUsd(model.price, { input_tokens: tokensIn(params), output_tokens: params.max_tokens });
 
 /** Retries included. Streaming answers begin at once, however long they get. */
 const CONNECT_LIMIT = 90 * SECOND;
 /** Slower than any model writes: whoever needs longer than this is stuck. */
-const writingLimit = (maxTokens: number): Ms =>
-  MINUTE + Math.ceil(maxTokens / 30) * SECOND;
+const writingLimit = (maxTokens: number): Ms => MINUTE + Math.ceil(maxTokens / 30) * SECOND;
 /** About what a model writes per second, for the bill of an answer nobody waited for. */
 const TOKENS_PER_SECOND = 100;
 
@@ -584,20 +487,14 @@ async function ask(
   key: string,
   model: BrainModel,
   params: Params,
-  {
-    task,
-    signal,
-    onDelta,
-  }: Pick<BrainRequest, "task" | "signal"> & {
-    onDelta?: (delta: string) => void;
-  },
+  { task, signal, onDelta }: Pick<BrainRequest, 'task' | 'signal'> & { onDelta?: (delta: string) => void }
 ): Promise<Anthropic.Message> {
-  if (signal?.aborted) throw new BrainError("aborted", "Canceled");
+  if (signal?.aborted) throw new BrainError('aborted', 'Canceled');
   const patience = writingLimit(params.max_tokens);
   const { Anthropic: kinds } = await loadSdk();
   const stream = (await api(key)).messages.stream(clean(params), {
     signal,
-    timeout: CONNECT_LIMIT + patience,
+    timeout: CONNECT_LIMIT + patience
   });
   let startedAt: Ms | undefined;
   let gaveUp = false;
@@ -606,12 +503,12 @@ async function ask(
     stream.abort();
   };
   let timer = setTimeout(giveUp, CONNECT_LIMIT);
-  stream.on("connect", () => {
+  stream.on('connect', () => {
     startedAt = Date.now();
     clearTimeout(timer);
     timer = setTimeout(giveUp, patience);
   });
-  if (onDelta) stream.on("text", onDelta);
+  if (onDelta) stream.on('text', onDelta);
   try {
     const message = await stream.finalMessage();
     record(task, model, message.usage);
@@ -620,28 +517,21 @@ async function ask(
     const canceled = error instanceof kinds.APIUserAbortError;
     if (startedAt !== undefined || canceled) {
       const counted = stream.currentMessage?.usage;
-      const written = startedAt
-        ? ((Date.now() - startedAt) / SECOND) * TOKENS_PER_SECOND
-        : 0;
+      const written = startedAt ? ((Date.now() - startedAt) / SECOND) * TOKENS_PER_SECOND : 0;
       record(task, model, {
         ...(counted ?? { input_tokens: tokensIn(params) }),
-        output_tokens: Math.min(
-          params.max_tokens,
-          Math.max(counted?.output_tokens ?? 0, Math.ceil(written)),
-        ),
+        output_tokens: Math.min(params.max_tokens, Math.max(counted?.output_tokens ?? 0, Math.ceil(written)))
       });
     }
     // The SDK has a limit of its own for a stream that has gone silent.
     if (gaveUp || error instanceof kinds.APIConnectionTimeoutError)
       throw new BrainError(
-        "network",
-        startedAt
-          ? "Claude took too long to answer."
-          : "Could not reach Anthropic.",
+        'network',
+        startedAt ? 'Claude took too long to answer.' : 'Could not reach Anthropic.'
       );
     // The SDK passes a connection that breaks in the middle on as an error without a kind.
     if (startedAt !== undefined && !(error instanceof kinds.APIError))
-      throw new BrainError("network", "The connection to Anthropic was lost.");
+      throw new BrainError('network', 'The connection to Anthropic was lost.');
     throw error;
   } finally {
     clearTimeout(timer);
@@ -650,13 +540,12 @@ async function ask(
 
 const textOf = (message: Anthropic.Message): string =>
   message.content
-    .filter((block): block is Anthropic.TextBlock => block.type === "text")
+    .filter((block): block is Anthropic.TextBlock => block.type === 'text')
     .map((block) => block.text)
-    .join("");
+    .join('');
 
 function check(message: Anthropic.Message): void {
-  if (message.stop_reason === "refusal")
-    throw new BrainError("refused", "Claude declined this one.");
+  if (message.stop_reason === 'refusal') throw new BrainError('refused', 'Claude declined this one.');
 }
 
 /**
@@ -668,35 +557,34 @@ async function json<S extends z.ZodType>(
     schema: S;
     /** The answer as far as it is written, for `readSoFar` (`./partial`). Whoever listens along gets one attempt only. */
     onText?: (soFar: string) => void;
-  },
+  }
 ): Promise<z.infer<S>> {
   return enqueue(request, async (send, params) => {
     const { zodOutputFormat } = await loadSdk();
     const { type, schema } = zodOutputFormat(request.schema);
     for (let attempt = 0; ; attempt++) {
-      let soFar = "";
+      let soFar = '';
       const message = await send(
         {
           ...params,
           max_tokens: params.max_tokens * (attempt + 1),
-          output_config: { ...params.output_config, format: { type, schema } },
+          output_config: { ...params.output_config, format: { type, schema } }
         },
-        request.onText && ((delta) => request.onText?.((soFar += delta))),
+        request.onText && ((delta) => request.onText?.((soFar += delta)))
       );
       check(message);
       try {
         const answer: unknown = JSON.parse(textOf(message));
         const first = request.schema.safeParse(answer);
         if (first.success) return first.data as z.infer<S>;
-        if (recase(answer, first.error.issues))
-          return request.schema.parse(answer) as z.infer<S>;
+        if (recase(answer, first.error.issues)) return request.schema.parse(answer) as z.infer<S>;
         throw first.error;
       } catch (error) {
         // Cut off or malformed: one retry with twice the room.
         if (attempt || (soFar && request.onText))
           throw new BrainError(
-            "bad_output",
-            `${request.task}: ${error instanceof Error ? error.message : "invalid answer"}`,
+            'bad_output',
+            `${request.task}: ${error instanceof Error ? error.message : 'invalid answer'}`
           );
       }
     }
@@ -704,9 +592,7 @@ async function json<S extends z.ZodType>(
 }
 
 /** Plain text, streamed when `onDelta` is given. */
-async function text(
-  request: BrainRequest & { onDelta?: (delta: string) => void },
-): Promise<string> {
+async function text(request: BrainRequest & { onDelta?: (delta: string) => void }): Promise<string> {
   return enqueue(request, async (send, params) => {
     const message = await send(params, request.onDelta);
     check(message);
@@ -719,7 +605,7 @@ async function text(
  * cent per search: try the free mirrors first. Returns null when web search is switched off.
  */
 async function research(
-  request: BrainRequest & { maxSearches?: number; allowedDomains?: string[] },
+  request: BrainRequest & { maxSearches?: number; allowedDomains?: string[] }
 ): Promise<{ text: string; sources: { title: string; url: string }[] } | null> {
   if (!settings.get().allowWebSearch) return null;
   return enqueue(request, async (send, params) => {
@@ -729,31 +615,22 @@ async function research(
         ...params,
         tools: [
           {
-            type: "web_search_20250305",
-            name: "web_search",
+            type: 'web_search_20250305',
+            name: 'web_search',
             max_uses: request.maxSearches ?? 2,
-            ...(request.allowedDomains && {
-              allowed_domains: request.allowedDomains,
-            }),
-          },
-        ],
+            ...(request.allowedDomains && { allowed_domains: request.allowedDomains })
+          }
+        ]
       });
       check(message);
       for (const block of message.content)
-        if (
-          block.type === "web_search_tool_result" &&
-          Array.isArray(block.content)
-        )
-          for (const result of block.content)
-            sources.set(result.url, result.title);
-      if (message.stop_reason === "pause_turn" && turn < 3) {
-        params.messages.push({ role: "assistant", content: message.content });
+        if (block.type === 'web_search_tool_result' && Array.isArray(block.content))
+          for (const result of block.content) sources.set(result.url, result.title);
+      if (message.stop_reason === 'pause_turn' && turn < 3) {
+        params.messages.push({ role: 'assistant', content: message.content });
         continue;
       }
-      return {
-        text: textOf(message).trim(),
-        sources: [...sources].map(([url, title]) => ({ url, title })),
-      };
+      return { text: textOf(message).trim(), sources: [...sources].map(([url, title]) => ({ url, title })) };
     }
   });
 }

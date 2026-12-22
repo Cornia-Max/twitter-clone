@@ -17,6 +17,8 @@ const ITEMS: Item[] = [
   item('/claude', 'Activity level', 'Claude & world', 'calm normal busy lively speed'),
   item('/claude', 'X API token', 'Claude & world', 'twitter bearer search'),
   item('/time', 'Speed & time', 'Settings', 'fast quick wait slow'),
+  item('/time', 'Skip ahead', 'Speed & time', 'fast forward time travel tomorrow week month jump later'),
+  item('/time', 'How fast time runs', 'Speed & time', 'clock speed faster slower forward'),
   item('/time', 'Instant replies', 'Speed & time', 'fast quick answers speed up at once delay minute'),
   item('/activity', 'World activity', 'Claude & world', 'calls queue problems log'),
   item('/data', 'Export world', 'Claude & world, Backup', 'save zip download copy'),

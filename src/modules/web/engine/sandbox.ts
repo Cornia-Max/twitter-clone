@@ -1,3 +1,4 @@
+import { sandboxDate } from '@/kernel/sandbox-date';
 import { clock } from '@/kernel/clock';
 import type { SimRequest, SimResponse } from '@/contracts/web';
 
@@ -284,7 +285,7 @@ export async function invoke(call: Invocation): Promise<InvocationResult> {
   if (!instance) {
     instance = { key: call.instance, usedAt: now, calls: new Map(), busy: call };
     instances.set(call.instance, instance);
-    await post(call.instance, { type: 'load', code: call.code, env: call.env });
+    await post(call.instance, { type: 'load', code: sandboxDate() + call.code, env: call.env });
   }
   instance.usedAt = now;
   instance.busy = call;

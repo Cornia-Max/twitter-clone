@@ -1,5 +1,6 @@
 import { useEffect, useReducer } from 'react';
 import { mirror } from '@/mirror';
+import { worldDate } from '@/mirror/dates';
 import { createSlice } from '@/kernel/slice';
 import { MINUTE } from '@/kernel/clock';
 
@@ -42,7 +43,7 @@ function read<T>(path: string): Answer<T> | null {
   if (known?.at !== entry.at) {
     let data: unknown = null;
     try {
-      data = entry.status === 200 ? JSON.parse(entry.body) : null;
+      data = entry.status === 200 ? JSON.parse(entry.body, worldDate) : null;
     } catch {
       data = null;
     }

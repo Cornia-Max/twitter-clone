@@ -1,5 +1,6 @@
 import { clock } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
+import { holdTime } from '@/kernel/time';
 import { startContact } from './contact';
 import { maybeSomething } from './encounters';
 import { settleHome } from './home';
@@ -42,6 +43,23 @@ export function startOutside(): Unsubscribe[] {
   });
   wakeScene();
   return [
+    holdTime('meeting', () => {
+      const { scene } = outside.get();
+      if (!scene || scene.status === 'over') return null;
+      return {
+        why: scene.byVideo ? 'You are in a video call' : `You are with people at ${scene.place.name}`
+      };
+    }),
+    holdTime('trip', () => {
+      const { trip } = outside.get();
+      if (!trip || trip.arriveAt <= clock.now()) return null;
+      return {
+        why: `You are on your way to ${trip.to.name}`,
+        until: trip.arriveAt,
+        offer: 'Skip to your arrival',
+        mayRunFast: true
+      };
+    }),
     ...startTrips(),
     ...startContact(),
     onArrival((place, at) => {

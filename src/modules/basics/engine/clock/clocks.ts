@@ -1,6 +1,7 @@
 import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
+import { skipping } from '@/kernel/time';
 import { createSlice } from '@/kernel/slice';
 import { osUi } from '@/os/api';
 import { dismissNotifications, notify } from '@/world/comms';
@@ -229,7 +230,7 @@ function ringAlarm(id: Id, at: Ms): void {
   if (!alarm?.enabled) return;
   const time = clockText(at, deviceZone());
   const title = alarm.label || 'Alarm';
-  if (clock.now() - at > LATE) {
+  if (skipping() || clock.now() - at > LATE) {
     notify({
       appId: 'clock',
       title: 'Missed alarm',
@@ -381,7 +382,7 @@ function timerDone(id: Id, at: Ms): void {
   const timer = clocks.get().timers.find((t) => t.id === id);
   if (!timer) return;
   const title = timer.label || `${lengthText(timer.length)} timer`;
-  if (clock.now() - at > HOUR) {
+  if (skipping() || clock.now() - at > HOUR) {
     notify({
       appId: 'clock',
       title: 'Timer expired',
@@ -454,7 +455,7 @@ export function changeBedtime(change: Partial<Bedtime>): void {
 function bedtimeCame(what: 'remind' | 'wake', at: Ms): void {
   const { bed, wake } = clocks.get().bedtime;
   planBedtime();
-  if (clock.now() - at > (what === 'wake' ? LATE : 2 * HOUR)) return;
+  if (skipping() || clock.now() - at > (what === 'wake' ? LATE : 2 * HOUR)) return;
   if (what === 'remind') {
     const sleep = (((wake - bed) % 1440) + 1440) % 1440;
     notify({

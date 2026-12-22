@@ -39,7 +39,8 @@ export function startLogs(): Unsubscribe[] {
     usage.subscribe((state, previous) => {
       const added = newCalls(previous.days, state.days);
       if (!added.length) return;
-      const at = clock.now();
+      // By the player's own calendar, like the bill these calls end up on.
+      const at = Date.now();
       const model = settings.get().model?.name ?? 'Claude';
       callLog.set(
         (s) =>
@@ -55,8 +56,8 @@ export function startLogs(): Unsubscribe[] {
       callLog.set((s) => {
         // The same trouble again within a few minutes is one problem, not ten.
         const last = s.problems[0];
-        if (last?.kind === reason && clock.now() - last.at < 5 * 60_000) last.at = clock.now();
-        else s.problems.unshift({ at: clock.now(), kind: reason, message });
+        if (last?.kind === reason && Date.now() - last.at < 5 * 60_000) last.at = Date.now();
+        else s.problems.unshift({ at: Date.now(), kind: reason, message });
       });
     }),
     bus.on('notification', (n) => {

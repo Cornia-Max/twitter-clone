@@ -1,4 +1,5 @@
 import { createSlice } from '@/kernel/slice';
+import { worldDates } from './dates';
 import type { MirrorXProfile } from '@/contracts/mirror';
 
 /* The client side of the mirror cache: fresh answers in memory, the last good answer of what the world cannot open
@@ -97,6 +98,8 @@ const MAX_MEMORY = 600;
 /** After a failure the same question waits a little before it is asked again. */
 const COOL_DOWN = 20_000;
 const failedAt = new Map<string, number>();
+/** Somebody pressed Retry: this question goes out at once, however short ago it failed. */
+export const askAtOnce = (key: string): void => void failedAt.delete(key);
 
 /* What a call made of its answer, for useMirror. */
 export type Freshness = 'fresh' | 'stale' | 'failed';
@@ -182,14 +185,15 @@ export async function ask<T>(
 
   await mirrorCache.ready;
   const { ttl } = POLICY[kind];
+  const here = (data: T): T => worldDates(kind, path, data);
   const known = memory.get(key) ?? mirrorCache.get().entries[key];
   const age = known ? Date.now() - known.at : Infinity;
   if (known && age < ttl && !force) {
     freshness.set(key, 'fresh');
-    return known.data as T;
+    return here(known.data as T);
   }
   const coolingDown = !force && Date.now() - (failedAt.get(key) ?? 0) < COOL_DOWN;
-  if (coolingDown) return (known?.data as T | undefined) ?? fallback;
+  if (coolingDown) return known ? (here(known.data as T) ?? fallback) : fallback;
 
   let work = running.get(key);
   if (!work) {
@@ -203,12 +207,12 @@ export async function ask<T>(
   // while it is still reasonably current, otherwise they wait for the new one.
   if (known && !force && (patient || age < ttl * GRACE)) {
     freshness.set(key, 'stale');
-    return known.data as T;
+    return here(known.data as T);
   }
   try {
-    return ((await work) as T | null) ?? fallback;
+    return here((await work) as T) ?? fallback;
   } catch {
-    return (known?.data as T | undefined) ?? fallback;
+    return known ? (here(known.data as T) ?? fallback) : fallback;
   }
 }
 

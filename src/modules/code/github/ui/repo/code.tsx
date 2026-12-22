@@ -1,3 +1,4 @@
+import { clock } from '@/kernel/clock';
 import { useEffect, useRef } from 'react';
 import cn from 'clsx';
 import { compact } from '../count';
@@ -34,7 +35,7 @@ function RecentPushes({ refs }: { refs: Refs }): React.JSX.Element | null {
   const { navigate } = usePage();
   const { own } = repo;
   if (!own || !writable) return null;
-  const now = Date.now();
+  const now = clock.now();
   const taken = new Set(threadsOf(own.key).map(({ pull }) => pull?.head));
   const fresh = Object.entries(own.pushes).filter(
     ([name, when]) =>

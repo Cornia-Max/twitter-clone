@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import cn from 'clsx';
 import { ArrowLeft, Check, Eye, EyeOff, Info } from 'lucide-react';
+import { clock } from '@/kernel/clock';
 import { checkCode, createAccount, currentAccount, sendCode, signIn, useAccount } from '@/world/accounts';
 import { getPlayer, playerName, simulatedPhoneNumber } from '@/world/player';
 import { playerEmail } from '@/world/comms';
@@ -315,7 +316,7 @@ function Options({
   );
 }
 
-const age = (birthday: string): number => (Date.now() - Date.parse(birthday)) / (365.25 * 86_400_000);
+const age = (birthday: string): number => (clock.now() - Date.parse(birthday)) / (365.25 * 86_400_000);
 
 const ACCOUNT: Step[] = [
   {

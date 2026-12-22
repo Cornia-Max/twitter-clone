@@ -1,7 +1,9 @@
 import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spentToday, usage } from '@/brain';
+import { clock, DAY } from '@/kernel/clock';
 import { slices } from '@/kernel/slice';
+import { chooseSpeed, time } from '@/kernel/time';
 import { vfs } from '@/kernel/vfs';
 import { world } from '@/kernel/world';
 import { notifications } from '@/world/comms';
@@ -23,6 +25,23 @@ describe('backup', () => {
     settings.reset();
     secrets.set((s) => void (s.anthropicKey = 'sk-ant-api03-private'));
     world.set((s) => void (s.bornAt = 1000));
+  });
+
+  it('takes the date and the speed of the world along', async () => {
+    clock.advance(9 * DAY);
+    chooseSpeed(60);
+    time.set((s) => void (s.stretches = [...clock.history()]));
+    const saved = structuredClone(time.get());
+    const backup = await readBackup(await exportWorld('Alex Rivera'));
+    clock.resetOffset();
+    chooseSpeed(1);
+    time.reset();
+    slices.importAll(backup.state);
+    expect(time.get()).toEqual(saved);
+    expect(time.get().speed).toBe(60);
+    expect(saved.stretches.length).toBeGreaterThan(0);
+    clock.resetOffset();
+    time.reset();
   });
 
   it('brings a world back as it was, without the key', async () => {

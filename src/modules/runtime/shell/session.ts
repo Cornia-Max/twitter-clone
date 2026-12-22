@@ -55,6 +55,8 @@ class Session implements TerminalSession {
   private shell: Shell | null = null;
   private connection?: Job;
   private killed = false;
+  /** Breaks the connection, as when the network goes: what ran in this window ends, Enter connects again. */
+  cut?: () => void;
 
   constructor(
     private readonly options: HostSpec & {
@@ -93,6 +95,10 @@ class Session implements TerminalSession {
         .split(/\s+/)
         .filter((w) => !/^\w+=/.test(w)) ?? [];
     return words[0]?.split('/').pop() || 'bash';
+  }
+
+  runsOn(machine: Host): boolean {
+    return this.machine === machine;
   }
 
   private show(data: string): void {
@@ -145,10 +151,11 @@ class Session implements TerminalSession {
           if (!this.options.failsafe) tty.write(await welcome(machine, tty.cols));
           const cwd = await startDirectory(machine, this.options.cwd);
           let dropped = false;
-          const off = whenDown(machine, () => {
+          this.cut = () => {
             dropped = true;
             connection.kill(SIGNALS.KILL);
-          });
+          };
+          const off = whenDown(machine, this.cut);
           try {
             this.exitCode = undefined;
             this.exitCode = await interact(machine, tty, {
@@ -166,6 +173,7 @@ class Session implements TerminalSession {
             if (!dropped && !this.killed) throw error;
           } finally {
             off();
+            this.cut = undefined;
           }
           if (dropped) {
             tty.recover();
@@ -251,6 +259,14 @@ export const terminals: TerminalService = {
     return () => void listeners.delete(listener);
   }
 };
+
+/** Breaks every connection to this machine; on the phone itself the shell is killed. */
+export function disconnect(machine: Host): void {
+  for (const session of [...sessions.values()])
+    if (session.runsOn(machine))
+      if (machine.kind === 'phone') session.kill();
+      else session.cut?.();
+}
 
 /** A machine that went down takes its processes with it. */
 export function watchMachines(): () => void {

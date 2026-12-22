@@ -4,6 +4,7 @@ import { replyTimeInWords, setReplyTime, useMessagesOnTheWay, useReplyTime } fro
 import { plural } from '@/ui/format';
 import { Button, MaterialDialog, TextField } from '../../shared/controls';
 import { Group, Page, RadioRow, Row } from '../kit';
+import { SkipSection, SpeedSection } from './time-ahead';
 
 const CHOICES = [
   { after: 0, title: 'Instant', detail: 'Everybody answers right away' },
@@ -115,5 +116,7 @@ function DelayDialog({ after, onClose }: { after: number; onClose: () => void })
 export const TimePage = (): React.JSX.Element => (
   <Page title='Speed & time'>
     <RepliesSection />
+    <SkipSection />
+    <SpeedSection />
   </Page>
 );

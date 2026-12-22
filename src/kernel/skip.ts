@@ -1,0 +1,135 @@
+import { bus } from './bus';
+import { clock, DAY, HOUR, SECOND } from './clock';
+import { nextTaskAt, runDueTasks, unfinishedTasks } from './scheduler';
+import { createSlice } from './slice';
+import { heldBy, moveByHand, skipping } from './time';
+import { flush, runtimeState, settle, world } from './world';
+import type { Ms } from '@/contracts/common';
+
+declare module './bus' {
+  interface WorldEvents {
+    /** The player skips ahead. The world lives through all of it now, in a few seconds. */
+    'world.skipping': { from: Ms; to: Ms };
+    /** The skip is over; `at` is where the world is now, earlier than planned when the player stopped it. */
+    'world.skipped': { from: Ms; to: Ms; at: Ms };
+  }
+}
+
+export interface Skip {
+  from: Ms;
+  to: Ms;
+  /** Where the world is. */
+  at: Ms;
+  stage: 'running' | 'stopping' | 'over';
+  /** Somebody is thinking about what they do; the clock waits for them. */
+  waiting: boolean;
+}
+export const skip = createSlice('skip', () => ({ now: null as Skip | null }), { persist: false });
+
+/** Asks the skip to stop at the moment the world has reached. */
+export const stopSkip = (): void =>
+  skip.set((s) => void (s.now?.stage === 'running' && (s.now.stage = 'stopping')));
+export const closeSkip = (): void => skip.set((s) => void (s.now?.stage === 'over' && (s.now = null)));
+
+export const LONGEST_SKIP: Ms = 366 * DAY;
+
+/** Continuous things (rent, power, sales) are settled this often on the way. */
+const strideOf = (span: Ms): Ms => (span <= 2 * DAY ? HOUR : span <= 15 * DAY ? 6 * HOUR : DAY / 2);
+/** Everything due within this much time happens in one step, in its order. */
+const grainOf = (span: Ms): Ms => Math.max(SECOND, span / 1500);
+
+/** Long enough to see the clock run, however little happens. */
+const SHOW_FOR: Ms = 1800;
+const SMOOTH = 60;
+/** How long the clock stands still for people who are thinking: per moment, altogether, and at the end. */
+const PATIENCE = { moment: 6 * SECOND, all: 30 * SECOND, end: 12 * SECOND };
+const SAVE_EVERY: Ms = 2 * SECOND;
+
+const pause = (ms: Ms): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const goesOn = (): boolean => skip.get().now?.stage === 'running' && runtimeState.get().phase === 'running';
+
+/** Waits until nobody is busy with what has just happened, or patience runs out. Returns how long it took. */
+async function letThemThink(patience: Ms): Promise<Ms> {
+  const began = performance.now();
+  const spent = (): Ms => performance.now() - began;
+  // Most of it needs no thinking and is done at once.
+  for (let i = 0; i < 3 && unfinishedTasks(); i++) await pause(0);
+  while (unfinishedTasks() && spent() < patience && goesOn()) {
+    if (spent() > 300) skip.set((s) => void (s.now && (s.now.waiting = true)));
+    await pause(60);
+  }
+  if (skip.get().now?.waiting) skip.set((s) => void (s.now && (s.now.waiting = false)));
+  return spent();
+}
+
+/** Everything that is due now, and what follows from it at once. */
+async function live(patience: Ms): Promise<Ms> {
+  let waited = 0;
+  // What puts itself off to this very moment again and again is left for the next one.
+  for (let round = 0; round < 50 && runDueTasks(clock.now()) && goesOn(); round++)
+    waited += await letThemThink(Math.max(0, patience - waited));
+  return waited;
+}
+
+/**
+ * Skips to a moment. The world really lives through the time in between: everything that is due happens at its moment,
+ * in its order and once, on a clock that shows that moment. Whenever the page is closed on the way, the world is where the
+ * clock was and goes on from there. Returns false when it cannot start now. `evenIfHeld`: to the end of what holds it up.
+ */
+export async function skipTo(target: Ms, { evenIfHeld = false } = {}): Promise<boolean> {
+  const from = clock.now();
+  const to = Math.min(target, from + LONGEST_SKIP);
+  if (skipping() || to <= from || runtimeState.get().phase !== 'running' || (!evenIfHeld && heldBy()))
+    return false;
+
+  skip.set((s) => void (s.now = { from, to, at: from, stage: 'running', waiting: false }));
+  moveByHand(true);
+  const span = to - from;
+  const stride = strideOf(span);
+  const grain = grainOf(span);
+  const began = performance.now();
+  let settledAt = Math.min(world.get().lastTickAt || from, from);
+  let patience = PATIENCE.all;
+  let savedAt = began;
+  try {
+    bus.emit('world.skipping', { from, to });
+    patience -= await live(PATIENCE.moment);
+    while (goesOn() && clock.now() < to) {
+      const now = clock.now();
+      const next = Math.min(to, settledAt + stride, now + span / SMOOTH, Math.max(nextTaskAt(), now + grain));
+      clock.advance(Math.max(1, Math.round(next - now)));
+      const at = clock.now();
+      world.set((s) => void (s.lastTickAt = at));
+      skip.set((s) => void (s.now && (s.now.at = at)));
+      if (at >= settledAt + stride || at >= to) {
+        await settle(settledAt, at, { quietly: true });
+        settledAt = at;
+      }
+      patience -= await live(Math.max(0, Math.min(PATIENCE.moment, patience)));
+      const shown = performance.now() - began;
+      await pause(Math.max(0, ((at - from) / span) * SHOW_FOR - shown));
+      if (performance.now() - savedAt > SAVE_EVERY) {
+        await flush();
+        savedAt = performance.now();
+      }
+      // Something on the way needs the player: somebody rang and was picked up, a journey began.
+      if (!evenIfHeld && heldBy()) break;
+    }
+    // Stopped between two rounds: rent and power up to here.
+    if (runtimeState.get().phase === 'running' && settledAt < clock.now())
+      await settle(settledAt, clock.now(), { quietly: true });
+    await live(PATIENCE.end);
+    if (goesOn()) await letThemThink(PATIENCE.end);
+  } finally {
+    const at = clock.now();
+    if (runtimeState.get().phase === 'running') {
+      moveByHand(false);
+      world.set((s) => void (s.lastTickAt = at));
+      bus.emit('world.skipped', { from, to, at });
+      bus.emit('world.caughtUp', { from, to: at });
+      void flush();
+    }
+    skip.set((s) => void (s.now = { from, to, at, stage: 'over', waiting: false }));
+  }
+  return true;
+}

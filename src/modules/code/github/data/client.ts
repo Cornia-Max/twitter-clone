@@ -1,4 +1,5 @@
 import { mirror } from '@/mirror';
+import { worldDate } from '@/mirror/dates';
 import { createSlice } from '@/kernel/slice';
 import { HOUR, MINUTE } from '@/kernel/clock';
 
@@ -45,7 +46,7 @@ function known<T>(path: string): (Answer<T> & { fresh: boolean }) | null {
   if (value?.at !== entry.at) {
     let data: unknown = null;
     try {
-      data = entry.status === 200 ? JSON.parse(entry.body) : null;
+      data = entry.status === 200 ? JSON.parse(entry.body, worldDate) : null;
     } catch {
       data = null;
     }

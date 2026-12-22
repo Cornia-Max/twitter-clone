@@ -1,8 +1,11 @@
 import cn from 'clsx';
+import { FastForward } from 'lucide-react';
+import { useSpeed } from '@/kernel/time';
 import { BrandLogo } from '@/ui/brand-logo';
-import { os, osUi } from '../api';
+import { openApp, os, osUi } from '../api';
 import { SETUP } from './app-windows';
 import { tones } from './chrome-tone';
+import { whenUnlocked } from './lock';
 import { useMetrics } from './metrics';
 import { useNotificationGroups } from './notifications';
 import { usePan } from './pan';
@@ -35,6 +38,24 @@ function NotificationIcons(): React.JSX.Element {
 
 const Clock = (): React.JSX.Element => <span>{clockTime(useMinute())}</span>;
 
+/** Shown while the clock runs faster than the real one. */
+function SpeedMark(): React.JSX.Element | null {
+  const { now } = useSpeed();
+  if (now <= 1) return null;
+  return (
+    <span
+      data-speed
+      className='-my-2 -mr-1 -ml-1 flex items-center py-2 pr-1 pl-1'
+      aria-label={`Time runs ${now} times as fast`}
+    >
+      <span className='flex h-[17px] items-center gap-0.5 rounded-full bg-current/20 pr-1.5 pl-1 text-[11px] tabular-nums'>
+        <FastForward size={10} fill='currentColor' strokeWidth={0} />
+        {now}×
+      </span>
+    </span>
+  );
+}
+
 /** Pull (or press) it to open the notification shade. */
 export function StatusBar(): React.JSX.Element {
   const { statusBar, handheld, view, setup } = useMetrics();
@@ -51,7 +72,11 @@ export function StatusBar(): React.JSX.Element {
       aria-label={shade ? 'Close notification shade' : 'Open notification shade'}
       aria-expanded={shade}
       disabled={setup}
-      onClick={() => osUi.set((s) => void (s.shade = !s.shade))}
+      onClick={(event) => {
+        if ((event.target as Element).closest('[data-speed]'))
+          return whenUnlocked(() => openApp('settings', '/time'));
+        osUi.set((s) => void (s.shade = !s.shade));
+      }}
       className={cn(
         'absolute inset-x-0 top-0 z-[60] flex touch-none items-end justify-between font-google text-[14px] leading-none font-medium transition-colors duration-200 outline-none select-none focus-visible:underline',
         light ? 'text-white [--status-inverse:#111]' : 'text-[#1c1b1f] [--status-inverse:#fff]',
@@ -68,6 +93,7 @@ export function StatusBar(): React.JSX.Element {
       >
         <span className='flex items-center gap-2.5'>
           {locked && !setup ? <span className='text-[12.5px]'>SIM</span> : <Clock />}
+          <SpeedMark />
           <NotificationIcons />
         </span>
         <StatusIcons carrier={locked && !setup ? '' : 'SIM'} />

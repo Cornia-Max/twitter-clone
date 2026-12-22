@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Activity, Archive, FastForward, KeyRound, RefreshCw, Trash2 } from 'lucide-react';
 import { brainState, usage } from '@/brain';
-import { MINUTE, useNow } from '@/kernel/clock';
+import { MINUTE, useRealNow } from '@/kernel/clock';
 import { toast } from '@/os/api';
 import { replyTimeInWords, useMessagesOnTheWay, useReplyTime } from '@/world/pace';
 import { secrets, settings } from '@/world/settings';
@@ -203,7 +203,7 @@ function ModelSection(): React.JSX.Element | null {
 /* ------------------------------------------------------ budget ----------------------------------------------------- */
 
 function BudgetSection(): React.JSX.Element {
-  const now = useNow(MINUTE);
+  const now = useRealNow(MINUTE);
   const { budget, price } = settings.use((s) => ({ budget: s.dailyBudgetUsd, price: s.model?.price }));
   const days = usage.use((s) => s.days);
   const today = days[dayKey(now)]?.usd ?? 0;
@@ -247,7 +247,7 @@ function BudgetSection(): React.JSX.Element {
 }
 
 function SpendingSection(): React.JSX.Element {
-  const now = useNow(MINUTE);
+  const now = useRealNow(MINUTE);
   const days = usage.use((s) => s.days);
   const recent = lastDays(days, 30, now);
   const parts = breakdown(recent.map(({ at }) => days[dayKey(at)]).filter(Boolean));

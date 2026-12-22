@@ -1,3 +1,4 @@
+import { sandboxDate } from '@/kernel/sandbox-date';
 import { request } from '../host/network';
 import { Fatal } from '../host/proc';
 import { reason } from '../host/errors';
@@ -184,7 +185,7 @@ export async function runScript(p: Proc): Promise<number> {
     files[stat.path] = await p.fs.readText(stat.path).catch(() => '');
   }
 
-  const url = URL.createObjectURL(new Blob([WORKER], { type: 'text/javascript' }));
+  const url = URL.createObjectURL(new Blob([sandboxDate(), WORKER], { type: 'text/javascript' }));
   const worker = new Worker(url);
   const listeners = new Set<(m: Message) => void>();
   const saving = new Set<Promise<unknown>>();

@@ -8,6 +8,7 @@ import {
   BluetoothOff,
   ChevronDown,
   FastForward,
+  History,
   Maximize,
   Moon,
   Plane,
@@ -22,6 +23,7 @@ import {
   WifiOff,
   AppWindow
 } from 'lucide-react';
+import { useSpeed } from '@/kernel/time';
 import { replyTimeInWords, setHurried, useMessagesOnTheWay, useReplyTime } from '@/world/pace';
 import { getApp, hasMobile, openApp, os, osUi, setMode, wifiState } from '../api';
 import { useMetrics } from './metrics';
@@ -84,6 +86,7 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
     front: s.front
   }));
   const { handheld } = useMetrics();
+  const speed = useSpeed();
   const replyTime = useReplyTime();
   const onTheWay = useMessagesOnTheWay();
   const [fullscreen, setFullscreen] = useState(() => Boolean(document.fullscreenElement));
@@ -122,6 +125,18 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
       on: replyTime !== null,
       icon: <FastForward size={22} />,
       onClick: () => setHurried(replyTime === null)
+    },
+    {
+      key: 'time',
+      label: 'Time',
+      detail: speed.now > 1 ? `${speed.now} times as fast` : 'Skip ahead',
+      on: speed.now > 1,
+      icon: <History size={22} className='-scale-x-100' />,
+      onClick: () =>
+        whenUnlocked(() => {
+          closeShade();
+          openApp('settings', '/time');
+        })
     },
     {
       key: 'bluetooth',

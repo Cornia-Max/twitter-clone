@@ -1,10 +1,11 @@
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { tryService } from '@/kernel/services';
-import { startDirectory } from '../shell/session';
+import { disconnect, startDirectory } from '../shell/session';
 import { openEndpoint, prepareBridge } from './bridge';
 import { Disk } from './disk';
 import { answerCall } from './hosts';
+import type { RunningProgram } from '@/kernel/time';
 import type { PythonCaller } from './hosts';
 import type { Host } from '../shell/host/host';
 import type { PythonExecOptions, PythonOutput, PythonResult } from '@/contracts/runtime';
@@ -15,6 +16,10 @@ let forced: BridgeKind = 'auto';
 export const forceBridge = (kind: BridgeKind): void => void (forced = kind);
 
 const needsServiceWorker = (): boolean => forced === 'service-worker' || !('Suspending' in WebAssembly);
+
+const links = new Set<WorkerLink>();
+/** What computes on this device right now. */
+export const runningScripts = (): RunningProgram[] => [...links].flatMap((link) => link.program ?? []);
 
 /** One interpreter in its own worker: booted without a machine, then bound to one for the rest of its life. */
 export class WorkerLink {
@@ -38,9 +43,11 @@ export class WorkerLink {
   private readLine?: PythonExecOptions['readLine'];
   private cleanups = new Map<() => void, 'interrupt' | 'exit'>();
   private ids = 0;
+  private file?: string;
   private seq = 0;
 
   constructor() {
+    links.add(this);
     this.booted.promise.catch(() => undefined);
     this.bound.promise.catch(() => undefined);
     this.worker = this.start();
@@ -176,6 +183,7 @@ export class WorkerLink {
     if (this.dead) return { ok: false, error: this.dead };
     this.output = onOutput;
     this.readLine = readLine;
+    this.file = request.filename;
     const id = ++this.ids;
     const result = await new Promise<PythonResult>((resolve) => {
       this.runs.set(id, resolve);
@@ -199,6 +207,24 @@ export class WorkerLink {
       this.send({ type: 'ask', id, method, args });
     });
   }
+  /** The script or cell that is running, for whoever wants to know what needs real time. */
+  get program(): RunningProgram | null {
+    const { host, file } = this;
+    if (!this.runs.size || !host || this.dead) return null;
+    return {
+      name:
+        file === undefined
+          ? 'A notebook cell'
+          : file.startsWith('<')
+            ? 'Python'
+            : file.split('/').pop() || file,
+      where: host.kind === 'phone' ? 'this phone' : host.name,
+      stop: () => {
+        disconnect(host);
+        this.die('The connection to the runtime was lost.');
+      }
+    };
+  }
   updatePackages(): void {
     const { host } = this;
     if (!host) return;
@@ -215,6 +241,7 @@ export class WorkerLink {
   private die(reason: string): void {
     if (this.dead) return;
     this.dead = reason || 'The interpreter has ended.';
+    links.delete(this);
     this.made?.terminate();
     this.endpoint?.close();
     this.runCleanups('exit');

@@ -30,7 +30,7 @@ export function SystemPage(): React.JSX.Element {
     <Page title='System'>
       <Group
         title='Date & time'
-        note='The time in this world is the real time. It cannot be changed or sped up.'
+        note='The time in this world is the real time, unless you skip ahead or let it run faster in Speed & time.'
       >
         <Row
           icon={<Line>{<Calendar />}</Line>}

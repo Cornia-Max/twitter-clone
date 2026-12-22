@@ -2,6 +2,7 @@ import { bus } from './bus';
 import { clock, DAY, MINUTE, SECOND } from './clock';
 import { runDueTasks } from './scheduler';
 import { createSlice, slices } from './slice';
+import { followSpeed, runTime, skipping, startTime, stopTime } from './time';
 import { vfs } from './vfs';
 import type { ModuleDef } from '@/contracts/module';
 import type { Ms, Unsubscribe } from '@/contracts/common';
@@ -34,6 +35,9 @@ let modules: ModuleDef[] = [];
 let stops: Unsubscribe[] = [];
 let loop: ReturnType<typeof setInterval> | undefined;
 let settling = false;
+/** Really: tells a clock that runs fast from a page that was asleep. */
+let beatAt: Ms = 0;
+const AWAKE: Ms = 5 * SECOND;
 const lastRun = new Map<string, Ms>();
 
 /** How the tabs talk about who runs the world. */
@@ -105,7 +109,8 @@ async function takeLeadership(steal: boolean): Promise<boolean> {
   });
 }
 
-async function settle(from: Ms, to: Ms): Promise<void> {
+/** Lets everything continuous catch up with the clock. `quietly`: one of many steps, whoever takes them tells the rest. */
+export async function settle(from: Ms, to: Ms, { quietly = false } = {}): Promise<void> {
   if (settling || from <= 0 || to <= from) return;
   settling = true;
   try {
@@ -118,7 +123,7 @@ async function settle(from: Ms, to: Ms): Promise<void> {
   } finally {
     settling = false;
   }
-  bus.emit('world.caughtUp', { from, to });
+  if (!quietly) bus.emit('world.caughtUp', { from, to });
 }
 
 /** The computer's clock was put back: what counts as done "later than now" would hold everything up until then. */
@@ -128,7 +133,10 @@ function rewind(now: Ms): void {
 }
 
 function beat(): void {
-  if (settling) return;
+  if (settling || skipping()) return;
+  const awake = Date.now() - beatAt < AWAKE;
+  beatAt = Date.now();
+  followSpeed();
   const now = clock.now();
   const { lastTickAt } = world.get();
   const gap = now - lastTickAt;
@@ -136,7 +144,7 @@ function beat(): void {
   if (gap > SECOND * 5) world.set((s) => void (s.lastTickAt = now));
 
   // Laptop lid closed, tab frozen, or test clock moved: settle continuous systems before anything else runs.
-  if (lastTickAt && gap > 2 * MINUTE) {
+  if (lastTickAt && gap > 2 * MINUTE && !(awake && clock.speed() > 1)) {
     void settle(lastTickAt, now);
     return;
   }
@@ -155,8 +163,10 @@ function beat(): void {
     }
 }
 
-const flush = async (): Promise<void> => void (await Promise.all([slices.flushAll(), vfs.flush()]));
+export const flush = async (): Promise<void> => void (await Promise.all([slices.flushAll(), vfs.flush()]));
 const onVisibility = (): void => {
+  // Whoever looks away has not waited: the clock runs fast only for who watches it.
+  followSpeed();
   if (document.visibilityState === 'hidden') void flush();
   else beat();
 };
@@ -179,6 +189,7 @@ export async function bootWorld(defs: ModuleDef[], { steal = false } = {}): Prom
     runtimeState.set((s) => void (s.phase = 'unreadable'));
     return;
   }
+  startTime(world.get().lastTickAt);
   void vfs.sweep().catch((error: unknown) => console.error('[world] old files stay for now', error));
   for (const module of modules)
     try {
@@ -198,6 +209,8 @@ export async function bootWorld(defs: ModuleDef[], { steal = false } = {}): Prom
 
   runtimeState.set((s) => void (s.phase = 'running'));
   bus.emit('world.booted', { firstTime: !bornAt });
+  beatAt = Date.now();
+  runTime();
   loop = setInterval(beat, SECOND);
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('pagehide', flush);
@@ -210,6 +223,7 @@ export function stopWorld(): Promise<void> {
   line = undefined;
   clearInterval(loop);
   loop = undefined;
+  stopTime();
   for (const stop of stops) stop();
   stops = [];
   document.removeEventListener('visibilitychange', onVisibility);

@@ -1,5 +1,6 @@
 import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
+import { skipping } from '@/kernel/time';
 import { startDeeds } from '@/world/deeds';
 import { startPace } from '@/world/pace';
 import { stir } from './attention';
@@ -42,6 +43,8 @@ export const agencyTicks: ModuleDef['ticks'] = [
 
 export function catchUp(from: number, to: number): void {
   settleTallies(to);
+  // Whoever skips time has been told about all of it at once, see startBeats().
+  if (skipping()) return;
   missed(from, to);
   void strangersTick(to);
   void condense(clock.now());

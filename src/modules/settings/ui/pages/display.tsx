@@ -1,4 +1,5 @@
 import { AppWindow, Moon, Palette, Smartphone, Sun, TabletSmartphone } from 'lucide-react';
+import { clock } from '@/kernel/clock';
 import { os, setMode } from '@/os/api';
 import { getWallpaper, Wallpaper, WALLPAPERS } from '@/os/wallpapers';
 import { isHandheld } from '@/os/shell/fit';
@@ -80,12 +81,13 @@ export function WallpaperPage(): React.JSX.Element {
           <Wallpaper id={wallpaper} />
           <div className='absolute inset-x-0 top-10 text-center text-white'>
             <p className='text-[34px] leading-9 font-medium'>
-              {new Date()
+              {clock
+                .date()
                 .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
                 .replace(/\s*[AP]M/i, '')}
             </p>
             <p className='mt-1 text-[10px]'>
-              {new Date().toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
+              {clock.date().toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
             </p>
           </div>
         </div>

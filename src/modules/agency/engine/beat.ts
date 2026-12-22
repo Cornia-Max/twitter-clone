@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { brain, brainAvailable, BrainError, usage } from '@/brain';
+import { bus } from '@/kernel/bus';
 import { chaos, clamp } from '@/kernel/rng';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
-import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
+import { cancelTask, onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
 import { actorCard, getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { enact, OWN_IDEA, perform, whoIsCalled } from '@/world/deeds';
@@ -386,6 +387,12 @@ async function carryOut(
 }
 
 export const startBeats = (): Unsubscribe[] => [
+  bus.on('world.skipping', ({ from, to }) => missed(from, to)),
+  bus.on('world.skipped', ({ at }) => {
+    for (const task of pendingTasks('agency.beat')) if (task.at > at) cancelTask(task.id);
+    // Stopped on the way: the world does not hold its breath until the day that was meant.
+    agency.set((s) => void (s.nextBeatAt = Math.min(s.nextBeatAt, at + chaos.float(0.1, 0.4) * HOUR)));
+  }),
   onTask('agency.beat', async ({ at }) => void (await runBeat(at, 'while the world was closed'))),
   onTask('agency.act', (payload, task) =>
     inLine(async () => {

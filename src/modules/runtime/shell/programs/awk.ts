@@ -1,3 +1,4 @@
+import { clock } from '@/kernel/clock';
 import { Fatal, options } from '../host/proc';
 import { Capture } from '../host/streams';
 import { unescapeAnsi } from '../lang/parser';
@@ -883,7 +884,7 @@ class Machine {
         this.random = (this.random * 16807 + 0.1234567) % 1;
         return this.random;
       case 'srand': {
-        const seed = args[0] ? await num(0) : Date.now() / 1000;
+        const seed = args[0] ? await num(0) : clock.now() / 1000;
         this.random = ((seed * 0.6180339887) % 1) + 1e-6;
         return seed;
       }

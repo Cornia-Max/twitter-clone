@@ -1,3 +1,4 @@
+import { clock } from '@/kernel/clock';
 import { request } from '../host/network';
 import { Fatal } from '../host/proc';
 import type { Program } from '../host/proc';
@@ -60,7 +61,7 @@ const nodesource =
   (version: string): Program =>
   async (p) => {
     if (p.uid !== 0) throw new Fatal('Error: This script must be run as root', 1, false);
-    p.line(`${new Date().toISOString().slice(0, 19).replace('T', ' ')} - Installing pre-requisites`);
+    p.line(`${clock.date().toISOString().slice(0, 19).replace('T', ' ')} - Installing pre-requisites`);
     await p.sleep(900);
     p.host.update((r) => {
       r.aptUpdated = true;

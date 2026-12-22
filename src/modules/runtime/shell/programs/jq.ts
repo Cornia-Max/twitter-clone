@@ -1,3 +1,4 @@
+import { clock } from '@/kernel/clock';
 import { reason } from '../host/errors';
 import { Fatal, options } from '../host/proc';
 import { toRegex } from './search';
@@ -1125,7 +1126,7 @@ function* call(name: string, args: Node[], input: Json, env: Env): Generator<Jso
       yield* run({ t: 'var', name: '$ENV' }, input, env);
       return;
     case 'now':
-      yield Date.now() / 1000;
+      yield clock.now() / 1000;
       return;
     case 'todate':
     case 'todateiso8601':

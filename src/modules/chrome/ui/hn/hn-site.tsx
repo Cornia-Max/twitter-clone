@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import cn from 'clsx';
-import { useNow } from '@/kernel/clock';
+import { clock, useNow } from '@/kernel/clock';
 import { mirror, useMirror } from '@/mirror';
 import { useLive } from '../use-live';
 import { signOut, useAccount } from '@/world/accounts';
@@ -60,7 +60,7 @@ function Vote({ id, mine, user, go }: PageProps & { id: string; mine?: boolean }
     <button
       aria-label='Upvote'
       className={cn('grid h-5 w-4 shrink-0 place-items-center', voted && 'invisible')}
-      onClick={() => (user ? hn.set((s) => void (s.upvoted[id] = Date.now())) : go('/login?goto=news'))}
+      onClick={() => (user ? hn.set((s) => void (s.upvoted[id] = clock.now())) : go('/login?goto=news'))}
     >
       <svg viewBox='0 0 10 10' width='10' height='10' aria-hidden>
         <path d='M5 1l4.5 8h-9z' fill='#828282' />
@@ -239,7 +239,7 @@ function RealTree({ comments, go }: { comments: RealComment[]; go: PageProps['go
           <Node
             key={comment.id}
             by={comment.author ?? ''}
-            at={comment.created_at_i * 1000}
+            at={clock.fromReal(comment.created_at_i * 1000)}
             below={<RealTree comments={comment.children} go={go} />}
           >
             <RealText html={comment.text ?? ''} onOpen={go} />
@@ -287,7 +287,7 @@ function RealThread({ id, ...props }: PageProps & { id: string }): React.JSX.Ele
             points: data.points ?? 1,
             author: data.author,
             comments: count(data.children),
-            at: data.created_at_i * 1000
+            at: clock.fromReal(data.created_at_i * 1000)
           }}
           {...props}
         />

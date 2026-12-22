@@ -1,17 +1,18 @@
-import { z } from "zod";
-import { brain, brainAvailable, BrainError } from "@/brain";
-import { clock, DAY, HOUR, MINUTE, SECOND } from "@/kernel/clock";
-import { newId } from "@/kernel/ids";
-import { chaos, hash, rng } from "@/kernel/rng";
-import { onTask, schedule, waitedFor } from "@/kernel/scheduler";
-import { provide, tryService } from "@/kernel/services";
-import { os, osUi, toast } from "@/os/api";
-import { converse, getActor } from "@/world/actors";
-import { inHomeTime, worldBrief } from "@/world/brief";
-import { hurried } from "@/world/pace";
-import { notify, sendSms } from "@/world/comms";
-import { askDesk, carryOut } from "@/world/desks";
-import { record } from "@/world/journal";
+import { z } from 'zod';
+import { brain, brainAvailable, BrainError } from '@/brain';
+import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
+import { newId } from '@/kernel/ids';
+import { chaos, hash, rng } from '@/kernel/rng';
+import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
+import { followSpeed, holdTime, skipping } from '@/kernel/time';
+import { provide, tryService } from '@/kernel/services';
+import { os, osUi, toast } from '@/os/api';
+import { converse, getActor } from '@/world/actors';
+import { inHomeTime, worldBrief } from '@/world/brief';
+import { hurried } from '@/world/pace';
+import { notify, sendSms } from '@/world/comms';
+import { askDesk, carryOut } from '@/world/desks';
+import { record } from '@/world/journal';
 import {
   afterTalk,
   agentSpeaker,
@@ -32,75 +33,43 @@ import {
   speakable,
   speakerOf,
   talk,
-  unlockVoices,
-} from "@/world/voice";
-import { findOrg, localTime, zoneOf } from "@/world/orgs";
-import { getPlayer, playerName } from "@/world/player";
-import { contactsState } from "../contacts-state";
-import { isBlocked } from "../contacts";
-import {
-  isOwnNumber,
-  isPerson,
-  numberOf,
-  partyAt,
-  partyOfActor,
-  shownAt,
-  strangerAt,
-} from "../directory";
-import {
-  EMERGENCY_NUMBER,
-  kindOfNumber,
-  prettyNumber,
-  REAL_NUMBER,
-  storedNumber,
-} from "../numbers";
-import { dtmf, LINE_SOUNDS, loop, openLine, wakeSound } from "../sound";
-import { lineVolume, speakingTime } from "./speech";
-import { callNow, calls, logCall } from "./state";
-import { step } from "./machine";
-import type {} from "@/contracts/emergency";
-import type {
-  Ability,
-  Actor,
-  ConverseResult,
-  PlannedAction,
-  TranscriptLine,
-} from "@/contracts/actors";
-import type { Id, Ms, Unsubscribe } from "@/contracts/common";
-import type { DeskAction } from "@/world/desks";
-import type { Speaker } from "@/world/voice";
-import type { Party } from "../directory";
-import type { Call, CallEvent, CallLine, EndReason, Stage } from "./machine";
-import type { PhoneMenu } from "./state";
+  unlockVoices
+} from '@/world/voice';
+import { findOrg, localTime, zoneOf } from '@/world/orgs';
+import { getPlayer, playerName } from '@/world/player';
+import { contactsState } from '../contacts-state';
+import { isBlocked } from '../contacts';
+import { isOwnNumber, isPerson, numberOf, partyAt, partyOfActor, shownAt, strangerAt } from '../directory';
+import { EMERGENCY_NUMBER, kindOfNumber, prettyNumber, REAL_NUMBER, storedNumber } from '../numbers';
+import { dtmf, LINE_SOUNDS, loop, openLine, wakeSound } from '../sound';
+import { lineVolume, speakingTime } from './speech';
+import { callNow, calls, logCall } from './state';
+import { step } from './machine';
+import type {} from '@/contracts/emergency';
+import type { Ability, Actor, ConverseResult, PlannedAction, TranscriptLine } from '@/contracts/actors';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { DeskAction } from '@/world/desks';
+import type { Speaker } from '@/world/voice';
+import type { Party } from '../directory';
+import type { Call, CallEvent, CallLine, EndReason, Stage } from './machine';
+import type { PhoneMenu } from './state';
 
-declare module "@/kernel/scheduler" {
+declare module '@/kernel/scheduler' {
   interface TaskMap {
     /** They did not reach the player. Do they leave a message? */
-    "basics.call.voicemail": {
-      actorId: Id;
-      situation: string;
-      opening?: string;
-      declined: boolean;
-    };
+    'basics.call.voicemail': { actorId: Id; situation: string; opening?: string; declined: boolean };
     /** They hear what the player left on their voicemail. */
-    "basics.call.heard": { actorId: Id; text: string; leftAt: Ms };
+    'basics.call.heard': { actorId: Id; text: string; leftAt: Ms };
     /** The line is dead. What do they keep from it, and what do they do about it? */
-    "basics.call.after": {
-      callId: Id;
-      actorId: Id;
-      situation?: string;
-      done: string[];
-    };
+    'basics.call.after': { callId: Id; actorId: Id; situation?: string; done: string[] };
   }
 }
 
 /* ----------------------------------------------------- the line --------------------------------------------------- */
 
 const current = (): Call | null => callNow.get().call;
-const isLive = (id: Id): boolean =>
-  current()?.id === id && current()?.phase !== "ended";
-const wait = (ms: Ms): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms));
+const isLive = (id: Id): boolean => current()?.id === id && current()?.phase !== 'ended';
+const wait = (ms: Ms): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 let sound: { name: string; stop: () => void } | null = null;
 function sounds(name: keyof typeof LINE_SOUNDS | null): void {
@@ -124,25 +93,23 @@ function send(id: Id, event: CallEvent): boolean {
   const next = step(call, event);
   if (next === call) return false;
   callNow.set((s) => void (s.call = next));
-  if (event.type !== "mute") logCall(next, clock.now());
-  if (next.phase === "ringing") sounds("ringback");
-  else if (next.phase === "incoming")
-    sounds(next.stage === "screening" ? null : "ringtone");
-  else if (next.stage === "queue" && !next.heldAt)
-    sounds(calls.get().holdMusic ? "hold" : null);
+  if (event.type !== 'mute') logCall(next, clock.now());
+  if (next.phase === 'ringing') sounds('ringback');
+  else if (next.phase === 'incoming') sounds(next.stage === 'screening' ? null : 'ringtone');
+  else if (next.stage === 'queue' && !next.heldAt) sounds(calls.get().holdMusic ? 'hold' : null);
   else sounds(null);
-  lineOpen(next.phase === "connected" && !next.heldAt);
+  lineOpen(next.phase === 'connected' && !next.heldAt);
   return true;
 }
 
-const line = (from: CallLine["from"], text: string): CallLine => ({
-  id: newId("line"),
+const line = (from: CallLine['from'], text: string): CallLine => ({
+  id: newId('line'),
   from,
   text,
-  at: clock.now(),
+  at: clock.now()
 });
-const add = (id: Id, from: CallLine["from"], text: string): boolean =>
-  send(id, { type: "say", line: line(from, text) });
+const add = (id: Id, from: CallLine['from'], text: string): boolean =>
+  send(id, { type: 'say', line: line(from, text) });
 
 let showCall: () => void = () => undefined;
 /** The screen registers itself, so that the engine needs no React. */
@@ -161,19 +128,16 @@ function begin(call: Call): void {
   agent = null;
   talkedTo = undefined;
   enterRoom();
-  callNow.set(() => ({
-    call,
-    minimized: false,
-    thinking: false,
-    speaking: null,
-  }));
+  callNow.set(() => ({ call, minimized: false, thinking: false, speaking: null }));
   logCall(call, clock.now());
   openCallScreen();
+  // People talk in real time, however fast the clock was running.
+  followSpeed();
 }
 
 function end(id: Id, reason: EndReason): void {
   if (current()?.id === id) cutShort();
-  if (!send(id, { type: "end", at: clock.now(), reason })) return;
+  if (!send(id, { type: 'end', at: clock.now(), reason })) return;
   stopTalking();
   closeEar();
   const call = current();
@@ -182,7 +146,7 @@ function end(id: Id, reason: EndReason): void {
     () => {
       if (current()?.id === id) callNow.set((s) => void (s.call = null));
     },
-    call?.lines.at(-1)?.from === "note" ? 6000 : 1700,
+    call?.lines.at(-1)?.from === 'note' ? 6000 : 1700
   );
 }
 
@@ -190,67 +154,47 @@ function end(id: Id, reason: EndReason): void {
 function settle(call: Call): void {
   if (isRescue(call)) {
     const met = call.connectedAt !== undefined;
-    const by =
-      call.end === "remote"
-        ? "them"
-        : call.end === "failed"
-          ? "line"
-          : "player";
-    return tryService("emergency")?.hungUp(forRescue(call), { by, met });
+    const by = call.end === 'remote' ? 'them' : call.end === 'failed' ? 'line' : 'player';
+    return tryService('emergency')?.hungUp(forRescue(call), { by, met });
   }
   const actor = call.actorId ? getActor(call.actorId) : undefined;
   const me = playerName();
-  const said = call.lines
-    .filter(({ from }) => from === "player")
-    .map(({ text }) => text);
+  const said = call.lines.filter(({ from }) => from === 'player').map(({ text }) => text);
   const name = actor?.name ?? shownAt(call.number).name;
-  if (call.stage === "person" && call.connectedAt !== undefined) {
-    const minutes = Math.max(
-      1,
-      Math.round(((call.endedAt ?? 0) - call.connectedAt) / MINUTE),
-    );
-    const quote = said.join(" ").slice(0, 220);
+  if (call.stage === 'person' && call.connectedAt !== undefined) {
+    const minutes = Math.max(1, Math.round(((call.endedAt ?? 0) - call.connectedAt) / MINUTE));
+    const quote = said.join(' ').slice(0, 220);
     record({
-      text: `${call.direction === "out" ? `${me} called ${name}` : `${name} called ${me}`} and they talked for ${minutes} min.${quote ? ` ${me} said: "${quote}"` : ""}`,
+      text: `${call.direction === 'out' ? `${me} called ${name}` : `${name} called ${me}`} and they talked for ${minutes} min.${quote ? ` ${me} said: "${quote}"` : ''}`,
       who: actor ? [actor.id] : [],
       weight: 0.18,
       key: `call:${call.id}`,
-      mine: true,
+      mine: true
     });
     const actorId = talkedTo ?? call.actorId;
     if (actorId && said.length)
       schedule(
-        "basics.call.after",
+        'basics.call.after',
         { callId: call.id, actorId, situation: call.situation, done: deeds },
-        { in: 2 * SECOND, key: `call.after:${call.id}` },
+        { in: 2 * SECOND, key: `call.after:${call.id}` }
       );
-  } else if (call.stage === "voicemail" && said.length && actor) {
-    const text = said.join(" ");
+  } else if (call.stage === 'voicemail' && said.length && actor) {
+    const text = said.join(' ');
     record({
       text: `${me} left ${name} a voicemail: "${text.slice(0, 220)}"`,
       who: [actor.id],
       weight: 0.12,
       key: `call:${call.id}`,
-      mine: true,
+      mine: true
     });
     schedule(
-      "basics.call.heard",
+      'basics.call.heard',
       { actorId: actor.id, text, leftAt: clock.now() },
-      { in: chaos.float(3, 90) * MINUTE },
+      { in: chaos.float(3, 90) * MINUTE }
     );
   }
-  if (
-    call.direction === "in" &&
-    (call.end === "missed" || call.end === "declined") &&
-    actor
-  )
-    unanswered(
-      actor,
-      call.situation ?? "",
-      call.opening,
-      call.end === "declined",
-      call.startedAt,
-    );
+  if (call.direction === 'in' && (call.end === 'missed' || call.end === 'declined') && actor)
+    unanswered(actor, call.situation ?? '', call.opening, call.end === 'declined', call.startedAt);
 }
 
 /* ---------------------------------------------------- speaking ---------------------------------------------------- */
@@ -258,7 +202,7 @@ function settle(call: Call): void {
 /** What somebody at the other end is saying, sentence by sentence, while the rest may still be on its way. */
 interface Speech {
   call: Id;
-  from: "them" | "line";
+  from: 'them' | 'line';
   /** The line on the screen it is written to. Recordings start a new one for every sentence. */
   line?: Id;
   text: string;
@@ -284,8 +228,7 @@ function stopTalking(): void {
   thought = null;
   speech = null;
   hush();
-  for (const timer of [voiceTimer, quietTimer, thinkTimer, holdTimer])
-    clearTimeout(timer);
+  for (const timer of [voiceTimer, quietTimer, thinkTimer, holdTimer]) clearTimeout(timer);
   callNow.set((s) => {
     s.speaking = null;
     s.thinking = false;
@@ -293,81 +236,59 @@ function stopTalking(): void {
 }
 
 function speakerFor(call: Call, sentence: string): Speaker {
-  const actor = call.party.startsWith("desk:")
-    ? undefined
-    : getActor(call.actorId ?? "");
+  const actor = call.party.startsWith('desk:') ? undefined : getActor(call.actorId ?? '');
   if (actor && isPerson(actor)) return speakerOf(actor);
   // They say their name first, and sound like it from the first word on.
-  return (agent ??= agentSpeaker(
-    call.id,
-    nameSaid(sentence),
-    partyNow(call).desk?.place ?? actor?.location,
-  ));
+  return (agent ??= agentSpeaker(call.id, nameSaid(sentence), partyNow(call).desk?.place ?? actor?.location));
 }
 
-function startSpeech(
-  call: Id,
-  from: Speech["from"],
-  then?: () => void,
-): Speech {
+function startSpeech(call: Id, from: Speech['from'], then?: () => void): Speech {
   cutShort();
   clearTimeout(quietTimer);
   holdFloor(true);
-  return (speech = { call, from, text: "", open: 0, complete: false, then });
+  return (speech = { call, from, text: '', open: 0, complete: false, then });
 }
 
 function utter(mine: Speech, sentence: string): void {
   const call = current();
   if (speech !== mine || !call || !isLive(mine.call)) return;
-  const fresh = mine.from === "line" || !mine.line;
+  const fresh = mine.from === 'line' || !mine.line;
   if (fresh) {
     const spoken = line(mine.from, sentence);
     // Recordings are played one after the other, and shown when they begin.
-    if (mine.from === "them") send(mine.call, { type: "say", line: spoken });
+    if (mine.from === 'them') send(mine.call, { type: 'say', line: spoken });
     mine.line = spoken.id;
     mine.text = sentence;
     aloud(mine, spoken, 0, sentence);
   } else {
     const from = mine.text.length + 1;
     mine.text += ` ${sentence}`;
-    send(mine.call, { type: "text", id: mine.line as Id, text: mine.text });
+    send(mine.call, { type: 'text', id: mine.line as Id, text: mine.text });
     aloud(mine, { id: mine.line as Id } as CallLine, from, sentence);
   }
 }
 
-function aloud(
-  mine: Speech,
-  spoken: CallLine,
-  from: number,
-  sentence: string,
-): void {
+function aloud(mine: Speech, spoken: CallLine, from: number, sentence: string): void {
   const call = current();
   if (!call) return;
   mine.open++;
   const show = (heard: number): void => {
-    if (speech === mine)
-      callNow.set(
-        (s) => void (s.speaking = { id: spoken.id, heard: from + heard }),
-      );
+    if (speech === mine) callNow.set((s) => void (s.speaking = { id: spoken.id, heard: from + heard }));
   };
   sayAloud({
     text: sentence,
-    who:
-      mine.from === "line"
-        ? machineSpeaker(call.party)
-        : speakerFor(call, sentence),
+    who: mine.from === 'line' ? machineSpeaker(call.party) : speakerFor(call, sentence),
     volume: lineVolume(calls.get().speaker),
     onStart: () => {
       if (speech !== mine) return;
-      if (mine.from === "line")
-        send(mine.call, { type: "say", line: { ...spoken, at: clock.now() } });
+      if (mine.from === 'line') send(mine.call, { type: 'say', line: { ...spoken, at: clock.now() } });
       show(0);
     },
     onProgress: show,
     onEnd: () => {
       mine.open--;
       if (mine.complete && !mine.open) finishSpeech(mine);
-    },
+    }
   });
 }
 
@@ -387,12 +308,7 @@ function finishSpeech(mine: Speech): void {
 }
 
 /** Says something on the line, one sentence after the other. `then` runs when all is said. */
-function speakOut(
-  id: Id,
-  from: Speech["from"],
-  texts: string[],
-  then?: () => void,
-): void {
+function speakOut(id: Id, from: Speech['from'], texts: string[], then?: () => void): void {
   const mine = startSpeech(id, from, then);
   for (const text of texts) utter(mine, text);
   completeSpeech(mine);
@@ -406,14 +322,11 @@ function cutShort(): void {
   hush();
   if (!mine) return;
   callNow.set((s) => void (s.speaking = null));
-  const text = current()?.lines.find(
-    ({ id }) => id === (speaking?.id ?? mine.line),
-  )?.text;
+  const text = current()?.lines.find(({ id }) => id === (speaking?.id ?? mine.line))?.text;
   const id = speaking?.id ?? mine.line;
   if (!text || !id) return;
-  const heard = speaking ? heardOf(text, speaking.heard) : "";
-  if (heard.length < text.length)
-    send(mine.call, { type: "text", id, text: heard && `${heard} —` });
+  const heard = speaking ? heardOf(text, speaking.heard) : '';
+  if (heard.length < text.length) send(mine.call, { type: 'text', id, text: heard && `${heard} —` });
 }
 
 /** The player talks over them. They fall silent, and nobody goes on thinking about an answer to something older. */
@@ -436,38 +349,28 @@ export function heardOf(text: string, chars: number): string {
 /** The player is writing what they want to say: that is no silence. */
 export function typing(): void {
   const call = current();
-  if (call && call.stage === "person" && !speech && !thought)
-    listenForSilence(call.id);
+  if (call && call.stage === 'person' && !speech && !thought) listenForSilence(call.id);
 }
 
 const MUTE_PATIENCE = [38, 45, 45];
 const VOICE_PATIENCE = [7.5, 9, 10];
 function listenForSilence(id: Id): void {
   clearTimeout(quietTimer);
-  if (current()?.stage !== "person") return;
+  if (current()?.stage !== 'person') return;
   // Whoever has to type needs longer than somebody who only has to open their mouth.
-  const patience =
-    earState.get().status === "on" ? VOICE_PATIENCE : MUTE_PATIENCE;
+  const patience = earState.get().status === 'on' ? VOICE_PATIENCE : MUTE_PATIENCE;
   const call = current();
   // A control room does not wait for anybody to find their words.
   const most = call && isRescue(call) ? 15 : Infinity;
-  const seconds =
-    Math.min(most, patience[Math.min(silences, 2)]) + chaos.float(0, 2.5);
+  const seconds = Math.min(most, patience[Math.min(silences, 2)]) + chaos.float(0, 2.5);
   quietTimer = setTimeout(() => {
     const call = current();
-    if (
-      !isLive(id) ||
-      call?.stage !== "person" ||
-      call.heldAt ||
-      speech ||
-      thought
-    )
-      return;
+    if (!isLive(id) || call?.stage !== 'person' || call.heldAt || speech || thought) return;
     silences++;
     void answer(
       id,
-      `Nobody has said a word for ${Math.round(seconds)} seconds, but the line is open.${silences > 2 ? " This is the third time in a row: they give up and hang up." : ""}`,
-      silences > 2 ? "leave" : silences < 2 ? "stay" : undefined,
+      `Nobody has said a word for ${Math.round(seconds)} seconds, but the line is open.${silences > 2 ? ' This is the third time in a row: they give up and hang up.' : ''}`,
+      silences > 2 ? 'leave' : silences < 2 ? 'stay' : undefined
     );
   }, seconds * SECOND);
 }
@@ -477,21 +380,18 @@ function listenForSilence(id: Id): void {
 /** Dials. Returns why not, when the phone refuses. */
 export function placeCall(input: string): string | null {
   const running = current();
-  if (running && running.phase !== "ended") {
+  if (running && running.phase !== 'ended') {
     openCallScreen();
     return null;
   }
   const kind = kindOfNumber(input);
-  const rescue = tryService("emergency");
-  const sos = kind === "emergency" ? rescue?.line(input) : undefined;
-  if (kind === "emergency" && !sos)
-    return rescue?.refusal(input) ?? EMERGENCY_NUMBER;
-  if (kind === "short")
-    return "This is a short code. It takes text messages, not calls.";
-  if (kind !== "line" && !sos)
-    return kind === "partial" ? "Enter a complete phone number." : REAL_NUMBER;
+  const rescue = tryService('emergency');
+  const sos = kind === 'emergency' ? rescue?.line(input) : undefined;
+  if (kind === 'emergency' && !sos) return rescue?.refusal(input) ?? EMERGENCY_NUMBER;
+  if (kind === 'short') return 'This is a short code. It takes text messages, not calls.';
+  if (kind !== 'line' && !sos) return kind === 'partial' ? 'Enter a complete phone number.' : REAL_NUMBER;
   if (os.get().quick.airplane) {
-    if (!sos) return "Turn off airplane mode to make a call.";
+    if (!sos) return 'Turn off airplane mode to make a call.';
     // An emergency call switches the radio on by itself.
     os.set((s) => void (s.quick.airplane = false));
   }
@@ -502,16 +402,16 @@ export function placeCall(input: string): string | null {
       : input;
   const party = partyAt(number);
   const call: Call = {
-    id: newId("call"),
-    direction: "out",
+    id: newId('call'),
+    direction: 'out',
     number,
     party: party.key,
     actorId: party.actorId,
-    phase: "dialing",
+    phase: 'dialing',
     startedAt: clock.now(),
     muted: false,
     lines: [],
-    digits: "",
+    digits: ''
   };
   // Both need the tap that started this call.
   wakeSound();
@@ -524,7 +424,7 @@ export function placeCall(input: string): string | null {
 
 export function callActor(actorId: Id): string | null {
   const actor = getActor(actorId);
-  if (!actor) return "This contact no longer exists.";
+  if (!actor) return 'This contact no longer exists.';
   if (!actor.simulatable) return REAL_NUMBER;
   return placeCall(numberOf(actor));
 }
@@ -533,190 +433,152 @@ async function connect(id: Id, party: Party): Promise<void> {
   await wait(1400);
   if (!isLive(id)) return;
   if (isOwnNumber(party.number)) {
-    sounds("busy");
+    sounds('busy');
     await wait(4000);
-    return end(id, "busy");
+    return end(id, 'busy');
   }
-  if (party.kind === "nobody") {
-    send(id, { type: "connect", at: clock.now(), stage: "announcement" });
-    sounds("notInService");
+  if (party.kind === 'nobody') {
+    send(id, { type: 'connect', at: clock.now(), stage: 'announcement' });
+    sounds('notInService');
     await wait(1300);
     if (isLive(id))
       speakOut(
         id,
-        "line",
+        'line',
         [
           "We're sorry. You have reached a number that has been disconnected or is no longer in service.",
-          "If you feel you have reached this recording in error, please check the number and try your call again.",
+          'If you feel you have reached this recording in error, please check the number and try your call again.'
         ],
-        () => end(id, "remote"),
+        () => end(id, 'remote')
       );
     return;
   }
-  send(id, { type: "ring" });
-  if (!brainAvailable("live")) return unreachable(id);
-  if (party.kind === "emergency") return reachControlRoom(id, party.number);
-  if (party.kind === "business") return reachBusiness(id, party);
-  const actor =
-    party.kind === "stranger"
-      ? strangerAt(party.number)
-      : getActor(party.actorId ?? "");
-  if (!actor) return end(id, "no_answer");
+  send(id, { type: 'ring' });
+  if (!brainAvailable('live')) return unreachable(id);
+  if (party.kind === 'emergency') return reachControlRoom(id, party.number);
+  if (party.kind === 'business') return reachBusiness(id, party);
+  const actor = party.kind === 'stranger' ? strangerAt(party.number) : getActor(party.actorId ?? '');
+  if (!actor) return end(id, 'no_answer');
   callNow.set((s) => {
     if (s.call?.id === id) s.call.actorId = actor.id;
   });
-  await reachPerson(id, actor, party.kind === "stranger");
+  await reachPerson(id, actor, party.kind === 'stranger');
 }
 
-const PROBLEM: Partial<Record<BrainError["problem"], string>> = {
-  no_key:
-    "Nobody can pick up while Claude is not connected. Add a key in Settings.",
-  bad_key: "Nobody can pick up: Anthropic rejected the Claude key in Settings.",
-  budget: "Nobody can pick up: the daily budget for Claude is used up.",
-  no_credit: "Nobody can pick up: the Anthropic account is out of credit.",
+const PROBLEM: Partial<Record<BrainError['problem'], string>> = {
+  no_key: 'Nobody can pick up while Claude is not connected. Add a key in Settings.',
+  bad_key: 'Nobody can pick up: Anthropic rejected the Claude key in Settings.',
+  budget: 'Nobody can pick up: the daily budget for Claude is used up.',
+  no_credit: 'Nobody can pick up: the Anthropic account is out of credit.'
 };
 function unreachable(id: Id, error?: unknown): void {
-  const problem = error instanceof BrainError ? error.problem : "no_key";
-  const text =
-    !brainAvailable("live") || PROBLEM[problem] ? PROBLEM[problem] : undefined;
-  add(id, "note", text ?? "The call was dropped. No connection to Claude.");
-  end(id, "failed");
+  const problem = error instanceof BrainError ? error.problem : 'no_key';
+  const text = !brainAvailable('live') || PROBLEM[problem] ? PROBLEM[problem] : undefined;
+  add(id, 'note', text ?? 'The call was dropped. No connection to Claude.');
+  end(id, 'failed');
 }
 
 /** Somebody whose whole job it is to pick up. */
 async function reachControlRoom(id: Id, number: string): Promise<void> {
-  const taken = tryService("emergency")?.pickUp({
-    id,
-    number,
-    direction: "out",
-  });
-  if (!taken) return end(id, "no_answer");
+  const taken = tryService('emergency')?.pickUp({ id, number, direction: 'out' });
+  if (!taken) return end(id, 'no_answer');
   await wait(taken.after);
-  if (!send(id, { type: "connect", at: clock.now(), stage: "person" })) return;
+  if (!send(id, { type: 'connect', at: clock.now(), stage: 'person' })) return;
   listenToPlayer();
-  speakOut(id, "them", taken.says);
+  speakOut(id, 'them', taken.says);
 }
 
 const forRescue = (call: Call, words?: string) => ({
   id: call.id,
   number: call.number,
   direction: call.direction,
-  lines: [
-    ...transcript(call),
-    ...(words
-      ? [{ from: "player" as const, text: words, at: clock.now() }]
-      : []),
-  ],
+  lines: [...transcript(call), ...(words ? [{ from: 'player' as const, text: words, at: clock.now() }] : [])]
 });
-const isRescue = (call: Pick<Call, "party">): boolean =>
-  call.party.startsWith("emergency:");
+const isRescue = (call: Pick<Call, 'party'>): boolean => call.party.startsWith('emergency:');
 
 const RING_OUT = 24 * SECOND;
 
 /** With quick replies on nobody is made to wait for the evening. A reason of their own still counts. */
 const HANDY =
-  "They have the phone in their hand and a moment to talk, whatever the hour. They pick up, numbers they do not know included, unless they have a real reason not to talk to this very person: a fight, fear, a debt, being fed up with them.";
+  'They have the phone in their hand and a moment to talk, whatever the hour. They pick up, numbers they do not know included, unless they have a real reason not to talk to this very person: a fight, fear, a debt, being fed up with them.';
 
 /** What this one person does when that number rings. The same tomorrow. */
 function habit({ id, traits, relation }: Actor): string {
   if (relation.familiarity >= 12)
-    return "It is somebody they know: they pick up, unless they really cannot right now, and then text back why not.";
-  return hash(`picks-up:${id}`) % 100 <
-    65 + traits.warmth * 35 - traits.skepticism * 15
-    ? "They pick up numbers they hardly know whenever they are awake and have a hand free: it could be a delivery, a customer or the school."
-    : "They let numbers they hardly know ring nearly always, and listen to the voicemail later.";
+    return 'It is somebody they know: they pick up, unless they really cannot right now, and then text back why not.';
+  return hash(`picks-up:${id}`) % 100 < 65 + traits.warmth * 35 - traits.skepticism * 15
+    ? 'They pick up numbers they hardly know whenever they are awake and have a hand free: it could be a delivery, a customer or the school.'
+    : 'They let numbers they hardly know ring nearly always, and listen to the voicemail later.';
 }
 
-async function reachPerson(
-  id: Id,
-  actor: Actor,
-  stranger: boolean,
-): Promise<void> {
+async function reachPerson(id: Id, actor: Actor, stranger: boolean): Promise<void> {
   const started = Date.now();
   let result: ConverseResult;
   try {
     result = await converse(
       {
         actorId: actor.id,
-        channel: "call",
+        channel: 'call',
         transcript: [
           {
-            from: "other",
-            name: "Their phone",
+            from: 'other',
+            name: 'Their phone',
             text: `rings. The display says ${stranger ? `"${getPlayer()?.phone}", a number they do not know` : `"${playerName()}"`}.`,
-            at: clock.now(),
-          },
+            at: clock.now()
+          }
         ],
-        situation: `${playerName()} is calling them right now.${lastTalk(actor.id)} Decide whether they pick up. ${hurried() ? HANDY : `It depends on who they are, what they are doing at this hour where they live, and whether they want to talk. ${habit(actor)}`} decision "reply": they pick up; messages is the one short thing they say into the phone before they know what it is about, a word or two (delayMinutes 0). "ignore": they let it ring or do not hear it. "later": they cannot talk now; messages may hold a text they send instead. "block": they reject the call.`,
+        situation: `${playerName()} is calling them right now.${lastTalk(actor.id)} Decide whether they pick up. ${hurried() ? HANDY : `It depends on who they are, what they are doing at this hour where they live, and whether they want to talk. ${habit(actor)}`} decision "reply": they pick up; messages is the one short thing they say into the phone before they know what it is about, a word or two (delayMinutes 0). "ignore": they let it ring or do not hear it. "later": they cannot talk now; messages may hold a text they send instead. "block": they reject the call.`
       },
-      "live",
+      'live'
     );
   } catch (error) {
     if (isLive(id)) unreachable(id, error);
     return;
   }
-  const ringing = (ms: Ms): Promise<void> =>
-    wait(Math.max(0, ms - (Date.now() - started)));
-  if (result.decision === "reply" && result.messages.length) {
-    await ringing(
-      (hurried() ? chaos.float(2.5, 6) : chaos.float(4, 13)) * SECOND,
-    );
-    if (!send(id, { type: "connect", at: clock.now(), stage: "person" }))
-      return;
+  const ringing = (ms: Ms): Promise<void> => wait(Math.max(0, ms - (Date.now() - started)));
+  if (result.decision === 'reply' && result.messages.length) {
+    await ringing((hurried() ? chaos.float(2.5, 6) : chaos.float(4, 13)) * SECOND);
+    if (!send(id, { type: 'connect', at: clock.now(), stage: 'person' })) return;
     talkedTo = actor.id;
     listenToPlayer();
     await wait(350);
-    if (isLive(id) && !speech && !thought)
-      speakOut(id, "them", result.messages.slice(0, 1).map(speakable));
+    if (isLive(id) && !speech && !thought) speakOut(id, 'them', result.messages.slice(0, 1).map(speakable));
     return;
   }
-  if (result.decision === "later")
+  if (result.decision === 'later')
     result.messages.forEach((body, i) =>
       schedule(
-        "basics.text.say",
+        'basics.text.say',
         { thread: numberOf(actor), actorId: actor.id, body },
-        { in: Math.max(20 * SECOND, result.delayMs) + i * 9 * SECOND },
-      ),
+        { in: Math.max(20 * SECOND, result.delayMs) + i * 9 * SECOND }
+      )
     );
-  await ringing(
-    result.decision === "block"
-      ? 9 * SECOND
-      : hurried()
-        ? 15 * SECOND
-        : RING_OUT,
-  );
-  if (!isLive(id) || current()?.phase !== "ringing") return;
-  if (actor.relation.blockedPlayer) return end(id, "busy");
+  await ringing(result.decision === 'block' ? 9 * SECOND : hurried() ? 15 * SECOND : RING_OUT);
+  if (!isLive(id) || current()?.phase !== 'ringing') return;
+  if (actor.relation.blockedPlayer) return end(id, 'busy');
   await voicemailBox(id);
 }
 
 async function voicemailBox(id: Id): Promise<void> {
   const call = current();
-  if (
-    !call ||
-    !send(id, { type: "connect", at: clock.now(), stage: "voicemail" })
-  )
-    return;
+  if (!call || !send(id, { type: 'connect', at: clock.now(), stage: 'voicemail' })) return;
   const digits = prettyNumber(call.number);
   speakOut(
     id,
-    "line",
+    'line',
     [
       `Your call has been forwarded to an automatic voice message system. ${digits} is not available.`,
-      "At the tone, please record your message. When you have finished recording, you may hang up.",
+      'At the tone, please record your message. When you have finished recording, you may hang up.'
     ],
     () => {
-      sounds("beep");
+      sounds('beep');
       setTimeout(() => {
         if (!isLive(id)) return;
         sounds(null);
         listenToPlayer();
       }, 600);
-      quietTimer = setTimeout(
-        () => isLive(id) && end(id, "remote"),
-        2 * MINUTE,
-      );
-    },
+      quietTimer = setTimeout(() => isLive(id) && end(id, 'remote'), 2 * MINUTE);
+    }
   );
 }
 
@@ -725,22 +587,13 @@ function lastTalk(actorId: Id): string {
   const last = calls
     .get()
     .log.find(
-      (e) =>
-        e.actorId === actorId &&
-        e.lines?.length &&
-        clock.now() - e.at < 3 * DAY &&
-        e.durationMs,
+      (e) => e.actorId === actorId && e.lines?.length && clock.now() - e.at < 3 * DAY && e.durationMs
     );
-  const lines = last?.lines
-    ?.filter(({ from }) => from === "player" || from === "them")
-    .slice(-6);
-  if (!last || !lines?.length || last.id === current()?.id) return "";
-  return ` They last spoke on the phone ${inHomeTime(last.at, { weekday: "long", hour: "numeric", minute: "2-digit" })}; it ended with: ${lines
-    .map(
-      ({ from, text }) =>
-        `${from === "player" ? playerName() : "they"}: "${text}"`,
-    )
-    .join(" ")}`;
+  const lines = last?.lines?.filter(({ from }) => from === 'player' || from === 'them').slice(-6);
+  if (!last || !lines?.length || last.id === current()?.id) return '';
+  return ` They last spoke on the phone ${inHomeTime(last.at, { weekday: 'long', hour: 'numeric', minute: '2-digit' })}; it ended with: ${lines
+    .map(({ from, text }) => `${from === 'player' ? playerName() : 'they'}: "${text}"`)
+    .join(' ')}`;
 }
 
 /* ---------------------------------------------------- companies --------------------------------------------------- */
@@ -748,29 +601,19 @@ function lastTalk(actorId: Id): string {
 const Menu = z.object({
   greeting: z
     .string()
-    .describe(
-      "one or two sentences: thanks, the name, and a notice such a line really plays",
-    ),
+    .describe('one or two sentences: thanks, the name, and a notice such a line really plays'),
   options: z
     .array(
       z.object({
         label: z
           .string()
-          .describe(
-            'what the choice is about, 2 to 5 words, lower case: "billing and payments"',
-          ),
-        says: z
-          .string()
-          .describe(
-            "what the recording says after it was chosen, one sentence",
-          ),
-      }),
+          .describe('what the choice is about, 2 to 5 words, lower case: "billing and payments"'),
+        says: z.string().describe('what the recording says after it was chosen, one sentence')
+      })
     )
-    .describe("2 to 4 choices, for what people really call this place about"),
-  alwaysOpen: z.boolean().describe("whether somebody answers day and night"),
-  closed: z
-    .string()
-    .describe("what the recording says outside business hours, with the hours"),
+    .describe('2 to 4 choices, for what people really call this place about'),
+  alwaysOpen: z.boolean().describe('whether somebody answers day and night'),
+  closed: z.string().describe('what the recording says outside business hours, with the hours')
 });
 const MENU_SYSTEM = `You write the recorded menu callers hear when they phone an organisation. It is a machine: impersonal, clear, a little too long, exactly like the ones people know. Do not number the choices and do not say which key to press, the phone system adds that. No opening offers, no invented phone numbers or web addresses. Never mention simulations.`;
 
@@ -779,24 +622,24 @@ async function menuOf(party: Party, name: string): Promise<PhoneMenu> {
   if (known) return known;
   const actor = party.actorId ? getActor(party.actorId) : undefined;
   const menu = await brain.json({
-    task: "phone.menu",
-    lane: "live",
+    task: 'phone.menu',
+    lane: 'live',
     system: MENU_SYSTEM,
-    prompt: `${worldBrief({ news: 0 })}\nOrganisation: ${name}${actor?.bio ? `\nAbout: ${actor.bio.slice(0, 300)}` : ""}${party.desk ? `\nThe line leads to: ${party.desk.role.slice(0, 600)}` : ""}`,
-    schema: Menu,
+    prompt: `${worldBrief({ news: 0 })}\nOrganisation: ${name}${actor?.bio ? `\nAbout: ${actor.bio.slice(0, 300)}` : ''}${party.desk ? `\nThe line leads to: ${party.desk.role.slice(0, 600)}` : ''}`,
+    schema: Menu
   });
   const clean: PhoneMenu = {
     greeting: menu.greeting.trim(),
     options: menu.options.slice(0, 4).filter(({ label }) => label.trim()),
     alwaysOpen: menu.alwaysOpen,
-    closed: menu.closed.trim(),
+    closed: menu.closed.trim()
   };
   calls.set((s) => void (s.menus[party.key] = clean));
   return clean;
 }
 
 const partyNow = (call: Call): Party =>
-  call.party.startsWith("actor:") && getActor(call.party.slice(6))
+  call.party.startsWith('actor:') && getActor(call.party.slice(6))
     ? partyOfActor(getActor(call.party.slice(6)) as Actor)
     : partyAt(call.number);
 
@@ -804,7 +647,7 @@ const partyNow = (call: Call): Party =>
 function isOpen(menu: PhoneMenu, party: Party): boolean {
   if (menu.alwaysOpen || hurried()) return true;
   const org = party.desk && findOrg(party.desk.org);
-  const zone = org ? zoneOf(org) : (getPlayer()?.home.timezone ?? "UTC");
+  const zone = org ? zoneOf(org) : (getPlayer()?.home.timezone ?? 'UTC');
   const { hour, weekday } = localTime(zone, clock.now());
   return weekday > 0 && weekday < 6 && hour >= 8 && hour < 18;
 }
@@ -820,176 +663,127 @@ async function reachBusiness(id: Id, party: Party): Promise<void> {
     if (isLive(id)) unreachable(id, error);
     return;
   }
-  if (
-    !isLive(id) ||
-    !send(id, { type: "connect", at: clock.now(), stage: "menu" })
-  )
-    return;
+  if (!isLive(id) || !send(id, { type: 'connect', at: clock.now(), stage: 'menu' })) return;
   listenToPlayer();
   if (!isOpen(menu, party))
-    return speakOut(id, "line", [menu.greeting, menu.closed], () =>
-      end(id, "remote"),
-    );
-  speakOut(id, "line", [menu.greeting, choices(menu)], () =>
-    repeatMenu(id, menu, 1),
-  );
+    return speakOut(id, 'line', [menu.greeting, menu.closed], () => end(id, 'remote'));
+  speakOut(id, 'line', [menu.greeting, choices(menu)], () => repeatMenu(id, menu, 1));
 }
 
 const choices = (menu: PhoneMenu): string =>
-  `${menu.options.map(({ label }, i) => `For ${label}, press ${i + 1}.`).join(" ")} To speak with a representative, press 0. To hear these options again, press star.`;
+  `${menu.options.map(({ label }, i) => `For ${label}, press ${i + 1}.`).join(' ')} To speak with a representative, press 0. To hear these options again, press star.`;
 
 function repeatMenu(id: Id, menu: PhoneMenu, times: number): void {
   quietTimer = setTimeout(() => {
-    if (!isLive(id) || current()?.stage !== "menu") return;
+    if (!isLive(id) || current()?.stage !== 'menu') return;
     if (times > 2)
-      return speakOut(
-        id,
-        "line",
-        ["We didn't receive a response. Goodbye."],
-        () => end(id, "remote"),
-      );
-    speakOut(id, "line", [choices(menu)], () =>
-      repeatMenu(id, menu, times + 1),
-    );
+      return speakOut(id, 'line', ["We didn't receive a response. Goodbye."], () => end(id, 'remote'));
+    speakOut(id, 'line', [choices(menu)], () => repeatMenu(id, menu, times + 1));
   }, 9 * SECOND);
 }
 
 export function pressKey(key: string): void {
   if (calls.get().keypadTones) dtmf(key);
   const call = current();
-  if (!call || !send(call.id, { type: "digit", digit: key })) return;
-  if (call.stage === "menu") choose(call, key);
+  if (!call || !send(call.id, { type: 'digit', digit: key })) return;
+  if (call.stage === 'menu') choose(call, key);
   // The way to answer for somebody who cannot speak.
-  else if (call.stage === "person" && isRescue(call)) {
+  else if (call.stage === 'person' && isRescue(call)) {
     clearTimeout(quietTimer);
     silences = 0;
-    void answer(
-      call.id,
-      `The caller says nothing, but pressed the key ${key}.`,
-    );
+    void answer(call.id, `The caller says nothing, but pressed the key ${key}.`);
   }
 }
 
 function choose(call: Call, key: string): void {
   const menu = calls.get().menus[call.party];
   if (!menu) return;
-  if (key === "*") {
+  if (key === '*') {
     interrupt();
     clearTimeout(quietTimer);
-    return speakOut(call.id, "line", [choices(menu)], () =>
-      repeatMenu(call.id, menu, 1),
-    );
+    return speakOut(call.id, 'line', [choices(menu)], () => repeatMenu(call.id, menu, 1));
   }
-  const option = key === "0" ? null : menu.options[Number(key) - 1];
+  const option = key === '0' ? null : menu.options[Number(key) - 1];
   if (option === undefined) {
     interrupt();
     clearTimeout(quietTimer);
-    return speakOut(
-      call.id,
-      "line",
-      ["Sorry, that's not a valid option."],
-      () => repeatMenu(call.id, menu, 1),
+    return speakOut(call.id, 'line', ["Sorry, that's not a valid option."], () =>
+      repeatMenu(call.id, menu, 1)
     );
   }
   void queueUp(call, option);
 }
 
-const DIGITS = "zero one two three four five six seven eight nine".split(" ");
+const DIGITS = 'zero one two three four five six seven eight nine'.split(' ');
 /** Speech recognition of the machine kind: it knows its own words, numbers and "representative". */
-export function menuChoice(
-  options: { label: string }[],
-  text: string,
-): string | number | null {
+export function menuChoice(options: { label: string }[], text: string): string | number | null {
   const said = text.toLowerCase();
-  if (
-    /\b(representative|agent|operator|human|person|people|somebody|someone|anyone)\b/.test(
-      said,
-    )
-  )
-    return "0";
-  if (/\b(repeat|again|star)\b/.test(said)) return "*";
+  if (/\b(representative|agent|operator|human|person|people|somebody|someone|anyone)\b/.test(said))
+    return '0';
+  if (/\b(repeat|again|star)\b/.test(said)) return '*';
   const words: string[] = said.match(/[a-z]{3,}/g) ?? [];
   // "billing" is close enough to "bill", "cards" to "card".
   const alike = (a: string, b: string): boolean =>
-    a === b ||
-    (a.length > 3 &&
-      b.length > 3 &&
-      (a.startsWith(b.slice(0, 5)) || b.startsWith(a.slice(0, 5))));
+    a === b || (a.length > 3 && b.length > 3 && (a.startsWith(b.slice(0, 5)) || b.startsWith(a.slice(0, 5))));
   const hits = options.map(
     ({ label }) =>
       (label.toLowerCase().match(/[a-z]{4,}/g) ?? []).filter((wanted) =>
-        words.some((word) => alike(word, wanted)),
-      ).length,
+        words.some((word) => alike(word, wanted))
+      ).length
   );
   const best = Math.max(0, ...hits);
   if (best) return hits.indexOf(best);
-  const digit =
-    /\b(\d)\b/.exec(said)?.[1] ??
-    DIGITS.findIndex((name) => words.includes(name));
+  const digit = /\b(\d)\b/.exec(said)?.[1] ?? DIGITS.findIndex((name) => words.includes(name));
   return digit === -1 ? null : String(digit);
 }
 function menuHears(call: Call, text: string): void {
   const menu = calls.get().menus[call.party];
   if (!menu) return;
   const choice = menuChoice(menu.options, text);
-  if (typeof choice === "number")
-    return void queueUp(call, menu.options[choice]);
+  if (typeof choice === 'number') return void queueUp(call, menu.options[choice]);
   if (choice !== null) return choose(call, choice);
   clearTimeout(quietTimer);
-  speakOut(
-    call.id,
-    "line",
-    ["I'm sorry, I didn't get that.", choices(menu)],
-    () => repeatMenu(call.id, menu, 2),
+  speakOut(call.id, 'line', ["I'm sorry, I didn't get that.", choices(menu)], () =>
+    repeatMenu(call.id, menu, 2)
   );
 }
 
-async function queueUp(
-  call: Call,
-  option: PhoneMenu["options"][number] | null,
-): Promise<void> {
+async function queueUp(call: Call, option: PhoneMenu['options'][number] | null): Promise<void> {
   const { id } = call;
   interrupt();
   clearTimeout(quietTimer);
-  const { hour, weekday } = localTime(
-    getPlayer()?.home.timezone ?? "UTC",
-    clock.now(),
-  );
+  const { hour, weekday } = localTime(getPlayer()?.home.timezone ?? 'UTC', clock.now());
   const busy = weekday > 0 && weekday < 6 && hour >= 9 && hour < 17 ? 1 : 0.45;
   // The same for everybody who calls within ten minutes.
   const seconds = Math.round(
     hurried()
       ? chaos.float(4, 9)
-      : 12 +
-          rng(
-            `queue:${call.party}:${Math.floor(clock.now() / (10 * MINUTE))}`,
-          ).float(0, 75) *
-            busy,
+      : 12 + rng(`queue:${call.party}:${Math.floor(clock.now() / (10 * MINUTE))}`).float(0, 75) * busy
   );
   const ready = Date.now() + seconds * SECOND;
   speakOut(
     id,
-    "line",
+    'line',
     [
       ...(option ? [option.says] : []),
-      `Please hold for the next available representative. Your estimated wait time is ${seconds < 60 ? "less than one minute" : "less than two minutes"}. This call may be recorded for quality and training purposes.`,
+      `Please hold for the next available representative. Your estimated wait time is ${seconds < 60 ? 'less than one minute' : 'less than two minutes'}. This call may be recorded for quality and training purposes.`
     ],
     () => {
-      send(id, { type: "stage", stage: "queue" });
+      send(id, { type: 'stage', stage: 'queue' });
       pauseEar();
       setTimeout(
         () => {
-          if (!isLive(id) || current()?.stage !== "queue") return;
-          send(id, { type: "stage", stage: "person" });
+          if (!isLive(id) || current()?.stage !== 'queue') return;
+          send(id, { type: 'stage', stage: 'person' });
           listenToPlayer();
           void answer(
             id,
-            `The caller ${option ? `chose "${option.label}" in the phone menu` : "asked for a representative"} and waited ${seconds} seconds in the queue. You are the agent who takes the call now: say your first name and ask how you can help.`,
+            `The caller ${option ? `chose "${option.label}" in the phone menu` : 'asked for a representative'} and waited ${seconds} seconds in the queue. You are the agent who takes the call now: say your first name and ask how you can help.`
           );
         },
-        Math.max(4 * SECOND, ready - Date.now()),
+        Math.max(4 * SECOND, ready - Date.now())
       );
-    },
+    }
   );
 }
 
@@ -999,26 +793,19 @@ async function queueUp(
 export function say(text: string, spoken = false): void {
   const call = current();
   const words = text.trim();
-  if (!words || call?.phase !== "connected" || call.muted || call.heldAt)
-    return;
+  if (!words || call?.phase !== 'connected' || call.muted || call.heldAt) return;
   clearTimeout(quietTimer);
   silences = 0;
   // What was thought out during the pause is the answer to exactly these words.
-  const ready =
-    spoken && thought?.to && sameWords(thought.to, words) && !thought.failed
-      ? thought
-      : null;
+  const ready = spoken && thought?.to && sameWords(thought.to, words) && !thought.failed ? thought : null;
   if (!ready) interrupt();
-  add(call.id, "player", words);
-  if (call.stage === "menu") return menuHears(call, words);
-  if (call.stage === "voicemail") {
-    quietTimer = setTimeout(
-      () => isLive(call.id) && end(call.id, "remote"),
-      MINUTE,
-    );
+  add(call.id, 'player', words);
+  if (call.stage === 'menu') return menuHears(call, words);
+  if (call.stage === 'voicemail') {
+    quietTimer = setTimeout(() => isLive(call.id) && end(call.id, 'remote'), MINUTE);
     return;
   }
-  if (call.stage !== "person") return;
+  if (call.stage !== 'person') return;
   if (ready) return voice(ready);
   // Two sentences typed in a row are one thought.
   clearTimeout(thinkTimer);
@@ -1031,7 +818,7 @@ const sameWords = (a: string, b: string): boolean => {
   const bare = (text: string): string =>
     text
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .trim();
   return bare(a) === bare(b);
 };
@@ -1047,47 +834,37 @@ function listenToPlayer(): void {
     },
     onPause: (text) => {
       const now = current();
-      if (
-        now?.stage !== "person" ||
-        now.heldAt ||
-        now.muted ||
-        (thought?.to && sameWords(thought.to, text))
-      )
+      if (now?.stage !== 'person' || now.heldAt || now.muted || (thought?.to && sameWords(thought.to, text)))
         return;
       thought?.stop.abort();
       thought = think(now, { words: text });
     },
-    onTurn: (text) => say(text, true),
+    onTurn: (text) => say(text, true)
   });
 }
 
 const HANG_UP: Ability = {
-  id: "hang_up",
-  what: "hang up after these words. Always together with their goodbye, or when the player has said goodbye. Also when it is a wrong number, nobody answers, or they have had enough.",
-  run: () => "They hung up.",
+  id: 'hang_up',
+  what: 'hang up after these words. Always together with their goodbye, or when the player has said goodbye. Also when it is a wrong number, nobody answers, or they have had enough.',
+  run: () => 'They hung up.'
 };
 
-function transcript(call: {
-  lines: Pick<CallLine, "from" | "text" | "at">[];
-}): TranscriptLine[] {
+function transcript(call: { lines: Pick<CallLine, 'from' | 'text' | 'at'>[] }): TranscriptLine[] {
   return call.lines.flatMap(({ from, text, at }): TranscriptLine[] =>
-    from === "note"
+    from === 'note'
       ? []
       : [
-          from === "player"
-            ? { from: "player", text, at }
-            : from === "them"
-              ? { from: "actor", text, at }
+          from === 'player'
+            ? { from: 'player', text, at }
+            : from === 'them'
+              ? { from: 'actor', text, at }
               : {
-                  from: "other",
-                  name:
-                    from === "screen"
-                      ? "The player's call screening"
-                      : "Recording",
+                  from: 'other',
+                  name: from === 'screen' ? "The player's call screening" : 'Recording',
                   text,
-                  at,
-                },
-        ],
+                  at
+                }
+        ]
   );
 }
 
@@ -1107,49 +884,36 @@ interface Thought {
 }
 let thought: Thought | null = null;
 
-const AT_LARGE = ["", "", "", "Bengaluru, India", "Manila, Philippines"];
+const AT_LARGE = ['', '', '', 'Bengaluru, India', 'Manila, Philippines'];
 /** Large companies have their calls answered wherever it is cheap, and one hears it. */
 function seatOf(call: Call, party: Party): string {
   const { desk } = party;
-  if (!desk || desk.place) return desk?.place ?? "";
-  return desk.real === false
-    ? ""
-    : AT_LARGE[hash(`seat:${call.id}`) % AT_LARGE.length];
+  if (!desk || desk.place) return desk?.place ?? '';
+  return desk.real === false ? '' : AT_LARGE[hash(`seat:${call.id}`) % AT_LARGE.length];
 }
 
 function think(
   call: Call,
   /** `stay`: too early to give up on the player. */
-  {
-    words,
-    moment,
-    stay,
-  }: { words?: string; moment?: string; stay?: boolean } = {},
+  { words, moment, stay }: { words?: string; moment?: string; stay?: boolean } = {}
 ): Thought {
-  const mine: Thought = {
-    to: words,
-    stop: new AbortController(),
-    sentences: [],
-    actions: [],
-    over: false,
-  };
+  const mine: Thought = { to: words, stop: new AbortController(), sentences: [], actions: [], over: false };
   if (isRescue(call)) {
-    void tryService("emergency")
+    void tryService('emergency')
       ?.answer(forRescue(call, words), {
         moment,
         signal: mine.stop.signal,
         hear: (sentence) => {
           mine.sentences.push(sentence);
           if (mine.out) utterFirst(mine, mine.out);
-        },
+        }
       })
       .then(
         ({ over, settle }) => {
           mine.settle = settle;
-          if (over)
-            mine.actions = [{ deskId: "", abilityId: "hang_up", args: {} }];
+          if (over) mine.actions = [{ deskId: '', abilityId: 'hang_up', args: {} }];
         },
-        (error: unknown) => void (mine.failed = error),
+        (error: unknown) => void (mine.failed = error)
       )
       .then(() => {
         mine.over = true;
@@ -1158,43 +922,32 @@ function think(
     return mine;
   }
   const party = partyNow(call);
-  const actor =
-    getActor(call.actorId ?? "") ??
-    (party.actorId ? getActor(party.actorId) : undefined);
+  const actor = getActor(call.actorId ?? '') ?? (party.actorId ? getActor(party.actorId) : undefined);
   const seat = seatOf(call, party);
   const lines = transcript(call);
-  if (words) lines.push({ from: "player", text: words, at: clock.now() });
+  if (words) lines.push({ from: 'player', text: words, at: clock.now() });
   const last = lines.at(-1);
   const situation = [
-    call.direction === "in"
+    call.direction === 'in'
       ? `They called ${playerName()}. Why: ${call.situation}`
-      : `${playerName()} called them.${actor ? lastTalk(actor.id) : ""}`,
+      : `${playerName()} called them.${actor ? lastTalk(actor.id) : ''}`,
     party.desk &&
-      `One person took this call${seat ? ` and sits in ${seat}, with a first name from there` : ""}; the same one all the way through.`,
-    deeds.length > 0 && `<done>\n${deeds.join("\n")}\n</done>`,
-    last?.from === "player" &&
-      /\b(bye|goodbye|good night|see you|talk (to you )?(later|soon))\b/i.test(
-        last.text,
-      ) &&
-      "The player has just said goodbye. They say theirs in a few words and hang_up, unless something really has to be said first.",
-    moment,
+      `One person took this call${seat ? ` and sits in ${seat}, with a first name from there` : ''}; the same one all the way through.`,
+    deeds.length > 0 && `<done>\n${deeds.join('\n')}\n</done>`,
+    last?.from === 'player' &&
+      /\b(bye|goodbye|good night|see you|talk (to you )?(later|soon))\b/i.test(last.text) &&
+      'The player has just said goodbye. They say theirs in a few words and hang_up, unless something really has to be said first.',
+    moment
   ]
     .filter(Boolean)
-    .join("\n");
+    .join('\n');
   const request = {
-    channel: "call" as const,
+    channel: 'call' as const,
     situation,
     mustReply: true,
     transcript: lines.length
       ? lines
-      : [
-          {
-            from: "other" as const,
-            name: "The line",
-            text: "is connected.",
-            at: clock.now(),
-          },
-        ],
+      : [{ from: 'other' as const, name: 'The line', text: 'is connected.', at: clock.now() }]
   };
   const aside = {
     signal: mine.stop.signal,
@@ -1204,29 +957,22 @@ function think(
     hear: (sentence: string) => {
       mine.sentences.push(sentence);
       if (mine.out) utterFirst(mine, mine.out);
-    },
+    }
   };
   const leave = stay ? [] : [HANG_UP];
-  const work: Promise<(ConverseResult & { actorId?: Id }) | undefined> =
-    party.desk
-      ? askDesk(
-          {
-            ...party.desk,
-            abilities: (account) => [
-              ...(party.desk?.abilities?.(account) ?? []),
-              ...leave,
-            ],
-          },
-          request,
-          "live",
-          (asked, lane) => talk({ ...asked, ...aside }, lane),
-        )
-      : actor
-        ? talk(
-            { ...request, ...aside, actorId: actor.id, abilities: leave },
-            "live",
-          )
-        : Promise.resolve(undefined);
+  const work: Promise<(ConverseResult & { actorId?: Id }) | undefined> = party.desk
+    ? askDesk(
+        {
+          ...party.desk,
+          abilities: (account) => [...(party.desk?.abilities?.(account) ?? []), ...leave]
+        },
+        request,
+        'live',
+        (asked, lane) => talk({ ...asked, ...aside }, lane)
+      )
+    : actor
+      ? talk({ ...request, ...aside, actorId: actor.id, abilities: leave }, 'live')
+      : Promise.resolve(undefined);
   void work.then(
     (result) => {
       mine.over = true;
@@ -1239,7 +985,7 @@ function think(
       mine.failed = error;
       mine.over = true;
       if (mine.out) wrapUp(mine, mine.out);
-    },
+    }
   );
   return mine;
 }
@@ -1249,7 +995,7 @@ function voice(mine: Thought): void {
   const call = current();
   if (!call || mine.stop.signal.aborted) return;
   thought = mine;
-  const out = (mine.out = startSpeech(call.id, "them"));
+  const out = (mine.out = startSpeech(call.id, 'them'));
   callNow.set((s) => void (s.thinking = !mine.sentences.length));
   utterFirst(mine, out);
   if (mine.over) wrapUp(mine, out);
@@ -1271,44 +1017,33 @@ function wrapUp(mine: Thought, out: Speech): void {
     speech = null;
     holdFloor(false);
     const { failed } = mine;
-    if (failed instanceof BrainError && failed.problem === "aborted") return;
-    if (failed instanceof BrainError && failed.problem === "refused")
-      return end(id, "remote");
+    if (failed instanceof BrainError && failed.problem === 'aborted') return;
+    if (failed instanceof BrainError && failed.problem === 'refused') return end(id, 'remote');
     return unreachable(id, failed);
   }
   mine.settle?.();
-  const over = mine.actions.some(({ abilityId }) => abilityId === "hang_up");
-  const work = mine.actions.filter(
-    ({ abilityId, deskId }) => deskId && abilityId !== "hang_up",
-  );
-  if (work.length)
-    void carryOut(work).then(
-      (done) => void deeds.push(...done.filter(Boolean)),
-    );
+  const over = mine.actions.some(({ abilityId }) => abilityId === 'hang_up');
+  const work = mine.actions.filter(({ abilityId, deskId }) => deskId && abilityId !== 'hang_up');
+  if (work.length) void carryOut(work).then((done) => void deeds.push(...done.filter(Boolean)));
   if (over || out.then) {
     const then = out.then;
     out.then = () => {
       then?.();
-      if (over) voiceTimer = setTimeout(() => end(id, "remote"), 650);
+      if (over) voiceTimer = setTimeout(() => end(id, 'remote'), 650);
     };
   }
   completeSpeech(out);
 }
 
 /** They answer what was said last, or react to `moment`. `then`: whether they may hang up after it, have to, or cannot. */
-async function answer(
-  id: Id,
-  moment?: string,
-  then?: "stay" | "leave",
-): Promise<void> {
+async function answer(id: Id, moment?: string, then?: 'stay' | 'leave'): Promise<void> {
   const call = current();
   if (!call || !isLive(id)) return;
   interrupt();
-  const mine = think(call, { moment, stay: then === "stay" });
+  const mine = think(call, { moment, stay: then === 'stay' });
   voice(mine);
-  if (then === "leave" && mine.out)
-    mine.out.then = () =>
-      void (voiceTimer = setTimeout(() => end(id, "remote"), 650));
+  if (then === 'leave' && mine.out)
+    mine.out.then = () => void (voiceTimer = setTimeout(() => end(id, 'remote'), 650));
 }
 
 /* ----------------------------------------------------- buttons ---------------------------------------------------- */
@@ -1316,71 +1051,54 @@ async function answer(
 export function hangUp(): void {
   const call = current();
   if (!call) return;
-  if (call.phase === "incoming") return decline();
-  end(call.id, call.phase === "connected" ? "hung_up" : "cancelled");
+  if (call.phase === 'incoming') return decline();
+  end(call.id, call.phase === 'connected' ? 'hung_up' : 'cancelled');
 }
 
 export function setMuted(on: boolean): void {
   const call = current();
-  if (!call || !send(call.id, { type: "mute", on })) return;
+  if (!call || !send(call.id, { type: 'mute', on })) return;
   if (on) pauseEar();
-  else if (!call.heldAt && call.stage !== "queue") resumeEar();
+  else if (!call.heldAt && call.stage !== 'queue') resumeEar();
 }
 
 export function setHeld(on: boolean): void {
   const call = current();
-  if (!call || !send(call.id, { type: "hold", at: on ? clock.now() : null }))
-    return;
+  if (!call || !send(call.id, { type: 'hold', at: on ? clock.now() : null })) return;
   clearTimeout(holdTimer);
   if (on) {
     pauseEar();
     interrupt();
-    const temper = getActor(call.actorId ?? "")?.traits.temper ?? 0.4;
-    if (call.stage === "person")
-      holdTimer = setTimeout(
-        () => end(call.id, "remote"),
-        (6 - 4 * temper) * MINUTE,
-      );
+    const temper = getActor(call.actorId ?? '')?.traits.temper ?? 0.4;
+    if (call.stage === 'person')
+      holdTimer = setTimeout(() => end(call.id, 'remote'), (6 - 4 * temper) * MINUTE);
     return;
   }
   if (!call.muted) resumeEar();
-  const seconds = Math.round(
-    (clock.now() - (call.heldAt ?? clock.now())) / SECOND,
-  );
+  const seconds = Math.round((clock.now() - (call.heldAt ?? clock.now())) / SECOND);
   const menu = calls.get().menus[call.party];
-  if (call.stage === "person")
+  if (call.stage === 'person')
     void answer(
       call.id,
-      `The player had put them on hold for ${seconds} seconds and is back on the line now.`,
+      `The player had put them on hold for ${seconds} seconds and is back on the line now.`
     );
-  else if (call.stage === "menu" && menu)
-    speakOut(call.id, "line", [choices(menu)], () =>
-      repeatMenu(call.id, menu, 1),
-    );
+  else if (call.stage === 'menu' && menu)
+    speakOut(call.id, 'line', [choices(menu)], () => repeatMenu(call.id, menu, 1));
 }
 
 /** Louder, as when the phone is laid on the table. Takes effect with the next sentence. */
-export const setSpeaker = (on: boolean): void =>
-  calls.set((s) => void (s.speaker = on));
+export const setSpeaker = (on: boolean): void => calls.set((s) => void (s.speaker = on));
 
 export function setHoldMusic(on: boolean): void {
   calls.set((s) => void (s.holdMusic = on));
-  if (current()?.stage === "queue") sounds(on ? "hold" : null);
+  if (current()?.stage === 'queue') sounds(on ? 'hold' : null);
 }
 
 /* ---------------------------------------------------- incoming ---------------------------------------------------- */
 
 const RING_FOR = 27 * SECOND;
 
-function ring({
-  actorId,
-  situation,
-  opening,
-}: {
-  actorId: Id;
-  situation: string;
-  opening?: string;
-}): void {
+function ring({ actorId, situation, opening }: { actorId: Id; situation: string; opening?: string }): void {
   const actor = getActor(actorId);
   if (!actor?.simulatable) return;
   const number = numberOf(actor);
@@ -1389,53 +1107,41 @@ function ring({
   const starred = contactsState.get().favourites.includes(actorId);
   const reachable =
     !quick.airplane &&
-    (!quick.dnd || starred || kindOfNumber(number) === "emergency") &&
+    (!quick.dnd || starred || kindOfNumber(number) === 'emergency') &&
     !osUi.get().off &&
     getPlayer()?.setupComplete &&
-    brainAvailable("live") &&
+    brainAvailable('live') &&
+    // Nobody can pick up while hours pass in a second.
+    !skipping() &&
     !current();
   const call: Call = {
-    id: newId("call"),
-    direction: "in",
+    id: newId('call'),
+    direction: 'in',
     number,
     party: partyOfActor(actor).key,
     actorId,
-    phase: "incoming",
+    phase: 'incoming',
     startedAt: clock.now(),
     muted: false,
     lines: [],
-    digits: "",
+    digits: '',
     situation,
-    opening,
+    opening
   };
   if (!reachable && isRescue(call)) {
-    logCall(
-      { ...call, phase: "ended", end: "missed", endedAt: call.startedAt },
-      call.startedAt,
-    );
-    return tryService("emergency")?.hungUp(forRescue(call), {
-      by: "player",
-      met: false,
-    });
+    logCall({ ...call, phase: 'ended', end: 'missed', endedAt: call.startedAt }, call.startedAt);
+    return tryService('emergency')?.hungUp(forRescue(call), { by: 'player', met: false });
   }
   if (!reachable) {
-    logCall(
-      { ...call, phase: "ended", end: "missed", endedAt: call.startedAt },
-      call.startedAt,
-    );
+    logCall({ ...call, phase: 'ended', end: 'missed', endedAt: call.startedAt }, call.startedAt);
     return unanswered(actor, situation, opening, false, call.startedAt);
   }
   osUi.set((s) => void (s.asleep = false));
   begin(call);
-  sounds("ringtone");
+  sounds('ringtone');
   setTimeout(() => {
     const now = current();
-    if (
-      now?.id === call.id &&
-      now.phase === "incoming" &&
-      now.stage !== "screening"
-    )
-      end(call.id, "missed");
+    if (now?.id === call.id && now.phase === 'incoming' && now.stage !== 'screening') end(call.id, 'missed');
   }, RING_FOR);
 }
 
@@ -1444,25 +1150,23 @@ export const silenceRinger = (): void => sounds(null);
 
 export function pickUp(): void {
   const call = current();
-  if (call?.phase !== "incoming") return;
-  const screened = call.lines.some(({ from }) => from === "them");
+  if (call?.phase !== 'incoming') return;
+  const screened = call.lines.some(({ from }) => from === 'them');
   // The tap that takes the call also lets the other side be heard, and opens the microphone.
   wakeSound();
   unlockVoices();
   askForMicrophone();
-  if (!send(call.id, { type: "connect", at: clock.now(), stage: "person" }))
-    return;
+  if (!send(call.id, { type: 'connect', at: clock.now(), stage: 'person' })) return;
   talkedTo = call.actorId;
   listenToPlayer();
   const { opening } = call;
-  if (opening && !screened)
-    return void setTimeout(() => sayFirst(call.id, () => opening), 700);
+  if (opening && !screened) return void setTimeout(() => sayFirst(call.id, () => opening), 700);
   const now = current();
   if (!now) return;
   const first = think(now, {
     moment: screened
-      ? "The player heard what they told the screening and has picked up now. Go on from there."
-      : "The player has just picked up. They say hello, and who is calling unless the voice says it all; then what they want.",
+      ? 'The player heard what they told the screening and has picked up now. Go on from there.'
+      : 'The player has just picked up. They say hello, and who is calling unless the voice says it all; then what they want.'
   });
   // Whoever picks up says hello first, if they like. The caller waits that long.
   thought = first;
@@ -1470,14 +1174,13 @@ export function pickUp(): void {
 }
 
 const sayFirst = (id: Id, what: () => string): void => {
-  if (isLive(id) && !speech && !thought)
-    speakOut(id, "them", sentencesOf(speakable(what()), true).ready);
+  if (isLive(id) && !speech && !thought) speakOut(id, 'them', sentencesOf(speakable(what()), true).ready);
 };
 
 export function decline(message?: string): void {
   const call = current();
   if (!call) return;
-  end(call.id, "declined");
+  end(call.id, 'declined');
   if (message) sendSms(call.number, message, shownAt(call.number).name);
 }
 
@@ -1487,9 +1190,9 @@ const SCREEN_LINE =
 /** The phone asks who it is, and shows what they say. */
 export async function screenCall(question?: string): Promise<void> {
   const call = current();
-  if (call?.phase !== "incoming") return;
-  send(call.id, { type: "stage", stage: "screening" });
-  add(call.id, "screen", question ?? SCREEN_LINE);
+  if (call?.phase !== 'incoming') return;
+  send(call.id, { type: 'stage', stage: 'screening' });
+  add(call.id, 'screen', question ?? SCREEN_LINE);
   callNow.set((s) => void (s.thinking = true));
   const party = partyNow(call);
   const situation = `They called ${playerName()}. Why: ${call.situation}\nAn automatic assistant answered instead and asked who it is. They say what a person would say to such a machine, in one or two sentences, or hang up.`;
@@ -1497,26 +1200,25 @@ export async function screenCall(question?: string): Promise<void> {
   try {
     const result = await converse(
       {
-        actorId: party.actorId ?? call.actorId ?? "",
-        channel: "call",
+        actorId: party.actorId ?? call.actorId ?? '',
+        channel: 'call',
         situation,
-        transcript: now ? transcript(now) : [],
+        transcript: now ? transcript(now) : []
       },
-      "live",
+      'live'
     );
-    if (!isLive(call.id) || current()?.phase !== "incoming") return;
+    if (!isLive(call.id) || current()?.phase !== 'incoming') return;
     callNow.set((s) => void (s.thinking = false));
-    if (!result.messages.length) return end(call.id, "missed");
-    add(call.id, "them", result.messages.join(" "));
+    if (!result.messages.length) return end(call.id, 'missed');
+    add(call.id, 'them', result.messages.join(' '));
     // Nobody waits for ever for a machine.
     setTimeout(() => {
       const later = current();
-      if (later?.id === call.id && later.phase === "incoming")
-        end(call.id, "missed");
+      if (later?.id === call.id && later.phase === 'incoming') end(call.id, 'missed');
     }, 45 * SECOND);
   } catch {
     callNow.set((s) => void (s.thinking = false));
-    if (isLive(call.id)) toast("Call screening is not available right now");
+    if (isLive(call.id)) toast('Call screening is not available right now');
   }
 }
 
@@ -1526,89 +1228,71 @@ function unanswered(
   situation: string,
   opening: string | undefined,
   declined: boolean,
-  at: Ms,
+  at: Ms
 ): void {
   const { name } = shownAt(numberOf(actor));
   if (!declined)
-    notify({
-      appId: "phone",
-      title: "Missed call",
-      body: name,
-      path: "/recents",
-      group: "calls",
-      at,
-    });
+    notify({ appId: 'phone', title: 'Missed call', body: name, path: '/recents', group: 'calls', at });
   schedule(
-    "basics.call.voicemail",
+    'basics.call.voicemail',
     { actorId: actor.id, situation, opening, declined },
-    { in: chaos.float(18, 50) * SECOND },
+    { in: chaos.float(18, 50) * SECOND }
   );
 }
 
 async function leaveVoicemail(
-  {
-    actorId,
-    situation,
-    declined,
-  }: { actorId: Id; situation: string; declined: boolean },
+  { actorId, situation, declined }: { actorId: Id; situation: string; declined: boolean },
   at: Ms,
-  waited: Ms,
+  waited: Ms
 ): Promise<void | { retryIn: Ms }> {
   const actor = getActor(actorId);
   if (!actor || waited > 2 * HOUR) return;
-  if (!brainAvailable("react")) return;
+  if (!brainAvailable('react')) return;
   try {
     const { messages } = await converse({
       actorId,
-      channel: "call",
-      situation: `They called ${playerName()}. Why: ${situation}\nNobody picked up${declined ? " (the call was declined)" : ""} and they hear: "Please leave a message after the tone." decision "reply" with one message: what they say on the voicemail, as spoken words, with their name if the player may not know the voice. "ignore": they hang up without a word, as most people do when it is not important.`,
-      transcript: [
-        {
-          from: "other",
-          name: "Voicemail",
-          text: "Please leave a message after the tone.",
-          at,
-        },
-      ],
+      channel: 'call',
+      situation: `They called ${playerName()}. Why: ${situation}\nNobody picked up${declined ? ' (the call was declined)' : ''} and they hear: "Please leave a message after the tone." decision "reply" with one message: what they say on the voicemail, as spoken words, with their name if the player may not know the voice. "ignore": they hang up without a word, as most people do when it is not important.`,
+      transcript: [{ from: 'other', name: 'Voicemail', text: 'Please leave a message after the tone.', at }]
     });
-    const text = messages.join(" ");
+    const text = messages.join(' ');
     if (!text) return;
     const number = numberOf(actor);
     calls.set(
       (s) =>
         void s.voicemails.unshift({
-          id: newId("vm"),
+          id: newId('vm'),
           at,
           number,
           actorId,
           text,
           durationMs: speakingTime(text) + 1500,
-          heard: false,
-        }),
+          heard: false
+        })
     );
     notify({
-      appId: "phone",
+      appId: 'phone',
       title: `Voicemail from ${shownAt(number).name}`,
       body: text,
-      path: "/voicemail",
-      group: "voicemail",
-      at,
+      path: '/voicemail',
+      group: 'voicemail',
+      at
     });
     record({
       text: `${actor.name} left ${playerName()} a voicemail: "${text}"`,
       who: [actorId],
-      weight: 0.12,
+      weight: 0.12
     });
   } catch (error) {
     if (!(error instanceof BrainError)) throw error;
-    if (error.problem !== "refused") return { retryIn: 10 * MINUTE };
+    if (error.problem !== 'refused') return { retryIn: 10 * MINUTE };
   }
 }
 
 /** They listen to what the player left them, and may ring back or write. */
 async function hearVoicemail(
   { actorId, text, leftAt }: { actorId: Id; text: string; leftAt: Ms },
-  waited: Ms,
+  waited: Ms
 ): Promise<void | { retryIn: Ms }> {
   const actor = getActor(actorId);
   if (!actor || waited > DAY) return;
@@ -1616,69 +1300,58 @@ async function hearVoicemail(
   try {
     const result = await converse({
       actorId,
-      channel: "sms",
+      channel: 'sms',
       situation: `They missed a call from ${playerName()} and just listened to the voicemail. They may text back, call back, or leave it.`,
-      transcript: [{ from: "player", text: `[voicemail] ${text}`, at: leftAt }],
+      transcript: [{ from: 'player', text: `[voicemail] ${text}`, at: leftAt }],
       abilities: [
         {
-          id: "call_back",
-          what: "call back now instead of texting. text: what they want to say or ask.",
-          run: () => "They called back.",
-        },
-      ],
+          id: 'call_back',
+          what: 'call back now instead of texting. text: what they want to say or ask.',
+          run: () => 'They called back.'
+        }
+      ]
     });
-    callsBack = result.actions?.find(
-      ({ abilityId }) => abilityId === "call_back",
-    )?.args.text;
-    if (callsBack)
-      return ring({
-        actorId,
-        situation: `They return the player's call. ${callsBack}`,
-      });
+    callsBack = result.actions?.find(({ abilityId }) => abilityId === 'call_back')?.args.text;
+    if (callsBack) return ring({ actorId, situation: `They return the player's call. ${callsBack}` });
     result.messages.forEach((body, i) =>
       schedule(
-        "basics.text.say",
+        'basics.text.say',
         { thread: numberOf(actor), actorId, body },
-        { in: result.delayMs + i * 8 * SECOND },
-      ),
+        { in: result.delayMs + i * 8 * SECOND }
+      )
     );
   } catch (error) {
     if (!(error instanceof BrainError)) throw error;
-    if (error.problem !== "refused") return { retryIn: 10 * MINUTE };
+    if (error.problem !== 'refused') return { retryIn: 10 * MINUTE };
   }
 }
 
 /** What they keep from a call and do because of it: a text with the address, a complaint, nothing at all. */
 async function afterCall(
-  {
-    callId,
-    actorId,
-    situation,
-    done,
-  }: { callId: Id; actorId: Id; situation?: string; done: string[] },
-  waited: Ms,
+  { callId, actorId, situation, done }: { callId: Id; actorId: Id; situation?: string; done: string[] },
+  waited: Ms
 ): Promise<void | { retryIn: Ms }> {
   const lines = calls.get().log.find(({ id }) => id === callId)?.lines;
   const actor = getActor(actorId);
   if (!lines?.length || !actor || waited > DAY) return;
-  if (!brainAvailable("react")) return { retryIn: 10 * MINUTE };
+  if (!brainAvailable('react')) return { retryIn: 10 * MINUTE };
   try {
     const { text } = await afterTalk({
       actorId,
-      channel: "call",
+      channel: 'call',
       situation: situation && `They were the one who called. Why: ${situation}`,
       transcript: transcript({ lines }),
-      done,
+      done
     });
     if (text)
       schedule(
-        "basics.text.say",
+        'basics.text.say',
         { thread: numberOf(actor), actorId, body: text },
-        { in: chaos.float(12, 45) * SECOND },
+        { in: chaos.float(12, 45) * SECOND }
       );
   } catch (error) {
     if (!(error instanceof BrainError)) throw error;
-    if (error.problem !== "refused") return { retryIn: 10 * MINUTE };
+    if (error.problem !== 'refused') return { retryIn: 10 * MINUTE };
   }
 }
 
@@ -1689,52 +1362,44 @@ function closeOpenCalls(): void {
   calls.set((s) => {
     for (const entry of s.log) delete entry.open;
   });
-  for (const {
-    id,
-    number,
-    actorId = partyAt(number).actorId,
-    situation,
-    lines = [],
-    direction,
-  } of cut)
-    if (kindOfNumber(number) === "emergency")
-      tryService("emergency")?.hungUp(
+  for (const { id, number, actorId = partyAt(number).actorId, situation, lines = [], direction } of cut)
+    if (kindOfNumber(number) === 'emergency')
+      tryService('emergency')?.hungUp(
         { id, number, direction, lines: transcript({ lines }) },
-        { by: "player", met: true },
+        { by: 'player', met: true }
       );
-    else if (actorId && lines.some(({ from }) => from === "player"))
+    else if (actorId && lines.some(({ from }) => from === 'player'))
       schedule(
-        "basics.call.after",
-        {
-          callId: id,
-          actorId,
-          situation,
-          done: ["The line went dead in the middle of the talk."],
-        },
-        { in: 4 * SECOND, key: `call.after:${id}` },
+        'basics.call.after',
+        { callId: id, actorId, situation, done: ['The line went dead in the middle of the talk.'] },
+        { in: 4 * SECOND, key: `call.after:${id}` }
       );
 }
 
 export function startCalls(): Unsubscribe[] {
-  provide("calls", { ring, dial: placeCall });
+  provide('calls', { ring, dial: placeCall });
   closeOpenCalls();
   return [
-    onTask("basics.call.after", (payload, task) =>
-      afterCall(payload, waitedFor(task)),
-    ),
-    onTask("basics.call.voicemail", (payload, task) =>
-      leaveVoicemail(payload, task.at, waitedFor(task)),
-    ),
-    onTask("basics.call.heard", (payload, task) =>
-      hearVoicemail(payload, waitedFor(task)),
-    ),
+    onTask('basics.call.after', (payload, task) => afterCall(payload, waitedFor(task))),
+    holdTime('call', () => {
+      const call = current();
+      if (!call || call.phase === 'ended') return null;
+      return {
+        why:
+          call.phase === 'incoming'
+            ? 'Your phone is ringing'
+            : `You are on the phone with ${shownAt(call.number).name}`
+      };
+    }),
+    onTask('basics.call.voicemail', (payload, task) => leaveVoicemail(payload, task.at, waitedFor(task))),
+    onTask('basics.call.heard', (payload, task) => hearVoicemail(payload, waitedFor(task))),
     () => {
       stopTalking();
       closeEar();
       sounds(null);
       lineOpen(false);
       callNow.set((s) => void (s.call = null));
-    },
+    }
   ];
 }
 

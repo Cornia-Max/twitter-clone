@@ -1,4 +1,5 @@
 import { newToken } from '@/kernel/ids';
+import { sandboxDate } from '@/kernel/sandbox-date';
 
 const escapeAttribute = (text: string): string => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 
@@ -58,6 +59,7 @@ export function frameDocument(input: {
     "frame-src 'none'",
     "object-src 'none'"
   ].join('; ');
+  const date = input.scripts ? sandboxDate() : '';
   const head = [
     '<meta charset="utf-8">',
     `<meta http-equiv="Content-Security-Policy" content="${escapeAttribute(policy)}">`,
@@ -66,7 +68,8 @@ export function frameDocument(input: {
     input.autoHeight
       ? '<style>html{height:auto!important;overflow-y:hidden}body{height:auto!important}</style>'
       : '',
-    `<script nonce="${token}">${snippet(token, Boolean(input.autoHeight))}</script>`
+    `<script nonce="${token}">${snippet(token, Boolean(input.autoHeight))}</script>`,
+    date && `<script>${date}</script>`
   ].join('');
 
   // A refresh meta would navigate the frame to a real site, which the sandbox alone does not prevent.

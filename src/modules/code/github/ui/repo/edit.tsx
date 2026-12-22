@@ -1,4 +1,5 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
+import { clock } from '@/kernel/clock';
 import { bytes } from '@/ui/format';
 import { pickFiles } from '@/ui/file-picker';
 import { vfs } from '@/kernel/vfs';
@@ -203,7 +204,9 @@ function Editor({
             items={LICENSES.map(({ id, name: label }) => ({
               label,
               onSelect: () =>
-                void licenseText(id, me()?.displayName ?? repo.owner, new Date().getFullYear()).then(setText)
+                void licenseText(id, me()?.displayName ?? repo.owner, clock.date().getFullYear()).then(
+                  setText
+                )
             }))}
           />
         )}

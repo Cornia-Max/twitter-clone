@@ -14,6 +14,7 @@ import { MetricsContext } from './metrics';
 import { clearSeen } from './notifications';
 import { Recents, RecentsBackdrop } from './recents';
 import { Shade } from './shade';
+import { SkipScreen } from './skip-screen';
 import { stage } from './stage';
 import { StatusBar } from './status-bar';
 import { Taskbar, WindowBar } from './taskbar';
@@ -117,6 +118,7 @@ export function Screen({
             <VolumePanel />
             <SystemOverlays />
             <PowerMenu />
+            {!setup && <SkipScreen />}
             <Dimmer />
             <PoweredOff />
             <SeenWatcher />

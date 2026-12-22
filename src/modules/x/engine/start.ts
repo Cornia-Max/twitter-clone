@@ -57,7 +57,7 @@ export const xTicks: NonNullable<ModuleDef['ticks']> = [
     run: (now) => {
       quietly(castRegulars().then(() => ambient(now)));
       quietly(
-        rotate(now).then((found) => {
+        rotate().then((found) => {
           if (found && xInFront()) refillFeed('foryou');
         })
       );

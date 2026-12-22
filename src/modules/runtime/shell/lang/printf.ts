@@ -1,3 +1,4 @@
+import { clock } from '@/kernel/clock';
 import { unescapeAnsi } from './parser';
 
 const NAMED: Record<string, string> = {
@@ -62,7 +63,7 @@ export function formatPrintf(
       } else if (type === 'c') body = [...(next() ?? '')][0] ?? '';
       else if (type.endsWith('T')) {
         const at = number(next() ?? '-1');
-        body = strftime(type.slice(1, -2) || '%H:%M:%S', new Date(at < 0 ? Date.now() : at * 1000));
+        body = strftime(type.slice(1, -2) || '%H:%M:%S', new Date(at < 0 ? clock.now() : at * 1000));
       } else body = formatNumber(number(next()), type, digits, flags);
       if (flags.includes('-')) return body.padEnd(w);
       if (

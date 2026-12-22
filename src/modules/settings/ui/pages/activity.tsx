@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { CircleAlert, CirclePause, CirclePlay, History } from 'lucide-react';
 import { brainAvailable, brainState, usage } from '@/brain';
-import { useNow } from '@/kernel/clock';
+import { backgroundMay } from '@/brain/background';
+import { useRealNow } from '@/kernel/clock';
 import { world } from '@/kernel/world';
 import { secrets, settings } from '@/world/settings';
 import { compact, fullDate, timeAgo } from '@/ui/format';
@@ -24,7 +25,7 @@ function useStatus(): { live: boolean; title: string; detail: string } {
   if (!key) return { live: false, ...status('no_key') };
   if (!brainAvailable('live')) return { live: false, ...status('budget') };
   if (problem) return { live: false, ...status(problem.kind, problem.message) };
-  if (!brainAvailable('ambient'))
+  if (backgroundMay() && !brainAvailable('ambient'))
     return {
       live: true,
       title: 'Saving the rest of the budget for you',
@@ -50,7 +51,7 @@ const status = (...args: Parameters<typeof explain>): { title: string; detail: s
 const PAGE = 25;
 
 export function ActivityPage(): React.JSX.Element {
-  const now = useNow(10_000);
+  const now = useRealNow(10_000);
   const { calls, problems } = callLog.use();
   const today = usage.use((s) => s.days[dayKey(now)]);
   const bornAt = world.use((s) => s.bornAt);
