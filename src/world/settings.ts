@@ -1,4 +1,6 @@
+import { MINUTE } from '@/kernel/clock';
 import { createSlice } from '@/kernel/slice';
+import type { Ms } from '@/contracts/common';
 
 export type Activity = 'calm' | 'normal' | 'busy';
 
@@ -29,8 +31,10 @@ export const settings = createSlice('settings', () => ({
   dailyBudgetUsd: 2,
   /** How lively the world is when the player is not doing anything. */
   activity: 'normal' as Activity,
-  /** People and companies answer at once instead of when they really would, see `pace.ts`. */
+  /** People and companies answer after `replyAfter` instead of when they really would, see `pace.ts`. */
   hurry: false,
+  /** How long an answer then takes, 0 for at once. Kept while `hurry` is off, for the button. */
+  replyAfter: MINUTE as Ms,
   /** Let Claude use Anthropic's web search tool ($10 per 1,000 searches) when free sources have no answer. */
   allowWebSearch: true,
   units: 'auto' as 'auto' | 'metric' | 'imperial'

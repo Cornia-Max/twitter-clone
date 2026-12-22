@@ -4,9 +4,10 @@ import { bus } from '@/kernel/bus';
 import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { chaos, clamp } from '@/kernel/rng';
-import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
+import { cancelTask, onTask, pendingTasks, schedule, squeeze } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { getActor, noteAbout } from '@/world/actors';
+import { keepPace } from '@/world/pace';
 import { settings } from '@/world/settings';
 import { runPlannedAct } from './acts';
 import { planBurst, takeDue } from './burst';
@@ -69,6 +70,36 @@ export function dropUnsaid(channelId: Id, now: Ms = clock.now()): void {
     );
   });
   setDelivery(channelId);
+}
+
+const LATER = 'discord:later:';
+
+/** The player wants quick answers: what is planned here comes within that time, and whoever is asleep wakes up. */
+function hasten(within: Ms): void {
+  const now = clock.now();
+  for (const [channelId, plan] of Object.entries(talk.get().pending)) {
+    const moments = squeeze(
+      plan.map(({ at }) => at),
+      within,
+      now
+    );
+    if (!moments) continue;
+    talk.set((s) => {
+      s.pending[channelId].forEach((item, i) => {
+        const sooner = item.at - moments[i];
+        item.at = moments[i];
+        if (item.type !== 'say') return;
+        item.typingFrom -= sooner;
+        item.message.at = moments[i];
+      });
+    });
+    setDelivery(channelId);
+  }
+  for (const { id, key, payload, at } of pendingTasks('discord.talk')) {
+    if (!key?.startsWith(LATER) || at <= now + Math.max(within, 5 * SECOND)) continue;
+    cancelTask(id);
+    schedule('discord.talk', payload, { in: Math.max(within, 5 * SECOND), key });
+  }
 }
 
 function carryOut(channelId: Id, item: Planned): void {
@@ -631,7 +662,7 @@ function answerLater(channelId: Id, message: Message, people: UserId[]): void {
         about: [id],
         cause: `${userOf(id).username} just came online and sees that the player addressed them earlier: "${message.text.slice(0, 200)}"`
       },
-      { at: at + chaos.float(1, 18) * MINUTE, key: `discord:later:${channelId}:${id}` }
+      { at: at + chaos.float(1, 18) * MINUTE, key: `${LATER}${channelId}:${id}` }
     );
   }
 }
@@ -769,6 +800,7 @@ export function startTalk(): Unsubscribe[] {
     bus.on('discord.message', (message) => {
       if (message.authorId === myId() && message.kind === 'text') onPlayerMessage(message);
     }),
+    keepPace(hasten),
     onTask('discord.deliver', ({ channelId }) => deliver(channelId)),
     onTask('discord.talk', async ({ channelId, cause, about, ambient }) => {
       const channel = channelOf(channelId);

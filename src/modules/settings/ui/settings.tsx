@@ -17,10 +17,12 @@ import { SecurityPage } from './pages/security';
 import { SoundPage } from './pages/sound';
 import { StoragePage, VolumePage } from './pages/storage';
 import { AboutPage, CreditsPage, SafetyPage, SystemPage } from './pages/system';
+import { TimePage } from './pages/time';
 import type { SurfaceProps } from '@/contracts/module';
 
 const PAGES: Record<string, () => React.JSX.Element> = {
   '/claude': ClaudePage,
+  '/time': TimePage,
   '/activity': ActivityPage,
   '/data': DataPage,
   '/network': NetworkPage,

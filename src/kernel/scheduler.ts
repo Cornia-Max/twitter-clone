@@ -1,4 +1,4 @@
-import { clock, MINUTE } from './clock';
+import { clock, MINUTE, SECOND } from './clock';
 import { newId } from './ids';
 import { createSlice } from './slice';
 import type { Id, Ms } from '@/contracts/common';
@@ -80,17 +80,58 @@ export function pendingTasks<K extends keyof TaskMap>(type: K): Task<TaskMap[K]>
   ) as Task<TaskMap[K]>[];
 }
 
-/** Tasks of these kinds that are due later than `within` from now come within that time, in the same order. */
+/**
+ * Tasks of these kinds that are due later than `within` from now come within that time, spread over it and in the order
+ * they had; `within` 0 means one after the other. What failed and waits for its next try keeps up to a minute, or a
+ * service in trouble would be asked every second.
+ */
 export function hurry(types: (keyof TaskMap)[], within: Ms): void {
-  const now = clock.now();
-  const late = Object.values(slice.get().tasks)
-    .filter(({ id, type, at }) => at > now + within && isOneOf(types, type) && !running.has(id))
-    .sort((a, b) => a.at - b.at);
-  if (!late.length) return;
-  slice.set((draft) => {
-    late.forEach(({ id }, i) => void (draft.tasks[id].at = now + (within * (i + 1)) / (late.length + 1)));
-  });
+  const waiting = Object.values(slice.get().tasks).filter(
+    ({ id, type }) => isOneOf(types, type) && !running.has(id)
+  );
+  bringForward(
+    waiting.filter(({ since }) => since === undefined),
+    within
+  );
+  bringForward(
+    waiting.filter(({ since }) => since !== undefined),
+    Math.max(within, MINUTE)
+  );
 }
+function bringForward(tasks: Task[], within: Ms): void {
+  const sooner = squeeze(
+    tasks.map(({ at }) => at),
+    within,
+    clock.now()
+  );
+  if (sooner) slice.set((draft) => tasks.forEach(({ id }, i) => void (draft.tasks[id].at = sooner[i])));
+}
+
+/** Moments that lie later than `within` from now, moved into that time without overtaking each other. */
+export function squeeze(moments: Ms[], within: Ms, now: Ms): Ms[] | undefined {
+  if (!moments.some((at) => at > now + within)) return;
+  const order = moments.map((_, i) => i).sort((a, b) => moments[a] - moments[b]);
+  const sooner = [...moments];
+  let last = now;
+  for (const [turn, i] of order.entries()) {
+    if (moments[i] > now + within)
+      sooner[i] = Math.max(
+        last,
+        Math.round(now + (within ? (within * (turn + 1)) / order.length : turn * SECOND))
+      );
+    last = Math.max(last, sooner[i]);
+  }
+  return sooner;
+}
+
+/** When the next one is due, and how many have been started and are not done (somebody is still thinking). */
+export function nextTaskAt(): Ms {
+  let next = Infinity;
+  for (const { id, type, at } of Object.values(slice.get().tasks))
+    if (at < next && handlers.has(type) && !running.has(id)) next = at;
+  return next;
+}
+export const unfinishedTasks = (): number => running.size;
 
 const isOneOf = (types: (keyof TaskMap)[], type: string): boolean => (types as string[]).includes(type);
 

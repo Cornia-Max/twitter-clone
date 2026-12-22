@@ -1,15 +1,39 @@
-import { SECOND } from '@/kernel/clock';
+import { MINUTE, SECOND } from '@/kernel/clock';
 import { hurry, useWaiting } from '@/kernel/scheduler';
 import { settings } from './settings';
-import type { Unsubscribe } from '@/contracts/common';
+import type { Ms, Unsubscribe } from '@/contracts/common';
 import type { TaskMap } from '@/kernel/scheduler';
 
 /*
  * How long others take to answer. They say so themselves, and by default it takes as long as it really would: a friend
- * minutes, a company a day, and offices are closed at night. The player can speed that up with a button in the quick
- * settings. As long as it is on, whatever others are about to say or decide comes within a minute or two, in the order
- * it would have come. The clock stays real, and so do bills, deadlines, parcels and training.
+ * minutes, a company a day, and offices are closed at night. The player can choose something else in Settings > Speed &
+ * time, or with the button in the quick settings: answers then come at once or after a time of their choice, in the
+ * order they would have come. The clock stays real, and so do bills, deadlines, parcels, work and training.
  */
+
+/** Somebody opens it, reads, thinks. What comes of it is a message or a decision below, and that has its own time. */
+const STEPS: (keyof TaskMap)[] = [
+  'gmail.read',
+  'gmail.readMany',
+  'google.appeal',
+  'basics.text.think',
+  'x.judge',
+  'x.real',
+  'x.dm.answer',
+  'discord.dm',
+  'people.read',
+  'people.plan',
+  'hq.read',
+  'hq.assign',
+  'github.reply',
+  'huggingface.reply',
+  'market.support',
+  'shopping.support.ask',
+  'spheron.support.ask',
+  'web.support.ask',
+  'stripe.chatAsk',
+  'local.chat.ask'
+];
 
 /** Words that are written and on their way to the player. */
 const MESSAGES: (keyof TaskMap)[] = [
@@ -18,14 +42,20 @@ const MESSAGES: (keyof TaskMap)[] = [
   'x.dm.deliver',
   'outside.text',
   'people.say',
+  'people.answer',
   'hq.answer',
   'law.reply',
   'local.chat.answer',
+  'market.deliver',
+  'market.supportSays',
+  'shopping.support.say',
   'stripe.chatAnswer',
   'spheron.support.answer',
   'web.support.answer',
   'github.comment',
-  'huggingface.comment'
+  'huggingface.comment',
+  'chrome.press.answer',
+  'takedowns.mail'
 ];
 
 /** What others do or decide because of something the player asked for. Nothing here may have a date of its own. */
@@ -37,22 +67,30 @@ const DECISIONS: (keyof TaskMap)[] = [
   'x.dm.seen',
   'x.dm.typing',
   'x.dm.act',
+  'x.engage',
+  'x.follow',
+  'x.unfollow',
+  'x.note',
   'x.appeal',
   'x.review',
   'x.community.answer',
   'google.verdict',
+  'discord.friend',
   'deals.consider',
   'deals.draft',
   'deals.respond',
   'market.answer',
+  'market.approve',
   'market.board',
   'market.findings',
   'market.approval',
   'people.applicants',
+  'people.comments',
   'people.inviteAnswer',
   'people.references',
   'people.takehome',
   'people.ponder',
+  'hq.banned',
   'hq.candidates',
   'hq.offer',
   'bank.underwrite',
@@ -62,30 +100,75 @@ const DECISIONS: (keyof TaskMap)[] = [
   'stripe.ein',
   'gofundme.review',
   'huggingface.gate',
+  'huggingface.review',
   'spheron.joined',
   'shopping.business',
   'local.permit',
   'property.contract',
+  'law.inbox',
   'law.revise',
-  'law.registry'
+  'law.registry',
+  'takedowns.read',
+  'takedowns.think',
+  'takedowns.act'
 ];
-const ANSWERS = [...MESSAGES, ...DECISIONS];
 
-const WITHIN = 90 * SECOND;
+/** Whoever writes two messages in a row is read once, after the second. */
+const BREATH = 2 * SECOND;
 
+/** How long answers take by the player's choice, 0 for at once. `null`: as long as they really would. */
+export const replyTime = (): Ms | null => {
+  const { hurry: chosen, replyAfter } = settings.get();
+  return chosen ? replyAfter : null;
+};
+export const useReplyTime = (): Ms | null => settings.use((s) => (s.hurry ? s.replyAfter : null));
+
+/** The player does not want to wait for others. */
 export const hurried = (): boolean => settings.get().hurry;
-export const useHurried = (): boolean => settings.use((s) => s.hurry);
 
+/** 'Real time', 'Instant', 'After 90 min': short enough for a tile. */
+export function replyTimeInWords(after: Ms | null): string {
+  if (after === null) return 'Real time';
+  const minutes = Math.round(after / MINUTE);
+  if (after < SECOND) return 'Instant';
+  if (after < MINUTE) return `After ${Math.round(after / SECOND)} sec`;
+  return minutes % 60 || minutes < 60 ? `After ${minutes} min` : `After ${minutes / 60} h`;
+}
+
+export function setReplyTime(after: Ms | null): void {
+  settings.set((s) => {
+    s.hurry = after !== null;
+    if (after !== null) s.replyAfter = after;
+  });
+  hasten();
+}
+
+/** The button: between real time and what was chosen last. */
 export function setHurried(on: boolean): void {
   settings.set((s) => void (s.hurry = on));
-  if (on) hurry(ANSWERS, WITHIN);
+  hasten();
 }
 
 /** How many messages are on their way. */
 export const useMessagesOnTheWay = (): number => useWaiting(MESSAGES);
 
-/** Keeps an eye on what is planned while the button is on. */
+const timetables = new Set<(within: Ms) => void>();
+/** For modules that keep their own timetable of what others will say: `bring` moves it into the time that is left. */
+export function keepPace(bring: (within: Ms) => void): Unsubscribe {
+  timetables.add(bring);
+  return () => void timetables.delete(bring);
+}
+
+function hasten(): void {
+  const within = replyTime();
+  if (within === null) return;
+  hurry(STEPS, BREATH);
+  hurry([...MESSAGES, ...DECISIONS], within);
+  for (const bring of timetables) bring(within);
+}
+
+/** Keeps an eye on what is planned while answers are faster than in reality. */
 export function startPace(): Unsubscribe {
-  const timer = setInterval(() => hurried() && hurry(ANSWERS, WITHIN), 5 * SECOND);
+  const timer = setInterval(hasten, SECOND);
   return () => clearInterval(timer);
 }

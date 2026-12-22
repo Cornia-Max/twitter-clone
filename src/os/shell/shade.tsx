@@ -22,7 +22,7 @@ import {
   WifiOff,
   AppWindow
 } from 'lucide-react';
-import { setHurried, useHurried, useMessagesOnTheWay } from '@/world/pace';
+import { replyTimeInWords, setHurried, useMessagesOnTheWay, useReplyTime } from '@/world/pace';
 import { getApp, hasMobile, openApp, os, osUi, setMode, wifiState } from '../api';
 import { useMetrics } from './metrics';
 import { NotificationCard } from './notification-card';
@@ -84,7 +84,7 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
     front: s.front
   }));
   const { handheld } = useMetrics();
-  const hurried = useHurried();
+  const replyTime = useReplyTime();
   const onTheWay = useMessagesOnTheWay();
   const [fullscreen, setFullscreen] = useState(() => Boolean(document.fullscreenElement));
 
@@ -118,10 +118,10 @@ function QuickSettings({ expanded }: { expanded: boolean }): React.JSX.Element {
     {
       key: 'hurry',
       label: 'Speed up',
-      detail: onTheWay ? `${onTheWay} on the way` : hurried ? 'Quick answers' : 'Answers',
-      on: hurried,
+      detail: onTheWay ? `${onTheWay} on the way` : replyTimeInWords(replyTime),
+      on: replyTime !== null,
       icon: <FastForward size={22} />,
-      onClick: () => setHurried(!hurried)
+      onClick: () => setHurried(replyTime === null)
     },
     {
       key: 'bluetooth',

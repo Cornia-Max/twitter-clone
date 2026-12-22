@@ -3,12 +3,14 @@ import { MINUTE, SECOND } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
 import { accountsOf } from '@/world/accounts';
 import { contributeBrief } from '@/world/brief';
+import { keepPace } from '@/world/pace';
 import { openPlayerAccount } from './accounts';
 import { ambient, startAmbient } from './ambient';
 import { startCompanies } from './companies';
 import { startConsequences } from './consequences';
 import { startDms } from './dms';
 import { refillFeed } from './feed';
+import { hastenReactions } from './hasten';
 import { startModeration } from './moderation';
 import { startNotes } from './notes';
 import { startPictures } from './pictures';
@@ -32,6 +34,7 @@ export function startX(): Unsubscribe[] {
     bus.on('account.created', (login) => {
       if (login.service === 'x') openPlayerAccount(login);
     }),
+    keepPace(hastenReactions),
     ...startConsequences(),
     ...startReactions(),
     ...startModeration(),

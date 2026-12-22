@@ -3,6 +3,7 @@ import {
   AppWindow,
   BatteryFull,
   BellRing,
+  FastForward,
   HardDrive,
   LockKeyhole,
   MapPin,
@@ -21,6 +22,7 @@ import {
 import { useBattery } from '@/os/shell/battery';
 import { os } from '@/os/api';
 import { useAccount } from '@/world/accounts';
+import { replyTimeInWords, useReplyTime } from '@/world/pace';
 import { usePlayer } from '@/world/player';
 import { secrets, settings } from '@/world/settings';
 import { Avatar } from '@/ui/avatar';
@@ -52,6 +54,7 @@ function useEntries(): Entry[][] {
     airplane: s.quick.airplane
   }));
   const battery = useBattery();
+  const replyTime = useReplyTime();
   const me = usePlayer();
   return [
     [
@@ -63,6 +66,16 @@ function useEntries(): Entry[][] {
           : 'Not connected: the world is quiet',
         icon: <BrandLogo brand='claude' size={40} variant='tile' className='rounded-full!' />,
         covers: ['/activity', '/data']
+      },
+      {
+        to: '/time',
+        title: 'Speed & time',
+        detail:
+          replyTime === null
+            ? 'Others reply in real time'
+            : `Others reply: ${replyTimeInWords(replyTime).toLowerCase()}`,
+        icon: <FastForward />,
+        tone: 'orange'
       }
     ],
     [

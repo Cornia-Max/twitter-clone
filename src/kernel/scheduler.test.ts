@@ -130,13 +130,27 @@ describe('tasks', () => {
       schedule('test.answer', { mailId }, { in: minutes * MINUTE });
     hurry(['test.answer'], 2 * MINUTE);
     const planned = pendingTasks('test.answer').toSorted((a, b) => a.at - b.at);
-    expect(planned.map(({ payload }) => payload.mailId)).toEqual(['day', 'soon', 'week']);
-    expect(planned.at(-1)!.at).toBeLessThan(now + 2 * MINUTE + 1000);
+    expect(planned.map(({ payload }) => payload.mailId)).toEqual(['soon', 'day', 'week']);
+    expect(planned.map(({ at }) => Math.round((at - now) / 1000))).toEqual([60, 80, 120]);
 
     const before = pendingTasks('test.answer');
     hurry(['test.answer'], 2 * MINUTE);
     expect(pendingTasks('test.answer')).toEqual(before);
     hurry([], MINUTE);
     expect(pendingTasks('test.answer')).toEqual(before);
+  });
+
+  it('come one after the other when nobody wants to wait, but keep their distance after a failure', () => {
+    const now = clock.now();
+    for (const mailId of ['a', 'b', 'c']) schedule('test.answer', { mailId }, { in: DAY });
+    hurry(['test.answer'], 0);
+    expect(pendingTasks('test.answer').map(({ at }) => Math.round((at - now) / 1000))).toEqual([0, 1, 2]);
+
+    slices.importAll({ scheduler: { tasks: {} } });
+    schedule('test.answer', { mailId: 'failed' }, { in: DAY });
+    const [task] = saved();
+    slices.importAll({ scheduler: { tasks: { [task.id]: { ...task, since: now - MINUTE } } } });
+    hurry(['test.answer'], 0);
+    expect(Math.round((pendingTasks('test.answer')[0].at - now) / 1000)).toBe(60);
   });
 });

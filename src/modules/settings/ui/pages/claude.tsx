@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Activity, Archive, KeyRound, RefreshCw, Trash2 } from 'lucide-react';
+import { Activity, Archive, FastForward, KeyRound, RefreshCw, Trash2 } from 'lucide-react';
 import { brainState, usage } from '@/brain';
 import { MINUTE, useNow } from '@/kernel/clock';
 import { toast } from '@/os/api';
-import { setHurried, useHurried, useMessagesOnTheWay } from '@/world/pace';
+import { replyTimeInWords, useMessagesOnTheWay, useReplyTime } from '@/world/pace';
 import { secrets, settings } from '@/world/settings';
 import { BarChart } from '@/ui/charts';
 import { BrandLogo } from '@/ui/brand-logo';
@@ -323,7 +323,7 @@ const LEVELS: { id: Level; title: string; detail: string }[] = [
 
 function LifeSection(): React.JSX.Element {
   const { level, price } = settings.use((s) => ({ level: s.activity, price: s.model?.price }));
-  const fast = useHurried();
+  const replyTime = useReplyTime();
   const onTheWay = useMessagesOnTheWay();
   const days = usage.use((s) => s.days);
   const perCall = price ? ambientCallUsd(days, price) : null;
@@ -346,17 +346,16 @@ function LifeSection(): React.JSX.Element {
           />
         ))}
       </Group>
-      <Group
-        title='Answers'
-        note='People and companies take the time they really would. This brings what is on its way within a minute or two. It is also in the quick settings, which you pull down from the top.'
-      >
-        <SwitchRow
-          title='Speed up answers'
+      <Group title='Answers'>
+        <Row
+          to='/time'
+          icon={<Line>{<FastForward />}</Line>}
+          title='How fast others reply'
           detail={
-            onTheWay ? `${plural(onTheWay, 'message')} on the way` : 'Messages, calls and decisions of others'
+            onTheWay
+              ? `${replyTimeInWords(replyTime)} · ${plural(onTheWay, 'message')} on the way`
+              : replyTimeInWords(replyTime)
           }
-          on={fast}
-          onChange={setHurried}
         />
       </Group>
       <Group title='Outside world'>
