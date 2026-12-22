@@ -25,7 +25,10 @@ const RATES: Record<string, { burst: number; perSecond: number }> = {
   // Its robots.txt asks for five seconds between two requests.
   'www.loc.gov': { burst: 4, perSecond: 0.2 },
   'www.flickr.com': { burst: 8, perSecond: 2 },
-  'openrouter.ai': { burst: 2, perSecond: 0.1 },
+  // Ten questions a day without an account. Only asked when the other archives have nothing.
+  'api.openverse.org': { burst: 5, perSecond: 0.0002 },
+  // Its list of models, and the hosts of one model for each page somebody opens there.
+  'openrouter.ai': { burst: 8, perSecond: 0.5 },
   'api.runpod.io': { burst: 2, perSecond: 0.1 }
 };
 const DEFAULT_RATE = { burst: 12, perSecond: 4 };

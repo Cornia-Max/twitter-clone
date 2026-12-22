@@ -226,7 +226,10 @@ export function charge(request: ChargeRequest): ChargeResult {
       return decline('limit_exceeded', 'This charge is over the limit set for this card.');
   }
   if (availableCents(account) < amount)
-    return decline('insufficient_funds', 'Your card has insufficient funds.');
+    return decline(
+      'insufficient_funds',
+      card ? 'Your card has insufficient funds.' : `There is not enough money in ${account.name}.`
+    );
 
   return {
     ok: true,

@@ -82,6 +82,19 @@ describe('git', () => {
   });
 });
 
+it('shows a file as it was committed and as it is staged', async () => {
+  const { $ } = testShell({ volume: `show${++repos}` });
+  await $('git init -q; git config user.name Ada; git config user.email ada@example.com');
+  await $(
+    'echo one > a.txt; git add .; git commit -qm first; echo two > a.txt; git add a.txt; echo three > a.txt'
+  );
+  expect((await $('git show HEAD:a.txt')).out).toBe('one\n');
+  expect((await $('git show :a.txt')).out).toBe('two\n');
+  expect((await $('touch b.txt; git show :b.txt')).err).toContain(
+    "path 'b.txt' exists on disk, but not in the index"
+  );
+});
+
 describe('remotes', () => {
   const remote = (): { volume: string; pushed: ReturnType<typeof vi.fn> } => {
     const volume = `hosted${++repos}`;
@@ -90,6 +103,7 @@ describe('remotes', () => {
       verifyToken: (token) => (token === 'ghp_good' ? { login: 'ada' } : null),
       repo: (name) =>
         name === 'ada/tool' ? { fullName: name, volume, defaultBranch: 'main', private: false } : null,
+      mine: () => [],
       pushed
     };
     provide('github', github);

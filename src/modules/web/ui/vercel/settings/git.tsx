@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { openUrl, toast } from '@/os/api';
 import { useAccount } from '@/world/accounts';
 import { linkRepo, unlinkRepo } from '../engine/git';
@@ -8,22 +8,13 @@ import { Button, TextLink } from '../kit/controls';
 import { GitHubMark } from '../kit/marks';
 import { Modal, Setting } from '../kit/surface';
 import type { HostingProject } from '@/contracts/web';
-import type { OwnRepo } from '../engine/sources';
 
 export function GitSettings({ project }: { project: HostingProject }): React.JSX.Element {
   const account = useAccount('github');
   const { repo } = vercel.use((s) => ({ repo: s.repos[project.id] }));
-  const [repos, setRepos] = useState<OwnRepo[]>();
   const [asking, setAsking] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    void ownRepos().then((list) => alive && setRepos(list));
-    return () => {
-      alive = false;
-    };
-  }, [account?.id]);
   // A deployment builds what lies in the project's own volume, so only the repository it came from can feed it.
-  const fitting = repos?.filter(({ volume }) => volume === project.volume);
+  const fitting = ownRepos().filter(({ volume }) => volume === project.volume);
   return (
     <>
       <Setting
@@ -57,7 +48,7 @@ export function GitSettings({ project }: { project: HostingProject }): React.JSX
           >
             Continue with GitHub
           </Button>
-        ) : fitting?.length ? (
+        ) : fitting.length ? (
           fitting.map((r) => (
             <div
               key={r.fullName}

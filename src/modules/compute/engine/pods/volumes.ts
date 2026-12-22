@@ -31,7 +31,7 @@ export function createVolume(input: {
     createdAt: simNow()
   };
   core.set((s) => void (s.volumes[id] = volume));
-  void vfs.mkdir(volume.volume, '/workspace').catch(() => undefined);
+  void vfs.mkdir(volume.volume, '/').catch(() => undefined);
   rateChanged();
   return { ok: true, volume };
 }

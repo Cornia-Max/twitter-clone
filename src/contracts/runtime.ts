@@ -169,6 +169,8 @@ export interface GitHubService {
   repo(
     fullName: string
   ): { fullName: string; volume: string; defaultBranch: string; private: boolean } | null;
+  /** Repositories of the signed-in player, the most recently pushed first. */
+  mine(): { fullName: string; volume: string; defaultBranch: string; private: boolean; pushedAt: Ms }[];
   /** After a successful push; /.git and the files of the default branch are already up to date. */
   pushed?(push: {
     fullName: string;

@@ -106,7 +106,9 @@ export default function Chooser({
   const chosen = (account: SimAccount): void => {
     if (account.restriction && account.restriction.kind !== 'limited')
       return go({ at: 'signin', step: 'identifier' });
-    const known = google.get().grants[account.id]?.some((g) => g.service === service);
+    // The phone itself is no app that has to be allowed to see the account.
+    const known =
+      service === 'android' || google.get().grants[account.id]?.some((g) => g.service === service);
     if (known) {
       switchAccount(account.id);
       close(account);

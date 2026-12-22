@@ -100,7 +100,7 @@ onPlan('hazard.close', ({ hazardId }) => closeHazard(hazardId));
 export function wipeVolume(machine: Machine): void {
   void vfs
     .removeVolume(machine.volume)
-    .then(() => vfs.mkdir(machine.volume, '/workspace'))
+    .then(() => vfs.mkdir(machine.volume, '/'))
     .catch(() => undefined);
 }
 

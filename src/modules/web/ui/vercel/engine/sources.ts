@@ -34,29 +34,17 @@ export interface OwnRepo {
 }
 
 /** The player's repositories on GitHub, most recently changed first. */
-export async function ownRepos(): Promise<OwnRepo[]> {
-  const github = tryService('github');
-  const login = currentAccount('github')?.username;
-  if (!github || !login) return [];
-  const prefix = `gh_${login}_`.toLowerCase();
-  const volumes = (await vfs.volumes()).filter((v) => v.toLowerCase().startsWith(prefix));
-  const repos = await Promise.all(
-    volumes.map(async (volume) => {
-      const repo = github.repo(`${login}/${volume.slice(prefix.length)}`);
-      if (!repo) return null;
-      const top = await vfs.list(repo.volume, '/').catch(() => []);
-      return {
-        fullName: repo.fullName,
-        name: repo.fullName.split('/')[1],
-        volume: repo.volume,
-        branch: repo.defaultBranch,
-        private: repo.private,
-        changedAt: Math.max(0, ...top.map(({ mtime }) => mtime))
-      };
+export const ownRepos = (): OwnRepo[] =>
+  (tryService('github')?.mine() ?? []).map(
+    ({ fullName, volume, defaultBranch, private: hidden, pushedAt }) => ({
+      fullName,
+      name: fullName.split('/')[1],
+      volume,
+      branch: defaultBranch,
+      private: hidden,
+      changedAt: pushedAt
     })
   );
-  return repos.filter((repo) => repo !== null).sort((a, b) => b.changedAt - a.changedAt);
-}
 
 /** 'https://github.com/vercel/next.js/tree/canary/examples/blog' to its repository and folder. */
 export function readRepoUrl(input: string): { fullName: string; folder: string } | null {

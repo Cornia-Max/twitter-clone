@@ -182,7 +182,7 @@ export async function rent(offerId: Id, opts: RentOptions): Promise<Rented> {
     facility: offer.host?.id ?? offer.regionId,
     reliability: offer.reliability
   });
-  await vfs.mkdir(machine.volume, '/workspace').catch(() => undefined);
+  await vfs.mkdir(machine.volume, '/').catch(() => undefined);
   beginPull(id, pullTime(image, gb, offer, id));
   planTrouble(id);
   rateChanged();

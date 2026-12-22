@@ -881,11 +881,18 @@ const show: Command = async (p, args, repo) => {
   for (const name of rest.length ? rest : ['HEAD']) {
     const file = /^([^:]*):(.+)$/.exec(name);
     if (file) {
-      const entry = (await repo.tree(await readName(p, repo, file[1] || 'HEAD'))).get(
-        file[2].replace(/^\.\//, '')
-      );
-      if (!entry) fail(`fatal: path '${file[2]}' does not exist in '${file[1] || 'HEAD'}'`);
-      p.stdout.write((await repo.objects.read((entry as TreeEntry).sha)).data);
+      const path = file[2].replace(/^\.\//, '');
+      // ':file' is what has been staged.
+      const entry: { sha: string } | undefined = file[1]
+        ? (await repo.tree(await readName(p, repo, file[1]))).get(path)
+        : (await repo.index()).find((e) => e.path === path);
+      if (!entry)
+        return fail(
+          file[1]
+            ? `fatal: path '${file[2]}' does not exist in '${file[1]}'`
+            : `fatal: path '${file[2]}' ${(await p.fs.exists(`${repo.root}/${path}`)) ? 'exists on disk, but not in the index' : 'does not exist (neither on disk nor in the index)'}`
+        );
+      p.stdout.write((await repo.objects.read(entry.sha)).data);
       continue;
     }
     const sha = await readName(p, repo, name);

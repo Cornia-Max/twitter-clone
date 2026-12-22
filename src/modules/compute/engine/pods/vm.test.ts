@@ -205,7 +205,9 @@ describe('Spheron instances', () => {
     outage(id);
     wait(HOUR + 1000);
     expect(machineById(id)?.status).toBe('starting');
-    wait(5 * MINUTE);
+    // How long a start takes is drawn anew each time.
+    for (let i = 0; i < 30 && machineById(id)?.status === 'starting'; i++) wait(MINUTE);
+    expect(machineById(id)?.status).toBe('running');
     expect(cloud.burnRateCents('spheron')).toBeCloseTo(machineById(id)?.hourlyCents ?? 0, 6);
   });
 

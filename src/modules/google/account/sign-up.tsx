@@ -53,12 +53,14 @@ interface Props {
 
 export function SignUp({ step: wanted, go, onDone, onSignIn }: Props): React.JSX.Element {
   const player = usePlayer();
+  // The phone knows who it belongs to and fills the form in, as Autofill does.
+  const [born = '', bornMonth = '', bornDay = ''] = player?.birthday.split('-') ?? [];
   const [form, setForm] = useState({
-    firstName: '',
-    lastName: '',
-    month: '',
-    day: '',
-    year: '',
+    firstName: player?.firstName ?? '',
+    lastName: player?.lastName ?? '',
+    month: bornMonth && String(Number(bornMonth)),
+    day: bornDay && String(Number(bornDay)),
+    year: born,
     gender: '',
     customGender: '',
     choice: 0,

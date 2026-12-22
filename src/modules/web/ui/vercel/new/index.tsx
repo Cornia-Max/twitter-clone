@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import cn from 'clsx';
 import { ArrowRight, FolderUp, Lock, Search } from 'lucide-react';
 import { openUrl } from '@/os/api';
@@ -9,7 +9,7 @@ import { importFiles, importPublic, ownRepos, readRepoUrl } from '../engine/sour
 import { TEMPLATES } from '../templates';
 import { Button, Input, ring, TextLink } from '../kit/controls';
 import { FrameworkIcon, GitHubMark, Triangle } from '../kit/marks';
-import { Card, Note, Skeleton } from '../kit/surface';
+import { Card, Note } from '../kit/surface';
 import { useTheme } from '../kit/theme';
 import { useNav } from '../nav';
 import { Configure, sourceQuery } from './configure';
@@ -65,15 +65,7 @@ function GitHubRepos({
   busy: boolean;
 }): React.JSX.Element {
   const account = useAccount('github');
-  const [repos, setRepos] = useState<OwnRepo[]>();
   const [query, setQuery] = useState('');
-  useEffect(() => {
-    let alive = true;
-    void ownRepos().then((list) => alive && setRepos(list));
-    return () => {
-      alive = false;
-    };
-  }, [account?.id]);
   if (!account)
     return (
       <div className='grid justify-items-center gap-5 rounded-lg px-4 py-10 text-center shadow-[0_0_0_1px_var(--edge)]'>
@@ -88,7 +80,8 @@ function GitHubRepos({
         </Button>
       </div>
     );
-  const found = repos?.filter(({ name }) => name.toLowerCase().includes(query.trim().toLowerCase()));
+  const repos = ownRepos();
+  const found = repos.filter(({ name }) => name.toLowerCase().includes(query.trim().toLowerCase()));
   return (
     <>
       <div className='grid gap-2 @md:grid-cols-2'>
@@ -105,13 +98,7 @@ function GitHubRepos({
         />
       </div>
       <ul className='mt-4 rounded-lg shadow-[0_0_0_1px_var(--edge)]'>
-        {!found &&
-          [0, 1, 2].map((i) => (
-            <li key={i} className='p-4 not-first:border-t not-first:border-(--edge)'>
-              <Skeleton className='h-5 w-40' />
-            </li>
-          ))}
-        {found?.slice(0, 8).map((repo) => (
+        {found.slice(0, 8).map((repo) => (
           <li
             key={repo.fullName}
             className='flex h-14 items-center gap-3 px-4 not-first:border-t not-first:border-(--edge)'
@@ -127,9 +114,9 @@ function GitHubRepos({
             </Button>
           </li>
         ))}
-        {found && !found.length && (
+        {!found.length && (
           <li className='px-4 py-8 text-center leading-6 text-(--muted)'>
-            {repos?.length
+            {repos.length
               ? `No repository matches “${query}”.`
               : 'There are no repositories on this account yet.'}
           </li>
