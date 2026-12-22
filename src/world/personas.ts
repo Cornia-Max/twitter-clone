@@ -140,7 +140,7 @@ function sketch(seed: string): Actor {
     interests: life.interests,
     voice: r.pick(VOICES),
     traits,
-    reach: Math.min(400_000, Math.round(r.pareto(30, 0.75))),
+    reach: Math.min(60_000, Math.round(r.pareto(90, 0.95))),
     relation: { sentiment: 0, familiarity: 0, notes: [] }
   };
 }

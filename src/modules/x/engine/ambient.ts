@@ -9,12 +9,13 @@ import { mirror } from '@/mirror';
 import { findActor, getActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { settings } from '@/world/settings';
-import { accountById, accountOfActor, actorOfAccount } from './accounts';
+import { accountOfActor, actorOfAccount } from './accounts';
 import { onClaudeTask } from './claude-task';
+import { hasAccount, seekAccount, withCounts } from './counts';
 import { refillFeed } from './feed';
 import { castLine, pickCast } from './population';
 import { Attached, ATTACHING, findGifs, illustrate, seePictures, sketcherOf } from './pictures';
-import { bystanderWave, postLine, putPosts, storedPost, writtenPost } from './posts';
+import { bystanderWave, patchPost, postLine, putPosts, storedPost, writtenPost } from './posts';
 import { readersOf } from './react';
 import { addPulse } from './reputation';
 import { isMine, isOut, isSilenced, life, myId, posts, relationsOf, trendState, xInFront } from './state';
@@ -312,6 +313,9 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
   const now = clock.now();
   if (now - (story.since ?? now) > 2 * DAY) return undefined;
   if (!brainAvailable('react')) return { retryIn: 20 * MINUTE };
+  // Whoever announces something does it from their real account, once it is known which one that is.
+  const about = story.actorId ? getActor(story.actorId) : undefined;
+  if (about?.kind === 'org') await seekAccount(about);
   const main = story.actorId ? getActor(story.actorId) : undefined;
   const announces = story.announce && story.wave === 0 && !!main?.simulatable && !!main.handles.x;
   const count = Math.max(1, Math.round(storySize(story.importance) / (story.wave + 1)));
@@ -433,6 +437,11 @@ export function postAs(input: {
   const actor = getActor(input.actorId);
   if (!actor?.simulatable) return undefined;
   const at = input.at ?? clock.now();
+  if (!hasAccount(actor)) {
+    // It is said as soon as their account is found, or not on X at all.
+    void seekAccount(actor).then((found) => found && postAs({ ...input, at }));
+    return undefined;
+  }
   const author = accountOfActor(actor);
   if (isSilenced(author)) return undefined;
   const text = input.url && !input.text.includes(input.url) ? `${input.text}\n\n${input.url}` : input.text;
@@ -446,15 +455,13 @@ export function postAs(input: {
     card: input.card
   });
   const appeal = 0.25 + 0.6 * clamp(input.importance ?? 0.3, 0, 1);
-  post.waves = [
-    bystanderWave({
-      actor: { reach: accountById(author.id)?.followers ?? actor.reach },
-      appeal,
-      at,
-      seed: post.id
-    })
-  ];
   putPosts([post]);
+  // How many read it depends on how many really follow them.
+  void withCounts(author, ({ followers }) =>
+    patchPost(post.id, (draft) => {
+      draft.waves = [bystanderWave({ actor: { reach: followers }, appeal, at, seed: post.id })];
+    })
+  );
   illustrate(post.id, input.picture);
   refillFeed('foryou');
   return storedPost(post.id);

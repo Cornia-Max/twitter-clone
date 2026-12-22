@@ -25,7 +25,7 @@ export const CATALOGUE: Listed[] = [
   ...list(
     'ai',
     'org',
-    'AnthropicAI=Anthropic, claudeai=Claude, OpenAI, ChatGPTapp=ChatGPT, GoogleDeepMind=Google DeepMind, GeminiApp=Google Gemini, xai=xAI, MistralAI=Mistral AI, deepseek_ai=DeepSeek, Alibaba_Qwen=Qwen, huggingface=Hugging Face, AIatMeta=AI at Meta, NVIDIAAI=NVIDIA AI, perplexity_ai=Perplexity, cursor_ai=Cursor, StabilityAI=Stability AI, midjourney=Midjourney, runwayml=Runway, elevenlabsio=ElevenLabs, cohere, GroqInc=Groq, togethercompute=Together AI, allen_ai=Ai2, EpochAIResearch=Epoch AI, arcprize=ARC Prize, PyTorch, runpod_io=Runpod'
+    'AnthropicAI=Anthropic, claudeai=Claude, OpenAI, ChatGPT, GoogleDeepMind=Google DeepMind, GeminiApp=Google Gemini, spacexsi=xAI, MistralAI=Mistral AI, deepseek_ai=DeepSeek, Alibaba_Qwen=Qwen, huggingface=Hugging Face, AIatMeta=AI at Meta, NVIDIAAI=NVIDIA AI, perplexity_ai=Perplexity, StabilityAI=Stability AI, midjourney=Midjourney, runwayml=Runway, elevenlabs=ElevenLabs, cohere, GroqLLC=Groq, togethercompute=Together AI, allen_ai=Ai2, EpochAIResearch=Epoch AI, arcprize=ARC Prize, PyTorch, runpod=Runpod'
   ),
   ...list(
     'ai',

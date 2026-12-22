@@ -45,7 +45,7 @@ export const ORGS: Org[] = [
     `anthropic.com|AnthropicAI|Anthropic|US
      openai.com|OpenAI|OpenAI|US
      deepmind.google|GoogleDeepMind|Google DeepMind|GB|GOOGL
-     x.ai|xai|xAI|US
+     x.ai|spacexsi|xAI|US
      ai.meta.com|AIatMeta|Meta AI|US|META
      deepseek.com|deepseek_ai|DeepSeek|CN
      mistral.ai|MistralAI|Mistral AI|FR
@@ -59,7 +59,7 @@ export const ORGS: Org[] = [
      thinkingmachines.ai|thinkymachines|Thinking Machines Lab|US
      ssi.inc|ssi|Safe Superintelligence|US
      midjourney.com|midjourney|Midjourney|US
-     elevenlabs.io|elevenlabsio|ElevenLabs|US`
+     elevenlabs.io|elevenlabs|ElevenLabs|US`
   ),
   // Nobody's friend: they test what the labs release and publish what they find.
   ...table(
@@ -76,7 +76,7 @@ export const ORGS: Org[] = [
      intel.com|intel|Intel|US|INTC
      tsmc.com||TSMC|TW|TSM
      broadcom.com|Broadcom|Broadcom|US|AVGO
-     supermicro.com|Supermicro_SMCI|Supermicro|US|SMCI
+     supermicro.com|Supermicro|Supermicro|US|SMCI
      dell.com|Dell|Dell Technologies|US|DELL`
   ),
   ...table(
@@ -86,10 +86,10 @@ export const ORGS: Org[] = [
      azure.microsoft.com|Azure|Microsoft Azure|US|MSFT
      oracle.com|Oracle|Oracle|US|ORCL
      coreweave.com|CoreWeave|CoreWeave|US|CRWV
-     runpod.io|runpod_io|Runpod|US
+     runpod.io|runpod|Runpod|US
      vast.ai|vast_ai|Vast.ai|US
      lambda.ai|LambdaAPI|Lambda|US
-     spheron.network|spheron|Spheron|IN
+     spheron.network|spheroncloud|Spheron|IN
      vercel.com|vercel|Vercel|US
      cloudflare.com|Cloudflare|Cloudflare|US|NET
      namecheap.com|Namecheap|Namecheap|US`
@@ -115,7 +115,7 @@ export const ORGS: Org[] = [
      adobe.com|Adobe|Adobe|US|ADBE
      salesforce.com|salesforce|Salesforce|US|CRM
      figma.com|figma|Figma|US|FIG
-     cursor.com|cursor_ai|Cursor|US
+     cursor.com||Cursor|US
      tesla.com|Tesla|Tesla|US|TSLA
      spacex.com|SpaceX|SpaceX|US`
   ),
@@ -164,7 +164,7 @@ export const ORGS: Org[] = [
      sec.gov|SECGov|U.S. Securities and Exchange Commission|US
      justice.gov|TheJusticeDept|U.S. Department of Justice|US
      bis.gov|BISgov|Bureau of Industry and Security|US
-     irs.gov|IRSnews|Internal Revenue Service|US
+     irs.gov||Internal Revenue Service|US
      nist.gov|NIST|National Institute of Standards and Technology|US
      aisi.gov.uk|AISecurityInst|AI Security Institute|GB
      ico.org.uk|ICOnews|Information Commissioner's Office|GB

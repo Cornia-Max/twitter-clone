@@ -11,6 +11,7 @@ import { worldBrief } from '@/world/brief';
 import { dismissNotifications, notify } from '@/world/comms';
 import { look, shown } from '@/world/pictures';
 import { accountById, accountOfActor, actorOfAccount, meet, playerLine } from './accounts';
+import { hasAccount, seekAccount } from './counts';
 import { onClaudeTask } from './claude-task';
 import { seePictures } from './pictures';
 import { castLine, personOf } from './population';
@@ -368,6 +369,10 @@ function writeToPlayer(accountId: Id, actorId: Id, text: string, at: Ms): void {
   const actor = personOf(actorId);
   const player = accountById(accountId);
   if (!actor || !player || xSettings.get().dmsFrom === 'nobody') return;
+  if (!hasAccount(actor)) {
+    void seekAccount(actor).then((found) => found && writeToPlayer(accountId, actorId, text, at));
+    return;
+  }
   const account = accountOfActor(actor);
   if (isSilenced(account) || (xSettings.get().dmsFrom === 'verified' && account.verified === 'none')) return;
   const conversation =

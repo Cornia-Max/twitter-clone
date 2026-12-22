@@ -41,7 +41,7 @@ function bring(account: StoredAccount, companyId: Id): void {
   relations.set((s) => void (s.byAccount[account.id] ??= emptyRelations()));
   actions.set((s) => void (s.byAccount[account.id] ??= emptyActions()));
   patchAccount(account.id, (a) => {
-    Object.assign(a, { isPlayer: true, companyId, asRead: a.followers });
+    Object.assign(a, { isPlayer: true, companyId, asRead: a.asRead ?? a.followers });
   });
 }
 
@@ -69,7 +69,6 @@ function letGo(account: StoredAccount): void {
   patchAccount(account.id, (a) => {
     delete a.isPlayer;
     delete a.companyId;
-    delete a.asRead;
   });
 }
 

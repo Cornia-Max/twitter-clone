@@ -1,3 +1,4 @@
+import { MirrorError } from './guard';
 import { getJson, requestOk } from './http';
 import { clip, hostOf, httpsUrl, num, plain, toMs } from './text';
 import type { MirrorApi } from '@/contracts/mirror';
@@ -179,10 +180,34 @@ interface Repo {
   forks_count?: number;
   language?: string | null;
   default_branch?: string;
+  subscribers_count?: number;
 }
+
+/** GitHub answers sixty questions an hour. This open service keeps the same facts for everybody. */
+async function countedRepo(fullName: string): Promise<Repo> {
+  const { repo } = await getJson<{
+    repo?: Record<'repo' | 'description' | 'defaultBranch', string> &
+      Record<'stars' | 'forks' | 'watchers', number>;
+  }>(`https://ungh.cc/repos/${fullName}`);
+  return {
+    full_name: repo?.repo,
+    description: repo?.description,
+    stargazers_count: repo?.stars,
+    forks_count: repo?.forks,
+    subscribers_count: repo?.watchers,
+    default_branch: repo?.defaultBranch
+  };
+}
+
 export async function githubRepo(fullName: string): Promise<Result<'githubRepo'>> {
   const headers = { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' };
-  const repo = await getJson<Repo>(`https://api.github.com/repos/${fullName}`, { headers });
+  const repo = await getJson<Repo>(`https://api.github.com/repos/${fullName}`, { headers }).catch(
+    async (error: unknown) => {
+      // Not there is an answer, too.
+      if (error instanceof MirrorError && error.status === 404) throw error;
+      return countedRepo(fullName).catch(() => Promise.reject(error as Error));
+    }
+  );
   if (!repo.full_name) return null;
   const branch = repo.default_branch ?? 'main';
   const readme = await requestOk(
@@ -194,6 +219,7 @@ export async function githubRepo(fullName: string): Promise<Result<'githubRepo'>
     description: repo.description ?? '',
     stars: num(repo.stargazers_count),
     forks: num(repo.forks_count),
+    ...(repo.subscribers_count !== undefined && { watchers: num(repo.subscribers_count) }),
     language: repo.language ?? '',
     defaultBranch: branch,
     readme: readme?.text()

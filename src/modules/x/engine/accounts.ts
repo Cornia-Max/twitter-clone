@@ -39,12 +39,29 @@ export function findAccount(idOrHandle: string): StoredAccount | undefined {
   return byId[idOrHandle] ?? byId[handleIndex().get(cleanHandle(idOrHandle)) ?? ''];
 }
 
+/** Somebody of the real X, whoever runs the account here. */
+export const isReal = ({ id }: Pick<StoredAccount, 'id'>): boolean => id.startsWith('x_');
+/** Nobody has read its numbers yet, so nobody knows them. */
+export const isUnread = (account: StoredAccount): boolean =>
+  isReal(account) && !account.isPlayer && !account.mirroredAt && !account.countedAt;
+
+/** How many of the player's accounts follow somebody: the only follower the real X does not know of. */
+const mineFollowing = (id: Id): number =>
+  Object.values(relations.get().byAccount).filter(({ following }) => following[id]).length;
+
 /** The account as X shows it right now: follower counts move by themselves. */
 export function viewAccount(account: StoredAccount, now = clock.now()): StoredAccount {
-  if (!account.isPlayer)
-    return account.growth?.length
-      ? { ...account, followers: followersAt(account.followers, account.growth, now) }
+  if (isUnread(account)) {
+    // What came with one of their posts is real. Anything else would have been made up.
+    const told = account.provenance === 'mirrored' ? account.followers : 0;
+    return { ...account, followers: told, following: 0, posts: 0, joinedAt: 0, unread: true };
+  }
+  if (!account.isPlayer) {
+    const mine = mineFollowing(account.id);
+    return account.growth?.length || mine
+      ? { ...account, followers: followersAt(account.followers, account.growth, now) + mine }
       : account;
+  }
   const own = relations.get().byAccount[account.id];
   const byId = posts.get().byId;
   // A company brings what it had. Its posts copied from X are already in that number.
@@ -93,13 +110,35 @@ const YEAR = 365.25 * DAY;
 /** Ages count back from here, so a person's join date does not wander. */
 const NEWEST_JOIN = Date.UTC(2026, 0, 1);
 
+/** Somebody real before their profile was read: who they are, and not one number. */
+const unreadAccount = (actor: Actor): StoredAccount => ({
+  id: realAccountId(actor.handles.x ?? `?${actor.id}`),
+  actorId: actor.id,
+  handle: actor.handles.x ?? '',
+  name: actor.name,
+  bio: actor.bio ?? '',
+  avatarUrl: actor.avatarUrl ?? '',
+  bannerUrl: actor.bannerUrl,
+  location: actor.location,
+  website: actor.website,
+  joinedAt: 0,
+  followers: 0,
+  following: 0,
+  posts: 0,
+  verified: 'none',
+  provenance: 'mirrored',
+  sourceUrl: `https://x.com/${actor.handles.x ?? ''}`,
+  dms: 'verified',
+  topic: topicOf(`${actor.occupation ?? ''} ${actor.interests.join(' ')}`)
+});
+
 /** The X profile of someone who only exists in this world. Everything but the bio follows from who they are. */
 export function accountForActor(actor: Actor): StoredAccount {
   const handle = actor.handles.x ?? actor.name.replace(/\W+/g, '').slice(0, 15);
   const r = rng(`x-account:${actor.id}`);
   const age = r.float(0.3, 14) * YEAR;
   return {
-    id: actor.real ? realAccountId(handle) : actor.id,
+    id: actor.id,
     actorId: actor.id,
     handle,
     name: actor.name,
@@ -112,21 +151,13 @@ export function accountForActor(actor: Actor): StoredAccount {
     followers: actor.reach,
     following: Math.round(Math.min(7000, 40 + r.pareto(60, 1.1))),
     posts: Math.round((age / DAY) * r.pareto(0.2, 1.2)) + 3,
-    verified: actor.real
-      ? actor.kind === 'org'
-        ? 'gold'
-        : 'blue'
-      : r.chance(actor.reach > 5000 ? 0.5 : 0.12)
-        ? 'blue'
-        : 'none',
-    provenance: actor.real ? 'simulated' : 'fictional',
-    dms: actor.real
-      ? 'verified'
-      : r.weighted([
-          { item: 'open' as const, weight: 7 },
-          { item: 'verified' as const, weight: 2 },
-          { item: 'closed' as const, weight: 1 }
-        ]),
+    verified: r.chance(actor.reach > 5000 ? 0.5 : 0.12) ? 'blue' : 'none',
+    provenance: 'fictional',
+    dms: r.weighted([
+      { item: 'open' as const, weight: 7 },
+      { item: 'verified' as const, weight: 2 },
+      { item: 'closed' as const, weight: 1 }
+    ]),
     topic: topicOf(`${actor.occupation ?? ''} ${actor.interests.join(' ')}`)
   };
 }
@@ -148,7 +179,10 @@ export function makeWay(handle: string): void {
   if (actor && getActor(actor.id)) rememberActor({ ...actor, handles: { ...actor.handles, x: other } });
 }
 
-/** The account an actor posts from, created the first time they show up. Nobody invented ever gets a real one. */
+/**
+ * The account an actor posts from, created the first time they show up. Nobody invented ever gets a real one, and
+ * nobody real an invented one: without a known handle (see `hasAccount`) what comes back is not on X.
+ */
 export function accountOfActor(actor: Actor): StoredAccount {
   const ran = accountOfCompany(actor.id);
   if (ran) return ran;
@@ -158,11 +192,9 @@ export function accountOfActor(actor: Actor): StoredAccount {
   if (actor.real && handle) makeWay(handle);
   const holder = handle ? findAccount(handle) : undefined;
   if (holder && actor.real && !holder.isPlayer) return holder;
-  const account = accountForActor(actor);
-  if (findAccount(account.handle)) {
-    account.handle = otherHandle(account.handle, actor.id);
-    if (actor.real) account.id = realAccountId(account.handle);
-  }
+  const account = actor.real ? unreadAccount(actor) : accountForActor(actor);
+  if (actor.real && !handle) return account;
+  if (!actor.real && findAccount(account.handle)) account.handle = otherHandle(account.handle, actor.id);
   accounts.set((s) => void (s.byId[account.id] = account));
   return account;
 }
@@ -251,6 +283,55 @@ function knownByWebsite({ website }: MirrorXProfile, kind: Actor['kind']): Actor
   return known?.real && !known.handles.x ? known : undefined;
 }
 
+/** What X says, plus what was won or lost in this world since. */
+const followersNow = (
+  { followers }: MirrorXProfile,
+  previous: StoredAccount | undefined
+): Pick<StoredAccount, 'followers' | 'asRead' | 'growth'> => ({
+  followers: Math.max(
+    0,
+    followers + (previous?.asRead === undefined ? 0 : previous.followers - previous.asRead)
+  ),
+  asRead: followers,
+  ...(previous?.growth && { growth: previous.growth })
+});
+
+/** Only the top of a real profile was read: its numbers, name and pictures, not its posts. */
+export function saveTop(profile: MirrorXProfile, actorId?: Id): StoredAccount {
+  const id = realAccountId(profile.handle);
+  const known = accounts.get().byId[id];
+  if (!known) makeWay(profile.handle);
+  const actor = getActor(actorId ?? known?.actorId ?? id) ?? findRealActor(profile.handle);
+  const { handle, name, bio, avatarUrl, location, website, joinedAt, following, posts: written } = profile;
+  const account: StoredAccount = {
+    ...known,
+    id,
+    ...(actor && { actorId: actor.id }),
+    handle,
+    name,
+    // Some sources leave links in their short form; what is there already may be the better text.
+    bio: /\/\/t\.co\//.test(bio) && known?.bio ? known.bio : bio,
+    avatarUrl: avatarUrl || known?.avatarUrl || '',
+    bannerUrl: profile.bannerUrl ?? known?.bannerUrl,
+    location: location ?? known?.location,
+    website: website ?? known?.website,
+    joinedAt,
+    ...followersNow(profile, known && !isUnread(known) ? known : undefined),
+    following,
+    posts: written,
+    verified: profile.verified,
+    protected: profile.protected,
+    provenance: 'mirrored',
+    sourceUrl: profile.sourceUrl,
+    countedAt: clock.now(),
+    ...known?.changed
+  };
+  accounts.set((s) => void (s.byId[id] = account));
+  if (actor?.real && getActor(actor.id))
+    rememberActor({ ...actor, reach: profile.followers, avatarUrl: actor.avatarUrl || avatarUrl });
+  return viewAccount(account);
+}
+
 /** Takes over a real profile exactly as it is, and makes organisations and public figures able to act. */
 export function saveProfile(profile: MirrorXProfile): StoredAccount {
   const { kind, simulatable } = kindOfProfile(profile);
@@ -288,14 +369,7 @@ export function saveProfile(profile: MirrorXProfile): StoredAccount {
   });
   const previous = accounts.get().byId[id];
   const kept: Partial<StoredAccount> = previous?.companyId
-    ? {
-        isPlayer: true,
-        companyId: previous.companyId,
-        plan: previous.plan,
-        growth: previous.growth,
-        followers: profile.followers + previous.followers - (previous.asRead ?? previous.followers),
-        asRead: profile.followers
-      }
+    ? { isPlayer: true, companyId: previous.companyId, plan: previous.plan }
     : {};
   const account: StoredAccount = {
     id,
@@ -308,7 +382,7 @@ export function saveProfile(profile: MirrorXProfile): StoredAccount {
     location: profile.location,
     website: profile.website,
     joinedAt: profile.joinedAt,
-    followers: profile.followers,
+    ...followersNow(profile, previous),
     following: profile.following,
     posts: profile.posts,
     verified: profile.verified,

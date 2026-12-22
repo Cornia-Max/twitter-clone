@@ -38,7 +38,7 @@ export const LABS: LabEntry[] = [
     xHandle: 'GoogleDeepMind',
     chatHost: 'gemini.google.com'
   }),
-  lab('xai', 'grok', 'xAI', 'x.ai', 'x-ai', 0.8, { xHandle: 'xai', chatHost: 'grok.com' }),
+  lab('xai', 'grok', 'xAI', 'x.ai', 'x-ai', 0.8, { xHandle: 'spacexsi', chatHost: 'grok.com' }),
   lab('meta', 'meta', 'Meta AI', 'ai.meta.com', 'meta meta-llama', 0.75, {
     xHandle: 'AIatMeta',
     chatHost: 'meta.ai'

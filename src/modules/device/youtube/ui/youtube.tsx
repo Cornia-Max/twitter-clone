@@ -5,18 +5,22 @@ import { useNow } from '@/kernel/clock';
 import { mirror } from '@/mirror';
 import { Avatar } from '@/ui/avatar';
 import { BrandLogo } from '@/ui/brand-logo';
+import { timeAgo } from '@/ui/format';
 import { useAccount } from '@/world/accounts';
 import { record } from '@/world/journal';
 import { AccountPicture, Btn, Empty, Icon, IconBtn, M3, More, TAP } from '../../shared/kit';
 import { parseRoute, routeTo } from '../../shared/route';
 import {
   clockText,
+  countChannel,
+  countVideo,
   dayLabel,
   interleave,
   loadVideo,
   noteSearch,
   noteWatched,
   searchVideos,
+  short,
   toggleChannel,
   toggleIn,
   topicsOf,
@@ -378,8 +382,15 @@ function Thumbnail({
   );
 }
 
-const meta = ({ channel, views }: Video): string =>
-  [channel, views && `${views} views`].filter(Boolean).join(' • ');
+function ChannelFace({ video, size }: { video: Video; size: number }): React.JSX.Element {
+  const picture = youtube.use((s) => s.about[video.channelPath]?.picture);
+  return <Avatar name={video.channel || 'YouTube'} src={picture} size={size} />;
+}
+
+const meta = ({ channel, views, publishedAt }: Video): string =>
+  [channel, views && `${views} views`, publishedAt && timeAgo(publishedAt, { style: 'long' })]
+    .filter(Boolean)
+    .join(' • ');
 
 function VideoMenu({
   video,
@@ -437,7 +448,7 @@ function Card({ video, go }: { video: Video; go: Go }): React.JSX.Element {
           onClick={() => go(video.channelPath)}
           className='self-start rounded-full'
         >
-          <Avatar name={video.channel || 'YouTube'} size={36} />
+          <ChannelFace video={video} size={36} />
         </button>
         <button type='button' onClick={open} className='min-w-0 flex-1 self-start text-left'>
           <span className='line-clamp-2 text-[15px] leading-[21px] font-medium @3xl:text-base @3xl:leading-[22px]'>
@@ -496,7 +507,7 @@ function Row({
           {wide && (
             <span className='hidden @3xl:block'>
               <span className='flex items-center gap-2 py-3 text-xs text-(--sub)'>
-                <Avatar name={video.channel || 'YouTube'} size={24} /> {video.channel}
+                <ChannelFace video={video} size={24} /> {video.channel}
               </span>
               <span className='line-clamp-2 text-xs leading-[18px] text-(--sub)'>{video.text}</span>
             </span>
@@ -741,6 +752,7 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
     void loadVideo(id).then((found) => {
       if (left) return;
       if (!found) return setGone(true);
+      void countVideo(id);
       if (noted.current) return;
       noted.current = true;
       noteWatched(id);
@@ -850,7 +862,7 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
                 <h1 className='text-lg leading-6 font-bold @3xl:text-xl @3xl:leading-7'>
                   {video.title || 'YouTube video'}
                 </h1>
-                {video.views && <p className='pt-1 text-xs text-(--sub)'>{video.views} views</p>}
+                <Numbers video={video} />
                 <div className='flex flex-wrap items-center gap-3 pt-3'>
                   {video.channel && <ChannelLine path={video.channelPath} name={video.channel} go={go} />}
                   <span className='hidden flex-1 @3xl:block' />
@@ -867,7 +879,11 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
                         )}
                       >
                         <Icon name={liked ? 'thumb_up_fill' : 'thumb_up'} size={20} />{' '}
-                        {liked ? 'Liked' : 'Like'}
+                        {video.counts?.likes
+                          ? short(video.counts.likes + (liked ? 1 : 0))
+                          : liked
+                            ? 'Liked'
+                            : 'Like'}
                       </button>
                       <button
                         type='button'
@@ -933,6 +949,30 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
   );
 }
 
+/** '1.2M views  3 weeks ago'; touched, the exact number and the day. */
+function Numbers({ video: { views, counts, publishedAt: at } }: { video: Video }): React.JSX.Element | null {
+  const [exact, setExact] = useState(false);
+  const now = useNow(60_000);
+  if (!views) return null;
+  return (
+    <button
+      type='button'
+      aria-label='Exact numbers'
+      onClick={() => setExact(!exact)}
+      className='block pt-1 text-left text-xs text-(--sub)'
+    >
+      {exact && counts ? counts.views.toLocaleString('en-US') : views} views
+      {at && (
+        <span className='pl-2'>
+          {exact
+            ? new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+            : timeAgo(at, { now, style: 'long' })}
+        </span>
+      )}
+    </button>
+  );
+}
+
 function SubscribeButton({ path, name }: { path: string; name: string }): React.JSX.Element {
   const on = youtube.use((s) => s.channels.some((channel) => channel.path === path));
   const account = useAccount('google');
@@ -963,42 +1003,70 @@ function SubscribeButton({ path, name }: { path: string; name: string }): React.
   );
 }
 
-const ChannelLine = ({ path, name, go }: { path: string; name: string; go: Go }): React.JSX.Element => (
-  <div className='flex min-w-0 items-center gap-3 @max-3xl:w-full'>
-    <button
-      type='button'
-      onClick={() => go(path)}
-      className='flex min-w-0 items-center gap-3 text-left @max-3xl:flex-1'
-    >
-      <Avatar name={name} size={36} />
-      <span className='truncate text-[15px] font-medium @3xl:text-base'>{name}</span>
-    </button>
-    <SubscribeButton path={path} name={name} />
-  </div>
-);
+function ChannelLine({ path, name, go }: { path: string; name: string; go: Go }): React.JSX.Element {
+  const about = youtube.use((s) => s.about[path]);
+  return (
+    <div className='flex min-w-0 items-center gap-3 @max-3xl:w-full'>
+      <button
+        type='button'
+        onClick={() => go(path)}
+        className='flex min-w-0 items-center gap-3 text-left @max-3xl:flex-1'
+      >
+        <Avatar name={name} src={about?.picture} size={36} />
+        <span className='min-w-0 @max-3xl:flex @max-3xl:items-center @max-3xl:gap-2'>
+          <span className='block truncate text-[15px] font-medium @3xl:text-base'>{name}</span>
+          {about?.subscribers && (
+            <span className='shrink-0 text-xs text-(--sub)'>
+              {about.subscribers}
+              <span className='hidden @3xl:inline'> subscribers</span>
+            </span>
+          )}
+        </span>
+      </button>
+      <SubscribeButton path={path} name={name} />
+    </div>
+  );
+}
 
 function Channel({ path, go }: { path: string; go: Go }): React.JSX.Element {
   const name =
     youtube.use(
       (s) =>
         s.channels.find((channel) => channel.path === path)?.name ??
-        Object.values(s.videos).find((video) => video.channelPath === path)?.channel
+        Object.values(s.videos).find((video) => video.channelPath === path)?.channel ??
+        s.about[path]?.name
     ) ?? path.replace(/^\/@?/, '');
+  const about = youtube.use((s) => s.about[path]);
+  useEffect(() => void countChannel(path), [path]);
   const topics = useMemo(() => [name], [name]);
   const { lists, retry } = useFeeds(topics);
-  const own = youtube.use((s) => Object.values(s.videos).filter((video) => video.channelPath === path));
+  const own = youtube.use((s) => {
+    const latest = (s.about[path]?.latest ?? []).flatMap((id) => s.videos[id] ?? []);
+    const listed = new Set(latest);
+    return [
+      ...latest,
+      ...Object.values(s.videos).filter((video) => video.channelPath === path && !listed.has(video))
+    ];
+  });
   const others = (lists[name] ?? []).filter((video) => video.channelPath !== path);
   return (
     <div className={SCROLL}>
       <header className='flex items-center gap-4 px-4 pt-4 pb-5 @3xl:gap-6 @3xl:px-6'>
-        <Avatar name={name} size={80} />
+        <Avatar name={name} src={about?.picture} size={80} />
         <div className='min-w-0'>
           <h1 className='text-2xl leading-8 font-bold break-words @3xl:text-4xl @3xl:leading-[46px]'>
             {name}
           </h1>
-          <p className='truncate pb-3 text-sm text-(--sub)'>
-            {path.startsWith('/@') ? path.slice(1) : 'YouTube channel'}
+          <p className='pb-3 text-sm text-(--sub)'>
+            {[
+              path.startsWith('/@') ? path.slice(1) : 'YouTube channel',
+              about?.subscribers && `${about.subscribers} subscribers`,
+              about?.videos && `${about.videos} videos`
+            ]
+              .filter(Boolean)
+              .join(' • ')}
           </p>
+          {about?.about && <p className='mb-3 line-clamp-2 text-sm text-(--sub)'>{about.about}</p>}
           <SubscribeButton path={path} name={name} />
         </div>
       </header>
@@ -1048,7 +1116,7 @@ function Subscriptions({ go }: { go: Go }): React.JSX.Element {
               onClick={() => go(path)}
               className='flex w-17 flex-col items-center gap-1.5 text-xs text-(--sub)'
             >
-              <Avatar name={name} size={56} />
+              <Avatar name={name} src={youtube.get().about[path]?.picture} size={56} />
               <span className='w-full truncate text-center'>{name}</span>
             </button>
           </li>

@@ -3,7 +3,7 @@ import { createSlice } from '@/kernel/slice';
 import { mirror } from '@/mirror';
 import { isOnline } from '@/os/api';
 import type { Ms } from '@/contracts/common';
-import type { MirrorApi } from '@/contracts/mirror';
+import type { MirrorApi, MirrorChannel } from '@/contracts/mirror';
 
 type SearchHit = Awaited<ReturnType<MirrorApi['webSearch']>>[number];
 
@@ -15,8 +15,10 @@ export interface Video {
   channelPath: string;
   /** Text of the web search, the only thing known about its contents. */
   text: string;
-  /** Only when the web search says so. */
+  /** As the web search wrote it, until the real number is read. */
   views?: string;
+  counts?: { views: number; likes?: number; at: Ms };
+  publishedAt?: Ms;
   /** Deleted since: YouTube only has its grey stand-in picture. */
   gone?: boolean;
 }
@@ -35,7 +37,9 @@ export const youtube = createSlice('device_youtube', () => ({
   /** Answers of earlier searches: quick, and there without a connection. */
   found: {} as Record<string, { at: Ms; ids: string[] }>,
   /** 'Not interested'. */
-  hidden: [] as string[]
+  hidden: [] as string[],
+  /** By their path. */
+  about: {} as Record<string, Omit<MirrorChannel, 'latest'> & { latest: string[]; at: Ms }>
 }));
 
 const ID = /^[\w-]{11}$/;
@@ -140,7 +144,11 @@ function store(videos: Video[]): void {
       ...s.history.slice(0, 200).map(({ id }) => id),
       ...s.later,
       ...s.liked,
-      ...Object.values(s.found).flatMap((answer) => answer.ids)
+      ...Object.values(s.found).flatMap((answer) => answer.ids),
+      ...Object.values(s.about ?? {})
+        .sort((a, b) => b.at - a.at)
+        .slice(0, 5)
+        .flatMap(({ latest }) => latest)
     ]);
     for (const id of ids) if (!keep.has(id)) delete s.videos[id];
   });
@@ -156,6 +164,59 @@ export async function loadVideo(id: string): Promise<Video | null> {
   store([video]);
   return video;
 }
+
+const asked = new Map<string, number>();
+/** Once an hour at most, whatever came of it. */
+const mayAsk = (key: string, at: Ms | undefined, age: Ms): boolean => {
+  if (!isOnline() || clock.now() - (at ?? 0) < age || Date.now() - (asked.get(key) ?? 0) < HOUR) return false;
+  asked.set(key, Date.now());
+  return true;
+};
+
+/** Views and likes of a video somebody opened, and what its channel says about itself. */
+export async function countVideo(id: string): Promise<void> {
+  const path = youtube.get().videos[id]?.channelPath;
+  if (path) void countChannel(path);
+  if (!mayAsk(id, youtube.get().videos[id]?.counts?.at, 3 * HOUR)) return;
+  const real = await mirror.youtubeVideo(id).catch(() => null);
+  if (!real?.views) return;
+  const { views, likes } = real;
+  youtube.set((s) => {
+    const video = s.videos[id];
+    if (!video) return;
+    video.counts = { views, likes, at: clock.now() };
+    video.views = short(views);
+  });
+}
+
+/** Subscribers, picture and newest videos of a channel. */
+export async function countChannel(path: string): Promise<void> {
+  if (!mayAsk(path, youtube.get().about[path]?.at, 12 * HOUR)) return;
+  const real = await mirror.youtubeChannel(path).catch(() => null);
+  if (!real) return;
+  const { latest = [], ...about } = real;
+  store(
+    latest.map((card) => {
+      const known = youtube.get().videos[card.id] as Video | undefined;
+      return { text: '', ...known, ...card, channel: about.name, channelPath: path };
+    })
+  );
+  youtube.set((s) => {
+    s.about[path] = { ...about, latest: latest.map(({ id }) => id), at: clock.now() };
+    for (const [old] of Object.entries(s.about)
+      .sort(([, a], [, b]) => b.at - a.at)
+      .slice(150))
+      delete s.about[old];
+  });
+}
+
+/** 1.2M, 45K, 812: rounded down like YouTube does. */
+export const short = (n: number): string =>
+  new Intl.NumberFormat('en-US', {
+    notation: 'compact',
+    maximumFractionDigits: n < 1000 || n >= 10 ** (3 * Math.floor(Math.log10(n) / 3) + 1) ? 0 : 1,
+    roundingMode: 'trunc'
+  } as Intl.NumberFormatOptions).format(n);
 
 const running = new Map<string, Promise<Video[] | null>>();
 const FRESH = 6 * HOUR;

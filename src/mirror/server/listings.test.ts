@@ -1,0 +1,59 @@
+import { expect, it } from 'vitest';
+import { channelFrom, playFrom } from './listings';
+
+it('reads the numbers of an app out of its store page', () => {
+  const app: unknown[] = [];
+  app[0] = ['Acme'];
+  app[13] = ['500,000,000+', 500000000, 712980350, '500M+'];
+  app[51] = [
+    ['4.3', 4.27],
+    [null, ['5', 5], ['1', 1], ['2', 2], ['3', 3], ['50', 50]],
+    ['61', 61],
+    ['7', 7]
+  ];
+  app[68] = ['Acme Inc.'];
+  const html = `<script>AF_initDataCallback({key: 'ds:4', hash: '1', data:[], sideChannel: {}});</script><script>AF_initDataCallback({key: 'ds:5', hash: '2', data:${JSON.stringify([null, [null, null, app]])}, sideChannel: {}});</script>`;
+  expect(playFrom(html, 'dev.acme')).toEqual({
+    id: 'dev.acme',
+    title: 'Acme',
+    developer: 'Acme Inc.',
+    downloads: '500M+',
+    rating: 4.27,
+    ratings: 61,
+    stars: [50, 3, 2, 1, 5]
+  });
+  expect(playFrom('<html>', 'dev.acme')).toBeNull();
+});
+
+it('reads a channel with its newest videos', () => {
+  const now = Date.UTC(2026, 11, 22);
+  const card = (id: string, ...parts: object[]): object => ({
+    lockupViewModel: {
+      contentId: id,
+      metadata: {
+        lockupMetadataViewModel: {
+          title: { content: `Film ${id}` },
+          metadata: { contentMetadataViewModel: { metadataRows: [{ metadataParts: parts }] } }
+        }
+      }
+    }
+  });
+  const data = {
+    list: [
+      card(
+        'aaaaaaaaaaa',
+        { text: { content: '133K' }, accessibilityLabel: '133 thousand views' },
+        { text: { content: '2 days ago' } }
+      ),
+      card('PLplaylist', { text: { content: '4 videos' } })
+    ],
+    label: '4.57 million subscribers, 445 videos'
+  };
+  const html = `<meta property="og:title" content="Acme"><script>var ytInitialData = ${JSON.stringify(data)};</script>`;
+  expect(channelFrom(html, now)).toMatchObject({
+    name: 'Acme',
+    subscribers: '4.57M',
+    videos: '445',
+    latest: [{ id: 'aaaaaaaaaaa', title: 'Film aaaaaaaaaaa', views: '133K', publishedAt: now - 2 * 864e5 }]
+  });
+});

@@ -27,6 +27,19 @@ export const mirror: MirrorApi = {
     isHandle(cleanHandle(handle))
       ? ask('x.profile', 'x/profile', { handle: cleanHandle(handle) }, null, xToken())
       : null,
+  xCounts: async (handles) => {
+    const wanted = [...new Set(handles.map(cleanHandle).filter(isHandle))].sort().slice(0, 20);
+    return wanted.length
+      ? ask('x.post', 'x/counts', { handles: wanted.join(',') }, { profiles: [], missing: [] })
+      : { profiles: [], missing: [] };
+  },
+  xFind: ({ name, site, guesses }) =>
+    ask(
+      'domain',
+      'x/find',
+      { name: name.trim(), site, guess: guesses?.map(cleanHandle).join(',') },
+      { profile: null, failed: true }
+    ),
   xPosts: async (handle, { kind = 'posts', cursor } = {}) =>
     isHandle(cleanHandle(handle))
       ? ask(
@@ -96,6 +109,9 @@ export const mirror: MirrorApi = {
   githubRepo: async (repo) => (REPO.test(repo) ? ask('github', 'github/repo', { repo }, null) : null),
   githubTree: async (repo, limit) =>
     REPO.test(repo) ? ask('github', 'github/tree', { repo, limit }, []) : [],
+  playApp: (id) => ask('domain', 'play/app', { id }, null),
+  youtubeVideo: (id) => ask('github', 'youtube/video', { id }, null),
+  youtubeChannel: (path) => ask('github', 'youtube/channel', { channel: path }, null),
   weather: (lat, lon) => ask('weather', 'weather', coordinates(lat, lon), null),
   hazards: (lat, lon) => ask('weather', 'hazards', coordinates(lat, lon), []),
   reverseGeocode: (lat, lon) => ask('geo', 'geo/reverse', coordinates(lat, lon), null),

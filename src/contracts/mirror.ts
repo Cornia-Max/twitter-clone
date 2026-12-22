@@ -34,6 +34,47 @@ export interface MirrorXProfile {
 }
 
 /** One page of an account's real timeline. */
+/** The tops of several profiles, without posts. Handles in neither list could not be read right now. */
+/** An app in the real Google Play. What the page does not say is left out. */
+export interface MirrorPlayApp {
+  id: string;
+  title: string;
+  developer: string;
+  /** '500M+' */
+  downloads?: string;
+  rating?: number;
+  ratings?: number;
+  /** How many gave five, four, three, two and one star. */
+  stars?: number[];
+}
+/** The numbers below a video on YouTube. */
+export interface MirrorVideo {
+  id: string;
+  views?: number;
+  likes?: number;
+}
+export interface MirrorChannel {
+  name: string;
+  picture?: string;
+  about?: string;
+  /** '4.57M' */
+  subscribers?: string;
+  videos?: string;
+  /** Its newest videos. */
+  latest?: { id: string; title: string; views?: string; publishedAt?: Ms }[];
+}
+
+export interface MirrorXCounts {
+  profiles: MirrorXProfile[];
+  /** There is no such account. */
+  missing: string[];
+}
+export interface MirrorXFound {
+  profile: MirrorXProfile | null;
+  /** Nobody could be asked; `profile: null` alone means that there is no such account. */
+  failed?: boolean;
+}
+
 export interface MirrorXPage {
   posts: MirrorXPost[];
   /** What the replies among them answer, as far as X shows it with them. */
@@ -460,6 +501,10 @@ export interface Typeface {
 
 export interface MirrorApi {
   xProfile(handle: string): Promise<MirrorXProfile | null>;
+  /** Names, pictures and numbers of up to twenty accounts in one question. */
+  xCounts(handles: string[]): Promise<MirrorXCounts>;
+  /** The account of somebody real, by name and website: what their own site links to, or Wikidata, or a right guess. */
+  xFind(who: { name: string; site?: string; guesses?: string[] }): Promise<MirrorXFound>;
   /**
    * What an account really posted, newest first, about twenty entries at a time: posts and reposts, the same with its
    * replies to others, or only posts with pictures and films. Pass `cursor` back for the older ones.
@@ -594,11 +639,18 @@ export interface MirrorApi {
     description: string;
     stars: number;
     forks: number;
+    /** Unknown when only a counting service answered. */
+    watchers?: number;
     language: string;
     defaultBranch: string;
     readme?: string;
   } | null>;
   githubTree(fullName: string, limitFiles?: number): Promise<{ path: string; content: string }[]>;
+  /** Null: no such app in the store, or it could not be asked. */
+  playApp(id: string): Promise<MirrorPlayApp | null>;
+  youtubeVideo(id: string): Promise<MirrorVideo | null>;
+  /** '/@name' or '/channel/UC…' */
+  youtubeChannel(path: string): Promise<MirrorChannel | null>;
   weather(lat: number, lon: number): Promise<WeatherNow | null>;
   hazards(lat: number, lon: number): Promise<HazardItem[]>;
   reverseGeocode(lat: number, lon: number): Promise<GeoPlace | null>;

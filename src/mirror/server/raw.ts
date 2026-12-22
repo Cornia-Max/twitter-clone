@@ -59,13 +59,14 @@ export function robotsAllow(rules: Rules, path: string): boolean {
   return best?.allow ?? true;
 }
 
-class Disallowed extends MirrorError {
+export class Disallowed extends MirrorError {
   constructor(readonly url: URL) {
     super('status', `Disallowed by https://${url.host}/robots.txt`, 403);
   }
 }
 
-async function permit(url: URL): Promise<void> {
+/** Refuses what the robots.txt of a site does not allow. */
+export async function permit(url: URL): Promise<void> {
   let rules = robots.get(url.host);
   if (!rules) {
     const file = await request(`https://${url.host}/robots.txt`, {

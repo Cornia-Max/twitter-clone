@@ -67,6 +67,40 @@ export const ROUTES: Record<string, Route> = {
     key: (q) => (HANDLE.test(q.handle ?? '') ? { handle: q.handle.toLowerCase() } : null),
     run: async (q, token) => (await import('./x')).xProfile(q.handle, token)
   },
+  'x/counts': {
+    ttl: 30 * MINUTE,
+    swr: DAY,
+    key: (q) => {
+      const handles = (q.handles ?? '')
+        .toLowerCase()
+        .split(',')
+        .filter((one) => HANDLE.test(one));
+      return handles.length ? { handles: [...new Set(handles)].sort().slice(0, 20).join(',') } : null;
+    },
+    run: async (q) => {
+      const handles = q.handles.split(',');
+      const answer = await (await import('./x/counts')).xCounts(handles);
+      const complete = answer.profiles.length + answer.missing.length === handles.length;
+      return complete ? answer : new Provisional(answer);
+    }
+  },
+  'x/find': {
+    ttl: 7 * DAY,
+    swr: 30 * DAY,
+    key: (q) =>
+      words(q.name)
+        ? {
+            name: words(q.name).slice(0, 80),
+            site: (q.site ?? '').trim().toLowerCase().slice(0, 200),
+            guess: (q.guess ?? '')
+              .split(',')
+              .filter((one) => HANDLE.test(one))
+              .slice(0, 4)
+              .join(',')
+          }
+        : null,
+    run: async (q) => (await import('./x/counts')).xFind(q.name, q.site, q.guess.split(',').filter(Boolean))
+  },
   'x/posts': {
     ttl: 5 * MINUTE,
     swr: HOUR,
@@ -285,6 +319,25 @@ export const ROUTES: Record<string, Route> = {
     swr: 7 * DAY,
     key: () => ({}),
     run: async () => (await import('./knowledge')).gpuPrices()
+  },
+  'play/app': {
+    ttl: DAY,
+    swr: 14 * DAY,
+    key: (q) => (/^[a-zA-Z]\w*(\.\w+){1,8}$/.test(q.id ?? '') ? { id: q.id } : null),
+    run: async (q) => (await import('./listings')).playApp(q.id)
+  },
+  'youtube/video': {
+    ttl: 3 * HOUR,
+    swr: 7 * DAY,
+    key: (q) => (/^[\w-]{11}$/.test(q.id ?? '') ? { id: q.id } : null),
+    run: async (q) => (await import('./listings')).video(q.id)
+  },
+  'youtube/channel': {
+    ttl: 12 * HOUR,
+    swr: 14 * DAY,
+    key: (q) =>
+      /^\/(@[\w.-]{3,30}|channel\/UC[\w-]{22})$/.test(q.channel ?? '') ? { channel: q.channel } : null,
+    run: async (q) => (await import('./listings')).channel(q.channel)
   },
   'github/repo': {
     ttl: HOUR,

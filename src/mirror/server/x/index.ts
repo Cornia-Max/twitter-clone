@@ -19,10 +19,10 @@ import { officialPost, officialProfile, officialSearch } from './official';
 import type { FxStatus, FxUser, VxUser } from './embed';
 import type { MirrorXPage, MirrorXPost, MirrorXProfile } from '@/contracts/mirror';
 
-const VX = 'https://api.vxtwitter.com';
+export const VX = 'https://api.vxtwitter.com';
 const FX = 'https://api.fxtwitter.com/2';
 
-const settled = async <T>(promise: Promise<T>): Promise<{ value?: T; error?: unknown }> =>
+export const settled = async <T>(promise: Promise<T>): Promise<{ value?: T; error?: unknown }> =>
   promise.then(
     (value) => ({ value }),
     (error: unknown) => ({ error })
@@ -32,7 +32,7 @@ const settled = async <T>(promise: Promise<T>): Promise<{ value?: T; error?: unk
 const within = <T>(promise: Promise<T>, ms: number): Promise<T | undefined> =>
   Promise.race([promise, new Promise<undefined>((resolve) => setTimeout(resolve, ms, undefined))]);
 
-async function fxProfile(handle: string): Promise<MirrorXProfile | null> {
+export async function fxProfile(handle: string): Promise<MirrorXProfile | null> {
   const response = await request(`${FX}/profile/${handle}`, { accept: 'application/json', redirects: 0 });
   if (response.status === 404) return null;
   if (response.status !== 200) throw new MirrorError('status', 'Profile source failed', response.status);
@@ -96,7 +96,7 @@ export async function xPosts(handle: string, kind = 'posts', cursor = ''): Promi
 }
 
 /** The second source answers 404 for a missing account, and with a web page instead of data for a missing post. */
-const denies = ({ value, error }: { value?: unknown; error?: unknown }): boolean =>
+export const denies = ({ value, error }: { value?: unknown; error?: unknown }): boolean =>
   value === null || error instanceof SyntaxError || (error instanceof MirrorError && error.status === 404);
 
 export async function embedPost(id: string, handle = 'i'): Promise<MirrorXPost | null> {

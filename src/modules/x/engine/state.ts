@@ -81,7 +81,9 @@ export const life = createSlice('x.life', () => ({
   /** Attention trends inside this world get, by phrase. */
   stories: [] as { at: Ms; title: string; phrase: string; importance: number }[],
   /** Real accounts nobody could be found for, so they are not asked for again all the time. */
-  missing: {} as Record<string, Ms>
+  missing: {} as Record<string, Ms>,
+  /** Real organisations whose account was looked for, by actor, and when. */
+  sought: {} as Record<Id, Ms>
 }));
 export const searches = createSlice(
   'x.searches',

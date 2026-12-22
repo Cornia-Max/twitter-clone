@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
+import { clock } from '@/kernel/clock';
 import { openUrl } from '@/os/api';
 import { EmojiPicker } from '@/ui/emoji-picker';
 import { fullDate, timeOfDay } from '@/ui/format';
@@ -13,6 +14,7 @@ import {
   reactToMessage,
   useConversation,
   useMe,
+  useXAccount,
   useXSettings
 } from '../../../engine';
 import {
@@ -43,7 +45,7 @@ import type { Id, MediaItem, Ms } from '@/contracts/common';
 const QUICK = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 const NEAR: Ms = 4 * 60_000;
 
-const dayLine = (at: Ms, now = Date.now()): string => {
+const dayLine = (at: Ms, now = clock.now()): string => {
   const days = Math.round(
     (new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000
   );
@@ -230,7 +232,8 @@ export function Chat({ id, draft, postId }: { id: Id; draft?: string; postId?: I
 }
 
 /** Who this is, above the first message. */
-function Introduction({ account }: { account: StoredAccount }): React.JSX.Element {
+function Introduction({ account: known }: { account: StoredAccount }): React.JSX.Element {
+  const account = useXAccount(known.id) ?? known;
   const actor = useActor(account.actorId ?? account.id);
   const real = actor?.real ?? account.provenance !== 'fictional';
   return (
@@ -246,12 +249,14 @@ function Introduction({ account }: { account: StoredAccount }): React.JSX.Elemen
         </p>
       )}
       <p className='mt-2 mb-3 text-[13px] text-(--x-dim)'>
-        Joined{' '}
-        {new Date(account.joinedAt || Date.UTC(2010, 0)).toLocaleDateString('en-US', {
-          month: 'long',
-          year: 'numeric'
-        })}{' '}
-        · {account.followers.toLocaleString('en-US')} Followers
+        {[
+          account.joinedAt > 0 &&
+            `Joined ${new Date(account.joinedAt).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}`,
+          (account.followers > 0 || !account.unread) &&
+            `${account.followers.toLocaleString('en-US')} ${account.followers === 1 ? 'Follower' : 'Followers'}`
+        ]
+          .filter(Boolean)
+          .join(' · ')}
       </p>
       <SimLine>
         {account.isPlayer

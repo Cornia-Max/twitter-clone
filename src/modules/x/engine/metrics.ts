@@ -1,4 +1,4 @@
-import { MINUTE } from '@/kernel/clock';
+import { HOUR, MINUTE } from '@/kernel/clock';
 import type { Ms } from '@/contracts/common';
 import type { FollowerWave, MetricKey, Metrics, StoredPost, Wave } from './types';
 
@@ -27,6 +27,23 @@ export function metricsAt(settled: Metrics, waves: Wave[] | undefined, now: Ms):
   for (const key of METRIC_KEYS) total[key] = Math.round(total[key]);
   // Nobody can like what they have not seen.
   total.views = Math.max(total.views, total.likes + total.reposts + total.replies);
+  return total;
+}
+
+/** The part of all the attention a post on X ever gets that it has had after so long. */
+const lived = (age: Ms): number => 1 - Math.exp(-((Math.max(MINUTE, age) / (6 * HOUR)) ** 0.6));
+
+/**
+ * The numbers of a real post between two readings. They go on the way such numbers do, a little slower than usual, so
+ * that the next reading is not lower, and not for longer than a few hours.
+ */
+export function movedOn(read: Metrics, createdAt: Ms, readAt: Ms | undefined, now: Ms): Metrics {
+  if (!readAt || now <= readAt) return read;
+  const until = Math.min(now, readAt + 6 * HOUR);
+  const more = 0.6 * (lived(until - createdAt) / lived(readAt - createdAt) - 1);
+  if (more < 0.0005) return read;
+  const total = { ...read };
+  for (const key of METRIC_KEYS) total[key] = Math.floor(read[key] * (1 + more));
   return total;
 }
 

@@ -13,6 +13,7 @@ import { AccountPicture, Alert, Btn, Empty, Icon, IconBtn, M3, TAP } from '../..
 import { parseRoute, routeTo } from '../../shared/route';
 import { categoryOf, listed, searchApps, shelves, topApps } from '../catalogue';
 import { progressOf } from '../progress';
+import { countApps, counted, withCounts } from '../real';
 import {
   cancelInstall,
   histogram,
@@ -51,10 +52,16 @@ function normal(path: string): string {
 
 export default function Play({ path, surface, navigate, back }: SurfaceProps): React.JSX.Element {
   const { pathname, segments, query } = parseRoute(normal(path));
-  const apps = useMemo(() => listed(allApps()), []);
+  const byApp = counted.use((s) => s.byApp);
+  const apps = useMemo(() => listed(allApps()).map((app) => withCounts(app, byApp)), [byApp]);
   const tab =
     segments[0] === 'search' ? '/search' : /^(you|manage|wishlist)$/.test(segments[0] ?? '') ? '/you' : '/';
   const props = { apps, go: navigate };
+  const shown = segments[0] === 'details' ? (segments[1] ?? query.get('id') ?? '') : '';
+  useEffect(() => {
+    // The page that is open first, then the rest of the store.
+    countApps([shown, ...topApps(listed(allApps())).map(({ id }) => id)]);
+  }, [shown]);
 
   let page: React.ReactNode;
   if (segments[0] === 'details')
@@ -1456,7 +1463,9 @@ function Reviews({
   const list = play.use((s) => s.reviews[app.id]);
   const state = writing.use((s) => s.apps[app.id]);
   const [stars, setStars] = useState(0);
-  const bars = histogram(list ?? []);
+  const spread = counted.use((s) => s.byApp[app.id]?.stars);
+  const total = spread?.reduce((sum, n) => sum + n, 0);
+  const bars = spread && total ? spread.map((n) => n / total) : histogram(list ?? []);
   // Only when somebody really reads them: every page of reviews costs a call.
   useEffect(() => {
     if (all && !list && !state) void writeReviews(app);
@@ -1474,8 +1483,11 @@ function Reviews({
         ) : (
           !list && <p className='text-sm text-(--sub)'>This app has not been rated yet.</p>
         )}
-        {list && (
-          <div className='max-w-md flex-1' aria-label='Stars in the reviews below'>
+        {(list || total) && (
+          <div
+            className='max-w-md flex-1'
+            aria-label={total ? 'How the stars are spread' : 'Stars in the reviews below'}
+          >
             {bars.map((share, i) => (
               <div key={i} className='flex items-center gap-3 text-xs text-(--sub)'>
                 <span className='w-2'>{5 - i}</span>
@@ -1487,7 +1499,9 @@ function Reviews({
                 </span>
               </div>
             ))}
-            <p className='pt-1 pl-5 text-[11px] text-(--sub)'>Of the {list.length} reviews shown here</p>
+            {!total && list && (
+              <p className='pt-1 pl-5 text-[11px] text-(--sub)'>Of the {list.length} reviews shown here</p>
+            )}
           </div>
         )}
       </div>

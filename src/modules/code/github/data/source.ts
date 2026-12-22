@@ -133,7 +133,7 @@ export async function loadRepo(fullName: string): Promise<Loaded<RepoView>> {
       archived: false,
       stars: known.stars + (hasStarred(known.fullName) ? 1 : 0),
       forks: known.forks,
-      watchers: 0,
+      watchers: known.watchers ?? 0,
       openIssues: 0,
       openPulls: 0,
       hasIssues: true,

@@ -1,10 +1,10 @@
-import { clock, DAY, MINUTE } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { mirror } from '@/mirror';
 import { freshnessOf } from '@/mirror/store';
 import { shown } from '@/world/pictures/look';
 import { cleanHandle, makeWay, realAccountId, wordsOf } from './accounts';
-import { finalMetrics, metricsAt, noMetrics, progress } from './metrics';
+import { finalMetrics, metricsAt, movedOn, noMetrics, progress } from './metrics';
 import { accounts, actionsOf, isOut, myId, postIndex, posts, session, setTrouble, statusId } from './state';
 import { topicOf } from './topics';
 import type { Actor } from '@/contracts/actors';
@@ -70,10 +70,15 @@ export function viewPost(
     bookmarked: !!mine.bookmarked[post.id],
     disliked: !!mine.disliked[post.id]
   };
-  const grown = metricsAt(post.metrics, post.waves, now);
-  const quotes = (postIndex().quotes.get(post.id) ?? []).filter((id) =>
-    isOut(posts.get().byId[id], now)
-  ).length;
+  const real = post.provenance === 'mirrored';
+  const settled = real ? movedOn(post.metrics, post.createdAt, post.mirroredAt, now) : post.metrics;
+  const grown = metricsAt(settled, post.waves, now);
+  // The source counts the real answers. Those of this world come on top.
+  const { byId } = posts.get();
+  const added = (ids: Id[] = []): number =>
+    ids.filter((id) => isOut(byId[id], now) && !(real && byId[id].provenance === 'mirrored')).length;
+  const quotes = added(postIndex().quotes.get(post.id));
+  const answers = real ? added(postIndex().children.get(post.id)) : 0;
   const {
     waves: _waves,
     pollWaves: _pollWaves,
@@ -91,8 +96,8 @@ export function viewPost(
       likes: grown.likes + Number(viewer.liked),
       reposts: grown.reposts + Number(viewer.reposted),
       bookmarks: grown.bookmarks + Number(viewer.bookmarked),
-      replies: Math.max(grown.replies, visibleReplies),
-      quotes: Math.max(grown.quotes, quotes)
+      replies: Math.max(grown.replies + answers, visibleReplies),
+      quotes: real ? grown.quotes + quotes : Math.max(grown.quotes, quotes)
     },
     ...(post.poll && { poll: pollAt(post, now) })
   };
@@ -230,6 +235,10 @@ export async function fetchPost(id: Id, handle?: string): Promise<StoredPost | u
 const counting: Id[] = [];
 const counted = new Map<Id, Ms>();
 let counters = 0;
+/** Numbers of a real post that somebody looks at are read again after a while, the sooner the younger it is. */
+const isOutdated = ({ createdAt, mirroredAt = 0 }: StoredPost, now: Ms): boolean =>
+  now - mirroredAt > (now - createdAt < 6 * HOUR ? 15 * MINUTE : now - createdAt < 3 * DAY ? 2 * HOUR : DAY);
+
 /**
  * Timelines of real accounts come without view counts. They are looked up one by one for posts on screen, two at a time
  * and at most once in ten minutes each; until then `metrics.views` is 0, which means unknown.
@@ -237,7 +246,8 @@ let counters = 0;
 export function countViews(id: Id): void {
   const post = storedPost(id);
   const now = clock.now();
-  if (post?.provenance !== 'mirrored' || post.repostOfId || post.metrics.views > 0) return;
+  if (post?.provenance !== 'mirrored' || post.repostOfId) return;
+  if (post.metrics.views > 0 && !isOutdated(post, now)) return;
   if (now - (counted.get(id) ?? 0) < 10 * MINUTE) return;
   counted.set(id, now);
   counting.push(id);

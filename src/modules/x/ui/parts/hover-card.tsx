@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { Popover } from '@/ui/popover';
 import { count, compact } from '@/ui/format';
-import { useRelation, useXAccount } from '../../engine';
+import { useCounting, useRelation, useXAccount } from '../../engine';
 import { useNav } from '../core/nav';
 import { to } from '../core/routes';
 import { useXClass } from '../core/theme';
@@ -23,8 +23,16 @@ export function FollowStats({
   account: XAccount;
   className?: string;
 }): React.JSX.Element {
-  // Known only from the byline of a post: a zero means nobody has read the number yet.
-  const unread = account.provenance === 'mirrored' && !account.mirroredAt;
+  // Nobody has read the numbers of this account yet, apart from what a post of theirs may have told.
+  const { unread } = account;
+  const reading = useCounting(account.handle);
+  if (unread && reading)
+    return (
+      <div aria-hidden className={cn('flex animate-pulse gap-x-5 py-0.5', className)}>
+        <span className='h-4 w-24 rounded-full bg-(--x-line-strong)/60' />
+        <span className='h-4 w-28 rounded-full bg-(--x-line-strong)/60' />
+      </div>
+    );
   return (
     <div className={cn('flex flex-wrap gap-x-5 gap-y-1', className)}>
       {(account.following > 0 || !unread) && (
@@ -68,8 +76,7 @@ function CardBody({ accountId }: { accountId: string }): React.JSX.Element | nul
           <PostText text={account.bio} />
         </p>
       )}
-      {/* Accounts known only from a post have no counts yet: nothing is shown instead of zeros. */}
-      {(account.joinedAt > 0 || account.followers > 0) && <FollowStats account={account} className='mt-3' />}
+      <FollowStats account={account} className='mt-3 empty:hidden' />
     </div>
   );
 }

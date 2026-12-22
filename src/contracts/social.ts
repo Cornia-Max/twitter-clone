@@ -20,6 +20,8 @@ export interface XAccount {
   provenance: Provenance;
   sourceUrl?: string;
   mirroredAt?: Ms;
+  /** Somebody real whose numbers could not be read yet: show none of them. */
+  unread?: boolean;
   pinnedPostId?: Id;
   isPlayer?: boolean;
   /** Actor id of the company it speaks for, when the player runs that company. */

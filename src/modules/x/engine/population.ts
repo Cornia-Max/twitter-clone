@@ -88,9 +88,10 @@ export const personByHandle = (handle: string): Actor | undefined => {
   return regulars().people.find((p) => p.handles.x?.toLowerCase() === wanted);
 };
 
-/** Whether X lets them post, like and follow at the moment. */
+/** Whether they are on X at all, and it lets them post, like and follow at the moment. */
 const mayAct = (actor: Actor): boolean => {
   const { byId } = accounts.get();
+  if (actor.real && !actor.handles.x) return false;
   return !isSilenced(byId[actor.id] ?? byId[`x_${actor.handles.x?.toLowerCase()}`]);
 };
 
@@ -160,8 +161,11 @@ const mood = (sentiment: number): string =>
 /** One line per person: enough for Claude to write like them, short enough to list twenty. */
 export function castLine(actor: Actor, handle = actor.handles.x ?? actor.name): string {
   const { relation } = actor;
+  const account = accounts.get().byId[`x_${actor.handles.x?.toLowerCase()}`];
+  const followers =
+    account?.asRead === undefined ? '' : `, ${account.followers.toLocaleString('en-US')} followers`;
   const about = actor.real
-    ? `REAL ${actor.kind === 'org' ? 'organisation' : 'public figure'}, ${actor.name}, ${actor.reach.toLocaleString('en-US')} followers; ${(actor.bio ?? '').replace(/\s+/g, ' ').slice(0, 120)}`
+    ? `REAL ${actor.kind === 'org' ? 'organisation' : 'public figure'}, ${actor.name}${followers}; ${(actor.bio ?? '').replace(/\s+/g, ' ').slice(0, 120)}`
     : `${[actor.occupation, actor.age, actor.location].filter(Boolean).join(', ')}; into ${actor.interests.join(', ')}`;
   const history =
     relation.familiarity > 2

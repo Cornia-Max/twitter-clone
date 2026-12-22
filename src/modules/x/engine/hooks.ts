@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo } from 'react';
-import { clock, MINUTE, SECOND, useNow } from '@/kernel/clock';
+import { clock, HOUR, MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { useActor } from '@/world/actors';
 import { cleanHandle, findAccount, isBrought, localAccount, playerAccounts, viewAccount } from './accounts';
+import { wantCounts } from './counts';
 import { canMessage, conversationOf, markRead, messagesOf, sendMessage } from './dms';
 import { extendFeed, refillFeed, showPending } from './feed';
 import { stillGrowing } from './metrics';
@@ -68,9 +69,24 @@ export function useXAccount(idOrHandle: Id | undefined): StoredAccount | undefin
   // The player's own counts live in other slices.
   const own = relations.use((s) => ({ own: stored?.isPlayer ? s.byAccount[stored.id] : undefined })).own;
   const written = posts.use((s) => (stored?.isPlayer ? s.byId : undefined));
+  // Whether the player follows them counts, too.
+  const mine = relations.use((s) =>
+    stored && !stored.isPlayer ? Object.values(s.byAccount).filter((r) => r.following[stored.id]).length : 0
+  );
+  const hour = Math.floor(now / HOUR);
+  useEffect(() => {
+    if (stored?.id) wantCounts([stored.id]);
+  }, [stored?.id, hour]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => stored && viewAccount(stored, now), [stored, now, own, written]);
+  return useMemo(() => stored && viewAccount(stored, now), [stored, now, own, written, mine]);
 }
+
+/** The numbers of an account are being read at this moment. */
+export const useCounting = (handle: string): boolean =>
+  session.use((s) => {
+    const wanted = cleanHandle(handle);
+    return !!s.busy[`counts:${wanted}`] || !!s.busy[`profile:${wanted}`];
+  });
 
 /** The X account in use; undefined while logged out. */
 export const useMe = (): StoredAccount | undefined => useXAccount(useMyId());
@@ -145,7 +161,9 @@ export function useProfile(handle: string): ProfileView {
     // The real X knows a renamed company by its old name.
     void openProfile(known?.changed?.handle ? known.id.replace(/^x_/, '') : wanted);
   }, [wanted, refreshAt]);
-  const known = !!account || !!localAccount(wanted);
+  const absent = life.use((s) => s.missing[wanted] !== undefined) || !/^\w{1,15}$/.test(wanted);
+  // Somebody real nobody could find on X is not there, whatever was believed about their handle.
+  const known = account ? !(account.unread && absent) : !!localAccount(wanted);
   const messaging = useMemo(
     () =>
       my && account
@@ -154,7 +172,6 @@ export function useProfile(handle: string): ProfileView {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [my, account?.id, account?.dms, relation.blocked, relation.followedBy, relation.blockedMe]
   );
-  const absent = life.use((s) => s.missing[wanted] !== undefined) || !/^\w{1,15}$/.test(wanted);
   return {
     account,
     relation,
