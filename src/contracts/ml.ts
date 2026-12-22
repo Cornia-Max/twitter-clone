@@ -94,7 +94,63 @@ export interface ChatMessage {
   content: string;
 }
 
+/**
+ * A training loop the player drives step by step from their own Python code (job kind 'custom'). The script sets the
+ * pace; this supplies what a big model would do at that point and keeps dashboards and artifacts in step.
+ */
+export interface LiveRun {
+  jobId: Id;
+  /** Training loss after this many tokens for this model, data and learning rate. Deterministic, noise included. */
+  lossAt(tokens: number): number;
+  /** Held-out loss at the same point; drifts away from `lossAt` when the model overfits. */
+  valLossAt(tokens: number): number;
+  report(progress: {
+    step: number;
+    tokens: number;
+    loss: number;
+    learningRate?: number;
+    gradNorm?: number;
+  }): void;
+  /** The script saved weights to this directory or file. Creates or updates the artifact living there. */
+  save(path: string, progress: { step: number; tokens: number }): ModelArtifact;
+  end(outcome: 'completed' | 'failed' | 'canceled', message?: string): void;
+}
+
+/** What `wandb.init()` creates: any metrics the player's script logs. */
+export interface TrackedRun {
+  id: Id;
+  project: string;
+  name: string;
+  group?: string;
+  jobId?: Id;
+  machineId?: Id;
+  config: Record<string, string | number | boolean | null>;
+  state: 'running' | 'finished' | 'crashed';
+  startedAt: Ms;
+  finishedAt?: Ms;
+  history: { step: number; at: Ms; values: Record<string, number> }[];
+  summary: Record<string, string | number>;
+}
+
 export interface MlService {
+  /** Turns raw text into facts about a dataset: quality and which skills it feeds. Cached by content. */
+  inspectData(input: {
+    id: string;
+    source: DatasetInfo['source'];
+    samples: string[];
+    tokens: number;
+    bytes: number;
+    rows: number;
+    license?: string;
+  }): Promise<DatasetInfo>;
+  /** For hand-written loops. Libraries like transformers.Trainer use `submit`, which keeps going with the tab closed. */
+  openRun(spec: Omit<TrainSpec, 'totalSteps' | 'datasets'> & { dataset: DatasetInfo }): LiveRun;
+  runs(): TrackedRun[];
+  startRun(
+    input: Pick<TrackedRun, 'project' | 'name' | 'config' | 'group' | 'jobId' | 'machineId'>
+  ): TrackedRun;
+  logRun(id: Id, step: number, values: Record<string, number>): void;
+  finishRun(id: Id, state: 'finished' | 'crashed'): void;
   submit(spec: TrainSpec): { ok: true; job: TrainJob } | { ok: false; error: string };
   jobs(): TrainJob[];
   job(id: Id): TrainJob | undefined;

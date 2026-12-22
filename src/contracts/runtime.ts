@@ -32,6 +32,18 @@ export interface PythonOutput {
   data?: Record<string, string>;
 }
 
+export interface PythonExecOptions {
+  filename?: string;
+  /** Run as `__main__` in a fresh namespace, like `python file.py`. Default: share the session's namespace (notebooks, REPL). */
+  fresh?: boolean;
+  argv?: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  onOutput: (o: PythonOutput) => void;
+  /** Answers `input()` and `getpass()`. */
+  readLine?: (prompt: string, opts?: { secret?: boolean }) => Promise<string>;
+}
+
 export interface PythonSession {
   id: Id;
   status: 'loading' | 'idle' | 'busy' | 'dead';
