@@ -351,8 +351,13 @@ can afford.
 
 ### It has to pass for the real thing
 
-The player judges every app by one question: does this look and work like the real one? Before you report, put your
-screens next to the real product as you know it (and next to real screenshots where you can get them) and go through:
+The player judges every app by one question: does this look and work like the real one? "All of the sites and apps, their
+UI needs to be exact." So do not work from memory. **Open the references first**: `.dev/ref/<app id>/sheet.png` and
+`store-<n>.png` are the current official store screenshots of the real app, `web-*-desktop.png` / `web-*-phone.png` the
+real website (local files, not in git; for others load the public pages, help centre and docs of the product in Chromium;
+a site that refuses automated visitors is left alone). Rebuild those screens first, then the ones behind them in the same
+language. Before you report, lay your screenshot and the reference side by side in one image, list every difference and
+fix it, until the list is empty. Go through:
 the exact order and names of tabs, rows and buttons; type sizes, weights and line heights; spacing and corner radii;
 icon shapes and stroke; hairlines and hover, pressed and selected states; what sits in the top bar at each scroll
 position; what a long press, a swipe, a double tap and a right click do; the sheet or menu behind every "…"; skeletons
