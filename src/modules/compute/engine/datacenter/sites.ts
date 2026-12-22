@@ -2,6 +2,7 @@ import { clock, DAY, HOUR } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { charge, nextRenewal, resolveSource, usd } from '@/world/money';
 import { bus } from '@/kernel/bus';
+import { tryService } from '@/kernel/services';
 import { watchRegions } from '../hazards/engine';
 import { alert, day, mails } from '../mail';
 import { isUp, ownedNodes, setStatus } from '../machines';
@@ -10,6 +11,7 @@ import { regionById } from '../regions';
 import { core, dc } from '../state';
 import { onFlow, onPlan, plan, simNow, sync, unplan } from '../sim';
 import { MILESTONES, planById } from './plans';
+import { meterLines, turnMeter } from './plant';
 import type { Site, SiteBill, SiteUpgradeKind } from '@/contracts/compute';
 import type { PaySource } from '@/contracts/money';
 import type { Cents, Id, Ms } from '@/contracts/common';
@@ -135,9 +137,21 @@ function nextTermEnd(from: Ms, months: number): Ms {
   return end;
 }
 
-onPlan('site.ready', ({ siteId }) => {
+onPlan('site.ready', ({ siteId }) => readySite(siteId));
+
+/** A hall of the player's own is handed over when its builders are done, not on a date somebody promised. */
+export function readySite(siteId: Id, at?: Ms): void {
   const site = siteById(siteId);
   if (!site || site.status !== 'building') return;
+  if (at !== undefined) {
+    const next = nextRenewal(at, 'month');
+    patchSite(siteId, (s) => {
+      s.readyAt = at;
+      s.nextBillAt = next;
+    });
+    plan('site.bill', { siteId }, next, `bill:${siteId}`);
+    watchRegions();
+  }
   patchSite(siteId, (s) => void (s.status = 'active'));
   mails.site(operatorOf(site), `${site.name} is ready`, [
     'Commissioning is complete and the space has been handed over. You can bring in equipment from now on.',
@@ -150,13 +164,15 @@ onPlan('site.ready', ({ siteId }) => {
     path: `/site/${siteId}`
   });
   tell(siteId, 'ready');
-});
+}
+export const closePlantSite = (siteId: Id): void => shutDown(siteId);
 
 /** Leaving early costs the rest of the term, capped at a year. */
 export function closeSite(siteId: Id): Result {
   sync();
   const site = siteById(siteId);
   if (!site || site.status === 'closed') return { ok: false, message: 'Site not found.' };
+  if (site.plant) return { ok: false, message: 'This hall ends when the building is sold or its lease is.' };
   if (ownedNodes(siteId).length) return { ok: false, message: 'Take the servers out of the racks first.' };
   if (Object.values(dc.get().stock).some((item) => item.location === siteId))
     return {
@@ -233,10 +249,19 @@ function linesOf(site: Site, kwh: number, months: number): SiteBill['lines'] {
           ? `Colocation, ${site.powerKw} kW committed`
           : site.kind === 'lease'
             ? 'Rent and facility contracts'
-            : 'Property tax and facility contracts',
+            : site.plant
+              ? 'Technicians, tests and service contracts'
+              : 'Property tax and facility contracts',
       amountCents: rent
     });
-  const energy = Math.round(kwh * site.kwhCents);
+  if (site.plant) {
+    const { currency } = site.plant.tariff;
+    for (const { label, amount } of meterLines(site.id, months)) {
+      const cents = Math.round((amount / rateOf(currency)) * 100);
+      if (cents) lines.push({ label, amountCents: cents });
+    }
+  }
+  const energy = site.plant ? 0 : Math.round(kwh * site.kwhCents);
   if (energy)
     lines.push({ label: `Electricity, ${Math.round(kwh).toLocaleString('en-US')} kWh`, amountCents: energy });
   if (site.insurance && months)
@@ -246,6 +271,8 @@ function linesOf(site: Site, kwh: number, months: number): SiteBill['lines'] {
     });
   return lines;
 }
+
+const rateOf = (currency: string): number => tryService('locality')?.perUsd(currency) ?? 1;
 
 const sum = (lines: SiteBill['lines']): Cents => lines.reduce((total, l) => total + l.amountCents, 0);
 
@@ -292,6 +319,7 @@ onPlan('site.bill', ({ siteId }, at) => {
     s.sites[siteId].nextBillAt = next;
     if (bill.totalCents) s.bills.unshift(bill);
   });
+  turnMeter(siteId);
   plan('site.bill', { siteId }, next, `bill:${siteId}`);
   if (bill.totalCents) collect(bill.id, 0);
 });
@@ -560,6 +588,19 @@ onPlan('site.upgradeReady', ({ siteId, upgradeId }) => {
     if (done.kind === 'ups') s.upsMinutes += 12;
     if (done.kind === 'generator') s.generatorHours += 48;
     if (done.kind === 'fibre') s.fibreCarriers += 1;
+    if (!s.plant) return;
+    const { generators, cooling } = s.plant;
+    if (done.kind === 'cooling') cooling.units += 1;
+    if (done.kind === 'generator') {
+      const kw = generators.unitKw || Math.ceil((s.powerKw * 1.5) / 100) * 100;
+      // Enough for 48 hours at full load, at 0.27 litres a kilowatt-hour.
+      s.plant.generators = {
+        ...generators,
+        unitKw: kw,
+        units: generators.units + 1,
+        litres: generators.litres + Math.round(kw * 0.27 * 48)
+      };
+    }
   });
   alert({
     from: 'datacenter',
@@ -583,6 +624,11 @@ export interface Placed {
   watts: number;
 }
 
+const OVERBOOK = 1.3;
+/** What tenants have rented is not the player's to fill. */
+const freeKw = (site: Site): number =>
+  site.powerKw - (site.plant?.tenants.reduce((sum, t) => sum + t.kw, 0) ?? 0);
+
 /** Finds a place for a server: rack units, rack power and the site's feed all have to suffice. */
 export function findSlot(
   site: Site,
@@ -590,17 +636,21 @@ export function findSlot(
   watts: number,
   placed: Placed[] = ownedNodes(site.id)
 ): { rack: number; unit: number } | { message: string } {
+  // Nameplates are never drawn at once. Whoever runs their own hall may count on that, and carries the risk.
+  const book = site.plant ? OVERBOOK : 1;
+  site = { ...site, powerKw: freeKw(site) * book, rackKw: site.rackKw * book };
   const drawn = placed.reduce((total, n) => total + n.watts, 0);
   if (drawn + watts > site.powerKw * 1000)
     return {
-      message: `Not enough power: this server is rated ${(watts / 1000).toFixed(1)} kW and ${Math.max(0, site.powerKw - drawn / 1000).toFixed(1)} kW of ${site.powerKw} kW are free.`
+      message: `Not enough power: this server is rated ${(watts / 1000).toFixed(1)} kW and ${Math.max(0, site.powerKw - drawn / 1000).toFixed(1)} kW of ${Math.round(site.powerKw)} kW are free.`
     };
   if (watts > site.rackKw * 1000)
     return {
-      message: `A rack here takes ${site.rackKw} kW; this server is rated ${(watts / 1000).toFixed(1)} kW.`
+      message: `A rack here takes ${Math.round(site.rackKw)} kW; this server is rated ${(watts / 1000).toFixed(1)} kW.`
     };
   const height = site.kind === 'home' ? 24 : 42;
-  for (let rack = 1; rack <= site.racks; rack++) {
+  const racks = site.racks - (site.plant?.tenants.reduce((sum, t) => sum + t.racks, 0) ?? 0);
+  for (let rack = 1; rack <= racks; rack++) {
     const here = placed.filter((n) => n.rack === rack).sort((a, b) => a.unit - b.unit);
     if (here.reduce((total, n) => total + n.watts, 0) + watts > site.rackKw * 1000) continue;
     let unit = 1;

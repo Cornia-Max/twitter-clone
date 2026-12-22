@@ -64,3 +64,39 @@ export interface LocalService {
   /** Meter at home, kWh, everything behind it included. */
   homeEnergy(from: Ms, to: Ms): number;
 }
+
+/** What a place is like for somebody who wants to build there. Implemented by src/modules/local. */
+export interface LocalityService {
+  /** Monthly rent of a one-bedroom flat, dollars: the measure for every other price. */
+  rentLevel(place: GeoPlace): number;
+  /** A square foot of business space, dollars a year. */
+  spaceLevel(place: GeoPlace, kind: 'office' | 'hall' | 'warehouse'): number;
+  /** Yearly mean and half the difference between summer and winter, °C. */
+  climate(place: GeoPlace): { meanC: number; swingC: number };
+  currency(countryCode: string): string;
+  /** Local money for one dollar. */
+  perUsd(currency: string): number;
+  /** As it is printed there: 'J$11,138'. Whole units from a thousand up. */
+  cash(amount: number, currency: string): string;
+  /** The company behind the sockets, and the town hall. */
+  utility(place: GeoPlace): LocalOffice | undefined;
+  townHall(place: GeoPlace): LocalOffice;
+  bank(place: GeoPlace): LocalOffice;
+  /** A power cut in the street where the player lives. */
+  cutHome(input: { cause: string; hours: number; at?: Ms }): void;
+  home(): GeoPlace | undefined;
+}
+export interface LocalOffice {
+  id: string;
+  name: string;
+  short: string;
+  domain: string;
+  mail: string;
+  colour: string;
+}
+
+declare module '@/kernel/services' {
+  interface Services {
+    locality: LocalityService;
+  }
+}

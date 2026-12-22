@@ -581,3 +581,28 @@ export function hallAt({ city, countryCode }: GeoPlace): Provider {
     authority: true
   });
 }
+
+const BUSINESS_BANK: Record<string, [name: string, short: string, domain: string, colour: string]> = {
+  US: ['JPMorgan Chase Commercial Banking', 'Chase', 'chase.com', '#117aca'],
+  JM: ['National Commercial Bank Jamaica', 'NCB', 'jncb.com', '#00447c'],
+  GB: ['Barclays Business Banking', 'Barclays', 'barclays.co.uk', '#00aeef'],
+  DE: ['Berliner Sparkasse Gewerbekunden', 'Sparkasse', 'berliner-sparkasse.de', '#ff0000'],
+  CA: ['RBC Commercial Banking', 'RBC', 'rbc.com', '#005daa'],
+  AU: ['Commonwealth Bank Business', 'CommBank', 'commbank.com.au', '#ffcc00']
+};
+/** Who lends against commercial property there. */
+export function businessBankAt({ city, countryCode }: GeoPlace): Provider {
+  const known = BUSINESS_BANK[countryCode.toUpperCase()];
+  if (known)
+    return provider(`bank-${countryCode.toLowerCase()}`, known[0], known[1], known[2], known[3], '#333333');
+  const { portal, ...hall } = hallAt({ city, countryCode } as GeoPlace);
+  const domain = `bank-${portal.replace(/^services\./, '').replace(/[^a-z0-9.-]/g, '')}`;
+  return provider(
+    `${hall.id}-bank`,
+    `${city} Commercial Bank`,
+    `${city} Bank`,
+    domain.endsWith('.example') ? domain : `${domain}.example`,
+    '#1f3a5f',
+    '#8a6d3b'
+  );
+}

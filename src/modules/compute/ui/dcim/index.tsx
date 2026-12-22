@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import cn from 'clsx';
 import {
+  Building2,
   CloudLightning,
   LayoutDashboard,
   Menu as MenuIcon,
@@ -12,6 +13,10 @@ import {
 import { SECOND, useNow } from '@/kernel/clock';
 import { Dialog } from '@/ui/dialog';
 import { useNodes, useSites, useWorkOrders } from '../../engine';
+import { DealPage } from './building/deal';
+import { HallPage } from './building/hall';
+import { PropertyPage } from './building/list';
+import { useBook } from './building/use';
 import { Button, Empty, FOCUS } from './kit';
 import { HazardsPage } from './hazards';
 import { NodePage } from './node';
@@ -25,6 +30,7 @@ import type { SurfaceProps } from '@/contracts/module';
 
 const PAGES: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
+  { to: '/property', label: 'Buildings', icon: Building2 },
   { to: '/nodes', label: 'Servers', icon: Server },
   { to: '/work', label: 'Work orders', icon: Wrench },
   { to: '/hazards', label: 'Weather and hazards', icon: CloudLightning }
@@ -48,7 +54,7 @@ function Navigation({ path, go }: { path: string; go: (to: string) => void }): R
         <button
           key={to}
           type='button'
-          aria-current={path === to ? 'page' : undefined}
+          aria-current={(to === '/property' ? path.startsWith(to) : path === to) ? 'page' : undefined}
           onClick={() => go(to)}
           className={cn(row, FOCUS)}
         >
@@ -100,7 +106,7 @@ export default function Datacenter({ path, navigate }: SurfaceProps): React.JSX.
   const [drawer, setDrawer] = useState(false);
   const { pathname, searchParams } = new URL(path, 'https://dcim.local');
   const route = pathname.replace(/\/+$/, '') || '/';
-  const [, first, id, tab] = route.split('/');
+  const [, first, id, tab, section] = route.split('/');
   const sites = useSites();
   const nodes = useNodes();
   const go = (to: string): void => {
@@ -110,16 +116,28 @@ export default function Datacenter({ path, navigate }: SurfaceProps): React.JSX.
   const site = first === 'site' ? sites.find((s) => s.id === id) : undefined;
   const node = first === 'machine' ? nodes.find((n) => n.id === id) : undefined;
   const nodeSite = node && sites.find((s) => s.id === node.datacenterId);
-  const crumbs: [string, string][] = site
-    ? [[site.name, `/site/${site.id}`]]
-    : node
-      ? [
-          [nodeSite?.name ?? '', `/site/${node.datacenterId}/racks`],
-          [node.name, route]
-        ]
-      : route === '/sites/new'
-        ? [['New site', route]]
-        : [[PAGES.find((p) => p.to === route)?.label ?? 'Overview', route]];
+  const book = useBook();
+  const listing =
+    first === 'property'
+      ? id === 'deal'
+        ? book.listings[book.pursuits[tab]?.listingId]
+        : book.holdings[tab]?.listing
+      : undefined;
+  const crumbs: [string, string][] = listing
+    ? [
+        ['Buildings', '/property'],
+        [listing.address, `/property/${id}/${tab}`]
+      ]
+    : site
+      ? [[site.name, `/site/${site.id}`]]
+      : node
+        ? [
+            [nodeSite?.name ?? '', `/site/${node.datacenterId}/racks`],
+            [node.name, route]
+          ]
+        : route === '/sites/new'
+          ? [['New site', route]]
+          : [[PAGES.find((p) => p.to === route)?.label ?? 'Overview', route]];
 
   const page = (): React.JSX.Element => {
     if (site) return <SitePage key={site.id} site={site} tab={tab} go={go} />;
@@ -130,6 +148,10 @@ export default function Datacenter({ path, navigate }: SurfaceProps): React.JSX.
           {first === 'site' ? 'This site does not exist.' : 'This server is no longer in service.'}
         </Empty>
       );
+    if (first === 'property' && id === 'deal') return <DealPage key={tab} id={tab} go={go} />;
+    if (first === 'property' && id === 'hall')
+      return <HallPage key={tab} id={tab} tab={section} query={searchParams} go={go} />;
+    if (first === 'property') return <PropertyPage go={go} />;
     if (route === '/sites/new') return <Plans initialRegion={searchParams.get('region') ?? ''} go={go} />;
     if (route === '/nodes') return <NodesPage go={go} />;
     if (route === '/work') return <WorkPage go={go} />;
@@ -182,7 +204,7 @@ export default function Datacenter({ path, navigate }: SurfaceProps): React.JSX.
           <Navigation path={route} go={go} />
         </aside>
         <main
-          key={`${first}/${id ?? ''}`}
+          key={`${first}/${id ?? ''}/${first === 'property' ? tab : ''}`}
           className='thin-scrollbar min-w-0 flex-1 overflow-y-auto @container'
         >
           {page()}

@@ -43,7 +43,13 @@ const NAMES = [
   'vega'
 ];
 const nextName = (): string => {
-  const taken = new Set(ownedNodes().map((n) => n.name));
+  // Servers on their way into a rack have a name already.
+  const coming = Object.values(dc.get().work).flatMap(({ kind, status, title }) =>
+    kind === 'install' && (status === 'scheduled' || status === 'in_progress')
+      ? (title.split(' ')[1] ?? [])
+      : []
+  );
+  const taken = new Set([...ownedNodes().map((n) => n.name), ...coming]);
   for (let round = 1; ; round++)
     for (const name of NAMES) if (!taken.has(`${name}-${round}`)) return `${name}-${round}`;
 };
@@ -265,7 +271,7 @@ function rackNode(site: Site, spec: InstallSpec): OwnedNode | { message: string 
     rental: null
   };
   addMachine(node, { epoch: 0, imageGb: 0, facility: site.id, reliability: 0.999 });
-  void vfs.mkdir(node.volume, '/workspace').catch(() => undefined);
+  void vfs.mkdir(node.volume, '/').catch(() => undefined);
   return node;
 }
 

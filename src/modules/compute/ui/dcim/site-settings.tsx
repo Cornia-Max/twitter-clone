@@ -5,6 +5,7 @@ import { usd } from '@/world/money';
 import { datacenter } from '../../engine';
 import { equipmentValue, premiumRate } from '../../engine/datacenter/sites';
 import { dateOnly } from '../shared/labels';
+import { holdingOfSite, useBook } from './building/use';
 import { Button, Empty, Modal, Note, Panel } from './kit';
 import { Pay } from './pay';
 import type { ReactNode } from 'react';
@@ -130,6 +131,7 @@ export function SiteSettings({
 }): React.JSX.Element {
   const now = useNow(MINUTE);
   const [buying, setBuying] = useState<Option | null>(null);
+  const holding = holdingOfSite(useBook(), site.id);
   const [closing, setClosing] = useState(false);
   const options = datacenter.upgradeOptions(site.id);
   const pending = (kind: SiteUpgradeKind): number | undefined =>
@@ -222,15 +224,24 @@ export function SiteSettings({
           <Row
             title={site.operator ?? site.name}
             action={
-              <Button small tone='danger' onClick={() => setClosing(true)}>
-                Close site
-              </Button>
+              holding ? (
+                <Button small onClick={() => go(`/property/hall/${holding.id}`)}>
+                  Building
+                </Button>
+              ) : (
+                <Button small tone='danger' onClick={() => setClosing(true)}>
+                  Close site
+                </Button>
+              )
             }
           >
-            Since {dateOnly(site.createdAt)}
-            {site.monthlyCents
-              ? `, ${usd(site.monthlyCents)} a month, term ends ${dateOnly(site.termEndsAt)}`
-              : ', no monthly rent'}
+            {holding
+              ? `The hall stands in your own building. ${usd(site.monthlyCents)} a month for technicians, tests and spare parts. It ends when you sell the building or leave it.`
+              : `Since ${dateOnly(site.createdAt)}${
+                  site.monthlyCents
+                    ? `, ${usd(site.monthlyCents)} a month, term ends ${dateOnly(site.termEndsAt)}`
+                    : ', no monthly rent'
+                }`}
           </Row>
         </ul>
       </Panel>

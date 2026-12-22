@@ -35,9 +35,8 @@ export function Power({ site, nodes }: { site: Site; nodes: OwnedNode[] }): Reac
       <Stats>
         <Stat
           label='IT load'
-          value={(climate?.itKw ?? 0).toFixed(1)}
-          unit={`/ ${kw(site.powerKw)}`}
-          detail={`${kw(rated)} rated`}
+          value={kw(climate?.itKw ?? 0)}
+          detail={`${kw(rated)} rated, ${kw(site.powerKw)} fits`}
         />
         <Stat
           label='At the meter'

@@ -5,6 +5,7 @@ import { smoothNoise } from '../market/offers';
 import { loadAt, serverWatts, statusAt } from '../power';
 import { regionById } from '../regions';
 import { dc, hazardState } from '../state';
+import { chainOf } from './plant';
 import type { Site, SiteClimate } from '@/contracts/compute';
 import type { RegionSpec } from '../regions';
 import type { Id, Ms } from '@/contracts/common';
@@ -50,6 +51,18 @@ export function siteClimate(siteId: Id, at: Ms = clock.now()): SiteClimate | und
   const site = dc.get().sites[siteId];
   const region = site && regionById(site.regionId);
   if (!site || !region) return undefined;
+  const chain = site.plant && chainOf(siteId, at);
+  if (chain)
+    return {
+      at,
+      outsideC: Math.round(chain.outsideC * 10) / 10,
+      inletC: Math.round(chain.inletC * 10) / 10,
+      itKw: Math.round(chain.itKw * 100) / 100,
+      facilityKw: Math.round(chain.facilityKw * 100) / 100,
+      pue: Math.round(chain.pue * 100) / 100,
+      coolingLoad: chain.itKw / (site.plant?.ups.efficiency ?? 1) / Math.max(0.1, chain.coolingLimitKw),
+      powerLoad: chain.itKw / site.powerKw
+    };
   const outside = outsideC(region, at);
   const itKw = siteItKw(siteId, at);
   const capacity = coolingKw(site, outside);

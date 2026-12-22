@@ -17,10 +17,13 @@ import { cityOf, countryName, dateOnly, dateTime, isUp } from '../shared/labels'
 import { Costs } from './costs';
 import { Hardware } from './hardware';
 import { HazardRow } from './hazards';
+import { byProgress, Floor } from './building/floor';
+import { holdingOfSite, property, useBook } from './building/use';
 import { Badge, Button, Empty, Meter, Note, Panel, Stat, Stats, Tabs } from './kit';
 import { availability, concerns, kw } from './logic';
 import { NodeTable } from './nodes';
 import { SITE_STATUS } from './overview';
+import { PlantPanels } from './building/chain';
 import { Power } from './power';
 import { Racks } from './racks';
 import { SiteSettings } from './site-settings';
@@ -119,6 +122,44 @@ function Delivery({ site, now }: { site: Site; now: number }): React.JSX.Element
   );
 }
 
+/** A hall of one's own while it is being built. */
+function Construction({
+  site,
+  now,
+  go
+}: {
+  site: Site;
+  now: number;
+  go: (to: string) => void;
+}): React.JSX.Element | null {
+  const book = useBook();
+  const holding = holdingOfSite(book, site.id);
+  const project = holding?.projectId ? book.projects[holding.projectId] : undefined;
+  const plan = holding && project && property()?.floorPlan(holding, project.plan, project.design);
+  if (!holding || !project || !plan) return null;
+  const running = project.tasks.filter((t) => t.startedAt && !t.doneAt);
+  const waits = (trade: string): boolean => ['design', 'permit', 'supply', 'utility'].includes(trade);
+  const names = (list: typeof running): string => list.map((t) => t.title).join(', ');
+  const busy = running.filter((t) => !waits(t.trade));
+  const waiting = running.filter((t) => waits(t.trade));
+  return (
+    <Panel
+      title={`Ready about ${dateOnly(site.readyAt)}`}
+      actions={
+        <Button small tone='primary' onClick={() => go(`/property/hall/${holding.id}/works`)}>
+          Building works
+        </Button>
+      }
+    >
+      <p className='mb-2 text-[13px] text-[#9fa0ab]'>
+        {busy.length ? `On site now: ${names(busy)}. ` : 'Nobody is on site right now. '}
+        {waiting.length > 0 && `Still open: ${names(waiting)}.`}
+      </p>
+      <Floor plan={plan} fill={byProgress(project, now)} className='max-h-[420px]' />
+    </Panel>
+  );
+}
+
 export function SitePage({
   site,
   tab,
@@ -130,6 +171,7 @@ export function SitePage({
 }): React.JSX.Element {
   const now = useNow(MINUTE / 2);
   const nodes = useNodes(site.id);
+  const holding = holdingOfSite(useBook(), site.id);
   const climate = useClimate(site.id);
   const work = useWorkOrders({ siteId: site.id });
   const stock = useStock(site.id).filter((s) => s.kind === 'server' || s.kind === 'gpu');
@@ -156,7 +198,8 @@ export function SitePage({
         <p className='mb-1 text-xs text-[#8e8f9a]'>
           {[
             site.operator,
-            region && `${cityOf(site.regionId)}, ${countryName(region.countryCode)}`,
+            holding?.listing.area ??
+              (region && `${cityOf(site.regionId)}, ${countryName(region.countryCode)}`),
             `${kw(site.powerKw)}, ${site.racks} ${site.racks === 1 ? 'rack' : 'racks'}`
           ]
             .filter(Boolean)
@@ -195,7 +238,8 @@ export function SitePage({
               : `Power is disconnected on ${dateOnly(Math.min(...overdue.map((b) => b.at)) + 15 * DAY)}.`}
           </Note>
         )}
-        {site.status === 'building' && <Delivery site={site} now={now} />}
+        {site.status === 'building' &&
+          (site.plant ? <Construction site={site} now={now} go={go} /> : <Delivery site={site} now={now} />)}
         {current === 'overview' && (
           <>
             {site.status !== 'building' && (
@@ -206,11 +250,7 @@ export function SitePage({
                   unit={`/ ${nodes.length}`}
                   level={nodes.length ? (up === nodes.length ? 'good' : 'bad') : 'plain'}
                 />
-                <Stat
-                  label='IT load'
-                  value={(climate?.itKw ?? 0).toFixed(1)}
-                  unit={`/ ${kw(site.powerKw)}`}
-                />
+                <Stat label='IT load' value={kw(climate?.itKw ?? 0)} unit={`/ ${kw(site.powerKw)}`} />
                 <Stat
                   label='Inlet air'
                   value={climate?.inletC.toFixed(1) ?? '-'}
@@ -223,7 +263,7 @@ export function SitePage({
                   label='Outside'
                   value={climate?.outsideC.toFixed(1) ?? '-'}
                   unit='°C'
-                  detail={cityOf(site.regionId)}
+                  detail={holding?.listing.place.city ?? cityOf(site.regionId)}
                 />
                 <Stat
                   label='Open tickets'
@@ -287,7 +327,10 @@ export function SitePage({
               <Empty>Measurements start with the handover on {dateOnly(site.readyAt)}.</Empty>
             </Panel>
           ) : (
-            <Power site={site} nodes={nodes} />
+            <>
+              <PlantPanels key={site.id} site={site} />
+              <Power site={site} nodes={nodes} />
+            </>
           ))}
         {current === 'hardware' && <Hardware site={site} />}
         {current === 'work' && (

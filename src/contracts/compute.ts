@@ -631,6 +631,166 @@ export interface Site {
   preventive: null | { nextAt: Ms; hours: number };
   /** Extra kit bought for the site. */
   upgrades: { id: Id; kind: SiteUpgradeKind; at: Ms; readyAt: Ms; costCents: Cents }[];
+  /** Halls the player built: how they are fed and cooled. Space rented from an operator has none. */
+  plant?: Plant;
+}
+
+/** Hours of the day (local, end excluded) with their price. The last band is every other hour. */
+export interface TariffBand {
+  name: string;
+  hours: [from: number, to: number][];
+  /** Not at weekends. */
+  weekdays?: boolean;
+  /** Local money per kWh, fuel and taxes included. */
+  energy: number;
+  /** Local money per unit of the highest demand of the month within the band. */
+  demand: number;
+}
+
+/** What a large customer pays for electricity. */
+export interface PowerTariff {
+  name: string;
+  /** Where the prices are from; 'estimate' where nothing is published. */
+  source: string;
+  currency: string;
+  unit: 'kW' | 'kVA';
+  bands: TariffBand[];
+  /** Per unit of the highest demand of the month, whatever the hour. */
+  demand: number;
+  /** A month. */
+  fixed: number;
+  /** Share of the highest demand of the last five months that is billed at least. */
+  ratchet?: number;
+  /** Water for cooling towers, local money. */
+  waterM3?: number;
+}
+
+/** The medium voltage line in the street with everybody on it. */
+export interface Feeder {
+  id: Id;
+  /** 'Hunts Point feeder 7' */
+  name: string;
+  substation: { name: string; lat: number; lon: number; km: number };
+  utilityId: string;
+  utility: string;
+  kv: number;
+  /** What it carries for hours without harm. */
+  limitKw: number;
+  /** Everybody else on a hot weekday evening. */
+  othersKw: number;
+  homes: number;
+  /** Who suffers first when it is gone: 'a dialysis clinic with a small generator'. */
+  sensitive?: string;
+}
+
+/** Everything between the street and the racks of a hall. */
+export interface Plant {
+  /** Of the `property` module. */
+  holdingId: Id;
+  lat: number;
+  lon: number;
+  climate: { meanC: number; swingC: number; /** Real daily means, by day. */ seen: Record<string, number> };
+  feeder: Feeder;
+  secondFeeder: boolean;
+  /** Most the utility allows at the meter. */
+  contractKw: number;
+  /** The player's own limit at the meter: servers are slowed down to keep it. */
+  capKw?: number;
+  /** A limit somebody else imposed for a while. */
+  curtail?: { kw: number; until: Ms; by: string };
+  transformerKva: number;
+  powerFactor: number;
+  ups: { units: number; unitKw: number; efficiency: number };
+  cooling: { kind: 'air' | 'evaporative' | 'liquid'; units: number; unitKw: number; designC: number };
+  generators: { units: number; unitKw: number; litres: number; refuel: boolean };
+  battery: { kw: number; kwh: number };
+  solarKwp: number;
+  acoustics: { screened: boolean; boundaryM: number; homesM: number; nightLimitDb: number };
+  tenants: { id: Id; name: string; racks: number; kw: number }[];
+  tariff: PowerTariff;
+}
+
+export interface PowerStage {
+  id: 'feeder' | 'contract' | 'transformer' | 'generators' | 'ups' | 'racks' | 'cooling';
+  label: string;
+  load: number;
+  limit: number;
+  unit: 'kW' | 'kVA';
+  state: 'ok' | 'high' | 'over' | 'off';
+}
+
+/** The whole chain of a hall at one instant. */
+export interface PowerChain {
+  at: Ms;
+  source: 'grid' | 'generators' | 'batteries' | 'none';
+  outsideC: number;
+  inletC: number;
+  itKw: number;
+  tenantsKw: number;
+  coolingKw: number;
+  lossesKw: number;
+  solarKw: number;
+  /** At the meter, solar subtracted. */
+  facilityKw: number;
+  pue: number;
+  /** Of what the servers could do; 1 when nothing holds them back. */
+  speed: number;
+  /** Why they are slowed down. */
+  because?: 'heat' | 'cap' | 'curtailment' | 'contract';
+  coolingLimitKw: number;
+  stages: PowerStage[];
+  racks: { rack: number; kw: number; limitKw: number; trippedAt?: Ms }[];
+  /** Everybody on the line, and the voltage at the end of it as a share of nominal. */
+  street: { othersKw: number; totalKw: number; share: number; voltage: number };
+  noise: { boundaryDb: number; homesDb: number; limitDb: number };
+  waterM3Day: number;
+  /** Something is over its limit and will trip then if nothing changes. */
+  tripsAt?: Ms;
+}
+
+export interface PlantEvent {
+  at: Ms;
+  siteId: Id;
+  kind: 'throttled' | 'shutdown' | 'cooled' | 'tripped' | 'reset' | 'sagging' | 'steady' | 'dark' | 'powered';
+  text: string;
+}
+
+/** Halls that belong to the player. The `property` module builds them; from the handover on they are ordinary sites. */
+export interface HallsService {
+  adopt(site: Omit<Site, 'milestones' | 'insurance' | 'preventive' | 'upgrades' | 'nextBillAt'>): Site;
+  adjust(siteId: Id, change: (site: Site) => void): void;
+  /** The building is handed over: servers can move in. */
+  open(siteId: Id, at?: Ms): void;
+  /** Without fee: the building was sold or lost. */
+  close(siteId: Id): void;
+  chain(siteId: Id, at?: Ms): PowerChain | undefined;
+  /** Puts a tripped breaker back. Fails while the load is still too high. */
+  reset(siteId: Id, what: 'ups' | 'main' | number): { ok: boolean; message?: string };
+  setCap(siteId: Id, kw: number | undefined): void;
+  /** Money for what the electricity of the running month has cost so far, by line, local money. */
+  meter(siteId: Id): { peakKw: number; kwh: number; lines: { label: string; amount: number }[] } | undefined;
+  /** The line in a street fails, and everybody on it with it. */
+  fail(feeder: Feeder, input: { cause: string; hours: number; at?: Ms }): void;
+  /** The utility disconnects this one meter; the street keeps its power. */
+  cutOff(siteId: Id, input: { by: string; hours: number; at?: Ms }): void;
+  /** Of a line, or of one meter with `meter:<siteId>`. */
+  outageOf(feederId: Id): { from: Ms; until: Ms; cause: string } | undefined;
+  events(siteId: Id): PlantEvent[];
+  /** What a hall that is not built yet would need on its hottest hour, and what the neighbours would hear. */
+  estimate(plant: Plant, itKw: number): PlantEstimate;
+}
+export interface PlantEstimate {
+  hottestC: number;
+  /** At the meter in that hour. */
+  meterKw: number;
+  coolingLimitKw: number;
+  /** Over the year. */
+  pue: number;
+  homesDb: number;
+  boundaryDb: number;
+  waterM3Day: number;
+  /** Full-load hours of the sun there. */
+  sunHours: number;
 }
 
 export type SiteUpgradeKind = 'ups' | 'generator' | 'cooling' | 'fibre';
@@ -867,5 +1027,20 @@ declare module '@/kernel/services' {
   interface Services {
     cloud: CloudService;
     datacenter: DatacenterService;
+    halls: HallsService;
+  }
+}
+declare module '@/kernel/bus' {
+  interface WorldEvents {
+    'plant.event': PlantEvent;
+    /** Voltage of a street sagged, its line failed, or both are over. */
+    'feeder.state': {
+      feeder: Feeder;
+      state: 'sagging' | 'steady' | 'failed' | 'back';
+      at: Ms;
+      cause?: string;
+      hours?: number;
+      siteId?: Id;
+    };
   }
 }

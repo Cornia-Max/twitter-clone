@@ -18,12 +18,14 @@ import ml from './ml/module';
 import notebooks from './notebooks/module';
 import outside from './outside/module';
 import people from './people/module';
+import property from './property/module';
 import runtime from './runtime/module';
 import settings from './settings/module';
 import shopping from './shopping/module';
 import sites from './sites/module';
 import spheron from './spheron/module';
 import stripe from './stripe/module';
+import takedowns from './takedowns/module';
 import termux from './termux/module';
 import threats from './threats/module';
 import web from './web/module';
@@ -35,6 +37,8 @@ export const MODULES: ModuleDef[] = [
   compute,
   runtime,
   ml,
+  // Before the modules whose sites it adds pages to.
+  takedowns,
   web,
   x,
   google,
@@ -57,6 +61,7 @@ export const MODULES: ModuleDef[] = [
   hq,
   law,
   local,
+  property,
   threats,
   agency,
   basics,

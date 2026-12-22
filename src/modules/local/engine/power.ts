@@ -3,17 +3,19 @@ import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { rng } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
-import { tryService } from '@/kernel/services';
+import { provide, tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { record } from '@/world/journal';
 import { playerName } from '@/world/player';
 import { cutKinds, editAccount } from './billing';
-import { dayKey, meanC } from './home';
-import { refreshRates } from './money';
+import { dayKey, meanC, rentLevel, spaceLevel, usualC } from './home';
+import { currencyOf, perUsd, refreshRates, signOf } from './money';
 import * as notices from './notices';
+import { businessBankAt, hallAt, PROVIDERS, suppliersAt } from './providers';
 import { dateAt, homeAccount, local } from './state';
 import { appetite, household, readServers } from './usage';
-import type { Bill, PowerOutage } from '@/contracts/bills';
+import type { Bill, LocalOffice, LocalityService, PowerOutage } from '@/contracts/bills';
+import type { Provider } from './providers';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { HazardItem } from '@/contracts/mirror';
 
@@ -240,3 +242,43 @@ export const todayC = (at: Ms): number | undefined => {
   const home = household();
   return home && meanC(home, at);
 };
+
+/* ------------------------------------------- what a place is like, for builders ----------------------------------- */
+
+const officeOf = ({ id, name, short, domain, mail, colour }: Provider): LocalOffice => ({
+  id,
+  name,
+  short,
+  domain,
+  mail,
+  colour
+});
+
+/** Coldest and warmest week of the usual year. */
+function climate(place: Parameters<LocalityService['climate']>[0]): { meanC: number; swingC: number } {
+  const year = Date.UTC(2026, 0, 19);
+  const [winter, summer] = [usualC(place, year), usualC(place, year + 182.6 * DAY)];
+  return { meanC: (winter + summer) / 2, swingC: Math.abs(summer - winter) / 2 };
+}
+
+provide('locality', {
+  rentLevel,
+  spaceLevel,
+  climate,
+  currency: currencyOf,
+  perUsd,
+  cash: (amount, currency) =>
+    `${amount < 0 ? '-' : ''}${signOf(currency)}${Math.abs(amount).toLocaleString('en-US', {
+      maximumFractionDigits: Math.abs(amount) >= 1000 ? 0 : 2,
+      minimumFractionDigits: Math.abs(amount) >= 1000 ? 0 : 2
+    })}`,
+  utility: (place) => {
+    const id = suppliersAt(place).electricity;
+    return id ? officeOf(PROVIDERS[id]) : undefined;
+  },
+  townHall: (place) => officeOf(hallAt(place)),
+  bank: (place) => officeOf(businessBankAt(place)),
+  cutHome: ({ cause, hours, at }) =>
+    void schedule('local.outage', { cause, hours }, { at: at ?? clock.now(), key: 'local:street' }),
+  home: () => local.get().dwelling?.place
+});

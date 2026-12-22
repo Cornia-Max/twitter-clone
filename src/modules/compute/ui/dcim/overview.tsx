@@ -41,9 +41,12 @@ export function Overview({ go }: { go: (to: string) => void }): React.JSX.Elemen
         <Panel flush>
           <Empty
             action={
-              <Button tone='primary' onClick={() => go('/sites/new')}>
-                <Plus size={15} /> Compare locations
-              </Button>
+              <span className='flex flex-wrap justify-center gap-2'>
+                <Button tone='primary' onClick={() => go('/sites/new')}>
+                  <Plus size={15} /> Compare locations
+                </Button>
+                <Button onClick={() => go('/property')}>Buildings of your own</Button>
+              </span>
             }
           >
             <h1 className='text-lg font-medium text-white'>No sites yet</h1>
