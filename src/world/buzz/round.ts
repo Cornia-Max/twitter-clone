@@ -107,8 +107,8 @@ Most who look do nothing. What is small, dull or only cosmetic gets nothing: the
 people: only those who do something, never more than the number under "at most". Each reacts to one definite thing that stands there: a word in it, a price, a claim, what is missing, what it means for their own work or money. They have read it as people do: some only the headline, one misread it. They disagree with each other, answer each other, tease, doubt, ask the question the text avoids. Praise is rare and says what for. Nobody sums up, nobody writes like marketing or support, nobody says "great update" or "love this". No two begin alike.
 text: what they write, exactly as this person would type it there, from three words to four sentences. Empty when they only tap.
 to: the remark they answer, or none. smiley: what they tap on the thing itself, or on the remark under to; none when they do not.
-elsewhere: true when they would rather say it on X than there; the text then reads like a post that people understand who have not seen the page, with the name of what it is about. Always true where <place> says that nobody can write there.
-why: who they are to it, under 12 words. minutes: when they do it after the first of them, 0 to 180, the first at 0. mood: how they now feel about the owner, -40 to 25.
+elsewhere: true when they would rather say it on X than there; the text then reads like a post that people understand who have not seen the page, with the name of what it is about. Mostly false; always true where <place> says that nobody can write there.
+why: who they are to it, under 12 words. minutes: when they do it after the first of them, 0 to 90: half of them within ten minutes, the first at 0. mood: how they now feel about the owner, -40 to 25.
 spam: one of the seats may be somebody who only advertises, if <place> says that spam comes: then the text is the advertising, plainly recognisable and harmless, without a real company or a working address.
 silent: how many of 100 who look tap something without a word, and which: 0 to 8.
 size: what it is worth to the world outside: 0 nobody beyond this page, 0.05 a small circle, 0.15 a niche talks about it, 0.3 the trade press, 0.6 national news, 0.9 everybody. Who published it matters as much as what: nearly everything stays under 0.03.
@@ -214,7 +214,7 @@ About ${Math.round(room.readers)} people see it within a day.
 </place>
 <it by="${oneLine(room.by)}">
 ${oneLine(room.title)}
-    ${quoted(room.text.slice(0, 2600))}
+    ${quoted(room.text.replace(room.title, '').trim().slice(0, 2600))}
 </it>
 ${room.news ? `<new>\n    ${quoted(room.news.slice(0, 1500))}\n</new>` : ''}
 <remarks>

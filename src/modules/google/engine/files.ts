@@ -39,7 +39,8 @@ export async function describeAttachments(item: Email): Promise<string> {
 
 /** What a Drive link shows to somebody else. Undefined for any other address. */
 export async function describeDriveLink(url: string): Promise<string | undefined> {
-  if (!/^https:\/\/drive\.google\.com\/file\//.test(url)) return undefined;
+  if (!/^https:\/\/(drive\.google\.com\/file|colab\.research\.google\.com\/drive)\//.test(url))
+    return undefined;
   const file = tryService('googleDrive')?.fileAt(url);
   const stat = file && (await vfs.stat('drive', file.path));
   if (!file || !stat) return 'a Google Drive page that says the file does not exist';

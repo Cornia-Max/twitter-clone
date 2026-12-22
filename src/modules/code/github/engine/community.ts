@@ -6,6 +6,7 @@ import { chaos, clamp } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { actorCard, noteAbout, rememberActor } from '@/world/actors';
+import { paced } from '@/world/buzz';
 import { worldBrief } from '@/world/brief';
 import { publishHeadline } from '@/world/headlines';
 import { playerName } from '@/world/player';
@@ -205,7 +206,8 @@ export function expectVisitors(key: RepoKey, first: boolean): void {
     schedule(
       'github.visit',
       { key },
-      { in: (first ? chaos.int(12, 50) : chaos.int(90, 600)) * MINUTE, key: `gh.visit:${key}` }
+      // Whoever follows the author sees it at once; an update is for those who already use it.
+      { in: paced((first ? chaos.float(1.5, 8) : chaos.int(60, 420)) * MINUTE), key: `gh.visit:${key}` }
     );
 }
 

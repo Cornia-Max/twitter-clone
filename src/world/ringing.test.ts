@@ -82,11 +82,15 @@ it('hears the wish to be rung, and the opposite', () => {
 });
 
 describe('an arrangement', () => {
-  it('takes them for the caller unless it names the player', () => {
+  it('takes them for the caller unless it says that the player rings', () => {
     const text = 'When: 2026-06-04 10:30\nWho: Daniel, account desk\nAbout: papers\nWhy: go through the list';
     expect(readArrangement(text, NOON)?.playerRings).toBeUndefined();
-    expect(readArrangement(`${text}\nCaller: Daniel`, NOON)?.playerRings).toBeUndefined();
-    expect(readArrangement(`${text}\nCaller: the player`, NOON)).toMatchObject({
+    // A small model fills in every line it is shown, and then the phone stayed silent after "I am calling you".
+    for (const line of ['Caller: Alex Rivera', 'Player rings: no', 'Player rings: Alex'])
+      expect(readArrangement(`${text}\n${line}`, NOON)).toMatchObject({ why: 'go through the list' });
+    for (const line of ['Caller: Alex Rivera', 'Player rings: no', 'Player rings: Alex'])
+      expect(readArrangement(`${text}\n${line}`, NOON)?.playerRings).toBeUndefined();
+    expect(readArrangement(`${text}\nPlayer rings: yes`, NOON)).toMatchObject({
       why: 'go through the list',
       playerRings: true
     });

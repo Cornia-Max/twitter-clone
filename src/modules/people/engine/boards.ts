@@ -1,5 +1,6 @@
 import { clock } from '@/kernel/clock';
 import { mirror } from '@/mirror';
+import { isOff, ownPosting } from './pages';
 import type { Ms } from '@/contracts/common';
 
 /** A real position on a company's public Greenhouse job board. */
@@ -65,7 +66,12 @@ export function boardJobs(board: string): Promise<RealJob[]> {
 }
 
 /** The whole advertisement of one position; null when it is gone. */
-export async function realJob(id: string): Promise<{ job: RealJob; html: string } | null> {
+export async function realJob(
+  id: string
+): Promise<{ job: RealJob; html: string; text?: string } | null> {
+  const own = ownPosting(id);
+  if (own) return { job: own, html: '', text: own.text };
+  if (isOff(id)) return null;
   const [, board, number] = /^gh-(\w+)-(\d+)$/.exec(id) ?? [];
   if (!board || !BOARDS[board]) return null;
   const answer = await mirror.raw(address(board, number));

@@ -24,8 +24,13 @@ const DATE = new RegExp(
   'gi'
 );
 const WEEKDAY = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/gi;
+const SHORT_DAY = /\b(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?\b/gi;
 const CLOCK = /\b\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.)(?![a-z])|\b\d{1,2}:\d{2}\b/gi;
 const LINKS = /\b(?:https?:\/\/|www\.)\S+|\S+@\S+/gi;
+
+/** Telephone and registration numbers: digits in groups. */
+const GROUPS = /\+?\(?\d[\d().\- ]{5,}\d/g;
+const digits = (text: string): string => text.replace(/\D/g, '');
 
 interface Found {
   value: number;
@@ -71,16 +76,29 @@ export function withGaps(draft: string, said: string, known: string): string {
     [...worked].some((v) => near(value, v)) ||
     (!money && !percent && value < 10);
   const days = new Set([...all.matchAll(DATE)].map((m) => dayKey(m[1] ?? m[4], m[2] ?? m[3])));
-  const weekdays = new Set([...all.matchAll(WEEKDAY)].map(([day]) => day.toLowerCase()));
+  const weekdays = new Set([...all.matchAll(SHORT_DAY)].map(([day]) => day.slice(0, 3).toLowerCase()));
   const clocks = new Set([...all.matchAll(CLOCK)].map(([time]) => clockKey(time)));
 
   const kept: string[] = [];
   const keep = (text: string): string => `\u0001${kept.push(text) - 1}\u0002`;
   const done = draft
-    .replace(LINKS, keep)
+    .replace(LINKS, (text) => {
+      const [address] = /^.*[\w/]/.exec(text) ?? [text];
+      const bare = address.replace(/^(?:https?:\/\/)?(?:www\.)?/i, '').toLowerCase();
+      const there = all.toLowerCase().includes(bare.replace(/\/$/, ''));
+      return there
+        ? keep(text)
+        : keep(bare.includes('@') ? '[email address]' : '[link]') + text.slice(address.length);
+    })
     .replace(/\[[^\]\n]{2,60}\]/g, keep)
+    .replace(GROUPS, (text) => {
+      const bare = digits(text);
+      if (bare.length < 7 || bare === text || /^\d{1,3}(?: \d{3})+$/.test(text)) return text;
+      if (digits(all).includes(bare)) return keep(text);
+      return keep(/^\d{4}-\d\d?-\d\d?$/.test(text) ? '[date]' : '[phone number]');
+    })
     .replace(DATE, (text, m1, d1, d2, m2) => keep(days.has(dayKey(m1 ?? m2, d1 ?? d2)) ? text : '[date]'))
-    .replace(WEEKDAY, (text) => keep(weekdays.has(text.toLowerCase()) ? text : '[day]'))
+    .replace(WEEKDAY, (text) => keep(weekdays.has(text.slice(0, 3).toLowerCase()) ? text : '[day]'))
     .replace(CLOCK, (text) => keep(clocks.has(clockKey(text)) ? text : '[time]'))
     // The number of a list is no claim, and neither is this year or the next.
     .replace(/^\s*\d{1,2}[.)] /gm, keep)
@@ -122,6 +140,15 @@ export function gapsIn(text: string): string[] {
 export function openGap(text: string): string | null {
   const [first] = gapsIn(text);
   return first ? `Fill in ${first} first, or take it out.` : null;
+}
+
+const COMMON =
+  /\b(?:the|and|to|you|your|is|are|of|for|a|an|in|on|it|that|we|not|no|yes|i|me|my|with|have|be|this|will|can)\b/gi;
+/** Good enough to know whether somebody needs a translation. */
+export function inEnglish(text: string): boolean {
+  const words = text.match(/[\p{L}\p{M}']+/gu) ?? [];
+  if (words.some((word) => /[^\u0000-\u024f\u2019']/.test(word))) return false;
+  return words.length < 3 || (text.match(COMMON)?.length ?? 0) / words.length >= 0.16;
 }
 
 /** Cuts at the end of a sentence, never in the middle of a word. */

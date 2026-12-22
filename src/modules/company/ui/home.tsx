@@ -19,6 +19,7 @@ import { FILL, FOCUS, LookContext, QUIET, SURFACE, useLook } from './look';
 import { Mark } from './mark';
 import { useNameCheck, Verdict } from './name-check';
 import { BusinessCard } from './paper';
+import { AutopilotPart } from './autopilot';
 import { Link, Quiet, Row, Sheet } from './parts';
 import { Paying } from './paying';
 import { STATUS, Switcher } from './run/switcher';
@@ -147,6 +148,7 @@ export function Home({
 
           <div className='space-y-3 @3xl/company:pt-3'>
             {!closed && <LegalPart company={company} open={() => navigate(`/c/${company.id}/legal`)} />}
+            {running && <AutopilotPart companyId={company.id} open={navigate} />}
             {running && (
               <Part title={undone.length ? 'What comes next' : 'Everything is set up'}>
                 {[...undone, ...steps.filter(({ done }) => done)].map((step) => (

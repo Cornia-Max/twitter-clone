@@ -2,7 +2,9 @@ import { lazy } from 'react';
 import { HOUR } from '@/kernel/clock';
 import { provideDrive } from './drive/drive';
 import { emptyExpired } from './files/trash';
+import { startHouse as startStorePages } from './play/house';
 import { startPlay } from './play/store';
+import { startHouse } from './youtube/house';
 import './shared/marks';
 import type { ModuleDef } from '@/contracts/module';
 
@@ -158,7 +160,7 @@ const definition: ModuleDef = {
   ],
   start: () => {
     provideDrive();
-    return startPlay();
+    return [...startPlay(), ...startStorePages(), ...startHouse()];
   },
   ticks: [{ everyMs: HOUR, run: (now) => void emptyExpired(now) }]
 };

@@ -6,7 +6,10 @@ import { mirror } from '@/mirror';
 import { Avatar } from '@/ui/avatar';
 import { BrandLogo } from '@/ui/brand-logo';
 import { timeAgo } from '@/ui/format';
+import { SimMark } from '@/ui/sim-mark';
+import { useMediaUrl } from '@/ui/media';
 import { useAccount } from '@/world/accounts';
+import { useHeld } from '@/world/levers';
 import { record } from '@/world/journal';
 import { AccountPicture, Btn, Empty, Icon, IconBtn, M3, More, TAP } from '../../shared/kit';
 import { parseRoute, routeTo } from '../../shared/route';
@@ -27,7 +30,9 @@ import {
   videoIdOf,
   youtube
 } from '../videos';
+import { changed, inThisWorld, listed } from '../changed';
 import { Player } from './player';
+import { Community, Studio, useBoss } from './studio';
 import type { SurfaceProps } from '@/contracts/module';
 import type { IconName } from '../../shared/kit';
 import type { Video } from '../videos';
@@ -350,17 +355,19 @@ function Thumbnail({
   big?: boolean;
 }): React.JSX.Element {
   const progress = youtube.use((s) => s.progress[id]);
+  const own = changed.use((s) => s.videos[id]?.thumbnail);
+  const picture = useMediaUrl(own);
   const [plain, setPlain] = useState(!big);
   return (
     <span className={cn('relative block aspect-video shrink-0 overflow-hidden bg-(--high)', className)}>
       <img
-        src={thumbOf(id, !plain)}
+        src={picture ?? thumbOf(id, !plain)}
         alt=''
         loading='lazy'
         onError={() => setPlain(true)}
         // The stand-in for deleted videos is much smaller than any real picture.
         onLoad={({ currentTarget }) => {
-          if (currentTarget.naturalWidth <= 120)
+          if (!own && currentTarget.naturalWidth <= 120)
             youtube.set((s) => void (s.videos[id] && (s.videos[id].gone = true)));
         }}
         className='size-full object-cover'
@@ -400,40 +407,54 @@ function VideoMenu({
   extra?: { label: string; icon: IconName; run: () => void };
 }): React.JSX.Element {
   const later = youtube.use((s) => s.later.includes(video.id));
+  const boss = useBoss(video.channelPath);
+  const [studio, setStudio] = useState(false);
   return (
-    <More
-      size={40}
-      label={`More about ${video.title}`}
-      items={[
-        {
-          label: later ? 'Remove from Watch later' : 'Save to Watch later',
-          icon: <Icon name='watch_later' />,
-          onSelect: () =>
-            toast(toggleIn('later', video.id) ? 'Saved to Watch later' : 'Removed from Watch later')
-        },
-        { label: 'Share', icon: <Icon name='share' />, onSelect: () => shareVideo(video) },
-        extra
-          ? { label: extra.label, icon: <Icon name={extra.icon} />, onSelect: extra.run }
-          : {
-              label: 'Not interested',
-              icon: <Icon name='block' />,
-              onSelect: () => {
-                youtube.set((s) => void s.hidden.unshift(video.id));
-                toast('Video removed', {
-                  label: 'Undo',
-                  run: () =>
-                    youtube.set((s) => void (s.hidden = s.hidden.filter((other) => other !== video.id)))
-                });
+    <>
+      <More
+        size={40}
+        label={`More about ${video.title}`}
+        items={[
+          {
+            label: later ? 'Remove from Watch later' : 'Save to Watch later',
+            icon: <Icon name='watch_later' />,
+            onSelect: () =>
+              toast(toggleIn('later', video.id) ? 'Saved to Watch later' : 'Removed from Watch later')
+          },
+          { label: 'Share', icon: <Icon name='share' />, onSelect: () => shareVideo(video) },
+          ...(boss
+            ? [{ label: 'Edit video', icon: <Icon name='edit' />, onSelect: () => setStudio(true) }]
+            : []),
+          extra
+            ? { label: extra.label, icon: <Icon name={extra.icon} />, onSelect: extra.run }
+            : {
+                label: 'Not interested',
+                icon: <Icon name='block' />,
+                onSelect: () => {
+                  youtube.set((s) => void s.hidden.unshift(video.id));
+                  toast('Video removed', {
+                    label: 'Undo',
+                    run: () =>
+                      youtube.set((s) => void (s.hidden = s.hidden.filter((other) => other !== video.id)))
+                  });
+                }
               }
-            }
-      ]}
-    />
+        ]}
+      />
+      {studio && <Studio video={video} onClose={() => setStudio(false)} />}
+    </>
   );
 }
+/** The video as its owner left it in this world. */
+const useLaid = (video: Video): Video => {
+  const change = changed.use((s) => s.videos[video.id]);
+  return inThisWorld(video, change);
+};
 const shareVideo = (video: Video): void => void share({ title: video.title, url: linkOf(video.id) });
 
 /** Big picture above, as in the feed. */
-function Card({ video, go }: { video: Video; go: Go }): React.JSX.Element {
+function Card({ video: real, go }: { video: Video; go: Go }): React.JSX.Element {
+  const video = useLaid(real);
   const open = (): void => go(watchPath(video.id));
   return (
     <article className='pb-4 @3xl:pb-7'>
@@ -468,7 +489,7 @@ function Card({ video, go }: { video: Video; go: Go }): React.JSX.Element {
 
 /** Small picture on the left, as in lists and beside the player. */
 function Row({
-  video,
+  video: real,
   go,
   wide,
   note,
@@ -480,6 +501,7 @@ function Row({
   note?: string;
   extra?: { label: string; icon: IconName; run: () => void };
 }): React.JSX.Element {
+  const video = useLaid(real);
   return (
     <article className='flex items-start'>
       <button
@@ -591,15 +613,16 @@ function useFeeds(
       .map((video) => video.id)
       .join()
   );
+  const changes = changed.use((s) => s.videos);
   const alive = useMemo(
     () =>
       Object.fromEntries(
         Object.entries(lists).map(([topic, list]) => [
           topic,
-          list?.filter(({ id }) => !dead.includes(id)) ?? null
+          list?.filter(({ id }) => !dead.includes(id) && listed(changes[id])) ?? null
         ])
       ),
-    [lists, dead]
+    [lists, dead, changes]
   );
   return {
     lists: alive,
@@ -745,7 +768,10 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
   const [over, setOver] = useState(false);
   const [stuck, setStuck] = useState(false);
   const [resume] = useState(() => start ?? youtube.get().progress[id]?.at ?? 0);
-  const video = known ?? { id, title: '', channel: '', channelPath: '', text: '' };
+  const change = changed.use((s) => s.videos[id]);
+  const video = inThisWorld(known ?? { id, title: '', channel: '', channelPath: '', text: '' }, change);
+  const boss = useBoss(video.channelPath);
+  const [studio, setStudio] = useState(false);
   const noted = useRef(false);
   useEffect(() => {
     let left = false;
@@ -786,14 +812,18 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
     related.map((topic) => lists[topic] ?? []),
     new Set([id])
   );
-  if (gone)
+  if (gone || change?.state === 'deleted' || (change?.state === 'private' && !boss))
     return (
       <div className='flex h-full flex-col'>
         <div className='flex h-14 items-center @3xl:hidden'>
           <IconBtn icon='arrow_back' label='Back' onClick={() => go('/')} />
         </div>
         <Empty icon='report' title='Video unavailable'>
-          This video isn’t available anymore.
+          {change?.state === 'private'
+            ? 'This is a private video.'
+            : change?.state
+              ? `This video was removed by ${video.channel || 'its owner'} in this world.`
+              : 'This video isn’t available anymore.'}
           <Btn look='outlined' className='mt-4' onClick={() => go('/')}>
             Go to home
           </Btn>
@@ -909,6 +939,11 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
                       <Icon name={later ? 'bookmark_fill' : 'bookmark'} size={20} />{' '}
                       {later ? 'Saved' : 'Save'}
                     </button>
+                    {boss && (
+                      <button type='button' onClick={() => setStudio(true)} className={PILL}>
+                        <Icon name='edit' size={20} /> Edit video
+                      </button>
+                    )}
                   </div>
                 </div>
                 {video.text && (
@@ -921,8 +956,15 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
                     )}
                   </div>
                 )}
+                {studio && <Studio video={video} onClose={() => setStudio(false)} />}
+                {change && (
+                  <p className='pt-3 text-xs text-(--sub)'>
+                    {change.state ? `${change.state === 'private' ? 'Private' : 'Unlisted'}. ` : ''}Changed by
+                    its owner in this world.
+                  </p>
+                )}
                 <p className='pt-3 text-xs text-(--sub)'>
-                  Comments stay on the real YouTube.{' '}
+                  {change?.commentsOff ? 'Comments are turned off. ' : 'Comments stay on the real YouTube. '}
                   <a href={linkOf(id)} target='_blank' rel='noreferrer' className='text-(--primary)'>
                     Open it in a new tab
                   </a>
@@ -1040,19 +1082,31 @@ function Channel({ path, go }: { path: string; go: Go }): React.JSX.Element {
   useEffect(() => void countChannel(path), [path]);
   const topics = useMemo(() => [name], [name]);
   const { lists, retry } = useFeeds(topics);
+  const mine = useBoss(path);
+  const { videos: changes, channels } = changed.use();
+  const laid = channels[path];
   const own = youtube.use((s) => {
     const latest = (s.about[path]?.latest ?? []).flatMap((id) => s.videos[id] ?? []);
-    const listed = new Set(latest);
+    const there = new Set(latest);
     return [
       ...latest,
-      ...Object.values(s.videos).filter((video) => video.channelPath === path && !listed.has(video))
-    ];
+      ...Object.values(s.videos).filter((video) => video.channelPath === path && !there.has(video))
+    ].filter(({ id }) => listed(changes[id]) || (mine && changes[id]?.state !== 'deleted'));
   });
   const others = (lists[name] ?? []).filter((video) => video.channelPath !== path);
+  const held = useHeld('video', path.replace(/^\/@?/, ''));
+  if (held?.mode === 'gone')
+    return (
+      <div className={SCROLL}>
+        <Empty icon='video_library' title='This account has been terminated'>
+          {held.said} <SimMark provenance='simulated' />
+        </Empty>
+      </div>
+    );
   return (
     <div className={SCROLL}>
       <header className='flex items-center gap-4 px-4 pt-4 pb-5 @3xl:gap-6 @3xl:px-6'>
-        <Avatar name={name} src={about?.picture} size={80} />
+        <Avatar name={name} src={laid?.picture ?? about?.picture} size={80} />
         <div className='min-w-0'>
           <h1 className='text-2xl leading-8 font-bold break-words @3xl:text-4xl @3xl:leading-[46px]'>
             {name}
@@ -1066,10 +1120,13 @@ function Channel({ path, go }: { path: string; go: Go }): React.JSX.Element {
               .filter(Boolean)
               .join(' • ')}
           </p>
-          {about?.about && <p className='mb-3 line-clamp-2 text-sm text-(--sub)'>{about.about}</p>}
+          {(laid?.about ?? about?.about) && (
+            <p className='mb-3 line-clamp-2 text-sm text-(--sub)'>{laid?.about ?? about?.about}</p>
+          )}
           <SubscribeButton path={path} name={name} />
         </div>
       </header>
+      <Community path={path} name={name} picture={about?.picture} boss={mine} />
       <h2 className='border-b border-(--hair) px-4 pb-3 text-base font-medium @3xl:px-6'>Videos</h2>
       <div className='pt-3'>
         {!own.length && lists[name] === undefined && <Loading />}

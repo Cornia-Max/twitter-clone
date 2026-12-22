@@ -37,12 +37,20 @@ import {
   toggleReaction
 } from './messages';
 import { workingIn } from './hands';
-import { employeeOf, isAround, keepActor, userOf } from './people';
+import { employeeOf, isAround, keepActor, nameIn, userOf } from './people';
 import { permissionsIn } from './permissions';
-import { CHAT_SYSTEM, HISTORY_SYSTEM, personLine, placeText, speakersFor, transcriptOf } from './prompt';
+import {
+  CHAT_SYSTEM,
+  HISTORY_SYSTEM,
+  lineText,
+  personLine,
+  placeText,
+  speakersFor,
+  transcriptOf
+} from './prompt';
 import { resolveText } from './resolve-text';
 import { createThread, moderate, threadsOf } from './servers';
-import { relationTo, setRelation } from './dms';
+import { othersIn, relationTo, setRelation } from './dms';
 import { notify } from '@/world/comms';
 import { channelOf, live, messageOf, messagesIn, myId, serverOf, setServer, talk } from './state';
 import type { DraftLine, DraftReaction, ModAction, Planned } from './burst';
@@ -90,6 +98,17 @@ export function dropUnsaid(channelId: Id, now: Ms = clock.now()): void {
   talk.set((s) => {
     s.pending[channelId] = s.pending[channelId].filter(
       (item) => item.type === 'act' || (item.type === 'say' && item.typingFrom <= now)
+    );
+  });
+  setDelivery(channelId);
+}
+
+/** They speak from their desk now: what they were still going to say here is out of date. */
+export function takeBack(channelId: Id, authorId: UserId): void {
+  if (!talk.get().pending[channelId]?.length) return;
+  talk.set((s) => {
+    s.pending[channelId] = s.pending[channelId].filter(
+      (item) => item.type !== 'say' || item.message.authorId !== authorId
     );
   });
   setDelivery(channelId);
@@ -195,7 +214,7 @@ const workPart = (handles: string[]) => ({
       })
     )
     .describe(
-      'usually empty. One entry for each person who in their message above agrees to a concrete piece of work the player asked for just now. Only for larger work of the coming hours or days that ends in a document; what is done at a computer in one sitting goes into computer. Not for small talk, questions they answer on the spot, or work already listed in <work>.'
+      'One entry for each person who says in their message above that they will write, make or change something the player wants: this is what makes them really do it, without it nothing ever comes. Work of the coming hours or days that ends in a document, a changed version of one they handed over before included; what is done at a computer in one sitting goes into computer. Empty for small talk, for what they answer on the spot and for work <work> lists as doing.'
     )
 });
 const moderationPart = (moderators: string[]) => ({
@@ -298,6 +317,11 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
   if (!channel) return 0;
   const server = serverOf(channel.serverId);
   const now = clock.now();
+  const typing = (talk.get().pending[channelId] ?? []).flatMap((item) =>
+    item.type === 'say' && item.message.text
+      ? [`- ${userOf(item.message.authorId).username}: ${lineText(item.message, server).slice(0, 400)}`]
+      : []
+  );
   // Whoever is doing something for this channel answers from there: one mind, one voice.
   const atWork = workingIn(channelId);
   const people = speakersFor(channel, server, {
@@ -379,6 +403,9 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
       `<at_their_computers>\n${touched.length ? `${touched.join('\n')}\nNobody else here has looked at, run or changed anything of the player's.` : "Nobody here has looked at, run or changed anything of the player's so far."}\n</at_their_computers>`,
       facts,
       `<messages>\n${text}\n</messages>`,
+      typing.length
+        ? `Being typed right now, there in a moment, not to be said again:\n${typing.join('\n')}`
+        : '',
       atWork.length
         ? `At their computer right now, because of something asked here. They will come back with it themselves, so nobody speaks for them or says how it went:\n${atWork
             .map(
@@ -395,12 +422,18 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
 
   // The world went on while they were thinking.
   if (!channelOf(channelId)) return 0;
+  const heard = new Set([...numbers.values()].map(({ id }) => id));
+  const overtaken = new Set(
+    messagesIn(channelId)
+      .slice(-12)
+      .flatMap(({ id, at, authorId }) => (at >= now - HOUR && !heard.has(id) ? [authorId] : []))
+  );
   const drafts: DraftLine[] = [];
   const written = new Map<number, Message>();
   answer.lines.slice(0, max + 2).forEach((line, i) => {
     const actor = byHandle.get(line.by);
     const said = actor && clean(line.text, line.by);
-    if (!actor || !said) return;
+    if (!actor || !said || overtaken.has(actor.id)) return;
     const n = next + i;
     const target = line.replyTo ? (numbers.get(line.replyTo) ?? written.get(line.replyTo)) : undefined;
     const message: Message = {
@@ -817,7 +850,7 @@ export function talkSoon(
 /** Whoever the player addressed but is asleep answers when they are back. */
 function answerLater(channelId: Id, message: Message, people: UserId[]): void {
   const now = clock.now();
-  for (const id of people.slice(0, 2)) {
+  for (const id of people.slice(0, 4)) {
     if (isAround(id, now)) continue;
     let at = now;
     while (!isAround(id, at) && at < now + 40 * HOUR) at += 25 * MINUTE;
@@ -826,11 +859,35 @@ function answerLater(channelId: Id, message: Message, people: UserId[]): void {
       {
         channelId,
         about: [id],
-        cause: `${userOf(id).username} just came online and sees that the player addressed them earlier: "${message.text.slice(0, 200)}"`
+        cause: `${userOf(id).username} just came online and sees what the player wrote earlier: "${message.text.slice(0, 200)}"`
       },
       { at: at + chaos.float(1, 18) * MINUTE, key: `${LATER}${channelId}:${id}` }
     );
   }
+}
+
+const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** Among people who know each other a name is enough, and the short form somebody goes by. */
+function calledByName(message: Message, server: Server | undefined): UserId[] {
+  const channel = channelOf(message.channelId);
+  const ids = server ? Object.keys(server.members) : channel ? othersIn(channel) : [];
+  if (ids.length > 40) return [];
+  const said = new Set(wordsOf(message.text));
+  const opening = message.text.split('\n').flatMap((line) => wordsOf(line).slice(0, 2));
+  const before = new Set(
+    messagesIn(message.channelId)
+      .slice(-60)
+      .flatMap(({ text, authorId }) => (authorId === myId() ? [] : wordsOf(text)))
+  );
+  return ids.filter((id) => {
+    const user = userOf(id);
+    const [first] = wordsOf(nameIn(server, id));
+    if (said.has(user.username.toLowerCase()) || (first?.length > 2 && said.has(first))) return true;
+    return opening.some(
+      (word) => word.length > 2 && !!first?.startsWith(word) && (word.length > 3 || before.has(word))
+    );
+  });
 }
 
 /** Who a message of the player is meant for. */
@@ -843,9 +900,9 @@ export function addressees(message: Message): UserId[] {
       roleIds.includes(roleId) ? [id] : []
     )
   );
-  return [...new Set([...mentioned, ...(replied ? [replied] : []), ...inRoles])].filter(
-    (id) => id !== myId() && getActor(id)
-  );
+  return [
+    ...new Set([...mentioned, ...(replied ? [replied] : []), ...calledByName(message, server), ...inRoles])
+  ].filter((id) => id !== myId() && getActor(id));
 }
 
 function onPlayerMessage(message: Message): void {
@@ -855,7 +912,12 @@ function onPlayerMessage(message: Message): void {
   const about = addressees(message);
   dropUnsaid(channel.id);
   const people = speakersFor(channel, server, { about, limit: 20 });
-  if (!people.length) return;
+  if (!people.length) {
+    // Nobody is there right now. In a small round somebody reads it when they are back.
+    const [next] = speakersFor(channel, server, { limit: 1, everyone: true });
+    if (next && server?.kind !== 'public') answerLater(channel.id, message, [next.id]);
+    return;
+  }
   const first = about.find((id) => isAround(id));
   talkSoon(channel.id, { about, in: chaos.float(2.2, 5) * SECOND });
   if (first && brainAvailable('react'))
@@ -986,6 +1048,8 @@ export function startTalk(): Unsubscribe[] {
       const channel = channelOf(channelId);
       if (!channel) return;
       if (busy.has(channelId)) return { retryIn: 4 * SECOND };
+      // Small talk was only wanted because nobody said anything.
+      if (ambient && talk.get().pending[channelId]?.length) return;
       busy.add(channelId);
       soon.delete(channelId);
       try {

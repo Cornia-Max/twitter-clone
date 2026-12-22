@@ -17,6 +17,8 @@ import {
   relationsOf,
   xNotifications
 } from './state';
+import { FRONT_ROW, leaderOf } from '@/world/governments';
+import { getPlayer } from '@/world/player';
 import type { Id, Ms } from '@/contracts/common';
 import type { XConversation, XMessage, XNotification } from '@/contracts/social';
 import type { StoredAccount, StoredPost, XNotificationTab, XProfileTab } from './types';
@@ -269,6 +271,11 @@ export function conversationList(accountId: Id | undefined): ConversationView[] 
 export function whoToFollow(limit: number, taste: Record<string, number>): StoredAccount[] {
   const own = relationsOf(myId());
   const day = Math.floor(clock.now() / DAY);
+  // Two of those who govern: the player's own, and another one every day.
+  const governing = [
+    leaderOf(getPlayer()?.home.countryCode || 'US')?.handle,
+    FRONT_ROW[day % FRONT_ROW.length]
+  ];
   return Object.values(accounts.get().byId)
     .filter(
       (a) =>
@@ -284,6 +291,7 @@ export function whoToFollow(limit: number, taste: Record<string, number>): Store
       // A fixed shuffle per day, so the box does not change on every render.
       score:
         Math.log10(account.followers + 1) +
+        (governing.includes(account.handle) ? 5 : 0) +
         (account.topic ? (taste[account.topic] ?? 0) * 0.4 : 0) +
         (parseInt(account.id.replace(/\W/g, '').slice(-4), 36) % (7 + (day % 5))) * 0.45
     }))

@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { createContext, Fragment, useContext, useMemo, useState } from 'react';
 import cn from 'clsx';
 import { CodeBlock } from '@/ui/code-block';
 import { RelativeTime } from '@/ui/format';
@@ -56,6 +56,9 @@ const shorten = (nodes: Inline[]): Inline[] =>
       : node
   );
 
+/** Inside something that is a button itself nothing else can be pressed. */
+const Still = createContext(false);
+
 export function InlineText({
   nodes,
   server,
@@ -66,6 +69,7 @@ export function InlineText({
   big?: boolean;
 }): React.JSX.Element {
   const shell = useShell();
+  const still = useContext(Still);
   return (
     <>
       {nodes.map((node, i) => {
@@ -117,6 +121,7 @@ export function InlineText({
             const invite = /^https?:\/\/(?:discord\.gg|discord(?:app)?\.com\/invite)\/([\w-]+)/i.exec(
               node.url
             );
+            if (still) return <InlineText key={i} nodes={shorten(node.c)} server={server} />;
             return (
               <a
                 key={i}
@@ -135,6 +140,12 @@ export function InlineText({
             );
           }
           case 'user':
+            if (still)
+              return (
+                <span key={i} className={PILL}>
+                  @{nameIn(server, node.id)}
+                </span>
+              );
             return (
               <button
                 key={i}
@@ -163,6 +174,12 @@ export function InlineText({
           }
           case 'channel': {
             const channel = channelOf(node.id);
+            if (still)
+              return (
+                <span key={i} className={PILL}>
+                  #{channel?.name ?? 'deleted-channel'}
+                </span>
+              );
             return (
               <button
                 key={i}
@@ -359,9 +376,11 @@ export function OneLine({ text, server }: { text: string; server?: Server }): Re
     [text]
   );
   return (
-    <InlineText
-      nodes={nodes.map((node) => (node.t === 'br' ? { t: 'text', v: ' ' } : node))}
-      server={server}
-    />
+    <Still value>
+      <InlineText
+        nodes={nodes.map((node) => (node.t === 'br' ? { t: 'text', v: ' ' } : node))}
+        server={server}
+      />
+    </Still>
   );
 }

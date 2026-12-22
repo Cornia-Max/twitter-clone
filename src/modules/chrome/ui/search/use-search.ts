@@ -3,6 +3,7 @@ import { bus } from '@/kernel/bus';
 import { mirror, useMirror } from '@/mirror';
 import { corpus } from '../../search/corpus';
 import { goDeeper, knownDeep, mayGoDeeper, missed } from '../../search/deeper';
+import { heldUp } from '@/world/levers';
 import { merge, parseQuery, relevance, sameKey } from '../../search/rank';
 import type { Indexed, Result } from '../../search/rank';
 
@@ -24,6 +25,13 @@ export function useWorldPages(): Indexed[] | null {
     };
   }, []);
   return pages;
+}
+
+/** What Google has pushed down stands at the end, what it has thrown out is not there. */
+function heldBack(results: Result[]): Result[] {
+  const holds = results.map(({ url }) => heldUp('search', URL.parse(url)?.hostname ?? ''));
+  if (!holds.some(Boolean)) return results;
+  return [...results.filter((_, i) => !holds[i]), ...results.filter((_, i) => holds[i]?.mode === 'down')];
 }
 
 export interface Search {
@@ -76,7 +84,7 @@ export function useSearch(query: string, page = 1): Search {
       : (free ?? []);
     const seen = new Set(better?.map(({ url }) => sameKey(url)));
     const real = [...(better ?? []), ...rest.filter(({ url }) => !seen.has(sameKey(url)))];
-    return merge(real, page === 1 ? world : [], wanted);
+    return heldBack(merge(real, page === 1 ? world : [], wanted));
   }, [free, better, loading, world, query, page]);
   return { results, loading, failed: !results.length && web.failed, reload: web.reload };
 }

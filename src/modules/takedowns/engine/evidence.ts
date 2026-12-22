@@ -92,9 +92,14 @@ export async function downloaded(): Promise<Source[]> {
     for (const { path } of entries) {
       const git = /^(.*)\/\.git\/config$/.exec(path);
       if (git) {
-        const config = await vfs.readText(volume, path).catch(() => '');
-        // `git clone` calls it origin; people who push somewhere else rename it or add their own next to it.
-        for (const [, url] of config.matchAll(/^\s*url\s*=\s*(\S+)/gm)) {
+        const read = (name: string): Promise<string> =>
+          vfs.readText(volume, `${git[1]}/.git/${name}`).catch(() => '');
+        // Whoever pushes somewhere else points origin there. The log still says where the clone came from.
+        const urls = new Set([
+          ...[...(await read('config')).matchAll(/^\s*url\s*=\s*(\S+)/gm)].map(([, url]) => url),
+          ...[...(await read('logs/HEAD')).matchAll(/\tclone: from (\S+)/g)].map(([, url]) => url)
+        ]);
+        for (const url of urls) {
           const [, host, owner, name] =
             /(github\.com|huggingface\.co)[/:](?:datasets\/|spaces\/)?([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(
               url
@@ -136,6 +141,19 @@ const isCard = ({ path }: SourceFile): boolean => /^readme\.md$/i.test(path);
 const licenceIn = (files: SourceFile[]): string | undefined =>
   files.find((file) => isLicence(file) && !file.path.includes('/'))?.text ??
   /^license:\s*["']?([\w.-]+)/m.exec(files.find(isCard)?.text ?? '')?.[1];
+
+/** The terms as the original states them. A copy on a disk may have lost its licence file on the way. */
+async function licenceFile(source: Source): Promise<SourceFile | undefined> {
+  const raw = source.url.startsWith('https://github.com/')
+    ? `https://raw.githubusercontent.com/${source.title}/HEAD/`
+    : `${source.url}/resolve/main/`;
+  for (const path of ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'COPYING']) {
+    const found = await mirror.raw(raw + path).catch(() => null);
+    if (!found) return undefined;
+    if (found.status === 200 && found.encoding !== 'base64') return { path, text: found.body };
+  }
+  return undefined;
+}
 
 const holderIn = (text: string | undefined): string | undefined =>
   /copyright\s*(?:\(c\)|©)?\s*(?:\d{4}(?:\s*[-,]\s*(?:\d{4}|present))*)?,?\s*(?:by\s+)?([^\n.]{2,60})/i
@@ -197,7 +215,8 @@ async function fromDownloads(item: Located, mine: SourceFile[], sources: Source[
     const matches = sameFiles(mine, theirs);
     // One small file out of a large project is a snippet, not a copy.
     if (!matches.length || (matches.length === 1 && mine.length > 6 && theirs.length > 6)) continue;
-    const { broken, name } = terms(item, mine, theirs, source);
+    const original = theirs.some(isLicence) ? undefined : await licenceFile(source);
+    const { broken, name } = terms(item, mine, original ? [...theirs, original] : theirs, source);
     if (!broken.length) continue;
     const share = matches.length / Math.max(1, mine.filter((file) => !isLicence(file)).length);
     if (best && best.share >= share) continue;

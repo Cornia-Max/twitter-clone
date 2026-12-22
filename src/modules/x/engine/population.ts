@@ -220,12 +220,12 @@ const mood = (sentiment: number): string =>
 /** What of their character shows in what they type. */
 function temperOf({ temper, humor, skepticism, warmth }: Traits): string {
   const loud = [
-    temper > 0.65 && 'quick to anger',
-    humor > 0.7 && 'jokes about everything',
-    skepticism > 0.7 && 'believes nothing',
+    temper > 0.65 && 'hot-headed',
+    humor > 0.7 && 'a joker',
+    skepticism > 0.7 && 'sceptical',
     warmth > 0.75 ? 'kind' : warmth < 0.25 && 'cold'
   ].filter(Boolean);
-  return loud.length ? `; ${loud.slice(0, 2).join(', ')}` : '';
+  return loud.length ? `; by nature ${loud.slice(0, 2).join(', ')}` : '';
 }
 
 /** One line per person: enough for Claude to write like them, short enough to list twenty. */

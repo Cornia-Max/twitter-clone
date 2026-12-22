@@ -33,7 +33,10 @@ export function volumeOf(item: Located): string | undefined {
         const { host } = new URL(item.url);
         return id === item.ref || host === defaultHost || domains.some(({ name }) => name === host);
       });
-    const live = project?.deployments.find(({ id }) => id === project.productionId);
+    // While a site is switched off its newest version waits for the day it comes back.
+    const live = project?.deployments.find(({ id, target, readyAt }) =>
+      project.productionId ? id === project.productionId : target !== 'preview' && !!readyAt
+    );
     return live?.sourceVolume ?? live?.volume;
   }
   return undefined;

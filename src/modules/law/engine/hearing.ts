@@ -13,7 +13,7 @@ import { touchables } from './orders';
 import { recordOf } from './minds';
 import { postNotice } from './post';
 import { acceptOffer, makeOffer } from './settle';
-import { caseOf, courtOf, engagementFor } from './state';
+import { allCases, caseOf, courtOf, engagementFor } from './state';
 import { plan } from './steps';
 import type { Ability } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -68,51 +68,73 @@ export function setHearing(caseId: Id, wanted: Ms, now: Ms = clock.now(), why?: 
   const updated = caseOf(caseId);
   if (updated) postNotice(updated, entry, now);
   plan(caseId, 'hearing', Math.max(now, at - 45 * DAY));
+  // A lawyer who is any good sits down with the client before the day.
+  plan(caseId, 'counsel', Math.max(now + HOUR, at - 2 * DAY), {
+    entryId: 'preparation',
+    why: `The hearing is on ${when}. Tell the client what will happen there, what they will be asked, what they had better not say, and what you still need from them.`
+  });
 }
 
 /** Arranges the visit. From here on being there is a matter of getting there. */
 export async function arrangeHearing(file: LegalCase, now: Ms): Promise<void> {
-  const { hearingAt, hearing, judge } = file;
+  const { hearingAt, hearing } = file;
   if (!hearingAt || file.stage === 'closed') return;
   const outside = tryService('outside');
-  const lawyer = engagementFor(file.id);
-  const lawyerThere = !!lawyer && hearing?.counselAttends !== false;
   if (hearing?.mode === 'papers' || !outside) {
     plan(file.id, 'decide', Math.max(now, hearingAt + 4 * HOUR), { why: 'on the papers' });
     if (hearing?.mode !== 'papers') change(file.id, (draft) => void (draft.hearing = { mode: 'papers' }));
     return;
   }
   const found = await outside.nearest('court');
-  // The next courthouse on the map may be another one: the paper says which court sits, and that is where one goes.
-  const place = isCriminal(file) ? { ...found, name: courtOf(file).name } : found;
-  const party = opponentOf(file);
-  const opponent = party.actorId ? getActor(party.actorId) : undefined;
-  const court = courtOf(file);
   const visit = outside.arrange({
     kind: HEARING,
     title: `${nameOfHearing(file)}: ${file.title}`,
-    place,
+    // The next courthouse on the map may be another one: the paper says which court sits, and that is where one goes.
+    place: { ...found, name: courtOf(file).name },
     at: hearingAt,
     until: hearingAt + 30 * MINUTE,
-    withIds: [
-      judge?.actorId,
-      party.counsel?.actorId,
-      opponent && opponent.kind !== 'org' ? opponent.id : undefined,
-      lawyerThere ? lawyer.lawyerId : undefined,
-      // One officer is enough, and is asked by both sides.
-      ...(file.witnessIds?.slice(0, 1) ?? [])
-    ].filter((id): id is Id => !!id),
-    situation: isCriminal(file) ? trialText(file) : situationOf(file, court.name),
-    ...(isCriminal(file) && {
-      binding: true,
-      note: `The charge: ${file.cause}.\nYou have to come yourself. If you do not, a warrant is issued.${file.bail ? `\nUntil then: ${file.bail}.` : ''}`
-    }),
+    ...courtroom(file),
+    binding: true,
     ref: file.id,
     byVideo: hearing?.mode === 'video'
   });
   change(file.id, (draft) => {
     draft.hearing = { ...draft.hearing, mode: draft.hearing?.mode ?? 'person', visitId: visit.id };
   });
+}
+
+/** Who will be there and what they know, as the file stands. */
+function courtroom(file: LegalCase): Pick<Visit, 'withIds' | 'situation' | 'note'> {
+  const party = opponentOf(file);
+  const opponent = getActor(party.actorId ?? '');
+  const lawyer = file.hearing?.counselAttends !== false ? engagementFor(file.id) : undefined;
+  return {
+    withIds: [
+      file.judge?.actorId,
+      party.counsel?.actorId,
+      opponent && opponent.kind !== 'org' ? opponent.id : undefined,
+      lawyer?.lawyerId,
+      // One officer is enough, and is asked by both sides.
+      ...(file.witnessIds?.slice(0, 1) ?? [])
+    ].filter((id): id is Id => !!id),
+    situation: isCriminal(file) ? trialText(file) : situationOf(file, courtOf(file).name),
+    note: isCriminal(file)
+      ? `The charge: ${file.cause}.\nYou have to come yourself. If you do not, a warrant is issued.${file.bail ? `\nUntil then: ${file.bail}.` : ''}`
+      : `${file.docket}, ${file.court}${file.judge ? `, before ${file.judge.name}` : ''}.\nBring the papers you rely on. ${
+          lawyer
+            ? `${getActor(lawyer.lawyerId)?.name ?? 'Your lawyer'} will be there and can speak for you if you do not come.`
+            : file.playerIs === 'defendant'
+              ? 'If nobody appears for you, the court can decide against you in your absence.'
+              : 'If nobody appears for you, your claim can be dismissed.'
+        }`
+  };
+}
+
+/** Lawyers are hired and papers are filed after the date was set: nobody comes to court with an old file. */
+function bringUpToDate(file: LegalCase): void {
+  const outside = tryService('outside');
+  const visit = outside?.visits().find(({ id }) => id === file.hearing?.visitId);
+  if (visit?.status === 'open') outside?.amend?.(visit.id, courtroom(file));
 }
 
 function situationOf(file: LegalCase, court: string): string {
@@ -320,9 +342,11 @@ export function defaultJudgment(caseId: Id, why: string, at: Ms): void {
 }
 
 export function startHearings(): Unsubscribe[] {
+  queueMicrotask(() => allCases().forEach(bringUpToDate));
   return [
     ...(tryService('outside') ? [tryService('outside')!.outcomes(HEARING, hearingOutcomes)] : []),
     tryService('outside')?.direct?.(HEARING, direction) ?? (() => undefined),
-    bus.on('visit.ended', ({ visit, summary }) => ended(visit, summary))
+    bus.on('visit.ended', ({ visit, summary }) => ended(visit, summary)),
+    bus.on('case.changed', ({ case: file }) => bringUpToDate(file))
   ];
 }

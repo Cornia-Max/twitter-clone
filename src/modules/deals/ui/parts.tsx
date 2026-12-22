@@ -95,13 +95,7 @@ export function Field({
   );
 }
 
-export const usDate = (at: number): string =>
-  new Date(at).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' });
-export const usTime = (at: number): string =>
-  new Date(at)
-    .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' })
-    .toLowerCase()
-    .replace(/\u202f/g, ' ');
+export { usDate, usTime } from '../engine/document';
 export const longDate = (at: number): string =>
   new Date(at).toLocaleDateString('en-US', { dateStyle: 'medium' });
 

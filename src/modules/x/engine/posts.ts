@@ -5,7 +5,7 @@ import { freshnessOf } from '@/mirror/store';
 import { readable } from '@/world/pay';
 import { shown } from '@/world/pictures/look';
 import { cleanHandle, makeWay, realAccountId, wordsOf } from './accounts';
-import { finalMetrics, metricsAt, movedOn, noMetrics, progress } from './metrics';
+import { crowdBeyond, finalMetrics, metricsAt, movedOn, noMetrics, progress } from './metrics';
 import {
   accounts,
   actionsOf,
@@ -86,7 +86,7 @@ export function viewPost(
   const settled = real ? movedOn(post.metrics, post.createdAt, post.mirroredAt, now) : post.metrics;
   const grown = metricsAt(settled, post.waves, now);
   // The source counts the real answers. Those of this world come on top. Under a post of the player's own the number is
-  // what can be read there, one by one.
+  // what can be read there, one by one; under a crowd the rest comes with "Show more replies".
   const { byId } = posts.get();
   const added = (ids: Id[] = []): number =>
     ids.filter((id) => isOut(byId[id], now) && !(real && byId[id].provenance === 'mirrored')).length;
@@ -111,7 +111,9 @@ export function viewPost(
       reposts: grown.reposts + Number(viewer.reposted),
       bookmarks: grown.bookmarks + Number(viewer.bookmarked),
       replies:
-        !real && isMine(post.authorId) ? visibleReplies : Math.max(grown.replies + answers, visibleReplies),
+        !real && isMine(post.authorId)
+          ? Math.max(crowdBeyond(grown.replies), visibleReplies)
+          : Math.max(grown.replies + answers, visibleReplies),
       quotes: real ? grown.quotes + quotes : Math.max(grown.quotes, quotes)
     },
     ...(post.poll && { poll: pollAt(post, now) })

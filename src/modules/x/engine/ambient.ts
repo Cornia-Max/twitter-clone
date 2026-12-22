@@ -343,7 +343,10 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
       .slice(-5),
     body: `<event>\n${story.title}\n${story.facts}${story.url ? `\nLink: ${story.url}` : ''}\nImportance: ${Math.round(story.importance * 10)} of 10${story.wave ? '\nThis is a few hours old; people now argue about details and consequences.' : ''}\n</event>`,
     times: (i, n) =>
-      i === 0 && announces ? now : now + ((i + chaos.next()) / n) * (10 + 50 * story.importance) * MINUTE,
+      i === 0 && announces
+        ? now
+        : // Most of them in the first minutes: what is new is said at once or not at all.
+          now + ((i + chaos.next()) / n) ** 1.7 * (10 + 50 * story.importance) * MINUTE,
     boost: story.importance
   });
   const account = main && accountOfActor(main);

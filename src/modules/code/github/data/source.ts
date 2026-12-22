@@ -8,15 +8,19 @@ import { ensureHistory } from '../engine/commits';
 import { totalAt } from '../engine/growth';
 import { canSee, hasStarred } from '../engine/repos';
 import { findRepo, fullNameOf, github, threadsOf } from '../engine/state';
+import { changeOf, differs, nameNow } from '../engine/changes';
 import { getApi, getRawFile } from './client';
 import type { FileDiff } from '../../git/history';
 import type { Commit } from '../../git/store';
+import type { RepoChange } from '../engine/changes';
 import type { Person, RepoRecord } from '../engine/types';
 import type { ApiBranch, ApiCommit, ApiCommitDetail, ApiFile, ApiRepo, ApiTree, ApiUser } from './api';
 
 /** A repository as its page shows it, whether it exists in this world or is read from the real GitHub. */
 export interface RepoView {
   own?: RepoRecord;
+  /** What the company that owns the real one changed here. */
+  change?: RepoChange;
   fullName: string;
   owner: string;
   name: string;
@@ -79,7 +83,13 @@ const avatarOf = (login: string): string => {
     : identicon(login);
 };
 
+const changedOf = (full: string): RepoChange | undefined => {
+  const change = changeOf(full);
+  return change && differs(change) ? change : undefined;
+};
+
 export const viewApi = (repo: ApiRepo): RepoView => ({
+  change: changedOf(repo.full_name),
   fullName: repo.full_name,
   owner: repo.owner.login,
   name: repo.name,
@@ -87,7 +97,7 @@ export const viewApi = (repo: ApiRepo): RepoView => ({
   description: repo.description ?? '',
   homepage: repo.homepage ?? '',
   topics: repo.topics ?? [],
-  private: false,
+  private: !!repo.private,
   archived: repo.archived,
   parent: repo.parent?.full_name,
   stars: repo.stargazers_count + (hasStarred(repo.full_name) ? 1 : 0),
@@ -116,27 +126,29 @@ export async function loadRepo(fullName: string): Promise<Loaded<RepoView>> {
   if (data) return { state: 'ok', data: viewApi(data) };
   if (status === 404 || status === 451) return { state: 'missing' };
   // The hourly allowance is used up: our own server may still know it.
-  const known = await mirror.githubRepo(fullName);
+  const change = changedOf(fullName);
+  const known = await mirror.githubRepo(change?.full ?? fullName);
   if (!known) return { state: 'offline' };
-  const [owner, name] = known.fullName.split('/');
+  const [owner, name] = (change ? nameNow(change) : known.fullName).split('/');
   return {
     state: 'ok',
     data: {
-      fullName: known.fullName,
+      change,
+      fullName: `${owner}/${name}`,
       owner,
       name,
       ownerAvatar: `https://github.com/${owner}.png?size=80`,
-      description: known.description,
-      homepage: '',
-      topics: [],
-      private: false,
-      archived: false,
+      description: change?.description ?? known.description,
+      homepage: change?.homepage ?? '',
+      topics: change?.topics ?? [],
+      private: !!change?.private,
+      archived: !!change?.archived,
       stars: known.stars + (hasStarred(known.fullName) ? 1 : 0),
       forks: known.forks,
       watchers: known.watchers ?? 0,
       openIssues: 0,
       openPulls: 0,
-      hasIssues: true,
+      hasIssues: !change?.issuesOff,
       defaultBranch: known.defaultBranch,
       createdAt: 0,
       pushedAt: 0

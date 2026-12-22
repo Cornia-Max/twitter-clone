@@ -1,6 +1,7 @@
 import { lazy } from 'react';
 import { startX, xTicks } from './engine/start';
 import { startMore } from './more/engine';
+import { startHeld } from './engine/held';
 import type { ModuleDef } from '@/contracts/module';
 
 const XApp = lazy(() => import('./ui/x-app'));
@@ -40,7 +41,7 @@ const definition: ModuleDef = {
       appId: 'x'
     }
   ],
-  start: () => [...startX(), ...startMore()],
+  start: () => [...startX(), ...startMore(), startHeld()],
   ticks: xTicks
 };
 

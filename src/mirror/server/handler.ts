@@ -26,7 +26,7 @@ const inTime = <T>(work: Promise<T>): Promise<T> => {
 };
 
 /** What a visitor can point at any address there is. */
-const DOCUMENTS = new Set(['page', 'raw', 'article']);
+const DOCUMENTS = new Set(['page', 'raw', 'article', 'file']);
 
 const ICON_AGE = 30 * 86_400;
 
@@ -96,6 +96,10 @@ export async function handler(req: NextApiRequest, res: NextApiResponse): Promis
   if (refused) return turnAway(res, refused);
   if (name === 'favicon') return sendFavicon(query, res);
   if (name === 'page') return sendPage(req, query, res);
+  if (name === 'file')
+    return query.url
+      ? (await import('./file')).sendFile(query.url.slice(0, 4000), res)
+      : res.status(400).json({ error: 'invalid' });
 
   const route = Object.hasOwn(ROUTES, name) ? ROUTES[name] : undefined;
   if (!route) return res.status(404).json({ error: 'unknown' });

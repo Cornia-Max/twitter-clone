@@ -58,6 +58,8 @@ export interface PythonExecOptions {
   onOutput: (o: PythonOutput) => void;
   /** Answers `input()` and `getpass()`. */
   readLine?: (prompt: string, opts?: { secret?: boolean }) => Promise<string>;
+  /** The code set a handler for a signal (15 is SIGTERM), or took it back: `interrupt(signal)` reaches it. */
+  onCatch?: (signal: number, on: boolean) => void;
 }
 
 export interface PythonResult {
@@ -83,7 +85,8 @@ export interface PythonSession {
   ): Promise<{ matches: { text: string; type: string }[]; start: number; end: number }>;
   /** Help on the name at a position, as a mime bundle; null when there is none. */
   inspect(code: string, cursor: number): Promise<{ name: string; data: Record<string, string> } | null>;
-  interrupt(): void;
+  /** Ctrl-C, or another signal its code handles. */
+  interrupt(signal?: number): void;
   restart(): Promise<void>;
   dispose(): void;
   /** `status` or `progress` changed. */

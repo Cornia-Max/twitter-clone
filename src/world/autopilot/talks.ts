@@ -1,0 +1,147 @@
+import { clock, DAY } from '@/kernel/clock';
+import { mail, sms } from '@/world/comms';
+import { cabinet, conversation, knowledge } from '@/world/helper/facts';
+import { checked } from '@/world/helper/answers';
+import { placeOf, readTalk, whenArrived } from '@/world/helper/state';
+import { standingOf } from '@/world/helper/auto';
+import { APP_ID } from '@/world/helper/steps';
+import { addSource, isTaken } from './registry';
+import { arrived } from './look';
+import { autopilot, running } from './state';
+import type { Id, Unsubscribe } from '@/contracts/common';
+import type { HelperApp, Talk } from '@/world/helper/types';
+import type { Act, Area, Matter, Pilot } from './types';
+
+/* Conversations: whoever wrote and got no answer yet. Reading and sending is what the player's assistant uses too. */
+
+const RECENT = 4 * DAY;
+const MOST = 10;
+
+/** What was waiting when it was turned on: people who wrote in the last days and got no answer. */
+function waiting(): { app: HelperApp; ref: string }[] {
+  const since = clock.now() - RECENT;
+  const threads = new Map<Id, boolean>();
+  for (const m of [...mail.get().items].sort((a, b) => b.at - a.at)) {
+    if (m.at < since) break;
+    if (m.folder === 'drafts' || m.folder === 'trash' || threads.has(m.threadId)) continue;
+    threads.set(m.threadId, m.folder === 'inbox' && m.provenance !== 'player' && m.provenance !== 'system');
+  }
+  const numbers = new Map<string, boolean>();
+  for (const m of [...sms.get().messages].reverse()) {
+    if (m.at < since) break;
+    if (!numbers.has(m.thread)) numbers.set(m.thread, m.direction === 'in' && !!m.actorId);
+  }
+  const open = <T>(all: Map<T, boolean>): T[] => [...all].filter(([, is]) => is).map(([key]) => key);
+  return [
+    ...open(threads).map((ref) => ({ app: 'gmail' as const, ref })),
+    ...open(numbers).map((ref) => ({ app: 'messages' as const, ref }))
+  ];
+}
+
+/** With several companies a mail belongs to the one it names, otherwise to the one that was there first. */
+function belongs(pilot: Pilot, talk: Talk): boolean {
+  const all = running();
+  if (all.length < 2) return true;
+  const text = [talk.subject, ...talk.lines.slice(-4).map(({ text }) => text)].join('\n').toLowerCase();
+  const named = all.find(({ name }) => text.includes(name.toLowerCase()));
+  return (named ?? all[0]).companyId === pilot.companyId;
+}
+
+const theirsIn = ({ lines }: Talk): string =>
+  lines
+    .slice(lines.findLastIndex(({ mine }) => mine) + 1)
+    .map(({ text }) => text)
+    .join('\n');
+
+/** One conversation as something to decide. Undefined when nobody waits for an answer. */
+export function talkMatter(talk: Talk, area: Area = 'mail'): Matter | undefined {
+  const last = talk.lines.at(-1);
+  if (!last || last.mine || talk.closed) return undefined;
+  const { app, ref } = talk;
+  const known = knowledge(talk)
+    .replace(/<me>[\s\S]*?<\/me>\n?/, '')
+    .replace(/^Now: .*\n?/, '');
+  const papers = talk.papers ? cabinet(talk) : '';
+  const answer: Act = {
+    id: 'answer',
+    area,
+    says: true,
+    what: `sends your answer, written in "text". ${talk.place}${talk.maxLength ? ` At most ${talk.maxLength} characters.` : ''}${talk.open ? ' Anybody can read it.' : ''}${talk.papers ? ' Ids of papers that go along in "papers".' : ''}`,
+    fit: (input, facts) => {
+      const one = checked(talk, { text: input.text ?? '', means: null, papers: input.papers ?? [] }, '', {
+        known: `${facts}\n${papers}`
+      });
+      return { ...input, text: one.text, papers: one.papers };
+    },
+    run: async (input, on) => {
+      if (!input.text?.trim()) throw new Error('There was nothing to send.');
+      const began = clock.now();
+      if (!on()) throw new Error('Called off.');
+      const problem = await placeOf(app)?.send(ref, input.text, input.papers ?? []);
+      if (problem) throw new Error(problem);
+      const sent =
+        app === 'gmail'
+          ? mail
+              .get()
+              .items.filter(
+                (m) => m.threadId === ref && m.provenance === 'player' && m.sendAt && m.at >= began
+              )
+              .sort((a, b) => b.at - a.at)[0]
+          : undefined;
+      return { undo: sent && { kind: 'mail', ref: sent.id, until: sent.sendAt } };
+    }
+  };
+  const steps: Act[] = (talk.steps ?? [])
+    .filter(({ id }) => id === 'spam' || id === 'block')
+    .map((step) => ({
+      id: step.id,
+      area,
+      still: true,
+      what: step.what,
+      run: async () => ({ text: await step.run({}) })
+    }));
+  return {
+    id: `talk:${app}:${ref}`,
+    area,
+    title: talk.subject ? `${talk.with}: ${talk.subject}` : talk.with,
+    actorId: talk.actorId,
+    address: talk.address,
+    at: last.at,
+    stamp: talk.stamp,
+    facts: [known, conversation(talk)].filter(Boolean).join('\n'),
+    papers: papers || undefined,
+    theirs: theirsIn(talk),
+    warning: talk.warning,
+    app: APP_ID[app],
+    path: placeOf(app)?.path(ref) ?? '/',
+    acts: [answer, ...steps]
+  };
+}
+
+async function list(pilot: Pilot): Promise<Matter[]> {
+  const { talks } = autopilot.get();
+  const refs = new Map<string, { app: HelperApp; ref: string }>();
+  for (const one of waiting()) refs.set(`${one.app}:${one.ref}`, one);
+  for (const key of Object.keys(talks)) {
+    const at = key.indexOf(':');
+    refs.set(key, { app: key.slice(0, at) as HelperApp, ref: key.slice(at + 1) });
+  }
+  const found: Matter[] = [];
+  for (const { app, ref } of refs.values()) {
+    // Whoever the player lets their assistant answer is answered already, and staff belongs to its company.
+    if (app === 'console' || standingOf(app, ref) || isTaken(app, ref)) continue;
+    const talk = await readTalk(app, ref);
+    const matter = talk && belongs(pilot, talk) && talkMatter(talk, app === 'x' ? 'customers' : 'mail');
+    if (matter) found.push(matter);
+  }
+  return found.sort((a, b) => b.at - a.at).slice(0, MOST * 3);
+}
+
+export const startTalks = (): Unsubscribe[] => [
+  addSource({ id: 'talk', list }),
+  whenArrived((app, ref) => {
+    if (!running().length) return;
+    autopilot.set((s) => void (s.talks[`${app}:${ref}`] = clock.now()));
+    arrived();
+  })
+];

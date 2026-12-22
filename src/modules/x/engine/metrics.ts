@@ -55,6 +55,11 @@ const DONE = 9;
 export const stillGrowing = (waves: Wave[] | undefined, now: Ms): boolean =>
   !!waves?.some(({ at, tau }) => now < at + DONE * tau);
 
+/** Up to here everybody who answers can be read. A crowd beyond that is written further when somebody scrolls there. */
+export const READABLE = 60;
+/** What the number under the player's own post counts beyond those who can be read. */
+export const crowdBeyond = (answers: number): number => (answers > READABLE ? answers : 0);
+
 /** Moves waves that have run their course into the settled numbers, so a post never carries a long tail of them. */
 export function settleWaves(settled: Metrics, waves: Wave[], now: Ms): { metrics: Metrics; waves: Wave[] } {
   const metrics = { ...settled };

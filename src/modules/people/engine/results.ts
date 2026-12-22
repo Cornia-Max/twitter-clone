@@ -5,10 +5,12 @@ import { tryService } from '@/kernel/services';
 import { basename, vfs } from '@/kernel/vfs';
 import { actorCard } from '@/world/actors';
 import { agreements } from '@/world/agreements';
+import { parseVfsUrl } from '@/ui/media-url';
 import { worldBrief } from '@/world/brief';
 import { clean, CleaningStep, describeTable, readTable, sayReport, writeTable } from './cleaning';
 import { publicFacts, trueNumbers } from './facts';
 import { saveFiles } from './papers';
+import { work } from './state';
 import { answerMail } from './support';
 import type { Actor } from '@/contracts/actors';
 import type { Employee } from '@/contracts/company';
@@ -54,7 +56,7 @@ const TRADES: Record<string, string> = {
 const RESULT = `Somebody on the team has finished a piece of work for their boss. You do the work as they would and write how they hand it over.
 quality (0 to 1) decides how good it is. Above 0.75: thoughtful, complete, one thing better than asked. Around 0.5: solid, with a gap they mention. Below 0.35: careless, thin or partly wrong, handed over as if it were fine. Never talk about the quality number.
 report: what they write when they hand it over, one to six sentences in their own voice, the way people write in <place>: what it is, what came out, what they are unsure about, what the boss has to decide. The boss gave them more than one thing to do, so it is clear which one this is. Not a summary of the files.
-files: the work itself, complete and usable, not described. None when there is nothing to hand over but words. At most 3 files and 220 lines in all.
+files: the work itself, complete and usable, not described. A change to something in <own_work_before> is that file again, whole, under the same name. None when there is nothing to hand over but words. At most 3 files and 220 lines in all.
 Only facts from the prompt and from general knowledge. No invented measurements, customers, results or links: something they could not have measured is a plan or an estimate and called that.`;
 
 const Result = z.object({
@@ -111,7 +113,9 @@ export const opening = ({ employee, actor, item, quality }: Job): string => {
 
 /** What such a person would have in front of them: the file, the contracts, the books. */
 async function material(item: WorkItem, file: DataFile | null): Promise<string> {
-  const parts = [`<company>\n${publicFacts()}\n</company>`];
+  const parts = [`<company>\n${publicFacts()}\n</company>`, await handedInBefore(item)];
+  const chat = tryService('teamRoom')?.lately(14);
+  if (chat) parts.push(`<chat>\n${quoted(chat)}\n</chat>`);
   if (['finance', 'operations', 'sales', 'marketing', 'people', 'legal'].includes(item.skill))
     parts.push(`<books>\n${trueNumbers()}\n</books>`);
   if (file) {
@@ -138,7 +142,30 @@ async function material(item: WorkItem, file: DataFile | null): Promise<string> 
         `<contract with="${oneLine(meant.counterpartyName)}" status="${meant.status}">\n${quoted(meant.text.slice(0, 14_000))}\n</contract>`
       );
   }
-  return parts.join('\n');
+  return parts.filter(Boolean).join('\n');
+}
+
+/** Their own work of the last weeks lies there: what is asked for now may be a change to it. */
+async function handedInBefore({ id, employeeId }: WorkItem): Promise<string> {
+  const before = work
+    .get()
+    .items.filter((w) => w.employeeId === employeeId && w.id !== id && w.status === 'done')
+    .sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0))
+    .slice(0, 3);
+  let room = 9000;
+  const parts: string[] = [];
+  for (const { title, result, files } of before) {
+    parts.push(`"${oneLine(title)}": ${oneLine(result ?? '').slice(0, 300)}`);
+    for (const { name, url } of files ?? []) {
+      const at = parseVfsUrl(url);
+      if (!at || !/\.(?:md|txt|csv|html|svg|py|sql|ya?ml|json|sh|tsx?)$/i.test(name)) continue;
+      const text = await vfs.readText(at.volume, at.path).catch(() => '');
+      if (!text || text.length > room) continue;
+      room -= text.length;
+      parts.push(`<file name="${name}">\n${quoted(text)}\n</file>`);
+    }
+  }
+  return parts.length ? `<own_work_before>\n${parts.join('\n')}\n</own_work_before>` : '';
 }
 
 /* ------------------------------------------------------- data ----------------------------------------------------- */

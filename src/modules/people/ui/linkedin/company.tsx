@@ -9,8 +9,10 @@ import { useMediaUrl } from '@/ui/media';
 import { SimMark } from '@/ui/sim-mark';
 import { actors, useActor } from '@/world/actors';
 import { useCompany, useEmployees } from '@/world/company';
+import { useHoldings } from '@/world/holdings';
 import { orgOf } from '@/world/orgs';
 import { followersGrow, pageFollowers, savePage, toggleFollow } from '../../engine/network';
+import { changePage, leadsPage, pages, postOpening, putBack } from '../../engine/pages';
 import { hiring, isEmployed, linkedin, PAGE, posts } from '../../engine/state';
 import { Composer } from './composer';
 import { Rail } from './feed';
@@ -30,6 +32,7 @@ import {
   Rich,
   RoundButton,
   Select,
+  Sheet,
   Small,
   SubBar,
   Tabs,
@@ -40,7 +43,8 @@ import { ConnectButton } from './network';
 import { PostCard } from './post';
 import { fieldOf } from './search';
 import type { Id } from '@/contracts/common';
-import type { CompanyPage } from '../../engine/types';
+import type { HousePage } from '../../engine/pages';
+import type { CompanyPage, Post } from '../../engine/types';
 
 const INDUSTRIES = [
   'Technology, Information and Internet',
@@ -180,7 +184,14 @@ function OrgPage({ id, start }: { id: Id; start: Tab }): React.JSX.Element {
   const actor = useActor(id);
   const org = actor && orgOf(actor);
   const following = linkedin.use((s) => !!s.following[id]);
-  const list = posts.use((s) => s.items.filter((p) => p.authorId === id && !p.deleted));
+  const changed = pages.use((s) => s.byId[id]);
+  const list = pinnedFirst(
+    posts.use((s) => s.items.filter((p) => p.authorId === id && !p.deleted)),
+    changed
+  );
+  // Read again with every change of who runs what.
+  const boss = useHoldings().some(({ companyId }) => companyId === id) && leadsPage(id);
+  const [sheet, setSheet] = useState<'post' | 'page' | 'job'>();
   const { data: wiki, loading } = useMirror(async () => {
     const [best] = actor ? await mirror.wikiSearch(`${actor.name} company`, 1) : [];
     // A page about something else of the same name would be worse than none.
@@ -190,7 +201,7 @@ function OrgPage({ id, start }: { id: Id; start: Tab }): React.JSX.Element {
   }, [id]);
   const { jobs, state } = useRealJobs(who.name);
   const own = jobs.filter((j) => j.domain && j.domain === org?.domain);
-  const site = actor?.website ?? (org ? `https://${org.domain}` : '');
+  const site = changed?.website ?? actor?.website ?? (org ? `https://${org.domain}` : '');
   const about = (
     <Block title='Overview'>
       {loading && !wiki ? (
@@ -198,9 +209,12 @@ function OrgPage({ id, start }: { id: Id; start: Tab }): React.JSX.Element {
       ) : (
         <>
           <p className='text-[14px] leading-6'>
-            {wiki?.extract ?? actor?.bio ?? `${who.name} has not written anything about itself here.`}
+            {changed?.about ??
+              wiki?.extract ??
+              actor?.bio ??
+              `${who.name} has not written anything about itself here.`}
           </p>
-          {wiki && (
+          {wiki && !changed?.about && (
             <button
               type='button'
               className='mt-2 text-[12px] text-(--li-soft) hover:underline'
@@ -226,19 +240,34 @@ function OrgPage({ id, start }: { id: Id; start: Tab }): React.JSX.Element {
         id={id}
         title={who.name}
         badge={actor?.real && <SimMark provenance='simulated' />}
-        cover={{ seed: id }}
+        cover={{ seed: id, url: changed?.coverUrl }}
         tab={tab}
         onTab={setTab}
         tabs={TABS.filter((t) => t.id !== 'people')}
         lines={
           <>
-            {wiki?.description && <p className='text-[16px] leading-6'>{wiki.description}</p>}
+            {(changed?.tagline ?? wiki?.description) && (
+              <p className='text-[16px] leading-6'>{changed?.tagline ?? wiki?.description}</p>
+            )}
             <p className='text-[14px] leading-5 text-(--li-soft)'>{org ? fieldOf(org) : ''}</p>
           </>
         }
         actions={
           <>
-            <Button size='md' look={following ? 'grey' : 'fill'} onClick={() => toggleFollow(id)}>
+            {boss && (
+              <>
+                <Button size='md' onClick={() => setSheet('post')}>
+                  Create a post
+                </Button>
+                <Button size='md' look='line' onClick={() => setSheet('job')}>
+                  Post a job
+                </Button>
+                <Button size='md' look='grey' onClick={() => setSheet('page')}>
+                  Edit page
+                </Button>
+              </>
+            )}
+            <Button size='md' look={following || boss ? 'grey' : 'fill'} onClick={() => toggleFollow(id)}>
               {following ? 'Following' : '+ Follow'}
             </Button>
             {site && (
@@ -260,6 +289,23 @@ function OrgPage({ id, start }: { id: Id; start: Tab }): React.JSX.Element {
           {!own.length && state !== 'loading' && <Empty title='There are no jobs right now' />}
         </Card>
       )}
+      {boss && tab === 'jobs' && !!changed?.jobsOff.length && (
+        <Block title='Taken down'>
+          <ul>
+            {changed.jobsOff.map((job) => (
+              <li
+                key={job.id}
+                className='flex items-center justify-between gap-3 border-t border-(--li-line) py-2 text-[14px] first:border-0'
+              >
+                <span className='min-w-0'>{job.title}</span>
+                <Button look='line' onClick={() => putBack(id, job.id)}>
+                  Put back
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Block>
+      )}
       {(tab === 'home' || tab === 'posts') && (
         <div className='space-y-2'>
           {list.slice(0, tab === 'home' ? 3 : 40).map((p) => (
@@ -278,7 +324,131 @@ function OrgPage({ id, start }: { id: Id; start: Tab }): React.JSX.Element {
           with it.
         </Small>
       )}
+      <Composer open={sheet === 'post'} onClose={() => setSheet(undefined)} as={id} />
+      {sheet === 'page' && (
+        <EditHouse
+          id={id}
+          first={{
+            tagline: changed?.tagline ?? wiki?.description ?? '',
+            about: changed?.about ?? wiki?.extract ?? '',
+            website: site,
+            logoUrl: changed?.logoUrl,
+            coverUrl: changed?.coverUrl
+          }}
+          onClose={() => setSheet(undefined)}
+        />
+      )}
+      {sheet === 'job' && <NewOpening id={id} onClose={() => setSheet(undefined)} />}
     </Frame>
+  );
+}
+
+const pinnedFirst = (list: Post[], page: HousePage | undefined): Post[] =>
+  page?.pinnedId
+    ? [...list].sort((a, b) => Number(b.id === page.pinnedId) - Number(a.id === page.pinnedId))
+    : list;
+
+type Look = Pick<HousePage, 'tagline' | 'about' | 'website' | 'logoUrl' | 'coverUrl'>;
+function EditHouse({ id, first, onClose }: { id: Id; first: Look; onClose: () => void }): React.JSX.Element {
+  const [form, setForm] = useState(first);
+  const choose = (key: 'logoUrl' | 'coverUrl') => (): void =>
+    void pickFile({ accept: 'image/*' }).then((f) => f && setForm((old) => ({ ...old, [key]: f.url })));
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      title='Edit page'
+      width='w-[640px]'
+      footer={
+        <Button
+          onClick={() => {
+            const is = Object.entries(form).filter(
+              ([key, value]) => value !== undefined && value !== first[key as keyof Look]
+            );
+            changePage(id, (page) => void Object.assign(page, Object.fromEntries(is)));
+            toast('Page updated.');
+            onClose();
+          }}
+        >
+          Save
+        </Button>
+      }
+    >
+      <div className='space-y-4'>
+        <div className='flex flex-wrap gap-2'>
+          <Button look='line' onClick={choose('logoUrl')}>
+            {form.logoUrl ? 'Logo chosen, change' : 'Change logo'}
+          </Button>
+          <Button look='line' onClick={choose('coverUrl')}>
+            {form.coverUrl ? 'Cover chosen, change' : 'Change cover'}
+          </Button>
+        </div>
+        <Field
+          label='Tagline'
+          maxLength={120}
+          value={form.tagline}
+          onChange={({ target }) => setForm({ ...form, tagline: target.value })}
+        />
+        <Area
+          label='About'
+          rows={8}
+          max={2000}
+          value={form.about ?? ''}
+          onChange={({ target }) => setForm({ ...form, about: target.value })}
+        />
+        <Field
+          label='Website'
+          value={form.website}
+          onChange={({ target }) => setForm({ ...form, website: target.value })}
+        />
+      </div>
+    </Sheet>
+  );
+}
+function NewOpening({ id, onClose }: { id: Id; onClose: () => void }): React.JSX.Element {
+  const { navigate } = useNav();
+  const [form, setForm] = useState({ title: '', location: '', text: '' });
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      title='Post a job'
+      width='w-[640px]'
+      footer={
+        <Button
+          disabled={!form.title.trim() || !form.text.trim()}
+          onClick={() => {
+            const job = postOpening(id, form);
+            toast('The job is live.');
+            onClose();
+            navigate(`/jobs/view/${job.id}`);
+          }}
+        >
+          Post
+        </Button>
+      }
+    >
+      <div className='space-y-4'>
+        <Field
+          label='Job title'
+          required
+          value={form.title}
+          onChange={({ target }) => setForm({ ...form, title: target.value })}
+        />
+        <Field
+          label='Location'
+          value={form.location}
+          onChange={({ target }) => setForm({ ...form, location: target.value })}
+        />
+        <Area
+          label='Description'
+          rows={8}
+          max={6000}
+          value={form.text}
+          onChange={({ target }) => setForm({ ...form, text: target.value })}
+        />
+      </div>
+    </Sheet>
   );
 }
 
@@ -290,7 +460,11 @@ function OwnPage({ page, start }: { page: CompanyPage; start: Tab }): React.JSX.
   const { navigate } = useNav();
   const company = useCompany();
   const staff = useEmployees().filter(isEmployed);
-  const list = posts.use((s) => s.items.filter((p) => p.authorId === PAGE && !p.deleted));
+  const changed = pages.use((s) => s.byId[PAGE]);
+  const list = pinnedFirst(
+    posts.use((s) => s.items.filter((p) => p.authorId === PAGE && !p.deleted)),
+    changed
+  );
   const jobs = hiring.use((s) => Object.values(s.jobs).filter((j) => j.status === 'open'));
   const followers = pageFollowers(page);
   const overview = (

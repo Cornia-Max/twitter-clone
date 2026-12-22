@@ -24,7 +24,11 @@ declare module '@/kernel/services' {
       trashBytes(): number;
       /** Opens a file of the volume 'drive' to anyone with the link. Returns its address. */
       share(path: string): string;
-      /** The file behind an address of drive.google.com, and whether strangers can open it. */
+      /** Its address, open or not. */
+      addressOf(path: string): string;
+      /** Only its owner can open it again. */
+      restrict(path: string): void;
+      /** The file behind an address of drive.google.com or of a notebook in Colab, and whether strangers can open it. */
       fileAt(url: string): { path: string; open: boolean } | undefined;
     };
   }

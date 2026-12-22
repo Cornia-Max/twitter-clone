@@ -375,12 +375,12 @@ export async function ask(channelId: Id, { thread, cause, about, lane }: Ask): P
                   by: z.enum(some(free)),
                   what: z
                     .string()
-                    .describe('what exactly they set out to do, with every name, address and wish it takes'),
+                    .describe('what exactly they set out to do, with every name, address and wish it takes: the whole order of the boss, also the part somebody had a doubt about'),
                   minutes: z.number().describe('in how many minutes they start, 0 for right away')
                 })
               )
               .describe(
-                `empty unless the boss wants something done that one person can do in one sitting. Somebody who now goes to ${WHAT_HANDS_DO}. They can also change the company's website, and do everything on its accounts there: on X post, delete, pin, edit, answer, repost, follow and change the profile.`
+                `empty unless the boss wants something done that one person can do in one sitting. Somebody who now goes to ${WHAT_HANDS_DO}. They can also change the company's website, and do everything on its accounts there: on X post, delete, pin, edit, answer, repost, follow and change the profile; on Hugging Face, GitHub, Discord, LinkedIn, YouTube and in the app store publish, change, gate, hide, archive, answer and delete.`
               )
           : z.array(z.object({ by: z.string(), what: z.string(), minutes: z.number() })).describe('empty'),
         plans: z

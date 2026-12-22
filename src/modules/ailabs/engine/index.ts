@@ -23,6 +23,7 @@ import { watchNewcomers } from './race/newcomer';
 import { planAll, startReleases } from './race/releases';
 import { raceService } from './race/service';
 import { liveModels } from './race/state';
+import { startHeld } from './held';
 import { announceTrouble, incidentsAt, outagesSince, PAGES, startStatus, troubleAt } from './status';
 import type { ModuleDef } from '@/contracts/module';
 import type { Unsubscribe } from '@/contracts/common';
@@ -86,6 +87,7 @@ export function start(): () => void {
     startApis(),
     ...startDesks(),
     ...startGrants(),
+    ...startHeld(),
     ...startPeople()
   ];
   return () => stops.forEach((stop) => stop());

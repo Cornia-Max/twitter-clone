@@ -70,7 +70,9 @@ export const provideDrive = (): void =>
       setOpen(path, true);
       return addressOf(ensureLink(path));
     },
-    fileAt: (url) => drive.get().links[/\/d\/([\w-]+)/.exec(url)?.[1] ?? '']
+    addressOf: (path) => addressOf(ensureLink(path)),
+    restrict: (path) => setOpen(path, false),
+    fileAt: (url) => drive.get().links[/\/(?:d|drive)\/([\w-]+)/.exec(url)?.[1] ?? '']
   });
 
 export type DriveType = 'folders' | 'documents' | 'images' | 'videos' | 'audio' | 'notebooks' | 'archives';

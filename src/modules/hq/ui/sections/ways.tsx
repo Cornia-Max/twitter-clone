@@ -1,5 +1,5 @@
 import cn from 'clsx';
-import { ChevronRight, MessagesSquare, WandSparkles } from 'lucide-react';
+import { ChevronRight, MessagesSquare, Swords, WandSparkles } from 'lucide-react';
 import { MoveCard } from '@/ui/run-company/move';
 import { useNow } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
@@ -62,6 +62,13 @@ export function Ways(): React.JSX.Element | null {
       icon: WandSparkles,
       first: 'Say it in a sentence and it is online',
       open: () => go('/front')
+    },
+    {
+      id: 'levers',
+      label: 'Use what you control',
+      icon: Swords,
+      first: 'Who depends on you, and who could hurt you',
+      open: () => go('/levers')
     }
   ];
   return (

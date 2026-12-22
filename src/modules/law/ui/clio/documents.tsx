@@ -179,20 +179,19 @@ export function DocumentView({
   const file = law.use((s) => s.cases)[matter.caseId ?? ''];
   const layout = useMemo(
     () =>
-      // A draft looks the way it will be filed.
       file?.filedAt && doc.filing
-        ? paperOf(file, {
-            id: doc.id,
-            at: doc.at,
-            title: doc.name.replace(/\.pdf$/, ''),
-            text: doc.text,
-            by: file.playerIs,
-            kind: KIND[doc.filing.type],
-            // Papers between the parties stay off the docket.
-            ...(KIND[doc.filing.type] !== 'documents' && {
-              number: file.entries.reduce((most, { number = 0 }) => Math.max(most, number), 0) + 1
-            })
-          })
+        ? paperOf(
+            file,
+            {
+              id: doc.id,
+              at: doc.at,
+              title: doc.name.replace(/\.pdf$/, ''),
+              text: doc.text,
+              by: file.playerIs,
+              kind: KIND[doc.filing.type]
+            },
+            { signed: doc.status === 'filed' }
+          )
         : letterPaper({
             title: doc.name.replace(/\.pdf$/, ''),
             from: [firm?.name ?? '', firm?.address ?? '', firm?.city ?? ''].filter(Boolean),

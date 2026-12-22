@@ -14,6 +14,7 @@ import { useCompany } from '@/world/company';
 import { orgOf } from '@/world/orgs';
 import { playerName } from '@/world/player';
 import { isConnected, profilePath } from '../../engine/network';
+import { pages } from '../../engine/pages';
 import { linkedin, ME, PAGE, useMember } from '../../engine/state';
 import look from './look.module.css';
 import type { Id } from '@/contracts/common';
@@ -493,6 +494,7 @@ export function useWho(id: Id): Who {
   const member = useMember(id);
   const { me, page } = linkedin.use((s) => ({ me: s.me, page: s.page }));
   const company = useCompany();
+  const changed = pages.use((s) => s.byId[id]);
   if (id === ME)
     return {
       id,
@@ -521,10 +523,11 @@ export function useWho(id: Id): Who {
     id,
     name: actor?.name ?? 'LinkedIn Member',
     headline:
+      changed?.tagline ??
       member?.headline ??
       actor?.headline ??
       (actor?.kind === 'org' ? (actor.bio ?? '') : (actor?.occupation ?? '')),
-    picture: actor?.avatarUrl ?? (domain ? mirror.faviconUrl(domain, 128) : undefined),
+    picture: changed?.logoUrl ?? actor?.avatarUrl ?? (domain ? mirror.faviconUrl(domain, 128) : undefined),
     square: actor?.kind === 'org' || actor?.kind === 'service',
     path: actor ? profilePath(id) : '/feed',
     real: !!actor?.real

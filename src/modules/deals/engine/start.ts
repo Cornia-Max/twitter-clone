@@ -3,6 +3,7 @@ import { contributeBrief } from '@/world/brief';
 import { agreements } from '@/world/agreements';
 import { grantPowers } from '@/world/powers';
 import { contractAbility } from './ability';
+import { startAutopilotContracts } from './autopilot';
 import { startClaims } from './claims';
 import { redeemGrants } from './deliver';
 import { onDraft } from './draft';
@@ -34,6 +35,7 @@ export function startDeals(): Unsubscribe[] {
   return [
     grantPowers('deals', contractPowers),
     openNvidia(),
+    startAutopilotContracts(),
     onDraft(),
     ...startEnvelopes(),
     ...startPartners(),

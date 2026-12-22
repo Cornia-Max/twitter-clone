@@ -42,7 +42,8 @@ it('runs while the bid is the highest, stops when it is not, and comes back', as
   expect(cloud.setBid(id, minimum - 5).ok).toBe(false);
 
   expect(cloud.setBid(id, rival + 1).ok).toBe(true);
-  for (let i = 0; i < 40; i++) await wait(MINUTE);
+  // Until it is back: later on somebody else may well bid more again.
+  for (let i = 0; i < 40 && now().status !== 'running'; i++) await wait(MINUTE);
   expect(now()).toMatchObject({ status: 'running', hourlyCents: rival + 1 });
   expect(now().bid?.rivalCents).toBeUndefined();
 });

@@ -4,6 +4,7 @@ import { compact } from '../count';
 import { getApi } from '../../data/client';
 import { languageColor, languageShares, sharesOf } from '../../data/languages';
 import { withSizes } from '../../data/source';
+import { changeRepo } from '../../engine/real';
 import { fullNameOf, patchRepo } from '../../engine/state';
 import { SimMark } from '@/ui/sim-mark';
 import { A } from '../context';
@@ -15,14 +16,22 @@ import type { ApiRelease, ApiUser } from '../../data/api';
 import type { TreeFile } from '../../data/source';
 import type { IconName } from '../icon';
 
+interface Details {
+  description?: string;
+  homepage?: string;
+  topics?: string[];
+}
+
 function EditDetails({ onClose }: { onClose: () => void }): React.JSX.Element {
   const { repo, reload } = useRepo();
   const [description, setDescription] = useState(repo.description);
   const [homepage, setHomepage] = useState(repo.homepage);
   const [topics, setTopics] = useState(repo.topics.join(' '));
   const save = (): void => {
-    if (repo.own)
-      patchRepo(repo.own.key, (r) => {
+    const write = repo.own
+      ? (recipe: (r: Details) => void) => patchRepo(repo.own!.key, recipe)
+      : (recipe: (r: Details) => void) => void changeRepo(repo.fullName, recipe);
+    write((r) => {
         r.description = description.trim().slice(0, 350);
         r.homepage = homepage.trim();
         r.topics = [
@@ -34,7 +43,7 @@ function EditDetails({ onClose }: { onClose: () => void }): React.JSX.Element {
               .filter(Boolean)
           )
         ].slice(0, 20);
-      });
+    });
     reload();
     onClose();
   };

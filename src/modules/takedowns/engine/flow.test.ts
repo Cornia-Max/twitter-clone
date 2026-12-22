@@ -52,6 +52,28 @@ vi.mock('@/brain', () => {
     }
   };
 });
+/** The files behind an item, when a test gives it some. */
+const site = vi.hoisted(() => ({ files: '' }));
+vi.mock('./things', async (load) => {
+  const real = await load<typeof import('./things')>();
+  return {
+    ...real,
+    volumeOf: (item: Parameters<typeof real.volumeOf>[0]) => (site.files ? 'site' : real.volumeOf(item)),
+    versionOf: async (item: Parameters<typeof real.versionOf>[0]) => site.files || real.versionOf(item)
+  };
+});
+vi.mock('./evidence', async (load) => {
+  const real = await load<typeof import('./evidence')>();
+  return {
+    ...real,
+    examine: async (...given: Parameters<typeof real.examine>) =>
+      site.files
+        ? site.files.includes('forty boats')
+          ? { facts: site.files }
+          : null
+        : real.examine(...given)
+  };
+});
 
 let offset = 0;
 const START = Date.parse('2026-06-24T17:00:00Z');
@@ -138,6 +160,7 @@ beforeEach(() => {
     for (const task of pendingTasks(type)) cancelTask(task.id);
   for (const slice of [takedowns, mail, journal, accountsState, agreements, money, sites]) slice.reset();
   items.clear();
+  site.files = '';
   brain.key = true;
   brain.calls = [];
   brain.answers = {
@@ -515,6 +538,25 @@ describe('mail in own words', () => {
     );
     await pass(DAY);
     expect(now(id).stage).toBe('countered');
+  });
+
+  it('puts a site back when the copied part is really gone', async () => {
+    site.files = 'v1: forty boats';
+    put({ ref: '3002' });
+    const { id } = file('3002');
+    await pass(2 * DAY);
+    const { threadId } = now(id);
+    site.files = 'v2: forty boats and a border';
+    write('I have changed it, please put it back.', threadId);
+    await pass(DAY);
+    expect(online('3002')).toBe(false);
+    expect(mail.get().items[0].text).toContain('is still in it');
+    site.files = 'v3: my own words';
+    write('Now I have deleted the poem.', threadId);
+    await pass(DAY);
+    expect(online('3002')).toBe(true);
+    expect(now(id).stage).toBe('settled');
+    expect(mail.get().items[0].text).toContain('no longer disabled');
   });
 
   it('acts on the notice of the player, and forgets it when they take it back', async () => {

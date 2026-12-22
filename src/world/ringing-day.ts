@@ -19,8 +19,16 @@ import { localTime, orgActor, orgOf, orgsIn, zoneOf } from './orgs';
 import { persona } from './personas';
 import { cameByNumber, howTheyKnowPhone, inTheirBooks, publicNumber } from './phone-number';
 import { getPlayer, playerName } from './player';
-import { atHome, homeZone, inTheNews, planWith, ringPlayer, writtenBefore } from './ringing';
-import { activeSeat } from './seats';
+import {
+  atHome,
+  homeZone,
+  inTheNews,
+  leading,
+  newsAbout,
+  planWith,
+  ringPlayer,
+  writtenBefore
+} from './ringing';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 
@@ -139,7 +147,7 @@ function fromOutside(found: string): Candidate[] {
     ...orgsIn('investor', 'finance'),
     ...orgsIn('chips', 'cloud', 'software')
   ];
-  const own = activeSeat(currentCompany()?.id)?.domain;
+  const own = leading()?.domain;
   return chaos
     .sample(
       houses.filter(({ domain }) => domain !== own),
@@ -157,7 +165,7 @@ function describe({ actor, from }: Candidate, ref: string): string {
   const before = writtenBefore(actor, 520);
   return [
     `<${ref}>`,
-    `${actor.name}: ${[...new Set([actor.occupation, actor.headline, actor.location])].filter(Boolean).join(', ').slice(0, 220) || actor.kind}`,
+    `${actor.name}: ${[...new Set([actor.occupation, actor.headline, actor.location])].filter(Boolean).join(', ').slice(0, 220) || (org ? `${org.sector}, a real organisation` : actor.kind)}`,
     job && `Works for the player: ${job.title}${job.currentTask ? `, busy with ${job.currentTask}` : ''}`,
     isPerson(actor) &&
       `Feels about the player: ${relation.sentiment} (-100 to 100); ${relation.familiarity >= 25 ? 'knows them well' : relation.familiarity >= 12 ? 'knows them' : 'hardly knows them'}`,
@@ -196,7 +204,7 @@ function waysIn(known: Candidate[]): string[] {
 
 const SYSTEM = `It is a day in this world, and somewhere people have a reason to pick up the telephone and ring the player. Decide who of them does today, when, and why.
 A call is what somebody does when it is urgent, awkward, worth money, quicker said than written, or when they are simply somebody who rings: a landlord with a leak, a nephew who needs a favour, a clerk who has to clear a file before noon, a salesman with a number to reach, an employee who does not dare to write it. What is only information comes as a letter and is no call.
-- The reason comes out of the day of whoever rings, and rests on what stands in their block. What happens on their own side is yours to decide, as concrete as life: which pipe, which form, how much, until when. What was between them and the player is not: no debt, order, appointment or promise that does not stand there.
+- The reason comes out of the day of whoever rings, and rests on what stands in their block. What happens on their own side is yours to decide, as concrete as life: which pipe, which form, how much, until when. What was between them and the player is not: no debt, order, appointment or promise that does not stand there, and what stands there as paid or done is paid and done.
 - An office rings through one person with a job there. Utilities, landlords, clinics, couriers, suppliers, recruiters, newspapers and staff ring people; an online shop, a bank or a software house hardly ever does without a real case on file.
 - Take different kinds of people and matters, and nothing like what came lately. Not every call is a problem: some want to give something, buy something, tell something, or just talk.
 - Do not take the first in the list because they are first.
@@ -249,7 +257,7 @@ let inSkip = 0;
 export async function planDay(at: Ms, most: number, lane: 'react' | 'ambient' = 'ambient'): Promise<number> {
   const known = couldRing(at);
   const found = known[0] ? publicNumber(known[0].actor) : null;
-  const leads = activeSeat(currentCompany()?.id);
+  const leads = leading();
   const all = [
     // Who leads a known house is rung by the world outside more than by the neighbours.
     ...(leads || found ? fromOutside(found ?? `the switchboard of ${leads!.name} put them through`) : []),
@@ -258,6 +266,7 @@ export async function planDay(at: Ms, most: number, lane: 'react' | 'ambient' = 
   const ways = waysIn(known);
   const refs = all.map((_, i) => `c${i + 1}`);
   const { lately } = dayCalls.get();
+  const news = leads ? newsAbout().slice(0, 5) : [];
   const now = clock.now();
   const { calls } = await brain.json({
     task: 'phone.day',
@@ -266,12 +275,14 @@ export async function planDay(at: Ms, most: number, lane: 'react' | 'ambient' = 
     schema: Calls([...refs, 'new'], most),
     prompt: [
       worldBrief({ at }),
-      `The day: ${inHomeTime(at, { weekday: 'long', month: 'long', day: 'numeric' })}. ${playerName()} lives in ${getPlayer()?.home.city}.${today(now) === today(at) && localTime(homeZone(), now).hour > 7.9 ? ` It is ${inHomeTime(now, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })} now; whoever rings does it later than that.` : ''}`,
+      `The day: ${inHomeTime(at, { weekday: 'long', month: 'long', day: 'numeric' })}. ${playerName()} lives in ${getPlayer()?.home.city}${leads ? ` and leads ${leads.name} (${leads.title}): the press, partners, customers and people from the house ring them` : ''}.${today(now) === today(at) && localTime(homeZone(), now).hour > 7.9 ? ` It is ${inHomeTime(now, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })} now; whoever rings does it later than that.` : ''}`,
+      news.length > 0 &&
+        `<news>\nIn the papers about ${leads!.name} this week:\n${news.map((title) => `- ${oneLine(title)}`).join('\n')}\n</news>`,
       ...all.map((one, i) => describe(one, refs[i])),
       `<ways>\nHow somebody new can have the number:\n${ways.map((way, i) => `${i + 1}. ${way}`).join('\n')}\n</ways>`,
       lately.length > 0 &&
         `<lately>\nRang in the last days:\n${lately.map(({ who, about }) => `- ${who}: ${about}`).join('\n')}\n</lately>`,
-      `Today the phone rings ${most === 1 ? 'once' : `${most} times`}; less only when nobody has a reason for it.`
+      `Today the phone rings ${most === 1 ? 'once' : `${most} times`}; less only when nobody has a reason for it.${leads ? ` ${most === 1 ? 'It is' : `At least ${Math.ceil(most / 2)} of them ${most < 3 ? 'is' : 'are'}`} for the head of ${leads.name}, by somebody whom the switchboard put through and who wants something of ${leads.name}: a statement, a date, a deal, a favour, a supply. That is reason enough to ring, without a case on file.` : ''}`
     ]
       .filter(Boolean)
       .join('\n')
@@ -353,7 +364,7 @@ async function morning(): Promise<{ retryIn: Ms } | void> {
       news: inTheNews(),
       followers: tryService('social')?.me()?.followers ?? 0,
       staff: activeEmployees().length,
-      leads: !!activeSeat(currentCompany()?.id)
+      leads: !!leading()
     })
   );
   if (!most) return;

@@ -4,6 +4,7 @@ import { mirror } from '@/mirror';
 import { accountsOf, updateAccount } from '@/world/accounts';
 import { actors, getActor, rememberActor } from '@/world/actors';
 import { actorOfDomain, ownHost } from '@/world/desks';
+import { officialOf } from '@/world/governments';
 import { ORGS } from '@/world/orgs';
 import { getPlayer } from '@/world/player';
 import { listed } from './catalogue';
@@ -388,11 +389,13 @@ export function saveProfile(profile: MirrorXProfile): StoredAccount {
   const bannerUrl = profile.bannerUrl ?? previous?.bannerUrl;
   const known = findRealActor(profile.handle) ?? knownByWebsite(profile, read.kind);
   const company = inDirectory(profile.handle) || isOrganisation(known);
+  // The badge of a government is grey, and what has it is taken for an office. A president is a person.
+  const governs = officialOf(profile.handle);
   const kind = company ? 'org' : read.kind;
-  const simulatable = company || (read.simulatable && known?.simulatable !== false);
+  const simulatable = company || !!governs || (read.simulatable && known?.simulatable !== false);
   const actor = rememberActor({
     id: known?.id ?? id,
-    kind: known?.kind ?? kind,
+    kind: governs && !company ? read.kind : (known?.kind ?? kind),
     name: known && !known.handles.x ? known.name : profile.name,
     real: true,
     simulatable,
@@ -446,11 +449,13 @@ export function saveProfile(profile: MirrorXProfile): StoredAccount {
     // Nobody can write to a real private person here, so their inbox is shown as closed.
     dms: !simulatable
       ? 'closed'
-      : rng(`dms:${id}`).weighted([
-          { item: 'open' as const, weight: kind === 'org' ? 5 : 2 },
-          { item: 'verified' as const, weight: 3 },
-          { item: 'closed' as const, weight: kind === 'org' ? 2 : 5 }
-        ]),
+      : governs
+        ? 'open'
+        : rng(`dms:${id}`).weighted([
+            { item: 'open' as const, weight: kind === 'org' ? 5 : 2 },
+            { item: 'verified' as const, weight: 3 },
+            { item: 'closed' as const, weight: kind === 'org' ? 2 : 5 }
+          ]),
     topic,
     ...kept,
     changed: previous?.changed,

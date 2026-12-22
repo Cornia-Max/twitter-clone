@@ -8,12 +8,14 @@ import { BrandLogo } from '@/ui/brand-logo';
 import { getBrand } from '@/ui/brands';
 import { switchAccount } from '@/world/accounts';
 import { google, useGoogleAccounts } from '../engine/state';
+import { Blocked, blockedAt } from './blocked';
 import { grantAccess, isSignedIn, removeFromPhone } from './engine';
 import { AccountChip, Card, InlineLink, InSheet, QUIET } from './parts';
 import { SignIn } from './sign-in';
 import { SignUp } from './sign-up';
 import type { ReactNode } from 'react';
 import type { SimAccount } from '@/contracts/identity';
+import type { Hold } from '@/world/levers';
 import type { SignInStep } from './sign-in';
 import type { SignUpStep } from './sign-up';
 
@@ -83,7 +85,8 @@ type Screen =
   | { at: 'choose' }
   | { at: 'signup'; step: SignUpStep }
   | { at: 'signin'; step: SignInStep; account?: SimAccount }
-  | { at: 'consent'; account: SimAccount };
+  | { at: 'consent'; account: SimAccount }
+  | { at: 'blocked'; account: SimAccount; hold: Hold };
 
 /** The "Sign in with Google" sheet other apps open. */
 export default function Chooser({
@@ -107,6 +110,8 @@ export default function Chooser({
   const chosen = (account: SimAccount): void => {
     if (account.restriction && account.restriction.kind !== 'limited')
       return go({ at: 'signin', step: 'identifier' });
+    const hold = blockedAt(service, account);
+    if (hold) return go({ at: 'blocked', account, hold });
     // The phone itself is no app that has to be allowed to see the account.
     const known =
       service === 'android' || google.get().grants[account.id]?.some((g) => g.service === service);
@@ -164,6 +169,17 @@ export default function Chooser({
         onDone={chosen}
         onCreate={() => go({ at: 'signup', step: 'name' })}
         onChoose={accounts.length ? () => go({ at: 'choose' }) : undefined}
+      />
+    );
+  else if (screen.at === 'blocked')
+    content = (
+      <Blocked
+        hold={screen.hold}
+        appName={appName}
+        account={screen.account}
+        logo={logo}
+        onOther={() => go({ at: 'choose' })}
+        onClose={() => close()}
       />
     );
   else {

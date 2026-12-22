@@ -1,20 +1,9 @@
 import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { Check, ShieldAlert } from 'lucide-react';
-import { openApp, openSheet, toast } from '@/os/api';
+import { openSheet, toast } from '@/os/api';
 import { Spinner } from '@/ui/spinner';
-import {
-  advise,
-  APP_ID,
-  atWork,
-  bracketsIn,
-  helper,
-  keyOf,
-  placeOf,
-  readTalk,
-  stepsOf,
-  take
-} from '@/world/helper';
+import { advise, atWork, bracketsIn, helper, keyOf, readTalk, stepsOf, take } from '@/world/helper';
 import { Chip, FADED, GapFields, Mark, paperNames, PHONE, SOFT, Thinking } from './kit';
 import type { Course, HelperApp, Talk } from '@/world/helper';
 
@@ -68,17 +57,28 @@ function Option({
       setBusy(false);
     }
   };
+  const [editing, setEditing] = useState(false);
+  // Where the sheet stands over a field, the words go there; elsewhere they are changed right here.
   const edit = (): void => {
+    if (!input.write) return setEditing(true);
     close();
-    if (input.write) input.write(text, papers);
-    else openApp(APP_ID[input.app], placeOf(input.app)?.path(input.talk));
+    input.write(text, papers);
   };
   return (
     <li className={cn('rounded-2xl p-4', SOFT, best && 'ring-2 ring-(--ai)')}>
       {best && <p className='pb-1 text-[13px] font-medium text-(--ai)'>I would do this</p>}
       <h3 className='text-[16px] leading-[22px] font-medium'>{course.title}</h3>
       <p className={cn('pt-1 text-[14px] leading-5', FADED)}>{course.follows}</p>
-      {text && (
+      {editing && (
+        <textarea
+          autoFocus
+          aria-label='Your answer'
+          value={text}
+          onChange={({ target }) => setText(target.value)}
+          className='mt-3 field-sizing-content min-h-24 w-full resize-none rounded-2xl border border-(--ai) bg-transparent px-4 py-3 text-[16px] leading-6 outline-none'
+        />
+      )}
+      {text && !editing && (
         <blockquote className='mt-3 border-l-2 border-(--ai) pl-3 text-[14px] leading-5 whitespace-pre-wrap'>
           {text}
         </blockquote>
@@ -105,7 +105,9 @@ function Option({
         <div className='flex flex-wrap items-center gap-2 pt-3'>
           <button
             type='button'
-            disabled={busy || gap || (course.step !== 'answer' && !step)}
+            disabled={
+              busy || gap || (course.step === 'answer' && !text.trim()) || (course.step !== 'answer' && !step)
+            }
             onClick={() => void run()}
             className={cn(
               'inline-flex min-h-10 items-center gap-2 rounded-full px-4 py-2 text-left text-[14px] leading-tight font-medium disabled:opacity-40',
@@ -115,7 +117,7 @@ function Option({
             {busy && <Spinner size={15} />}
             {course.step === 'answer' ? 'Send this answer' : (step?.label ?? 'Not possible any more')}
           </button>
-          {text && (
+          {text && !editing && (input.write || course.step === 'answer') && (
             <Chip onClick={edit}>{course.step === 'answer' ? 'Change it first' : 'Write this too'}</Chip>
           )}
         </div>

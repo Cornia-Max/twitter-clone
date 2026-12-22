@@ -17,6 +17,7 @@ import { NotFound } from '../not-found';
 import { Collaborators } from './collaborators';
 import { useRepo } from './context';
 import { useRefs } from './ref';
+import { RealSettings } from './real-settings';
 import type { RepoRecord } from '../../engine/types';
 import type { IconName } from '../icon';
 
@@ -28,7 +29,8 @@ const SECTIONS: { id: string; icon: IconName; label: string }[] = [
 
 export function SettingsPage({ section }: { section: string }): React.JSX.Element {
   const { repo, mine, base } = useRepo();
-  if (!repo.own || !mine) return <NotFound />;
+  if (!mine) return <NotFound />;
+  if (!repo.own) return <RealSettings key={repo.fullName} />;
   return (
     <div className='mx-auto flex w-full max-w-[1280px] flex-col gap-6 px-4 py-6 @3xl:flex-row @3xl:px-8'>
       <nav aria-label='Settings' className='flex shrink-0 gap-1 overflow-x-auto @3xl:w-64 @3xl:flex-col'>

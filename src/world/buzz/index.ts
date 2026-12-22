@@ -3,6 +3,7 @@ import { startRounds } from './round';
 import type { Unsubscribe } from '@/contracts/common';
 
 export { led, whatFollowed } from './chain';
+export { catches, isTech } from './knows';
 export { openPlace } from './places';
 export { answeredAt, cameOut, hush, isAlive } from './round';
 export { heardBy, paced, travels, usually } from './speed';

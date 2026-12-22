@@ -11,6 +11,7 @@ import {
   MessageCircleReply,
   PhoneCall,
   RefreshCw,
+  ShipWheel,
   Siren,
   Sparkles,
   UserPlus,
@@ -40,6 +41,38 @@ export interface WhatsNew {
 }
 
 export const WHATS_NEW: WhatsNew[] = [
+  {
+    id: 'governments-on-x',
+    at: '2026-12-22T23:40Z',
+    title: 'Trump and the others answer you on X',
+    text: 'Presidents, prime ministers and ministers of the whole world are on X. Write to them, they answer in their own manner, played by AI. They remember you, and now and then their government decides something.',
+    app: 'x',
+    open: { label: 'Find Trump', app: 'x', path: '/search?q=Trump' }
+  },
+  {
+    id: 'autopilot-runs-your-company',
+    at: '2026-12-22T23:40Z',
+    title: 'Autopilot runs your company',
+    text: 'Turn it on and lean back. It answers the mail, haggles, signs, pays, hires and posts within your limits, asks you about the big things and writes down everything it did. One tap stops it.',
+    icon: ShipWheel,
+    open: { label: 'Turn it on', app: 'company' }
+  },
+  {
+    id: 'use-what-you-control',
+    at: '2026-12-22T23:40Z',
+    title: 'Companies use what they control',
+    text: 'Run Google and pause sign-ups for Claude, or run Anthropic and cut a rival off. Your people tell you what it costs first, the other side hits back, and users are in the middle. In the Company app it is called Leverage.',
+    app: 'admin',
+    open: { label: 'Open Company', app: 'company' }
+  },
+  {
+    id: 'people-talk-back-on-your-site',
+    at: '2026-12-22T23:40Z',
+    title: 'People comment right on your site',
+    text: 'Ask v0: "let people comment on my updates". Visitors read what you publish and answer it, and you answer, pin, hide or ban. On any page, the menu in Chrome shows what people say about it and what it set off.',
+    app: 'v0',
+    open: { label: 'Open v0', app: 'v0' }
+  },
   {
     id: 'help-me-answer',
     at: '2026-12-22T22:40Z',

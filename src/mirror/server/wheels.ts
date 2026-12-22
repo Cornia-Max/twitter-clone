@@ -48,6 +48,7 @@ export async function olderVersions(name: string): Promise<string[]> {
 }
 
 const MANY = [
+  'manylinux_2_24_x86_64.manylinux_2_28_x86_64',
   'manylinux_2_27_x86_64.manylinux_2_28_x86_64',
   'manylinux_2_28_x86_64',
   'manylinux2014_x86_64.manylinux_2_17_x86_64',
@@ -152,22 +153,58 @@ export function parseMetadata(
   };
 }
 
+/** As the project writes it: PyYAML. */
+async function properName(name: string): Promise<string> {
+  const feed = await request(`https://pypi.org/rss/project/${name}/releases.xml`, { permit });
+  return /<title>PyPI recent updates for ([\w.-]+)</.exec(feed.text())?.[1] ?? name;
+}
+
+/** What a source archive says about itself. Its PKG-INFO stands near the beginning. */
+async function about(url: string): Promise<Partial<PypiRelease>> {
+  const start = await request(url, {
+    permit,
+    headers: { range: 'bytes=0-262143', 'accept-encoding': 'identity' },
+    maxBytes: 262_144
+  });
+  const unpacked = zlib.gunzipSync(start.body, {
+    finishFlush: zlib.constants.Z_SYNC_FLUSH,
+    maxOutputLength: 8_000_000
+  });
+  for (let at = 0; at + 512 <= unpacked.length && unpacked[at];) {
+    const name = unpacked.toString('utf8', at, at + 100).replace(/\0[\s\S]*$/, '');
+    const size = parseInt(unpacked.toString('latin1', at + 124, at + 136), 8) || 0;
+    if (/^[^/]+\/PKG-INFO$/.test(name)) {
+      const text = unpacked.toString('utf8', at + 512, at + 512 + size);
+      const { requires, ...rest } = parseMetadata(text);
+      // Only those made by newer tools say what they need, and some leave it to the build.
+      const complete =
+        requires?.length ||
+        (/^Metadata-Version: 2\.[2-9]/m.test(text) && !/^Dynamic: requires-dist/im.test(text));
+      return { ...rest, ...(complete && { requires }) };
+    }
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  return {};
+}
+
 /** One release: the file pip takes on Linux, what it requires and which commands it brings. Null when it is not there. */
-export async function pypiRelease(name: string, version: string): Promise<PypiRelease | null> {
+export async function pypiRelease(
+  name: string,
+  version: string,
+  /** Also one built for an older Python: of use to whoever only wants its Python files. */
+  anyPython = false
+): Promise<PypiRelease | null> {
   const file = name.replace(/-/g, '_');
   const at = (folder: string, project = name): string => `${FILES}/${folder}/${name[0]}/${project}`;
   const usual = `${at('py3')}/${file}-${version}-py3-none-any.whl`;
   const pure = [
     `${at('py2.py3')}/${file}-${version}-py2.py3-none-any.whl`,
+    `${at('py314')}/${file}-${version}-py314-none-any.whl`,
     // Before the names of files were agreed on, some kept their dashes and dots.
     ...(file === name ? [] : [`${at('py3')}/${name.replace(/-/g, '.')}-${version}-py3-none-any.whl`])
   ];
   const built = (python: string, abi: string, tags = MANY): string[] =>
     tags.map((tag) => `${at(python)}/${file}-${version}-${python}-${abi}-${tag}.whl`);
-  const sources = [
-    `${at('source')}/${file}-${version}.tar.gz`,
-    ...(file === name ? [] : [`${at('source')}/${name}-${version}.tar.gz`])
-  ];
   const first = async (urls: string[]): Promise<Awaited<ReturnType<typeof tail>>> => {
     const found = await Promise.all(urls.map((url) => tail(url)));
     return found.find(Boolean) ?? null;
@@ -177,11 +214,24 @@ export async function pypiRelease(name: string, version: string): Promise<PypiRe
     (await first(pure)) ??
     (await first(built('cp314', 'cp314'))) ??
     (await first(built('py3', 'none', [...MANY, 'manylinux_2_24_x86_64']))) ??
-    (await first(['cp38', 'cp39', 'cp310'].flatMap((python) => built(python, 'abi3', MANY.slice(0, 4)))));
+    (await first(['cp38', 'cp39', 'cp310'].flatMap((python) => built(python, 'abi3', MANY.slice(0, 4))))) ??
+    (anyPython ? await first(['cp313', 'cp312'].flatMap((python) => built(python, python))) : null);
   if (!wheel) {
-    const source = await first(sources);
+    const own = await properName(name).catch(() => name);
+    const source = await first(
+      [...new Set([file, name, own, own.replace(/-/g, '_')])].map(
+        (as) => `${at('source', as)}/${as}-${version}.tar.gz`
+      )
+    );
     return (
-      source && { name, version, filename: source.url.split('/').pop()!, url: source.url, size: source.size }
+      source && {
+        name: own,
+        version,
+        filename: decodeURIComponent(source.url.split('/').pop()!),
+        url: source.url,
+        size: source.size,
+        ...(await about(source.url).catch(() => ({})))
+      }
     );
   }
   const [metadata, inside] = await Promise.all([

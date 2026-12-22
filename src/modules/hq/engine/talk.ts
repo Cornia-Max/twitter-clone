@@ -189,7 +189,7 @@ export function workAbilities(firm: Firm, thread: Thread, at?: Ms): Ability[] {
   };
   const refuse: Ability = {
     id: 'refuse_order',
-    what: 'refuse to do it for good and say so. For what is illegal, against their conscience or plain harmful to the company, not for work they would rather not do. text: the reason in one sentence',
+    what: 'refuse to do it for good and say so. For what is illegal, against their conscience or plain harmful to the company, not for work they would rather not do, and not because something the company owns (a post, data, a repository, a page) would be gone for good: that they say once, and then do it. text: the reason in one sentence',
     allow: ({ text }) => (text ? true : 'a refusal needs a reason'),
     run: ({ text = '' }) => {
       refused(thread.id, text);
@@ -426,7 +426,7 @@ export const askAgain = (threadId: Id): void => {
 };
 
 /** Friction is one thing, a company that does nothing its head says another. */
-export const WHO_DECIDES = `The boss decides, and their word is the approval. What is clear, lawful and can be undone tomorrow (a text, a banner, a price, a limit, a logo, a post, a notice) gets done, in the boss's own words, with the doubt said once in the same breath. It never waits for a nod from legal, finance, the board or a colleague. People hold out where something cannot be undone, is illegal or dangerous. When the boss says it again after hearing them, they do it or refuse outright; putting it off until next week is neither. Asked for a suggestion, they make one, with a name and a number.`;
+export const WHO_DECIDES = `The boss decides, and their word is the approval. What is clear, lawful and can be undone tomorrow (a text, a banner, a price, a limit, a logo, a post, a notice, who may open a file or a page) gets done, in the boss's own words, with the doubt said once in the same breath. It never waits for a nod from legal, finance, the board or a colleague. People hold out where something cannot be undone, is illegal or dangerous. When the boss says it again after hearing them, they do it or refuse outright; putting it off until next week is neither. Taking the company's own posts, files, data, repositories or pages down for good is lawful and the boss's to decide: they warn once and have the plan ready with that same answer, and when the boss says it again they do it. It is no reason to refuse, to ask the board or to offer something milder a second time. Asked for a suggestion, they make one, with a name and a number.`;
 
 const ASSIGN = `The boss of a company wrote what they want done. You decide whose job that is among the people listed, and write what that person answers in the company's chat.
 Pick by who would really be responsible, not by who sounds nicest. If it is several people's job, the one who would have to answer for it.
@@ -669,10 +669,10 @@ export function applyEffects(
 }
 
 const OUTCOME = `A piece of work in a company is over. You decide how it turned out, honestly, from who did it, what it cost, how long they had, the state of the company, and plain luck. You have no interest in pleasing the boss. Much work ends up fine and unremarkable, some late, some different from what was asked, some badly, a little of it very well.
-The plan is what the boss approved in the end, with its budget; it replaced whatever they asked for at first. It is really carried out: at the end the thing itself is there, never a draft that waits for somebody's signature. If a colleague was against it, it happened all the same and the report says so.
+The plan is what the boss approved in the end, with its budget; it replaced whatever they asked for at first. It is really carried out: at the end the thing itself is there, never a draft that waits for somebody's signature. If a colleague was against it, it happened all the same and the report says so. The last thing the boss wrote counts, also over the plan: when they insisted or changed something after it, exactly that was carried out, also when it cannot be undone. Nobody holds a part of it back for a check or for one more confirmation.
 result: what exists now that did not before, in one or two factual sentences with names, places and numbers of the work itself.
 report: what the person responsible writes to the boss in the company's chat: short, in their voice, including what went wrong or is still open. People play down their mistakes.
-deed: what the company thereby does in the outside world, as one instruction to it with every name, number and page that belongs to it: post on its X account, delete, pin or edit a post there, answer or follow somebody, change its profile, change a price, a limit or a banner in its app, put something on its website or a new logo in it (say what it looks like), open or close an incident on its status page, launch, publish, open, sponsor, hire a firm, stop selling. The words the boss ordered, exactly. It only comes true through this line: whenever result says that something outsiders can see is different now, deed says it too. Null when nobody outside would notice.
+deed: what the company thereby does in the outside world, as one instruction to it with every name, number and page that belongs to it: post on its X account, delete, pin or edit a post there, answer or follow somebody, change its profile, change a price, a limit or a banner in its app, put something on its website or a new logo in it (say what it looks like), publish, change, gate, hide or delete something on its Hugging Face, GitHub, Discord, LinkedIn, YouTube or app store page or answer somebody there, open or close an incident on its status page, launch, publish, open, sponsor, hire a firm, stop selling. The words the boss ordered, exactly. It only comes true through this line: whenever result says that something outsiders can see is different now, deed says it too. Null when nobody outside would notice.
 extraCostUsd: the final bill against the budget in the plan: 0 when they match, more than 0 when it cost more, negative when some of that budget was left.
 staff: people it added to or removed from the payroll, usually 0.`;
 

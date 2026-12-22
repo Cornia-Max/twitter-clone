@@ -4,7 +4,8 @@ import type { RawResponse } from '@/contracts/mirror';
 import type { SimResponse } from '@/contracts/web';
 
 const raw = vi.hoisted(() => vi.fn<() => Promise<RawResponse>>());
-vi.mock('@/mirror', () => ({ mirror: { raw, domain: async () => ({ registered: true }) } }));
+const whole = vi.hoisted(() => vi.fn<() => Promise<unknown>>());
+vi.mock('@/mirror', () => ({ mirror: { raw, file: whole, domain: async () => ({ registered: true }) } }));
 
 describe('the real web', () => {
   const ask = (real: Partial<RawResponse>, method = 'GET'): Promise<SimResponse> => {
@@ -31,7 +32,7 @@ describe('the real web', () => {
     expect(await lengthOf('hello, hello, hello', '9')).toBeUndefined();
   });
 
-  it('fails when a file is too large to come through, instead of handing over a part of it', async () => {
+  it('fetches the whole of a large file, or fails instead of handing over a part of it', async () => {
     const cut: Partial<RawResponse> = {
       contentType: 'application/zip',
       body: btoa('PK'),
@@ -39,6 +40,11 @@ describe('the real web', () => {
       headers: { 'content-length': '2' },
       truncated: true
     };
+    whole.mockResolvedValueOnce({ status: 200, headers: {}, body: new TextEncoder().encode('PK and all') });
+    expect(await ask(cut)).toMatchObject({ body: btoa('PK and all'), headers: { 'content-length': '10' } });
+    whole.mockResolvedValueOnce({ refused: 'too-large' });
+    await expect(ask(cut)).rejects.toMatchObject({ code: 'EFBIG', host: 'example.com' });
+    whole.mockResolvedValueOnce(null);
     await expect(ask(cut)).rejects.toMatchObject({ code: 'ETIMEDOUT', host: 'example.com' });
     expect(await ask(cut, 'HEAD')).toEqual({
       status: 200,

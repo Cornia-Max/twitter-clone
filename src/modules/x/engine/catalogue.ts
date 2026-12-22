@@ -1,4 +1,7 @@
+import { findOfficials, FRONT_ROW, officialOf } from '@/world/governments';
+import { getPlayer } from '@/world/player';
 import type { Actor } from '@/contracts/actors';
+import type { Official } from '@/world/governments';
 import type { Topic } from './types';
 
 /**
@@ -20,6 +23,14 @@ const list = (topic: Topic, kind: Listed['kind'], entries: string): Listed[] =>
       const [handle, ...name] = entry.split('=');
       return { handle, name: name.join('=') || handle, topic, kind };
     });
+
+/** Those who govern are in a directory of their own, which follows who holds the office. */
+const inOffice = ({ handle, name, kind }: Official): Listed => ({
+  handle,
+  name,
+  topic: 'politics',
+  kind: kind === 'office' ? 'org' : 'public_figure'
+});
 
 export const CATALOGUE: Listed[] = [
   ...list(
@@ -64,7 +75,11 @@ export const CATALOGUE: Listed[] = [
     'org',
     'WhiteHouse=The White House, StateDept=Department of State, EU_Commission=European Commission, UN=United Nations, politico=POLITICO, 10DowningStreet=UK Prime Minister'
   ),
-  ...list('politics', 'public_figure', 'BarackObama=Barack Obama, POTUS=President of the United States'),
+  ...list('politics', 'public_figure', 'BarackObama=Barack Obama'),
+  ...FRONT_ROW.flatMap((handle) => {
+    const official = officialOf(handle);
+    return official ? [inOffice(official)] : [];
+  }),
   ...list(
     'finance',
     'org',
@@ -129,15 +144,24 @@ export const CATALOGUE: Listed[] = [
 ];
 
 const byHandle = new Map(CATALOGUE.map((entry) => [entry.handle.toLowerCase(), entry]));
-export const listed = (handle: string): Listed | undefined => byHandle.get(handle.toLowerCase());
+export function listed(handle: string): Listed | undefined {
+  const official = officialOf(handle);
+  return byHandle.get(handle.toLowerCase()) ?? (official && inOffice(official));
+}
 
 const plain = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** Presidents, ministers and offices a search means, those of the player's own country first. */
+export const officialsMeant = (query: string): Official[] =>
+  findOfficials(query, getPlayer()?.home.countryCode);
 
 /** "Sam Altman", "anthropic", "hugging face" → handles worth mirroring, best match first. */
 export function searchCatalogue(query: string, limit = 6): Listed[] {
   const wanted = plain(query);
   if (wanted.length < 2) return [];
-  return CATALOGUE.map((entry) => {
+  const governing = officialsMeant(query).map(inOffice);
+  const have = new Set(governing.map(({ handle }) => handle));
+  const others = CATALOGUE.map((entry) => {
     const [name, handle] = [plain(entry.name), plain(entry.handle)];
     const score =
       name === wanted || handle === wanted
@@ -149,8 +173,8 @@ export function searchCatalogue(query: string, limit = 6): Listed[] {
             : 0;
     return { entry, score };
   })
-    .filter(({ score }) => score)
+    .filter(({ entry, score }) => score && !have.has(entry.handle))
     .sort((a, b) => b.score - a.score)
-    .slice(0, limit)
     .map(({ entry }) => entry);
+  return [...governing, ...others].slice(0, limit);
 }

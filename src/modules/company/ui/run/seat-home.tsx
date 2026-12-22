@@ -17,6 +17,7 @@ import { agreements } from '@/world/agreements';
 import { usd } from '@/world/money';
 import { FOCUS, LookContext, QUIET, SURFACE, useLook } from '../look';
 import { Primary, Quiet, Row, Sheet } from '../parts';
+import { AutopilotPart } from '../autopilot';
 import { Badge } from './badge';
 import { useCompanyColour } from './colour';
 import { Switcher } from './switcher';
@@ -165,6 +166,7 @@ export function SeatHome({ seat, go }: { seat: Seat; go: Go }): React.JSX.Elemen
               </div>
             )}
             {active && <MoveCard companyId={seat.companyId} className='mx-3 rounded-[28px]! border-0!' />}
+            {active && !settling && <AutopilotPart companyId={seat.companyId} open={go} />}
             {active && (
               <Part title='Your day'>
                 <Row

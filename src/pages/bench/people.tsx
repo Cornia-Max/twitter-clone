@@ -8,6 +8,7 @@ import discord from '@/modules/discord/module';
 import google from '@/modules/google/module';
 import outside from '@/modules/outside/module';
 import people from '@/modules/people/module';
+import runtime from '@/modules/runtime/module';
 import { introduce } from '@/modules/people/engine/folk';
 import { postJob } from '@/modules/people/engine/jobs';
 import { completeProfile, connect, receiveInvite, savePage } from '@/modules/people/engine/network';
@@ -34,7 +35,7 @@ import { secrets } from '@/world/settings';
 import type { Id } from '@/contracts/common';
 import type { Candidate, Post, Resume, Stage } from '@/modules/people/engine/types';
 
-const modules = [google, discord, code, people, deals, outside, agency];
+const modules = [google, discord, code, people, deals, outside, agency, runtime];
 
 /** The cast of this bench, written by hand: the mock of Claude has no imagination. */
 const CAST: [name: string, picture: 'man' | 'woman', age: number, place: string, headline: string][] = [

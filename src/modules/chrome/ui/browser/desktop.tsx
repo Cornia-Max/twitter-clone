@@ -3,6 +3,7 @@ import cn from 'clsx';
 import { onBack, os } from '@/os/api';
 import { useAccount } from '@/world/accounts';
 import { Avatar } from '@/ui/avatar';
+import { Dialog } from '@/ui/dialog';
 import { Popover } from '@/ui/popover';
 import { hostOf, internalPage, NEW_TAB, queryOf, shownAddress } from '../../engine/address';
 import {
@@ -43,6 +44,7 @@ import { LoadingBar } from './loading-bar';
 import { MainMenu } from './main-menu';
 import { OmniboxField } from './omnibox';
 import { connectionOf, PageInfo } from './page-info';
+import { PageTalk } from './page-talk';
 import { offerAddressBar, reload, usePage } from './page-state';
 import { GroupDialog } from './tab-grid';
 import { TranslateBar } from './translate-bar';
@@ -322,6 +324,7 @@ export function DesktopChrome({ tab, children }: { tab: Tab; children: ReactNode
   const { mark, home } = library.use((s) => ({ mark: isBookmarked(url, s.bookmarks), home: s.homeButton }));
   const [finding, setFinding] = useState<string | null>(null);
   const [info, setInfo] = useState<Element | null>(null);
+  const [talk, setTalk] = useState(false);
   const [asked, setAsked] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const field = useRef<{ focus: () => void; blur: () => void }>(null);
@@ -511,6 +514,7 @@ export function DesktopChrome({ tab, children }: { tab: Tab; children: ReactNode
           onFind={() => setFinding(tab.id)}
           onInfo={() => undefined}
           onTranslate={() => setAsked(url)}
+          onTalk={() => setTalk(true)}
           trigger={
             <button aria-label='Customize and control Chrome' className={TOOL}>
               <Icon name='more_vert' size={20} />
@@ -534,6 +538,14 @@ export function DesktopChrome({ tab, children }: { tab: Tab; children: ReactNode
           }}
         />
       )}
+      <Dialog
+        open={talk}
+        onClose={() => setTalk(false)}
+        label='What people say about this page'
+        className='w-[440px] rounded-2xl bg-white pt-4 pb-4 dark:bg-[#282a2d]'
+      >
+        <PageTalk tab={tab} onClose={() => setTalk(false)} />
+      </Dialog>
       <Popover
         open={!!info}
         anchor={info}

@@ -111,6 +111,8 @@ export interface Burst {
   why?: string;
   /** Not people: that many requests. */
   bots?: true;
+  /** Paying customers who use what they bought: they are counted, and they do not buy it again. */
+  customers?: true;
 }
 
 /** What a machine can tell about a deployment by opening it. */

@@ -29,7 +29,7 @@ declare module '@/kernel/scheduler' {
 }
 
 const SUPPORT = `Somebody on a small team looks after what people write to the company. They go through the mail that waits and deal with each one the way this person would on this day, with their knowledge, their patience and their mood.
-answer: the whole mail as it is sent, in their own words, without a signature. It deals with what was really asked. What they do not know about the product they do not know: they ask back, or say that they will find out.
+answer: the whole mail as it is sent, in their own words, without a signature. It deals with what was really asked. They know the company's own website by heart and answer from it. What neither it nor the company's data says they do not know: they ask back, or say that they will find out.
 They can decide the small things of their job alone. What costs real money, binds the company, or is meant for the boss in person (investors, press, lawyers, authorities, job offers) is not theirs: those get no answer from them, or only that it has been passed on.
 Junk and mail that wants nothing gets no answer.
 to_boss: what they tell the boss in the chat of the team, in one to four sentences, because he has to decide something, because it keeps coming up, or because it is serious. Usually empty: nobody reports a mail they have dealt with.`;
@@ -65,6 +65,17 @@ function waitingMail(shared: boolean): Email[] {
     .slice(0, 8);
 }
 
+/** The company's own site as a visitor finds it now. */
+async function ownSite(): Promise<string> {
+  const domain = currentCompany()?.domain;
+  const shows =
+    domain &&
+    (await tryService('web')
+      ?.read(`https://${domain}/`)
+      .catch(() => null));
+  return shows ? `<our_website address="https://${domain}">\n${shows.slice(0, 5000)}\n</our_website>` : '';
+}
+
 /** How much mail from outside nobody has answered. */
 export const unanswered = (): number => waitingMail(false).length;
 
@@ -85,6 +96,7 @@ async function goThrough(input: {
       worldBrief({ insider: true, news: 0 }),
       input.who,
       `<company>\n${trueNumbers()}\n</company>`,
+      await ownSite(),
       ...waiting.map((m, i) => {
         const before = all
           .filter((o) => o.threadId === m.threadId && o.id !== m.id)

@@ -1,3 +1,4 @@
+import { startPageTalk } from './about-pages';
 import { bus } from '@/kernel/bus';
 import { MINUTE, SECOND } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
@@ -43,6 +44,7 @@ export function startX(): Unsubscribe[] {
       if (login.service === 'x') openPlayerAccount(login);
     }),
     keepPace(hastenReactions),
+    startPageTalk(),
     ...startConsequences(),
     ...startReactions(),
     ...startWaves(),

@@ -1,6 +1,8 @@
 import { bus } from '@/kernel/bus';
 import { getActor } from '@/world/actors';
 import { helpIn } from '@/world/helper';
+import { standing } from '@/world/holdings';
+import { playerName } from '@/world/player';
 import { plain } from './markup';
 import { nameOf } from './notify';
 import { userOf } from './people';
@@ -42,7 +44,7 @@ export const startHelping = (): Unsubscribe =>
         place:
           'A Slack message to colleagues: one to four short sentences, no greeting, no name at the end. The person in <me> is the boss here, so a question for a decision gets a decision and who does what.',
         facts: [
-          `Slack of ${ws.name}.`,
+          `Slack of ${ws.name}. ${standing(ws.id)} ${playerName()} leads ${ws.name} and is in this Slack by right: what they decide here is done.`,
           !direct &&
             `Read by everybody in the channel: ${people.map((id) => `${userOf(ws, id).name}${userOf(ws, id).title ? ` (${userOf(ws, id).title})` : ''}`).join(', ')}.`
         ]

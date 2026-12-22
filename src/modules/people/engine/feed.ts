@@ -77,8 +77,10 @@ export const editPost = (id: Id, text: string): void => edit(id, (p) => void (p.
 
 /* ----------------------------------------------------- the player posts ------------------------------------------- */
 
-const audience = (as: typeof ME | typeof PAGE): number => {
+const audience = (as: Id): number => {
   const { connections, page } = linkedin.get();
+  // A big page reaches a small part of those who follow it.
+  if (as !== ME && as !== PAGE) return Math.min(400_000, getActor(as)?.reach ?? 0) * 0.1;
   return as === PAGE
     ? (page?.followers ?? 0) + activeEmployees().length * 40
     : 12 + Object.keys(connections).length * 28;
@@ -86,7 +88,8 @@ const audience = (as: typeof ME | typeof PAGE): number => {
 
 export function publish(input: {
   text: string;
-  as?: typeof ME | typeof PAGE;
+  /** The player, the page of their company, or a company they run. */
+  as?: Id;
   media?: MediaItem[];
   article?: Post['article'];
   repostOfId?: Id;
@@ -115,12 +118,12 @@ export function publish(input: {
   };
   posts.set((s) => void s.items.unshift(post));
   record({
-    text: `${playerName()} posted on LinkedIn${as === PAGE ? ` for ${currentCompany()?.name}` : ''}: "${oneLine(post.text).slice(0, 220)}"`,
+    text: `${playerName()} posted on LinkedIn${as === ME ? '' : ` for ${authorName(as)}`}: "${oneLine(post.text).slice(0, 220)}"`,
     public: true,
     weight: 0.1,
     mine: true
   });
-  if (readers().length)
+  if (readers(as).length)
     schedule(
       'people.comments',
       { postId: id, wave: 0 },
@@ -129,9 +132,13 @@ export function publish(input: {
   return post;
 }
 
-const readers = (): Actor[] => {
+const teamOf = (author: Id): Id[] =>
+  author === ME || author === PAGE
+    ? activeEmployees().map(({ actorId }) => actorId)
+    : (tryService('hq')?.staff(author) ?? []).map(({ actorId }) => actorId);
+const readers = (author: Id): Actor[] => {
   const { connections } = linkedin.get();
-  const team = activeEmployees().map(({ actorId }) => actorId);
+  const team = teamOf(author);
   return [...new Set([...team, ...Object.keys(connections)])].flatMap((id) => {
     const actor = getActor(id);
     return actor?.simulatable && !actor.relation.blockedPlayer ? [actor] : [];
@@ -144,7 +151,8 @@ reactions: those who only press a button.`;
 
 async function comment(post: Post, wave: number, at: Ms): Promise<void> {
   const r = rng(`${post.id}:${wave}`);
-  const crowd = readers();
+  const crowd = readers(post.authorId);
+  const team = new Set(teamOf(post.authorId));
   const chosen = r.sample(crowd, Math.min(6, crowd.length));
   if (!chosen.length) return;
   const refs = chosen.map((_, i) => `r${i + 1}`) as [string, ...string[]];
@@ -156,9 +164,9 @@ async function comment(post: Post, wave: number, at: Ms): Promise<void> {
       worldBrief({ news: 1 }),
       ...chosen.map(
         (a, i) =>
-          `<${refs[i]}>${a.name}, ${memberOf(a.id)?.headline ?? profileFor(a).headline}. Voice: ${a.voice}. Feels about ${playerName()}: ${a.relation.sentiment}${activeEmployees().some((e) => e.actorId === a.id) ? '. Works for them' : ''}</${refs[i]}>`
+          `<${refs[i]}>${a.name}, ${memberOf(a.id)?.headline ?? profileFor(a).headline}. Voice: ${a.voice}. Feels about ${playerName()}: ${a.relation.sentiment}${team.has(a.id) ? '. Works for them' : ''}</${refs[i]}>`
       ),
-      `<post by="${post.authorId === PAGE ? currentCompany()?.name : playerName()}">\n${quoted(post.text)}${post.media?.length ? '\n[with a picture]' : ''}\n</post>`,
+      `<post by="${authorName(post.authorId)}">\n${quoted(post.text)}${post.media?.length ? '\n[with a picture]' : ''}\n</post>`,
       post.comments.length > 0 &&
         `<comments_so_far>\n${post.comments
           .slice(-6)

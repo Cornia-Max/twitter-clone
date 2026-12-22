@@ -1,5 +1,7 @@
+import { getActor } from '../actors';
 import { headlines } from '../headlines';
 import { overlap } from '../journal';
+import { findOrg } from '../orgs';
 import { sites } from '../sites';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Headline } from '../headlines';
@@ -71,7 +73,7 @@ export function isAbout(text: string, at: Ms, { host, path, words, names, news, 
 function shares(source: string, said: string, names: string[]): boolean {
   const own = new Set(names.flatMap((name) => name.toLowerCase().split(/\s+/)));
   const terms = new Set(
-    (source.toLowerCase().match(/[\p{L}\p{N}]{5,}/gu) ?? []).filter(
+    (source.toLowerCase().match(/\p{L}{4,}|\d[\d.]+/gu) ?? []).filter(
       (term) => !own.has(term) && !COMMON.has(term)
     )
   );
@@ -80,7 +82,7 @@ function shares(source: string, said: string, names: string[]): boolean {
   return hits >= 2;
 }
 const COMMON = new Set(
-  'about after again their there these those which while would could should website changed change company people today since visible front saying other every because where being'.split(
+  'about after again also have this that with from into just only more most over some than then them they when were your what will page site home much very been does make made said says their there these those which while would could should website changed change company people today since visible front saying other every because where being'.split(
     ' '
   )
 );
@@ -124,11 +126,17 @@ export function subjectOf(url: string, names: string[] = [], extra: string[] = [
     ...pages.map(({ publishedAt }) => publishedAt),
     ...known.map(({ at }) => at)
   ];
+  const called = [
+    ...names,
+    ...[...owners].flatMap((id) => getActor(id)?.name ?? []),
+    findOrg(host)?.name ?? '',
+    host.split('.').at(-2) ?? ''
+  ].filter((name) => name.length > 2 && name.length < 40);
   return {
     host,
     path: pathname,
     words,
-    names,
+    names: [...new Set(called)],
     news: known.slice(0, 12),
     since: times.length ? Math.min(...times) : 0
   };

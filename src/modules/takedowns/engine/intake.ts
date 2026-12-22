@@ -5,7 +5,7 @@ import { BrainError } from '@/brain';
 import { deliverEmail, handleMailTo, mail } from '@/world/comms';
 import { askDesk } from '@/world/desks';
 import { chaos } from '@/kernel/rng';
-import { counter, courtAction, settleIfChanged, submit, withdraw } from './flow';
+import { counter, courtAction, restoreIfReworked, settleIfChanged, submit, withdraw } from './flow';
 import { HOUSES, houseOf, isAbout, type House } from './houses';
 import { standing } from './papers';
 import {
@@ -74,6 +74,10 @@ function caseFor(house: House, email: Email): TakedownCase | undefined {
   );
 }
 
+/** They say that they dealt with it. A question why something was removed is not that. */
+const TOOK_OUT =
+  /\b(?:i|we)(?:['’]ve| have)? (?:now |already |just )*(?:changed|removed|deleted|fixed|replaced|rewr[oi]t\w*|updated|took|taken)\b|\b(?:is|are|has been|have been|was|were) (?:now |already )*(?:gone|deleted|replaced|rewritten|taken out)\b/i;
+
 /** Reads one mail. Returns false when it is neither a notice nor a counter-notice nor about a case that moves. */
 export async function readMail(house: House, email: Email): Promise<boolean> {
   const latest = freshPart(email.text);
@@ -103,6 +107,17 @@ export async function readMail(house: House, email: Email): Promise<boolean> {
           house,
           email,
           `Thank you for your message about ${item.material.url}. We cannot process it as a counter-notice yet. The law (17 U.S.C. 512(g)(3)) also requires:\n\n${list(missing)}\n\nYou can reply with the missing parts. You do not have to repeat the rest.`
+        );
+      return true;
+    }
+    if (item.stage === 'removed' && TOOK_OUT.test(latest)) {
+      const back = await restoreIfReworked(item.id);
+      if (back === undefined) return false;
+      if (!back)
+        reply(
+          house,
+          email,
+          `We looked at the newest version of ${item.material.url} and the material that ${item.claimant.name} reported is still in it, so access stays disabled. Please publish a version without it and tell us, or send a counter-notice if you believe that this is a mistake.`
         );
       return true;
     }

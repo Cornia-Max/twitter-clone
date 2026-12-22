@@ -10,6 +10,7 @@ import { companies } from '@/world/company';
 import { holdings } from '@/world/holdings';
 import { grantPowers } from '@/world/powers';
 import { activeSeat } from '@/world/seats';
+import { startAutopilotOffice } from './autopilot';
 import { startBoard, watchBoards } from './board';
 import { affect, book, cashOf, setPlatform } from './books';
 import { startCrew } from './crew';
@@ -192,6 +193,7 @@ export function startHq(): Unsubscribe[] {
   contributeBrief('hq', ownerBrief);
   return [
     startHelping(),
+    ...startAutopilotOffice(),
     grantPowers('hq', insidePowers),
     bus.on('holding.changed', ({ holding }) => {
       if (holding.control) admit(holding);

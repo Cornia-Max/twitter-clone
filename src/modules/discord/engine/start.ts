@@ -1,5 +1,6 @@
 import { keepAfoot, startAfoot } from './afoot';
 import './events';
+import { startPageTalk } from './about-pages';
 import { startHelping } from './helper';
 import { bus } from '@/kernel/bus';
 import { HOUR, MINUTE } from '@/kernel/clock';
@@ -12,6 +13,7 @@ import { startDms } from './dm';
 import { communityServers } from './facts';
 import { startGrants } from './grants';
 import { startHandsRoom } from './hands';
+import { startHouse } from './house';
 import { memberCount } from './servers';
 import { account, live, lockedOut, SERVICE, talk } from './state';
 import { chatter, startTalk } from './talk';
@@ -32,6 +34,7 @@ export function startDiscord(): Unsubscribe[] {
   // Seen once the world is up: hires from before the player had an account.
   bringEveryoneIn();
   return [
+    startPageTalk(),
     startHelping(),
     ...startTalk(),
     ...startDms(),
@@ -43,6 +46,7 @@ export function startDiscord(): Unsubscribe[] {
     ...startVoice(),
     ...startGrants(),
     ...startHandsRoom(),
+    ...startHouse(),
     bus.on('account.restricted', ({ service }) => {
       if (service === SERVICE && lockedOut()) leaveVoice();
     }),

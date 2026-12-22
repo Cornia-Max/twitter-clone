@@ -188,6 +188,12 @@ describe('under a post of the player', () => {
     expect(now.length).toBeGreaterThan(5);
     expect(now.every(({ createdAt }) => createdAt > post.createdAt && createdAt < clock.now())).toBe(true);
     expect(xNotifications.get().items).toHaveLength(before);
+    expect(now.filter(({ createdAt }) => createdAt > post.createdAt + 5 * MINUTE).length).toBeGreaterThan(1);
+
+    const crowded = (replies: number): number =>
+      viewPost({ ...storedPost(post.id)!, metrics: { ...post.metrics, replies } }).metrics.replies;
+    expect(crowded(300)).toBe(300);
+    expect(crowded(40)).toBe(now.length);
   });
 
   it('later ones do not repeat what stands there', async () => {

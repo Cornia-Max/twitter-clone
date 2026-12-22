@@ -1,16 +1,18 @@
 import { oneLine, quoted } from '@/brain/quote';
 import { clock, DAY } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { fileOf } from '@/world/account-desk/files';
 import { agreementsWith } from '@/world/agreements';
 import { inHomeTime } from '@/world/brief';
 import { mail, sms } from '@/world/comms';
+import { holdings, standing } from '@/world/holdings';
 import { overlap, readJournal } from '@/world/journal';
 import { money, usd } from '@/world/money';
 import { companyFor, factsOf } from '@/world/papers/facts';
 import { KINDS } from '@/world/papers/kinds';
 import { lineOf } from '@/world/papers/make';
-import { playerName } from '@/world/player';
+import { getPlayer, playerName } from '@/world/player';
 import { getBrand } from '@/ui/brands';
 import { isOurs } from './state';
 import type { Agreement } from '@/contracts/agreements';
@@ -123,6 +125,8 @@ function past(talk: Talk, said: string): string[] {
     .filter(
       ({ entry, score }) =>
         score > 0.55 &&
+        // Getting into the console comes with the job. Read alone it sounds like a break-in.
+        !/ got access to the internal console of /.test(entry.text) &&
         // What stands in the conversation itself is read there.
         !(talk.actorId && entry.who.includes(talk.actorId) && entry.at >= began - 60_000)
     )
@@ -140,12 +144,19 @@ const PRIVATE = /^(For payments to the company|Bank of the company|Money of the 
 
 function self(talk: Talk): string[] {
   const company = companyFor(saidIn(talk));
-  if (!company) return [`${playerName()}. They have no company.`];
+  const domains = (tryService('web')?.domains() ?? []).filter(({ releasedAt }) => !releasedAt).slice(-30);
+  const elsewhere = [
+    ...Object.keys(holdings.get().items).map(standing),
+    getPlayer()?.phone && `Their phone, only for somebody who has to call them: ${getPlayer()?.phone}`,
+    domains.length > 0 && `Domains they own: ${domains.map(({ name }) => name).join(', ')}`
+  ].filter((line) => !!line) as string[];
+  if (!company) return [`${playerName()}. They have no company of their own.`, ...elsewhere];
   return [
     `${playerName()}, for the company ${company.legalName}:`,
     ...factsOf(company)
       .filter(({ label }) => !PRIVATE.test(label))
-      .map(({ label, value }) => oneLine(`${label}: ${value}`))
+      .map(({ label, value }) => oneLine(`${label}: ${value}`)),
+    ...elsewhere
   ];
 }
 

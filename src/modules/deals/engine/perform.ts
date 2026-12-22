@@ -1,4 +1,4 @@
-import { brain, brainAvailable, BrainError } from '@/brain';
+import { brain, brainAvailable } from '@/brain';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { clamp, rng } from '@/kernel/rng';
 import { cancelTask, onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
@@ -12,6 +12,7 @@ import { hurried } from '@/world/pace';
 import { z } from 'zod';
 import { fulfil, say } from './deliver';
 import { DEALS, stateOf, writesFrom } from './parties';
+import { askLater } from './patience';
 import type { Actor } from '@/contracts/actors';
 import type { Agreement, Obligation } from '@/contracts/agreements';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -250,8 +251,7 @@ const patient = async <T extends { id: Id }>(
   try {
     return await work(payload, task.at, waitedFor(task));
   } catch (error) {
-    if (error instanceof BrainError && waitedFor(task) < 21 * DAY) return { retryIn: 20 * MINUTE };
-    throw error;
+    return askLater(error, task, { days: 21 });
   }
 };
 

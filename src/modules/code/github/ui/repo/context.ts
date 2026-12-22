@@ -5,7 +5,7 @@ export interface RepoPage {
   repo: RepoView;
   /** '/owner/name' */
   base: string;
-  /** The player owns it. */
+  /** The player owns it, or runs the company that does. */
   mine: boolean;
   /** Owned and neither archived nor taken down: buttons that write are shown. */
   writable: boolean;

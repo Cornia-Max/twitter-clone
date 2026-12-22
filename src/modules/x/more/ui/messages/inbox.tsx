@@ -14,7 +14,7 @@ import { Drawer } from '../../../ui';
 import { AvatarImage } from '../../../ui';
 import { Chip } from '../parts';
 import { Faces } from './faces';
-import { isGroup, previewOf, titleOf } from './names';
+import { isGroup, previewOf, spokenFor, titleOf } from './names';
 import type { ConversationView } from '../../../engine';
 
 type Filter = 'all' | 'unread' | 'groups';
@@ -191,7 +191,7 @@ function Row({
             )}
           >
             <span className='truncate'>{titleOf(view)}</span>
-            {one && <NameBadges account={one} size={16} />}
+            {one && <NameBadges account={one} size={16} provenance={spokenFor(one)} />}
           </button>
           {conversation.muted && <Icon name='mute' size={14} className='shrink-0 text-(--x-dim)' />}
           {conversation.pinned && <Icon name='pinFill' size={13} className='shrink-0 text-(--x-dim)' />}

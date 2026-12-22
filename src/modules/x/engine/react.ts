@@ -25,13 +25,13 @@ import {
 } from './crowd';
 import { callReal, inviteGuests } from './famous';
 import { impactOf, luckOf, plainViews, roomForReplies } from './impact';
-import { addWave } from './metrics';
+import { addWave, crowdBeyond } from './metrics';
 import { AUTOMATED, fileReport } from './moderation';
 import { RULES } from './moderation-rules';
 import { seePictures } from './pictures';
 import { ancestorsOf, patchPost, postLine, readersOf, storedPost } from './posts';
 import { addPulse, pulseWeight, standingOf } from './reputation';
-import { crowdBeyond, planCrowd } from './waves';
+import { planCrowd } from './waves';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { ReportReason } from '@/contracts/social';

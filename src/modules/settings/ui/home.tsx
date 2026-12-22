@@ -12,6 +12,7 @@ import {
   Search,
   Settings2,
   Smartphone,
+  ShipWheel,
   Sparkles,
   Sun,
   TabletSmartphone,
@@ -24,6 +25,7 @@ import { useBattery } from '@/os/shell/battery';
 import { os } from '@/os/api';
 import { update } from '@/os/shell/updates';
 import { useAccount } from '@/world/accounts';
+import { autopilot, running } from '@/world/autopilot';
 import { helper } from '@/world/helper';
 import { replyTimeInWords, useReplyTime } from '@/world/pace';
 import { usePlayer } from '@/world/player';
@@ -62,6 +64,7 @@ function useEntries(): Entry[][] {
     on: s.on,
     alone: s.all.on || Object.values(s.standing).some((one) => one.on)
   }));
+  const { flying } = autopilot.use((s) => ({ flying: running(s).map(({ name }) => name).join(', ') }));
   const me = usePlayer();
   const updateReady = update.use((s) => s.ready);
   return [
@@ -91,6 +94,13 @@ function useEntries(): Entry[][] {
         detail: !helps.on ? 'Off' : helps.alone ? 'On, and answers for you' : 'Suggested answers, advice',
         icon: <Sparkles />,
         tone: 'blue'
+      },
+      {
+        to: '/autopilot',
+        title: 'Autopilot',
+        detail: flying ? `Runs ${flying}` : 'Runs your company while you rest',
+        icon: <ShipWheel />,
+        tone: 'green'
       }
     ],
     [

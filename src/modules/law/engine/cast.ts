@@ -141,14 +141,14 @@ export function judgeFor(court: Court, caseId: Id): NonNullable<LegalCase['judge
   const id = `judge_${r.int(1, 2 ** 40).toString(36)}`;
   const known = getActor(id);
   const [first, surname] = nameIn(seed, court.country).split(' ');
-  const last = known?.name.replace(/^Judge /, '') ?? surname;
+  const last = known?.name.split(' ').at(-1) ?? surname;
   const name = court.country === 'US' ? `${first} ${middle}. ${last}` : `${first} ${last}`;
   if (!known)
     rememberActor({
       ...actorBase(seed),
       id,
       kind: 'persona',
-      name: `Judge ${last}`,
+      name: `Judge ${first} ${last}`,
       real: false,
       simulatable: true,
       handles: {},

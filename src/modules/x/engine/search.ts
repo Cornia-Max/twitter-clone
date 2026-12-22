@@ -7,7 +7,7 @@ import { worldBrief } from '@/world/brief';
 import { secrets } from '@/world/settings';
 import { accountOfActor, viewAccount } from './accounts';
 import { troubleText } from './brain-trouble';
-import { searchCatalogue } from './catalogue';
+import { officialsMeant, searchCatalogue } from './catalogue';
 import { metricsAt } from './metrics';
 import { allPeople, castLine, peopleKnown, pickCast } from './population';
 import {
@@ -33,6 +33,7 @@ export function matchAccounts(query: string, limit = 20): StoredAccount[] {
   const wanted = searchKey(query).replace(/^@/, '');
   if (!wanted) return [];
   const own = relationsOf(myId());
+  const governing = officialsMeant(query).map(({ handle }) => handle.toLowerCase());
   return Object.values(accounts.get().byId)
     .map((account) => {
       const [name, handle] = [account.name.toLowerCase(), account.handle.toLowerCase()];
@@ -50,7 +51,9 @@ export function matchAccounts(query: string, limit = 20): StoredAccount[] {
                   : 0;
       return {
         account,
-        score: fit && fit * 2 + Math.log10(account.followers + 1) * 0.6 + (own.following[account.id] ? 2 : 0)
+        score: governing.includes(handle)
+          ? 40 - governing.indexOf(handle)
+          : fit && fit * 2 + Math.log10(account.followers + 1) * 0.6 + (own.following[account.id] ? 2 : 0)
       };
     })
     .filter(({ account, score }) => score > 0 && !own.blocked[account.id])

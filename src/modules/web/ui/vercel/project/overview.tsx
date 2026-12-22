@@ -75,15 +75,18 @@ export function ProjectOverview({ project }: { project: HostingProject }): React
   const { go, project: page, scope } = useNav();
   const [ask, setAsk] = useState<Ask>(null);
   const [busy, setBusy] = useState(false);
-  const { repo } = vercel.use((s) => ({ repo: s.repos[project.id] }));
+  const { repo, offline } = vercel.use((s) => ({
+    repo: s.repos[project.id],
+    offline: s.offline[project.id]
+  }));
   const { totals } = useTraffic(project.id, 7 * DAY, 7);
   const errors = useRuntimeLogs(project.id).filter(({ level }) => level === 'error');
-  const live = project.deployments.find(({ id }) => id === project.productionId);
+  const live = project.deployments.find(({ id }) => id === (project.productionId ?? offline?.productionId));
   const latest = project.deployments[0];
   const host = publicHost(project);
   const newest = project.deployments.find((d) => d.target !== 'preview' && d.readyAt);
   const previous = project.deployments.find(
-    (d) => d.id !== project.productionId && d.target !== 'preview' && statusOf(d) === 'Ready'
+    (d) => d.id !== live?.id && d.target !== 'preview' && statusOf(d) === 'Ready'
   );
 
   const upload = async (): Promise<void> => {
@@ -165,7 +168,7 @@ export function ProjectOverview({ project }: { project: HostingProject }): React
                 size='small'
                 look='secondary'
                 icon={<RotateCcw size={14} />}
-                disabled={!previous}
+                disabled={!previous || !!offline}
                 title={previous ? undefined : 'There is no earlier production deployment'}
                 onClick={() => setAsk('rollback')}
               >
@@ -216,7 +219,7 @@ export function ProjectOverview({ project }: { project: HostingProject }): React
               </Fact>
               <div className='flex flex-wrap gap-x-10 gap-y-5'>
                 <Fact label='Status'>
-                  <Status deployment={live} />
+                  {offline ? <Pill tone='red'>Not serving</Pill> : <Status deployment={live} />}
                 </Fact>
                 <Fact label='Created'>
                   <span className='flex items-center gap-2'>

@@ -13,6 +13,7 @@ import { LoadingBar } from './loading-bar';
 import { MainMenu } from './main-menu';
 import { useOmnibox } from './omnibox';
 import { connectionOf, PageInfo } from './page-info';
+import { PageTalk } from './page-talk';
 import { offerAddressBar, usePage } from './page-state';
 import { SuggestionList } from './suggestion-list';
 import { Count, TabGrid } from './tab-grid';
@@ -146,6 +147,7 @@ export function PhoneChrome({ tab, children }: { tab: Tab; children: ReactNode }
   const [switching, setSwitching] = useState(false);
   const [finding, setFinding] = useState<string | null>(null);
   const [info, setInfo] = useState(false);
+  const [talk, setTalk] = useState(false);
   const [asked, setAsked] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const { home } = library.use((s) => ({ home: s.homeButton }));
@@ -199,7 +201,8 @@ export function PhoneChrome({ tab, children }: { tab: Tab; children: ReactNode }
   const actions = {
     onFind: () => setFinding(tab.id),
     onInfo: () => setInfo(true),
-    onTranslate: () => setAsked(url)
+    onTranslate: () => setAsked(url),
+    onTalk: () => setTalk(true)
   };
   const translating = asked === url || (!page.reader && !!offer && dismissed !== url);
 
@@ -299,6 +302,15 @@ export function PhoneChrome({ tab, children }: { tab: Tab; children: ReactNode }
       )}
       {typing && <Typing key={tab.id} tab={tab} onClose={() => setTyping(false)} />}
       {switching && <TabGrid onClose={() => setSwitching(false)} />}
+      <Dialog
+        open={talk}
+        onClose={() => setTalk(false)}
+        label='What people say about this page'
+        placement='sheet'
+        className='w-full rounded-t-[28px] bg-white pt-3 pb-4 dark:bg-[#282a2d]'
+      >
+        <PageTalk tab={tab} onClose={() => setTalk(false)} />
+      </Dialog>
       <Dialog
         open={info}
         onClose={() => setInfo(false)}

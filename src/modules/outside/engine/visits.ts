@@ -97,6 +97,12 @@ export function arrange(input: Omit<Visit, 'id' | 'status'>): Visit {
   return visit;
 }
 
+export function amend(id: Id, change: Partial<Pick<Visit, 'withIds' | 'situation' | 'note'>>): void {
+  if (visitOf(id)?.status !== 'open') return;
+  patch(id, change);
+  changed();
+}
+
 export function reschedule(id: Id, at: Ms): void {
   const visit = visitOf(id);
   if (!visit || visit.status !== 'open') return;

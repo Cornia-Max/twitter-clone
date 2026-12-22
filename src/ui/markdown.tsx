@@ -4,7 +4,9 @@ import { Info, Lightbulb, MessageSquareWarning, OctagonAlert, TriangleAlert } fr
 import { openUrl, os } from '@/os/api';
 import { CodeBlock } from './code-block';
 import styles from './markdown.module.css';
+import { readLatex } from './latex';
 import { parseMarkdown, safeStyle } from './markdown-parse';
+import type { MathNode } from './latex';
 import type { ComponentType, JSX, MouseEvent, ReactNode } from 'react';
 
 export { slug, splitFrontmatter } from './markdown-parse';
@@ -91,6 +93,26 @@ function pictureSource(element: Element, dark: boolean): string | null {
   return null;
 }
 
+const setMath = (
+  { tag, attributes: { class: name, ...rest } = {}, children: inside }: MathNode,
+  key?: number
+): ReactNode =>
+  createElement(
+    tag,
+    { key, ...rest, ...(name && { className: styles[`math-${name}`] }) },
+    ...(typeof inside === 'string' ? [inside] : inside.map(setMath))
+  );
+
+const Formula = memo(({ source }: { source: string }): React.JSX.Element => {
+  const tree = useMemo(() => readLatex(source), [source]);
+  return (
+    <span className={tree.attributes?.display ? styles.formula : styles.math} title={source}>
+      {setMath(tree)}
+    </span>
+  );
+});
+Formula.displayName = 'Formula';
+
 function render(element: Element, key: number, context: Context): ReactNode {
   const tag = element.localName;
   const { components } = context;
@@ -142,12 +164,7 @@ function render(element: Element, key: number, context: Context): ReactNode {
 
   const props = attributes(element, context);
   const kids = VOID.test(tag) ? undefined : children(element, context);
-  if (element.hasAttribute('data-math'))
-    return (
-      <span key={key} className={styles.math}>
-        {kids}
-      </span>
-    );
+  if (element.hasAttribute('data-math')) return <Formula key={key} source={element.textContent ?? ''} />;
   if (element.hasAttribute('data-footnotes'))
     return (
       <section key={key} className={styles.footnotes}>

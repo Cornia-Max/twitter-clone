@@ -1,3 +1,4 @@
+import { cameOut } from '@/world/buzz';
 import { bus } from '@/kernel/bus';
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
@@ -378,6 +379,7 @@ export async function saveRelease(
   }
   for (const { name, data } of input.assets)
     await vfs.write(repo.volume, `/.git/releases/${id}/${name}`, data);
+  const known = repo.releases.find((release) => release.id === id);
   patchRepo(key, (r) => {
     const old = r.releases.find((release) => release.id === id);
     const added = input.assets.map(({ name, data }) => ({ name, size: data.length }));
@@ -393,11 +395,16 @@ export async function saveRelease(
       assets: [
         ...(old?.assets.filter(({ name }) => !added.some((asset) => asset.name === name)) ?? []),
         ...added
-      ]
+      ],
+      ...(old?.reactions && { reactions: old.reactions })
     };
     r.releases = [release, ...r.releases.filter((other) => other.id !== id)].sort((a, b) => b.at - a.at);
   });
-  if (!input.draft && !repo.private) bus.emit('github.published', { key, first: false });
+  if (!input.draft && !repo.private) {
+    bus.emit('github.published', { key, first: false });
+    // A corrected word in the notes brings nobody back.
+    if (!known || known.draft) cameOut('github.release', `${key}@${id}`);
+  }
   return { ok: true, tag };
 }
 

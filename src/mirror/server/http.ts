@@ -30,6 +30,11 @@ export interface RequestOptions {
   /** Refuse longer bodies instead of cutting them off. */
   strictSize?: boolean;
   redirects?: number;
+  /** Takes the body piece by piece while it arrives, instead of having all of it in `body` at the end. */
+  into?: (
+    piece: Buffer,
+    answer: Pick<Upstream, 'status' | 'url' | 'headers' | 'contentType'>
+  ) => Promise<void>;
   /** Asked before every request including those a redirect leads to; throws to refuse it. */
   permit?: (url: URL) => Promise<void>;
 }
@@ -149,6 +154,30 @@ function read(
   });
 }
 
+/** Hands the body on as it arrives, no faster than it is taken. */
+async function pour(
+  response: http.IncomingMessage,
+  maxBytes: number,
+  signal: AbortSignal,
+  take: (piece: Buffer) => Promise<void>
+): Promise<void> {
+  let size = 0;
+  const stream = decoded(response);
+  response.on('error', (error) => stream.destroy(error));
+  const stop = (): void => void stream.destroy(new MirrorError('timeout', 'Took too long to respond'));
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    for await (const piece of stream as AsyncIterable<Buffer>) {
+      size += piece.length;
+      if (size > maxBytes) throw new MirrorError('unreadable', 'The response is too large');
+      await take(piece);
+    }
+  } finally {
+    signal.removeEventListener('abort', stop);
+    response.destroy();
+  }
+}
+
 function explain(error: unknown, signal: AbortSignal, host: string): MirrorError {
   if (error instanceof MirrorError) return error;
   if (signal.aborted) return new MirrorError('timeout', `${host} took too long to respond`);
@@ -220,9 +249,16 @@ export function createFetcher(transport: Transport = send, resolver?: Resolver) 
         }
         if (status === 429 || (status === 503 && response.headers['retry-after']))
           backOff(url.hostname, response.headers['retry-after']);
-        const { body, truncated } = await read(response, maxBytes, signal);
-        if (truncated && options.strictSize) throw new MirrorError('unreadable', 'The response is too large');
         const contentType = response.headers['content-type'] ?? '';
+        const { into } = options;
+        if (into) {
+          const about = { status, url: url.href, headers: flat(response.headers), contentType };
+          await pour(response, maxBytes, signal, (piece) => into(piece, about));
+        }
+        const { body, truncated } = into
+          ? { body: Buffer.alloc(0), truncated: false }
+          : await read(response, maxBytes, signal);
+        if (truncated && options.strictSize) throw new MirrorError('unreadable', 'The response is too large');
         return {
           status,
           url: url.href,

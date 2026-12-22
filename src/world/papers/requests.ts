@@ -10,6 +10,7 @@ import { parseVfsUrl, vfsUrl } from '@/ui/media-url';
 import { getActor } from '@/world/actors';
 import { fileOf, missing } from '@/world/account-desk/files';
 import { playerSites } from '@/world/account-desk/look';
+import { mail } from '@/world/comms';
 import { actorOfDomain, deskFor, ownHost } from '@/world/desks';
 import { findOrg, ORGS } from '@/world/orgs';
 import { playerName } from '@/world/player';
@@ -17,6 +18,7 @@ import { bankOf, companyById, companyFor, factsOf, longDay } from './facts';
 import { KINDS, kindOf } from './kinds';
 import { lineOf, makePaper, orderPaper } from './make';
 import { tell } from './state';
+import type { EmailAttachment } from '@/contracts/comms';
 import type { Id, Ms } from '@/contracts/common';
 import type { Company } from '@/contracts/company';
 import type { PaySource } from '@/contracts/money';
@@ -140,7 +142,34 @@ const genuine = ({ from, actorId }: Message): boolean => {
 
 /* ----------------------------------------------------- the files -------------------------------------------------- */
 
-/** Files somebody could mean: what lies in Documents and Downloads, in Drive and at the top of the phone. */
+/** Papers that came by mail: the signed contract, the claim from the court. Their place is '/<mail>/<attachment>/<name>'. */
+const MAIL = 'mail';
+const attachedOf = (path: string): EmailAttachment | undefined => {
+  const [, mailId, id] = path.split('/');
+  return mail
+    .get()
+    .items.find((m) => m.id === mailId)
+    ?.attachments?.find((file) => file.id === id);
+};
+const mailedBy = (path: string): string => {
+  const from = mail.get().items.find(({ id }) => id === path.split('/')[1]);
+  return from ? ` (attached to "${from.subject}" from ${from.from.name})` : '';
+};
+const mailedPapers = (): { volume: string; path: string; at: Ms }[] =>
+  mail
+    .get()
+    .items.filter(
+      ({ folder, attachments }) => !!attachments?.length && !['spam', 'trash', 'drafts'].includes(folder)
+    )
+    .sort((a, b) => b.at - a.at)
+    .flatMap(({ id, at, attachments = [] }) =>
+      attachments
+        .filter(({ mime, name }) => !/^(image|audio|video)\//.test(mime) && !SECRET.test(name))
+        .map((file) => ({ volume: MAIL, path: `/${id}/${file.id}/${file.name}`, at }))
+    )
+    .slice(0, 25);
+
+/** Files somebody could mean: what lies in Documents and Downloads, in Drive, at the top of the phone and in the mailbox. */
 async function filesAround(): Promise<{ volume: string; path: string; at: Ms }[]> {
   const found: { volume: string; path: string; at: Ms }[] = [];
   const walk = async (volume: string, dir: string, depth: number): Promise<void> => {
@@ -156,6 +185,7 @@ async function filesAround(): Promise<{ volume: string; path: string; at: Ms }[]
   await walk('phone', '/Download', 1);
   await walk('phone', '/Downloads', 1);
   await walk('drive', '/', 0);
+  found.push(...mailedPapers());
   const seen = new Set<string>();
   return found
     .sort((a, b) => b.at - a.at)
@@ -268,7 +298,7 @@ async function read(message: Message): Promise<Asked | undefined> {
       `Today is ${longDay(clock.now())}.`,
       `<me>\n${me(company)}\n</me>`,
       `<cabinet>\n${cabinetFor(company)}\n</cabinet>`,
-      `<files>\n${files.map(({ path, volume }, i) => `${i + 1}. ${oneLine(path)}${volume === 'drive' ? ' (Drive)' : ''}`).join('\n') || 'none'}\n</files>`,
+      `<files>\n${files.map(({ path, volume }, i) => `${i + 1}. ${oneLine(volume === MAIL ? path.split('/').pop()! : path)}${volume === 'drive' ? ' (Drive)' : volume === MAIL ? mailedBy(path) : ''}`).join('\n') || 'none'}\n</files>`,
       message.before?.length
         ? `<earlier>\n${message.before
             .slice(-6)
@@ -468,8 +498,10 @@ export async function gather(
       if (piece.state === 'cannot') continue;
       if (piece.id.startsWith('file:')) {
         const [, volume, path] = /^file:([^:]+):(.*)$/s.exec(piece.id)!;
-        const stat = await vfs.stat(volume, path);
-        if (stat) add(vfsUrl(volume, path), stat.name, stat.size);
+        const mailed = volume === MAIL ? attachedOf(path) : undefined;
+        const stat = volume === MAIL ? null : await vfs.stat(volume, path);
+        if (mailed) add(mailed.url, mailed.name, mailed.sizeBytes);
+        else if (stat) add(vfsUrl(volume, path), stat.name, stat.size);
         else failed.push(piece.title);
         continue;
       }

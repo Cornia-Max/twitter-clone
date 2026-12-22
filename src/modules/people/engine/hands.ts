@@ -48,9 +48,8 @@ function onStarted({ job }: { job: Job }): void {
 }
 
 function onEnded({ job }: { job: Job }): void {
-  const id = ofJob(job.id);
-  const item = id && workById(id);
-  if (!item || item.status !== 'doing') {
+  const items = work.get().items.filter((w) => w.jobId === job.id && w.status === 'doing');
+  if (!items.length) {
     // Something of their own is over: what waited for them in the console comes next.
     const free = activeEmployees().find(({ actorId }) => actorId === job.actorId);
     if (free) next(free.id, clock.now());
@@ -58,23 +57,25 @@ function onEnded({ job }: { job: Job }): void {
   }
   const at = job.doneAt ?? clock.now();
   const done = job.status === 'done';
-  const minutes = hoursBetween(item.startedAt ?? job.startedAt, at);
-  const empty = !job.did.length;
-  edit(id, (w) => {
-    w.status = done ? 'done' : 'dropped';
-    w.doneAt = at;
-    w.hours = Math.max(0.1, Math.round(minutes * 10) / 10);
-    w.quality = done && !empty ? 0.55 + rng(job.id).float(0, 0.25) : 0.3;
-    w.result = [
-      ...(job.closing ? [job.closing] : []),
-      job.did.length ? job.did.map((line) => `- ${line}`).join('\n') : 'Nothing was changed.'
-    ].join('\n\n');
-  });
-  const e = employeeById(item.employeeId);
-  const after = workById(id)!;
-  // Whoever asked in a chat has heard it there already.
-  if (!job.place && e) report(e, after, at, empty);
-  next(item.employeeId, at);
+  const empty = !job.did.length && !job.brought?.length;
+  for (const item of items) {
+    const hours = hoursBetween(item.startedAt ?? job.startedAt, at);
+    edit(item.id, (w) => {
+      w.status = done ? 'done' : 'dropped';
+      w.doneAt = at;
+      w.hours = Math.max(0.1, Math.round(hours * 10) / 10);
+      w.quality = done && !empty ? 0.55 + rng(job.id).float(0, 0.25) : 0.3;
+      if (job.brought?.length)
+        w.files = job.brought.map(({ name, url, sizeBytes }) => ({ name, url, sizeBytes }));
+      w.result = [job.closing, empty ? 'Nothing was changed.' : job.did.map((line) => `- ${line}`).join('\n')]
+        .filter(Boolean)
+        .join('\n\n');
+    });
+    const e = employeeById(item.employeeId);
+    // Whoever asked in a chat has heard it there already.
+    if (!job.place && e) report(e, workById(item.id)!, at, empty);
+  }
+  next(items[0].employeeId, at);
 }
 
 /** Older saved worlds may hold the same work twice. The second entry never ended and kept that person from all others. */

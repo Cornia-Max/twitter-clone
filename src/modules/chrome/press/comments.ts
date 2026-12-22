@@ -5,6 +5,7 @@ import { clock, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { rng } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
+import { paced, travels } from '@/world/buzz';
 import { castPeople } from '@/world/casting';
 import { persona } from '@/world/personas';
 import { getPlayer, playerName } from '@/world/player';
@@ -29,7 +30,10 @@ export function discuss(article: Article, at: Ms): void {
   schedule(
     'chrome.press.comments',
     { articleId: article.id },
-    { at: at + rng(article.id).float(1.2, 5) * HOUR, key: `comments:${article.id}` }
+    {
+      at: at + (travels(article.importance ?? 0, 'readers', rng(article.id)) ?? 0),
+      key: `comments:${article.id}`
+    }
   );
 }
 
@@ -124,7 +128,7 @@ export function comment(articleId: Id, text: string, replyTo?: Id): void {
     schedule(
       'chrome.press.answer',
       { articleId, commentId: id },
-      { in: rng(`${id}:in`).float(6, 90) * MINUTE }
+      { in: paced(rng(`${id}:in`).float(4, 60) * MINUTE) }
     );
 }
 

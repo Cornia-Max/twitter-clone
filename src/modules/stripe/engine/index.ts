@@ -1,6 +1,7 @@
 import { clock, HOUR } from '@/kernel/clock';
 import { mailTaxForms } from '@/world/tax-forms';
 import { startReviews } from './account';
+import { startAutopilotSales } from './autopilot';
 import { startApi } from './api/server';
 import { expireSessions } from './checkout';
 import { settleCrowds } from './collect';
@@ -42,6 +43,7 @@ export function startStripe(): (() => void)[] {
     startRisk(),
     startSales(),
     ...startDisputes(),
+    ...startAutopilotSales(),
     ...startPatrons(),
     ...startRecipients(),
     ...startDesk(),

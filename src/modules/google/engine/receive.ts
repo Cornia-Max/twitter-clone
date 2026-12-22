@@ -1,6 +1,7 @@
 import { bus } from '@/kernel/bus';
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
+import { heldUp } from '@/world/levers';
 import { dismissNotifications, mail, mailArrives, notify } from '@/world/comms';
 import { domainOf, isUnattended, sameMailbox } from './addresses';
 import { change } from './actions';
@@ -139,7 +140,7 @@ export function sortIncoming(item: Email): void {
     (m) => {
       m.accountId = account.id;
       m.category = categoryOf(m);
-      if (m.folder === 'inbox' && blocked) m.folder = 'spam';
+      if (m.folder === 'inbox' && (blocked || heldUp('mail', domainOf(m.from.email)))) m.folder = 'spam';
       if (m.folder === 'spam' && hits.some(({ neverSpam }) => neverSpam) && !blocked) m.folder = 'inbox';
       if (muted && m.folder === 'inbox') m.folder = 'archive';
       for (const filter of hits) {

@@ -54,16 +54,16 @@ export const atWork = createSlice(
 export const keyOf = ({ app, ref }: { app: HelperApp; ref: string }): string => `${app}:${ref}`;
 
 const places = new Map<HelperApp, Place>();
-let onArrival: ((app: HelperApp, ref: string) => void) | undefined;
+const onArrival = new Set<(app: HelperApp, ref: string) => void>();
 /** For whoever answers by themselves. The apps start in any order, so it may be told of only later. */
 export function whenArrived(told: (app: HelperApp, ref: string) => void): () => void {
-  onArrival = told;
-  return () => void (onArrival = undefined);
+  onArrival.add(told);
+  return () => void onArrival.delete(told);
 }
 /** An app opens itself to the helper. Call it in `start()`. */
 export function helpIn(app: HelperApp, place: Place): Unsubscribe {
   places.set(app, place);
-  const stop = place.listen?.((ref) => onArrival?.(app, ref));
+  const stop = place.listen?.((ref) => onArrival.forEach((told) => told(app, ref)));
   return () => stop?.();
 }
 export const placeOf = (app: HelperApp): Place | undefined => places.get(app);

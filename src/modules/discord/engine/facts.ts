@@ -135,9 +135,9 @@ export function factsFor(server: Server | undefined, now: Ms = clock.now()): str
       lines.push(
         `<work>\n${open
           .slice(-14)
-          .map(({ title, status, dueAt, employeeId, result }) => {
+          .map(({ title, status, hours, dueAt, employeeId, result }) => {
             const who = Object.keys(server.members).find((id) => employeeOf(id)?.id === employeeId);
-            return `- ${title}: ${status}${status === 'doing' ? `, due ${new Date(dueAt).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: getPlayer()?.home.timezone })}` : ''}, ${who ? `assigned to ${userOf(who).username}` : 'assigned'}${result ? `; result: ${result.slice(0, 160)}` : ''}`;
+            return `- ${title}: ${status}${status === 'doing' && hours ? `, due ${new Date(dueAt).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: getPlayer()?.home.timezone })}` : ''}, ${who ? `assigned to ${userOf(who).username}` : 'assigned'}${result ? `; result: ${result.slice(0, 160)}` : ''}`;
           })
           .join('\n')}\n</work>`
       );

@@ -9,7 +9,7 @@ import { credit, money } from '@/world/money';
 import { player } from '@/world/player';
 import { kindOfCall } from '@/world/ringing';
 import { DEPOSIT_PRODUCTS, openDeposit } from './accounts';
-import { answerHold, onHoldReply } from './hold';
+import { answerHold, heldAtDesk, onHoldReply } from './hold';
 import { startBank } from './index';
 import { paymentOf, submitPayment } from './payments';
 import { bank } from './state';
@@ -108,4 +108,14 @@ describe('a large payment to somebody new', () => {
   it('is not made of ordinary ones', () => {
     expect(wire('Landlord', 4_000).held).toBeUndefined();
   });
+});
+
+it('can also be settled by whoever answers the number on the card', async () => {
+  expect(heldAtDesk()).toBeUndefined();
+  const p = wire('Nordlicht GmbH', 90_000);
+  const desk = heldAtDesk();
+  expect(desk?.facts).toContain('Nordlicht GmbH');
+  await desk?.abilities.find(({ id }) => id === 'stop_payment')?.run({});
+  expect(paymentOf(p.id)?.status).toBe('canceled');
+  expect(heldAtDesk()).toBeUndefined();
 });

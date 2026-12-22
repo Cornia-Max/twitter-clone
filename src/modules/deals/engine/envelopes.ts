@@ -1,12 +1,15 @@
 import { bus } from '@/kernel/bus';
 import { clock, DAY } from '@/kernel/clock';
+import { newId } from '@/kernel/ids';
 import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
 import { getActor } from '@/world/actors';
 import { agreements, declineAgreement, getAgreement, signAgreement } from '@/world/agreements';
 import { deliverEmail, dismissNotifications, notify, playerEmail } from '@/world/comms';
+import { fileNameOf, pdfOf } from './document';
 import { logoUrl } from './logo';
 import { deals } from './state';
 import type { Agreement, AgreementEvent } from '@/contracts/agreements';
+import type { EmailAttachment } from '@/contracts/comms';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Envelope, SignatureStyle } from './state';
 
@@ -63,6 +66,17 @@ function html(input: {
 
 const DOCUSIGN = 'dse_NA3@docusign.net';
 
+function attachment(agreement: Agreement): EmailAttachment {
+  const data = pdfOf(agreement);
+  return {
+    id: newId('att'),
+    name: fileNameOf(agreement),
+    mime: 'application/pdf',
+    sizeBytes: data.length,
+    url: `data:application/pdf;base64,${btoa(Array.from(data, (byte) => String.fromCharCode(byte)).join(''))}`
+  };
+}
+
 function send(
   agreement: Agreement,
   input: {
@@ -71,6 +85,8 @@ function send(
     body: string;
     button?: string;
     sender?: boolean;
+    /** The paper itself, with the signatures and the certificate. */
+    paper?: boolean;
     at: Ms;
   }
 ): void {
@@ -95,6 +111,7 @@ function send(
       ...(input.sender && { sender: { name, email } }),
       ...(input.button && { button: { label: input.button, url } })
     }),
+    ...(input.paper && { attachments: [attachment(agreement)] }),
     category: 'updates',
     brand: 'docusign',
     important: true,
@@ -149,6 +166,7 @@ function onChange({ agreement, event }: { agreement: Agreement; event: Agreement
       button: 'VIEW COMPLETED DOCUMENT',
       body: 'All parties have completed the envelope. You can view, download or print the completed document.',
       sender: true,
+      paper: true,
       at
     });
     if (mine) push(agreement, 'Completed', `${them} signed ${title}`, at);
@@ -191,10 +209,12 @@ export const consent = (id: Id): void => changeEnvelope(id, { consentedAt: clock
 /** The last click of the signing ceremony. Null when it is no longer open. */
 export function finishSigning(id: Id, style: SignatureStyle): Agreement | null {
   const now = clock.now();
+  const before = ensure(id);
+  // First, because the finished paper goes out with the news that it is signed.
+  changeEnvelope(id, { signedAt: now, style, signatureId: before.number.replace(/-/g, '').slice(0, 15) });
   const signed = signAgreement(id, style.fullName, now);
-  if (!signed) return null;
-  deals.set((s) => void (s.signature = style));
-  changeEnvelope(id, { signedAt: now, style, signatureId: ensure(id).number.replace(/-/g, '').slice(0, 15) });
+  if (signed) deals.set((s) => void (s.signature = style));
+  else deals.set((s) => void (s.envelopes[id] = before));
   return signed;
 }
 

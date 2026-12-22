@@ -15,7 +15,7 @@ import { lineText } from './prompt';
 import { resolveText } from './resolve-text';
 import { canSee } from './servers';
 import { channelOf, messagesIn, myId, serverOf } from './state';
-import { enqueue } from './talk';
+import { enqueue, takeBack } from './talk';
 import type { DeskFile, Place, Room } from '@/contracts/hands';
 import type { Id, MediaItem, Unsubscribe } from '@/contracts/common';
 import type { Channel, Message, UserId } from './types';
@@ -108,6 +108,7 @@ export const room: Room = {
     const lines = inMessages(resolveText(text, { server, channel }));
     if (!lines.length && attachments.length) lines.push('');
     if (!lines.length) return false;
+    takeBack(ref, actorId);
     const provenance = getActor(actorId)?.real ? 'simulated' : 'fictional';
     const messages = lines.map((line, i): Message => ({
       id: newId('msg'),

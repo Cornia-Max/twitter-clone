@@ -1,3 +1,9 @@
+@font-face {
+  font-family: 'Latin Modern Math';
+  src: url('/fonts/latin-modern-math.woff2') format('woff2');
+  font-display: swap;
+}
+
 /* In the components layer, so any utility a caller adds ('[&_h1]:text-3xl', 'text-sm') wins without !important. */
 @layer components {
   .markdown {
@@ -178,9 +184,46 @@
     font-size: 0.75em;
   }
   .markdown :where(.math) {
+    font-size: 1.08em;
+  }
+  .markdown :where(.formula) {
+    display: block;
+    overflow: auto hidden;
+    font-size: 1.12em;
+  }
+  .markdown :global(math) {
+    font-family: 'Latin Modern Math', math;
+  }
+  .markdown :global(mtd) {
+    padding: 0.25em 0.45em;
+  }
+  /* Formulas are blocks inside a cell: only the prefixed values move those. */
+  .math-aligned :global(mtd):nth-child(odd) {
+    padding-right: 0;
+    text-align: right;
+    text-align: -webkit-right;
+  }
+  .math-aligned :global(mtd):nth-child(even) {
+    padding-left: 0;
+    text-align: left;
+    text-align: -webkit-left;
+  }
+  .math-cases :global(mtd) {
+    text-align: left;
+    text-align: -webkit-left;
+  }
+  .math-textbf {
+    font-weight: 700;
+  }
+  .math-textit {
+    font-style: italic;
+  }
+  .math-texttt {
     font-family: var(--font-mono);
-    font-size: 0.9em;
-    white-space: pre-wrap;
+  }
+  .math-boxed {
+    border: 1px solid;
+    padding: 0.3em 0.5em;
   }
   .markdown :where(.alert) {
     border-left: 0.25em solid var(--alert);

@@ -25,6 +25,7 @@ export interface MenuActions {
   onFind: () => void;
   onInfo: () => void;
   onTranslate: () => void;
+  onTalk: () => void;
 }
 
 const icon = (name: IconName): React.JSX.Element => <Icon name={name} size={22} />;
@@ -70,6 +71,11 @@ export function menuEntries(
     { label: 'Bookmarks', icon: icon('bookmarks'), onSelect: () => go('chrome://bookmarks') },
     'divider',
     app && { label: `Open in ${app.name}`, icon: icon('open_in_new'), onSelect: () => openInApp(url) },
+    !inside && {
+      label: 'What people say about this page',
+      icon: icon('forum'),
+      onSelect: actions.onTalk
+    },
     !inside && { label: 'Share...', icon: icon('share'), onSelect: () => sharePage(tab) },
     !inside && {
       label: 'Find in page',

@@ -20,6 +20,13 @@ describe('parseMarkdown', () => {
     expect(html('$a_1 * b_2 * c$')).toBe('<p><span data-math="">$a_1 * b_2 * c$</span></p>');
     expect(html('costs $5 and *not* $10')).toBe('<p>costs $5 and <em>not</em> $10</p>');
   });
+  it('takes formulas out of the text before anything else reads them', () => {
+    expect(html('$$\nL = a\n+ b_i\n$$')).toBe('<p><span data-math="">$$\nL = a\n+ b_i\n$$</span></p>');
+    expect(html('for \\(x_i\\) and $n$')).toBe(
+      '<p>for <span data-math="">\\(x_i\\)</span> and <span data-math="">$n$</span></p>'
+    );
+    expect(html('an \\[escaped\\] bracket')).toBe('<p>an [escaped] bracket</p>');
+  });
   it('renders alerts, also with text on the next line', () => {
     expect(html('> [!NOTE]\n> Mind **this**.')).toBe(
       '<div data-alert="note"><p>Mind <strong>this</strong>.</p>\n</div>'

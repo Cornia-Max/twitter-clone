@@ -6,6 +6,7 @@ import { openUrl, os, toast } from '@/os/api';
 import { SiteSurface } from '@/os/surface';
 import { useSize } from '@/ui/gestures';
 import { LivePage } from '@/ui/live-page';
+import { useHeld } from '@/world/levers';
 import { internalPage, NEW_TAB, searchUrl } from '../../engine/address';
 import { arrived, currentEntry, move, tabTitle } from '../../engine/browser';
 import { RealPressArticle } from '../press/real-article';
@@ -19,6 +20,7 @@ import { InternalPages } from './internal-pages';
 import { offerCommands, patchPage, reload, usePage } from './page-state';
 import { Reader } from './reader';
 import { useDestination } from './resolution';
+import { DangerPage, passed } from './danger-page';
 import type { LivePageHandle } from '@/ui/live-page';
 import type { PageMessage } from '@/contracts/mirror';
 import type { Tab } from '../../engine/browser';
@@ -160,6 +162,7 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
     }
   };
 
+  const danger = useHeld('safe_browsing', URL.parse(url)?.hostname ?? '');
   const content = useMemo(() => {
     const { host, pathname, search, hash } = new URL(url);
     const navigate = (to: string, options?: { replace?: boolean }): void => {
@@ -211,6 +214,15 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
     return null;
   }, [found, id, url, turn, title]);
 
+  if (danger && kind !== 'nxdomain' && !passed(danger.id))
+    return (
+      <DangerPage
+        hold={danger}
+        host={new URL(url).hostname}
+        onGoOn={() => reload(id)}
+        onBack={() => void (move(id, -1) || open(id, NEW_TAB, { replace: true }))}
+      />
+    );
   if (kind === 'offline' && found.reason.startsWith('NET::ERR_CERT'))
     return (
       <PrivacyPage

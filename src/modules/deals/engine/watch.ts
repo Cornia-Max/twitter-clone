@@ -1,6 +1,6 @@
 import { brain, brainAvailable, BrainError } from '@/brain';
 import { bus } from '@/kernel/bus';
-import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { clock, DAY, HOUR } from '@/kernel/clock';
 import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { actorCard, getActor } from '@/world/actors';
@@ -21,6 +21,7 @@ import { z } from 'zod';
 import { mentions, redeemGrants, say } from './deliver';
 import { spokenWith } from './draft';
 import { companyOf, DEALS, playerHosts, stateOf } from './parties';
+import { askLater } from './patience';
 import { deals } from './state';
 import type { Agreement, Obligation, ObligationCheck } from '@/contracts/agreements';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -323,11 +324,6 @@ async function patrol(id: Id): Promise<void> {
   if (broken && what?.trim()) breachAgreement(id, what.trim());
 }
 
-const retry = (error: unknown): { retryIn: Ms } => {
-  if (error instanceof BrainError) return { retryIn: 20 * MINUTE };
-  throw error;
-};
-
 export function startWatching(): Unsubscribe[] {
   return [
     bus.on('x.posted', ({ text, article, repostOfId, replyToId, id, createdAt }) => {
@@ -362,11 +358,14 @@ export function startWatching(): Unsubscribe[] {
     onTask('deals.review', async (payload, task) => {
       if (!dutyIn(payload, true)) return;
       if (!brainAvailable('react')) return;
-      return review(payload, task.at).catch(retry);
+      return review(payload, task.at).catch((error: unknown) => askLater(error, task));
     }),
     onTask('deals.patrol', async ({ id }) => {
       await checkSites();
-      await patrol(id).catch(retry);
+      // It looks again tomorrow anyway.
+      await patrol(id).catch((error: unknown) => {
+        if (!(error instanceof BrainError)) throw error;
+      });
       if (getAgreement(id)?.status === 'signed')
         schedule('deals.patrol', { id }, { in: DAY, key: `patrol:${id}` });
     })

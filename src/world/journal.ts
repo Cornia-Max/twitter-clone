@@ -161,8 +161,11 @@ export function overlap(a: string, b: string): number {
   return shared / Math.min(x.size, y.size);
 }
 
-/** Whether something public has got to somebody who had no part in it. Set by ./buzz: not everybody hears everything. */
-let gotAround: (actorId: Id, entry: JournalEntry, now: Ms) => boolean = () => true;
+/**
+ * Whether something public has got to somebody who had no part in it, or the words in which it did. Set by ./buzz: not
+ * everybody hears everything, and few read more than the first line.
+ */
+let gotAround: (actorId: Id, entry: JournalEntry, now: Ms) => boolean | string = () => true;
 export const setGotAround = (ask: typeof gotAround): void => void (gotAround = ask);
 
 /**
@@ -200,14 +203,9 @@ export function recall(
     const involved = actorId !== undefined && entry.who.includes(actorId);
     if (entry.at < since || entry.at > now || !(everything || entry.public || involved)) return [];
     // What the conversation is about they have in front of them, or look up.
-    if (
-      !everything &&
-      !involved &&
-      actorId !== undefined &&
-      !isNamed(entry, wanted) &&
-      !gotAround(actorId, entry, now)
-    )
-      return [];
+    const asked = everything || involved || actorId === undefined || isNamed(entry, wanted);
+    const heard = asked || gotAround(actorId, entry, now);
+    if (!heard) return [];
     const day = inHomeTime(entry.at, {
       month: 'short',
       day: 'numeric',
@@ -217,7 +215,7 @@ export function recall(
       {
         at: entry.at,
         score: score(entry, entry.at, entry.weight, involved),
-        line: `- ${day}: ${entry.text}`
+        line: `- ${day}: ${heard === true ? entry.text : heard}`
       }
     ];
   });

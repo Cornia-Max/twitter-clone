@@ -1,4 +1,5 @@
 import { hash } from '@/kernel/rng';
+import { bossOf, changed } from './changed';
 import type { AppManifest } from '@/contracts/module';
 
 export type StoreApp = AppManifest & {
@@ -8,8 +9,18 @@ export type StoreApp = AppManifest & {
 };
 
 /** What the store lists: the apps of this world that have a store page. */
-export const listed = (apps: AppManifest[]): StoreApp[] =>
-  apps.filter((app): app is StoreApp => !!app.store && !app.hidden && app.id !== 'play');
+export const listed = (apps: AppManifest[], byApp = changed.get().byApp): StoreApp[] => {
+  return apps
+    .filter((app): app is StoreApp => !!app.store && !app.hidden && app.id !== 'play')
+    .flatMap((app) => {
+      const change = byApp[app.id];
+      if (!change) return app;
+      // Its own company still sees what it took out, or nobody could put it back.
+      if (change.off && !bossOf(app.id)) return [];
+      const { summary = app.store.summary, description = app.store.description } = change;
+      return { ...app, store: { ...app.store, summary, description } };
+    });
+};
 
 /** 'Developer tools' and 'Developer Tools' are one shelf; Google writes it 'Developer Tools'. */
 export const categoryOf = ({ store }: StoreApp): string =>

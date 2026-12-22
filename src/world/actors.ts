@@ -10,6 +10,7 @@ import { activeEmployees } from './company';
 import { perform } from './deeds';
 import { deskWork } from './account-desk/hook';
 import { atComputer, atWork, handOver, leaveIt, nudge, PROMISED, sitDown, workOf } from './hands/begin';
+import { officeCard } from './governments/voice';
 import { overlap, recall, record } from './journal';
 import { lookUp } from './lookup';
 import { heard, objectTo, standpoint, thinkFirst } from './partners';
@@ -153,6 +154,7 @@ const standing = ({ sentiment, familiarity }: Actor['relation']): string =>
 /** Prompt block describing who someone is, including what they remember. */
 export function actorCard(actor: Actor): string {
   const { traits: t, relation } = actor;
+  const office = officeCard(actor);
   const lines = [
     `Name: ${actor.name}${actor.real ? ' (REAL identity, simulated)' : ' (fictional)'}; type: ${actor.kind.replace('_', ' ')}`,
     actor.occupation &&
@@ -160,10 +162,12 @@ export function actorCard(actor: Actor): string {
     (actor.headline || actor.bio) &&
       (actor.headline || actor.bio) !== actor.occupation &&
       `Profile: ${actor.headline || actor.bio}`,
+    ...office,
     `Audience: ${actor.reach.toLocaleString('en-US')}`,
     actor.interests.length > 0 && `Into: ${actor.interests.join(', ')}`,
     `How they write, a habit they do not notice themselves: ${actor.voice}`,
-    actor.kind !== 'org' &&
+    !office.length &&
+      actor.kind !== 'org' &&
       actor.kind !== 'service' &&
       `Temperament: ${describe(t.warmth, 'cold', 'neutral', 'warm')}, ${describe(t.skepticism, 'trusting', 'sensible', 'very skeptical')}, ${describe(t.temper, 'patient', 'normal temper', 'short fuse')}, ${describe(t.humor, 'serious', 'some humour', 'jokes constantly')}, ${describe(t.techSavvy, 'not technical', 'average with tech', 'very technical')}`,
     relation.familiarity < 3 && !relation.notes.length

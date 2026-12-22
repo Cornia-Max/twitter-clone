@@ -1,6 +1,19 @@
 import { memo, useRef, useState } from 'react';
 import cn from 'clsx';
-import { Bookmark, Copy, EyeOff, Flag, Pencil, Smile, Trash2, UserMinus, UserPlus, X } from 'lucide-react';
+import {
+  Bookmark,
+  Copy,
+  EyeOff,
+  Flag,
+  Pencil,
+  Pin,
+  PinOff,
+  Smile,
+  Trash2,
+  UserMinus,
+  UserPlus,
+  X
+} from 'lucide-react';
 import { MINUTE, useNow } from '@/kernel/clock';
 import { share, toast } from '@/os/api';
 import { EmojiPicker } from '@/ui/emoji-picker';
@@ -24,6 +37,7 @@ import {
   savePost
 } from '../../engine/feed';
 import { isConnected, toggleFollow } from '../../engine/network';
+import { leadsPage, pages, pinPost } from '../../engine/pages';
 import { jobOf, linkedin, ME, PAGE } from '../../engine/state';
 import { REACTIONS } from '../../engine/types';
 import { Composer, SendTo } from './composer';
@@ -98,7 +112,8 @@ function Head({ post }: { post: Post }): React.JSX.Element {
     connected: !!s.connections[post.authorId]
   }));
   const [editing, setEditing] = useState<string>();
-  const mine = post.authorId === ME || post.authorId === PAGE;
+  const mine = post.authorId === ME || leadsPage(post.authorId);
+  const pinned = pages.use((s) => s.byId[post.authorId]?.pinnedId === post.id);
   const url = `https://www.linkedin.com/feed/update/${post.id}`;
   const org = getActor(post.authorId)?.kind === 'org';
   return (
@@ -111,6 +126,11 @@ function Head({ post }: { post: Post }): React.JSX.Element {
         <Small className='truncate'>{who.headline}</Small>
         <Small className='flex items-center gap-1'>
           {age(post.at, now)} · <Icon name='globe' size={16} />
+          {pinned && (
+            <span className='flex items-center gap-1'>
+              · <Pin size={13} /> Pinned
+            </span>
+          )}
         </Small>
       </div>
       {!mine && !connected && (
@@ -151,6 +171,15 @@ function Head({ post }: { post: Post }): React.JSX.Element {
           },
           ...(mine
             ? ([
+                ...(post.authorId === ME
+                  ? []
+                  : [
+                      {
+                        label: pinned ? 'Unpin from page' : 'Pin to top of page',
+                        icon: pinned ? <PinOff size={18} /> : <Pin size={18} />,
+                        onSelect: () => pinPost(post.authorId, pinned ? undefined : post.id)
+                      }
+                    ]),
                 { label: 'Edit post', icon: <Pencil size={18} />, onSelect: () => setEditing(post.text) },
                 {
                   label: 'Delete post',
@@ -716,7 +745,7 @@ function CommentRow({
             </Small>
           </div>
           <Small>{age(comment.at, now)}</Small>
-          {(mine || post.authorId === ME || post.authorId === PAGE) && (
+          {(mine || post.authorId === ME || leadsPage(post.authorId)) && (
             <Menu
               align='end'
               trigger={

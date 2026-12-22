@@ -1,5 +1,6 @@
 import type { Employee } from './company';
 import type { Cents, Id, Ms } from './common';
+import type { Place } from './hands';
 
 export interface WorkItem {
   id: Id;
@@ -23,8 +24,10 @@ export interface WorkItem {
   byHand?: boolean;
   /** They do it there now (`src/world/hands`): it ends when that job ends. */
   jobId?: Id;
+  /** Where they were asked for it, and come back with it. */
+  place?: Place;
   /** Files they handed over (`vfs:` addresses). */
-  files?: { name: string; url: string }[];
+  files?: { name: string; url: string; sizeBytes?: number }[];
 }
 
 /** The player's staff. People live in `companies.employees` (src/world/company.ts); this is what one can do with them. */
@@ -35,7 +38,10 @@ export interface WorkforceService {
    * They do it at their own pace and report back ('work.done'), wherever they were asked. The same title again while it is
    * blocked counts as the answer they were waiting for.
    */
-  assign(employeeId: Id, input: { title: string; detail: string; skill?: string }): WorkItem | null;
+  assign(
+    employeeId: Id,
+    input: { title: string; detail: string; skill?: string; place?: Place }
+  ): WorkItem | null;
   /** Answers the question a blocked piece of work waits for. */
   clarify(workId: Id, answer: string): void;
   terminate(employeeId: Id, reason: string): void;
@@ -52,6 +58,8 @@ export interface TeamRoomService {
    * said there, not by mail. Null for people who are not in there.
    */
   roomFor(employeeId: Id, skill: string): string | null;
+  /** The same room, as a place somebody at their computer comes back to with files. */
+  placeFor(employeeId: Id, skill: string): Place | null;
   /** They write there. False when they are not in there. */
   say(employeeId: Id, skill: string, text: string, at: Ms): Promise<boolean>;
   /** Something all of them know about and will bring up. */

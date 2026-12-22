@@ -1,14 +1,33 @@
 import { oneLine } from '@/brain/quote';
 import { getActor } from '@/world/actors';
 import { helpIn } from '@/world/helper';
-import { threads } from './state';
+import { postById } from './feed';
+import { nameOf, threads } from './state';
 import { send, threadOf } from './threads';
 import type { Unsubscribe } from '@/contracts/common';
+import type { Talk } from '@/world/helper';
 
-/** LinkedIn messages for the player's assistant. `ref` is whoever is written to. */
+/** Something the player publishes; with somebody else's post when they share that. */
+function postTalk(sharedId: string): Talk {
+  const shared = sharedId ? postById(sharedId) : undefined;
+  return {
+    app: 'linkedin',
+    ref: `post${sharedId && `:${sharedId}`}`,
+    with: 'everybody',
+    lines: shared ? [{ mine: false, name: nameOf(shared.authorId), text: shared.text, at: shared.at }] : [],
+    stamp: 'new',
+    place: `A LinkedIn post${shared ? ' that shares the one above' : ''}: a few short paragraphs, plain, no hashtags, nothing that sounds like advertising.`,
+    maxLength: 3000,
+    open: true,
+    closed: true
+  };
+}
+
+/** LinkedIn for the player's assistant. `ref` is whoever is written to, or 'post' for something published. */
 export const startHelping = (): Unsubscribe =>
   helpIn('linkedin', {
     read: (ref) => {
+      if (ref.startsWith('post')) return postTalk(ref.slice(5));
       const actor = getActor(ref);
       if (!actor) return undefined;
       const all = threadOf(ref)?.messages.slice(-40) ?? [];

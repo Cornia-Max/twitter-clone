@@ -132,7 +132,7 @@ describe('answer for me', () => {
     expect(about('Our lawyer will be in touch')).toContain('legal');
     expect(about('It is $4,000. OK?', { text: 'Yes, go ahead.' })).toContain('$4,000');
     expect(about('It is $4,000. OK?', { text: 'That is too much for me.' })).toBeUndefined();
-    expect(about('When?', { text: 'On [date].' })).toContain('[date]');
+    expect(about('When?', { text: 'On [date].' })).toContain(': date.');
     expect(about('Fine?', { agreesToUsd: 900 })).toContain('$900');
   });
   it('answers, and stops when it is turned off in the middle', async () => {

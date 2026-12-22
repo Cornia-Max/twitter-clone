@@ -7,6 +7,8 @@ import { GITIGNORE, LICENSES, licenseText } from '../../data/templates';
 import { languageOf } from '@/ui/code-language';
 import { loadFile, loadTree } from '../../data/source';
 import { commitFiles } from '../../engine/commits';
+import { commitReal } from '../../engine/real';
+import { isBinary, textOf } from '../../../git/store';
 import { findSecrets } from '../../engine/secrets';
 import { me } from '../../engine/account';
 import { diffTexts } from '../../../git/diff';
@@ -36,7 +38,21 @@ function useCommit(
   const { repo, base, reload } = useRepo();
   const { navigate } = usePage();
   return async (files, { message, newBranch }, to) => {
-    if (!repo.own) return 'You do not have write access to this repository.';
+    if (!repo.own) {
+      const made = files.map(({ path, data }) => ({
+        path,
+        text: data === null ? null : typeof data === 'string' ? data : isBinary(data) ? undefined : textOf(data)
+      }));
+      if (made.some(({ text }) => text === undefined)) return 'Only text files can be added here.';
+      const done = await commitReal(repo.fullName, {
+        files: made as { path: string; text: string | null }[],
+        message
+      });
+      if (!done.ok) return done.error;
+      reload();
+      navigate(to, { replace: true });
+      return null;
+    }
     const done = await commitFiles(repo.own.key, {
       branch: newBranch ?? branch,
       from: newBranch ? branch : undefined,

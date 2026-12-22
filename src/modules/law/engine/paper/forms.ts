@@ -166,7 +166,7 @@ const stampFor =
 
 /* ------------------------------------------------------ papers ---------------------------------------------------- */
 
-function pleading(file: LegalCase, entry: CaseEntry, court: Court): PaperLayout {
+function pleading(file: LegalCase, entry: CaseEntry, court: Court, signed: boolean): PaperLayout {
   const lined = california(court) && entry.by !== 'court';
   const side = entry.by === 'court' ? null : entry.by;
   const from = side ? signer(file, side, court) : [];
@@ -195,7 +195,7 @@ function pleading(file: LegalCase, entry: CaseEntry, court: Court): PaperLayout 
         { kind: 'text', runs: [text('Respectfully submitted,')], x: 220, after: 10, keep: true },
         {
           kind: 'text',
-          runs: [text(`/s/ ${file[side].counsel?.lawyer ?? file[side].name}`, 'i')],
+          runs: [text(!signed ? ' ' : `/s/ ${file[side].counsel?.lawyer ?? file[side].name}`, 'i')],
           x: 220,
           after: 2,
           keep: true
@@ -466,8 +466,8 @@ export function letterPaper(input: {
   });
 }
 
-/** Any paper of a case, set the way that court wants it. */
-export function paperOf(file: LegalCase, entry: CaseEntry): PaperLayout {
+/** Any paper of a case, set the way that court wants it. A draft waits for its signature. */
+export function paperOf(file: LegalCase, entry: CaseEntry, { signed = true } = {}): PaperLayout {
   const court = courtOf(file);
   if (entry.kind === 'summons' && court.system === 'ecf') return summons(file, entry, court);
   const between =
@@ -485,7 +485,7 @@ export function paperOf(file: LegalCase, entry: CaseEntry): PaperLayout {
       country: court.country
     });
   }
-  return pleading(file, entry, court);
+  return pleading(file, entry, court, signed);
 }
 
 export const fileNameOf = (file: LegalCase, entry: CaseEntry): string => {

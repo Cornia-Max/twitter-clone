@@ -327,7 +327,7 @@ describe('being sued', () => {
     expect(filePaper(id, { type: 'answer', title: 'Answer', text: 'Once more, with feeling.' }).ok).toBe(
       false
     );
-    await live(4);
+    await live(6);
     expect(file(id).stage).toBe('discovery');
     expect(file(id).hearingAt).toBeDefined();
     for (let i = 0; i < 110 && !file(id).judgment; i++) await live(1);
@@ -412,7 +412,7 @@ describe('being sued', () => {
         text: 'I was in hospital in January.'
       }).ok
     ).toBe(true);
-    await live(17);
+    await live(20);
     expect(file(id).judgment).toBeUndefined();
     expect(openDeadlines(file(id), 'defendant').some((d) => d.kind === 'answer')).toBe(true);
   });

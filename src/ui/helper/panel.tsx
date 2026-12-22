@@ -3,7 +3,7 @@ import cn from 'clsx';
 import { ArrowUp, Languages, RotateCcw, ShieldAlert, Undo2, X } from 'lucide-react';
 import { openApp } from '@/os/api';
 import { useLongPress } from '@/ui/gestures';
-import { change, helper, mayGuess, TONES } from '@/world/helper';
+import { change, helper, mayGuess, placeOf, TONES } from '@/world/helper';
 import { openAdvice } from './advice-sheet';
 import { AutoLine, openAuto } from './auto-sheet';
 import { Chip, FADED, FIELD, GapFields, Mark, paperNames, SOFT, Thinking } from './kit';
@@ -34,12 +34,15 @@ const DWELL = 1200;
 export function AnswerChips({
   onWish,
   roomy,
+  warned,
   ...props
 }: HelperProps & {
   /** Opens the panel with a wish of one's own. */
   onWish: () => void;
   /** There is room for more than one line of buttons. */
   roomy?: boolean;
+  /** The app says itself what is wrong with this message. */
+  warned?: boolean;
 }): React.JSX.Element | null {
   const { app, talk: ref, version, write, tone, className } = props;
   const on = helper.use((s) => s.on);
@@ -56,12 +59,14 @@ export function AnswerChips({
     <>
       {!suggested && !busy && <Chip onClick={() => load()}>Suggest answers</Chip>}
       <Chip onClick={() => openAdvice({ app, talk: ref, write })}>What should I do?</Chip>
-      {roomy && !standing && <Chip onClick={() => openAuto(talk)}>Answer for me</Chip>}
+      {roomy && !standing && placeOf(app)?.listen && (
+        <Chip onClick={() => openAuto(talk)}>Answer for me</Chip>
+      )}
     </>
   );
   return (
     <div className={cn('space-y-2', tone, className)}>
-      {suggested?.warning && waits && <Warning text={suggested.warning} />}
+      {suggested?.warning && waits && !warned && <Warning text={suggested.warning} />}
       {suggested?.theirs && waits && <Theirs text={suggested.theirs} />}
       {standing && <AutoLine talk={talk} standing={standing} />}
       {(!roomy || (waits && (busy === 'suggest' || suggested))) && (
@@ -202,7 +207,7 @@ export function HelperPanel({
           <Mark />
         </span>
         <span className='min-w-0 flex-1 truncate'>
-          {talk?.lines.length ? `Answer ${talk.with}` : 'Help me write'}
+          {talk?.lines.length && !talk.closed ? `Answer ${talk.with}` : 'Help me write'}
         </span>
         <button
           type='button'
@@ -290,7 +295,7 @@ export function HelperPanel({
               {tone}
             </Chip>
           ))}
-        {!!talk?.lines.length && (
+        {!!talk?.lines.length && !talk.closed && (
           <Chip
             onClick={() =>
               openAdvice({ app, talk: ref, write: (next, papers) => put({ label: '', text: next, papers }) })
@@ -299,7 +304,9 @@ export function HelperPanel({
             What should I do?
           </Chip>
         )}
-        {waits && !standing && <Chip onClick={() => openAuto(talk)}>Answer for me</Chip>}
+        {waits && !standing && placeOf(app)?.listen && (
+          <Chip onClick={() => openAuto(talk)}>Answer for me</Chip>
+        )}
       </div>
     </section>
   );

@@ -137,6 +137,7 @@ why: when mine is false, one short sentence to the person: what is asked and why
 text: the answer, also when mine is false.
 Never agree to anything <their_rule> excludes. Never commit to more than is asked.`;
 
+const MORE = 'They wrote again. Still open: ';
 const answering = new Set<string>();
 
 async function answer(app: HelperApp, ref: string, stamp: string): Promise<void> {
@@ -147,7 +148,10 @@ async function answer(app: HelperApp, ref: string, stamp: string): Promise<void>
   if (standing.waits) {
     // They have dealt with it themselves since, so routine goes on.
     const since = waiting.get(key) ?? standing.since;
-    if (!talk.lines.some(({ mine, at }) => mine && at > since)) return;
+    if (!talk.lines.some(({ mine, at }) => mine && at > since)) {
+      if (!standing.waits.startsWith(MORE)) setWait(app, ref, `${MORE}${standing.waits}`, talk.with);
+      return;
+    }
     setWait(app, ref, undefined);
   }
   if (answering.has(key)) return;
@@ -258,7 +262,8 @@ export function whyNot(
     .join('\n');
   const limit = ceiling(rule);
   const dollars = (n: number): string => `$${n.toLocaleString('en-US')}`;
-  if (talk.warning ?? said.warning) return talk.warning ?? said.warning ?? undefined;
+  if (talk.warning) return talk.warning;
+  if (said.warning) return said.why || said.warning;
   if (['legal', 'threat', 'press', 'personal', 'strange'].includes(said.kind) || !said.mine)
     return said.why || 'This is more than routine.';
   if (LEGAL.test(theirs)) return 'This has legal weight, so I leave it to you.';
@@ -268,7 +273,10 @@ export function whyNot(
   const sum = Math.max(mostMoney(said.text), YES.test(said.text) ? mostMoney(theirs) : 0);
   if (sum > limit && YES.test(said.text))
     return `It is about ${dollars(sum)}. Your limit is ${dollars(limit)}.`;
-  if (bracketsIn(said.text).length) return `I do not know this: ${bracketsIn(said.text).join(', ')}`;
+  if (bracketsIn(said.text).length)
+    return `They need something I do not know: ${bracketsIn(said.text)
+      .map((gap) => gap.slice(1, -1))
+      .join(', ')}.`;
   const today = sentFor(talk.app, talk.ref).filter(({ at }) => clock.now() - at < DAY);
   if (today.length >= ROUNDS)
     return `I have answered ${today.length} times today. Have a look before it goes on.`;

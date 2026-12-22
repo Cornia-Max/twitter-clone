@@ -5,11 +5,17 @@ import { newId } from '@/kernel/ids';
 import { mirror } from '@/mirror';
 import { toast } from '@/os/api';
 import { EmojiPicker } from '@/ui/emoji-picker';
+import { HelperPanel, Mark, useHelperOn } from '@/ui/helper';
 import { pickFiles } from '@/ui/file-picker';
 import { Media } from '@/ui/media';
 import { Menu } from '@/ui/menu';
+import { mimeOf } from '@/ui/mime';
 import { getActor } from '@/world/actors';
+import { useCompany } from '@/world/company';
+import { openGap } from '@/world/helper';
+import { useHoldings } from '@/world/holdings';
 import { postById, publish } from '../../engine/feed';
+import { leadsPage } from '../../engine/pages';
 import { hiring, linkedin, ME, PAGE, threads } from '../../engine/state';
 import { send } from '../../engine/threads';
 import { Button, Empty, Face, Field, RoundButton, Sheet, Small, useNav, useWho } from './kit';
@@ -26,6 +32,14 @@ const kindOf = (mime: string): MediaItem['kind'] =>
         ? 'video'
         : 'file';
 
+/** What another app shared with this one, by its address. */
+const received = (url: string): MediaItem => {
+  const [name] = decodeURIComponent(url)
+    .split(/[?#]/)[0]
+    .match(/[^/]+$/) ?? ['file'];
+  return { id: newId('media'), kind: kindOf(mimeOf(name)), url, name, alt: name, provenance: 'player' };
+};
+
 /** "Start a post". Also reposts with a comment and shares a job. */
 export function Composer({
   open,
@@ -33,17 +47,27 @@ export function Composer({
   repostOfId,
   jobId,
   as: start = ME,
-  text: first = ''
+  text: first = '',
+  files = []
 }: {
   open: boolean;
   onClose: () => void;
   repostOfId?: Id;
   jobId?: Id;
-  as?: typeof ME | typeof PAGE;
+  as?: Id;
   text?: string;
+  /** Addresses of files to begin with. */
+  files?: string[];
 }): React.JSX.Element | null {
   return open ? (
-    <Writer onClose={onClose} repostOfId={repostOfId} jobId={jobId} start={start} first={first} />
+    <Writer
+      onClose={onClose}
+      repostOfId={repostOfId}
+      jobId={jobId}
+      start={start}
+      first={first}
+      files={files}
+    />
   ) : null;
 }
 
@@ -52,24 +76,28 @@ function Writer({
   repostOfId,
   jobId,
   start,
-  first
+  first,
+  files
 }: {
   onClose: () => void;
   repostOfId?: Id;
   jobId?: Id;
-  start: typeof ME | typeof PAGE;
+  start: Id;
   first: string;
+  files: string[];
 }): React.JSX.Element {
   const { navigate } = useNav();
   const [as, setAs] = useState(start);
   const [text, setText] = useState(first);
-  const [media, setMedia] = useState<MediaItem[]>([]);
+  const [media, setMedia] = useState(() => files.slice(0, 9).map(received));
   const [article, setArticle] = useState<Post['article']>();
   const [link, setLink] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [job, setJob] = useState(jobId);
   const page = linkedin.use((s) => s.page);
+  const company = useCompany();
   const jobs = hiring.use((s) => Object.values(s.jobs).filter(({ status }) => status === 'open'));
+  const houses = useHoldings().filter(({ companyId }) => leadsPage(companyId) && companyId !== company?.id);
   const who = useWho(as);
   const original = repostOfId ? postById(repostOfId) : undefined;
   const ready = !!(text.trim() || media.length || article || job || original) && text.length <= 3000;
@@ -112,7 +140,11 @@ function Writer({
     });
     setLink(undefined);
   };
+  const helps = useHelperOn();
+  const [helping, setHelping] = useState(false);
   const post = (): void => {
+    const gap = openGap(text);
+    if (gap) return toast(gap);
     const made = publish({ text, as, media, article, repostOfId, jobId: job });
     onClose();
     toast('Post successful.', { label: 'View post', run: () => navigate(`/feed/update/${made.id}`) });
@@ -153,7 +185,13 @@ function Writer({
                     onSelect: () => setAs(PAGE)
                   }
                 ]
-              : [])
+              : []),
+            ...houses.map(({ companyId, name }) => ({
+              label: name,
+              icon: <Face id={companyId} size={20} />,
+              checked: as === companyId,
+              onSelect: () => setAs(companyId)
+            }))
           ]}
         />
         <textarea
@@ -164,6 +202,24 @@ function Writer({
           className='mt-4 field-sizing-content min-h-32 w-full flex-1 resize-none bg-transparent text-[18px] leading-7 outline-none placeholder:text-(--li-soft)'
           onChange={({ target }) => setText(target.value)}
         />
+        {helps && !helping && (
+          <Button look='line' className='mt-3 self-start' onClick={() => setHelping(true)}>
+            <span className='flex items-center gap-1.5'>
+              <Mark size={17} /> {text.trim() ? 'Rewrite with AI' : 'Write with AI'}
+            </span>
+          </Button>
+        )}
+        {helps && helping && (
+          <HelperPanel
+            app='linkedin'
+            talk={original ? `post:${original.id}` : 'post'}
+            tone='[--ai:var(--li-blue)] [--ai-on:var(--li-on-blue)]'
+            text={text}
+            write={setText}
+            onClose={() => setHelping(false)}
+            className='mt-3 border-t border-(--li-rule) px-4 pt-3'
+          />
+        )}
         {media.length > 0 && (
           <div className={cn('mt-3 grid gap-2', media.length > 1 && 'grid-cols-2')}>
             {media.map((item) => (

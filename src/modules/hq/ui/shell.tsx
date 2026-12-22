@@ -16,8 +16,10 @@ import {
   Menu as MenuIcon,
   PanelsTopLeft,
   Scale,
+  Swords,
   Search,
   ShieldAlert,
+  ShipWheel,
   UserRoundX,
   Users,
   UsersRound,
@@ -37,12 +39,14 @@ import { consoleUrl, edit, hq, keyOf, logged, runs, talks, trust, unread } from 
 import { Finder } from './finder';
 import { FirmLogo } from './logo';
 import { Opening } from './opening';
+import { Autopilot } from './sections/autopilot';
 import { Board } from './sections/board';
 import { Brand } from './sections/brand';
 import { Finance } from './sections/finance';
 import { Front } from './sections/front';
 import { Home } from './sections/home';
 import { Legal } from './sections/legal';
+import { Levers, useLeverCount } from './sections/levers';
 import { Partners, usePartnerRows } from './sections/partners';
 import { Ownership } from './sections/ownership';
 import { People } from './sections/people';
@@ -70,6 +74,7 @@ interface Section {
 export const SECTIONS: Section[] = [
   { id: '', label: 'Home', icon: House, page: Home, group: '' },
   { id: 'requests', label: 'Requests', icon: ListTodo, page: Requests, group: '' },
+  { id: 'autopilot', label: 'Autopilot', icon: ShipWheel, page: Autopilot, group: '' },
   { id: 'partners', label: 'Partners', icon: Handshake, page: Partners, group: '' },
   { id: 'people', label: 'People', icon: Users, page: People, group: 'Company' },
   { id: 'finance', label: 'Finance', icon: Landmark, page: Finance, group: 'Company' },
@@ -96,6 +101,7 @@ export const SECTIONS: Section[] = [
   { id: 'review', label: 'Review queue', icon: Flag, page: Review, group: 'Users', only: 'platform' },
   { id: 'accounts', label: 'Accounts', icon: UserRoundX, page: Accounts, group: 'Users', only: 'platform' },
   { id: 'policy', label: 'Policy', icon: FileText, page: Policy, group: 'Users', only: 'platform' },
+  { id: 'levers', label: 'Leverage', icon: Swords, page: Levers, group: 'Risk' },
   { id: 'legal', label: 'Legal', icon: Scale, page: Legal, group: 'Risk' },
   { id: 'security', label: 'Security', icon: ShieldAlert, page: Security, group: 'Risk' }
 ];
@@ -112,9 +118,11 @@ function useCounts(firm: Firm): Record<string, number> {
   const threads = talks.use((s) => s.byId);
   const cases = trust.use((s) => s.cases);
   const partners = usePartnerRows(firm.id);
+  const levers = useLeverCount(firm.id);
   const mine = Object.values(threads).filter((t) => t.firmId === firm.id);
   const news = (kind: string): number => mine.filter((t) => t.kind === kind && unread(t)).length;
   return {
+    levers,
     requests: mine.filter((t) => t.order?.stage === 'proposed' || (t.kind === 'order' && unread(t))).length,
     partners: partners.filter(({ stage }) => stage === 'sign' || stage === 'answered').length,
     people: news('person'),

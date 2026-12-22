@@ -1,6 +1,8 @@
-import { DAY, HOUR } from '@/kernel/clock';
+import { clock, DAY, HOUR } from '@/kernel/clock';
+import { rng } from '@/kernel/rng';
 import { pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
+import { localTime } from '@/world/orgs';
 import { homeOf } from './cast';
 import { courtDay, setDeadline } from './docket';
 import { caseOf } from './state';
@@ -37,7 +39,21 @@ export function plan(
   at: Ms,
   more: { entryId?: Id; why?: string; since?: Ms } = {}
 ): void {
-  schedule('law.step', { caseId, step, ...more }, { at, key: stepKey(caseId, step, more.entryId) });
+  const key = stepKey(caseId, step, more.entryId);
+  schedule(
+    'law.step',
+    { caseId, step, ...more },
+    { at: atTheDesk(at, `${key}:${Math.floor(at / DAY)}`), key }
+  );
+}
+
+/** Lawyers, clerks and judges write between breakfast and dinner on working days. What is due right now stays. */
+function atTheDesk(at: Ms, seed: string): Ms {
+  if (at < clock.now() + 2 * HOUR) return at;
+  const { timezone } = homeOf();
+  const { hour, weekday } = localTime(timezone, at);
+  if (weekday > 0 && weekday < 6 && hour >= 8.5 && hour < 18) return at;
+  return courtDay(hour >= 18 ? at + DAY : at, rng(seed).float(8.6, 14), timezone);
 }
 
 export const planned = (caseId: Id, step: Step, entryId?: Id): Task<TaskMap['law.step']> | undefined =>

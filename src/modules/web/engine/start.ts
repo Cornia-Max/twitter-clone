@@ -19,6 +19,7 @@ import { net } from './net';
 import { domainConfig } from './resolve';
 import { web } from './state';
 import { DeploymentView } from './view';
+import { startSiteTalk } from './talk/visitors';
 import { describeSites, startVisitors } from './visitors';
 import type { Unsubscribe } from '@/contracts/common';
 
@@ -41,6 +42,7 @@ export function startWeb(): Unsubscribe[] {
     startApi(),
     ...startContact(),
     ...startVisitors(),
+    ...startSiteTalk(),
     startContactForms()
   ];
 }

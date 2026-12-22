@@ -3,11 +3,12 @@ import { clock } from '@/kernel/clock';
 import { allSites } from '@/os/api';
 import { isParkingTarget, isVercelTarget, stageAt } from './dns';
 import { isRegistered, ownedDomain, route } from './domains';
-import { fromBase64 } from './files';
+import { fromBase64, toBase64 } from './files';
 import { through } from './front';
 import { handle, handlerFor, hasHandler } from './handlers';
 import { certificateReadyAt, hostingFor, isOffline, parseUrl } from './resolve';
 import { latency, notFound, serve } from './routes';
+import { isCommentsPath, serveComments } from './talk/serve';
 import { registrableDomain } from './tlds';
 import type { RawResponse } from '@/contracts/mirror';
 import type { NetFailure, NetService, SimRequest, SimResponse } from '@/contracts/web';
@@ -19,7 +20,8 @@ const MESSAGES: Record<NetFailure['code'], (host: string, port: string) => strin
   EPROTO: (host) => `write EPROTO ${host}: ssl3_read_bytes:tlsv1 alert internal error:SSL alert number 80`,
   CERT_HAS_EXPIRED: () => 'certificate has expired',
   ERR_INVALID_URL: (host) => `Invalid URL: ${host}`,
-  ERR_INTERNET_DISCONNECTED: () => 'net::ERR_INTERNET_DISCONNECTED'
+  ERR_INTERNET_DISCONNECTED: () => 'net::ERR_INTERNET_DISCONNECTED',
+  EFBIG: (host) => `the file on ${host} is larger than the 64 MB Mirrorworld brings into the browser`
 };
 
 export function netFailure(code: NetFailure['code'], host: string, port = '443'): NetFailure {
@@ -68,6 +70,7 @@ async function answer(request: SimRequest): Promise<SimResponse> {
   if (handler) return handler(request);
 
   const hosting = hostingFor(host);
+  if (hosting?.deployment && isCommentsPath(url.pathname)) return serveComments(hosting.project, request);
   // Another host's own server answers for its sites, by address, further down.
   if (hosting && !hosting.project.provider) {
     const { project, deployment, redirect } = hosting;
@@ -146,7 +149,21 @@ async function realWeb(request: SimRequest, host: string, port: string): Promise
   const real = await mirror.raw(request.url).catch(() => null);
   if (real && request.method === 'HEAD') return { status: real.status, headers: headersOf(real), body: '' };
   // The first part of a large file would look like the whole of it.
-  if (real?.truncated) throw netFailure('ETIMEDOUT', host, port);
+  if (real?.truncated) {
+    const whole = await mirror.file(request.url);
+    if (whole && !whole.refused)
+      return {
+        status: whole.status,
+        headers: {
+          ...whole.headers,
+          'content-length': String(whole.body.length),
+          'access-control-allow-origin': '*'
+        },
+        body: toBase64(whole.body),
+        encoding: 'base64'
+      };
+    throw netFailure(whole?.refused === 'too-large' ? 'EFBIG' : 'ETIMEDOUT', host, port);
+  }
   if (real)
     return {
       status: real.status,

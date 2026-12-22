@@ -15,6 +15,7 @@ import { ConnectedPage, NetworkPage } from './pages/network';
 import { DndPage, HistoryPage, NotificationsPage } from './pages/notifications';
 import { MemoryPage } from './pages/memory';
 import { ServicesPage } from './pages/services';
+import { AutopilotSettingsPage } from './pages/autopilot';
 import { HelperPage } from './pages/helper';
 import { LocationPage } from './pages/location';
 import { SecurityPage } from './pages/security';
@@ -29,6 +30,7 @@ const PAGES: Record<string, () => React.JSX.Element> = {
   '/claude': ClaudePage,
   '/time': TimePage,
   '/helper': HelperPage,
+  '/autopilot': AutopilotSettingsPage,
   '/activity': ActivityPage,
   '/cash': CashPage,
   '/data': DataPage,

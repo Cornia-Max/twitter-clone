@@ -58,7 +58,7 @@ export function wishForCall(text = '', of?: { actorId: Id; at: Ms }): string {
   return /\b(call|ring|phone)\s+(me|us|my\b)|\bgive (me|us) a (call|ring)|\b(hop|get|jump) on a (quick )?(call|phone)|\b(prefer|rather)\b[^.!?]{0,40}\b(talk|call|phone)|\b(ruf|rufen sie) (mich|uns)|\bllám[ae]me|\bappele[zr]?[- ]moi/i.test(
     text
   ) && !/\b(don'?t|do not|never|stop) (call|ring|phone)/i.test(text)
-    ? 'In their last message the player asks to be PHONED. That is a request of its own: either you ring (ring_player), which is what nearly everybody does who wants to keep the customer or the friend, also when the answer is no, or you say why you will not.'
+    ? 'In their last message the player asks to be PHONED. That is a request of its own: either you ring (ring_player), which is what nearly everybody does who wants to keep the customer or the friend, also when the answer is no, or you say why you will not. Without another time named it is now.'
     : '';
 }
 

@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { personOfApi } from '../../data/source';
+import { changeOf } from '../../engine/changes';
+import { adopt, mergeReal } from '../../engine/real';
 import { getApi } from '../../data/client';
 import { asPerson, useMe } from '../../engine/account';
 import { awaitAnswer } from '../../engine/replies';
@@ -265,6 +267,34 @@ function Answer({ thread, canClose }: { thread: Thread; canClose: boolean }): Re
   );
 }
 
+/** The changes of a real pull request go into the files as they are here. */
+function RealMerge({ thread }: { thread: Thread }): React.JSX.Element {
+  const { repo, reload } = useRepo();
+  const [step, setStep] = useState<'idle' | 'busy' | { error: string }>('idle');
+  return (
+    <div className='mt-4 rounded-md border border-(--c-line) p-4 text-sm'>
+      <Button
+        look='primary'
+        disabled={step === 'busy' || repo.archived}
+        onClick={() => {
+          setStep('busy');
+          void mergeReal(thread.id, asPerson()).then((done) => {
+            setStep(done.ok ? 'idle' : { error: done.error });
+            if (done.ok) reload();
+          });
+        }}
+      >
+        {step === 'busy' ? 'Merging…' : 'Merge pull request'}
+      </Button>
+      {typeof step === 'object' && (
+        <p role='alert' className='mt-2 text-(--c-danger)'>
+          {step.error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Conversation({ thread }: { thread: Thread }): React.JSX.Element {
   const { mine, repo } = useRepo();
   const { navigate } = usePage();
@@ -285,6 +315,9 @@ function Conversation({ thread }: { thread: Thread }): React.JSX.Element {
           )}
         </div>
         {thread.pull && repo.own && <MergeBox thread={thread} />}
+        {thread.real && thread.kind === 'pull' && thread.state === 'open' && mine && (
+          <RealMerge thread={thread} />
+        )}
         <div className='mt-4 border-t-2 border-(--c-line) pt-5'>
           {!account ? (
             <Flash
@@ -312,8 +345,12 @@ function Conversation({ thread }: { thread: Thread }): React.JSX.Element {
 
 export function ThreadPage({ num, tab }: { num: number; tab: PullTab }): React.JSX.Element {
   const { repo, mine } = useRepo();
-  const key = repo.own?.key ?? keyOf(repo.fullName);
+  const key = repo.own?.key ?? changeOf(repo.fullName)?.key ?? keyOf(repo.fullName);
   const { thread } = threads.use((s) => ({ thread: s.byId[threadId(key, num)] }));
+  // Whoever runs the company takes a real conversation in hand by opening it.
+  useEffect(() => {
+    if (!thread && mine && !repo.own) void adopt(repo.fullName, num);
+  }, [thread, mine, repo.own, repo.fullName, num]);
   if (!thread) return repo.own ? <NotFound /> : <RealThread num={num} />;
   const row = rowOf(thread);
   return (
@@ -321,7 +358,9 @@ export function ThreadPage({ num, tab }: { num: number; tab: PullTab }): React.J
       <Heading thread={thread} row={row} editable={mine || thread.author.provenance === 'player'} />
       {!repo.own && (
         <Flash icon='info' className='mb-4'>
-          This conversation exists only in this world. Nothing here was sent to the real project.
+          {thread.real
+            ? 'A real conversation that goes on in this world. Nothing here is sent to the real project.'
+            : 'This conversation exists only in this world. Nothing here was sent to the real project.'}
         </Flash>
       )}
       {thread.pull ? (

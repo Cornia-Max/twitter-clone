@@ -1,3 +1,4 @@
+import { startPageTalk } from './about-pages';
 import { MINUTE } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
 import { startActs } from './acts';
@@ -9,6 +10,7 @@ import { userOf } from './people';
 import { startPlans } from './plan';
 import { send, startPlayer } from './player';
 import { dmWith, startSetup, sync } from './setup';
+import { startHelping } from './helper';
 import { lookAround, startTalk } from './talk';
 import { editWs, open, pathOf, slack, wsOf } from './state';
 import type { ModuleDef } from '@/contracts/module';
@@ -41,6 +43,7 @@ export function startSlack(): Unsubscribe[] {
   });
   startActs();
   return [
+    startPageTalk(),
     ...startPlans(),
     ...startSetup(),
     ...startTalk(),
@@ -48,6 +51,7 @@ export function startSlack(): Unsubscribe[] {
     ...startHandsRoom(),
     ...startBots(),
     ...startPlayer(),
+    startHelping(),
     ...startHuddles()
   ];
 }

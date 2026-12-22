@@ -2,6 +2,7 @@ import { bus } from '@/kernel/bus';
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { createSlice } from '@/kernel/slice';
+import { heldUp } from './levers/state';
 import { getPlayer, playerName } from './player';
 import { accountsState } from './accounts-state';
 import type { Email, EmailAddress, OsNotification, SmsMessage } from '@/contracts/comms';
@@ -196,6 +197,8 @@ export function deliverEmail(input: {
   if (!inbox) return null;
   const { spam, to = inbox, ...rest } = input;
   if (!arrives(to.email)) return null;
+  // Google sends it back before anybody here sees it.
+  if (heldUp('mail', input.from.email.split('@').pop() ?? '')?.mode === 'bounce') return null;
   const id = newId('mail');
   const email: Email = {
     ...rest,

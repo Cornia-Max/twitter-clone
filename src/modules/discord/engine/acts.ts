@@ -66,7 +66,8 @@ export async function runPlannedAct(channelId: Id, item: Extract<Planned, { type
       tryService('workforce')?.assign(employee.id, {
         title: String(args.title),
         detail: String(args.detail),
-        skill: args.skill ? String(args.skill) : undefined
+        skill: args.skill ? String(args.skill) : undefined,
+        place: { app: 'discord', ref: channelId }
       });
   } else if (act === 'hands')
     startJob({

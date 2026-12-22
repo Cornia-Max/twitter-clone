@@ -1,4 +1,4 @@
-import { brain, brainAvailable, BrainError } from '@/brain';
+import { brain, brainAvailable } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
@@ -26,6 +26,7 @@ import { z } from 'zod';
 import { withdraw } from './deliver';
 import { DEALS, partyName, stateOf } from './parties';
 import { askAgain, planPerformance, reliability } from './perform';
+import { askLater } from './patience';
 import { deals } from './state';
 import { planWatch } from './watch';
 import type { Agreement, AgreementEvent } from '@/contracts/agreements';
@@ -278,8 +279,7 @@ export function startClaims(): Unsubscribe[] {
       try {
         await respond(id, task.at);
       } catch (error) {
-        if (error instanceof BrainError) return { retryIn: 20 * MINUTE };
-        throw error;
+        return askLater(error, task);
       }
     })
   ];

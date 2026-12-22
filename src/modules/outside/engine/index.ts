@@ -12,7 +12,7 @@ import { streetsBetween } from './routes';
 import { enterVisit, settleScene, wakeScene } from './scene';
 import { currentPlace, homePlace, outside, sameTown } from './state';
 import { onArrival, settleTrip, startTrips, travelTime } from './trips';
-import { arrange, cancel, deadlineOf, outcomes, settleVisits, visitAt, visits } from './visits';
+import { amend, arrange, cancel, deadlineOf, outcomes, settleVisits, visitAt, visits } from './visits';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 
 /** Journeys first: somebody who arrived while nobody looked did not miss the appointment there. */
@@ -31,6 +31,7 @@ export function tick(now: Ms): void {
 export function startOutside(): Unsubscribe[] {
   provide('outside', {
     arrange,
+    amend,
     cancel: (id, reason) => cancel(id, reason),
     visits,
     home: homePlace,

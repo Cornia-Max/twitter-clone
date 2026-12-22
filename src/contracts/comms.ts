@@ -17,8 +17,11 @@ export interface OsNotification {
   silent?: boolean;
   /** Something that is still going on (a call, a program): it cannot be swiped away. */
   ongoing?: boolean;
-  /** Buttons under it. `input` opens a line to write in. The sender listens to the bus event 'notification.action'. */
-  actions?: { id: string; label: string; input?: boolean }[];
+  /**
+   * Buttons under it. `input` opens a line to write in, `locked` works on the lock screen without unlocking (stopping
+   * something, never opening it). The sender listens to the bus event 'notification.action'.
+   */
+  actions?: { id: string; label: string; input?: boolean; locked?: boolean }[];
   read: boolean;
 }
 

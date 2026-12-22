@@ -11,6 +11,7 @@ import { getActor } from '@/world/actors';
 import { inHomeTime, worldBrief } from '@/world/brief';
 import { isOnline } from '@/os/api';
 import { currentCompany } from '@/world/company';
+import { heldOutages } from '@/world/levers';
 import { findOrg, orgActor } from '@/world/orgs';
 import { playerName } from '@/world/player';
 import { siteOf } from '@/world/sites';
@@ -105,7 +106,14 @@ function deadSites(): { host: string; by: Id; what: string }[] | null {
 export function lookAround(now: Ms): void {
   const { lookedAt } = watch.get();
   const since = Math.max(lookedAt || now - 2 * HOUR, now - 14 * DAY);
-  const products = tryService('status')?.outages?.(Math.min(since, now - 2 * MINUTE)) ?? [];
+  const failing = tryService('status')?.outages?.(Math.min(since, now - 2 * MINUTE)) ?? [];
+  // What somebody else holds up is no failure, but people run into it all the same.
+  const products = [
+    ...failing,
+    ...heldOutages(Math.min(since, now - 2 * MINUTE), now).filter(
+      ({ id }) => !failing.some((one) => one.id === id)
+    )
+  ];
   for (const { id, domain, endedAt, said, ...rest } of products) {
     const org = findOrg(domain);
     if (!org) continue;

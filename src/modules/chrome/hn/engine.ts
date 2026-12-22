@@ -7,8 +7,10 @@ import { newId } from '@/kernel/ids';
 import { clamp, rng } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
+import { catches, paced, travels } from '@/world/buzz';
 import { castPeople } from '@/world/casting';
 import { notify } from '@/world/comms';
+import { controls } from '@/world/holdings';
 import { persona } from '@/world/personas';
 import { findPublished } from '@/world/published';
 import { markdownText } from '../search/corpus';
@@ -48,7 +50,7 @@ function open(input: Omit<HnThread, 'id' | 'comments' | 'rounds'>): HnThread {
     schedule(
       'chrome.hn.talk',
       { threadId: thread.id },
-      { at: thread.at + r.float(25, 80) * MINUTE, key: `hn:${thread.id}` }
+      { at: thread.at + paced(r.float(6, 40) * MINUTE * (points > 60 ? 0.4 : 1)), key: `hn:${thread.id}` }
     );
   return thread;
 }
@@ -94,22 +96,28 @@ export function reply(threadId: Id, text: string, by: string, parentId?: Id): vo
     return;
   const r = rng(id);
   if (r.chance(finalPoints(thread) > 8 ? 0.75 : 0.3))
-    schedule('chrome.hn.talk', { threadId, answerTo: id }, { in: r.float(5, 70) * MINUTE });
+    schedule('chrome.hn.talk', { threadId, answerTo: id }, { in: paced(r.float(3, 40) * MINUTE) });
 }
+
+/** Eighty characters are all a title gets there, and nobody stops in the middle of a word. */
+const titleOf = (text: string): string =>
+  text.length <= 80 ? text : text.slice(0, 81).replace(/[\s,.:;]+\S*$/, '');
 
 const known = (url: string): boolean => !!url && hn.get().threads.some((t) => t.url === url);
 
 function hearHeadline(event: Headline): void {
-  if (!event.url || event.about !== 'player' || known(event.url)) return;
+  const led = !!event.actorId && controls(event.actorId);
+  // Of everybody else's news only what the trade talks about is handed in at once; the rest comes as an article.
+  if (!event.url || known(event.url) || (event.about !== 'player' && !led && event.importance < 0.35)) return;
   if (!TOPICS.test([...event.tags, event.kind, event.title].join(' '))) return;
   const r = rng(`${event.id}:hn`);
   if (!r.chance(clamp(event.importance * 2.2, 0.02, 0.95))) return;
   // Somebody has to find it first.
   open({
-    title: event.title.slice(0, 80),
+    title: titleOf(event.title),
     url: event.url,
     by: handleOf(`hn:${event.id}`),
-    at: event.at,
+    at: event.at + (travels(catches(event.importance, event.title), 'hn', r) ?? 0),
     appeal: event.importance,
     facts: event.facts
   });
@@ -128,10 +136,10 @@ function hearArticle(article: SimArticle): void {
   // Below this nobody who hands in links has come across it.
   if (importance < 0.15) return;
   open({
-    title: article.title.slice(0, 80),
+    title: titleOf(article.title),
     url: article.url,
     by: handleOf(`hn:${article.id}`),
-    at: article.publishedAt,
+    at: article.publishedAt + (travels(importance, 'hn', rng(`${article.id}:hn`)) ?? 0),
     appeal: importance * 0.8,
     facts: `${article.dek} ${markdownText(article.body).slice(0, 1800)}`
   });

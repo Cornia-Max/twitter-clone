@@ -34,6 +34,8 @@ export interface ApiRepo {
   license: { spdx_id: string | null; name: string } | null;
   default_branch: string;
   archived: boolean;
+  /** Only of a company the player runs, when it was hidden in this world. */
+  private?: boolean;
   has_issues?: boolean;
   created_at: string;
   pushed_at: string;

@@ -340,13 +340,17 @@ function announce(e: Engagement, subject: string, text: string, at: Ms, importan
 function engagementLetter(
   lawyer: Lawyer,
   firm: Firm,
-  e: Pick<Engagement, 'matter' | 'retainerCents' | 'hourlyCents' | 'contingency' | 'about'>
+  e: Pick<Engagement, 'matter' | 'retainerCents' | 'hourlyCents' | 'contingency' | 'about'>,
+  file?: LegalCase
 ): string {
+  const matter = file
+    ? `We act for ${file[file.playerIs].name} in ${file.title}${file.docket ? `, ${file.docket}, before the ${file.court}` : ''} (${file.cause}), and in talks to settle it. An appeal would be a new matter.`
+    : `You asked us for help with the following, in your words: \u201c${e.about.trim()}\u201d We act in this matter only.`;
   return `Dear ${playerName()},
 
 Thank you for asking ${firm.name} to represent you. This letter sets out the terms.
 
-1. **Matter.** ${e.matter}. ${e.about}
+1. **Matter.** ${matter}
 2. **Who does the work.** ${lawyer.name}, ${lawyer.title.toLowerCase()}, is responsible for the matter.
 3. **Fees.** ${!e.contingency && !e.hourlyCents ? 'This is legal aid. You pay nothing.' : e.contingency ? `Our fee is ${Math.round(e.contingency * 100)}% of whatever is recovered, by judgment or settlement. If nothing is recovered, you owe no fee. Court fees are yours.` : `We charge ${usd(e.hourlyCents)} per hour, in steps of six minutes, for everything done on the matter: reading, writing, calls, messages, hearings. Court fees and costs are extra.`}
 4. **Retainer.** ${e.retainerCents ? `Before we start, ${usd(e.retainerCents)} is paid into our client trust account. Invoices are paid from it first. What is left at the end is returned.` : 'None.'}
@@ -384,7 +388,7 @@ export function proposeEngagement(
     name: 'Engagement letter.pdf',
     kind: 'engagement',
     status: 'waiting',
-    text: engagementLetter(lawyer, firm, base)
+    text: engagementLetter(lawyer, firm, base, file)
   };
   const engagement: Engagement = {
     ...base,
@@ -1223,12 +1227,9 @@ export function startCounsel(): Unsubscribe[] {
       const last = file.entries.at(-1);
       // Their own filings give them nothing new to think about.
       if (last && last.by !== file.playerIs)
-        plan(
-          file.id,
-          'counsel',
-          Math.max(last.at, clock.now()) + wait(lawyer, last.kind === 'service' ? 2.5 : 1.2) + 2 * HOUR,
-          { why: `New on the file: ${last.title}.` }
-        );
+        plan(file.id, 'counsel', last.at + wait(lawyer, last.kind === 'service' ? 2.5 : 1.2) + 2 * HOUR, {
+          why: `New on the file: ${last.title}.`
+        });
     })
   ];
 }

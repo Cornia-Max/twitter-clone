@@ -318,6 +318,40 @@ describe('absence', () => {
     expect(pendingTasks('agency.beat')).toHaveLength(1);
   });
 
+  it('does not put off what everybody talks about, however small the steps are', async () => {
+    const at = clock.now();
+    headlines.set((s) => {
+      s.items.unshift({
+        id: 'news_big',
+        at,
+        title: 'Northwind closes its free tier',
+        facts: '',
+        importance: 0.7,
+        about: 'world'
+      } as (typeof s.items)[number]);
+    });
+    agency.set((s) => {
+      s.nextBeatAt = at + HOUR;
+      s.stirs = [
+        {
+          actorId: ann.id,
+          about: ['Northwind closes its free tier'],
+          noticeAt: at + 5 * MINUTE,
+          because: 'news_big'
+        }
+      ];
+    });
+    for (let step = 0; step < 3; step++) {
+      vi.setSystemTime(at + (step + 1) * 10 * MINUTE);
+      missed(at + step * 10 * MINUTE, clock.now());
+      await flush();
+    }
+    expect(calls('agency.beat')).toHaveLength(1);
+    expect(blockOf(calls('agency.beat')[0].prompt, 'Ann Lee').block).toContain(
+      'Northwind closes its free tier'
+    );
+  });
+
   it('pretends nothing without a key', async () => {
     brain.key = false;
     missed(clock.now() - 5 * DAY, clock.now());

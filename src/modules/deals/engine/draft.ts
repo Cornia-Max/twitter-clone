@@ -1,7 +1,7 @@
-import { brain, brainAvailable, BrainError } from '@/brain';
+import { brain, brainAvailable } from '@/brain';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
-import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
+import { onTask, schedule } from '@/kernel/scheduler';
 import { actorCard, getActor } from '@/world/actors';
 import { agreements, getAgreement, offerAgreement } from '@/world/agreements';
 import { worldBrief } from '@/world/brief';
@@ -11,6 +11,7 @@ import { usd } from '@/world/money';
 import { talkWith } from '@/world/partners';
 import { z } from 'zod';
 import { DEALS, meansOf, partyName, playerFacts, stateOf, writesFrom } from './parties';
+import { askLater } from './patience';
 import { readTerms, scheduleOf, span, Terms } from './terms';
 import type { Actor, TranscriptLine } from '@/contracts/actors';
 import type { Agreement } from '@/contracts/agreements';
@@ -237,7 +238,6 @@ export const onDraft = (): (() => void) =>
     try {
       await draftContract(order, Math.max(task.at, clock.now() - DAY));
     } catch (error) {
-      if (error instanceof BrainError && waitedFor(task) < 14 * DAY) return { retryIn: 20 * MINUTE };
-      throw error;
+      return askLater(error, task);
     }
   });

@@ -3,8 +3,10 @@ import { HOUR, MINUTE } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
 import { startAccounts } from './account/engine';
 import { startSignIn } from './account/sign-in-with-google';
+import { startPageTalk } from './engine/about-pages';
 import { emptyOldMail, startActions } from './engine/actions';
 import { startHelping } from './engine/helper';
+import { startAutopilotMail } from './engine/autopilot';
 import { startFilling } from './engine/autofill';
 import { startMailings } from './engine/alerts';
 import { startSending } from './engine/compose';
@@ -89,7 +91,9 @@ const definition: ModuleDef = {
       ...startMailHands(),
       ...startFilling(),
       startHelping(),
+      startAutopilotMail(),
       ...startMailings(),
+      startPageTalk(),
       startWorkspaces(),
       ...startDesk(),
       startSignIn()

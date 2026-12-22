@@ -10,10 +10,11 @@ import {
   STRIPE,
   USE_BILLING
 } from './billing';
+import { COMMENTS } from './comments';
 import { coreTables, CRYPTO, DB, MAIL, OWN_TABLES } from './data';
 
 /** Working parts a project can start from. `billing` and `admin` need accounts, accounts need the database. */
-export const KITS = ['database', 'auth', 'billing', 'mail', 'admin'] as const;
+export const KITS = ['database', 'auth', 'billing', 'mail', 'admin', 'comments'] as const;
 export type Kit = (typeof KITS)[number];
 
 export function withParts(kits: readonly string[]): Kit[] {
@@ -196,6 +197,7 @@ export function parts(kits: readonly Kit[], owner: string): Record<string, strin
       '/lib/core-tables.ts': coreTables([...kits]),
       '/db/tables.ts': OWN_TABLES
     }),
+    ...(has('comments') && { '/components/comments.tsx': COMMENTS }),
     ...(has('mail') && { '/lib/mail.ts': MAIL }),
     ...(has('auth') && {
       '/lib/crypto.ts': CRYPTO,

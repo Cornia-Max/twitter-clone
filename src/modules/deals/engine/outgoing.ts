@@ -1,5 +1,5 @@
 import { unzipSync, strFromU8 } from 'fflate';
-import { brain, brainAvailable, BrainError } from '@/brain';
+import { brain, brainAvailable } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
@@ -24,6 +24,7 @@ import { z } from 'zod';
 import { mailsWith } from './draft';
 import { changeEnvelope, envelopeOf } from './envelopes';
 import { DEALS, meansOf, playerFacts, stateOf } from './parties';
+import { askLater } from './patience';
 import { deals } from './state';
 import { readTerms, Terms } from './terms';
 import type { Actor } from '@/contracts/actors';
@@ -272,8 +273,7 @@ export function startOutgoing(): Unsubscribe[] {
       try {
         await consider(agreement, Math.max(task.at, clock.now() - DAY));
       } catch (error) {
-        if (error instanceof BrainError) return { retryIn: 20 * MINUTE };
-        throw error;
+        return askLater(error, task);
       }
     }),
     // A mail about an open envelope makes them look at it again.

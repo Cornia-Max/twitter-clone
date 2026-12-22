@@ -1,7 +1,9 @@
 import cn from 'clsx';
 import { FastForward } from 'lucide-react';
 import { useSpeed } from '@/kernel/time';
+import { AutopilotMark } from '@/ui/autopilot/mark';
 import { BrandLogo } from '@/ui/brand-logo';
+import { pathOf, running } from '@/world/autopilot';
 import { openApp, os, osUi } from '../api';
 import { SETUP } from './app-windows';
 import { tones } from './chrome-tone';
@@ -83,6 +85,9 @@ export function StatusBar(): React.JSX.Element {
       onClick={(event) => {
         if ((event.target as Element).closest('[data-speed]'))
           return whenUnlocked(() => openApp('settings', '/time'));
+        const [flying] = running();
+        if (flying && (event.target as Element).closest('[data-autopilot]'))
+          return whenUnlocked(() => openApp('company', pathOf(flying.companyId)));
         osUi.set((s) => void (s.shade = !s.shade));
       }}
       className={cn(
@@ -102,6 +107,7 @@ export function StatusBar(): React.JSX.Element {
         <span className='flex items-center gap-2.5'>
           {locked && !setup && !shade ? <span className='text-[12.5px]'>SIM</span> : <Clock date={shade} />}
           <SpeedMark />
+          {!setup && <AutopilotMark />}
           {!shade && <NotificationIcons />}
         </span>
         <StatusIcons carrier={locked && !setup && !shade ? '' : 'SIM'} />

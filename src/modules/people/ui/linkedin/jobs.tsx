@@ -8,8 +8,10 @@ import { Avatar } from '@/ui/avatar';
 import { plural } from '@/ui/format';
 import { Markdown } from '@/ui/markdown';
 import { useCompany } from '@/world/company';
+import { useHoldings } from '@/world/holdings';
 import { getPlayer } from '@/world/player';
 import { BOARD_NAMES, boardJobs, matching, plainAd, realJob } from '../../engine/boards';
+import { layJobs, leadsPage, ownPosting, pages, takeOff } from '../../engine/pages';
 import { candidatesFor, hiring, linkedin, PAGE } from '../../engine/state';
 import { usd } from '../../engine/words';
 import { Icon } from './icons';
@@ -65,7 +67,9 @@ export function useRealJobs(words: string): {
     })();
     return () => void (alive = false);
   }, [turn]);
-  const jobs = useMemo(() => matching(all, words), [all, words]);
+  const changed = pages.use((s) => s.byId);
+  // What the companies here took down or put up is in every list at once.
+  const jobs = useMemo(() => matching(layJobs(all, changed), words), [all, words, changed]);
   const retry = useCallback(() => {
     setState('loading');
     setTurn((n) => n + 1);
@@ -364,10 +368,14 @@ const Ad = ({ text }: { text: string }): React.JSX.Element => {
 function Real({ id }: { id: string }): React.JSX.Element {
   const now = useNow(MINUTE);
   const { navigate } = useNav();
-  const { data, loading, failed, reload } = useMirror(() => realJob(id), [id]);
+  const changed = pages.use((s) => s.byId);
+  const { data, loading, failed, reload } = useMirror(() => realJob(id), [id, changed]);
   const applied = linkedin.use((s) => s.appliedJobs[id]);
   const [asking, setAsking] = useState(false);
-  const text = useMemo(() => (data ? plainAd(data.html) : ''), [data]);
+  const text = useMemo(() => (data ? (data.text ?? plainAd(data.html)) : ''), [data]);
+  const boss = useHoldings().find(
+    ({ domain, companyId }) => domain === data?.job.domain && leadsPage(companyId)
+  );
   if (!data && loading)
     return (
       <Card>
@@ -413,15 +421,30 @@ function Real({ id }: { id: string }): React.JSX.Element {
           </p>
         ) : (
           <div className='mt-4 flex flex-wrap gap-2'>
-            <Button
-              size='md'
-              onClick={() => {
-                setAsking(true);
-                openUrl(job.url);
-              }}
-            >
-              Apply <ExternalLink size={16} />
-            </Button>
+            {!ownPosting(id) && (
+              <Button
+                size='md'
+                onClick={() => {
+                  setAsking(true);
+                  openUrl(job.url);
+                }}
+              >
+                Apply <ExternalLink size={16} />
+              </Button>
+            )}
+            {boss && (
+              <Button
+                size='md'
+                look='line'
+                onClick={() => {
+                  takeOff(boss.companyId, job);
+                  toast(`“${job.title}” is no longer on LinkedIn.`);
+                  navigate(`/company/${boss.companyId}`);
+                }}
+              >
+                Take down
+              </Button>
+            )}
             <Button size='md' look='line' onClick={() => void share({ title: job.title, url: job.url })}>
               Share
             </Button>
@@ -456,8 +479,9 @@ function Real({ id }: { id: string }): React.JSX.Element {
           </div>
         )}
         <Small className='mt-3'>
-          Real position from the public job board of {job.company}. Applications open on the company’s own
-          page.
+          {ownPosting(id)
+            ? `Posted by ${job.company} in this world.`
+            : `Real position from the public job board of ${job.company}. Applications open on the company’s own page.`}
         </Small>
       </Card>
       <Card className='px-4 py-5 @3xl:px-6'>

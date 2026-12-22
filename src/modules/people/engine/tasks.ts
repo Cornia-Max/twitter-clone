@@ -14,6 +14,7 @@ import { deliverEmail, playerEmail } from '@/world/comms';
 import { callOff, hasHands, jobNow, startJob } from '@/world/hands';
 import { companies, currentCompany } from '@/world/company';
 import { playerName } from '@/world/player';
+import { mimeOf } from '@/ui/mime';
 import { deliver } from './results';
 import { efficiency, qualityOf } from './morale';
 import { SKILLS, skillOf } from './pay';
@@ -22,6 +23,7 @@ import { editEmployee, employeeById, fileOf, isEmployed, nameOf, work } from './
 import { mainSkill, refreshMood, shock } from './staff';
 import { afterHours, hoursBetween, isOfficeTime, nextOfficeTime } from './worktime';
 import type { Employee } from '@/contracts/company';
+import type { Place } from '@/contracts/hands';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { WorkItem } from '@/contracts/workforce';
 
@@ -57,7 +59,7 @@ const skillIn = (e: Employee, skill: string): number =>
 
 export function assign(
   employeeId: Id,
-  input: { title: string; detail: string; skill?: string }
+  input: { title: string; detail: string; skill?: string; place?: Place }
 ): WorkItem | null {
   const e = employeeById(employeeId);
   const title = input.title.replace(/\s+/g, ' ').trim().slice(0, 140);
@@ -79,7 +81,8 @@ export function assign(
     skill,
     createdAt: now,
     dueAt: afterHours(now, 8),
-    status: 'doing'
+    status: 'doing',
+    ...(input.place && { place: input.place })
   };
   work.set((s) => void s.items.push(item));
   if (!fileOf(employeeId)?.notice) noteAbout(e.actorId, null, 0, 1);
@@ -193,7 +196,15 @@ function sitDownTo(e: Employee, item: WorkItem, at: Ms): void {
     w.dueAt = afterHours(at, 1);
   });
   editEmployee(e.id, (d) => void (d.currentTask = item.title));
-  startJob({ id, actorId: e.actorId, goal: `${item.title}\n${item.detail}`, at });
+  const job = startJob({
+    id,
+    actorId: e.actorId,
+    goal: `${item.title}\n${item.detail}`,
+    place: item.place ?? tryService('teamRoom')?.placeFor(e.id, item.skill) ?? undefined,
+    at
+  });
+  // They are at something for the same place already, and this is one more thing there.
+  if (job.id !== id) edit(item.id, (w) => void (w.jobId = job.id));
 }
 
 /** One thing at a time, in the order it came in. */
@@ -247,12 +258,12 @@ function mailAbout(e: Employee, w: WorkItem, at: Ms, empty = false): void {
     actorId: actor.id,
     subject: `${w.status === 'done' && !empty ? 'Done' : w.status === 'blocked' ? 'Question' : 'About'}: ${w.title}`,
     text: `${w.result ?? ''}\n\n${actor.name.split(' ')[0]}`,
-    attachments: w.files?.map(({ name, url }) => ({
+    attachments: w.files?.map(({ name, url, sizeBytes = 0 }) => ({
       id: newId('att'),
       name,
       url,
-      mime: name.endsWith('.svg') ? 'image/svg+xml' : 'text/plain',
-      sizeBytes: 0
+      mime: mimeOf(name),
+      sizeBytes
     })),
     category: 'primary',
     provenance: 'fictional',

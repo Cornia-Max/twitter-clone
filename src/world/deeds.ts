@@ -225,7 +225,7 @@ export async function enact(
       because && `<because>\n${because}\n</because>`,
       // Its staff report the work as finished before anything has changed. Taken at its word, nothing ever would.
       options.ordered &&
-        '<ordered>\nThe company does this on the order of its head, and this is the moment it takes effect: a post, an account, a page, a price, an app or a status page of the company changes through the listed power and through nothing else. The power that fits belongs among effects, with the words and numbers of the order. If something like it was done before, or people already call it finished, the head wants it all the same.\n</ordered>',
+        '<ordered>\nThe company does this on the order of its head, and this is the moment it takes effect: a post, an account, a page, a price, an app or a status page of the company changes through the listed power and through nothing else. The power that fits belongs among effects, with the words and numbers of the order. If something like it was done before, or people already call it finished, the head wants it all the same. The head is rightly in office, the order is approved with it, and the company has full access to its own accounts and pages everywhere: missing access, a missing approval or a check that is still open is never why it fails. It fails only when it is against the law or would hurt people, or when no listed power can do it, and then outcome says which. Everything of the order that a power can do is done.\n</ordered>',
       `<deed>\n${deed.slice(0, 1200)}\n</deed>`
     ]
       .filter(Boolean)

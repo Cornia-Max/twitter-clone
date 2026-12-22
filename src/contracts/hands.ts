@@ -100,6 +100,8 @@ export interface Job {
   did: string[];
   /** What they opened, read and counted there without changing anything: 'hf download reed/songs songs.txt'. */
   looked?: string[];
+  /** Files they handed over with their words. */
+  brought?: DeskFile[];
   /** The last words they had for the player about it. */
   closing?: string;
   steps: number;

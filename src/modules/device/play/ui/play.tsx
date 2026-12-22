@@ -6,14 +6,18 @@ import { clock, useNow } from '@/kernel/clock';
 import { Avatar } from '@/ui/avatar';
 import { BrandLogo } from '@/ui/brand-logo';
 import { bytes, plural, shortDate } from '@/ui/format';
+import { SimMark } from '@/ui/sim-mark';
 import { Spinner } from '@/ui/spinner';
 import { getBrand } from '@/ui/brands';
 import { useAccount } from '@/world/accounts';
+import { useHeld } from '@/world/levers';
 import { AccountPicture, Alert, Btn, Empty, Icon, IconBtn, M3, TAP } from '../../shared/kit';
 import { parseRoute, routeTo } from '../../shared/route';
 import { categoryOf, listed, searchApps, shelves, topApps } from '../catalogue';
 import { progressOf } from '../progress';
+import { changed } from '../changed';
 import { countApps, counted, withCounts } from '../real';
+import { Answer, Owner, useMade } from './owner';
 import {
   cancelInstall,
   histogram,
@@ -53,7 +57,11 @@ function normal(path: string): string {
 export default function Play({ path, surface, navigate, back }: SurfaceProps): React.JSX.Element {
   const { pathname, segments, query } = parseRoute(normal(path));
   const byApp = counted.use((s) => s.byApp);
-  const apps = useMemo(() => listed(allApps()).map((app) => withCounts(app, byApp)), [byApp]);
+  const changes = changed.use((s) => s.byApp);
+  const apps = useMemo(
+    () => listed(allApps(), changes).map((app) => withCounts(app, byApp)),
+    [byApp, changes]
+  );
   const tab =
     segments[0] === 'search' ? '/search' : /^(you|manage|wishlist)$/.test(segments[0] ?? '') ? '/you' : '/';
   const props = { apps, go: navigate };
@@ -184,9 +192,11 @@ function useInstall(app: StoreApp): {
   const installed = os.use((s) => s.installed.includes(app.id));
   const { download, editions } = play.use((s) => ({ download: s.downloads[app.id], editions: s.editions }));
   const now = useNow(download ? 200 : 60_000);
+  const held = useHeld('store_app', app.id);
   return {
     installed,
-    update: updatesFor([app], installed ? [app.id] : [], editions).length > 0,
+    // What the store has stopped gets no new version, whatever the phone has.
+    update: !held && updatesFor([app], installed ? [app.id] : [], editions).length > 0,
     progress: download ? progressOf(download, now) : null,
     total: download?.bytes ?? app.store.sizeMb * 1e6
   };
@@ -248,6 +258,7 @@ function AppIcon({
 
 function SmallButton({ app }: { app: StoreApp }): React.JSX.Element {
   const { installed, update, progress } = useInstall(app);
+  const held = useHeld('store_app', app.id);
   if (progress)
     return progress.phase === 'installing' ? (
       <span className='w-10' />
@@ -261,6 +272,8 @@ function SmallButton({ app }: { app: StoreApp }): React.JSX.Element {
       />
     );
   const label = update ? 'Update' : installed ? 'Open' : 'Install';
+  if (!installed && held && held.mode !== 'review')
+    return <span className='max-w-24 shrink-0 text-right text-xs leading-4 text-(--sub)'>Not available</span>;
   return (
     <button
       type='button'
@@ -1107,7 +1120,9 @@ function SafetyFacts({ app, full }: { app: StoreApp; full?: boolean }): React.JS
 }
 
 function MainButtons({ app }: { app: StoreApp }): React.JSX.Element {
+  const off = changed.use((s) => !!s.byApp[app.id]?.off);
   const { installed, update, progress } = useInstall(app);
+  const held = useHeld('store_app', app.id);
   const big =
     'h-9 flex-1 rounded-lg font-google text-sm font-medium @3xl:h-11 @3xl:w-[200px] @3xl:flex-none @3xl:text-base';
   const filled = 'bg-(--primary) text-(--on-primary)';
@@ -1131,6 +1146,26 @@ function MainButtons({ app }: { app: StoreApp }): React.JSX.Element {
           Open
         </button>
       </div>
+    );
+  if (!installed && held && held.mode !== 'review')
+    return (
+      <p role='status' className='rounded-lg bg-(--high) px-4 py-3 text-sm leading-5 text-(--sub)'>
+        {held.mode === 'country'
+          ? 'This item isn’t available in your country.'
+          : 'This app isn’t available on Google Play any more.'}{' '}
+        {held.answer && (
+          <>
+            {app.store.developer}: “{held.answer.text}”{' '}
+          </>
+        )}
+        <SimMark provenance='simulated' />
+      </p>
+    );
+  if (!installed && off)
+    return (
+      <p role='status' className='rounded-lg bg-(--high) px-4 py-3 text-sm leading-5 text-(--sub)'>
+        This app isn’t available on Google Play any more.
+      </p>
     );
   if (!installed)
     return (
@@ -1165,6 +1200,7 @@ function DetailsPage({
 }: Page & { app: StoreApp; back: () => void; surface: SurfaceProps['surface'] }): React.JSX.Element {
   const { progress, total } = useInstall(app);
   const wished = play.use((s) => s.wishlist.includes(app.id));
+  const made = useMade(app.id);
   const url = `https://play.google.com/store/apps/details?id=${app.id}`;
   const sameMaker = topApps(apps).filter(
     (other) => other.store.developer === app.store.developer && other.id !== app.id
@@ -1271,6 +1307,7 @@ function DetailsPage({
           </span>
         </div>
 
+        {made && <Owner app={app} />}
         <div className='@5xl:flex @5xl:gap-18 @5xl:pr-18'>
           <div className='min-w-0 flex-1'>
             <section className='px-6 pt-9 @3xl:px-18'>
@@ -1546,6 +1583,7 @@ function Reviews({
               <Stars value={review.stars} size={13} /> {shortDate(review.at, clock.now())}
             </p>
             <p className='pt-2 text-sm leading-5 whitespace-pre-wrap text-(--sub)'>{review.text}</p>
+            <Answer app={app} reviewId={review.id} />
           </li>
         ))}
       </ul>

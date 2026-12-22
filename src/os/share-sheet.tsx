@@ -61,8 +61,7 @@ export function shareTargets({ text, url, media, title }: ShareContent): Target[
     {
       appId: 'linkedin',
       label: 'LinkedIn',
-      path: `/feed${query({ shareActive: 'true', text: body })}`,
-      paste: true
+      path: `/feed${query({ shareActive: 'true', text: body, media: files.join(',') })}`
     }
   ];
 }

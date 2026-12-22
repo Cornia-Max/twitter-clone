@@ -27,6 +27,8 @@ export interface Release {
   at: Ms;
   /** Binaries attached by the player, kept in the repo's volume under /.git/releases/<id>/. */
   assets: { name: string; size: number }[];
+  /** Who tapped what, by login. */
+  reactions?: Record<string, string[]>;
 }
 
 export interface Label {
@@ -167,6 +169,10 @@ export interface Thread {
   /** The first one is the description. */
   events: ThreadEvent[];
   pull?: PullInfo;
+  /** Began on the real GitHub, where it is open or closed; it goes on here. */
+  real?: 'open' | 'closed';
+  /** Colours of labels whose repository is only mirrored. */
+  colors?: Record<string, string>;
 }
 
 export type TokenScope = 'repo' | 'workflow' | 'gist' | 'read:org' | 'delete_repo';

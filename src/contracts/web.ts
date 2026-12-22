@@ -39,7 +39,9 @@ export interface NetFailure extends Error {
     | 'EPROTO'
     | 'CERT_HAS_EXPIRED'
     | 'ERR_INVALID_URL'
-    | 'ERR_INTERNET_DISCONNECTED';
+    | 'ERR_INTERNET_DISCONNECTED'
+    /** A real file too large to bring into the browser. */
+    | 'EFBIG';
   host: string;
 }
 

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { companies } from '@/world/company';
 import { useSeats } from '@/world/seats';
 import { desk } from '../engine/state';
+import { Autopilot } from './autopilot';
 import { Ceremony } from './ceremony';
 import { Create } from './create';
 import { Home } from './home';
@@ -46,6 +47,22 @@ export default function CompanyApp({ path, navigate, back }: SurfaceProps): Reac
         }}
       />
     );
+  if (where === 'autopilot' && id) {
+    const companyId = decodeURIComponent(id);
+    const one = items[companyId] ?? seats.find((s) => s.companyId === companyId && s.status === 'active');
+    if (one && one.status !== 'dissolved')
+      return (
+        <Autopilot
+          key={companyId}
+          companyId={companyId}
+          name={one.name}
+          ask={new URLSearchParams(path.split('?')[1]).get('ask')}
+          back={() =>
+            window.history.length > 1 ? back() : navigate(items[companyId] ? `/c/${companyId}` : `/seat/${id}`)
+          }
+        />
+      );
+  }
   if (seat) return <SeatHome key={seat.companyId} seat={seat} go={navigate} />;
   if (where === 'run')
     return id ? (

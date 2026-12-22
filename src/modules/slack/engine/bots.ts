@@ -91,10 +91,17 @@ function once(ws: Workspace, what: string): boolean {
 
 /** People do not run to every bell: a few times a day, and not twice within a quarter of an hour. */
 const stirred = new Map<Id, Ms[]>();
-function buzz(ws: Workspace, message: Message | undefined, cause: string, within = 4 * MINUTE): void {
+function buzz(
+  ws: Workspace,
+  message: Message | undefined,
+  cause: string,
+  within = 4 * MINUTE,
+  /** Nobody who works there lets this one pass. */
+  loud = false
+): void {
   const now = clock.now();
   const recent = (stirred.get(ws.id) ?? []).filter((at) => now - at < DAY);
-  if (!message || recent.length >= 14 || recent.some((at) => now - at < 15 * MINUTE)) return;
+  if (!message || recent.length >= 14 || recent.some((at) => now - at < (loud ? 2 : 15) * MINUTE)) return;
   if (now - message.at > HOUR) return;
   stirred.set(ws.id, [...recent, now]);
   talkSoon(message.channelId, cause, { within, thread: message.thread ?? message.id });
@@ -323,7 +330,7 @@ export const startBots = (): Unsubscribe[] => [
         text: page ? 'A new page is live' : 'The website was changed',
         card: { title: text, url, app: host }
       });
-      buzz(ws, message, `On the company's own website: ${text} (${url})`);
+      buzz(ws, message, `On the company's own website: ${text} (${url})`, 3 * MINUTE, true);
     }
   })
 ];

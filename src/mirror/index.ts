@@ -1,6 +1,7 @@
 import { secrets } from '@/world/settings';
 import { best, subjectOf } from './archive';
 import { commons } from './commons';
+import { file } from './file';
 import { filledUp } from './open-search';
 import { layered } from './layers';
 import { ask } from './store';
@@ -78,6 +79,7 @@ export const untouched: MirrorApi = {
   pageUrl: (url, options) =>
     `/api/mirror/page?url=${encodeURIComponent(url)}${options?.theme ? `&theme=${options.theme}` : ''}`,
   raw: (url, options) => ask('raw', 'raw', { url, base64: options?.base64 ? 1 : undefined }, null),
+  file,
   faviconUrl: (domain, size = 64) => `/api/mirror/favicon?domain=${encodeURIComponent(domain)}&size=${size}`,
   wikiSearch: async (query, limit) =>
     query.trim() ? ask('wiki', 'wiki/search', { q: query.trim(), limit }, []) : [],

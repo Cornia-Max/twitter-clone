@@ -148,6 +148,22 @@ it('turns a wave into signups, real form submissions and people at the till', as
   stop();
 });
 
+it('sees customers come back, who do not buy it again', async () => {
+  await pass(HOUR);
+  const before = totals().visitors;
+  collect.mockClear();
+  bus.emit('billing.collected', {
+    amountCents: 90_000,
+    payments: 60,
+    description: 'Tool Pro',
+    ref: 'pay:1',
+    at: clock.now()
+  });
+  await pass(7 * DAY);
+  expect(totals().visitors - before).toBeGreaterThan(100);
+  expect(collect.mock.calls.reduce((sum, [sale]) => sum + sale.payments, 0)).toBeLessThan(3);
+});
+
 it('counts a flood as machines, and turns it away once something stands in front', async () => {
   const shield = { rateLimit: false };
   provide('security', { shieldOf: () => shield } as never);

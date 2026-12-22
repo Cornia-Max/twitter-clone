@@ -4,6 +4,7 @@ import { provide } from '@/kernel/services';
 import { SERVICE } from './account';
 import { startActions } from './actions/runner';
 import { checkMilestones, startCommunity } from './community';
+import { startReleaseTalk } from './release-talk';
 import { startCollaborators } from './collaborators';
 import { startGrants } from './grants';
 import { startGitHubHands } from './hands';
@@ -11,6 +12,8 @@ import { githubService } from './service';
 import { myRepos } from './repos';
 import { stop } from './growth';
 import { patchRepo } from './state';
+import { startReal } from './real';
+import { startHouse } from './house';
 import './replies';
 import type { Unsubscribe } from '@/contracts/common';
 import type { ModuleDef } from '@/contracts/module';
@@ -18,8 +21,11 @@ import type { ModuleDef } from '@/contracts/module';
 export function startGitHub(): Unsubscribe[] {
   provide('github', githubService);
   return [
+    ...startReal(),
+    ...startHouse(),
     ...startActions(),
     ...startCommunity(),
+    ...startReleaseTalk(),
     ...startGrants(),
     ...startCollaborators(),
     ...startGitHubHands(),

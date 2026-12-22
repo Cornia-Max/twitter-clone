@@ -4,19 +4,24 @@ import { pendingTasks } from '@/kernel/scheduler';
 import { provide } from '@/kernel/services';
 import { contributeBrief } from '@/world/brief';
 import { activeEmployees } from '@/world/company';
+import { money } from '@/world/money';
+import { bankName } from '@/world/pay';
 import { plural } from '@/ui/format';
+import { startAutopilotStaff } from './autopilot';
 import { startCandidates } from './candidates';
+import { startPageTalk } from './about-pages';
 import { whatThereIs } from './facts';
 import { startFeed } from './feed';
 import { startHandsWork } from './hands';
+import { startHouse } from './house';
 import { startInterviews } from './interviews';
 import { planUpdates, startInvestors } from './investors';
 import { startJobs } from './jobs';
 import { startNetwork } from './network';
 import { startOffers } from './offers';
-import { startPayroll, unpaidWages } from './payroll';
+import { nextRun, startPayroll, unpaidWages } from './payroll';
 import { grantPeoplePowers } from './powers';
-import { fileOf, funding, hiring, nameOf, work } from './state';
+import { fileOf, funding, hiring, nameOf, payroll, work } from './state';
 import { letGo, planMorning, startStaff } from './staff';
 import { assign, clarify, startTasks } from './tasks';
 import { startSales } from './sale';
@@ -27,6 +32,7 @@ import { startPremium } from './premium';
 import { startRecruiters } from './recruiters';
 import { startRooms } from './rooms';
 import { usd } from './words';
+import { dayText, parseDay } from './worktime';
 import type { Unsubscribe } from '@/contracts/common';
 
 /** What only the people of the company know, until one of them tells. */
@@ -36,9 +42,19 @@ function insideBrief(): string[] {
   if (!activeEmployees().length) return [];
   return [
     whatThereIs(unanswered()),
+    wages(),
     since !== undefined && `The company owes its people ${usd(cents)} in unpaid wages.`,
     leaving.length > 0 && `Leaving soon: ${leaving.map((e) => nameOf(e.actorId)).join(', ')}.`
   ].filter((line): line is string => !!line);
+}
+
+/** How people are paid. How much is in the account they only know if somebody tells them. */
+function wages(): string {
+  const { setup } = payroll.get();
+  const bank = setup && money.get().accounts[setup.accountId];
+  const payday = parseDay(nextRun()?.payday ?? '');
+  if (!bank) return 'Payroll is not set up yet: nobody has been told how they get paid.';
+  return `Wages come through Gusto from the company's account at ${bankName(bank.institution)}${payday ? `, next on ${dayText(payday, { weekday: true })}` : ''}.`;
 }
 
 /** What anybody can see on LinkedIn. */
@@ -51,7 +67,9 @@ function brief(): string[] {
       `Staff: ${team
         .slice(0, 8)
         .map((e) => `${nameOf(e.actorId)} (${e.title})`)
-        .join(', ')}${team.length > 8 ? ` and ${team.length - 8} more` : ''}.`,
+        .join(
+          ', '
+        )}${team.length > 8 ? ` and ${team.length - 8} more.` : '. Apart from them and the player nobody works there.'}`,
     open.length > 0 && `Open jobs on LinkedIn: ${open.map(({ title }) => title).join(', ')}.`,
     closed.length > 0 &&
       `${plural(closed.length, 'investor')}: ${closed.map((d) => `${d.investorName} (${usd(d.investCents, { compact: true })})`).join(', ')}.`
@@ -82,6 +100,7 @@ export function startPeople(): Unsubscribe {
     ...startRooms(),
     ...startJobs(),
     ...startCandidates(),
+    ...startAutopilotStaff(),
     ...startInterviews(),
     ...startOffers(),
     ...startRecruiters(),
@@ -89,12 +108,14 @@ export function startPeople(): Unsubscribe {
     ...startSupport(),
     ...startWeek(),
     ...startHandsWork(),
+    ...startHouse(),
     ...startPayroll(),
     ...startInvestors(),
     ...startSales(),
     ...startNetwork(),
     ...startFeed(),
     ...startPremium(),
+    startPageTalk(),
     ...grantPeoplePowers()
   ];
   return () => stops.forEach((stop) => stop());

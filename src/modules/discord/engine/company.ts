@@ -26,7 +26,7 @@ import {
   removeMember
 } from './servers';
 import { lineText, playerHandle } from './prompt';
-import { account, guilds, messagesIn, myId, setServer, talk } from './state';
+import { account, channelOf, guilds, messagesIn, myId, serverOf, setServer, talk } from './state';
 import { room as discordRoom } from './hands';
 import { talkSoon } from './talk';
 import { COMPANY, roomFor, workChannel } from './templates';
@@ -148,12 +148,15 @@ async function onboard(employee: Employee): Promise<void> {
   });
 }
 
-/** Everybody on the payroll who is not in the server yet, for example because the player had no account before. */
-export function bringEveryoneIn(): void {
+/**
+ * Everybody on the payroll who is not in the server yet, for example because the player had no account before. `anew`: also
+ * whoever is still waiting for that account.
+ */
+export function bringEveryoneIn(anew = false): void {
   const server = companyServer();
   for (const employee of activeEmployees()) {
     const key = `discord:onboard:${employee.id}`;
-    if (employee.startsAt > clock.now() || isScheduled(key)) continue;
+    if (employee.startsAt > clock.now() || (!anew && isScheduled(key))) continue;
     // Whoever the player threw out comes back with an invite only.
     if (server?.members[employee.actorId] || server?.thrownOut?.includes(employee.actorId)) continue;
     schedule('discord.onboard', { employeeId: employee.id }, { in: chaos.float(1, 6) * MINUTE, key });
@@ -178,8 +181,30 @@ async function asAttachment({ name, url }: { name: string; url: string }): Promi
   return at && stat ? [{ path: at.path, name, url, mime: mimeOf(name), sizeBytes: stat.size }] : [];
 }
 
+/** Somebody handed over what they made. Whoever works with them has an opinion on it. */
+function lookAtIt(channel: Channel, actorId: Id, what: string): void {
+  const server = serverOf(channel.serverId);
+  if (server?.kind !== 'company') return;
+  const others = Object.keys(server.members).filter((id) => id !== actorId && id !== myId());
+  if (others.length)
+    talkSoon(channel.id, {
+      in: chaos.float(40, 170) * 1000,
+      cause: `${userOf(actorId).username} just posted the result of "${what}". Colleagues whose work it touches look at it with a critical eye.`,
+      about: [actorId]
+    });
+}
+
+/** Where they were asked for it, or else where the team talks about such things. */
+function placeOf(item: WorkItem): { channel: Channel; actorId: Id } | undefined {
+  const asked = item.place?.app === 'discord' ? channelOf(item.place.ref) : undefined;
+  const actorId = companies.get().employees[item.employeeId]?.actorId;
+  // What is still open between them is talked over where the team is.
+  const there = asked && (asked.kind !== 'dm' || item.status === 'done');
+  return there && actorId ? { channel: asked, actorId } : roomOf(item.employeeId, item.skill);
+}
+
 async function onWork(item: WorkItem): Promise<void> {
-  const room = roomOf(item.employeeId, item.skill);
+  const room = placeOf(item);
   if (!room || !item.result) return;
   const { channel, actorId } = room;
   const { username } = userOf(actorId);
@@ -189,11 +214,7 @@ async function onWork(item: WorkItem): Promise<void> {
     const [words] = item.jobId ? item.result.split(/\n\n(?=- |Nothing was changed)/) : [item.result];
     const at = item.doneAt ?? clock.now();
     if (!(await discordRoom.say({ actorId, ref: channel.id, text: words, files, at }))) return;
-    talkSoon(channel.id, {
-      in: chaos.float(40, 170) * 1000,
-      cause: `${username} just posted the result of "${item.title}". Colleagues whose work it touches look at it with a critical eye.`,
-      about: [actorId]
-    });
+    lookAtIt(channel, actorId, item.title);
   } else if (item.status === 'blocked')
     talkSoon(channel.id, {
       in: chaos.float(5, 40) * 1000,
@@ -266,6 +287,10 @@ export function startCompany(): Unsubscribe[] {
       const room = account() && roomOf(employeeId, skill);
       return room ? `#${room.channel.name}` : null;
     },
+    placeFor: (employeeId, skill) => {
+      const room = account() && roomOf(employeeId, skill);
+      return room ? { app: 'discord', ref: room.channel.id } : null;
+    },
     say: async (employeeId, skill, text, at) => {
       const room = account() && roomOf(employeeId, skill);
       return !!room && discordRoom.say({ actorId: room.actorId, ref: room.channel.id, text, files: [], at });
@@ -328,6 +353,11 @@ export function startCompany(): Unsubscribe[] {
       }
     }),
     bus.on('work.done', (item) => void onWork(item)),
+    bus.on('hands.ended', ({ job }) => {
+      const channel = job.place?.app === 'discord' ? channelOf(job.place.ref) : undefined;
+      if (channel && job.status === 'done' && job.closing)
+        lookAtIt(channel, job.actorId, job.goal.split('\n')[0].slice(0, 120));
+    }),
     bus.on('machine.status', onMachine),
     bus.on('company.changed', ({ company, event, previous }) => {
       for (const server of companyServers()) {
@@ -354,10 +384,10 @@ export function startCompany(): Unsubscribe[] {
       }
     }),
     bus.on('account.created', (login) => {
-      if (login.service === 'discord') bringEveryoneIn();
+      if (login.service === 'discord') bringEveryoneIn(true);
     }),
     bus.on('account.signedIn', (login) => {
-      if (login.service === 'discord') bringEveryoneIn();
+      if (login.service === 'discord') bringEveryoneIn(true);
     })
   ];
 }

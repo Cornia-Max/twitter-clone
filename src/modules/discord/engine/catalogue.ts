@@ -486,13 +486,17 @@ export const knownOf = (entry: PublicServer): Actor[] =>
 
 /** Joins a public server, creating the player's copy of it first. */
 export function joinPublic(catalogueId: string): Server | undefined {
+  const server = openPublic(catalogueId);
+  if (!server) return undefined;
+  joinServer(server.id);
+  return serverOf(server.id);
+}
+/** The copy of a public server, whether or not the player is in it: its own people work there too. */
+export function openPublic(catalogueId: string): Server | undefined {
   const entry = publicServer(catalogueId);
   if (!entry) return undefined;
   const known = Object.values(guilds.get().servers).find((server) => server.catalogueId === catalogueId);
-  if (known) {
-    joinServer(known.id);
-    return known;
-  }
+  if (known) return known;
   const regulars = regularsOf(entry);
   const now = clock.now();
   const { real } = entry;
@@ -538,7 +542,6 @@ export function joinPublic(catalogueId: string): Server | undefined {
         at: now - i * DAY
       }));
   });
-  joinServer(server.id);
   return serverOf(server.id);
 }
 /** Discord writes the moment of creation into every id. */

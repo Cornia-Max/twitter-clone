@@ -1,5 +1,6 @@
 import { lazy } from 'react';
 import { MINUTE, SECOND } from '@/kernel/clock';
+import { startAutopilotSites } from './engine/autopilot';
 import { connectWaiting } from './engine/point';
 import { refreshDomains, startWeb } from './engine/start';
 import { tickHosting } from './engine/hosted/watch';
@@ -90,6 +91,7 @@ const definition: ModuleDef = {
   ],
   start: () => [
     ...startWeb(),
+    startAutopilotSites(),
     ...startSupport(),
     ...startVercel(),
     ...startV0(),

@@ -1,3 +1,4 @@
+import { SECOND } from '@/kernel/clock';
 import { bus } from '@/kernel/bus';
 import { chaos } from '@/kernel/rng';
 import { actors, getActor } from '@/world/actors';
@@ -6,6 +7,7 @@ import { travels } from '@/world/buzz';
 import { controls } from '@/world/holdings';
 import { orgActor, orgOf, ORGS } from '@/world/orgs';
 import { hasWill, stir, tiesOf } from './attention';
+import { agency } from './state';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { Headline } from '@/world/headlines';
 import type { Rng } from '@/kernel/rng';
@@ -61,5 +63,14 @@ export const startRipples = (): Unsubscribe[] => [
       within: 2 * (travels(importance, 'concerned') ?? 0),
       because: id
     });
+    // Something big does not wait for the next quarter of an hour: they decide when the first of them has heard of it.
+    const first = Math.min(
+      ...agency
+        .get()
+        .stirs.filter(({ because }) => because === id)
+        .map(({ noticeAt }) => noticeAt)
+    );
+    if (importance >= 0.3 && Number.isFinite(first))
+      agency.set((s) => void (s.nextBeatAt = Math.min(s.nextBeatAt, first + 30 * SECOND)));
   })
 ];

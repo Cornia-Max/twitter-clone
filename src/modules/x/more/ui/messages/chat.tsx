@@ -6,6 +6,7 @@ import { openUrl } from '@/os/api';
 import { EmojiPicker } from '@/ui/emoji-picker';
 import { fullDate, timeOfDay } from '@/ui/format';
 import { pickFiles } from '@/ui/file-picker';
+import { SimMark } from '@/ui/sim-mark';
 import { hasPayCards, openShareWallet, PayCards, realNumberIn } from '@/ui/pay';
 import { HelperPanel, useHelperOn } from '@/ui/helper';
 import { useActor } from '@/world/actors';
@@ -43,7 +44,7 @@ import {
 } from '../../../ui';
 import { SimLine } from '../parts';
 import { Faces } from './faces';
-import { titleOf } from './names';
+import { spokenFor, titleOf } from './names';
 import type { StoredAccount, StoredMessage } from '../../../engine';
 import type { Id, MediaItem, Ms } from '@/contracts/common';
 
@@ -113,7 +114,7 @@ export function Chat({ id, draft, postId }: { id: Id; draft?: string; postId?: I
           <span className='min-w-0'>
             <span className='flex items-center gap-0.5 text-[17px] leading-5 font-bold'>
               <span className='truncate'>{titleOf(view)}</span>
-              {one && <NameBadges account={one} size={17} />}
+              {one && <NameBadges account={one} size={17} provenance={spokenFor(one)} />}
             </span>
             {group && (
               <span className='text-[13px] text-(--x-dim)'>{conversation.memberIds.length} members</span>
@@ -361,6 +362,8 @@ function Bubble({
               )}
             >
               <MessageText text={message.text} mine={mine} />
+              {/* In the bubble itself: the note on top of the talk is not in every screenshot. */}
+              {!mine && from && <SimMark provenance={spokenFor(from)} className='ml-1.5' />}
             </button>
           )}
           {hasPayCards(message.text, mine ? undefined : theirs) && (

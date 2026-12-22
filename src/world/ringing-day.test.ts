@@ -5,8 +5,10 @@ import { persona } from './personas';
 import { howTheyKnowPhone } from './phone-number';
 import { player } from './player';
 import { ringing } from './ringing';
+import { seats } from './seats';
 import { callsPerDay, couldRing, dayCalls, drawn, planDay } from './ringing-day';
 import type { Player } from '@/contracts/identity';
+import type { Seat } from './seats';
 
 const json = vi.hoisted(() => vi.fn());
 vi.mock('@/brain', () => ({
@@ -19,7 +21,7 @@ vi.mock('@/brain', () => ({
 const MORNING = Date.UTC(2026, 5, 3, 17);
 beforeEach(() => {
   vi.useFakeTimers({ now: MORNING, toFake: ['Date'] });
-  for (const slice of [actors, dayCalls, ringing, player]) slice.reset();
+  for (const slice of [actors, dayCalls, ringing, player, seats]) slice.reset();
   player.set(
     (s) =>
       void (s.me = {
@@ -80,4 +82,20 @@ it('lets them ring at their time, and somebody new only with a way to the number
   expect(howTheyKnowPhone(actors.get().byId[plans[1].actorId])).toContain('Ann Lee passed it on');
   // Who rang today does not ring tomorrow about something else.
   expect(couldRing()).toEqual([]);
+});
+
+it('lets the world outside ring whoever leads a known house', async () => {
+  json.mockResolvedValue({ calls: [] });
+  await planDay(MORNING, 2);
+  expect(json.mock.lastCall?.[0].prompt).not.toContain('switchboard');
+  const seat = {
+    companyId: 'org:anthropic.com',
+    name: 'Anthropic',
+    domain: 'anthropic.com',
+    status: 'active'
+  };
+  seats.set((s) => void (s.byId['org:anthropic.com'] = { ...seat, title: 'CEO' } as Seat));
+  await planDay(MORNING, 2);
+  expect(json.mock.lastCall?.[0].prompt).toContain('the switchboard of Anthropic put them through');
+  expect(json.mock.lastCall?.[0].prompt).toContain('At least 1 of them is for the head of Anthropic');
 });

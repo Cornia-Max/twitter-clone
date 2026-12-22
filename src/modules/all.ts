@@ -42,6 +42,8 @@ const PARTS: (() => { default: ModuleDef })[] = [
   () => require('./customers/module'),
   // After everybody it asks what is true, and before the phone that asks it who picks up.
   () => require('./justice/module'),
+  // After those it calls on: the courts, the companies, the world outside.
+  () => require('./government/module'),
   () => require('./emergency/module'),
   () => require('./basics/module'),
   () => require('./device/module'),

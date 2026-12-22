@@ -156,6 +156,15 @@ export const ORGS: Org[] = [
      japan.kantei.go.jp|JPN_PMO|Prime Minister's Office of Japan|JP
      meity.gov.in|GoI_MeitY|Ministry of Electronics and IT, India|IN
      jis.gov.jm|JISNews|Government of Jamaica|JM
+     opm.gov.jm||Office of the Prime Minister of Jamaica|JM
+     gob.mx|GobiernoMX|Government of Mexico|MX
+     gov.br|govbr|Government of Brazil|BR
+     governo.it|Palazzo_Chigi|Government of Italy|IT
+     president.gov.ua||Office of the President of Ukraine|UA
+     gov.il|IsraeliPM|Government of Israel|IL
+     president.go.ke|StateHouseKenya|State House Kenya|KE
+     statehouse.gov.ng|NigeriaGov|Government of Nigeria|NG
+     thepresidency.gov.za|PresidencyZA|The Presidency of South Africa|ZA
      un.org|UN|United Nations|UN`
   ),
   ...table(
@@ -248,6 +257,15 @@ const ZONES: Record<string, string> = {
   AE: 'Asia/Dubai',
   QA: 'Asia/Qatar',
   JM: 'America/Jamaica',
+  MX: 'America/Mexico_City',
+  BR: 'America/Sao_Paulo',
+  IT: 'Europe/Rome',
+  UA: 'Europe/Kyiv',
+  IL: 'Asia/Jerusalem',
+  SA: 'Asia/Riyadh',
+  NG: 'Africa/Lagos',
+  KE: 'Africa/Nairobi',
+  ZA: 'Africa/Johannesburg',
   UN: 'America/New_York'
 };
 const EAST_COAST: Sector[] = ['government', 'regulator', 'finance', 'media'];

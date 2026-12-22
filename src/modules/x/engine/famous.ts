@@ -1,7 +1,9 @@
-import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
 import { schedule } from '@/kernel/scheduler';
-import { converse } from '@/world/actors';
+import { converse, strikesOf } from '@/world/actors';
+import { officeOf, officialOf } from '@/world/governments';
+import { attentionOf } from '@/world/governments/voice';
 import { publishHeadline } from '@/world/headlines';
 import { accountById, actorOfAccount, findAccount, meet, playerLine } from './accounts';
 import { CATALOGUE } from './catalogue';
@@ -14,6 +16,7 @@ import {
   bystanderWave,
   mentionsIn,
   patchPost,
+  postsBy,
   putPosts,
   readersOf,
   storedPost,
@@ -68,10 +71,30 @@ export function chanceOfAnswer(actor: Pick<Actor, 'kind' | 'reach' | 'relation'>
   return clamp(chance * crowd * (sentiment < -30 ? 0.2 : 1), 0, 0.85);
 }
 
+/** Whoever governs reads what is said to them here, until they have had enough of it for a day. */
+function chanceOfAttention(actor: Actor, real: StoredAccount): number {
+  const today = postsBy(real.id).filter(
+    ({ provenance, createdAt }) => provenance !== 'mirrored' && clock.now() - createdAt < DAY
+  ).length;
+  return clamp(0.9 - today * 0.13 - strikesOf(actor) * 0.12, 0.05, 0.9);
+}
+
 export function callReal(post: StoredPost): void {
+  // Named with an @ before anybody has opened their profile.
+  for (const handle of mentionsIn(post.text))
+    if (officialOf(handle) && !findAccount(handle))
+      void lookup(handle).then((found) => {
+        if (found && chaos.chance(0.85))
+          schedule('x.real', { postId: post.id, realId: found.id }, { in: chaos.float(20, 90) * SECOND });
+      });
   for (const real of realTargets(post)) {
     const actor = actorOfAccount(real);
-    if (actor && chaos.chance(chanceOfAnswer(actor, post)))
+    if (
+      actor &&
+      chaos.chance(
+        Math.max(chanceOfAnswer(actor, post), officeOf(actor) ? chanceOfAttention(actor, real) : 0)
+      )
+    )
       schedule('x.real', { postId: post.id, realId: real.id }, { in: chaos.float(20, 90) * SECOND });
   }
 }
@@ -133,11 +156,13 @@ async function speak(
   });
   const said = [...ancestorsOf(post), post];
   await seePictures(said.slice(-3));
+  const office = officeOf(actor);
   const answer = await converse({
     actorId: actor.id,
     channel: 'x_public',
     transcript: said.map(line),
-    situation
+    theirJob: !!office,
+    situation: office ? `${attentionOf(office, 'public')} ${situation}` : situation
   });
   const text = answer.messages[0];
   if (answer.decision !== 'reply' || !text || storedPost(post.id)?.status !== 'live') return null;

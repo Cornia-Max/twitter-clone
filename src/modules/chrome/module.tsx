@@ -2,6 +2,7 @@ import { lazy } from 'react';
 import { startEyes } from '@/world/hands/eyes';
 import { startChrome } from './engine/start';
 import { openHackerNews } from './hn/engine';
+import { startPageTalk } from './page-talk';
 import { openNewsrooms } from './press';
 import { outlets } from './press/outlets';
 import type { ModuleDef, SiteManifest } from '@/contracts/module';
@@ -71,7 +72,7 @@ const definition: ModuleDef = {
     }))
   ],
   // Others look at pages with the same browser: `startEyes`.
-  start: () => [...startChrome(), openNewsrooms(), openHackerNews(), startEyes()]
+  start: () => [...startChrome(), ...startPageTalk(), openNewsrooms(), openHackerNews(), startEyes()]
 };
 
 export default definition;

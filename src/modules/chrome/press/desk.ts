@@ -1,3 +1,4 @@
+import { paced } from '@/world/buzz';
 import { z } from 'zod';
 import { brain, brainAvailable, BrainError } from '@/brain';
 import { oneLine, quoted } from '@/brain/quote';
@@ -320,7 +321,7 @@ export function background(): string {
 function take(event: Headline): void {
   if (!interested(outlets(), event).length && event.importance < REAL_PRESS) return;
   press.set((s) => void s.inbox.push(event.id));
-  const at = event.at + noticeIn(event.importance);
+  const at = event.at + paced(noticeIn(event.importance));
   const [waiting] = pendingTasks('chrome.press.desk');
   // One conference for everything; a bigger event brings it forward.
   if (!waiting || waiting.at > at) schedule('chrome.press.desk', {}, { at, key: 'chrome.press.desk' });

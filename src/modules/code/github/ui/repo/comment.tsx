@@ -16,12 +16,18 @@ import type { Thread, ThreadEvent } from '../../engine/types';
 
 const EMOJI = ['👍', '👎', '😄', '🎉', '😕', '❤️', '🚀', '👀'];
 
-function Reactions({ thread, event }: { thread: Thread; event: ThreadEvent }): React.JSX.Element | null {
+/** The eight reactions of GitHub, under a comment or a release. The names behind a number are in its title. */
+export function Reactions({
+  given,
+  onToggle
+}: {
+  given: Record<string, string[]> | undefined;
+  onToggle: (emoji: string, login: string) => void;
+}): React.JSX.Element {
   const account = useMe();
   const { navigate } = usePage();
-  const all = Object.entries(event.reactions ?? {});
-  const toggle = (emoji: string): void =>
-    account ? react(thread.id, event.id, emoji, account.username) : navigate('/login');
+  const all = Object.entries(given ?? {});
+  const toggle = (emoji: string): void => (account ? onToggle(emoji, account.username) : navigate('/login'));
   return (
     <div className='flex flex-wrap items-center gap-1.5 px-4 pb-3'>
       <Dropdown
@@ -196,7 +202,12 @@ export function Comment({
                 <i className='text-(--c-fg2)'>No description provided.</i>
               )}
             </div>
-            {thread && <Reactions thread={thread} event={event} />}
+            {thread && (
+              <Reactions
+                given={event.reactions}
+                onToggle={(emoji, login) => react(thread.id, event.id, emoji, login)}
+              />
+            )}
           </>
         )}
       </div>

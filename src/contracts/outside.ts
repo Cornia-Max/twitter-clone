@@ -111,6 +111,8 @@ export interface OutsideService {
   takeAlong(to: Place, by: string): void;
   /** What is going on around the player right now, for somebody who hears about it. Undefined when they are alone. */
   around(): { place: Place; text: string } | undefined;
+  /** Something about an open appointment is different now: who comes, what they know. Tells nobody. */
+  amend?(id: Id, change: Partial<Pick<Visit, 'withIds' | 'situation' | 'note'>>): void;
   cancel(id: Id, reason: string): void;
   visits(): Visit[];
   /** While travelling, `place` is where they left from. */

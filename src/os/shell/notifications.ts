@@ -91,10 +91,12 @@ export function openNotification(item: OsNotification): void {
 
 /** One of its buttons. The app that sent it does the work. */
 export function actOn(item: OsNotification, action: string, text?: string): void {
-  whenUnlocked(() => {
+  const act = (): void => {
     if (!item.ongoing) dismissNotifications((n) => n.id === item.id || (!!n.group && n.group === item.group));
     bus.emit('notification.action', { item, action, text });
-  });
+  };
+  if (item.actions?.find(({ id }) => id === action)?.locked) act();
+  else whenUnlocked(act);
 }
 
 /** What is still going on stays. */

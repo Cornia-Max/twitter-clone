@@ -390,10 +390,10 @@ export const ROUTES: Record<string, Route> = {
     swr: 60 * DAY,
     key: (q) =>
       DIST.test(q.name ?? '') && /^[\w.!-]{1,60}$/.test(q.version ?? '')
-        ? { name: q.name, version: q.version }
+        ? { name: q.name, version: q.version, any: q.any === '1' ? '1' : '' }
         : null,
     run: async (q) => {
-      const release = await (await import('./wheels')).pypiRelease(q.name, q.version);
+      const release = await (await import('./wheels')).pypiRelease(q.name, q.version, !!q.any);
       // Built for other machines only, or not uploaded yet.
       return release ?? new Provisional(null, 60 * 60_000);
     }

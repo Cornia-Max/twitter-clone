@@ -30,6 +30,8 @@ export interface VisitorForm {
   name: string;
   email: string;
   message: string;
+  /** Writes into the form with room for words, whether or not it asks for an address. */
+  comment?: boolean;
 }
 
 export interface Shopper extends VisitorForm {
@@ -243,7 +245,7 @@ else if (cfg.probe) addEventListener('load', () => setTimeout(() => { if (!cfg.f
 const isMail = (i) => i.type === 'email' || /e-?mail/i.test(i.name + ' ' + i.id + ' ' + (i.placeholder ?? ''));
 const put = (el, value) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, value); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
 function fillIn(person) {
-  const field = [...document.querySelectorAll('input')].find(isMail); if (!field) return false;
+  const field = person.comment ? document.querySelector('textarea') : [...document.querySelectorAll('input')].find(isMail); if (!field) return false;
   const scope = field.form ?? field.parentElement.parentElement ?? document.body;
   complete(scope, person);
   setTimeout(() => { const button = scope.querySelector('button:not([type=button]),input[type=submit]') ?? scope.querySelector('button'); if (button) button.click(); else field.form?.requestSubmit(); }, 150);

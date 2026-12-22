@@ -5,6 +5,7 @@ import { pickFiles } from '@/ui/file-picker';
 import { getApi } from '../../data/client';
 import { loadCommits, loadTree, personOfApi } from '../../data/source';
 import { asPerson } from '../../engine/account';
+import { dropRelease, releaseReal } from '../../engine/real';
 import { deleteRelease, saveRelease } from '../../engine/repos';
 import { A, usePage } from '../context';
 import { Icon } from '../icon';
@@ -26,11 +27,13 @@ import {
 import { NotFound } from '../not-found';
 import { useAsync } from '../use';
 import { ReleaseTabs } from './branches';
+import { Reactions } from './comment';
 import { Composer } from './composer';
 import { useRepo } from './context';
 import { downloadZip, saveToPhone } from './download';
 import { RepoMarkdown } from './readme';
 import { useRefs } from './ref';
+import { reactToRelease, releaseRef } from '../../engine/release-talk';
 import type { ApiRelease } from '../../data/api';
 import type { Person, Release } from '../../engine/types';
 
@@ -144,6 +147,12 @@ function ReleaseCard({
             </li>
           </ul>
         </div>
+        {own && !release.draft && (
+          <Reactions
+            given={release.reactions}
+            onToggle={(emoji, login) => reactToRelease(releaseRef(own.key, release.id), emoji, login, true)}
+          />
+        )}
       </div>
       <Modal
         open={asking}
@@ -156,6 +165,7 @@ function ReleaseCard({
               look='danger'
               onClick={() => {
                 if (own) void deleteRelease(own.key, release.id).then(reload);
+                else dropRelease(repo.fullName, Number(release.id));
                 setAsking(false);
                 navigate(`${base}/releases`);
               }}
@@ -269,7 +279,28 @@ function TagOnly({ tag }: { tag: string }): React.JSX.Element {
 export function ReleaseEditPage({ tag, suggested }: { tag: string; suggested: string }): React.JSX.Element {
   const { repo, writable } = useRepo();
   const refs = useRefs();
-  const old = tag ? repo.own?.releases.find((release) => release.tag === tag) : undefined;
+  const real = useAsync(
+    () => (repo.own || !tag ? null : getApi<ApiRelease[]>(`/repos/${repo.fullName}/releases?per_page=10`)),
+    [repo.own, tag],
+    repo.fullName
+  );
+  const there = real.data?.data?.find(({ tag_name }) => tag_name === tag);
+  const old: Release | undefined = !tag
+    ? undefined
+    : there
+      ? {
+          id: String(there.id),
+          tag,
+          title: there.name ?? tag,
+          notes: there.body ?? '',
+          prerelease: there.prerelease,
+          draft: false,
+          target: repo.defaultBranch,
+          at: Date.parse(there.published_at),
+          assets: []
+        }
+      : repo.own?.releases.find((release) => release.tag === tag);
+  if (real.loading && tag && !repo.own) return <Loading />;
   if (!writable || (tag && !old)) return <NotFound />;
   if (!refs) return <Loading />;
   return (
@@ -327,8 +358,14 @@ function ReleaseForm({
     setAssets((now) => [...now.filter(({ name }) => !read.some((file) => file.name === name)), ...read]);
   };
   const save = async (draft: boolean): Promise<void> => {
-    if (!repo.own) return;
     setBusy(true);
+    if (!repo.own) {
+      const made = await releaseReal(repo.fullName, { tag, title, notes, prerelease, replaces: old?.tag });
+      setBusy(false);
+      if (!made.ok) return setError(made.error);
+      navigate(`${base}/releases/tag/${made.tag}`, { replace: true });
+      return;
+    }
     const done = await saveRelease(repo.own.key, {
       id: old?.id,
       tag,
@@ -442,7 +479,7 @@ function ReleaseForm({
         >
           {old && !old.draft ? 'Update release' : 'Publish release'}
         </Button>
-        {(!old || old.draft) && (
+        {repo.own && (!old || old.draft) && (
           <Button disabled={!tag.trim() || busy} onClick={() => void save(true)}>
             Save draft
           </Button>

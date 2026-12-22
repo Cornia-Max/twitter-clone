@@ -79,7 +79,7 @@ export async function permit(url: URL): Promise<void> {
   if (!robotsAllow(rules, url.pathname + url.search)) throw new Disallowed(url);
 }
 
-const HEADERS = [
+export const HEADERS = [
   'date',
   'server',
   'content-type',

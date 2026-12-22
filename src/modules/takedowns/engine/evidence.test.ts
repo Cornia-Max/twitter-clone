@@ -91,6 +91,12 @@ describe('files', () => {
     });
     expect(found?.facts).toMatch(/2 of 2 files/);
   });
+  it('asks the original for its terms when the copy on the disk lost them', async () => {
+    world.files.theirs = theirs.slice(0, 2);
+    world.files.mine = theirs.slice(0, 2);
+    world.raw['https://raw.githubusercontent.com/orbit-tools/relay/HEAD/LICENSE'] = MIT;
+    expect(await examine(thing(), [orbit], [])).toMatchObject({ licence: { name: 'MIT' } });
+  });
   it('has nothing against a copy that keeps the notice', async () => {
     world.files.mine = theirs;
     expect(await examine(thing(), [orbit], [])).toBeNull();

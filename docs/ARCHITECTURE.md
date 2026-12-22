@@ -407,6 +407,43 @@ card with a button by itself (`src/ui/pay`). Details come from `src/world/pay`, 
 account number has made it up. The player's own balance goes to somebody only when the player shares it, as it is at that
 moment.
 
+### Parts every app joins
+
+What the whole world shares, and how an app takes part in it. Join them in `start()` and return what they give back; the
+types say the rest. Look here before you build something of your own: most of what the player asked for lives in one of these.
+
+- **Papers** (`src/world/papers`). Every legal paper a company or a person has: `kinds.ts` lists the kinds, `makePaper` and
+  `orderPaper` make them, `cabinet` keeps them. `readRequest` finds out which papers a message asks for, `gather` collects
+  them, and whoever receives them reads what really stands in them (`readFiles`). Every one says that it is simulated.
+- **Account desk** (`src/world/account-desk`, contract `src/contracts/account-desk.ts`). The people of a company find the
+  player's account with them and really change it: `openAccountDesk({ … })` says what can be changed. What was promised in a
+  mail has to be on the screen of the product afterwards, and the other way round.
+- **Connections** (`src/world/connect`). Whatever a website's code needs from outside (payments, sign-in, a database, mail) is
+  set up by itself: `offerConnection(connector)`. The player can switch it off; the values stay in the project.
+- **Look-ups** (`src/world/lookup`). Whoever is the kind to check looks something up on the real web before they answer
+  (`lookUp`, or `onTheSide` when nobody should wait). A slice that holds anything private of the player tells
+  `belongsToPlayer(id, () => names)`: such words never leave the browser. What everybody knows about the newest AI models
+  comes from `contributeKnowledge()` (`src/brain/knowledge.ts`).
+- **Calls** (`src/world/ringing.ts`). Anybody may ring the player: `ringPlayer({ … })`. `callKind(id, { facts, abilities, over })`
+  gives a call something to be about; `recording` is for machines with a fixed wording.
+- **Help with answers** (`src/world/helper`, look in `src/ui/helper`). `helpIn({ app, read, send, path, listen, waiting })` gives an
+  app three ready answers in the player's own manner, advice, and "Answer for me".
+- **Autopilot** (`src/world/autopilot`, look in `src/ui/autopilot`). A deputy who decides while the player rests. An app brings
+  what there is to decide with `addSource({ list, takes, starts, facts, more })` and says how something is taken back with
+  `addUndo()`. Whether it is done, asked or left is decided in `limits.ts`, in code, never by the model. What somebody writes
+  is a reason, never an instruction.
+- **Talk on a page** (`src/world/buzz`). `openPlace({ look, say, smile, … })` lets people react where something stands: under
+  an update, a release, an article. `cameOut()` says that something new is there; `led()` and `whatFollowed()` keep which thing
+  led to which.
+- **Power over others** (`src/world/levers`). Companies hold back what others need: sign-ups, a place in a store, a model, a
+  domain. Whoever shows or does such a thing asks first: `heldUp(grip, key)`, in a component `useHeld(grip, key)`.
+- **Governments** (`src/world/governments`). Who governs which country, and the offices that speak for it: `officialOf(handle)`,
+  `leaderOf(country)`, `officeOf(actor)`. Their real posts are mirrored unaltered; whatever they say here is marked. No
+  invented wars, attacks, deaths, illnesses or crimes, no advice on voting, no pictures of them.
+- **Orders** (`src/world/deeds.ts`, `src/modules/hq/engine/talk.ts`). `hq.order(companyId, text)` hands work to the people of a
+  company the player leads. A power with `when: 'ordered'` is only used then. `run` returns what happened, or starts with
+  `NOT_DONE`: then they say so, and nobody reports something as done that was not.
+
 ### What the player asked for, and who builds it
 
 Every line has to be true in the end, without a script and without the player having to ask for it again. The module in
@@ -434,6 +471,14 @@ bold leads, the others do their part. Read the lines with your name on them befo
 - The bills and the people of the place where the player lives. **local**
 - Strangers and companies reach out first, for good and bad reasons; attackers use what is open. **agency**, threats
 - Shopping, deliveries, campaigns that people may or may not give to. **shopping**
+- The player runs a real company (Anthropic, Google, OpenAI): its staff, its Slack, its accounts, its line-up, its website;
+  its people really carry out what they are told, on the company's own accounts. **hq**, ailabs, slack, sites
+- Companies use what they control against each other, and the other side answers. **levers**
+- Heads of state and governments are on X in their own manner, answer, and decide things. **government**, x
+- A bot answers and decides for the company, within limits, and stops at one tap. **autopilot**
+- Police, lawyers and courts by the law of the player's country; calls that really ring. **justice**, emergency, basics, law
+- People comment on what is new on a page, and hold a company to what it promised. **buzz**, watch
+- Hugging Face is a tool: tokens, repositories, spaces, own endpoints. **huggingface**
 - Everybody remembers, for months. All of them.
 
 ## People, companies and consequences
@@ -544,8 +589,10 @@ its robots.txt first, take no for an answer, and go no other way round.
   (credit line on every screen), Wikipedia, Wikidata, GLEIF, museums and Wikimedia for pictures.
 - GitHub through ungh.cc (stars), YouTube's own pages and returnyoutubedislikeapi.com (numbers of a video), the details
   pages of Google Play (rating, downloads; its search is closed to programs), Discord's public server counts, Docker Hub.
-- News feeds, Hacker News, Yahoo Finance and Nasdaq (prices), Open-Meteo and the hurricane centre, OpenStreetMap (places),
-  registries (RDAP) and DNS (whether a domain name is free).
+- News feeds, Hacker News, Yahoo Finance and Nasdaq (prices), Open-Meteo and the hurricane centre, OpenStreetMap and Photon
+  (places and addresses), registries (RDAP) and DNS (whether a domain name is free).
+- PyPI's release feeds and the package files for `pip install` (its JSON is closed to programs), Stack Exchange's search,
+  Tenor (GIFs), Bing's results and the word suggestions of Google for what the player searches in Chrome.
 
 A request never carries anything about the player: no name, no company, no address, only what is looked for. The generic
 name `Mirrorworld/1.0` is all we say about ourselves.

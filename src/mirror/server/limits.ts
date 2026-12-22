@@ -17,7 +17,7 @@ const RATES: Record<string, { burst: number; perSecond: number }> = {
   'huggingface.co': { burst: 20, perSecond: 5 },
   'datasets-server.huggingface.co': { burst: 8, perSecond: 2 },
   'api.github.com': { burst: 10, perSecond: 1 },
-  'codeload.github.com': { burst: 3, perSecond: 0.3 },
+  'codeload.github.com': { burst: 8, perSecond: 0.5 },
   // One `pip install` asks for the versions of forty projects, and for a few names of each file. Both live behind a
   // content network made for every pip there is.
   'pypi.org': { burst: 60, perSecond: 12 },

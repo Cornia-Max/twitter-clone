@@ -142,6 +142,8 @@ function List({
   const { threads, hidden } = hn.use((s) => ({ threads: s.threads, hidden: s.hidden }));
   const items = useMemo(() => {
     const ours = threads
+      // Whoever hands it in has not come across it yet.
+      .filter(({ at }) => at <= now)
       .filter((t) =>
         kind === 'show' ? /^show hn/i.test(t.title) : kind === 'ask' ? /^ask hn/i.test(t.title) : true
       )
@@ -399,7 +401,7 @@ function SimThread({ thread, user, go }: PageProps & { thread: HnThread }): Reac
   );
 }
 
-function Submit({ user, go }: PageProps): React.JSX.Element {
+function Submit({ user, go, start }: PageProps & { start: URLSearchParams }): React.JSX.Element {
   const [error, setError] = useState('');
   if (!user) return <Login goTo={() => go('/submit')} />;
   return (
@@ -425,6 +427,7 @@ function Submit({ user, go }: PageProps): React.JSX.Element {
           <span className={cn('w-10', GREY)}>{name}</span>
           <input
             name={name}
+            defaultValue={(start.get(name[0]) ?? '').slice(0, name === 'url' ? 2000 : 80)}
             className='h-8 min-w-0 flex-1 border border-[#767676] bg-white px-1.5 text-black'
             autoCapitalize='off'
           />
@@ -567,8 +570,8 @@ export default function HackerNews({ path, navigate }: SurfaceProps): React.JSX.
             <SimThread key={id} thread={thread} {...props} />
           ) : page === '/item' && /^\d+$/.test(id) ? (
             <RealThread key={id} id={id} {...props} />
-          ) : page === '/submit' ? (
-            <Submit {...props} />
+          ) : page === '/submit' || page === '/submitlink' ? (
+            <Submit {...props} start={url.searchParams} />
           ) : page === '/login' ? (
             <Login goTo={() => go(`/${(url.searchParams.get('goto') ?? 'news').replace(/^\/+/, '')}`)} />
           ) : page === '/user' && id ? (

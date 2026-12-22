@@ -8,6 +8,8 @@ import { replace } from './counts';
 import { countReaders, importPosts, postsBy } from './posts';
 import { accounts, life, myId, posts, relationsOf, setBusy, setTrouble, xInFront } from './state';
 import { startTimeline } from './timeline';
+import { leaderOf } from '@/world/governments';
+import { getPlayer } from '@/world/player';
 import type { Ms } from '@/contracts/common';
 import type { StoredAccount, StoredPost, Topic } from './types';
 
@@ -116,6 +118,8 @@ export function nextToRefresh(count: number, now = clock.now()): string[] {
   const wanted = new Map<string, number>();
   for (const { handle, topic } of CATALOGUE)
     wanted.set(handle.toLowerCase(), 1 + (2 * (taste[topic] ?? 0)) / liked);
+  const own = leaderOf(getPlayer()?.home.countryCode || 'US')?.handle;
+  if (own) wanted.set(own.toLowerCase(), 3);
   for (const id of Object.keys(following)) {
     const account = byId[id];
     if (account?.provenance === 'mirrored') wanted.set(account.handle.toLowerCase(), 5);

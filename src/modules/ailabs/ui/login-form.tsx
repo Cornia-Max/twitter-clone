@@ -5,6 +5,8 @@ import { continueWithGoogle } from '@/os/api';
 import { playerEmail } from '@/world/comms';
 import { BrandLogo } from '@/ui/brand-logo';
 import { Spinner } from '@/ui/spinner';
+import { SimMark } from '@/ui/sim-mark';
+import { useHeld } from '@/world/levers';
 import { enter, isNew, mailCode, problemWith } from '../engine/login';
 
 export interface LoginLook {
@@ -37,6 +39,7 @@ export function LoginForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const now = useNow(1000);
+  const held = useHeld('sign_in', service);
 
   const google = async (): Promise<void> => {
     setError(null);
@@ -131,6 +134,14 @@ export function LoginForm({
   }
   return (
     <div className='grid gap-3 text-left'>
+      {held?.answer && (
+        <p
+          role='status'
+          className='rounded-lg border border-amber-600/40 bg-amber-500/10 px-3.5 py-2.5 text-[13px] leading-5'
+        >
+          {held.answer.text} <SimMark provenance='simulated' />
+        </p>
+      )}
       <button type='button' disabled={busy} onClick={() => void google()} className={look.google}>
         {busy ? <Spinner size={16} /> : <BrandLogo brand='google' size={17} />}
         Continue with Google

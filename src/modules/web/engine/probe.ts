@@ -247,6 +247,23 @@ export async function inspect(
   return { facts, ...(first.picture && { picture: first.picture }) };
 }
 
+/** Somebody writes into the comment form a page has. Returns null when it worked, or what went wrong. */
+export async function writeComment(
+  project: HostingProject,
+  url: string,
+  form: Omit<VisitorForm, 'comment'>
+): Promise<string | null> {
+  const deployment = productionOf(project);
+  if (!deployment) return null;
+  const { page, requests, errors } = await visit(deployment, url, {
+    form: { ...form, comment: true }
+  });
+  if (!page?.submitted) return 'the comment form could not be submitted';
+  const failed = requests.find(({ method, status }) => method !== 'GET' && (status === 0 || status >= 400));
+  if (failed) return `${failed.method} ${failed.url} answered ${failed.status || 'nothing'}`;
+  return errors.find((text) => /^Uncaught/.test(text)) ?? null;
+}
+
 /**
  * One visitor fills in the site's own form and presses its button, so the player's code really receives it. Returns
  * null when it worked, or what went wrong.

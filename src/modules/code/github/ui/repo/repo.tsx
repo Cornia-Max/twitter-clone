@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import cn from 'clsx';
 import { MINUTE, useNow } from '@/kernel/clock';
 import { compact } from '../count';
+import { leads } from '../../engine/orgs';
 import { isMine } from '../../engine/repos';
 import { findRepo, github, threads } from '../../engine/state';
 import { useMe } from '../../engine/account';
@@ -65,11 +66,9 @@ function Tabs({ page, view }: { page: RepoPage; view: string }): React.JSX.Eleme
     count: repo.openPulls
   });
   if (repo.own) tabs.push({ id: 'actions', icon: 'play', label: 'Actions', to: `${base}/actions` });
-  if (mine)
-    tabs.push(
-      { id: 'insights', icon: 'graph', label: 'Insights', to: `${base}/graphs/traffic` },
-      { id: 'settings', icon: 'gear', label: 'Settings', to: `${base}/settings` }
-    );
+  if (mine && repo.own)
+    tabs.push({ id: 'insights', icon: 'graph', label: 'Insights', to: `${base}/graphs/traffic` });
+  if (mine) tabs.push({ id: 'settings', icon: 'gear', label: 'Settings', to: `${base}/settings` });
   const active = ACTIVE[view] ?? 'code';
   return (
     <nav
@@ -170,6 +169,20 @@ function Removed({ repo }: { repo: RepoView }): React.JSX.Element {
     </div>
   );
 }
+
+/** Real, but not as it is on the real GitHub any more. */
+const Original = ({ repo }: { repo: RepoView }): React.JSX.Element => (
+  <p className='border-b border-(--c-line-soft) px-4 py-2 text-center text-xs text-(--c-fg2)'>
+    A real repository that was changed in this world ·{' '}
+    <button
+      type='button'
+      className='cursor-pointer text-(--c-link) hover:underline'
+      onClick={() => window.open(`https://github.com/${repo.change?.full}`, '_blank', 'noopener,noreferrer')}
+    >
+      View original on GitHub
+    </button>
+  </p>
+);
 
 const decode = (part: string): string => {
   try {
@@ -316,7 +329,7 @@ export function RepoScreen({
       </>
     );
   }
-  const mine = isMine(own, account);
+  const mine = isMine(own, account) || (!!account && !!leads(repo.owner));
   const page: RepoPage = {
     repo,
     base: `/${repo.fullName}`,
@@ -357,6 +370,7 @@ export function RepoScreen({
               )}
             </div>
           )}
+          {repo.change && <Original repo={repo} />}
           {view ? null : (
             <span
               hidden

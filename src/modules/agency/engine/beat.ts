@@ -20,6 +20,7 @@ import { secrets, settings } from '@/world/settings';
 import {
   candidates,
   dueStirs,
+  firstHeat,
   hasWill,
   homeOf,
   missedMoments,
@@ -241,7 +242,7 @@ async function seat(
       `Others:\n${ties.map(({ other, mood, why }) => `- ${feeling(mood)} ${other.name}: ${why}`).join('\n')}`,
     knew.length > 0 && `Knows:\n${knew.join('\n')}`,
     silence !== null &&
-      `Wrote to the player ${silence < 48 ? `${Math.round(silence)} hours` : `${Math.round(silence / 24)} days`} ago; no answer yet.`,
+      `The last message between them and the player is their own, ${silence < 48 ? `${Math.round(silence)} hours` : `${Math.round(silence / 24)} days`} old. Whether it asked for anything, the lines above say.`,
     isAnswering(actor) && 'Has the player\u2019s last mail and answers it in its own time.',
     controls(actor.id) && `${standing(actor.id)} This is what its people do between orders.`,
     heard.length > 0 && `JUST HEARD:\n${heard.map((line) => `- ${line}`).join('\n')}`,
@@ -466,12 +467,26 @@ export function missed(from: Ms, to: Ms): void {
   // Whoever comes back wants to play today as well.
   const most = Math.max(0, Math.floor(affordable / 8));
   const moments = missedMoments(start, to, roundsFor(to - start, activity, most));
+  // Skipping an hour is no way around what everybody concerned has to say about something big.
+  const heard = firstHeat(to);
+  const hot = heard && Math.min(to, Math.max(start, heard) + MINUTE);
+  if (
+    hot &&
+    affordable >= 1 &&
+    ![...agency.get().missed, ...moments].some((at) => at >= hot && at - hot < HOUR)
+  )
+    moments.push(hot);
   agency.set((s) => {
     // A skipped week arrives in many short pieces, and is still one absence.
     const since = Math.min(start, s.missed[0] ?? start);
-    s.missed = thinOut([...s.missed, ...moments], roundsFor(to - since, activity, most));
+    s.missed = thinOut(
+      [...s.missed, ...moments],
+      Math.max(moments.length, roundsFor(to - since, activity, most))
+    );
     s.caughtUpTo = to;
-    s.nextBeatAt = to + chaos.float(0.1, 0.4) * HOUR;
+    const later = to + chaos.float(0.1, 0.4) * HOUR;
+    // Somebody who skips ten minutes three times has not put off what was about to be decided.
+    s.nextBeatAt = moments.length || !s.nextBeatAt ? later : Math.max(to, Math.min(s.nextBeatAt, later));
   });
   nextMissed();
 }

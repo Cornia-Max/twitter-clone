@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { AnswerChips, HelperPanel, Mark } from '@/ui/helper';
 import { helper } from '@/world/helper';
+import { requests } from '@/world/papers/requests';
 import { draftFor } from '../engine/autofill';
 import { attachPapers } from '../engine/helper';
 import { createDraft, getMail, saveDraft } from '../engine/compose';
@@ -105,6 +106,7 @@ export function ReplyChips({
   account: SimAccount;
   open: (draftId: Id) => void;
 }): React.JSX.Element {
+  const { warned } = requests.use((s) => ({ warned: !!s.byId[mailId]?.warning }));
   const reply = (text?: string): Id | undefined => {
     const begun = draftFor(mailId)?.id;
     const id = begun ?? createDraft({ answers: { mailId, kind: 'reply' }, text }, account)?.id;
@@ -115,6 +117,7 @@ export function ReplyChips({
     <AnswerChips
       app='gmail'
       roomy
+      warned={warned}
       talk={threadId}
       version={mailId}
       tone={BLUE}

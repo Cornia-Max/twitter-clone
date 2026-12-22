@@ -364,6 +364,18 @@ export interface RawResponse {
   truncated?: boolean;
 }
 
+/** A file in one piece and with all its bytes, up to 64 MB. `refused`: longer than that, or its site wants no programs. */
+export type MirrorFile =
+  | {
+      status: number;
+      contentType: string;
+      url: string;
+      headers: Record<string, string>;
+      body: Uint8Array;
+      refused?: undefined;
+    }
+  | { refused: 'too-large' | 'robots' };
+
 /**
  * What a mirrored page (MirrorApi.pageUrl) tells the window that embeds it, via postMessage. The frame has an opaque
  * origin, so check `event.source === iframe.contentWindow` instead of `event.origin`, and treat every field as
@@ -624,6 +636,8 @@ export interface MirrorApi {
    * `base64: true` asks for that with text too.
    */
   raw(url: string, options?: { base64?: boolean }): Promise<RawResponse | null>;
+  /** GET for what is larger than `raw` brings: archives, datasets. Not cached. */
+  file(url: string, onProgress?: (received: number, total?: number) => void): Promise<MirrorFile | null>;
   /** Proxied brand icon of any domain. */
   faviconUrl(domain: string, size?: number): string;
   wikiSearch(

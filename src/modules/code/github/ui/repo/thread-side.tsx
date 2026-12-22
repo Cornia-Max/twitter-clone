@@ -1,4 +1,5 @@
 import { asPerson } from '../../engine/account';
+import { DEFAULT_LABELS } from '../../engine/repos';
 import { patchThread, threads, threadsOf } from '../../engine/state';
 import { addEvent, closedBy, setLabels } from '../../engine/threads';
 import { A, usePage } from '../context';
@@ -35,7 +36,10 @@ export function ThreadSide({ thread }: { thread: Thread }): React.JSX.Element {
   const { repo, base, mine, writable } = useRepo();
   const { navigate } = usePage();
   const [deleting, setDeleting] = useState(false);
-  const known = repo.own?.labels ?? [];
+  const known = repo.own?.labels ?? [
+    ...Object.entries(thread.colors ?? {}).map(([name, color]) => ({ name, color, description: '' })),
+    ...DEFAULT_LABELS.filter(({ name }) => !thread.colors?.[name])
+  ];
   const who = asPerson();
   const people = [
     ...new Map(thread.events.map(({ author }): [string, Person] => [author.login, author])).values()

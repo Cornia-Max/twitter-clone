@@ -1,8 +1,13 @@
+import type { Provenance } from '@/contracts/common';
 import type { ConversationView, StoredAccount, StoredMessage } from '../../../engine';
 
 export const titleOf = ({ conversation, others }: ConversationView): string =>
   conversation.name || others.map(({ name }) => name).join(', ') || 'You';
 export const isGroup = ({ conversation }: ConversationView): boolean => conversation.memberIds.length > 2;
+
+/** What somebody writes here is never their own when they are real: the profile is mirrored, the words are not. */
+export const spokenFor = ({ provenance }: StoredAccount): Provenance =>
+  provenance === 'mirrored' ? 'simulated' : provenance;
 
 /** The line under a name in the list. */
 export function previewOf(message: StoredMessage | undefined, meId: string, others: StoredAccount[]): string {

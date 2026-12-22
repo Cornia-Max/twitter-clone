@@ -4,7 +4,7 @@ import { oneLine, quoted } from '@/brain/quote';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
-import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
+import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { openApp } from '@/os/api';
@@ -43,6 +43,7 @@ import { grantPowers } from '@/world/powers';
 import { isOwnStage } from '@/world/sites';
 import { orderDraft, possible, spokenWith } from './draft';
 import { DEALS, meansOf, partyName, playerFacts, stateOf, writesFrom } from './parties';
+import { askLater } from './patience';
 import { readTerms, scheduleOf, Terms } from './terms';
 import type {} from './watch';
 import type { Actor, Channel, TranscriptLine } from '@/contracts/actors';
@@ -1474,9 +1475,7 @@ export function startPartners(): Unsubscribe[] {
       try {
         await lookInside(actor, talk, what, task.at);
       } catch (error) {
-        if (error instanceof BrainError && error.problem !== 'refused' && waitedFor(task) < 14 * DAY)
-          return { retryIn: 10 * MINUTE };
-        throw error;
+        return askLater(error, task, { every: 10 * MINUTE });
       }
     }),
     onTask('deals.handshake', async (payload, task) => {
@@ -1484,9 +1483,7 @@ export function startPartners(): Unsubscribe[] {
       try {
         await shake(payload, task.at);
       } catch (error) {
-        if (error instanceof BrainError && error.problem !== 'refused' && waitedFor(task) < 7 * DAY)
-          return { retryIn: 2 * MINUTE };
-        throw error;
+        return askLater(error, task, { days: 7, every: 2 * MINUTE });
       }
     })
   ];

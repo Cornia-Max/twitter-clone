@@ -22,7 +22,7 @@ import {
   settle,
   wishes
 } from './crowd';
-import { finalMetrics } from './metrics';
+import { finalMetrics, READABLE } from './metrics';
 import { seePictures } from './pictures';
 import { ancestorsOf, describeAge, postLine, storedPost } from './posts';
 import { isMine, life, postIndex, posts, setBusy, setTrouble } from './state';
@@ -39,13 +39,8 @@ declare module '@/kernel/scheduler' {
 
 /* One call writes many comments, and each of them appears at its own time. */
 
-/** Up to here everybody who answers can be read. A crowd beyond that is written further when somebody scrolls there. */
-const READABLE = 60;
 const BUNCH = 14;
 const MOST_BUNCHES = 4;
-
-/** What the number under the post counts beyond those who can be read. */
-export const crowdBeyond = (expected: number): number => (expected > READABLE ? expected : 0);
 
 /** The rest of the crowd after its first ones: the same day in bunches, and those who come across it days later. */
 export function planCrowd(
@@ -195,7 +190,8 @@ Your first comment has number ${existing.length + 1}.
     tau: order.over / 1.6,
     quiet,
     views,
-    now: Math.max(at, clock.now() - 3 * DAY)
+    // Those who stood further down may have written at any time until now.
+    now: quiet ? clock.now() : Math.max(at, clock.now() - 3 * DAY)
   });
   keepWatching(
     [...fresh.values()].filter(({ spam }) => !spam).map(({ actor }) => actor.id),

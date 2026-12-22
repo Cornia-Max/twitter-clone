@@ -1,5 +1,6 @@
 import { getApi } from '../../data/client';
 import { personOfApi } from '../../data/source';
+import { changeOf } from '../../engine/changes';
 import { commentCount } from '../../engine/threads';
 import { github, threadsOf } from '../../engine/state';
 import type { ApiIssue, ApiSearch } from '../../data/api';
@@ -30,7 +31,12 @@ export const rowOf = (thread: Thread): ThreadRow => {
     notPlanned: thread.reason === 'not_planned' || thread.reason === 'duplicate',
     draft: thread.pull?.draft,
     labels: thread.labels.map(
-      (name) => known.find((l) => l.name === name) ?? { name, color: 'ededed', description: '' }
+      (name) =>
+        known.find((l) => l.name === name) ?? {
+          name,
+          color: thread.colors?.[name] ?? 'ededed',
+          description: ''
+        }
     ),
     comments: commentCount(thread),
     text: thread.events.map(({ text }) => text ?? '').join('\n')
@@ -128,7 +134,9 @@ export async function loadThreads(
   kind: 'issue' | 'pull',
   query: Query
 ): Promise<ThreadPageData> {
-  const local = threadsOf(repo.fullName.toLowerCase())
+  const all = threadsOf(changeOf(repo.fullName)?.key ?? repo.fullName.toLowerCase());
+  const mine = new Set(all.map(({ num }) => num));
+  const local = all
     .filter((thread) => thread.kind === kind)
     .map(rowOf);
   const search = (state: string): string =>
@@ -151,7 +159,8 @@ export async function loadThreads(
     : (await getApi<ApiIssue[]>(`/repos/${repo.fullName}/issues?state=${state}&per_page=100`)).data;
   const remote = (data?.items ?? plain ?? [])
     .map((issue) => rowOfApi(issue, repo.fullName))
-    .filter((row) => row.kind === kind);
+    // One that somebody of the house took in hand goes on here.
+    .filter((row) => row.kind === kind && !mine.has(row.num));
   return {
     rows: [...filterRows(local, query), ...(data ? remote : filterRows(remote, query))],
     open: state === 'open' ? data?.total_count : undefined,

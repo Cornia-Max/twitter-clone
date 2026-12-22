@@ -9,6 +9,8 @@ import { tryService } from '@/kernel/services';
 import { converse, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { dismissNotifications, notify } from '@/world/comms';
+import { officeOf } from '@/world/governments';
+import { attentionOf } from '@/world/governments/voice';
 import { warnOfKeys } from '@/world/hands';
 import { lookUp } from '@/world/lookup';
 import { inTalks } from '@/world/partners';
@@ -81,6 +83,8 @@ export function canMessage(accountId: Id, toId: Id): ActResult {
     dms.get().messages.some((m) => m.fromId === toId && m.conversationId === conversationId(accountId, toId))
   )
     return { ok: true };
+  // Here one may write to whoever governs, whatever the box on their real profile says.
+  if (officeOf(actor)) return { ok: true };
   if (to.dms === 'closed') return { ok: false, message: `@${to.handle} can’t be messaged.` };
   if (to.dms === 'verified' && from.verified === 'none')
     return {
@@ -284,9 +288,10 @@ async function decideAnswer(id: Id, at: Ms, happened?: string, knows?: Id): Prom
     buzz: buzz()
   });
   const unsent = unsentIn(id);
+  const office = officeOf(actor);
   // It stays an unopened request, the way most messages to famous accounts do.
   // A proposal lies on the desk of whoever decides about such things, and they say themselves whether it is worth a word.
-  if (!happened && !unsent.length && !inTalks(actor.id) && !chaos.chance(chance)) return;
+  if (!happened && !unsent.length && !office && !inTalks(actor.id) && !chaos.chance(chance)) return;
 
   const recent = postsBy(author.id).slice(0, 3);
   const draft = unsent.length
@@ -303,7 +308,10 @@ async function decideAnswer(id: Id, at: Ms, happened?: string, knows?: Id): Prom
       transcript,
       place: { app: 'x_dm', ref: id },
       abilities: dealIn(actor.id, transcript),
-      situation: `${happened ? `${happened} ` : ''}${accepted ? 'You two have written before.' : 'This is a message request from someone you have never written with.'} Their X profile: ${playerLine(author)}.${recent.length ? ` Their latest posts: ${recent.map((p) => `"${p.text.replace(/\s+/g, ' ').slice(0, 120)}"`).join(' / ')}` : ''}${draft}`
+      // The bar is lower than in reality: whoever governs answers somebody new, and stops when it bores them.
+      mustReply: !!office && history.filter((m) => m.fromId === author.id).length <= 3,
+      theirJob: !!office,
+      situation: `${office ? `${attentionOf(office, 'dm')} ` : ''}${happened ? `${happened} ` : ''}${accepted ? 'You two have written before.' : 'This is a message request from someone you have never written with.'} Their X profile: ${playerLine(author)}.${recent.length ? ` Their latest posts: ${recent.map((p) => `"${p.text.replace(/\s+/g, ' ').slice(0, 120)}"`).join(' / ')}` : ''}${draft}`
     });
   } catch (error) {
     putBack();

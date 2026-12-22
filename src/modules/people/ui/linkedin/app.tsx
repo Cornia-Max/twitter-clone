@@ -80,8 +80,10 @@ export function parts(path: string): { at: string[]; query: URLSearchParams } {
 const TABS = ['feed', 'mynetwork', 'notifications', 'jobs', 'login', 'signup', 'uas'];
 
 function Shell(): React.JSX.Element {
-  const { path } = useNav();
-  const { at } = parts(path);
+  const { path, navigate } = useNav();
+  const { at, query } = parts(path);
+  // Shared from another app: /feed?shareActive=true&text=…
+  const shared = at[0] === 'feed' && query.get('shareActive') === 'true';
   const [drawer, setDrawer] = useState(false);
   const [writing, setWriting] = useState(false);
   // Opened on top of another screen: these bring their own bar with a way back.
@@ -115,6 +117,12 @@ function Shell(): React.JSX.Element {
       {top && <BottomBar onPost={() => setWriting(true)} />}
       <Drawer open={drawer} onClose={() => setDrawer(false)} />
       <Composer open={writing} onClose={() => setWriting(false)} />
+      <Composer
+        open={shared}
+        onClose={() => navigate('/feed')}
+        text={query.get('text') ?? undefined}
+        files={query.get('media')?.split(',').filter(Boolean)}
+      />
     </div>
   );
 }

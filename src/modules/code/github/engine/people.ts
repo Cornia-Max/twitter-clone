@@ -1,9 +1,9 @@
 import { chaos } from '@/kernel/rng';
 import { getActor } from '@/world/actors';
-import { findOrg } from '@/world/orgs';
 import { persona } from '@/world/personas';
 import { identicon } from './account';
 import { threads } from './state';
+import { orgNamed } from './orgs';
 import type { Actor } from '@/contracts/actors';
 import type { Org } from '@/world/orgs';
 import type { Person, RepoKey } from './types';
@@ -45,33 +45,5 @@ export function visitorsOf(key: RepoKey, count: number): Actor[] {
   return [...chosen.values()];
 }
 
-/** Whose GitHub name belongs to which real organisation, where the two differ. */
-const NAMES: Record<string, string> = {
-  qwenlm: 'qwen.ai',
-  'xai-org': 'x.ai',
-  moonshotai: 'moonshot.ai',
-  'zai-org': 'z.ai',
-  'minimax-ai': 'minimax.io',
-  facebookresearch: 'ai.meta.com',
-  'google-deepmind': 'deepmind.google',
-  mistralai: 'mistral.ai',
-  'cohere-ai': 'cohere.com',
-  aws: 'aws.amazon.com',
-  'deepseek-ai': 'deepseek.com',
-  anthropics: 'anthropic.com',
-  openai: 'openai.com',
-  huggingface: 'huggingface.co',
-  nvidia: 'nvidia.com',
-  microsoft: 'microsoft.com',
-  google: 'google.com',
-  apple: 'apple.com',
-  vercel: 'vercel.com',
-  stripe: 'stripe.com',
-  cloudflare: 'cloudflare.com',
-  github: 'github.com'
-};
 /** Only organisations can answer for a real repository. Real private people are never spoken for. */
-export const orgBehind = (owner: string): Org | undefined => {
-  const domain = NAMES[owner.toLowerCase()];
-  return domain ? findOrg(domain) : undefined;
-};
+export const orgBehind = (owner: string): Org | undefined => orgNamed(owner);

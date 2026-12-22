@@ -4,14 +4,17 @@ import { clock, MINUTE } from '@/kernel/clock';
 import { chaos, hash } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
+import { isTech, travels } from '@/world/buzz';
 import { castPeople } from '@/world/casting';
+import { controls } from '@/world/holdings';
 import { personaId } from '@/world/personas';
 import { inviteCodesIn } from './embeds';
 import { addCause, communityServers, companyServers } from './facts';
 import { castMember, userOf } from './people';
-import { addMember, inviteWorks, memberCount } from './servers';
-import { channelOf, guilds, serverOf, setServer } from './state';
+import { addMember, channelsOf, inviteWorks, memberCount } from './servers';
+import { channelOf, guilds, serverOf, setServer, talk } from './state';
 import { talkSoon, talkUnprompted } from './talk';
+import type { Headline } from '@/world/headlines';
 import type { InviteSource, Server } from './types';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { HostingProject } from '@/contracts/web';
@@ -129,15 +132,36 @@ async function scanSite(project: HostingProject): Promise<void> {
 }
 
 /** The player's servers hear what happens to the player's company and products. */
-function spread(key: string, text: string): void {
+function spread(key: string, text: string, size: number): void {
   for (const server of [...communityServers(), ...companyServers()]) {
     if (!addCause(server.id, key, text)) continue;
     const front = channelOf(server.systemChannelId);
     if (front && Object.keys(server.members).length > 1)
       talkUnprompted(front.id, {
-        in: chaos.float(1, 9) * MINUTE,
+        in: Math.min(9 * MINUTE, travels(Math.max(0.2, size), 'x') ?? MINUTE),
         cause: `the news listed last in <happened>: ${text}`
       });
+  }
+}
+
+/** Where people of the trade meet, they talk about what everybody in it has just heard. */
+function spreadInTrade({ id, title, facts, importance, tags, url }: Headline): void {
+  const wait = travels(importance, 'trade');
+  if (wait === null || importance < 0.2 || !isTech(`${title} ${facts} ${tags.join(' ')}`)) return;
+  const { visitedAt } = talk.get();
+  const servers = Object.values(guilds.get().servers)
+    .filter((server) => server.kind === 'public' && isTech(`${server.name} ${server.description ?? ''}`))
+    .flatMap((server) => {
+      const rooms = channelsOf(server.id).filter(({ kind }) => kind === 'text');
+      const room = [...rooms].sort((a, b) => (visitedAt[b.id] ?? 0) - (visitedAt[a.id] ?? 0))[0];
+      return room ? [{ server, room }] : [];
+    })
+    // The one the player was in last is the one they will look at again.
+    .sort((a, b) => (visitedAt[b.room.id] ?? 0) - (visitedAt[a.room.id] ?? 0));
+  for (const { server, room } of servers.slice(0, importance > 0.45 ? 2 : 1)) {
+    const text = `${title}. ${facts}${url ? ` ${url}` : ''}`.slice(0, 420);
+    if (addCause(server.id, `headline:${id}`, text))
+      talkUnprompted(room.id, { in: wait, cause: `somebody just brought this up here: ${text}` });
   }
 }
 
@@ -172,8 +196,13 @@ export function startCommunity(): Unsubscribe[] {
         }
     }),
     bus.on('headline', (headline) => {
-      if (headline.about !== 'player') return;
-      spread(`headline:${headline.id}`, `${headline.title} ${headline.facts}`.slice(0, 420));
+      spreadInTrade(headline);
+      if (headline.about !== 'player' && !(headline.actorId && controls(headline.actorId))) return;
+      spread(
+        `headline:${headline.id}`,
+        `${headline.title} ${headline.facts}`.slice(0, 420),
+        headline.importance
+      );
     }),
     bus.on('hazard.started', (hazard) => {
       for (const server of companyServers())

@@ -18,8 +18,10 @@ import { brain, BrainError } from '@/brain';
 import { currentAccount } from '@/world/accounts';
 import { worldBrief } from '@/world/brief';
 import { record } from '@/world/journal';
+import { heldUp } from '@/world/levers';
 import { persona } from '@/world/personas';
 import { editionOf, listed } from './catalogue';
+import { isOff } from './changed';
 import { lineSpeed, paused, progressOf, readyAt, resumed } from './progress';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 import type { StoreApp } from './catalogue';
@@ -97,7 +99,10 @@ export function advance(): void {
 
 export async function install(appId: string): Promise<void> {
   const app = storeApps().find(({ id }) => id === appId);
+  const held = heldUp('store_app', appId);
   if (!app || play.get().downloads[appId]) return;
+  if (isOff(appId) || (held && (isInstalled(appId) || held.mode !== 'review')))
+    return void toast(`${app.name} isn’t available on Google Play right now`);
   if (!currentAccount('google') && !(await continueWithGoogle({ service: 'google', appName: 'Google Play' })))
     return;
   const now = clock.now();

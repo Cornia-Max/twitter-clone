@@ -3,6 +3,7 @@ import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { actors, getActor } from '@/world/actors';
 import { agreementsWith } from '@/world/agreements';
 import { activeEmployees } from '@/world/company';
+import { officeOf } from '@/world/governments';
 import { headlines } from '@/world/headlines';
 import { controls, holdingOf } from '@/world/holdings';
 import { overlap } from '@/world/journal';
@@ -131,6 +132,8 @@ const POLITICIAN =
 /** Real private people never act, and neither do politicians by name: offices do. */
 export const hasWill = (actor: Actor | undefined): actor is Actor =>
   !!actor?.simulatable &&
+  // Those who govern decide in src/modules/government, with limits of their own.
+  !(actor.kind === 'public_figure' && officeOf(actor)) &&
   !(
     actor.kind === 'public_figure' &&
     POLITICIAN.test(`${actor.occupation ?? ''} ${actor.headline ?? ''} ${actor.bio ?? ''}`)
@@ -299,16 +302,39 @@ export function stir(
   }
 }
 
-/** Who has come round to what they heard, longest waiting first. Forgets what went stale. */
+/** What everybody talks about is not put off for something older: this long it goes first. */
+const HOT = 8 * HOUR;
+const HOT_FROM = 0.3;
+const heat = ({ because, noticeAt }: Stir, at: Ms): number => {
+  const event =
+    because && at - noticeAt < HOT ? headlines.get().items.find(({ id }) => id === because) : undefined;
+  return event && event.importance >= HOT_FROM ? event.importance : 0;
+};
+
+/** Who has come round to what they heard: the big news of the hour first, then who has waited longest. Forgets what went stale. */
 export function dueStirs(at: Ms, count: number): Stir[] {
   if (agency.get().stirs.some((s) => at - s.noticeAt > STALE))
     agency.set((s) => void (s.stirs = s.stirs.filter((x) => at - x.noticeAt <= STALE)));
   return agency
     .get()
     .stirs.filter((s) => s.noticeAt <= at && hasWill(getActor(s.actorId)) && !busyToday(s.actorId, at))
-    .sort((a, b) => a.noticeAt - b.noticeAt)
+    .sort((a, b) => heat(b, at) - heat(a, at) || a.noticeAt - b.noticeAt)
     .slice(0, count);
 }
+
+/** When the first of them comes round to news as big as that, if it is by then. */
+export const firstHeat = (by: Ms): Ms | undefined =>
+  agency
+    .get()
+    .stirs.filter(
+      (s) =>
+        s.noticeAt <= by &&
+        by - s.noticeAt < STALE &&
+        heat(s, s.noticeAt) > 0 &&
+        hasWill(getActor(s.actorId)) &&
+        !busyToday(s.actorId, by)
+    )
+    .sort((a, b) => a.noticeAt - b.noticeAt)[0]?.noticeAt;
 
 export const waitingFor = (at: Ms): number => agency.get().stirs.filter((s) => s.noticeAt <= at).length;
 

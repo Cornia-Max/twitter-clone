@@ -243,6 +243,20 @@ function saysItTwice(job: Job, { says, then, does }: Pick<Decision, 'says' | 'th
   );
 }
 
+/**
+ * They are finished and talk about what they made without handing it over: the player sees neither their folders nor
+ * their screen, so it goes along.
+ */
+function madeAndTold(job: Job, { files, then }: Pick<Decision, 'files' | 'then'>, text: string): string[] {
+  if (then !== 'done' || files?.length || job.brought?.length) return [];
+  const short = (path: string): string => path.replace(/^\/home\/[^/]+/, '~').replace(/[./]+$/, '');
+  const places = (text.match(/(?:~|\/home)\/[\w./-]+/g) ?? []).map(short);
+  const made = (job.looked ?? []).flatMap((line) => /^(?:write|edit) file (\S+\.\w+)/.exec(line)?.[1] ?? []);
+  return [...new Set(made)].filter((path) => {
+    const name = path.slice(path.lastIndexOf('/') + 1).replace(/\.\w+$/, '');
+    return (name.length > 3 && text.includes(name)) || places.some((place) => short(path).startsWith(place));
+  });
+}
 const NAMED_FILE = /(?:~|\/home)\/[\w./-]+\.(?:png|jpe?g|webp|gif|svg|pdf)\b/g;
 const SAYS_ATTACHED = /\b(?:attach(?:ed|ing)|here(?:'s| is) (?:the|a) (?:screenshot|picture|pic|screen))\b/i;
 /** Said of a picture that went along before, this is right. */
@@ -265,7 +279,7 @@ async function carryOut(job: Job, worker: Worker, tools: Tool[], at: Ms): Promis
     const again = !decision.files?.length && saysItTwice(job, decision);
     const text = again ? '' : (decision.says?.trim() ?? '');
     // Whoever names a picture on their machine in a message means to send it.
-    const named = text.match(NAMED_FILE) ?? [];
+    const named = [...(text.match(NAMED_FILE) ?? []), ...madeAndTold(job, decision, text)];
     const wanted = [...new Set([...(decision.files ?? []), ...named])];
     const notes: string[] = [];
     const files: DeskFile[] = [];
@@ -298,7 +312,26 @@ async function carryOut(job: Job, worker: Worker, tools: Tool[], at: Ms): Promis
     const sentBefore = works.get().byJob[job.id].turns.some(({ seen }) => seen.includes('Sent with '));
     if (text && room && !files.length && (SAYS_ATTACHED.test(text) || (!sentBefore && SAYS_SENT.test(text))))
       notes.push(NOTHING_ATTACHED);
-    if (text && !room) notes.push('Kept for the mail.');
+    if (!room)
+      for (const path of wanted) {
+        const file = await worker.desk.file(
+          path.startsWith('~') ? path : normalizePath(path, worker.desk.cwd)
+        );
+        if (file && files.length < 10) files.push(file);
+      }
+    if (files.length)
+      change(
+        job.id,
+        (j) =>
+          void (j.brought = [
+            ...(j.brought ?? []).filter(({ path }) => !files.some((f) => f.path === path)),
+            ...files
+          ].slice(-10))
+      );
+    if (text && !room)
+      notes.push(
+        `Kept for the mail${files.length ? `, with ${files.map(({ name }) => name).join(', ')}` : ''}.`
+      );
     keep(job.id, (w) => {
       if (!w.open) return;
       w.open.spoken = true;

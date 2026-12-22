@@ -1,6 +1,8 @@
 import { openUrl } from '@/os/api';
+import { heldUp } from '@/world/levers';
 import { internalPath } from '../core/routes';
 import { useNav } from '../core/nav';
+import { warnOfLink } from './link-warning';
 import type { AnchorHTMLAttributes, ReactNode } from 'react';
 
 /** A link inside X. Real anchors, so middle click, focus and screen readers behave. */
@@ -37,7 +39,10 @@ export function useOpenLink(): (url: string) => void {
   const { navigate } = useNav();
   return (url) => {
     const path = internalPath(url);
-    if (path) navigate(path);
-    else openUrl(url);
+    if (path) return navigate(path);
+    // X puts a page of its own in front of links it does not want people to follow.
+    const held = heldUp('x_links', URL.parse(url)?.hostname ?? '');
+    if (!held) return openUrl(url);
+    void warnOfLink(url, held).then((go) => go && openUrl(url));
   };
 }

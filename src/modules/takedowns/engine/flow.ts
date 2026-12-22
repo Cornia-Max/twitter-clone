@@ -15,8 +15,9 @@ import { addBusinessDays } from './days';
 import { findPublished, platformOf } from '@/world/published';
 import type { Located } from '@/world/published';
 import { caseNumber, HOST_ONLY, houseOf, lumenUrl, noticePath, NOTICES, type House } from './houses';
+import { examine } from './evidence';
 import { judge } from './judge';
-import { versionOf } from './things';
+import { versionOf, volumeOf } from './things';
 import { counterText, noticeText } from './papers';
 import { freePath } from './record';
 import { missingInCounter, missingInNotice } from './statute';
@@ -686,6 +687,28 @@ export async function settleIfChanged(id: Id, at: Ms = clock.now(), told = false
       `The owner of ${item.material.url} has ${state === 'gone' ? 'removed it' : 'made changes'}. If you believe that it still infringes your rights, please send a new notice.`,
       at
     );
+  return true;
+}
+
+/**
+ * The uploader says that the copied part is gone: what waits behind the block is looked at once more.
+ * Undefined when there are no files to look at.
+ */
+export async function restoreIfReworked(id: Id, at: Ms = clock.now()): Promise<boolean | undefined> {
+  const item = caseById(id);
+  if (item?.stage !== 'removed') return false;
+  const { platform } = item;
+  const kind = item.material.kind as Located['kind'];
+  const now: Located = { ...item.material, kind, platform, at };
+  if (!volumeOf(now)) return undefined;
+  if ((await versionOf(now)) === item.material.version || (await examine(now))) return false;
+  await restore(id, 'settled', 'Content restored', 'The copied material is no longer in it.', at);
+  write(
+    item,
+    'Your content is available again',
+    `We looked at ${item.material.url} again. The material that ${item.claimant.name} reported is no longer in it, so access is no longer disabled. They were told, and may send a new notice if they think that it is not enough.`,
+    at
+  );
   return true;
 }
 

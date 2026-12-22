@@ -60,15 +60,37 @@ function createParser(): Marked {
     },
     extensions: [
       {
+        // Lines of a formula may begin like a list or a heading.
+        name: 'formula',
+        level: 'block',
+        start: (src) => /\n {0,3}(?:\$\$|\\\\?\[)/.exec(src)?.index,
+        tokenizer(src) {
+          const match = /^ {0,3}(\$\$(?:[^$]|\$(?!\$))+\$\$|\\\\?\[[^]+?\\\\?\])[ \t]*(?:\n|$)/.exec(src);
+          return match ? { type: 'formula', raw: match[0], text: match[1] } : undefined;
+        },
+        renderer: (token) => `<p><span data-math>${escapeHtml(String(token.text))}</span></p>\n`
+      },
+      {
         name: 'math',
         level: 'inline',
-        start: (src) => src.indexOf('$'),
+        start: (src) => /\$|\\\\?[([]/.exec(src)?.index,
         tokenizer(src) {
           const match =
-            /^\$\$[\s\S]+?\$\$/.exec(src) ?? /^\$(?=[^$\n]*[\\_^{])(?!\s)[^$\n]*[^\s$]\$(?!\d)/.exec(src);
-          return match ? { type: 'math', raw: match[0], text: match[0] } : undefined;
+            /^\$\$[\s\S]+?\$\$/.exec(src) ??
+            /^\$(?=[^$\n]*[\\_^{=])(?!\s)[^$\n]*[^\s$]\$(?!\d)/.exec(src) ??
+            /^\$[a-zA-Z]\$(?!\w)/.exec(src) ??
+            // A bracket alone is only escaped. With a formula in it, it is one.
+            /^\\\\?\((?=[^\n]*?(?:\\[a-zA-Z]|[_^=]))[^\n]+?\\\\?\)/.exec(src) ??
+            /^\\\\?\[(?=[^\]]*?(?:\\[a-zA-Z]|[_^=]))[^]+?\\\\?\](?!\()/.exec(src);
+          if (!match) return undefined;
+          // A full stop never begins a line on its own.
+          const end = /^[.,;:!?)]+/.exec(src.slice(match[0].length))?.[0] ?? '';
+          return { type: 'math', raw: match[0] + end, text: match[0], end };
         },
-        renderer: (token) => `<span data-math>${escapeHtml(String(token.text))}</span>`
+        renderer(token) {
+          const formula = `<span data-math>${escapeHtml(String(token.text))}</span>`;
+          return token.end ? `<span style="white-space: nowrap">${formula}${token.end}</span>` : formula;
+        }
       },
       {
         name: 'footnote',

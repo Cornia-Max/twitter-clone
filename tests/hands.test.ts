@@ -532,13 +532,17 @@ describe('at another time', () => {
 describe('the work', () => {
   const step = async (): Promise<void> => {
     const calls = json.mock.calls.length;
+    const { steps } = Object.values(hands.get().jobs)[0];
     runDueTasks(clock.now() + 9e9);
     await vi.waitFor(() => expect(json.mock.calls.length).toBeGreaterThan(calls), { timeout: 8000 });
+    // So far ahead, an old alarm may note the next step while this one is still going on.
     await vi.waitFor(
-      () =>
-        expect(
-          pendingTasks('hands.step').length + (Object.values(hands.get().jobs)[0].doneAt ? 1 : 0)
-        ).toBeGreaterThan(0),
+      () => {
+        const job = Object.values(hands.get().jobs)[0];
+        if (job.doneAt) return;
+        expect(job.steps).toBeGreaterThan(steps);
+        expect(pendingTasks('hands.step')).not.toHaveLength(0);
+      },
       { timeout: 20_000 }
     );
   };

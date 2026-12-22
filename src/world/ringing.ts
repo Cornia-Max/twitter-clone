@@ -17,7 +17,7 @@ import { hurried } from './pace';
 import { howTheyKnowPhone } from './phone-number';
 import { getPlayer, playerName } from './player';
 import { grantPowers } from './powers';
-import { activeSeat } from './seats';
+import { seats } from './seats';
 import type { Ability, Actor, Channel, TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { IncomingCall } from '@/contracts/system';
@@ -153,9 +153,14 @@ export function properTime(actor: Actor, at: Ms): Ms {
   return at;
 }
 
+/** The known house the player leads, when they do. It is no company of theirs, so it does not stand among those. */
+export const leading = () => Object.values(seats.get().byId).find(({ status }) => status === 'active');
+
 /** How often the player or their company stood in the news within a week. */
-export function inTheNews(): number {
-  const company = currentCompany()?.name.toLowerCase();
+export const inTheNews = (): number => newsAbout().length;
+
+export function newsAbout(): string[] {
+  const company = (leading() ?? currentCompany())?.name.toLowerCase();
   const me = playerName().toLowerCase();
   return headlines
     .get()
@@ -163,10 +168,11 @@ export function inTheNews(): number {
       ({ at, title }) =>
         clock.now() - at < 7 * DAY &&
         ((company && title.toLowerCase().includes(company)) || title.toLowerCase().includes(me))
-    ).length;
+    )
+    .map(({ title }) => title);
 }
 /** Calls out of the blue that one day brings: few for somebody unknown, more for who stands in the news or leads a house. */
-const mostToday = (): number => 3 + Math.min(5, inTheNews()) + (activeSeat(currentCompany()?.id) ? 2 : 0);
+const mostToday = (): number => 3 + Math.min(5, inTheNews()) + (leading() ? 2 : 0);
 
 const keyOf = ({ actorId, matter }: Pick<RingRequest, 'actorId' | 'matter'>): string =>
   `ring:${actorId}${matter ? `:${matter.kind}` : ''}`;
@@ -379,16 +385,12 @@ export interface Arrangement {
   playerRings?: boolean;
 }
 
-const isPlayer = (name: string): boolean =>
-  /^\W*the player\b/i.test(name) ||
-  (!!name.trim() && playerName().toLowerCase().startsWith(name.trim().toLowerCase().split(/\s/)[0]));
-
 /** 'When: …\nWho: …\nAbout: …\nWhy: …' in whatever shape a small model leaves it. Null when no time can be read. */
 export function readArrangement(text: string, now: Ms = clock.now()): Arrangement | null {
   const plain = text.replace(/\\n/g, '\n');
   const take = (label: string): string =>
     new RegExp(
-      `(?:^|\\n|[;|])\\s*${label}\\s*:\\s*([\\s\\S]*?)\\s*(?=(?:\\n|[;|])\\s*(?:when|who|about|why|caller)\\s*:|$)`,
+      `(?:^|\\n|[;|])\\s*${label}\\s*:\\s*([\\s\\S]*?)\\s*(?=(?:\\n|[;|])\\s*(?:when|who|about|why|caller|player rings)\\s*:|$)`,
       'i'
     ).exec(plain)?.[1] ?? '';
   const when = take('when') || plain.split('\n')[0];
@@ -401,7 +403,8 @@ export function readArrangement(text: string, now: Ms = clock.now()): Arrangemen
       }),
     ...(take('about') && { about: oneLine(take('about')).slice(0, 60) }),
     why: why.trim().slice(0, 900),
-    ...(isPlayer(take('caller')) && { playerRings: true })
+    // Asked as a yes or no: a name in its place was filled in by accident, and then nobody rang at all.
+    ...(/^\W*yes\b/i.test(take('player rings')) && { playerRings: true })
   };
   if (/^\W*(cancel|never|off)\b/i.test(when)) return { ...base, at: null, now: false };
   const date = /(\d{4}-\d{2}-\d{2})[T\s,]+(\d{1,2}):(\d{2})\s*(am|pm)?/i.exec(when);
@@ -443,7 +446,7 @@ export function ringPowers(actor: Actor): Power[] {
       id: 'ring_player',
       when: 'talk',
       weight: 0.2,
-      what: `phone ${me} (${from}): right now when they ask to be called or it is urgent, at a time you both agreed on, or because it is better said than written. Somebody who asks to be rung and gave a number for it is rung, also when not everything is settled yet: that is what the call is for. Whoever does not want to says so and why. The phone really rings then, and only then: never announce a call without this, and never ask for a number you have.${plan ? ` Already agreed: ${inHomeTime(plan.at, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}${plan.playerRings ? ', they ring you' : ', you ring them'}; use this again only to change it.` : ''} text, these lines: "When: now" or "When: in 20 minutes" or "When: YYYY-MM-DD HH:MM" on ${me}'s clock, or "When: cancel"; ${isOffice(actor) || star ? `"Who: <first name>, <job there>" of the one who will speak${star ? ' (your office, not you)' : ''}; ` : ''}"About: <2 to 5 words>"; "Why: <the real reason, what you want to get out of it, what you will not say>". Only when the agreement is that ${me} rings you: one more line, "Caller: ${me}".`,
+      what: `phone ${me} (${from}): right now when they ask to be called or it is urgent, at a time you both agreed on, or because it is better said than written. Somebody who asks to be rung and gave a number for it is rung, also when not everything is settled yet: that is what the call is for. Whoever does not want to says so and why. The phone really rings then, and only then: never announce a call without this, and never ask for a number you have.${plan ? ` Already agreed: ${inHomeTime(plan.at, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}${plan.playerRings ? ', they ring you' : ', you ring them'}; use this again only to change it.` : ''} text, these lines: "When: now" (also when they ask for a call and name no other time), "When: in 20 minutes" or "When: YYYY-MM-DD HH:MM" on ${me}'s clock, or "When: cancel"; ${isOffice(actor) || star ? `"Who: <first name>, <job there>" of the one who will speak${star ? ' (your office, not you)' : ''}; ` : ''}"About: <2 to 5 words>"; "Why: <the real reason, what you want to get out of it, what you will not say>". Only when it is ${me} who will dial your number and you just wait for it: one more line, "Player rings: yes".`,
       allow: ({ text = '' }) => {
         const read = readArrangement(text);
         if (!read) return 'say when, as "When: now" or "When: YYYY-MM-DD HH:MM"';

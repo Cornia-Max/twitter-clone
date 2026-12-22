@@ -299,7 +299,8 @@ function Card({
   fresh: boolean;
 }): React.JSX.Element {
   const [item, ...older] = items;
-  const [open, setOpen] = useState(Boolean(first));
+  // What can be stopped from anywhere shows its button from anywhere.
+  const [open, setOpen] = useState(Boolean(first || item.actions?.some(({ locked }) => locked)));
   const foldable = items.length > 1 || brief || item.body.length > 80 || Boolean(item.actions?.length);
   return (
     <Dismissable

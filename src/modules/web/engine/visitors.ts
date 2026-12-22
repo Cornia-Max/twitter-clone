@@ -163,6 +163,9 @@ function sell(
       });
 }
 
+/** How often somebody who paid opens it before they pay again or lose interest. */
+const VISITS_OF_A_CUSTOMER = 9;
+
 /** What the host's own protection lets through of a flood that nothing else stops. */
 const SLIPS_THROUGH = 0.08;
 
@@ -255,6 +258,7 @@ function settleSite(project: HostingProject, now: Ms): void {
   for (let from = site.settledUntil; from < now;) {
     const to = Math.min(now, (Math.floor(from / HOUR) + 1) * HOUR);
     const expected: Record<string, number> = {};
+    let regulars = 0;
     const add = (source: string, count: number): void =>
       void (count > 0 && (expected[source] = (expected[source] ?? 0) + count));
     if (site.facts && site.liveSince && answers(home, to)) {
@@ -270,8 +274,19 @@ function settleSite(project: HostingProject, now: Ms): void {
       for (const burst of site.bursts) {
         if (burst.bots) continue;
         const count = burstBetween(burst, from, to);
-        if (count > 0.0005 && answers(burst.host, to)) add(burst.source, count);
+        if (count <= 0.0005 || !answers(burst.host, to)) continue;
+        if (burst.customers) regulars += count;
+        else add(burst.source, count);
       }
+    if (site.facts && regulars) {
+      const back = simulateWindow(
+        rng(`${project.id}:${from}:back`),
+        { direct: regulars },
+        site.facts,
+        site.judgement
+      );
+      if (back.visitors) keep(site, from, { ...back, signups: 0 });
+    }
     if (site.facts && answers(home, to))
       add('t.co', newViews * POST_CLICKS * ((to - from) / (now - site.settledUntil)));
     if (site.facts && Object.keys(expected).length) {
@@ -452,6 +467,23 @@ export function startVisitors(): Unsubscribe[] {
           return { retryIn: error.problem === 'bad_output' ? 6 * HOUR : 20 * MINUTE };
         throw error;
       }
+    }),
+    // Whoever pays for something comes back to use it.
+    bus.on('billing.collected', ({ payments, ref, at }) => {
+      if (!/^(?:web|pay|link):/.test(ref)) return;
+      const shop = everySite().find(
+        (project) => productionOf(project) && traffic.get().byProject[project.id]?.facts?.priceIds.length
+      );
+      const project = mainSite()?.project ?? shop;
+      if (project)
+        addBurst(project.id, {
+          at,
+          source: 'direct',
+          visitors: VISITS_OF_A_CUSTOMER * payments,
+          tau: 15 * DAY,
+          host: siteHost(project),
+          customers: true
+        });
     }),
     // Whoever stops a flood stops its requests as well.
     bus.on('security.incident', ({ incident, event }) => {
