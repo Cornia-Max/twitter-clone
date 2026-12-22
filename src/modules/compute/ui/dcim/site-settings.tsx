@@ -140,7 +140,7 @@ export function SiteSettings({
     <div className='grid grid-cols-1 gap-2'>
       <div className='grid grid-cols-1 items-start gap-2 @3xl:grid-cols-2'>
         <Panel title='Payment method for invoices'>
-          <Pay value={site.payWith} onChange={(source) => datacenter.setPayment(site.id, source)} />
+          <Pay value={site.payWith} onChange={(source) => source && datacenter.setPayment(site.id, source)} />
         </Panel>
         <Panel title='Protection' flush>
           <ul>
