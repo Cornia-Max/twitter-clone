@@ -187,7 +187,7 @@ export async function hearCandidate(
         candidateText(c),
         interview.transcript.length
           ? `The call has been running for ${running} of ${interview.minutes} minutes.`
-          : `The call has just started and nobody has said anything yet${late > 4 ? `; the player is ${late} minutes late` : ''}. They say hello.`,
+          : `The call has just started and nobody has said anything yet${late > 4 ? `; the player is ${late} minutes late` : ''}. They say a short hello, as somebody does who is about to be interviewed, and let the player begin. The player asks here; they are the applicant.`,
         silent && 'Nobody has said a word for a while, but the connection is fine.'
       ]
         .filter(Boolean)

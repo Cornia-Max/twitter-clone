@@ -41,6 +41,18 @@ test('says beforehand which bills are waiting, and only those in between', () =>
   expect(dueInWords([...due, ...due, { kind: 'alarm', title: 'Alarm', at: 1 }])).toBe('2 bills, 1 alarm');
 });
 
+test('warns that rented machines use up the credits, unless the account fills itself up', () => {
+  let enabled = false;
+  provide('cloud', {
+    autoPay: () => ({ enabled, thresholdCents: 0, amountCents: 0 }),
+    runsOutAt: (id: string) => (id === 'spheron' ? clock.now() + 17 * HOUR : null)
+  } as never);
+  expect(dueInWords(comingUp(clock.now(), clock.now() + DAY))).toBe('the last of your Spheron credits');
+  expect(comingUp(clock.now(), clock.now() + HOUR)).toEqual([]);
+  enabled = true;
+  expect(comingUp(clock.now(), clock.now() + DAY)).toEqual([]);
+});
+
 test('tells afterwards what came, by app, and what it cost', () => {
   const accountId = account();
   notify({ appId: 'gmail', title: 'Before', body: '' });

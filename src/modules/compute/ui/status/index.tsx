@@ -154,7 +154,7 @@ export default function Status({ path, navigate }: SurfaceProps): React.JSX.Elem
   const regions = allRegions().filter((r) => r.kind === 'runpod');
   const history = path.startsWith('/incidents');
   return (
-    <div className='thin-scrollbar h-full overflow-y-auto bg-white font-sans text-neutral-800 @container'>
+    <div className='light thin-scrollbar h-full overflow-y-auto bg-white font-sans text-neutral-800 @container'>
       <div className='mx-auto w-full max-w-[820px] px-5 py-6'>
         <header className='flex items-center gap-6 text-sm'>
           <button

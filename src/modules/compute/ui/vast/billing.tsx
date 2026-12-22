@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import cn from 'clsx';
 import { ArrowDownToLine } from 'lucide-react';
 import { DAY, MINUTE, useNow } from '@/kernel/clock';
 import { duration } from '@/ui/format';
@@ -6,7 +7,7 @@ import { PayWith } from '@/ui/pay-with';
 import { useMethodOnFile } from '@/world/methods';
 import { usd } from '@/world/money';
 import { cloud, useCredits, usePayments, useUsage } from '../../engine';
-import { balanceText, dateTime, download, rate, skuName } from '../shared/labels';
+import { balanceText, dateTime, disputeNote, download, rate, skuName } from '../shared/labels';
 import { usageOf } from '../shared/owners';
 import { spendByResource, toCsv, totalCents } from '../shared/spend';
 import { Button, CARD, Field, Input, Modal, Note, Panel, PAY, Switch } from './kit';
@@ -204,8 +205,14 @@ export function VastBilling(): React.JSX.Element {
                   <span className='ml-2 text-neutral-500'>
                     {p.status === 'declined' ? p.message : p.receiptNumber}
                   </span>
+                  {p.dispute && <span className='block text-xs text-amber-700'>{disputeNote(p)}</span>}
                 </span>
-                <span className={p.status === 'declined' ? 'text-red-700' : 'tabular-nums'}>
+                <span
+                  className={cn(
+                    p.status === 'declined' ? 'text-red-700' : 'tabular-nums',
+                    p.dispute?.status === 'reversed' && 'line-through'
+                  )}
+                >
                   {p.status === 'declined' ? 'Declined' : `+${usd(p.amountCents)}`}
                 </span>
               </li>

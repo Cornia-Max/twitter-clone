@@ -4,7 +4,7 @@ import { clock, HOUR, MINUTE } from '@/kernel/clock';
 import { notifications } from '@/world/comms';
 import { cloud, compute } from '..';
 import { acceptsKey, keyProblem, wholeKey } from '../keys';
-import { machineById } from '../machines';
+import { machineById, patchMachine } from '../machines';
 import { balanceNow, runsOutAt } from '../market/billing';
 import { offersNow } from '../market/offers';
 import { imageOfOs, readOffers } from '../market/spheron';
@@ -144,6 +144,21 @@ describe('Spheron instances', () => {
     tendBoots();
     wait(30_000);
     expect(machineById(id)?.status).toBe('running');
+  });
+
+  it('has the driver its image brings', async () => {
+    const { id } = await deploy(50_00, dedicated);
+    const boots = (os: string): string => {
+      patchMachine(id, (m) => void (m.vm = { ...m.vm!, os }));
+      return compute.nvidiaSmi(id);
+    };
+    wait(MINUTE);
+    expect(boots('Ubuntu Server 22.04 LTS R570 CUDA 12.8')).toMatch(
+      /Driver Version: 570\.195\.03\s+CUDA Version: 12\.8/
+    );
+    expect(boots('Ubuntu Server 22.04 LTS R580 CUDA 13.0 with Docker')).toMatch(
+      /Driver Version: 580\.95\.05\s+CUDA Version: 13\.0/
+    );
   });
 
   it('holds an early terminate until the minimum runtime is met; stopping does not count', async () => {

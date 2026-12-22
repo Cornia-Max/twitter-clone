@@ -136,6 +136,19 @@ export const mails = {
       ]
     ]);
   },
+  paymentReversed(provider: CloudProvider, payment: Payment): void {
+    send(
+      SENDERS[provider],
+      `Payment reversed [#${payment.receiptNumber}]`,
+      [
+        `Your bank took back your payment of ${usd(payment.amountCents)} from ${day(payment.at)}. We removed the credits it had bought from your balance.`,
+        'What you used is still owed. Add credits to settle a negative balance, or reply to this email if the dispute was a mistake.',
+        { button: 'Open billing', url: billingUrl(provider) }
+      ],
+      { important: true }
+    );
+    notifyBilling(provider, 'Payment reversed', `${usd(payment.amountCents)} was taken back by your bank.`);
+  },
   autoPayFailed(provider: CloudProvider, amountCents: Cents, reason: string): void {
     send(
       SENDERS[provider],
@@ -180,20 +193,24 @@ export const mails = {
       [
         `Your balance reached zero at ${when(simNow())}. ${list}`.trim(),
         atZero === 'stop'
-          ? `Data on volumes is kept until ${day(deletedAt)}. Storage is still billed in the meantime. After that date your volumes are deleted and cannot be restored.`
+          ? `${provider === 'vast' ? 'The disks of your instances are' : 'Data on volumes is'} kept until ${day(deletedAt)}. Storage is still billed in the meantime. After that date they are deleted and cannot be restored.`
           : 'Their disks were deleted with them and cannot be restored.',
         { button: 'Add credits', url: billingUrl(provider) }
       ],
       { important: true }
     );
-    notifyBilling(provider, 'Out of credits', list || 'Add credits to keep your volumes.');
+    notifyBilling(
+      provider,
+      'Out of credits',
+      list || `Add credits to keep your ${provider === 'vast' ? 'instances' : 'volumes'}.`
+    );
   },
   deletionWarning(provider: CloudProvider, at: Ms): void {
     send(
       SENDERS[provider],
-      `Final notice: your volumes will be deleted on ${day(at)}`,
+      `Final notice: your ${provider === 'vast' ? 'instances' : 'volumes'} will be deleted on ${day(at)}`,
       [
-        `Your account still has no credits. All stopped ${POLICY[provider].noun}s and volumes will be terminated on ${when(at)}.`,
+        `Your account still has no credits. All stopped ${POLICY[provider].noun}s${provider === 'vast' ? '' : ' and volumes'} will be terminated on ${when(at)}.`,
         { button: 'Add credits', url: billingUrl(provider) }
       ],
       { important: true }
@@ -288,6 +305,13 @@ export const mails = {
         ? 'Deploy a dedicated instance for work that must not be interrupted, and keep checkpoints somewhere else.'
         : `Your volume is intact. Start the ${noun} again when capacity is available, or deploy it on demand.`,
       { button: `View ${noun}s`, url: machinesUrl(provider) }
+    ]);
+  },
+  outbid(name: string, gpu: string, bidCents: number, rivalCents: number): void {
+    send(SENDERS.vast, `Your interruptible instance ${name} was outbid`, [
+      `Another customer pays ${usd(rivalCents)} per hour for the ${gpu} your instance was using. Your bid is ${usd(Math.round(bidCents))} per hour, so the instance was stopped.`,
+      'Its disk stays on the host and is billed. The instance resumes by itself when your bid is the highest again, or as soon as you raise it.',
+      { button: 'View instances', url: machinesUrl('vast') }
     ]);
   },
   maintenanceNotice(

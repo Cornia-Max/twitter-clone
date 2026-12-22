@@ -242,6 +242,8 @@ const HIGH_WATER = 64 * 1024;
 export class Pipe extends Reader implements Writer {
   private queue: Chunk[] = [];
   private size = 0;
+  /** Everything ever written to it. */
+  private total = 0;
   private ended = false;
   private broken = false;
   private wakeReaders: (() => void)[] = [];
@@ -250,10 +252,11 @@ export class Pipe extends Reader implements Writer {
   private closed = false;
 
   write(data: Chunk): void {
-    if (this.broken) throw new BrokenPipe();
     if (!data.length) return;
+    if (this.broken) throw new BrokenPipe();
     this.queue.push(data);
     this.size += data.length;
+    this.total += data.length;
     this.wake();
   }
   /** The writer is far ahead of the reader and should wait in `drain`. */
@@ -276,10 +279,10 @@ export class Pipe extends Reader implements Writer {
   private wake(): void {
     for (const wake of this.wakeReaders.splice(0)) wake();
   }
+  /** Little output fits into the pipe: whoever wrote it ends well, also when nobody read it. */
   async drain(): Promise<void> {
-    if (this.broken) throw new BrokenPipe();
     while (this.size > HIGH_WATER && !this.broken) await new Promise<void>((r) => this.wakeWriters.push(r));
-    if (this.broken) throw new BrokenPipe();
+    if (this.broken && this.total > HIGH_WATER) throw new BrokenPipe();
   }
   close(): void {
     this.closed = true;

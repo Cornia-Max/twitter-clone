@@ -31,7 +31,7 @@ function Tile({
     <button
       type='button'
       onClick={onClick}
-      className='group flex items-start gap-3 rounded-md border border-[#262626] bg-[#171717] p-4 text-left outline-none hover:border-[#454545] focus-visible:ring-2 focus-visible:ring-violet-500'
+      className='group flex items-start gap-3 rounded-md border border-(--rp-line) bg-(--rp-card) p-4 text-left outline-none hover:border-(--rp-strong) focus-visible:ring-2 focus-visible:ring-violet-500'
     >
       <Icon size={18} strokeWidth={1.75} className='mt-0.5 shrink-0 text-violet-400' />
       <span className='min-w-0 flex-1'>
@@ -113,7 +113,7 @@ export function Home({ go }: { go: (to: string) => void }): React.JSX.Element {
 
       <div className='grid grid-cols-1 items-start gap-4 @5xl:grid-cols-[1.2fr_1fr]'>
         <Card className='min-w-0'>
-          <header className='flex items-center justify-between border-b border-[#262626] px-4 py-3'>
+          <header className='flex items-center justify-between border-b border-(--rp-line) px-4 py-3'>
             <h2 className='text-sm font-medium text-neutral-100'>Pods</h2>
             <button
               type='button'
@@ -124,13 +124,13 @@ export function Home({ go }: { go: (to: string) => void }): React.JSX.Element {
             </button>
           </header>
           {pods.length ? (
-            <ul className='divide-y divide-[#242424]'>
+            <ul className='divide-y divide-(--rp-line)'>
               {[...running, ...pods.filter((p) => !running.includes(p))].slice(0, 5).map((p) => (
                 <li key={p.id}>
                   <button
                     type='button'
                     onClick={() => go(`/pods/${p.id}`)}
-                    className='flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm outline-none hover:bg-white/4 focus-visible:bg-white/6'
+                    className='flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm outline-none hover:bg-(--rp-hover) focus-visible:bg-(--rp-hover)'
                   >
                     <span className={cn('size-2 shrink-0 rounded-full', DOT[p.status])} />
                     <span className='min-w-0 flex-1 truncate text-neutral-100'>{p.name}</span>
@@ -171,7 +171,7 @@ export function Home({ go }: { go: (to: string) => void }): React.JSX.Element {
         </Card>
 
         <Card className='min-w-0'>
-          <header className='flex items-center justify-between border-b border-[#262626] px-4 py-3'>
+          <header className='flex items-center justify-between border-b border-(--rp-line) px-4 py-3'>
             <h2 className='text-sm font-medium text-neutral-100'>GPUs in Secure Cloud</h2>
             <button
               type='button'
@@ -181,13 +181,13 @@ export function Home({ go }: { go: (to: string) => void }): React.JSX.Element {
               See all
             </button>
           </header>
-          <ul className='divide-y divide-[#242424] text-sm'>
+          <ul className='divide-y divide-(--rp-line) text-sm'>
             {cards.slice(0, 7).map((c) => (
               <li key={c.skuId}>
                 <button
                   type='button'
                   onClick={() => go(`/deploy?gpu=${c.skuId}`)}
-                  className='flex w-full items-center gap-3 px-4 py-2.5 text-left outline-none hover:bg-white/4 focus-visible:bg-white/6'
+                  className='flex w-full items-center gap-3 px-4 py-2.5 text-left outline-none hover:bg-(--rp-hover) focus-visible:bg-(--rp-hover)'
                 >
                   <span className='min-w-0 flex-1 truncate text-neutral-100'>{skuName(c.skuId)}</span>
                   <span className='text-[13px] text-neutral-500'>{c.vramGb} GB</span>
@@ -200,7 +200,7 @@ export function Home({ go }: { go: (to: string) => void }): React.JSX.Element {
         </Card>
 
         <Card className='min-w-0'>
-          <header className='flex items-center justify-between border-b border-[#262626] px-4 py-3'>
+          <header className='flex items-center justify-between border-b border-(--rp-line) px-4 py-3'>
             <h2 className='text-sm font-medium text-neutral-100'>Incidents on your Pods, last 7 days</h2>
             <button
               type='button'
@@ -211,7 +211,7 @@ export function Home({ go }: { go: (to: string) => void }): React.JSX.Element {
             </button>
           </header>
           {incidents.length ? (
-            <ul className='divide-y divide-[#242424] text-[13px]'>
+            <ul className='divide-y divide-(--rp-line) text-[13px]'>
               {incidents.slice(0, 6).map((h) => (
                 <li key={h.id} className='px-4 py-2.5'>
                   <span className='flex justify-between gap-3'>

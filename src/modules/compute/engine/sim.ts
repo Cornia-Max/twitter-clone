@@ -1,4 +1,4 @@
-import { clock } from '@/kernel/clock';
+import { clock, MINUTE } from '@/kernel/clock';
 import { core } from './state';
 import type { Ms } from '@/contracts/common';
 
@@ -19,8 +19,20 @@ const flows = new Set<(from: Ms, to: Ms) => void>();
 /** Instants that follow from the rates themselves (credits reaching zero) instead of being planned. */
 const watches = new Set<(from: Ms) => { at: Ms; run: (at: Ms) => void } | null>();
 
+/** One part that fails must not stop the clock for all the others. */
+function safely<T>(work: () => T): T | undefined {
+  try {
+    return work();
+  } catch (error) {
+    console.error('[compute] a part of the engine failed', error);
+    return undefined;
+  }
+}
+
 let current: Ms | null = null;
 let target: Ms = 0;
+/** More than any rounding between two readings of the clock. */
+const AHEAD: Ms = 2 * MINUTE;
 
 /** World time as the engine sees it: the instant being processed, or now. */
 export const simNow = (): Ms => current ?? clock.now();
@@ -60,7 +72,7 @@ function nextDue(from: Ms): { at: Ms; run: (at: Ms) => void } | null {
         }
       };
   for (const watch of watches) {
-    const due = watch(from);
+    const due = safely(() => watch(from));
     if (due && (!best || due.at < best.at)) best = due;
   }
   return best;
@@ -72,13 +84,14 @@ function nextDue(from: Ms): { at: Ms; run: (at: Ms) => void } | null {
  */
 export function advance(to: Ms = clock.now(), settle = false): void {
   if (current !== null) return;
-  const start = core.get().settledUntil || to;
-  if (!core.get().settledUntil) core.set((s) => void (s.settledUntil = to));
-  // The clock was put back. Waiting until it is that late again would hold up everything.
-  if (to < start) return core.set((s) => void (s.settledUntil = to));
+  const settled = core.get().settledUntil;
+  // A world whose clock was set back would otherwise stand still until it has caught up with itself.
+  const start = settled && settled - to < AHEAD ? settled : to;
+  if (start !== settled) core.set((s) => void (s.settledUntil = start));
+  if (to < start) return;
 
   const flow = (from: Ms, until: Ms): void => {
-    if (until > from) for (const settleFlow of flows) settleFlow(from, until);
+    if (until > from) for (const settleFlow of flows) safely(() => settleFlow(from, until));
     if (core.get().settledUntil !== until) core.set((s) => void (s.settledUntil = until));
   };
 
@@ -93,11 +106,7 @@ export function advance(to: Ms = clock.now(), settle = false): void {
       current = at;
       flow(cursor, at);
       cursor = at;
-      try {
-        due.run(at);
-      } catch (error) {
-        console.error('[compute] a planned event failed', error);
-      }
+      safely(() => due.run(at));
     }
     if (settle) {
       current = to;

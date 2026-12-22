@@ -41,9 +41,9 @@ const Badge = ({
     className={cn(
       'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs',
       {
-        green: 'bg-green-950 text-green-400',
-        grey: 'bg-[#2a2a2a] text-neutral-400',
-        blue: 'bg-sky-950 text-sky-300'
+        green: 'bg-green-500/12 text-green-400',
+        grey: 'bg-(--rp-raised) text-neutral-400',
+        blue: 'bg-sky-500/12 text-sky-300'
       }[tone]
     )}
   >
@@ -83,7 +83,7 @@ export function Connect({ pod, waiting }: { pod: Machine; waiting: boolean }): R
         about='Connect to your service using HTTP using a proxied domain and port.'
       >
         {http.length ? (
-          <ul className='divide-y divide-[#262626] rounded-[4px] border border-[#2c2c2c]'>
+          <ul className='divide-y divide-(--rp-line) rounded-[4px] border border-(--rp-line)'>
             {http.map((p) => (
               <li key={p.port} className='flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm'>
                 <span className='text-neutral-400'>Port {p.port}</span>
@@ -127,7 +127,7 @@ export function Connect({ pod, waiting }: { pod: Machine; waiting: boolean }): R
       )}
 
       <Block title='Web Terminal' about='Connect to your pod using a terminal directly in your browser.'>
-        <div className='flex flex-wrap items-center gap-3 rounded-[4px] border border-[#2c2c2c] bg-[#1b1b1b] px-3 py-2.5 text-sm'>
+        <div className='flex flex-wrap items-center gap-3 rounded-[4px] border border-(--rp-line) bg-(--rp-raised) px-3 py-2.5 text-sm'>
           <Toggle
             label='Enable Web Terminal'
             on={terminal && up}
@@ -157,7 +157,7 @@ export function Connect({ pod, waiting }: { pod: Machine; waiting: boolean }): R
             {tcp.map((p) => (
               <li
                 key={p.port}
-                className='flex items-center rounded-[4px] border border-[#2c2c2c] bg-[#1b1b1b] pl-3 font-mono text-[13px]'
+                className='flex items-center rounded-[4px] border border-(--rp-line) bg-(--rp-raised) pl-3 font-mono text-[13px]'
               >
                 <span className='min-w-0 flex-1 truncate py-2'>
                   {p.url} <span className='text-neutral-500'>→ :{p.port}</span>

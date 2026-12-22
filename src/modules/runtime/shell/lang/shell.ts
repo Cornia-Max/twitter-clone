@@ -1374,6 +1374,7 @@ export class Shell implements Scope {
       }
     } finally {
       this.host.jobs.delete(job);
+      this.host.measure();
     }
     job.done(status);
     return status;

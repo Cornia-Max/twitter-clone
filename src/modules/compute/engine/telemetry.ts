@@ -2,6 +2,7 @@ import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { clamp, hash } from '@/kernel/rng';
 import { skuById } from './catalog';
 import { isUp } from './machines';
+import { imageGb } from './work';
 import { gpuWatts, loadAt, statusAt } from './power';
 import { smoothNoise } from './market/offers';
 import { siteClimate } from './datacenter/climate';
@@ -10,10 +11,13 @@ import type { Machine, Telemetry, TelemetryMetric } from '@/contracts/compute';
 import type { LoadPoint } from './state';
 import type { Id, Ms } from '@/contracts/common';
 
+const utilOf = (load: LoadPoint, index: number): number => load.gpus?.[index]?.util ?? load.util;
+
 /** Heat soaks in and drains with a time constant of about a minute and a half. */
-function thermalUtil(id: Id, load: LoadPoint, at: Ms): number {
-  const before = loadAt(id, load.at - 1).util;
-  return load.util + (before - load.util) * Math.exp(-(at - load.at) / (95 * SECOND));
+function thermalUtil(id: Id, index: number, load: LoadPoint, at: Ms): number {
+  const before = utilOf(loadAt(id, load.at - 1), index);
+  const util = utilOf(load, index);
+  return util + (before - util) * Math.exp(-(at - load.at) / (95 * SECOND));
 }
 
 export function telemetryOf(machine: Machine, at: Ms = clock.now()): Telemetry {
@@ -32,16 +36,17 @@ export function telemetryOf(machine: Machine, at: Ms = clock.now()): Telemetry {
   const gpus = sku
     ? Array.from({ length: machine.gpuCount }, (_, index): Telemetry['gpus'][number] => {
         const dead = machine.deadGpus?.includes(index);
-        const busy = load.util > 0.004;
+        const wanted = utilOf(load, index);
+        const busy = wanted > 0.004;
         // Data loading and synchronisation make short dips in an otherwise flat line.
         const dip = busy && hash(`${id}:dip:${Math.floor(at / (7 * SECOND))}`) % 23 === 0 ? 0.25 : 0;
         const util =
           dead || !up
             ? 0
             : busy
-              ? clamp(load.util * (1 + wave(`u${index}`, 20 * SECOND) * 0.07 - dip), 0.01, 1)
+              ? clamp(wanted * (1 + wave(`u${index}`, 20 * SECOND) * 0.07 - dip), 0.01, 1)
               : 0;
-        const soaked = up ? thermalUtil(id, load, at) : 0;
+        const soaked = up ? thermalUtil(id, index, load, at) : 0;
         const spread = (hash(`${id}:bin:${index}`) % 7) - 3;
         const temperature = up
           ? inlet +
@@ -53,7 +58,7 @@ export function telemetryOf(machine: Machine, at: Ms = clock.now()): Telemetry {
         const watts = up
           ? Math.min(sku.tdpWatts, gpuWatts(sku, util) * derate * (1 + wave(`p${index}`, 9 * SECOND) * 0.05))
           : 0;
-        const share = alive ? (load.vramGb * 1024) / alive : 0;
+        const share = alive ? (load.gpus?.[index]?.vramGb ?? load.vramGb / alive) * 1024 : 0;
         return {
           index,
           utilization: dead ? 0 : Math.round(util * 100),
@@ -85,6 +90,10 @@ export function telemetryOf(machine: Machine, at: Ms = clock.now()): Telemetry {
   const ram = up
     ? machine.ramGb * clamp(0.018 + busy * (0.16 + 0.12 * warm) + wave('ram', 5 * MINUTE) * 0.01, 0.01, 0.97)
     : 0;
+  const disk = machine.diskUse ?? {
+    container: imageGb(id) / Math.max(1, machine.containerDiskGb ?? machine.diskGb),
+    volume: 0
+  };
   const loading = busy > 0 ? Math.exp(-since / (70 * SECOND)) : 0;
   return {
     at,
@@ -93,10 +102,9 @@ export function telemetryOf(machine: Machine, at: Ms = clock.now()): Telemetry {
     cpuPercent: Math.round(cpu * 10) / 10,
     ramUsedGb: Math.round(ram * 10) / 10,
     ramTotalGb: machine.ramGb,
-    containerDiskPercent: up ? Math.round(clamp(4 + busy * 6 + (hash(id) % 5), 0, 100)) : 0,
-    volumePercent: Math.round(
-      clamp((hash(`${id}:v`) % 3) + 1 + (load.vramGb / Math.max(1, machine.diskGb)) * 60, 0, 100)
-    ),
+    // A stopped Runpod pod has no container any more.
+    containerDiskPercent: up || machine.provider !== 'runpod' ? disk.container * 100 : 0,
+    volumePercent: disk.volume * 100,
     diskReadMBs: up ? Math.round((loading * 1450 + busy * (24 + wave('rd', 12 * SECOND) * 30)) * 10) / 10 : 0,
     diskWriteMBs: up
       ? Math.round((0.05 + busy * Math.max(0, 6 + wave('wr', 30 * SECOND) * 16)) * 10) / 10

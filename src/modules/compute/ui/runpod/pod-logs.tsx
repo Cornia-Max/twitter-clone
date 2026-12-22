@@ -61,7 +61,7 @@ export function Logs({ pod }: { pod: Machine }): React.JSX.Element {
           const el = e.currentTarget;
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         }}
-        className='thin-scrollbar h-[440px] overflow-auto rounded-md border border-[#262626] bg-[#0d0d0d] p-3 font-mono text-xs leading-5'
+        className='thin-scrollbar h-[440px] overflow-auto rounded-md border border-(--rp-line) bg-(--rp-field) p-3 font-mono text-xs leading-5'
         role='log'
       >
         {shown.length ? (

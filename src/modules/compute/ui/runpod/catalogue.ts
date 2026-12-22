@@ -15,15 +15,28 @@ export interface GpuCard {
   spotCents?: number;
   stock: NonNullable<CloudOffer['stock']>;
   maxGpuCount: number;
+  /** What comes with a single GPU. */
+  vcpus: number;
+  ramGb: number;
   live: boolean;
   priceAsOf?: number;
 }
+
+export type CardSort = 'vram' | 'price' | 'name';
 
 const RANK = { None: 0, Low: 1, Medium: 2, High: 3 };
 
 export function cardsOf(
   offers: CloudOffer[],
-  filter: { cloud: CloudKind; minVramGb: number; vendor: string; query: string; hideSoldOut: boolean }
+  filter: {
+    cloud: CloudKind;
+    minVramGb: number;
+    vendor: string;
+    query: string;
+    hideSoldOut: boolean;
+    sort?: CardSort;
+    ascending?: boolean;
+  }
 ): GpuCard[] {
   const bySku = new Map<string, CloudOffer[]>();
   for (const offer of offers) bySku.set(offer.skuId, [...(bySku.get(offer.skuId) ?? []), offer]);
@@ -51,27 +64,20 @@ export function cardsOf(
       fromCents: single.hourlyCents / single.gpuCount,
       spotCents: spot && spot.hourlyCents / spot.gpuCount,
       stock,
+      vcpus: Math.round(single.vcpus / single.gpuCount),
+      ramGb: Math.round(single.ramGb / single.gpuCount),
       maxGpuCount: Math.max(...own.map((o) => o.maxGpuCount ?? o.gpuCount)),
       live: single.live,
       priceAsOf: single.priceAsOf
     });
   }
-  return cards.sort((a, b) => b.year - a.year || b.fromCents - a.fromCents);
-}
-
-export interface CardGroup {
-  title: string;
-  cards: GpuCard[];
-}
-/** The console's sections: what is current, what came before, other makers. */
-export function groupCards(cards: GpuCard[]): CardGroup[] {
-  const nvidia = cards.filter((c) => c.vendor === 'NVIDIA');
-  const newest = Math.max(0, ...nvidia.map((c) => c.year)) - 2;
-  return [
-    { title: 'NVIDIA latest gen', cards: nvidia.filter((c) => c.year >= newest) },
-    { title: 'NVIDIA previous gen', cards: nvidia.filter((c) => c.year < newest) },
-    { title: 'AMD', cards: cards.filter((c) => c.vendor === 'AMD') }
-  ].filter((group) => group.cards.length > 0);
+  const order: Record<CardSort, (a: GpuCard, b: GpuCard) => number> = {
+    vram: (a, b) => b.vramGb - a.vramGb || b.fromCents - a.fromCents,
+    price: (a, b) => b.fromCents - a.fromCents,
+    name: (a, b) => b.name.localeCompare(a.name)
+  };
+  cards.sort(order[filter.sort ?? 'vram']);
+  return filter.ascending ? cards.reverse() : cards;
 }
 
 /** 'KEY=value' lines, as in an .env file; comments and blank lines are skipped. */

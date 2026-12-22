@@ -139,7 +139,7 @@ export function useOnDeployed(projectId: Id, then: () => void): void {
 
 export { DeploymentView } from './view';
 export { net } from './net';
-export { TLDS, cleanDomain, domainProblem, priceOf } from './tlds';
+export { TLDS, cleanDomain, domainProblem, priceOf, relatedNames } from './tlds';
 export { detectFramework } from './builder/frameworks';
 export { SourceTree } from './builder/source';
 export { web, runtimeLogs, trafficSlice };

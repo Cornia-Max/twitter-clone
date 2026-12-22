@@ -88,7 +88,7 @@ export function TelemetryTab({ pod }: { pod: Machine }): React.JSX.Element {
             </thead>
             <tbody>
               {now.gpus.map((g) => (
-                <tr key={g.index} className='border-t border-[#262626]'>
+                <tr key={g.index} className='border-t border-(--rp-line)'>
                   <td className='px-3 py-1.5 text-neutral-400'>{g.index}</td>
                   {g.dead ? (
                     <td colSpan={4} className='px-3 py-1.5 text-red-400'>
@@ -122,7 +122,7 @@ export function TelemetryTab({ pod }: { pod: Machine }): React.JSX.Element {
             onClick={() => setSpan(ms)}
             className={cn(
               'h-7 rounded-[4px] px-2.5 text-xs',
-              span === ms ? 'bg-[#2d2d2d] text-white' : 'text-neutral-400 hover:text-white'
+              span === ms ? 'bg-(--rp-raised) text-neutral-50' : 'text-neutral-400 hover:text-neutral-50'
             )}
           >
             {label}

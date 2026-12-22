@@ -226,6 +226,8 @@ export async function interact(host: Host, tty: Tty, options: InteractOptions): 
         typed = undefined;
         queueMicrotask(() => tty.input(`${text}\r`));
       }
+      // Output without a line break at its end stays readable: the prompt would be drawn over it.
+      if (tty.column) tty.write('\n');
       let line = await readline(tty, prompt, {
         history: sh.history,
         complete: (text) => complete(sh, text),

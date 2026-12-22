@@ -30,7 +30,7 @@ import { useCredits, useMachines } from '../../engine';
 import { isActive, useIncidents } from '../shared/incidents';
 import { balanceText, rate } from '../shared/labels';
 import { RunpodLogo } from './brand';
-import { Button, MENU } from './kit';
+import { Button, MENU, THEME } from './kit';
 import { consoleState, dismiss } from './state';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -62,9 +62,9 @@ function Sidebar({ path, go }: { path: string; go: Go }): React.JSX.Element {
   return (
     <nav
       aria-label='Console'
-      className='thin-scrollbar flex h-full w-56 shrink-0 flex-col overflow-y-auto border-r border-[#232323] bg-[#0f0f0f] px-3 pb-4'
+      className='thin-scrollbar flex h-full w-56 shrink-0 flex-col overflow-y-auto border-r border-(--rp-line) bg-(--rp-bar) px-3 pb-4'
     >
-      <button type='button' onClick={() => go('/')} className='mb-3 px-2 pt-5 pb-3 text-left text-white'>
+      <button type='button' onClick={() => go('/')} className='mb-3 px-2 pt-5 pb-3 text-left text-neutral-50'>
         <RunpodLogo height={22} />
       </button>
       {SECTIONS.map(({ title, items }) => (
@@ -81,7 +81,9 @@ function Sidebar({ path, go }: { path: string; go: Go }): React.JSX.Element {
                 onClick={() => go(to)}
                 className={cn(
                   'flex h-9 w-full items-center gap-3 rounded-[5px] px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-violet-500',
-                  on ? 'bg-[#221a38] text-violet-300' : 'text-neutral-300 hover:bg-white/6 hover:text-white'
+                  on
+                    ? 'bg-(--rp-picked) text-violet-300'
+                    : 'text-neutral-300 hover:bg-(--rp-hover) hover:text-neutral-50'
                 )}
               >
                 <Icon size={16} strokeWidth={1.75} /> {label}
@@ -93,14 +95,14 @@ function Sidebar({ path, go }: { path: string; go: Go }): React.JSX.Element {
       <button
         type='button'
         onClick={() => openApp('gmail', '/compose?to=help@runpod.io')}
-        className='mt-auto flex h-9 items-center gap-3 rounded-[5px] px-2 text-sm text-neutral-400 hover:bg-white/6 hover:text-white'
+        className='mt-auto flex h-9 items-center gap-3 rounded-[5px] px-2 text-sm text-neutral-400 hover:bg-(--rp-hover) hover:text-neutral-50'
       >
         <Mail size={16} strokeWidth={1.75} /> Contact support
       </button>
       <button
         type='button'
         onClick={() => openUrl('https://uptime.runpod.io/')}
-        className='flex h-9 items-center gap-3 rounded-[5px] px-2 text-sm text-neutral-400 hover:bg-white/6 hover:text-white'
+        className='flex h-9 items-center gap-3 rounded-[5px] px-2 text-sm text-neutral-400 hover:bg-(--rp-hover) hover:text-neutral-50'
       >
         <Activity size={16} strokeWidth={1.75} />
         Status page
@@ -126,8 +128,8 @@ function Banner({
       className={cn(
         'flex items-center gap-3 border-b px-4 py-2 text-[13px] leading-5',
         tone === 'red'
-          ? 'border-red-900/70 bg-[#2c1011] text-red-100'
-          : 'border-amber-900/60 bg-[#2a1e08] text-amber-100'
+          ? 'border-red-200 bg-red-50 text-red-800 dark:border-red-900/70 dark:bg-[#2c1011] dark:text-red-100'
+          : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-[#2a1e08] dark:text-amber-100'
       )}
     >
       <AlertTriangle size={15} className='shrink-0 self-start mt-0.5' aria-hidden />
@@ -138,7 +140,7 @@ function Banner({
           type='button'
           aria-label='Dismiss'
           onClick={onClose}
-          className='shrink-0 p-1 hover:text-white'
+          className='shrink-0 p-1 opacity-70 hover:opacity-100'
         >
           <X size={15} />
         </button>
@@ -226,15 +228,21 @@ export function Shell({
     go(to);
   };
   return (
-    <div className='flex h-full bg-[#0c0c0c] font-sans text-neutral-200 @container'>
+    <div className={cn(THEME, 'flex h-full bg-(--rp-page) font-sans font-[350] text-neutral-200 @container')}>
       <div className='hidden @5xl:block'>
         <Sidebar path={path} go={go} />
       </div>
-      <Dialog open={drawer} onClose={() => setDrawer(false)} label='Navigation' placement='left'>
+      <Dialog
+        open={drawer}
+        onClose={() => setDrawer(false)}
+        label='Navigation'
+        placement='left'
+        className={THEME}
+      >
         <Sidebar path={path} go={visit} />
       </Dialog>
       <div className='flex min-w-0 flex-1 flex-col'>
-        <header className='flex h-14 shrink-0 items-center gap-2 border-b border-[#232323] bg-[#0f0f0f] px-3 @5xl:px-6'>
+        <header className='flex h-14 shrink-0 items-center gap-2 border-b border-(--rp-line) bg-(--rp-bar) px-3 @5xl:px-6'>
           <button
             type='button'
             aria-label='Open navigation'
@@ -251,7 +259,7 @@ export function Shell({
             type='button'
             onClick={() => go('/billing')}
             title='Balance and current spend'
-            className='rounded-[5px] border border-[#2c2c2c] bg-[#171717] px-2.5 py-1 text-right text-[13px] tabular-nums hover:bg-[#222]'
+            className='rounded-[5px] border border-(--rp-line) bg-(--rp-card) px-2.5 py-1 text-right text-[13px] tabular-nums hover:bg-(--rp-raised)'
           >
             <span className={cn('font-medium', balanceCents < 1 ? 'text-red-400' : 'text-neutral-100')}>
               {balanceText(balanceCents)}
@@ -268,7 +276,7 @@ export function Shell({
               <button
                 type='button'
                 aria-label='Account'
-                className='flex h-9 items-center gap-1 rounded-[5px] px-1 text-neutral-400 hover:bg-white/6'
+                className='flex h-9 items-center gap-1 rounded-[5px] px-1 text-neutral-400 hover:bg-(--rp-hover)'
               >
                 <Avatar src={account?.avatarUrl} name={name} size={26} />
                 <ChevronDown size={14} />

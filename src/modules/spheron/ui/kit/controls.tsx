@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from 'react';
 import cn from 'clsx';
 import { ChevronDown } from 'lucide-react';
 import { Dialog } from '@/ui/dialog';
+import { enterSubmits } from '@/ui/enter-submits';
 import { Menu } from '@/ui/menu';
 import { Spinner } from '@/ui/spinner';
 import { css, useTheme } from './theme';
@@ -361,7 +362,11 @@ export function Modal({
         <h2 className='font-mono text-base font-semibold'>{title}</h2>
         {hint && <p className='mt-1.5 text-[13px] leading-5 text-(--muted)'>{hint}</p>}
       </div>
-      {children && <div className='min-h-0 flex-1 overflow-y-auto px-5 py-5'>{children}</div>}
+      {children && (
+        <div className='min-h-0 flex-1 overflow-y-auto px-5 py-5' onKeyDown={enterSubmits}>
+          {children}
+        </div>
+      )}
       {footer && (
         <div className='flex flex-wrap justify-end gap-2.5 border-t border-(--hair) px-5 py-4'>{footer}</div>
       )}

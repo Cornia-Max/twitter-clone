@@ -9,7 +9,7 @@ import { PayWith } from '@/ui/pay-with';
 import { useMethodOnFile } from '@/world/methods';
 import { usd } from '@/world/money';
 import { cloud, useCredits, usePayments, useReservations, useUsage } from '../../engine';
-import { balanceText, dateOnly, dateTime, download, rate, skuName } from '../shared/labels';
+import { balanceText, dateOnly, dateTime, disputeNote, download, rate, skuName } from '../shared/labels';
 import { usageOf } from '../shared/owners';
 import { spendByResource, spendSeries, toCsv, totalCents } from '../shared/spend';
 import {
@@ -64,8 +64,8 @@ function AddCredits(): React.JSX.Element {
             className={cn(
               'h-9 flex-1 rounded-[5px] border px-3 text-sm',
               amount === String(n)
-                ? 'border-violet-500 bg-[#1f1833] text-white'
-                : 'border-[#363636] bg-[#121212] text-neutral-300 hover:border-[#555]'
+                ? 'border-violet-500 bg-(--rp-picked) text-neutral-50'
+                : 'border-(--rp-edge) bg-(--rp-field) text-neutral-300 hover:border-(--rp-strong)'
             )}
           >
             ${n}
@@ -217,6 +217,9 @@ const RANGES = [
   ['30d', 30 * DAY, 'day']
 ] as const;
 
+const resourceType = (r: { kind: SpendKind; skuId?: string }): string =>
+  r.kind === 'gpu' && r.skuId ? `GPU ${skuName(r.skuId)}` : KIND[r.kind];
+
 function Explorer(): React.JSX.Element {
   const [picked, setPicked] = useState<(typeof RANGES)[number][0]>('24h');
   const [, span, bucket] = RANGES.find(([id]) => id === picked) ?? RANGES[0];
@@ -298,20 +301,20 @@ function Explorer(): React.JSX.Element {
             <thead className='text-xs text-neutral-500'>
               <tr>
                 <th className='py-2 pr-3 font-normal'>Resource</th>
-                <th className='py-2 pr-3 font-normal'>Type</th>
+                <th className='hidden py-2 pr-3 font-normal @2xl:table-cell'>Type</th>
                 <th className='py-2 pr-3 text-right font-normal'>Time</th>
                 <th className='py-2 text-right font-normal'>Cost</th>
               </tr>
             </thead>
             <tbody className='tabular-nums'>
               {rows.map((r) => (
-                <tr key={`${r.id}:${r.kind}`} className='border-t border-[#262626]'>
+                <tr key={`${r.id}:${r.kind}`} className='border-t border-(--rp-line)'>
                   <td className='max-w-44 truncate py-2 pr-3 text-neutral-200' title={r.id}>
                     {r.name}
+                    <span className='block text-xs text-neutral-500 @2xl:hidden'>{resourceType(r)}</span>
                   </td>
-                  <td className='py-2 pr-3 whitespace-nowrap text-neutral-400'>
-                    {KIND[r.kind]}
-                    {r.kind === 'gpu' && r.skuId ? ` ${skuName(r.skuId)}` : ''}
+                  <td className='hidden py-2 pr-3 whitespace-nowrap text-neutral-400 @2xl:table-cell'>
+                    {resourceType(r)}
                   </td>
                   <td className='py-2 pr-3 text-right whitespace-nowrap text-neutral-400'>
                     {duration(r.seconds * 1000)}
@@ -345,7 +348,7 @@ const receiptText = (p: Payment): string =>
     `Date            ${dateTime(p.at)}`,
     `Description     Runpod credits, ${PAYMENT[p.kind].toLowerCase()}`,
     `Amount          ${usd(p.amountCents)}`,
-    `Status          ${p.status}`
+    `Status          ${p.dispute?.status === 'reversed' ? 'charged back' : p.status}`
   ].join('\n');
 
 function Payments(): React.JSX.Element {
@@ -358,7 +361,7 @@ function Payments(): React.JSX.Element {
       {newest.length === 0 ? (
         <p className='py-6 text-center text-sm text-neutral-500'>Your payments will be listed here.</p>
       ) : (
-        <ul className='divide-y divide-[#262626] text-[13px]'>
+        <ul className='divide-y divide-(--rp-line) text-[13px]'>
           {newest.slice(0, all ? undefined : 8).map((p) => (
             <li key={p.id} className='flex items-center gap-3 py-2.5'>
               <span className='min-w-0 flex-1'>
@@ -367,9 +370,14 @@ function Payments(): React.JSX.Element {
                   {dateTime(p.at)}
                   {p.message && `: ${p.message}`}
                 </span>
+                {p.dispute && <span className='block text-xs text-amber-400'>{disputeNote(p)}</span>}
               </span>
               <span
-                className={cn('tabular-nums', p.status === 'declined' ? 'text-red-400' : 'text-neutral-100')}
+                className={cn(
+                  'tabular-nums',
+                  p.status === 'declined' ? 'text-red-400' : 'text-neutral-100',
+                  p.dispute?.status === 'reversed' && 'line-through'
+                )}
               >
                 {p.status === 'declined' ? `${usd(p.amountCents)} declined` : `+${usd(p.amountCents)}`}
               </span>
@@ -379,7 +387,7 @@ function Payments(): React.JSX.Element {
                 title='Download receipt'
                 disabled={p.status === 'declined'}
                 onClick={() => download(`runpod-receipt-${p.receiptNumber}.txt`, receiptText(p))}
-                className='grid size-8 place-items-center rounded text-neutral-400 hover:text-white disabled:invisible'
+                className='grid size-8 place-items-center rounded text-neutral-400 hover:text-neutral-50 disabled:invisible'
               >
                 <Receipt size={15} />
               </button>
@@ -403,7 +411,7 @@ function Reservations(): React.JSX.Element | null {
     <Card className='p-4'>
       <h2 className='mb-1 text-sm font-medium text-neutral-100'>Reserved GPUs</h2>
       {mine.map((r) => (
-        <dl key={r.id} className='border-t border-[#262626] py-2 first:border-0'>
+        <dl key={r.id} className='border-t border-(--rp-line) py-2 first:border-0'>
           <Fact label={`${r.gpuCount}x ${skuName(r.skuId)}`}>
             {r.status === 'paused' ? 'Paused: fee unpaid' : 'Active'}
           </Fact>

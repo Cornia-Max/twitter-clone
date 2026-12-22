@@ -52,7 +52,7 @@ export function Checkout({
       onClose={onClose}
       label='Checkout'
       backdropClassName='bg-black/70'
-      className='@container w-full max-w-[860px]! overflow-y-auto bg-white font-sans text-[#1a1a1a] @2xl:rounded-xl'
+      className='light @container w-full max-w-[860px]! overflow-y-auto bg-white font-sans text-[#1a1a1a] @2xl:rounded-xl'
     >
       <div className='grid min-h-full grid-cols-1 content-start @2xl:grid-cols-2 @2xl:content-stretch'>
         <section className='bg-[#0a0d1a] p-6 text-white @2xl:p-10'>

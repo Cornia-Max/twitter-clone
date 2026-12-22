@@ -86,7 +86,7 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
   },
   verifyToken: (token) => {
     const found = verify(token);
-    return found && { username: found.owner, role: found.role };
+    return found && { username: found.owner, role: found.role, name: found.name };
   },
   repo: async (id, type) => {
     const own = findRepo(type, id);

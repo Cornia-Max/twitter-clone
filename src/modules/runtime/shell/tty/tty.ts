@@ -88,7 +88,7 @@ export class Tty implements Writer {
     const text = visible(toText(data));
     if (!text) return;
     const last = text.lastIndexOf('\n');
-    const tail = text.slice(Math.max(last, text.lastIndexOf('\r')) + 1);
+    const tail = text.slice(Math.max(last, text.lastIndexOf('\r')) + 1).replace(/\x1b\[[\d;?]*[A-Za-z]/g, '');
     this.column = (last >= 0 || text.includes('\r') ? 0 : this.column) + tail.length;
     this.show(text.replace(/\r?\n/g, '\r\n'));
   }

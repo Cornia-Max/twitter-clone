@@ -5,7 +5,7 @@ import { Dialog } from '@/ui/dialog';
 import { Menu } from '@/ui/menu';
 import { useTemplates } from '../../engine';
 import { isBusy, isDown } from '../shared/labels';
-import { Button, CopyButton, IconButton, MENU, Note, Tabs } from './kit';
+import { Button, CopyButton, IconButton, MENU, Note, Tabs, THEME } from './kit';
 import { Connect } from './pod-connect';
 import { Details } from './pod-details';
 import { Logs } from './pod-logs';
@@ -80,14 +80,21 @@ export function PodPanel({
       onClose={onClose}
       label={pod ? `Pod ${pod.name}` : 'Pod'}
       placement='right'
-      className='flex w-[760px] flex-col overflow-hidden! border-l border-[#303030] bg-[#141414] font-sans text-neutral-200'
+      className={cn(
+        THEME,
+        'flex w-[760px] flex-col overflow-hidden! border-l border-(--rp-line) bg-(--rp-card) font-sans font-[350] text-neutral-200'
+      )}
       backdropClassName='bg-black/55'
     >
       {pod && (
         <>
           <header className='shrink-0 px-4 pt-3 @lg:px-6'>
             <div className='flex min-w-0 items-center gap-2 text-sm'>
-              <button type='button' onClick={onClose} className='shrink-0 text-neutral-400 hover:text-white'>
+              <button
+                type='button'
+                onClick={onClose}
+                className='shrink-0 text-neutral-400 hover:text-neutral-50'
+              >
                 Pods
               </button>
               <ChevronRight size={14} className='shrink-0 text-neutral-600' aria-hidden />
@@ -99,14 +106,14 @@ export function PodPanel({
                 type='button'
                 aria-label='Close'
                 onClick={onClose}
-                className='grid size-9 shrink-0 place-items-center rounded text-neutral-400 hover:text-white'
+                className='grid size-9 shrink-0 place-items-center rounded text-neutral-400 hover:text-neutral-50'
               >
                 <X size={19} />
               </button>
             </div>
             <div className='flex flex-wrap items-center justify-between gap-2 py-2'>
               <span className='flex items-center gap-2 font-mono text-[13px] text-neutral-400'>
-                <span className='rounded-[3px] bg-[#2c2c2c] px-1.5 py-0.5 font-sans text-[11px] text-neutral-300'>
+                <span className='rounded-[3px] bg-(--rp-raised) px-1.5 py-0.5 font-sans text-[11px] text-neutral-300'>
                   ID
                 </span>
                 {pod.id}

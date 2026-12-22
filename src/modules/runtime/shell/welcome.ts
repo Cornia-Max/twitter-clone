@@ -16,6 +16,9 @@ For detailed documentation and guides, please visit:
 
 `;
 
+const cutOff = (program: string): string =>
+  `\n[mirrorworld] ${program} was still running here when Mirrorworld was closed or reloaded. Programs on this machine are computed by the device you are holding, so it stopped with the page. What it had saved is on the disk, and the machine went on running and billing.\n`;
+
 /** What a login prints before the first prompt. */
 export async function welcome(host: Host, cols = 80): Promise<string> {
   const { fs, home, machine } = host;
@@ -25,15 +28,22 @@ export async function welcome(host: Host, cols = 80): Promise<string> {
 
   const before = host.record.lastLogin;
   host.update((r) => void (r.lastLogin = clock.now()));
-  const last = before ? `Last login: ${stamp(host, '%a %b %e %H:%M:%S %Y', before)} from 100.64.0.23\n` : '';
+  const last =
+    (before ? `Last login: ${stamp(host, '%a %b %e %H:%M:%S %Y', before)} from 100.64.0.23\n` : '') +
+    (machine?.cutOff ? cutOff(machine.cutOff) : '');
   if (host.kind === 'pod' && machine?.provider === 'runpod') return `${RUNPOD}${last}`;
 
   const release =
     /PRETTY_NAME="([^"]+)"/.exec(await fs.readText('/etc/os-release').catch(() => ''))?.[1] ??
     'Ubuntu 24.04 LTS';
   const head = `Welcome to ${release} (GNU/Linux ${host.kernel} x86_64)\n\n * Documentation:  https://help.ubuntu.com\n * Management:     https://landscape.canonical.com\n * Support:        https://ubuntu.com/pro\n\n`;
+  // The banner of Vast.ai's SSH server comes before anything of the container.
+  const banner =
+    machine?.provider === 'vast'
+      ? 'Welcome to vast.ai. If authentication fails, try again after a few seconds, and double check your ssh key.\nHave fun!\n'
+      : '';
   if (host.kind === 'pod')
-    return `${head}This system has been minimized by removing packages and content that are\nnot required on a system that users do not log into.\n\nTo restore this content, you can run the 'unminimize' command.\n${last}`;
+    return `${banner}${head}This system has been minimized by removing packages and content that are\nnot required on a system that users do not log into.\n\nTo restore this content, you can run the 'unminimize' command.\n${last}`;
   const [disk] = await host.disks();
   const memory = host.memory();
   const facts: [string, string][] = [

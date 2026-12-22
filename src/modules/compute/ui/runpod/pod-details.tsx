@@ -66,7 +66,7 @@ export function Details({ pod, template }: { pod: Machine; template?: CloudTempl
             <button
               type='button'
               onClick={() => setShown(!shown)}
-              className='flex items-center gap-1.5 text-xs text-neutral-400 hover:text-white'
+              className='flex items-center gap-1.5 text-xs text-neutral-400 hover:text-neutral-50'
             >
               {shown ? <EyeOff size={13} /> : <Eye size={13} />} {shown ? 'Hide values' : 'Show values'}
             </button>

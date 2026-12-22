@@ -1,0 +1,182 @@
+import {
+  Banknote,
+  BadgeCheck,
+  ChartNoAxesColumn,
+  FastForward,
+  Globe,
+  LayoutGrid,
+  MessageCircleReply,
+  PhoneCall,
+  RefreshCw
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import type { Seen } from './updates';
+
+/**
+ * What a new version brings, for the player. NEWEST FIRST: with a release, put its entries on top of the list. The phone
+ * shows everybody what stands above the last entry they had.
+ *
+ * - `id`    never used before and never changed again
+ * - `at`    when it went online
+ * - `title`, `text`  as a phone would say it: one or two short sentences, no jargon, no exclamation marks
+ * - `app` or `icon`  the app it belongs to, or a picture when it belongs to none
+ * - `open`  where the button leads: a screen of an app, a page on the web, or the home screen. Try it before you add it.
+ */
+export interface WhatsNew {
+  id: string;
+  at: string;
+  title: string;
+  text: string;
+  app?: string;
+  icon?: LucideIcon;
+  open: { label: string } & ({ app: string; path?: string } | { url: string } | { home: true });
+}
+
+export const WHATS_NEW: WhatsNew[] = [
+  {
+    id: 'free-domains',
+    at: '2026-12-22T17:35Z',
+    title: 'Domains you can really have',
+    text: 'Namecheap, Cloudflare and Vercel show names that are free first. Names that belong to somebody stand at the end.',
+    icon: Globe,
+    open: { label: 'Find a name', url: 'https://www.namecheap.com/' }
+  },
+  {
+    id: 'cash-anytime',
+    at: '2026-12-22T17:30Z',
+    title: 'Cash for the world you are in',
+    text: 'Bring your account up to 1, 4 or 140 million dollars, or to any amount you like. You keep everything else.',
+    icon: Banknote,
+    open: { label: 'Choose an amount', app: 'settings', path: '/cash' }
+  },
+  {
+    id: 'system-update',
+    at: '2026-12-22T17:30Z',
+    title: 'Updates come by themselves',
+    text: 'The phone looks for new versions and installs them when nothing is running. Afterwards it shows you what is new.',
+    icon: RefreshCw,
+    open: { label: 'See your version', app: 'settings', path: '/system/update' }
+  },
+  {
+    id: 'gpu-scripts',
+    at: '2026-12-22T16:54Z',
+    title: 'GPU machines run your scripts',
+    text: 'Paste or upload a script of any size and start it, with sudo too. Machines you rented before keep their files.',
+    app: 'termux',
+    open: { label: 'Open Termux', app: 'termux' }
+  },
+  {
+    id: 'push-weights',
+    at: '2026-12-22T16:54Z',
+    title: 'Your small model, on Hugging Face by itself',
+    text: 'Give Spheron your Hugging Face token when you rent a GPU. What you train there is uploaded without logging in.',
+    app: 'spheron',
+    open: { label: 'Open Spheron', app: 'spheron' }
+  },
+  {
+    id: 'x-closer',
+    at: '2026-12-22T16:01Z',
+    title: 'X looks and works like the real app',
+    text: 'Timeline, posts, profiles and menus were rebuilt after the original.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x', path: '/home' }
+  },
+  {
+    id: 'start-140m',
+    at: '2026-12-22T16:01Z',
+    title: 'Start with 140 million dollars',
+    text: 'A new world can begin with enough for a data center of your own.',
+    app: 'bank',
+    open: { label: 'Open your bank', app: 'bank' }
+  },
+  {
+    id: 'company-app',
+    at: '2026-12-22T15:48Z',
+    title: 'Company app',
+    text: 'Give your company a name and a logo, file it, and it exists. Everything about it stays in one place.',
+    app: 'company',
+    open: { label: 'Open Company', app: 'company' }
+  },
+  {
+    id: 'emergency',
+    at: '2026-12-22T15:48Z',
+    title: '911 and the Safety app',
+    text: 'Call for help and somebody picks up. Police, fire and ambulance really come to your door.',
+    app: 'safety',
+    open: { label: 'Open Safety', app: 'safety' }
+  },
+  {
+    id: 'partnerships',
+    at: '2026-12-22T15:48Z',
+    title: 'Partnerships',
+    text: 'Propose one to anybody: a company, a lab, a country or a star. They decide from their own point of view.',
+    app: 'partners',
+    open: { label: 'Open Partnerships', app: 'partners' }
+  },
+  {
+    id: 'discord-hands',
+    at: '2026-12-22T15:48Z',
+    title: 'People who really do things',
+    text: 'Ask somebody on Discord to look at a page or to try something out. They do it and send you a screenshot.',
+    app: 'discord',
+    open: { label: 'Open Discord', app: 'discord' }
+  },
+  {
+    id: 'home-folders',
+    at: '2026-12-22T15:38Z',
+    title: 'Folders and widgets',
+    text: 'Drop one app on another to make a folder. Hold an empty spot on the home screen to add a widget.',
+    icon: LayoutGrid,
+    open: { label: 'Go to the home screen', home: true }
+  },
+  {
+    id: 'artificial-analysis',
+    at: '2026-12-22T15:38Z',
+    title: 'Artificial Analysis',
+    text: 'Compare AI models on the real site. New models of your world appear in its charts, marked as simulated.',
+    icon: ChartNoAxesColumn,
+    open: { label: 'Open the site', url: 'https://artificialanalysis.ai/' }
+  },
+  {
+    id: 'skip-time',
+    at: '2026-12-22T15:23Z',
+    title: 'Skip ahead in time',
+    text: 'Jump an hour, a week or a month ahead, or let time run faster. The world lives through all of it.',
+    icon: FastForward,
+    open: { label: 'Open Speed & time', app: 'settings', path: '/time' }
+  },
+  {
+    id: 'voice-calls',
+    at: '2026-12-22T15:12Z',
+    title: 'Real voice calls',
+    text: 'Call anybody and talk. They hear you and answer with a voice of their own.',
+    icon: PhoneCall,
+    open: { label: 'Open Phone', app: 'phone' }
+  },
+  {
+    id: 'real-numbers',
+    at: '2026-12-22T14:41Z',
+    title: 'Real follower counts and ratings',
+    text: 'Followers, posts, stars and app ratings now come from the real sources.',
+    icon: BadgeCheck,
+    open: { label: 'See a profile', app: 'x', path: '/AnthropicAI' }
+  },
+  {
+    id: 'reply-speed',
+    at: '2026-12-22T14:03Z',
+    title: 'How fast others reply',
+    text: 'At once, after a minute, after your own delay, or in real time.',
+    icon: MessageCircleReply,
+    open: { label: 'Choose the speed', app: 'settings', path: '/time' }
+  }
+];
+
+export const latest = (list = WHATS_NEW): Seen | null => list[0] && { id: list[0].id, at: list[0].at };
+
+/** What came after an entry; everything for a world that is older than this list. */
+export function newSince(seen: Seen | null, list = WHATS_NEW): WhatsNew[] {
+  if (!seen) return list;
+  const at = list.findIndex(({ id }) => id === seen.id);
+  // The entry has been taken out since.
+  return at < 0 ? list.filter((entry) => entry.at > seen.at) : list.slice(0, at);
+}

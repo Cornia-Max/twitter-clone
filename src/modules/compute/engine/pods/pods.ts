@@ -27,8 +27,9 @@ import {
 } from '../machines';
 import { core } from '../state';
 import { simNow, sync, unplan } from '../sim';
+import { bidTooLow } from './bids';
 import { beginBoot, beginPull, bootTime, endAt, freezeMinimum, inspectImage, pullTime } from './boot';
-import { dispose, halt } from './end';
+import { dispose, halt, stopLines } from './end';
 import { writeLog } from './logs';
 import { randomName } from './names';
 import { checkMaxPrice, followSpotPrice } from './spot-price';
@@ -93,7 +94,7 @@ export async function rent(offerId: Id, opts: RentOptions): Promise<Rented> {
   if (offerId.startsWith('spheron:')) return rentVm(offerId, opts);
   const image = opts.image.trim();
   if (!isImageRef(image)) return { ok: false, message: 'Container image is not a valid image name.' };
-  await refreshPrices();
+  await inTime(refreshPrices());
   const { gb, missing } = await inspectImage(image);
 
   sync();
@@ -112,6 +113,11 @@ export async function rent(offerId: Id, opts: RentOptions): Promise<Rented> {
       message: `The network volume is in ${network.regionId}; Pods using it must run there.`
     };
 
+  const bid = provider === 'vast' && offer.tier === 'spot' ? { minimumCents: offer.hourlyCents } : undefined;
+  const lowBid = bid && opts.bidCents !== undefined && bidTooLow(opts.bidCents, bid.minimumCents);
+  if (lowBid) return { ok: false, message: lowBid };
+  const gpuCents = (bid && opts.bidCents) || offer.hourlyCents;
+
   const diskGb = network ? network.sizeGb : clamp(Math.round(opts.diskGb), 0, 20_000);
   const containerDiskGb = clamp(Math.round(opts.containerDiskGb ?? 20), 5, 20_000);
   const storage = storageHourlyCents({
@@ -119,7 +125,7 @@ export async function rent(offerId: Id, opts: RentOptions): Promise<Rented> {
     containerGb: containerDiskGb,
     running: true
   });
-  const hourly = (reserved ? 0 : offer.hourlyCents) + storage;
+  const hourly = (reserved ? 0 : gpuCents) + storage;
   if (provider === 'runpod' && burnRate(provider) + hourly > core.get().spendLimitCents)
     return {
       ok: false,
@@ -159,7 +165,8 @@ export async function rent(offerId: Id, opts: RentOptions): Promise<Rented> {
     startCommand: opts.startCommand,
     status: 'provisioning',
     statusReason: 'Pulling image',
-    hourlyCents: offer.hourlyCents,
+    hourlyCents: gpuCents,
+    bid,
     stoppedHourlyCents:
       Math.round(
         storageHourlyCents({ volumeGb: network ? 0 : diskGb, containerGb: 0, running: false }) * 100
@@ -173,7 +180,8 @@ export async function rent(offerId: Id, opts: RentOptions): Promise<Rented> {
     load: [],
     tier: offer.tier,
     ports,
-    offerId
+    offerId,
+    host: offer.host?.machine
   };
   addMachine(machine, {
     epoch: 0,
@@ -182,18 +190,21 @@ export async function rent(offerId: Id, opts: RentOptions): Promise<Rented> {
     facility: offer.host?.id ?? offer.regionId,
     reliability: offer.reliability
   });
-  void vfs.mkdir(machine.volume, '/').catch(() => undefined);
   beginPull(id, pullTime(image, gb, offer, id));
   planTrouble(id);
   rateChanged();
   watchRegions();
+  void vfs.mkdir(machine.volume, '/').catch(() => undefined);
   return { ok: true, machine: machineById(id) as Machine };
 }
 
+/** A price list that does not answer must not hold up the button: the last known one does. */
+const inTime = (work: Promise<void>): Promise<void> =>
+  Promise.race([work, new Promise<void>((resolve) => setTimeout(resolve, 3000))]);
+
 /** Spheron hands out whole virtual machines: an operating system instead of an image, and a key to log in with. */
 async function rentVm(offerId: Id, opts: RentOptions): Promise<Rented> {
-  // The list is a few minutes old at most: nobody waits long for a newer one.
-  await Promise.race([refreshSpheron(), new Promise((resolve) => setTimeout(resolve, 2 * SECOND))]);
+  await inTime(refreshSpheron());
   sync();
   const offer = findOffer(offerId);
   if (!offer?.vm || offer.available < 1) return { ok: false, message: SOLD_OUT };
@@ -284,11 +295,12 @@ async function rentVm(offerId: Id, opts: RentOptions): Promise<Rented> {
   if (storage) core.set((s) => void (s.vmVolumes[storage.id].lastAttachedAt = at));
   if (opts.timers) applyTimers(id, opts.timers);
   if (vm.liveSpotPrice) followSpotPrice(id, offer.hourlyCents);
-  void vfs.mkdir(machine.volume, '/').catch(() => undefined);
+  // Planned in the same breath as the machine is saved: whatever happens to the page now, it will come up.
   beginBoot(id, bootTime('create', id));
   planTrouble(id);
   rateChanged();
   watchRegions();
+  void vfs.mkdir(machine.volume, '/').catch(() => undefined);
   return { ok: true, machine };
 }
 
@@ -309,6 +321,11 @@ export async function start(id: Id): Promise<Result> {
   if (blocked) return { ok: false, message: blocked };
   if (core.get().providers[provider].emptySince)
     return { ok: false, message: `Your account is out of credits. Add credits to start this ${noun}.` };
+  if (machine.bid?.rivalCents)
+    return {
+      ok: false,
+      message: `Somebody bids ${usd(machine.bid.rivalCents)}/hr for this machine and your bid is ${usd(Math.round(machine.hourlyCents))}/hr. Raise your bid, or wait until it is the highest again.`
+    };
   const { maxHourlyCents } = machine.vm ?? {};
   if (maxHourlyCents && machine.hourlyCents > maxHourlyCents)
     return {
@@ -418,7 +435,7 @@ export function quoteStop(id: Id): { hourlyCents: number; breakdown: { label: st
   };
 }
 
-/** Restarts the container in place. The container disk starts from the image again, the volume is untouched. */
+/** Restarts the container in place. On Runpod the container disk starts from the image again, the volume is untouched. */
 export function restart(id: Id): Result {
   sync();
   const machine = machineById(id);
@@ -430,7 +447,7 @@ export function restart(id: Id): Result {
     beginBoot(id, bootTime('reboot', `${id}:${simNow()}`));
     return { ok: true };
   }
-  writeLog(id, 'system', [`stop container ${id}`, 'remove container']);
+  writeLog(id, 'system', stopLines(machine));
   setStatus(id, 'provisioning', 'Restarting container');
   beginPull(id, rng(`${id}:${simNow()}`).float(2, 6) * SECOND);
   return { ok: true };

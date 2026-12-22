@@ -26,9 +26,7 @@ export interface Alert {
 }
 
 export const alerts = createSlice('spheron_alerts', () => ({
-  items: [] as Alert[],
-  /** Offers nobody asked for. Everybody is subscribed until they say no. */
-  marketing: true
+  items: [] as Alert[]
 }));
 
 const same = (

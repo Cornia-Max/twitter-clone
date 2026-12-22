@@ -2,7 +2,7 @@ import { clock } from '@/kernel/clock';
 import { hash } from '@/kernel/rng';
 import { skuById } from './catalog';
 import { isUp } from './machines';
-import { cudaPid } from './work';
+import { cudaPid, vramOn } from './work';
 import { telemetryOf } from './telemetry';
 import { isOwned } from './state';
 import type { Machine } from '@/contracts/compute';
@@ -14,10 +14,25 @@ const DRIVERS = [
   { version: '580.126.09', cuda: '13.0' },
   { version: '570.195.03', cuda: '12.8' }
 ];
-export const driverOf = (machine: Machine): { version: string; cuda: string } =>
-  machine.kind === 'notebook'
-    ? { version: '550.54.15', cuda: '12.4' }
-    : DRIVERS[hash(`${machine.id}:driver`) % DRIVERS.length];
+const SHIPPED: Record<string, string> = {
+  535: '535.261.03',
+  550: '550.163.01',
+  560: '560.35.05',
+  565: '565.57.01',
+  570: '570.195.03',
+  575: '575.57.08',
+  580: '580.95.05',
+  590: '590.44.01'
+};
+
+export function driverOf(machine: Machine): { version: string; cuda: string } {
+  if (machine.kind === 'notebook') return { version: '550.54.15', cuda: '12.4' };
+  if (machine.host?.driver) return { version: machine.host.driver, cuda: machine.host.cuda };
+  // 'Ubuntu Server 22.04 LTS R570 CUDA 12.8': the image brings its own driver.
+  const image = /\bR(\d{3}) CUDA (\d+\.\d)/.exec(machine.vm?.os ?? '');
+  if (image && SHIPPED[image[1]]) return { version: SHIPPED[image[1]], cuda: image[2] };
+  return DRIVERS[hash(`${machine.id}:driver`) % DRIVERS.length];
+}
 
 const RULE = (left: string, a: string, b: string, c: string): string =>
   `+${left.repeat(41)}${a}${left.repeat(24)}${b}${left.repeat(22)}${c}`;
@@ -89,13 +104,14 @@ export function nvidiaSmiOf(machine: Machine, at: Ms = clock.now()): string {
     wide('        ID   ID                                                               Usage'),
     `|${'='.repeat(89)}|`
   );
-  // Inside a container the driver cannot name processes; on an own server it can.
-  const processes = isOwned(machine) ? machine.load.filter((w) => w.vramGb > 0) : [];
+  // Inside a container the driver cannot name processes; on a server or a virtual machine it can.
+  const processes = isOwned(machine) || machine.vm ? machine.load.filter((w) => w.vramGb > 0) : [];
   if (!processes.length) lines.push(wide('  No running processes found'));
   else
     for (const gpu of state.gpus)
       for (const work of processes) {
-        const used = Math.round((work.vramGb * 1024) / state.gpus.length);
+        const used = Math.round(vramOn(work, gpu.index, state.gpus.length) * 1024);
+        if (!used) continue;
         lines.push(
           wide(
             `${String(gpu.index).padStart(5)}   N/A  N/A${String(cudaPid(work.workId) + gpu.index).padStart(17)}      C   ${(/vast/i.test(work.label) ? 'python3' : 'python').padEnd(34)}${`${used}MiB`.padStart(10)}`

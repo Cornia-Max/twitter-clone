@@ -86,7 +86,9 @@ export function Overview(): React.JSX.Element {
             : low && left !== null
               ? `Runs out in ${span(left)}`
               : low
-                ? 'No credits yet'
+                ? gpuCents + volumeCents > 0
+                  ? 'Out of credits'
+                  : 'No credits yet'
                 : 'Account in good standing'}
         </p>
       </Panel>

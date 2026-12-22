@@ -307,9 +307,13 @@ export class TerminalScreen {
     return this.term.buffer.active.viewportY !== viewportY || Math.abs(lines) < 1;
   }
 
+  get bounds(): DOMRect {
+    return (this.term.element ?? this.frame).getBoundingClientRect();
+  }
+
   /** The cell under a point: column and row of the buffer. */
   cellAt(clientX: number, clientY: number): { x: number; y: number } {
-    const box = (this.term.element ?? this.frame).getBoundingClientRect();
+    const box = this.bounds;
     const { width, height } = this.cell;
     const clamp = (value: number, max: number): number => Math.max(0, Math.min(max, value));
     return {
@@ -385,7 +389,7 @@ export class TerminalScreen {
   moveSelection(end: 'start' | 'end', clientX: number, clientY: number): void {
     const now = this.term.getSelectionPosition();
     if (!now) return;
-    const box = (this.term.element ?? this.frame).getBoundingClientRect();
+    const box = this.bounds;
     if (clientY < box.top + 4) this.term.scrollLines(-1);
     else if (clientY > box.bottom - 4) this.term.scrollLines(1);
     const { cols } = this.term;

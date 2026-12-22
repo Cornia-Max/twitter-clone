@@ -72,7 +72,9 @@ function Create({ onClose, go }: { onClose: () => void; go: (to: string) => void
         </Field>
         <p className='text-sm text-neutral-300'>
           Cost:{' '}
-          <strong className='font-medium text-white tabular-nums'>{usd(Math.round(monthlyCents(gb)))}</strong>{' '}
+          <strong className='font-medium text-neutral-50 tabular-nums'>
+            {usd(Math.round(monthlyCents(gb)))}
+          </strong>{' '}
           per month, billed by the hour.
         </p>
         {error && (

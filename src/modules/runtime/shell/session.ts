@@ -8,6 +8,7 @@ import { SIGNALS } from './host/errors';
 import { allHosts, getHost } from './host/host';
 import { Tty } from './tty/tty';
 import { welcome } from './welcome';
+import { fetchAhead } from './programs/ahead';
 import { restoreMux } from './programs/mux-restore';
 import type { Shell } from './lang/shell';
 import type { TerminalService, TerminalSession, TerminalView } from '@/contracts/runtime';
@@ -249,6 +250,7 @@ export const terminals: TerminalService = {
     const session = new Session(options);
     sessions.set(session.id, session);
     changed();
+    fetchAhead();
     return session;
   },
   list: (filter) =>

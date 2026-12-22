@@ -1,4 +1,5 @@
 import { createSlice } from '@/kernel/slice';
+import type { MarketFilter } from './market';
 
 export interface VastTemplate {
   id: string;
@@ -66,7 +67,9 @@ export const RECOMMENDED: VastTemplate[] = [
 export const vastState = createSlice('compute_vast', () => ({
   templateId: null as string | null,
   mine: [] as VastTemplate[],
-  diskGb: 16
+  diskGb: 16,
+  /** What the search was set to; choosing a template on the way must not lose it. */
+  filter: {} as Partial<MarketFilter>
 }));
 
 export const templateById = (id: string | null, mine: VastTemplate[]): VastTemplate | undefined =>

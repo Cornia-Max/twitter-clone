@@ -29,6 +29,36 @@ export interface Region {
   kind?: 'runpod' | 'hyperscale' | 'partner' | 'metro' | 'home';
 }
 
+/** The hardware of one marketplace host, as its listing states it. Empty text where the host says nothing. */
+export interface HostMachine {
+  id: string;
+  hostId: string;
+  /** A verified data centre and not somebody's own room. */
+  datacenter: boolean;
+  /** 'California, US' */
+  place: string;
+  board: string;
+  pcie: { generation: number; lanes: number; gbs: number };
+  cpu: string;
+  cpuGhz: number;
+  /** Of the whole machine; `CloudOffer.vcpus` is the rented part. */
+  cpuThreads: number;
+  ramGb: number;
+  disk: { name: string; mbs: number; freeGb: number };
+  ports: number;
+  /** Of all its rented GPUs together, as the marketplace measures it (FP32). */
+  tflops?: number;
+  /** The marketplace's own benchmark score. */
+  dlperf?: number;
+  /** Measured, GB/s. */
+  gpuBandwidth?: number;
+  driver: string;
+  /** The newest CUDA version this driver runs. */
+  cuda: string;
+  ubuntu: string;
+  staticIp: boolean;
+}
+
 export interface CloudOffer {
   id: Id;
   provider: CloudProvider | 'lambda' | 'coreweave';
@@ -51,7 +81,14 @@ export interface CloudOffer {
   /** Largest GPU count one host of this kind takes. */
   maxGpuCount?: number;
   /** Community hosts: a stable host number and how long it stays listed. */
-  host?: { id: string; verified: boolean; inetDownMbps: number; inetUpMbps: number; listedUntil: Ms };
+  host?: {
+    id: string;
+    verified: boolean;
+    inetDownMbps: number;
+    inetUpMbps: number;
+    listedUntil: Ms;
+    machine: HostMachine;
+  };
   /** Spheron resells machines of several operators; what its deploy page shows about this one. */
   vm?: {
     /** Provider key as in Spheron's API: 'spheron-ai', 'data-crunch', 'massed-compute', … */
@@ -144,6 +181,23 @@ export interface VmVolumeRegion {
 export type MachineStatus =
   'provisioning' | 'starting' | 'running' | 'stopped' | 'maintenance' | 'degraded' | 'offline' | 'terminated';
 
+export interface GpuWork {
+  /** `py_…` is a program that this page itself computes: it ends with the page. */
+  workId: Id;
+  label: string;
+  /** Mean over all GPUs of the machine. */
+  gpuUtil: number;
+  /** Sum over all GPUs. */
+  vramGb: number;
+  /** Which GPUs it is on, when that is not all of them alike. */
+  gpus?: GpuShare[];
+}
+export interface GpuShare {
+  index: number;
+  util: number;
+  vramGb: number;
+}
+
 /** Anything code can run on: a rented pod, a Colab VM, or a node in the player's own data centre. */
 export interface Machine {
   id: Id;
@@ -167,12 +221,18 @@ export interface Machine {
   startedAt?: Ms;
   ssh: { user: string; host: string; port: number };
   /** Work currently placed on it (training jobs, endpoints). `gpuUtil` is 0..1, `vramGb` the total over all GPUs. */
-  load: { workId: Id; label: string; gpuUtil: number; vramGb: number }[];
+  load: GpuWork[];
+  /** The program that ended because the page was closed. Said at the next login, until something runs again. */
+  cutOff?: string;
+  /** How full its disks are, 0..1, as the shell last counted the files on them. */
+  diskUse?: { container: number; volume: number };
   /** When it entered `status`. After an absence this lies in the past: stamp consequences with it, not with now. */
   statusSince?: Ms;
   /** When a machine that is `provisioning` or `starting` will be up. */
   readyAt?: Ms;
   tier?: CloudOffer['tier'] | 'owned';
+  /** Vast, interruptible: `hourlyCents` is the bid. `rivalCents` while somebody else pays more and has the GPUs. */
+  bid?: { minimumCents: number; rivalCents?: number };
   ports?: MachinePort[];
   /** The other half of storage: container disk is wiped on stop, `diskGb` (the volume) is kept. */
   containerDiskGb?: number;
@@ -181,6 +241,8 @@ export interface Machine {
   env?: Record<string, string>;
   startCommand?: string;
   offerId?: Id;
+  /** Vast: the hardware it runs on. */
+  host?: HostMachine;
   /** GPUs that fell off the bus and wait for a replacement (indexes). */
   deadGpus?: number[];
   /** What it costs per hour while stopped (volume storage). */
@@ -286,6 +348,8 @@ export interface RentOptions {
   timers?: VmTimerInput;
   /** Spheron, live spot prices only. */
   maxHourlyCents?: number;
+  /** Vast, interruptible: what to pay per hour. Default: the least that wins. */
+  bidCents?: number;
 }
 
 export interface ComputeService {
@@ -313,11 +377,12 @@ export interface ComputeService {
   stop(id: Id): void;
   terminate(id: Id): void;
   /** Reserve capacity for work. Fails like CUDA would: out of memory, machine not running. */
-  attach(
-    machineId: Id,
-    work: { workId: Id; label: string; gpuUtil: number; vramGb: number }
-  ): { ok: true } | { ok: false; error: string };
+  attach(machineId: Id, work: GpuWork): { ok: true } | { ok: false; error: string };
   detach(machineId: Id, workId: Id): void;
+  /** What the shell counted on the disks. */
+  reportDisks(machineId: Id, use: { container: number; volume: number }): void;
+  /** What the operating system and the image take of the disk before anybody writes to it. */
+  imageGb(machineId: Id): number;
   /** Usable training/inference throughput of the whole machine after interconnect losses. */
   capacity(machineId: Id): {
     tflops: number;
@@ -463,6 +528,8 @@ export interface Payment {
   status: 'paid' | 'declined';
   message?: string;
   receiptNumber: string;
+  /** The customer asked the bank for the money back; `reversed`: and got it, so the credits are gone again. */
+  dispute?: { since: Ms; status: 'open' | 'reversed' };
 }
 
 /** Usage of one machine or volume in one hour. */
@@ -546,6 +613,7 @@ export interface CloudService {
   setTimers(machineId: Id, input: VmTimerInput): { ok: boolean; message?: string; field?: string };
   /** Null removes the limit. */
   setMaxPrice(machineId: Id, hourlyCents: number | null): { ok: boolean; message?: string };
+  setBid(machineId: Id, hourlyCents: number): { ok: boolean; message?: string };
   vmVolumes(): VmVolume[];
   vmVolumeRegions(): VmVolumeRegion[];
   createVmVolume(input: {
@@ -559,6 +627,9 @@ export interface CloudService {
   removeVmVolume(id: Id): { ok: boolean; message?: string };
   /** State of Spheron's public offer list, and the GPUs on it that are sold out. */
   spheronMarket(): { at: Ms; live: boolean; soldOut: SoldOutGpu[] };
+  /** Whether this provider may send offers nobody asked for. */
+  marketing(provider: CloudProvider): boolean;
+  setMarketing(provider: CloudProvider, on: boolean): void;
   /** GPUs held under a contract with RunPod or Vast.ai. Deals come from their support desk and are signed in DocuSign. */
   reservations(): Reservation[];
   /**

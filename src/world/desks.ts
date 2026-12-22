@@ -52,6 +52,10 @@ export function openDesk(desk: Desk): Unsubscribe {
   return () => void desks.delete(desk.id);
 }
 
+/** Mailboxes at a company that do not end up with customer support. */
+const NOT_SUPPORT =
+  /^(partner(s|ship|ships)?|bd|bizdev|business|alliances?|collab(s|orations?)?|sponsor(s|ship|ships)?|press|media|pr|legal|ceo|founders?|investors?|ir|marketing|events?|jobs|careers|hr)([._+-]|$)/;
+
 /** Exact addresses win over domains, and longer domains over shorter ones. */
 export function deskFor(address: string): Desk | undefined {
   const wanted = address.trim().toLowerCase();
@@ -59,6 +63,7 @@ export function deskFor(address: string): Desk | undefined {
   const exact = all.find((desk) => desk.addresses.some((a) => a.toLowerCase() === wanted));
   if (exact) return exact;
   const host = wanted.split('@').pop() ?? '';
+  if (wanted.includes('@') && NOT_SUPPORT.test(wanted)) return undefined;
   return all
     .flatMap((desk) =>
       desk.addresses.filter((a) => !a.includes('@')).map((domain) => ({ desk, domain: domain.toLowerCase() }))

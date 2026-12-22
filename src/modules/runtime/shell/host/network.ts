@@ -1,5 +1,6 @@
 import { hash, rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
+import { isOnline } from '@/os/api';
 import { getPlayer } from '@/world/player';
 import type { Host } from './host';
 import type { Machine } from '@/contracts/compute';
@@ -204,5 +205,10 @@ export async function request(
   }
   const net = tryService('net');
   if (!net) throw new NetProblem('ERR_INTERNET_DISCONNECTED', url.hostname);
-  return net.fetch(full);
+  try {
+    return await net.fetch(full);
+  } catch (error) {
+    if (navigator.onLine && isOnline()) throw error;
+    throw new NetProblem('ERR_INTERNET_DISCONNECTED', url.hostname);
+  }
 }

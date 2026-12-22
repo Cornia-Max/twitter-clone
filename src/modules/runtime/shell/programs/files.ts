@@ -1114,7 +1114,11 @@ export const dd: Program = async (p) => {
         .catch((e) => Promise.reject(new Fatal(`failed to open '${args.if}': ${reason(e)}`)))
     : await p.stdin.bytes();
   if (!endless) data = data.subarray(bytesOf('skip', 'skip_bytes', inFlags));
-  const total = endless ? limit : Math.min(data.length, limit);
+  let total = endless ? limit : Math.min(data.length, limit);
+  const target = args.of && !p.fs.isSink(p.path(args.of)) ? p.path(args.of) : undefined;
+  const room = target ? (await p.host.free(target)) + ((await p.fs.stat(target))?.size ?? 0) : Infinity;
+  const full = total > room;
+  if (full) total = Math.floor(room);
   if (total > 0 && !args.if?.includes('random') && endless) data = new Uint8Array(Math.min(total, 4 << 20));
   data = data.subarray(0, Math.min(total, data.length));
   if (conv.includes('ucase') || conv.includes('lcase'))
@@ -1150,10 +1154,13 @@ export const dd: Program = async (p) => {
   } else p.out(data);
   const seconds = Math.max((performance.now() - started) / 1000, total / 2.1e9);
   await p.sleep(Math.min(4000, seconds * 1000));
-  if (args.status === 'none') return;
+  if (full) p.err(`dd: error writing '${args.of}': No space left on device\n`);
+  if (args.status === 'none') return full ? 1 : 0;
   const records = (n: number): string => `${Math.floor(total / n)}+${total % n ? 1 : 0}`;
-  p.err(`${records(block)} records in\n${records(outBlock)} records out\n`);
-  if (args.status === 'noxfer') return;
+  p.err(
+    `${full ? `${Math.floor(total / block) + 1}+0` : records(block)} records in\n${records(outBlock)} records out\n`
+  );
+  if (args.status === 'noxfer') return full ? 1 : 0;
   const parts = [
     ...(total >= 1000 ? [decimal(total)] : []),
     ...(total >= 1024 ? [decimal(total, 1024, 'KMGT').replace('B', 'iB')] : [])
@@ -1161,6 +1168,7 @@ export const dd: Program = async (p) => {
   p.err(
     `${total} byte${total === 1 ? '' : 's'}${parts.length ? ` (${parts.join(', ')})` : ''} copied, ${Number(seconds.toPrecision(6))} s, ${decimal(total / seconds)}/s\n`
   );
+  return full ? 1 : 0;
 };
 
 export const dircolors: Program = (p) => {

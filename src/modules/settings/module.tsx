@@ -1,5 +1,6 @@
 import { lazy } from 'react';
 import { MINUTE } from '@/kernel/clock';
+import { followUpdates } from '@/os/shell/update-watch';
 import { startLogs } from './engine/logs';
 import { followSchedule } from './engine/quiet-hours';
 import { sayWhySilent } from './engine/silence';
@@ -11,7 +12,7 @@ const Settings = lazy(() => import('./ui/settings'));
 const definition: ModuleDef = {
   id: 'settings',
   apps: [{ id: 'settings', name: 'Settings', brand: 'settings', component: Settings, preinstalled: true }],
-  start: startLogs,
+  start: () => [...startLogs(), followUpdates()],
   ticks: [
     { everyMs: MINUTE / 4, run: followSchedule },
     { everyMs: MINUTE / 4, run: sayWhySilent }

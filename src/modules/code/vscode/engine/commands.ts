@@ -67,7 +67,7 @@ import {
   step
 } from './tabs';
 import { enabled } from './extensions';
-import { canRun, closeTerminal, deploy, newTerminal, openInTerminal, runFile } from './terminal';
+import { canRun, closeTerminal, deploy, home, newTerminal, openInTerminal, runFile } from './terminal';
 import { views } from './views';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
@@ -123,7 +123,7 @@ export function showPanel(view: PanelView, toggle = false): void {
   const { panel, panelOpen } = code.get();
   const closing = toggle && panel === view && panelOpen;
   code.set((s) => void Object.assign(s, { panel: view, panelOpen: !closing }));
-  const id = folder()?.id ?? '';
+  const { id } = home();
   if (view === 'terminal' && !closing && !live.get().terms[id]?.length) newTerminal();
 }
 const setting = (change: (settings: typeof DEFAULTS) => void): void =>

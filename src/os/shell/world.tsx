@@ -12,6 +12,7 @@ import { Device } from './device';
 import { prepareHome } from './first-boot';
 import { startSounds } from './sound';
 import { calm } from './stage';
+import { installed, isInstalling, update } from './updates';
 import type { ModuleDef } from '@/contracts/module';
 
 const loadOnboarding = () => import('@/onboarding');
@@ -23,6 +24,7 @@ followHome(() => player.get().me?.home.timezone, player.subscribe);
 const STEAL = 'mirrorworld:steal';
 /** The boot animation is worth seeing on a new phone, and not worth waiting for after that. */
 const MIN_BOOT_MS = 900;
+const INSTALLING = 'Installing the new version';
 
 type Source = ModuleDef[] | (() => Promise<ModuleDef[]>);
 
@@ -71,6 +73,9 @@ export function World({ modules, prepare }: WorldProps): React.JSX.Element {
   const [awake, setAwake] = useState(false);
   const [setup, setSetup] = useState(false);
   const quiet = os.use((s) => s.quick.battery);
+  const installing = update.use((s) => s.installing);
+  /** This page came up because the phone installed a newer version of itself. */
+  const [arriving] = useState(isInstalling);
 
   useEffect(() => {
     if (phase !== 'cold') return;
@@ -87,6 +92,7 @@ export function World({ modules, prepare }: WorldProps): React.JSX.Element {
       prepareHome();
       await prepare?.();
       setAwake(true);
+      installed();
       if (BENCH) Object.assign(window, { __world: (await import('../bench')).devHandle });
     })();
   }, [phase, awake, prepare]);
@@ -142,7 +148,7 @@ export function World({ modules, prepare }: WorldProps): React.JSX.Element {
         <BootButton label='Try again' onClick={() => location.reload()} />
       </BootScreen>
     );
-  if (!ready) return <BootScreen />;
+  if (!ready) return <BootScreen note={arriving ? INSTALLING : undefined} />;
 
   const finish = (): void => {
     if (!player.get().me?.setupComplete) return;
@@ -164,6 +170,11 @@ export function World({ modules, prepare }: WorldProps): React.JSX.Element {
           ) : undefined
         }
       />
+      {installing && (
+        <div role='status' className='absolute inset-0 z-[90]'>
+          <BootScreen note={INSTALLING} />
+        </div>
+      )}
     </MotionConfig>
   );
 }

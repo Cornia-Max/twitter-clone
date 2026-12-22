@@ -6,6 +6,7 @@ import { NavContext } from './kit';
 import { ActivityPage } from './pages/activity';
 import { AppInfoPage, AppsPage } from './pages/apps';
 import { BatteryPage } from './pages/battery';
+import { CashPage } from './pages/cash';
 import { ClaudePage } from './pages/claude';
 import { DataPage } from './pages/data';
 import { DisplayPage, WallpaperPage } from './pages/display';
@@ -20,12 +21,14 @@ import { SoundPage } from './pages/sound';
 import { StoragePage, VolumePage } from './pages/storage';
 import { AboutPage, CreditsPage, SafetyPage, SystemPage } from './pages/system';
 import { TimePage } from './pages/time';
+import { SystemUpdatePage, WhatsNewPage } from './pages/update';
 import type { SurfaceProps } from '@/contracts/module';
 
 const PAGES: Record<string, () => React.JSX.Element> = {
   '/claude': ClaudePage,
   '/time': TimePage,
   '/activity': ActivityPage,
+  '/cash': CashPage,
   '/data': DataPage,
   '/network': NetworkPage,
   '/devices': ConnectedPage,
@@ -43,6 +46,8 @@ const PAGES: Record<string, () => React.JSX.Element> = {
   '/google': GooglePage,
   '/accounts': AccountsPage,
   '/system': SystemPage,
+  '/system/update': SystemUpdatePage,
+  '/system/whats-new': WhatsNewPage,
   '/about': AboutPage,
   '/about/credits': CreditsPage,
   '/about/safety': SafetyPage,
@@ -51,7 +56,7 @@ const PAGES: Record<string, () => React.JSX.Element> = {
 };
 
 /** Pages that are opened from another page, not from the list. */
-const DEEPER = /^\/(activity|memory|data|\w+\/.+)$/;
+const DEEPER = /^\/(activity|cash|memory|data|\w+\/.+)$/;
 
 function Route({ path }: { path: string }): React.JSX.Element {
   const [, app] = /^\/apps\/([^/]+)$/.exec(path) ?? [];

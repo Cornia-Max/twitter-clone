@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { clock, useNow } from '@/kernel/clock';
+import { followSpeed, holdTime } from '@/kernel/time';
 import cn from 'clsx';
 import { compact } from '@/ui/format';
 import { inRoom, isAway } from '@/world/voice';
@@ -14,6 +15,7 @@ import {
   listenersAt,
   sayAloud,
   sitDown,
+  spaceOf,
   stepOut,
   useMySpace,
   waitForVoice
@@ -33,18 +35,24 @@ export function SpaceDock({ path }: { path: string }): React.JSX.Element | null 
     if (!id || !live) return;
     // After a reload, or when X was closed in between, they are still in it.
     if (!inRoom('space') && !isAway('space')) sitDown(id);
+    // People talk at the speed of people, however fast the days go by.
+    const stopHolding = holdTime('space', () => ({ why: 'You are in a Space on X', maySkip: true }));
+    followSpeed();
     heard.current = clock.now();
     const timer = setInterval(() => void keepTalking(id), 3000);
     void keepTalking(id);
     return () => {
       clearInterval(timer);
+      stopHolding();
+      followSpeed();
       stepOut();
     };
   }, [id, live]);
   useEffect(() => {
     if (!space || !live) return;
     waitForVoice(space.id);
-    for (const line of space.lines)
+    // As it is now: the next one may just have been put off.
+    for (const line of spaceOf(space.id)?.lines ?? [])
       if (line.at > heard.current && line.at <= now) {
         heard.current = line.at;
         sayAloud(space.id, line);

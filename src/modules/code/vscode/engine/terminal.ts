@@ -9,7 +9,8 @@ import { code, live } from './state';
 import type { TerminalSession } from '@/contracts/runtime';
 import type { Folder } from './types';
 
-const home = (): Folder => code.get().folder ?? localFolder('/');
+/** Where a shell starts: the open folder, or the home folder while none is open. */
+export const home = (): Folder => code.get().folder ?? localFolder('/');
 
 /** A new shell in the panel, in the folder that is open. */
 export function newTerminal(

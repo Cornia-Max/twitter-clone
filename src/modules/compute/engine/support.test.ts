@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { agreements, signAgreement } from '@/world/agreements';
-import { cloud } from '.';
+import { cloud, compute } from '.';
 import { raiseHazard, strike } from './hazards/engine';
 import { topUp } from './market/billing';
 import { watchReservations } from './market/reservations';
@@ -23,6 +23,19 @@ beforeEach(() => {
 const ability = (id: string) => supportOf('runpod').abilities.find((a) => a.id === id);
 
 describe('support desk', () => {
+  it('knows what became of a machine, also after it was deleted', async () => {
+    const pod = await rentPod(checking, 100_00);
+    calm();
+    clock.advance(HOUR);
+    advance();
+    expect(supportOf('runpod').facts).toContain(`Now there: Pod ${pod.id} "trainer"`);
+    compute.terminate(pod.id);
+    expect(supportOf('runpod').facts).toMatch(/No Pods at the moment[^]*Deleted in the last two weeks: Pod/);
+    expect(supportOf('runpod').facts).toContain('terminated (Terminated by you)');
+    clock.advance(20 * DAY);
+    expect(supportOf('runpod').facts).not.toContain('trainer');
+  });
+
   it('raises the limit only as far as the payment history carries', () => {
     topUp(500_00, { accountId: checking });
     expect(ability('raise_spend_limit')?.allow?.({ amount: 5000 })).toMatch(/at most/);

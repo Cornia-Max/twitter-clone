@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import cn from 'clsx';
 import { openApp } from '@/os/api';
 import { signOut, useAccount } from '@/world/accounts';
 import { dateTime } from '../shared/labels';
@@ -7,7 +8,7 @@ import { Billing } from './billing';
 import { RunpodLogo } from './brand';
 import { Deploy } from './deploy';
 import { Home } from './home';
-import { Button } from './kit';
+import { Button, THEME } from './kit';
 import { Login } from './login';
 import { Marketing } from './marketing';
 import { Pods } from './pods';
@@ -22,9 +23,14 @@ import type { Restriction } from '@/contracts/identity';
 function Suspended({ restriction }: { restriction: Restriction }): React.JSX.Element {
   const banned = restriction.kind === 'banned';
   return (
-    <div className='grid h-full place-items-center overflow-y-auto bg-[#0c0c0c] px-5 py-10 font-sans text-neutral-200'>
-      <div className='grid grid-cols-1 w-full max-w-md gap-4 rounded-lg border border-[#303030] bg-[#171717] p-6'>
-        <span className='text-white'>
+    <div
+      className={cn(
+        THEME,
+        'grid h-full place-items-center overflow-y-auto bg-(--rp-page) px-5 py-10 font-sans text-neutral-200'
+      )}
+    >
+      <div className='grid grid-cols-1 w-full max-w-md gap-4 rounded-lg border border-(--rp-line) bg-(--rp-card) p-6'>
+        <span className='text-neutral-50'>
           <RunpodLogo height={22} />
         </span>
         <h1 className='text-xl font-medium text-neutral-50'>
@@ -57,10 +63,11 @@ function Suspended({ restriction }: { restriction: Restriction }): React.JSX.Ele
 function Console({ path, navigate, back }: SurfaceProps): React.JSX.Element {
   const account = useAccount('runpod');
   const { pathname, searchParams, hash } = new URL(path, 'https://console.runpod.io');
-  const route = pathname.replace(/\/+$/, '') || '/';
+  // The real console keeps the pages about the account below /user.
+  const route = pathname.replace(/^\/user(?=\/)/, '').replace(/\/+$/, '') || '/';
   const go = useCallback((to: string) => navigate(to), [navigate]);
 
-  if (!account) return <Login signup={route === '/signup'} navigate={navigate} />;
+  if (!account) return <Login signup={route === '/signup'} wanted={path} navigate={navigate} />;
   if (account.restriction && account.restriction.kind !== 'limited')
     return <Suspended restriction={account.restriction} />;
 

@@ -24,7 +24,8 @@ import {
   transferQuote,
   useTransfers
 } from '../../shared/transfer';
-import { TLDS, useDomains, cleanDomain, domainProblem } from '../../../engine';
+import { TLDS, useDomains, cleanDomain, domainProblem, relatedNames } from '../../../engine';
+import { blend, useFreeNames } from '../../shared/free-names';
 import { Button, Card, Field, focus, Input, longDay, Modal, Note, payLook, Pill, Switch } from '../kit';
 import { Page } from '../shell';
 import { UpgradeDialog } from '../zone/overview';
@@ -380,27 +381,24 @@ function BuyDialog({
   );
 }
 
+function namesFor(query: string): string[] {
+  const clean = cleanDomain(query.replace(/[^\w.-]+/g, ''));
+  const [label, ...rest] = clean.split('.');
+  const tld = rest.join('.');
+  const [first, ...others] = [...(TLDS[tld] ? [tld] : []), ...ENDINGS.filter((e) => e !== tld)]
+    .map((e) => `${label}.${e}`)
+    .filter((name) => !domainProblem(name));
+  return first ? [first, ...blend(others, relatedNames(label))] : [];
+}
+
 export function RegisterPage({ go }: { go: Go }): React.JSX.Element {
   const [text, setText] = useState('');
-  const [names, setNames] = useState<string[]>([]);
-  const [quotes, setQuotes] = useState<Record<string, DomainQuote>>({});
-  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [want, setWant] = useState(10);
   const [buying, setBuying] = useState<DomainQuote | null>(null);
-  const search = (): void => {
-    const clean = cleanDomain(text.replace(/[^\w.-]+/g, ''));
-    const [label, ...rest] = clean.split('.');
-    const tld = rest.join('.');
-    const list = [...(TLDS[tld] ? [tld] : []), ...ENDINGS.filter((e) => e !== tld)]
-      .map((e) => `${label}.${e}`)
-      .filter((n) => !domainProblem(n));
-    setError(list.length ? null : 'Use letters, numbers and hyphens, for example my-idea.com.');
-    setNames(list);
-    setQuotes({});
-    for (const name of list)
-      void service('web')
-        .checkDomain(name, REGISTRAR)
-        .then((quote) => setQuotes((now) => ({ ...now, [name]: quote })));
-  };
+  const [typed, ...others] = query ? namesFor(query) : [];
+  const { quotes, free, more } = useFreeNames(typed, others, want, REGISTRAR);
+  const names = typed ? [typed, ...free] : [];
   return (
     <Page
       title='Register domains'
@@ -410,7 +408,8 @@ export function RegisterPage({ go }: { go: Go }): React.JSX.Element {
         className='flex gap-2'
         onSubmit={(event) => {
           event.preventDefault();
-          search();
+          setWant(10);
+          setQuery(text.trim());
         }}
       >
         <Input
@@ -426,7 +425,9 @@ export function RegisterPage({ go }: { go: Go }): React.JSX.Element {
           Search
         </Button>
       </form>
-      {error && <Note kind='error'>{error}</Note>}
+      {query && !typed && (
+        <Note kind='error'>Use letters, numbers and hyphens, for example my-idea.com.</Note>
+      )}
       {names.length > 0 && (
         <Card>
           <ul>
@@ -462,13 +463,18 @@ export function RegisterPage({ go }: { go: Go }): React.JSX.Element {
                       <Button onClick={() => setBuying(quote)}>Purchase</Button>
                     </>
                   ) : (
-                    <Pill>Unavailable</Pill>
+                    <Pill>{quote.unknown ? 'No answer' : 'Unavailable'}</Pill>
                   )}
                 </li>
               );
             })}
           </ul>
         </Card>
+      )}
+      {typed && more && (
+        <div className='mt-4 text-center'>
+          <Button onClick={() => setWant(want + 10)}>Show more</Button>
+        </div>
       )}
       {buying && (
         <BuyDialog

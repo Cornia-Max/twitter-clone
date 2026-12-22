@@ -81,10 +81,11 @@ export default function Console({ path, navigate, host }: SurfaceProps): React.J
   const openChat = (): void => navigate('/support');
   const closeChat = (): void => navigate(behind, { replace: true });
 
-  const moved = url.pathname === '/login' || url.pathname === '/signin' || url.pathname === '/dashboard';
+  const moved = ['/', '/login', '/signin', '/dashboard'].includes(url.pathname);
+  const inside = !!account && accountId === account.id;
   useEffect(() => {
-    if (account && moved) navigate('/deploy', { replace: true });
-  }, [account, moved, navigate]);
+    if (inside && moved) navigate('/deploy', { replace: true });
+  }, [inside, moved, navigate]);
 
   if (!account) return <SignIn />;
   if (accountId !== account.id) return <NameTeam />;

@@ -368,6 +368,12 @@ export const APT: Record<string, { version: string; kb: number; about: string; n
     about: 'venv module for python3',
     needs: ['python3.14-venv']
   },
+  'python3.14-venv': {
+    version: '3.14.2-1+noble1',
+    kb: 1700,
+    about: 'Interactive high-level object-oriented language (pyvenv binary, version 3.14)',
+    needs: ['python3-pip-whl', 'python3-setuptools-whl']
+  },
   'python3-dev': {
     version: '3.14.2-1+noble1',
     kb: 6,

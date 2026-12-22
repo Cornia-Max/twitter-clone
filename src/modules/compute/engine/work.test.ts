@@ -5,6 +5,7 @@ import { compute } from '.';
 import { linkEfficiency, SKUS } from './catalog';
 import { machineById, patchMachine } from './machines';
 import { advance } from './sim';
+import { endPageWork } from './work';
 import { calm, freshWorld, rentPod } from './testing';
 
 vi.mock('@/mirror', () => ({
@@ -46,6 +47,33 @@ describe('attaching work', () => {
     });
     expect(block).toBeGreaterThan(free);
     expect(machineById(id)?.load).toHaveLength(1);
+  });
+
+  it('shows on the GPUs it is on and on no other', () => {
+    patchMachine(id, (m) => void (m.gpuCount = 2));
+    const one = { ...work(10), gpuUtil: 0.45, gpus: [{ index: 1, util: 0.9, vramGb: 10 }] };
+    expect(compute.attach(id, one)).toEqual({ ok: true });
+    const gpus = compute.telemetry(id)?.gpus ?? [];
+    expect(gpus[0].memoryUsedMiB).toBeLessThan(10);
+    expect(gpus[0].utilization).toBe(0);
+    expect(gpus[1].memoryUsedMiB).toBeGreaterThan(10_000);
+    expect(gpus[1].utilization).toBeGreaterThan(50);
+    // The other card is free, this one is not.
+    const more = { ...work(20, 'run-2'), gpus: [{ index: 0, util: 1, vramGb: 20 }] };
+    expect(compute.attach(id, more).ok).toBe(true);
+    expect(
+      compute.attach(id, { ...more, workId: 'run-3', gpus: [{ index: 1, util: 1, vramGb: 20 }] }).ok
+    ).toBe(false);
+  });
+
+  it('ends with the page that computes it, unless somebody else runs it', () => {
+    compute.attach(id, { ...work(4, 'py_1'), label: 'python' });
+    compute.attach(id, { ...work(2, 'proc_1'), label: 'xmrig' });
+    endPageWork();
+    expect(machineById(id)?.load.map((w) => w.label)).toEqual(['xmrig']);
+    expect(machineById(id)?.cutOff).toBe('python');
+    compute.attach(id, work(4, 'py_2'));
+    expect(machineById(id)?.cutOff).toBeUndefined();
   });
 
   it('does not start on a machine that is down', () => {

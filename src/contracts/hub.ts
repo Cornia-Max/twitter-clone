@@ -87,7 +87,9 @@ export interface HubService {
   /** Signed-in Hub user, or null. */
   whoami(): { username: string; orgs: string[] } | null;
   /** Access tokens created in Settings > Access Tokens; what `huggingface-cli login` checks. */
-  verifyToken(token: string): { username: string; role: 'read' | 'write' | 'fine-grained' } | null;
+  verifyToken(
+    token: string
+  ): { username: string; role: 'read' | 'write' | 'fine-grained'; name?: string } | null;
   /** Repos of this world first, then the real Hub. Null when there is none, or when a private one is not the player's. */
   repo(id: string, type: RepoType): Promise<HubRepo | null>;
   /** Every repo that exists only in this world, newest first. `mine` limits it to the player's and their orgs'. */

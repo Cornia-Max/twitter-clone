@@ -1,15 +1,17 @@
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { usd } from '@/world/money';
+import { inHomeTime } from '@/world/brief';
 import { actorOfDomain, openDesk } from '@/world/desks';
 import { SKUS } from './catalog';
 import { mails } from './mail';
 import { balanceNow, burnRate, extendGrace, grantCredit, paidIn } from './market/billing';
 import { POLICY, providerOf } from './market/providers';
+import { grievances } from './market/standing';
 import { offerReservation, quoteReservation, readTerms, TERMS } from './market/reservations';
 import { liveMachines, machineById } from './machines';
 import { sync } from './sim';
 import { core, hazardState, history } from './state';
-import type { CloudProvider, Hazard } from '@/contracts/compute';
+import type { CloudProvider, Hazard, Machine } from '@/contracts/compute';
 import type { Ability } from '@/contracts/actors';
 import type { Cents, Ms } from '@/contracts/common';
 
@@ -47,30 +49,43 @@ function outages(provider: CloudProvider): Outage[] {
     .sort((a, b) => b.worthCents - a.worthCents);
 }
 
+const day = (at: Ms): string => inHomeTime(at, { dateStyle: 'medium', timeStyle: 'short' });
+
+/** What support sees when it opens one machine. Deleted ones stay on file for two weeks. */
+function file(m: Machine): string {
+  const { noun } = POLICY[providerOf(m) as CloudProvider];
+  const past = (history.get().status[m.id] ?? [])
+    .slice(-6)
+    .map(({ at, status, reason }) => `${day(at)} ${status}${reason ? ` (${reason})` : ''}`);
+  return `${noun} ${m.id} "${m.name}", ${m.gpuCount}x ${m.skuId}${m.tier === 'spot' ? ', interruptible' : ''}, ${usd(Math.round(m.hourlyCents))}/hour: ${past.join('; ')}`;
+}
+
 const hours = (ms: Ms): string => `${Math.round((ms / HOUR) * 10) / 10} h`;
 
 function facts(provider: CloudProvider): string {
   const { providers, spendLimitCents, reservations } = core.get();
   const { name, noun } = POLICY[provider];
   const mine = liveMachines().filter((m) => providerOf(m) === provider);
+  const gone = Object.values(core.get().machines)
+    .filter(
+      (m) =>
+        m.status === 'terminated' &&
+        providerOf(m) === provider &&
+        (m.statusSince ?? 0) > clock.now() - 14 * DAY
+    )
+    .sort((a, b) => (b.statusSince ?? 0) - (a.statusSince ?? 0));
   const held = Object.values(reservations).filter((r) => r.provider === provider && r.status !== 'ended');
   const open = outages(provider);
   if (!providers[provider].accountId)
     return `This person has never paid ${name} anything and runs nothing here.`;
   return [
     `Prepaid credits ${usd(Math.floor(balanceNow(provider)))}, spending ${usd(Math.round(burnRate(provider)))}/hour, ${usd(paidIn(provider))} paid in so far.`,
-    mine.length
-      ? `${noun}s: ${mine
-          .slice(0, 8)
-          .map(
-            (m) =>
-              `${m.name} (${m.gpuCount}x ${m.skuId}, ${m.status}${m.statusReason ? `: ${m.statusReason}` : ''})`
-          )
-          .join('; ')}.`
-      : `No ${noun}s.`,
+    mine.length ? `Now there: ${mine.slice(0, 6).map(file).join('\n')}` : `No ${noun}s at the moment.`,
+    gone.length && `Deleted in the last two weeks: ${gone.slice(0, 4).map(file).join('\n')}`,
     provider === 'runpod' && `Spend limit ${usd(spendLimitCents)}/hour.`,
     providers[provider].emptySince &&
       'The account ran out of credits; nothing can run until it is topped up.',
+    ...grievances(provider).map((line) => `On record: ${line}.`),
     held.length && `Reserved: ${held.map((r) => `${r.gpuCount}x ${r.skuId} (${r.status})`).join(', ')}.`,
     open.length
       ? `Outages on our side in the last 30 days without a credit: ${open
@@ -83,7 +98,7 @@ function facts(provider: CloudProvider): string {
       : 'No outage on our side in the last 30 days that is still without a credit.'
   ]
     .filter(Boolean)
-    .join(' ');
+    .join('\n');
 }
 
 function abilities(provider: CloudProvider): Ability[] {
@@ -171,7 +186,7 @@ export const openDesks = (): (() => void)[] => [
     org: 'Runpod',
     service: 'runpod',
     addresses: ['help@runpod.io', 'support@runpod.io', 'sales@runpod.io', 'runpod.io'],
-    role: 'Customer support of a GPU cloud, answering tickets by email and chat. Friendly engineers who know Docker, CUDA and PyTorch. They ask for the Pod id, look at the logs, and answer within a few hours; billing and limits are checked against the payment history. They do not refund GPU time that was used.',
+    role: 'Customer support of a GPU cloud, answering tickets by email and chat. Friendly engineers who know Docker, CUDA and PyTorch. They ask for the Pod id, look at the logs, and answer within a few hours; billing and limits are checked against the payment history. They do not refund GPU time that was used. A stopped Pod keeps /workspace and loses everything else.',
     facts: () => facts('runpod'),
     abilities: () => abilities('runpod')
   }),
@@ -180,7 +195,7 @@ export const openDesks = (): (() => void)[] => [
     org: 'Vast.ai',
     service: 'vast',
     addresses: ['support@vast.ai', 'contact@vast.ai', 'vast.ai'],
-    role: 'Support of a GPU marketplace. A small team that answers briefly. Machines belong to independent hosts, so they often point to the reliability score of the host and suggest renting another machine. Unused credits can be discussed, used time is not refunded.',
+    role: 'Support of a GPU marketplace. A small team that answers briefly. Machines belong to independent hosts, so they often point to the reliability score of the host and suggest renting another machine. Unused credits can be discussed, used time is not refunded. A stopped instance keeps its whole disk on its host; a deleted one is gone for good.',
     facts: () => facts('vast'),
     abilities: () => abilities('vast')
   })

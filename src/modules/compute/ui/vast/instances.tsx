@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import {
   ChevronDown,
+  Gavel,
   KeyRound,
   Play,
   RotateCcw,
@@ -23,7 +24,11 @@ import { Button, Field, IconButton, Input, Modal, Note, Panel, PillSelect } from
 import { placeOf, tflopsOf } from './market';
 import type { Machine } from '@/contracts/compute';
 
-type Ask = { kind: 'stop' | 'destroy' | 'label' | 'log' | 'ssh' | 'failed'; id: string; message?: string };
+type Ask = {
+  kind: 'stop' | 'destroy' | 'label' | 'log' | 'ssh' | 'bid' | 'failed';
+  id: string;
+  message?: string;
+};
 
 /** The word on the blue button and in the status line. */
 const stateWord = (m: Machine): string => {
@@ -38,7 +43,7 @@ const hourly = (m: Machine): number => {
   return isUp(m.status) || isBusy(m.status) ? m.hourlyCents + disk.running : disk.running;
 };
 /** Vast's offer ids end in the number of the host. */
-const hostOf = (m: Machine): string => m.offerId?.split(':').at(-1) ?? '';
+const hostOf = (m: Machine): string => m.host?.id ?? m.offerId?.split(':').at(-1) ?? '';
 
 const Bar = ({ share }: { share: number }): React.JSX.Element => (
   <span className='inline-block h-1 w-8 overflow-hidden rounded-full bg-neutral-200 align-middle' aria-hidden>
@@ -120,26 +125,34 @@ function Instance({
           {rate(hourly(m))}/hr
         </span>
       </header>
-      <div className='grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-3 leading-[18px] font-medium @2xl:grid-cols-3 @5xl:grid-cols-5'>
+      <div className='grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-3 leading-[18px] font-medium @2xl:grid-cols-3 @5xl:grid-cols-6'>
         <div className='min-w-0'>
           <p className='truncate'>
             Instance ID: <span className='tabular-nums'>{m.id}</span>
           </p>
+          {m.host && <p>Host: {m.host.hostId}</p>}
           <p>Machine ID: {hostOf(m)}</p>
-          <p>{placeOf(m.regionId)}</p>
+          <p>{m.host?.place || placeOf(m.regionId)}</p>
         </div>
         <div>
-          <p>{tflopsOf(m).toFixed(1)} TFLOPS</p>
+          {m.host && <p>Max CUDA: {m.host.cuda}</p>}
+          <p>{tflopsOf(m, m.host).toFixed(1)} TFLOPS</p>
           <p className='tabular-nums'>
             VRAM {vram.toFixed(1)}/{vramTotal} GB <Bar share={vram / vramTotal} />
           </p>
-          <p>{sku.memBwGBs} GB/s</p>
+          <p>{(m.host?.gpuBandwidth ?? sku.memBwGBs).toFixed(1)} GB/s</p>
         </div>
         <Cell title='Network'>
+          {m.host && <p className='tabular-nums'>{m.host.ports} ports</p>}
           <p className='tabular-nums'>{(t?.netOutMbps ?? 0).toFixed(1)} Mbps ↑</p>
           <p className='tabular-nums'>{(t?.netInMbps ?? 0).toFixed(1)} Mbps ↓</p>
         </Cell>
         <Cell title='CPU'>
+          {m.host?.cpu && (
+            <p className='truncate' title={m.host.cpu}>
+              {m.host.cpu}
+            </p>
+          )}
           <p className='tabular-nums'>
             {m.vcpus} vCPU <Bar share={(t?.cpuPercent ?? 0) / 100} />
           </p>
@@ -148,11 +161,28 @@ function Instance({
           </p>
         </Cell>
         <Cell title='Disk'>
+          {m.host?.disk.name && (
+            <>
+              <p className='truncate' title={m.host.disk.name}>
+                {m.host.disk.name}
+              </p>
+              <p className='tabular-nums'>{m.host.disk.mbs} MB/s</p>
+            </>
+          )}
           <p className='tabular-nums'>
             {(((t?.containerDiskPercent ?? 0) / 100) * (m.containerDiskGb ?? 0)).toFixed(1)} /{' '}
             {m.containerDiskGb} GB <Bar share={(t?.containerDiskPercent ?? 0) / 100} />
           </p>
         </Cell>
+        {m.host?.board && (
+          <Cell title='Motherboard'>
+            <p className='truncate'>{m.host.board}</p>
+            <p>
+              PCIE {m.host.pcie.generation.toFixed(1)}/{m.host.pcie.lanes}x
+            </p>
+            <p className='tabular-nums'>{m.host.pcie.gbs.toFixed(1)} GB/s</p>
+          </Cell>
+        )}
       </div>
       <div className='flex flex-wrap items-center gap-1.5 px-4 pb-3'>
         <Button tone='primary' className='mr-2 min-w-20 font-semibold!' disabled={!up} onClick={connect}>
@@ -195,6 +225,11 @@ function Instance({
         <IconButton label='Label' onClick={() => ask({ kind: 'label', id: m.id })}>
           <Tag size={15} />
         </IconButton>
+        {m.bid && (
+          <IconButton label='Change bid' onClick={() => ask({ kind: 'bid', id: m.id })}>
+            <Gavel size={15} />
+          </IconButton>
+        )}
         <IconButton label='Terminal' disabled={!up} onClick={() => openApp('terminal', `/?machine=${m.id}`)}>
           <SquareTerminal size={15} />
         </IconButton>
@@ -222,8 +257,11 @@ function Instance({
             <dd className='break-all'>{m.image}</dd>
             <dt className='text-neutral-500'>Type</dt>
             <dd>{m.tier === 'spot' ? 'Interruptible' : 'On-Demand'}</dd>
-            <dt className='text-neutral-500'>GPU</dt>
-            <dd>{rate(m.hourlyCents)}/hr</dd>
+            <dt className='text-neutral-500'>{m.bid ? 'Your bid' : 'GPU'}</dt>
+            <dd>
+              {rate(m.hourlyCents)}/hr
+              {m.bid?.rivalCents && `, outbid at ${rate(m.bid.rivalCents)}/hr`}
+            </dd>
             <dt className='text-neutral-500'>Disk</dt>
             <dd>{rate(diskRates(m).running)}/hr, also while stopped</dd>
             <dt className='text-neutral-500'>Open ports</dt>
@@ -267,6 +305,8 @@ function LogView({ id }: { id: string }): React.JSX.Element {
 function Questions({ ask, onClose }: { ask: Ask; onClose: () => void }): React.JSX.Element | null {
   const m = compute.machine(ask.id);
   const [label, setLabel] = useState(m?.name ?? '');
+  const [bid, setBid] = useState(((m?.hourlyCents ?? 0) / 100).toFixed(2));
+  const [refused, setRefused] = useState<string>();
   if (!m) return null;
   const act = (text: string, tone: 'primary' | 'danger', run: () => void): React.JSX.Element => (
     <>
@@ -324,6 +364,43 @@ function Questions({ ask, onClose }: { ask: Ask; onClose: () => void }): React.J
           </Field>
         </Modal>
       );
+    case 'bid':
+      return (
+        <Modal
+          open
+          onClose={onClose}
+          title='Change bid'
+          footer={
+            <>
+              <Button onClick={onClose}>Cancel</Button>
+              <Button
+                tone='primary'
+                onClick={() => {
+                  const result = cloud.setBid(m.id, Math.round(Number(bid) * 100));
+                  if (result.ok) onClose();
+                  else setRefused(result.message);
+                }}
+              >
+                Save Bid
+              </Button>
+            </>
+          }
+        >
+          <Field
+            label='Bid price ($/hr)'
+            hint={`The highest bid runs and pays what it bids. The minimum here is ${rate(m.bid?.minimumCents ?? 0)}/hr${m.bid?.rivalCents ? `, and somebody bids ${rate(m.bid.rivalCents)}/hr now` : ''}.`}
+            error={refused}
+          >
+            <Input
+              name='bid'
+              inputMode='decimal'
+              autoFocus
+              value={bid}
+              onChange={(e) => setBid(e.target.value)}
+            />
+          </Field>
+        </Modal>
+      );
     case 'log':
       return (
         <Modal open onClose={onClose} title='Instance Logs' wide>
@@ -339,7 +416,7 @@ function Questions({ ask, onClose }: { ask: Ask; onClose: () => void }): React.J
               <code className='thin-scrollbar min-w-0 flex-1 overflow-x-auto py-2.5 text-xs whitespace-nowrap'>
                 {command}
               </code>
-              <CopyButton text={command} />
+              <CopyButton text={command} className='grid size-10 shrink-0 place-items-center' />
             </div>
             {!m.authorizedKeys?.length && (
               <Note tone='warning'>

@@ -45,14 +45,19 @@ describe('base rates', () => {
   });
 
   it('keep hurricanes at the coast and in season', () => {
-    const all = allRegions().flatMap((region) =>
-      Array.from({ length: 5 * 365 }, (_, i) =>
-        hazardsOn('season', region, START + i).map((h) => ({ ...h, region }))
-      ).flat()
+    const over = (region: RegionSpec, days: number, every = 1): Pick<Hazard, 'kind' | 'startsAt'>[] =>
+      Array.from({ length: days / every }, (_, i) => hazardsOn('season', region, START + i * every))
+        .flat()
+        .filter((h) => h.kind === 'hurricane');
+    const [coast, inland] = [true, false].map((exposed) =>
+      allRegions().filter((region) => !!region.risk.hurricane === exposed)
     );
-    const hurricanes = all.filter((h) => h.kind === 'hurricane');
+    const hurricanes = coast.slice(0, 4).flatMap((region) => over(region, 6 * 365));
     expect(hurricanes.length).toBeGreaterThan(0);
-    for (const { region } of hurricanes) expect(region.risk.hurricane ?? 0).toBeGreaterThan(0);
+    for (const region of inland) {
+      expect(dailyRate(region, 'hurricane', (START + 250) * DAY)).toBe(0);
+      expect(over(region, 365, 7)).toEqual([]);
+    }
     const inSeason = hurricanes.filter((h) =>
       [5, 6, 7, 8, 9, 10].includes(new Date(h.startsAt).getUTCMonth())
     );

@@ -24,6 +24,7 @@ import { useMetrics } from '../metrics';
 import { usePan } from '../pan';
 import { drawerPanel, shadePanel } from '../panels';
 import { calm, stage } from '../stage';
+import { UpdateStrip } from '../update-strip';
 import { AppIcon } from './app-icon';
 import { AtAGlance } from './at-a-glance';
 import { armDrag, dragging, dragX, dragY, homeNow, setHome } from './drag';
@@ -443,6 +444,7 @@ export function Launcher(): React.JSX.Element {
             ))}
           </motion.div>
         </div>
+        <UpdateStrip />
         <div className='flex h-5 items-center justify-center'>
           {last > 0 &&
             Array.from({ length: last + 1 }, (_, i) => (

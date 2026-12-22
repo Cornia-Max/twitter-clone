@@ -136,7 +136,8 @@ export async function checkDomain(input: string, registrar?: string): Promise<Do
   };
   if (ownedDomain(name)) return { ...quote, reason: 'You already own this domain.' };
   const registered = await isRegistered(name);
-  if (registered === null) return { ...quote, reason: 'The registry did not answer. Try again in a moment.' };
+  if (registered === null)
+    return { ...quote, unknown: true, reason: 'The registry did not answer. Try again in a moment.' };
   if (!registered) return { ...quote, available: true };
   const { registrar: holder, createdAt } = registrations.get().names[name] ?? {};
   return {

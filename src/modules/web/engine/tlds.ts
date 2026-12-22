@@ -159,3 +159,31 @@ export function priceOf(name: string, registrar = ''): { first: Cents; renewal: 
     minYears: tld.minYears ?? 1
   };
 }
+
+/** What people put behind or in front of a name when the plain one is gone. */
+const BEHIND = [
+  'app',
+  'hq',
+  'labs',
+  'ai',
+  'cloud',
+  'studio',
+  'online',
+  'tech',
+  'hub',
+  'now',
+  'group',
+  'world'
+];
+const IN_FRONT = ['get', 'try', 'my', 'the', 'go', 'use', 'join'];
+
+/** Names close to a word, the most wanted ending first. */
+export function relatedNames(label: string, endings = ['com', 'ai', 'net', 'io', 'co']): string[] {
+  const behind = BEHIND.filter((word) => !label.endsWith(word)).map((word) => label + word);
+  const inFront = IN_FRONT.filter((word) => !label.startsWith(word)).map((word) => word + label);
+  // Two of the one kind, then one of the other, so that the first screen shows both.
+  const labels = behind.flatMap((name, i) => (i % 2 ? [name, inFront[(i - 1) / 2]] : [name]));
+  return endings
+    .flatMap((tld) => labels.filter(Boolean).map((name) => `${name}.${tld}`))
+    .filter((name) => !domainProblem(name));
+}

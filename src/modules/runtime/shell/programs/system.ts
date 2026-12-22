@@ -1024,7 +1024,7 @@ export const lscpu: Program = (p) => {
   row('    Socket(s)', 1);
   row('    CPU max MHz', `${cpu.mhz + 1050}.0000`);
   row('Virtualization features', '');
-  row('  Hypervisor vendor', p.host.kind === 'owned' ? 'none' : 'KVM');
+  row('  Hypervisor vendor', p.host.kind === 'owned' && !p.host.machine?.vm ? 'none' : 'KVM');
   row('NUMA', '');
   row('  NUMA node(s)', 1);
   row('  NUMA node0 CPU(s)', `0-${vcpus - 1}`);

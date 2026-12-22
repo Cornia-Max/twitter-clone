@@ -55,7 +55,6 @@ function InviteDialog({ onClose }: { onClose: () => void }): React.JSX.Element {
                 setEmail(event.target.value);
                 setError(null);
               }}
-              onKeyDown={(event) => event.key === 'Enter' && send()}
             />
           )}
         </Field>

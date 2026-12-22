@@ -85,4 +85,10 @@ export function signalNumber(name: string): number | null {
 const NAMES = new Map(Object.entries(SIGNALS).map(([name, number]) => [number, name]));
 export const signalName = (number: number): string => NAMES.get(number) ?? String(number);
 
-export const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+export function reason(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  // The program itself comes over the network the first time.
+  if (error.name === 'ChunkLoadError')
+    return 'this program could not be loaded. Check your internet connection and try again; if that does not help, restart the phone.';
+  return error.message;
+}

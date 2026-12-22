@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import cn from 'clsx';
 import { Check, Search, ShoppingCart, X } from 'lucide-react';
 import { service } from '@/kernel/services';
@@ -6,7 +6,8 @@ import { toast } from '@/os/api';
 import { setMethodOnFile, useMethodOnFile } from '@/world/methods';
 import { usd } from '@/world/money';
 import { PayWith } from '@/ui/pay-with';
-import { cleanDomain, domainProblem, TLDS } from '../../../engine';
+import { cleanDomain, domainProblem, relatedNames, TLDS } from '../../../engine';
+import { blend, useFreeNames } from '../../shared/free-names';
 import { SERVICE } from '../engine/state';
 import { Button, Checkbox, Input, ring } from '../kit/controls';
 import { Card, Empty, Modal, Note, Pill, Skeleton } from '../kit/surface';
@@ -37,10 +38,10 @@ export function namesFor(query: string): string[] {
   const dot = clean.indexOf('.');
   const label = dot < 0 ? clean : clean.slice(0, dot);
   const tld = dot < 0 ? '' : clean.slice(dot + 1);
-  const names = [...(TLDS[tld] ? [tld] : []), ...ENDINGS.filter((e) => e !== tld)].map(
-    (e) => `${label}.${e}`
-  );
-  return names.filter((name) => !domainProblem(name));
+  const [first, ...others] = [...(TLDS[tld] ? [tld] : []), ...ENDINGS.filter((e) => e !== tld)]
+    .map((e) => `${label}.${e}`)
+    .filter((name) => !domainProblem(name));
+  return first ? [first, ...blend(others, relatedNames(label))] : [];
 }
 
 export const payLook = {
@@ -124,8 +125,6 @@ export function BuyDialog({
   );
 }
 
-type Found = Record<string, DomainQuote | null>;
-
 /** Search field and results with real availability. */
 export function DomainSearch({
   start,
@@ -137,30 +136,17 @@ export function DomainSearch({
   onBuy: (quote: DomainQuote) => void;
 }): React.JSX.Element {
   const [text, setText] = useState(start);
-  const [found, setFound] = useState<Found>({});
-  const [most, setMost] = useState(8);
-  const names = namesFor(start).slice(0, most);
-  const key = names.join();
-  useEffect(() => {
-    let alive = true;
-    for (const name of key.split(',').filter(Boolean))
-      void service('web')
-        .checkDomain(name, 'Vercel')
-        .then(
-          (quote) => alive && setFound((now) => ({ ...now, [name]: quote })),
-          () => alive && setFound((now) => ({ ...now, [name]: null }))
-        );
-    return () => {
-      alive = false;
-    };
-  }, [key]);
+  const [want, setWant] = useState(8);
+  const [typed, ...others] = namesFor(start);
+  const { quotes, free, more } = useFreeNames(typed, others, want, 'Vercel');
+  const names = typed ? [typed, ...free] : [];
 
   return (
     <div>
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          setMost(8);
+          setWant(8);
           onSearch(text.trim());
         }}
       >
@@ -195,7 +181,7 @@ export function DomainSearch({
         <Card className='mt-6 overflow-hidden'>
           <ul>
             {names.map((name, i) => {
-              const quote = found[name];
+              const quote = quotes[name];
               return (
                 <li
                   key={name}
@@ -241,7 +227,11 @@ export function DomainSearch({
                   ) : (
                     <span className='flex items-center gap-1 text-[13px] text-(--muted)'>
                       {quote?.reason?.includes('own') ? <Check size={14} /> : <X size={14} />}
-                      {quote?.reason?.includes('own') ? 'Yours' : quote ? 'Taken' : 'Unknown'}
+                      {quote?.reason?.includes('own')
+                        ? 'Yours'
+                        : quote && !quote.unknown
+                          ? 'Taken'
+                          : 'Unknown'}
                     </span>
                   )}
                 </li>
@@ -250,10 +240,10 @@ export function DomainSearch({
           </ul>
         </Card>
       )}
-      {names.length === most && namesFor(start).length > most && (
+      {typed && more && (
         <button
           type='button'
-          onClick={() => setMost(20)}
+          onClick={() => setWant(want + 10)}
           className={cn(
             ring,
             'mx-auto mt-4 block rounded-full px-4 py-2 shadow-[0_0_0_1px_var(--edge)] hover:bg-(--hover)'

@@ -162,7 +162,12 @@ export function distance(a: string, b: string): number {
 /** What bash prints for a command nobody installed. */
 export async function commandNotFound(host: Host, command: string): Promise<string> {
   const known = packageOf(command);
-  const repo = await termuxRepo();
+  // The list of packages may not have come over the network yet.
+  const repo = await termuxRepo().catch(() => null);
+  if (!repo)
+    return known
+      ? `The program ${command} is not installed. Install it by executing:\n pkg install ${known}`
+      : `${command}: command not found`;
   const owners = known ? [known] : repo.having(command).map((entry) => entry.name);
   const missing = owners.filter((name) => !host.hasPackage(name));
   if (owners.length && missing.length < owners.length)

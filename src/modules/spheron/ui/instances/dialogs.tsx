@@ -144,7 +144,7 @@ function StartDialog({ machine, onClose }: Props): React.JSX.Element {
         ) : (
           !error && (
             <p className='text-xs leading-5 text-(--muted)'>
-              This usually takes one to three minutes. It can be refused while this machine type is sold out.
+              This usually takes under a minute. It can be refused while this machine type is sold out.
             </p>
           )
         )}

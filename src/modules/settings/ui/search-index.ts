@@ -16,6 +16,12 @@ const ITEMS: Item[] = [
   item('/claude', 'Spending', 'Claude & world', 'usage cost today month chart bill'),
   item('/claude', 'Activity level', 'Claude & world', 'calm normal busy lively speed'),
   item('/claude', 'X API token', 'Claude & world', 'twitter bearer search'),
+  item(
+    '/cash',
+    'Cash',
+    'Claude & world',
+    'money dollars million capital balance bank rich add more funds 140m'
+  ),
   item('/time', 'Speed & time', 'Settings', 'fast quick wait slow'),
   item('/time', 'Skip ahead', 'Speed & time', 'fast forward time travel tomorrow week month jump later'),
   item('/time', 'How fast time runs', 'Speed & time', 'clock speed faster slower forward'),
@@ -50,6 +56,13 @@ const ITEMS: Item[] = [
   item('/system', 'Navigation mode', 'System', 'gestures buttons back home recents'),
   item('/system', 'Units', 'System', 'celsius fahrenheit metric imperial temperature'),
   item('/system', 'Date & time', 'System', 'clock time zone'),
+  item('/system/update', 'System update', 'System', 'version new check install upgrade software'),
+  item(
+    '/system/whats-new',
+    'What is new',
+    'System update',
+    'news features changes changelog pixel drop update'
+  ),
   item('/system', 'Restart', 'System', 'reboot power'),
   item('/about', 'About phone', 'Settings', 'build version number name birthday'),
   item('/about/credits', 'Credits and licences', 'About phone', 'open source mit legal trademarks'),

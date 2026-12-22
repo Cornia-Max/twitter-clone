@@ -19,9 +19,13 @@ const UNUSED = [
 /** As in src/os/dev.ts. */
 const BENCH = process.env.NODE_ENV !== 'production' || process.env.NEXT_PUBLIC_BENCH === '1';
 
+/** Settings shows it as the version. Every process of one build reads this file: the first one says when it began. */
+process.env.BUILT_AT ||= new Date().toISOString();
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  env: { BUILT_AT: process.env.BUILT_AT },
   poweredByHeader: false,
   distDir: process.env.NEXT_DIST_DIR || '.next',
   devIndicators: false,

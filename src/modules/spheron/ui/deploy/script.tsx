@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { FileCode2, Upload, X } from 'lucide-react';
 import { vfs } from '@/kernel/vfs';
-import { openApp, toast } from '@/os/api';
+import { openUrl, toast } from '@/os/api';
 import { count } from '@/ui/format';
 import { pickFile } from '@/ui/file-picker';
 import { startupProblem } from '../../engine/deploy';
 import { tokenIn, withToken } from '../../engine/hf-token';
 import { STARTUP_LIMIT } from '../../engine/startup';
 import { Field, Input, inputClass, Modal, Outline, Primary, Tabs } from '../kit/controls';
+import { useMarket } from '../hooks';
+import { rate } from '../labels';
 import { draft, patch } from './draft';
 import { EXAMPLES } from './examples';
 import type { VmOffer } from '../../engine/catalog';
@@ -62,7 +64,7 @@ function TokenLine({ script }: { script: string }): React.JSX.Element {
           <button
             type='button'
             className='cursor-pointer text-(--ink) underline underline-offset-2'
-            onClick={() => openApp('huggingface', '/settings/tokens/new?tokenType=write')}
+            onClick={() => openUrl('https://huggingface.co/settings/tokens/new?tokenType=write')}
           >
             Create a token
           </button>
@@ -88,6 +90,24 @@ function TokenLine({ script }: { script: string }): React.JSX.Element {
   );
 }
 
+/** Not every provider hands a script to its machines. Those that do are named with what they cost. */
+function NoScripts({ offer }: { offer: VmOffer }): React.JSX.Element {
+  const cheapest = new Map<string, number>();
+  for (const { available, vm, gpuCount, hourlyCents } of useMarket().offers)
+    if (available > 0 && vm.startupScripts && vm.gpuType === offer.vm.gpuType && gpuCount === offer.gpuCount)
+      cheapest.set(vm.operatorName, Math.min(hourlyCents, cheapest.get(vm.operatorName) ?? Infinity));
+  const others = [...cheapest].sort(([, a], [, b]) => a - b).slice(0, 3);
+  return (
+    <p className='text-xs leading-5 text-(--muted)'>
+      {offer.vm.operatorName} does not run startup scripts on this machine.{' '}
+      {others.length > 0 &&
+        `You can run yours over SSH, or go back to Configure and choose ${others
+          .map(([name, cents]) => `${name} (from ${rate(cents)}/hr)`)
+          .join(' or ')}.`}
+    </p>
+  );
+}
+
 /** Longer texts make a text field crawl on a phone. They are shown, not edited. */
 const EDITABLE = 60_000;
 
@@ -110,12 +130,7 @@ function LongScript({ script }: { script: string }): React.JSX.Element {
 export function StartupScript({ offer }: { offer: VmOffer }): React.JSX.Element {
   const { script, scriptName } = draft.use((s) => s);
   const [examples, setExamples] = useState(false);
-  if (!offer.vm.startupScripts)
-    return (
-      <p className='text-xs leading-5 text-(--muted)'>
-        {offer.vm.operatorName} does not run startup scripts on this machine.
-      </p>
-    );
+  if (!offer.vm.startupScripts) return <NoScripts offer={offer} />;
   const upload = async (): Promise<void> => {
     const file = await pickFile({ accept: '.sh,.yaml,.yml,.txt', title: 'Upload Script' });
     if (!file) return;

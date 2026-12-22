@@ -70,8 +70,8 @@ export function pullTime(
   seed: string
 ): Ms {
   const r = rng(`pull:${seed}`);
-  if (offer.provider === 'runpod' && isCached(image) && r.chance(offer.tier === 'community' ? 0.6 : 0.88))
-    return wait(r.float(4, 13) * SECOND);
+  const kept = offer.provider === 'vast' ? 0.7 : offer.tier === 'community' ? 0.6 : 0.88;
+  if (isCached(image) && r.chance(kept)) return wait(r.float(4, 13) * SECOND);
   const mbs = offer.host
     ? clamp((offer.host.inetDownMbps / 8) * 0.6, 8, 160)
     : offer.tier === 'community'

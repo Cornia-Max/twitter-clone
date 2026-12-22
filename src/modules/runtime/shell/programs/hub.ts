@@ -89,7 +89,7 @@ async function login(p: Proc, given: string | null, forGit = false): Promise<num
   await p.fs.save(tokenPath(p), token);
   await p.fs.chmod(tokenPath(p), 0o600);
   p.line(
-    `Token is valid (permission: ${user.role}).\nThe token \`${user.username}\` has been saved to ${dirname(tokenPath(p))}/stored_tokens\nYour token has been saved to ${tokenPath(p)}\nLogin successful.\nThe current active token is: \`${user.username}\``
+    `Token is valid (permission: ${user.role}).\nThe token \`${user.name ?? user.username}\` has been saved to ${dirname(tokenPath(p))}/stored_tokens\nYour token has been saved to ${tokenPath(p)}\nLogin successful.\nThe current active token is: \`${user.name ?? user.username}\``
   );
   return 0;
 }
@@ -216,20 +216,32 @@ export async function download(p: Proc, input: Download): Promise<string> {
     const existing = await p.fs.stat(path);
     if (!existing || (file.size > 0 && existing.size !== file.size)) {
       const seconds = file.size / speed;
+      const room = await p.host.free(target);
+      const part = `${input.localDir ? `${target}/.cache/huggingface/download` : `${cache}/blobs`}/${hash(file.path).toString(16)}.incomplete`;
+      if (file.size > room)
+        p.err(
+          `/usr/local/lib/python3.14/dist-packages/huggingface_hub/file_download.py:801: UserWarning: Not enough free disk space to download the file. The expected file size is: ${(file.size / 1e6).toFixed(2)} MB. The target location ${dirname(part)} only has ${(room / 1e6).toFixed(2)} MB free disk space.\n  warnings.warn(\n`
+        );
       if (seconds > 0.3) {
         const from = clock.now();
         for (;;) {
           const spent = (clock.now() - from) / 1000;
-          const got = Math.min(file.size, spent * speed);
+          const got = Math.min(file.size, room, spent * speed);
           if (bars)
             p.err(
               `\r\x1b[K${tqdm({ label: basename(file.path), done: got, total: file.size, seconds: spent, bytes: true, cols: p.cols })}`
             );
-          if (got >= file.size) break;
+          if (got >= file.size || got >= room) break;
           await p.sleep(Math.min(500, Math.max(20, (seconds - spent) * 1000)));
         }
         if (bars) p.err('\n');
       }
+      if (file.size > room) {
+        await p.fs.save(part, '');
+        await p.fs.setNominalSize(part, Math.floor(room));
+        throw new Fatal('OSError: [Errno 28] No space left on device', 1, false);
+      }
+      if (await p.fs.exists(part)) await p.fs.rm(part);
       await store(p, { repo, type, file, path, volume: found.volume });
     }
     done++;

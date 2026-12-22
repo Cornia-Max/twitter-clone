@@ -1,22 +1,21 @@
 import { hash } from '@/kernel/rng';
 import { linkEfficiency, skuById } from './catalog';
 import { isUp, machineById, metaOf, patchMachine } from './machines';
-import { history } from './state';
+import { core, history } from './state';
 import { simNow, sync } from './sim';
-import type { Machine } from '@/contracts/compute';
+import type { GpuWork, Machine } from '@/contracts/compute';
 import type { Id } from '@/contracts/common';
-
-interface Work {
-  workId: Id;
-  label: string;
-  gpuUtil: number;
-  vramGb: number;
-}
 
 export const liveGpuCount = (machine: Machine): number => machine.gpuCount - (machine.deadGpus?.length ?? 0);
 
 /** What the driver leaves for programs, per GPU, in MiB. */
 const usableMiB = (memoryMiB: number): number => memoryMiB - 480;
+
+/** What one piece of work holds on one GPU, in GB. */
+export const vramOn = (work: GpuWork, index: number, gpuCount: number): number =>
+  work.gpus ? (work.gpus.find((g) => g.index === index)?.vramGb ?? 0) : work.vramGb / gpuCount;
+const utilOn = (work: GpuWork, index: number): number =>
+  work.gpus ? (work.gpus.find((g) => g.index === index)?.util ?? 0) : work.gpuUtil;
 
 export const cudaPid = (workId: Id): number => 1200 + (hash(workId) % 28_000);
 
@@ -53,10 +52,20 @@ function remember(machine: Machine): void {
     machine.load.reduce((sum, w) => sum + w.gpuUtil, 0)
   );
   const vramGb = machine.load.reduce((sum, w) => sum + w.vramGb, 0);
-  history.set((s) => void (s.load[machine.id] ??= []).push({ at: simNow(), util, vramGb }));
+  const alive = liveGpuCount(machine);
+  const gpus = machine.load.some((w) => w.gpus)
+    ? Array.from({ length: machine.gpuCount }, (_, i) => ({
+        util: Math.min(
+          1,
+          machine.load.reduce((sum, w) => sum + utilOn(w, i), 0)
+        ),
+        vramGb: machine.load.reduce((sum, w) => sum + vramOn(w, i, alive), 0)
+      }))
+    : undefined;
+  history.set((s) => void (s.load[machine.id] ??= []).push({ at: simNow(), util, vramGb, gpus }));
 }
 
-export function attach(machineId: Id, work: Work): { ok: true } | { ok: false; error: string } {
+export function attach(machineId: Id, work: GpuWork): { ok: true } | { ok: false; error: string } {
   sync();
   const machine = machineById(machineId);
   if (!machine) return { ok: false, error: `No such machine: ${machineId}` };
@@ -74,16 +83,19 @@ export function attach(machineId: Id, work: Work): { ok: true } | { ok: false; e
   const gpuUtil = Math.min(1, Math.max(0, work.gpuUtil > 1.5 ? work.gpuUtil / 100 : work.gpuUtil));
   if (sku) {
     const others = machine.load.filter((w) => w.workId !== work.workId);
-    const usedMiB = (others.reduce((sum, w) => sum + w.vramGb, 0) * 1024) / gpus;
-    const wantedMiB = (work.vramGb * 1024) / gpus;
-    if (usedMiB + wantedMiB > usableMiB(sku.memoryMiB))
-      return {
-        ok: false,
-        error: oomMessage({ totalMiB: sku.memoryMiB, usedMiB, wantedMiB, pid: cudaPid(work.workId) })
-      };
+    for (const gpu of work.gpus?.map((g) => g.index) ?? [0]) {
+      const usedMiB = others.reduce((sum, w) => sum + vramOn(w, gpu, gpus), 0) * 1024;
+      const wantedMiB = vramOn(work, gpu, gpus) * 1024;
+      if (usedMiB + wantedMiB > usableMiB(sku.memoryMiB))
+        return {
+          ok: false,
+          error: oomMessage({ totalMiB: sku.memoryMiB, usedMiB, wantedMiB, pid: cudaPid(work.workId), gpu })
+        };
+    }
   }
   patchMachine(machineId, (m) => {
     m.load = [...m.load.filter((w) => w.workId !== work.workId), { ...work, gpuUtil }];
+    delete m.cutOff;
   });
   remember(machineById(machineId) as Machine);
   return { ok: true };
@@ -96,6 +108,32 @@ export function detach(machineId: Id, workId: Id): void {
   if (!machineById(machineId)?.load.some((w) => w.workId === workId)) return;
   patchMachine(machineId, (m) => void (m.load = m.load.filter((w) => w.workId !== workId)));
   remember(machineById(machineId) as Machine);
+}
+
+export function imageGb(machineId: Id): number {
+  const machine = machineById(machineId);
+  if (machine?.vm) return 14;
+  return { owned: 21, notebook: 20, pod: 0.11 }[machine?.kind ?? 'pod'];
+}
+
+export function reportDisks(machineId: Id, use: { container: number; volume: number }): void {
+  const before = machineById(machineId)?.diskUse;
+  if (!machineById(machineId) || (before?.container === use.container && before.volume === use.volume))
+    return;
+  patchMachine(machineId, (m) => void (m.diskUse = use));
+}
+
+/** Programs that the page computed are gone after it was closed or reloaded; what others run on a machine is not. */
+export function endPageWork(): void {
+  for (const { id, load } of Object.values(core.get().machines)) {
+    const lost = load.filter((w) => w.workId.startsWith('py_'));
+    if (!lost.length) continue;
+    patchMachine(id, (m) => {
+      m.load = m.load.filter((w) => !w.workId.startsWith('py_'));
+      m.cutOff = lost[0].label;
+    });
+    remember(machineById(id) as Machine);
+  }
 }
 
 export function capacity(machineId: Id): {

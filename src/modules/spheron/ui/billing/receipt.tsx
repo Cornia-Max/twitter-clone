@@ -61,7 +61,7 @@ export function ReceiptDialog({
       onClose={onClose}
       label={`Receipt ${payment.receiptNumber}`}
       backdropClassName='bg-black/70'
-      className='max-h-full w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 font-sans text-sm text-[#1a1a1a]'
+      className='light max-h-full w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 font-sans text-sm text-[#1a1a1a]'
     >
       <div className='flex items-start justify-between'>
         <h2 className='text-xl font-semibold'>Receipt</h2>

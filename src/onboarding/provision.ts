@@ -1,15 +1,15 @@
 import { clock, SECOND } from '@/kernel/clock';
 import { slices } from '@/kernel/slice';
 import { mirror } from '@/mirror';
-import { deliverEmail, receiveSms, sms } from '@/world/comms';
-import { credit, issueCard, money, openAccount, usd } from '@/world/money';
+import { cardLimitFor, wireIn } from '@/world/capital';
+import { receiveSms, sms } from '@/world/comms';
+import { issueCard, money, openAccount } from '@/world/money';
 import { player } from '@/world/player';
 import { checkBirthday } from './birthday';
 import { setup } from './state';
 import type { MoneyAccount } from '@/contracts/money';
 
 const WIRE = 'setup:wire';
-const CHASE_SMS = '24273';
 const CARRIER_SMS = '611';
 
 /**
@@ -94,26 +94,7 @@ export function jobs(): Job[] {
           chase('checking') ??
           openAccount({ kind: 'checking', institution: 'chase', name: 'Total Checking' });
         if (!money.get().txns.some((t) => t.ref === WIRE)) {
-          credit({
-            accountId: checking.id,
-            amountCents: capitalCents,
-            merchant: 'Incoming domestic wire',
-            memo: 'Starting capital',
-            category: 'transfer',
-            ref: WIRE
-          });
-          receiveSms({
-            thread: CHASE_SMS,
-            threadName: 'Chase',
-            body: `Chase: You received a wire transfer of ${usd(capitalCents)} in account ending in ${checking.number.slice(-4)}.`
-          });
-          deliverEmail({
-            from: { name: 'Chase', email: 'no.reply.alerts@chase.com' },
-            brand: 'chase',
-            subject: `You received a wire transfer of ${usd(capitalCents)}`,
-            text: `You received a wire transfer.\n\nAmount: ${usd(capitalCents)}\nTo: Total Checking (...${checking.number.slice(-4)})\nReceived: ${new Date(clock.now()).toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' })}\n\nThe money is available now.`,
-            category: 'updates'
-          });
+          wireIn({ account: checking, cents: capitalCents, memo: 'Starting capital', ref: WIRE });
         }
         return true;
       }
@@ -131,7 +112,7 @@ export function jobs(): Job[] {
             kind: 'credit',
             institution: 'chase',
             name: 'Freedom Unlimited',
-            creditLimitCents: capitalCents >= 400_000_000 ? 5_000_000 : 2_500_000,
+            creditLimitCents: cardLimitFor(capitalCents),
             aprBps: 2249
           });
         if (!cardOf(line.id)) issueCard({ accountId: line.id, kind: 'credit', label: 'Freedom Unlimited' });

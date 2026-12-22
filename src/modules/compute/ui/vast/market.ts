@@ -1,6 +1,7 @@
+import { DAY } from '@/kernel/clock';
 import { mustSku, regionById } from '../../engine';
 import { countryName } from '../shared/labels';
-import type { CloudOffer } from '@/contracts/compute';
+import type { CloudOffer, HostMachine } from '@/contracts/compute';
 import type { Ms } from '@/contracts/common';
 
 export type OfferSort = 'auto' | 'price' | 'price-desc' | 'reliability' | 'vram' | 'tflops' | 'download';
@@ -11,7 +12,13 @@ export interface MarketFilter {
   skuId: string;
   country: string;
   sort: OfferSort;
-  verifiedOnly: boolean;
+  /** Data centres only. */
+  secureOnly: boolean;
+  /** Show machines that nobody checked, too. */
+  unverified: boolean;
+  staticIp: boolean;
+  minCuda: string;
+  ubuntu: string;
   /** 0..1 */
   minReliability: number;
   /** The host has to stay listed at least this long. */
@@ -26,20 +33,25 @@ export const NO_FILTER: MarketFilter = {
   skuId: '',
   country: '',
   sort: 'auto',
-  verifiedOnly: false,
+  secureOnly: false,
+  unverified: false,
+  staticIp: false,
+  minCuda: '',
+  ubuntu: '',
   minReliability: 0.9,
-  minStayMs: 0,
+  minStayMs: 7 * DAY,
   maxHourlyCents: null,
   minVramGb: 0,
   minDownMbps: 0
 };
 
-export const tflopsOf = (o: { skuId: string; gpuCount: number }): number =>
-  mustSku(o.skuId).tflops * o.gpuCount;
+export const tflopsOf = (o: { skuId: string; gpuCount: number }, box?: HostMachine): number =>
+  box?.tflops ?? mustSku(o.skuId).tflops * o.gpuCount;
 const countryOf = (o: CloudOffer): string => regionById(o.regionId)?.countryCode ?? '';
 
-/** What the marketplace calls its value score: compute per dollar, marked down for unreliable hosts. */
-const score = (o: CloudOffer): number => (tflopsOf(o) / o.hourlyCents) * o.reliability ** 4;
+/** What the marketplace calls its value score: measured speed per dollar, marked down for unreliable hosts. */
+const score = (o: CloudOffer): number =>
+  ((o.host?.machine.dlperf ?? tflopsOf(o) * 1.8) / o.hourlyCents) * o.reliability ** 4;
 
 const ORDER: Record<OfferSort, (a: CloudOffer, b: CloudOffer) => number> = {
   auto: (a, b) => score(b) - score(a),
@@ -47,11 +59,11 @@ const ORDER: Record<OfferSort, (a: CloudOffer, b: CloudOffer) => number> = {
   'price-desc': (a, b) => b.hourlyCents - a.hourlyCents,
   reliability: (a, b) => b.reliability - a.reliability,
   vram: (a, b) => mustSku(b.skuId).vramGb * b.gpuCount - mustSku(a.skuId).vramGb * a.gpuCount,
-  tflops: (a, b) => tflopsOf(b) - tflopsOf(a),
+  tflops: (a, b) => tflopsOf(b, b.host?.machine) - tflopsOf(a, a.host?.machine),
   download: (a, b) => (b.host?.inetDownMbps ?? 0) - (a.host?.inetDownMbps ?? 0)
 };
 
-export function searchOffers(offers: CloudOffer[], f: MarketFilter, now: Ms): CloudOffer[] {
+export function searchOffers(offers: CloudOffer[], f: MarketFilter, now: Ms, diskGb = 0): CloudOffer[] {
   return offers
     .filter(
       (o) =>
@@ -60,7 +72,12 @@ export function searchOffers(offers: CloudOffer[], f: MarketFilter, now: Ms): Cl
         (f.gpus === null || (f.gpus >= 9 ? o.gpuCount >= 9 : o.gpuCount === f.gpus)) &&
         (!f.skuId || o.skuId === f.skuId) &&
         (!f.country || countryOf(o) === f.country) &&
-        (!f.verifiedOnly || !!o.host?.verified) &&
+        (f.unverified || !!o.host?.verified) &&
+        (!f.secureOnly || !!o.host?.machine.datacenter) &&
+        (!f.staticIp || !!o.host?.machine.staticIp) &&
+        Number(o.host?.machine.cuda ?? 0) >= Number(f.minCuda) &&
+        (o.host?.machine.ubuntu ?? '').startsWith(f.ubuntu) &&
+        (o.host?.machine.disk.freeGb ?? Infinity) >= diskGb &&
         o.reliability >= f.minReliability &&
         (o.host?.listedUntil ?? Infinity) - now >= f.minStayMs &&
         (f.maxHourlyCents === null || o.hourlyCents <= f.maxHourlyCents) &&

@@ -30,3 +30,19 @@ describe('sudo', () => {
     expect((await $('sudo -u ghost true')).status).toBe(1);
   });
 });
+
+describe('a full disk', () => {
+  it('takes what fits, refuses the rest, and has room again after rm', async () => {
+    const { $ } = testShell();
+    const full = await $('dd if=/dev/zero of=/root/big bs=1M count=900000');
+    expect(full.status).toBe(1);
+    expect(full.err).toContain("dd: error writing '/root/big': No space left on device\n");
+    expect((await $('df -h /root')).out).toContain(' 100% /');
+    expect(await $('echo more > /root/note')).toMatchObject({
+      err: expect.stringContaining('No space left on device'),
+      status: 1
+    });
+    await $('rm /root/big');
+    expect((await $('echo more > /root/note; cat /root/note')).out).toBe('more\n');
+  });
+});

@@ -2,8 +2,10 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { CheckBadgeIcon, NoSymbolIcon, ShieldCheckIcon } from '@heroicons/react/24/solid';
 import { BellRing, Trash2 } from 'lucide-react';
+import { SECOND, useNow } from '@/kernel/clock';
+import { service } from '@/kernel/services';
 import { toast } from '@/os/api';
-import { companyOf, saveProfile, useMe } from '../../engine/account';
+import { SERVICE, companyOf, saveProfile, useMe } from '../../engine/account';
 import { alerts, cancelAlert, removeAlert, resubscribe } from '../../engine/alerts';
 import { regionName } from '../../engine/catalog';
 import { Badge, Empty, Field, IconButton, Input, Outline, Primary, Switch, Tabs } from '../kit/controls';
@@ -222,7 +224,8 @@ const ALWAYS = [
   'Timers that are about to act'
 ];
 function Notifications(): React.JSX.Element {
-  const { marketing } = alerts.use((s) => s);
+  useNow(SECOND);
+  const cloud = service('cloud');
   return (
     <Panel className='mt-[15px] p-4 @2xl:p-[22px]'>
       <div className='border-b border-(--hair) pb-4'>
@@ -237,10 +240,10 @@ function Notifications(): React.JSX.Element {
           </p>
         </div>
         <Switch
-          on={marketing}
+          on={cloud.marketing(SERVICE)}
           label='Product and offer emails'
           onChange={(on) => {
-            alerts.set((s) => void (s.marketing = on));
+            cloud.setMarketing(SERVICE, on);
             toast(on ? 'You get offers again' : 'You get no more offers');
           }}
         />

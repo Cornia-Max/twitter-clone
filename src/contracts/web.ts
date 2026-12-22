@@ -114,6 +114,8 @@ export interface DomainQuote {
   /** .ai sells two years at a time. */
   minYears: number;
   reason?: string;
+  /** The registry gave no answer, so nobody knows whether the name is free. */
+  unknown?: true;
 }
 
 /** Whether a domain on a project works, and the DNS records its owner still has to set. */

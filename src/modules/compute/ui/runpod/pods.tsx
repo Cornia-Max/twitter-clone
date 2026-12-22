@@ -52,9 +52,9 @@ function Row({
   return (
     <li
       className={cn(
-        'relative grid cursor-pointer grid-cols-2 items-center gap-x-4 gap-y-3 border-b border-[#242424] px-4 py-3 last:border-0 hover:bg-[#1d1d1d]',
+        'relative grid cursor-pointer grid-cols-2 items-center gap-x-4 gap-y-3 border-b border-(--rp-line) px-4 py-3 last:border-0 hover:bg-(--rp-raised)',
         '@3xl:grid-cols-[minmax(0,1.6fr)_auto_minmax(0,1.1fr)_minmax(0,0.9fr)_auto]',
-        open && 'bg-[#1c1c1c]'
+        open && 'bg-(--rp-raised)'
       )}
     >
       <div className='col-span-2 min-w-0 pr-10 @3xl:col-span-1 @3xl:pr-0'>
@@ -116,7 +116,7 @@ function Row({
             <button
               type='button'
               aria-label={`Actions for ${pod.name}`}
-              className='grid size-9 place-items-center rounded text-neutral-400 hover:bg-white/8 hover:text-white'
+              className='grid size-9 place-items-center rounded text-neutral-400 hover:bg-(--rp-hover) hover:text-neutral-50'
             >
               <MoreVertical size={17} />
             </button>
@@ -222,7 +222,7 @@ export function Pods({
               <option value='cost'>Cost</option>
             </Select>
           </div>
-          <div className='overflow-hidden rounded-md border border-[#262626] bg-[#171717]'>
+          <div className='overflow-hidden rounded-md border border-(--rp-line) bg-(--rp-card)'>
             {shown.length ? (
               <ul>
                 {shown.slice(at * PAGE, at * PAGE + PAGE).map((pod) => (

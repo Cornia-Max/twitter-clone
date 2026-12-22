@@ -49,7 +49,7 @@ function Navigation({ path, go }: { path: string; go: (to: string) => void }): R
   return (
     <nav
       aria-label='Console'
-      className='flex h-full w-60 flex-col bg-white py-3 font-roboto text-sm text-neutral-800'
+      className='light flex h-full w-60 flex-col bg-white py-3 font-roboto text-sm text-neutral-800'
     >
       {PAGES.map(({ to, label, icon: Icon }) => (
         <button
@@ -163,7 +163,7 @@ export default function Vast({ path, navigate }: SurfaceProps): React.JSX.Elemen
   const instanceId = /^\/instances\/([^/]+)/.exec(route)?.[1];
 
   return (
-    <div className='flex h-full flex-col bg-[#f8fafd] font-roboto text-neutral-900 @container'>
+    <div className='light flex h-full flex-col bg-[#f8fafd] font-roboto text-neutral-900 @container'>
       <header className='flex h-[51px] shrink-0 items-center gap-3 bg-[#1a1a1a] px-3 text-white @3xl:px-4'>
         <button
           type='button'
@@ -176,7 +176,7 @@ export default function Vast({ path, navigate }: SurfaceProps): React.JSX.Elemen
         <button type='button' onClick={() => go('/create/')} aria-label='Search'>
           <VastLogo height={25} />
         </button>
-        <nav className='ml-4 hidden gap-7 text-sm font-medium @5xl:flex'>
+        <nav className='ml-4 hidden gap-7 text-sm font-bold @5xl:flex'>
           {LINKS.map(([label, url]) => (
             <button key={label} type='button' onClick={() => openUrl(url)} className='hover:text-neutral-300'>
               {label}

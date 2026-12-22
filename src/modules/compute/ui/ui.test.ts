@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DAY, HOUR } from '@/kernel/clock';
-import { cardsOf, formatEnv, groupCards, parseEnv, portsProblem } from './runpod/catalogue';
+import { cardsOf, formatEnv, parseEnv, portsProblem } from './runpod/catalogue';
 import { podBody } from './runpod/pod-body';
 import { spendByResource, spendSeries, toCsv } from './shared/spend';
 import { percentText, uptimeDays } from './shared/uptime';
@@ -16,7 +16,7 @@ import {
   racksOf
 } from './dcim/logic';
 import { NO_FILTER, searchOffers, stayText } from './vast/market';
-import type { CloudOffer, Hazard, OwnedNode, SiteBill, UsageRecord } from '@/contracts/compute';
+import type { CloudOffer, Hazard, HostMachine, OwnedNode, SiteBill, UsageRecord } from '@/contracts/compute';
 
 const NOON = new Date(2026, 11, 15, 12).getTime();
 
@@ -61,9 +61,11 @@ describe('Runpod deploy page', () => {
     expect(cardsOf(offers, { ...all, hideSoldOut: true }).map((c) => c.skuId)).toEqual(['rtx-4090']);
   });
 
-  it('keeps other makers in their own group', () => {
-    const groups = groupCards(cardsOf([offer({}), offer({ skuId: 'mi300x' })], all));
-    expect(groups.find((g) => g.title === 'AMD')?.cards.map((c) => c.skuId)).toEqual(['mi300x']);
+  it('sorts by memory first, and the other way round on request', () => {
+    const offers = [offer({}), offer({ skuId: 'mi300x' }), offer({ skuId: 'h100-sxm', hourlyCents: 299 })];
+    const ids = (ascending: boolean): string[] => cardsOf(offers, { ...all, ascending }).map((c) => c.skuId);
+    expect(ids(false)).toEqual(['mi300x', 'h100-sxm', 'rtx-4090']);
+    expect(ids(true)).toEqual(['rtx-4090', 'h100-sxm', 'mi300x']);
   });
 
   it('reads environment files and names the line it cannot read', () => {
@@ -145,12 +147,37 @@ describe('uptime', () => {
 });
 
 describe('Vast.ai search', () => {
+  const BOX: HostMachine = {
+    id: '150952',
+    hostId: '647743',
+    datacenter: false,
+    place: 'California, US',
+    board: 'BS55M2C1SA',
+    pcie: { generation: 4, lanes: 16, gbs: 24.1 },
+    cpu: 'Xeon® Gold 6330',
+    cpuGhz: 3.1,
+    cpuThreads: 112,
+    ramGb: 504,
+    disk: { name: 'INTEL SSDPF2KX038T1S', mbs: 4789, freeGb: 100 },
+    ports: 62,
+    driver: '595.104.02',
+    cuda: '13.2',
+    ubuntu: '22.04',
+    staticIp: true
+  };
   const vast = (id: string, patch: Partial<CloudOffer> = {}): CloudOffer =>
     offer({
       id,
       provider: 'vast',
       tier: 'community',
-      host: { id, verified: true, inetDownMbps: 800, inetUpMbps: 500, listedUntil: NOON + 10 * DAY },
+      host: {
+        id,
+        verified: true,
+        inetDownMbps: 800,
+        inetUpMbps: 500,
+        listedUntil: NOON + 10 * DAY,
+        machine: BOX
+      },
       ...patch
     });
 
@@ -169,6 +196,9 @@ describe('Vast.ai search', () => {
     expect(ids({ minReliability: 0.6 })).toEqual(['a', 'c', 'b']);
     expect(ids({ minStayMs: 11 * DAY })).toEqual([]);
     expect(ids({ tier: 'spot' })).toEqual(['d']);
+    expect(ids({ minCuda: '13.3' })).toEqual([]);
+    expect(ids({ secureOnly: true })).toEqual([]);
+    expect(searchOffers(offers, NO_FILTER, NOON, 101)).toEqual([]);
   });
   it('prints how long a host stays', () =>
     expect([5 * HOUR, DAY, 7 * DAY, 59 * DAY, 60 * DAY].map(stayText)).toEqual([

@@ -7,6 +7,14 @@ export interface SelectionAction {
   onSelect: (text: string) => void;
 }
 
+const EDGE = 28;
+
+/** The drop hangs beside the point it moves, so close to the edge the point runs ahead of the finger to reach it. */
+function reaching(x: number, dx: number, box: DOMRect): number {
+  const room = dx < 0 ? x - box.left : box.right - x;
+  return x - dx * (1 - 2 * Math.max(0, 1 - Math.max(0, room) / EDGE));
+}
+
 /** The drop hanging from one end of a selection. Follows the finger, or the mouse. */
 function Handle({
   end,
@@ -45,7 +53,8 @@ function Handle({
       }}
       onPointerMove={(event) => {
         if (!grip.current) return;
-        screen.moveSelection(end, event.clientX - grip.current.dx, event.clientY - grip.current.dy);
+        const { dx, dy } = grip.current;
+        screen.moveSelection(end, reaching(event.clientX, dx, screen.bounds), event.clientY - dy);
       }}
       onPointerUp={() => (grip.current = null)}
       onPointerCancel={() => (grip.current = null)}

@@ -217,7 +217,9 @@ export function DepositHistory(): React.JSX.Element {
   const [range, setRange] = useState(0);
   const [shown, setShown] = useState<Payment | null>(null);
   const list = deposits(startOf(range, now));
-  const done = list.filter((p) => p.status === 'paid' && p.kind !== 'refund');
+  const done = list.filter(
+    (p) => p.status === 'paid' && p.kind !== 'refund' && p.dispute?.status !== 'reversed'
+  );
   const total = done.reduce((sum, p) => sum + p.amountCents, 0);
   return (
     <Report
@@ -255,7 +257,8 @@ export function DepositHistory(): React.JSX.Element {
       {list.length ? (
         <ul className='mt-6 grid gap-2.5'>
           {list.map((p) => {
-            const paid = p.status === 'paid';
+            const reversed = p.dispute?.status === 'reversed';
+            const paid = p.status === 'paid' && !reversed;
             return (
               <li key={p.id}>
                 <Box
@@ -274,7 +277,7 @@ export function DepositHistory(): React.JSX.Element {
                         ) : (
                           <XCircleIcon aria-hidden className='size-4' />
                         )}
-                        {paid ? 'Completed' : 'Declined'}
+                        {reversed ? 'Charged back' : p.dispute ? 'Disputed' : paid ? 'Completed' : 'Declined'}
                       </Badge>
                     </p>
                     <p className='mt-1.5 flex flex-wrap items-center gap-x-2.5 text-[11.5px] text-(--muted)'>
@@ -285,6 +288,13 @@ export function DepositHistory(): React.JSX.Element {
                       <Dot />
                       <span className='font-mono'>{p.kind === 'sla_credit' ? 'SPHERON' : 'STRIPE'}</span>
                     </p>
+                    {p.dispute && (
+                      <p className='mt-1 text-xs text-(--bad)'>
+                        {reversed
+                          ? `Your bank took this payment back. The ${rate(p.amountCents)} of credits were removed.`
+                          : 'You disputed this payment at your bank. If the bank reverses it, the credits are removed.'}
+                      </p>
+                    )}
                     {p.message && !paid && <p className='mt-1 text-xs text-(--bad)'>{p.message}</p>}
                   </div>
                   <div className='text-right'>

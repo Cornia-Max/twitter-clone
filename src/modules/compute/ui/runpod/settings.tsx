@@ -55,7 +55,7 @@ function NewApiKey({ onClose }: { onClose: () => void }): React.JSX.Element {
     >
       {made ? (
         <div className='grid grid-cols-1 gap-3 text-sm'>
-          <div className='flex items-center rounded-[4px] border border-[#363636] bg-[#121212] pl-3 font-mono text-[13px]'>
+          <div className='flex items-center rounded-[4px] border border-(--rp-edge) bg-(--rp-field) pl-3 font-mono text-[13px]'>
             <code className='min-w-0 flex-1 py-2 break-all'>{made.token}</code>
             <CopyButton text={made.token} label='Copy API key' />
           </div>
@@ -102,7 +102,7 @@ function ApiKeys(): React.JSX.Element {
       {keys.length === 0 ? (
         <p className='py-4 text-sm text-neutral-500'>No API keys.</p>
       ) : (
-        <ul className='divide-y divide-[#262626]'>
+        <ul className='divide-y divide-(--rp-line)'>
           {keys.map((k) => (
             <li key={k.id} className='flex items-center gap-3 py-2.5'>
               <span className='min-w-0 flex-1'>
@@ -176,7 +176,7 @@ function SshKeys(): React.JSX.Element {
         </p>
       </div>
       {keys.length > 0 && (
-        <ul className='divide-y divide-[#262626]'>
+        <ul className='divide-y divide-(--rp-line)'>
           {keys.map((k) => (
             <li key={k.id} className='flex items-center gap-3 py-2'>
               <KeyRound size={15} className='shrink-0 text-neutral-500' aria-hidden />

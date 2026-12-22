@@ -1,9 +1,9 @@
 import { MINUTE } from '@/kernel/clock';
 import { checkAlerts } from './alerts';
 import { startApi } from './api/server';
-import { startGrants } from './grants';
 import { watchInstances } from './instances';
 import { watchInvites } from './invites';
+import { startIssuer } from './issuer';
 import { runPending, watchStartups } from './startup';
 import { startSupport } from './support';
 import type { ModuleDef } from '@/contracts/module';
@@ -15,7 +15,7 @@ export function start(): () => void {
     ...watchInvites(),
     ...startSupport(),
     ...startApi(),
-    startGrants()
+    ...startIssuer()
   ];
   return () => stops.forEach((stop) => stop());
 }

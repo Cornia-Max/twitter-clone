@@ -3,7 +3,8 @@ import { brain, brainAvailable, BrainError } from '@/brain';
 import { clock, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp, hash } from '@/kernel/rng';
-import { onTask, schedule } from '@/kernel/scheduler';
+import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
+import { followSpeed, holdTime } from '@/kernel/time';
 import {
   agentSpeaker,
   askForMicrophone,
@@ -83,6 +84,7 @@ const others = (ids: UserId[]): Speaker[] => ids.filter((id) => id !== myId()).m
 function listenAndTalk(): void {
   const { voice } = live.get();
   if (!voice) return;
+  followSpeed();
   unlockVoices();
   if (!voice.muted) askForMicrophone();
   joinRoom({
@@ -116,6 +118,7 @@ export function leaveVoice(): void {
   stopLoop();
   leaveRoom('discord');
   live.set((s) => void (s.voice = null));
+  followSpeed();
 }
 /** Also works before joining: the choice is taken along. */
 function setMic(muted: boolean, deafened: boolean): void {
@@ -269,6 +272,8 @@ export function speak(text: string): void {
   if (!voice || voice.muted || !words) return;
   giveWay();
   silences = 0;
+  // They were about to hang up, but there is something more to say.
+  if (voice.call === 'connected') cancelTask('discord:call');
   const now = clock.now();
   change((v) => {
     // It has been said already, or typed.
@@ -507,12 +512,14 @@ export function startVoice(): Unsubscribe[] {
   return [
     onTask('discord.call', ({ channelId }) => {
       const { voice } = live.get();
-      if (
-        voice?.channelId === channelId &&
-        (voice.call === 'ringing' || (voice.lines.at(-1)?.endsAt ?? 0) <= clock.now())
-      )
-        hangUp();
+      if (voice?.channelId !== channelId) return;
+      const left = voice.call === 'ringing' ? 0 : (voice.lines.at(-1)?.endsAt ?? 0) - clock.now();
+      // Their voice is slower than planned: they are still saying goodbye.
+      if (left > 0) return { retryIn: left + SECOND };
+      hangUp();
     }),
+    // People talk at the speed of people, however fast the days go by.
+    holdTime('discord', () => (live.get().voice ? { why: 'You are in a voice channel on Discord' } : null)),
     leaveVoice
   ];
 }

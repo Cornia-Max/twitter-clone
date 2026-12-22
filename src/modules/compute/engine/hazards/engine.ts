@@ -16,6 +16,7 @@ import { onPlan, plan, simNow, simTarget, unplan } from '../sim';
 import { hazardsOn, WEATHER } from './climatology';
 import { impactOf, LEVEL } from './impact';
 import { liveEnd, readLive } from './live';
+import { containerVolume } from '@/contracts/runtime';
 import type { Hazard, Machine } from '@/contracts/compute';
 import type { Id, Ms } from '@/contracts/common';
 import type { HazardDraft } from './climatology';
@@ -102,6 +103,7 @@ export function wipeVolume(machine: Machine): void {
     .removeVolume(machine.volume)
     .then(() => vfs.mkdir(machine.volume, '/'))
     .catch(() => undefined);
+  void vfs.removeVolume(containerVolume(machine.id)).catch(() => undefined);
 }
 
 let onSiteStruck: (hazard: Hazard, siteId: Id, machineIds: Id[], impact: Impact) => void = () => undefined;

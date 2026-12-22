@@ -128,7 +128,10 @@ and split hot from cold state. Slice names are global: prefix with your module i
   moment it was due. What needs real time (a call, a meeting) says so with `holdTime(id, ask)`; while `skipping()`
   nobody can pick up a phone or hear a sound. Real dates (`Date.now()`) are for caches, rate limits, animation and
   Claude's budget only. A date from the real world becomes one of this world with `clock.fromReal(ms)`; answers of
-  `mirror.*` have been through it already.
+  `mirror.*` have been through it already. What shows the real world as it is this minute (a front page) uses
+  `clock.sameAge(ms)`. A hold with `open` stops a skip on its way and brings the player there (somebody at the door);
+  one with `maySkip` only keeps the clock at real speed: `useRealTime(why)` for a dialog whose answer depends on the time.
+  While a skip runs, `slice.use` and `useNow` of the covered screens rest (`kernel/rest.ts`); engines hear everything.
 - Test long spans with `await __world.fastForward(ms)` in a bench page or `fastForward()` in a unit test.
 
 ### Talking to other modules
@@ -157,6 +160,10 @@ The app is on a public address, and the player has a world saved in their browse
 a new top-level key in a slice needs nothing, any other change needs `version` and `migrate`, or code that copes with what
 was saved before. Volumes, event names and actor ids are saved too. An update must never cost somebody their world, their
 money or a message.
+
+An open phone notices a new version and restarts by itself when nothing would be lost (`src/os/shell/update-watch.ts`).
+What must not be cut off holds the time (`holdTime`) or is listed as a program (`watchPrograms`); a feature that does
+neither can be interrupted. With every release put what the player can do now on top of `src/os/shell/whats-new.ts`.
 
 ## Claude
 
@@ -620,7 +627,7 @@ Other modules rely on these routes; keep them stable. `openApp(id, path)` or `op
 | `contacts`, `calendar`, `clock`, `calculator`, `notes` |                                                                               | `/`, `/new…`                                                                                                                                                                                                             |
 | `play`                                                 | `play.google.com`                                                             | `/`, `/details/<appId>`                                                                                                                                                                                                  |
 | `files`, `photos`, `camera`, `weather`                 |                                                                               | `/?volume=&path=`, `/view?path=`, `/`, `/`                                                                                                                                                                               |
-| `settings`                                             | none                                                                          | `/`, `/claude`, `/activity`, `/data`, `/about`                                                                                                                                                                           |
+| `settings`                                             | none                                                                          | `/`, `/claude`, `/activity`, `/data`, `/about`, `/time`, `/cash`, `/system/update`, `/system/whats-new`                                                                                                                  |
 
 ## Working on it
 

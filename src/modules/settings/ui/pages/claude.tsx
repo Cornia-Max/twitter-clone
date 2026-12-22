@@ -1,9 +1,19 @@
 import { useState } from 'react';
-import { Activity, Archive, BookOpen, FastForward, KeyRound, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  Activity,
+  Archive,
+  Banknote,
+  BookOpen,
+  FastForward,
+  KeyRound,
+  RefreshCw,
+  Trash2
+} from 'lucide-react';
 import { brainState, usage } from '@/brain';
 import { MINUTE, useRealNow } from '@/kernel/clock';
 import { toast } from '@/os/api';
 import { replyTimeInWords, useMessagesOnTheWay, useReplyTime } from '@/world/pace';
+import { inDollars } from '@/world/capital';
 import { secrets, settings } from '@/world/settings';
 import { BarChart } from '@/ui/charts';
 import { BrandLogo } from '@/ui/brand-logo';
@@ -25,6 +35,7 @@ import {
 import { Button, MaterialDialog, RangeSlider, TextField } from '../../shared/controls';
 import { KeyField, RealLink, TroubleNote, useConnect } from '../../shared/key-form';
 import { Cell, Group, Line, Meter, Page, RadioRow, Row, SwitchRow } from '../kit';
+import { useCash } from './cash';
 import { BrainError } from '@/brain';
 import type { Activity as Level } from '@/world/settings';
 import type { Trouble } from '../../engine/connect';
@@ -462,9 +473,18 @@ function TokenRow(): React.JSX.Element {
 
 export function ClaudePage(): React.JSX.Element {
   const connected = secrets.use((s) => Boolean(s.anthropicKey));
+  const cash = useCash();
   return (
     <Page title='Claude & world'>
       <KeySection />
+      <Group title='Your money'>
+        <Row
+          to='/cash'
+          icon={<Line>{<Banknote />}</Line>}
+          title='Cash'
+          detail={`${inDollars(cash)} in your accounts. Bring it up to $140,000,000 or any amount`}
+        />
+      </Group>
       {connected && <ModelSection />}
       <BudgetSection />
       <SpendingSection />

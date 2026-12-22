@@ -11,6 +11,7 @@ import {
 } from '../shell/host/network';
 import { toBase64 } from './bytes';
 import type { Host } from '../shell/host/host';
+import type { GpuShare } from '@/contracts/compute';
 import type { PythonExecOptions, ShellSession } from '@/contracts/runtime';
 import type { SimRequest, SimResponse } from '@/contracts/web';
 
@@ -323,9 +324,9 @@ registerPythonHost<{ name: string; cwd: string; path?: string }>(
 /* --------------------------------------------------------- GPU ---------------------------------------------------- */
 
 /** Shown by nvidia-smi and the provider's charts while the program runs. */
-registerPythonHost<{ vramGb: number; utilization: number }>(
+registerPythonHost<{ vramGb: number; utilization: number; gpus?: GpuShare[] }>(
   'gpu.usage',
-  ({ vramGb, utilization }, caller) => {
+  ({ vramGb, utilization, gpus }, caller) => {
     const { host, sessionId } = caller;
     const compute = tryService('compute');
     if (!compute || !host.machineId) return;
@@ -333,6 +334,7 @@ registerPythonHost<{ vramGb: number; utilization: number }>(
     const workId = `py_${sessionId}`;
     if (compute.machine(machineId)?.load.some((l) => l.workId === workId)) compute.detach(machineId, workId);
     else caller.onEnd('exit', () => tryService('compute')?.detach(machineId, workId));
-    if (vramGb > 0) compute.attach(machineId, { workId, label: 'python', gpuUtil: utilization, vramGb });
+    if (vramGb > 0)
+      compute.attach(machineId, { workId, label: 'python', gpuUtil: utilization, vramGb, gpus });
   }
 );

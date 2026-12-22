@@ -1,5 +1,5 @@
 import { cloud, mustSku, regionById, skuById } from '../../engine';
-import type { Machine, MachineStatus } from '@/contracts/compute';
+import type { Machine, MachineStatus, Payment } from '@/contracts/compute';
 
 /** '$0.69', '$0.0074': hourly amounts keep enough digits to be told from zero. */
 export function rate(cents: number): string {
@@ -20,6 +20,14 @@ export function balanceText(cents: number): string {
   });
   return `${whole < 0 ? '-' : ''}$${dollars}`;
 }
+
+/** What became of a card payment that the cardholder disputed at the bank. */
+export const disputeNote = ({ dispute }: Payment): string =>
+  !dispute
+    ? ''
+    : dispute.status === 'open'
+      ? 'Disputed by the cardholder'
+      : 'Reversed by the bank (chargeback)';
 
 export const skuName = (id: string): string => skuById(id)?.name ?? id;
 export const gpuLabel = (m: { skuId: string; gpuCount: number }): string =>

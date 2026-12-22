@@ -8,7 +8,7 @@ import { relative, trouble } from '../../engine/folders';
 import { pressOf } from '../../engine/keys';
 import { code, DEFAULTS, live } from '../../engine/state';
 import { openFile } from '../../engine/tabs';
-import { closeTerminal, newTerminal } from '../../engine/terminal';
+import { closeTerminal, home, newTerminal } from '../../engine/terminal';
 import { showPanel } from '../../engine/commands';
 import { FileIcon } from '../file-icon';
 import { Icon } from '../icon';
@@ -98,7 +98,7 @@ function Terminals({
   look: Look;
   narrow: boolean;
 }): React.JSX.Element {
-  const id = folder?.id ?? '';
+  const { id } = folder ?? home();
   const { terms, active } = live.use((s) => ({ terms: s.terms[id] ?? NONE, active: s.activeTerm[id] }));
   const { size } = code.use((s) => ({ size: { ...DEFAULTS, ...s.settings }.terminalFontSize }));
   useTerms();
@@ -207,7 +207,7 @@ export function Panel({
   onFull: () => void;
 }): React.JSX.Element {
   const { panel } = code.use((s) => ({ panel: s.panel }));
-  const id = folder?.id ?? '';
+  const { id } = folder ?? home();
   const { problems, channel, active, terms } = live.use((s) => ({
     problems: s.problems,
     channel: s.channel,

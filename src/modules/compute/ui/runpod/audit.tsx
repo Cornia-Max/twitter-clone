@@ -74,7 +74,7 @@ export function AuditLog(): React.JSX.Element {
             {found.length === 0 && (
               <p className='px-4 py-10 text-center text-sm text-neutral-400'>Nothing matches your filters.</p>
             )}
-            <ul className='divide-y divide-[#242424] text-[13px]'>
+            <ul className='divide-y divide-(--rp-line) text-[13px]'>
               {found.slice(0, shown).map((e) => (
                 <li
                   key={e.id}

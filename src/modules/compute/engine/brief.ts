@@ -2,11 +2,16 @@ import { contributeBrief } from '@/world/brief';
 import { usd } from '@/world/money';
 import { skuById } from './catalog';
 import { balanceNow, burnRate } from './market/billing';
-import { isUp, liveMachines, ownedNodes } from './machines';
+import { isUp, liveMachines, machineById, ownedNodes } from './machines';
+import { PROVIDERS } from './market/providers';
 import { regionById } from './regions';
-import { dc, hazardState } from './state';
+import { dc, hazardState, isOwned } from './state';
+import type { CloudProvider } from '@/contracts/compute';
 
 const count = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+const over = (read: (provider: CloudProvider) => number): number =>
+  PROVIDERS.reduce((sum, provider) => sum + read(provider), 0);
 
 /** One or two factual lines about the player's machines for everyone who has reason to know. */
 export function infrastructureFacts(now: number): string[] {
@@ -18,11 +23,11 @@ export function infrastructureFacts(now: number): string[] {
       .slice(0, 4)
       .map(
         (m) =>
-          `${m.gpuCount}x ${skuById(m.skuId)?.name ?? m.skuId} in ${regionById(m.regionId)?.city ?? m.regionId}`
+          `${m.gpuCount}x ${skuById(m.skuId)?.name ?? m.skuId} at ${m.provider} in ${regionById(m.regionId)?.city ?? m.regionId}`
       )
       .join(', ');
     lines.push(
-      `Player's rented GPUs (not public): ${count(running.length, 'pod')} running${list ? ` (${list})` : ''}, ${pods.length - running.length} stopped or down; ${usd(Math.round(burnRate('runpod') + burnRate('vast')))}/hour, prepaid credits ${usd(Math.floor(balanceNow('runpod') + balanceNow('vast')))}.`
+      `Player's rented GPUs (not public): ${count(running.length, 'machine')} running${list ? ` (${list})` : ''}, ${pods.length - running.length} stopped or down; ${usd(Math.round(over(burnRate)))}/hour, prepaid credits ${usd(Math.floor(over(balanceNow)))}.`
     );
   }
   const nodes = ownedNodes();
@@ -50,7 +55,12 @@ export function infrastructureFacts(now: number): string[] {
     .slice(0, 2);
   for (const h of trouble)
     lines.push(
-      `Trouble right now: ${h.title} (${count(h.machineIds.length, "of the player's machine")} affected).`
+      `Trouble right now with ${h.machineIds
+        .slice(0, 3)
+        .map((id) => machineById(id))
+        .map((m) => m && `${m.name} at ${isOwned(m) ? "the player's own site" : m.provider}`)
+        .filter(Boolean)
+        .join(', ')}: ${h.title}.`
     );
   return lines;
 }

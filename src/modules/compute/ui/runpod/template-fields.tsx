@@ -12,13 +12,16 @@ export function TemplateFields({
   value,
   onChange,
   volume,
-  volumeFloorGb = 0
+  volumeFloorGb = 0,
+  disks = true
 }: {
   value: PodBody;
   onChange: (value: PodBody) => void;
   volume?: NetworkVolume;
   /** A volume disk can grow but never shrink. */
   volumeFloorGb?: number;
+  /** False where the disks have a place of their own. */
+  disks?: boolean;
 }): React.JSX.Element {
   const set = <K extends keyof PodBody>(key: K, next: PodBody[K]): void =>
     onChange({ ...value, [key]: next });
@@ -43,36 +46,38 @@ export function TemplateFields({
           onChange={(e) => set('startCommand', e.target.value)}
         />
       </Field>
-      <div className='grid grid-cols-1 gap-4 @lg:grid-cols-2'>
-        <Field label='Container Disk (GB)' hint='Temporary. Cleared when the Pod stops.'>
-          <Input
-            name='container-disk'
-            type='number'
-            min={5}
-            value={value.containerDiskGb}
-            onChange={(e) => set('containerDiskGb', whole(e.target.value))}
-          />
-        </Field>
-        <Field
-          label='Volume Disk (GB)'
-          hint={
-            volume
-              ? `${volume.name} is mounted instead.`
-              : volumeFloorGb
-                ? `Can grow, never shrink below ${volumeFloorGb} GB.`
-                : 'Kept while the Pod is stopped. Mounted at /workspace.'
-          }
-        >
-          <Input
-            name='volume-disk'
-            type='number'
-            min={volumeFloorGb}
-            disabled={!!volume}
-            value={volume ? volume.sizeGb : value.volumeGb}
-            onChange={(e) => set('volumeGb', whole(e.target.value))}
-          />
-        </Field>
-      </div>
+      {disks && (
+        <div className='grid grid-cols-1 gap-4 @lg:grid-cols-2'>
+          <Field label='Container Disk (GB)' hint='Temporary. Cleared when the Pod stops.'>
+            <Input
+              name='container-disk'
+              type='number'
+              min={5}
+              value={value.containerDiskGb}
+              onChange={(e) => set('containerDiskGb', whole(e.target.value))}
+            />
+          </Field>
+          <Field
+            label='Volume Disk (GB)'
+            hint={
+              volume
+                ? `${volume.name} is mounted instead.`
+                : volumeFloorGb
+                  ? `Can grow, never shrink below ${volumeFloorGb} GB.`
+                  : 'Kept while the Pod is stopped. Mounted at /workspace.'
+            }
+          >
+            <Input
+              name='volume-disk'
+              type='number'
+              min={volumeFloorGb}
+              disabled={!!volume}
+              value={volume ? volume.sizeGb : value.volumeGb}
+              onChange={(e) => set('volumeGb', whole(e.target.value))}
+            />
+          </Field>
+        </div>
+      )}
       <Field
         label='Expose Ports'
         hint='Up to 10 HTTP ports through the proxy, and TCP ports. For example 8888/http,22/tcp'
@@ -122,7 +127,7 @@ export function TemplatePicker({
       (!wanted || `${t.name} ${t.image}`.toLowerCase().includes(wanted))
   );
   return (
-    <Modal open={open} onClose={onClose} title='Change Template' wide>
+    <Modal open={open} onClose={onClose} title='Explore templates' wide>
       <div className='grid grid-cols-1 gap-3'>
         <span className='relative'>
           <Search
@@ -163,8 +168,8 @@ export function TemplatePicker({
                 className={cn(
                   'w-full rounded-md border p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-violet-500',
                   t.id === current
-                    ? 'border-violet-500 bg-[#1f1833]'
-                    : 'border-[#2c2c2c] bg-[#121212] hover:border-[#4a4a4a]'
+                    ? 'border-violet-500 bg-(--rp-picked)'
+                    : 'border-(--rp-line) bg-(--rp-field) hover:border-(--rp-strong)'
                 )}
               >
                 <span className='flex items-center justify-between gap-3 text-sm font-medium text-neutral-100'>

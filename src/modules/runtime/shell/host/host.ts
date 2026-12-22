@@ -9,7 +9,7 @@ import { Accounts } from './accounts';
 import { Journal } from './journal';
 import { Kernel } from './kernel';
 import { SEED_MODES } from './server-files';
-import { setAttr, shellState } from './state';
+import { attrsOf, dropAttrs, setAttr, shellState } from './state';
 import { Storage } from './storage';
 import { Units } from './units';
 import { APT, COMMAND_PACKAGE, PIP_COMMANDS, PREINSTALLED, TOOL_COMMANDS } from './packages';
@@ -117,6 +117,7 @@ export class Host {
   readonly journal = new Journal(this);
   readonly units = new Units(this);
   readonly jobs = new Set<Job>();
+  private measuring?: ReturnType<typeof setTimeout>;
   private readonly processes = new Map<number, ProcessEntry>();
   private pids: number;
   private booting?: Promise<void>;
@@ -161,7 +162,8 @@ export class Host {
       {
         owner: (path) => this.ownerOf(path),
         bootedAt: () => this.bootedAt,
-        nominal: (volume, path) => this.nominalSize(volume, path)
+        nominal: (volume, path) => this.nominalSize(volume, path),
+        free: (path) => this.free(path)
       }
     );
   }
@@ -224,6 +226,17 @@ export class Host {
     return this.machine?.ramGb ?? (this.kind === 'phone' ? 12 : 16);
   }
   get cpu(): (typeof CPUS)[number] {
+    const own = this.machine?.host;
+    // The marketplace lists what the host has: 'AMD EPYC 9355 32-Core Processor', 'Xeon® Gold 6330'.
+    if (own?.cpu) {
+      const intel = /xeon|intel|core/i.test(own.cpu) && !/amd|epyc|ryzen/i.test(own.cpu);
+      return {
+        model: intel && !/intel/i.test(own.cpu) ? `Intel(R) ${own.cpu.replace('®', '(R)')}` : own.cpu,
+        mhz: Math.round((own.cpuGhz || 2.4) * 1000),
+        vendor: intel ? 'GenuineIntel' : 'AuthenticAMD',
+        cache: intel ? 2048 : 1024
+      };
+    }
     const list = this.personal ? LAPTOPS : CPUS;
     return list[hash(this.machine?.datacenterId ?? this.key) % list.length];
   }
@@ -247,9 +260,15 @@ export class Host {
     const { record, machine } = this;
     const restarted = !!machine?.startedAt && machine.startedAt > record.bootedAt + 1000;
     if (record.seeded && !restarted) return this.settle();
-    // A container is made anew at every start; a server only boots again.
-    const kept = record.seeded && this.kind === 'owned';
-    if (record.seeded && !kept) await vfs.removeVolume(this.containerVolume);
+    // Runpod makes a new container at every start; a server and an instance of Vast.ai only boot again.
+    const kept =
+      record.seeded &&
+      (this.kind === 'owned' || machine?.provider === 'vast') &&
+      (await vfs.tree(this.containerVolume)).length > 0;
+    if (record.seeded && !kept) {
+      await vfs.removeVolume(this.containerVolume);
+      dropAttrs(this.containerVolume, '/');
+    }
     shellState.set((s) => {
       const before = s.hosts[this.key];
       s.hosts[this.key] = {
@@ -625,10 +644,13 @@ export class Host {
   private async ownDisks(): Promise<DiskUse[]> {
     const { machine } = this;
     const gib = 1024 ** 3;
-    const [container, data] = await Promise.all([
-      this.fs.usage('/root'),
-      this.fs.usage(this.kind === 'phone' ? '/storage/emulated/0' : '/workspace')
-    ]);
+    const image = (machine ? (tryService('compute')?.imageGb?.(machine.id) ?? 0) : 0.11) * gib;
+    const [container, data] = await Promise.all(
+      [
+        this.containerVolume,
+        this.fs.locate(this.kind === 'phone' ? '/storage/emulated/0' : '/workspace').volume
+      ].map((volume) => this.stored(volume))
+    );
     const packages =
       (Object.keys(this.record.packages).length * 9 + Object.keys(this.record.pip).length * 60) * 1024 * 1024;
     if (this.kind === 'phone')
@@ -641,6 +663,17 @@ export class Host {
           used: 61 * gib + data + container
         }
       ];
+    if (machine?.networkVolumeId && this.kind === 'owned')
+      return [
+        {
+          device: '/dev/vda1',
+          type: 'ext4',
+          at: '/',
+          size: machine.diskGb * gib,
+          used: image + container + packages
+        },
+        { device: '/dev/vdb', type: 'ext4', at: '/workspace', size: volumeGb(machine) * gib, used: data }
+      ];
     if (this.kind === 'owned')
       return [
         {
@@ -648,19 +681,58 @@ export class Host {
           type: 'ext4',
           at: '/',
           size: (machine?.diskGb ?? 960) * gib,
-          used: 21 * gib + data + container + packages
+          used: image + data + container + packages
         }
       ];
+    const split = !machine || machine.diskGb > 0;
     return [
       {
         device: 'overlay',
         type: 'overlay',
         at: '/',
         size: (machine?.containerDiskGb ?? (this.kind === 'notebook' ? (machine?.diskGb ?? 108) : 20)) * gib,
-        used: 0.11 * gib + container + packages
+        used: image + container + packages + (split ? 0 : data)
       },
-      { device: '/dev/md0', type: 'xfs', at: '/workspace', size: (machine?.diskGb ?? 20) * gib, used: data }
+      ...(split
+        ? [
+            {
+              device: '/dev/md0',
+              type: 'xfs',
+              at: '/workspace',
+              size: (machine?.diskGb ?? 20) * gib,
+              used: data
+            }
+          ]
+        : [])
     ];
+  }
+
+  private async stored(volume: string): Promise<number> {
+    const attrs = attrsOf(volume);
+    return (await vfs.tree(volume)).reduce(
+      (sum, { type, path, size }) =>
+        type === 'dir' ? sum : sum + (attrs[path]?.size ?? this.nominalSize(volume, path) ?? size),
+      0
+    );
+  }
+
+  /** Tells the provider's console how full the disks are, once after a series of commands. */
+  measure(): void {
+    if (!this.machineId) return;
+    clearTimeout(this.measuring);
+    this.measuring = setTimeout(async () => {
+      const { machineId } = this;
+      if (!machineId || !this.machine) return;
+      const [container, volume] = (await this.disks()).map(({ used, size }) => (size ? used / size : 0));
+      tryService('compute')?.reportDisks?.(machineId, { container, volume: volume ?? 0 });
+    }, 1000);
+  }
+
+  /** Bytes left on the disk that holds a path. */
+  async free(path: string): Promise<number> {
+    const disks = (await this.disks()).sort((a, b) => b.at.length - a.at.length);
+    const disk = disks.find(({ at }) => at === '/' || path === at || path.startsWith(`${at}/`)) ?? disks[0];
+    return Math.max(0, disk.size - disk.used);
   }
 
   private nominalSize(volume: string, path: string): number | undefined {
@@ -679,6 +751,11 @@ export class Host {
     return Math.max(0, clock.now() - this.bootedAt) || HOUR;
   }
 }
+
+const volumeGb = (machine: Machine): number =>
+  tryService('cloud')
+    ?.vmVolumes()
+    .find(({ id }) => id === machine.networkVolumeId)?.sizeGb ?? machine.diskGb;
 
 /** Short names no English locale has. */
 const EAST: Record<string, string> = {

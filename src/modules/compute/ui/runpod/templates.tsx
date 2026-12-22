@@ -151,7 +151,7 @@ export function Templates({ go }: { go: (to: string) => void }): React.JSX.Eleme
                       {t.image}
                     </p>
                   </div>
-                  <span className='shrink-0 rounded-[3px] bg-[#2a2a2a] px-1.5 py-0.5 text-[11px] text-neutral-300'>
+                  <span className='shrink-0 rounded-[3px] bg-(--rp-raised) px-1.5 py-0.5 text-[11px] text-neutral-300'>
                     {t.category}
                   </span>
                 </div>

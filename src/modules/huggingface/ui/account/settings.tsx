@@ -65,10 +65,10 @@ const TABS: { id: string; label: string; icon: IconName; view: () => React.JSX.E
 
 export function Settings({ tab, rest }: { tab: string; rest: string[] }): React.JSX.Element {
   const me = useMe();
-  const { navigate } = useNav();
+  const { navigate, pathname, query } = useNav();
   const found = TABS.find(({ id }) => id === tab);
   if (!found || (rest.length > 0 && !(tab === 'tokens' && rest[0] === 'new'))) return <NotFound />;
-  if (!me) return <SignInFirst to={`/settings/${tab}`} />;
+  if (!me) return <SignInFirst to={query.size ? `${pathname}?${query}` : pathname} />;
   const View = found.view;
   return (
     <main className={cn(wrap, 'grid flex-1 grid-cols-1 gap-x-10 pt-8 pb-20 @5xl:grid-cols-[260px_1fr]')}>

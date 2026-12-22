@@ -69,6 +69,8 @@ export interface ProviderAccount {
   emptySince?: Ms;
   /** Support already kept the data longer once in this empty spell. */
   graceExtended?: boolean;
+  /** The player does not want offers they did not ask for. */
+  quiet?: boolean;
 }
 
 export const freshProvider = (): ProviderAccount => ({
@@ -108,6 +110,8 @@ export interface LoadPoint {
   at: Ms;
   util: number;
   vramGb: number;
+  /** By index, when the GPUs are not all doing the same. */
+  gpus?: { util: number; vramGb: number }[];
 }
 
 export const history = createSlice(

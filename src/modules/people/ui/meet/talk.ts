@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { BrainError } from '@/brain';
 import { SECOND } from '@/kernel/clock';
+import { followSpeed, holdTime } from '@/kernel/time';
 import { getActor } from '@/world/actors';
 import {
   agentSpeaker,
@@ -48,6 +49,8 @@ export function useInterviewTalk(
     waiting
   }: { muted: boolean; /** The applicant has something to answer, or to say hello. */ waiting: boolean }
 ): InterviewTalk {
+  // The same meeting in two tabs: only the one that was opened last talks.
+  const room = useId();
   const [state, setState] = useState<InterviewTalk['state']>(waiting ? 'thinking' : 'idle');
   const [caption, setCaption] = useState('');
   const turn = useRef<Turn | null>(null);
@@ -61,11 +64,11 @@ export function useInterviewTalk(
     turn.current = null;
     if (!mine) return;
     mine.stop.abort();
-    if (inRoom('meet')) hush();
+    if (inRoom(room)) hush();
     const heard = mine.heard.filter(Boolean).join(' ');
     candidateSaid(candidateId, interviewId, heard && `${heard} —`);
     setState('idle');
-  }, [candidateId, interviewId]);
+  }, [candidateId, interviewId, room]);
 
   const answer = useCallback(
     (silent = false): void => {
@@ -83,7 +86,7 @@ export function useInterviewTalk(
         quiet.current = setTimeout(
           () => {
             if (turn.current || silences.current > 1) return;
-            if (earState.get().words || !inRoom('meet') || document.hidden) return listen();
+            if (earState.get().words || !inRoom(room) || document.hidden) return listen();
             silences.current++;
             again.current(true);
           },
@@ -112,7 +115,7 @@ export function useInterviewTalk(
           text: sentence,
           who,
           // Somebody else has the loudspeaker: a phone call.
-          silent: !inRoom('meet'),
+          silent: !inRoom(room),
           onStart: () => {
             setState('talking');
             show(heardOf(sentence, 0));
@@ -141,7 +144,7 @@ export function useInterviewTalk(
       if (!silent) silences.current = 0;
       listen();
     },
-    [actorId, candidateId, interviewId, cut]
+    [actorId, candidateId, interviewId, cut, room]
   );
 
   const tell = useCallback(
@@ -158,25 +161,30 @@ export function useInterviewTalk(
     again.current = answer;
     const actor = getActor(actorId);
     joinRoom({
-      id: 'meet',
+      id: room,
       people: actor ? [speakerOf(actor)] : [],
       open: !first.current.muted,
       hear: { onSpeech: cut, onTurn: tell },
       away: cut
     });
+    // People talk at the speed of people, however fast the days go by.
+    const stopHolding = holdTime(room, () => ({ why: 'You are in an interview' }));
+    followSpeed();
     // They say hello first, and answer what was said before the page was left.
     if (first.current.waiting) answer();
     return () => {
       clearTimeout(quiet.current);
       cut();
-      leaveRoom('meet');
+      leaveRoom(room);
+      stopHolding();
+      followSpeed();
     };
-  }, [actorId, answer, cut, tell]);
+  }, [actorId, answer, cut, room, tell]);
   useEffect(() => {
     if (first.current.muted === muted) return;
     first.current.muted = muted;
-    openMicrophone('meet', !muted);
-  }, [muted]);
+    openMicrophone(room, !muted);
+  }, [muted, room]);
 
   const finish = useCallback((): void => {
     const words = takeWords();

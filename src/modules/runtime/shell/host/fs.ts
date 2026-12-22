@@ -59,6 +59,8 @@ export class Fs {
       bootedAt: () => Ms;
       /** Size a file claims to have (weights recorded by the ML engine). */
       nominal?: (volume: string, path: string) => number | undefined;
+      /** Bytes left on the disk that holds a path. */
+      free?: (path: string) => Promise<number>;
     }
   ) {
     this.fixed = mounts;
@@ -240,6 +242,22 @@ export class Fs {
     return { ...place, real };
   }
 
+  /** What was free per mount when it was last counted, less what was written since. */
+  private readonly room = new Map<string, { bytes: number; until: number }>();
+
+  /** Takes room for `bytes` more in the file at a real path, or fails like a full disk. */
+  private async claim(path: string, bytes: number): Promise<void> {
+    if (!this.options.free || bytes <= 0) return;
+    const { at } = this.locate(path).mount;
+    let room = this.room.get(at);
+    if (!room || room.until < performance.now() || bytes > room.bytes) {
+      room = { bytes: await this.options.free(path), until: performance.now() + 20_000 };
+      this.room.set(at, room);
+    }
+    if (bytes > room.bytes) throw new FsError('ENOSPC', path);
+    room.bytes -= bytes;
+  }
+
   isSink(path: string): boolean {
     return !!this.synthetic.get(this.real(path))?.sink;
   }
@@ -265,8 +283,9 @@ export class Fs {
   async write(path: string, data: Chunk): Promise<void> {
     if (this.streams.size && (await this.pour(path, data))) return;
     if (this.isSink(path) || this.setting(path, data)) return;
-    const { volume, path: inner } = await this.target(path);
+    const { volume, path: inner, real } = await this.target(path);
     const attr = attrsOf(volume)[inner];
+    await this.claim(real, toBytes(data).length - (attr?.size ?? (await vfs.stat(volume, inner))?.size ?? 0));
     if (attr?.size !== undefined) setAttr(volume, inner, { size: undefined });
     await vfs.write(volume, inner, data);
   }
@@ -280,7 +299,8 @@ export class Fs {
   async append(path: string, data: Chunk): Promise<void> {
     if (this.streams.size && (await this.pour(path, data))) return;
     if (this.isSink(path) || this.setting(path, data)) return;
-    const { volume, path: inner } = await this.target(path);
+    const { volume, path: inner, real } = await this.target(path);
+    await this.claim(real, toBytes(data).length);
     if (!(await vfs.exists(volume, inner))) return vfs.write(volume, inner, data);
     const before = await vfs.raw(volume, inner);
     await vfs.write(
@@ -392,7 +412,9 @@ export class Fs {
   }
 
   async setNominalSize(path: string, size: number): Promise<void> {
-    const { volume, path: inner } = this.locate(this.real(path));
+    const real = this.real(path);
+    const { volume, path: inner } = this.locate(real);
+    await this.claim(real, size - ((await this.stat(real))?.size ?? 0));
     setAttr(volume, inner, { size });
   }
 

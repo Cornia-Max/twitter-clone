@@ -17,7 +17,8 @@ import type { TaskMap } from '@/kernel/scheduler';
 
 /* ------------------------------------------------------ before ---------------------------------------------------- */
 
-export type DueKind = 'appointment' | 'bill' | 'deadline' | 'alarm' | 'delivery' | 'payday';
+export type DueKind = 'appointment' | 'bill' | 'deadline' | 'alarm' | 'delivery' | 'payday' | 'credits';
+const GPU_CLOUDS = { spheron: 'Spheron', runpod: 'Runpod', vast: 'Vast.ai' } as const;
 export interface Due {
   kind: DueKind;
   title: string;
@@ -43,6 +44,10 @@ export function comingUp(from: Ms, to: Ms): Due[] {
     if (agreement.status === 'signed')
       for (const duty of agreement.obligations)
         if (duty.by === 'player' && duty.status === 'open') add('deadline', duty.text, duty.dueAt);
+  const cloud = tryService('cloud');
+  for (const [id, name] of Object.entries(GPU_CLOUDS) as [keyof typeof GPU_CLOUDS, string][])
+    if (cloud && !cloud.autoPay(id).enabled)
+      add('credits', `the last of your ${name} credits`, cloud.runsOutAt(id) ?? undefined);
   for (const at of tasks('law.due')) add('deadline', 'A deadline in court', at);
   for (const at of tasks('basics.alarm')) add('alarm', 'Alarm', at);
   for (const at of tasks('basics.timer')) add('alarm', 'Timer', at);
@@ -55,6 +60,7 @@ const NAMES: Record<DueKind, [one: string, many: string]> = {
   appointment: ['appointment', 'appointments'],
   deadline: ['deadline', 'deadlines'],
   bill: ['bill', 'bills'],
+  credits: ['GPU account out of credits', 'GPU accounts out of credits'],
   payday: ['payday', 'paydays'],
   delivery: ['parcel', 'parcels'],
   alarm: ['alarm', 'alarms']

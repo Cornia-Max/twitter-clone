@@ -1,6 +1,7 @@
 import cn from 'clsx';
 import { X } from 'lucide-react';
 import { Dialog } from '@/ui/dialog';
+import { enterSubmits } from '@/ui/enter-submits';
 import { Spinner } from '@/ui/spinner';
 import type { ComponentProps, ReactNode } from 'react';
 import type { CardFormAppearance } from '@/ui/card-form';
@@ -71,16 +72,23 @@ export const Textarea = ({ className, ...props }: ComponentProps<'textarea'>): R
 export function Field({
   label,
   hint,
+  error,
   children
 }: {
   label: ReactNode;
   hint?: ReactNode;
+  error?: string;
   children: ReactNode;
 }): React.JSX.Element {
   return (
     <label className='block'>
       <span className='mb-1 block text-[13px] font-medium text-neutral-800'>{label}</span>
       {children}
+      {error && (
+        <span role='alert' className='mt-1 block text-xs text-red-700'>
+          {error}
+        </span>
+      )}
       {hint && <span className='mt-1 block text-xs text-neutral-500'>{hint}</span>}
     </label>
   );
@@ -118,6 +126,7 @@ export const PillSelect = ({
   </select>
 );
 
+/** `from`: the selected part starts at the knob ('at least'). Otherwise it ends there ('at most'). */
 export function Slider({
   label,
   value,
@@ -125,30 +134,49 @@ export function Slider({
   min,
   max,
   step = 1,
+  from,
+  aside,
   onChange
 }: {
   label: string;
   value: number;
-  text: string;
+  text?: string;
   min: number;
   max: number;
   step?: number;
+  from?: boolean;
+  aside?: ReactNode;
   onChange: (value: number) => void;
 }): React.JSX.Element {
+  const at = `${((Math.min(max, Math.max(min, value)) - min) / (max - min)) * 100}%`;
+  const [left, right] = from ? ['#d4d4d4', '#315fff'] : ['#315fff', '#d4d4d4'];
   return (
-    <label className='block text-[13px]'>
-      <span className='block text-neutral-800'>{label}</span>
-      <span className='block text-xs font-medium text-neutral-900'>{text}</span>
+    <div className='text-xs'>
+      <div className='flex items-center justify-between gap-3'>
+        <span className={cn(aside && 'text-neutral-600')}>{label}</span>
+        {aside}
+      </div>
+      {text && <p className='mt-0.5 text-[11px] font-bold text-neutral-900'>{text}</p>}
       <input
         type='range'
+        aria-label={label}
+        aria-valuetext={text}
         min={min}
         max={max}
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className='mt-1 h-5 w-full cursor-pointer accent-[#2f5bff]'
+        style={{
+          background: `linear-gradient(to right, ${left} ${at}, ${right} ${at}) center / 100% 5px no-repeat`
+        }}
+        className={cn(
+          'mt-1.5 h-6 w-full cursor-pointer appearance-none rounded-full',
+          '[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border [&::-moz-range-thumb]:border-[#315fff] [&::-moz-range-thumb]:bg-white',
+          '[&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-[#315fff] [&::-webkit-slider-thumb]:bg-white',
+          FOCUS
+        )}
       />
-    </label>
+    </div>
   );
 }
 
@@ -236,7 +264,7 @@ export function Modal({
       label={title}
       fullScreenOnNarrow={wide}
       className={cn(
-        'flex w-full flex-col overflow-hidden! rounded-lg bg-white font-roboto text-neutral-900 shadow-2xl',
+        'light flex w-full flex-col overflow-hidden! rounded-lg bg-white font-roboto text-neutral-900 shadow-2xl',
         wide ? 'max-w-4xl' : 'max-w-md'
       )}
     >
@@ -251,7 +279,9 @@ export function Modal({
           <X size={18} />
         </button>
       </header>
-      <div className='thin-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-4'>{children}</div>
+      <div className='thin-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-4' onKeyDown={enterSubmits}>
+        {children}
+      </div>
       {footer && (
         <footer className='flex shrink-0 flex-wrap justify-end gap-2 border-t border-neutral-200 px-5 py-3'>
           {footer}

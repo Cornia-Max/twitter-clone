@@ -1,17 +1,21 @@
 import { DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { clamp, rng } from '@/kernel/rng';
+import { schedule } from '@/kernel/scheduler';
 import { mustSku } from '../catalog';
 import { raiseHazard, strike } from '../hazards/engine';
 import { inEpoch, isUp, machineById, metaOf, patchMachine } from '../machines';
 import { alert, mails } from '../mail';
 import { rateChanged } from '../market/billing';
 import { scarcity } from '../market/offers';
+import { usd } from '@/world/money';
 import { machinePath, providerOf } from '../market/providers';
 import { regionById } from '../regions';
 import { onPlan, plan, simNow } from '../sim';
 import { core } from '../state';
+import { loseBid, staying } from './bids';
 import { dispose, epochOf, halt } from './end';
 import { writeLog } from './logs';
+import { UNSAID } from './maintenance';
 import type { Id, Ms } from '@/contracts/common';
 
 declare module '../sim' {
@@ -132,12 +136,6 @@ onPlan('pod.hostFailure', ({ id }, at) => {
   );
 });
 
-const WORK = [
-  'We are updating the GPU driver and host kernel.',
-  'We are replacing a power distribution unit in the rack.',
-  'We are upgrading the network switches of this row.',
-  'We are updating GPU firmware to fix a stability issue.'
-];
 onPlan('pod.maintenance.announce', ({ id, round }, at) => {
   const machine = machineById(id);
   if (!machine || machine.status === 'terminated') return;
@@ -147,11 +145,10 @@ onPlan('pod.maintenance.announce', ({ id, round }, at) => {
   const offset = Math.round((region?.lon ?? 0) / 15);
   const startsAt = (Math.floor(at / DAY) + r.int(3, 7)) * DAY + (r.pick([2, 3, 4, 5]) - offset) * HOUR;
   const endsAt = startsAt + r.pick([2, 3, 4, 6]) * HOUR;
-  const note = r.pick(WORK);
   const hazard = raiseHazard({
     kind: 'maintenance',
     title: `Scheduled maintenance in ${region?.name ?? machine.regionId}`,
-    detail: note,
+    detail: UNSAID,
     regionId: machine.regionId,
     machineIds: [id],
     severity: 'minor',
@@ -159,10 +156,8 @@ onPlan('pod.maintenance.announce', ({ id, round }, at) => {
     endsAt,
     source: 'simulated'
   });
-  patchMachine(id, (m) => void (m.maintenance = { startsAt, endsAt, note }));
-  const provider = providerOf(machine);
-  if (provider)
-    mails.maintenanceNotice(provider, machine.name, region?.name ?? machine.regionId, startsAt, endsAt, note);
+  patchMachine(id, (m) => void (m.maintenance = { startsAt, endsAt, note: UNSAID }));
+  schedule('compute.maintenance', { id, hazardId: hazard.id }, { at, key: `maintenance:${id}` });
   plan('pod.maintenance.begin', { id, hazardId: hazard.id, round }, startsAt, `maint:${id}`);
 });
 onPlan('pod.maintenance.begin', ({ id, hazardId, round }, at) => {
@@ -186,7 +181,7 @@ export function planSpotEnd(id: Id): void {
   const machine = machineById(id);
   if (!machine || machine.tier !== 'spot') return;
   const now = simNow();
-  const mean = (70 - 58 * scarcity(machine.skuId, machine.regionId, now)) * HOUR;
+  const mean = (70 - 58 * scarcity(machine.skuId, machine.regionId, now)) * HOUR * staying(machine);
   plan(
     'pod.outbid',
     { id, epoch: epochOf(id) },
@@ -199,18 +194,22 @@ onPlan('pod.outbid', ({ id, epoch }) => {
   if (!machine || !inEpoch(id, epoch)) return;
   const provider = providerOf(machine);
   const gpu = `${machine.gpuCount}x ${mustSku(machine.skuId).name}`;
+  const rivalCents = loseBid(id);
   // A container goes and its volume stays; a virtual machine goes with its disk.
   if (machine.vm) dispose(id, 'Terminated: spot capacity was reclaimed');
   else {
     writeLog(id, 'container', ['Received SIGTERM']);
-    halt(id, 'Interrupted: spot capacity was reclaimed');
+    halt(id, rivalCents ? `Outbid at ${usd(rivalCents)}/hr` : 'Interrupted: spot capacity was reclaimed');
   }
   if (provider) {
-    mails.interrupted(provider, machine.name, gpu, !!machine.vm);
+    if (rivalCents) mails.outbid(machine.name, gpu, machine.hourlyCents, rivalCents);
+    else mails.interrupted(provider, machine.name, gpu, !!machine.vm);
     alert({
       from: provider,
-      title: `${machine.name} was interrupted`,
-      body: `The ${gpu} spot capacity was reclaimed. ${machine.vm ? 'The instance was terminated.' : 'The volume is intact.'}`,
+      title: rivalCents ? `${machine.name} was outbid` : `${machine.name} was interrupted`,
+      body: rivalCents
+        ? `Somebody bids ${usd(rivalCents)}/hr. The instance is stopped and its disk is kept.`
+        : `The ${gpu} spot capacity was reclaimed. ${machine.vm ? 'The instance was terminated.' : 'The volume is intact.'}`,
       path: machinePath(machine)
     });
   }

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useBattery } from '@/os/shell/battery';
 import { os } from '@/os/api';
+import { update } from '@/os/shell/updates';
 import { useAccount } from '@/world/accounts';
 import { replyTimeInWords, useReplyTime } from '@/world/pace';
 import { usePlayer } from '@/world/player';
@@ -56,6 +57,7 @@ function useEntries(): Entry[][] {
   const battery = useBattery();
   const replyTime = useReplyTime();
   const me = usePlayer();
+  const updateReady = update.use((s) => s.ready);
   return [
     [
       {
@@ -65,7 +67,7 @@ function useEntries(): Entry[][] {
           ? `${model ?? 'Connected'}, budget, activity, backup`
           : 'Not connected: the world is quiet',
         icon: <BrandLogo brand='claude' size={40} variant='tile' className='rounded-full!' />,
-        covers: ['/activity', '/data', '/memory']
+        covers: ['/activity', '/cash', '/data', '/memory']
       },
       {
         to: '/time',
@@ -183,7 +185,7 @@ function useEntries(): Entry[][] {
       {
         to: '/system',
         title: 'System',
-        detail: 'Units, date and time, restart',
+        detail: updateReady ? 'Update ready' : 'Updates, units, date and time, restart',
         icon: <Settings2 />,
         tone: 'grey'
       },

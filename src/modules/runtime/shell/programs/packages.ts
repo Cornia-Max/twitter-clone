@@ -215,9 +215,9 @@ const CONDA_NAMES: Record<string, string> = {
   'uvicorn-standard': 'uvicorn',
   'msgpack-python': 'msgpack'
 };
-/** Parts of a conda environment that no wheel depends on. */
+/** Parts of a conda environment that no wheel for this Python on Linux depends on. */
 const NOT_PYTHON =
-  /^(python|python_abi|_.*|lib.*|.*-gpl-tools|cuda.*|cudnn|mkl|nccl|openssl|zlib|zstd|bzip2|ca-certificates|tzdata|qhull|freetype|c-ares|snappy|lz4-c|vc|ucrt|vs.*|.*-abi3-compat|numpy_abi|sleef|magma|orc|aws-.*|re2|readline|ncurses|icu)$/;
+  /^(nomkl|colorama|pywin.*|win_.*|tomli|exceptiongroup|importlib[-_].*|zipp|pybind11.*|scikit-build-core|optree|gmpy2|pysocks|brotli.*|python|python_abi|_.*|lib.*|.*-gpl-tools|cuda.*|cudnn|mkl|nccl|openssl|zlib|zstd|bzip2|ca-certificates|tzdata|qhull|freetype|c-ares|snappy|lz4-c|vc|ucrt|vs.*|.*-abi3-compat|numpy_abi|sleef|magma|orc|aws-.*|re2|readline|ncurses|icu)$/;
 
 /**
  * PyPI's JSON files are closed to readers like the mirror; its release feeds are open. They tell which versions exist,
@@ -289,7 +289,11 @@ async function fromFeed(p: Proc, name: string, version?: string): Promise<Pypi |
         filename: `${file}-${latest}-${pure ? 'py3-none-any' : 'cp314-cp314-manylinux_2_28_x86_64'}.whl`,
         size: build?.size ?? 0,
         packagetype: 'bdist_wheel'
-      }
+      },
+      // Whatever has compiled parts can be built from source where there is no wheel for it, like on the phone.
+      ...(pure
+        ? []
+        : [{ filename: `${file}-${latest}.tar.gz`, size: build?.size ?? 0, packagetype: 'sdist' }])
     ]
   };
 }
@@ -457,7 +461,11 @@ async function requirementsOf(
 }
 
 const managed = (p: Proc): boolean =>
-  p.host.kind === 'owned' && !p.host.personal && !p.env.VIRTUAL_ENV && !p.env.CONDA_PREFIX;
+  p.host.kind === 'owned' &&
+  !p.host.personal &&
+  p.host.ubuntu >= '24' &&
+  !p.env.VIRTUAL_ENV &&
+  !p.env.CONDA_PREFIX;
 const EXTERNALLY_MANAGED = `error: externally-managed-environment
 
 × This environment is externally managed

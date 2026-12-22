@@ -18,7 +18,7 @@ export const OFFICIAL_TEMPLATES: CloudTemplate[] = [
     'Runpod Pytorch 2.8.0',
     'runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404',
     30,
-    50,
+    0,
     '8888/http,22/tcp',
     'PyTorch 2.8.0, CUDA 12.8.1, Python 3.12 and JupyterLab on Ubuntu 24.04.'
   ),
@@ -138,7 +138,8 @@ export const knownImageGb = (image: string): number | undefined =>
   IMAGE_SIZES.find(([pattern]) => pattern.test(image))?.[1];
 
 /** Images the hosts keep warm: only the start of the container has to be waited for. */
-export const isCached = (image: string): boolean => /^runpod\/(pytorch|base)/.test(image);
+export const isCached = (image: string): boolean =>
+  /^(runpod\/(pytorch|base)|vastai\/(base-image|pytorch))/.test(image);
 
 /** 'user/image:tag', 'image', 'ghcr.io/user/image@sha256:…' */
 export const isImageRef = (image: string): boolean =>

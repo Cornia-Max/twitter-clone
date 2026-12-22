@@ -1,10 +1,18 @@
 import { useState } from 'react';
-import { Archive, Calendar, Globe, HeartHandshake, Info, RotateCcw, ShieldCheck } from 'lucide-react';
+import {
+  Archive,
+  Calendar,
+  CircleArrowDown,
+  Globe,
+  HeartHandshake,
+  Info,
+  RotateCcw,
+  ShieldCheck
+} from 'lucide-react';
 import { SECOND, useNow } from '@/kernel/clock';
-import { slices } from '@/kernel/slice';
-import { vfs } from '@/kernel/vfs';
 import { world } from '@/kernel/world';
 import { os } from '@/os/api';
+import { reload, update } from '@/os/shell/updates';
 import { player, usePlayer } from '@/world/player';
 import { settings } from '@/world/settings';
 import { fullDate, timeAgo } from '@/ui/format';
@@ -12,6 +20,7 @@ import { SimMark } from '@/ui/sim-mark';
 import { Button, MaterialDialog, TextField } from '../../shared/controls';
 import { RealLink } from '../../shared/key-form';
 import { Cell, Group, Line, Page, RadioRow, Row, useNav } from '../kit';
+import { versionName } from './update';
 
 const NAVIGATION = [
   { id: 'gestures', title: 'Gesture navigation', detail: 'Swipe up to go home, from the side to go back' },
@@ -23,17 +32,21 @@ const UNITS = [
   { id: 'imperial', title: 'Imperial', detail: 'Fahrenheit, miles' }
 ] as const;
 
-async function restart(): Promise<void> {
-  await Promise.all([slices.flushAll(), vfs.flush()]);
-  location.reload();
-}
-
 export function SystemPage(): React.JSX.Element {
   const units = settings.use((s) => s.units);
   const navigation = os.use((s) => s.navigation);
   const now = useNow(SECOND);
+  const ready = update.use((s) => s.ready);
   return (
     <Page title='System'>
+      <Group>
+        <Row
+          to='/system/update'
+          icon={<Line>{<CircleArrowDown />}</Line>}
+          title='System update'
+          detail={ready ? 'Update ready' : 'Your phone is up to date'}
+        />
+      </Group>
       <Group
         title='Date & time'
         note='The time in this world is the real time, unless you skip ahead or let it run faster in Speed & time.'
@@ -81,7 +94,7 @@ export function SystemPage(): React.JSX.Element {
           icon={<Line>{<RotateCcw />}</Line>}
           title='Restart phone'
           detail='Reloads the page. Nothing is lost'
-          onClick={() => void restart()}
+          onClick={() => void reload()}
         />
       </Group>
     </Page>
@@ -161,10 +174,8 @@ export function AboutPage(): React.JSX.Element {
           title='In use since'
           detail={bornAt ? `${fullDate(bornAt)} (${timeAgo(bornAt, { style: 'long' })})` : 'Today'}
         />
-        <Row
-          title='Build'
-          detail={`MW1.${process.env.NODE_ENV === 'production' ? 'release' : 'development'}`}
-        />
+        <Row to='/system/update' title='Version' detail={versionName()} />
+        <Row to='/system/whats-new' title='What is new' detail='What came with the last updates' />
       </Group>
       <Group title='Legal'>
         <Row

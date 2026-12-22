@@ -69,13 +69,17 @@ export const revokeApiKey = (id: Id): void =>
     if (key) key.revokedAt = clock.now();
   });
 
+export async function activeKey(secret: string): Promise<ApiKey | null> {
+  const hash = await digest(secret);
+  const key = apiKeys.get().items.find((k) => k.hash === hash);
+  return key && isActive(key) ? key : null;
+}
+
 /** The active key behind an `Authorization` header. */
 export async function keyOf(header: string | undefined): Promise<ApiKey | null> {
   const secret = /^Bearer\s+(\S+)$/i.exec(header ?? '')?.[1];
-  if (!secret) return null;
-  const hash = await digest(secret);
-  const key = apiKeys.get().items.find((k) => k.hash === hash);
-  if (!key || !isActive(key)) return null;
+  const key = secret ? await activeKey(secret) : null;
+  if (!key) return null;
   apiKeys.set((s) => {
     const used = s.items.find((k) => k.id === key.id);
     if (used) used.lastUsedAt = clock.now();

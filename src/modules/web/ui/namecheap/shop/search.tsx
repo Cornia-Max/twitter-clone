@@ -1,12 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import cn from 'clsx';
-import { Check, Search, ShoppingCart } from 'lucide-react';
-import { service } from '@/kernel/services';
+import { Check, ChevronDown, Search, ShoppingCart } from 'lucide-react';
 import { usd } from '@/world/money';
-import { cleanDomain, domainProblem, TLDS } from '../../../engine';
+import { cleanDomain, domainProblem, relatedNames, TLDS } from '../../../engine';
+import { blend, useFreeNames } from '../../shared/free-names';
 import { addToCart, namecheap, priceFor, REGISTRAR, removeFromCart } from '../engine/state';
 import { Button, focus, Notice, PANEL } from '../kit';
-import type { DomainQuote } from '@/contracts/web';
 import type { Go } from './frame';
 
 export function SearchBox({
@@ -127,36 +126,25 @@ const ENDINGS = [
   'eu'
 ];
 
+/** The name that was typed (with .com when it has no ending), and what else could be had in its place. */
 function namesFor(query: string): string[] {
   const clean = cleanDomain(query.replace(/[^\w.-]+/g, ''));
   const [label, ...rest] = clean.split('.');
   const tld = rest.join('.');
-  return [...(TLDS[tld] ? [tld] : []), ...ENDINGS.filter((e) => e !== tld)]
+  const [first, ...others] = [...(TLDS[tld] ? [tld] : []), ...ENDINGS.filter((e) => e !== tld)]
     .map((e) => `${label}.${e}`)
     .filter((name) => !domainProblem(name));
+  return first ? [first, ...blend(others, relatedNames(label))] : [];
 }
 
 export function Results({ query, go }: { query: string; go: Go }): React.JSX.Element {
-  const [most, setMost] = useState(10);
-  const [quotes, setQuotes] = useState<Record<string, DomainQuote | null>>({});
+  const [want, setWant] = useState(10);
+  const [showTaken, setShowTaken] = useState(false);
   const cart = namecheap.use((s) => s.cart);
-  const names = namesFor(query);
-  const key = names.slice(0, most).join();
+  const [typed, ...others] = namesFor(query);
+  const { quotes, free, taken, more } = useFreeNames(typed, others, want, REGISTRAR);
   const wantedTld = cleanDomain(query).split('.').slice(1).join('.');
-
-  useEffect(() => {
-    let alive = true;
-    for (const name of key.split(',').filter(Boolean))
-      void service('web')
-        .checkDomain(name, REGISTRAR)
-        .then(
-          (quote) => alive && setQuotes((now) => ({ ...now, [name]: quote })),
-          () => alive && setQuotes((now) => ({ ...now, [name]: null }))
-        );
-    return () => {
-      alive = false;
-    };
-  }, [key]);
+  const gone = quotes[typed] && !quotes[typed].available && !quotes[typed].unknown;
 
   const row = (name: string, first: boolean): React.JSX.Element => {
     const quote = quotes[name];
@@ -217,7 +205,9 @@ export function Results({ query, go }: { query: string; go: Go }): React.JSX.Ele
         ) : mine ? (
           <Button onClick={() => go(`${PANEL}/Domains/DomainControlPanel/${name}/domain`)}>Manage</Button>
         ) : (
-          <span className='text-xs font-bold text-(--muted) uppercase'>{quote ? 'Taken' : 'No answer'}</span>
+          <span className='text-xs font-bold text-(--muted) uppercase'>
+            {quote && !quote.unknown ? 'Taken' : 'No answer'}
+          </span>
         )}
       </li>
     );
@@ -226,12 +216,12 @@ export function Results({ query, go }: { query: string; go: Go }): React.JSX.Ele
   return (
     <div className='mx-auto max-w-4xl px-4 py-8'>
       <SearchBox key={query} start={query} go={go} />
-      {wantedTld && !TLDS[wantedTld] && names.length > 0 && (
+      {wantedTld && !TLDS[wantedTld] && typed && (
         <div className='mt-5'>
           <Notice kind='warning'>.{wantedTld} domains are not sold here. These endings are.</Notice>
         </div>
       )}
-      {!names.length ? (
+      {!typed ? (
         <div className='mt-5'>
           <Notice kind='error'>
             Enter a name with letters, numbers and hyphens, such as my-idea.com.{' '}
@@ -240,12 +230,30 @@ export function Results({ query, go }: { query: string; go: Go }): React.JSX.Ele
         </div>
       ) : (
         <>
-          <ul className='mt-6'>{row(names[0], true)}</ul>
-          <h2 className='mt-8 mb-2 text-xl font-light text-(--muted)'>More endings</h2>
-          <ul className='border-t border-(--hair)'>{names.slice(1, most).map((name) => row(name, false))}</ul>
-          {names.length > most && (
+          <ul className='mt-6'>{row(typed, true)}</ul>
+          <h2 className='mt-8 mb-2 text-xl font-light text-(--muted)'>
+            {gone ? 'You can have these' : 'More names for you'}
+          </h2>
+          <ul className='border-t border-(--hair)'>{free.map((name) => row(name, false))}</ul>
+          {more && (
             <div className='mt-6 text-center'>
-              <Button onClick={() => setMost(most + 10)}>Show more</Button>
+              <Button onClick={() => setWant(want + 10)}>Show more</Button>
+            </div>
+          )}
+          {taken.length > 0 && (
+            <div className='mt-8 border-t border-(--hair)'>
+              <button
+                type='button'
+                aria-expanded={showTaken}
+                className={cn(focus, 'flex w-full items-center gap-2 px-4 py-4 text-left text-(--muted)')}
+                onClick={() => setShowTaken(!showTaken)}
+              >
+                Already registered by others ({taken.length})
+                <ChevronDown size={17} className={cn('transition-transform', showTaken && 'rotate-180')} />
+              </button>
+              {showTaken && (
+                <ul className='border-t border-(--hair)'>{taken.map((name) => row(name, false))}</ul>
+              )}
             </div>
           )}
         </>

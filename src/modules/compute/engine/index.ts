@@ -37,6 +37,9 @@ import {
   setAutoPay,
   topUp
 } from './market/billing';
+import { watchChargebacks } from './market/chargebacks';
+import { watchProviders } from './grants';
+import { watchMaintenance } from './pods/maintenance';
 import { listOffers } from './market/offers';
 import { storageHourlyCents } from './market/rates';
 import { OFFICIAL_TEMPLATES } from './market/templates';
@@ -61,6 +64,7 @@ import {
   terminate,
   watchSuspensions
 } from './pods/pods';
+import { setBid } from './pods/bids';
 import { setMaxPrice } from './pods/spot-price';
 import { setTimers } from './pods/timers';
 import { tendBoots } from './pods/boot';
@@ -77,7 +81,7 @@ import { nvidiaSmiOf } from './smi';
 import { core, dc, freshProvider, hazardState, history } from './state';
 import { advance } from './sim';
 import { seriesOf, telemetryOf } from './telemetry';
-import { attach, capacity, detach } from './work';
+import { attach, capacity, detach, endPageWork, imageGb, reportDisks } from './work';
 import type { OfferFilter } from './market/offers';
 import type { ModuleDef } from '@/contracts/module';
 import type {
@@ -149,6 +153,8 @@ export const compute: ComputeService = {
     else terminate(id);
   },
   attach,
+  imageGb,
+  reportDisks,
   detach,
   capacity,
   nvidiaSmi: (id) => {
@@ -225,6 +231,7 @@ export const cloud: CloudService = {
   quoteStop,
   setTimers,
   setMaxPrice,
+  setBid,
   vmVolumes,
   vmVolumeRegions,
   createVmVolume,
@@ -232,6 +239,8 @@ export const cloud: CloudService = {
   removeVmVolume,
   spheronMarket,
   reservations: () => Object.values(core.get().reservations),
+  marketing: (provider) => !core.get().providers[provider].quiet,
+  setMarketing: (provider, on) => core.set((s) => void (s.providers[provider].quiet = !on)),
   support: supportOf,
   storageHourlyCents
 };
@@ -307,6 +316,7 @@ export function startCompute(): (() => void)[] {
     core.set((s) => {
       for (const p of PROVIDERS) s.providers[p] ??= freshProvider();
     });
+  endPageWork();
   // Plans survive reloads; these only make sure the recurring ones exist after an update of the engine.
   rateChanged();
   watchRegions();
@@ -318,6 +328,9 @@ export function startCompute(): (() => void)[] {
     watchRentals(),
     watchSuspensions(),
     watchReservations(),
+    watchChargebacks(),
+    watchMaintenance(),
+    watchProviders(),
     ...openDesks()
   ];
 }
@@ -443,9 +456,9 @@ export const useStatusHistory = (id: Id | undefined): StatusChange[] =>
 const NO_CHANGES: StatusChange[] = [];
 
 export function useHazards(filter: { regionId?: string; machineId?: Id; active?: boolean } = {}): Hazard[] {
-  const now = useNow(MINUTE);
+  useNow(MINUTE);
   hazardState.use((s) => s.items);
-  return findHazards(filter, now);
+  return findHazards(filter, clock.now());
 }
 
 export const useTemplates = (): CloudTemplate[] =>
@@ -489,5 +502,6 @@ export const useHostPayouts = (): {
 } => dc.use((s) => ({ payouts: s.payouts, owedCents: s.owed.cents }));
 
 export { mustSku, skuById } from './catalog';
+export { randomName as randomPodName } from './pods/names';
 export { regionById, allRegions } from './regions';
 export type { OfferFilter };

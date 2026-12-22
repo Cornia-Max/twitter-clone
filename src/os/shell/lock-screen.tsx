@@ -15,6 +15,7 @@ import { usePan } from './pan';
 import { PinPad } from './pin-pad';
 import { calm } from './stage';
 import { clockDate, clockTime, useMinute } from './time';
+import { UpdateStrip } from './update-strip';
 import { SkyIcon, useWeather } from './weather';
 
 function DateLine({ className, stacked }: { className?: string; stacked?: boolean }): React.JSX.Element {
@@ -181,6 +182,7 @@ function LockedScreen(): React.JSX.Element {
             ))}
           </div>
         )}
+        <UpdateStrip locked className='pt-3 [text-shadow:none]' />
         <div className='flex shrink-0 items-end justify-between px-7 pt-3 pb-5'>
           <Shortcut appId='wallet' label='Wallet' icon={<Wallet size={23} />} />
           <button
