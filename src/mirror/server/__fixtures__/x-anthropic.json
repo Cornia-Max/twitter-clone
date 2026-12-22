@@ -1,0 +1,662 @@
+{
+  "vx": {
+    "created_at": "Mon Jan 25 22:45:28 +0000 2021",
+    "description": "We're an AI safety and research company that builds reliable, interpretable, and steerable AI systems. Talk to our AI assistant @claudeai on https://t.co/FhDI3KQh0n.",
+    "fetched_on": 1797920182,
+    "followers_count": 2151323,
+    "following_count": 2,
+    "id": 1353836358901501952,
+    "latest_tweets": [
+      {
+        "allSameType": true,
+        "article": null,
+        "combinedMediaUrl": null,
+        "communityNote": null,
+        "conversationID": "2135163825662177436",
+        "date": "Tue Dec 22 00:01:40 +0000 2026",
+        "date_epoch": 1797897700,
+        "fetched_on": 1797920182,
+        "hasMedia": true,
+        "hashtags": [],
+        "lang": "en",
+        "likes": 308,
+        "mediaURLs": ["https://pbs.twimg.com/card_img/2135163828841426945/NyzaDpAo?format=jpg&name=800x419"],
+        "media_extended": [
+          {
+            "size": {
+              "height": 419,
+              "width": 800
+            },
+            "type": "image",
+            "url": "https://pbs.twimg.com/card_img/2135163828841426945/NyzaDpAo?format=jpg&name=800x419"
+          }
+        ],
+        "pollData": null,
+        "possibly_sensitive": false,
+        "qrtURL": null,
+        "replies": 39,
+        "replyingTo": "AnthropicAI",
+        "replyingToID": "2135163825662177436",
+        "retweetURL": null,
+        "retweets": 23,
+        "text": "Our aim is to keep AI from improving itself faster than humans can understand and control it.\n\nThat requires careful measurement and public transparency, so we’re also publishing updated data on how AI is changing research at Anthropic. https://www.anthropic.com/research/ai-changing-ai-research",
+        "translation": null,
+        "tweetID": "2135163826941436372",
+        "tweetURL": "https://twitter.com/AnthropicAI/status/2135163826941436372",
+        "user_name": "Anthropic",
+        "user_profile_image_url": "https://pbs.twimg.com/profile_images/1798110641414443008/XP8gyBaY_normal.jpg",
+        "user_screen_name": "AnthropicAI"
+      },
+      {
+        "allSameType": true,
+        "article": null,
+        "combinedMediaUrl": null,
+        "communityNote": null,
+        "conversationID": "2135163825662177436",
+        "date": "Tue Dec 22 00:01:40 +0000 2026",
+        "date_epoch": 1797897700,
+        "fetched_on": 1797920182,
+        "hasMedia": true,
+        "hashtags": [],
+        "lang": "en",
+        "likes": 2604,
+        "mediaURLs": ["https://pbs.twimg.com/card_img/2135162676372447232/L8Oc15Ub?format=jpg&name=800x419"],
+        "media_extended": [
+          {
+            "size": {
+              "height": 419,
+              "width": 800
+            },
+            "type": "image",
+            "url": "https://pbs.twimg.com/card_img/2135162676372447232/L8Oc15Ub?format=jpg&name=800x419"
+          }
+        ],
+        "pollData": null,
+        "possibly_sensitive": false,
+        "qrtURL": null,
+        "replies": 388,
+        "replyingTo": null,
+        "replyingToID": null,
+        "retweetURL": null,
+        "retweets": 209,
+        "text": "We recently piloted a speed limit on AI self-improvement. For 14 days, a new internal frontier model could be used for safety and other work, but not for building more capable models.\n\nWe’re sharing what we learned to inform other labs and policymakers. https://www.anthropic.com/news/piloting-a-speed-limit",
+        "translation": null,
+        "tweetID": "2135163825662177436",
+        "tweetURL": "https://twitter.com/AnthropicAI/status/2135163825662177436",
+        "user_name": "Anthropic",
+        "user_profile_image_url": "https://pbs.twimg.com/profile_images/1798110641414443008/XP8gyBaY_normal.jpg",
+        "user_screen_name": "AnthropicAI"
+      },
+      {
+        "allSameType": true,
+        "article": null,
+        "combinedMediaUrl": null,
+        "communityNote": null,
+        "conversationID": "2135097431272693850",
+        "date": "Mon Dec 21 19:37:50 +0000 2026",
+        "date_epoch": 1797881870,
+        "fetched_on": 1797920182,
+        "hasMedia": false,
+        "hashtags": [],
+        "lang": "en",
+        "likes": 17293,
+        "mediaURLs": [],
+        "media_extended": [],
+        "pollData": null,
+        "possibly_sensitive": false,
+        "qrtURL": "https://twitter.com/i/status/2135097185549070631",
+        "replies": 828,
+        "replyingTo": null,
+        "replyingToID": null,
+        "retweetURL": null,
+        "retweets": 1181,
+        "text": "Claude Opus 5.6 and Sonnet 5.6 are here:",
+        "translation": null,
+        "tweetID": "2135097431272693850",
+        "tweetURL": "https://twitter.com/AnthropicAI/status/2135097431272693850",
+        "user_name": "Anthropic",
+        "user_profile_image_url": "https://pbs.twimg.com/profile_images/1798110641414443008/XP8gyBaY_normal.jpg",
+        "user_screen_name": "AnthropicAI"
+      }
+    ],
+    "location": "",
+    "name": "Anthropic",
+    "profile_image_url": "https://pbs.twimg.com/profile_images/1798110641414443008/XP8gyBaY_normal.jpg",
+    "protected": false,
+    "screen_name": "AnthropicAI",
+    "tweet_count": 1810
+  },
+  "fx": {
+    "code": 200,
+    "message": "OK",
+    "user": {
+      "screen_name": "AnthropicAI",
+      "url": "https://x.com/AnthropicAI",
+      "id": "1353836358901501952",
+      "followers": 2151502,
+      "following": 2,
+      "likes": 1603,
+      "media_count": 678,
+      "statuses": 1810,
+      "name": "Anthropic",
+      "description": "We're an AI safety and research company that builds reliable, interpretable, and steerable AI systems. Talk to our AI assistant @claudeai on https://claude.ai.",
+      "raw_description": {
+        "text": "We're an AI safety and research company that builds reliable, interpretable, and steerable AI systems. Talk to our AI assistant @claudeai on https://t.co/FhDI3KQh0n.",
+        "facets": [
+          {
+            "type": "mention",
+            "indices": [128, 137],
+            "original": "claudeai",
+            "id": ""
+          },
+          {
+            "type": "url",
+            "indices": [141, 164],
+            "original": "https://t.co/FhDI3KQh0n",
+            "replacement": "https://claude.ai",
+            "display": "claude.ai"
+          }
+        ]
+      },
+      "location": "",
+      "banner_url": "https://pbs.twimg.com/profile_banners/1353836358901501952/1795106207",
+      "avatar_url": "https://pbs.twimg.com/profile_images/1798110641414443008/XP8gyBaY_normal.jpg",
+      "joined": "Mon Jan 25 22:45:28 +0000 2021",
+      "protected": false,
+      "website": {
+        "url": "https://anthropic.com",
+        "display_url": "anthropic.com"
+      },
+      "verification": {
+        "verified": true,
+        "verified_at": null,
+        "type": "organization"
+      },
+      "type": "profile"
+    }
+  },
+  "syndication": {
+    "props": {
+      "pageProps": {
+        "timeline": {
+          "entries": [
+            {
+              "type": "tweet",
+              "entry_id": "tweet-2135163826941436372",
+              "sort_index": "2135266296525225984",
+              "content": {
+                "tweet": {
+                  "id": 0,
+                  "location": "",
+                  "card": {
+                    "name": "summary_large_image",
+                    "url": "https://t.co/BtwhtvRJnG",
+                    "card_type_url": "http://card-type-url-is-deprecated.invalid",
+                    "binding_values": {
+                      "photo_image_full_size_large": {
+                        "image_value": {
+                          "alt": "A vintage photo of hands guiding thread on a textile machine, beside a diagram of a punch-card loom mechanism on blue paper.",
+                          "height": 419,
+                          "url": "https://pbs.twimg.com/card_img/2135163828841426945/NyzaDpAo?format=jpg&name=800x419",
+                          "width": 800
+                        },
+                        "type": "IMAGE"
+                      },
+                      "description": {
+                        "string_value": "We share new data on how research work is changing at Anthropic. Humans increasingly act as managers of AI agents, and no area of our research is fully automated.",
+                        "type": "STRING"
+                      },
+                      "domain": {
+                        "string_value": "www.anthropic.com",
+                        "type": "STRING"
+                      },
+                      "title": {
+                        "string_value": "How AI is changing AI research",
+                        "type": "STRING"
+                      },
+                      "card_url": {
+                        "scribe_key": "card_url",
+                        "string_value": "https://t.co/BtwhtvRJnG",
+                        "type": "STRING"
+                      }
+                    },
+                    "users": {}
+                  },
+                  "conversation_id_str": "2135163825662177436",
+                  "created_at": "Tue Dec 22 00:01:40 +0000 2026",
+                  "display_text_range": [0, 260],
+                  "entities": {
+                    "urls": [
+                      {
+                        "display_url": "anthropic.com/research/ai-ch…",
+                        "expanded_url": "https://www.anthropic.com/research/ai-changing-ai-research",
+                        "indices": [237, 260],
+                        "url": "https://t.co/BtwhtvRJnG"
+                      }
+                    ],
+                    "media": []
+                  },
+                  "favorite_count": 319,
+                  "favorited": false,
+                  "full_text": "Our aim is to keep AI from improving itself faster than humans can understand and control it.\n\nThat requires careful measurement and public transparency, so we’re also publishing updated data on how AI is changing research at Anthropic. https://t.co/BtwhtvRJnG",
+                  "id_str": "2135163826941436372",
+                  "in_reply_to_name": "AnthropicAI",
+                  "in_reply_to_screen_name": "AnthropicAI",
+                  "in_reply_to_status_id_str": "2135163825662177436",
+                  "in_reply_to_user_id_str": "1353836358901501952",
+                  "lang": "en",
+                  "permalink": "/AnthropicAI/status/2135163826941436372",
+                  "possibly_sensitive": false,
+                  "quote_count": 16,
+                  "reply_count": 39,
+                  "retweet_count": 23,
+                  "retweeted": false,
+                  "text": "Our aim is to keep AI from improving itself faster than humans can understand and control it.\n\nThat requires careful measurement and public transparency, so we’re also publishing updated data on how AI is changing research at Anthropic. https://t.co/BtwhtvRJnG",
+                  "user": {
+                    "blocking": false,
+                    "created_at": "Mon Jan 25 22:45:28 +0000 2021",
+                    "default_profile": false,
+                    "default_profile_image": false,
+                    "description": "We're an AI safety and research company that builds reliable, interpretable, and steerable AI systems. Talk to our AI assistant @claudeai on https://t.co/FhDI3KQh0n.",
+                    "entities": {
+                      "description": {
+                        "urls": [
+                          {
+                            "display_url": "claude.ai",
+                            "expanded_url": "https://claude.ai",
+                            "url": "https://t.co/FhDI3KQh0n",
+                            "indices": [141, 164]
+                          }
+                        ]
+                      },
+                      "url": {
+                        "urls": [
+                          {
+                            "display_url": "anthropic.com",
+                            "expanded_url": "https://anthropic.com",
+                            "url": "https://t.co/w94SABjAXZ",
+                            "indices": [0, 23]
+                          }
+                        ]
+                      }
+                    },
+                    "fast_followers_count": 0,
+                    "favourites_count": 1603,
+                    "follow_request_sent": false,
+                    "followed_by": false,
+                    "followers_count": 2151522,
+                    "following": false,
+                    "friends_count": 2,
+                    "has_custom_timelines": false,
+                    "id": 0,
+                    "id_str": "1353836358901501952",
+                    "is_translator": false,
+                    "listed_count": 0,
+                    "location": "",
+                    "media_count": 678,
+                    "name": "Anthropic",
+                    "normal_followers_count": 0,
+                    "notifications": false,
+                    "profile_banner_url": "https://pbs.twimg.com/profile_banners/1353836358901501952/1795106207",
+                    "profile_image_url_https": "https://pbs.twimg.com/profile_images/1798110641414443008/XP8gyBaY_normal.jpg",
+                    "protected": false,
+                    "screen_name": "AnthropicAI",
+                    "show_all_inline_media": false,
+                    "statuses_count": 1810,
+                    "time_zone": "",
+                    "translator_type": "none",
+                    "url": "https://t.co/w94SABjAXZ",
+                    "utc_offset": 0,
+                    "verified": false,
+                    "verified_type": "Business",
+                    "withheld_in_countries": [],
+                    "withheld_scope": "",
+                    "is_blue_verified": true
+                  }
+                }
+              }
+            },
+            {
+              "type": "tweet",
+              "entry_id": "tweet-2135097431272693850",
+              "sort_index": "2135266296525225982",
+              "content": {
+                "tweet": {
+                  "id": 0,
+                  "location": "",
+                  "conversation_id_str": "2135097431272693850",
+                  "created_at": "Mon Dec 21 19:37:50 +0000 2026",
+                  "display_text_range": [0, 40],
+                  "entities": {
+                    "media": []
+                  },
+                  "favorite_count": 17445,
+                  "favorited": false,
+                  "full_text": "Claude Opus 5.6 and Sonnet 5.6 are here:",
+                  "id_str": "2135097431272693850",
+                  "lang": "en",
+                  "permalink": "/AnthropicAI/status/2135097431272693850",
+                  "possibly_sensitive": false,
+                  "quote_count": 479,
+                  "reply_count": 831,
+                  "retweet_count": 1191,
+                  "retweeted": false,
+                  "text": "Claude Opus 5.6 and Sonnet 5.6 are here:",
+                  "user": {
+                    "blocking": false,
+                    "created_at": "Mon Jan 25 22:45:28 +0000 2021",
+                    "default_profile": false,
+                    "default_profile_image": false,
+                    "description": "We're an AI safety and research company that builds reliable, interpretable, and steerable AI systems. Talk to our AI assistant @claudeai on https://t.co/FhDI3KQh0n.",
+                    "entities": {
+                      "description": {
+                        "urls": [
+                          {
+                            "display_url": "claude.ai",
+                            "expanded_url": "https://claude.ai",
+                            "url": "https://t.co/FhDI3KQh0n",
+                            "indices": [141, 164]
+                          }
+                        ]
+                      },
+                      "url": {
+                        "urls": [
+                          {
+                            "display_url": "anthropic.com",
+                            "expanded_url": "https://anthropic.com",
+                            "url": "https://t.co/w94SABjAXZ",
+                            "indices": [0, 23]
+                          }
+                        ]
+                      }
+                    },
+                    "fast_followers_count": 0,
+                    "favourites_count": 1603,
+                    "follow_request_sent": false,
+                    "followed_by": false,
+                    "followers_count": 2151522,
+                    "following": false,
+                    "friends_count": 2,
+                    "has_custom_timelines": false,
+                    "id": 0,
+                    "id_str": "1353836358901501952",
+                    "is_translator": false,
+                    "listed_count": 0,
+                    "location": "",
+                    "media_count": 678,
+                    "name": "Anthropic",
+                    "normal_followers_count": 0,
+                    "notifications": false,
+                    "profile_banner_url": "https://pbs.twimg.com/profile_banners/1353836358901501952/1795106207",
+                    "profile_image_url_https": "https://pbs.twimg.com/profile_images/1798110641414443008/XP8gyBaY_normal.jpg",
+                    "protected": false,
+                    "screen_name": "AnthropicAI",
+                    "show_all_inline_media": false,
+                    "statuses_count": 1810,
+                    "time_zone": "",
+                    "translator_type": "none",
+                    "url": "https://t.co/w94SABjAXZ",
+                    "utc_offset": 0,
+                    "verified": false,
+                    "verified_type": "Business",
+                    "withheld_in_countries": [],
+                    "withheld_scope": "",
+                    "is_blue_verified": true
+                  },
+                  "is_quote_status": true,
+                  "quoted_status": {
+                    "id": 0,
+                    "location": "",
+                    "conversation_id_str": "2135097185549070631",
+                    "created_at": "Mon Dec 21 19:36:51 +0000 2026",
+                    "display_text_range": [0, 160],
+                    "entities": {
+                      "media": [
+                        {
+                          "additional_media_info": {
+                            "monetizable": false
+                          },
+                          "display_url": "pic.x.com/tNNnjtIR6m",
+                          "expanded_url": "https://x.com/claudeai/status/2135097185549070631/video/1",
+                          "ext_media_availability": {
+                            "status": "Available"
+                          },
+                          "id_str": "2135085291820003328",
+                          "indices": [161, 184],
+                          "media_key": "13_2135085291820003328",
+                          "media_url_https": "https://pbs.twimg.com/media/HaFlp0zW8AAdUTS.jpg",
+                          "original_info": {
+                            "focus_rects": [],
+                            "height": 1080,
+                            "width": 1920
+                          },
+                          "sizes": {
+                            "large": {
+                              "h": 1080,
+                              "resize": "fit",
+                              "w": 1920
+                            },
+                            "medium": {
+                              "h": 675,
+                              "resize": "fit",
+                              "w": 1200
+                            },
+                            "small": {
+                              "h": 383,
+                              "resize": "fit",
+                              "w": 680
+                            },
+                            "thumb": {
+                              "h": 150,
+                              "resize": "crop",
+                              "w": 150
+                            }
+                          },
+                          "type": "video",
+                          "url": "https://t.co/tNNnjtIR6m",
+                          "video_info": {
+                            "aspect_ratio": [16, 9],
+                            "duration_millis": 15560,
+                            "variants": [
+                              {
+                                "content_type": "application/x-mpegURL",
+                                "url": "https://video.twimg.com/amplify_video/2135085291820003328/pl/-1J7IKjpzFJzWpii.m3u8?v=cfc"
+                              },
+                              {
+                                "bitrate": 256000,
+                                "content_type": "video/mp4",
+                                "url": "https://video.twimg.com/amplify_video/2135085291820003328/vid/avc1/480x270/P3OZQft9MHjjRcmY.mp4"
+                              },
+                              {
+                                "bitrate": 832000,
+                                "content_type": "video/mp4",
+                                "url": "https://video.twimg.com/amplify_video/2135085291820003328/vid/avc1/640x360/D7e-5KsYBwlNOX10.mp4"
+                              },
+                              {
+                                "bitrate": 2176000,
+                                "content_type": "video/mp4",
+                                "url": "https://video.twimg.com/amplify_video/2135085291820003328/vid/avc1/1280x720/kh5fohXmATczSLjl.mp4"
+                              },
+                              {
+                                "bitrate": 10368000,
+                                "content_type": "video/mp4",
+                                "url": "https://video.twimg.com/amplify_video/2135085291820003328/vid/avc1/1920x1080/6ap-jA-BqnbVVixo.mp4"
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    "extended_entities": {
+                      "media": [
+                        {
+                          "additional_media_info": {
+                            "monetizable": false
+                          },
+                          "display_url": "pic.x.com/tNNnjtIR6m",
+                          "expanded_url": "https://x.com/claudeai/status/2135097185549070631/video/1",
+                          "ext_media_availability": {
+                            "status": "Available"
+                          },
+                          "id_str": "2135085291820003328",
+                          "indices": [161, 184],
+                          "media_key": "13_2135085291820003328",
+                          "media_url_https": "https://pbs.twimg.com/media/HaFlp0zW8AAdUTS.jpg",
+                          "original_info": {
+                            "focus_rects": [],
+                            "height": 1080,
+                            "width": 1920
+                          },
+                          "sizes": {
+                            "large": {
+                              "h": 1080,
+                              "resize": "fit",
+                              "w": 1920
+                            },
+                            "medium": {
+                              "h": 675,
+                              "resize": "fit",
+                              "w": 1200
+                            },
+                            "small": {
+                              "h": 383,
+                              "resize": "fit",
+                              "w": 680
+                            },
+                            "thumb": {
+                              "h": 150,
+                              "resize": "crop",
+                              "w": 150
+                            }
+                          },
+                          "type": "video",
+                          "url": "https://t.co/tNNnjtIR6m",
+                          "video_info": {
+                            "aspect_ratio": [16, 9],
+                            "duration_millis": 15560,
+                            "variants": [
+                              {
+                                "content_type": "application/x-mpegURL",
+                                "url": "https://video.twimg.com/amplify_video/2135085291820003328/pl/-1J7IKjpzFJzWpii.m3u8?v=cfc"
+                              },
+                              {
+                                "bitrate": 256000,
+                                "content_type": "video/mp4",
+                                "url": "https://video.twimg.com/amplify_video/2135085291820003328/vid/avc1/480x270/P3OZQft9MHjjRcmY.mp4"
+                              },
+                              {
+                                "bitrate": 832000,
+                                "content_type": "video/mp4",
+                                "url": "https://video.twimg.com/amplify_video/2135085291820003328/vid/avc1/640x360/D7e-5KsYBwlNOX10.mp4"
+                              },
+                              {
+                                "bitrate": 2176000,
+                                "content_type": "video/mp4",
+                                "url": "https://video.twimg.com/amplify_video/2135085291820003328/vid/avc1/1280x720/kh5fohXmATczSLjl.mp4"
+                              },
+                              {
+                                "bitrate": 10368000,
+                                "content_type": "video/mp4",
+                                "url": "https://video.twimg.com/amplify_video/2135085291820003328/vid/avc1/1920x1080/6ap-jA-BqnbVVixo.mp4"
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    "favorite_count": 91513,
+                    "favorited": false,
+                    "full_text": "Introducing Claude Opus 5.6 and Claude Sonnet 5.6, two much more intelligent models for coding, analysis, and design, with strong safeguards in high-risk areas. https://t.co/tNNnjtIR6m",
+                    "id_str": "2135097185549070631",
+                    "lang": "en",
+                    "permalink": "/claudeai/status/2135097185549070631",
+                    "possibly_sensitive": false,
+                    "quote_count": 7428,
+                    "reply_count": 3582,
+                    "retweet_count": 9215,
+                    "retweeted": false,
+                    "text": "Introducing Claude Opus 5.6 and Claude Sonnet 5.6, two much more intelligent models for coding, analysis, and design, with strong safeguards in high-risk areas. https://t.co/tNNnjtIR6m",
+                    "user": {
+                      "blocking": false,
+                      "created_at": "Thu Jul 10 13:50:48 +0000 2025",
+                      "default_profile": false,
+                      "default_profile_image": false,
+                      "description": "Claude is an AI assistant built by @anthropicai to be safe, accurate, and secure. Talk to Claude on https://t.co/ZhTwG8d1e5 or download the app.",
+                      "entities": {
+                        "description": {
+                          "urls": [
+                            {
+                              "display_url": "claude.ai",
+                              "expanded_url": "http://claude.ai",
+                              "url": "https://t.co/ZhTwG8d1e5",
+                              "indices": [100, 123]
+                            }
+                          ]
+                        },
+                        "url": {
+                          "urls": [
+                            {
+                              "display_url": "claude.ai",
+                              "expanded_url": "http://claude.ai",
+                              "url": "https://t.co/ZhTwG8d1e5",
+                              "indices": [0, 23]
+                            }
+                          ]
+                        }
+                      },
+                      "fast_followers_count": 0,
+                      "favourites_count": 426,
+                      "follow_request_sent": false,
+                      "followed_by": false,
+                      "followers_count": 2229801,
+                      "following": false,
+                      "friends_count": 2,
+                      "has_custom_timelines": false,
+                      "highlightedLabel": {
+                        "badge": {
+                          "url": "https://pbs.twimg.com/profile_images/1798110641414443008/XP8gyBaY_bigger.jpg"
+                        },
+                        "description": "Anthropic",
+                        "userLabelType": "BusinessLabel",
+                        "userLabelDisplayType": "Badge"
+                      },
+                      "id": 0,
+                      "id_str": "1943306828697550848",
+                      "is_translator": false,
+                      "listed_count": 0,
+                      "location": "",
+                      "media_count": 428,
+                      "name": "Claude",
+                      "normal_followers_count": 0,
+                      "notifications": false,
+                      "profile_banner_url": "https://pbs.twimg.com/profile_banners/1943306828697550848/1791401760",
+                      "profile_image_url_https": "https://pbs.twimg.com/profile_images/1950950107937185792/QOfEjFoJ_normal.jpg",
+                      "protected": false,
+                      "screen_name": "claudeai",
+                      "show_all_inline_media": false,
+                      "statuses_count": 893,
+                      "time_zone": "",
+                      "translator_type": "none",
+                      "url": "https://t.co/ZhTwG8d1e5",
+                      "utc_offset": 0,
+                      "verified": false,
+                      "withheld_in_countries": [],
+                      "withheld_scope": "",
+                      "is_blue_verified": true
+                    }
+                  },
+                  "quoted_status_id_str": "2135097185549070631",
+                  "quoted_status_permalink": {
+                    "display": "x.com/claudeai/statu…",
+                    "expanded": "https://twitter.com/claudeai/status/2135097185549070631",
+                    "url": "https://t.co/PdQNGUJpQP"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

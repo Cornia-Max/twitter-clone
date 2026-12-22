@@ -1,0 +1,89 @@
+{
+  "ldhName": "ANTHROPIC.COM",
+  "status": [
+    "client delete prohibited",
+    "client transfer prohibited",
+    "client update prohibited",
+    "server delete prohibited",
+    "server transfer prohibited",
+    "server update prohibited"
+  ],
+  "entities": [
+    {
+      "objectClassName": "entity",
+      "handle": "292",
+      "roles": ["registrar"],
+      "links": [
+        {
+          "href": "http://www.markmonitor.com",
+          "type": "text/html",
+          "value": "https://rdap.markmonitor.com/rdap/",
+          "rel": "about"
+        }
+      ],
+      "publicIds": [
+        {
+          "type": "IANA Registrar ID",
+          "identifier": "292"
+        }
+      ],
+      "vcardArray": [
+        "vcard",
+        [
+          ["version", {}, "text", "4.0"],
+          ["fn", {}, "text", "MarkMonitor Inc."]
+        ]
+      ],
+      "entities": [
+        {
+          "objectClassName": "entity",
+          "roles": ["abuse"],
+          "vcardArray": [
+            "vcard",
+            [
+              ["version", {}, "text", "4.0"],
+              ["fn", {}, "text", ""],
+              [
+                "tel",
+                {
+                  "type": "voice"
+                },
+                "uri",
+                "tel:+1.2086851750"
+              ],
+              ["email", {}, "text", "abusecomplaints@markmonitor.com"]
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "eventAction": "registration",
+      "eventDate": "2001-10-02T18:10:32Z"
+    },
+    {
+      "eventAction": "expiration",
+      "eventDate": "2036-10-02T18:10:32Z"
+    },
+    {
+      "eventAction": "last changed",
+      "eventDate": "2026-12-18T15:33:34Z"
+    },
+    {
+      "eventAction": "last update of RDAP database",
+      "eventDate": "2026-12-22T06:48:24Z"
+    }
+  ],
+  "nameservers": [
+    {
+      "objectClassName": "nameserver",
+      "ldhName": "ISLA.NS.CLOUDFLARE.COM"
+    },
+    {
+      "objectClassName": "nameserver",
+      "ldhName": "RANDY.NS.CLOUDFLARE.COM"
+    }
+  ]
+}

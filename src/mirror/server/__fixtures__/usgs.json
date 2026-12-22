@@ -1,0 +1,51 @@
+{
+  "type": "FeatureCollection",
+  "metadata": {
+    "generated": 1797922115000,
+    "url": "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&latitude=35&longitude=139&maxradiuskm=800&minmagnitude=4.5&limit=3",
+    "title": "USGS Earthquakes",
+    "status": 200,
+    "api": "2.8.4",
+    "limit": 3,
+    "offset": 1
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "mag": 5.1,
+        "place": "Izu Islands, Japan region",
+        "time": 1797879331717,
+        "updated": 1797880648040,
+        "tz": null,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000u7pn",
+        "detail": "https://earthquake.usgs.gov/fdsnws/event/1/query?eventid=us7000u7pn&format=geojson",
+        "felt": null,
+        "cdi": null,
+        "mmi": null,
+        "alert": null,
+        "status": "reviewed",
+        "tsunami": 0,
+        "sig": 400,
+        "net": "us",
+        "code": "7000u7pn",
+        "ids": ",usauto7000u7pn,us7000u7pn,",
+        "sources": ",usauto,us,",
+        "types": ",internal-moment-tensor,origin,phase-data,",
+        "nst": 109,
+        "dmin": 7.261,
+        "rms": 1.43,
+        "gap": 21,
+        "magType": "mb",
+        "type": "earthquake",
+        "title": "M 5.1 - Izu Islands, Japan region"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [141.4622, 29.1149, 54.115]
+      },
+      "id": "us7000u7pn"
+    }
+  ],
+  "bbox": [140.5808, 29.1149, 40.166, 141.9074, 38.9596, 56.682]
+}

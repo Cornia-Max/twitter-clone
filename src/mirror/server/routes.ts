@@ -1,0 +1,286 @@
+import { MirrorError } from './guard';
+import type { NextApiRequest } from 'next';
+
+/* Every JSON endpoint in one table: what it needs, how long its answer stays good, and who produces it. The producers
+   are imported on demand so a cold start only pays for what it uses. */
+
+const MINUTE = 60;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+export type Query = Record<string, string>;
+
+export interface Route {
+  /** Seconds the answer is fresh, here and at the edge. */
+  ttl: number;
+  /** Seconds it may still be served while a new one is fetched. */
+  swr: number;
+  /** The parts of the query that matter, normalised; also the cache key. Null refuses the request. */
+  key: (query: Query) => Query | null;
+  run: (query: Query, token?: string) => Promise<unknown>;
+  /** Uses the player's own X token when they have one. */
+  personal?: boolean;
+  /** Too large or too varied to keep in memory. */
+  uncached?: boolean;
+}
+
+const HANDLE = /^\w{1,15}$/;
+const int = (value: string | undefined, fallback: number, max: number): string => {
+  const n = Math.floor(Number(value));
+  return String(value && Number.isFinite(n) ? Math.min(Math.max(n, 1), max) : fallback);
+};
+const words = (value: string | undefined): string => (value ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+const country = (value: string | undefined): string =>
+  /^[a-z]{2}$/i.test(value ?? '') ? value!.toUpperCase() : 'US';
+
+/** Coordinates rounded to about a kilometre: neighbours share a cache entry and the exact spot stays private. */
+const point = (query: Query): Query | null => {
+  const lat = Number(query.lat);
+  const lon = Number(query.lon);
+  if (!query.lat || !query.lon || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) return null;
+  return { lat: lat.toFixed(2), lon: lon.toFixed(2) };
+};
+const at = (query: Query): [number, number] => [Number(query.lat), Number(query.lon)];
+const hub = (query: Query): Query | null =>
+  /^(models|datasets|spaces)$/.test(query.type) && /^[\w.-]+(\/[\w.-]+)?$/.test(query.id ?? '')
+    ? { type: query.type, id: query.id }
+    : null;
+const github = (query: Query): Query | null =>
+  /^[\w.-]+\/[\w.-]+$/.test(query.repo ?? '') && !query.repo.includes('..') ? { repo: query.repo } : null;
+const link = (query: Query): Query | null => (query.url ? { url: query.url.slice(0, 4000) } : null);
+type HubKind = 'models' | 'datasets' | 'spaces';
+
+export const ROUTES: Record<string, Route> = {
+  'x/profile': {
+    ttl: 5 * MINUTE,
+    swr: HOUR,
+    personal: true,
+    key: (q) => (HANDLE.test(q.handle ?? '') ? { handle: q.handle.toLowerCase() } : null),
+    run: async (q, token) => (await import('./x')).xProfile(q.handle, token)
+  },
+  'x/post': {
+    ttl: 5 * MINUTE,
+    swr: DAY,
+    personal: true,
+    key: (q) =>
+      /^\d{1,20}$/.test(q.id ?? '')
+        ? { id: q.id, handle: HANDLE.test(q.handle ?? '') ? q.handle : 'i' }
+        : null,
+    run: async (q, token) => (await import('./x')).xPost(q.id, q.handle, token)
+  },
+  'x/replies': {
+    ttl: 5 * MINUTE,
+    swr: DAY,
+    personal: true,
+    key: (q) => (/^\d{1,20}$/.test(q.id ?? '') ? { id: q.id } : null),
+    run: async (q, token) => (await import('./x')).xReplies(q.id, token)
+  },
+  'x/search': {
+    ttl: 2 * MINUTE,
+    swr: 10 * MINUTE,
+    personal: true,
+    key: (q) => (words(q.q) ? { q: words(q.q) } : null),
+    run: async (q, token) => (await import('./x')).xSearch(q.q, token)
+  },
+  trends: {
+    ttl: 15 * MINUTE,
+    swr: DAY,
+    key: (q) => ({ country: country(q.country) }),
+    run: async (q) => (await import('./news')).trends(q.country)
+  },
+  news: {
+    ttl: 5 * MINUTE,
+    swr: HOUR,
+    key: (q) => ({
+      query: words(q.query),
+      topic: words(q.topic).toLowerCase(),
+      country: country(q.country),
+      lang: /^[a-z]{2}$/i.test(q.lang ?? '') ? q.lang.toLowerCase() : 'en',
+      limit: int(q.limit, 40, 100)
+    }),
+    run: async (q) =>
+      (await import('./news')).news({
+        query: q.query,
+        topic: q.topic,
+        countryCode: q.country,
+        lang: q.lang,
+        limit: Number(q.limit)
+      })
+  },
+  hackernews: {
+    ttl: 5 * MINUTE,
+    swr: HOUR,
+    key: (q) => ({
+      kind: /^(top|new|best|show|ask)$/.test(q.kind ?? '') ? q.kind : 'top',
+      limit: int(q.limit, 30, 100)
+    }),
+    run: async (q) => (await import('./knowledge')).hackerNews(q.kind, Number(q.limit))
+  },
+  search: {
+    ttl: 30 * MINUTE,
+    swr: DAY,
+    key: (q) => (words(q.q) ? { q: words(q.q), page: int(q.page, 1, 20) } : null),
+    run: async (q) => (await import('./websearch')).webSearch(q.q, Number(q.page))
+  },
+  suggest: {
+    ttl: DAY,
+    swr: 7 * DAY,
+    key: (q) => (words(q.q) ? { q: words(q.q).toLowerCase() } : null),
+    run: async (q) => (await import('./websearch')).suggest(q.q)
+  },
+  article: {
+    ttl: DAY,
+    swr: 7 * DAY,
+    key: link,
+    run: async (q) => (await import('./article')).article(q.url)
+  },
+  raw: {
+    ttl: MINUTE,
+    swr: 10 * MINUTE,
+    uncached: true,
+    key: (q) => (q.url ? { url: q.url.slice(0, 4000), base64: q.base64 === '1' ? '1' : '' } : null),
+    run: async (q) => (await import('./raw')).raw(q.url, !!q.base64)
+  },
+  'wiki/search': {
+    ttl: DAY,
+    swr: 7 * DAY,
+    key: (q) => (words(q.q) ? { q: words(q.q), limit: int(q.limit, 10, 50) } : null),
+    run: async (q) => (await import('./knowledge')).wikiSearch(q.q, Number(q.limit))
+  },
+  'wiki/summary': {
+    ttl: DAY,
+    swr: 7 * DAY,
+    key: (q) => (words(q.title) ? { title: words(q.title) } : null),
+    run: async (q) => (await import('./knowledge')).wikiSummary(q.title)
+  },
+  images: {
+    ttl: DAY,
+    swr: 7 * DAY,
+    key: (q) => (words(q.q) ? { q: words(q.q).toLowerCase(), limit: int(q.limit, 20, 50) } : null),
+    run: async (q) => (await import('./knowledge')).images(q.q, Number(q.limit))
+  },
+  'hf/list': {
+    ttl: 10 * MINUTE,
+    swr: DAY,
+    key: ({ type, ...rest }) =>
+      /^(models|datasets|spaces)$/.test(type)
+        ? {
+            type,
+            ...Object.fromEntries(
+              Object.entries(rest)
+                .filter(([name, value]) => /^\w{1,24}$/.test(name) && value)
+                .slice(0, 16)
+                .map(([name, value]) => [name, words(value)])
+                .sort(([a], [b]) => a.localeCompare(b))
+            )
+          }
+        : null,
+    run: async ({ type, ...params }) => (await import('./hub')).hfList(type as HubKind, params)
+  },
+  'hf/repo': {
+    ttl: 10 * MINUTE,
+    swr: DAY,
+    key: hub,
+    run: async (q) => (await import('./hub')).hfRepo(q.type as HubKind, q.id)
+  },
+  'hf/readme': {
+    ttl: HOUR,
+    swr: 7 * DAY,
+    key: hub,
+    run: async (q) => (await import('./hub')).hfReadme(q.type as HubKind, q.id)
+  },
+  'hf/owner': {
+    ttl: HOUR,
+    swr: 7 * DAY,
+    key: (q) => (/^[\w.-]{1,96}$/.test(q.name ?? '') ? { name: q.name } : null),
+    run: async (q) => (await import('./hub')).hfOwner(q.name)
+  },
+  'hf/rows': {
+    ttl: DAY,
+    swr: 7 * DAY,
+    key: (q) =>
+      /^[\w.-]+(\/[\w.-]+)?$/.test(q.id ?? '') ? { id: q.id, limit: int(q.limit, 100, 500) } : null,
+    run: async (q) => (await import('./hub')).hfRows(q.id, Number(q.limit))
+  },
+  'hf/papers': {
+    ttl: HOUR,
+    swr: DAY,
+    key: () => ({}),
+    run: async () => (await import('./hub')).hfPapers()
+  },
+  models: {
+    ttl: 6 * HOUR,
+    swr: 7 * DAY,
+    key: () => ({}),
+    run: async () => (await import('./knowledge')).aiModels()
+  },
+  gpus: {
+    ttl: 6 * HOUR,
+    swr: 7 * DAY,
+    key: () => ({}),
+    run: async () => (await import('./knowledge')).gpuPrices()
+  },
+  'github/repo': {
+    ttl: HOUR,
+    swr: 7 * DAY,
+    key: github,
+    run: async (q) => (await import('./knowledge')).githubRepo(q.repo)
+  },
+  'github/tree': {
+    ttl: 6 * HOUR,
+    swr: 7 * DAY,
+    uncached: true,
+    key: (q) => {
+      const repo = github(q);
+      return repo && { ...repo, limit: int(q.limit, 200, 600) };
+    },
+    run: async (q) => (await import('./hub')).githubTree(q.repo, Number(q.limit))
+  },
+  weather: {
+    ttl: 10 * MINUTE,
+    swr: HOUR,
+    key: point,
+    run: async (q) => (await import('./earth')).weather(...at(q))
+  },
+  hazards: {
+    ttl: 10 * MINUTE,
+    swr: HOUR,
+    key: point,
+    run: async (q) => (await import('./earth')).hazards(...at(q))
+  },
+  'geo/reverse': {
+    ttl: 30 * DAY,
+    swr: 30 * DAY,
+    key: point,
+    run: async (q) => (await import('./earth')).reverseGeocode(...at(q))
+  },
+  'geo/search': {
+    ttl: 30 * DAY,
+    swr: 30 * DAY,
+    key: (q) => (words(q.q) ? { q: words(q.q) } : null),
+    run: async (q) => (await import('./earth')).searchPlace(q.q)
+  },
+  domain: {
+    ttl: HOUR,
+    swr: DAY,
+    key: (q) => (q.name ? { name: q.name.trim().toLowerCase().slice(0, 253) } : null),
+    run: async (q) => (await import('./domains')).domain(q.name)
+  }
+};
+
+export const flatQuery = (query: NextApiRequest['query']): Query =>
+  Object.fromEntries(
+    Object.entries(query).flatMap(([name, value]) => {
+      const text = Array.isArray(value) ? value.join(',') : value;
+      return text === undefined || name === 'path' ? [] : [[name, text]];
+    })
+  );
+
+/** HTTP status for a failure. 502 and 504 tell the client to fall back to what it has. */
+export const statusOf = (error: unknown): number => {
+  if (!(error instanceof MirrorError)) return 502;
+  if (error.reason === 'invalid-url' || error.reason === 'private-address') return 400;
+  if (error.reason === 'timeout') return 504;
+  if (error.reason === 'busy') return 429;
+  return 502;
+};

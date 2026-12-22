@@ -1,0 +1,52 @@
+{
+  "exhaustive": {
+    "nbHits": true,
+    "typo": true
+  },
+  "exhaustiveNbHits": true,
+  "exhaustiveTypo": true,
+  "hits": [
+    {
+      "_tags": ["story", "author_ubutler", "story_50999227", "front_page"],
+      "author": "ubutler",
+      "created_at": "2026-12-21T23:34:20Z",
+      "created_at_i": 1797896060,
+      "num_comments": 493,
+      "objectID": "50999227",
+      "points": 1643,
+      "story_id": 50999227,
+      "title": "\"I can't give you that tokenizer\"",
+      "updated_at": "2026-12-22T06:48:16Z",
+      "url": "https://claude.ai/share/0d902ed2-54a7-4197-9558-4317fb8ca8b1"
+    },
+    {
+      "_tags": ["story", "author__hmj", "story_50995718", "front_page"],
+      "author": "_hmj",
+      "created_at": "2026-12-21T19:36:02Z",
+      "created_at_i": 1797881762,
+      "num_comments": 1253,
+      "objectID": "50995718",
+      "points": 1123,
+      "story_id": 50995718,
+      "story_text": "System card: <a href=\"https:&#x2F;&#x2F;assets.claude.com&#x2F;7996e9381a207d0a7254bfc3aa6d8a39cb4f5fa9.pdf\" rel=\"nofollow\">https:&#x2F;&#x2F;assets.claude.com&#x2F;7996e9381a207d0a7254bfc3aa6d8a39cb...</a>",
+      "title": "Opus 5.6 and Sonnet 5.6",
+      "updated_at": "2026-12-22T06:47:46Z",
+      "url": "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6"
+    }
+  ],
+  "hitsPerPage": 3,
+  "nbHits": 30,
+  "nbPages": 10,
+  "page": 0,
+  "params": "tags=front_page&hitsPerPage=3&advancedSyntax=true&analyticsTags=backend",
+  "processingTimeMS": 1,
+  "processingTimingsMS": {
+    "_request": {
+      "queue": 1,
+      "roundTrip": 22
+    },
+    "total": 1
+  },
+  "query": "",
+  "serverTimeMS": 2
+}

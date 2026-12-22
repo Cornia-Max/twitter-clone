@@ -1,0 +1,140 @@
+import { MirrorError } from '../guard';
+import { Lru } from '../limits';
+import { linkMetas } from '../meta';
+import { getJson, request, requestOk } from '../http';
+import {
+  fillParts,
+  mergeProfiles,
+  missingParts,
+  postFromFx,
+  postFromVx,
+  profileFromFx,
+  profileFromSyndication,
+  profileFromVx
+} from './embed';
+import { officialPost, officialProfile, officialSearch } from './official';
+import type { FxStatus, FxUser, VxUser } from './embed';
+import type { MirrorXPost, MirrorXProfile } from '@/contracts/mirror';
+
+const VX = 'https://api.vxtwitter.com';
+const FX = 'https://api.fxtwitter.com/2';
+
+const settled = async <T>(promise: Promise<T>): Promise<{ value?: T; error?: unknown }> =>
+  promise.then(
+    (value) => ({ value }),
+    (error: unknown) => ({ error })
+  );
+
+/** Resolves with undefined when the promise takes longer than `ms`. */
+const within = <T>(promise: Promise<T>, ms: number): Promise<T | undefined> =>
+  Promise.race([promise, new Promise<undefined>((resolve) => setTimeout(resolve, ms, undefined))]);
+
+async function fxProfile(handle: string): Promise<MirrorXProfile | null> {
+  const response = await request(`${FX}/profile/${handle}`, { accept: 'application/json', redirects: 0 });
+  if (response.status === 404) return null;
+  if (response.status !== 200) throw new MirrorError('status', 'Profile source failed', response.status);
+  return profileFromFx(response.json<{ user?: FxUser }>().user ?? {});
+}
+
+export async function embedPost(id: string, handle = 'i'): Promise<MirrorXPost | null> {
+  const response = await request(`${FX}/status/${id}`, { accept: 'application/json', redirects: 0 }).catch(
+    () => null
+  );
+  if (response?.status === 200) {
+    const post = postFromFx(response.json<{ status?: FxStatus }>().status ?? {});
+    if (post) return post;
+  }
+  if (response?.status === 404) return null;
+  return postFromVx(await getJson(`${VX}/${handle}/status/${id}`, { redirects: 0 }));
+}
+
+/**
+ * What each source last said about an account. The sources are throttled now and then, and a profile should not lose
+ * its banner or its link cards because one of them had a bad minute.
+ */
+const heard = new Lru<MirrorXProfile>(400);
+const recall = (source: string, handle: string, profile: MirrorXProfile | null | undefined) => {
+  const key = `${source}|${handle.toLowerCase()}`;
+  if (profile) heard.set(key, profile, 6 * 3_600_000);
+  return profile ?? heard.get(key);
+};
+
+async function embedProfile(handle: string): Promise<MirrorXProfile | null> {
+  const fx = settled(fxProfile(handle));
+  const vx = settled(
+    getJson<VxUser>(`${VX}/${handle}?with_tweets=true`, { redirects: 0 }).then(profileFromVx)
+  );
+  const syndication = settled(
+    requestOk(`https://syndication.twitter.com/srv/timeline-profile/screen-name/${handle}`, {
+      timeoutMs: 5000
+    }).then((response) => recall('syndication', handle, profileFromSyndication(response.text())))
+  );
+  const [fromFx, fromVx] = await Promise.all([fx, vx]);
+  // One source alone is sometimes wrong about an account not existing; two that answered are not.
+  const denied = fromVx.error instanceof MirrorError && fromVx.error.reason === 'status';
+  if (fromFx.value === null && (denied || fromVx.value === null)) return null;
+  const fromSyndication = await within(syndication, fromVx.value?.latest.length ? 1200 : 5000);
+  const profile = mergeProfiles({
+    fx: recall('fx', handle, fromFx.value),
+    vx: fromVx.value,
+    syndication: fromSyndication?.value ?? recall('syndication', handle, undefined)
+  });
+  if (!profile)
+    throw fromFx.error ?? fromVx.error ?? new MirrorError('unreachable', 'No profile source answered');
+  // Quoted and reposted posts make a timeline readable: get the newest few, but never make the player wait for them.
+  const parts = new Map<string, MirrorXPost>();
+  const [metas] = await Promise.all([
+    linkMetas(
+      profile.latest.flatMap((post) => (post.card && !post.card.title ? post.card.url : [])).slice(0, 10),
+      2000
+    ),
+    within(
+      Promise.all(
+        missingParts(profile.latest)
+          .slice(0, 8)
+          .map(async (id) => {
+            const post = await embedPost(id).catch(() => null);
+            if (post) parts.set(id, post);
+          })
+      ),
+      2500
+    )
+  ]);
+  const latest = profile.latest.map((post) =>
+    post.card && !post.card.title
+      ? { ...post, card: { ...post.card, ...metas.get(post.card.url), imageUrl: post.card.imageUrl } }
+      : post
+  );
+  return { ...profile, latest: fillParts(latest, new Map(parts)) };
+}
+
+/** Official API first when the player has a token; the public embed sources otherwise and as a fallback. */
+export async function xProfile(handle: string, token?: string): Promise<MirrorXProfile | null> {
+  if (token) {
+    const official = await officialProfile(handle, token).catch(() => null);
+    if (official) return official;
+  }
+  return embedProfile(handle);
+}
+
+export async function xPost(id: string, handle?: string, token?: string): Promise<MirrorXPost | null> {
+  if (token) {
+    const official = await officialPost(id, token).catch(() => null);
+    if (official) return official;
+  }
+  return embedPost(id, handle);
+}
+
+export const xSearch = (query: string, token?: string): Promise<MirrorXPost[]> =>
+  token ? officialSearch(query, token) : Promise.resolve([]);
+
+export async function xReplies(id: string, token?: string): Promise<MirrorXPost[]> {
+  if (token) {
+    const official = await officialSearch(`conversation_id:${id} is:reply`, token).catch(() => []);
+    if (official.length) return official;
+  }
+  const { replies = [] } = await getJson<{ replies?: FxStatus[] }>(`${FX}/conversation/${id}`, {
+    redirects: 0
+  });
+  return replies.flatMap((reply) => postFromFx(reply) ?? []);
+}

@@ -1,0 +1,106 @@
+[
+  {
+    "_id": "6b22922f801802b2a3b60d20",
+    "id": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+    "author": "mistralai",
+    "gated": false,
+    "lastModified": "2026-12-21T09:41:08.000Z",
+    "likes": 2262,
+    "trendingScore": 1987,
+    "private": false,
+    "sha": "001e8a39c5a0559a4da5683056bcc5547f0a2a18",
+    "downloads": 24547,
+    "tags": [
+      "vLLM",
+      "conversational",
+      "image-text-to-text",
+      "en",
+      "fr",
+      "de",
+      "es",
+      "pt",
+      "it",
+      "ja",
+      "ko",
+      "ru",
+      "zh",
+      "ar",
+      "fa",
+      "id",
+      "ms",
+      "ne",
+      "pl",
+      "ro",
+      "sr",
+      "sv",
+      "tr",
+      "uk",
+      "vi",
+      "hi",
+      "bn",
+      "bg",
+      "hr",
+      "cs",
+      "da",
+      "nl",
+      "et",
+      "fi",
+      "el",
+      "hu",
+      "ga",
+      "lv",
+      "lt",
+      "mt",
+      "sk",
+      "sl",
+      "th",
+      "he",
+      "ta",
+      "te",
+      "kn",
+      "ml",
+      "mr",
+      "gu",
+      "ur",
+      "or",
+      "license:other",
+      "eval-results",
+      "region:us"
+    ],
+    "pipeline_tag": "image-text-to-text",
+    "createdAt": "2026-12-16T13:29:19.000Z",
+    "modelId": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+    "siblings": [
+      {
+        "rfilename": ".gitattributes"
+      },
+      {
+        "rfilename": "LICENSE.md"
+      },
+      {
+        "rfilename": "README.md"
+      },
+      {
+        "rfilename": "consolidated-00001-of-00004.safetensors"
+      },
+      {
+        "rfilename": "consolidated-00002-of-00004.safetensors"
+      },
+      {
+        "rfilename": "consolidated-00003-of-00004.safetensors"
+      },
+      {
+        "rfilename": "consolidated-00004-of-00004.safetensors"
+      },
+      {
+        "rfilename": "consolidated.safetensors.index.json"
+      },
+      {
+        "rfilename": "params.json"
+      },
+      {
+        "rfilename": "tekken.json"
+      }
+    ]
+  }
+]

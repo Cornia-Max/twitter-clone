@@ -1,37 +1,74 @@
+import { secrets } from '@/world/settings';
+import { ask } from './store';
 import type { MirrorApi } from '@/contracts/mirror';
 
-const nothing = (): Promise<null> => Promise.resolve(null);
-const none = (): Promise<never[]> => Promise.resolve([]);
+export { useMirror } from './use-mirror';
+export type { MirrorState } from './use-mirror';
 
-/** Read-only windows onto the real world. */
+/** The player's own X API token, when they entered one. It goes to our own server and from there only to X. */
+const xToken = (): Record<string, string> | undefined => {
+  const token = secrets.get().xBearerToken.trim();
+  return token ? { 'x-mirror-x-token': token } : undefined;
+};
+const cleanHandle = (handle: string): string => handle.trim().replace(/^@/, '').toLowerCase();
+const isHandle = (handle: string): boolean => /^\w{1,15}$/.test(handle);
+const coordinates = (lat: number, lon: number): { lat: string; lon: string } => ({
+  lat: lat.toFixed(2),
+  lon: lon.toFixed(2)
+});
+const REPO = /^[\w.-]+(\/[\w.-]+)?$/;
+
+/** Read-only windows onto the real world. Nothing here throws: no answer is null or []. */
 export const mirror: MirrorApi = {
-  xProfile: nothing,
-  xPost: nothing,
-  xSearch: none,
-  trends: none,
-  news: none,
-  hackerNews: none,
-  webSearch: none,
-  article: nothing,
-  pageUrl: (url) => `/api/mirror/page?url=${encodeURIComponent(url)}`,
-  raw: nothing,
+  xProfile: async (handle) =>
+    isHandle(cleanHandle(handle))
+      ? ask('x.profile', 'x/profile', { handle: cleanHandle(handle) }, null, xToken())
+      : null,
+  xPost: async (id, handle) =>
+    /^\d+$/.test(id)
+      ? ask('x.post', 'x/post', { id, handle: handle && cleanHandle(handle) }, null, xToken())
+      : null,
+  xReplies: async (id) => (/^\d+$/.test(id) ? ask('x.post', 'x/replies', { id }, [], xToken()) : []),
+  xSearch: async (query) => {
+    const token = xToken();
+    return token && query.trim() ? ask('x.search', 'x/search', { q: query.trim() }, [], token) : [];
+  },
+  trends: (countryCode) => ask('trends', 'trends', { country: countryCode }, []),
+  news: ({ query, topic, countryCode, lang, limit }) =>
+    ask('news', 'news', { query, topic, country: countryCode, lang, limit }, []),
+  hackerNews: (kind, limit) => ask('hackerNews', 'hackernews', { kind, limit }, []),
+  webSearch: async (query, page) =>
+    query.trim() ? ask('search', 'search', { q: query.trim(), page }, []) : [],
+  suggest: async (query) =>
+    query.trim() ? ask('search', 'suggest', { q: query.trim().toLowerCase() }, []) : [],
+  article: (url) => ask('article', 'article', { url }, null),
+  pageUrl: (url, options) =>
+    `/api/mirror/page?url=${encodeURIComponent(url)}${options?.theme ? `&theme=${options.theme}` : ''}`,
+  raw: (url, options) => ask('raw', 'raw', { url, base64: options?.base64 ? 1 : undefined }, null),
   faviconUrl: (domain, size = 64) => `/api/mirror/favicon?domain=${encodeURIComponent(domain)}&size=${size}`,
-  wikiSearch: none,
-  wikiSummary: nothing,
-  images: none,
-  hfList: none,
-  hfRepo: nothing,
-  hfReadme: nothing,
-  hfOwner: nothing,
-  hfRows: nothing,
-  hfPapers: none,
-  aiModels: none,
-  gpuPrices: none,
-  githubRepo: nothing,
-  githubTree: none,
-  weather: nothing,
-  hazards: none,
-  reverseGeocode: nothing,
-  searchPlace: none,
-  domain: nothing
+  wikiSearch: async (query, limit) =>
+    query.trim() ? ask('wiki', 'wiki/search', { q: query.trim(), limit }, []) : [],
+  wikiSummary: async (title) =>
+    title.trim() ? ask('wiki', 'wiki/summary', { title: title.trim() }, null) : null,
+  images: async (query, limit) =>
+    query.trim() ? ask('images', 'images', { q: query.trim(), limit }, []) : [],
+  hfList: (type, params) =>
+    ask('hf.list', 'hf/list', Object.fromEntries(Object.entries({ type, ...params }).sort()), []),
+  hfRepo: async (type, id) => (REPO.test(id) ? ask('hf.repo', 'hf/repo', { type, id }, null) : null),
+  hfReadme: async (type, id) => (REPO.test(id) ? ask('hf.repo', 'hf/readme', { type, id }, null) : null),
+  hfOwner: async (name) => (/^[\w.-]+$/.test(name) ? ask('hf.repo', 'hf/owner', { name }, null) : null),
+  hfRows: async (id, limit) => (REPO.test(id) ? ask('hf.rows', 'hf/rows', { id, limit }, null) : null),
+  hfPapers: () => ask('hf.list', 'hf/papers', {}, []),
+  aiModels: () => ask('aiModels', 'models', {}, []),
+  gpuPrices: () => ask('gpuPrices', 'gpus', {}, []),
+  githubRepo: async (repo) => (REPO.test(repo) ? ask('github', 'github/repo', { repo }, null) : null),
+  githubTree: async (repo, limit) =>
+    REPO.test(repo) ? ask('github', 'github/tree', { repo, limit }, []) : [],
+  weather: (lat, lon) => ask('weather', 'weather', coordinates(lat, lon), null),
+  hazards: (lat, lon) => ask('weather', 'hazards', coordinates(lat, lon), []),
+  reverseGeocode: (lat, lon) => ask('geo', 'geo/reverse', coordinates(lat, lon), null),
+  searchPlace: async (query) =>
+    query.trim() ? ask('geo', 'geo/search', { q: query.trim().toLowerCase() }, []) : [],
+  domain: async (name) =>
+    name.trim() ? ask('domain', 'domain', { name: name.trim().toLowerCase() }, null) : null
 };
