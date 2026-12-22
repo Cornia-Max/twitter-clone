@@ -54,7 +54,8 @@ import {
   SenderAvatar,
   snack,
   undoable,
-  useMailSource
+  useMailSource,
+  VerifiedSender
 } from './shared';
 import type { ReactNode } from 'react';
 import type { MenuEntry } from '@/ui/menu';
@@ -246,7 +247,10 @@ function Message({
         </button>
         <div className='min-w-0 flex-1'>
           <div className='flex min-h-6 items-center gap-2'>
-            <span className='truncate text-[16px] font-medium @3xl:text-[14px] @3xl:font-bold'>{name}</span>
+            <span className='flex min-w-0 items-center text-[16px] font-medium @3xl:text-[14px] @3xl:font-bold'>
+              <span className='truncate'>{name}</span>
+              <VerifiedSender item={item} />
+            </span>
             {wide && !mine && (
               <span className={cn('hidden truncate text-[12px] @5xl:inline', QUIET)}>
                 &lt;{item.from.email}&gt;

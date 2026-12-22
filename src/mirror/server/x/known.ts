@@ -12,7 +12,7 @@ const GREY =
     ' '
   );
 const BLUE =
-  'elonmusk sama gdb karpathy darioamodei danielaamodei jackclarksf amandaaskell ylecun demishassabis jeffdean sundarpichai satyanadella tim_cook jensenhuang billgates jeffbezos zuck ilyasut mirathaisen miramurati geoffreyhinton andrewyng drfeifei fchollet lexfridman joerogan paulg naval garrytan patrickc levie rauchg clementdelangue julien_c thom_wolf simonw swyx emollick garymarcus goodside alexandr_wang aravsrinivas arthurmensch emostaque mckaywrigley levelsio dhh balajis pmarca vitalikbuterin barackobama joebiden realdonaldtrump jdvance kamalaharris narendramodi emmanuelmacron zelenskyyua billieeilish taylorswift13 rihanna justinbieber kingjames cristiano mrbeast mkbhd kimkardashian ladygaga oprah stephenking neiltyson conanobrien'.split(
+  'elonmusk spheroncloud sama gdb karpathy darioamodei danielaamodei jackclarksf amandaaskell ylecun demishassabis jeffdean sundarpichai satyanadella tim_cook jensenhuang billgates jeffbezos zuck ilyasut mirathaisen miramurati geoffreyhinton andrewyng drfeifei fchollet lexfridman joerogan paulg naval garrytan patrickc levie rauchg clementdelangue julien_c thom_wolf simonw swyx emollick garymarcus goodside alexandr_wang aravsrinivas arthurmensch emostaque mckaywrigley levelsio dhh balajis pmarca vitalikbuterin barackobama joebiden realdonaldtrump jdvance kamalaharris narendramodi emmanuelmacron zelenskyyua billieeilish taylorswift13 rihanna justinbieber kingjames cristiano mrbeast mkbhd kimkardashian ladygaga oprah stephenking neiltyson conanobrien'.split(
     ' '
   );
 
@@ -22,5 +22,5 @@ const TABLE = new Map<string, Badge>([
   ...GOLD.map((handle) => [handle, 'gold'] as const)
 ]);
 
-export const guessBadge = (handle: string, followers: number): Badge =>
-  TABLE.get(handle.toLowerCase()) ?? (followers > 100_000 ? 'blue' : 'none');
+export const guessBadge = (handle: string, followers: number, subscribes = false): Badge =>
+  TABLE.get(handle.toLowerCase()) ?? (subscribes || followers > 100_000 ? 'blue' : 'none');

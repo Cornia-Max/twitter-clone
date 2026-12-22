@@ -39,11 +39,6 @@ export function Affiliates(): React.JSX.Element | null {
         Affiliated accounts get a blue checkmark and your logo next to their name. The first is included,
         every other is {usd(AFFILIATE_MONTH)} a month.
       </p>
-      {me.verified !== 'gold' && (
-        <p className='mb-2 rounded-xl bg-(--x-card) px-4 py-3'>
-          You can add affiliates once X has reviewed your organization.
-        </p>
-      )}
       <div className='-mx-4'>
         {mine.map((account) => {
           const on = affiliated.some(({ accountId }) => accountId === account.id);
@@ -56,7 +51,6 @@ export function Affiliates(): React.JSX.Element | null {
                 <XButton
                   size='sm'
                   look={on ? 'outline-danger' : 'solid'}
-                  disabled={!on && me.verified !== 'gold'}
                   onClick={() => {
                     setError(undefined);
                     if (!on) return setAdding(account);

@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { clock } from '@/kernel/clock';
 import cn from 'clsx';
 import { fullDate } from '@/ui/format';
 import { PayWith } from '@/ui/pay-with';
@@ -10,15 +9,25 @@ import { useMe } from '../../../engine';
 import { ConfirmDialog, Icon, IconButton, to, useActions, useNav, VerifiedBadge, XButton } from '../../../ui';
 import { FEATURES, isOrgPlan, PLANS, priceOf, yearlySaving } from '../../engine/plans';
 import { Affiliates } from './affiliates';
-import { canSubscribe, join, leave, reviewOf, useMembership } from '../../engine/premium';
+import { Member } from './member';
+import { canSubscribe, join, leave, useMembership } from '../../engine/premium';
 import type { MoreScreenProps } from '../../../ui';
 import type { Interval, PlanId, Tier } from '../../engine/plans';
 
 const TIERS: Tier[] = ['basic', 'premium', 'plus'];
 const price = (cents: number): string => usd(cents).replace(/\.00$/, '');
 
-/** x.com/i/premium_sign_up: choose a plan, pay, done. */
+/** x.com/i/premium_sign_up: what somebody has who has it already, otherwise choose a plan, pay, done. */
 export default function Premium({ path }: MoreScreenProps): React.JSX.Element | null {
+  const membership = useMembership();
+  const query = new URLSearchParams(path.split('?')[1]);
+  const choosing = ['plans', 'plan', 'orgs'].some((key) => query.has(key)) || path.includes('verified-orgs');
+  // Decided once: whoever pays on this page stays on it for the welcome.
+  const [member] = useState(!!membership && !choosing);
+  return member && membership ? <Member /> : <Plans path={path} />;
+}
+
+function Plans({ path }: { path: string }): React.JSX.Element | null {
   const { close, navigate, layout } = useNav();
   const query = new URLSearchParams(path.split('?')[1]);
   const wanted = query.get('plan');
@@ -204,15 +213,15 @@ function Switcher<T extends string>({
 const ABOUT: Record<PlanId, string[]> = {
   basic: ['Small reply boost', 'Edit post and longer posts', 'Bookmark folders', 'More Grok'],
   premium: [
+    'Blue checkmark, right away',
     'Everything in Basic',
-    'Checkmark after a review',
     'Larger reply boost',
     'Get paid to post',
     'Write Articles',
     'Higher Grok limits'
   ],
   plus: ['Everything in Premium', 'Largest reply boost', 'Highest Grok limits'],
-  org_basic: ['Gold checkmark after a review', 'Larger reach', 'All Premium features'],
+  org_basic: ['Gold checkmark, right away', 'Larger reach', 'All Premium features'],
   org_full: [
     'Everything in Business Basic',
     'Affiliates: your logo next to the names of your people',
@@ -285,6 +294,11 @@ function PlanCard({
             <Icon name='check' size={16} className='mt-0.5 shrink-0 text-(--x-accent)' /> {line}
           </span>
         ))}
+        {!plan.badge && (
+          <span className='flex gap-2 text-[14px] leading-5 text-(--x-dim)'>
+            <Icon name='close' size={16} className='mt-0.5 shrink-0' /> No checkmark
+          </span>
+        )}
       </span>
     </button>
   );
@@ -352,7 +366,6 @@ function Checkout({
   interval: Interval;
   onBack: () => void;
 }): React.JSX.Element {
-  const { navigate } = useNav();
   const me = useMe();
   const known = useMethodOnFile('x');
   const [source, setSource] = useState(known);
@@ -360,25 +373,7 @@ function Checkout({
   const [done, setDone] = useState(false);
   const { badge, name } = PLANS[plan];
   const cents = priceOf(plan, interval);
-  if (done)
-    return (
-      <div className='grid min-h-full place-items-center p-8 text-center'>
-        <div className='max-w-[420px]'>
-          <span className='mx-auto grid size-20 place-items-center rounded-full bg-(--x-accent-soft) text-(--x-accent)'>
-            {badge ? <VerifiedBadge kind={badge} size={44} /> : <Icon name='check' size={40} />}
-          </span>
-          <h1 className='mt-6 text-[31px] leading-9 font-extrabold'>Welcome to {name}</h1>
-          <p className='mt-3 text-(--x-dim)'>
-            {badge
-              ? 'Your features are on. We’re reviewing your account now; the checkmark appears when that is done. Don’t change your name, photo or username until then.'
-              : 'Your features are on. You can edit posts, write longer ones and sort your bookmarks into folders.'}
-          </p>
-          <XButton size='lg' className='mt-8' onClick={() => navigate(to.home, { replace: true })}>
-            Back to X
-          </XButton>
-        </div>
-      </div>
-    );
+  if (done) return <Member welcome />;
   return (
     <div className='mx-auto flex min-h-full max-w-[520px] flex-col px-5 pb-8'>
       <header className='flex h-[53px] items-center gap-4'>
@@ -445,7 +440,6 @@ export function PlanPanel(): React.JSX.Element {
   const { navigate } = useNav();
   const { toast } = useActions();
   const membership = useMembership();
-  const me = useMe();
   const [asking, setAsking] = useState(false);
   if (!membership)
     return (
@@ -464,7 +458,6 @@ export function PlanPanel(): React.JSX.Element {
       </div>
     );
   const plan = PLANS[membership.plan];
-  const missing = me && reviewOf({ ...me, joinedAt: 0 }, clock.now());
   return (
     <div className='flex flex-col gap-4 p-4'>
       <div className='rounded-2xl border border-(--x-line) p-5'>
@@ -477,19 +470,14 @@ export function PlanPanel(): React.JSX.Element {
         <p className='mt-3'>
           {membership.until
             ? `Canceled. Your features stay on until ${fullDate(membership.until)}.`
-            : me?.verified !== 'none'
-              ? 'Your account is verified.'
-              : membership.reviewAt && !membership.reviewedAt
-                ? missing
-                  ? `Before we can verify your account, ${missing}.`
-                  : 'Your account is being reviewed. The checkmark appears when that is done.'
-                : plan.badge
-                  ? 'Your last review found something to fix. Check your notifications.'
-                  : 'Basic doesn’t include a checkmark.'}
+            : plan.badge
+              ? 'Your account is verified. The checkmark is on your profile.'
+              : 'Basic doesn’t include a checkmark.'}
         </p>
       </div>
       <div className='flex flex-wrap gap-2'>
-        <XButton onClick={() => navigate(to.premium)}>
+        <XButton onClick={() => navigate(to.premium)}>What you get</XButton>
+        <XButton look='outline' onClick={() => navigate(`${to.premium}?plans=1`)}>
           {membership.until ? 'Subscribe again' : 'Change plan'}
         </XButton>
         {!membership.until && (

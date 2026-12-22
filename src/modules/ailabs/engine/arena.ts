@@ -107,6 +107,7 @@ async function reply(match: Match, side: number, signal: AbortSignal): Promise<v
       lane: 'live',
       system: '',
       bareSystem: SYSTEM,
+      uninformed: true,
       effort: 'low',
       maxTokens: 3000,
       signal,

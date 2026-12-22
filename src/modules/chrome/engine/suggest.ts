@@ -1,4 +1,4 @@
-import { allApps, allSites } from '@/os/api';
+import { allApps, allSites, findSite } from '@/os/api';
 import { hostOf, parseInput, queryOf, searchUrl } from './address';
 import type { Bookmark, Visit } from './browser';
 
@@ -111,10 +111,8 @@ export function inlineCompletion(typed: string, history: Visit[]): string | null
 
 /** The installed app that shows the same as this address. */
 export function appFor(url: string): { id: string; name: string } | undefined {
-  const host = hostOf(url);
-  const site = allSites().find((entry) =>
-    entry.site.hosts.some((h) => h.replace(/^www\./, '') === host)
-  )?.site;
-  const app = site?.appId ? allApps().find(({ id }) => id === site.appId) : undefined;
+  const site = findSite(hostOf(url))?.site;
+  if (!site?.appId || site.notInApp?.test(new URL(url).pathname)) return undefined;
+  const app = allApps().find(({ id }) => id === site.appId);
   return app && { id: app.id, name: app.name };
 }

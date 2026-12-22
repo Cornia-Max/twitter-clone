@@ -54,6 +54,8 @@ describe('how addresses are shown', () => {
     expect(isDownload('https://a.com/data/train.csv?raw=1')).toBe(true);
     expect(isDownload('https://a.com/data')).toBe(false);
     expect(fileNameOf('https://a.com/x/report%20final.pdf')).toBe('report final.pdf');
+    expect(fileNameOf('https://arxiv.org/pdf/2305.18290')).toBe('2305.18290.html');
+    expect(fileNameOf('https://a.com/x/all.7z')).toBe('all.7z');
     expect(fileNameOf('https://a.com/x', 'A/B: test')).toBe('A B test.html');
   });
 });

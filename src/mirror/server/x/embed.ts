@@ -140,7 +140,14 @@ export function profileFromVx(raw: VxUser): MirrorXProfile | null {
     following: num(raw.following_count),
     posts: num(raw.tweet_count),
     joinedAt: toMs(raw.created_at),
-    verified: guessBadge(raw.screen_name, followers),
+    verified: guessBadge(
+      raw.screen_name,
+      followers,
+      // Nobody without a subscription gets past 280 characters.
+      (raw.latest_tweets ?? []).some(
+        ({ retweetURL, text = '' }) => !retweetURL && text.replace(/https?:\/\/\S+/g, '').length > 300
+      )
+    ),
     protected: !!raw.protected,
     sourceUrl: `https://x.com/${raw.screen_name}`,
     via: 'embed',
@@ -608,6 +615,14 @@ export function mergeProfiles(sources: {
     latest,
     highlights: highlights.length ? highlights.sort((a, b) => b.likes - a.likes).slice(0, 20) : undefined
   };
+}
+
+/** Whose timeline it is. Every entry says it in full: check mark, banner, website and numbers. */
+export function ownerIn(results: FxStatus[], handle: string): MirrorXProfile | null {
+  const owner = results
+    .flatMap(({ author, reposted_by }) => [author, reposted_by])
+    .find((user) => user?.joined && user.screen_name?.toLowerCase() === handle.toLowerCase());
+  return owner ? profileFromFx(owner) : null;
 }
 
 /** Posts of others in a timeline with replies that something in it answers. */

@@ -2,7 +2,6 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { mirror, useMirror } from '@/mirror';
 import { timeAgo } from '@/ui/format';
-import { MapView } from '@/ui/map';
 import { Spinner } from '@/ui/spinner';
 import { save } from '../browser/actions';
 import { asStory } from '../browser/discover';
@@ -10,7 +9,6 @@ import { Favicon } from '../browser/favicon';
 import { sourceIcon, StoryPicture } from '../browser/story-card';
 import { Icon } from '../icon';
 import { parseQuery } from '../../search/rank';
-import { player } from '@/world/player';
 import { useWorldStories } from './extras';
 import { INK, LINE, LINK, ResultItem, SOFT } from './result-item';
 import type { PartProps } from './extras';
@@ -285,68 +283,5 @@ export function ShoppingTab({ query, onOpen }: PartProps): React.JSX.Element {
         <Nothing query={query} failed={failed} onRetry={reload} />
       )}
     </>
-  );
-}
-
-export function MapsTab({ query, onOpen }: PartProps): React.JSX.Element {
-  const { data, loading, failed, reload } = useMirror(
-    () => (query ? mirror.searchPlace(query) : null),
-    [query]
-  );
-  const home = player.get().me?.home;
-  const [at, setAt] = useState(0);
-  const places = query ? (data ?? []) : home ? [home] : [];
-  const place = places[at] ?? places[0];
-  if (loading && query && !data) return <Loading />;
-  if (!place) return <Nothing query={query} failed={failed} onRetry={reload} />;
-  return (
-    <div className='flex h-full min-h-[560px] flex-col @3xl:flex-row-reverse'>
-      <MapView
-        className='min-h-72 flex-1'
-        center={{ lat: place.lat, lon: place.lon }}
-        zoom={11}
-        markers={places.map((one, i) => ({
-          id: String(i),
-          lat: one.lat,
-          lon: one.lon,
-          label: one.city || one.region
-        }))}
-        label={`Map of ${place.city || place.region}`}
-      />
-      <ul className='shrink-0 overflow-y-auto bg-white font-google @3xl:w-96 dark:bg-[#1f1f1f]'>
-        {places.map((one, i) => (
-          <li key={`${one.lat},${one.lon}`} className={cn('border-b', LINE)}>
-            <button
-              aria-pressed={i === at}
-              onClick={() => setAt(i)}
-              className={cn(
-                'block w-full px-5 py-4 text-left aria-pressed:bg-[#f1f3f4] dark:aria-pressed:bg-[#303134]',
-                INK
-              )}
-            >
-              <span className='block text-lg'>{one.city || one.region || one.country}</span>
-              <span className={cn('block text-sm', SOFT)}>
-                {[one.region, one.country].filter(Boolean).join(', ')}
-              </span>
-              <span className={cn('block text-sm', SOFT)}>
-                {one.lat.toFixed(4)}, {one.lon.toFixed(4)}
-              </span>
-            </button>
-            {i === at && (
-              <button
-                onClick={() =>
-                  onOpen(
-                    `https://www.google.com/search?q=${encodeURIComponent(`weather ${one.city || one.region}`)}`
-                  )
-                }
-                className={cn('px-5 pb-4 text-sm', LINK)}
-              >
-                Weather there
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }

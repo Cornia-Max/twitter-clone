@@ -1,14 +1,14 @@
 import { createElement, useCallback, useEffect, useMemo, useRef } from 'react';
 import cn from 'clsx';
 import { tryService } from '@/kernel/services';
-import { openUrl, os } from '@/os/api';
+import { openUrl, os, toast } from '@/os/api';
 import { SiteSurface } from '@/os/surface';
 import { useSize } from '@/ui/gestures';
 import { LivePage } from '@/ui/live-page';
 import { internalPage, searchUrl } from '../../engine/address';
 import { arrived, currentEntry, move, tabTitle } from '../../engine/browser';
 import { RealPressArticle } from '../press/real-article';
-import { open } from './actions';
+import { open, save, saveInstead } from './actions';
 import { BlockedPage, ErrorPage, ParkedPage } from './error-page';
 import { findIn } from './find-in-page';
 import { InternalPages } from './internal-pages';
@@ -18,6 +18,14 @@ import { useDestination } from './resolution';
 import type { LivePageHandle } from '@/ui/live-page';
 import type { PageMessage } from '@/contracts/mirror';
 import type { Tab } from '../../engine/browser';
+
+/** Not the site's fault: Chrome's own words for it. */
+const BROKEN: Record<string, string | undefined> = {
+  offline: 'ERR_INTERNET_DISCONNECTED',
+  dns: 'DNS_PROBE_FINISHED_NXDOMAIN',
+  tls: 'ERR_SSL_PROTOCOL_ERROR',
+  unreachable: 'ERR_EMPTY_RESPONSE'
+};
 
 /**
  * One open tab. Stays mounted while the player looks at another, so pages keep their place. In a window of another
@@ -122,10 +130,22 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
   const receive = (message: PageMessage): void => {
     switch (message.type) {
       case 'mirror:loaded':
+        if (message.error === 'download') {
+          patchPage(id, { loading: false });
+          return saveInstead(id, url);
+        }
         patchPage(id, { loading: false, blocked: message.error });
         title(message.title || new URL(url).hostname, message.icon);
         break;
       case 'mirror:blocked':
+        if (message.reason === 'download' && message.url) return void save(message.url);
+        // The page itself is fine: only what was typed goes nowhere.
+        if (message.reason === 'sign-in' || message.reason === 'post-form')
+          return toast(
+            message.reason === 'sign-in'
+              ? 'This is a read-only copy of a real site. Nobody can sign in here, so never type a real password.'
+              : 'This is a read-only copy of a real site. Nothing was sent.'
+          );
         patchPage(id, { loading: false, blocked: message.reason });
         break;
       case 'mirror:navigate':
@@ -205,6 +225,8 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
             onOriginal={() => patchPage(id, { translateTo: undefined })}
             onClose={() => patchPage(id, { reader: false, translateTo: undefined })}
           />
+        ) : blocked && BROKEN[blocked] ? (
+          <ErrorPage code={BROKEN[blocked]} host={new URL(url).hostname} onReload={() => reload(id)} />
         ) : blocked ? (
           <BlockedPage
             host={new URL(url).hostname}

@@ -107,7 +107,8 @@ function hearArticle(article: SimArticle): void {
     return;
   const importance = article.importance ?? 0;
   if (!TOPICS.test([...article.tags, article.title].join(' '))) return;
-  if (!rng(`${article.id}:hn`).chance(importance * 1.2)) return;
+  // Below this nobody who hands in links has come across it.
+  if (importance < 0.15) return;
   open({
     title: article.title.slice(0, 80),
     url: article.url,
@@ -132,7 +133,7 @@ async function talk(threadId: Id, answerTo: Id | undefined, at: Ms): Promise<voi
     { length: count },
     (_, i) => `hn:${threadId}:${thread.rounds}:${answerTo ?? ''}:${i}`
   );
-  await castPeople(seeds, 'ambient').catch(() => undefined);
+  await castPeople(seeds, 'ambient', { where: 'the comments of Hacker News' }).catch(() => undefined);
   const refs = seeds.map((_, i) => `p${i + 1}`) as [string, ...string[]];
   const before = thread.comments.slice(-14);
   const { comments } = await brain.json({

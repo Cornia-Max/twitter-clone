@@ -19,8 +19,8 @@ import { articleById, changeArticle, changeStory, press, storyById } from './sta
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Article, Story } from './state';
 
-const SYSTEM = `You write one piece for a newsroom, in its voice and for its readers, strictly from the material given.
-- Every fact, number, name, date and link comes from <facts>, <background> or <answer>. What is not there, you do not know: say plainly that it is unknown, or leave it out. Never invent sources, analysts, documents, reactions, history or figures.
+const SYSTEM = `You write one piece for a newsroom, in its voice and for its readers, strictly from what the reporter has.
+- Every fact, number, name, date and link comes from <facts>, <background> or <answer>. What is not there, you do not know: leave it out, or, when readers of this newsroom would ask for it, name it in one sentence of the whole piece, with who kept quiet about it as the subject: "The company did not disclose its revenue." The subject is always a person, a company or an authority, never what the reporter was working from. Never invent sources, analysts, documents, reactions, history or figures.
 - Quotation marks only around words that stand in <answer> or <facts>, letter for letter. If the player answered, quote the part that matters (one to three quotations) and test it against the facts instead of repeating it. If they were asked and did not answer, say in half a sentence that they did not reply before publication. If they were not asked, do not mention it.
 - title: how this newsroom would really head it. Concrete, no clickbait, no colon constructions.
 - dek: one sentence under the title that adds something the title does not say.
@@ -29,7 +29,7 @@ const SYSTEM = `You write one piece for a newsroom, in its voice and for its rea
 - post: how the newsroom announces it on X, under 200 characters, no hashtags, no link.
 Judge the way the readers would: small things are small. Naming a weakness needs a reason from the facts.`;
 
-const UPDATE = `You add to a story a newsroom already published. Write only the addition: one or two short paragraphs in the newsroom's voice with what is new, strictly from the material given. Quotation marks only around words that stand in the material, letter for letter. No greeting, no headline, no repetition of the old story.`;
+const UPDATE = `You add to a story a newsroom already published. Write only the addition: one or two short paragraphs in the newsroom's voice with what is new, strictly from what the reporter has. Quotation marks only around words that stand there, letter for letter. No greeting, no headline, no repetition of the old story.`;
 
 const REAL = `You write a short, plain news item as an exercise for a game, for a real news organisation. Neutral agency style, no opinion, no humour, no imitation of particular writers. Use only what stands in the facts: nothing about the organisation itself, no sources, no quotations except words that stand in the facts or the answer letter for letter.`;
 
@@ -164,7 +164,11 @@ ${material(story)}`;
     s.articleId = article.id;
   });
   bus.emit('press.published', article);
-  if (author) noteAbout(author.id, `Published "${article.title}" about the player in ${article.outlet}.`);
+  if (author)
+    noteAbout(
+      author.id,
+      `Published "${article.title}" about the player in ${article.outlet}.${story.slip ? ` One detail in it was misread, which nobody there has noticed: ${story.slip} Whoever points it out with something to show for it is right, and gets a correction.` : ''}`
+    );
   tryService('social')?.postAs({
     actorId: publisher.id,
     text: piece.post.trim() || title,
@@ -222,8 +226,56 @@ export function amend(
   return article;
 }
 
+/** The articles somebody may still ask to have put right, newest first. */
+export const correctable = (domain: string, at: Ms): Article[] =>
+  press
+    .get()
+    .articles.filter((a) => a.outletDomain === domain && at - a.publishedAt < 60 * DAY)
+    .slice(0, 6);
+
+const CORRECT = `A newsroom prints a correction. Find the article it belongs to, and the passages in it that are wrong according to the correction.
+passages: each with from, copied from the article letter for letter and as short as it can be while standing there only once, and to, the same passage set right. Change nothing the correction does not mention. Empty when the article never stated the wrong thing.`;
+
+/** Prints a correction and sets the text itself right, so that nobody reads the mistake again. */
+async function correct(domain: string, text: string, at: Ms): Promise<void> {
+  const articles = correctable(domain, at);
+  if (!articles.length) return;
+  const refs = articles.map((_, i) => `a${i + 1}`) as [string, ...string[]];
+  const { article, passages } = await brain.json({
+    task: 'press.correct',
+    lane: 'react',
+    system: CORRECT,
+    prompt: `${articles.map((a, i) => `<article ref="${refs[i]}">\n${a.title}\n${a.dek}\n${a.body}\n</article>`).join('\n')}
+<correction>${oneLine(text)}</correction>`,
+    schema: z.object({
+      article: z.enum(refs),
+      passages: z.array(z.object({ from: z.string(), to: z.string() }))
+    }),
+    maxTokens: 900
+  });
+  const { id } = articles[refs.indexOf(article)];
+  changeArticle(id, (a) => {
+    for (const { from, to } of passages.slice(0, 8))
+      for (const part of ['title', 'dek', 'body'] as const)
+        if (from.trim() && to.trim()) a[part] = a[part].replaceAll(from, () => to);
+  });
+  amend(id, 'correction', text, at);
+}
+
 export function openWritersRoom(): Unsubscribe {
-  return onTask('chrome.press.write', async ({ storyId }, task) => {
+  const stopCorrecting = onTask('chrome.press.correct', async ({ outletDomain, text }, task) => {
+    if (!brainAvailable('react')) return { retryIn: 30 * MINUTE };
+    try {
+      await correct(outletDomain, text, task.at);
+    } catch (error) {
+      if (!(error instanceof BrainError)) throw error;
+      if (error.problem !== 'refused')
+        return { retryIn: error.problem === 'budget' ? 2 * HOUR : 20 * MINUTE };
+      const [latest] = correctable(outletDomain, task.at);
+      if (latest) amend(latest.id, 'correction', text, task.at);
+    }
+  });
+  const stopWriting = onTask('chrome.press.write', async ({ storyId }, task) => {
     try {
       return await write(storyId, task.at);
     } catch (error) {
@@ -232,4 +284,8 @@ export function openWritersRoom(): Unsubscribe {
       return { retryIn: error.problem === 'budget' ? 2 * HOUR : 20 * MINUTE };
     }
   });
+  return () => {
+    stopCorrecting();
+    stopWriting();
+  };
 }

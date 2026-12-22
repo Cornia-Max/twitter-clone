@@ -1,7 +1,8 @@
 import { chaos } from '@/kernel/rng';
 import { look, shown } from '@/world/pictures';
+import { mimeOf } from '@/ui/mime';
 import { pickFile } from '@/ui/file-picker';
-import { openApp, os, share, toast } from '@/os/api';
+import { isInstalled, openApp, os, share, toast } from '@/os/api';
 import { copyText } from '@/os/share-sheet';
 import { destination, isDownload, NEW_TAB, searchUrl } from '../../engine/address';
 import {
@@ -51,8 +52,18 @@ export async function save(url: string, title?: string): Promise<void> {
   else toast(`${item.name} downloaded`, { label: 'Open', run: () => openFile(item.path) });
 }
 
-export const openFile = (path: string): void =>
-  openApp('files', `/?volume=phone&path=${encodeURIComponent(path.slice(0, path.lastIndexOf('/')) || '/')}`);
+/** Pictures and films open in Photos, everything else in Files, which shows it or offers the app that can. */
+export function openFile(path: string): void {
+  if (/^(image|video)\//.test(mimeOf(path)) && isInstalled('photos'))
+    openApp('photos', `/view?path=${encodeURIComponent(path)}`);
+  else openApp('files', `/open?volume=phone&path=${encodeURIComponent(path)}`);
+}
+
+/** An address turned out to be a file: it is saved, and the tab stays where the link was. */
+export function saveInstead(tabId: Id, url: string): void {
+  void save(url);
+  if (!move(tabId, -1)) visit(tabId, NEW_TAB, { replace: true });
+}
 
 /** Keeps a copy of the page on the phone. */
 export const savePage = (tab: Tab): Promise<void> => save(currentEntry(tab).url, tabTitle(tab));

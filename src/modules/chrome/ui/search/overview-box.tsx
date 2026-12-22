@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { BrainError } from '@/brain';
 import { Markdown } from '@/ui/markdown';
-import { cited, knownOverview, writeOverview } from '../../search/overview';
+import { answersItself, cited, knownOverview, writeOverview } from '../../search/overview';
 import { Favicon } from '../browser/favicon';
 import { Icon } from '../icon';
 import { INK, LINE, SOFT } from './result-item';
@@ -24,7 +24,7 @@ interface Turn {
 }
 
 /**
- * Written by Claude when asked to, from the pages found and nothing else. It says so, and every statement carries the
+ * Written by Claude for a question or when asked to, from the pages found and nothing else. It says so, and every statement carries the
  * number of the page it comes from.
  */
 export function OverviewBox({
@@ -84,7 +84,8 @@ export function OverviewBox({
     setWriting(null);
   };
 
-  const wanted = always && results.length > 0;
+  const [itself] = useState(() => answersItself(query));
+  const wanted = (always || itself) && results.length > 0;
   useEffect(() => {
     if (!wanted || begun.current || turns.length) return;
     begun.current = true;
@@ -166,7 +167,7 @@ export function OverviewBox({
         <span className='flex-1' />
         <span className={cn('text-xs font-normal', SOFT)}>Written by Claude</span>
       </h2>
-      <div className={cn(folded && !busy && 'relative max-h-52 overflow-hidden')}>
+      <div className={cn(folded && (!busy || itself) && 'relative max-h-52 overflow-hidden')}>
         {turns.map(({ question, overview }) => show(question, overview.text, overview))}
         {writing &&
           (writing.text ? (

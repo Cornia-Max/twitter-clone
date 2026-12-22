@@ -24,6 +24,7 @@ import {
   saveSiteChange,
   siteOf,
   sites,
+  siteSays,
   versionsOf
 } from '@/world/sites';
 import { announcePage } from './announce';
@@ -33,7 +34,7 @@ import { familiesIn } from './invented/typefaces';
 import { start } from './start';
 import type { Agreement } from '@/contracts/agreements';
 import type { LabModel } from '@/contracts/race';
-import type { SiteChange } from '@/contracts/sites';
+import type { PageDraft, SiteChange } from '@/contracts/sites';
 
 const { json, text } = vi.hoisted(() => ({ json: vi.fn(), text: vi.fn() }));
 vi.mock('@/brain', () => ({
@@ -146,6 +147,24 @@ describe('addresses', () => {
   });
 });
 
+describe('a site that was taken down', () => {
+  it('shows the page of whoever hosts it, without asking Claude', async () => {
+    const owner = invented('tallowfinch.com');
+    publishPage({
+      url: 'https://tallowfinch.com/',
+      kind: 'notice',
+      title: 'Account Suspended',
+      body: 'This account has been suspended.\n\nContact your hosting provider.',
+      byId: owner.id
+    });
+    const page = await service('sites').visit('https://tallowfinch.com/');
+    expect(page).toMatchObject({ title: 'Account Suspended', status: 'missing' });
+    expect(page?.html).toContain('<p>Contact your hosting provider.</p>');
+    expect(json).not.toHaveBeenCalled();
+    expect(text).not.toHaveBeenCalled();
+  });
+});
+
 describe('orders', () => {
   it('tell it on a page of its own when the real page cannot be changed', async () => {
     const { id } = org('perplexity.ai');
@@ -166,6 +185,17 @@ describe('orders', () => {
     expect(done).toMatchObject({ path: '/', edits: [], pageUrl: 'https://perplexity.ai/news/northwind' });
     vi.mocked(changeSite).mockResolvedValue({ error: 'nothing changed' });
     expect(await service('sites').change({ host: 'perplexity.ai', byId: id, brief: 'partner' })).toBeNull();
+  });
+
+  it('leave alone a front page that an app of this phone draws', async () => {
+    vi.mocked(announcePage).mockResolvedValue({ error: 'nothing' });
+    await service('sites').change({
+      host: 'huggingface.co',
+      byId: org('huggingface.co').id,
+      brief: 'partner'
+    });
+    expect(changeSite).not.toHaveBeenCalled();
+    expect(announcePage).toHaveBeenCalled();
   });
 
   it('work on one site one after the other', async () => {
@@ -255,8 +285,8 @@ describe('what happens in the world', () => {
 const PAGE = `Here you go:
 <!DOCTYPE html><html><head><title>Tallow &amp; Finch</title><meta name="theme-color" content="#123456">
 <style>@import url(https://evil.test/a.css); body{font-family:'Fraunces',serif;background:url(https://evil.test/p.png)} ${'p{margin:0}'.repeat(50)}</style><script src="https://evil.test/x.js"></script></head>
-<body class="home" onload="a()"><header><svg data-logo viewBox="0 0 8 8"><rect width="8" height="8" fill="#123"/></svg><a href="/prices">Prices</a></header>
-<main><h1>Candles</h1><p>${'Beef tallow and beeswax. '.repeat(10)}</p><img src="https://evil.test/p.png"><iframe src="https://evil.test"></iframe><form action="https://evil.test"><input type="password" name="pw"><input name="email"></form></main><footer>Leeds</footer>
+<body class="home" onload="a()"><header><svg data-logo viewBox="0 0 8 8"><rect width="8" height="8" fill="#123"/></svg><a href="/prices">Prices</a><a href="#visit">Visit</a></header>
+<main><h1 id="visit">Candles</h1><p>${'Beef tallow and beeswax. '.repeat(10)}</p><img src="https://evil.test/p.png"><iframe src="https://evil.test"></iframe><form action="https://evil.test"><input type="password" name="pw"><input name="email"></form></main><footer>Leeds</footer>
 <script type="application/json">{"name":"Tallow & Finch","about":"Candles.","facts":["Based in Leeds"]}</script></body></html>`;
 const SUBPAGE = `<title>Prices</title><main><h1>Prices</h1><p>Six pounds a candle, two for eleven.</p></main><script type="application/json">{"name":"","about":"","facts":["A candle costs £6"]}</script>`;
 
@@ -289,6 +319,8 @@ describe('the invented web', () => {
     expect(getActor(id)?.avatarUrl).toMatch(/^data:image\/svg/);
     const prices = await visit('https://tallowfinch.io/prices');
     expect(prices).toMatchObject({ title: 'Prices', status: 'ok' });
+    expect(prices!.html).toContain('href="/#visit"');
+    expect(home!.html).toContain('href="#visit"');
     expect(text.mock.calls[1][0].prompt).toMatch(/Based in Leeds[\s\S]*Links that lead here: "Prices"/);
     expect((await visit('https://tallowfinch.io/wp-admin'))?.status).toBe('missing');
     await visit('https://tallowfinch.io/');
@@ -328,6 +360,37 @@ describe('the invented web', () => {
       website: 'https://brightforge.io'
     });
     expect(inventedOwner('brightforge.io')?.id).toBe('org:brightforge.io');
+  });
+
+  it('shows a page while it is being written, never cut in the middle of a word', async () => {
+    invented('slowpress.io', 'org:slow');
+    text.mockImplementationOnce(({ onDelta }: { onDelta: (delta: string) => void }) => {
+      const now = vi.spyOn(Date, 'now');
+      for (let i = 0; i < PAGE.length; i += 90) {
+        now.mockReturnValue(1_800_000_000_000 + i * 100);
+        onDelta(PAGE.slice(i, i + 90));
+      }
+      now.mockRestore();
+      return Promise.resolve(PAGE);
+    });
+    const drafts: PageDraft[] = [];
+    const page = await service('sites').visit('https://slowpress.io/', (draft) => drafts.push(draft));
+    expect(drafts.length).toBeGreaterThan(0);
+    expect(new Set(drafts.map(({ html }) => html)).size).toBe(1);
+    expect(drafts[0].html).toContain('Candles');
+    expect(drafts.map(({ main }) => main).join('')).not.toMatch(/evil\.test|<iframe/);
+    expect(page?.footer).toContain('Leeds');
+  });
+
+  it('knows what was settled with its owner before anybody opened it', async () => {
+    invented('grindstone.io', 'org:grind');
+    siteSays('https://grindstone.io', ['House blend per kilo: 20 USD']);
+    text.mockResolvedValueOnce(PAGE).mockResolvedValueOnce(SUBPAGE);
+    await service('sites').visit('https://grindstone.io/');
+    expect(text.mock.calls[0][0].prompt).toContain('House blend per kilo: 20 USD');
+    siteSays('https://grindstone.io', ['No samples']);
+    await service('sites').visit('https://grindstone.io/prices');
+    expect(text.mock.calls[1][0].prompt).toMatch(/House blend per kilo: 20 USD[\s\S]*No samples/);
   });
 
   it('gives an owner an address nobody has in reality', async () => {

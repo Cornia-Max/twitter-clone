@@ -128,7 +128,7 @@ const desk = (): Unsubscribe =>
           : account.locked &&
             `LOCKED until ${new Date(account.locked.until).toLocaleString('en-US')}: ${account.locked.reason}`,
         membership
-          ? `X ${PLANS[membership.plan].name}, ${usd(PLANS[membership.plan][membership.interval])} per ${membership.interval}${membership.reviewAt && !membership.reviewedAt ? '; checkmark review still open' : ''}${membership.until ? '; canceled, runs out' : ''}.`
+          ? `X ${PLANS[membership.plan].name}, ${usd(PLANS[membership.plan][membership.interval])} per ${membership.interval}${membership.until ? '; canceled, runs out' : ''}.`
           : 'No Premium subscription.',
         last &&
           `Last creator payout: ${usd(last.revenueCents + last.subscriptionCents)}${last.held ? ` (held: ${last.held})` : ''}.`,

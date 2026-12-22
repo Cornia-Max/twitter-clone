@@ -11,7 +11,6 @@ export interface Plan {
   name: string;
   month: Cents;
   year: Cents;
-  /** A review of the account decides about it. */
   badge?: 'blue' | 'gold';
   /** Questions to Grok and pictures from it, per two hours. */
   grok: number;

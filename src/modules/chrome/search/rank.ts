@@ -134,19 +134,21 @@ export const sameKey = (url: string): string => {
  * searches for exactly this name, far down for general words, where a young unknown site belongs.
  */
 export function merge(real: Result[], world: Indexed[], query: Query): Result[] {
+  const taken = real.slice(0, 5).some((r) => relevance(query, { ...r, text: '' }) > 0.9);
   const list = real.map((result, i) => ({ result, score: 1 / (1 + i * 0.22) }));
   const seen = new Set(real.map(({ url }) => sameKey(url)));
   for (const page of world) {
     const key = sameKey(page.url);
     const fit = relevance(query, page);
-    if (!fit || seen.has(key)) continue;
+    // What is neither the player's nor invented has to answer the search like any other page.
+    if (!fit || seen.has(key) || (!page.world && fit < 0.45)) continue;
     seen.add(key);
     const exact = fit === 1;
     // A name nobody else uses: the few real results then have nothing to do with it.
     const rare =
       query.words.length <= 3 && !real.slice(0, 5).some((r) => relevance(query, { ...r, text: '' }) > 0.6);
     const score = exact
-      ? 0.62 + page.authority * 0.6
+      ? (taken ? 0.62 : 1.01) + page.authority * 0.6
       : fit * (0.12 + page.authority * 0.75) * (rare && fit > 0.6 ? 2.4 : 1);
     const { text: _text, authority: _authority, ...result } = page;
     list.push({ result, score });

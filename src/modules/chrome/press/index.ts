@@ -1,6 +1,7 @@
 import { provide } from '@/kernel/services';
 import { contributeBrief } from '@/world/brief';
 import { clock, DAY } from '@/kernel/clock';
+import { getPlayer, player } from '@/world/player';
 import { openComments } from './comments';
 import { openDesk } from './desk';
 import { outletActor, outlets, staff } from './outlets';
@@ -23,12 +24,19 @@ export const findArticle = (url: string, all: Article[] = press.get().articles):
 
 provide('press', { articles: () => press.get().articles, article: (url) => findArticle(url) });
 
-/** The people of the newsrooms exist from the start, so anybody can write to them. */
-export function openNewsrooms(): Unsubscribe {
+/** Hires everybody, once it is known which town the local paper is in. */
+function staffUp(): boolean {
+  if (!getPlayer()) return false;
   for (const outlet of outlets()) {
     outletActor(outlet);
     staff(outlet);
   }
+  return true;
+}
+
+/** The people of the newsrooms exist from the start, so anybody can write to them. */
+export function openNewsrooms(): Unsubscribe {
+  const waiting = staffUp() ? undefined : player.subscribe(() => staffUp() && waiting?.());
   contributeBrief('press', () => {
     const recent = press
       .get()
@@ -36,6 +44,6 @@ export function openNewsrooms(): Unsubscribe {
       .slice(0, 2);
     return recent.map((a) => `${a.outlet} wrote: "${a.title}"`);
   });
-  const stops = [openDesk(), openWritersRoom(), openComments(), grantPressPowers()];
+  const stops = [openDesk(), openWritersRoom(), openComments(), grantPressPowers(), () => waiting?.()];
   return () => stops.forEach((stop) => stop());
 }

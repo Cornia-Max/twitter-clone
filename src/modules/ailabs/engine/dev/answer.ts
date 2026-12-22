@@ -220,6 +220,7 @@ export async function generate(
     lane: laneOf(origin),
     system: '',
     bareSystem: systemFor(model, question.system),
+    uninformed: true,
     effort: 'low' as const,
     history: turns.slice(0, -1).map(({ role, content }) => ({ role, content })),
     prompt: `${last.content}${wantsJson}`,

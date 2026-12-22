@@ -75,6 +75,13 @@ describe('castPeople', () => {
     expect(handles[2]).toBe('much_too_long_f');
   });
 
+  it('says where they are met and takes most of them from that country', async () => {
+    await castPeople(seeds(6), 'ambient', { where: 'the comments of a Kingston paper', country: 'Jamaica' });
+    const [{ prompt }] = json.mock.calls[0] as [{ prompt: string }];
+    expect(prompt).toContain('<met>the comments of a Kingston paper</met>');
+    expect(prompt.match(/Jamaica/g)!.length).toBeGreaterThan(3);
+  });
+
   it('leaves out answers that say nothing', async () => {
     json.mockResolvedValue({
       people: [{ ...life('p1', 'nobody_1'), occupation: '  ' }, life('p2', 'somebody')]

@@ -65,9 +65,26 @@ export const PAGE_SCRIPT = `(() => {
       const site = document.querySelector('meta[property="og:site_name"]');
       return send({ type: 'mirror:subscribe', email: mail.value.trim(), name: (site && site.content) || '' });
     }
+    // Somebody writes to the people behind the site: that is a letter, wherever the form would have gone.
+    const secret = form.querySelector('[data-mirror-password]');
+    const letter = !secret && [...form.querySelectorAll('textarea')].find((node) => node.getClientRects().length);
+    if (letter) {
+      if (!form.reportValidity()) return;
+      if (!letter.value.trim()) return void letter.focus();
+      sending = form;
+      const fields = [];
+      for (const field of form.elements) {
+        if (!field.getClientRects().length || !/^(input|textarea|select)$/.test(field.localName) || /^(submit|button|image|file|password|reset)$/.test(field.type)) continue;
+        if (/^(checkbox|radio)$/.test(field.type) && !field.checked) continue;
+        const named = (field.labels && field.labels[0] && field.labels[0].innerText) || field.getAttribute('aria-label') || field.placeholder || field.name || 'Field';
+        const value = field.localName === 'select' && field.selectedOptions[0] ? field.selectedOptions[0].text : field.value;
+        if (value && value.trim()) fields.push([named.replace(/[*:\\s]+$/, '').slice(0, 80), value]);
+      }
+      return send({ type: 'mirror:form', url: info.url, fields });
+    }
     const read = (own, shared) => (button && button.getAttribute(own)) || form.getAttribute(shared) || '';
-    if ((read('formmethod', 'method') || 'get').toLowerCase() !== 'get' || form.querySelector('[data-mirror-password]'))
-      return send({ type: 'mirror:blocked', reason: form.querySelector('[data-mirror-password]') ? 'sign-in' : 'post-form' });
+    if ((read('formmethod', 'method') || 'get').toLowerCase() !== 'get' || secret)
+      return send({ type: 'mirror:blocked', reason: secret ? 'sign-in' : 'post-form' });
     let url;
     try { url = new URL(read('formaction', 'action') || info.url, info.url); } catch { return; }
     if (!/^https?:$/.test(url.protocol)) return;
@@ -93,7 +110,7 @@ export const PAGE_SCRIPT = `(() => {
     if (!/^https?:$/.test(url.protocol)) return;
     const newTab = event.button === 1 || event.ctrlKey || event.metaKey || link.target === '_blank';
     if (!newTab && samePage(url)) return void reveal(url.hash);
-    if (link.hasAttribute('download')) return send({ type: 'mirror:blocked', reason: 'download' });
+    if (link.hasAttribute('download')) return send({ type: 'mirror:blocked', reason: 'download', url: url.href });
     go(url.href, newTab);
   };
   addEventListener('click', follow, true);
@@ -129,6 +146,32 @@ export const PAGE_SCRIPT = `(() => {
     sending = null;
   };
 
+  // A page that is still being written: what stands already stays as it is, also what somebody is typing into it.
+  const match = (old, fresh) => {
+    const nodes = [...fresh.childNodes];
+    nodes.forEach((node, i) => {
+      const there = old.childNodes[i];
+      if (!there) old.append(node);
+      else if (there.isEqualNode(node)) return;
+      else if (there.nodeType === 1 && there.cloneNode().isEqualNode(node.cloneNode())) match(there, node);
+      else there.replaceWith(node);
+    });
+    while (old.childNodes.length > nodes.length) old.lastChild.remove();
+  };
+  const grow = ({ main, footer, css }) => {
+    const fresh = new DOMParser().parseFromString(String(main) + String(footer), 'text/html').body;
+    let more = document.querySelector('style[data-mirror-more]');
+    if (!more) { more = document.createElement('style'); more.dataset.mirrorMore = ''; document.head.append(more); }
+    if (more.textContent !== css) more.textContent = String(css);
+    for (const name of ['main', 'footer']) {
+      const next = fresh.querySelector(':scope > ' + name);
+      const there = document.querySelector('body > ' + name);
+      if (!next) continue;
+      if (there) match(there, next);
+      else document.body.append(next);
+    }
+    report();
+  };
   addEventListener('message', (event) => {
     if (event.source !== parent || !event.data) return;
     const { type, y, text, backwards } = event.data;
@@ -136,6 +179,7 @@ export const PAGE_SCRIPT = `(() => {
     if (type === 'mirror:inspect') send({ type: 'mirror:inspected', ...editor.inspect() });
     if (type === 'mirror:formDone') formDone(text);
     if (type === 'mirror:scrollTo') scrollTo(0, Number(y) || 0);
+    if (type === 'mirror:grow') grow(event.data);
     if (type === 'mirror:find') {
       const wanted = String(text || '');
       if (!wanted) return void getSelection().removeAllRanges();

@@ -231,17 +231,27 @@ export const rateFor = (account: Account): number => perUsd(account.currency);
 
 /* --------------------------------------------------------- dates -------------------------------------------------- */
 
+/** Building one takes a hundred times as long as using it, and a skipped month asks for thousands of dates. */
+let formatter: { timeZone: string; format: Intl.DateTimeFormat } | undefined;
+const formatFor = (timeZone: string): Intl.DateTimeFormat => {
+  if (formatter?.timeZone !== timeZone)
+    formatter = {
+      timeZone,
+      format: new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        hourCycle: 'h23',
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: 'numeric',
+        second: 'numeric'
+      })
+    };
+  return formatter.format;
+};
 const offsetAt = (at: Ms, timeZone: string): Ms => {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    second: 'numeric'
-  }).formatToParts(at);
+  const parts = formatFor(timeZone).formatToParts(at);
   const n = (type: string): number => Number(parts.find((part) => part.type === type)?.value);
   return (
     Date.UTC(n('year'), n('month') - 1, n('day'), n('hour'), n('minute'), n('second')) -

@@ -99,7 +99,7 @@ const RELAYED: Service[] = [
   },
   {
     who: 'OpenStreetMap',
-    hosts: 'nominatim.openstreetmap.org',
+    hosts: 'nominatim.openstreetmap.org, photon.komoot.io',
     sees: 'Places and shops you search for.'
   },
   {

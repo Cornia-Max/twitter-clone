@@ -29,6 +29,7 @@ declare module '@/kernel/scheduler' {
   interface TaskMap {
     'chrome.press.desk': Record<string, never>;
     'chrome.press.write': { storyId: Id };
+    'chrome.press.correct': { outletDomain: string; text: string };
   }
 }
 
@@ -41,7 +42,9 @@ What you can do:
 - update: the event continues a story this newsroom already ran (listed under "ran"). Add to that one instead of writing again.
 For anything but skip give the angle: one sentence saying what the story is really about for these readers and what is odd or unanswered. The angle uses only facts given here.
 For ask_first also write the reporter's mail to the player: a plain subject, then two to five sentences in the reporter's voice with one to three concrete questions that the facts leave open. Say what you know and what the story is about. No flattery, no "I hope this finds you well", no signature and no deadline: both are added. hours: how long the player gets, 3 to 30, short when others will have it soon.
-Two newsrooms must not take the same angle. Do not make up facts, sources or documents.`;
+slip: newsrooms work fast. Now and then, in about one story of six, a reporter misreads one detail that others can check: a figure in the wrong unit, two dates swapped, a plan taken for a done thing, a part taken for the whole. Then stands is the passage of the event it is about, copied letter for letter and as short as possible, and read is what the reporter's notes say in its place, so that the sentence still reads well. Never an accusation, a crime, a private matter or a quotation. Normally both are empty.
+Two newsrooms must not take the same angle. Do not make up facts, sources or documents.
+big: for the events listed under <big>, name the real news organisations that would really send somebody, none to two, whose field and country it is, each with its own angle. Otherwise empty.`;
 
 const line = (event: Headline): string =>
   `${oneLine(event.title)} ${oneLine(event.facts)}${event.url ? ` (${event.url})` : ''} [${event.kind}, ${event.about === 'player' ? 'about the player' : 'about others'}, weight ${event.importance.toFixed(2)}, ${inHomeTime(event.at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}]`;
@@ -93,10 +96,14 @@ async function conference(at: Ms): Promise<void | { retryIn: Ms }> {
   if (!list.length) return done(seen);
   if (!brainAvailable('ambient')) return { retryIn: 30 * MINUTE };
   const refs = list.map((_, i) => `s${i + 1}`) as [string, ...string[]];
+  const big = [...new Set(list.map(({ event }) => event))].filter(isBig);
+  const houses = orgsIn('media').filter(
+    ({ domain }) => !press.get().stories.some((s) => s.outlet === domain && at - s.startedAt < 2 * DAY)
+  );
   const rooms = [...new Set(list.map(({ outlet }) => outlet))];
   const ran = rooms.flatMap((outlet) => ranLately(outlet.id, at).map((a) => ({ ...a, outlet })));
   const events = [...new Set(list.map(({ event }) => event))];
-  const { decisions } = await brain.json({
+  const { decisions, big: covered } = await brain.json({
     task: 'press.desk',
     lane: 'ambient',
     system: SYSTEM,
@@ -111,10 +118,18 @@ async function conference(at: Ms): Promise<void | { retryIn: Ms }> {
             updates: z.enum(['none', ...ran.map((_, i) => `r${i + 1}`)]),
             subject: z.string().describe('ask_first only, otherwise empty'),
             letter: z.string().describe('ask_first only, otherwise empty'),
-            hours: z.number()
+            hours: z.number(),
+            slip: z.object({ stands: z.string(), read: z.string() })
           })
         )
-        .describe('one per ref')
+        .describe('one per ref'),
+      big: z.array(
+        z.object({
+          event: z.enum(['none', ...big.map((event) => `e${events.indexOf(event) + 1}`)]),
+          organisation: z.enum(['none', ...houses.map(({ name }) => name)]),
+          angle: z.string()
+        })
+      )
     }),
     prompt: `${worldBrief({ news: 0 })}
 <newsrooms>
@@ -129,6 +144,7 @@ ${ran.map((a, i) => `r${i + 1}: ${a.outlet.name}: ${oneLine(a.title)}`).join('\n
 <to_decide>
 ${list.map(({ event, outlet }, i) => `${refs[i]}: ${outlet.name} on e${events.indexOf(event) + 1}`).join('\n')}
 </to_decide>
+${big.length ? `<big>${big.map((event) => `e${events.indexOf(event) + 1}`).join(', ')}</big>` : ''}
 ${playerEmail() ? '' : 'The player has no address anybody knows: ask_first is not possible.'}`
   });
 
@@ -139,9 +155,16 @@ ${playerEmail() ? '' : 'The player has no address anybody knows: ask_first is no
     const earlier = ran[Number(decision.updates.slice(1)) - 1];
     const updating = decision.decision === 'update' && earlier?.outlet === outlet ? earlier.id : undefined;
     const asks = decision.decision === 'ask_first' && event.about === 'player' && decision.letter.trim();
+    const { stands, read } = decision.slip;
+    const misread = !updating && !!read.trim() && !!stands.trim() && event.facts.includes(stands);
     const story = startStory({
       outlet: outlet.id,
       event,
+      ...(misread && {
+        title: event.title.replaceAll(stands, () => read),
+        facts: event.facts.replaceAll(stands, () => read),
+        slip: `it says "${read.trim()}", but it is "${stands.trim()}".`
+      }),
       angle: decision.angle,
       kind: decision.decision === 'brief' ? 'brief' : 'article',
       articleId: updating,
@@ -155,7 +178,18 @@ ${playerEmail() ? '' : 'The player has no address anybody knows: ask_first is no
         at
       });
   }
-  realNewsrooms(events, at);
+  for (const { event, organisation, angle } of covered.slice(0, 2 * big.length)) {
+    const org = houses.find(({ name }) => name === organisation);
+    const about = events[Number(event.slice(1)) - 1];
+    if (org && about && big.includes(about))
+      startStory({
+        outlet: org.domain,
+        event: about,
+        angle: angle.trim() || 'What happened, to whom, and why it matters.',
+        kind: 'brief',
+        at
+      });
+  }
   done(seen);
 }
 
@@ -169,6 +203,7 @@ export function startStory(input: {
   importance?: number;
   articleId?: Id;
   authorId?: Id;
+  slip?: string;
   at: Ms;
 }): Story {
   const { event, outlet, at } = input;
@@ -188,7 +223,8 @@ export function startStory(input: {
     stage: 'writing',
     startedAt: at,
     answers: [],
-    articleId: input.articleId
+    articleId: input.articleId,
+    slip: input.slip
   };
   press.set((s) => void s.stories.unshift(story));
   schedule(
@@ -260,32 +296,18 @@ function hear(email: Email): void {
     return;
   }
   const at = Math.min(story.deadline ?? Infinity, email.at + rng(story.id).float(25, 70) * MINUTE);
+  if (story.authorId)
+    noteAbout(
+      story.authorId,
+      `Has the player's answer for "${story.title}" and is writing now: the piece goes online today at ${inHomeTime(at, { hour: 'numeric', minute: '2-digit' })} with what is known by then. Whatever is still needed for it has to be asked within minutes, or it is too late. Most reporters just thank and write.`
+    );
   schedule('chrome.press.write', { storyId: story.id }, { at, key: `press:${story.id}` });
 }
 
 /** From this weight on a real news organisation would cover it as well. */
 export const REAL_PRESS = 0.6;
 
-function realNewsrooms(events: Headline[], at: Ms): void {
-  for (const event of events) {
-    if (event.importance < REAL_PRESS || event.about !== 'player') continue;
-    const r = rng(`${event.id}:real`);
-    const [org] = r.sample(
-      orgsIn('media').filter(
-        ({ domain }) => !press.get().stories.some((s) => s.outlet === domain && at - s.startedAt < 2 * DAY)
-      ),
-      1
-    );
-    if (org)
-      startStory({
-        outlet: org.domain,
-        event,
-        angle: 'What happened, to whom, and why it matters.',
-        kind: 'brief',
-        at
-      });
-  }
-}
+const isBig = ({ importance, about }: Headline): boolean => importance >= REAL_PRESS && about === 'player';
 
 /** Facts about the player that belong into nearly every story and are public. */
 export function background(): string {

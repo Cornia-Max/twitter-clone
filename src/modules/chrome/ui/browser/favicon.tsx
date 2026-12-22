@@ -3,6 +3,8 @@ import cn from 'clsx';
 import { mirror } from '@/mirror';
 import { findSite } from '@/os/api';
 import { getBrand } from '@/ui/brands';
+import { getActor } from '@/world/actors';
+import { inventedSite } from '@/world/sites';
 import { BrandLogo } from '@/ui/brand-logo';
 import { hostOf, internalPage } from '../../engine/address';
 import { badge, outletOnHost } from '../../press/outlets';
@@ -20,7 +22,7 @@ export function Favicon({
   size?: number;
   className?: string;
 }): React.JSX.Element {
-  const [broken, setBroken] = useState('');
+  const [broken, setBroken] = useState<string[]>([]);
   const host = hostOf(url);
   const box = cn('shrink-0 overflow-hidden', className);
   if (internalPage(url) || !host)
@@ -39,8 +41,13 @@ export function Favicon({
         <BrandLogo brand={brand} size={size} />
       </span>
     );
-  const src = icon ?? mirror.faviconUrl(host, size > 24 ? 64 : 32);
-  if (broken === src)
+  const invented = inventedSite(host);
+  const own = invented && getActor(invented.ownerId)?.avatarUrl;
+  // The icon a page names is not always there; then the one the site is known by.
+  const src = [icon, own, mirror.faviconUrl(host, size > 24 ? 64 : 32)].find(
+    (one) => one && !broken.includes(one)
+  );
+  if (!src)
     return <Icon name='public' size={size} className={cn(box, 'text-[#5f6368] dark:text-[#9aa0a6]')} />;
   return (
     <img
@@ -50,7 +57,7 @@ export function Favicon({
       height={size}
       loading='lazy'
       className={cn(box, 'object-contain')}
-      onError={() => setBroken(src)}
+      onError={() => setBroken((list) => [...list, src])}
     />
   );
 }

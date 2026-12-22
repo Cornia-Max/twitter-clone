@@ -355,7 +355,7 @@ export type PageMessage =
   /** Vertical scroll position in px, at most ten times a second; `max` is the furthest possible. */
   | { type: 'mirror:scroll'; y: number; max: number }
   /** The page asked for something a read-only mirror does not do: 'post-form' | 'sign-in' | 'download'. */
-  | { type: 'mirror:blocked'; reason: string }
+  | { type: 'mirror:blocked'; reason: string; url?: string }
   /** Answer to 'mirror:find'. */
   | { type: 'mirror:found'; text: string; count: number }
   /** Edits were laid over the page: for each one, whether what it was made for is still there. */
@@ -364,7 +364,10 @@ export type PageMessage =
   | ({ type: 'mirror:inspected' } & PageInspection)
   /** Somebody left a mail address in the newsletter box of a page. Answer with 'mirror:formDone'. */
   | { type: 'mirror:subscribe'; email: string; name: string }
-  /** A form of an invented site was sent. Answer with 'mirror:formDone'. Real sites only ever report 'mirror:blocked'. */
+  /**
+   * A letter to the people behind the site was sent with a form. Answer with 'mirror:formDone'. Every other form of a
+   * real site ends in 'mirror:blocked'.
+   */
   | { type: 'mirror:form'; url: string; fields: [name: string, value: string][] };
 
 /** A rendered page as a web team sees it, with everything changed so far. */
@@ -388,6 +391,8 @@ export type PageCommand =
   /** Lays what the owner of the page changed in this world over it (src/world/sites.ts). Replaces earlier edits. */
   | { type: 'mirror:edit'; edits: PageEdit[] }
   | { type: 'mirror:inspect' }
+  /** More of a page that is still being written: <main> and <footer> as they are now, and further style rules. */
+  | { type: 'mirror:grow'; main: string; footer: string; css: string }
   /** The form was delivered; `text` stands in where the page has no words of its own for that. */
   | { type: 'mirror:formDone'; text: string };
 

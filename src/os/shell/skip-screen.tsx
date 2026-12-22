@@ -10,10 +10,11 @@ import {
   Package,
   TriangleAlert
 } from 'lucide-react';
-import { MINUTE } from '@/kernel/clock';
+import { DAY, MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { restScreens } from '@/kernel/rest';
 import { unfinishedTasks } from '@/kernel/scheduler';
 import { closeSkip, skip, stopSkip } from '@/kernel/skip';
+import { heldBy as stillHeldBy } from '@/kernel/time';
 import { notifications } from '@/world/comms';
 import { recap, useArrivals } from '@/world/meanwhile';
 import { usd } from '@/world/money';
@@ -29,17 +30,25 @@ import type { Ms } from '@/contracts/common';
 import type { Skip } from '@/kernel/skip';
 import type { Recap } from '@/world/meanwhile';
 
-const dayLine = (at: Ms): string =>
-  new Date(at).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
-const shortLine = (at: Ms): string =>
-  new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' }) +
+/** The year is said when it is another one than where the skip began. */
+const yearSince = (at: Ms, from: Ms): Intl.DateTimeFormatOptions =>
+  new Date(at).getFullYear() === new Date(from).getFullYear() ? {} : { year: 'numeric' };
+const dayLine = (at: Ms, from: Ms): string =>
+  new Date(at).toLocaleDateString([], {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    ...yearSince(at, from)
+  });
+const shortLine = (at: Ms, from = at): string =>
+  new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric', ...yearSince(at, from) }) +
   `, ${new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
 
 const PILL =
   'h-14 w-full max-w-[420px] shrink-0 rounded-full text-[16px] font-medium outline-offset-4 outline-white transition-[background-color,scale] active:scale-[.98] focus-visible:outline-2';
 const CARD = 'rounded-[24px] bg-white/12 px-4 text-left';
 
-function BigTime({ at, small }: { at: Ms; small?: boolean }): React.JSX.Element {
+function BigTime({ at, from, small }: { at: Ms; from: Ms; small?: boolean }): React.JSX.Element {
   return (
     <div className='text-center'>
       <p
@@ -50,7 +59,7 @@ function BigTime({ at, small }: { at: Ms; small?: boolean }): React.JSX.Element 
       >
         {clockTime(at)}
       </p>
-      <p className='mt-1 text-[18px] opacity-90'>{dayLine(at)}</p>
+      <p className='mt-1 text-[18px] opacity-90'>{dayLine(at, from)}</p>
     </div>
   );
 }
@@ -59,7 +68,6 @@ function Arrival({ item }: { item: OsNotification }): React.JSX.Element {
   const app = getApp(item.appId);
   return (
     <motion.li
-      layout='position'
       initial={{ opacity: 0, y: -18 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
@@ -89,7 +97,7 @@ function Running({ now }: { now: Skip }): React.JSX.Element {
   return (
     <>
       <div className='flex w-full flex-col items-center pt-[9cqh] [@container(height<700px)]:pt-4'>
-        <BigTime at={now.at} />
+        <BigTime at={now.at} from={now.from} />
         <div
           role='progressbar'
           aria-label='Skipping ahead'
@@ -99,8 +107,8 @@ function Running({ now }: { now: Skip }): React.JSX.Element {
           className='mt-8 h-1.5 w-full max-w-[320px] overflow-hidden rounded-full bg-white/25'
         >
           <div
-            className='h-full rounded-full bg-[var(--accent)] transition-[width] duration-150 ease-linear'
-            style={{ width: `${share * 100}%` }}
+            className='h-full origin-left rounded-full bg-[var(--accent)] transition-transform duration-150 ease-linear'
+            style={{ transform: `scaleX(${share})` }}
           />
         </div>
         <p className='mt-3 h-5 text-[14px] opacity-85' aria-live='polite'>
@@ -108,7 +116,7 @@ function Running({ now }: { now: Skip }): React.JSX.Element {
             ? 'Stopping…'
             : now.waiting
               ? 'Somebody is making up their mind…'
-              : `Until ${shortLine(now.to)}`}
+              : `Until ${shortLine(now.to, now.from)}`}
         </p>
       </div>
       <ul className='mt-6 flex min-h-0 w-full max-w-[440px] flex-1 flex-col gap-2 overflow-hidden'>
@@ -231,14 +239,18 @@ function Over({ now }: { now: Skip }): React.JSX.Element {
   const items = notifications.use((s) => s.items);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- read again whenever something else arrives
   const { trouble, apps, money, deliveries, missed } = useMemo(() => recap(now.from, now.at), [now, items]);
-  const { heldBy } = now;
+  useNow(SECOND);
+  // The car stops first; who stands at the door comes a moment later, and then there is somewhere to go.
+  const heldBy = now.heldBy && (stillHeldBy() ?? now.heldBy);
   const empty = !heldBy && !trouble.length && !apps.length && !money && !deliveries.length && !missed.length;
   // To the minute: between the tap and the start lie a few seconds.
-  const later = Math.max(1, Math.round((now.at - now.from) / MINUTE)) * MINUTE;
+  const passed = now.at - now.from;
+  const unit = passed > 3 * DAY ? DAY : MINUTE;
+  const later = Math.max(1, Math.round(passed / unit)) * unit;
   return (
     <>
       <div className='pt-6'>
-        <BigTime at={now.at} small />
+        <BigTime at={now.at} from={now.from} small />
         <p className='mt-1.5 text-center text-[14px] opacity-80'>
           {duration(later, 'long')} later
           {now.at < now.to && (heldBy ? ', because you are needed' : ', where you stopped')}

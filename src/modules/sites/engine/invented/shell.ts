@@ -117,22 +117,29 @@ export function takeApart(answer: string): Written {
   };
 }
 
-const escapeHtml = (text: string): string =>
+export const escapeHtml = (text: string): string =>
   text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+/** Header and footer were written for the front page: elsewhere '#visit' means that section there. */
+export const elsewhere = (html: string, main: string): string =>
+  html.replace(/href="#([^"]+)"/g, (link: string, id: string) =>
+    main.includes(`id="${id}"`) ? link : `href="/#${id}"`
+  );
 
 /** One page as a document for the sandbox: no network, no scripts but the one that hands clicks to the browser. */
 export function documentOf(
   shell: Shell,
-  page: { url: string; title: string; css: string; main: string }
+  page: { url: string; title: string; css: string; main: string; hash?: string }
 ): string {
   const nonce = newToken('n', 20);
   const policy = `default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; script-src 'nonce-${nonce}'; form-action 'none'; base-uri 'none'`;
   const info = {
     url: page.url,
+    hash: page.hash,
     title: page.title,
     icon: shell.icon,
     themeColor: shell.themeColor,
     forms: true
   };
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${escapeHtml(policy)}"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escapeHtml(page.title)}</title><script nonce="${nonce}" data-info="${escapeHtml(JSON.stringify(info))}">${PAGE_SCRIPT}</script><style>${shell.fonts}</style><style>${shell.css}</style>${page.css ? `<style>${page.css}</style>` : ''}</head><body class="${escapeHtml(shell.bodyClass)}">${shell.header}${page.main}${shell.footer}</body></html>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${escapeHtml(policy)}"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escapeHtml(page.title)}</title><script nonce="${nonce}" data-info="${escapeHtml(JSON.stringify(info))}">${PAGE_SCRIPT}</script><style>${shell.fonts}</style><style>${shell.css}</style>${page.css ? `<style>${page.css}</style>` : ''}</head><body class="${escapeHtml(shell.bodyClass)}">${elsewhere(shell.header, page.main)}${page.main}${elsewhere(shell.footer, page.main)}</body></html>`;
 }

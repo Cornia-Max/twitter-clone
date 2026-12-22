@@ -209,6 +209,7 @@ export async function complete({
     task: 'web.openrouter',
     lane,
     system: '',
+    uninformed: true,
     bareSystem: `${STAGE}\nThe model is ${model.name.replace(/[\n<>]/g, ' ')} by ${model.vendor.replace(/[\n<>]/g, ' ')}.${question.system ? `\n\nThe instructions for the model:\n${question.system.slice(0, 40_000)}` : ''}`,
     effort: 'low' as const,
     history: turns.slice(0, -1).map(({ role, content }) => ({ role, content })),

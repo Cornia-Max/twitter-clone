@@ -38,7 +38,9 @@ describe('ranking', () => {
     const grown = merge(real(10), [mine({ authority: 0.6 })], parseQuery('rent gpu pricing'));
     expect(grown.findIndex(({ world }) => world)).toBeGreaterThan(2);
     const named = merge(real(10, 'Arctic tern facts'), [mine()], parseQuery('ternlab'));
-    expect(named.findIndex(({ world }) => world)).toBeLessThan(4);
+    expect(named.findIndex(({ world }) => world)).toBe(0);
+    const taken = merge(real(10, 'Ternlab'), [mine()], parseQuery('ternlab'));
+    expect(taken.findIndex(({ world }) => world)).toBeGreaterThan(0);
     const alone = merge([], [mine()], parseQuery('ternlab.ai'));
     expect(alone).toHaveLength(1);
   });

@@ -4,6 +4,7 @@ import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { mirror } from '@/mirror';
 import { isOnline } from '@/os/api';
+import { extensionFor } from '@/ui/mime';
 import { fileNameOf } from './address';
 import { library } from './browser';
 import type { Id } from '@/contracts/common';
@@ -74,8 +75,14 @@ export async function download(input: {
     const { data, mime } = input.content
       ? { data: input.content, mime: input.mime ?? 'text/html' }
       : await fetchBytes(input.url);
+    // '/pdf/2305.18290' does not say what it is; the server does.
+    const ending = /\.html$/.test(path) && !/html/.test(mime) ? extensionFor(mime) : undefined;
+    const real = ending
+      ? await freePath(`${path.slice(FOLDER.length + 1, -'.html'.length)}.${ending}`)
+      : path;
+    if (ending) change(id, { path: real, name: real.slice(FOLDER.length + 1) });
     await vfs.mkdir('phone', FOLDER);
-    await vfs.write('phone', path, data);
+    await vfs.write('phone', real, data);
     const sizeBytes = typeof data === 'string' ? new TextEncoder().encode(data).length : data.length;
     change(id, { status: 'done', mime: mime.split(';')[0], sizeBytes });
   } catch (error) {

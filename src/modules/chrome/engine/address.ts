@@ -134,7 +134,9 @@ export function fileNameOf(url: string, title = ''): string {
   } catch {
     last = '';
   }
-  const name = /\.[a-z0-9]{1,8}$/i.test(last) ? last : `${title || last || hostOf(url) || 'page'}.html`;
+  const name = /\.(?=\d*[a-z])[a-z0-9]{1,8}$/i.test(last)
+    ? last
+    : `${title || last || hostOf(url) || 'page'}.html`;
   return name
     .replace(/[\\/:*?"<>|]+/g, ' ')
     .replace(/\s+/g, ' ')

@@ -3,7 +3,7 @@ import { holdingOf } from '@/world/holdings';
 import { readJournal } from '@/world/journal';
 import { inHomeTime } from '@/world/brief';
 import { currentCompany } from '@/world/company';
-import { placeOf } from '@/world/sites';
+import { inventedSite, inventedWeb, placeOf } from '@/world/sites';
 import type { Actor } from '@/contracts/actors';
 
 const ownDomain = (actor: Actor, host: string): boolean =>
@@ -43,6 +43,7 @@ export function publicFacts(owner: Actor, host: string): string {
     .slice(0, 6);
   const { business, control } = holdingOf(owner.id) ?? {};
   const employed = isStaff(owner, host);
+  const said = inventedSite(host) ? [] : (inventedWeb.get().said?.[host] ?? []);
   const lines = [
     employed
       ? `The site belongs to the organisation at ${host}. Its name follows from the people below and the address.`
@@ -57,6 +58,7 @@ export function publicFacts(owner: Actor, host: string): string {
     !employed && `Tone: ${owner.voice}`,
     business &&
       `Business: ${business.description}. Sector: ${business.sector}.${business.foundedYear ? ` Founded ${business.foundedYear}.` : ''} About ${business.staff} people. Built with ${business.techStack.slice(0, 5).join(', ')}.`,
+    ...said,
     control && `Belongs to ${currentCompany()?.name ?? 'a new owner'} now.`,
     ...[...(employed ? [owner] : []), ...staff].map(
       ({ name, headline, occupation, location }) =>

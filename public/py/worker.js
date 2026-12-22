@@ -180,8 +180,8 @@ const signals = {
 
 /* -------------------------------------------------------- files -------------------------------------------------- */
 
-/** Not part of the machine's disks. */
-const PRIVATE = /^\/(lib|usr|proc|dev|sys|opt|var\/pyodide|home\/pyodide|home\/web_user)(\/|$)|\/(__pycache__|\.cache\/matplotlib|\.config\/matplotlib|\.ipython)(\/|$)/;
+/** Not part of the machine's disks: where the interpreter keeps itself. /opt, /usr/local and /usr/src belong to whoever runs the machine. */
+const PRIVATE = /^\/(lib|usr(?!\/(local\/(?!lib\/python)|src(\/|$)))|proc|dev|sys|var\/pyodide|home\/pyodide|home\/web_user)(\/|$)|\/(__pycache__|\.cache\/matplotlib|\.config\/matplotlib|\.ipython)(\/|$)/;
 const dirty = new Set();
 const remote = new Map();
 let applying = 0;

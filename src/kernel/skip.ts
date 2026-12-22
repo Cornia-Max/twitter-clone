@@ -44,7 +44,8 @@ holdTime('recap', () =>
 export const LONGEST_SKIP: Ms = 366 * DAY;
 
 /** Continuous things (rent, power, sales) are settled this often on the way. */
-const strideOf = (span: Ms): Ms => (span <= 2 * DAY ? HOUR : span <= 15 * DAY ? 6 * HOUR : DAY / 2);
+const strideOf = (span: Ms): Ms =>
+  span <= 2 * DAY ? HOUR : span <= 15 * DAY ? 6 * HOUR : span <= 100 * DAY ? DAY / 2 : DAY;
 /** Everything due within this much time happens in one step, in its order. */
 const grainOf = (span: Ms): Ms => Math.max(SECOND, span / 1500);
 
@@ -52,7 +53,9 @@ const grainOf = (span: Ms): Ms => Math.max(SECOND, span / 1500);
 const SHOW_FOR: Ms = 1800;
 const SMOOTH = 60;
 /** How long the clock stands still for people who are thinking: per moment, altogether, and at the end. */
-const PATIENCE = { moment: 6 * SECOND, all: 20 * SECOND, end: 8 * SECOND };
+const PATIENCE = { moment: 5 * SECOND, all: 12 * SECOND, end: 5 * SECOND };
+/** Nobody reads a clock that changes more often. Drawing every step would take longer than living it. */
+const REDRAW_EVERY: Ms = 80;
 const SAVE_EVERY: Ms = 2 * SECOND;
 
 const pause = (ms: Ms): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -102,6 +105,7 @@ export async function skipTo(target: Ms, { evenIfHeld = false } = {}): Promise<b
   let settledAt = Math.min(world.get().lastTickAt || from, from);
   let patience = PATIENCE.all;
   let savedAt = began;
+  let drawnAt = 0;
   let stoppedBy: Hold | null = null;
   try {
     spaceTries(span / 200);
@@ -113,7 +117,10 @@ export async function skipTo(target: Ms, { evenIfHeld = false } = {}): Promise<b
       clock.advance(Math.max(1, Math.round(next - now)));
       const at = clock.now();
       world.set((s) => void (s.lastTickAt = at));
-      skip.set((s) => void (s.now && (s.now.at = at)));
+      if (performance.now() - drawnAt >= REDRAW_EVERY) {
+        skip.set((s) => void (s.now && (s.now.at = at)));
+        drawnAt = performance.now();
+      }
       if (at >= settledAt + stride || at >= to) {
         await settle(settledAt, at, { quietly: true });
         settledAt = at;
@@ -122,8 +129,9 @@ export async function skipTo(target: Ms, { evenIfHeld = false } = {}): Promise<b
       const shown = performance.now() - began;
       await pause(Math.max(0, ((at - from) / span) * SHOW_FOR - shown));
       if (performance.now() - savedAt > SAVE_EVERY) {
-        await flush();
-        savedAt = performance.now();
+        // Not waited for: time goes on while the disk writes. The next one starts when this one is done.
+        savedAt = Infinity;
+        void flush().finally(() => (savedAt = performance.now()));
       }
       // Something on the way needs the player: somebody is at the door, a journey began.
       stoppedBy = heldBy(accepted);

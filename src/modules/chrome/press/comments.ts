@@ -7,9 +7,9 @@ import { rng } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { castPeople } from '@/world/casting';
 import { persona } from '@/world/personas';
-import { playerName } from '@/world/player';
-import { commentCount } from './choose';
-import { outletById, outletOnHost } from './outlets';
+import { getPlayer, playerName } from '@/world/player';
+import { readerCount } from './choose';
+import { outletOnHost } from './outlets';
 import { articleById, changeArticle } from './state';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Article, Comment } from './state';
@@ -22,11 +22,10 @@ declare module '@/kernel/scheduler' {
   }
 }
 
-const SYSTEM = `You write the comments under an article, each by one of the given readers in exactly their voice. Real comment sections: somebody who only read the title, somebody who knows the field and corrects a detail, a joke, a complaint about something else, a question nobody answers, a dry one-liner. Most are one or two sentences. They react to what the article says and to each other, do not praise each other, and add no new facts about the player. replies_to names an earlier comment they answer, or none. An empty text means that this reader scrolls on.`;
+const SYSTEM = `You write the comments under an article, each by one of the given readers in exactly their voice. Real comment sections: somebody who only read the title, somebody who knows the field and corrects a detail, a joke, a complaint about something else, a question nobody answers, a dry one-liner. Most are one or two sentences. They react to what the article says and to each other, do not praise each other, and add no new facts about the player. replies_to names an earlier comment they answer, or none. An empty text means that this reader scrolls on, as most readers do: under a small story one or two of them write something, often nobody.`;
 
 /** Readers find the story over the next hours. */
 export function discuss(article: Article, at: Ms): void {
-  if (!commentCount(article.importance ?? 0, article.id)) return;
   schedule(
     'chrome.press.comments',
     { articleId: article.id },
@@ -40,11 +39,16 @@ const thread = (comments: Comment[]): string =>
     .join('\n');
 
 async function round(article: Article, seeds: string[], at: Ms, spread: Ms, note = ''): Promise<void> {
-  await castPeople(seeds, 'ambient').catch(() => undefined);
+  const outlet = outletOnHost(article.outletDomain);
+  await castPeople(seeds, 'ambient', {
+    where: outlet
+      ? `the comments of ${outlet.name}. ${outlet.voice.split('.')[0]}`
+      : `the comments of ${article.outlet}`,
+    country: outlet?.id === 'local' ? getPlayer()?.home.country : undefined
+  }).catch(() => undefined);
   const people = seeds.map(persona);
   const refs = people.map((_, i) => `r${i + 1}`) as [string, ...string[]];
   const before = article.comments.slice(-12);
-  const outlet = outletOnHost(article.outletDomain) ?? outletById('tech');
   const { comments } = await brain.json({
     task: 'press.comments',
     lane: 'ambient',
@@ -64,7 +68,6 @@ ${oneLine(article.title)}
 ${oneLine(article.dek)}
 ${oneLine(article.body).slice(0, 2500)}
 </article>
-Its readers: ${outlet?.voice.split('.')[0]}.
 <comments_so_far>
 ${thread(before) || 'none'}
 </comments_so_far>
@@ -114,10 +117,10 @@ export function comment(articleId: Id, text: string, replyTo?: Id): void {
   );
   const article = articleById(articleId);
   if (!article) return;
-  // Not every remark gets an answer, and only while people still read the article.
+  // Only while people still read the article. Whether somebody answers is for them to say.
   const fresh = clock.now() - article.publishedAt < 72 * HOUR;
   const busy = pendingTasks('chrome.press.answer').some(({ payload }) => payload.articleId === articleId);
-  if (fresh && !busy && rng(id).chance(0.35 + (article.importance ?? 0) * 0.6))
+  if (fresh && !busy)
     schedule(
       'chrome.press.answer',
       { articleId, commentId: id },
@@ -136,7 +139,7 @@ export function openComments(): Unsubscribe {
       const article = articleById(articleId);
       if (!article || article.discussed) return;
       if (!brainAvailable('ambient')) return { retryIn: 2 * HOUR };
-      const count = commentCount(article.importance ?? 0, article.id);
+      const count = readerCount(article.importance ?? 0);
       const seeds = Array.from({ length: count }, (_, i) => `reader:${article.id}:${i}`);
       return round(article, seeds, task.at, 5 * HOUR).catch(passing);
     }),

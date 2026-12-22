@@ -108,7 +108,7 @@ export interface InventedSite {
   /** What the site has said about its owner so far. Later pages and conversations stick to it. */
   facts: string[];
   /** Paths that have been written. */
-  pages: Record<string, { title: string; at: Ms; missing?: boolean }>;
+  pages: Record<string, { title: string; at: Ms; missing?: boolean; excerpt?: string }>;
   themeColor?: string;
 }
 
@@ -117,10 +117,22 @@ export interface InventedPage {
   url: string;
   title: string;
   html: string;
+  /** What `html` is made of, to finish a draft with. */
+  main: string;
+  footer: string;
+  css: string;
   /** 'missing' is the site's own 404 page. */
   status: 'ok' | 'missing';
   iconUrl?: string;
   themeColor?: string;
+}
+
+/** A page of an invented site while it is being written: a document to start with and what has been added since. */
+export interface PageDraft {
+  html: string;
+  main: string;
+  footer: string;
+  css: string;
 }
 
 /** The web teams of the world. Only organisations change only their own sites, never news articles or private pages. */
@@ -150,10 +162,14 @@ export interface SitesService {
   }): Promise<SitePage | null>;
   /**
    * A page of an invented site, written on the first visit and kept for good. Null when nobody in this world owns the
-   * host. Throws a BrainError when it has to be written first and Claude is not available.
+   * host. Throws a BrainError when it has to be written first and Claude is not available. `onDraft` hears of the page as
+   * far as it is written.
    */
-  visit(url: string): Promise<InventedPage | null>;
-  /** Sends what the player filled into a form of an invented site to its owner. False without a mail address. */
+  visit(url: string, onDraft?: (draft: PageDraft) => void): Promise<InventedPage | null>;
+  /**
+   * Sends what the player filled into a form to whoever runs the site: a mail inside this world, also for a real site.
+   * False without a mail address.
+   */
   submitForm(url: string, fields: [name: string, value: string][]): boolean;
   /**
    * Mark of an invented organisation or person, drawn by Claude once and stored as their avatar. Null for real ones and

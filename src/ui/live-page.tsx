@@ -2,14 +2,15 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState 
 import { bus } from '@/kernel/bus';
 import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
-import { openApp, toast } from '@/os/api';
+import { isOnline, openApp, toast } from '@/os/api';
 import { frameName } from '@/contracts/mirror';
+import { playerEmail } from '@/world/comms';
 import { changesOn, editsOf, inventedOwner, noteForward, pageAt, placeOf, useSite } from '@/world/sites';
 import { Changed } from './live-page/changed';
 import { PlainPage } from './live-page/plain-page';
 import { Unreachable, Waiting } from './live-page/waiting';
 import type { Ref } from 'react';
-import type { InventedPage, PageEdit } from '@/contracts/sites';
+import type { PageDraft, PageEdit } from '@/contracts/sites';
 import type { PageCommand, PageMessage } from '@/contracts/mirror';
 
 export interface LivePageHandle {
@@ -51,6 +52,11 @@ export function LivePage({ className, ...props }: LivePageProps): React.JSX.Elem
 
 /** Of the edits that make a page out of a real article, how many may fail before it is no longer that page. */
 const TOLERANCE = 0.25;
+
+/** A mirrored page speaks up as soon as it is parsed. Later than this after its frame was filled, nobody is there. */
+const SILENCE_MS = 5000;
+/** The server of the mirror gives up long before that. */
+const PATIENCE_MS = 70_000;
 
 const openContact = (url: string): void => {
   const [address, query] = url.replace(/^\w+:/, '').split('?');
@@ -127,6 +133,11 @@ function View({
     send({ type: 'mirror:edit', edits });
   }, [edits, ready, send]);
 
+  const more = site?.more;
+  useEffect(() => {
+    if (ready && more) send({ type: 'mirror:grow', ...more });
+  }, [ready, more, send]);
+
   const listener = useRef(onMessage);
   useEffect(() => void (listener.current = onMessage));
   const navigate = useCallback((to: string) => {
@@ -144,11 +155,8 @@ function View({
     if (problem) listener.current?.({ type: 'mirror:loaded', url, title: host, error: 'empty' });
   }, [problem, url, host]);
 
-  useEffect(() => {
-    const receive = (event: MessageEvent): void => {
-      if (event.source !== frame.current?.contentWindow) return;
-      const message = event.data as PageMessage | undefined;
-      if (typeof message?.type !== 'string' || !message.type.startsWith('mirror:')) return;
+  const receive = useCallback(
+    (message: PageMessage): void => {
       switch (message.type) {
         case 'mirror:loaded':
           if (added) {
@@ -169,6 +177,7 @@ function View({
           break;
         case 'mirror:edited': {
           const { results } = message;
+          listener.current?.(message);
           if (added) {
             const lost = results.filter(({ ok }) => !ok).length;
             if (results.length && lost > results.length * TOLERANCE) setPlain(true);
@@ -181,24 +190,69 @@ function View({
         }
         case 'mirror:inspected':
           return;
+        case 'mirror:subscribe': {
+          const own = placeOf(added?.url ?? url).host;
+          const mine = message.email.toLowerCase() === playerEmail()?.email.toLowerCase();
+          if (mine)
+            tryService('newsletters')?.subscribe({
+              name: message.name.trim().slice(0, 60) || own,
+              query: `site:${own}`,
+              from: { name: message.name.trim().slice(0, 60) || own, email: `newsletter@${own}` }
+            });
+          return send({ type: 'mirror:formDone', text: 'Thanks for subscribing.' });
+        }
         case 'mirror:form':
           if (tryService('sites')?.submitForm(message.url, message.fields))
-            send({ type: 'mirror:formDone', text: 'Thank you. Your message has been sent.' });
+            send({
+              type: 'mirror:formDone',
+              text: invented
+                ? 'Thank you. Your message has been sent.'
+                : `Sent inside this world, where Claude plays ${host}. The real organisation gets nothing.`
+            });
           else toast('Sign in to Gmail first, so that they can answer you');
           return;
         case 'mirror:navigate':
           if (/^(mailto|tel|sms):/i.test(message.url)) return openContact(message.url);
       }
       listener.current?.(message);
+    },
+    [added, invented, untouched, url, host, send]
+  );
+  const heard = useRef(false);
+  useEffect(() => {
+    const listen = (event: MessageEvent): void => {
+      if (event.source !== frame.current?.contentWindow) return;
+      const message = event.data as PageMessage | undefined;
+      if (typeof message?.type !== 'string' || !message.type.startsWith('mirror:')) return;
+      heard.current = true;
+      receive(message);
     };
-    window.addEventListener('message', receive);
-    return () => window.removeEventListener('message', receive);
-  }, [added, invented, untouched, url, send]);
+    window.addEventListener('message', listen);
+    return () => window.removeEventListener('message', listen);
+  }, [receive]);
+
+  // When the request itself fails, the frame holds nothing that could say so.
+  const [arrivedAt, setArrivedAt] = useState(0);
+  useEffect(() => {
+    if (!source) return;
+    const silent = setTimeout(
+      () =>
+        !heard.current &&
+        receive({
+          type: 'mirror:loaded',
+          url,
+          title: host,
+          error: isOnline() && navigator.onLine ? 'unreachable' : 'offline'
+        }),
+      arrivedAt ? SILENCE_MS : PATIENCE_MS
+    );
+    return () => clearTimeout(silent);
+  }, [source, arrivedAt, receive, url, host]);
 
   const real = !!inventedOwner(host) || (!own && changes.length > 0);
   const kind = inventedOwner(host) ? 'invented' : own ? 'added' : 'changed';
   const marked = kind !== 'changed' || changes.length > 0;
-  const document = site?.page?.html;
+  const document = site?.html;
   const waiting = invented && !document;
 
   return (
@@ -217,7 +271,9 @@ function View({
           {...(document ? { srcDoc: document } : { src: source })}
           sandbox='allow-scripts'
           referrerPolicy='no-referrer'
-          className='block size-full border-0'
+          onLoad={(event) => setArrivedAt(event.timeStamp)}
+          // A page without a background of its own is drawn on white, and on black when it says it is a dark one.
+          className='block size-full border-0 bg-white scheme-light'
         />
       )}
       {marked && !waiting && (
@@ -235,23 +291,28 @@ function View({
   );
 }
 
-interface Visit {
-  page?: InventedPage;
+interface Visited {
+  /** The document the frame starts with: the page, or its beginning when it is being written right now. */
+  html?: string;
+  /** What has to be put into it since. */
+  more?: Pick<PageDraft, 'main' | 'footer' | 'css'>;
   error?: unknown;
-  retry: () => void;
 }
 
-/** A page of an invented site; the first visitor waits until it has been written. */
-function useInvented(url: string | undefined): Visit | undefined {
-  const [state, setState] = useState<{ page?: InventedPage; error?: unknown }>({});
+/** A page of an invented site; the first visitor sees it appear while it is written. */
+function useInvented(url: string | undefined): (Visited & { retry: () => void }) | undefined {
+  const [state, setState] = useState<Visited>({});
   const [turn, setTurn] = useState(0);
   useEffect(() => {
     if (!url) return;
     let current = true;
     const visiting =
-      tryService('sites')?.visit(url) ?? Promise.reject(new Error('nobody serves invented sites'));
+      tryService('sites')?.visit(url, (draft) => current && grow(draft)) ??
+      Promise.reject(new Error('nobody serves invented sites'));
+    const grow = ({ html, main, footer, css }: PageDraft): void =>
+      setState((old) => (old.html ? { html: old.html, more: { main, footer, css } } : { html }));
     visiting.then(
-      (page) => current && setState(page ? { page } : { error: new Error('not found') }),
+      (page) => current && (page ? grow(page) : setState({ error: new Error('not found') })),
       (error: unknown) => current && setState({ error })
     );
     return () => void (current = false);

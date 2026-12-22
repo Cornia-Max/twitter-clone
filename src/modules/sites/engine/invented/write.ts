@@ -32,16 +32,40 @@ ${COLOPHON.replace('Before </body>', 'At the end')}`;
 
 const clean = (text: string): string => text.replace(/^```(?:html)?\s*|\s*```\s*$/g, '');
 
+/** Hears of a page while it is being written. */
+export type OnDraft = (page: Written) => void;
+
+const DRAFT_EVERY_MS = 600;
+/** Behind one of these a page can be cut without leaving something half drawn. */
+const CLOSED = /<\/(?:p|h[1-6]|ul|ol|dl|table|figure|blockquote|section|article|form|header|footer|main)>/gi;
+
+/** Shows what is readable of an answer that is still coming in. */
+function draftsOf(onDraft: OnDraft): (delta: string) => void {
+  let soFar = '';
+  let last = 0;
+  return (delta) => {
+    soFar += delta;
+    if (Date.now() - last < DRAFT_EVERY_MS || !/<main\b/i.test(soFar)) return;
+    const end = [...soFar.matchAll(CLOSED)].at(-1);
+    if (!end) return;
+    last = Date.now();
+    const page = takeApart(clean(soFar.slice(0, end.index + end[0].length)));
+    if (page.main.replace(/<[^>]+>/g, '').trim().length > 60) onDraft(page);
+  };
+}
+
 /** Writes once, and once more when what came back is not a page. */
 async function write(
   task: string,
   system: string,
   prompt: string,
   maxTokens: number,
-  good: (page: Written) => boolean
+  good: (page: Written) => boolean,
+  onDraft?: OnDraft
 ): Promise<{ page: Written; missing: boolean }> {
   for (let turn = 0; ; turn++) {
-    const answer = clean(await brain.text({ task, lane: 'live', system, prompt, maxTokens }));
+    const onDelta = turn || !onDraft ? undefined : draftsOf(onDraft);
+    const answer = clean(await brain.text({ task, lane: 'live', system, prompt, maxTokens, onDelta }));
     const page = takeApart(answer);
     if (good(page)) return { page, missing: /^\s*MISSING\b/.test(answer) };
     if (turn) throw new BrainError('bad_output', 'The site sent an empty page.');
@@ -49,13 +73,14 @@ async function write(
 }
 
 /** The first visit to a site: its whole look and its front page. */
-export const writeHome = (host: string, facts: string): Promise<Written> =>
+export const writeHome = (host: string, facts: string, onDraft?: OnDraft): Promise<Written> =>
   write(
     'sites.home',
     HOME,
     [worldBrief({ only: [], news: 0 }), `<host>${host}</host>`, `<owner>\n${facts}\n</owner>`].join('\n'),
     10_000,
-    ({ main, css, header }) => main.length > 200 && css.length > 400 && !!header
+    ({ main, css, header }) => main.length > 200 && css.length > 400 && !!header,
+    onDraft
   ).then(({ page }) => page);
 
 export interface PageBrief {
@@ -73,7 +98,7 @@ export interface PageBrief {
   text?: { title: string; body: string; at: string };
 }
 
-export function writePage(brief: PageBrief): Promise<{ page: Written; missing: boolean }> {
+export function writePage(brief: PageBrief, onDraft?: OnDraft): Promise<{ page: Written; missing: boolean }> {
   const { host, path, facts, said, css, header, home, links, text } = brief;
   return write(
     'sites.subpage',
@@ -96,6 +121,7 @@ export function writePage(brief: PageBrief): Promise<{ page: Written; missing: b
       .filter(Boolean)
       .join('\n'),
     6000,
-    ({ main }) => main.replace(/<[^>]+>/g, '').trim().length > 20
+    ({ main }) => main.replace(/<[^>]+>/g, '').trim().length > 20,
+    onDraft
   );
 }

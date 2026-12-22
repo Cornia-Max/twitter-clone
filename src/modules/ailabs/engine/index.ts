@@ -9,6 +9,7 @@ import { geminiApi } from './dev/gemini-api';
 import { openaiApi } from './dev/openai-api';
 import { startGrants } from './grants';
 import { indexOf } from './race/capability';
+import { startKnowledge } from './race/known';
 import { labEntry } from './race/labs';
 import { lookAtReality } from './race/reality';
 import { planAll, startReleases } from './race/releases';
@@ -61,6 +62,7 @@ function brief(): string[] {
 export function start(): () => void {
   provide('race', raceService);
   contributeBrief('ai_race', brief);
+  startKnowledge();
   startStatus();
   const stops = [startReleases(), startPlans(), startApis(), ...startDesks(), ...startGrants()];
   return () => stops.forEach((stop) => stop());

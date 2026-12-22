@@ -3,6 +3,7 @@ import { Menu } from '@/ui/menu';
 import { shortDate } from '@/ui/format';
 import { openTab } from '../../engine/browser';
 import { marked, partsOf, siteName } from '../../search/rank';
+import { outletOnHost } from '../../press/outlets';
 import { copyLink } from '../browser/actions';
 import { Favicon } from '../browser/favicon';
 import { StoryPicture } from '../browser/story-card';
@@ -26,6 +27,12 @@ const KIND: Record<NonNullable<Result['world']>, { title: string; text: string }
   other: { title: 'From this world', text: 'This page exists only in this world.' }
 };
 
+/** What a real newsroom would write about something that happened only here. */
+const SIMULATED = {
+  title: 'Simulated',
+  text: 'Written by AI for this game. The real newsroom did not publish this.'
+};
+
 /** An address the way Google writes it: "https://example.com > docs > start". */
 function Breadcrumb({ url }: { url: string }): React.JSX.Element {
   const { origin, steps } = partsOf(url);
@@ -46,7 +53,8 @@ export function ResultItem({
   query: Query;
   onOpen: (url: string) => void;
 }): React.JSX.Element {
-  const kind = result.world && KIND[result.world];
+  const invented = result.world && KIND[result.world];
+  const kind = result.world === 'press' && !outletOnHost(new URL(result.url).host) ? SIMULATED : invented;
   return (
     <article className='mb-1.5 bg-white px-4 py-4 @3xl:mb-7 @3xl:bg-transparent @3xl:p-0 dark:bg-[#1f1f1f] @3xl:dark:bg-transparent'>
       <div className='flex items-center gap-3'>
@@ -72,7 +80,7 @@ export function ResultItem({
             <button
               aria-label='About this result'
               className={cn(
-                'grid size-8 shrink-0 place-items-center rounded-full hover:bg-black/5 dark:hover:bg-white/10',
+                'ml-auto grid size-8 shrink-0 place-items-center rounded-full hover:bg-black/5 @3xl:ml-0 dark:hover:bg-white/10',
                 SOFT
               )}
             >
@@ -105,7 +113,7 @@ export function ResultItem({
           )}
         </Menu>
         {kind && (
-          <span className='rounded-full bg-[#e8f0fe] px-2 py-0.5 text-[11px] font-medium text-[#174ea6] dark:bg-[#28354a] dark:text-[#a8c7fa]'>
+          <span className='shrink-0 rounded-full bg-[#e8f0fe] px-2 py-0.5 text-[11px] font-medium text-[#174ea6] dark:bg-[#28354a] dark:text-[#a8c7fa]'>
             {kind.title}
           </span>
         )}

@@ -122,7 +122,12 @@ export async function putOnFront(url: string, teaser: string): Promise<void> {
   const host = site && placeOf(url).host.endsWith(site) ? site : placeOf(url).host;
   const list = inventedOwner(host) ? undefined : (await newsroomOf(host).catch(() => null))?.list;
   const places = [
-    { host, path: '/', brief: 'the place where this page shows the newest news or announcements' },
+    {
+      host,
+      path: '/',
+      brief:
+        'the place where a visitor of this page meets the newest announcement without opening a menu: the one line near the top that announces something, rewritten for this, or else the news on the page'
+    },
     ...(list ? [{ ...placeOf(list), brief: 'the list, as its newest entry' }] : [])
   ];
   for (const { host: where, path, brief } of places) {
@@ -135,7 +140,7 @@ export async function putOnFront(url: string, teaser: string): Promise<void> {
         host: where,
         path,
         byId: page.byId,
-        brief: `We just published "${page.title}" (${url}). ${teaser}\nIt belongs in ${brief}, in the form the other entries have there, linked to its address. If the page has no such place, use its announcement line at the top, or give it one line where a visitor of this page would look for it.`,
+        brief: `We just published "${page.title}" (${url}). ${teaser}\nIt belongs in ${brief}, in the form the other entries have there, linked to its address. If the page has no such place, give it one line where a visitor of this page would look for it.`,
         images: page.heroUrl ? [{ url: page.heroUrl, alt: page.title }] : undefined,
         pageUrl: url,
         until: clock.now() + FRESH,

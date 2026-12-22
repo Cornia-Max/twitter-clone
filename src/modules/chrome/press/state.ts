@@ -41,6 +41,8 @@ export interface Story {
   threadId?: Id;
   answers: { at: Ms; text: string }[];
   articleId?: Id;
+  /** What the reporter misread in a hurry; `facts` are their notes. Nobody there knows until somebody points it out. */
+  slip?: string;
 }
 
 export const press = createSlice(

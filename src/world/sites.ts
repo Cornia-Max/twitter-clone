@@ -245,15 +245,24 @@ export function useSite(url: string): { changes: SiteChange[]; page?: SitePage }
 /* -------------------------------------------------- the invented web --------------------------------------------- */
 
 /** Websites of people and companies that exist only here. Their pages are files in the volume 'invented_web'. */
-export const inventedWeb = createSlice('inventedWeb', () => ({ items: {} as Record<string, InventedSite> }), {
-  compact: (s) => ({
-    items: Object.fromEntries(
-      Object.entries(s.items)
-        .sort(([, a], [, b]) => b.createdAt - a.createdAt)
-        .slice(0, 250)
-    )
-  })
-});
+export const inventedWeb = createSlice(
+  'inventedWeb',
+  () => ({
+    items: {} as Record<string, InventedSite>,
+    /** What the owner has settled in conversations before anybody opened the site, by host. */
+    said: {} as Record<string, string[]>
+  }),
+  {
+    compact: (s) => ({
+      items: Object.fromEntries(
+        Object.entries(s.items)
+          .sort(([, a], [, b]) => b.createdAt - a.createdAt)
+          .slice(0, 250)
+      ),
+      said: Object.fromEntries(Object.entries(s.said ?? {}).slice(-250))
+    })
+  }
+);
 
 const FREEMAIL =
   /^(gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|mac|aol|proton|protonmail|pm|gmx|web|zoho|fastmail|tutanota|mail|hey|qq|163|naver)\.[a-z.]{2,6}$/i;
@@ -284,6 +293,16 @@ export function inventedOwner(host: string): Actor | undefined {
 
 export const inventedSite = (host: string): InventedSite | undefined =>
   inventedWeb.get().items[placeOf(host).host];
+
+/** Something settled about an invented owner that their site must not contradict: a price, a rule, opening hours. */
+export function siteSays(url: string, facts: string[]): void {
+  const { host } = placeOf(url);
+  if (!facts.length || !inventedOwner(host)) return;
+  inventedWeb.set((s) => {
+    const list = s.items[host]?.facts ?? ((s.said ??= {})[host] ??= []);
+    for (const fact of facts) if (!list.includes(fact)) list.push(fact);
+  });
+}
 
 /** Host of somebody's website, real or invented. For invented ones without any use `service('sites').openSite(id)`. */
 export function siteOf(actorId: Id): string | undefined {

@@ -2,10 +2,11 @@ import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { hash, rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
-import { getActor } from '@/world/actors';
+import { allSites } from '@/os/api';
+import { actors, getActor } from '@/world/actors';
 import { currentCompany } from '@/world/company';
 import { publishedByPlayer } from '@/world/published';
-import { inventedWeb, sites } from '@/world/sites';
+import { inventedOwner, inventedWeb, siteOf, sites } from '@/world/sites';
 import { press } from '../press/state';
 import { authorityOf, indexedAt, mayIndex } from './index-delay';
 import type { Ms } from '@/contracts/common';
@@ -216,20 +217,71 @@ function otherPages(): Indexed[] {
       .map(([path, page]): Indexed => ({
         url: `https://${site.host}${path}`,
         title: page.title,
-        snippet: site.facts.slice(0, 2).join(' ') || page.title,
+        snippet: (page.excerpt || site.facts.slice(0, 2).join(' ') || page.title).slice(0, 300),
         site: site.name,
-        text: site.facts.join(' '),
+        text: `${page.excerpt ?? ''} ${site.facts.join(' ')}`,
         authority: 0.15,
         world: 'other'
       }))
   );
-  return [...pages, ...invented];
+  const written = new Set(invented.map(({ url }) => new URL(url).hostname));
+  // Nobody has been there yet, so all Google knows is who they are.
+  const unseen = Object.values(actors.get().byId).flatMap((actor): Indexed[] => {
+    const host = !actor.real && actor.website ? siteOf(actor.id) : undefined;
+    if (!host || written.has(host) || !inventedOwner(host)) return [];
+    written.add(host);
+    const about = [actor.headline ?? actor.occupation, actor.location].filter(Boolean).join('. ');
+    return [
+      {
+        url: `https://${host}/`,
+        title: actor.name,
+        snippet: about,
+        site: actor.name,
+        text: `${about} ${actor.interests.join(' ')}`,
+        authority: 0.25,
+        world: 'other'
+      }
+    ];
+  });
+  return [...pages, ...invented, ...unseen];
 }
+
+/** Sites that are built into this world and say what they are for. */
+const builtIn = (): Indexed[] =>
+  allSites().flatMap(({ site }) =>
+    site.about
+      ? [
+          {
+            url: `https://${site.hosts[0]}/`,
+            title: site.title,
+            snippet: site.about,
+            site: site.title,
+            text: site.about,
+            // Everybody who needs one knows them.
+            authority: 1.4
+          }
+        ]
+      : []
+  );
 
 /** Published in this world, or by somebody who only exists in it. */
 export async function corpus(now = clock.now()): Promise<Indexed[]> {
-  return [...(await deployments(now)), ...platformPages(now), ...articles(now), ...otherPages()];
+  return [
+    ...(await deployments(now)),
+    ...platformPages(now),
+    ...articles(now),
+    ...otherPages(),
+    ...builtIn()
+  ];
 }
+
+const hasWebsite = (host: string): boolean =>
+  !!tryService('web')
+    ?.projects()
+    .some(
+      ({ productionId, domains }) =>
+        productionId && domains.some(({ name, verified }) => verified && name.replace(/^www\./, '') === host)
+    );
 
 /**
  * A panel about the player's company appears once it is really known: several newsrooms wrote about it, or one thing
@@ -270,7 +322,7 @@ export function companyPanel(query: string): {
     legalName: company.legalName,
     description: company.description,
     logoUrl: company.logoUrl,
-    domain: company.domain,
+    domain: company.domain && hasWebsite(company.domain) ? company.domain : undefined,
     founded: company.incorporatedAt ?? company.filedAt,
     place: company.state,
     founders: company.holders

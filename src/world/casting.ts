@@ -25,6 +25,8 @@ export interface Meeting {
   where: string;
   /** Where nearly all of them live, if that is part of it. */
   country?: string;
+  /** Where each of them lives, when that is known already, as from the card somebody pays with. */
+  homeOf?: (seed: string) => string | undefined;
 }
 
 const PER_CALL = 20;
@@ -37,7 +39,9 @@ function facts(seed: string, meeting?: Meeting): string {
   const { age, traits: t } = persona(seed);
   const home = meeting?.country ?? getPlayer()?.home.country;
   // Neighbours turn up more often than strangers from the other side of the world.
-  const country = home && r.chance(meeting?.country ? 0.9 : 0.18) ? home : r.weighted(COUNTRIES);
+  const country =
+    meeting?.homeOf?.(seed) ??
+    (home && r.chance(meeting?.country ? 0.9 : 0.18) ? home : r.weighted(COUNTRIES));
   // Without a nudge every language model calls everybody the same dozen names.
   const letter = (): string => r.pick([...'AABBCCDDEEFFGGHHIIJJKKLLMMNNOOPPRRSSTTUVVWWXYYZZ']);
   return `${age}, ${country}, ${letter()}. ${letter()}.; warm ${share(t.warmth)}, distrustful ${share(t.skepticism)}, funny ${share(t.humor)}, generous ${share(t.generosity)}, hot-headed ${share(t.temper)}, good with tech ${share(t.techSavvy)}, always online ${share(t.activity)}`;

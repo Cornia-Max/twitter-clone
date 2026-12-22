@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CalendarClock, DoorOpen, FastForward, History, Sunrise } from 'lucide-react';
-import { clock, DAY, HOUR, MINUTE, useNow, useRealNow } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE, SECOND, useNow, useRealNow } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { LONGEST_SKIP, skipTo } from '@/kernel/skip';
 import { chooseSpeed, heldBy, runningPrograms, SPEEDS, useRealTime, useSpeed } from '@/kernel/time';
@@ -60,7 +60,8 @@ const isWorthAsking = (from: number, to: number): boolean =>
   homeBills(to)?.autopay === false;
 
 export function SkipSection(): React.JSX.Element {
-  const now = useNow(MINUTE);
+  // What holds time up changes without a sign: a car stops, then there is a door to open.
+  const now = useNow(2 * SECOND);
   const [asked, setAsked] = useState<Jump | null>(null);
   const [picking, setPicking] = useState(false);
   const hold = heldBy();
@@ -329,7 +330,7 @@ const SPEED_WORDS: Record<(typeof SPEEDS)[number], [title: string, detail: strin
 
 export function SpeedSection(): React.JSX.Element {
   const { chosen, hold } = useSpeed();
-  const now = useNow(MINUTE);
+  const now = useNow(2 * SECOND);
   const real = useRealNow(MINUTE);
   const ahead = Math.round(clock.ahead() / MINUTE) * MINUTE;
   return (

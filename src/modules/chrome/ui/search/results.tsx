@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { player } from '@/world/player';
 import { searchUrl } from '../../engine/address';
 import { answerFor } from '../../search/answers';
+import { localSearch } from '../../search/local';
 import { parseQuery } from '../../search/rank';
 import { GoogleLogo } from '../google-logo';
 import { Icon } from '../icon';
@@ -11,11 +12,12 @@ import { AppsMenu } from './apps-menu';
 import { ImageStrip, KnowledgePanel, PeopleAlsoAsk, Related, TopStories } from './extras';
 import { SearchField, SignIn } from './home';
 import { OverviewBox, Sparkle } from './overview-box';
+import { mapsUrl, Places } from './places';
 import { LINE, ResultItem, SOFT } from './result-item';
 import { useSearch } from './use-search';
-import { ImagesTab, Loading, MapsTab, NewsTab, Nothing, ShoppingTab, VideosTab } from './verticals';
+import { ImagesTab, Loading, NewsTab, Nothing, ShoppingTab, VideosTab } from './verticals';
 
-type Kind = 'ai' | 'all' | 'images' | 'videos' | 'news' | 'shopping' | 'maps';
+type Kind = 'ai' | 'all' | 'images' | 'videos' | 'news' | 'shopping';
 /** Google's own parameters. */
 const TABS: [kind: Kind, label: string, extra: string][] = [
   ['ai', 'AI Mode', '&udm=50'],
@@ -23,8 +25,7 @@ const TABS: [kind: Kind, label: string, extra: string][] = [
   ['images', 'Images', '&udm=2'],
   ['videos', 'Videos', '&udm=7'],
   ['news', 'News', '&tbm=nws'],
-  ['shopping', 'Shopping', '&udm=28'],
-  ['maps', 'Maps', '&tbm=map']
+  ['shopping', 'Shopping', '&udm=28']
 ];
 const kindOf = (params: URLSearchParams): Kind =>
   TABS.find(([, , extra]) => extra && params.get(extra.slice(1, 4)) === extra.slice(5))?.[0] ??
@@ -80,10 +81,11 @@ function Pages({
 
 function AllTab({ query, page, onOpen }: TabProps & { page: number }): React.JSX.Element {
   const answer = page === 1 ? answerFor(query) : null;
-  const { city } = player.use((s) => ({ city: s.me?.home.city }));
+  const { home } = player.use((s) => ({ home: s.me?.home }));
   // A forecast is always for some place: where the player lives, unless they say otherwise.
-  const here = answer?.kind === 'weather' && !answer.place && city ? `${query} ${city}` : query;
-  const { results, loading, failed, reload } = useSearch(here, page);
+  const anywhere = answer?.kind === 'weather' && !answer.place;
+  const local = localSearch(anywhere ? `${query} near me` : query, home);
+  const { results, loading, failed, reload } = useSearch(local?.web ?? query, page);
   const wanted = parseQuery(query);
   const first = page === 1;
   const kinds = (name: string): void => onOpen(searchUrl(query, TABS.find(([kind]) => kind === name)?.[2]));
@@ -96,7 +98,8 @@ function AllTab({ query, page, onOpen }: TabProps & { page: number }): React.JSX
     <div className='grid grid-cols-[minmax(0,1fr)] gap-x-[76px] @3xl:grid-cols-[minmax(0,652px)] @5xl:grid-cols-[minmax(0,652px)_minmax(0,372px)]'>
       <div>
         {answer && <AnswerCard answer={answer} />}
-        {first && ready && !answer && (
+        {first && local && !answer && <Places key={local.what} what={local.what} onOpen={onOpen} />}
+        {first && ready && !answer && !local && (
           <OverviewBox key={query} query={query} results={results} onOpen={onOpen} />
         )}
         <div className='@5xl:hidden'>
@@ -106,11 +109,15 @@ function AllTab({ query, page, onOpen }: TabProps & { page: number }): React.JSX
         {ready && (
           <>
             {item(0, 2)}
-            {first && !answer && <TopStories query={query} onOpen={onOpen} onMore={() => kinds('news')} />}
+            {first && !answer && !local && (
+              <TopStories query={query} onOpen={onOpen} onMore={() => kinds('news')} />
+            )}
             {item(2, 4)}
-            {first && !answer && <PeopleAlsoAsk query={query} onOpen={onOpen} />}
+            {first && !answer && !local && <PeopleAlsoAsk query={query} onOpen={onOpen} />}
             {item(4, 7)}
-            {first && !answer && <ImageStrip query={query} onOpen={onOpen} onMore={() => kinds('images')} />}
+            {first && !answer && !local && (
+              <ImageStrip query={query} onOpen={onOpen} onMore={() => kinds('images')} />
+            )}
             {item(7)}
           </>
         )}
@@ -148,7 +155,7 @@ export function GoogleResults({
   useEffect(() => void scroller.current?.scrollTo(0, 0), [at]);
   const extra = TABS.find(([one]) => one === kind)?.[2] ?? '';
   const props: TabProps = { query, onOpen };
-  const full = kind === 'images' || kind === 'maps';
+  const full = kind === 'images';
 
   return (
     <div
@@ -212,12 +219,20 @@ export function GoogleResults({
               {label}
             </button>
           ))}
+          <button
+            onClick={() => onOpen(mapsUrl(query))}
+            className={cn(
+              'h-11 shrink-0 border-b-[3px] border-transparent px-3 hover:border-[#dadce0] dark:hover:border-[#5f6368]',
+              SOFT
+            )}
+          >
+            Maps
+          </button>
         </nav>
       </header>
       <main className={cn('flex-1', full ? 'relative' : 'pt-1.5 @3xl:pt-7 @3xl:pr-6 @3xl:pl-[180px]')}>
         {kind === 'all' && <AllTab key={`${query}${page}`} {...props} page={page} />}
         {kind === 'images' && <ImagesTab key={query} {...props} />}
-        {kind === 'maps' && <MapsTab key={query} {...props} />}
         {!full && kind !== 'all' && (
           <div className='max-w-[720px]'>
             {kind === 'ai' && <AiMode {...props} />}

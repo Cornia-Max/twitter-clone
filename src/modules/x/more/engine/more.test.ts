@@ -19,7 +19,7 @@ import {
 import { creatorOf, earnings, requirements, setPayoutAccount, startEarning } from './creator';
 import { createFolder, folders, listPosts, lists, moveToFolder, saveList, toggleMember } from './lists';
 import { brandMark, brandsPerDay, brandWrites, mentionsAny, partners, postWorth } from './partners';
-import { join, leave, membershipOf, planOf, reviewOf } from './premium';
+import { join, leave, membershipOf, planOf, premium, startPremium } from './premium';
 import { deactivate, setProtected } from './privacy';
 import {
   findSpaces,
@@ -110,14 +110,34 @@ function seen(id: string, views: number, daysAgo: number, patch: Partial<StoredP
 }
 
 describe('premium', () => {
-  it('charges, opens the features at once and gives the checkmark after the review', async () => {
+  it('charges and gives the features and the check mark in the same moment, without a photo too', async () => {
     const { source, accountId } = wallet(50_000);
     expect(join('premium', 'month', source)).toEqual({ ok: true });
     expect(balance(accountId)).toBe(50_000 - 800);
-    expect(me()).toMatchObject({ plan: 'premium', verified: 'none' });
-    patchAccount(mine(), (a) => void (a.avatarUrl = 'data:image/png;base64,AA=='));
+    expect(me()).toMatchObject({ plan: 'premium', verified: 'blue' });
+    expect(xNotifications.get().items.some(({ text }) => text?.includes('blue checkmark'))).toBe(true);
     await pass(3 * DAY);
     expect(me()?.verified).toBe('blue');
+  });
+  it('takes the check mark away when the plan has none', () => {
+    const { source } = wallet(50_000);
+    join('premium', 'month', source);
+    join('basic', 'month', source);
+    expect(me()).toMatchObject({ plan: 'basic', verified: 'none' });
+    join('plus', 'month', source);
+    expect(me()?.verified).toBe('blue');
+  });
+  it('gives it to those who had paid and were still waiting for a review', () => {
+    const { source } = wallet(50_000);
+    join('premium', 'month', source);
+    patchAccount(mine(), (a) => void (a.verified = 'none'));
+    premium.set((s) => {
+      delete s.byAccount[mine()].reviewedAt;
+      Object.assign(s.byAccount[mine()], { reviewAt: clock.now() + DAY });
+    });
+    startPremium().forEach((stop) => stop());
+    expect(me()?.verified).toBe('blue');
+    expect(membershipOf()?.reviewedAt).toBeDefined();
   });
   it('keeps everything until the paid period is over after canceling', async () => {
     const { source } = wallet(50_000);
@@ -134,11 +154,6 @@ describe('premium', () => {
     expect(join('plus', 'year', source).ok).toBe(false);
     expect(join('org_basic', 'month', source).ok).toBe(false);
     expect(membershipOf()).toBeUndefined();
-  });
-  it('asks for a face before it verifies anybody', () => {
-    const now = clock.now();
-    expect(reviewOf({ name: 'Alex', avatarUrl: '', joinedAt: 0 }, now)).toMatch(/photo/);
-    expect(reviewOf({ name: 'Alex', avatarUrl: 'x', joinedAt: 0 }, now)).toBeNull();
   });
 });
 
@@ -177,7 +192,12 @@ describe('earning', () => {
     seen('102', 8_000_000, 0);
     const before = balance(accountId);
     await pass(16 * DAY);
-    const [payout] = creatorOf().payouts;
+    // The payout falls into the last step of that time and may still be on its way.
+    const [payout] = await vi.waitFor(() => {
+      const { payouts } = creatorOf();
+      expect(payouts).not.toHaveLength(0);
+      return payouts;
+    });
     const paid = payout.revenueCents + payout.subscriptionCents;
     expect(paid).toBeGreaterThan(4000);
     expect(balance(accountId) - before).toBe(paid);

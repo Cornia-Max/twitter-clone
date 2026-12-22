@@ -57,12 +57,34 @@ async function toPlace(found: FoundPlace, near: GeoPlace): Promise<Place> {
   };
 }
 
+/** What people call a kind of place, and what the map calls it. */
+const MAP_WORDS: [said: RegExp, map: string][] = [
+  [/^(coffee|coffee ?shops?|espresso)$/i, 'cafe'],
+  [/^(food|places to eat|lunch|dinner|breakfast|eat)$/i, 'restaurant'],
+  [/^(gas|petrol|gas ?stations?|petrol ?stations?)$/i, 'fuel'],
+  [/^(groceries|grocery|grocery ?stores?|food ?stores?)$/i, 'supermarket'],
+  [/^(doctors?|physicians?)$/i, 'clinic'],
+  [/^(drinks|beer|night ?life)$/i, 'bar'],
+  [/^(things to do|sights|sightseeing)$/i, 'attraction'],
+  [/^(lawyers?|attorneys?|law ?firms?|hire a lawyer)$/i, 'lawyer'],
+  [/^(cash|cash ?machines?)$/i, 'atm'],
+  [/^(drug ?stores?|chemists?)$/i, 'pharmacy'],
+  [/^(places to stay|motels?)$/i, 'hotel']
+];
+const onTheMap = (wanted: string): string => MAP_WORDS.find(([said]) => said.test(wanted))?.[1] ?? wanted;
+
 export async function searchPlaces(query: string, near: GeoPlace = currentPlace()): Promise<Place[] | null> {
   const wanted = query.trim();
   const airport = /^[a-z]{3}$/i.test(wanted)
     ? AIRPORTS.find(({ code }) => code === wanted.toUpperCase())
     : undefined;
-  const found = await ask({ q: wanted, lat: String(near.lat), lon: String(near.lon), limit: '12' });
+  const around = { q: wanted, lat: String(near.lat), lon: String(near.lon), limit: '12' };
+  const anywhere = await ask(around);
+  // For an everyday word the whole world has something; what is meant is around the corner.
+  const here = anywhere?.some((hit) => metresBetween(hit, near) < 40_000)
+    ? []
+    : await ask({ ...around, q: onTheMap(wanted), bounded: '1', radius: '0.3' });
+  const found = anywhere && [...(here ?? []), ...anywhere];
   if (!found) return airport ? [airportPlace(airport, near)] : null;
   const places = await Promise.all(found.map((hit) => toPlace(hit, near)));
   return airport ? [airportPlace(airport, near), ...places] : places;

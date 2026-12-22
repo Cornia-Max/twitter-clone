@@ -1,4 +1,6 @@
 import { hash } from '@/kernel/rng';
+import { brandOfHost } from '@/ui/brands';
+import { findOrg } from '@/world/orgs';
 import type { EmailAddress } from '@/contracts/comms';
 
 /** What Gmail accepts in the To field. */
@@ -44,6 +46,16 @@ const FREEMAIL = new Set(
   )
 );
 export const isFreemail = (domain: string): boolean => FREEMAIL.has(domain.toLowerCase());
+
+/**
+ * The company an address certainly belongs to, by its domain: stripe.com for receipts@mail.stripe.com. Nothing for a
+ * lookalike such as stripe-billing.com and nothing for a private mailbox.
+ */
+export function companyAt(address: string): string | undefined {
+  const host = domainOf(address);
+  if (isFreemail(host)) return undefined;
+  return findOrg(host)?.domain ?? (brandOfHost(host) && registrable(host));
+}
 
 export const isUnattended = (address: string): boolean =>
   /^(no-?reply|do-?not-?reply|noreply\w*|mailer-daemon|postmaster|bounces?|notifications?|alerts?)([.+-]|$)|[.+-]no-?reply$/.test(

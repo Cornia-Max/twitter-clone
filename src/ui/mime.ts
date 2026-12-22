@@ -63,6 +63,12 @@ export const extensionOf = (path: string): string => {
 };
 export const mimeOf = (path: string): string => TYPES[extensionOf(path)] ?? 'application/octet-stream';
 
+/** 'pdf' for 'application/pdf; charset=binary'. Undefined for what no file ending stands for. */
+export const extensionFor = (mime: string): string | undefined => {
+  const plain = mime.split(';')[0].trim().toLowerCase();
+  return Object.entries(TYPES).find(([, type]) => type === plain)?.[0];
+};
+
 /** Same grammar as `<input accept>`: 'image/*,.zip,application/pdf'. Empty accepts everything. */
 export function accepts(accept: string | undefined, name: string, mime = mimeOf(name)): boolean {
   const rules = (accept ?? '')

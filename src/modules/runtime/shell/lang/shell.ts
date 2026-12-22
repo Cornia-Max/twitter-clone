@@ -778,6 +778,7 @@ export class Shell implements Scope {
 
   async substitute(script: Script): Promise<string> {
     const { io, job } = this.context();
+    this.substituted = true;
     // $(<file)
     const [only] = script.statements;
     if (
@@ -2046,11 +2047,11 @@ export class Shell implements Scope {
     const before = this.status;
 
     if (!words.length) {
-      // Only assignments and redirections: the status is that of the last $(...) in them.
-      this.status = 0;
+      // Only assignments and redirections: the status is that of the last $(...) in them. Until then $? is the one before.
+      this.substituted = false;
       for (const assign of assigns) await this.assignment(assign, io);
-      if (!command.redirects.length) return this.status;
-      const { status } = this;
+      const status = this.substituted ? this.status : 0;
+      if (!command.redirects.length) return status;
       const opened = await this.redirect(command.redirects, io);
       if (!opened) return 1;
       await opened.close();
@@ -2086,7 +2087,7 @@ export class Shell implements Scope {
       if (!command.redirects.length) return this.substituted ? this.status : 0;
       const opened = await this.redirect(command.redirects, io);
       await opened?.close();
-      return opened ? 0 : 1;
+      return !opened ? 1 : this.substituted ? this.status : 0;
     }
 
     const [name] = argv;

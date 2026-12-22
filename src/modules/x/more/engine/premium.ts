@@ -1,6 +1,5 @@
 import { bus } from '@/kernel/bus';
-import { clock, DAY, HOUR } from '@/kernel/clock';
-import { rng } from '@/kernel/rng';
+import { clock } from '@/kernel/clock';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { currentCompany } from '@/world/company';
@@ -17,6 +16,7 @@ import type { Interval, PlanId } from './plans';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
+    /** The period that was paid for is over. */
     'x.badge': { accountId: Id };
   }
 }
@@ -28,8 +28,7 @@ export interface Membership {
   since: Ms;
   /** Canceled: everything stays until the period that was paid for is over. */
   until?: Ms;
-  /** When X will have looked at the account. */
-  reviewAt?: Ms;
+  /** Since when the check mark is there. */
   reviewedAt?: Ms;
   /** Accounts the organisation vouches for, each with its own subscription after the first. */
   affiliates?: { accountId: Id; subscriptionId?: Id }[];
@@ -84,38 +83,41 @@ export function join(plan: PlanId, interval: Interval, source: PaySource, accoun
   if (!paid.ok) return paid;
   const now = clock.now();
   const before = membershipOf(accountId);
-  const { badge } = PLANS[plan];
-  const reviewed = before && badge && PLANS[before.plan].badge === badge && before.reviewedAt;
-  const reviewAt =
-    badge && !reviewed ? now + rng(`badge:${paid.subscription.id}`).float(3, 60) * HOUR : undefined;
+  const { badge, name } = PLANS[plan];
+  const kept = badge && before && PLANS[before.plan].badge === badge ? before.reviewedAt : undefined;
   premium.set((s) => {
     s.byAccount[accountId] = {
       plan,
       interval,
       subscriptionId: paid.subscription.id,
       since: before?.since ?? now,
-      reviewAt,
-      reviewedAt: reviewed || undefined,
+      ...(badge && { reviewedAt: kept ?? now }),
       ...(isOrgPlan(plan) && { affiliates: before?.affiliates ?? [] })
     };
   });
   patchAccount(accountId, (a) => {
     a.plan = engineTier(plan);
-    if (!reviewed) a.verified = 'none';
+    a.verified = badge ?? (a.affiliation ? 'blue' : 'none');
   });
-  if (reviewAt) schedule('x.badge', { accountId }, { at: reviewAt, key: `x.badge:${accountId}` });
   if (before && !before.until) cancelSubscription(before.subscriptionId);
   const account = accountById(accountId);
   const price = `${usd(priceOf(plan, interval))} per ${interval}`;
+  systemNote(
+    accountId,
+    'system',
+    badge
+      ? `Welcome to ${name}. Your ${badge} checkmark is on your profile and next to every post of yours.`
+      : `Welcome to ${name}. Your features are on.`
+  );
   deliverEmail({
     from: { name: 'X', email: 'verify@x.com' },
     brand: 'x',
     subject: `Welcome to X ${PLANS[plan].name}`,
     text: `Thanks for subscribing, @${account?.handle}.\n\nPlan: X ${PLANS[plan].name}\nPrice: ${price}\nNext payment: ${new Date(paid.subscription.nextAt).toLocaleDateString('en-US', { dateStyle: 'long' })}\n\n${
       badge
-        ? `Your features are on now. The ${badge === 'gold' ? 'gold' : 'blue'} checkmark appears once we have reviewed your account; keep your name, photo and username as they are until then.`
+        ? `Your ${badge} checkmark is on your profile now, and so is everything else in your plan.`
         : 'Your features are on now. Basic does not include a checkmark.'
-    }\n\nYou can cancel at any time in Settings > Premium.`,
+    }\n\nWhat you get and where to find it: open Premium in the menu of X.\n\nYou can cancel at any time in Settings > Premium.`,
     category: 'updates'
   });
   record({
@@ -152,45 +154,25 @@ const dropBadge = (accountId: Id): void =>
     a.verified = 'none';
   });
 
-/** X looks at whether there is a person behind the account. The same questions decide every time. */
-export function reviewOf(account: { name: string; avatarUrl: string; joinedAt: Ms }, now: Ms): string | null {
-  if (!account.name.trim()) return 'add a display name';
-  if (!account.avatarUrl) return 'add a profile photo';
-  if (now - account.joinedAt < 2 * HOUR) return 'wait until your account is a little older';
-  return null;
+function runOut(accountId: Id, at: Ms): void {
+  const membership = membershipOf(accountId);
+  if (membership?.until && at >= membership.until)
+    end(accountId, `Your X ${PLANS[membership.plan].name} subscription has ended.`, at);
 }
 
-function review(accountId: Id, at: Ms): void {
-  const membership = membershipOf(accountId);
-  const account = accountById(accountId);
-  if (!membership || !account) return;
-  if (membership.until && at >= membership.until)
-    return end(accountId, `Your X ${PLANS[membership.plan].name} subscription has ended.`, at);
-  const { badge, name } = PLANS[membership.plan];
-  if (!badge || membership.reviewedAt || !membership.reviewAt || at < membership.reviewAt) return;
-  const missing = reviewOf(account, at);
-  if (missing) {
-    const next = at + DAY;
-    premium.set((s) => void (s.byAccount[accountId].reviewAt = next));
-    schedule('x.badge', { accountId }, { at: next, key: `x.badge:${accountId}` });
+/** In worlds from before, whoever had paid waited days for the check mark, or was turned down. They get it now. */
+function settleWaiting(): void {
+  for (const [accountId, membership] of Object.entries(premium.get().byAccount)) {
+    const { badge, name } = PLANS[membership.plan];
+    if (!badge || membership.reviewedAt || !accountById(accountId)) continue;
+    premium.set((s) => void (s.byAccount[accountId].reviewedAt = clock.now()));
+    patchAccount(accountId, (a) => void (a.verified = badge));
     systemNote(
       accountId,
       'system',
-      `We couldn’t verify your account yet: ${missing}. We’ll look again tomorrow.`,
-      undefined,
-      at
+      `Your account is verified. The ${badge} checkmark of ${name} is on your profile now.`
     );
-    return;
   }
-  premium.set((s) => void (s.byAccount[accountId].reviewedAt = at));
-  patchAccount(accountId, (a) => void (a.verified = badge));
-  systemNote(
-    accountId,
-    'system',
-    `Your account is now verified. The ${badge} checkmark of ${name} is on your profile.`,
-    undefined,
-    at
-  );
 }
 
 /* ---------------------------------------------------- affiliates -------------------------------------------------- */
@@ -204,7 +186,6 @@ export function addAffiliate(accountId: Id, source?: PaySource): ActResult {
     return { ok: false, message: 'Only verified organizations can have affiliates.' };
   if (membership.plan === 'org_basic')
     return { ok: false, message: 'Affiliates come with Full Access. Upgrade your plan first.' };
-  if (org.verified !== 'gold') return { ok: false, message: 'Your organization is still being reviewed.' };
   if (!isMine(accountId) || accountId === orgId)
     return { ok: false, message: 'Invitations can only be accepted by accounts of yours in this world.' };
   if (membership.affiliates?.some((a) => a.accountId === accountId))
@@ -267,7 +248,10 @@ function onBill(subscription: Subscription, event: string): void {
     );
 }
 
-export const startPremium = (): Unsubscribe[] => [
-  onTask('x.badge', ({ accountId }, task) => review(accountId, task.at)),
-  bus.on('money.subscription', ({ subscription, event }) => onBill(subscription, event))
-];
+export function startPremium(): Unsubscribe[] {
+  settleWaiting();
+  return [
+    onTask('x.badge', ({ accountId }, task) => runOut(accountId, task.at)),
+    bus.on('money.subscription', ({ subscription, event }) => onBill(subscription, event))
+  ];
+}

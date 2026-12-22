@@ -16,18 +16,14 @@ export function interest(outlet: Pick<Outlet, 'kinds' | 'topics' | 'id'>, headli
 }
 
 /**
- * The newsrooms that take a look at an event at all, keenest first. Most events interest nobody; the big ones interest
- * everybody. The same event always gets the same answer.
+ * The newsrooms whose field an event is in, keenest first. Whether they write about it is for their editors to say
+ * (./desk). Most events interest nobody; the big ones interest everybody.
  */
 export function interested(outlets: Outlet[], headline: Headline): Outlet[] {
   const most = 1 + Math.floor(clamp(headline.importance, 0, 1) * 5);
   return outlets
-    .map((outlet) => {
-      const ratio = interest(outlet, headline) / outlet.threshold;
-      const luck = rng(`${headline.id}:${outlet.id}`).next();
-      return { outlet, ratio, takes: ratio >= 1 && luck < clamp(0.25 + (ratio - 1) * 0.25, 0, 1) };
-    })
-    .filter(({ takes }) => takes)
+    .map((outlet) => ({ outlet, ratio: interest(outlet, headline) / outlet.threshold }))
+    .filter(({ ratio }) => ratio >= 1)
     .sort((a, b) => b.ratio - a.ratio)
     .slice(0, most)
     .map(({ outlet }) => outlet);
@@ -47,6 +43,5 @@ export const writingTime = (kind: 'article' | 'brief', importance: number, seed:
   return base * rng(seed).float(0.6, 1.6) * (importance > 0.6 ? 0.35 : 1);
 };
 
-/** Readers who say something under an article. */
-export const commentCount = (importance: number, seed: string): number =>
-  Math.round(clamp(rng(seed).gauss(1 + importance * 11, 1.6), 0, 12));
+/** Readers who come by the comments under an article. Whether they say something is up to them. */
+export const readerCount = (importance: number): number => Math.round(clamp(2 + importance * 11, 2, 12));

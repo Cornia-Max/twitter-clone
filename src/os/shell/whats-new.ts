@@ -34,6 +34,46 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'newest-models',
+    at: '2026-12-22T18:16Z',
+    title: 'Everybody knows the newest AI models',
+    text: 'Ask Anthropic about Claude Mythos 5 or 5.1 again: people now look up the real, current models before they answer.',
+    app: 'gmail',
+    open: { label: 'Open Gmail', app: 'gmail' }
+  },
+  {
+    id: 'x-checkmark',
+    at: '2026-12-22T18:15Z',
+    title: 'Your checkmark on X',
+    text: 'Subscribe to Premium and it is there at once, together with a page of everything you get. If you had already paid, you have it now.',
+    icon: BadgeCheck,
+    open: { label: 'See what you get', app: 'x', path: '/i/premium_sign_up' }
+  },
+  {
+    id: 'sender-logos',
+    at: '2026-12-22T18:15Z',
+    title: 'Real logos and blue ticks in Gmail',
+    text: 'Mail from a company shows its own logo, and a tick when the address really belongs to it. Lookalikes get neither.',
+    app: 'gmail',
+    open: { label: 'Open Gmail', app: 'gmail' }
+  },
+  {
+    id: 'places-nearby',
+    at: '2026-12-22T18:15Z',
+    title: 'Places near you in Chrome',
+    text: 'Search for coffee near me and you get a map with real cafes. PDFs from the web land in Files and open there.',
+    app: 'chrome',
+    open: { label: 'Try it', url: 'https://www.google.com/search?q=coffee+near+me' }
+  },
+  {
+    id: 'faster-skip',
+    at: '2026-12-22T18:15Z',
+    title: 'Skipping time is faster',
+    text: 'A month passes in under a minute and a half. It stops when somebody is at your door, and first shows what needs you.',
+    icon: FastForward,
+    open: { label: 'Skip ahead', app: 'settings', path: '/time' }
+  },
+  {
     id: 'free-domains',
     at: '2026-12-22T17:35Z',
     title: 'Domains you can really have',

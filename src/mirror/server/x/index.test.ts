@@ -141,3 +141,43 @@ it('asks again for an older page when the source is busy', async () => {
   expect((await page).posts).toHaveLength(1);
   vi.useRealTimers();
 });
+
+it('reads the check mark, the banner and the website from the posts when every account is said not to exist', async () => {
+  vi.mocked(request).mockResolvedValue({ status: 404, json: () => ({ code: 404 }) } as never);
+  const author = {
+    screen_name: 'SmallCloud',
+    name: 'Small',
+    joined: 'Tue Nov 24 10:00:00 +0000 2026',
+    followers: 18,
+    statuses: 138,
+    banner_url: 'https://pbs.twimg.com/profile_banners/7/1',
+    website: { url: 'https://small.dev/' },
+    verification: { verified: true, type: 'individual' }
+  };
+  vi.mocked(getJson).mockImplementation(async (url) => {
+    if (url.includes('/profile/smallcloud/statuses')) return { results: [status('9', 100, { author })] };
+    if (url.includes('vxtwitter'))
+      return { id: 7, screen_name: 'SmallCloud', followers_count: 18, tweet_count: 138 };
+    throw new MirrorError('unreachable', url);
+  });
+  expect(await ask('smallcloud')).toMatchObject({
+    verified: 'blue',
+    bannerUrl: author.banner_url,
+    website: 'https://small.dev/',
+    followers: 18,
+    latest: [{ id: '9', verified: 'blue' }]
+  });
+});
+
+it('takes a post longer than 280 characters for the sign of a subscriber when nobody can say it', async () => {
+  answer(() => ({}));
+  const posts = (text: string): void =>
+    void vi.mocked(getJson).mockImplementation(async (url) => {
+      if (!url.includes('vxtwitter')) throw new MirrorError('unreachable', url);
+      return { id: 8, screen_name: 'writer', latest_tweets: [{ tweetID: '1', text, date_epoch: 1 }] };
+    });
+  posts('Short.');
+  expect((await xProfile('writer'))?.verified).toBe('none');
+  posts('Long. '.repeat(60));
+  expect((await xProfile('writer'))?.verified).toBe('blue');
+});

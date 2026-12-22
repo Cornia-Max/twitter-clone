@@ -51,6 +51,7 @@ export const BRANDS = {
   partners: b('Partnerships', 'partners', '#1F6F54', { tile: '#1F6F54', glyph: '#FFFFFF' }),
   company: b('Company', 'company', '#2A4BD7', { tile: '#EEF1FB', glyph: '#2A4BD7' }),
   admin: b('Admin', 'admin', '#1F2937', { tile: '#1F2937', glyph: '#FFFFFF' }),
+  slack: b('Slack', 'slack.com', '#4A154B', { tile: '#FFFFFF' }),
   discord: b('Discord', 'discord.com', '#5865F2', { icon: 'discord', tile: '#5865F2', glyph: '#ffffff' }),
   huggingface: b('Hugging Face', 'huggingface.co', '#FFD21E', {
     icon: 'huggingface',
@@ -90,6 +91,9 @@ export const BRANDS = {
   deepseek: b('DeepSeek', 'deepseek.com', '#5786FE', { icon: 'deepseek' }),
   perplexity: b('Perplexity', 'perplexity.ai', '#1FB8CD', { icon: 'perplexity' }),
   lmarena: b('LMArena', 'lmarena.ai', '#111111', { tile: '#ffffff' }),
+  v0: b('v0', 'v0.app', '#000000', { icon: 'v0', tile: '#000000', glyph: '#ffffff' }),
+  turso: b('Turso', 'turso.tech', '#4FF8D2', { icon: 'turso', tile: '#0B2B29', glyph: '#4FF8D2' }),
+  resend: b('Resend', 'resend.com', '#000000', { icon: 'resend', tile: '#000000', glyph: '#ffffff' }),
   vercel: b('Vercel', 'vercel.com', '#000000', { icon: 'vercel', tile: '#000000', glyph: '#ffffff' }),
   cloudflare: b('Cloudflare', 'cloudflare.com', '#F38020', { icon: 'cloudflare' }),
   hackerone: b('HackerOne', 'hackerone.com', '#494649', { icon: 'hackerone' }),
@@ -149,3 +153,24 @@ export type BrandKey = keyof typeof BRANDS;
 
 export const getBrand = (key: string | undefined): Brand | undefined =>
   key ? (BRANDS as Record<string, Brand>)[key] : undefined;
+
+/** Addresses from which a company writes besides the one it is known by. */
+const ALSO: Partial<Record<BrandKey, string>> = { spheron: 'spheron.ai' };
+
+/**
+ * The company an address belongs to: mail.stripe.com is Stripe's. Only whole names count, so that whoever writes from
+ * stripe-billing.com does not get Stripe's logo.
+ */
+export function brandOfHost(host: string): BrandKey | undefined {
+  const wanted = host.trim().toLowerCase();
+  let best: { key: BrandKey; length: number } | undefined;
+  for (const key of Object.keys(BRANDS) as BrandKey[])
+    for (const own of [BRANDS[key].domain, ALSO[key]])
+      if (
+        own?.includes('.') &&
+        (wanted === own || wanted.endsWith(`.${own}`)) &&
+        own.length > (best?.length ?? 0)
+      )
+        best = { key, length: own.length };
+  return best?.key;
+}

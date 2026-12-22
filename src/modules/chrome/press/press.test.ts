@@ -8,7 +8,7 @@ import { accountsState } from '@/world/accounts-state';
 import { mail, sendEmail } from '@/world/comms';
 import { publishHeadline } from '@/world/headlines';
 import { powersOf } from '@/world/powers';
-import { answerTime, commentCount, interest, interested, noticeIn } from './choose';
+import { answerTime, readerCount, interest, interested, noticeIn } from './choose';
 import { outletActor, outlets, staff } from './outlets';
 import { answerIn, inventedQuotes, without } from './quotes';
 import { press } from './state';
@@ -77,8 +77,10 @@ const decide =
       subject: 'Tern-1B',
       letter: 'Why is there no benchmark in the card?',
       hours: 6,
+      slip: { stands: '', read: '' },
       ...more
-    }))
+    })),
+    big: /<big>e1/.test(prompt) ? [{ event: 'e1', organisation: 'Reuters', angle: 'What it can do.' }] : []
   });
 const piece = (body: string) => () => ({
   title: 'A small model, no evals.',
@@ -123,7 +125,7 @@ describe('who takes an interest', () => {
       return n / 40;
     };
     expect(count(0.01)).toBe(0);
-    expect(count(0.05)).toBeLessThan(1);
+    expect(count(0.05)).toBeLessThanOrEqual(1);
     expect(count(0.9)).toBeGreaterThan(3);
   });
   it('weighs an event by the readers', () => {
@@ -140,7 +142,7 @@ describe('who takes an interest', () => {
     expect(noticeIn(0)).toBeLessThanOrEqual(9 * HOUR);
     expect(answerTime(0.8, 20)).toBe(4 * HOUR);
     expect(answerTime(0.1, 1)).toBe(3 * HOUR);
-    expect(commentCount(0, 'a')).toBeLessThan(6);
+    expect(readerCount(0)).toBeLessThan(6);
   });
 });
 
@@ -204,6 +206,20 @@ describe('from headline to article', () => {
     expect(press.get().articles[0].body).toBe('It is out.');
   });
 
+  it('writes from notes with a misread detail, and only the author can be put right about it', async () => {
+    const real = event({ importance: 0.5 });
+    const stands = real.facts.split(' ').slice(0, 3).join(' ');
+    brain.answers['press.desk'] = decide('article', { slip: { stands, read: 'Nine borrowed ferries' } });
+    brain.answers['press.write'] = piece('It is out.');
+    publishHeadline(real);
+    await pass(8 * HOUR);
+    const asked = brain.calls.find(({ task }) => task === 'press.write')!;
+    expect(asked.prompt).toContain('Nine borrowed ferries');
+    expect(JSON.stringify(getActor(press.get().articles[0].authorId!)?.relation.notes)).toContain(
+      `it is \\"${stands}`
+    );
+  });
+
   it('waits for Claude instead of losing the story', async () => {
     brain.key = false;
     publishHeadline(event({ importance: 0.5 }));
@@ -247,8 +263,14 @@ describe('what the press can do on its own', () => {
     const said = await powersOf(outletActor(outlet))
       .find(({ id }) => id === 'correct_story')!
       .run({ text: 'The model has 1.1 billion parameters, not 11.' });
-    expect(said).toContain('corrected');
+    expect(said).toContain('correction');
+    brain.answers['press.correct'] = () => ({
+      article: 'a1',
+      passages: [{ from: 'is out', to: 'is nearly out' }]
+    });
+    await pass(MINUTE);
     expect(press.get().articles[0].corrections).toHaveLength(1);
+    expect(press.get().articles[0].body).toBe('It is nearly out.');
     expect(powersOf(getActor(reporter.id)!, 'alone').some(({ id }) => id === 'correct_story')).toBe(false);
   });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  companyAt,
   departmentOf,
   isAddress,
   looksRandom,
@@ -23,6 +24,18 @@ describe('addresses', () => {
       { name: '', email: 'bob@y.co.uk' }
     ]);
     expect(invalid).toEqual(['nonsense']);
+  });
+  it('knows whose company an address is, and is not taken in by a lookalike', () => {
+    expect(companyAt('receipts@mail.stripe.com')).toBe('stripe.com');
+    expect(companyAt('partnerships@spheron.ai')).toMatch(/^spheron\./);
+    expect(companyAt('press@anthropic.com')).toBe('anthropic.com');
+    for (const other of [
+      'billing@stripe-billing.com',
+      'x@stripe.com.pay.io',
+      'google@gmail.com',
+      'a@corx.com'
+    ])
+      expect(companyAt(other)).toBeUndefined();
   });
   it('knows a malformed address', () => {
     for (const good of ['a.b+c@mail.example.com', 'x_1@a-b.io']) expect(isAddress(good)).toBe(true);

@@ -8,6 +8,7 @@ import {
   fillParts,
   mergeProfiles,
   missingParts,
+  ownerIn,
   postFromFx,
   postFromVx,
   profileFromFx,
@@ -37,6 +38,30 @@ export async function fxProfile(handle: string): Promise<MirrorXProfile | null> 
   if (response.status === 404) return null;
   if (response.status !== 200) throw new MirrorError('status', 'Profile source failed', response.status);
   return profileFromFx(response.json<{ user?: FxUser }>().user ?? {});
+}
+
+/**
+ * What each source last said about an account. The sources are throttled now and then, and a profile should not lose
+ * its check mark, its banner or its link cards because one of them had a bad minute.
+ */
+const heard = new Lru<MirrorXProfile>(400);
+export function recall(
+  source: 'fx' | 'syndication',
+  handle: string,
+  profile: MirrorXProfile | null | undefined
+): MirrorXProfile | undefined {
+  const key = `${source}|${handle.toLowerCase()}`;
+  if (profile) heard.set(key, profile, 6 * 3_600_000);
+  return profile ?? heard.get(key);
+}
+
+/** In a bad hour this source says of everybody that they do not exist. Their posts still name them in full. */
+export async function fxAuthor(handle: string): Promise<MirrorXProfile | null> {
+  const { results = [] } = await getJson<{ results?: FxStatus[] }>(
+    `${FX}/profile/${handle}/statuses?count=5&with_replies=1`,
+    { redirects: 0 }
+  );
+  return recall('fx', handle, ownerIn(results, handle)) ?? null;
 }
 
 /** When it is busy, this source says that somebody's posts do not exist. Often they do again a moment later. */
@@ -74,6 +99,7 @@ export async function xPosts(handle: string, kind = 'posts', cursor = ''): Promi
       results?: FxStatus[];
       cursor?: { bottom?: string | null } | null;
     }>(`${FX}/profile/${handle}/${path}?${query}`, { redirects: 0 });
+    recall('fx', handle, ownerIn(results, handle));
     const posts = timelineFromFx(results, handle, before);
     // The last page names itself as the next one.
     const next = results.length && more?.bottom && more.bottom !== from ? more.bottom : undefined;
@@ -116,17 +142,6 @@ export async function embedPost(id: string, handle = 'i'): Promise<MirrorXPost |
   throw second.error ?? new MirrorError('unreachable', 'No post source answered');
 }
 
-/**
- * What each source last said about an account. The sources are throttled now and then, and a profile should not lose
- * its banner or its link cards because one of them had a bad minute.
- */
-const heard = new Lru<MirrorXProfile>(400);
-const recall = (source: string, handle: string, profile: MirrorXProfile | null | undefined) => {
-  const key = `${source}|${handle.toLowerCase()}`;
-  if (profile) heard.set(key, profile, 6 * 3_600_000);
-  return profile ?? heard.get(key);
-};
-
 const expanded = new Lru<string>(1000);
 
 /** X shows where a t.co link leads, not the t.co link. Only some sources say it, so ask for the ones left in a bio. */
@@ -166,7 +181,12 @@ async function embedProfile(handle: string): Promise<MirrorXProfile | Provisiona
     posts.length ? 300 : fromVx.value?.latest.length ? 1200 : 5000
   );
   // The first source says 404 to big accounts too when it is busy, so it is only believed when another one agrees.
-  if (fromFx.value === null && !fromVx.value && (denies(fromVx) || fromSyndication?.value === null))
+  if (
+    fromFx.value === null &&
+    !posts.length &&
+    !fromVx.value &&
+    (denies(fromVx) || fromSyndication?.value === null)
+  )
     return null;
   const detailed = recall('fx', handle, fromFx.value);
   const profile = mergeProfiles({

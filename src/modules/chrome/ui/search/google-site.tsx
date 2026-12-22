@@ -1,9 +1,9 @@
+import { useEffect } from 'react';
 import { os } from '@/os/api';
 import { LivePage } from '@/ui/live-page';
 import { toUrl } from '../../engine/address';
 import { GoogleHome } from './home';
 import { GoogleResults } from './results';
-import { MapsTab } from './verticals';
 import type { SurfaceProps } from '@/contracts/module';
 
 /** google.com: search and its home page. Every other address there is the real page. */
@@ -15,17 +15,9 @@ export default function GoogleSite({ host, path, navigate }: SurfaceProps): Reac
   if (pathname === '/search' && searchParams.get('q')?.trim())
     return <GoogleResults params={searchParams} onOpen={open} />;
   if (pathname === '/maps' || pathname.startsWith('/maps/'))
-    return (
-      <div data-page-title='Google Maps' className='h-full overflow-y-auto'>
-        <MapsTab
-          query={decodeURIComponent(/^\/maps\/(?:search|place)\/([^/@]+)/.exec(pathname)?.[1] ?? '').replace(
-            /\+/g,
-            ' '
-          )}
-          onOpen={open}
-        />
-      </div>
-    );
+    return <Forward go={navigate} to={`https://maps.google.com${pathname}${url.search}`} />;
+  if (pathname.replace(/\/$/, '') === '/alerts')
+    return <Forward go={navigate} to='https://myaccount.google.com/alerts' />;
   if (['/', '/webhp', '/search', '/imghp'].includes(pathname))
     return (
       <div className='h-full overflow-y-auto bg-white dark:bg-[#1f1f1f]' style={{ containerType: 'size' }}>
@@ -42,4 +34,10 @@ export default function GoogleSite({ host, path, navigate }: SurfaceProps): Reac
       }}
     />
   );
+}
+
+/** What Google keeps under an address of its own: the map, and the alerts of the account. */
+function Forward({ to, go }: { to: string; go: SurfaceProps['navigate'] }): React.JSX.Element {
+  useEffect(() => go(to, { replace: true }), [go, to]);
+  return <div className='h-full bg-white dark:bg-[#131314]' />;
 }

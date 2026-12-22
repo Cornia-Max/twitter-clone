@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
 import { Check } from 'lucide-react';
 import { useNow } from '@/kernel/clock';
@@ -6,9 +6,12 @@ import { createSlice } from '@/kernel/slice';
 import { toast } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { BrandLogo } from '@/ui/brand-logo';
-import { getBrand } from '@/ui/brands';
+import { brandOfHost, getBrand } from '@/ui/brands';
+import { Popover } from '@/ui/popover';
 import { mail } from '@/world/comms';
 import { actors } from '@/world/actors';
+import { findOrg } from '@/world/orgs';
+import { companyAt } from '../engine/addresses';
 import { addressesOf, gmail, googleAccounts } from '../engine/state';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import type { Email, EmailAddress } from '@/contracts/comms';
@@ -207,12 +210,7 @@ export function SenderAvatar({
   size?: number;
   selected?: boolean;
 }): React.JSX.Element {
-  const from = item?.from ?? address!;
-  const photo = actors.use((s) => (item?.actorId ? s.byId[item.actorId]?.avatarUrl : undefined));
-  const mine =
-    item?.provenance === 'player'
-      ? googleAccounts().find((a) => addressesOf(a).includes(from.email.toLowerCase()))?.avatarUrl
-      : undefined;
+  const { from, face, brand, logo } = useSender(item, address);
   if (selected)
     return (
       <span
@@ -222,23 +220,84 @@ export function SenderAvatar({
         <Check size={size * 0.55} />
       </span>
     );
-  if (item?.brand && getBrand(item.brand))
+  if (brand)
     return (
       <span
         className={cn(
           'grid shrink-0 place-items-center overflow-hidden rounded-full',
-          RESERVED_BRANDS.has(item.brand) && 'border border-[#e1e3e1] bg-white dark:border-0'
+          RESERVED_BRANDS.has(brand) && 'border border-[#e1e3e1] bg-white dark:border-0'
         )}
         style={{ width: size, height: size }}
       >
-        {RESERVED_BRANDS.has(item.brand) ? (
-          <BrandLogo brand={item.brand} size={size * 0.56} />
+        {RESERVED_BRANDS.has(brand) ? (
+          <BrandLogo brand={brand} size={size * 0.56} />
         ) : (
-          <BrandLogo brand={item.brand} size={size} variant='tile' className='rounded-full!' />
+          <BrandLogo brand={brand} size={size} variant='tile' className='rounded-full!' />
         )}
       </span>
     );
-  return <Avatar name={from.name || from.email} src={photo ?? mine} size={size} />;
+  return <Avatar name={from.name || from.email} src={face ?? logo} size={size} />;
+}
+
+/** What stands for a sender: a face, the logo of the company whose address it is, or only the initial. */
+function useSender(
+  item: Email | undefined,
+  address?: EmailAddress
+): { from: EmailAddress; face?: string; brand?: string; logo?: string; owner?: string } {
+  const from = item?.from ?? address!;
+  const host = (from.email.split('@').pop() ?? '').toLowerCase();
+  const actor = actors.use((s) => (item?.actorId ? s.byId[item.actorId] : undefined));
+  const mine =
+    item?.provenance === 'player'
+      ? googleAccounts().find((a) => addressesOf(a).includes(from.email.toLowerCase()))?.avatarUrl
+      : undefined;
+  // Somebody's own picture comes before the logo of where they work.
+  const company = actor?.kind === 'org' || actor?.kind === 'service';
+  const face = mine ?? (company ? undefined : actor?.avatarUrl);
+  return {
+    from,
+    face,
+    brand: getBrand(item?.brand) ? item?.brand : face ? undefined : brandOfHost(host),
+    logo:
+      (company && actor.avatarUrl) ||
+      (findOrg(host) && `/api/mirror/favicon?domain=${encodeURIComponent(host)}&size=128`) ||
+      undefined,
+    owner:
+      face || item?.provenance === 'player' || item?.folder === 'spam' ? undefined : companyAt(from.email)
+  };
+}
+
+/** Gmail's blue tick: the company has proven that the domain and the logo are its own. A lookalike never has it. */
+export function VerifiedSender({ item }: { item: Email }): React.JSX.Element | null {
+  const { owner } = useSender(item);
+  const [anchor, setAnchor] = useState<Element | null>(null);
+  if (!owner) return null;
+  return (
+    <>
+      <button
+        type='button'
+        aria-label={`Verified sender: ${owner}`}
+        onClick={({ currentTarget }) => setAnchor(currentTarget)}
+        className='grid size-6 shrink-0 place-items-center rounded-full text-[#0b57d0] dark:text-[#a8c7fa]'
+      >
+        <svg viewBox='0 0 24 24' width={18} height={18} fill='currentColor' aria-hidden>
+          <path d='m23 12-2.44-2.79.34-3.69-3.61-.82-1.89-3.2L12 2.96 8.6 1.5 6.71 4.69 3.1 5.5l.34 3.7L1 12l2.44 2.79-.34 3.7 3.61.82 1.89 3.19 3.4-1.47 3.4 1.46 1.89-3.19 3.61-.82-.34-3.69L23 12zm-12.91 4.72-3.8-3.81 1.48-1.48 2.32 2.33 5.85-5.87 1.48 1.48-7.33 7.35z' />
+        </svg>
+      </button>
+      <Popover
+        open={!!anchor}
+        onClose={() => setAnchor(null)}
+        anchor={anchor}
+        label='Verified sender'
+        className='w-[272px] rounded-xl bg-white p-4 text-[13px] leading-5 text-[#1f1f1f] shadow-[0_2px_10px_rgba(0,0,0,.25)] dark:bg-[#2d2f31] dark:text-[#e3e3e3]'
+      >
+        <p>
+          The sender of this email has verified that they own <b className='break-all'>{owner}</b> and the
+          logo in the profile image.
+        </p>
+      </Popover>
+    </>
+  );
 }
 
 /* ------------------------------------------------------- data ------------------------------------------------------ */

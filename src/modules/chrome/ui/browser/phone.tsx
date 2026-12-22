@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
+import { bus } from '@/kernel/bus';
 import { onBack, os } from '@/os/api';
 import { Dialog } from '@/ui/dialog';
 import { useSwipe } from '@/ui/gestures';
@@ -151,6 +152,16 @@ export function PhoneChrome({ tab, children }: { tab: Tab; children: ReactNode }
   const { count } = tabs.use((s) => ({ count: visibleTabs(s).length }));
   const offer = useLanguageOffer(tab);
   useEffect(() => offerAddressBar(() => setTyping(true)), []);
+  // A link from another app: nothing may lie over the page it leads to.
+  useEffect(
+    () =>
+      bus.on('os.openUrl', () => {
+        setTyping(false);
+        setSwitching(false);
+        setFinding(null);
+      }),
+    []
+  );
   const layers = useRef({ typing, switching, finding });
   useEffect(() => void (layers.current = { typing, switching, finding }));
 

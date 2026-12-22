@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { bus } from '@/kernel/bus';
 import { mirror, useMirror } from '@/mirror';
 import { corpus } from '../../search/corpus';
-import { merge, parseQuery } from '../../search/rank';
+import { goDeeper, knownDeep, mayGoDeeper, missed } from '../../search/deeper';
+import { merge, parseQuery, relevance, sameKey } from '../../search/rank';
 import type { Indexed, Result } from '../../search/rank';
 
 /** Everything this world has published that a search engine knows by now. */
@@ -32,17 +33,50 @@ export interface Search {
   reload: () => void;
 }
 
+/** Nobody looks at an empty page for longer. What comes later is there the next time. */
+const WAIT_MS = 9000;
+
 export function useSearch(query: string, page = 1): Search {
   const web = useMirror(() => mirror.webSearch(query, page), [query, page]);
   const world = useWorldPages();
-  const results = useMemo(
-    () => (web.loading || !world ? [] : merge(web.data ?? [], page === 1 ? world : [], parseQuery(query))),
-    [web.data, web.loading, world, query, page]
-  );
-  return {
-    results,
-    loading: web.loading || !world,
-    failed: !results.length && web.failed,
-    reload: web.reload
-  };
+  const [deep, setDeep] = useState<{ query: string; results: Result[] }>();
+  const free = web.data;
+  // Something of this world by that name is an answer, too.
+  const lost =
+    page === 1 &&
+    !web.loading &&
+    !!world &&
+    missed(query, free ?? []) &&
+    !world.some((one) => relevance(parseQuery(query), one) > 0.75);
+  const known = lost ? knownDeep(query) : undefined;
+  const [able] = useState(mayGoDeeper);
+  const looking = lost && !known && able && deep?.query !== query;
+  useEffect(() => {
+    if (!looking) return;
+    let current = true;
+    const show = (results: Result[]): void => {
+      if (current) setDeep({ query, results });
+      current = false;
+    };
+    void goDeeper(query).then(show);
+    const late = setTimeout(show, WAIT_MS, []);
+    return () => {
+      current = false;
+      clearTimeout(late);
+    };
+  }, [looking, query]);
+
+  const loading = web.loading || !world || looking;
+  const better = known ?? (deep?.query === query ? deep.results : undefined);
+  const results = useMemo(() => {
+    if (loading || !world) return [];
+    const wanted = parseQuery(query);
+    const rest = better?.length
+      ? (free ?? []).filter((one) => relevance(wanted, { ...one, text: '' }) > 0.5)
+      : (free ?? []);
+    const seen = new Set(better?.map(({ url }) => sameKey(url)));
+    const real = [...(better ?? []), ...rest.filter(({ url }) => !seen.has(sameKey(url)))];
+    return merge(real, page === 1 ? world : [], wanted);
+  }, [free, better, loading, world, query, page]);
+  return { results, loading, failed: !results.length && web.failed, reload: web.reload };
 }

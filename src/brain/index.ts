@@ -3,6 +3,7 @@ import { bus } from '@/kernel/bus';
 import { createSlice } from '@/kernel/slice';
 import { secrets, settings } from '@/world/settings';
 import { backgroundAsked, backgroundMay } from './background';
+import { informed } from './knowledge';
 import { costUsd, DEFAULT_MODEL, priceOf } from './models';
 import { WORLD_RULES } from './rules';
 import { mask } from '@/world/hands/doors';
@@ -69,6 +70,8 @@ export interface BrainRequest {
   bareSystem?: string;
   /** Words of somebody who is being listened to right now: no thinking before the first one, where the model allows that. */
   atOnce?: boolean;
+  /** A bare model that answers from memory alone, as over an API: nothing newer is handed to it (`./knowledge`). */
+  uninformed?: boolean;
 }
 
 /** A picture the way Claude takes it: base64 without the data: prefix. `src/world/pictures.ts` makes them. */
@@ -361,7 +364,7 @@ async function enqueue<T>(
   const once = async (): Promise<T> => {
     assertAvailable(request.lane);
     const model = currentModel();
-    const wanted = base(request, model);
+    const wanted = base(informed(request), model);
     const mine = (call = await turn(request, mostUsd(wanted, model)));
     const key = assertAvailable(request.lane);
     if (request.lane === 'ambient') backgroundAsked();

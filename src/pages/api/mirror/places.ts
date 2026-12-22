@@ -1,6 +1,7 @@
 import { MirrorError } from '@/mirror/server/guard';
 import { getJson } from '@/mirror/server/http';
 import { Lru } from '@/mirror/server/limits';
+import { photonUrl, placesFromPhoton } from '@/mirror/server/photon';
 import { statusOf } from '@/mirror/server/routes';
 import { refusal, turnAway } from '@/mirror/server/visitors';
 import { placesFromNominatim } from '@/modules/outside/engine/nominatim';
@@ -9,7 +10,7 @@ import type { FoundPlace } from '@/modules/outside/engine/nominatim';
 
 /**
  * Search for places and addresses on OpenStreetMap. The usage policy of Nominatim asks for one request per second at
- * most, a caching proxy and an honest User-Agent (src/mirror/server/http.ts sends "Mirrorworld/1.0").
+ * most, a caching proxy and an honest User-Agent (src/mirror/server/http.ts sends "Mirrorworld/1.0"). When it turns us away, Photon has the same map.
  */
 const DAY = 86_400;
 const EVERY_MS = 1100;
@@ -27,6 +28,20 @@ async function inTurn<T>(work: () => Promise<T>): Promise<T> {
   nextAt = at + EVERY_MS;
   if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
   return work();
+}
+
+async function ask(params: URLSearchParams): Promise<FoundPlace[]> {
+  const other = photonUrl(params);
+  const second = async (): Promise<FoundPlace[]> => (other ? placesFromPhoton(await getJson(other)) : []);
+  let first: FoundPlace[];
+  try {
+    first = placesFromNominatim(await getJson(`https://nominatim.openstreetmap.org/search?${params}`));
+  } catch (error) {
+    if (!other) throw error;
+    return second();
+  }
+  // Nominatim knows 'cafe' as a kind of place, 'pizza' only as a whole name.
+  return first.length || !params.get('bounded') ? first : second().catch(() => first);
 }
 
 const one = (value: string | string[] | undefined): string => (Array.isArray(value) ? value[0] : value) ?? '';
@@ -71,9 +86,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     let work = running.get(key);
     if (!work) {
       work = inTurn(async () => {
-        const found = placesFromNominatim(
-          await getJson(`https://nominatim.openstreetmap.org/search?${params}`)
-        );
+        const found = await ask(params);
         cache.set(key, found, DAY * 1000);
         return found;
       });

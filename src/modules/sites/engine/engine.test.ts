@@ -265,6 +265,18 @@ describe('a plan', () => {
     expect(second.querySelector('h3')?.textContent).toBe('One region more');
   });
 
+  it('lets the logo of a single partner lead to them', () => {
+    const { view, editor, doc } = open(HOME);
+    const context = { ...contextOf(view), imageIds: ['A'], links: ['https://northwind.dev/'] };
+    const below = refOf(context.outline.text, 'One region more');
+    const plan = planOf({ ...draftOf([]), partners: { below, text: 'Partners', images: ['A'] } }, context);
+    plan.jobs[0].put('data:image/png;base64,AA', [120, 40], 'Northwind');
+    expect(editor.edit(plan.edits)).toEqual([true]);
+    expect(doc.querySelector('img[alt="Northwind"]')?.closest('a')?.getAttribute('href')).toBe(
+      'https://northwind.dev/'
+    );
+  });
+
   it('complains about what a visitor would notice', () => {
     const { view } = open(HOME);
     const context = contextOf(view);
@@ -283,6 +295,8 @@ describe('a plan', () => {
     expect(
       planOf(draftOf([{ copy: null, side: 'after', parts: [part(999, { text: 'x' })] }]), context).edits
     ).toEqual([]);
+    const nothing = planOf(draftOf([]), context);
+    expect(nothing.problems.join(' ')).toContain('Nothing would change');
     const strip = { ...draftOf([]), partners: { below: 1, text: 'With', images: ['Z'] } };
     expect(planOf(strip, context).edits).toEqual([]);
   });

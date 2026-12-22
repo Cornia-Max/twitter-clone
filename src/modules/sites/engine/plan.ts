@@ -334,8 +334,10 @@ export function planOf(draft: Draft, context: PlanContext): Plan {
           target: sectionOf(below),
           neighbours: [],
           put: (url, [width, height], alt) => {
-            pictures[i] =
-              `<img src="${url}" alt="${escapeText(alt)}" width="${width}" height="${height}" style="display:block;width:${width}px;height:${height}px;max-width:70%;object-fit:contain">`;
+            const logo = `<img src="${url}" alt="${escapeText(alt)}" width="${width}" height="${height}" style="display:block;width:${width}px;height:${height}px;max-width:70%;object-fit:contain">`;
+            // The brief names one address at most, so with several partners it is not known whose it is.
+            const home = ids.length === 1 && context.links.at(-1);
+            pictures[i] = home ? `<a href="${escapeText(home)}" style="display:contents">${logo}</a>` : logo;
             write();
           }
         })
@@ -359,7 +361,8 @@ export function planOf(draft: Draft, context: PlanContext): Plan {
       )
     });
   }
-  if (!plan.edits.length && !plan.problems.length) complain('Nothing would change on the page.');
+  if (!plan.edits.length && !plan.problems.length)
+    complain('Nothing would change on the page. The brief is decided and has to be carried out.');
   return plan;
 }
 

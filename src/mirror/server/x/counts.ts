@@ -4,7 +4,7 @@ import { Lru } from '../limits';
 import { permit } from '../raw';
 import { hostOf } from '../text';
 import { profileFromVx } from './embed';
-import { denies, expandLinks, fxProfile, settled, VX } from './index';
+import { denies, expandLinks, fxAuthor, fxProfile, recall, settled, VX } from './index';
 import type { VxUser } from './embed';
 import type { MirrorXCounts, MirrorXFound, MirrorXProfile } from '@/contracts/mirror';
 
@@ -26,8 +26,17 @@ async function load(handle: string): Promise<MirrorXProfile | null | undefined> 
     if (!profile) {
       if (first.value !== null || !denies(second)) return undefined;
       profile = null;
+    } else {
+      // This one knows the numbers and only guesses at the check mark: ask the better one's posts who wrote them.
+      const named =
+        recall('fx', handle, null) ??
+        (profile.verified === 'none' && profile.posts ? (await settled(fxAuthor(handle))).value : null);
+      if (named) {
+        const { verified, bannerUrl, website } = named;
+        profile = { ...profile, verified, bannerUrl, website };
+      }
     }
-  }
+  } else recall('fx', handle, profile);
   if (profile) profile = { ...profile, bio: await expandLinks(profile.bio) };
   read.set(handle, { profile }, profile ? 3 * HOUR : HOUR);
   return profile;

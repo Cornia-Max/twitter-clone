@@ -1,4 +1,5 @@
 import { clock, DAY, MINUTE } from '@/kernel/clock';
+import { schedule } from '@/kernel/scheduler';
 import { noteAbout } from '@/world/actors';
 import { playerEmail } from '@/world/comms';
 import { headlines } from '@/world/headlines';
@@ -8,7 +9,7 @@ import { grantPowers } from '@/world/powers';
 import { askForComment, REAL_PRESS, startStory } from './desk';
 import { outletOfActor, staff } from './outlets';
 import { press } from './state';
-import { amend } from './write';
+import { amend, correctable } from './write';
 import type { Actor } from '@/contracts/actors';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 import type { Headline } from '@/world/headlines';
@@ -112,23 +113,22 @@ function powersOfPress(actor: Actor): Power[] {
     });
 
   const domain = outlet?.domain ?? org!.domain;
-  const latest = press
-    .get()
-    .articles.find((a) => a.outletDomain === domain && now - a.publishedAt < 60 * DAY);
+  const articles = correctable(domain, now);
+  const [latest] = articles;
   if (latest) {
     const about = `"${short(latest.title)}"`;
     list.push(
       {
         id: 'correct_story',
-        what: `Add a correction to ${about}. Only when the article is really wrong and somebody showed it. text: the correction as printed: what was wrong and what is right.`,
+        what: `Print a correction to ${articles.map(({ title }) => `"${short(title, 70)}"`).join(' or ')}. Only when the article is really wrong and somebody showed it. text: the correction as printed: what was wrong and what is right.`,
         when: 'talk',
         public: true,
         weight: 0.35,
         announces: true,
         allow: ({ text }) => (text && text.length > 15 ? true : 'say what was wrong and what is right'),
         run: ({ text = '' }, moment) => {
-          amend(latest.id, 'correction', text, moment?.at ?? clock.now());
-          return `${name} corrected its article ${about}: ${short(text)}`;
+          schedule('chrome.press.correct', { outletDomain: domain, text }, { at: moment?.at ?? clock.now() });
+          return `${name} printed a correction: ${short(text)}`;
         }
       },
       {

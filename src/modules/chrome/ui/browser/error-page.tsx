@@ -163,7 +163,8 @@ const WHY: Record<string, string> = {
   busy: 'This site is receiving too many requests right now, so wait a moment.',
   timeout: 'This one took too long to answer.',
   refused: 'This site refused the connection.',
-  download: 'This address holds a file, not a page.'
+  download: 'This address holds a file, not a page.',
+  'private-address': 'Its address leads into a private network, and nothing is copied from there.'
 };
 
 /** A real site that does not let itself be shown inside another page. */
@@ -203,9 +204,11 @@ export function BlockedPage({
           >
             Try again
           </button>
-          <button data-reader className={button} onClick={onReader}>
-            Try reading mode
-          </button>
+          {reason !== 'forbidden' && reason !== 'private-address' && (
+            <button data-reader className={button} onClick={onReader}>
+              Try reading mode
+            </button>
+          )}
           <button className={button} onClick={onSearch}>
             Search for it
           </button>

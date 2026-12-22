@@ -21,7 +21,7 @@ export interface PartProps {
   onOpen: (url: string) => void;
 }
 
-const BLOCK =
+export const BLOCK =
   'mb-1.5 bg-white px-4 py-4 @3xl:mb-8 @3xl:bg-transparent @3xl:p-0 dark:bg-[#1f1f1f] @3xl:dark:bg-transparent';
 export const Title = ({ children }: { children: ReactNode }): React.JSX.Element => (
   <h2 className={cn('mb-3 font-google text-[22px] leading-7', INK)}>{children}</h2>
@@ -55,9 +55,14 @@ export function TopStories({
   const { data } = useMirror(() => mirror.news({ query, limit: 8 }), [query]);
   const world = useWorldStories(query);
   const now = useNow(60_000);
+  const wanted = parseQuery(query);
   const fresh = (data ?? []).filter(({ publishedAt }) => now - publishedAt < 8 * 86_400_000);
-  if (fresh.length + world.length < 3) return null;
-  const stories = [...world.slice(0, 1), ...fresh.map(asStory)].slice(0, 6);
+  // Every word was in the news somewhere this week. Several headlines about it make it news.
+  const about = fresh.filter(
+    ({ title, url, source }) => relevance(wanted, { title, url, text: '', snippet: '', site: source }) > 0.8
+  );
+  if (about.length + world.length < 3) return null;
+  const stories = [...world.slice(0, Math.max(1, 6 - about.length)), ...about.map(asStory)].slice(0, 6);
   const own = new Set(world.map(({ id }) => id));
   return (
     <section aria-label='Top stories' className={BLOCK}>
@@ -167,6 +172,8 @@ export function PeopleAlsoAsk({ query, onOpen }: PartProps): React.JSX.Element |
       if (
         !one ||
         seen.has(one) ||
+        // The words put together, which nobody ever asked like that.
+        one.endsWith(` ${query.toLowerCase()}`) ||
         !/^(what|why|how|is|who|when|where|can|does|are) /.test(one) ||
         one.split(' ').length < 4
       )
@@ -189,9 +196,11 @@ export function PeopleAlsoAsk({ query, onOpen }: PartProps): React.JSX.Element |
 
 export function Related({ query, onOpen }: PartProps): React.JSX.Element | null {
   const { data } = useMirror(() => mirror.suggest(`${query} `), [query]);
-  const list = (data ?? []).filter((one) => one.toLowerCase() !== query.toLowerCase()).slice(0, 8);
-  if (!list.length) return null;
   const low = query.toLowerCase();
+  const all = (data ?? []).filter((one) => one.toLowerCase() !== low);
+  const longer = all.filter((one) => one.toLowerCase().startsWith(low));
+  const list = (longer.length > 3 ? longer : all).slice(0, 8);
+  if (!list.length) return null;
   return (
     <section aria-label='People also search for' className={BLOCK}>
       <Title>People also search for</Title>
@@ -279,7 +288,10 @@ export function KnowledgePanel({
             <h2 className='text-[26px] leading-8'>{company.name}</h2>
             <p className={cn('text-sm', SOFT)}>Company</p>
           </div>
-          <StoryPicture url={company.logoUrl} className='size-16 rounded-xl' />
+          <StoryPicture
+            url={company.logoUrl}
+            className='h-16 max-w-32 min-w-16 rounded-xl border border-black/5 bg-white! object-contain! p-1.5'
+          />
         </div>
         {company.domain && (
           <button

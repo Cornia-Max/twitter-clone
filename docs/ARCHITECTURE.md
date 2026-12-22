@@ -70,17 +70,17 @@ means a small one. For everything else there is no score, and the interface says
 
 ## Map
 
-| Path                | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/contracts/`    | Types and service interfaces shared between modules. `events.ts` lists every cross-module event.                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `src/kernel/`       | `clock`, `bus` (events), `slice` (persistent reactive state), `scheduler` (things due later), `vfs` (real files), `services`, `rng`, `world` (boot, loop, catch-up).                                                                                                                                                                                                                                                                                                                                                   |
-| `src/brain/`        | The only door to Claude: `brain.json`, `brain.text`, `brain.research`, budget, lanes.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `src/world/`        | Facts shared by everyone: `player`, `accounts` (logins), `money`, `comms` (notifications, SMS, mail), `actors` (people + `converse`), `desks` (companies that can act), `agreements` (contracts), `personas`, `company`, `headlines`, `brief`, `settings`, `powers` (what anyone can do), `journal` (memory of everything), `orgs` (directory of real organisations), `sites` (changed websites), `holdings` (companies the player owns), `pictures` (Claude sees and draws), `published` (what can be taken offline). |
-| `src/mirror/`       | Client for real-world data (`mirror: MirrorApi`), served by `src/pages/api/mirror/*`.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `src/os/`           | The phone: `api.ts` (open apps, URLs, toasts, sheets), `surface.tsx` (app window, `<Overlay>`), shell, onboarding.                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `src/ui/`           | Shared building blocks: brand logos, avatars, `<SimMark>`, payment form, editor, charts, markdown, file picker.                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `src/modules/<id>/` | One folder per product or engine. `module.tsx` default-exports a `ModuleDef`.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `src/pages/bench/`  | Development workbenches, one page per module.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Path                | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/contracts/`    | Types and service interfaces shared between modules. `events.ts` lists every cross-module event.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `src/kernel/`       | `clock`, `bus` (events), `slice` (persistent reactive state), `scheduler` (things due later), `vfs` (real files), `services`, `rng`, `world` (boot, loop, catch-up).                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `src/brain/`        | The only door to Claude: `brain.json`, `brain.text`, `brain.research`, budget, lanes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `src/world/`        | Facts shared by everyone: `player`, `accounts` (logins), `money`, `comms` (notifications, SMS, mail), `actors` (people + `converse`), `desks` (companies that can act), `agreements` (contracts), `personas`, `company`, `headlines`, `brief`, `settings`, `powers` (what anyone can do), `journal` (memory of everything), `orgs` (directory of real organisations), `sites` (changed websites), `holdings` (companies the player owns), `pictures` (Claude sees and draws), `published` (what can be taken offline), `voice` (speaking and listening), `hands` (people at a computer), `pay` (how somebody is paid). |
+| `src/mirror/`       | Client for real-world data (`mirror: MirrorApi`), served by `src/pages/api/mirror/*`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `src/os/`           | The phone: `api.ts` (open apps, URLs, toasts, sheets), `surface.tsx` (app window, `<Overlay>`), shell, onboarding.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `src/ui/`           | Shared building blocks: brand logos, avatars, `<SimMark>`, payment form, editor, charts, markdown, file picker.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `src/modules/<id>/` | One folder per product or engine. `module.tsx` default-exports a `ModuleDef`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `src/pages/bench/`  | Development workbenches, one page per module.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 ## Modules
 
@@ -367,12 +367,34 @@ can afford.
 Whoever says "I'll do it" on a chat really does it, at a computer of their own (`src/world/hands`, contract in `src/contracts/hands.ts`). Nobody has to: it is one power among others (`at_computer`), and they can say no, later, or not for free.
 
 - **Beginning.** `converse({ place: { app, ref } })` offers the power by itself; a channel in which many read along has its own list (`computer` in Discord's `talk.ts`). `startJob()` begins the job. A person has one job at a time.
+- **Later.** What somebody said they do tonight is a job that starts then (task `hands.due`, which `pace.ts` never pulls forward), and with `later` they get up in the middle and go on at that time. `jobNow()` leaves such plans out: until then they are free for other things.
 - **The work** (`loop.ts`, task `hands.step`). One question to Claude is one decision: a thought, words for the chat, the next one to three actions, and whether it goes on, waits, is done or is dropped. The actions really run, and what came out goes into the next question. Every step is saved, so a closed page only makes a pause. At 25 steps they are told to come to an end; without budget the job rests.
 - **One mind.** While somebody is at work for a chat, `converse()` does not answer there: `nudge()` lets them look up, and the loop answers.
 - **Their computer** (`desk.ts`). A Linux machine with their name, a shell and Python, kept in the volume `desk_<actorId>`, where a path in the volume is the path on the machine.
-- **Keys** (`doors.ts`). A service opens a door: it finds its keys in a text and says what they may do. `handOver(actorId, text)` gives somebody what they just read. The keys go into the environment of their machine, never to Claude: `src/brain` runs `mask()` over everything it sends, and `unmask()` puts them back into what that person types. Who somebody is on a service follows from their keys, never from who is signed in on the phone (`service('hub').as(token)`). A key that opens nothing here may be a real one: it is not kept, not used and not sent, and the app says so.
-- **What they may claim.** Services call `witnessed(volume, line)` when something happened from that machine. `job.did` is made of these lines only, and so is what the person remembers and what stands in the journal.
+- **Keys** (`doors.ts`). A service opens a door: it finds its keys in a text and says what they may do. `handOver(actorId, text)` gives somebody what they just read. The keys go into the environment of their machine, never to Claude: `src/brain` runs `mask()` over everything it sends, and `unmask()` puts them back into what that person types. Who somebody is on a service follows from their keys, never from who is signed in on the phone (`service('hub').as(token)`). The key given last counts (`keysOf`). One that was said where anybody can read is passed on with `airKeys()`, and whoever looks for such things (`threats`) finds it. A key that opens nothing here may be a real one: it is not kept, not used and not sent, and the app says so.
+- **What they may claim.** Services call `witnessed(volume, line)` when something happened from that machine. `job.did` is made of these lines only, and so is what the person remembers and what stands in the journal. A prompt in which many people speak names it for each of them with `didLately(actorId)`: nobody may claim to have opened, run or fixed anything else.
 - **Rooms.** A place where people talk calls `openRoom({ app, say, heard, … })`; `src/modules/discord/engine/hands.ts` is the model. **Tools** come from `offerTools()`, by whoever owns the service.
+
+### Voices
+
+One kit speaks and listens for the whole phone (`src/world/voice`): phone calls, voice channels, meetings, Spaces. Never use
+the browser's speech functions anywhere else, or two apps talk at the same time.
+
+- `joinRoom({ id, people, hear })` when the player enters a call, `leaveRoom(id)` when they hang up. `say()` lets somebody
+  speak: each person keeps one voice for life (`voices.ts`), in the language they speak. `openMicrophone(id, on)` is the
+  mute button; what the player says arrives in `hear`.
+- `talk()` asks for an answer and speaks each sentence as soon as it is written, so nobody waits for the whole answer. The
+  player can interrupt.
+- A microphone is a wish, not a condition: whoever has none, or says no, types. Say which of the two it is.
+- A call is real time. `holdTime()` keeps time from being skipped while one is on.
+
+### Money between people
+
+`src/world/pay` (contract in `src/contracts/pay.ts`): how anybody can be paid, and what they asked for. Whoever wants money
+names a way that they really have (Zelle, PayPal, a bank account, a Stripe link or invoice), and the text turns into a
+card with a button by itself (`src/ui/pay`). Details come from `src/world/pay`, never from Claude: a model that writes an
+account number has made it up. The player's own balance goes to somebody only when the player shares it, as it is at that
+moment.
 
 ### What the player asked for, and who builds it
 
@@ -425,14 +447,22 @@ bold leads, the others do their part. Read the lines with your name on them befo
   capacity, grant, lease, investment. The player reads and signs it in DocuSign. The module that made the deal calls
   `meetObligation` when it sees the thing was done, and `breachAgreement` when a term was broken outright. A missed
   deadline brings a notice, some days to put it right, termination, damages, a lawsuit and at last a levy on the bank
-  account. The text is short, specific to this deal, and reads like a real contract.
+  account. The text is short, specific to this deal, and reads like a real contract. What was handed over for a duty that
+  the player then breaks (credits, reserved GPUs, hardware, a logo on their page) is taken back.
+- **What a contract promises can be used.** Every kind of duty in `deals/engine/terms.ts` has code that carries it out or
+  sees that it was done; a number that cannot be kept is refused while the contract is drafted, never quietly made
+  smaller. GPUs at a cloud are held with `compute.hold(…)`: the console shows them and a pod started there gets the
+  agreed price. A website duty is done when the name or logo really stands on the page, and is open until then.
+- **A page nobody may mirror can still change.** `service('sites')` then keeps the organisation's name, colours, mark and
+  own words as a front page of its own (`sites/engine/front.ts`), changes that, and links to the real one.
 - **Any conversation can become a deal.** Where the other side might do business (a sponsor, client, landlord, partner,
   provider), add `tryService('deals')?.contractAbility({ … })` to the abilities of `converse` or a desk. They can then send
   a contract for what was agreed; the `deals` module drafts it, checks that both sides deliver, and moves the money.
 - **Everybody decides from where they stand.** `src/world/partners.ts` keeps who the player is in talks with. Before
   somebody answers a proposal for the first time, they work out a private view (`thinkFirst`); it is part of `actorCard`, so
   they mean the same in a mail, a DM, a text and face to face. `heard` keeps what was said across apps. Code never decides a
-  yes or a no. The list, the search for anybody and the handshake are in `service('deals').partners`.
+  yes or a no; it only sees to it that one falls: `standing` tells them how far the talks are, and `objectTo` sends an
+  answer back once that puts off what is to be answered now. `Power.rulesOut` keeps one deal on one track. The list, the search for anybody and the handshake are in `service('deals').partners`.
 - **A company the player runs speaks for itself.** Its X account belongs to the player's accounts: `social.mine()`,
   `companyAccount(companyId)`, `mentionsOf(accountId)`, `repliesTo(postId)`, `createPost(input, accountId, at)`. Posts written
   in the name of a real company are marked as simulated.
@@ -481,6 +511,22 @@ bold leads, the others do their part. Read the lines with your name on them befo
 - Untrusted HTML/SVG (model output, README, mail, mirrored pages, the player's own site) is rendered through
   `<Markdown>`, `<SafeSvg>` or a sandboxed iframe without `allow-same-origin`. Never `dangerouslySetInnerHTML` unsanitised
   content.
+
+### Whom the server asks
+
+The browser talks to Claude, the server to public sources, and nobody else is asked for anything. A new source belongs
+here, in `src/mirror/server`, with a limit and a cache of its own, and only if its owner lets programs read it: look at
+its robots.txt first, take no for an answer, and go no other way round.
+
+- X (public embeds), Hugging Face, OpenRouter, Artificial Analysis (its public pages), Epoch AI and the LMArena data set
+  (credit line on every screen), Wikipedia, Wikidata, GLEIF, museums and Wikimedia for pictures.
+- GitHub through ungh.cc (stars), YouTube's own pages and returnyoutubedislikeapi.com (numbers of a video), the details
+  pages of Google Play (rating, downloads; its search is closed to programs), Discord's public server counts, Docker Hub.
+- News feeds, Hacker News, Yahoo Finance and Nasdaq (prices), Open-Meteo and the hurricane centre, OpenStreetMap (places),
+  registries (RDAP) and DNS (whether a domain name is free).
+
+A request never carries anything about the player: no name, no company, no address, only what is looked for. The generic
+name `Mirrorworld/1.0` is all we say about ourselves.
 
 ## Money, logins, files
 

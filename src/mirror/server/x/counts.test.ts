@@ -99,3 +99,27 @@ it('answers for many at once and keeps apart who is missing and who could not be
   expect(profiles).toHaveLength(1);
   expect(missing).toEqual([]);
 });
+
+it('takes the check mark from the posts when the source that knows it denies everybody', async () => {
+  vi.mocked(request).mockResolvedValue({ status: 404, json: () => ({}) } as never);
+  vi.mocked(getJson).mockImplementation(async (url) => {
+    if (url.includes('/profile/tinylab/statuses'))
+      return {
+        results: [
+          {
+            id: '1',
+            author: {
+              screen_name: 'TinyLab',
+              joined: 'Tue Nov 24 10:00:00 +0000 2026',
+              followers: 17,
+              verification: { verified: true, type: 'organization' }
+            }
+          }
+        ]
+      };
+    if (url.includes('vxtwitter'))
+      return { id: 1, screen_name: 'TinyLab', followers_count: 18, tweet_count: 5 };
+    throw new MirrorError('status', 'no', 404);
+  });
+  expect((await xCounts(['tinylab'])).profiles).toMatchObject([{ verified: 'gold', followers: 18 }]);
+});
