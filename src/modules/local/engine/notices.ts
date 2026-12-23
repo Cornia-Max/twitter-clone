@@ -1,8 +1,10 @@
+import { z } from 'zod';
+import { brain, brainAvailable } from '@/brain';
 import { newId } from '@/kernel/ids';
 import { rng } from '@/kernel/rng';
-import { getActor } from '@/world/actors';
-import { deliverEmail, greeting, receiveSms } from '@/world/comms';
-import { getPlayer } from '@/world/player';
+import { actorCard, getActor } from '@/world/actors';
+import { deliverEmail, greeting, receiveSms, sms } from '@/world/comms';
+import { getPlayer, playerName } from '@/world/player';
 import { usd } from '@/world/money';
 import { getBrand } from '@/ui/brands';
 import { conedMark } from '../bill/coned';
@@ -150,6 +152,34 @@ function text(account: Account, body: string, at: Ms): void {
   });
 }
 
+const LANDLORD = `You own a flat, you let it privately, and you send your tenant a text message from your own phone. You are the person described: your way of writing, your patience, what you remember of this tenant. The money is yours and you have bills of your own. It is a text between two people who know each other: one to three short lines, no letterhead, no name at the end. The amount, the day and how to pay are in the facts and are right. Texts already in the thread were read; do not write the same one again.`;
+
+/** Whoever lets a flat privately has no letterhead: they text, in their own words. Without Claude the bare fact. */
+async function inPerson(account: Account, facts: string, bare: string, at: Ms): Promise<void> {
+  const actor = account.issuerId ? getActor(account.issuerId) : undefined;
+  if (!actor) return;
+  const thread = sms
+    .get()
+    .messages.filter(({ thread: number }) => number === actor.handles.phone)
+    .slice(-6)
+    .map(({ body, direction }) => `${direction === 'out' ? playerName() : 'You'}: ${body}`);
+  const body = brainAvailable('react')
+    ? await brain
+        .json({
+          task: 'local.landlord',
+          lane: 'react',
+          system: LANDLORD,
+          prompt: `${actorCard(actor)}\n<tenant>${playerName()}</tenant>\n${thread.length ? `<thread>\n${thread.join('\n')}\n</thread>\n` : ''}<facts>${facts}</facts>`,
+          schema: z.object({ text: z.string() }),
+          maxTokens: 240
+        })
+        .then((answer) => answer.text.trim() || bare)
+        .catch(() => bare)
+    : bare;
+  text(account, body, at);
+}
+const isPerson = (account: Account): boolean => account.kind === 'rent' && !providerOf(account);
+
 const link = (account: Account): string => {
   const provider = providerOf(account);
   return provider ? portalUrl(provider).replace('https://', '') : 'your bank, under Bill Pay';
@@ -170,6 +200,13 @@ export function ready(account: Account, bill: LocalBill, at: Ms, last = false): 
   const issuer = providerOf(account)?.short ?? account.issuer;
   const name = subjectOf(bill.kind).toLowerCase();
   const month = LONG[dateAt(bill.kind === 'rent' || bill.kind === 'mortgage' ? bill.dueAt : at).month];
+  if (isPerson(account) && !last)
+    return void inPerson(
+      account,
+      `The rent for ${month}, ${amountOf(bill)}, is due on ${day(bill.dueAt)}. ${account.autopay ? 'It comes by itself, by standing order.' : 'The tenant pays it from the bank, under Bill Pay.'}`,
+      `Rent for ${month}: ${amountOf(bill)}, due ${day(bill.dueAt)}.`,
+      at
+    );
   write(account, {
     subject: last
       ? `Your final ${issuer} bill`
@@ -235,6 +272,13 @@ export function autopayFailed(account: Account, bill: LocalBill, why: string, at
 
 export function overdue(account: Account, bill: LocalBill, fee: number, at: Ms): void {
   const issuer = providerOf(account)?.short ?? account.issuer;
+  if (isPerson(account))
+    return void inPerson(
+      account,
+      `The rent of ${amountOf(bill)} was due on ${day(bill.dueAt)} and has not arrived.${fee ? ` The lease adds a late fee of ${cash(fee, bill.currency)} to the next one.` : ''}`,
+      `The rent of ${amountOf(bill)} was due on ${day(bill.dueAt)} and is not in my account.`,
+      at
+    );
   write(account, {
     subject: `Your ${subjectOf(bill.kind).toLowerCase()} payment is overdue`,
     headline: `${amountOf(bill)} is overdue`,
@@ -252,7 +296,7 @@ export function overdue(account: Account, bill: LocalBill, fee: number, at: Ms):
     account,
     providerOf(account)
       ? `${issuer}: Your payment of ${amountOf(bill)} is past due. Pay at ${link(account)} to avoid interruption.`
-      : `The ${subjectOf(bill.kind).toLowerCase()} of ${amountOf(bill)} was due on ${day(bill.dueAt)} and is not in my account.`,
+      : `${amountOf(bill)} was due on ${day(bill.dueAt)} and has not arrived.`,
     at
   );
 }
@@ -289,7 +333,7 @@ export function final(account: Account, bill: LocalBill, cutAt: Ms, at: Ms): voi
       'Paying the full overdue amount stops this. So does a payment arrangement you agree with us before that day.'
     ],
     facts: [
-      ['Account', account.number],
+      ...(isPerson(account) ? [] : ([['Account', account.number]] as [string, string][])),
       ['Overdue', owed]
     ],
     button: button(account, 'Pay now'),

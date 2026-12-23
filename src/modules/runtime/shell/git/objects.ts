@@ -170,8 +170,16 @@ export class ObjectStore {
         const commit = parseCommit(next, data);
         queue.push(commit.tree, ...(cut.has(next) ? [] : commit.parents));
       } else if (type === 'tree') queue.push(...[...parseTree(data).values()].map((e) => e.sha));
+      else if (type === 'tag') queue.push(...(await this.peeled(next).then((to) => (to ? [to] : []))));
     }
     return { count, bytes };
+  }
+
+  /** What a tag with a message stands on; anything else stands for itself. */
+  async peeled(sha: string): Promise<string | null> {
+    if (!(await this.has(sha))) return sha;
+    const { type, data } = await this.read(sha);
+    return type === 'tag' ? (/^object (\w+)/.exec(textOf(data))?.[1] ?? null) : sha;
   }
 
   async commit(sha: string): Promise<Commit> {

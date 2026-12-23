@@ -12,6 +12,7 @@ import { inside, internalsOf } from '../../engine/inside/state';
 import { askTeams, teamsKey } from '../../engine/inside/teams';
 import { modelById, race } from '../../engine/race/state';
 import { Main, Outline, RING, TextLink } from '../chat/kit';
+import { behaviourPath } from './behaviour';
 import { Body, Invented, longDay, Part, Said, useLab, Waiting } from './kit';
 import { TestSites } from './tests';
 import type { InternalModel } from '../../engine/inside/state';
@@ -128,12 +129,16 @@ export function ModelPage({ model }: { model: InternalModel }): React.JSX.Elemen
           <Main onClick={() => talk(model, go)}>Talk to it</Main>
           {state === 'inside' ? (
             <>
+              <Outline onClick={() => go(behaviourPath(model.id))}>How it behaves</Outline>
               <Outline onClick={() => go(`${path}/launch`)}>Let it out</Outline>
               <Outline onClick={() => go(`${path}/never`)}>Never release it</Outline>
             </>
           ) : (
             <>
-              <Outline onClick={() => go(`${path}/launch`)}>Change the plan</Outline>
+              <Outline onClick={() => go(behaviourPath(model.id))}>How it behaves</Outline>
+              <Outline onClick={() => go(`/lineup/change/${encodeURIComponent(model.id)}`)}>
+                Change the plan
+              </Outline>
               <Outline onClick={() => callOff(model.id)}>Call it off</Outline>
             </>
           )}
@@ -152,6 +157,7 @@ export function ModelPage({ model }: { model: InternalModel }): React.JSX.Elemen
       )}
       {out && (
         <div className='mt-5 flex flex-wrap gap-2'>
+          <Outline onClick={() => go(behaviourPath(out.id))}>How it behaves</Outline>
           <Outline onClick={() => openUrl(`https://${lab.domain}/`)}>See {lab.domain}</Outline>
           <Outline onClick={() => openUrl(`https://x.com/search?q=${encodeURIComponent(out.name)}`)}>
             What people say on X
@@ -161,10 +167,18 @@ export function ModelPage({ model }: { model: InternalModel }): React.JSX.Elemen
       {out && <TestSites modelId={out.id} />}
       <Part title='What it is like'>
         <dl className='grid gap-3 py-4 text-[15px] leading-[23px] @lg/app:grid-cols-[120px_1fr]'>
-          <dt className='text-(--soft)'>Better at</dt>
-          <dd>{model.better}</dd>
-          <dt className='text-(--soft)'>Odd</dt>
-          <dd>{model.odd}</dd>
+          {model.better && (
+            <>
+              <dt className='text-(--soft)'>Better at</dt>
+              <dd>{model.better}</dd>
+            </>
+          )}
+          {model.odd && (
+            <>
+              <dt className='text-(--soft)'>Odd</dt>
+              <dd>{model.odd}</dd>
+            </>
+          )}
         </dl>
         <ul className='grid gap-2.5 pb-1 text-[15px] leading-[23px]'>
           {model.rough.map((line) => (

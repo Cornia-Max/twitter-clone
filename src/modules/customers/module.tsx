@@ -21,7 +21,8 @@ const definition: ModuleDef = {
     provide('customerArea', {
       // The sites that are built here have a login of their own; there the record has only its plain address.
       at: (url) =>
-        !!areaAt(url) && (/^\/customer/.test(new URL(url).pathname) || !findSite(new URL(url).hostname)),
+        !!areaAt(url) &&
+        (/^\/(customer|file)(\/|$)/.test(new URL(url).pathname) || !findSite(new URL(url).hostname)),
       view: lazy(() => import('./ui/area'))
     });
     return startAccountDesk();

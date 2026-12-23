@@ -10,7 +10,7 @@ import { channelOf, messagesIn, myId } from './state';
 import { othersIn } from './dms';
 import { workChannel } from './templates';
 import { readable } from '@/world/pay';
-import { look, shown } from '@/world/pictures';
+import { look, saidWithout, shown } from '@/world/pictures';
 import { getPlayer } from '@/world/player';
 import { insideMark } from '@/world/story/door';
 import type { Channel, Message, Server, UserId } from './types';
@@ -150,6 +150,12 @@ export const seeFiles = (channelId: Id): Promise<void> =>
       .filter(({ kind }) => kind !== 'file' && kind !== 'audio')
       .slice(-4)
   );
+
+/** What a GIF without a word says to the room, for the end of the question. */
+export function wordless(message: Message | undefined): string {
+  const file = message?.text.trim() ? undefined : message?.attachments?.at(-1);
+  return file && file.kind !== 'file' ? saidWithout(`[${shown(file)}]`) : '';
+}
 
 export function lineText(message: Message, server: Server | undefined): string {
   const text = readable(

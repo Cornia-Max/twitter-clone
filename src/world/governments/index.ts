@@ -121,7 +121,7 @@ const ALSO: Record<string, string> = {
   BR: 'brazilian brasil',
   UA: 'ukrainian kyiv',
   IL: 'israeli',
-  SA: 'saudi riyadh mbs',
+  SA: 'saudi riyadh',
   IN: 'indian delhi',
   JP: 'japanese tokyo',
   NG: 'nigerian',
@@ -143,7 +143,9 @@ const NICK: Record<string, string> = {
   zelenskyyua: 'zelensky zelenskiy',
   mohamedbinzayed: 'mbz',
   _friedrichmerz: 'kanzler',
-  eu_commission: 'commission'
+  eu_commission: 'commission',
+  // He has no account of his own that could be confirmed; the royal one speaks for the house.
+  kingsalman: 'mbs mohammed salman crown prince'
 };
 const FILLER = new Set([
   'of',
@@ -177,7 +179,10 @@ const wordsOf = (text: string): string[] =>
 /** Slips of a thumb: one letter wrong, missing, doubled or swapped; two in long words. */
 function near(a: string, b: string): boolean {
   if (a === b) return true;
-  const most = Math.min(a.length, b.length) >= 8 ? 2 : Math.min(a.length, b.length) >= 5 ? 1 : 0;
+  const [short, long] = [Math.min(a.length, b.length), Math.max(a.length, b.length)];
+  // 'trmp' for Trump: with four letters one may be missing, when the first and the last are right.
+  const dropped = short === 4 && long === 5 && a[0] === b[0] && a.at(-1) === b.at(-1);
+  const most = short >= 8 ? 2 : short >= 5 || dropped ? 1 : 0;
   if (!most || Math.abs(a.length - b.length) > most) return false;
   let before: number[] = [];
   let row = Array.from({ length: b.length + 1 }, (_, i) => i);

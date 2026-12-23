@@ -5,7 +5,8 @@ import { actorCard, getActor, rememberActor } from '@/world/actors';
 import { deliverEmail, sendEmail } from '@/world/comms';
 import { record } from '@/world/journal';
 import { FIRST_NAMES, LAST_NAMES } from '@/world/names';
-import { persona } from '@/world/personas';
+import { localName } from '@/world/local-names';
+import { persona, personaAvatar } from '@/world/personas';
 import { playerName, simulatedPhoneNumber } from '@/world/player';
 import type { Actor } from '@/contracts/actors';
 import type { GeoPlace, Id, Ms } from '@/contracts/common';
@@ -18,8 +19,15 @@ export const slug = (text: string): string =>
     .replace(/^-|-$/g, '');
 
 /** Online people go by one word; whoever signs contracts has a first and a last name. */
-export function inFull(seed: string): Actor {
+export function inFull(seed: string, { countryCode }: Pick<GeoPlace, 'countryCode'>): Actor {
   const one = persona(seed);
+  const known = localName(seed, countryCode);
+  if (known)
+    return {
+      ...one,
+      name: known.name,
+      avatarUrl: personaAvatar(seed, known.presents === 'feminine' ? 'woman' : 'man')
+    };
   const [first = '', ...rest] = one.name.split(/\s+/);
   const r = rng(`name:${seed}`);
   const plain = (word: string): boolean => /^\p{Lu}\p{Ll}/u.test(word);
@@ -36,7 +44,7 @@ export function person(
   seed: string,
   { job, place, domain, bio }: { job: string; place: GeoPlace; domain: string; bio: string }
 ): Actor {
-  const one = inFull(seed);
+  const one = inFull(seed, place);
   const known = getActor(one.id);
   if (known) return known;
   return rememberActor({

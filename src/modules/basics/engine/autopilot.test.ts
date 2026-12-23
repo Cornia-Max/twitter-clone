@@ -4,8 +4,9 @@ import { runDueTasks } from '@/kernel/scheduler';
 import { service } from '@/kernel/services';
 import { os } from '@/os/api';
 import { actors, rememberActor } from '@/world/actors';
-import { autopilot, goodLimits, startPilot, stopPilot } from '@/world/autopilot';
+import { autopilot, goodLimits, pilotOf, startPilot, stopPilot } from '@/world/autopilot';
 import { liveCall, onTheLine, phoneTalks } from '@/world/autopilot/calls';
+import { matterOf } from '@/world/autopilot/registry';
 import { persona } from '@/world/personas';
 import { player } from '@/world/player';
 import { callKind } from '@/world/ringing';
@@ -21,6 +22,7 @@ import type * as Voice from '@/world/voice';
 
 const asked: { task: string; prompt: string }[] = [];
 const words: { says: string; over?: boolean; costs_usd?: number; kind?: string }[] = [];
+let settled: object | undefined;
 vi.mock('@/brain', () => ({
   brain: {
     json: async ({ task, prompt }: { task: string; prompt: string }) => {
@@ -37,6 +39,7 @@ vi.mock('@/brain', () => ({
           says: 'Go on.',
           ...words.shift()
         };
+      if (task === 'autopilot.call.after' && settled) return settled;
       return new Promise(() => undefined);
     }
   },
@@ -64,6 +67,7 @@ beforeEach(() => {
   for (const slice of [calls, callNow, player, actors, os, autopilot, phoneTalks, liveCall, contactsState])
     slice.reset();
   asked.length = words.length = 0;
+  settled = undefined;
   player.set(
     (s) =>
       void (s.me = {
@@ -128,6 +132,38 @@ it('hangs up on a robot, blocks the number and needs no Claude for it', async ()
   expect(autopilot.get().log[0].what).toContain('blocked');
 });
 
+it('tells the bank of the player whether the payment was made here, and what is private otherwise it does not', async () => {
+  callKind('test.bank', { records: () => 'The wire of $90,000.00 to Harbor Point stands in the bank app.' });
+  const answer = { kind: 'private', says: 'Yes, we sent the $90,000 to Harbor Point ourselves.' };
+  words.push(answer);
+  ring({ matter: { kind: 'test.bank', ref: 'p' } });
+  await pass(30_000);
+  expect(lines().filter(([by]) => by === 'bot')[1][1]).toBe(answer.says);
+});
+
+it('takes down what the police want and says nothing of the matter', async () => {
+  const kind = 'police_or_court';
+  words.push({ kind, says: 'Yes, we sent that order in November.' });
+  words.push({
+    kind,
+    says: "I can't talk about the order. Alex decides that himself. What is his case number?"
+  });
+  ring({ situation: 'A detective asks about an order.' });
+  await pass(30_000);
+  const said = lines().filter(([by]) => by === 'bot');
+  expect(said[1][1]).toBe(
+    "I can't talk about the order. Alex decides that themselves. What is their case number?"
+  );
+});
+
+it('sits in on an appointment, also with somebody the player knows well', async () => {
+  actors.set((s) => void (s.byId.ann.relation.familiarity = 60));
+  callKind('seat.meeting', {});
+  ring({ matter: { kind: 'seat.meeting', ref: 'co:1' } });
+  await pass(3000);
+  expect(lines()[0][1]).toContain('I sit in for them today.');
+});
+
 it('says goodbye and nothing more once it is stopped in the middle', async () => {
   ring();
   await pass(4000);
@@ -139,6 +175,37 @@ it('says goodbye and nothing more once it is stopped in the middle', async () =>
   // The caller may still think about it, it does not.
   expect(asked.filter(({ task }) => task.startsWith('autopilot'))).toEqual([]);
   expect(autopilot.get().log[0]).toMatchObject({ what: 'Broke off the call' });
+});
+
+it('does what was agreed, also when nothing is left for the player to answer', async () => {
+  const act = {
+    matter: 'm1',
+    act: 'date',
+    text: 'Talk with Ann about the shelf',
+    usd: null,
+    pick: '2026-06-04 14:00'
+  };
+  settled = {
+    title: 'Ann Lee: the shelf',
+    wanted: 'A date.',
+    result: 'Agreed on Thursday',
+    why: 'It fits.',
+    open: [],
+    kind: 'routine',
+    costs_usd: 0,
+    comes_in: false,
+    acts: [act],
+    ask: null
+  };
+  words.push({ says: 'Thursday at two it is. Goodbye.', over: true });
+  ring();
+  await pass(60_000);
+  const line = autopilot.get().log.find((l) => l.act === 'date')!;
+  expect(line.title).toBe('Ann Lee: the shelf');
+  // The log looks the call up again when its turn comes, and calls everything off that is not found.
+  const found = await matterOf(pilotOf('co')!, line.matter);
+  expect(found?.stamp).toBe(line.stamp);
+  expect(found?.acts.map(({ id }) => id)).toContain('date');
 });
 
 it('gives the call to the player who takes it over', async () => {

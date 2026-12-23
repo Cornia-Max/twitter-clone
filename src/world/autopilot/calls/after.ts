@@ -8,10 +8,11 @@ import { mask } from '@/world/hands/doors';
 import { getPlayer, playerName } from '@/world/player';
 import { createAsk } from '../asks';
 import { costOf, judge, KINDS, promiseOf } from '../limits';
-import { plan, write } from '../look';
+import { arrived, plan, write } from '../look';
 import { matters } from '../registry';
 import { autopilot, changeLine, changePilot, pilotOf, usedToday } from '../state';
 import { matterText } from '../think';
+import { neutral } from './neutral';
 import { botName, changeTalk, phoneTalks, talkOf } from './state';
 import { inDigits } from './sums';
 import { answerBy, forgetLine, lineText, saidText } from './words';
@@ -35,12 +36,13 @@ const SYSTEM = `You are the assistant of one person, an AI, and have just hung u
 title: who, and what about, 3 to 8 words ("Spheron: price for 64 GPUs").
 wanted: what they wanted, or what you wanted from them, one short sentence.
 result: 2 to 7 words that say how it ended ("Agreed on $2.10 an hour", "Said no", "Took a message").
-why: one or two plain sentences to the person, whom you call "you": what was agreed or not, and why. As a colleague tells it. No ids, no field names.
+why: one or two plain sentences to the person, whom you call "you": what was agreed or not, and why. As a colleague tells it. After a call of the police, a court or an authority: who, about what, until when, and the number to ring back in digits. No ids, no field names.
 open: what is still open, each in a few words, with who and until when. Usually none or one.
+In title, result, why, open and because you speak to the person: "I" is you, "you" is the person. Never "the assistant", never their name, never "he" or "she" for them: "She wants to know whether you are coming", not "whether Alex is coming".
 matters_much: true when the person should hear of it today: a date, money, a deadline, trouble, a message from somebody they know.
 costs_usd, comes_in: what the talk binds the company to in all, in dollars; 0 when nothing was agreed.
 acts: matter and act as given; text, usd and pick where the act needs them.
-ask: null, or because (why they have to decide it, one sentence), yes (2 to 4 words for the button), says_yes (what you say when you ring back with a yes), no, says_no.
+ask: null, or because (why they have to decide it, one sentence), yes (2 to 4 words for the button: what YOU do when they tap it, never something they would have to do themselves), says_yes (word for word what you tell the other side when you ring them back with a yes, spoken to them), no, says_no (the same for a no).
 kind: as for any matter: ownership, loan, rights, guilt, dismissal, closing, deleting, police_or_court, press, private, unlawful, trick, otherwise routine.`;
 
 const After = z.object({
@@ -189,6 +191,8 @@ export async function settleCall(
           lineText(pilot, line, talk.lines),
           ...[...keys].map(([key, m]) => matterText(m, key)),
           `<call>\n${talk.direction === 'in' ? `${talk.who} rang.` : `You rang ${talk.who}.`}${talk.goal ? ` Why: ${talk.goal}` : ''}${line.as ? ` On the line: ${line.as}.` : ''} It ended ${inHomeTime(clock.now(), { weekday: 'long', hour: 'numeric', minute: '2-digit' })}.${talk.tookOver ? ` ${playerName()} took the call over in the middle ("${playerName()}:" below) and finished it: what they said there is their own decision, no limit counts for it, and nothing is asked again. You write it like that: "You took over and ...".` : ''}\n</call>`,
+          line.records &&
+            `<records_were_right>\nThey asked whether a payment was made here, and it stands in <records>: ${playerName()} entered and sent it on this phone, so a yes was the plain truth, no decision of yours and no mistake. There is nothing to correct, nothing to ask and nothing to be sorry for: "ask" is null. ${own.acts.some((a) => a.id === 'confirm') ? `They keep it on hold because they want to hear it from ${playerName()}, that is their rule: ${playerName()} finds the question under "It asks you" and answers it with one tap. "open" and "why" say it like that, and nobody has to ring the bank.` : 'They have let it go, so it is settled: "open" is empty, and "why" says that they asked, that it stands in the bank app and that the money goes out.'}\n</records_were_right>`,
           talk.pending?.length
             ? `<for_the_person_to_decide>\n${talk.pending.map(oneLine).join('\n')}\n</for_the_person_to_decide>`
             : '',
@@ -205,7 +209,9 @@ export async function settleCall(
       const call = await brain.json({ ...request, schema: Whole });
       said = call;
       if (!stillOn()) return true;
-      const lines = call.lines.filter(({ text }) => text.trim());
+      const lines = call.lines
+        .filter(({ text }) => text.trim())
+        .map(({ by, text }) => ({ by, text: neutral(text) }));
       const seconds = Math.round(lines.reduce((sum, { text }) => sum + 2 + text.length / 14, 0));
       whole.held(lines, seconds);
       talk = { ...talk, lines, seconds };
@@ -225,7 +231,8 @@ export async function settleCall(
     matter: { ...own, theirs: '' },
     act: { id: 'said', area: 'mail' as const, says: true },
     input: {},
-    costsUsd: Math.max(0, said.costs_usd),
+    // Saying that a payment was one's own binds to nothing new.
+    costsUsd: line.records ? 0 : Math.max(0, said.costs_usd),
     comesIn: said.comes_in
   };
   changeTalk(id, {
@@ -236,6 +243,7 @@ export async function settleCall(
     ...(open.length && { open })
   });
   const kept = talkOf(id) ?? talk;
+  const titled = { ...own, title: said.title.trim() || own.title };
   let spent = usedToday(pilot.companyId);
   // It has been looked at, also when a question about it stays open.
   changePilot(pilot.companyId, (p) => void (p.handled[own.id] = own.stamp));
@@ -250,7 +258,7 @@ export async function settleCall(
   /* What was promised is done by the same acts as in writing, each within the limits. */
   const undone: string[] = [];
   const steps = new Map<Matter, { act: Act; input: Input; cents: number }[]>();
-  for (const one of said.acts.slice(0, 6)) {
+  for (const one of said.acts.slice(0, line.records ? 0 : 6)) {
     const matter = keys.get(one.matter.trim());
     const act = matter?.acts.find((a) => a.id === one.act.trim());
     if (!matter || !act || act.id === 'ring') continue;
@@ -282,7 +290,7 @@ export async function settleCall(
     changePilot(pilot.companyId, (p) => void (p.handled[matter.id] = matter.stamp));
     plan(
       pilot,
-      matter,
+      matter === own ? titled : matter,
       list.map(({ act, input, cents }) => ({
         d: { label: LABEL[act.id] ?? result, why: `Agreed on the phone with ${talk.who}.`, act },
         input,
@@ -292,12 +300,46 @@ export async function settleCall(
     );
   }
 
+  // It has said that the payment was made here, and they want to hear it from the person: that takes one tap.
+  const confirm = line.records && !talk.tookOver && own.acts.find((a) => a.id === 'confirm');
+  if (confirm && pilot.accept)
+    plan(pilot, own, [
+      {
+        d: {
+          label: 'Confirmed the payment',
+          why: 'It stands in your bank app, you sent it yourself.',
+          act: confirm
+        },
+        input: {},
+        cents: 0
+      }
+    ]);
+  else if (confirm) {
+    const because = `${talk.who} wants to hear the yes from you.`;
+    changeTalk(id, { pending: [because] });
+    createAsk(pilot, titled, {
+      because,
+      why: said.why.trim(),
+      cents: 0,
+      would: { label: 'Yes, I sent it', acts: [{ act: 'confirm', input: {} }] }
+    });
+  }
+  const law = said.kind === 'police_or_court';
   const pending = talk.pending?.[0];
-  if (said.ask && (pending || said.ask.because) && !talk.message && !talk.tookOver && !pilot.accept)
+  // Whether and how they answer the police is nothing a tap decides: they get the number and the loud word below.
+  if (
+    said.ask &&
+    !law &&
+    !line.records &&
+    (pending || said.ask.because) &&
+    !talk.message &&
+    !talk.tookOver &&
+    !pilot.accept
+  )
     createAsk(
       pilot,
       {
-        ...own,
+        ...titled,
         theirs: said.wanted,
         story: `${said.wanted} ${said.why}`,
         dueAt: answerBy() + 2 * 60 * MINUTE
@@ -319,7 +361,6 @@ export async function settleCall(
           : null
       }
     );
-  const law = said.kind === 'police_or_court';
   if (law || said.matters_much || talk.message)
     tellCall(
       kept,
@@ -332,13 +373,16 @@ export async function settleCall(
     );
   if (undone.length)
     changeTalk(id, { open: [...open, ...undone.map((why) => `Not done after the call: ${why}`)] });
+  // What was left open with them is looked at in writing from now on.
+  arrived(companyId);
   return true;
 }
 
 const LABEL: Record<string, string> = {
   date: 'Put it in the calendar',
   mail_them: 'Wrote to them after the call',
-  block: 'Blocked the number'
+  block: 'Blocked the number',
+  lawyer: 'Told your lawyer'
 };
 
 /** What it knows from the phone, for everything else it decides. */

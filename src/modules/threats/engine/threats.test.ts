@@ -726,6 +726,36 @@ describe('who comes, and how often', () => {
     expect(pendingTasks('threats.prowl')).toHaveLength(1);
   });
 
+  it('a program uses a found key whatever its owner thinks, and tells them of the catch', async () => {
+    await vfs.write('hf_secret', '/model.bin', 'weights');
+    part('hub', {
+      exposures: () => [],
+      verifyToken: (t: string) => (valid.has(t) ? { username: 'arivera', role: 'write' } : null),
+      repos: () => [
+        { id: 'arivera/moe', type: 'model', private: false, volume: 'hf_moe', downloads: 9 },
+        { id: 'arivera/closed', type: 'model', private: true, volume: 'hf_secret', downloads: 0 }
+      ]
+    });
+    valid.add(TOKEN);
+    await vfs.write('hf_moe', '/train.py', TOKEN);
+    await look(true);
+    const thief = crew(['keys']);
+    // They were last here long ago.
+    threats.set((s) => void (s.crews[thief.actorId].lastAt = 0));
+    brain.answers['threats.cast'] = { people: [] };
+    clock.advance(60 * DAY);
+    runDueTasks(clock.now());
+    await vi.waitFor(() => expect(stirred.length).toBeGreaterThan(0));
+    expect(allIncidents().find(({ ref }) => ref === 'huggingface')).toMatchObject({
+      kind: 'data_theft',
+      status: 'held',
+      actorId: thief.actorId,
+      target: 'arivera/closed',
+      taken: { records: 1 }
+    });
+    expect(stirred[0].about).toContain('has caught something');
+  });
+
   it('tells each only what they have an eye for', async () => {
     await look(true);
     expect(sight(crew(['sites']), openings())).toContain('answers every request');

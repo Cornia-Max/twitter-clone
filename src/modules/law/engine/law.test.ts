@@ -782,6 +782,14 @@ describe('authorities', () => {
     expect(service('law').cases()).toHaveLength(0);
     expect(law.get().complaints[0].readAt).toBeDefined();
   });
+  it('sends a complaint about an office abroad to that country, not to the one at home', () => {
+    service('law').complain({ byId: ann.id, about: 'He hid what he pays in tax.', country: 'DE' });
+    const { authorityId } = law.get().complaints.at(-1) ?? {};
+    expect(authorityId).toBe(
+      authorityActor(authorityFor('He hid what he pays in tax.', undefined, 'DE')!, 'DE').id
+    );
+    expect(authorityId).not.toBe(authorityActor(authorityFor('He hid what he pays in tax.')!).id);
+  });
 });
 
 describe('a lawyer', () => {

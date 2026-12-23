@@ -12,9 +12,11 @@ import { playerName } from '@/world/player';
 import { currentAccount } from '@/world/accounts';
 import { announceIn, planOf, subscriptionOf } from '../chat/plans';
 import { changeRules, productOf, rulesOf } from '../chat/rules';
+import { felt } from '../race/answer-back';
 import { labEntry } from '../race/labs';
 import { orgOfLab, priceTag } from '../race/releases';
 import { changeModel, modelById } from '../race/state';
+import { appKey, keyOf, noteVersion } from './behaviour';
 import { chairOf } from './lab';
 import { productOfLab } from './launch';
 import { isLater, openNow, openWords } from './open';
@@ -34,7 +36,10 @@ export type Change =
   | { kind: 'price'; planId: string; monthlyCents: number }
   | { kind: 'usage'; planId: string; percent: number }
   | { kind: 'plan_text'; planId: string; tagline?: string; features?: string[] }
-  | { kind: 'house' | 'welcome' | 'banner'; text: string }
+  /** `seen`: what people outside notice of it, in one sentence. */
+  | { kind: 'house'; text: string; seen?: string; by?: string }
+  | { kind: 'manner'; modelId: string; text: string; seen?: string; by?: string }
+  | { kind: 'welcome' | 'banner'; text: string }
   | { kind: 'accent'; colour: string }
   | { kind: 'feature'; feature: Feature; on: boolean }
   | { kind: 'model_price'; modelId: string; inputPerMUsd: number; outputPerMUsd: number }
@@ -91,6 +96,12 @@ export function inPlainWords(labId: Id, change: Change): string {
         ? change.text
           ? `${product.name} is told to talk differently in every chat: "${oneLine(change.text)}"`
           : `${product.name} goes back to its usual manner.`
+        : '';
+    case 'manner':
+      return model
+        ? change.text
+          ? `${model.name} is told to behave differently: "${oneLine(change.text)}"`
+          : `${model.name} goes back to its usual manner.`
         : '';
     case 'welcome':
       return product
@@ -156,6 +167,7 @@ export function tidy(change: Change): Change {
     case 'accent':
       return { ...change, colour: /^#[0-9a-f]{6}$/i.test(change.colour) ? change.colour : '' };
     case 'house':
+    case 'manner':
       return { ...change, text: change.text.trim().slice(0, 1200) };
     case 'welcome':
       return { ...change, text: oneLine(change.text).slice(0, 80) };
@@ -231,6 +243,10 @@ function carry(labId: Id, change: Change): void {
         };
       });
     case 'house':
+      noteVersion(appKey(labId), change.text, change.by ?? playerName());
+      return rules((r) => void (r.house = change.text));
+    case 'manner':
+      return noteVersion(keyOf(change.modelId), change.text, change.by ?? playerName());
     case 'welcome':
     case 'banner':
       return rules((r) => void (r[change.kind] = change.text));
@@ -241,12 +257,18 @@ function carry(labId: Id, change: Change): void {
         r.off = r.off.filter((id) => id !== change.feature);
         if (!change.on) r.off.push(change.feature);
       });
-    case 'model_price':
-      return changeModel(change.modelId, {
+    case 'model_price': {
+      const before = modelById(change.modelId);
+      changeModel(change.modelId, {
         inputPerMUsd: change.inputPerMUsd,
         outputPerMUsd: change.outputPerMUsd,
         at: now
       });
+      // Rivals look at the price list too.
+      if (before && change.outputPerMUsd < before.outputPerMUsd)
+        felt({ labId, modelId: change.modelId, why: 'price', before: priceTag(before) }, now);
+      return;
+    }
     case 'model_plans':
       return rules((r) => {
         r.hidden = r.hidden.filter((id) => id !== change.modelId);
@@ -280,6 +302,7 @@ const NOTICED: Record<Change['kind'], number | null> = {
   usage: 0.35,
   plan_text: 0.05,
   house: 0.2,
+  manner: 0.2,
   welcome: 0.05,
   banner: 0.08,
   accent: 0.08,
@@ -316,8 +339,8 @@ export function carryOutAll(
     const weight = change.kind === 'open_weights' && isLater(change) ? null : NOTICED[change.kind];
     // Outside, people see how it talks now, not what it was told.
     const seen =
-      change.kind === 'house'
-        ? `${productOfLab(labId)?.name} answers in a noticeably different manner since today. ${entry.name} has not said why.`
+      change.kind === 'house' || change.kind === 'manner'
+        ? `${change.kind === 'manner' ? modelById(change.modelId)?.name : productOfLab(labId)?.name} answers in a noticeably different manner since today. ${change.seen ? oneLine(change.seen).slice(0, 300) : `${entry.name} has not said why.`}`
         : words;
     if (weight !== null) loud.push({ text: seen, weight });
     if (change.kind === 'price' || change.kind === 'usage' || change.kind === 'model_price')

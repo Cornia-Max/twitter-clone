@@ -114,7 +114,8 @@ class Interpreter {
       ...extra
     };
     this.waiting = new Waiting(p, this.session);
-    const { ok, error = '' } = await p
+    // What Python does is computed on this machine, so it does not count as waiting.
+    const { ok, error = '' } = await p.job
       .race(this.session.exec(code, opts))
       .finally(() => this.waiting?.over());
     if (ok) return 0;

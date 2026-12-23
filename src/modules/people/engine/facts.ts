@@ -7,10 +7,10 @@ import { headlines } from '@/world/headlines';
 import { money } from '@/world/money';
 import { playerName } from '@/world/player';
 import { compact, plural } from '@/ui/format';
-import { funding, hiring } from './state';
+import { funding, hiring, memberOf, threads } from './state';
 import { loadedCost } from './pay';
 import { usd } from './words';
-import type { Cents, Ms } from '@/contracts/common';
+import type { Cents, Id, Ms } from '@/contracts/common';
 
 /** Money of the business that can be spent today. */
 export const businessCash = (): Cents =>
@@ -122,6 +122,7 @@ export function customersText(now: Ms = clock.now()): string {
   const { accounts, txns } = money.get();
   const months: string[] = [];
   const paid = new Map<string, Map<string, Cents>>();
+  const deposits = new Map<string, { count: number; cents: Cents }>();
   for (const t of txns) {
     if (now - t.at > 100 * DAY) break;
     if (t.status === 'declined' || t.amountCents <= 0 || accounts[t.accountId]?.owner !== 'business')
@@ -129,6 +130,9 @@ export function customersText(now: Ms = clock.now()): string {
     if (t.category !== 'sales' && t.category !== 'income') continue;
     const month = inHomeTime(t.at, { month: 'long' });
     if (!months.includes(month)) months.unshift(month);
+    const day = inHomeTime(t.at, { month: 'short', day: 'numeric' });
+    const { count, cents } = deposits.get(day) ?? { count: 0, cents: 0 };
+    deposits.set(day, { count: count + 1, cents: cents + t.amountCents });
     const row = paid.get(t.merchant) ?? new Map<string, Cents>();
     row.set(month, (row.get(month) ?? 0) + t.amountCents);
     paid.set(t.merchant, row);
@@ -136,6 +140,7 @@ export function customersText(now: Ms = clock.now()): string {
   if (!paid.size) return '';
   const rows = [...paid].sort(([, a], [, b]) => total(b) - total(a));
   const payers = (month: string): number => rows.filter(([, row]) => row.has(month)).length;
+  const received = (month: string): Cents => rows.reduce((sum, [, row]) => sum + (row.get(month) ?? 0), 0);
   // The month that is still running says nothing about who left.
   const over = months.filter((month) => month !== inHomeTime(now, { month: 'long' }));
   const lost = over
@@ -144,11 +149,16 @@ export function customersText(now: Ms = clock.now()): string {
       rows.filter(([, row]) => row.has(over[i]) && !row.has(month)).map(([name]) => name)
     );
   return [
-    `Customers who paid: ${months.map((month) => `${payers(month)} in ${month}`).join(', ')}.`,
+    `Customers who paid: ${months.map((month) => `${payers(month)} in ${month}, together ${usd(received(month))}`).join('; ')}.`,
     `Each of them: ${rows
-      .slice(0, 16)
+      .slice(0, 30)
       .map(([name, row]) => `${name} ${months.map((month) => usd(row.get(month) ?? 0)).join(' / ')}`)
-      .join('; ')}${rows.length > 16 ? `; ${rows.length - 16} more` : ''}.`,
+      .join('; ')}${rows.length > 30 ? `; ${rows.length - 30} more` : ''}.`,
+    `Deposits as the bank dates them: ${[...deposits]
+      .slice(0, 20)
+      .reverse()
+      .map(([day, { count, cents }]) => `${day} ${usd(cents)} from ${count}`)
+      .join('; ')}.`,
     over.length > 1 &&
       (lost.length
         ? `Paid one month and not the next: ${[...new Set(lost)].slice(0, 8).join(', ')}.`
@@ -159,8 +169,16 @@ export function customersText(now: Ms = clock.now()): string {
 }
 const total = (row: Map<string, Cents>): Cents => [...row.values()].reduce((sum, cents) => sum + cents, 0);
 
+/** Nobody shows a stranger the books. They are open to those who are already in or in real talks. */
+export const seesBooks = (investorId: Id): boolean =>
+  memberOf(investorId)?.investor?.status === 'invested' ||
+  funding
+    .get()
+    .deals.some((d) => d.investorId === investorId && (d.status === 'offered' || d.status === 'signed')) ||
+  (threads.get().byId[investorId]?.messages ?? []).filter(({ from }) => from !== 'actor').length > 1;
+
 /** What the books really say. For investors in talks, staff and whoever else gets to see them. */
-export function trueNumbers(): string {
+export function trueNumbers(customers = true): string {
   const t = traction();
   const company = currentCompany();
   const debts = Object.values(agreements.get().items).filter(
@@ -168,7 +186,7 @@ export function trueNumbers(): string {
   );
   return [
     `Cash ${usd(t.cashCents)}; paid by customers in the last 30 days ${usd(t.revenueCents)} (30 days before: ${usd(t.revenueBeforeCents)}); spent in 30 days ${usd(t.spentCents)}; burn ${usd(t.burnCents)} a month; runway ${runwayText(t.runwayMonths)}; ${plural(t.headcount, 'employee')}.`,
-    customersText(),
+    customers && customersText(),
     company?.valuationCents && `Last valuation ${usd(company.valuationCents, { compact: true })}.`,
     debts.length > 0 &&
       `Open claims against them: ${debts.map((a) => `${a.counterpartyName} ${usd(a.claim!.amountCents)}`).join(', ')}.`

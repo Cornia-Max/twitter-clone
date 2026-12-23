@@ -1,28 +1,38 @@
+import { areaText } from './state';
 import type { Rng } from '@/kernel/rng';
 import type { CheckKind, Fault, Listing } from '@/contracts/property';
 
+type Units = Parameters<typeof areaText>[1];
 type Shape = Pick<Listing, 'kind' | 'footprintM2' | 'lotM2' | 'built' | 'powerKw'>;
+
+const length = (metres: number, units: Units): string =>
+  units === 'imperial' ? `${Math.round(metres * 3.281)} ft` : `${metres} m`;
 
 /** What goes wrong with industrial property, how likely, what it costs per building, and which report finds it. */
 const COMMON: {
   shows: CheckKind | 'visit';
   chance: (one: Shape, year: number) => number;
-  text: (one: Shape, r: Rng) => string;
+  text: (one: Shape, r: Rng, units: Units) => string;
   usd: (one: Shape, r: Rng) => number;
   days: [number, number];
 }[] = [
   {
     shows: 'structure',
     chance: ({ built = 2010 }, year) => Math.min(0.6, (year - built) / 75),
-    text: ({ footprintM2 }, r) =>
-      `The roof leaks on about ${Math.round(footprintM2 * r.float(0.1, 0.4))} m² and the insulation there is wet`,
+    text: ({ footprintM2 }, r, units) =>
+      `The roof leaks on about ${areaText(footprintM2 * r.float(0.1, 0.4), units)} and the insulation there is wet`,
     usd: ({ footprintM2 }, r) => footprintM2 * r.float(18, 60),
     days: [8, 25]
   },
   {
     shows: 'structure',
     chance: () => 0.26,
-    text: (_, r) => `The slab carries only ${r.int(7, 11) / 2} kN/m², racks and batteries need 12`,
+    text: (_, r, units) => {
+      const kn = r.int(7, 11) / 2;
+      return units === 'imperial'
+        ? `The slab carries only ${Math.round(kn * 20.885)} pounds per square foot, racks and batteries need 250`
+        : `The slab carries only ${kn} kN/m², racks and batteries need 12`;
+    },
     usd: ({ footprintM2 }, r) => 24_000 + footprintM2 * r.float(20, 48),
     days: [14, 30]
   },
@@ -55,23 +65,23 @@ const COMMON: {
   {
     shows: 'soil',
     chance: ({ kind }) => (kind === 'land' ? 0.36 : 0.08),
-    text: (_, r) => `Soft clay down to ${r.int(4, 12)} m, heavy machines need piles`,
+    text: (_, r, units) => `Soft clay down to ${length(r.int(4, 12), units)}, heavy machines need piles`,
     usd: ({ lotM2 }, r) => 60_000 + lotM2 * r.float(14, 40),
     days: [15, 40]
   },
   {
     shows: 'survey',
     chance: () => 0.22,
-    text: (_, r) =>
-      `The fence stands ${r.int(6, 34) / 10} m on the neighbour's ground, and part of the yard with it`,
+    text: (_, r, units) =>
+      `The fence stands ${length(r.int(6, 34) / 10, units)} on the neighbour's ground, and part of the yard with it`,
     usd: (_, r) => r.float(12_000, 48_000),
     days: [5, 25]
   },
   {
     shows: 'survey',
     chance: () => 0.24,
-    text: (_, r) =>
-      `The floor lies ${r.int(1, 7) * 10} cm below the level of the flood that is expected once in a hundred years`,
+    text: (_, r, units) =>
+      `The floor lies ${units === 'imperial' ? `${r.int(1, 7) * 4} inches` : `${r.int(1, 7) * 10} cm`} below the level of the flood that is expected once in a hundred years`,
     usd: ({ footprintM2 }, r) => 30_000 + footprintM2 * r.float(12, 34),
     days: [8, 30]
   },
@@ -109,14 +119,21 @@ const COMMON: {
   }
 ];
 
-export function faultsOf(one: Shape, realKw: number, r: Rng, year: number, id: string): Fault[] {
+export function faultsOf(
+  one: Shape,
+  realKw: number,
+  r: Rng,
+  year: number,
+  id: string,
+  units: Units
+): Fault[] {
   const found = COMMON.filter(({ chance }) => r.chance(chance(one, year)))
     .filter(({ shows }) => one.kind !== 'land' || (shows !== 'structure' && shows !== 'visit'))
     .slice(0, 5)
     .map((fault, i): Fault => ({
       id: `${id}:f${i}`,
       shows: fault.shows,
-      text: fault.text(one, r),
+      text: fault.text(one, r, units),
       costUsd: Math.round(fault.usd(one, r) / 500) * 500,
       days: r.int(...fault.days)
     }));

@@ -150,3 +150,10 @@ for (const [group, cases] of Object.entries(CASES))
       expect({ out: result.out, status: result.status }).toEqual({ out, status });
     });
   });
+
+it('counts as computing only what is not waiting', async () => {
+  const { err } = await testShell().$('TIMEFORMAT="%R %U"; time sleep 0.4');
+  const [real, user] = err.trim().split(' ').map(Number);
+  expect(real).toBeGreaterThan(0.39);
+  expect(user).toBeLessThan(real / 2);
+});

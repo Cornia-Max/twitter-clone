@@ -4,6 +4,7 @@ import {
   canMessage,
   conversationId,
   findOnX,
+  listed,
   startConversation,
   startGroup,
   useConversations,
@@ -106,7 +107,22 @@ export function NewMessage({
     return known.filter(({ id }) => !seen.has(id) && !!seen.add(id)).slice(0, 40);
   }, [query, suggestions, inbox, following, wellKnown, me]);
   const handle = /^@?(\w{2,15})$/.exec(query.trim())?.[1];
-  const unknown = handle && !people.some((p) => p.handle.toLowerCase() === handle.toLowerCase());
+  // Whoever is known by name but was never looked at: a president is found as "trump", not as whoever has that username.
+  const byName = query.trim() ? suggestions.handles.slice(0, 5) : [];
+  const unknown =
+    handle &&
+    ![...byName, ...people.map((p) => p.handle)].some((one) => one.toLowerCase() === handle.toLowerCase());
+
+  const bring = (wanted: string, pick: boolean): void => {
+    setLooking(true);
+    void findOnX(wanted).then(({ account, why }) => {
+      setLooking(false);
+      if (!account) return toast(why);
+      if (!pick || !me || !canMessage(me, account.id).ok) return setQuery(account.handle);
+      setChosen((all) => [...all.filter(({ id }) => id !== account.id), account].slice(0, 20));
+      setQuery('');
+    });
+  };
 
   if (looking) return <Loading className='h-full' />;
   return (
@@ -163,18 +179,27 @@ export function NewMessage({
             }
           />
         ))}
+        {byName.map((one) => (
+          <button
+            key={one}
+            type='button'
+            className='flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-(--x-hover)'
+            onClick={() => bring(one, true)}
+          >
+            <span className='grid size-10 shrink-0 place-items-center rounded-full border border-(--x-line-strong)'>
+              <Icon name='user' size={18} />
+            </span>
+            <span className='min-w-0 flex-1'>
+              <span className='block truncate font-bold'>{listed(one)?.name ?? `@${one}`}</span>
+              <span className='block truncate text-(--x-dim)'>@{one}</span>
+            </span>
+          </button>
+        ))}
         {unknown && (
           <button
             type='button'
             className='flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-(--x-hover)'
-            onClick={() => {
-              setLooking(true);
-              void findOnX(handle).then(({ account, why }) => {
-                setLooking(false);
-                if (account) setQuery(account.handle);
-                else toast(why);
-              });
-            }}
+            onClick={() => bring(handle, false)}
           >
             <span className='grid size-10 place-items-center rounded-full border border-(--x-line-strong)'>
               <Icon name='search' size={18} />
@@ -182,7 +207,7 @@ export function NewMessage({
             Find @{handle} on X
           </button>
         )}
-        {!people.length && !unknown && (
+        {!people.length && !byName.length && !unknown && (
           <p className='px-8 py-10 text-center text-(--x-dim)'>
             {query.trim() ? 'No people found.' : 'Search for a name or a username to start a chat.'}
           </p>

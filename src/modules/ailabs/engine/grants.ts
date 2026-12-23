@@ -13,6 +13,7 @@ import { orderedPowers } from './inside/ordered';
 import { indexOf } from './race/capability';
 import { labEntry, labOfActor } from './race/labs';
 import { namedModel } from './race/names';
+import { dollars } from './race/price';
 import { decide, nextUp, plan, priceTag, resultsOf } from './race/releases';
 import { addResults, changeModel, liveModels, race } from './race/state';
 import { incidentsOf, noteOn, PAGES } from './status';
@@ -23,7 +24,7 @@ import type { LabModel } from '@/contracts/race';
 import type { Power } from '@/world/powers';
 
 const names = (models: LabModel[]): string =>
-  models.map(({ name, outputPerMUsd }) => `${name} ($${outputPerMUsd} out)`).join(', ');
+  models.map(({ name, outputPerMUsd }) => `${name} (${dollars(outputPerMUsd)} out)`).join(', ');
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {

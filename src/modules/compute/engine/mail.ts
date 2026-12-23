@@ -410,9 +410,10 @@ export const mails = {
         [
           ...quote.lines.map((l): [string, string] => [`${l.quantity} x ${l.name}`, usd(l.amountCents)]),
           ['Freight and handling', usd(quote.shippingCents)],
-          ['Sales tax', usd(quote.taxCents)],
+          ['Tax', usd(quote.taxCents)],
           ['Total', usd(quote.totalCents)]
         ],
+        ...(quote.duty ? [`Government acts already in these prices: ${quote.duty}.`] : []),
         `Lead time ${quote.leadDays} days after receipt of order. ${quote.depositShare < 1 ? `Terms: ${Math.round(quote.depositShare * 100)}% with order, balance before shipment.` : 'Terms: prepaid.'} Valid until ${day(quote.validUntil)}.`
       ]
     );

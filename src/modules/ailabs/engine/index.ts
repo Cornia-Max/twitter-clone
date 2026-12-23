@@ -14,7 +14,10 @@ import { carryOutAll, startSiteWork } from './inside/change';
 import { startOpening } from './inside/open';
 import { startLaunches } from './inside/launch';
 import { startLineup } from './inside/lineup';
+import { startWanted } from './inside/wanted';
+import { startTrials } from './inside/behaviour';
 import { startPeople } from './people';
+import { startAnswers } from './race/answer-back';
 import { indexOf } from './race/capability';
 import { startKnowledge } from './race/known';
 import { labEntry } from './race/labs';
@@ -83,6 +86,9 @@ export function start(): () => void {
     startPlans(),
     startLaunches(),
     startLineup(),
+    ...startWanted(),
+    startTrials(),
+    ...startAnswers(),
     startSiteWork(),
     startOpening(carryOutAll),
     ...startBuilding(),

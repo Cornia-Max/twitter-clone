@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { clock, DAY } from '@/kernel/clock';
 import { nameProblem, planLaunch, productOfLab, shelve, suggestion } from '../../engine/inside/launch';
+import { priceField } from '../../engine/race/price';
 import { liveModels, modelById } from '../../engine/race/state';
 import { productOf } from '../../engine/chat/rules';
 import { FIELD, Main, Outline, Switch, TextLink } from '../chat/kit';
@@ -26,8 +27,8 @@ export function LaunchForm({ model }: { model: InternalModel }): React.JSX.Eleme
     () => model.launch ?? suggestion(model)
   );
   const [now, setNow] = useState(!model.launch && model.candidate.readyAt < clock.now() + DAY);
-  const [input, setInput] = useState(String(form.inputPerMUsd));
-  const [output, setOutput] = useState(String(form.outputPerMUsd));
+  const [input, setInput] = useState(priceField(form.inputPerMUsd));
+  const [output, setOutput] = useState(priceField(form.outputPerMUsd));
   const [problem, setProblem] = useState<string | null>(null);
   const change = (patch: Partial<typeof form>): void => {
     setForm({ ...form, ...patch });

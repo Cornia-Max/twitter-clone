@@ -2,6 +2,7 @@ import { tryService } from '@/kernel/services';
 import { clamp } from '@/kernel/rng';
 import { rulesAt } from './country';
 import { extentOf } from './footprint';
+import { areaText } from './state';
 import type { Plant, PowerTariff } from '@/contracts/compute';
 import type { Design, FloorPlan, HallPlan, Holding, Listing, Room } from '@/contracts/property';
 
@@ -176,18 +177,17 @@ export function designHall(holding: Pick<Holding, 'listing' | 'grid'>, plan: Hal
   const roofM2 = land ? (boxes ? 0 : areaM2) : listing.footprintM2;
   // A panel of 1 m² gives 0.21 kW; a good half of a roof is free of vents, skylights and walkways.
   const solarMaxKwp = Math.floor(roofM2 * 0.55 * 0.21);
+  const { units } = rulesAt(listing.place);
   const issues: Design['issues'] = [];
   const stop = (text: string): void => void issues.push({ text, stops: true });
   const warn = (text: string): void => void issues.push({ text, stops: false });
   const indoor = land ? listing.lotM2 * 0.6 : listing.floorM2;
   const outdoor = land ? listing.lotM2 - areaM2 : Math.max(0, listing.lotM2 - listing.footprintM2);
   if (areaM2 > indoor)
-    stop(
-      `The rooms need ${areaM2.toLocaleString('en-US')} m², there are ${Math.round(indoor).toLocaleString('en-US')} m².`
-    );
+    stop(`The rooms need ${areaText(areaM2, units)}, there are ${areaText(indoor, units)}.`);
   if (yardM2 > outdoor)
     stop(
-      `Coolers, generators and transformer need ${yardM2.toLocaleString('en-US')} m² outside, the yard has ${Math.round(outdoor).toLocaleString('en-US')} m².`
+      `Coolers, generators and transformer need ${areaText(yardM2, units)} outside, the yard has ${areaText(outdoor, units)}.`
     );
   if (plan.rackKw > DENSITY[plan.cooling])
     stop(

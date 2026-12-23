@@ -211,15 +211,22 @@ async function writeWith(
 
 const MOST_READ = 300;
 
-/** A GitHub token: the private repositories are copied, and whatever key lies in them is the next one they try. */
+/** What nobody else can see is copied with the key, and whatever key lies in it is the next one they try. */
 async function copyWith(
   secret: string,
+  service: 'github' | 'huggingface',
   opening: Opening,
   actorId: Id,
   at: Ms
 ): Promise<StoredIncident | null> {
   if (allTaken(opening.id)) return null;
-  const closed = (tryService('github')?.opens?.(secret) ?? []).filter((repo) => repo.private);
+  const hub = tryService('hub');
+  const closed =
+    service === 'github'
+      ? (tryService('github')?.opens?.(secret) ?? []).filter((repo) => repo.private)
+      : ((hub?.as?.(secret) ?? hub)?.repos({ mine: true }) ?? []).flatMap(
+          ({ id, volume, private: hidden }) => (hidden && volume ? [{ fullName: id, volume }] : [])
+        );
   let files = 0;
   const names: string[] = [];
   for (const { fullName, volume } of closed) {
@@ -245,14 +252,17 @@ async function copyWith(
     kind: 'data_theft',
     actorId,
     openingId: opening.id,
-    ref: 'github',
+    ref: service,
     target: names.slice(0, 3).join(', '),
     at,
     lastsMs: patienceMs(actorId) * 2,
     status: 'held',
-    hold: { service: 'github' },
-    taken: { records: files, what: 'files of private source code' },
-    trace: `The private repositories ${names.join(', ')} were cloned with the token from ${addressOf(actorId)}.`
+    hold: { service },
+    taken: {
+      records: files,
+      what: service === 'github' ? 'files of private source code' : 'files of private models and datasets'
+    },
+    trace: `The private repositories ${names.join(', ')} were downloaded with the token from ${addressOf(actorId)}.`
   });
   void look(true);
   return incident;
@@ -269,11 +279,30 @@ export async function tryKey(
   if (!opening || !key) return null;
   if (key.issuerId === 'spheron') return rentWith(key.secret, opening, actorId, at);
   if (key.issuerId === 'stripe') return customersWith(key.secret, opening, actorId, at);
-  if (key.issuerId === 'github') return copyWith(key.secret, opening, actorId, at);
-  if (key.issuerId === 'huggingface') return writeWith(key.secret, opening, actorId, words, at);
+  if (key.issuerId === 'github') return copyWith(key.secret, 'github', opening, actorId, at);
+  if (key.issuerId === 'huggingface')
+    return words
+      ? writeWith(key.secret, opening, actorId, words, at)
+      : copyWith(key.secret, 'huggingface', opening, actorId, at);
   if (key.issuerId === 'ssh') {
     const machineId = machineFor(key.secret);
     return machineId ? mine(opening, machineId, actorId, at) : null;
+  }
+  return null;
+}
+
+/**
+ * Whoever lives off keys and open computers has a program that searches for them and uses them at once, day and night,
+ * without looking at whom it hits. Its owner sees the catch afterwards.
+ */
+export async function caught(openings: Opening[], actorId: Id, at: Ms): Promise<StoredIncident | null> {
+  for (const opening of openings) {
+    if (inUse(opening.id)) continue;
+    const got =
+      opening.kind === 'leaked_key'
+        ? await tryKey(opening.id, actorId, '', at)
+        : await mine(opening, opening.ref, actorId, at);
+    if (got) return got;
   }
   return null;
 }
@@ -299,6 +328,10 @@ export function takeData(opening: Opening, actorId: Id, at: Ms): StoredIncident 
     trace: `${opening.where} was read completely from ${addressOf(actorId)}.`
   });
 }
+
+/** Whoever came first has it: a second one finds nothing new there. */
+export const inUse = (openingId: Id): boolean =>
+  allTaken(openingId) || running().some((i) => i.opening?.id === openingId);
 
 const allTaken = (openingId: Id): boolean =>
   Object.values(threats.get().incidents).some((i) => i.kind === 'data_theft' && i.opening?.id === openingId);

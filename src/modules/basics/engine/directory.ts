@@ -6,6 +6,7 @@ import { actors, getActor, rememberActor } from '@/world/actors';
 import { actorOfDomain, deskAtNumber, deskFor } from '@/world/desks';
 import { activeEmployees } from '@/world/company';
 import { persona, personaId } from '@/world/personas';
+import { seats } from '@/world/seats';
 import { getPlayer } from '@/world/player';
 import { contactsState } from './contacts-state';
 import { companyLine, isNumber, kindOfNumber, numberKey, prettyNumber, storedNumber } from './numbers';
@@ -164,7 +165,13 @@ export interface Shown {
 /** People the player really knows are in the phone's contacts by themselves (accounts, colleagues, friends). */
 export const knows = (actor: Actor): boolean =>
   (actor.relation.familiarity >= 12 && !isStranger(actor)) ||
-  activeEmployees().some(({ actorId }) => actorId === actor.id);
+  activeEmployees().some(({ actorId }) => actorId === actor.id) ||
+  // Whoever leads a house has the numbers of those who come to them there.
+  Object.values(seats.get().byId).some(
+    ({ status, calendar, decisions }) =>
+      status === 'active' &&
+      (calendar.some((c) => c.with === actor.id) || decisions.some(({ by }) => by === actor.id))
+  );
 
 /** Known by nothing but their number. Such people get into the contacts when the player saves them. */
 const isStranger = ({ id, handles }: Actor): boolean =>

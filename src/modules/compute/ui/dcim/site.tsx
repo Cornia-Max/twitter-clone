@@ -5,6 +5,7 @@ import { DAY, MINUTE, useNow } from '@/kernel/clock';
 import { usd } from '@/world/money';
 import {
   compute,
+  datacenter,
   regionById,
   useClimate,
   useNodes,
@@ -14,6 +15,7 @@ import {
 } from '../../engine';
 import { isActive, useIncidents } from '../shared/incidents';
 import { cityOf, countryName, dateOnly, dateTime, isUp } from '../shared/labels';
+import { onHouseholdBill } from '../../engine/datacenter/sites';
 import { Costs } from './costs';
 import { Hardware } from './hardware';
 import { HazardRow } from './hazards';
@@ -271,11 +273,16 @@ export function SitePage({
                   level={unassigned.length ? 'warning' : 'good'}
                 />
                 <Stat
-                  label='Next invoice'
-                  value={new Date(site.nextBillAt).toLocaleDateString('en-US', {
-                    month: 'short',
-                    day: 'numeric'
-                  })}
+                  label={onHouseholdBill(site) ? 'Used this month' : 'Next invoice'}
+                  unit={onHouseholdBill(site) ? 'kWh' : undefined}
+                  value={
+                    onHouseholdBill(site)
+                      ? Math.round(datacenter.runningBill(site.id)?.kwh ?? 0).toLocaleString('en-US')
+                      : new Date(site.nextBillAt).toLocaleDateString('en-US', {
+                          month: 'short',
+                          day: 'numeric'
+                        })
+                  }
                 />
               </Stats>
             )}

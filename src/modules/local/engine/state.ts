@@ -133,6 +133,8 @@ export const local = createSlice(
     outages: [] as PowerOutage[],
     /** Weather warnings that were thought about already. */
     warned: [] as string[],
+    /** The noise of servers at home that the neighbours have already talked about. */
+    heard: undefined as { watts: number; at: Ms } | undefined,
     /** Home servers this module switched off for lack of power. */
     dark: [] as Id[],
     premises: [] as Premises[],
@@ -173,7 +175,7 @@ belongsToPlayer('home', () =>
   })
 );
 
-/** What the meter counted for servers at home, per day. `elsewhere`: circuits somebody else already bills. */
+/** What the meter counted for servers at home, per day. `elsewhere`: what a circuit with a bill of its own counted, before everything at home went over one meter. */
 export const meter = createSlice(
   'localMeter',
   () => ({

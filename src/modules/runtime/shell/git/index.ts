@@ -31,6 +31,7 @@ import {
   plural,
   readName,
   setting,
+  settingName,
   short,
   shown,
   sides,
@@ -48,7 +49,7 @@ import { drawGraph, inGraphOrder } from './graph';
 import { afterCommit, cherryPick, rebase, revert } from './sequence';
 import { foldUntracked, rebasing, status, statusNotes, tracking, trackingText } from './status';
 import { ABSENT, MORE } from './more';
-import { fetchRemote, listRemote, parseUrl, pushRemote } from './remote';
+import { fetchRemote, listRemote, parseUrl, pushRemote, pushTags } from './remote';
 import { parseConfig, printConfig, Repo } from './repo';
 import type { Proc, Program } from '../host/proc';
 import type { Commit, IndexEntry, TreeEntry } from './objects';
@@ -59,10 +60,16 @@ async function decorations(repo: Repo): Promise<Map<string, string[]>> {
   const add = (sha: string, name: string): void => void out.set(sha, [...(out.get(sha) ?? []), name]);
   const head = await repo.head();
   if (head.sha) add(head.sha, head.branch ? `HEAD -> ${head.branch}` : 'HEAD');
-  for (const { name, sha } of await repo.refs('refs/tags/'))
+  const backwards = <T extends { name: string }>(refs: T[]): T[] =>
+    [...refs].sort((a, b) => (a.name < b.name ? 1 : -1));
+  for (const { name, sha } of backwards(await repo.refs('refs/tags/')))
     add((await repo.resolve(`refs/tags/${name}`)) ?? sha, `tag: ${name}`);
-  for (const { name, sha } of await repo.refs('refs/remotes/')) add(sha, name);
-  for (const { name, sha } of await repo.branches()) if (name !== head.branch) add(sha, name);
+  for (const { name, sha } of backwards([
+    ...(await repo.refs('refs/remotes/')),
+    ...(await repo.remoteHeads())
+  ]))
+    add(sha, name);
+  for (const { name, sha } of backwards(await repo.branches())) if (name !== head.branch) add(sha, name);
   return out;
 }
 const decorate = (p: Proc, names: string[] | undefined): string => {
@@ -158,15 +165,31 @@ const init = async (p: Proc, args: string[]): Promise<number | void> => {
   if (!opts.q) p.line(`Initialized empty Git repository in ${dir}/`);
 };
 
+async function adviseDetached(p: Proc, repo: Repo, at: string): Promise<void> {
+  if ((await setting(p, repo, 'advice.detachedHead')) === 'false') return;
+  p.err(
+    `Note: switching to '${at}'.\n\nYou are in 'detached HEAD' state. You can look around, make experimental\nchanges and commit them, and you can discard any commits you make in this\nstate without impacting any branches by switching back to a branch.\n\nIf you want to create a new branch to retain commits you create, you may\ndo so (now or later) by using -c with the switch command. Example:\n\n  git switch -c <new-branch-name>\n\nOr undo this operation with:\n\n  git switch -\n\nTurn off this advice by setting config variable advice.detachedHead to false\n\n`
+  );
+}
+
 const clone = async (p: Proc, args: string[]): Promise<number | void> => {
-  const { opts, rest } = options(
+  const { opts, all, rest } = options(
     p,
-    'qb:o:',
+    'qvnb:o:c:j:l',
     {
       'branch:': 'b',
+      'config:': 'c',
       'depth:': 'depth',
       quiet: 'q',
+      verbose: 'v',
+      progress: 'progress',
+      local: 'l',
+      'jobs:': 'j',
+      tags: 'tags',
+      'no-tags': 'untagged',
       'single-branch': 'single',
+      'no-single-branch': 'single',
+      'shallow-submodules': 'shallow',
       recursive: 'r',
       'recurse-submodules': 'r',
       'origin:': 'o',
@@ -176,13 +199,15 @@ const clone = async (p: Proc, args: string[]): Promise<number | void> => {
     { args, status: 129 }
   );
   if (opts.q) p = silent(p);
-  const [url, into] = rest;
-  if (!url)
+  const [given, into] = rest;
+  if (!given)
     fail(
       'fatal: You must specify a repository to clone.\n\nusage: git clone [<options>] [--] <repo> [<dir>]',
       129
     );
-  const address = parseUrl(url);
+  const address = parseUrl(given);
+  // A path is kept whole: inside the clone a relative one would lead elsewhere.
+  const url = address?.kind === 'file' && !given.startsWith('file:') ? p.path(given) : given;
   const name = into ?? basename(address?.repo ?? url).replace(/\.git$/, '');
   const root = p.path(name).replace(/\/$/, '');
   if ((await p.fs.exists(root)) && (!(await p.fs.isDir(root)) || (await p.fs.list(root)).length))
@@ -192,12 +217,19 @@ const clone = async (p: Proc, args: string[]): Promise<number | void> => {
   try {
     await p.fs.mkdir(root, { parents: true });
     const repo = await Repo.create(p.fs, root);
+    for (const given of all.c ?? []) {
+      const [, name, value = 'true'] = /^([^=]*)(?:=([^]*))?$/.exec(given) as RegExpExecArray;
+      const { section, key } = settingName(name);
+      if (!section) fail(`error: key does not contain a section: ${name}`);
+      await repo.configure((c) => void ((c[section] ??= {})[key] = value));
+    }
     const remote = typeof opts.o === 'string' ? opts.o : 'origin';
     const clean = url.replace(/^(https?:\/\/)[^@/]*@/, '$1');
     const wanted = typeof opts.b === 'string' ? opts.b : undefined;
     const got = await fetchRemote(p, repo, remote, url, {
       depth: Number(opts.depth) || undefined,
-      branch: wanted
+      branch: wanted,
+      tags: !opts.untagged
     });
     await repo.configure(
       (c) => void (c[`remote.${remote}`] = { url, fetch: `+refs/heads/*:refs/remotes/${remote}/*` })
@@ -206,17 +238,30 @@ const clone = async (p: Proc, args: string[]): Promise<number | void> => {
       p.err('warning: You appear to have cloned an empty repository.\n');
       return;
     }
-    if (wanted && !got.some((g) => g.branch === wanted))
-      fail(
-        `warning: Could not find remote branch ${wanted} to clone.\nfatal: Remote branch ${wanted} not found in upstream ${remote}`
-      );
-    const branch = wanted ?? (got.find((g) => /^(main|master)$/.test(g.branch)) ?? got[0]).branch;
+    if (wanted && !got.some((g) => g.branch === wanted)) {
+      const sha =
+        ((await repo.ref(`refs/tags/${wanted}`)) && (await repo.resolve(`refs/tags/${wanted}`))) ||
+        fail(`fatal: Remote branch ${wanted} not found in upstream ${remote}`);
+      await repo.put('HEAD', `${sha}\n`);
+      await repo.log(null, null, sha, `clone: from ${clean}`, await committer(p, repo));
+      if (opts.n) return;
+      await p.race(repo.switchTo(sha, true));
+      return adviseDetached(p, repo, sha);
+    }
+    const theirs =
+      address?.kind === 'file' ? (await Repo.find(p.fs, p.path(address.repo)))?.head() : undefined;
+    const at = (await theirs)?.branch;
+    const branch =
+      wanted ??
+      (got.find((g) => g.branch === at) ?? got.find((g) => /^(main|master)$/.test(g.branch)) ?? got[0])
+        .branch;
     const { to } = got.find((g) => g.branch === branch) as { to: string };
     await repo.put('HEAD', `ref: refs/heads/${branch}\n`);
     await repo.setRef(`refs/heads/${branch}`, to);
     await repo.put(`refs/remotes/${remote}/HEAD`, `ref: refs/remotes/${remote}/${branch}\n`);
     await repo.configure((c) => void (c[`branch.${branch}`] = { remote, merge: `refs/heads/${branch}` }));
     await repo.log(`refs/heads/${branch}`, null, to, `clone: from ${clean}`, await committer(p, repo));
+    if (opts.n) return;
     await p.race(repo.switchTo(to, true));
     if (opts.r && (await p.fs.exists(`${root}/.gitmodules`)))
       await p.exec(['git', '-C', root, 'submodule', 'update', '--init', '--recursive']);
@@ -1012,7 +1057,7 @@ const branch: Command = async (p, args, repo) => {
       );
     return repo.setRef(`refs/heads/${name}`, sha);
   }
-  let rows: { name: string; text: string; sha: string; mark: string; color: string }[] = [];
+  let rows: { name: string; text: string; sha: string; mark: string; color: string; to?: string }[] = [];
   if (!opts.r) {
     const moving = await rebasing(repo);
     if (!head.branch && head.sha)
@@ -1035,8 +1080,11 @@ const branch: Command = async (p, args, repo) => {
       });
   }
   if (opts.a || opts.r)
-    for (const { name, sha } of await repo.refs('refs/remotes/'))
-      rows.push({ name: '', text: `${opts.a ? 'remotes/' : ''}${name}`, sha, mark: '  ', color: '31' });
+    for (const { name, sha, to } of [
+      ...(await repo.remoteHeads()),
+      ...(await repo.refs('refs/remotes/')).map((ref) => ({ ...ref, to: undefined }))
+    ].sort((a, b) => (a.name < b.name ? -1 : 1)))
+      rows.push({ name: '', text: `${opts.a ? 'remotes/' : ''}${name}`, sha, mark: '  ', color: '31', to });
   if (opts.l && rest.length) rows = rows.filter((r) => rest.some((glob) => globToRegex(glob).test(r.text)));
   if (chosen) {
     const sha = await readName(p, repo, typeof chosen === 'string' ? chosen : 'HEAD');
@@ -1077,7 +1125,8 @@ const branch: Command = async (p, args, repo) => {
       : opts.v
         ? r.text.padEnd(width)
         : r.text;
-    if (!opts.v) p.line(r.mark + label);
+    if (r.to) p.line(`${r.mark}${label} -> ${r.to}`);
+    else if (!opts.v) p.line(r.mark + label);
     else {
       const up = r.name ? await tracking(repo, r.name) : null;
       const delta =
@@ -1170,10 +1219,9 @@ async function switchBranch(
     const { message } = await repo.objects.commit(sha);
     await repo.put('HEAD', `${sha}\n`);
     await carried();
-    if (!head.branch) p.err(before);
-    return p.err(
-      `${input.detach ? '' : `Note: switching to '${name}'.\n\nYou are in 'detached HEAD' state. You can look around, make experimental\nchanges and commit them, and you can discard any commits you make in this\nstate without impacting any branches by switching back to a branch.\n\n`}HEAD is now at ${short(sha)} ${subject(message)}\n`
-    );
+    if (!head.branch && before) p.err(before);
+    if (!input.detach && head.branch) await adviseDetached(p, repo, name);
+    return p.err(`HEAD is now at ${short(sha)} ${subject(message)}\n`);
   }
   if (!local) await repo.setRef(`refs/heads/${name}`, sha);
   await repo.put('HEAD', `ref: refs/heads/${name}\n`);
@@ -1593,8 +1641,9 @@ async function remoteUrl(repo: Repo, name: string): Promise<string> {
 }
 async function fetchAll(p: Proc, repo: Repo, name: string, branch?: string): Promise<void> {
   const url = await remoteUrl(repo, name);
-  const moved = await fetchRemote(p, repo, name, url, { branch });
-  if (!moved.length) return;
+  const tags: string[] = [];
+  const moved = await fetchRemote(p, repo, name, url, { branch, onTag: (tag) => void tags.push(tag) });
+  if (!moved.length && !tags.length) return;
   const width = Math.max(10, ...moved.map((m) => m.branch.length));
   p.err(
     `From ${url
@@ -1603,7 +1652,7 @@ async function fetchAll(p: Proc, repo: Repo, name: string, branch?: string): Pro
       .replace(
         /^https?:\/\//,
         'https://'
-      )}\n${moved.map((m) => (m.from ? `   ${short(m.from)}..${short(m.to)}  ${m.branch.padEnd(width)} -> ${name}/${m.branch}` : ` * [new branch]      ${m.branch.padEnd(width)} -> ${name}/${m.branch}`)).join('\n')}\n`
+      )}\n${[...moved.map((m) => (m.from ? `   ${short(m.from)}..${short(m.to)}  ${m.branch.padEnd(width)} -> ${name}/${m.branch}` : ` * [new branch]      ${m.branch.padEnd(width)} -> ${name}/${m.branch}`)), ...tags.map((tag) => ` * [new tag]         ${tag.padEnd(width)} -> ${tag}`)].join('\n')}\n`
   );
 }
 const defaultRemote = async (repo: Repo): Promise<string> => {
@@ -1678,7 +1727,15 @@ const push: Command = async (p, args, repo) => {
   const { opts, rest } = options(
     p,
     'ufdq',
-    { 'set-upstream': 'u', force: 'f', 'force-with-lease': 'f', delete: 'd', tags: 'tags', all: 'all' },
+    {
+      'set-upstream': 'u',
+      force: 'f',
+      'force-with-lease': 'f',
+      delete: 'd',
+      tags: 'tags',
+      'follow-tags': 'follow',
+      all: 'all'
+    },
     { args, status: 129 }
   );
   const head = await repo.head();
@@ -1690,7 +1747,7 @@ const push: Command = async (p, args, repo) => {
     );
   const url = await remoteUrl(repo, name);
   const specs = rest.slice(1);
-  if (!specs.length) {
+  if (!specs.length && !opts.tags) {
     if (!head.branch)
       return fail(
         `fatal: You are not currently on a branch.\nTo push the history leading to the current (detached HEAD)\nstate now, use\n\n    git push ${name} HEAD:<name-of-remote-branch>\n`
@@ -1706,25 +1763,43 @@ const push: Command = async (p, args, repo) => {
       );
     specs.push(...(opts.all ? (await repo.branches()).map((b) => b.name) : [head.branch]));
   }
+  const plain = url.replace(/^(https?:\/\/)[^@/]*@/, '$1');
+  // One report for everything that went over, as git prints it.
+  const report: string[] = [];
+  const followed: string[] = [];
+  const tags: { from: string; to: string; sha: string | null }[] = [];
+  const tag = (from: string, to: string, sha: string | null): void =>
+    void (tags.some((t) => t.to === to) || tags.push({ from, to, sha }));
   for (const raw of specs) {
     const force = !!opts.f || raw.startsWith('+');
     const [from, to = from] = raw.replace(/^\+/, '').split(':');
-    const target = (to === 'HEAD' ? (head.branch ?? '') : to).replace('refs/heads/', '');
+    const target = (to === 'HEAD' ? (head.branch ?? '') : to).replace(/^refs\/(heads|tags)\//, '');
     const deleting = !!opts.d || !from;
+    const named = from.replace('refs/tags/', '');
+    const ownTag = await repo.ref(`refs/tags/${named}`);
+    if (deleting && (to.startsWith('refs/tags/') || !(await repo.ref(`refs/remotes/${name}/${target}`)))) {
+      const gone = await pushTags(p, repo, { url, tags: [{ from: '', to: target, sha: null }], force });
+      if (gone) {
+        report.push(...gone);
+        continue;
+      }
+    }
+    if (!deleting && ownTag && !(await repo.ref(`refs/heads/${from}`)) && !to.startsWith('refs/heads/')) {
+      tag(named, target, ownTag);
+      continue;
+    }
     const sha = deleting ? null : await repo.resolve(from);
     if (!deleting && !sha)
       fail(`error: src refspec ${from} does not match any\nerror: failed to push some refs to '${url}'`, 1);
     const { from: old } = await pushRemote(p, repo, { url, local: from, branch: target, sha, force, name });
-    const plain = url.replace(/^(https?:\/\/)[^@/]*@/, '$1');
     if (deleting) {
-      p.err(`To ${plain}\n - [deleted]         ${target}\n`);
+      report.push(` - [deleted]         ${target}`);
       await repo.remove(`refs/remotes/${name}/${target}`);
       continue;
     }
-    if (old === sha) p.err('Everything up-to-date\n');
-    else
-      p.err(
-        `To ${plain}\n${!old ? ` * [new branch]      ${from} -> ${target}` : force && !((await repo.objects.has(old)) && (await repo.ancestors(sha as string)).has(old)) ? ` + ${short(old)}...${short(sha as string)} ${from} -> ${target} (forced update)` : `   ${short(old)}..${short(sha as string)}  ${from} -> ${target}`}\n`
+    if (old !== sha)
+      report.push(
+        `${!old ? ` * [new branch]      ${from} -> ${target}` : force && !((await repo.objects.has(old)) && (await repo.ancestors(sha as string)).has(old)) ? ` + ${short(old)}...${short(sha as string)} ${from} -> ${target} (forced update)` : `   ${short(old)}..${short(sha as string)}  ${from} -> ${target}`}`
       );
     if (config[`remote.${name}`]) {
       await repo.setRef(`refs/remotes/${name}/${target}`, sha as string);
@@ -1736,10 +1811,22 @@ const push: Command = async (p, args, repo) => {
               merge: `refs/heads/${target}`
             })
         );
-        p.line(`branch '${from === 'HEAD' ? head.branch : from}' set up to track '${name}/${target}'.`);
+        followed.push(
+          `branch '${from === 'HEAD' ? head.branch : from}' set up to track '${name}/${target}'.`
+        );
       }
     }
+    if (opts.follow)
+      for (const { name: own, sha: at } of await repo.refs('refs/tags/')) {
+        const commit = await repo.objects.peeled(at);
+        if (commit && commit !== at && (await repo.ancestors(sha as string)).has(commit)) tag(own, own, at);
+      }
   }
+  if (opts.tags) for (const { name: own, sha } of await repo.refs('refs/tags/')) tag(own, own, sha);
+  if (tags.length) report.push(...((await pushTags(p, repo, { url, tags, force: !!opts.f })) ?? []));
+  if (report.length) p.err(`To ${plain}\n${report.join('\n')}\n`);
+  for (const line of followed) p.line(line);
+  if (!report.length) p.err('Everything up-to-date\n');
 };
 
 const configCommand = async (p: Proc, args: string[]): Promise<number | void> => {
@@ -1779,13 +1866,7 @@ const configCommand = async (p: Proc, args: string[]): Promise<number | void> =>
   }
   if (!file) return fail('fatal: not in a git directory');
   const config = parseConfig(await p.fs.readText(file).catch(() => ''));
-  const at = name.lastIndexOf('.');
-  const first = name.indexOf('.');
-  const section =
-    first === at
-      ? name.slice(0, at).toLowerCase()
-      : `${name.slice(0, first).toLowerCase()}${name.slice(first, at)}`;
-  const key = name.slice(at + 1).toLowerCase();
+  const { section, key } = settingName(name);
   if (opts.unset) {
     if (config[section]?.[key] === undefined) return 5;
     delete config[section][key];
@@ -2423,7 +2504,10 @@ const lsRemote = async (p: Proc, args: string[]): Promise<number | void> => {
   const lines = (await listRemote(p, repo, url)).filter(
     ({ name }) =>
       (!(opts.h || opts.r) || name !== 'HEAD') &&
-      (!opts.t || opts.h) &&
+      ((!opts.t && !opts.h) ||
+        (opts.h && name.startsWith('refs/heads/')) ||
+        (opts.t && name.startsWith('refs/tags/'))) &&
+      (!opts.r || !name.endsWith('^{}')) &&
       (!wanted.length || wanted.some((w) => name === w || name.endsWith(`/${w}`)))
   );
   for (const { sha, name } of lines) p.line(`${sha}\t${name}`);

@@ -458,7 +458,7 @@ export function toldFrom(decision: Decision, matter: Matter, file: CustomerFile 
       ? 'The call named above really happens, at that time: say so in a few words, and leave to the call what is better talked over.'
       : 'Nobody phones the player because of this answer. If they asked for a call, say plainly what comes first or why not.',
     place &&
-      `The customer sees all of it at ${place.label}: ${place.url} (use exactly this address when you point there; papers can be handed in there or as a reply to a mail).`,
+      `They see all of it at ${place.label}: ${place.url} (use exactly this address when you point there; papers can be handed in there or as a reply to a mail).`,
     '</customer_account>'
   ]
     .filter(Boolean)

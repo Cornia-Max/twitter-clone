@@ -379,6 +379,7 @@ async function fromPages(item: Located, mine: SourceFile[]): Promise<Finding | n
 
 /* ------------------------------------------------------- posts ---------------------------------------------------- */
 
+/** What the player writes is compared with what lies here. It is never sent to a search engine, not even a piece of it. */
 const others = (): Located[] =>
   allPlatforms().flatMap((platform) =>
     (platform.others?.() ?? []).map((item) => ({ ...item, platform: platform.id }))
@@ -398,37 +399,6 @@ function fromPosts(item: Located, all: Located[]): Finding | null {
       source: { title: other.title, url: other.url, ownerId: by.id, ownerName: by.name },
       share,
       facts: `${percent(share)} of the words are the words of an earlier post by ${by.name} (${new Date(other.at).toDateString()}), without a name.`
-    };
-  }
-  return null;
-}
-
-/** Word for word on the real web: only long posts, asked once each. */
-async function fromTheWeb(item: Located): Promise<Finding | null> {
-  if (item.kind !== 'post') return null;
-  const words = item.shows
-    .replace(/\[[^\]]*\]|https?:\/\/\S+/g, ' ')
-    .trim()
-    .split(/\s+/);
-  if (words.length < 22) return null;
-  const phrase = words.slice(3, 15).join(' ').replace(/["“”]/g, '');
-  const found = await mirror.webSearch(`"${phrase}"`);
-  for (const { url, title, snippet, site } of found.slice(0, 6)) {
-    const { share, words: same } = sameText(snippet, item.shows);
-    if (same < 8 || share < 0.6) continue;
-    const { host, path } = placeOf(url);
-    const handle = /(?:^|\.)(?:x|twitter)\.com$/.test(host) ? path.split('/')[1] : undefined;
-    const org = findOrg(handle ?? host);
-    if (credits(item.shows, handle, org?.name, site)) return null;
-    return {
-      kind: 'post',
-      source: {
-        title,
-        url,
-        ...(org ? { ownerId: orgActor(org).id, ownerName: org.name } : { ownerName: handle ?? site })
-      },
-      share,
-      facts: `The words of this post stand on ${url}, without a name in the post.`
     };
   }
   return null;
@@ -520,8 +490,7 @@ export async function examine(item: Located, sources?: Source[], around = others
     (await fromPages(item, mine)) ??
     (await fromBase(item, mine)) ??
     (await fromWorks(item, mine)) ??
-    fromNames(item, mine) ??
-    (await fromTheWeb(item))
+    fromNames(item, mine)
   );
 }
 

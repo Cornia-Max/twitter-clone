@@ -1,4 +1,4 @@
-import { clock, DAY } from '@/kernel/clock';
+import { clock, DAY, HOUR } from '@/kernel/clock';
 import { createSlice } from '@/kernel/slice';
 import type { Id, Ms } from '@/contracts/common';
 
@@ -75,6 +75,12 @@ export const phoneTalks = createSlice(
 );
 
 export const botName = (): string => phoneTalks.get().name.trim() || 'Autopilot';
+/** Somebody it has on the line, or has just had: what is open with them is settled there, not in writing beside it. */
+export const onPhoneWith = (actorId?: Id): boolean =>
+  !!actorId &&
+  phoneTalks
+    .get()
+    .talks.some((t) => t.actorId === actorId && t.state !== 'done' && clock.now() - t.at < HOUR);
 export const talkOf = (id: Id): PhoneTalk | undefined => phoneTalks.get().talks.find((t) => t.id === id);
 export const changeTalk = (id: Id, change: Partial<PhoneTalk>): void =>
   phoneTalks.set((s) => {

@@ -24,8 +24,14 @@ const KINDS: PlaceKind[] = [
 ];
 const SEEDS = Array.from({ length: 40 }, (_, i) => `place-${i}`);
 
-describe.each(KINDS)('%s', (kind) => {
-  const plans = SEEDS.map((seed) => planOf(kind, seed));
+const ROOMS: [string, PlaceKind, string][] = [
+  ...KINDS.map((kind): [string, PlaceKind, string] => [kind, kind, '']),
+  ['the seat of a government', 'government', 'seat:'],
+  ['a hearing', 'government', 'hearing:']
+];
+
+describe.each(ROOMS)('%s', (_, kind, what) => {
+  const plans = SEEDS.map((seed) => planOf(kind, what + seed));
 
   it('is the same room for the same seed and a different one for another', () => {
     expect(roomOf(kind, 'a')).toEqual(structuredClone(roomOf(kind, 'a')));
@@ -115,9 +121,9 @@ it('makes room for every machine of a data centre', () => {
 
 it('knows how to build everything it plans', () => {
   const missing = new Set(
-    KINDS.flatMap((kind) => SEEDS.flatMap((seed) => planOf(kind, seed).items.map((i) => i.kind))).filter(
-      (kind) => !canMake(kind)
-    )
+    ROOMS.flatMap(([, kind, what]) =>
+      SEEDS.flatMap((seed) => planOf(kind, what + seed).items.map((i) => i.kind))
+    ).filter((kind) => !canMake(kind))
   );
   expect([...missing]).toEqual([]);
 });

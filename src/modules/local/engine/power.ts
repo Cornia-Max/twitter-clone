@@ -6,6 +6,8 @@ import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { provide, tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { record } from '@/world/journal';
+import { localName } from '@/world/local-names';
+import { fullName } from '@/world/personas';
 import { playerName } from '@/world/player';
 import { ringPlayer } from '@/world/ringing';
 import { cutKinds, editAccount, published } from './billing';
@@ -15,7 +17,7 @@ import { currencyOf, perUsd, refreshRates, signOf } from './money';
 import * as notices from './notices';
 import { businessBankAt, hallAt, PROVIDERS, suppliersAt } from './providers';
 import { dateAt, homeAccount, local } from './state';
-import { appetite, household, readServers } from './usage';
+import { appetite, homePower, household, readServers } from './usage';
 import type { Bill, LocalOffice, LocalityService, PowerOutage } from '@/contracts/bills';
 import type { Provider } from './providers';
 import type {} from '@/contracts/crime';
@@ -256,7 +258,9 @@ function noticeUsage(at: Ms): void {
     ringPlayer({
       actorId: account.issuerId,
       as: {
-        name: rng(`meter:${account.id}`).pick(['Denise', 'Paul', 'Andrea', 'Mark', 'Simone']),
+        name:
+          localName(`meter:${account.id}`, local.get().dwelling?.place.countryCode ?? 'US')?.name ??
+          fullName(`meter:${account.id}`),
         role: 'customer operations'
       },
       subject: 'Your electricity use',
@@ -338,6 +342,7 @@ provide('locality', {
       { at: at ?? clock.now(), key: line ? 'local:line' : 'local:street' }
     ),
   home: () => local.get().dwelling?.place,
+  homePower,
   levy: ({ kind, label, dollars, at = clock.now(), days }) => {
     const bill = levy(kind, label, dollars, at, days);
     return bill && published(bill);

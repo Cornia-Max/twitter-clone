@@ -10,7 +10,7 @@ import { loadAt, serverWatts } from '../power';
 import { regionById } from '../regions';
 import { core, dc } from '../state';
 import { onFlow, onPlan, plan, simNow, sync, unplan } from '../sim';
-import { MILESTONES, planById } from './plans';
+import { homeKwhCents, homeWages, MILESTONES, planById } from './plans';
 import { meterLines, turnMeter } from './plant';
 import type { Site, SiteBill, SiteUpgradeKind } from '@/contracts/compute';
 import type { PaySource } from '@/contracts/money';
@@ -45,7 +45,9 @@ const tell = (id: Id, event: 'signed' | 'ready' | 'past_due' | 'suspended' | 're
   if (site) bus.emit('datacenter.site', { site, event });
 };
 export const operatorOf = (site: Site): string =>
-  site.kind === 'home' ? 'Your electric utility' : (site.operator ?? `${site.name} facilities`);
+  site.operator ?? (site.kind === 'home' ? 'Licensed electrician' : `${site.name} facilities`);
+/** Electricity at home is on the household's own bill, never on one of these. */
+export const onHouseholdBill = (site: Site): boolean => site.kind === 'home' && homeKwhCents() !== undefined;
 
 /* ------------------------------------------------------ opening --------------------------------------------------- */
 
@@ -216,7 +218,20 @@ function shutDown(siteId: Id): void {
 
 /* ------------------------------------------------------- energy --------------------------------------------------- */
 
+/** The tariff at home changes with the exchange rate, the fuel and the address. */
+let pricedOn = -1;
+function followTariff(at: Ms): void {
+  const today = Math.floor(at / DAY);
+  const price = today === pricedOn ? undefined : homeKwhCents();
+  if (price === undefined) return;
+  pricedOn = today;
+  for (const site of Object.values(dc.get().sites))
+    if (site.kind === 'home' && site.status !== 'closed' && site.kwhCents !== price)
+      patchSite(site.id, (s) => void (s.kwhCents = price));
+}
+
 onFlow((from, to) => {
+  followTariff(to);
   const added: Record<Id, number> = {};
   const hours = (to - from) / HOUR;
   const nodes = ownedNodes().filter((n) => isUp(n.status));
@@ -261,7 +276,7 @@ function linesOf(site: Site, kwh: number, months: number): SiteBill['lines'] {
       if (cents) lines.push({ label, amountCents: cents });
     }
   }
-  const energy = site.plant ? 0 : Math.round(kwh * site.kwhCents);
+  const energy = site.plant || onHouseholdBill(site) ? 0 : Math.round(kwh * site.kwhCents);
   if (energy)
     lines.push({ label: `Electricity, ${Math.round(kwh).toLocaleString('en-US')} kWh`, amountCents: energy });
   if (site.insurance && months)
@@ -372,7 +387,11 @@ function collect(billId: Id, step: number): void {
     patchSite(site.id, (s) => void (s.status = 'past_due'));
     tell(site.id, 'past_due');
   }
-  if (step === 2) suspend(site.id);
+  if (step === 2) {
+    // Nothing but the insurance is billed here at home: it ends, and the lights stay on.
+    if (onHouseholdBill(site)) return setInsurance(site.id, false);
+    suspend(site.id);
+  }
   const next = DUNNING[step] ?? 45;
   plan('site.dunning', { siteId: site.id, billId, step: step + 1 }, bill.at + next * DAY, `dun:${billId}`);
   if (step < 2)
@@ -380,7 +399,7 @@ function collect(billId: Id, step: number): void {
       operatorOf(site),
       site.name,
       updated,
-      `We could not collect this invoice: ${result.message} We will try again on ${day(bill.at + next * DAY)}. Power is disconnected 15 days after the invoice date.`
+      `We could not collect this invoice: ${result.message} We will try again on ${day(bill.at + next * DAY)}. ${onHouseholdBill(site) ? 'The insurance ends' : 'Power is disconnected'} 15 days after the invoice date.`
     );
   alert({
     from: 'datacenter',
@@ -511,6 +530,9 @@ export function upgradeOptions(
   if (!site || site.status === 'closed') return [];
   const kw = site.powerKw;
   const home = site.kind === 'home';
+  const country = regionById(site.regionId)?.countryCode ?? 'US';
+  // A gas main at the house wall is something of North America.
+  const gas = ['US', 'CA'].includes(country);
   const usdCents = (n: number): Cents => Math.round(n) * 100;
   if (site.kind === 'colo')
     return site.fibreCarriers >= 5
@@ -534,15 +556,23 @@ export function upgradeOptions(
     },
     {
       kind: 'generator',
-      title: home ? 'Natural gas standby generator, 22 kW' : 'Additional generator and tank',
-      costCents: usdCents(home ? 11_800 : 640 * kw),
+      title: home
+        ? gas
+          ? 'Natural gas standby generator, 22 kW'
+          : 'Diesel generator, 12 kVA, with transfer switch'
+        : 'Additional generator and tank',
+      costCents: usdCents(home ? (gas ? 11_800 : 5200 + 2600 * homeWages()) : 640 * kw),
       leadDays: home ? 24 : 160,
-      effect: home ? 'Runs through outages of days' : '+48 hours of runtime'
+      effect: home && gas ? 'Runs through outages of days' : '+48 hours of runtime'
     },
     {
       kind: 'cooling',
-      title: home ? 'Mini-split air conditioner, 18,000 BTU' : 'Redundant cooling units',
-      costCents: usdCents(home ? 4300 : 720 * kw),
+      title: home
+        ? gas || country === 'JM'
+          ? 'Mini-split air conditioner, 18,000 BTU'
+          : 'Split air conditioner, 5.3 kW'
+        : 'Redundant cooling units',
+      costCents: usdCents(home ? 1500 + 2800 * homeWages() : 720 * kw),
       leadDays: home ? 8 : 95,
       effect: home ? '+5.3 kW of cooling' : 'A failed unit no longer stops the hall'
     },
@@ -568,7 +598,7 @@ export function upgrade(siteId: Id, kind: SiteUpgradeKind, source: PaySource): R
   const paid = charge({
     source,
     amountCents: option.costCents,
-    merchant: site.operator ?? 'Critical power & cooling contractor',
+    merchant: site.operator ?? 'Power and cooling contractor',
     memo: option.title,
     category: 'hardware',
     ref: `site:${siteId}`,

@@ -42,6 +42,22 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'plan-a-new-model',
+    at: '2026-12-23T03:35Z',
+    title: 'Plan a new model, read what people write to it',
+    text: 'Run a lab, open Line-up in the Company app and tap New model: name, purpose, price, day. Messages shows whole chats, How it behaves lets you try new instructions side by side, and rivals answer with charts your model stands in.',
+    app: 'company',
+    open: { label: 'Open Company', app: 'company', path: '/' }
+  },
+  {
+    id: 'governments-meet-you',
+    at: '2026-12-23T03:35Z',
+    title: 'Presidents are themselves, and you can visit them',
+    text: 'Write to a president or minister on X and agree on a day: it stands in your calendar, as a call or a visit to their office. They lose patience, block, take an apology and post about it. What governments decide stands on one page, where you can write to the office.',
+    app: 'x',
+    open: { label: 'What governments decided', url: 'https://acts.governments.sim' }
+  },
+  {
     id: 'feed-knows-the-names',
     at: '2026-12-23T03:05Z',
     title: 'The feed knows who is who',

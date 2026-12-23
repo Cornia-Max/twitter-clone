@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { brain, brainAvailable } from '@/brain';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { clamp, hash, rng } from '@/kernel/rng';
@@ -12,6 +14,7 @@ import {
   receivingAccount,
   signAgreement
 } from '@/world/agreements';
+import { getActor } from '@/world/actors';
 import { currentCompany } from '@/world/company';
 import { record } from '@/world/journal';
 import { credit, nextRenewal, usd } from '@/world/money';
@@ -351,6 +354,11 @@ function planBuyer(holdingId: Id, at: Ms): void {
     { at: at + clamp(days, 1, 160) * DAY, key: `property:buyer:${holdingId}` }
   );
 }
+const BUYER = `You decide who asks about an industrial building that stands for sale in one town, and what they would pay. You know the market there: hauliers, family offices, developers, a business that grows out of its yard, speculators, now and then a fool with money. Think of the one who would really turn up for this building at this price this month, and see it with their eyes: what they need it for, what puts them off, what they know from asking around. Many buyers offer far below, some insult the seller, a few pay well because the place fits them. Somebody of their own kind, not the same sort of buyer as those who asked before.
+- job: who they are, their trade or business, concretely, at most 12 words. No real company and no real person.
+- wants: one or two sentences: what for, and what they hold against the building.
+- pays: what the building is worth to them, as a share of the estimate in percent.`;
+
 onTask('property.buyer', async ({ holdingId }, { at }) => {
   const holding = holdingById(holdingId);
   if (!holding?.sale || !live(holding)) return;
@@ -361,23 +369,42 @@ onTask('property.buyer', async ({ holdingId }, { at }) => {
   });
   const others = holdingById(holdingId)?.sale?.offers.filter(({ status }) => status === 'open') ?? [];
   if (others.length > 3) return planBuyer(holdingId, at);
+  if (!brainAvailable('react')) return { retryIn: 6 * HOUR };
+  const { currency } = holding.listing;
+  const worth = worthOf(holding);
+  const before = (holding.sale.offers ?? [])
+    .slice(-5)
+    .map(
+      ({ actorId, amountCents }) =>
+        `${getActor(actorId)?.occupation ?? ''}: ${cash(local(amountCents, currency), currency)}`
+    );
+  const lead = await brain
+    .json({
+      task: 'property.buyer',
+      lane: 'react',
+      system: BUYER,
+      prompt: `Building: ${factsOf(holding.listing).replace(/, [^,]*$/, '')}\nAsked: ${cash(holding.sale.ask, currency)}, for ${Math.round((at - holding.sale.since) / DAY)} days\nEstimate of an appraiser: ${cash(worth, currency)}\nWhat an inspection finds: ${
+        holding.listing.secret.faults
+          .filter(({ id }) => !holding.repaired?.includes(id))
+          .map(({ text }) => text)
+          .join('; ') || 'nothing'
+      }\nInside: ${holding.siteId ? 'a data hall in operation' : 'empty'}\nThe seller: ${currentCompany()?.name ?? playerName()}\nAsked before: ${before.join('; ') || 'nobody'}`,
+      schema: z.object({ job: z.string(), wants: z.string(), pays: z.number() }),
+      maxTokens: 300
+    })
+    .catch(() => undefined);
+  if (!lead) return { retryIn: 6 * HOUR };
   const r = rng(`buyer:${holdingId}:${at}`);
   const buyer = person(`buyer:${holdingId}:${hash(String(at)) % 97}`, {
-    job: r.pick([
-      'Investor in industrial property',
-      'Owner of a haulage company',
-      'Buys halls for a family office',
-      'Runs a small colocation business'
-    ]),
+    job: lead.job.trim().slice(0, 120),
     place: holding.listing.place,
     domain: 'property-buyers.example',
-    bio: 'Buys below the asking price and uses every weakness of a building as an argument.'
+    bio: lead.wants.trim().slice(0, 300)
   });
   // What it is worth to them. Of a bargain they give away only a part.
-  const limit = worthOf(holding) * r.float(0.76, 1.06);
+  const limit = worth * clamp(lead.pays / 100, 0.3, 1.12);
   const { ask } = holding.sale;
   const amount = Math.round((limit > ask ? ask + (limit - ask) * r.float(0, 0.45) : limit) / 1000) * 1000;
-  const { currency } = holding.listing;
   editHolding(
     holdingId,
     (h) =>
@@ -393,7 +420,7 @@ onTask('property.buyer', async ({ holdingId }, { at }) => {
   planBuyer(holdingId, at);
   await letter(buyer.id, {
     subject: `Offer for ${holding.listing.address}`,
-    facts: `${buyer.name} offers ${cash(amount, currency)} for ${fullAddress(holding.listing)}, asked are ${cash(holding.sale.ask, currency)}. Cash at closing in 30 days. ${playerName()} accepts or refuses it on the property's page.`,
+    facts: `${buyer.name} offers ${cash(amount, currency)} for ${fullAddress(holding.listing)}, asked are ${cash(holding.sale.ask, currency)}. Cash at closing in 30 days. What they want it for and hold against it: ${lead.wants.trim()} ${playerName()} accepts or refuses it on the property's page.`,
     at
   });
 });
@@ -473,6 +500,13 @@ export function planTenant(holdingId: Id, at: Ms): void {
     { at: at + rng(`tenant:${holdingId}:${at}`).float(12, 55) * DAY, key: `property:tenant:${holdingId}` }
   );
 }
+const TENANT = `You decide who asks for racks in a small data hall that has space left. You know who has servers and no hall in such a place: a hoster, a clinic, a render house, a telecoms company, a university, somebody who mines coins, a start-up with more ambition than money. Think of the one who would really ask here this month, given the country, the hall, its price band and its record. When nobody would come to this hall, say so.
+- nobody: true when no one comes this time.
+- name: their company, invented. job: the contact's job there. bio: one sentence on what they are like to deal with and what worries them.
+- racks and kw: what they need, within what is free.
+- perKw: dollars a kilowatt and month they offer at first, electricity included. They try to pay less than they could.
+- message: their first message to the operator in their own words, two to four sentences, with the racks, the kilowatts and the monthly price they offer.`;
+
 onTask('property.tenant', async ({ holdingId }, { at }) => {
   const holding = holdingById(holdingId);
   const datacenter = tryService('datacenter');
@@ -486,39 +520,59 @@ onTask('property.tenant', async ({ holdingId }, { at }) => {
   const nodes = datacenter?.nodes(site.id) ?? [];
   const drawn = nodes.reduce((sum, { watts }) => sum + watts / 1000, 0);
   const used = new Set(nodes.map(({ rack }) => rack)).size;
-  const r = rng(`${holdingId}:lead:${at}`);
-  const racks = Math.min(
-    r.pick([1, 2, 2, 4, 6, 10]),
-    site.racks -
-      used -
-      holding.tenants.filter(({ status }) => status === 'running').reduce((sum, t) => sum + t.racks, 0)
-  );
-  const kw = Math.floor(
-    Math.min(racks * Math.min(site.rackKw, r.pick([6, 10, 15])), site.powerKw - taken - drawn)
-  );
-  if (racks < 1 || kw < 4) return;
+  const running = holding.tenants.filter(({ status }) => status === 'running');
+  const freeRacks = site.racks - used - running.reduce((sum, t) => sum + t.racks, 0);
+  const freeKw = Math.floor(site.powerKw - taken - drawn);
+  if (freeRacks < 1 || freeKw < 4) return;
+  if (!brainAvailable('react')) return;
   // Wholesale colocation in 2026 goes for about $190 a kilowatt and month; unknown halls get less.
   const level = clamp((tryService('locality')?.rentLevel(holding.listing.place) ?? 1500) / 1900, 0.7, 1.35);
-  const monthlyCents =
-    Math.round(
-      (kw *
-        100 *
-        r.float(135, 215) *
-        level *
-        (site.redundancy === '2N' ? 1.15 : site.redundancy === 'N' ? 0.8 : 1)) /
-        1000
-    ) * 1000;
+  const usual = Math.round(
+    175 * level * (site.redundancy === '2N' ? 1.15 : site.redundancy === 'N' ? 0.8 : 1)
+  );
+  const { city, country } = holding.listing.place;
+  const outages = (tryService('halls')?.events(site.id) ?? []).filter((event) => at - event.at < 60 * DAY);
+  const lead = await brain
+    .json({
+      task: 'property.tenant',
+      lane: 'react',
+      system: TENANT,
+      prompt: `Hall: ${site.name}, ${city}, ${country}, run by ${currentCompany()?.name ?? playerName()}\nFree: ${freeRacks} racks of up to ${site.rackKw} kW, ${freeKw} kW in all\nRedundancy: ${site.redundancy}; ${site.upsMinutes} minutes of batteries, ${site.generatorHours} hours of diesel; ${site.fibreCarriers} fibre carriers\nUsual price there: about $${usual} a kilowatt and month\nThe last 60 days: ${
+        outages.length
+          ? outages
+              .slice(-4)
+              .map(({ text }) => text)
+              .join('; ')
+          : 'no trouble'
+      }\nTenants so far: ${
+        holding.tenants
+          .slice(-5)
+          .map(({ name, status }) => `${name} (${status})`)
+          .join('; ') || 'none'
+      }`,
+      schema: z.object({
+        nobody: z.boolean(),
+        name: z.string(),
+        job: z.string(),
+        bio: z.string(),
+        racks: z.number(),
+        kw: z.number(),
+        perKw: z.number(),
+        message: z.string()
+      }),
+      maxTokens: 500
+    })
+    .catch(() => undefined);
+  const racks = clamp(Math.round(lead?.racks ?? 0), 0, freeRacks);
+  const kw = clamp(Math.round(lead?.kw ?? 0), 0, Math.min(freeKw, Math.floor(racks * site.rackKw)));
+  if (!lead || lead.nobody || racks < 1 || kw < 1 || !lead.name.trim()) return;
+  const monthlyCents = Math.round((kw * 100 * clamp(lead.perKw, usual * 0.35, usual * 1.6)) / 1000) * 1000;
+  const company = lead.name.trim().slice(0, 60);
   const contact = person(`tenant:${holdingId}:${at}`, {
-    job: r.pick([
-      'Head of infrastructure at a video platform',
-      'Runs IT for a hospital group',
-      'Founder of a hosting company',
-      'Operations lead at a payments company',
-      'Render farm owner'
-    ]),
+    job: `${lead.job.trim().slice(0, 80)}, ${company}`,
     place: holding.listing.place,
-    domain: 'space-wanted.example',
-    bio: 'Looks for racks with power, compares three halls, asks about outages.'
+    domain: `${slug(company) || 'tenant'}.example`,
+    bio: lead.bio.trim().slice(0, 300)
   });
   const agreement = offerAgreement({
     kind: 'lease',
@@ -527,8 +581,8 @@ onTask('property.tenant', async ({ holdingId }, { at }) => {
     counterpartyName: contact.name,
     counterpartyEmail: contact.handles.email,
     companyId: currentCompany()?.id,
-    message: `We are looking for ${racks} racks with ${kw} kW and would take yours for ${usd(monthlyCents)} a month, electricity included.`,
-    text: `# Colocation agreement\n\n**Customer:** ${contact.name}, ${contact.occupation}\n**Hall:** ${site.name}, ${fullAddress(holding.listing)}\n\n${racks} racks with ${kw} kW for ${usd(monthlyCents)} a month, electricity and cooling included, 12 months.\n\nThe operator keeps power and temperature. If the racks are without power for more than 24 hours in a month, the customer may leave at once.`,
+    message: lead.message.trim(),
+    text: `# Colocation agreement\n\n**Customer:** ${company}, represented by ${contact.name}\n**Hall:** ${site.name}, ${fullAddress(holding.listing)}\n\n${racks} racks with ${kw} kW for ${usd(monthlyCents)} a month, electricity and cooling included, 12 months.\n\nThe operator keeps power and temperature. If the racks are without power for more than 24 hours in a month, the customer may leave at once.`,
     obligations: [
       {
         by: 'counterparty',
@@ -552,7 +606,7 @@ onTask('property.tenant', async ({ holdingId }, { at }) => {
       void h.tenants.push({
         id: newId('tenant'),
         actorId: contact.id,
-        name: contact.name,
+        name: company,
         racks,
         kw,
         monthlyCents,

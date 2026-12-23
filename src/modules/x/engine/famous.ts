@@ -162,12 +162,13 @@ async function speak(
   const said = [...ancestorsOf(post), post];
   await seePictures(said.slice(-3));
   const office = officeOf(actor);
+  const transcript = said.map(line);
   const answer = await converse({
     actorId: actor.id,
     channel: 'x_public',
-    transcript: said.map(line),
+    transcript,
     theirJob: !!office,
-    situation: office ? `${attentionOf(office, 'public')} ${situation}` : situation
+    situation: office ? `${attentionOf(office, 'public', transcript)} ${situation}` : situation
   });
   const text = answer.messages[0];
   if (answer.decision !== 'reply' || !text || storedPost(post.id)?.status !== 'live') return null;
@@ -271,7 +272,7 @@ async function answerAsReal(postId: Id, realId: Id, at: Ms): Promise<void> {
     post,
     real,
     at,
-    `${playerLine(author)} is talking to you in public on X. Anything you answer is one public post of at most 280 characters from your own account, seen by all your followers. Not answering is what usually happens.`
+    `${playerLine(author)} is talking to you in public on X. Anything you answer is one public post of at most 280 characters from your own account, seen by all your followers.${officialOf(real.handle) ? '' : ' Not answering is what usually happens.'}`
   );
   if (said) publish(post, real, said, false);
 }

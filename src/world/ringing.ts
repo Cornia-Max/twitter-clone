@@ -105,6 +105,8 @@ export interface CallKind {
   facts?: (ref: string) => string;
   /** What the player's own phone knows about it, for whoever takes the call in their place. */
   records?: (ref: string) => string | undefined;
+  /** While it is still open: how the player says yes to it with one tap, on their own phone. */
+  confirm?: (ref: string) => { label: string; run: () => string } | undefined;
   /** What they can really do while they talk. `lines` is what was said so far. */
   abilities?: (ref: string, lines: TranscriptLine[]) => Ability[];
   /** The line is dead, or nobody picked up. */

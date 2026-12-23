@@ -2,15 +2,20 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { hash, rng } from '@/kernel/rng';
+import { sheetOf } from '@/world/companies';
+import { tryService } from '@/kernel/services';
 import { charge, credit, money, usd } from '@/world/money';
 import { mustSku, skuById, skuByName } from '../catalog';
 import { alert, day, mails } from '../mail';
 import { dc } from '../state';
 import { onPlan, plan, simNow, sync } from '../sim';
 import { modelById, PARTS } from './hardware';
+import { regionById } from '../regions';
 import { siteById } from './sites';
+import type {} from '@/contracts/government';
 import type { HardwareOrder, HardwareQuote, StockItem } from '@/contracts/compute';
 import type { DeliveredOrder } from '@/contracts/system';
+import type {} from '@/modules/shopping/amazon/engine/orders';
 import type { PaySource } from '@/contracts/money';
 import type { Cents, Id, Ms } from '@/contracts/common';
 
@@ -25,13 +30,22 @@ declare module '../sim' {
 }
 
 type Result = { ok: boolean; message?: string };
-const SALES_TAX = 0.0725;
+/** What the state takes on hardware that is delivered there: its own rate, and in the US an average of the states. */
+export function salesTaxAt(regionId: string): { name: string; rate: number } {
+  const country = regionById(regionId)?.countryCode ?? 'US';
+  const own = country === 'US' ? undefined : sheetOf(country)?.sales;
+  return own
+    ? { name: own.name, rate: own.rate }
+    : { name: 'Sales tax', rate: country === 'US' ? 0.0725 : 0 };
+}
 
-/** Next moment a sales desk or a contractor is at work: weekdays, nine to five Pacific. */
-export function nextOfficeHour(from: Ms, workMs: Ms): Ms {
+/** Next moment a sales desk or a contractor is at work: weekdays, nine to five where they sit (Pacific time if unsaid). */
+export function nextOfficeHour(from: Ms, workMs: Ms, regionId?: string): Ms {
+  const lon = regionId ? regionById(regionId)?.lon : undefined;
+  const offset = lon === undefined ? -8 : Math.round(lon / 15);
   let at = from + workMs;
   for (let i = 0; i < 24 * 5; i++) {
-    const local = new Date(at - 8 * HOUR);
+    const local = new Date(at + offset * HOUR);
     const hour = local.getUTCHours();
     if (![0, 6].includes(local.getUTCDay()) && hour >= 9 && hour < 17) return at;
     // Whatever is unfinished in the evening is done first thing in the morning.
@@ -56,9 +70,17 @@ export function requestQuote(input: {
   const id = newId('quote');
   const r = rng(id);
   const shop = items.every(({ model }) => model.vendor === 'Custom' || model.vendor === 'Used');
+  // What a government puts on machines, or takes off, is in the price before anybody haggles.
+  const land = regionById(site.regionId)?.countryCode ?? 'US';
+  const tariffs = tryService('government');
+  const acts = tariffs?.rules('hardware', land) ?? [];
   const lines = items.map(({ model, count }) => {
     // Volume discount in steps, as distributors give it.
-    const unitCents = Math.round(model.priceCents * (count >= 32 ? 0.94 : count >= 8 ? 0.965 : 1));
+    const unitCents = Math.round(
+      model.priceCents *
+        (count >= 32 ? 0.94 : count >= 8 ? 0.965 : 1) *
+        (tariffs?.factor('hardware', land) ?? 1)
+    );
     return {
       modelId: model.id,
       name: model.name,
@@ -70,17 +92,12 @@ export function requestQuote(input: {
   const goods = lines.reduce((sum, l) => sum + l.amountCents, 0);
   const units = items.reduce((sum, { count }) => sum + count, 0);
   const shippingCents = Math.round(shop ? units * 14_500 : goods * 0.006 + units * 38_000);
-  const inUs =
-    site.regionId === 'home' ||
-    !site.regionId.match(
-      /^(montreal|toronto|sao|london|dublin|amsterdam|frankfurt|paris|madrid|stockholm|reykjavik|warsaw|bucharest|tokyo|singapore|mumbai|sydney)/
-    );
-  const taxCents = Math.round(goods * (inUs ? SALES_TAX : 0));
+  const taxCents = Math.round(goods * salesTaxAt(site.regionId).rate);
   const quote: HardwareQuote = {
     id,
     number: `Q-${100_000 + (hash(id) % 900_000)}`,
     at,
-    readyAt: shop ? at + r.int(1, 3) * MINUTE : nextOfficeHour(at, r.float(0.6, 3.5) * HOUR),
+    readyAt: shop ? at + r.int(1, 3) * MINUTE : nextOfficeHour(at, r.float(0.6, 3.5) * HOUR, site.regionId),
     validUntil: at + 30 * DAY,
     siteId: site.id,
     status: 'requested',
@@ -90,7 +107,12 @@ export function requestQuote(input: {
     taxCents,
     totalCents: goods + shippingCents + taxCents,
     depositShare: shop ? 1 : 0.5,
-    leadDays: Math.max(...items.map(({ model }) => r.int(...model.leadDays)))
+    leadDays: Math.max(...items.map(({ model }) => r.int(...model.leadDays))),
+    ...(acts.length && {
+      duty: acts
+        .map(({ title, percent }) => `${percent > 0 ? '+' : ''}${Math.round(percent * 10) / 10}% ${title}`)
+        .join('; ')
+    })
   };
   dc.set((s) => void (s.quotes[id] = quote));
   plan('quote.ready', { quoteId: id }, quote.readyAt, `quote:${id}`);
@@ -299,14 +321,22 @@ onPlan('order.arrive', ({ orderId }, at) => {
 
 /* ------------------------------------------------- parcels from shops --------------------------------------------- */
 
+const CARD = /graphics|video card|gpu/i;
 const COMPLETE = /desktop|gaming pc|tower|workstation|laptop|prebuilt|mini pc|computer/i;
+/** The shelf says it best; a title like 'RTX PRO 6000 Workstation Edition Graphics Card' names a card. */
+const isComputer = ({ title, category }: { title: string; category: string }): boolean =>
+  CARD.test(category)
+    ? false
+    : /desktop|tower|laptop|computer|\bpcs?\b/i.test(category) ||
+      (COMPLETE.test(title) &&
+        (!/graphics card|video card|graphics board/i.test(title) || /\bpc\b|laptop|prebuilt/i.test(title)));
 
 /** Graphics cards bought anywhere else (Amazon, Newegg) end up in the player's hallway. */
 export function receiveParcel(parcel: DeliveredOrder): void {
   for (const item of parcel.items) {
     const sku = item.gpuSkuId ? (skuById(item.gpuSkuId) ?? skuByName(item.gpuSkuId)) : undefined;
     if (!sku || item.quantity < 1) continue;
-    const complete = COMPLETE.test(`${item.title} ${item.category}`);
+    const complete = isComputer(item);
     addStock({
       kind: complete ? 'server' : 'gpu',
       title: complete ? item.title : sku.name,
@@ -320,11 +350,35 @@ export function receiveParcel(parcel: DeliveredOrder): void {
     });
   }
 }
-export const listenForParcels = (): (() => void) =>
-  bus.on('order.delivered', (parcel) => {
-    sync();
-    receiveParcel(parcel);
-  });
+/** What the driver takes back is no longer in the hallway. What was built in or sold in between stays gone. */
+function returnParcel(
+  items: { title: string; category: string; quantity: number; gpuSkuId?: string }[]
+): void {
+  for (const item of items) {
+    const sku = item.gpuSkuId ? (skuById(item.gpuSkuId) ?? skuByName(item.gpuSkuId)) : undefined;
+    if (!sku) continue;
+    if (!isComputer(item)) handBack(sku.id, item.quantity);
+    else {
+      const box = Object.values(dc.get().stock).find(
+        ({ kind, modelId, title }) => kind === 'server' && modelId === `pc-${sku.id}` && title === item.title
+      );
+      if (box) takeStock(box.id, Math.min(box.quantity, item.quantity));
+    }
+  }
+}
+export const listenForParcels = (): (() => void) => {
+  const stops = [
+    bus.on('order.delivered', (parcel) => {
+      sync();
+      receiveParcel(parcel);
+    }),
+    bus.on('order.returned', ({ items }) => {
+      sync();
+      returnParcel(items);
+    })
+  ];
+  return () => stops.forEach((stop) => stop());
+};
 
 /* ------------------------------------------------------- spares --------------------------------------------------- */
 

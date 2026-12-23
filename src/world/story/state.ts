@@ -78,6 +78,8 @@ export interface Story {
   entryId?: Id;
   /** Everybody could read it since then. */
   outAt?: Ms;
+  /** Known to everybody, and they only heard of it on this day, however long it has been so. */
+  newsAt?: Ms;
   headlineIds: Id[];
   /** Over since then: it was so. */
   endedAt?: Ms;
@@ -98,6 +100,8 @@ export interface Reading {
   size: number;
   accuses: boolean;
   grave: boolean;
+  /** People only hear of it now, also when it has been so for a year. Missing in readings from before there was this. */
+  news?: boolean;
   /** What stays with those who count it, with the way there. */
   counted: Counted[];
 }
@@ -158,6 +162,12 @@ export function editStory(id: Id, change: (story: Story) => void): void {
     if (story) change(story);
   });
 }
+
+/** What stands under nobody's name is the matter itself. The other lines are how it was for one side, and stay with it. */
+export const matterOf = (facts: Fact[]): Fact[] => {
+  const matter = facts.filter(({ of }) => !of);
+  return matter.length ? matter : facts.slice(0, 1);
+};
 
 /** Still true, or was until it ended. */
 export const holds = (story: Story): boolean => !story.goneAt;

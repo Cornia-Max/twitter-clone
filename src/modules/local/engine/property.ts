@@ -15,7 +15,7 @@ import { usd } from '@/world/money';
 import { persona } from '@/world/personas';
 import { getPlayer, playerName, simulatedPhoneNumber } from '@/world/player';
 import { issue } from './billing';
-import { moveHome, openAccount } from './dwelling';
+import { moveHome, openAccount, ownerSketch } from './dwelling';
 import { rentLevel, spaceLevel } from './home';
 import { cash, currencyOf, perUsd, toCents } from './money';
 import { accountById, billsOf, local } from './state';
@@ -325,7 +325,7 @@ async function describe(items: Listing[]): Promise<void> {
       prompt: items
         .map(
           (one, i) =>
-            `<ad${i + 1}>${one.kind}, ${one.squareFeet} sq ft${one.beds === undefined ? '' : `, ${one.beds || 'studio, no'} bedrooms`}, ${cash(one.rent, one.currency)} a month, ${one.area}, ${one.place.city}; ${one.facts.join('; ')}${one.kind === 'home' ? '' : `; ${one.powerKw} kW electrical service`}. Owner: ${persona(`listing:${one.id}`).age}, ${persona(`listing:${one.id}`).occupation}</ad${i + 1}>`
+            `<ad${i + 1}>${one.kind}, ${one.squareFeet} sq ft${one.beds === undefined ? '' : `, ${one.beds || 'studio, no'} bedrooms`}, ${cash(one.rent, one.currency)} a month, ${one.area}, ${one.place.city}; ${one.facts.join('; ')}${one.kind === 'home' ? '' : `; ${one.powerKw} kW electrical service`}. Owner: ${ownerSketch(`listing:${one.id}`, one.place).age}, ${ownerSketch(`listing:${one.id}`, one.place).occupation}</ad${i + 1}>`
         )
         .join('\n'),
       maxTokens: 3600,
@@ -359,7 +359,7 @@ export function ownerOf(one: Listing): Actor {
   const what = `Rents out a ${describeShort(one)} for ${cash(one.rent, one.currency)} a month (craigslist ad ${one.id}: ${one.facts.join(', ')}; ${one.powerKw} kW of power). Wants a tenant who pays on time.`;
   if (known) return known;
   return rememberActor({
-    ...persona(`listing:${one.id}`),
+    ...ownerSketch(`listing:${one.id}`, one.place),
     handles: { email: relayOf(one), phone: simulatedPhoneNumber(`listing:${one.id}`) },
     location: one.place.city,
     headline: what,

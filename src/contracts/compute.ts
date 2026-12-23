@@ -978,6 +978,8 @@ export interface HardwareQuote {
   /** 1 = everything up front, 0.5 = half now, half before shipping. */
   depositShare: number;
   leadDays: number;
+  /** What a government put on the prices, or took off, and with which act. */
+  duty?: string;
 }
 
 export interface HardwareOrder {

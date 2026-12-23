@@ -3,9 +3,9 @@ import { clock } from '@/kernel/clock';
 import { inHomeTime } from '@/world/brief';
 import { currentCompany } from '@/world/company';
 import { playerName } from '@/world/player';
-import { publicFacts, trueNumbers } from './facts';
+import { publicFacts, seesBooks, trueNumbers } from './facts';
 import { payOf } from './payroll';
-import { applicationOf, employeeOf, fileOf, hiring, jobOf, linkedin, memberOf, work } from './state';
+import { applicationOf, employeeOf, fileOf, hiring, jobOf, linkedin, memberOf, threads, work } from './state';
 import { usd } from './words';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms } from '@/contracts/common';
@@ -88,6 +88,21 @@ export function staffText(actorId: Id): string | null {
     .join('\n');
 }
 
+/** An investor in talks has the papers themselves. Whoever has asked their questions knows what they think. */
+function booksText(actorId: Id): string {
+  const asked = (threads.get().byId[actorId]?.messages ?? []).filter(({ from }) => from === 'actor').length;
+  return [
+    `The data room of ${currentCompany()?.name} is open in front of them, every deposit of the bank statement with its date and payer, invoices, customers. This is what it says as of today:`,
+    trueNumbers(),
+    'So nothing of this is missing, late or still to be sent, also when they remember waiting for it: they have it and have done the sums. Founders round and mix up which month a fee belongs to; the days of the deposits settle that. Where the player said something else, they can name the difference and what they make of it.',
+    memberOf(actorId)?.investor?.status !== 'invested' &&
+      asked > 4 &&
+      'They see thirty companies a month. A founder gets a round or two of questions from them, and those are over here: they know by now whether they want in, at which price and size, or not at all. That decision is what is left to do.'
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 /** Everything somebody brings into a conversation on LinkedIn. */
 export function situationOf(actor: Actor): string {
   const application = applicationOf(actor.id);
@@ -106,6 +121,7 @@ export function situationOf(actor: Actor): string {
       `The player turned them down for ${jobOf(past.jobId)?.title}.`,
     member?.investor &&
       `They invest: ${member.investor.role} at ${member.investor.firm} (${member.investor.kind}), checks from ${usd(member.investor.minCents, { compact: true })} to ${usd(member.investor.maxCents, { compact: true })}. ${member.investor.thesis}`,
+    member?.investor && seesBooks(actor.id) && booksText(actor.id),
     member?.recruiter &&
       `They are a recruiter at ${member.recruiter.agency} and live off placement fees; the usual one is ${Math.round(member.recruiter.feePart * 100)}% of the first yearly salary. They send nobody before the player has accepted a fee.`,
     !employeeOf(actor.id) &&

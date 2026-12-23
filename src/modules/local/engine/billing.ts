@@ -25,7 +25,7 @@ import {
   tariffFor
 } from './state';
 import { sum } from './tariffs';
-import { measured } from './usage';
+import { measured, readServers } from './usage';
 import type { Arrears, Bill, ComingBill } from '@/contracts/bills';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { ChargeResult, PaySource } from '@/contracts/money';
@@ -165,6 +165,7 @@ export function issue({
   const rate = rateFor(account);
   const provider = providerOf(account);
   const days = Math.max(1, Math.round((to - from) / DAY));
+  if (account.kind === 'electricity') readServers(clock.now());
   const used = tariff?.unit ? measured(account, tariff.unit, from, to) : undefined;
   const gasTariff = lines || !account.also ? undefined : tariffFor(account, account.also);
   const gas = gasTariff && measured(account, gasTariff.unit, from, to, account.also).quantity;

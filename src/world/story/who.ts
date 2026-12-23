@@ -61,8 +61,11 @@ export function settle(party: Party): Party {
     : party;
 }
 
-const LEADS =
-  /\b(chief|ceo|cto|coo|cfo|ciso|general counsel|president|founder|owner|managing director|head of|chair)\b/i;
+/** At the top of a house: nothing of this kind is signed without them. */
+const TOP =
+  /\b(chief|ceo|cto|coo|cfo|ciso|general counsel|founder|owner|managing director|chair(?:man|woman)?|(?<!vice )president)\b/i;
+/** Leads the people whose work it is. */
+const LEADS = /\b(head|director|vice president|vp|partner)\b/i;
 const FILLER = new Set([
   'and',
   'the',
@@ -76,33 +79,40 @@ const FILLER = new Set([
   'lead'
 ]);
 
-/** Whether somebody's job is one of those named. */
-function worksOnIt(title: string, who: string, leads: boolean): boolean {
-  if (/\b(everybody|everyone|all|whole)\b/i.test(who)) return true;
-  if (leads || LEADS.test(title)) return true;
+interface Job {
+  title: string;
+  department: string;
+}
+
+/** Whether somebody's job is one of those named: a secret is known to the few who work on it, not to their whole floor. */
+function worksOnIt({ title, department }: Job, who: string): boolean {
+  if (/\b(everybody|everyone|all|whole)\b/i.test(who) || TOP.test(title)) return true;
   const jobs = plain(who)
     .split(' ')
     .filter((word) => word.length > 2 && !FILLER.has(word));
-  const mine = plain(title);
+  const mine = plain(LEADS.test(title) ? `${title} ${department}` : title).replace(
+    /\b(counsel|lawyer|attorney|solicitor)\b/g,
+    'legal'
+  );
   return jobs.some((job) => mine.includes(job.slice(0, 6)));
 }
 
 /** Their job in a house, when they have one there. */
-function jobAt(actor: Actor, house: Party): { title: string; leads: boolean } | undefined {
+function jobAt(actor: Actor, house: Party): Job | undefined {
   const own = currentCompany();
   if (own && (same(own.name, house.name) || same(own.legalName, house.name))) {
     const employee = activeEmployees().find(({ actorId }) => actorId === actor.id);
-    if (employee) return { title: employee.title, leads: false };
+    if (employee) return { title: employee.title, department: '' };
   }
   const hq = tryService('hq');
   for (const firm of hq?.firms() ?? [])
     if (same(firm.name, house.name)) {
       const seat = hq?.staff(firm.id).find(({ actorId }) => actorId === actor.id);
-      if (seat) return { title: `${seat.title}, ${seat.department}`, leads: false };
+      if (seat) return seat;
     }
   const job =
     actor.kind === 'org' || actor.kind === 'service' ? '' : (actor.occupation ?? actor.headline ?? '');
-  return job && plain(job).includes(plain(house.name)) ? { title: job, leads: false } : undefined;
+  return job && plain(job).includes(plain(house.name)) ? { title: job, department: '' } : undefined;
 }
 
 /** Whoever answers at the counter of a house is not told what its head has signed. */
@@ -119,7 +129,7 @@ function partyOf(story: Story, actor: Actor): Party | undefined {
     if (same(party.name, actor.name) || (org && same(org.name, party.name))) return true;
     if (party.kind !== 'organisation') return false;
     const job = jobAt(actor, party);
-    return !!job && worksOnIt(job.title, party.who, job.leads);
+    return !!job && worksOnIt(job, party.who);
   });
 }
 

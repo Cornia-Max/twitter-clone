@@ -36,7 +36,8 @@ export const given = (p: Proc): Record<string, string> =>
   JSON.parse(p.env.GIT_CONFIG_PARAMETERS || '{}') as Record<string, string>;
 export const globalConfig = async (p: Proc): Promise<ReturnType<typeof parseConfig>> =>
   parseConfig(await p.fs.readText(globalPath(p)).catch(() => ''));
-export async function setting(p: Proc, repo: Repo | null, name: string): Promise<string | undefined> {
+/** `remote.Origin.URL`: the part between the first and the last dot keeps its case. */
+export function settingName(name: string): { section: string; key: string } {
   const at = name.lastIndexOf('.');
   const first = name.indexOf('.');
   const section =
@@ -44,6 +45,10 @@ export async function setting(p: Proc, repo: Repo | null, name: string): Promise
       ? name.slice(0, at).toLowerCase()
       : `${name.slice(0, first).toLowerCase()}${name.slice(first, at)}`;
   const key = name.slice(at + 1).toLowerCase();
+  return { section, key };
+}
+export async function setting(p: Proc, repo: Repo | null, name: string): Promise<string | undefined> {
+  const { section, key } = settingName(name);
   const mine = given(p)[`${section}.${key}`];
   if (mine !== undefined) return mine;
   return (await repo?.config())?.[section]?.[key] ?? (await globalConfig(p))[section]?.[key];

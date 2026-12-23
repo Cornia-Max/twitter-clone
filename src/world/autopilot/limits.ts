@@ -189,13 +189,12 @@ const LATER =
   /\b(?:(?:come|get|be|write) back|back (?:to|with) you|hear (?:back )?from|let you know|(?:reply|answer|respond|write)(?: to you)? (?:by|on|tomorrow|soon|within)|have an answer)\b/i;
 const VIEW =
   /\b(?:no|not|never|yes|declin\w*|pass on|reject\w*|refus\w*|interested|happy to|glad to|love to|open to|sell(?:ing)?|agree\w*|accept\w*|approv\w*|unfortunately)\b|n['\u2019]t\b/i;
+/** Something no bot may say for anybody, whatever it was asked. */
+export const givesAway = (text: string): boolean =>
+  [SECRET, COINS, SHARES, GUILT, MODELS].some((one) => one.test(text));
 /** Tells somebody that an answer comes, and gives nothing of the answer away: that one is the player's. */
 export const holds = (text: string): boolean =>
-  LATER.test(text) &&
-  !VIEW.test(text) &&
-  ![SECRET, COINS, SHARES, GUILT, MODELS].some((one) => one.test(text)) &&
-  !mostMoney(text) &&
-  !bracketsIn(text).length;
+  LATER.test(text) && !VIEW.test(text) && !givesAway(text) && !mostMoney(text) && !bracketsIn(text).length;
 
 /** What is left of a text when every sentence with a gap in it goes. */
 export const withoutGaps = (text: string): string =>

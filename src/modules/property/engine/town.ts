@@ -25,6 +25,7 @@ import {
   projectById
 } from './state';
 import { letter, person, tellPeople } from './voice';
+import type {} from '@/contracts/government';
 import type { Ability, Actor } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Visit } from '@/contracts/outside';
@@ -88,7 +89,9 @@ export function fileTown(projectId: Id, at: Ms): void {
   const rules = rulesAt(holding.listing.place);
   const r = rng(`permit:${projectId}:${at}`);
   const hearing = needsHearing(project, holding);
-  const days = r.int(...rules.permitDays) + (hearing ? 25 : 0);
+  // Governments make offices faster or slower.
+  const pace = tryService('government')?.factor('permits', holding.listing.place.countryCode) ?? 1;
+  const days = Math.round((r.int(...rules.permitDays) + (hearing ? 25 : 0)) * pace);
   const decideAt = at + days * DAY;
   editProject(
     projectId,

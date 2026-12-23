@@ -8,6 +8,7 @@ import { allModels, liveModels } from '../race/state';
 import { menuOf, PRODUCTS } from './products';
 import { has, rulesOf } from './rules';
 import { featureLines } from '../inside/features';
+import { toldLines } from '../inside/behaviour';
 import { insideLines } from '../inside/persona';
 import type { LabModel } from '@/contracts/race';
 import type { Chat, Desk, Project } from './store';
@@ -109,6 +110,7 @@ export function contextOf(
     model &&
       !isInternal(model.id) &&
       `<you_are>${oneLine(model.name)}, released ${day(model.releasedAt)}, ${model.contextLength.toLocaleString('en-US')} tokens of context. ${skill(model)}</you_are>`,
+    ...(model && !isInternal(model.id) ? toldLines(model.id) : []),
     `<models_in_this_app>${menu.map(oneLine).join(', ')}</models_in_this_app>`,
     others.length && `<newest_models_elsewhere>${others.map(oneLine).join('; ')}</newest_models_elsewhere>`,
     news.length && `<what_is_public>\n${news.join('\n')}\n</what_is_public>`,

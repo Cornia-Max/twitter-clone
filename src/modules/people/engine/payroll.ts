@@ -27,6 +27,7 @@ import {
   isWorkday,
   momentOf,
   parseDay,
+  sameDay,
   workdayUntil
 } from './worktime';
 import { usd } from './words';
@@ -473,6 +474,15 @@ export function unpaidWages(): { cents: Cents; since?: Ms; people: number; arriv
   };
 }
 
+/** The latest paydays on which the money came on the day itself, without one that was late in between. */
+export function onTimeInARow(): Day[] {
+  const paid = payroll
+    .get()
+    .runs.filter(({ status, paidAt }) => status === 'paid' && paidAt)
+    .map((run) => ({ due: parseDay(run.payday)!, came: dayAt(run.paidAt!) }));
+  return paid.slice(paid.findLastIndex(({ due, came }) => !sameDay(due, came)) + 1).map(({ due }) => due);
+}
+
 /** What somebody finds when they look at their own account. */
 export function payOf(employeeId: Id): string {
   const mine = payroll.get().runs.flatMap((run) => {
@@ -481,12 +491,15 @@ export function payOf(employeeId: Id): string {
   });
   const open = mine.filter(({ run }) => run.owedSince);
   const last = mine.findLast(({ run }) => run.status === 'paid' && run.paidAt);
+  const row = Math.min(onTimeInARow().length, mine.filter(({ run }) => run.status === 'paid').length);
   return [
     last &&
-      `The ${last.cents} due on ${last.due} is in their account since ${dayText(dayAt(last.run.paidAt!), { weekday: true })}, they have seen it there.`,
+      `The ${last.cents} due on ${last.due} is in their account since ${dayText(dayAt(last.run.paidAt!), { weekday: true })}, they have seen it there, and the stub with date and amount is in their own Gusto and mail.`,
     open.length > 0 &&
       `Not in their account yet: ${open.map(({ run, cents, due }) => `the ${cents} due on ${due}${run.arrivesAt && !isUnpaid(run) ? `, which Gusto says arrives on ${dayText(dayAt(run.arrivesAt), { weekday: true })}` : ''}`).join('; ')}.`,
-    last && !open.length && 'Nothing is owed to them.'
+    last &&
+      !open.length &&
+      `Nothing is owed to them${row > 1 ? `: ${row} paydays in a row on the day itself` : ''}.`
   ]
     .filter(Boolean)
     .join(' ');

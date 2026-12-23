@@ -27,7 +27,11 @@ export function BrandLogo({
   const [broken, setBroken] = useState(false);
   const name = brand?.name ?? key;
   const inner = variant === 'tile' ? Math.round(size * 0.58) : size;
-  const colour = mono ? 'currentColor' : variant === 'tile' ? (brand?.glyph ?? brand?.color) : brand?.color;
+  const colour = mono
+    ? 'currentColor'
+    : variant === 'tile'
+      ? (brand?.glyph ?? brand?.color ?? '#17171a')
+      : brand?.color;
 
   const mark =
     MARKS[key] && !mono ? (

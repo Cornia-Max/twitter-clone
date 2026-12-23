@@ -90,7 +90,8 @@ export function askGrid(
   });
   // Small ones are looked up, large ones are simulated.
   const [shortest, longest] = kw < 300 ? [6, 16] : kw < 2000 ? [18, 45] : [40, 90];
-  const readyAt = at + rng(id).float(shortest, longest) * DAY;
+  const pace = tryService('government')?.factor('permits', listing.place.countryCode) ?? 1;
+  const readyAt = at + rng(id).float(shortest, longest) * pace * DAY;
   editHolding(
     holdingId,
     (h) =>

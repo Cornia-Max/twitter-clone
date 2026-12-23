@@ -8,7 +8,8 @@ import { mirror } from '@/mirror';
 import { getActor, rememberActor } from '@/world/actors';
 import { credit, money } from '@/world/money';
 import { actorOfDomain } from '@/world/desks';
-import { persona } from '@/world/personas';
+import { localName } from '@/world/local-names';
+import { fullName, persona, personaAvatar } from '@/world/personas';
 import { getPlayer, player, simulatedPhoneNumber } from '@/world/player';
 import { closeAccount, issue, openCycle } from './billing';
 import { rentLevel } from './home';
@@ -64,9 +65,22 @@ export function providerActor(company: Provider): Actor {
   );
 }
 
+/** Somebody who owns walls: a first and a last name, and old enough to have paid for them. */
+export const ownerSketch = (seed: string, { countryCode }: Pick<GeoPlace, 'countryCode'>): Actor => {
+  const one = persona(seed);
+  const age = one.age ?? 45;
+  const known = localName(seed, countryCode);
+  return {
+    ...one,
+    name: known?.name ?? fullName(seed),
+    ...(known && { avatarUrl: personaAvatar(seed, known.presents === 'feminine' ? 'woman' : 'man') }),
+    age: age < 32 ? age + 18 : age
+  };
+};
+
 /** Whoever owns the flat. A sketch until the town has been worked out; the name stays. */
 export function landlordFor(seed: string, place: GeoPlace, what: string): Actor {
-  const drawn = persona(`landlord:${seed}`);
+  const drawn = ownerSketch(`landlord:${seed}`, place);
   const known = getActor(drawn.id);
   if (known) return known;
   return rememberActor({

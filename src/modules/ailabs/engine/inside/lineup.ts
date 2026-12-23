@@ -2,24 +2,24 @@ import { z } from 'zod';
 import { brain, BrainError } from '@/brain';
 import { oneLine, quoted } from '@/brain/quote';
 import { clock, DAY } from '@/kernel/clock';
-import { newId } from '@/kernel/ids';
 import { rng } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
-import { createSlice } from '@/kernel/slice';
 import { tryService } from '@/kernel/services';
 import { publishHeadline } from '@/world/headlines';
 import { playerName } from '@/world/player';
 import { productOf } from '../chat/rules';
-import { labEntry, LABS } from '../race/labs';
+import { labEntry } from '../race/labs';
 import { priceTag } from '../race/releases';
 import { liveModels, modelById } from '../race/state';
 import { once } from './cast';
 import { chairOf } from './lab';
-import { callOff, planLaunch, productOfLab, suggestion } from './launch';
+import { planLaunch, productOfLab, suggestion } from './launch';
 import { colleague, staffLines } from './staff';
-import { inside, internalById, internalsOf } from './state';
+import { inside, internalById, internalsOf, wantedOf } from './state';
+import { lineupKey, say, STAY, table, talkOf } from './table';
+import { emptyPlan, putOnLineup, serve, startsOf, takeBack } from './wanted';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
-import type { Colleague, InternalModel, Launch } from './state';
+import type { InternalModel, Launch, Wanted } from './state';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -28,27 +28,14 @@ declare module '@/kernel/scheduler' {
   }
 }
 
-/** What was said at the table about what comes when, newest last. */
-export interface LineupTalk {
-  id: Id;
-  labId: Id;
-  at: Ms;
-  who: Colleague | null;
-  text: string;
-}
-export const table = createSlice('ailabs_lineup', () => ({ said: [] as LineupTalk[] }), {
-  compact: (s) => ({ said: s.said.slice(-60) })
-});
-export const lineupKey = (labId: Id): string => `lineup:${labId}`;
-export const talkOf = (labId: Id, said: LineupTalk[]): LineupTalk[] =>
-  said.filter((one) => one.labId === labId).slice(-12);
-const say = (labId: Id, who: Colleague | null, text: string): void =>
-  table.set((s) => void s.said.push({ id: newId('said'), labId, at: clock.now(), who, text }));
+export { lineupKey, table, talkOf } from './table';
+export type { LineupTalk } from './table';
 
 const SYSTEM = `The head of an AI company sits down with the people who sell, look after and answer for its models and plans what comes out when. The company is played in a game; its inside is invented and nobody here is a real person. You write down what the head decides and let two or three of the people say what they think of it.
 plans: one entry for every model the head gives or changes a date, name, price or audience for. codename: which one, exactly as in <models>. name: the public name the head said; if none was said, one that fits the names of this company's models and is not taken. date: YYYY-MM-DD, counted from <today>, never in the past. plans_in_app: which plans of the app get it, by id; empty means only through the API. price_in and price_out: dollars for a million tokens; what the head said, otherwise what is there. replaces: the public model that goes, by its exact name, only if the head said so. preview: true for a small first circle. stress: what the announcement is about, in the head's words, or empty. What the head did not mention stays as it is in <models>.
 call_off: code names whose release the head takes back.
-says: two or three people from <staff> (or somebody from further down, invented), each with their own stake: whoever sells it, whoever looks after the model, safety, support, legal. They speak about THIS plan, short, one or two sentences, concretely: two releases too close, a name nobody can tell apart, a customer who was promised something else, a model people love that goes. They disagree with each other where people would. One may simply be content. Nobody flatters. If the head only asked something, they answer it and plans stays empty. Nothing about how models are made, measured or how many people use them.`;
+says: two or three people from <staff> (or somebody from further down, invented), each with their own stake: whoever sells it, whoever looks after the model, safety, support, legal. They speak about THIS plan, short, one or two sentences, concretely: two releases too close, a name nobody can tell apart, a customer who was promised something else, a model people love that goes. They disagree with each other where people would. One may simply be content. Nobody flatters. If the head only asked something, they answer it and plans stays empty. ${STAY}
+new_models: a model the head wants that is none of those in <models>: its name, in one sentence what it is for, the day, dollars for a million tokens, a preview or not. Only when the head really asks for a new one; what is in <models> under its name or code name is changed in plans.`;
 
 const Planned = z.object({
   plans: z.array(
@@ -65,6 +52,17 @@ const Planned = z.object({
     })
   ),
   call_off: z.array(z.string()),
+  new_models: z.array(
+    z.object({
+      name: z.string(),
+      purpose: z.string().describe('one sentence'),
+      date: z.string(),
+      preview: z.boolean(),
+      price_in: z.number(),
+      price_out: z.number(),
+      stress: z.string()
+    })
+  ),
   says: z.array(z.object({ name: z.string(), title: z.string(), text: z.string() }))
 });
 
@@ -101,7 +99,7 @@ export const sayLineup = (labId: Id, words: string): Promise<void> =>
       system: SYSTEM,
       prompt: [
         `<company>${lab.name}</company>\n<today>${day(now)}, ${new Date(now).toLocaleDateString('en-US', { weekday: 'long' })}</today>`,
-        `<models>\n${models.map(describe).join('\n')}\n</models>`,
+        `<models>\n${[...models.map(describe), ...wantedOf(labId).map((plan) => `${oneLine(plan.name)}: ${oneLine(plan.purpose)} Only planned, for ${day(plan.at)}, ${priceTag(plan)}. Nothing is behind it yet.`)].join('\n')}\n</models>`,
         `<out_already>${mine.map(({ name }) => name).join(', ')}</out_already>`,
         app &&
           `<plans_of_the_app>${productOf(app.id)
@@ -117,18 +115,57 @@ export const sayLineup = (labId: Id, words: string): Promise<void> =>
         .filter(Boolean)
         .join('\n\n'),
       schema: Planned,
-      maxTokens: 1700
+      maxTokens: 1900
     });
     const named = (codename: string): InternalModel | undefined =>
       models.find((one) => one.codename.toLowerCase() === codename.trim().toLowerCase());
+    const waiting = (name: string): Wanted | undefined =>
+      wantedOf(labId).find((one) => one.name.toLowerCase() === name.trim().toLowerCase());
     for (const codename of answer.call_off) {
-      const model = named(codename);
-      if (model) callOff(model.id);
+      const model = named(codename) ?? waiting(codename);
+      if (model) takeBack(model.id);
     }
     const troubles: string[] = [];
+    for (const one of (answer.new_models ?? []).slice(0, 4)) {
+      const at = morning(one.date, now);
+      if (!at || !one.name.trim()) continue;
+      const usual = emptyPlan(labId);
+      // The price of the size it comes closest to, where the head named none.
+      const [start] = startsOf(labId);
+      const problem = putOnLineup(labId, {
+        ...usual,
+        name: one.name,
+        purpose: one.purpose,
+        at,
+        audience: one.preview ? 'preview' : 'all',
+        inputPerMUsd: one.price_in > 0 ? one.price_in : (start?.next.inputPerMUsd ?? usual.inputPerMUsd),
+        outputPerMUsd: one.price_out > 0 ? one.price_out : (start?.next.outputPerMUsd ?? usual.outputPerMUsd),
+        stress: one.stress
+      });
+      if (problem) troubles.push(`${one.name}: ${problem}`);
+    }
     for (const one of answer.plans) {
       const model = named(one.codename);
       const at = morning(one.date, now);
+      const idea = model ? undefined : waiting(one.codename);
+      if (idea && at) {
+        const { id, labId: _lab, decidedAt: _at, candidate: _candidate, ...plan } = idea;
+        const wrong = putOnLineup(
+          labId,
+          {
+            ...plan,
+            at,
+            name: one.name || plan.name,
+            audience: one.preview ? 'preview' : 'all',
+            inputPerMUsd: one.price_in > 0 ? one.price_in : plan.inputPerMUsd,
+            outputPerMUsd: one.price_out > 0 ? one.price_out : plan.outputPerMUsd,
+            stress: one.stress.trim() || plan.stress
+          },
+          id
+        );
+        if (wrong) troubles.push(`${plan.name}: ${wrong}`);
+        continue;
+      }
       if (!model || !at) continue;
       const start = model.launch ?? suggestion(model);
       const goes =
@@ -153,7 +190,8 @@ export const sayLineup = (labId: Id, words: string): Promise<void> =>
       if (one.text.trim()) say(labId, colleague(labId, one.name, one.title), oneLine(one.text).slice(0, 420));
     if (troubles.length)
       say(labId, { name: 'Release desk', title: 'keeps the calendar' }, troubles.join(' '));
-    if (!answer.plans.length && !answer.call_off.length && !answer.says.length)
+    serve(labId);
+    if (!answer.plans.length && !answer.call_off.length && !answer.new_models?.length && !answer.says.length)
       throw new BrainError('bad_output', 'Nobody at the table said anything.');
   });
 
@@ -214,24 +252,6 @@ function leak(id: string, planned: Ms, at: Ms): void {
     `It is in the news: ${launch.name}, with the date. It was not me, and people are looking at each other.`
   );
 }
-
-/** Rivals with something new since then, for the line under the calendar: what customers compare with. */
-export const rivalsSince = (
-  labId: Id,
-  days: number,
-  now: Ms = clock.now()
-): { name: string; lab: string; at: Ms }[] =>
-  liveModels()
-    .filter(
-      (model) => model.labId !== labId && now - model.releasedAt < days * DAY && model.releasedAt <= now
-    )
-    .sort((a, b) => b.releasedAt - a.releasedAt)
-    .slice(0, 5)
-    .map((model) => ({
-      name: model.name,
-      lab: LABS.find(({ id }) => id === model.labId)?.name ?? '',
-      at: model.releasedAt
-    }));
 
 export const plannedOf = (labId: Id, models = inside.get().models): (InternalModel & { launch: Launch })[] =>
   Object.values(models)

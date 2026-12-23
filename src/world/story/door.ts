@@ -1,8 +1,8 @@
 import { oneLine } from '@/brain/quote';
-import { clock } from '@/kernel/clock';
+import { clock, DAY } from '@/kernel/clock';
 import { oddDates } from './dates';
 import { LINE, TAG, unmarked, WHO } from './marks';
-import { isOut, stories } from './state';
+import { isOut, matterOf, stories } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Party, Story } from './state';
 
@@ -91,12 +91,16 @@ const when = (story: Story): string => {
     : '';
   return `${story.sinceText ? `since ${story.sinceText}` : 'for some time'}${ended}`;
 };
+/** For a while people remember that they have not always known it. */
+const heard = ({ newsAt }: Story): string =>
+  newsAt && clock.now() - newsAt < 30 * DAY
+    ? `, but it only became known on ${new Date(newsAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}`
+    : '';
 
 /** The matter itself, as far as there is room. */
 const core = (story: Story, most = MOST - 60): string =>
   short(
-    story.facts
-      .filter(({ of }) => !of || isOut(story))
+    matterOf(story.facts)
       .map(({ text }) => oneLine(text))
       .join(' '),
     most
@@ -122,7 +126,7 @@ export function publicLines(words: string): string {
       story.goneAt
         ? `What was reported about "${oneLine(story.title)}" was a rumour. Nobody could ever show that anything like it happened.`
         : story.known === 'everybody'
-          ? `True in this world and widely known, ${when(story)}: ${core(story, found.length > 1 ? 260 : undefined)}`
+          ? `Widely known, and nobody doubts that it is so, ${when(story)}${heard(story)}: ${core(story, found.length > 1 ? 260 : 400)} Nobody asks for a source, a proof, a number or a contract${story.accuses ? ', though whoever it blames may deny their part' : ''}: people say what they think of it, what it means for them, or joke.`
           : `It has come out and people talk about it (${when(story)}), those concerned have their own version: ${core(story, found.length > 1 ? 260 : 380)}`
     )
     .join('\n');
@@ -149,8 +153,7 @@ function placed(prompt: string): string {
       const own = party
         ? story.facts.filter(({ of }) => of === party.name).map(({ text: t }) => oneLine(t))
         : [];
-      const side =
-        own.length && !isOut(story) && cost.left > 0 ? ` Their side of it: ${short(own.join(' '), 180)}` : '';
+      const side = own.length && cost.left > 0 ? ` Their side of it: ${short(own.join(' '), 180)}` : '';
       cost.left -= side.length;
       return [`Knows matter ${number} from the inside.${side}`];
     });
@@ -159,10 +162,10 @@ function placed(prompt: string): string {
   if (!used.size) return text;
   const matters = [...used].map(([story, number]) =>
     isOut(story)
-      ? `Matter ${number}, true, ${when(story)}: ${core(story, 200)}`
-      : `Matter ${number}, true, ${when(story)}, NOT public: ${core(story, 320)}`
+      ? `Matter ${number}: ${oneLine(story.title)}. Everybody knows it. How it was for one side stands only in that one's own lines: nobody else knows that part or hints at it.`
+      : `Matter ${number}, true, ${when(story)}, NOT public: ${core(story, 320)} Only whoever's own lines say that they know it does; nobody else here has any idea, and nothing they say may hint at it.`
   );
-  return `<known_to_few>\n${matters.join('\n')}\nOnly whoever's own lines say that they know a matter knows it; nobody else here has any idea, and nothing they say may hint at it. Those who know behave as they really would: asked for it they do not simply confirm it, and whether they dodge, lie, brag, get nervous or let something slip follows from who they are.\n</known_to_few>\n${text}`;
+  return `<known_to_few>\n${matters.join('\n')}\nThose who know behave as they really would: asked for it they do not simply confirm it, and whether they dodge, lie, brag, get nervous or let something slip follows from who they are.\n</known_to_few>\n${text}`;
 }
 
 /** Stands in what ./check has found out about a file: then the dates are in there already. */

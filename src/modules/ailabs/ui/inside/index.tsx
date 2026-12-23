@@ -4,7 +4,10 @@ import { openApp } from '@/os/api';
 import { BrandLogo } from '@/ui/brand-logo';
 import { useChair } from '../../engine/inside/lab';
 import { features } from '../../engine/inside/features';
-import { inside, internalById } from '../../engine/inside/state';
+import { appKey } from '../../engine/inside/behaviour';
+import { messages } from '../../engine/inside/messages';
+import { anyModel, inside, internalById } from '../../engine/inside/state';
+import { planById } from '../../engine/inside/wanted';
 import { people } from '../../engine/inside/users';
 import { labEntry } from '../../engine/race/labs';
 import { PAGES } from '../../engine/status';
@@ -17,9 +20,16 @@ import { Products } from './products';
 import { Status } from './status';
 import { Talk } from './talk';
 import { FeaturePage, Team } from './team';
-import { UserPage, Users } from './users';
+import { UserPage } from './users';
+import { Behaviour, Behaviours } from './behaviour';
+import { ChatPage, Messages } from './chats';
+import { NewModel } from './wanted';
 import type { SurfaceProps } from '@/contracts/module';
 import type { LabContext } from './kit';
+
+/** There are more tabs than a phone is wide. */
+const intoView = (tab: HTMLElement | null): void =>
+  tab?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
 
 /** One lab from the inside, for whoever is at its head. `path` begins after the lab: '/models/…'. */
 export function LabInside({
@@ -40,6 +50,7 @@ export function LabInside({
   inside.use((s) => s.models);
   const { ordered } = features.use((s) => ({ ordered: s.byId }));
   const { users } = people.use((s) => ({ users: s.users }));
+  const { chats } = messages.use((s) => ({ chats: s.chats }));
   const context = useMemo(() => (lab && chair ? { lab, chair, go } : null), [lab, chair, go]);
   if (!context || !lab)
     return (
@@ -66,17 +77,36 @@ export function LabInside({
       ? ordered[id]
       : undefined;
   const user = page === 'users' ? users.find((one) => one.id === id && one.labId === labId) : undefined;
+  const chat = page === 'messages' ? chats.find((one) => one.id === id && one.labId === labId) : undefined;
+  // The people behind the chats have their page under the same tab.
+  const tab = page === 'users' ? 'messages' : page;
   const tabs: [string, string][] = [
     ['team', 'Engineers'],
-    ['users', 'Users'],
     ['lineup', 'Line-up'],
+    ['messages', 'Messages'],
+    ['behaviour', 'How it behaves'],
     ['models', 'Models'],
     ['products', 'Products'],
     ...(PAGES.some((entry) => entry.labId === labId) ? [['status', 'Status'] as [string, string]] : [])
   ];
   const content = (): React.JSX.Element => {
     if (page === 'team') return built ? <FeaturePage key={built.id} one={built} /> : <Team />;
-    if (page === 'users') return user ? <UserPage key={user.id} user={user} /> : <Users />;
+    if (page === 'users') return user ? <UserPage key={user.id} user={user} /> : <Messages who />;
+    if (page === 'messages')
+      return chat ? (
+        <ChatPage key={chat.id} chat={chat} user={users.find((one) => one.id === chat.userId)} />
+      ) : (
+        <Messages />
+      );
+    if (page === 'behaviour')
+      return id === appKey(labId) || (id && anyModel(id)?.labId === labId) ? (
+        <Behaviour key={id} id={id} />
+      ) : (
+        <Behaviours />
+      );
+    if (page === 'lineup' && id === 'new') return <NewModel key='new' />;
+    if (page === 'lineup' && id === 'change' && step && planById(step))
+      return <NewModel key={step} about={step} />;
     if (page === 'lineup') return <Lineup />;
     if (page === 'products') return <Products />;
     if (page === 'status') return <Status />;
@@ -105,12 +135,13 @@ export function LabInside({
                 <button
                   key={key}
                   type='button'
-                  aria-current={page === key ? 'page' : undefined}
+                  aria-current={tab === key ? 'page' : undefined}
+                  ref={tab === key ? intoView : undefined}
                   onClick={() => go(`/${key}`)}
                   className={cn(
-                    'h-9 shrink-0 cursor-pointer rounded-lg px-3 text-[14px] whitespace-nowrap',
+                    'h-11 shrink-0 cursor-pointer rounded-lg px-3 text-[14px] whitespace-nowrap',
                     RING,
-                    page === key ? 'bg-(--select) font-medium' : 'text-(--soft) hover:bg-(--hover)'
+                    tab === key ? 'bg-(--select) font-medium' : 'text-(--soft) hover:bg-(--hover)'
                   )}
                 >
                   {name}

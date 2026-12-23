@@ -1,9 +1,14 @@
+import { provide } from '@/kernel/services';
 import { contributeBrief } from '@/world/brief';
 import { countryName } from '@/world/governments';
 import { refreshGovernments } from '@/world/governments/live';
+import { startPolice } from './bribe';
+import { startCapital } from './capital';
+import { service } from './effects';
 import { firstLook, startLooking } from './look';
 import { startGovernmentPowers } from './powers';
-import { startSteps } from './steps';
+import { startSketches } from './sketch';
+import { heal, startSteps } from './steps';
 import { government } from './state';
 import type { Unsubscribe } from '@/contracts/common';
 
@@ -21,8 +26,17 @@ export function startGovernment(): Unsubscribe[] {
           `Government (${countryName(act.country)}, ${act.status === 'in_force' ? 'in force' : 'announced'}): ${act.summary}`
       )
   );
+  provide('government', service);
   firstLook();
-  return [...startLooking(), ...startSteps(), startGovernmentPowers()];
+  heal();
+  return [
+    ...startLooking(),
+    ...startSteps(),
+    ...startCapital(),
+    startPolice(),
+    startSketches(),
+    startGovernmentPowers()
+  ];
 }
 
 export const keepUpToDate = (): void => void refreshGovernments();

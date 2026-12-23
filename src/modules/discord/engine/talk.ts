@@ -49,7 +49,8 @@ import {
   placeText,
   speakersFor,
   seeFiles,
-  transcriptOf
+  transcriptOf,
+  wordless
 } from './prompt';
 import { resolveText } from './resolve-text';
 import { createThread, moderate, threadsOf } from './servers';
@@ -423,7 +424,7 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
       request.cause ? `What makes them talk now: ${request.cause}` : 'React to the latest messages.',
       lastBy && lastBy !== myId()
         ? `The last message is by ${userOf(lastBy).username}, who does not answer themselves: a question in it is for the others, and if none of them is here now it stays open.`
-        : ''
+        : wordless(numbers.get(numbers.size))
     ].join('\n'),
     schema
   })) as Core & { pay?: Pay; computer?: Computer; work?: Work; moderation?: Moderation; deeds?: Deeds };

@@ -66,6 +66,7 @@ export { appealCase, casesAgainst, postingBlock } from './moderation';
 export { REPORT_REASONS, RULES } from './moderation-rules';
 export { proposeNote, rateNote } from './notes';
 export { forgetSearch, rememberSearch } from './search';
+export { listed } from './catalogue';
 export { setInterests } from './feed';
 export { buzz, sentiment, standingOf } from './reputation';
 export { findOnX, lookup } from './sync';

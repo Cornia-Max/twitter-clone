@@ -136,9 +136,12 @@ export function factsFor(server: Server | undefined, now: Ms = clock.now()): str
       lines.push(
         `<work>\n${open
           .slice(-14)
-          .map(({ title, status, hours, dueAt, employeeId, result }) => {
+          .map(({ title, status, hours, createdAt, dueAt, employeeId, result }) => {
             const who = Object.keys(server.members).find((id) => employeeOf(id)?.id === employeeId);
             const said = result ? oneLine(result).slice(0, 220) : '';
+            const since = work
+              .filter((w) => w.employeeId === employeeId && (w.doneAt ?? 0) > createdAt && w.files?.length)
+              .flatMap((w) => w.files!.map(({ name }) => `${name} (${when(w.doneAt!, now)})`));
             const due = new Date(dueAt).toLocaleDateString('en-US', {
               weekday: 'short',
               month: 'short',
@@ -147,7 +150,7 @@ export function factsFor(server: Server | undefined, now: Ms = clock.now()): str
             });
             const stands = {
               doing: `in the works${hours ? `, due ${due}` : ', only just taken on'}, nothing to show so far`,
-              blocked: `stuck, nothing written or made. They wait for the player's answer to this: ${said}`,
+              blocked: `stuck since ${when(createdAt, now)}, when they asked the player this: ${said}${since.length ? ` Since then they have handed over ${since.slice(-3).join(', ')}, which may be just that.` : ' Nothing written or made so far.'}`,
               done: `handed in: ${said}`,
               dropped: ''
             }[status];

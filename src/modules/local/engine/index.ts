@@ -1,4 +1,4 @@
-import { clock, DAY } from '@/kernel/clock';
+import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { provide } from '@/kernel/services';
 import { contributeBrief } from '@/world/brief';
 import { alsoKnowsPhone } from '@/world/phone-number';
@@ -12,7 +12,7 @@ import { insurer } from './insurance';
 import { catchUpPower, cutOff, followSupply, lookAround, lineOutage, outage } from './power';
 import { followContracts } from './property';
 import { homeAccount, local, providerOf } from './state';
-import { castTown, followNeighbourhood, townPowers } from './town';
+import { castTown, hearServers, townPowers } from './town';
 import { homeEnergy } from './usage';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 
@@ -92,7 +92,6 @@ export function startLocal(): Unsubscribe[] {
     followLeases(),
     followContracts(),
     followSupply(),
-    followNeighbourhood(),
     followCompany(),
     player.subscribe((state, before) => void (state.me !== before.me && settleIn()))
   ];
@@ -102,6 +101,13 @@ export function tick(now: Ms): void {
   if (!local.get().dwelling) void settleIn(now);
   lookAround(now);
   void castTown(now);
+  if (now - listenedAt < 20 * MINUTE) return;
+  listenedAt = now;
+  void hearServers(now);
 }
+let listenedAt = 0;
 
-export { catchUpPower as settle };
+export function settle(from: Ms, to: Ms): void {
+  catchUpPower(from, to);
+  void hearServers(to);
+}

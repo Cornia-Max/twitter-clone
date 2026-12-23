@@ -375,7 +375,8 @@ export function cleanText(text: string, author?: string, limit = 280): string {
   out = out
     .replace(/\s*—\s*/g, ', ')
     .replace(/\n{3,}/g, '\n\n')
-    // Broken off in the middle of a list of thoughts.
+    // Broken off in the middle of a list of thoughts, or right before what the picture shows.
+    .replace(/\s+\[?(?:picture|gif)\s*:\s*(?:none\.?)?\]?\s*$/i, '')
     .replace(/[,;]\s*$/, '');
   if (out.length <= limit) return out;
   const cut = out.slice(0, limit - 1);

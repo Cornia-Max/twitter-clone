@@ -217,24 +217,27 @@ describe('sites and names', () => {
 describe('looking around', () => {
   let stop = (): void => undefined;
   afterEach(() => stop());
-  it('looks at each version once', async () => {
+  it('looks at each version once, and what the player wrote stays here', async () => {
     const long =
       'This is a rather long post of mine about nothing in particular that goes on for more than twenty two words so that it is worth asking somebody.';
     const mine = { ...thing({ platform: 'x', kind: 'post', shows: long, volume: undefined }) };
+    let read = 0;
     stop = hostContent({
       id: 'x',
       name: 'X',
       copyrightMail: 'copyright@x.com',
       mine: () => [mine],
+      others: () => (read++, []),
       find: () => mine,
       takeDown: () => true,
       putBack: () => true
     });
     await lookAround();
     await lookAround();
-    expect(world.asked).toBe(1);
+    expect(read).toBe(1);
     mine.shows += ' And more.';
     await lookAround();
-    expect(world.asked).toBe(2);
+    expect(read).toBe(2);
+    expect(world.asked).toBe(0);
   });
 });

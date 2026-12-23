@@ -137,6 +137,19 @@ function pay(usdAmount: number, paidTo: string, what: string, at: Ms): number {
   return result.ok ? cents : 0;
 }
 
+/** Whoever is paid and brings nothing knows it, and knows what it leads to. */
+function idle(employeeId: string): string | false {
+  const own = work.get().items.filter((w) => w.employeeId === employeeId);
+  const last = Math.max(0, ...own.map(({ status, doneAt }) => (status === 'done' ? (doneAt ?? 0) : 0)));
+  const waits = own.some(({ status }) => status === 'blocked' || status === 'dropped');
+  return (
+    last > 0 &&
+    waits &&
+    clock.now() - last > 2 * WEEK &&
+    `They have handed in no work for ${Math.round((clock.now() - last) / WEEK)} weeks; people get let go for that, whoever is right`
+  );
+}
+
 /** What somebody knows about the last weeks at work, for whoever plays them. */
 export function mindOf(employeeId: string): string {
   const shocks = fileOf(employeeId)?.mood.shocks ?? [];
@@ -144,7 +157,11 @@ export function mindOf(employeeId: string): string {
   const pay = payOf(employeeId);
   const owed = pay.includes('Not in their account');
   const recent = shocks.filter(({ at, why }) => at > since && (owed || why !== NOT_PAID)).slice(-3);
-  return [recent.length > 0 && `on their mind at work: ${recent.map(({ why }) => why).join('; ')}`, pay]
+  return [
+    recent.length > 0 && `on their mind at work: ${recent.map(({ why }) => why).join('; ')}`,
+    pay,
+    idle(employeeId)
+  ]
     .filter(Boolean)
     .join('. ');
 }

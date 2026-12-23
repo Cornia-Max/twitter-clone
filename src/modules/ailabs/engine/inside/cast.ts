@@ -11,7 +11,7 @@ import { capabilityOf, nextUp } from '../race/releases';
 import { allModels, inWords, liveModels, modelById, race } from '../race/state';
 import { chairOf } from './lab';
 import { colleague, staffLines } from './staff';
-import { inside, internalsOf } from './state';
+import { inside, internalsOf, wantedOf } from './state';
 import type { BrainProblem, Lane } from '@/brain';
 import type { Id } from '@/contracts/common';
 import type { Candidate } from '../race/pipeline';
@@ -75,6 +75,30 @@ export function candidatesOf(labId: Id): Candidate[] {
   return list;
 }
 
+/**
+ * What the lab turns to after all that: the same calendar of the race, read further on. For plans of the head that find
+ * nothing free. `not`: seeds that are spoken for.
+ */
+export function laterFor(labId: Id, not: string[] = []): Candidate | undefined {
+  const { startedAt, attempts } = race.get();
+  const models = allModels();
+  if (!startedAt || !models.some((model) => model.labId === labId)) return undefined;
+  const taken = new Set([
+    ...not,
+    ...Object.values(inside.get().models).map(({ candidate }) => candidate.seed)
+  ]);
+  const waiting = nextUp(labId);
+  if (waiting && !taken.has(waiting.seed)) return waiting;
+  const about = { from: clock.now(), pace: frontierPace(models, clock.now()) };
+  const attempt = (attempts[labId] ?? 0) + 50;
+  const next: Candidate[] = [];
+  for (let step = 1; step < 40 && next.length < 4; step++) {
+    const one = nextCandidate(labId, models, { ...about, attempt: attempt + step });
+    if (one && !taken.has(one.seed)) next.push(one);
+  }
+  return next.sort((a, b) => a.readyAt - b.readyAt)[0];
+}
+
 export function needsCast(labId: Id): boolean {
   if (!chairOf(labId) || !race.get().startedAt) return false;
   const here = internalsOf(labId);
@@ -121,19 +145,24 @@ const step = (gain: number): string =>
 
 export const castKey = (labId: Id): string => `cast:${labId}`;
 
-/** Finds out what lies in the drawer of this lab. Fills up what is there, and never changes what the player has met. */
-export const castInside = (labId: Id, lane: Lane = 'live'): Promise<void> =>
+/**
+ * Finds out what lies in the drawer of this lab. Fills up what is there, and never changes what the player has met.
+ * `only`: these are ready now, whatever else there is.
+ */
+export const castInside = (labId: Id, lane: Lane = 'live', only?: Candidate[]): Promise<void> =>
   once(castKey(labId), async () => {
     const entry = labEntry(labId);
-    if (!entry || !needsCast(labId)) return;
+    if (!entry || !(only || needsCast(labId))) return;
     const known = Object.values(inside.get().models).filter((model) => model.labId === labId);
-    const fresh = candidatesOf(labId).filter(
+    const spoken = new Set(wantedOf(labId).flatMap(({ candidate }) => candidate?.seed ?? []));
+    const fresh = (only ?? candidatesOf(labId)).filter(
       ({ seed, basedOn }) =>
         !known.some(({ candidate }) => candidate.seed === seed) &&
-        !internalsOf(labId).some(({ candidate }) => candidate.basedOn === basedOn)
+        (only ||
+          (!spoken.has(seed) && !internalsOf(labId).some(({ candidate }) => candidate.basedOn === basedOn)))
     );
     const now = clock.now();
-    if (!fresh.length) return inside.set((s) => void (s.castAt[labId] = now));
+    if (!fresh.length) return only ? undefined : inside.set((s) => void (s.castAt[labId] = now));
     const ids = fresh.map((_, i) => `m${i + 1}`) as [string, ...string[]];
     const own = liveModels().filter((model) => model.labId === labId);
     const { models } = await brain.json({
@@ -193,7 +222,7 @@ export const castInside = (labId: Id, lane: Lane = 'live'): Promise<void> =>
           state: 'inside'
         } satisfies InternalModel;
       });
-      if (internalsOf(labId, s.models).length) s.castAt[labId] = now;
+      if (!only && internalsOf(labId, s.models).length) s.castAt[labId] = now;
     });
     if (!internalsOf(labId).length) throw new BrainError('bad_output', 'No usable names came back.');
   });

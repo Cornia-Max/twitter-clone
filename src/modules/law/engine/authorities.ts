@@ -10,6 +10,7 @@ import { worldBrief } from '@/world/brief';
 import { deliverEmail, mail } from '@/world/comms';
 import { currentCompany } from '@/world/company';
 import { isAboutPlayer } from '@/world/deeds';
+import { countryName } from '@/world/governments';
 import { journal, record } from '@/world/journal';
 import { findOrg, orgActor } from '@/world/orgs';
 import { playerName } from '@/world/player';
@@ -137,7 +138,7 @@ export const authoritiesHere = (country = homeOf().countryCode): (Authority & { 
       return { domain, name, short, topics: list, about: list.map((t) => TOPICS[t].what).join(', ') };
     });
 
-export function authorityActor({ domain, name, about }: Authority): Actor {
+export function authorityActor({ domain, name, about }: Authority, country?: string): Actor {
   const org = findOrg(domain);
   if (org) return orgActor(org);
   return (
@@ -151,7 +152,7 @@ export function authorityActor({ domain, name, about }: Authority): Actor {
       handles: { email: domain },
       website: `https://${domain}`,
       headline: `Public authority for ${about}`,
-      location: homeOf().country,
+      location: country ? countryName(country) : homeOf().country,
       interests: [],
       voice: 'official, exact, unhurried, quotes the rule it applies, no opinion about anything else',
       traits: {
@@ -173,7 +174,11 @@ const officeOf = (actor: Actor): (Authority & { topics: Topic[] }) | undefined =
   authoritiesHere().find(
     ({ domain, name }) =>
       actor.id === `org:${domain}` || actor.handles.email === domain || actor.name === name
-  );
+  ) ??
+  // One of another country that has the player's business on its desk.
+  Object.keys(OFFICES)
+    .flatMap(authoritiesHere)
+    .find(({ domain }) => actor.id === `org:${domain}`);
 /** Taxes, licences and registrations are applied for and paid; there an office keeps an account of its own. */
 export function hearsComplaints(actorId: Id): boolean {
   const actor = getActor(actorId);
@@ -183,8 +188,8 @@ export function hearsComplaints(actorId: Id): boolean {
 export const isAuthorityActor = (actor: Actor): boolean => !!officeOf(actor);
 
 /** The one that is asked for, or the one whose job it is. */
-export function authorityFor(about: string, wanted = ''): Authority | undefined {
-  const all = authoritiesHere();
+export function authorityFor(about: string, wanted = '', country?: string): Authority | undefined {
+  const all = authoritiesHere(country);
   const name = wanted.toLowerCase().trim();
   const named =
     name.length > 1
@@ -208,12 +213,18 @@ declare module '@/kernel/scheduler' {
   }
 }
 
-export function complain(input: { byId?: Id; about: string; authority?: string; at?: Ms }): void {
-  const office = authorityFor(input.about, input.authority);
+export function complain(input: {
+  byId?: Id;
+  about: string;
+  authority?: string;
+  country?: string;
+  at?: Ms;
+}): void {
+  const office = authorityFor(input.about, input.authority, input.country);
   if (!office || !input.about.trim()) return;
   const at = input.at ?? clock.now();
   const id = newId('cpl');
-  const authorityId = authorityActor(office).id;
+  const authorityId = authorityActor(office, input.country).id;
   law.set(
     (s) =>
       void s.complaints.push({

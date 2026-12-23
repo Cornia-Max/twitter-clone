@@ -62,6 +62,8 @@ export interface AppUser {
   settled?: boolean;
   /** Where what they posted stands. */
   postUrl?: string;
+  /** Met through a chat of theirs, see messages.ts. */
+  viaChat?: boolean;
 }
 
 export interface UserDay {
@@ -75,7 +77,7 @@ export interface UserDay {
 export const people = createSlice(
   'ailabs_people',
   () => ({ users: [] as AppUser[], days: {} as Record<Id, UserDay> }),
-  { compact: (s) => ({ ...s, users: s.users.slice(0, 120) }) }
+  { compact: (s) => ({ ...s, users: s.users.slice(0, 200) }) }
 );
 
 export const dayKey = (labId: Id): string => `users:${labId}`;
@@ -134,7 +136,7 @@ const Day = z.object({
 });
 
 /** What changed about the app lately, as far as people who use it notice. */
-function goingOn(labId: Id): string {
+export function goingOn(labId: Id): string {
   const app = productOfLab(labId)!;
   const product = productOf(app.id);
   const rules = rulesOf(app.id);

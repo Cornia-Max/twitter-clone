@@ -108,9 +108,7 @@ function Line({ story, fact }: { story: Story; fact: Fact }): React.JSX.Element 
   };
   return (
     <li className={cn('border-b py-1.5', RULE)}>
-      {fact.of && !isOut(story) && (
-        <p className={cn('pt-1 text-[13px]', QUIET)}>Only {fact.of} knows this side of it</p>
-      )}
+      {fact.of && <p className={cn('pt-1 text-[13px]', QUIET)}>Only {fact.of} knows this side of it</p>}
       <div className='flex items-start gap-1'>
         <Area
           aria-label='A line of the story'

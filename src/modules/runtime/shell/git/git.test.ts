@@ -146,3 +146,54 @@ describe('remotes', () => {
     expect(err).toContain('Permission denied (publickey)');
   });
 });
+
+describe('clones', () => {
+  it('know the main branch of where they come from', async () => {
+    const { $ } = testShell();
+    const { out } = await $(
+      'cd /root; git init -q -b main a; cd a; git config --global user.name Ana; git config --global user.email a@b.c; git commit -q --allow-empty -m one; git branch dev; git tag v1; git tag v2; cd ..; git clone -q a b; cd b; git remote get-url origin; git branch -a | cat; git log --decorate --format=%d | cat'
+    );
+    expect(out).toBe(
+      '/root/a\n* main\n  remotes/origin/HEAD -> origin/main\n  remotes/origin/dev\n  remotes/origin/main\n (HEAD -> main, tag: v2, tag: v1, origin/main, origin/dev, origin/HEAD)\n'
+    );
+  });
+
+  it('sends tags as tags, brings them along and takes them away', async () => {
+    const { $ } = testShell();
+    await $(
+      'cd /root; git config --global user.name Ana; git config --global user.email a@b.c; git config --global init.defaultBranch main; git init -q hub; cd hub; git commit -q --allow-empty -m one; git checkout -q -b parked; cd ..; git clone -q -b main hub a; cd a; git tag v1; git tag -a v2 -m two'
+    );
+    const err = async (command: string): Promise<string> => (await $(command)).err;
+    expect(await err('git push origin v1')).toContain(' * [new tag]         v1 -> v1');
+    expect(await err('git push origin v1')).toBe('Everything up-to-date\n');
+    expect(await err('git push --tags')).toMatch(
+      /^Enumerating objects: 1, done\.\n[^]*\nTo .*hub\n \* \[new tag\] {9}v2 -> v2\n$/
+    );
+    expect((await $('git -C ../hub tag; git -C ../hub branch | cat')).out).toBe('v1\nv2\n  main\n* parked\n');
+    expect((await $('git clone -q ../hub ../b; git -C ../b tag -n')).out).toMatch(/^v1 +one\nv2 +two\n$/);
+    const old = await $('git clone -b v2 ../hub ../old; git -C ../old describe; git -C ../old branch | cat');
+    expect(old.err).toContain('do so (now or later) by using -c with the switch command');
+    expect(old.out).toMatch(/^v2\n\* \((no branch|HEAD detached at [^)]+)\)\n$/);
+    const bare = await $(
+      'git clone -q -n --no-tags -c user.name=Bo -c advice.detachedHead=false ../hub ../plain; cd ../plain; git config user.name; git tag; ls; cd ../a'
+    );
+    expect(bare.out + bare.err).toBe('Bo\n');
+    expect((await $('git clone -b nope ../hub ../nope')).err).toContain(
+      'fatal: Remote branch nope not found in upstream origin'
+    );
+    expect((await $('git ls-remote --tags origin | cut -f2')).out).toBe(
+      'refs/tags/v1\nrefs/tags/v2\nrefs/tags/v2^{}\n'
+    );
+    expect(await err('git push origin :v1')).toContain(' - [deleted]         v1');
+    expect(await err('git tag -d v2; git push -d origin v2')).toContain(' - [deleted]         v2');
+    expect(
+      await err('git commit -q --allow-empty -m two; git tag -a v3 -m three; git push --follow-tags')
+    ).toMatch(/ main -> main\n \* \[new tag\] {9}v3 -> v3\n$/);
+    expect(await err('git -C ../b fetch')).toMatch(/ -> origin\/main\n \* \[new tag\] {9}v3 {9}-> v3\n$/);
+    expect(await err('git tag -f v3 HEAD~1; git push origin v3')).toContain('(already exists)');
+    expect(await err('git config advice.detachedHead false; git checkout v1')).toMatch(
+      /^HEAD is now at \w+ one\n$/
+    );
+    expect(await err('git push -f origin v3')).toContain('v3 -> v3 (forced update)');
+  });
+});

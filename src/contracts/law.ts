@@ -223,7 +223,13 @@ export interface LawService {
    * Somebody tells an authority of the player's country about something. It reads it when it gets to it and decides for
    * itself. `authority` is a name or domain; without it the one in charge is chosen by `about`.
    */
-  complain(input: { byId?: Id; about: string; authority?: string }): void;
+  complain(input: {
+    byId?: Id;
+    about: string;
+    authority?: string;
+    /** Of another country, when it is that one's business. Nothing happens where no authority is known. */
+    country?: string;
+  }): void;
   /** Who can be called to a police station where the player is: from free to very expensive. */
   defenders?(): Defender[];
   /** Hires one of them. Without a case yet they stand by the player until there is one. */

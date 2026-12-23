@@ -2,7 +2,7 @@ import { createSlice } from '@/kernel/slice';
 import { capabilityOf } from '../race/releases';
 import { modelById } from '../race/state';
 import type { Id, Ms } from '@/contracts/common';
-import type { LabModel } from '@/contracts/race';
+import type { LabModel, OpenLicense } from '@/contracts/race';
 import type { Candidate } from '../race/pipeline';
 
 /** Somebody who works at the lab. Always invented. `actorId` when the company console knows them. */
@@ -37,6 +37,10 @@ export interface Launch {
   replaces?: string;
   /** What the announcement is about, in the player's words. */
   stress: string;
+  /** What it is for, where the head of the lab said so. The assistant is told, and so is the public. */
+  purpose?: string;
+  /** On what terms, when the weights are given away. */
+  license?: OpenLicense;
   decidedAt: Ms;
   /** Who was against it when the decision fell. */
   against: Colleague[];
@@ -132,3 +136,31 @@ export function anyModel(id: string): LabModel | undefined {
   const internal = internalById(id);
   return internal ? asModel(internal) : modelById(id);
 }
+
+/**
+ * A model the head of the lab wants and that has nothing behind it yet: a name, a purpose, a price and a day. As soon as
+ * the lab has something free it becomes the `launch` of that model, and this entry is gone.
+ */
+export interface Wanted extends Omit<Launch, 'decidedAt' | 'against' | 'purpose'> {
+  id: Id;
+  labId: Id;
+  purpose: string;
+  decidedAt: Ms;
+  /** What the lab will have ready next, kept for this plan. */
+  candidate?: Candidate;
+}
+/** What is being filled in, by lab: a page that is loaded again goes on where it was. */
+export interface WantedDraft {
+  /** The plan that is being changed. */
+  about?: string;
+  form: Omit<Wanted, 'id' | 'labId' | 'decidedAt' | 'candidate'>;
+  input: string;
+  output: string;
+}
+export const wanted = createSlice(
+  'ailabs_wanted',
+  () => ({ plans: [] as Wanted[], drafts: {} as Record<Id, WantedDraft> }),
+  { compact: (s) => ({ ...s, plans: s.plans.slice(-40) }) }
+);
+export const wantedOf = (labId: Id, plans = wanted.get().plans): Wanted[] =>
+  plans.filter((one) => one.labId === labId).sort((a, b) => a.at - b.at);

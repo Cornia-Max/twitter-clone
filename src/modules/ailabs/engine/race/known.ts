@@ -2,6 +2,7 @@ import { contributeKnowledge } from '@/brain/knowledge';
 import { oneLine } from '@/brain/quote';
 import { LABS } from './labs';
 import { lineOf, nameKey } from './names';
+import { dollars } from './price';
 import { allModels } from './state';
 import type { LabModel } from '@/contracts/race';
 
@@ -10,7 +11,6 @@ const MOST_LABS = 3;
 
 const month = (at: number): string =>
   new Date(at).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-const usd = (value: number): string => `$${Number(value.toFixed(3))}`;
 const contextOf = (tokens: number): string =>
   tokens >= 950_000 ? `${Number((tokens / 1e6).toFixed(1))}M` : `${Math.round(tokens / 1000)}K`;
 const plain = (text: string): string =>
@@ -128,7 +128,7 @@ const makerOf = (labId: string): string => LABS.find(({ id }) => id === labId)?.
 function about(model: LabModel): string {
   const facts = [
     `${plain(model.name)} (${makerOf(model.labId)}): out since ${month(model.releasedAt)}`,
-    `${usd(model.inputPerMUsd)} in and ${usd(model.outputPerMUsd)} out per million tokens`,
+    `${dollars(model.inputPerMUsd)} in and ${dollars(model.outputPerMUsd)} out per million tokens`,
     model.contextLength >= 1000 && `${contextOf(model.contextLength)} tokens of context`,
     model.openWeights && 'open weights',
     model.retiredAt && `switched off in ${month(model.retiredAt)}`

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { brain, BrainError } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
@@ -53,6 +53,8 @@ const cash = (): number => money.get().accounts[account].balanceCents;
 const org = (domain: string): Id => orgActor(findOrg(domain)!).id;
 const powerOf = (id: Id, power: string) => powersOf(getActor(id)!, 'talk').find((p) => p.id === power);
 
+// What is saved is read before the first question goes out, as on the phone. Later it would wipe what a test has just made.
+beforeAll(() => actors.ready);
 beforeEach(() => {
   for (const s of [
     actors,

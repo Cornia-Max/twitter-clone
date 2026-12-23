@@ -1435,13 +1435,17 @@ export class Shell implements Scope {
 
   private async pipeline(pipeline: Pipeline, io: Io, job: Job): Promise<number> {
     const started = pipeline.timed ? performance.now() : 0;
+    const idle = job.idle;
     let status = 0;
     const { commands, both } = pipeline;
     if (commands.length === 1) {
       status = await this.command(commands[0], io, job);
       if (!/^(group|if|for|while|cfor|case|function)$/.test(commands[0].t)) this.keepStatus([status]);
     } else if (commands.length) status = await this.inside(job, (own) => this.piped(commands, both, io, own));
-    if (pipeline.timed) this.reportTime((performance.now() - started) / 1000, !!pipeline.posix, io);
+    if (pipeline.timed) {
+      const real = performance.now() - started;
+      this.reportTime(real / 1000, Math.max(0, real - (job.idle - idle)) / 1000, !!pipeline.posix, io);
+    }
     return pipeline.negate ? +(status === 0) : status;
   }
   private async piped(commands: Command[], both: boolean[], io: Io, job: Job): Promise<number> {
@@ -1491,9 +1495,10 @@ export class Shell implements Scope {
     this.running = commands[commands.length - 1];
     return this.options.pipefail ? (statuses.findLast((s) => s !== 0) ?? 0) : (statuses.at(-1) ?? 0);
   }
-  private reportTime(real: number, posix: boolean, io: Io): void {
-    const user = real * 0.12;
-    const sys = real * 0.04;
+  /** A browser does not say how much of the computing was done for the system: the usual small part is taken. */
+  private reportTime(real: number, busy: number, posix: boolean, io: Io): void {
+    const sys = busy * 0.05;
+    const user = busy - sys;
     const format = posix
       ? 'real %2R\nuser %2U\nsys %2S'
       : (this.get('TIMEFORMAT') ?? '\nreal\t%3lR\nuser\t%3lU\nsys\t%3lS');

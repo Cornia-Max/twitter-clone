@@ -447,6 +447,15 @@ export const MARKS: Record<string, Mark> = {
       </>
     )
   },
+  mirrorworld: {
+    viewBox: '15 6 66 36',
+    art: (
+      <>
+        <circle cx='34' cy='24' r='17' fill='#17171a' />
+        <circle cx='62' cy='24' r='16' stroke='#17171a' strokeWidth='2.5' />
+      </>
+    )
+  },
   openrouter: {
     viewBox: '0 -5 30 30',
     art: (

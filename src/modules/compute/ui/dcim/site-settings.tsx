@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { DAY, MINUTE, useNow } from '@/kernel/clock';
-import { toast } from '@/os/api';
+import { tryService } from '@/kernel/services';
+import { openUrl, toast } from '@/os/api';
 import { usd } from '@/world/money';
 import { datacenter } from '../../engine';
 import { equipmentValue, premiumRate } from '../../engine/datacenter/sites';
@@ -133,6 +134,8 @@ export function SiteSettings({
   const [buying, setBuying] = useState<Option | null>(null);
   const holding = holdingOfSite(useBook(), site.id);
   const [closing, setClosing] = useState(false);
+  // What stands at home belongs to the contents policy of the home, with an insurer of that country.
+  const household = site.kind === 'home' && !site.insurance ? tryService('local')?.insurer?.() : undefined;
   const options = datacenter.upgradeOptions(site.id);
   const pending = (kind: SiteUpgradeKind): number | undefined =>
     site.upgrades.find((u) => u.kind === kind && u.readyAt > now)?.readyAt;
@@ -146,24 +149,46 @@ export function SiteSettings({
         </Panel>
         <Panel title='Protection' flush>
           <ul>
-            <Row
-              title='Equipment insurance'
-              action={
-                <Button
-                  small
-                  disabled={!site.insurance && !nodes.length}
-                  onClick={() => datacenter.setInsurance(site.id, !site.insurance)}
-                >
-                  {site.insurance ? 'Cancel' : 'Insure'}
-                </Button>
-              }
-            >
-              {site.insurance
-                ? `${usd(site.insurance.insuredCents)} insured for ${usd(site.insurance.monthlyCents)} a month, ${usd(site.insurance.deductibleCents)} deductible, since ${dateOnly(site.insurance.since)}.`
-                : nodes.length
-                  ? `Not insured. Storm, fire and flood damage to ${usd(value)} of servers would be yours. ${usd(premium)} a month here.`
-                  : 'There are no servers to insure yet.'}
-            </Row>
+            {household ? (
+              <Row
+                title={`Contents insurance, ${household.name}`}
+                action={
+                  <Button
+                    small
+                    onClick={() =>
+                      openUrl(`${household.website}/account/${household.insured ? 'support' : 'policy'}`)
+                    }
+                  >
+                    {household.insured ? 'Claim' : 'Insure'}
+                  </Button>
+                }
+              >
+                {household.insured
+                  ? 'Servers at home are covered by your contents policy, up to its limit.'
+                  : nodes.length
+                    ? `Not insured. Storm, fire, theft and flood damage to ${usd(value)} of servers would be yours.`
+                    : 'Your home has no contents policy yet.'}
+              </Row>
+            ) : (
+              <Row
+                title='Equipment insurance'
+                action={
+                  <Button
+                    small
+                    disabled={!site.insurance && !nodes.length}
+                    onClick={() => datacenter.setInsurance(site.id, !site.insurance)}
+                  >
+                    {site.insurance ? 'Cancel' : 'Insure'}
+                  </Button>
+                }
+              >
+                {site.insurance
+                  ? `${usd(site.insurance.insuredCents)} insured for ${usd(site.insurance.monthlyCents)} a month, ${usd(site.insurance.deductibleCents)} deductible, since ${dateOnly(site.insurance.since)}.`
+                  : nodes.length
+                    ? `Not insured. Storm, fire and flood damage to ${usd(value)} of servers would be yours. ${usd(premium)} a month here.`
+                    : 'There are no servers to insure yet.'}
+              </Row>
+            )}
             <Row
               title='Preventive maintenance'
               action={

@@ -7,11 +7,13 @@ import { clamp } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
+import { MEETING, sitsIn } from '@/world/autopilot/calls';
 import { worldBrief } from '@/world/brief';
 import { enact } from '@/world/deeds';
 import { recall } from '@/world/journal';
 import { localTime } from '@/world/orgs';
 import { getPlayer, playerName } from '@/world/player';
+import { callKind, ringPlayer } from '@/world/ringing';
 import { activeSeat, editSeat } from '@/world/seats';
 import { numbersLine } from './books';
 import { isTooClose, join } from './opening';
@@ -324,8 +326,29 @@ export const startDesk = (): Unsubscribe[] => [
       const item = s.calendar.find((c) => c.id === id);
       if (item) item.done = true;
     });
-    if (one.with && activePeople(firm).some((p) => p.id === one.with))
-      writeToOwner(firm, one.with, one.opens, task.at);
+    if (!one.with || !activePeople(firm).some((p) => p.id === one.with)) return;
+    // Autopilot cannot come to a room, so it is held on the phone with it.
+    if (sitsIn(firmId))
+      return ringPlayer({
+        actorId: one.with,
+        subject: `${one.title}, ${firm.name}`,
+        why: `The appointment "${one.title}" at ${firm.name} begins now, on the phone. They open it with this, in spoken words: "${one.opens}" ${playerName()}'s assistant may be the one who sits in: everybody in the house was told that it runs the daily business for ${playerName()} and that what it decides counts. They may not like that and may say so once, then they talk about the matter. They work there, know it well and want something settled today: a yes, a no, or who does what until when. They have their own view, say when they see it differently, and come to an end within ten sentences.`,
+        at: clock.now(),
+        expected: true,
+        urgent: true,
+        matter: { kind: MEETING, ref: `${firmId}:${id}` }
+      });
+    writeToOwner(firm, one.with, one.opens, task.at);
+  }),
+  callKind(MEETING, {
+    quiet: true,
+    // Nobody came to the phone: they write what they wanted to say, as they always do.
+    over: (ref, { met }) => {
+      const [firmId, id] = ref.split(':');
+      const firm = getFirm(firmId);
+      const one = activeSeat(firmId)?.calendar.find((c) => c.id === id);
+      if (firm && one?.with && !met) writeToOwner(firm, one.with, one.opens);
+    }
   }),
   onTask('seat.lapse', async ({ firmId, id }, task) => {
     const firm = getFirm(firmId);

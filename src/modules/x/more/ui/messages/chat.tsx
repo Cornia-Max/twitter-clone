@@ -362,9 +362,15 @@ function Bubble({
                 !mine && (follows ? 'rounded-tl-[6px]' : '') + (goesOn ? ' rounded-bl-[6px]' : '')
               )}
             >
-              <MessageText text={message.text} mine={mine} />
-              {/* In the bubble itself: the note on top of the talk is not in every screenshot. */}
-              {!mine && from && <SimMark provenance={spokenFor(from)} className='ml-1.5' />}
+              <MessageText text={mine || !from ? message.text : withoutLastWord(message.text)} mine={mine} />
+              {/* In the bubble itself: the note on top of the talk is not in every screenshot. The last word keeps it
+                  company, so that it never stands in a line of its own. */}
+              {!mine && from && (
+                <span className='whitespace-nowrap'>
+                  {message.text.slice(withoutLastWord(message.text).length)}
+                  <SimMark provenance={spokenFor(from)} className='ml-1.5' />
+                </span>
+              )}
             </button>
           )}
           {hasPayCards(message.text, mine ? undefined : theirs) && (
@@ -458,6 +464,12 @@ function Bubble({
     </div>
   );
 }
+
+/** All but the last word. A link or something very long is no word: it stays whole and may break where it has to. */
+const withoutLastWord = (text: string): string => {
+  const last = /\S+\s*$/.exec(text)?.[0] ?? '';
+  return last.length > 24 || last.includes('://') ? text : text.slice(0, text.length - last.length);
+};
 
 /** Links stay links inside a coloured bubble. */
 function MessageText({ text, mine }: { text: string; mine: boolean }): React.JSX.Element {

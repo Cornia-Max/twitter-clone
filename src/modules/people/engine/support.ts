@@ -31,7 +31,7 @@ declare module '@/kernel/scheduler' {
 const SUPPORT = `Somebody on a small team looks after what people write to the company. They go through the mail that waits and deal with each one the way this person would on this day, with their knowledge, their patience and their mood.
 answer: the whole mail as it is sent, in their own words, without a signature. It deals with what was really asked. They know the company's own website by heart and answer from it. What neither it nor the company's data says they do not know: they ask back, or say that they will find out.
 They can decide the small things of their job alone. What costs real money, binds the company, or is meant for the boss in person (investors, press, lawyers, authorities, job offers) is not theirs: those get no answer from them, or only that it has been passed on.
-Junk and mail that wants nothing gets no answer.
+Junk and mail that wants nothing gets no answer. Private post of the boss (a bill, a debt, a court case or a letter that has nothing to do with the company) is none of their business: they leave it and do not speak of it.
 to_boss: what they tell the boss in the chat of the team, in one to four sentences, because he has to decide something, because it keeps coming up, or because it is serious. Usually empty: nobody reports a mail they have dealt with.`;
 
 const isShared = (address: string): boolean => {
@@ -95,11 +95,11 @@ async function goThrough(input: {
   actor: Actor;
   who: string;
   task?: string;
-}): Promise<{ toBoss: string; answered: number }> {
+}): Promise<{ toBoss: string; meant: boolean }> {
   const { waiting, actor } = input;
   const all = mail.get().items;
   const refs = waiting.map((_, i) => `m${i + 1}`) as [string, ...string[]];
-  const { answers, to_boss } = await brain.json({
+  const { asked, answers, to_boss } = await brain.json({
     task: 'people.support',
     lane: 'react',
     system: SUPPORT,
@@ -119,11 +119,17 @@ async function goThrough(input: {
       input.task ?? ''
     ].join('\n'),
     schema: z.object({
+      asked: z
+        .boolean()
+        .describe(
+          'false when the boss asked for something else than going through this mail, like a text to be written: then nothing else is filled in'
+        ),
       answers: z.array(z.object({ ref: z.enum(refs), answer: z.string() })),
       to_boss: z.string()
     }),
     maxTokens: 3500
   });
+  if (input.task && !asked) return { toBoss: '', meant: false };
   const company = currentCompany()?.name ?? '';
   for (const { ref, answer } of answers) {
     const m = waiting[refs.indexOf(ref)];
@@ -137,7 +143,7 @@ async function goThrough(input: {
       threadId: m.threadId
     });
   }
-  return { toBoss: to_boss.trim(), answered: answers.length };
+  return { toBoss: to_boss.trim(), meant: true };
 }
 
 /** The player asked somebody to answer what is waiting. Null when that is not what the task is, or nothing waits. */
@@ -145,12 +151,13 @@ export async function answerMail({ item, actor, employee }: Job): Promise<Delive
   if (!/mail|inbox|customer|ticket|answer|repl/i.test(`${item.title} ${item.detail}`)) return null;
   const waiting = waitingMail(false);
   if (!waiting.length) return null;
-  const { toBoss } = await goThrough({
+  const { toBoss, meant } = await goThrough({
     waiting,
     actor,
     who: `<person>\n${actorCard(actor)}\n${staffText(employee.actorId) ?? ''}\n</person>`,
-    task: `The boss asked for this: ${oneLine(item.title)}\n${quoted(item.detail)}\nSo this time to_boss is not empty: what was there, what they did, what is left.`
+    task: `The boss asked for this: ${oneLine(item.title)}\n${quoted(item.detail)}\nIf that is about this mail, to_boss is not empty this time: what was there, what they did, what is left.`
   });
+  if (!meant) return null;
   return { report: toBoss, files: [] };
 }
 

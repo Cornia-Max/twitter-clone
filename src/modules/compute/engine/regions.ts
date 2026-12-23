@@ -1,3 +1,4 @@
+import { tryService } from '@/kernel/services';
 import { getPlayer } from '@/world/player';
 import type { Hazard, Region } from '@/contracts/compute';
 
@@ -296,6 +297,7 @@ export function homeRegion(): RegionSpec | undefined {
     lat: home.lat,
     lon: home.lon,
     kind: 'home',
+    climate: tryService('locality')?.climate(home) ?? nearest.climate,
     // Households pay roughly 1.9 times the industrial tariff.
     powerPrice: Math.round(nearest.powerPrice * 190) / 100,
     coloPerKw: undefined,

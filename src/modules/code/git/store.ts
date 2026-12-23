@@ -211,7 +211,11 @@ export class GitStore {
     return out;
   }
   branches = (): Promise<{ name: string; sha: string }[]> => this.refs('refs/heads/');
-  tags = (): Promise<{ name: string; sha: string }[]> => this.refs('refs/tags/');
+  /** Every tag with the commit it stands on. */
+  tags = async (): Promise<{ name: string; sha: string }[]> =>
+    Promise.all(
+      (await this.refs('refs/tags/')).map(async ({ name, sha }) => ({ name, sha: await this.peel(sha) }))
+    );
 
   /** A branch, a tag or (the start of) a hash. */
   async resolve(name: string): Promise<string | null> {

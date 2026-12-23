@@ -1,6 +1,7 @@
 import { bank, court, government, notary } from './plans/civic';
 import { cafe, home, hotel, restaurant } from './plans/living';
 import { airport, other, shop, street, venue } from './plans/public';
+import { audience, hearing } from './plans/state';
 import { datacenter, office } from './plans/work';
 import { plan } from './plan';
 import type { PlaceKind } from '@/contracts/outside';
@@ -25,6 +26,16 @@ const DRAW: Record<PlaceKind, Draw> = {
   other
 };
 
+/** The seat of a government and its parliament are no office with counters. */
+const drawOf = (kind: PlaceKind, seed: string): Draw =>
+  kind !== 'government'
+    ? (DRAW[kind] ?? other)
+    : seed.startsWith('seat:')
+      ? audience
+      : seed.startsWith('hearing:')
+        ? hearing
+        : government;
+
 const drawn = new Map<string, Plan>();
 
 /** The full drawing of a room. `racks` makes room for that many machines. */
@@ -33,7 +44,7 @@ export function planOf(kind: PlaceKind, seed: string, racks = 0): Plan {
   let found = drawn.get(key);
   if (!found) {
     if (drawn.size > 24) drawn.clear();
-    drawn.set(key, (found = plan(kind, seed, DRAW[kind] ?? other, racks)));
+    drawn.set(key, (found = plan(kind, seed, drawOf(kind, seed), racks)));
   }
   return found;
 }

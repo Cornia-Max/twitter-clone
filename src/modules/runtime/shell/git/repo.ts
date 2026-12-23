@@ -142,6 +142,17 @@ export class Refs {
     return out;
   }
   branches = (): Promise<{ name: string; sha: string }[]> => this.refs('refs/heads/');
+  /** Which branch each remote names as its main one: origin/HEAD -> origin/main. */
+  async remoteHeads(): Promise<{ name: string; to: string; sha: string }[]> {
+    const out: { name: string; to: string; sha: string }[] = [];
+    for (const remote of (await this.files.names(`${this.dir}/refs/remotes/`)).sort()) {
+      const text = (await this.text(`refs/remotes/${remote}/HEAD`))?.trim() ?? '';
+      const to = /^ref: refs\/remotes\/(.+)$/.exec(text)?.[1];
+      const sha = to ? await this.ref(`refs/remotes/${to}`) : null;
+      if (to && sha) out.push({ name: `${remote}/HEAD`, to, sha });
+    }
+    return out;
+  }
 
   async head(): Promise<Head> {
     const text = (await this.text('HEAD'))?.trim() ?? '';
@@ -439,8 +450,7 @@ export class Repo extends Refs {
         if (found.length === 1) sha = name.slice(0, 2) + found[0];
       }
     }
-    if (sha && (await this.objects.has(sha)) && (await this.objects.read(sha)).type === 'tag')
-      sha = /^object (\w+)/.exec(textOf((await this.objects.read(sha)).data))?.[1] ?? null;
+    if (sha) sha = await this.objects.peeled(sha);
     for (const [, kind, count] of steps.matchAll(/([~^])(\d*)/g)) {
       if (!sha) return null;
       const n = count === '' ? 1 : Number(count);

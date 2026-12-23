@@ -6,6 +6,7 @@ import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { receiveSms } from '@/world/comms';
 import { activeEmployees } from '@/world/company';
+import { liveCall } from '@/world/autopilot/calls';
 import { actorAtDesk, actorOfDomain } from '@/world/desks';
 import { usd } from '@/world/money';
 import { hurried } from '@/world/pace';
@@ -132,6 +133,17 @@ export function onHoldReply(word: string): boolean {
   return true;
 }
 
+const DESK =
+  "How the desk works: they say who they are and which payment it is about, and make sure they have the account holder (full name and the last four digits of the account, which the customer has to say and they never say first; never a password, a code or a card number). Somebody who made the payment themselves is asked one plain question about the recipient, because people are talked into such payments every day. One question, not two: an answer that cuts it short is an answer, and somebody who says who the recipient is and wants it sent has decided. Then the caller decides in the same breath and does it. The customer's word counts: it is their money.";
+const DESK_WITH_BOT =
+  'How the desk works here: the customer has an assistant, a bot, registered with the bank for this account, and this call went to the number on file. So it is made sure already whom they have on the line, and the rule of the bank for this case is short: they say who they are and which payment it is about and ask whether the account holder made it. A yes from the registered assistant IS the word of the customer: they let the payment go in the same breath (release_payment) and say so. A no stops it the same way (stop_payment). They ask for no name, no digits and nothing about the recipient, and never for the customer in person: that is what the registration is for. Only an answer that is neither yes nor no leaves it on hold; then the customer answers the question in the bank app, and the call is short.';
+/** Autopilot has the call: it is asked differently than somebody who has to prove who they are. */
+const botOnLine = (): boolean => {
+  const { call } = liveCall.get();
+  return !!call && call.step !== 'ended' && numberOnly(call.number) === numberOnly(FRAUD_LINE);
+};
+const numberOnly = (text: string): string => text.replace(/\D/g, '');
+
 function facts(ref: string): string {
   const p = paymentOf(ref);
   if (!p) return 'The payment is no longer in the system.';
@@ -144,7 +156,7 @@ function facts(ref: string): string {
     to &&
       `What public records say about the recipient: ${[to.headline, to.occupation, to.location].filter(Boolean).join(', ') || 'nothing'}.`,
     `State now: ${heldNow(ref) ? 'on hold, the money is still in the account' : p.status === 'canceled' ? 'stopped' : 'released'}.`,
-    "How the desk works: they say who they are and which payment it is about, and make sure they have the account holder (full name and the last four digits of the account, which the customer has to say and they never say first; never a password, a code or a card number). Somebody who made the payment themselves is asked one plain question about the recipient, because people are talked into such payments every day. One question, not two: an answer that cuts it short is an answer, and somebody who says who the recipient is and wants it sent has decided. Then the caller decides in the same breath and does it. The customer's word counts: it is their money."
+    botOnLine() ? DESK_WITH_BOT : DESK
   ]
     .filter(Boolean)
     .join('\n');
@@ -153,16 +165,15 @@ function facts(ref: string): string {
 /** What stands in the player's own bank app, for whoever answers the phone in their place. */
 function records(ref: string): string | undefined {
   const p = paymentOf(ref);
-  const from = p && accountOf(p.fromId);
   return p
-    ? `The ${named(p)}${p.detail ? ` (${p.detail})` : ''} stands in the bank app: it was entered on this phone ${longDate(p.createdAt)}${p.memo ? `, note "${p.memo}"` : ''}. So it was made here.${from ? ` This bank may be told the full name of the account holder, ${playerName()}, and that the account ends in ${ending(from).replace(/\D/g, '')}, nothing more of it.` : ''}`
+    ? `The ${named(p)}${p.detail ? ` (${p.detail})` : ''} stands in the bank app: it was entered on this phone ${longDate(p.createdAt)}${p.memo ? `, note "${p.memo}"` : ''}. So it was made here.`
     : undefined;
 }
 
 const decisions = (ref: string): Ability[] => [
   {
     id: 'release_payment',
-    what: 'let the held payment go. Only once the person on the phone has said that they made it and it sounds like they know whom they pay. It cannot be undone.',
+    what: 'let the held payment go. Only once the person on the phone has said that they made it and it sounds like they know whom they pay, or the assistant registered for them has said yes. It cannot be undone.',
     allow: () => (heldNow(ref) ? true : 'the payment is no longer on hold'),
     run: () => answerHold(ref, true)
   },
@@ -190,6 +201,7 @@ export const watchHolds = (): Unsubscribe => {
     callKind(KIND, {
       facts,
       records,
+      confirm: (ref) => heldNow(ref) && { label: 'Yes, I sent it', run: () => answerHold(ref, true) },
       abilities: decisions,
       over: (ref, { met }) => {
         const p = heldNow(ref);

@@ -111,9 +111,11 @@ export async function promisedTree(refs: Refs, tree: string): Promise<boolean> {
 export interface RealBranch {
   name: string;
   sha: string;
+  /** The name turned out to be one of a tag. */
+  isTag?: boolean;
 }
 
-/** Brings the newest state of a branch, or of the default one. Null when GitHub has no such repository or branch. */
+/** Brings the newest state of a branch or tag, or of the default branch. Null when GitHub has no such repository or name. */
 export async function importReal(
   p: Proc,
   refs: Refs,
@@ -134,9 +136,14 @@ export async function importReal(
   const tty = p.stderr.isTty;
   say('remote: Enumerating objects: ');
   const started = performance.now();
-  const file = await p.race(
-    mirror.file(archiveOf(fullName, latest?.sha ?? (input.branch ? `refs/heads/${input.branch}` : 'HEAD')))
-  );
+  const archive = (what: string): ReturnType<typeof mirror.file> =>
+    p.race(mirror.file(archiveOf(fullName, what)));
+  let isTag = false;
+  let file = await archive(input.branch ? `refs/heads/${input.branch}` : (latest?.sha ?? 'HEAD'));
+  if (input.branch && file && !file.refused && file.status === 404) {
+    file = await archive(`refs/tags/${input.branch}`);
+    isTag = true;
+  }
   if (file?.refused === 'too-large') {
     say('done.\n');
     throw new Fatal(
@@ -188,9 +195,9 @@ export async function importReal(
       committer: who,
       message: `Files of github.com/${fullName}. GitHub did not tell who made this commit, or what it says.`
     };
-    if (!commitId) return { name, sha: await refs.objects.writeCommit(commit) };
+    if (!commitId) return { name, sha: await refs.objects.writeCommit(commit), isTag };
     await refs.objects.adoptCommit(commitId, commit);
-    return { name, sha: commitId };
+    return { name, sha: commitId, isTag };
   }
 
   const promised: string[] = [];
@@ -214,5 +221,5 @@ export async function importReal(
   await refs.objects.setShallow(ends);
   const before = (await refs.text(PROMISED)) ?? '';
   if (promised.length) await refs.put(PROMISED, `${before}${promised.join('\n')}\n`);
-  return { name, sha: latest.sha };
+  return { name, sha: latest.sha, isTag };
 }

@@ -7,7 +7,7 @@ import { composeEmail } from '../engine/compose';
 import { pickFiles } from '@/ui/file-picker';
 import { PayWith } from '@/ui/pay-with';
 import { SimMark } from '@/ui/sim-mark';
-import { areaAt } from '@/world/account-desk/address';
+import { areaAt, isPublicOffice } from '@/world/account-desk/address';
 import { changeFile, useFile } from '@/world/account-desk/files';
 import { handIn } from '@/world/account-desk/hand-in';
 import { payInvoice } from '@/world/account-desk/settle';
@@ -198,6 +198,7 @@ function Invoice({ invoice, actorId }: { invoice: CustomerInvoice; actorId: stri
 }
 
 function Record({ file, actor }: { file: CustomerFile; actor: Actor }): React.JSX.Element {
+  const office = isPublicOffice(actor);
   const notices = file.notices.filter(
     ({ dismissed, until }) => !dismissed && (!until || until > clock.now())
   );
@@ -235,8 +236,8 @@ function Record({ file, actor }: { file: CustomerFile; actor: Actor }): React.JS
       <dl className='my-5 grid grid-cols-2 gap-x-4 gap-y-3 text-[14px]'>
         {[
           ['Status', STATUS[file.status]],
-          ['Customer number', file.number],
-          ['Customer', file.holder],
+          [office ? 'File number' : 'Customer number', file.number],
+          [office ? 'About' : 'Customer', file.holder],
           ['Your contact', file.contact ? `${file.contact.name}, ${file.contact.role}` : actor.name],
           ...(file.status === 'review' && file.review ? [['Answer by', day(file.review.dueAt)]] : [])
         ].map(([label, value]) => (
@@ -335,9 +336,11 @@ export default function CustomerArea({
   const look = useLook(host);
   const { signedIn } = areas.use(({ signedIn: all }) => ({ signedIn: !!all[host] }));
   const actor = found?.actor;
+  const office = !!actor && isPublicOffice(actor);
+  const title = office ? 'Your file' : 'Customer area';
   useEffect(() => {
-    if (actor) onTitle(`Customer area - ${actor.name}`);
-  }, [actor, onTitle]);
+    if (actor) onTitle(`${title} - ${actor.name}`);
+  }, [actor, title, onTitle]);
   if (!actor || !file) return null;
   const style = {
     background: look.background,
@@ -349,7 +352,7 @@ export default function CustomerArea({
     '--heading': look.headingFont
   } as CSSProperties;
   return (
-    <div className='h-full overflow-y-auto' style={style} data-page-title={`Customer area - ${actor.name}`}>
+    <div className='h-full overflow-y-auto' style={style} data-page-title={`${title} - ${actor.name}`}>
       <header className={cn('flex h-16 items-center gap-3 border-b px-5', line)}>
         <button
           type='button'
@@ -383,10 +386,10 @@ export default function CustomerArea({
           <div className='mx-auto grid max-w-sm gap-4 pt-8'>
             <Lock size={22} aria-hidden />
             <h1 className='text-[26px] leading-tight font-semibold' style={{ fontFamily: 'var(--heading)' }}>
-              Customer area
+              {title}
             </h1>
             <p className={cn('text-[15px]', soft)}>
-              Customer {file.number}, {file.holder}
+              {office ? 'File' : 'Customer'} {file.number}, {file.holder}
             </p>
             <Button onClick={() => areas.set((s) => void (s.signedIn[host] = true))}>
               Continue as {file.email ?? playerEmail()?.email ?? playerName()}

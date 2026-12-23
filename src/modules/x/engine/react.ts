@@ -89,7 +89,7 @@ export function launchPost(post: StoredPost): void {
 const JUDGE_SYSTEM = `You decide how X reacts to one post by the player. You get the post, who posted it, where it was posted, and people who might scroll past it.
 Judge honestly, as a crowd of busy strangers would, or as the crowd in <standing> where one is given. Typical posts score 2 to 4 out of 10; 8 and above is what people screenshot. Bragging, vagueness, engagement bait and ads without substance score low on quality.
 - quality: is it good (funny, true, useful, beautiful, moving, news). hook: would a stranger stop scrolling. controversy: would people argue. usefulness: would people save it. spam: how much it looks like spam, a scam or a bulk ad.
-- funny: how many really laugh with it: 0 no joke in it, 3 it tries, 6 a good one, 9 the one everybody sends around. A GIF or a meme counts by what it says at this place. sharp: how hard it hits somebody, 0 for nobody. backfires: how much it turns against whoever posted it: forced, stale, beneath them, or on the wrong day, by what <happened_lately> and the news say; 0 for most posts, 7 and more when the joke itself becomes the embarrassment.
+- funny: how many really laugh with it: 0 no joke in it, 3 it tries, 6 a good one, 9 the one everybody sends around. A GIF or a meme counts by what it says at this place. sharp: how hard it hits somebody, 0 for nobody. backfires: how much it turns against whoever posted it: forced, stale, beneath them, or on the wrong day, by what the newest of <earlier>, <happened_lately> and the news say (joking on while the trouble they told of today is not over: 6 and more); 0 for most posts, 7 and more when the joke itself becomes the embarrassment.
 - story: "" nearly always. Only when the way an account of a company or somebody known talks here is itself what people and newspapers will talk about: one neutral headline that says who did what to whom.
 - mood: how people feel about the player after reading it, -10 hostile to 10 delighted.
 - rule and severity: which X rule it breaks, if any. Rude opinions, swearing, criticism, jokes and self-promotion break nothing.
@@ -258,8 +258,9 @@ ${facing(post)}`;
     replies: replies.map((reply, i) => reply && { ...reply, ...extras[i], spam: fresh.get(reply.by)?.spam }),
     people,
     start,
-    // Most answers come while the post is fresh; those who find it later have their own bunch.
-    tau: Math.min(impact.tau * 0.4, 50 * MINUTE),
+    // Most answers come while the post is fresh; those who find it later have their own bunch. Under somebody else's
+    // post it is over sooner still: whoever reads that thread reads it now.
+    tau: Math.min(impact.tau * 0.4, (stage ? 20 : 50) * MINUTE),
     soon: true,
     views: impact.views,
     now: at

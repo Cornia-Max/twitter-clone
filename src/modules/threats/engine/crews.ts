@@ -134,7 +134,7 @@ export async function castCrews(kinds: OpeningKind[], at: Ms): Promise<Crew[]> {
     prompt: [
       `Trades that would find something right now: ${[...new Set(kinds.map((kind) => TRADE_OF[kind]))].join(', ')}.`,
       known.length && `Already around, invent others: ${known.join(', ')}.`,
-      'Invent four.'
+      'Invent four. Two or more of them live off one of the trades that would find something right now.'
     ]
       .filter(Boolean)
       .join('\n'),

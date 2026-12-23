@@ -10,6 +10,7 @@ import { findActor, getActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { fameLine, fameOf, famesIn, fameText, fansAmong, pullOf, stanceLine, stanceOf } from '@/world/fame';
 import { headlines } from '@/world/headlines';
+import { findOrg, orgActor } from '@/world/orgs';
 import { settings } from '@/world/settings';
 import { talkedOf } from '@/world/story/talk';
 import { accountOfActor, actorOfAccount, audienceOf, isUnread, viewAccount } from './accounts';
@@ -18,7 +19,7 @@ import { hasAccount, seekAccount, wantCounts } from './counts';
 import { refillFeed } from './feed';
 import { castLine, peopleKnown, pickCast } from './population';
 import { Attached, ATTACHING, illustrate, makePiece, seePictures, sketcherOf, wantedGifs } from './pictures';
-import { bystanderWave, postLine, putPosts, storedPost, writtenPost, readersOf } from './posts';
+import { bystanderWave, patchPost, postLine, putPosts, storedPost, writtenPost, readersOf } from './posts';
 import { addPulse } from './reputation';
 import { isMine, isOut, isSilenced, life, myId, posts, relationsOf, trendState, xInFront } from './state';
 import { lookup } from './sync';
@@ -430,7 +431,14 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
   });
   const account = main && accountOfActor(main);
   const announcement = announces && written.find((p) => p.authorId === account?.id);
-  if (announcement && story.importance >= 0.3)
+  // A release comes with the chart its maker drew up from the results. Nobody draws a second picture of it.
+  const chart = headlines
+    .get()
+    .items.find(
+      ({ title, kind, media }) => kind === 'model_release' && title === story.title && media?.length
+    )?.media;
+  if (announcement && chart) patchPost(announcement.id, (draft) => void (draft.media = chart));
+  else if (announcement && story.importance >= 0.3)
     illustrate(announcement.id, `The picture for this announcement: ${story.title}. ${story.facts}`);
   if (story.about === 'player')
     addPulse({ at: now, weight: story.importance, mood: story.importance > 0.5 ? 0.1 : 0 });
@@ -514,7 +522,9 @@ async function onRelease(model: LabModel): Promise<void> {
   if (known(story, now)) return;
   // The lab may not have been met yet; its real profile gives the announcement its face.
   const account = lab.xHandle ? await lookup(lab.xHandle) : null;
-  tell({ ...story, actorId: actorOfAccount(account ?? undefined)?.id });
+  // The account of a company the player runs belongs to nobody else, and its people still announce what it releases.
+  const org = findOrg(lab.xHandle ?? lab.name);
+  tell({ ...story, actorId: actorOfAccount(account ?? undefined)?.id ?? (org && orgActor(org).id) });
 }
 
 export const startAmbient = (): Unsubscribe[] => [

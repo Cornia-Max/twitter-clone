@@ -23,7 +23,7 @@ export function dataIsOut(incident: StoredIncident, at: Ms): void {
   if (!taken) return;
   const count = taken.records.toLocaleString('en-US');
   // Source code is about nobody: it embarrasses its owner, and that is all.
-  const code = incident.ref === 'github';
+  const code = incident.ref === 'github' || incident.ref === 'huggingface';
   record({
     text: `${count} ${taken.what} of ${target} were published by strangers.`,
     public: true,
@@ -33,7 +33,7 @@ export function dataIsOut(incident: StoredIncident, at: Ms): void {
   });
   publishHeadline({
     title: code
-      ? `Private source code of ${victim()} appears online`
+      ? `Private ${incident.ref === 'github' ? 'source code' : 'models'} of ${victim()} appear${incident.ref === 'github' ? 's' : ''} online`
       : `${victim()} data with ${count} records appears online`,
     facts: `${count} ${taken.what} from ${target} were posted on a forum. ${incident.opening?.kind === 'open_data' ? 'The data could be read without a login.' : 'It is unclear how they got out.'}`,
     kind: 'incident',

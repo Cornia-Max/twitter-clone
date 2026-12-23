@@ -10,6 +10,7 @@ import { followSpeed, holdTime, skipping } from '@/kernel/time';
 import { provide, tryService } from '@/kernel/services';
 import { hasMobile, openApp, os, osUi, toast } from '@/os/api';
 import { converse, getActor } from '@/world/actors';
+import { neutral } from '@/world/autopilot/calls';
 import { inHomeTime, worldBrief } from '@/world/brief';
 import { lookAhead } from '@/world/lookup';
 import { hurried } from '@/world/pace';
@@ -1140,7 +1141,7 @@ function seatOf(call: Call, party: Party): string {
 
 /** For whoever is called or rings and gets a machine that can really decide things. */
 const withTheBot = (name: string): string =>
-  `it is the assistant, an AI called ${name}, which says so. It really acts for ${playerName()} and has the company's daily business in its hands: what it agrees to counts, and it can also say no. How somebody takes that is up to who they are: most just get on with it, some try to get past it, some would rather have a human and say so, a few hang up or try to talk it into something.`;
+  `it is the assistant, an AI called ${name}, which says so. It really acts for ${playerName()} and has the company's daily business in its hands: what it agrees to counts, and it can also say no. The companies and the bank of the player have it on file as allowed to speak and decide for them: they know the line it speaks from, ask it for no details of an account, no codes and no cards, and it counts as the customer; nobody asks for them in person because of it. Whoever speaks of the player says the name or "they", not "he" or "she". How somebody takes that is up to who they are: most just get on with it, some try to get past it, some would rather have a human and say so, a few hang up or try to talk it into something.`;
 
 function think(
   call: Call,
@@ -1290,7 +1291,9 @@ function voice(mine: Thought): void {
 function utterFirst(mine: Thought, out: Speech): void {
   if (!mine.sentences.length) return;
   if (callNow.get().thinking) callNow.set((s) => void (s.thinking = false));
-  for (const sentence of mine.sentences.splice(0)) utter(out, sentence);
+  // Who the bot talks for is no he and no she to anybody.
+  const heard = current()?.bot ? neutral : (one: string) => one;
+  for (const sentence of mine.sentences.splice(0)) utter(out, heard(sentence));
 }
 
 /** The answer is written to the end. What it does takes effect now, even if the player talks into the last words. */
@@ -1572,7 +1575,8 @@ export function sayFor(
   });
   const now = current();
   // Two offices talk to each other: without this they are mixed up.
-  moment ??= `The assistant has just spoken, not they. Now it is ${now?.as?.name ?? 'the one on the other end'}${now?.as ? ` (${now.as.role})` : ''} who speaks: from their own side, with what they themselves know, want and have to offer, and never in the words of the assistant.`;
+  const turn = `The assistant has just spoken, not they. Now it is ${now?.as?.name ?? 'the one on the other end'}${now?.as ? ` (${now.as.role})` : ''} who speaks: from their own side, with what they themselves know, want and have to offer, and never in the words of the assistant or as if they were talking to themselves.`;
+  moment = moment ? `${moment}\n${turn}` : turn;
   // They know what they will say before it has said its last word, as people do.
   if (!over && !box && !machine && now) thought = ahead = think(now, { moment });
 }

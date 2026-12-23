@@ -135,6 +135,8 @@ export interface LocalityService {
     homes?: number;
   }): void;
   home(): GeoPlace | undefined;
+  /** What one more kilowatt-hour costs at the player's home by its real tariff, US cents with taxes, and who charges it. */
+  homePower?(): { supplier: string; kwhCents: number } | undefined;
   /** A bill from the city that can be paid and goes to collections when it is not: a penalty, or an ambulance ride. */
   levy(input: {
     kind: 'fine' | 'other';

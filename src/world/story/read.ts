@@ -34,6 +34,7 @@ witness: for a matter not everybody knows, somebody invented who saw it from wit
 calls: six to twelve words or short names that come up when people talk about this, in the player's language and in English, small letters: names, nicknames, the thing, the topic. No everyday words such as "use" or "own".
 since: year, year-month or year-month-day as far as it is said, "" if it is not. "since October" is the last October there was.
 known: everybody, involved (only those who take part), or me (only the player). Take what the player says; without a word about it, what would be usual for such a matter.
+long_known: normally false, also when everybody knows it and whatever date it began: until today nobody in this world has read about it, so people hear of it now. True only when the player's own words say that people have known it for long, got used to it or stopped caring, or when it is a plain circumstance no newspaper would ever report: a law, a place, a habit, a school, a private matter.
 size: how large it is for the world, 0 to 1: a private thing 0.05, a story of one company 0.3, a scandal in a capital 0.8.
 accuses: somebody did something they would be blamed for.
 grave: true for war, an attack, an outbreak, a disaster with many dead.
@@ -84,6 +85,7 @@ const Schema = z.object({
   size: z.number().describe('0 to 1'),
   accuses: z.boolean(),
   grave: z.boolean(),
+  long_known: z.boolean().describe('that everybody knows it does not make it true'),
   counted: z.array(z.enum(['money', 'machines', 'ownership', 'models', 'users'])),
   question: z.object({ text: z.string(), answers: z.array(z.string()) }).nullable()
 });
@@ -259,6 +261,7 @@ ${files ? `<files_with_it>\n${files}\n</files_with_it>` : ''}`,
       size: clamp(answer.size, 0.02, 1),
       accuses: answer.accuses,
       grave: answer.grave || GRAVE.test(said),
+      news: !answer.long_known,
       counted: [...new Set(answer.counted as Counted[])]
     }
   };

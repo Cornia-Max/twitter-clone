@@ -21,6 +21,7 @@ export interface Address {
   secret?: string;
 }
 export function parseUrl(url: string): Address | null {
+  if (url.startsWith('file://')) return { url, kind: 'file', host: '', repo: url.slice(7) };
   const web = /^https?:\/\/(?:([^:@/]*)(?::([^@/]*))?@)?([^/]+)\/(.+?)(?:\.git)?\/?$/.exec(url);
   if (web)
     return {
@@ -175,7 +176,12 @@ export async function fetchRemote(
   repo: Repo,
   name: string,
   url: string,
-  { depth, branch: wanted }: { depth?: number; branch?: string } = {}
+  {
+    depth,
+    branch: wanted,
+    tags = true,
+    onTag
+  }: { depth?: number; branch?: string; tags?: boolean; onTag?: (name: string) => void } = {}
 ): Promise<{ branch: string; from: string | null; to: string }[]> {
   const address = parseUrl(url);
   if (!address) throw new Fatal(`fatal: '${url}' does not appear to be a git repository`, 128, false);
@@ -206,6 +212,12 @@ export async function fetchRemote(
   const fromGitHub = async (fullName: string): Promise<RealBranch[]> => {
     const previous = (branch: string): Promise<string | null> => repo.ref(`refs/remotes/${name}/${branch}`);
     const newest = await importReal(p, repo, fullName, { branch: wanted, depth, previous });
+    if (newest?.isTag) {
+      if ((await repo.ref(`refs/tags/${newest.name}`)) === newest.sha) return [];
+      await repo.setRef(`refs/tags/${newest.name}`, newest.sha);
+      onTag?.(newest.name);
+      return [];
+    }
     return newest ? [newest] : wanted ? [] : missing(p, repo, address);
   };
   const branches = real
@@ -227,6 +239,22 @@ export async function fetchRemote(
     }
     await repo.setRef(ref, sha);
     moved.push({ branch, from, to: sha });
+  }
+  // Tags come along with the commits they stand on.
+  for (const { name: tag, sha } of source === repo ? [] : await source.refs('refs/tags/')) {
+    if (!tags && tag !== wanted) continue;
+    const commit = await source.objects.peeled(sha);
+    if (
+      !commit ||
+      (tag !== wanted && !(await repo.objects.has(commit))) ||
+      (await repo.ref(`refs/tags/${tag}`))
+    )
+      continue;
+    const copied = await source.objects.copyTo(repo.objects, sha);
+    count += copied.count;
+    bytes += copied.bytes;
+    await repo.setRef(`refs/tags/${tag}`, sha);
+    onTag?.(tag);
   }
   if (count)
     p.err(
@@ -252,9 +280,16 @@ export async function listRemote(
   const branchesOf = async (refs: Refs, main?: string): Promise<{ sha: string; name: string }[]> => {
     const branches = await refs.branches();
     const head = branches.find(({ name }) => name === main) ?? branches[0];
+    const tags: { sha: string; name: string }[] = [];
+    for (const { name, sha } of await refs.refs('refs/tags/')) {
+      tags.push({ sha, name: `refs/tags/${name}` });
+      const commit = await refs.objects.peeled(sha);
+      if (commit && commit !== sha) tags.push({ sha: commit, name: `refs/tags/${name}^{}` });
+    }
     return [
       ...(head ? [{ sha: head.sha, name: 'HEAD' }] : []),
-      ...branches.map(({ name, sha }) => ({ sha, name: `refs/heads/${name}` }))
+      ...branches.map(({ name, sha }) => ({ sha, name: `refs/heads/${name}` })),
+      ...tags
     ];
   };
   if (address.kind === 'file') {
@@ -315,6 +350,106 @@ async function missing(p: Proc, repo: Repo, address: Address): Promise<never> {
   );
 }
 
+/** What git says about the objects that went over. */
+function sent(p: Proc, { count, bytes }: { count: number; bytes: number }): void {
+  if (!count) return void p.err('Total 0 (delta 0), reused 0 (delta 0), pack-reused 0\n');
+  p.err(
+    `Enumerating objects: ${count}, done.\nCounting objects: 100% (${count}/${count}), done.\nDelta compression using up to ${p.host.vcpus} threads\nCompressing objects: 100% (${count}/${count}), done.\nWriting objects: 100% (${count}/${count}), ${units(bytes)} | ${units(Math.max(bytes, 1024))}/s, done.\nTotal ${count} (delta 0), reused 0 (delta 0), pack-reused 0\n`
+  );
+}
+
+/** The repository a push goes to, once it is clear who pushes and that they may. */
+async function pushTarget(
+  p: Proc,
+  repo: Repo,
+  address: Address,
+  url: string
+): Promise<{ target: Refs; hosted?: Hosted; login?: string }> {
+  if (address.kind === 'file') {
+    const other = await Repo.find(p.fs, p.path(address.repo));
+    if (!other)
+      throw new Fatal(
+        `fatal: '${url}' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.`,
+        128,
+        false
+      );
+    return { target: other };
+  }
+  await reach(p, address);
+  const who = await signIn(p, repo, address);
+  const hosted = await hostedRepo(address.repo);
+  if (!hosted) {
+    if (/(^|\.)github\.com$/.test(address.host) && (await p.race(mirror.githubRepo(address.repo))))
+      throw new Fatal(
+        `remote: Permission to ${address.repo}.git denied to ${who.login}.\nfatal: unable to access '${plainUrl(address)}/': The requested URL returned error: 403`,
+        128,
+        false
+      );
+    throw new Fatal(
+      `remote: Repository not found.\nfatal: repository '${plainUrl(address)}/' not found`,
+      128,
+      false
+    );
+  }
+  if (
+    hosted.fullName.split('/')[0].toLowerCase() !== who.login.toLowerCase() &&
+    tryService('github')?.mayUse?.(who.login, hosted.fullName) !== 'write'
+  )
+    throw new Fatal(
+      `remote: Permission to ${hosted.fullName}.git denied to ${who.login}.\nfatal: unable to access '${plainUrl(address)}/': The requested URL returned error: 403`,
+      128,
+      false
+    );
+  await adopt(hosted, hosted.fullName.split('/')[0]);
+  return { target: hosted.refs, hosted, login: who.login };
+}
+
+/**
+ * Sends tags, or takes them away there (`sha: null`). Returns the lines git prints about them, or null when the
+ * other side has no tag of that name to take away.
+ */
+export async function pushTags(
+  p: Proc,
+  repo: Repo,
+  input: { url: string; tags: { from: string; to: string; sha: string | null }[]; force: boolean }
+): Promise<string[] | null> {
+  const address = parseUrl(input.url);
+  if (!address) throw new Fatal(`fatal: '${input.url}' does not appear to be a git repository`, 128, false);
+  if (address.kind !== 'file' && isHub(address))
+    throw new Fatal(
+      'error: tags cannot be pushed to Hugging Face from this computer; push a branch',
+      1,
+      false
+    );
+  const { target } = await pushTarget(p, repo, address, input.url);
+  const lines: string[] = [];
+  for (const { from, to, sha } of input.tags) {
+    const ref = `refs/tags/${to}`;
+    const there = await target.ref(ref);
+    if (!sha) {
+      if (!there) return null;
+      await target.remove(ref);
+      lines.push(` - [deleted]         ${to}`);
+      continue;
+    }
+    if (there === sha) continue;
+    if (there && !input.force)
+      throw new Fatal(
+        `To ${plainUrl(address)}\n ! [rejected]        ${from} -> ${to} (already exists)\nerror: failed to push some refs to '${plainUrl(address)}'\nhint: Updates were rejected because the tag already exists in the remote.`,
+        1,
+        false
+      );
+    sent(p, await p.race(repo.objects.copyTo(target.objects, sha)));
+    await target.setRef(ref, sha);
+    lines.push(
+      there
+        ? ` + ${there.slice(0, 7)}...${sha.slice(0, 7)} ${from} -> ${to} (forced update)`
+        : ` * [new tag]         ${from} -> ${to}`
+    );
+  }
+  return lines;
+}
+
 /** Sends a branch. Returns the previous commit there. */
 export async function pushRemote(
   p: Proc,
@@ -323,55 +458,17 @@ export async function pushRemote(
 ): Promise<{ from: string | null; address: Address }> {
   const address = parseUrl(input.url);
   if (!address) throw new Fatal(`fatal: '${input.url}' does not appear to be a git repository`, 128, false);
-  let target: Refs;
-  let hosted: Hosted | null = null;
-  let login: string | undefined;
-  if (address.kind === 'file') {
-    const other = await Repo.find(p.fs, p.path(address.repo));
-    if (!other)
-      throw new Fatal(
-        `fatal: '${input.url}' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.`,
-        128,
-        false
-      );
-    if ((await other.head()).branch === input.branch)
-      throw new Fatal(
-        `remote: error: refusing to update checked out branch: refs/heads/${input.branch}\nTo ${input.url}\n ! [remote rejected] ${input.local} -> ${input.branch} (branch is currently checked out)\nerror: failed to push some refs to '${input.url}'`,
-        1,
-        false
-      );
-    target = other;
-  } else {
+  if (address.kind !== 'file' && isHub(address)) {
     await reach(p, address);
-    if (isHub(address)) return { from: await pushHub(p, repo, address, input), address };
-    const who = await signIn(p, repo, address);
-    hosted = await hostedRepo(address.repo);
-    if (!hosted) {
-      if (/(^|\.)github\.com$/.test(address.host) && (await p.race(mirror.githubRepo(address.repo))))
-        throw new Fatal(
-          `remote: Permission to ${address.repo}.git denied to ${who.login}.\nfatal: unable to access '${plainUrl(address)}/': The requested URL returned error: 403`,
-          128,
-          false
-        );
-      throw new Fatal(
-        `remote: Repository not found.\nfatal: repository '${plainUrl(address)}/' not found`,
-        128,
-        false
-      );
-    }
-    if (
-      hosted.fullName.split('/')[0].toLowerCase() !== who.login.toLowerCase() &&
-      tryService('github')?.mayUse?.(who.login, hosted.fullName) !== 'write'
-    )
-      throw new Fatal(
-        `remote: Permission to ${hosted.fullName}.git denied to ${who.login}.\nfatal: unable to access '${plainUrl(address)}/': The requested URL returned error: 403`,
-        128,
-        false
-      );
-    login = who.login;
-    await adopt(hosted, hosted.fullName.split('/')[0]);
-    target = hosted.refs;
+    return { from: await pushHub(p, repo, address, input), address };
   }
+  const { target, hosted, login } = await pushTarget(p, repo, address, input.url);
+  if (address.kind === 'file' && (await target.text('HEAD')) === `ref: refs/heads/${input.branch}\n`)
+    throw new Fatal(
+      `remote: error: refusing to update checked out branch: refs/heads/${input.branch}\nTo ${input.url}\n ! [remote rejected] ${input.local} -> ${input.branch} (branch is currently checked out)\nerror: failed to push some refs to '${input.url}'`,
+      1,
+      false
+    );
   const ref = `refs/heads/${input.branch}`;
   const from = await target.ref(ref);
   if (!input.sha) {
@@ -399,10 +496,7 @@ export async function pushRemote(
       false
     );
   }
-  const { count, bytes } = await p.race(repo.objects.copyTo(target.objects, input.sha));
-  p.err(
-    `Enumerating objects: ${count}, done.\nCounting objects: 100% (${count}/${count}), done.\nDelta compression using up to ${p.host.vcpus} threads\nCompressing objects: 100% (${count}/${count}), done.\nWriting objects: 100% (${count}/${count}), ${units(bytes)} | ${units(Math.max(bytes, 1024))}/s, done.\nTotal ${count} (delta 0), reused 0 (delta 0), pack-reused 0\n`
-  );
+  sent(p, await p.race(repo.objects.copyTo(target.objects, input.sha)));
   await p.sleep(300);
   const first = !(await target.branches()).length;
   const fresh = await repo.history([input.sha], 200, from && known ? await repo.ancestors(from) : undefined);

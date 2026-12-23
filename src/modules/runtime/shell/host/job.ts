@@ -32,6 +32,8 @@ export class Job {
   readonly followers = new Set<Job>();
   /** Signal that a nested program deals with itself, so this job waits to see how it ends. */
   passedOn = 0;
+  /** Milliseconds it spent waiting for time to pass or for an answer, together with the programs in it. */
+  idle = 0;
   /** nohup, env and the like: the program they start takes over this process. */
   successor?: ProcessEntry;
 
@@ -88,10 +90,25 @@ export class Job {
     });
   }
 
+  /** Waits for something that is not computed here: the network, a person, another program. */
+  async wait<T>(promise: Promise<T>): Promise<T> {
+    const started = performance.now();
+    try {
+      return await this.race(promise);
+    } finally {
+      this.waited(performance.now() - started);
+    }
+  }
+
+  private waited(ms: number): void {
+    this.idle += ms;
+    this.parent?.waited(ms);
+  }
+
   async sleep(ms: number): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await this.race(new Promise<void>((resolve) => (timer = setTimeout(resolve, ms))));
+      await this.wait(new Promise<void>((resolve) => (timer = setTimeout(resolve, ms))));
     } finally {
       clearTimeout(timer);
     }

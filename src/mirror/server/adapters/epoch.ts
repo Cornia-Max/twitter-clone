@@ -131,7 +131,9 @@ function ranking(): void {
     const [dates, scores] = [rows.map(dateOf), rows.map(scoreOf)];
     const [from, to] = [Math.min(...dates), Math.max(...dates)];
     const top = unit === '%' ? 100 : Math.ceil(Math.max(...scores) / 10) * 10;
-    const low = unit === '%' ? 0 : Math.floor(Math.min(...scores) / 10) * 10;
+    const least = Math.min(...scores);
+    // Where everybody is good by now, the points would lie on top of each other below the ceiling.
+    const low = unit === '%' ? (least > 60 ? 60 : 0) : Math.floor(least / 10) * 10;
     plot.replaceChildren();
     const add = (kind: string, text: string, css: string): HTMLElement => {
       const element = document.createElement('span');

@@ -38,7 +38,7 @@ export const brief = (cents: number): string => {
   return cents < 0 ? `-${text}` : text;
 };
 export const area = (m2: number, { countryCode }: Pick<GeoPlace, 'countryCode'>): string =>
-  ['US', 'GB', 'JM', 'CA', 'BS', 'TT', 'BB'].includes(countryCode)
+  ['US', 'GB', 'JM'].includes(countryCode)
     ? `${Math.round(m2 * 10.7639).toLocaleString('en-US')} sq ft`
     : `${Math.round(m2).toLocaleString('en-US')} m²`;
 export const sizeOf = (one: Listing): string => area(one.floorM2 || one.lotM2, one.place);

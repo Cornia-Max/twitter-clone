@@ -106,7 +106,7 @@ export class Proc {
     return this.job.sleep(ms);
   }
   race<T>(promise: Promise<T>): Promise<T> {
-    return this.job.race(promise);
+    return this.job.wait(promise);
   }
 
   path(path: string): string {

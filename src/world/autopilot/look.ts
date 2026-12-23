@@ -12,6 +12,7 @@ import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { settings } from '@/world/settings';
 import { createAsk } from './asks';
+import { onPhoneWith } from './calls/state';
 import { purseOf } from './cash';
 import { alwaysTheirs, costOf, holds, judge, promiseOf, withoutGaps } from './limits';
 import { tell } from './notice';
@@ -150,7 +151,7 @@ async function look(companyId: Id, run: Id): Promise<void | { retryIn: Ms }> {
   looking.add(companyId);
   try {
     const pilot = pilotOf(companyId)!;
-    const all = (await matters(pilot)).filter((m) => isNew(pilot, m));
+    const all = (await matters(pilot)).filter((m) => isNew(pilot, m) && !onPhoneWith(m.actorId));
     all.sort((a, b) => importance(b) - importance(a) || b.at - a.at);
     const today = dayKey(clock.now());
     const own = pilot.ownDay === today ? undefined : ownMatter(pilot, today);
@@ -176,6 +177,8 @@ async function look(companyId: Id, run: Id): Promise<void | { retryIn: Ms }> {
     const not = new Map<Id, string>();
     for (const matter of now) {
       if (ordered(matter)) continue;
+      // Settled on the phone with them while this was thought about, or on the line at this moment.
+      if (matter !== own && (onPhoneWith(matter.actorId) || !isNew(pilotOf(companyId)!, matter))) continue;
       const of = decided.filter((d) => d.matter === matter);
       const why = settle(pilotOf(companyId)!, matter, of);
       if (why) not.set(matter.id, `You wanted: ${of.map(({ label }) => label).join(', ')}. ${why}`);

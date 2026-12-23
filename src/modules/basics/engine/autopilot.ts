@@ -1,12 +1,13 @@
-import { brainAvailable, BrainError } from '@/brain';
+import { BrainError } from '@/brain';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
-import { addSource, autopilot, pilotOf, running, shareLimit, shareSpent } from '@/world/autopilot';
+import { addSource, autopilot, pilotOf, running } from '@/world/autopilot';
 import {
   botName,
   callMatterId,
+  clockAt,
   changeTalk,
   decentHour,
   firstWords,
@@ -22,12 +23,14 @@ import {
   settleCall,
   talkOf,
   talkPath,
-  tellCall
+  MEETING,
+  tellCall,
+  unable
 } from '@/world/autopilot/calls';
 import { sendEmail } from '@/world/comms';
-import { localTime, findOrg, orgActor, orgOf, zoneOf } from '@/world/orgs';
+import { findOrg, orgActor, orgOf, zoneOf } from '@/world/orgs';
 import { getPlayer, playerName } from '@/world/player';
-import { homeZone, kindOfCall } from '@/world/ringing';
+import { homeZone, kindOfCall, planWith, ringPlayer } from '@/world/ringing';
 import {
   handOver,
   hangUpFor,
@@ -84,14 +87,6 @@ const later = (ms: Ms, run: () => void): void => void setTimeout(run, ms);
 
 /* ------------------------------------------------------ which ones ------------------------------------------------- */
 
-/** Why it cannot talk at the moment, in words for the player. */
-function unable(pilot: Pilot): string | undefined {
-  if (shareSpent() >= shareLimit(pilot))
-    return `${botName()} has used its part of today\u2019s Claude budget, so this one is for you`;
-  if (!brainAvailable('live')) return `${botName()} cannot talk without Claude, so this one is for you`;
-  return undefined;
-}
-
 /** With several companies the call goes to the one it is about. */
 const pilotFor = (words: string): Pilot | undefined => {
   const all = running();
@@ -100,11 +95,11 @@ const pilotFor = (words: string): Pilot | undefined => {
 };
 
 /** Friends, family, everybody the player has saved or talks to privately. */
-function isPrivate(call: Pick<Call, 'actorId' | 'as'>): boolean {
+function isPrivate(call: Pick<Call, 'actorId' | 'as' | 'matter'>): boolean {
   const actor = getActor(call.actorId ?? '');
   if (!actor) return false;
   if (phoneTalks.get().letRing.includes(actor.id)) return true;
-  if (!isPerson(actor) || call.as) return false;
+  if (!isPerson(actor) || call.as || call.matter?.kind === MEETING) return false;
   const { favourites, own } = contactsState.get();
   // Whoever has written once about an order is no friend yet.
   return (
@@ -149,6 +144,7 @@ function lineOf(call: Known, talk: PhoneTalk, moment?: string): Line {
     about: call.subject,
     verified: shown.known && shown.business && !call.spam,
     spam: !!call.spam,
+    known: shown.known,
     records: call.matter && kindOfCall(call.matter)?.records?.(call.matter.ref),
     moment
   };
@@ -345,9 +341,24 @@ function over(call: Call): void {
 }
 
 /** What can be done about a call, and because of one. */
+/** Something waits for the person, or what was agreed is still being done: the log looks the call up again for that. */
+function isUnsettled({ id, pending }: PhoneTalk): boolean {
+  const own = callMatterId(id);
+  const { log, asks } = autopilot.get();
+  return (
+    !!pending?.length ||
+    log.some((l) => l.matter === own && l.status === 'planned') ||
+    asks.some((a) => a.matter === own && a.status === 'open')
+  );
+}
+
 function matterOf(talk: PhoneTalk): Matter {
   const actor = getActor(talk.actorId ?? '');
   const email = actor?.handles.email;
+  const matter = calls.get().log.find((e) => e.id === talk.id)?.matter;
+  const confirm = matter && kindOfCall(matter)?.confirm?.(matter.ref);
+  // Whoever lets it accept by itself also wants their lawyer to know when the police or a court has rung.
+  const lawyer = pilotOf(talk.companyId)?.accept && getActor(tryService('law')?.defence?.()?.id ?? '');
   return {
     id: callMatterId(talk.id),
     area: 'mail',
@@ -375,6 +386,18 @@ function matterOf(talk: PhoneTalk): Matter {
         run: ({ pick, text }) => {
           const at = readTime(pick, clock.now());
           if (!at) throw new Error('No date could be read.');
+          // A call that was agreed is one they make: it rings then. They may have noted it themselves on the line.
+          if (actor?.simulatable && /\b(?:call|ring|phone)\b/i.test(text ?? '')) {
+            if (!planWith(actor.id))
+              ringPlayer({
+                actorId: actor.id,
+                subject: talk.title?.slice(0, 60),
+                why: `You agreed on this call on the phone with ${botName()}, the assistant of ${playerName()}: ${text}`,
+                at,
+                expected: true
+              });
+            return { app: 'calendar', path: '/' };
+          }
           tryService('calendar')?.add({
             title: text?.slice(0, 120) || `${talk.who}`,
             startsAt: at,
@@ -404,6 +427,37 @@ function matterOf(talk: PhoneTalk): Matter {
                 if (!sent) throw new Error('You have no mail account to write from.');
                 return { app: 'gmail', path: `/thread/${sent.threadId}` };
               }
+            }
+          ]
+        : []),
+      ...(lawyer && lawyer.handles.email && lawyer.id !== talk.actorId
+        ? [
+            {
+              id: 'lawyer',
+              area: 'mail' as const,
+              still: true,
+              what: `writes to ${lawyer.name}, the lawyer of the person, at once: always and only after a call of the police, a court or an authority. "text" is the whole mail: who rang, about what, until when, the number, and that no statement was made.`,
+              run: ({ text }: { text?: string }) => {
+                if (!text) throw new Error('There was nothing to send.');
+                const sent = sendEmail({
+                  to: [{ name: lawyer.name, email: lawyer.handles.email! }],
+                  subject: `${talk.who} called`,
+                  text
+                });
+                if (!sent) throw new Error('You have no mail account to write from.');
+                return { app: 'gmail', path: `/thread/${sent.threadId}` };
+              }
+            }
+          ]
+        : []),
+      ...(confirm
+        ? [
+            {
+              id: 'confirm',
+              area: 'mail' as const,
+              still: true,
+              what: 'says in the app of the bank that the payment was the person’s own. Only the person decides that.',
+              run: () => ({ text: confirm.run() })
             }
           ]
         : []),
@@ -483,7 +537,7 @@ function ringAct(
         { at, key: `bot.ring:${companyId}:${numberKey(number)}` }
       );
       return at - clock.now() > MINUTE
-        ? { text: `Rings them ${localTime(homeZone(), at).text}, when it is a good time there.` }
+        ? { text: `Rings them ${clockAt(at)}, when it is a good time there.` }
         : { text: 'On the phone with them.' };
     }
   };
@@ -674,7 +728,7 @@ export function startAutopilotCalls(): Unsubscribe[] {
         if (!talk || !pilot) return hangUpFor(call.id);
         pickUpFor(
           call.id,
-          firstWords(pilot.name, talk),
+          firstWords(pilot.name, { message: talk.message, meeting: call.matter?.kind === MEETING }),
           `The phone was picked up, by an assistant. ${call.as ? 'Their first words: who they are, from where, and what they ring about.' : 'They say who they are and what they ring about.'}`
         );
       },
@@ -683,7 +737,10 @@ export function startAutopilotCalls(): Unsubscribe[] {
       over,
       show: () => liveCall.set((s) => void (s.watched = true)),
       passing: (call) => {
-        const seat = !kindOfCall(call.matter) && !isPrivate(call) && seatFor(call, 'takes');
+        const seat =
+          (!kindOfCall(call.matter) || call.matter?.kind === MEETING) &&
+          !isPrivate(call) &&
+          seatFor(call, 'takes');
         const talk = seat && talkFor(call);
         if (!talk) return false;
         changeTalk(call.id, { state: 'over' });
@@ -793,7 +850,7 @@ export function startAutopilotCalls(): Unsubscribe[] {
       list: (pilot) => [
         ...phoneTalks
           .get()
-          .talks.filter((t) => t.companyId === pilot.companyId && t.state === 'done' && !!t.pending?.length)
+          .talks.filter((t) => t.companyId === pilot.companyId && t.state === 'done' && isUnsettled(t))
           .slice(0, 20)
           .map(matterOf),
         ...missed(pilot)

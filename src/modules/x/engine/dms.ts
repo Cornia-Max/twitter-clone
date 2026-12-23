@@ -311,11 +311,12 @@ async function decideAnswer(id: Id, at: Ms, happened?: string, knows?: Id): Prom
       channel: 'x_dm',
       transcript,
       place: { app: 'x_dm', ref: id },
-      abilities: dealIn(actor.id, transcript),
+      // A government gives nothing by private contract: it orders, invites and puts out to tender.
+      abilities: office ? [] : dealIn(actor.id, transcript),
       // The bar is lower than in reality: whoever governs answers somebody new, and stops when it bores them.
       mustReply: !!office && history.filter((m) => m.fromId === author.id).length <= 3,
       theirJob: !!office,
-      situation: `${office ? `${attentionOf(office, 'dm')} ` : ''}${happened ? `${happened} ` : ''}${accepted ? 'You two have written before.' : 'This is a message request from someone you have never written with.'} Their X profile: ${playerLine(author)}.${recent.length ? ` Their latest posts: ${recent.map((p) => `"${p.text.replace(/\s+/g, ' ').slice(0, 120)}"`).join(' / ')}` : ''}${draft}`
+      situation: `${office ? `${attentionOf(office, 'dm', transcript)} ` : ''}${happened ? `${happened} ` : ''}${accepted ? 'You two have written before.' : 'This is a message request from someone you have never written with.'} Their X profile: ${playerLine(author)}.${recent.length ? ` Their latest posts: ${recent.map((p) => `"${p.text.replace(/\s+/g, ' ').slice(0, 120)}"`).join(' / ')}` : ''}${draft}`
     });
   } catch (error) {
     putBack();

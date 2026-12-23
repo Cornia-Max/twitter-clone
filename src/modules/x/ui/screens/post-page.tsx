@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
 import { MINUTE, SECOND, useNow } from '@/kernel/clock';
 import { openApp } from '@/os/api';
@@ -131,10 +131,13 @@ export function PostPage({ id }: { id: Id }): React.JSX.Element {
   // Opens on the post itself, with what it answers a scroll above it.
   const above = ancestors.length;
   const placed = useRef(!!memory.read()?.top);
-  useLayoutEffect(() => {
+  const open = useCallback(() => {
     if (placed.current || !scroller || !focused.current || !above) return;
     if (scroller.scrollTop < 5) scroller.scrollTo({ top: focused.current.offsetTop - 53 });
   }, [above, scroller]);
+  useLayoutEffect(open, [open]);
+  // The frame around the page puts a new page to its top after this page has placed itself.
+  useEffect(open, [open]);
 
   // Nobody stands here and nobody can come: the page says why, and offers nothing that would not work.
   const silent = !groups.length && (noKey || !!trouble || !brainAvailable('live'));

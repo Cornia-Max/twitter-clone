@@ -394,6 +394,19 @@ function Understood({
           />
         </Field>
       )}
+      {!added && reading.known === 'everybody' && reading.news !== undefined && reading.size >= 0.12 && (
+        <Field label='How people take it'>
+          <Pick
+            label='How people take it'
+            value={reading.news ? 'news' : 'old'}
+            options={[
+              ['news', 'It becomes known today'],
+              ['old', 'They have known it for long']
+            ]}
+            onChange={(how) => how && onChange((r) => void (r.news = how === 'news'))}
+          />
+        </Field>
+      )}
       {reading.counted.map((what) => (
         <p key={what} className={cn('mt-4 text-[14px]', QUIET)}>
           {COUNTED[what].text}{' '}

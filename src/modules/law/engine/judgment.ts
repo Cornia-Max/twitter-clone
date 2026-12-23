@@ -222,8 +222,13 @@ export function settlePayment(id: Id, cents: Cents, how: string, at: Ms = clock.
     // The side that got its money tells the court.
     by: whole ? other(side) : side,
     kind: 'payment',
-    title: whole ? 'Satisfaction of judgment' : `Partial satisfaction of judgment: ${usd(cents)}`,
-    text: `${how}\n\n${usd(cents)} was received under the judgment of ${longDay(file.judgment.at)}. ${whole ? 'The judgment is satisfied in full.' : `${usd(left)} remains due.`}`
+    title:
+      file.track === 'authority'
+        ? `${whole ? 'Fine received' : 'Part of the fine received'}: ${usd(cents)}`
+        : whole
+          ? 'Satisfaction of judgment'
+          : `Partial satisfaction of judgment: ${usd(cents)}`,
+    text: `${how}\n\n${usd(cents)} was received under the ${file.track === 'authority' ? 'decision' : 'judgment'} of ${longDay(file.judgment.at)}. ${whole ? `The ${file.track === 'authority' ? 'decision' : 'judgment'} is satisfied in full.` : `${usd(left)} remains due.`}`
   });
   maybeClose(id, at);
 }

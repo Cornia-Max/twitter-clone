@@ -18,6 +18,8 @@ import { resultsChart } from './chart';
 import { labEntry, LABS } from './labs';
 import { nameKey, slugOf } from './names';
 import { frontierPace, FURTHEST, lineUp, nextCandidate } from './pipeline';
+import { dollars } from './price';
+import { compared, comparedWith, readRows, rowsCredit } from './rows';
 import { allModels, inWords, liveModels, modelById, race } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Capability, Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -67,7 +69,7 @@ export const priceTag = ({
   inputPerMUsd,
   outputPerMUsd
 }: Pick<LabModel, 'inputPerMUsd' | 'outputPerMUsd'>): string =>
-  `$${inputPerMUsd}/$${outputPerMUsd} per million input/output tokens`;
+  `${dollars(inputPerMUsd)}/${dollars(outputPerMUsd)} per million input/output tokens`;
 
 const described = (model: LabModel): string =>
   `${model.id} · ${oneLine(model.name)} · ${day(model.releasedAt)} · ${priceTag(model)} · ${model.contextLength.toLocaleString('en-US')} context${model.openWeights ? ' · open weights' : ''} · number ${placeOf(model.capability)}`;
@@ -176,18 +178,14 @@ export function release(model: LabModel, facts: string, at: Ms = clock.now()): L
   const importance = importanceOf(model, liveModels());
   bus.emit('race.release', model);
   const org = orgOfLab(model.labId);
+  const beside = comparedWith(model);
   const media = model.results?.length
     ? [
-        resultsChart(
-          model,
-          entry?.brand ?? '',
-          before
-            ? {
-                name: before.name,
-                results: before.results ?? resultsOf(before.capability, entry?.name ?? '', at, before.id)
-              }
-            : null
-        )
+        resultsChart({
+          models: [compared(model), ...beside],
+          brand: entry?.brand ?? '',
+          credit: rowsCredit()
+        })
       ]
     : undefined;
   publishHeadline({
@@ -285,6 +283,7 @@ export async function decide(
     replaces: own.some((model) => model.id === answer.replaces) ? (answer.replaces ?? undefined) : undefined
   };
   remember(`Why ${entry.name} released ${name} that day:`);
+  await readRows();
   return { shipped: release(shipped, oneLine(answer.facts), at) };
 }
 

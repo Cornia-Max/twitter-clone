@@ -241,6 +241,8 @@ describe('text', () => {
   it('cleans what a model typed', () => {
     expect(cleanText('"just this"')).toBe('just this');
     expect(cleanText('@ann: hi there', 'ann')).toBe('hi there');
+    expect(cleanText('that is the whole joke picture:')).toBe('that is the whole joke');
+    expect(cleanText('i took a picture: nothing on it')).toBe('i took a picture: nothing on it');
     expect(cleanText('x'.repeat(400)).length).toBeLessThanOrEqual(280);
   });
   it('reads links and operators', () => {

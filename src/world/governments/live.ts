@@ -2,12 +2,14 @@ import { clock, DAY } from '@/kernel/clock';
 import { changes, READ_ON } from './index';
 
 const SOURCE = 'https://query.wikidata.org/sparql';
+// The order is ours: left to itself the service looks at every person alive first and gives up after a minute.
 const QUERY = `SELECT ?iso ?role ?pLabel ?start ?x WHERE {
-  ?c wdt:P297 ?iso; wdt:P31 wd:Q3624078.
-  { ?c p:P35 ?s. ?s ps:P35 ?p; a wikibase:BestRank. BIND("s" AS ?role) }
-  UNION { ?c p:P6 ?s. ?s ps:P6 ?p; a wikibase:BestRank. BIND("g" AS ?role) }
+  hint:Query hint:optimizer "None".
+  ?c wdt:P31 wd:Q3624078; wdt:P297 ?iso.
+  { ?c p:P35 ?s. ?s ps:P35 ?p. BIND("s" AS ?role) } UNION { ?c p:P6 ?s. ?s ps:P6 ?p. BIND("g" AS ?role) }
   ?s pq:P580 ?start. FILTER(?start > "${READ_ON}T00:00:00Z"^^xsd:dateTime)
-  FILTER NOT EXISTS { ?s pq:P582 [] } FILTER NOT EXISTS { ?p wdt:P570 [] }
+  FILTER NOT EXISTS { ?s pq:P582 [] } FILTER NOT EXISTS { ?s wikibase:rank wikibase:DeprecatedRank }
+  FILTER NOT EXISTS { ?p wdt:P570 [] }
   OPTIONAL { ?p wdt:P2002 ?x }
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul". }
 }`;

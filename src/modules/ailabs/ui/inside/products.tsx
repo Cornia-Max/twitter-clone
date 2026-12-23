@@ -7,6 +7,7 @@ import { working } from '../../engine/inside/cast';
 import { carryOutAll, FEATURES, inPlainWords, tidy } from '../../engine/inside/change';
 import { productOfLab } from '../../engine/inside/launch';
 import { giveOrder, orderKey } from '../../engine/inside/orders';
+import { priceField } from '../../engine/race/price';
 import { liveModels, race } from '../../engine/race/state';
 import { FIELD, Main, Outline, Switch, TextLink } from '../chat/kit';
 import { Body, Invented, Labelled, Modal, Part, useLab } from './kit';
@@ -39,7 +40,7 @@ function NumberField({
       <input
         aria-label={label}
         inputMode='decimal'
-        value={text ?? String(value)}
+        value={text ?? (unit === '$' ? priceField(value) : String(value))}
         onChange={(event) => {
           setText(event.target.value);
           const number = parse(event.target.value);
@@ -253,7 +254,7 @@ export function Products(): React.JSX.Element {
               return (
                 <li key={model.id} className='border-b border-(--line) py-3.5 last:border-0'>
                   <div className='flex flex-wrap items-center gap-x-5 gap-y-2'>
-                    <span className='min-w-0 flex-1 basis-40 font-medium'>{model.name}</span>
+                    <span className='min-w-0 flex-1 basis-28 font-medium'>{model.name}</span>
                     <NumberField
                       key={`${model.id}:in:${model.inputPerMUsd}`}
                       label={`${model.name}, input per million tokens`}

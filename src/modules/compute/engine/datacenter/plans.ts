@@ -1,3 +1,6 @@
+import { tryService } from '@/kernel/services';
+import { localName } from '@/world/local-names';
+import { fullName } from '@/world/personas';
 import { allRegions, regionById } from '../regions';
 import type { RegionSpec } from '../regions';
 import type { SitePlan } from '@/contracts/compute';
@@ -40,19 +43,66 @@ const OPERATORS: Record<string, string> = {
 const cents = (usd: number): number => Math.round(usd) * 100;
 const kwh = (region: RegionSpec, pue: number): number => Math.round(region.powerPrice * pue * 10_000) / 100;
 
+/** What a socket and a new circuit of a house carry, by country. Continuous load is four fifths of the breaker. */
+interface Wiring {
+  volts: number;
+  socketA: number;
+  big: { volts: number; amps: number; phases?: 3; name: string };
+}
+const AMERICAN: Wiring = { volts: 120, socketA: 15, big: { volts: 240, amps: 50, name: '240 V, 50 A' } };
+const BRITISH: Wiring = { volts: 230, socketA: 13, big: { volts: 230, amps: 32, name: '230 V, 32 A' } };
+const EUROPEAN: Wiring = {
+  volts: 230,
+  socketA: 16,
+  big: { volts: 230, amps: 16, phases: 3, name: 'three-phase 400 V, 16 A' }
+};
+const WIRING: Record<string, Wiring> = {
+  US: AMERICAN,
+  CA: AMERICAN,
+  MX: AMERICAN,
+  JM: { volts: 110, socketA: 15, big: { volts: 220, amps: 50, name: '220 V, 50 A' } },
+  JP: { volts: 100, socketA: 15, big: { volts: 200, amps: 30, name: '200 V, 30 A' } },
+  TT: { volts: 115, socketA: 15, big: { volts: 230, amps: 50, name: '230 V, 50 A' } },
+  BB: { volts: 115, socketA: 15, big: { volts: 230, amps: 50, name: '230 V, 50 A' } },
+  ...Object.fromEntries(['GB', 'IE', 'SG', 'NG', 'KE', 'GH', 'IN', 'ZA', 'AU', 'NZ'].map((c) => [c, BRITISH]))
+};
+const load = ({ volts, amps, phases = 1 }: { volts: number; amps: number; phases?: number }): number =>
+  Math.round(volts * amps * phases * 0.08) / 100;
+
+/** How dear a tradesman is there, against the United States. */
+export function homeWages(): number {
+  const locality = tryService('locality');
+  const place = locality?.home();
+  return place ? Math.min(1.3, Math.max(0.4, (locality?.rentLevel(place) ?? 1450) / 1450)) : 1;
+}
+/** Somebody from the area with a van: the same one for the whole home. */
+const electrician = (region: RegionSpec): string =>
+  `${(localName(`electrician:${region.city}`, region.countryCode)?.name ?? fullName(`electrician:${region.city}`)).split(' ').at(-1)} Electrical`;
+
+/** Real household tariff where the player lives; the same price their bill at home is made of. */
+export function homeKwhCents(): number | undefined {
+  const cents = tryService('locality')?.homePower?.()?.kwhCents;
+  return cents === undefined ? undefined : Math.round(cents * HOME_PUE * 100) / 100;
+}
+const HOME_PUE = 1.12;
+
 function homePlans(region: RegionSpec): SitePlan[] {
+  const wiring = WIRING[region.countryCode] ?? EUROPEAN;
+  const socketKw = load({ volts: wiring.volts, amps: wiring.socketA });
+  const bigKw = load(wiring.big);
+  const supplier = tryService('locality')?.homePower?.()?.supplier ?? 'your electric utility';
   const common = {
     kind: 'home' as const,
     regionId: 'home',
     racks: 1,
-    pue: 1.12,
+    pue: HOME_PUE,
     redundancy: 'none' as const,
     upsMinutes: 0,
     generatorHours: 0,
     fibreCarriers: 1,
     uplinkGbps: 1,
     monthlyCents: 0,
-    kwhCents: kwh(region, 1.12),
+    kwhCents: homeKwhCents() ?? kwh(region, HOME_PUE),
     termMonths: 0
   };
   return [
@@ -60,28 +110,29 @@ function homePlans(region: RegionSpec): SitePlan[] {
       ...common,
       id: 'home:outlet',
       name: 'Spare room, wall outlet',
-      powerKw: 1.44,
-      rackKw: 1.44,
+      powerKw: socketKw,
+      rackKw: socketKw,
       cooling: 'Room air conditioning',
       upfrontCents: 0,
       leadDays: 0,
       notes: [
-        'One 15 A circuit carries 1.44 kW continuously: a single two-card workstation.',
-        'Household electricity tariff, one internet line, no backup power.'
+        `One ${wiring.volts} V, ${wiring.socketA} A socket carries ${socketKw} kW continuously: a workstation with ${socketKw < 2 ? 'two cards' : 'three or four cards'}.`,
+        `The electricity is on your household bill from ${supplier}. One internet line, no backup power.`
       ]
     },
     {
       ...common,
       id: 'home:240v',
-      name: 'Garage, new 50 A circuit',
-      powerKw: 9.6,
-      rackKw: 9.6,
+      name: `Garage, new ${wiring.big.name} circuit`,
+      operator: electrician(region),
+      powerKw: bigKw,
+      rackKw: bigKw,
       cooling: 'Garage door and room air conditioning',
-      upfrontCents: cents(1850),
+      upfrontCents: cents(1850 * homeWages()),
       leadDays: 6,
       notes: [
-        'An electrician pulls a 240 V 50 A circuit with permit and inspection: 9.6 kW continuously.',
-        'Cooling is the limit in summer. Household tariff, one internet line, no backup power.'
+        `An electrician pulls the circuit with permit and inspection: ${bigKw} kW continuously.`,
+        `Cooling is the limit in summer. The electricity is on your household bill from ${supplier}. One internet line, no backup power.`
       ]
     }
   ];

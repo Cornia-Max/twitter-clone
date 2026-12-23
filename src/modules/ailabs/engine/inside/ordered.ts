@@ -1,6 +1,7 @@
 import { clock } from '@/kernel/clock';
 import { liveModels } from '../race/state';
 import { namedModel } from '../race/names';
+import { dollars } from '../race/price';
 import { productOf } from '../chat/rules';
 import { labOfActor } from '../race/labs';
 import { declareIncident, incidentsOf, isOpen, PAGES, updateIncident } from '../status';
@@ -92,7 +93,10 @@ export function orderedPowers(actor: Actor): Power[] {
   if (own.length) {
     const priced = own
       .slice(0, 8)
-      .map(({ name, inputPerMUsd, outputPerMUsd }) => `${name} ($${inputPerMUsd} in, $${outputPerMUsd} out)`)
+      .map(
+        ({ name, inputPerMUsd, outputPerMUsd }) =>
+          `${name} (${dollars(inputPerMUsd)} in, ${dollars(outputPerMUsd)} out)`
+      )
       .join(', ');
     list.push(
       power({

@@ -5,7 +5,7 @@ import { asPerson, useMe } from '../../engine/account';
 import { heldAt, letThrough, resolveAlert, scans, shielding } from '../../engine/protection';
 import { A, usePage } from '../context';
 import { Icon } from '../icon';
-import { areaClass, Blank, Button, Copy, Counter, Dropdown, Flash, Pill, Segments, When } from '../kit';
+import { areaClass, Blank, Button, Copy, Counter, Dropdown, Flash, Pill, When } from '../kit';
 import { NotFound } from '../not-found';
 import { useAsync } from '../use';
 import { at, useRepo } from './context';

@@ -19,7 +19,7 @@ import { planUpdates, startInvestors } from './investors';
 import { startJobs } from './jobs';
 import { startNetwork } from './network';
 import { startOffers } from './offers';
-import { nextRun, startPayroll, unpaidWages } from './payroll';
+import { nextRun, onTimeInARow, startPayroll, unpaidWages } from './payroll';
 import { grantPeoplePowers } from './powers';
 import { fileOf, funding, hiring, nameOf, payroll, work } from './state';
 import { letGo, planMorning, startStaff } from './staff';
@@ -60,7 +60,8 @@ function wages(): string {
   const due = last && parseDay(last.payday);
   const came = last && dayText(dayAt(last.paidAt!), { weekday: true });
   const late = due && came !== dayText(due, { weekday: true });
-  return `Wages come through Gusto from the company's account at ${bankName(bank.institution)}${payday ? `, next on ${dayText(payday, { weekday: true })}` : ''}.${came ? ` The last ones are in everybody's account since ${came}${late ? `, due on ${dayText(due, { weekday: true })}` : ''}.${unpaidWages().since === undefined ? ' Nobody is owed anything.' : ''}` : ''}`;
+  const onTime = onTimeInARow().map((day) => dayText(day));
+  return `Wages come through Gusto from the company's account at ${bankName(bank.institution)}${payday ? `, next on ${dayText(payday, { weekday: true })}` : ''}.${came ? ` The last ones are in everybody's account since ${came}${late ? `, due on ${dayText(due, { weekday: true })}` : ''}.${unpaidWages().since === undefined ? ' Nobody is owed anything.' : ''}` : ''}${onTime.length > 1 ? ` On the day itself, ${onTime.length} times in a row now: ${onTime.slice(-4).join(', ')}; everybody has the pay stubs with date and amount in Gusto and by mail.` : ''}`;
 }
 
 /** What anybody can see on LinkedIn. */

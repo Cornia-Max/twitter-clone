@@ -159,7 +159,7 @@ export function offerOn(spot: Spot, place: GeoPlace, week: number, at: Ms): List
     pictures: [],
     secret: {
       reserve: roundTo(ask * r.float(0.8, 0.965)),
-      faults: faultsOf(shape, realKw, r, year, id),
+      faults: faultsOf(shape, realKw, r, year, id, rules.units),
       rivals: r.weighted([0, 0, 1, 1, 2, 3].map((item) => ({ item, weight: 1 }))),
       realKw
     }
@@ -424,7 +424,7 @@ export function brokerOf(one: Listing): Actor {
     Array.from({ length: 9 }, (_, i) => `broker:${cityKey(one.place)}:${i}`).find(
       (seed) => persona(seed).id === one.brokerId
     ) ?? one.brokerId;
-  const person = inFull(key);
+  const person = inFull(key, one.place);
   const firm = firmOf(person);
   const what = `Commercial real estate broker at ${firm.name} in ${one.place.city}. Paid by the seller, a share of the price, only if it closes.`;
   return rememberActor({

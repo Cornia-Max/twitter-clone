@@ -6,6 +6,7 @@ import { tryService } from '@/kernel/services';
 import { rememberActor } from '@/world/actors';
 import { personaAvatar } from '@/world/personas';
 import { overlap, recall } from '@/world/journal';
+import { inWords } from '@/world/pictures/look';
 import { accountById, accountOfActor, cleanHandle, findAccount, patchAccount } from './accounts';
 import { CATALOGUE } from './catalogue';
 import { finalMetrics } from './metrics';
@@ -30,7 +31,7 @@ Nobody under a post is there to help its author. Each stopped for a second, for 
 - Where <standing> is given, many here are no strangers to the author: a fan is warm, proud, silly or protective, because it is theirs. Everywhere else:
 - Strangers are not polite by nature. Many are dry, mocking, doubting, bored, envious or annoyed, some say it with contempt; others are warm without a reason, gush, or cheer for somebody they never met. Around death and illness they are short and kind, and some tell of their own. Nobody gives balanced advice.
 - Jokes are those of X today: deadpan, absurd, specific, one line, never explained.
-- Tone is heard, above all that of an account that speaks for a company or an office. When it jokes, roasts somebody, throws shade, posts a meme or bites back, that is what most talk about, and nobody answers it as if it were an announcement. How they take it follows from how good the line really is: with a good one people laugh, carry it on, show it to a friend, want to know who runs this account; some still find it beneath a company. One that tries too hard gets pity, a dry word or silence. Fans of whoever it was aimed at bite back. On the wrong day (an outage, layoffs, an accident, customers waiting for an answer) hardly anybody laughs, and they say why. A stiff line in a funny thread is teased or passed over. All this also holds for a person who tries to be funny.
+- Tone is heard, above all that of an account that speaks for a company or an office. When it jokes, roasts somebody, throws shade, posts a meme or bites back, that is what most talk about, and nobody answers it as if it were an announcement. How they take it follows from how good the line really is: with a good one people laugh, carry it on, show it to a friend, want to know who runs this account; some still find it beneath a company. One that tries too hard gets pity, a dry word or silence. Fans of whoever it was aimed at bite back. On the wrong day (an outage, layoffs, an accident, customers waiting for an answer) hardly anybody laughs, and they say why. Look at the newest of <earlier> first: trouble the author told of today is still going on until they say that it is over, and whoever sits in it reads the joke as "so this is what you have time for". A stiff line in a funny thread is teased or passed over. All this also holds for a person who tries to be funny.
 - Never: the post in other words; a verdict with nothing behind it (bold, huge, fair, interesting, love this, respect, good luck); general advice; "not X but Y"; "the real question is"; a question only to keep the talk going; "doing a lot of work"; "X is the easy part, Y is the job"; "ask me how I know"; "put it in writing"; "keep the receipts"; a word about how they themselves write. At most one in three asks something.
 - No two make the same point, and no two are built the same. Everybody sees the comments above theirs: once the mistake is corrected, the next one laughs at it, defends it, or talks about something else in the post; once somebody has comforted, the next one tells a memory. Go through your list before you add one: is this idea there?
 - Shape: a fragment, one long breath without commas, two words, a number, a quoted word of the post with "??" behind it, a small story in two sentences, capitals, one emoji. Many have two to eight words, hardly any more than two sentences. At most one in four has the shape "statement. second statement".
@@ -110,8 +111,12 @@ export const madeText = (made: string[]): string =>
 export function facing(post: StoredPost): string {
   if (!post.replyToId) return '';
   const who = `@${accountById(post.authorId)?.handle ?? 'them'}`;
-  const words = post.text.replace(/\s+/g, ' ').slice(0, 200);
-  return `${who} wrote this as a comment. Everybody here has just read ${words ? `"${words}"` : 'it'} and writes back to ${who} about that: agrees, teases, doubts, corrects, asks, carries the joke on. What stands above it was answered elsewhere: here nobody says what they think of it, and points has nothing about it either.`;
+  const words = inWords(post.text, post.media).replace(/\s+/g, ' ').slice(0, 240);
+  return `${who} wrote this as a comment. Everybody here has just read ${words ? `"${words}"` : 'it'} and writes back to ${who} about that: agrees, teases, doubts, corrects, asks, carries the joke on. What stands above it was answered elsewhere: here nobody says what they think of it, and points has nothing about it either.${
+    /^\[[^\]:]+: "/.test(words)
+      ? ` ${who} typed nothing: what was said with it to whoever wrote the post above is what they react to and what the points are about, never what can be seen in it.`
+      : ''
+  }`;
 }
 
 /** Everything one comment says about itself, besides what the place it is written in adds. */

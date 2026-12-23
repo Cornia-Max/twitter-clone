@@ -62,6 +62,8 @@ people: true when real people can be seen in it, also actors in a film.
 
 from: the drawn or invented figure and what it is from ("Patrick Star, SpongeBob SquarePants"), or the name the meme is known by (find it first: it tells what people use it for). "" when there is none. With real people in it only what the words that came with it say, never what you recognise.
 
+known_for: what that figure, that gesture or that meme is known for, in two to six words ("the dimmest one in town", "making fun of what was said", "watching a quarrel with pleasure"). "" for a photo, a screenshot and a chart.
+
 face: for a GIF, a meme, a sticker or a reaction picture, whose state it holds up. What came up in a search for GIFs, or has a caption somebody would say to somebody else, always has one of the first three. "nobody" for a photo, a screenshot, a chart, a logo, a drawing for its own sake, and a film that merely shows something.
 - "theirs": the sender holds up a mirror to whoever gets it: this is you. So with every figure that looks stupid, empty-headed, clumsy or ridiculous, above all one that is known for being dim or does something senseless. That it smiles or looks blank belongs to the joke: too dumb to notice. It is not about being fine, and the point is stupidity. A real person who merely pulls a face, stares or blinks is not that: it is the sender's own face.
 - "mine": the sender's own reaction to what they just read or saw: a face, a gesture, an exit, somebody watching, crying, sweating, cheering, showing off. A figure who takes the blame or makes a fool of itself step by step can be the sender too, when the meme is used like that. Whoever sneaks off, hides or vanishes is always the sender, however dim the figure is otherwise: they want nothing to do with it.
@@ -81,9 +83,10 @@ const Sights = (count: number) =>
           shows: z.string(),
           people: z.boolean(),
           from: z.string().describe('a name of at most eight words, or ""'),
+          known_for: z.string().describe('two to six words, or ""'),
           face: z.enum(['theirs', 'mine', 'the situation', 'nobody']),
           point: z.string().describe('one or two words, or ""'),
-          says: z.string().describe('one plain sentence of at most 12 words, or ""'),
+          says: z.string().describe('one plain sentence of at most 12 words; "" only with face "nobody"'),
           tone: z.string().describe('one to three words, or ""')
         })
       )
@@ -152,7 +155,7 @@ export async function look(items: Visible[], lane: Lane = 'react'): Promise<void
   await Promise.all(others);
 }
 
-async function seeAll(items: Visible[], lane: Lane): Promise<void> {
+async function seeAll(items: Visible[], lane: Lane, again = false): Promise<void> {
   const views = await Promise.all(items.map(open));
   const seen = items.flatMap((item, i) =>
     // What a GIF is called still tells what it says; a photo nobody can open tells nothing.
@@ -169,13 +172,18 @@ async function seeAll(items: Visible[], lane: Lane): Promise<void> {
       pictures: seen.flatMap(({ picture }, i) =>
         picture ? [{ label: `Picture ${i + 1}`, ...picture.sight }] : []
       ),
-      prompt: `${seen.map(({ item, picture, moves }, i) => labelOf(item, i, picture, moves)).join('\n')}\nTell what ${seen.length === 1 ? 'it shows and says' : `each of the ${seen.length} shows and says, in order`}.`,
+      prompt: `${seen.map(({ item, picture, moves }, i) => labelOf(item, i, picture, moves)).join('\n')}\nTell what ${seen.length === 1 ? 'it shows and says' : `each of the ${seen.length} shows and says, in order`}.${again ? ' Somebody chose this GIF to say something with it to somebody else: "says" is never empty here.' : ''}`,
       schema: Sights(seen.length),
       maxTokens: 2000
     });
+    const mute: Visible[] = [];
     seen.forEach(({ item }, i) => {
       const sight = pictures[i];
       if (!sight?.shows.trim()) return;
+      // Nobody searches for a GIF that says nothing. Told on as a mere description, an insult is laughed at. A clip of
+      // one's own may really only show something.
+      const chosen = item.kind === 'gif' && (sight.face !== 'nobody' || !!nameOf(item.url));
+      if (chosen && !sight.says.trim() && !again) return void mute.push(item);
       const came = `${item.alt ?? ''} ${nameOf(item.url)} ${searched.get(keyOf(item)) ?? ''}`;
       const silent = sight.face === 'nobody' && item.kind !== 'gif';
       keepSight(item, {
@@ -184,6 +192,7 @@ async function seeAll(items: Visible[], lane: Lane): Promise<void> {
         ...(silent && { says: '', tone: '' })
       });
     });
+    if (mute.length) await seeAll(mute, lane, true);
   } catch (error) {
     if (!(error instanceof BrainError)) throw error;
   }

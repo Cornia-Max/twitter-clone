@@ -1,5 +1,5 @@
 import { DAY } from '@/kernel/clock';
-import { isOut, stories } from './state';
+import { isOut, matterOf, stories } from './state';
 import type { Ms } from '@/contracts/common';
 
 /**
@@ -24,11 +24,14 @@ export function talkedOf(now: Ms, chance: (probability: number) => boolean): str
         )
     )
     .slice(0, 2)
-    .map(({ title, facts }) => {
-      const matter = facts
-        .filter(({ of }) => !of)
+    .map(({ title, facts, newsAt }) => {
+      const matter = matterOf(facts)
         .map(({ text }) => text)
         .join(' ');
-      return `Widely known, and people still talk about it: ${matter.length > 260 ? title : matter || title}`;
+      const how =
+        newsAt && now - newsAt < DAY
+          ? 'Only became known today, and many talk about it'
+          : 'Widely known, and people still talk about it';
+      return `${how}: ${matter.length > 260 ? title : matter || title}`;
     });
 }

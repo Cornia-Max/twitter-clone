@@ -7,6 +7,7 @@ import { usd } from '@/world/money';
 import { modelsOf } from '../../engine/dev/answer';
 import { dollars, edit, monthStart, nextMonth, spentMicro, tierOf } from '../../engine/dev/orgs';
 import { FIELD, Main, Outline, TextLink } from '../chat/kit';
+import { dollars as perMillion } from '../../engine/race/price';
 import { Bar, Card, Chip, Modal, PageBody, Problem, TH, useConsole } from './kit';
 import { DOCS } from './vendor';
 
@@ -78,8 +79,8 @@ function Models(): React.JSX.Element {
             <tr key={model.id} className='h-11 border-b border-(--line) last:border-0'>
               <td>{model.name}</td>
               <td className='text-right'>{count(model.contextLength)}</td>
-              <td className='text-right'>${model.inputPerMUsd}</td>
-              <td className='text-right'>${model.outputPerMUsd}</td>
+              <td className='text-right'>{perMillion(model.inputPerMUsd)}</td>
+              <td className='text-right'>{perMillion(model.outputPerMUsd)}</td>
             </tr>
           ))}
       </tbody>

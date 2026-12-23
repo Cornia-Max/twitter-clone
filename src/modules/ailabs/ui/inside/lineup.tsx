@@ -5,20 +5,16 @@ import { skipTo } from '@/kernel/skip';
 import { shortDate } from '@/ui/format';
 import { castInside, castKey, needsCast, working } from '../../engine/inside/cast';
 import { features, featuresOf } from '../../engine/inside/features';
-import { inside, internalsOf } from '../../engine/inside/state';
-import {
-  greeting,
-  lineupKey,
-  moveLaunch,
-  plannedOf,
-  rivalsSince,
-  sayLineup,
-  table,
-  talkOf
-} from '../../engine/inside/lineup';
+import { inside, internalsOf, wanted } from '../../engine/inside/state';
+import { cardsOf, movePlan, serve, takeBack } from '../../engine/inside/wanted';
+import { greeting, lineupKey, sayLineup, table, talkOf } from '../../engine/inside/lineup';
+import { dollars } from '../../engine/race/price';
 import { modelById } from '../../engine/race/state';
+import { behaviourPath } from './behaviour';
 import { FIELD, Main, Outline, RING, TextLink } from '../chat/kit';
 import { Body, Invented, longDay, Part, useLab, Waiting } from './kit';
+import { Others, PeopleSay, RivalAnswers } from './rivals';
+import type { Card } from '../../engine/inside/wanted';
 
 /** How far the calendar looks ahead. */
 const SPAN = 120;
@@ -97,6 +93,84 @@ function Track({
   );
 }
 
+const Standing = ({ word }: { word: Card['standing'] }): React.JSX.Element => (
+  <span
+    className={cn(
+      'shrink-0 rounded-full px-2.5 py-1 text-[13px] leading-4 font-medium',
+      word === 'ready' || word === 'out' ? 'bg-(--good-bg) text-(--good)' : 'bg-(--hover) text-(--soft)'
+    )}
+  >
+    {word}
+  </span>
+);
+
+/** One plan: what it is, when it comes, and everything that can still be changed about it. */
+function PlanCard({
+  card,
+  from,
+  onMove
+}: {
+  card: Card;
+  from: number;
+  onMove: (at: number) => void;
+}): React.JSX.Element {
+  const { go } = useLab();
+  const [sure, setSure] = useState(false);
+  const { launch, model } = card;
+  const gone = launch.replaces && modelById(launch.replaces)?.name;
+  const early = card.notBefore ? shortDate(card.notBefore) : '';
+  return (
+    <li className='border-b border-(--line) pt-4 pb-3 last:border-0'>
+      <div className='flex items-start justify-between gap-3'>
+        <p className='min-w-0 text-[18px] leading-6 font-medium wrap-anywhere'>{card.name}</p>
+        <Standing word={card.standing} />
+      </div>
+      <p className='mt-1 text-[15px] leading-[22px] text-pretty'>{card.purpose}</p>
+      <p className='mt-1 text-[14px] leading-5 text-(--soft)'>
+        {longDay(card.at)}
+        {launch.audience === 'preview' ? ', as a preview' : ''}. {dollars(launch.inputPerMUsd)} in,{' '}
+        {dollars(launch.outputPerMUsd)} out.{launch.openWeights ? ' Open weights.' : ''}
+        {gone ? ` ${gone} goes.` : ''}
+      </p>
+      {early && (
+        <p className='mt-1 text-[14px] leading-5'>
+          {model
+            ? `The team wants until ${early}. On this day it goes out unfinished.`
+            : `Research has nothing free for it before ${early}.`}
+        </p>
+      )}
+      <Track name={card.name} at={card.at} from={from} onMove={onMove} />
+      <div className='flex flex-wrap gap-2 pb-1'>
+        <Outline
+          className='h-11! px-2.5!'
+          onClick={() => go(`/lineup/change/${encodeURIComponent(card.id)}`)}
+        >
+          Change
+        </Outline>
+        {model && (
+          <Outline className='h-11! px-2.5!' onClick={() => go(behaviourPath(model.id))}>
+            How it behaves
+          </Outline>
+        )}
+        {model && (
+          <Outline className='h-11! px-2.5!' onClick={() => go(`/models/${encodeURIComponent(model.id)}`)}>
+            Details
+          </Outline>
+        )}
+        <Outline
+          className={cn('h-11! px-2.5!', sure && 'text-(--danger)!')}
+          onClick={() => {
+            if (sure) takeBack(card.id);
+            setSure(!sure);
+          }}
+        >
+          {sure ? 'Take it off now' : 'Take it back'}
+        </Outline>
+      </div>
+    </li>
+  );
+}
+
 /** What comes when: said in plain words, carried out on the day, moved with a finger. */
 export function Lineup(): React.JSX.Element {
   const { lab, go } = useLab();
@@ -118,11 +192,18 @@ export function Lineup(): React.JSX.Element {
   // The calendar begins today and does not crawl on while somebody drags in it.
   const [from] = useState(() => new Date(clock.now()).setHours(0, 0, 0, 0));
   const start = now - from > 1.5 * DAY ? new Date(now).setHours(0, 0, 0, 0) : from;
-  const planned = plannedOf(lab.id, models);
+  const { plans } = wanted.use((s) => ({ plans: s.plans }));
+  const cards = cardsOf(lab.id, models, plans, now);
+  const planned = cards.filter(({ standing }) => standing !== 'out');
+  const out = cards.filter(({ standing }) => standing === 'out');
   const waiting = internalsOf(lab.id, models).filter((one) => one.state === 'inside');
   const building = featuresOf(lab.id).filter(({ stage }) => stage === 'building' || stage === 'preview');
   const talk = talkOf(lab.id, said);
-  const rivals = rivalsSince(lab.id, 45, now);
+  // A plan without a model takes the first one that is free, also when that happened while nobody looked.
+  const ideas = planned.some(({ standing }) => standing === 'idea');
+  useEffect(() => {
+    if (ideas && !state && asking !== 'busy') serve(lab.id);
+  }, [ideas, state, asking, waiting.length, lab.id]);
   const months = [0, 30, 60, 90].map((days) => ({ days, at: start + days * DAY }));
   const tell = (words: string): void => {
     setLast(words);
@@ -130,8 +211,69 @@ export function Lineup(): React.JSX.Element {
   };
   return (
     <Body title='Line-up' text={greeting(lab.id)}>
+      <Main className='mt-5 h-14! w-full text-[17px]!' onClick={() => go('/lineup/new')}>
+        New model
+      </Main>
+      <Part title='Planned' className='mt-7'>
+        {planned.length > 0 ? (
+          <>
+            <div className='relative mx-3 mt-3 h-5 text-[13px] text-(--soft)' aria-hidden>
+              {months.map(({ days, at }) => (
+                <span key={days} className='absolute' style={{ left: `${(days / SPAN) * 100}%` }}>
+                  {days ? shortDate(at) : 'Today'}
+                </span>
+              ))}
+            </div>
+            <ul>
+              {planned.map((one) => (
+                <PlanCard
+                  key={one.id}
+                  card={one}
+                  from={start}
+                  onMove={(at) => setTrouble(movePlan(one.id, at) ?? '')}
+                />
+              ))}
+            </ul>
+            {trouble && (
+              <p role='alert' className='pb-3 text-[14px] text-(--danger)'>
+                {trouble}
+              </p>
+            )}
+            <Outline
+              className='mt-1 h-auto! min-h-11 w-full py-2 whitespace-normal'
+              onClick={() => void skipTo(planned[0].at + 30 * 60_000)}
+            >
+              Skip to {shortDate(planned[0].at)}, when {planned[0].name} comes out
+            </Outline>
+          </>
+        ) : (
+          <p className='py-4 text-(--soft)'>No model has a day yet.</p>
+        )}
+        {out.length > 0 && (
+          <ul className='mt-2'>
+            {out.map((one) => (
+              <li key={one.id} className='border-b border-(--line) last:border-0'>
+                <button
+                  type='button'
+                  onClick={() => go(`/models/${encodeURIComponent(one.id)}`)}
+                  className={cn(
+                    'flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg py-3 text-left hover:bg-(--hover)',
+                    RING
+                  )}
+                >
+                  <span className='min-w-0'>
+                    <span className='block text-[16px] leading-6 font-medium'>{one.name}</span>
+                    <span className='block text-[13px] text-(--soft)'>{longDay(one.at)}</span>
+                  </span>
+                  <Standing word='out' />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Part>
       <form
-        className='mt-5'
+        className='mt-8'
         onSubmit={(event) => {
           event.preventDefault();
           if (!text.trim() || asking === 'busy') return;
@@ -140,7 +282,7 @@ export function Lineup(): React.JSX.Element {
         }}
       >
         <textarea
-          rows={3}
+          rows={2}
           aria-label='Say what comes when'
           placeholder={
             waiting.length > 1
@@ -152,14 +294,14 @@ export function Lineup(): React.JSX.Element {
           onChange={(event) => setText(event.target.value)}
           className={cn(FIELD, 'text-[16px]!')}
         />
-        <Main type='submit' className='mt-2.5 h-11! w-full' disabled={!text.trim() || asking === 'busy'}>
-          Plan it
-        </Main>
+        <Outline type='submit' className='mt-2.5 h-11! w-full' disabled={!text.trim() || asking === 'busy'}>
+          Tell them
+        </Outline>
       </form>
       <Waiting work={lineupKey(lab.id)} text='They look at the calendar' onAgain={() => last && tell(last)} />
       {talk.length > 0 && (
         <ol className='mt-5 grid gap-3' aria-live='polite'>
-          {talk.slice(-5).map((one) => (
+          {talk.slice(-4).map((one) => (
             <li
               key={one.id}
               className={cn(
@@ -177,64 +319,9 @@ export function Lineup(): React.JSX.Element {
           ))}
         </ol>
       )}
-      <Part title='Planned'>
-        {planned.length > 0 ? (
-          <>
-            <div className='relative mx-3 mt-3 h-5 text-[13px] text-(--soft)' aria-hidden>
-              {months.map(({ days, at }) => (
-                <span key={days} className='absolute' style={{ left: `${(days / SPAN) * 100}%` }}>
-                  {days ? shortDate(at) : 'Today'}
-                </span>
-              ))}
-            </div>
-            <ul>
-              {planned.map((one) => {
-                const gone = one.launch.replaces && modelById(one.launch.replaces)?.name;
-                return (
-                  <li key={one.id} className='border-b border-(--line) pt-3 pb-3 last:border-0'>
-                    <div className='flex items-start justify-between gap-3'>
-                      <p className='min-w-0'>
-                        <span className='block text-[17px] leading-6 font-medium'>{one.launch.name}</span>
-                        <span className='block text-[14px] leading-5 text-(--soft)'>
-                          {one.codename}, {longDay(one.launch.at)}
-                          {one.launch.audience === 'preview' ? ', as a preview' : ''}. $
-                          {one.launch.inputPerMUsd} in, ${one.launch.outputPerMUsd} out for a million tokens.
-                          {gone ? ` ${gone} goes.` : ''}
-                        </span>
-                      </p>
-                      <TextLink
-                        className='shrink-0 py-1 text-[14px]'
-                        onClick={() => go(`/models/${encodeURIComponent(one.id)}`)}
-                      >
-                        Details
-                      </TextLink>
-                    </div>
-                    <Track
-                      name={one.launch.name}
-                      at={one.launch.at}
-                      from={start}
-                      onMove={(at) => setTrouble(moveLaunch(one.id, at) ?? '')}
-                    />
-                  </li>
-                );
-              })}
-            </ul>
-            {trouble && (
-              <p role='alert' className='pb-3 text-[14px] text-(--danger)'>
-                {trouble}
-              </p>
-            )}
-            <Outline
-              className='mt-1 h-11! w-full'
-              onClick={() => void skipTo(planned[0].launch.at + 30 * 60_000)}
-            >
-              Skip to {shortDate(planned[0].launch.at)}, when {planned[0].launch.name} comes out
-            </Outline>
-          </>
-        ) : (
-          <p className='py-4 text-(--soft)'>No model has a day yet.</p>
-        )}
-      </Part>
+      <RivalAnswers />
+      <PeopleSay />
+      <Others />
       <Part title='No day yet'>
         <Waiting
           work={castKey(lab.id)}
@@ -279,20 +366,6 @@ export function Lineup(): React.JSX.Element {
                 <span className='shrink-0 text-[13px] text-(--soft)'>
                   {one.held ? 'waits for you' : shortDate(one.dueAt)}
                 </span>
-              </li>
-            ))}
-          </ul>
-        </Part>
-      )}
-      {rivals.length > 0 && (
-        <Part title='What others brought out lately'>
-          <ul className='py-2 text-[15px] leading-6'>
-            {rivals.map(({ name, lab: from, at }) => (
-              <li key={name} className='flex justify-between gap-3 py-1'>
-                <span className='min-w-0 truncate'>
-                  {name} <span className='text-(--soft)'>{from}</span>
-                </span>
-                <span className='shrink-0 text-[13px] text-(--soft)'>{shortDate(at)}</span>
               </li>
             ))}
           </ul>

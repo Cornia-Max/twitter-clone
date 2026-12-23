@@ -5,6 +5,7 @@ import { toast } from '@/os/api';
 import { usd } from '@/world/money';
 import { datacenter, useHardwareOrders, useQuotes, useStock } from '../../engine';
 import { SKUS } from '../../engine/catalog';
+import { salesTaxAt } from '../../engine/datacenter/supply';
 import { dateOnly, dateTime, skuName } from '../shared/labels';
 import { Badge, Button, Cell, Empty, Field, Input, Modal, Note, Panel, Select, Table } from './kit';
 import { freeHostname, kw } from './logic';
@@ -173,7 +174,7 @@ function OrderDialog({
           {(
             [
               ['Freight', q.shippingCents],
-              ['Sales tax', q.taxCents],
+              [salesTaxAt(datacenter.site(q.siteId)?.regionId ?? 'home').name, q.taxCents],
               ['Total', q.totalCents]
             ] as const
           ).map(([label, cents]) => (

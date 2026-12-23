@@ -1,4 +1,4 @@
-import { Activity, Box, CalendarRange, Hammer, SlidersHorizontal, Users } from 'lucide-react';
+import { Activity, Box, CalendarRange, Hammer, MessagesSquare, SlidersHorizontal } from 'lucide-react';
 import { openApp } from '@/os/api';
 import { offerDoors, offerFront } from '@/world/console-sections';
 import { productOf, rulesOf } from '../chat/rules';
@@ -57,12 +57,12 @@ export function startDoors(): void {
       ...(productOfLab(id)
         ? [
             {
-              id: 'users',
-              label: 'What users are doing',
-              icon: Users,
+              id: 'messages',
+              label: 'What people write to it',
+              icon: MessagesSquare,
               group: 'Product' as const,
-              first: 'Read, answer, help, hand on',
-              open: () => openApp('lab', `/${id}/users`)
+              first: 'Read whole chats, answer, hand on',
+              open: () => openApp('lab', `/${id}/messages`)
             }
           ]
         : []),
@@ -71,7 +71,7 @@ export function startDoors(): void {
         label: 'Line-up',
         icon: CalendarRange,
         group: 'Product',
-        first: 'Which model comes when, and for whom',
+        first: 'Plan a new model: name, purpose, price, day',
         open: () => openApp('lab', `/${id}/lineup`)
       },
       {

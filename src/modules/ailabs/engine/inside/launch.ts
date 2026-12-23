@@ -15,9 +15,11 @@ import { changeRules } from '../chat/rules';
 import { labEntry } from '../race/labs';
 import { nameKey, slugOf } from '../race/names';
 import { capabilityOf, giveUp, nextUp, plan, priceTag, release, resultsOf } from '../race/releases';
+import { felt } from '../race/answer-back';
+import { readRows } from '../race/rows';
 import { allModels, modelById } from '../race/state';
 import { chairOf } from './lab';
-import { asModel, editInternal, inside, internalById } from './state';
+import { asModel, editInternal, inside, internalById, wantedOf } from './state';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { LabModel } from '@/contracts/race';
 import type { InternalModel, Launch } from './state';
@@ -33,8 +35,8 @@ const keyOf = (id: string): string => `ailabs.launch:${id}`;
 export const productOfLab = (labId: Id): (typeof PRODUCT_LIST)[number] | undefined =>
   PRODUCT_LIST.find((product) => product.labId === labId);
 
-/** Why a public name cannot be used, or null. */
-export function nameProblem(name: string, labId: Id): string | null {
+/** Why a public name cannot be used, or null. `about`: the plan it is for, which may keep its own. */
+export function nameProblem(name: string, labId: Id, about?: string): string | null {
   const clean = oneLine(name);
   if (clean.length < 2) return 'It needs a name.';
   if (clean.length > 48) return 'That is too long for a name.';
@@ -42,6 +44,13 @@ export function nameProblem(name: string, labId: Id): string | null {
   if (taken) return `${labEntry(taken.labId)?.name ?? 'Somebody'} already has a model of that name.`;
   if (!slugOf(clean) || modelById(`${labEntry(labId)?.vendors[0]}/${slugOf(clean)}`))
     return 'This name cannot be used.';
+  const planned = [
+    ...Object.values(inside.get().models).flatMap(({ id, labId: of, state, launch }) =>
+      of === labId && state === 'planned' && launch ? [{ id, name: launch.name }] : []
+    ),
+    ...wantedOf(labId)
+  ].some((plan) => plan.id !== about && nameKey(plan.name) === nameKey(clean));
+  if (planned) return 'Another plan of yours has that name already.';
   return null;
 }
 
@@ -83,7 +92,7 @@ export function planLaunch(id: string, input: Omit<Launch, 'decidedAt' | 'agains
   const internal = internalById(id);
   if (!internal || internal.state === 'out' || !chairOf(internal.labId))
     return 'This is not yours to decide.';
-  const problem = nameProblem(input.name, internal.labId);
+  const problem = nameProblem(input.name, internal.labId, id);
   if (problem) return problem;
   if (!(input.outputPerMUsd > 0) || !(input.inputPerMUsd > 0)) return 'It needs a price.';
   if (input.outputPerMUsd < input.inputPerMUsd) return 'Output cannot cost less than input.';
@@ -160,9 +169,10 @@ export const takeOut = (id: string): void =>
   });
 
 const WORDS = `You write the two texts with which an AI lab releases a model: what stands next to it in the list of models, and what a sober news agency reports.
-The head of the lab decided name, price, day and what the announcement is about; <stress> is their wish for it, in their words, and you follow it as far as it is true. The real company has nothing to do with this: it happens in a game.
+The head of the lab decided name, price, day and what the announcement is about; <stress> is their wish for it, in their words, and you follow it as far as it is true. <what_it_is_for>, where it stands there, is decided too: it is what the model is sold as. The real company has nothing to do with this: it happens in a game.
 blurb: one plain sentence for the list of models, at most 30 words. facts: three to five sentences with name, who gets it, price, context length and what the lab puts first, no adjectives of praise, no test results.
-Never use the internal code name. Never promise what the notes about the model contradict.`;
+Never use the internal code name. Never promise what the notes about the model contradict.
+It comes out at this very moment, so no list of models has it yet. Never say that it is not released or that something about it is not known.`;
 const Words = z.object({ blurb: z.string(), facts: z.string() });
 
 /** Texts for the release. Without Claude it goes out all the same, with the bare facts. */
@@ -175,7 +185,7 @@ async function wordsFor(
   const plans = product?.plans.filter(({ id }) => launch.planIds.includes(id)).map(({ name }) => name) ?? [];
   const who = `${launch.audience === 'preview' ? 'as a preview' : 'for everyone'}${product ? (plans.length ? `, in ${product.name} on ${plans.join(', ')}` : `, not in ${product.name}`) : ''}, and through the API`;
   const plain = {
-    blurb: internal.purpose,
+    blurb: launch.purpose || internal.purpose,
     facts: `${lab} released ${launch.name} ${who}. It costs ${priceTag(launch)}, with a context of ${launch.contextLength.toLocaleString('en-US')} tokens.${launch.openWeights ? ' The weights are open.' : ''}`
   };
   try {
@@ -184,7 +194,7 @@ async function wordsFor(
       // The day has come and everybody looks at the site: this does not wait behind what goes on in the background.
       lane: 'live',
       system: WORDS,
-      prompt: `<lab>${lab}</lab>\n<name>${oneLine(launch.name)}</name>\n<who_gets_it>${who}</who_gets_it>\n<price>${priceTag(launch)}</price>\n<context>${launch.contextLength.toLocaleString('en-US')} tokens</context>\n${launch.openWeights ? '<weights>open for everybody to download</weights>\n' : ''}${launch.replaces ? `<takes_the_place_of>${oneLine(modelById(launch.replaces)?.name ?? '')}</takes_the_place_of>\n` : ''}<notes_about_it>${oneLine(internal.purpose)} ${oneLine(internal.better)} ${oneLine(internal.odd)}</notes_about_it>\n<stress>\n    ${quoted(launch.stress || 'nothing in particular')}\n</stress>`,
+      prompt: `<lab>${lab}</lab>\n<name>${oneLine(launch.name)}</name>\n<who_gets_it>${who}</who_gets_it>\n<price>${priceTag(launch)}</price>\n<context>${launch.contextLength.toLocaleString('en-US')} tokens</context>\n${launch.openWeights ? '<weights>open for everybody to download</weights>\n' : ''}${launch.replaces ? `<takes_the_place_of>${oneLine(modelById(launch.replaces)?.name ?? '')}</takes_the_place_of>\n` : ''}${launch.purpose ? `<what_it_is_for>${oneLine(launch.purpose)}</what_it_is_for>\n` : ''}<notes_about_it>${launch.purpose ? '' : oneLine(internal.purpose)} ${oneLine(internal.better)} ${oneLine(internal.odd)}</notes_about_it>\n<stress>\n    ${quoted(launch.stress || 'nothing in particular')}\n</stress>`,
       schema: Words,
       maxTokens: 700
     });
@@ -222,7 +232,7 @@ async function letOut(id: string, at: Ms): Promise<void> {
       delete model.launch;
     });
   const nextThen = nextUp(labId)?.seed === candidate.seed;
-  const { blurb, facts } = await wordsFor(internal, launch, entry.name);
+  const [{ blurb, facts }] = await Promise.all([wordsFor(internal, launch, entry.name), readRows()]);
   if (internalById(id)?.state !== 'planned') return;
   // Cut short, as when a lab answers a rival: the finish is missing.
   const early = at < candidate.readyAt - DAY;
@@ -240,6 +250,7 @@ async function letOut(id: string, at: Ms): Promise<void> {
     inputPerMUsd: launch.inputPerMUsd,
     outputPerMUsd: launch.outputPerMUsd,
     openWeights: launch.openWeights,
+    ...(launch.openWeights && launch.license && { license: launch.license }),
     blurb,
     provenance: 'simulated',
     results: resultsOf(capability, entry.name, at, finished.seed),
@@ -264,6 +275,7 @@ async function letOut(id: string, at: Ms): Promise<void> {
   }
   release(model, facts, at);
   if (nextThen) plan(labId);
+  felt({ labId, modelId: model.id, why: 'release' }, at);
 
   const { against } = launch;
   const names = against.map(({ name, title }) => `${name} (${title})`).join(', ');

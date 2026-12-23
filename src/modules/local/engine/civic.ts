@@ -29,20 +29,21 @@ declare module '@/kernel/scheduler' {
 }
 
 /** Servers at home: what they draw, and how loud that is behind the wall. */
-export function homeLoad(): { watts: number; decibels: number } {
+/** What stands there on its plate (`watts`), what it takes from the socket right now (`drawn`), and how that sounds next door. */
+export function homeLoad(): { watts: number; drawn: number; decibels: number } {
   const center = tryService('datacenter');
-  const nodes =
-    center
-      ?.sites()
-      .filter(({ kind }) => kind === 'home')
-      .flatMap(({ id }) => center.nodes(id)) ?? [];
+  const sites = center?.sites().filter(({ kind }) => kind === 'home') ?? [];
+  const nodes = sites.flatMap(({ id }) => center?.nodes(id) ?? []);
   const watts = nodes.reduce(
     (sum, { watts: each, status }) =>
       sum + (['stopped', 'offline', 'terminated'].includes(status) ? 0 : each),
     0
   );
   // One gaming PC under load is about 40 dB in the next room; every doubling adds three.
-  return { watts, decibels: watts ? 40 + 10 * Math.log10(Math.max(1, watts / 500)) : 0 };
+  const drawn =
+    sites.reduce((sum, { id }) => sum + (center?.climate?.(id)?.itKw ?? watts / 1000 / sites.length), 0) *
+    1000;
+  return { watts, drawn, decibels: drawn > 20 ? Math.max(26, 40 + 10 * Math.log10(drawn / 500)) : 0 };
 }
 
 /** What a home may do without asking anybody. */
@@ -220,7 +221,7 @@ onTask('local.permit', async ({ permitId }, { at }) => {
         `City: ${dwelling.place.city}, ${dwelling.place.country}`,
         `Request: ${WHAT[permit.kind]}`,
         `Address: ${dwelling.address}, ${dwelling.tenure === 'rent' ? 'rented flat' : 'owned flat'} in a residential building`,
-        `On file: equipment there draws ${(watts / 1000).toFixed(1)} kW and measures about ${Math.round(decibels)} dB next door; ${complaints.filter((one) => at - one.at < 90 * DAY).length} complaints in the last 90 days; business premises elsewhere: ${premises.length ? premises.map(({ address }) => address).join('; ') : 'none'}`,
+        `On file: equipment there is rated for ${(watts / 1000).toFixed(1)} kW and measures about ${Math.round(decibels)} dB next door; ${complaints.filter((one) => at - one.at < 90 * DAY).length} complaints in the last 90 days; business premises elsewhere: ${premises.length ? premises.map(({ address }) => address).join('; ') : 'none'}`,
         `<application>\n${permit.about}\n</application>`
       ].join('\n'),
       maxTokens: 400,

@@ -70,6 +70,8 @@ export const threats = createSlice(
     lookedAt: 0 as Ms,
     incidents: {} as Record<Id, StoredIncident>,
     crews: {} as Record<Id, Crew>,
+    /** When new ones were last looked for. */
+    castAt: 0 as Ms,
     shields: {} as Record<string, Shield>,
     /** People whose access was taken away, by employee id. */
     closedAccess: {} as Record<Id, Ms>,

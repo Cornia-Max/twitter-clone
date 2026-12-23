@@ -66,9 +66,7 @@ export function boardJobs(board: string): Promise<RealJob[]> {
 }
 
 /** The whole advertisement of one position; null when it is gone. */
-export async function realJob(
-  id: string
-): Promise<{ job: RealJob; html: string; text?: string } | null> {
+export async function realJob(id: string): Promise<{ job: RealJob; html: string; text?: string } | null> {
   const own = ownPosting(id);
   if (own) return { job: own, html: '', text: own.text };
   if (isOff(id)) return null;

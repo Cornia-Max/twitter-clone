@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { SECOND, useNow } from '@/kernel/clock';
-import { toast } from '@/os/api';
+import { tryService } from '@/kernel/services';
+import { openUrl, toast } from '@/os/api';
 import { BarChart } from '@/ui/charts';
 import { usd } from '@/world/money';
 import { datacenter, useHostPayouts, useRunningBill, useSiteBills } from '../../engine';
 import { HOST_FEE } from '../../engine/datacenter/rental';
+import { onHouseholdBill } from '../../engine/datacenter/sites';
 import { dateOnly, gpuLabel, rate } from '../shared/labels';
 import { Badge, Button, Cell, CHART, Empty, LinkButton, Modal, Note, Panel, Stat, Stats, Table } from './kit';
 import { billColumns, dollars, economicsOf, LIFETIME_MONTHS, MONTH_HOURS, shortDollars } from './logic';
@@ -71,6 +73,25 @@ const Lines = ({ lines, totalCents }: Pick<SiteBill, 'lines' | 'totalCents'>): R
   </dl>
 );
 
+/** Servers at home hang on the household's meter: what they use is on the bill of the power company. */
+function HouseholdMeter({ kwh, kwhCents }: { kwh: number; kwhCents: number }): React.JSX.Element {
+  const supplier = tryService('local')?.provider('electricity');
+  const name = supplier?.name ?? 'your power company';
+  return (
+    <div className='grid grid-cols-1 gap-3 text-[13px]'>
+      <p>
+        Your servers used {Math.round(kwh).toLocaleString('en-US')} kWh so far this month, about{' '}
+        {usd(Math.round(kwh * kwhCents))} with cooling. It is on the household bill from {name}.
+      </p>
+      {supplier && (
+        <Button className='justify-self-start' onClick={() => openUrl(`${supplier.website}/account`)}>
+          Open the bill
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function Costs({
   site,
   nodes,
@@ -124,11 +145,16 @@ export function Costs({
         <Panel title='Running month'>
           {running ? (
             <>
-              <Lines lines={running.lines} totalCents={running.totalCents} />
-              <p className='mt-3 text-xs text-[#8e8f9a]'>
-                {Math.round(running.kwh).toLocaleString('en-US')} kWh since {dateOnly(running.from)}. Billed
-                on {dateOnly(running.to)}.
-              </p>
+              {onHouseholdBill(site) && <HouseholdMeter kwh={running.kwh} kwhCents={site.kwhCents} />}
+              {running.lines.length > 0 && (
+                <div className={onHouseholdBill(site) ? 'mt-4' : undefined}>
+                  <Lines lines={running.lines} totalCents={running.totalCents} />
+                  <p className='mt-3 text-xs text-[#8e8f9a]'>
+                    {Math.round(running.kwh).toLocaleString('en-US')} kWh since {dateOnly(running.from)}.
+                    Billed on {dateOnly(running.to)}.
+                  </p>
+                </div>
+              )}
             </>
           ) : (
             <Empty>Nothing is billed before the handover.</Empty>

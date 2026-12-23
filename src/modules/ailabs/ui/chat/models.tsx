@@ -84,7 +84,9 @@ export function useModels(): Choice {
   };
 }
 
+/** One that was planned in this world says what it was made for; the others say where they stand among each other. */
 export const purposeOf = (models: LabModel[], model: LabModel): string =>
+  Object.values(inside.get().models).find(({ releasedAs }) => releasedAs === model.id)?.launch?.purpose ??
   PURPOSES[
     models.length < 3 ? models.indexOf(model) + 1 : Math.min(models.indexOf(model), PURPOSES.length - 1)
   ];

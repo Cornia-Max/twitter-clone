@@ -351,6 +351,30 @@ describe('the city', () => {
   });
 });
 
+it('puts servers at home on the household bill, at the price of the real tariff', async () => {
+  await moveInto(KINGSTON);
+  const node = { id: 'n1', status: 'running', watts: 1000, energyKwh: 0, name: 'box' };
+  provide('datacenter', {
+    sites: () => [{ id: 'home', kind: 'home', kwhCents: 19, generatorHours: 0, upsMinutes: 0 }],
+    nodes: () => [node],
+    power: () => ({ ok: true })
+  } as unknown as Parameters<typeof provide<'datacenter'>>[1]);
+  const account = electricity();
+  await away(2 * HOUR);
+  await away(newest(account).issuedAt + 31 * DAY - clock.now());
+  const before = newest(account);
+  node.energyKwh = 700;
+  await away(31 * DAY);
+  const bill = newest(account);
+  expect(bill.id).not.toBe(before.id);
+  expect(bill.usage?.servers).toBeGreaterThan(600);
+  const price = service('locality').homePower?.();
+  expect(price?.supplier).toBe('JPS');
+  // The energy charge above 100 kWh, fuel and the independent producers.
+  expect(price?.kwhCents).toBeGreaterThan(30);
+  expect(price?.kwhCents).toBeLessThan(42);
+});
+
 it('switches home servers off with the power and on again', async () => {
   await moveInto(NEW_YORK);
   const node = { id: 'n1', status: 'running', watts: 400, energyKwh: 0, name: 'box' };

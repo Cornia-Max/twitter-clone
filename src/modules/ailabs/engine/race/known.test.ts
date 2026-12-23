@@ -62,7 +62,7 @@ describe('what somebody knows about AI models', () => {
 
   it('gives date, price and what it is in one line each', () => {
     expect(knownModels('mythos 5.1?', MODELS).split('\n')[0]).toBe(
-      '- Claude Mythos 5.1 (Anthropic): out since October 2026, $10 in and $50 out per million tokens, 1M tokens of context. The same model as Claude Fable 5.1.'
+      '- Claude Mythos 5.1 (Anthropic): out since October 2026, $10.00 in and $50.00 out per million tokens, 1M tokens of context. The same model as Claude Fable 5.1.'
     );
   });
 });

@@ -8,7 +8,7 @@ import { orgOf } from '@/world/orgs';
 import { playerName } from '@/world/player';
 import { grantPowers } from '@/world/powers';
 import { joinPipeline, withdraw } from './candidates';
-import { trueNumbers } from './facts';
+import { seesBooks, trueNumbers } from './facts';
 import { commentFor, postFor } from './feed';
 import { investable, openDeal, pass, putOffer, readRound, readSafe } from './investors';
 import { confirmInterview, counterInterview } from './interviews';
@@ -34,7 +34,7 @@ import {
 } from './state';
 import { recruiterPowers } from './recruiters';
 import { salePowers } from './sale';
-import { receive, threadOf } from './threads';
+import { receive } from './threads';
 import { clarify, workOf } from './tasks';
 import { parseDay } from './worktime';
 import { usd } from './words';
@@ -320,22 +320,19 @@ function investorPowers(actor: Actor): Power[] {
   const obstacle = investable();
   const running = openDeal(actor.id);
   const range = `${usd(investor.minCents, { compact: true })} to ${usd(investor.maxCents, { compact: true })}`;
-  // Nobody shows a stranger the books. They are open to those who are already in or in real talks.
-  const talked = (threadOf(actor.id)?.messages ?? []).filter(({ from }) => from !== 'actor').length;
-  const books =
-    talked > 1 || running || investor.status === 'invested'
-      ? `What the data room of ${company()} shows: ${trueNumbers()}`
-      : `They have not seen the books of ${company()}; ${playerName()} has not told them more than what they can read in public.`;
+  const books = seesBooks(actor.id)
+    ? `What the data room of ${company()} shows: ${trueNumbers(false)}`
+    : `They have not seen the books of ${company()}; ${playerName()} has not told them more than what they can read in public.`;
   const within = (amount: number | undefined): true | string =>
     amount && amount * 100 >= investor.minCents * 0.5 && amount * 100 <= investor.maxCents * 1.2
       ? true
       : `${investor.firm} writes checks from ${range}`;
   const list: Power[] = salePowers(actor);
-  if (investor.status !== 'passed' && investor.status !== 'invested')
+  if (investor.status !== 'invested')
     list.push({
       id: 'pass_on_investment',
       weight: 0.3,
-      what: `decide not to invest in ${company()}. It is what they do in nineteen of twenty cases, politely, often without a reason. text: the honest reason.`,
+      what: `${investor.status === 'passed' ? 'stay with their earlier no and do' : 'decide'} not ${investor.status === 'passed' ? '' : 'to '}invest in ${company()}. It is what they do in nineteen of twenty cases, politely, often without a reason. text: the honest reason.`,
       run: ({ text = '' }) => pass(actor.id, text.trim())
     });
   if (running?.status !== 'signed') {

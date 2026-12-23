@@ -60,7 +60,7 @@ export function crewsFor(siteId: Id): CrewOption[] {
       label: site.kind === 'colo' ? 'Remote hands' : 'Contract technician',
       hourlyCents: site.kind === 'colo' ? 22_500 : 16_500,
       // Colocation staff is on site day and night; anyone else comes during office hours.
-      startsInMs: site.kind === 'colo' ? 1.5 * HOUR : nextOfficeHour(now, 3 * HOUR) - now,
+      startsInMs: site.kind === 'colo' ? 1.5 * HOUR : nextOfficeHour(now, 3 * HOUR, site.regionId) - now,
       available: true,
       pace: 1
     }

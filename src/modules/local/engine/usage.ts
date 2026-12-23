@@ -4,7 +4,9 @@ import { tryService } from '@/kernel/services';
 import { currentCompany } from '@/world/company';
 
 import { dailyUse, dayKey, inUnit, usedBetween } from './home';
-import { homeAccount, isUtility, local, meter } from './state';
+import { perUsd, toCents } from './money';
+import { homeAccount, isUtility, local, meter, providerOf, tariffFor } from './state';
+import { sum } from './tariffs';
 import type { Id, Ms } from '@/contracts/common';
 import type { Household } from './home';
 import type { Account, Dwelling } from './state';
@@ -20,21 +22,36 @@ export function household(dwelling: Dwelling | null = local.get().dwelling): Hou
   };
 }
 
+/** The air conditioning works for every kilowatt-hour the servers turn into heat. */
+const WITH_COOLING = 1.12;
+
+/** What one more kilowatt-hour costs in the top block, for something that runs around the clock. */
+export function homePower(): { supplier: string; kwhCents: number } | undefined {
+  const account = homeAccount('electricity');
+  const tariff = account && tariffFor(account, 'electricity');
+  if (!account || !tariff) return undefined;
+  const bill = (quantity: number): number =>
+    sum(
+      tariff.lines({ quantity, days: 30, peakShare: 5 / 24, perUsd: perUsd(tariff.currency) }),
+      tariff.currency
+    );
+  return {
+    supplier: providerOf(account)?.short ?? account.issuer,
+    kwhCents: toCents(bill(2000) - bill(1000), tariff.currency) / 1000
+  };
+}
+
 /** Reads the servers at home. What they used since the last look is spread over the days in between. */
 export function readServers(at: Ms): void {
   const center = tryService('datacenter');
   if (!center) return;
   const seen = meter.get();
   const nodes: Record<Id, number> = {};
-  let own = 0;
-  let elsewhere = 0;
+  let used = 0;
   for (const site of center.sites().filter(({ kind }) => kind === 'home'))
     for (const node of center.nodes(site.id)) {
       nodes[node.id] = node.energyKwh;
-      const used = Math.max(0, node.energyKwh - (seen.nodes[node.id] ?? 0));
-      // The site's own monthly bill already charges its electricity: that circuit has a meter of its own.
-      if (site.kwhCents > 0) elsewhere += used;
-      else own += used;
+      used += Math.max(0, node.energyKwh - (seen.nodes[node.id] ?? 0)) * WITH_COOLING;
     }
   if (at - seen.at < DAY / 24 && Object.keys(nodes).length === Object.keys(seen.nodes).length) return;
   const from = seen.at && seen.at < at ? seen.at : at;
@@ -44,8 +61,7 @@ export function readServers(at: Ms): void {
     s.nodes = nodes;
     for (let i = 0; i < days; i++) {
       const key = dayKey(at - i * DAY);
-      if (own) s.days[key] = (s.days[key] ?? 0) + own / days;
-      if (elsewhere) s.elsewhere[key] = (s.elsewhere[key] ?? 0) + elsewhere / days;
+      if (used) s.days[key] = (s.days[key] ?? 0) + used / days;
     }
   });
 }

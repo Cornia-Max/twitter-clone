@@ -98,9 +98,11 @@ describe('a secret', () => {
     ['the White House', () => org('whitehouse.gov'), true],
     ['Anthropic', () => org('anthropic.com'), true],
     ['its lawyer', () => person('p1', { occupation: 'Head of legal, Anthropic' }), true],
+    ['its counsel', () => person('p6', { occupation: 'Corporate counsel at Anthropic' }), true],
     ['its public sector sales', () => person('p2', { occupation: 'Public sector sales at Anthropic' }), true],
     ['its customer support', () => person('p3', { occupation: 'Customer support at Anthropic' }), false],
     ['an engineer there', () => person('p4', { occupation: 'Research engineer at Anthropic' }), false],
+    ['its head of people', () => person('p5', { occupation: 'Vice President, People, Anthropic' }), false],
     ['the one who saw it', () => actors.get().byId[stories.get().items[0].witness!.actorId], true],
     ['the rival it is kept from', () => org('openai.com'), false],
     ['a friend', () => person('friend', { occupation: 'nurse' }), false],
@@ -154,6 +156,10 @@ describe('a secret', () => {
     expect(secretsOf(witness!.actorId, { minWeight: 0.25 }).map(({ id }) => id)).toContain(entryId);
     expect(secretsOf(org('openai.com').id)).toHaveLength(0);
     expect(recall({ actorId: org('openai.com').id, about: 'White House Claude' }).join()).not.toMatch(SECRET);
+    // What a house remembers is read to its whole staff and to strangers who write to it.
+    expect(recall({ actorId: org('anthropic.com').id, about: 'White House Claude' }).join()).not.toMatch(
+      SECRET
+    );
   });
 
   it('is out once somebody has given it away: everybody can know it, as something that is said', () => {
@@ -196,6 +202,39 @@ describe('what everybody knows', () => {
     for (const who of [person('any'), org('nytimes.com'), org('anthropic.com')])
       expect(ask(`${actorCard(who)}\n${TALK}`)).toContain('Claude Potomac');
     expect(ask('Shall we have lunch on Friday?')).not.toContain('Potomac');
+  });
+  it('leaves to each side what only that side knows, also in the papers', () => {
+    makeTrue({ ...EMPTY, text: 'the gov uses its own claude' }, { ...reading('everybody'), news: true }, []);
+    const stranger = ask(`${actorCard(person('any'))}\n${TALK}`);
+    expect(stranger).not.toMatch(/forbids naming|usage records/);
+    const maker = ask(`${actorCard(org('anthropic.com'))}\n${TALK}`);
+    expect(maker).toContain('forbids naming');
+    expect(maker).not.toContain('usage records');
+    expect(headlines.get().items[0].facts).toContain('Claude Potomac');
+    expect(headlines.get().items[0].facts).not.toMatch(/forbids naming|usage records/);
+  });
+  it('is news on the day it is said, also when it has been so for a year, unless they have known it for long', () => {
+    const lastYear = { since: NOW - 300 * DAY, sinceText: '2026' };
+    const say = (news: boolean | undefined): void => {
+      headlines.set((s) => void (s.items = []));
+      makeTrue(
+        { ...EMPTY, text: 'the gov uses its own claude' },
+        { ...reading('everybody'), ...lastYear, news },
+        []
+      );
+    };
+    say(true);
+    expect(headlines.get().items).toHaveLength(1);
+    expect(ask(TALK)).toContain('but it only became known on');
+    stories.set((s) => void (s.items = []));
+    say(false);
+    expect(headlines.get().items).toHaveLength(0);
+    expect(ask(TALK)).toContain('Widely known');
+    expect(ask(TALK)).not.toContain('only became known');
+    // Taken down before anybody was asked how people take it.
+    stories.set((s) => void (s.items = []));
+    say(undefined);
+    expect(headlines.get().items).toHaveLength(0);
   });
   it('is over when it ends, and a rumour when it never happened', () => {
     const id = tell('everybody');

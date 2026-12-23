@@ -18,7 +18,7 @@ import { complain, homeLoad } from './civic';
 import { ownerPowers } from './property';
 import { homeAccount, inWakingHours, local, owedOn } from './state';
 import type { Actor } from '@/contracts/actors';
-import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Id, Ms } from '@/contracts/common';
 import type { Power } from '@/world/powers';
 import type { Petition } from './state';
 
@@ -100,11 +100,19 @@ async function whatIsThere(): Promise<string> {
 const RETRY = 6 * HOUR;
 let triedAt = 0;
 
-let casting: Promise<void> | undefined;
+let casting: { now: boolean; work: Promise<void> } | undefined;
 
 /** Works out once who the neighbours are. They stay for good. `now`: something has just happened in the street, so somebody waits for them. */
-export const castTown = (at: Ms = clock.now(), now = false): Promise<void> =>
-  (casting ??= cast(at, now).finally(() => (casting = undefined)));
+export function castTown(at: Ms = clock.now(), now = false): Promise<void> {
+  // Whoever is waited for does not stand in the queue of the background.
+  if (casting && (casting.now || !now)) return casting.work;
+  const mine = { now, work: Promise.resolve() };
+  casting = mine;
+  mine.work = cast(at, now).finally(() => {
+    if (casting === mine) casting = undefined;
+  });
+  return mine.work;
+}
 
 async function cast(at: Ms, now: boolean): Promise<void> {
   const { dwelling, town } = local.get();
@@ -122,7 +130,8 @@ async function cast(at: Ms, now: boolean): Promise<void> {
       schema: Cast
     })
     .catch(() => ({ people: [] }));
-  if (people.length < 4 || local.get().dwelling?.id !== dwelling.id) return;
+  if (people.length < 4 || local.get().dwelling?.id !== dwelling.id || local.get().town.place === dwelling.id)
+    return;
   const found: { id: Id; role: string }[] = [];
   people.slice(0, 9).forEach((one, i) => {
     const isLandlord = !!landlord && one.name.trim().toLowerCase() === landlord.name.toLowerCase();
@@ -171,7 +180,7 @@ async function cast(at: Ms, now: boolean): Promise<void> {
         relation: { sentiment: 6, familiarity: one.hasNumber ? 34 : 14, notes: [] }
       });
     }
-    found.push({ id, role: one.role.trim().slice(0, 40) });
+    found.push({ id, role: one.role.trim().slice(0, 60) });
   });
   local.set((s) => void (s.town = { place: dwelling.id, people: found, at }));
 }
@@ -229,11 +238,11 @@ function neighbourPowers(actor: Actor): Power[] {
   const load = homeLoad();
   const mine = petitions.find(({ byId, answeredAt }) => byId === actor.id && !answeredAt);
   return [
-    ...(load.watts > 700
+    ...(load.drawn > 600
       ? [
           {
             id: 'complain_to_city',
-            what: `file a complaint with the city about the player's servers at home. They draw ${(load.watts / 1000).toFixed(1)} kW and hum day and night, about ${Math.round(load.decibels)} dB at the wall. text: the complaint, one sentence.`,
+            what: `file a complaint with the city about the player's servers at home. They draw ${(load.drawn / 1000).toFixed(1)} kW and hum day and night, about ${Math.round(load.decibels)} dB at the wall. text: the complaint, one sentence.`,
             weight: 0.3,
             allow: ({ text }: { text?: string }) =>
               !text
@@ -266,7 +275,7 @@ function neighbourPowers(actor: Actor): Power[] {
       run: ({ text }, moment) => {
         const at = moment?.at ?? clock.now();
         const id = newId('petition');
-        const reach = Math.round(rng(id).pareto(9, 1.1) * (1 + load.watts / 4000));
+        const reach = Math.round(rng(id).pareto(9, 1.1) * (1 + load.drawn / 4000));
         local.set(
           (s) =>
             void s.petitions.push({
@@ -444,21 +453,22 @@ export function townPowers(actor: Actor): Power[] {
   ];
 }
 
-/** Things next door that people notice by themselves. */
-export function followNeighbourhood(): Unsubscribe {
-  const tell = (about: string, count: number): void => {
-    const people = local.get().town.people.map(({ id }) => id);
-    if (people.length) tryService('agency')?.stir({ actorIds: rng(about).sample(people, count), about });
-  };
-  return bus.on('machine.status', ({ machine, previous }) => {
-    const center = tryService('datacenter');
-    if (machine.kind !== 'owned' || previous || !center) return;
-    const node = center.nodes().find(({ id }) => id === machine.id);
-    if (!node || center.site(node.datacenterId)?.kind !== 'home') return;
-    const { watts, decibels } = homeLoad();
-    tell(
-      `New machines run in the player's flat next to you, day and night: about ${(watts / 1000).toFixed(1)} kW, roughly ${Math.round(decibels)} dB through the wall, and the stairwell is warmer.`,
-      2
-    );
-  });
+/** Below this a computer at home is a computer at home. */
+const HEARD = 600;
+/** What people next door notice by themselves: it hums day and night, more than the last time somebody spoke of it. */
+export async function hearServers(at: Ms): Promise<void> {
+  const { drawn, decibels } = homeLoad();
+  const before = local.get().heard;
+  if (drawn < HEARD) {
+    // Quiet for three weeks, and the next noise is news again.
+    if (before && at - before.at > 21 * DAY) local.set((s) => void delete s.heard);
+    return;
+  }
+  if (before && drawn < before.watts * 1.7) return;
+  local.set((s) => void (s.heard = { watts: Math.round(drawn), at }));
+  await castTown(at, true);
+  const people = local.get().town.people.map(({ id }) => id);
+  if (!people.length) return;
+  const about = `Machines run in ${playerName()}'s home next to you, day and night${before ? ', and lately it has become more' : ' for some days now'}: a steady hum of roughly ${Math.round(decibels)} dB through the wall${drawn > 1500 ? ', and warm air at the back' : ''}. Nobody has told the neighbours what it is.`;
+  tryService('agency')?.stir({ actorIds: rng(`${about}:${at}`).sample(people, 2), about });
 }

@@ -1,5 +1,5 @@
 import { bus } from '@/kernel/bus';
-import { clock, DAY, HOUR } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { chaos, clamp } from '@/kernel/rng';
 import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
@@ -11,7 +11,7 @@ import { journal, record } from '../journal';
 import { persona } from '../personas';
 import { playerName } from '../player';
 import { isOld } from './read';
-import { editStory, holds, isOut, stories, storyOf } from './state';
+import { editStory, holds, isOut, matterOf, stories, storyOf } from './state';
 import { isPlayersOwn, knowers, settle } from './who';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Draft, Fact, Proof, Reading, Story } from './state';
@@ -32,9 +32,8 @@ const keyOf = (id: Id): string => `story:${id}`;
 
 /** The matter in at most 400 characters, for the memory of the world. */
 export const inShort = (story: Pick<Story, 'facts' | 'sinceText'>, most = 380): string => {
-  const core = story.facts.filter(({ of }) => !of).map(({ text }) => text);
   let text = '';
-  for (const one of core.length ? core : story.facts.map((fact) => fact.text))
+  for (const { text: one } of matterOf(story.facts))
     if (`${text} ${one}`.length <= most) text = `${text} ${one}`.trim();
   return text || story.facts[0]?.text.slice(0, most) || '';
 };
@@ -46,7 +45,8 @@ const aboutPlayer = (story: Story): boolean =>
 function remember(story: Story): void {
   const old = story.entryId;
   if (old) journal.set((s) => void (s.entries = s.entries.filter(({ id }) => id !== old)));
-  const who = knowers(story);
+  // The memory of a house is read to everybody who works there or writes to it. Those of them who know are told at the door.
+  const who = knowers(story).filter((id) => isOut(story) || getActor(id)?.kind !== 'org');
   const entryId =
     story.known === 'me'
       ? undefined
@@ -84,12 +84,19 @@ function tell(story: Story, about: string, within: Ms, most = 3): void {
     });
 }
 
+/** Whoever it is about hears of it before the day is over, and the first of them within the hour: somebody has something to say. */
+function tellAtOnce(story: Story, about: string, within: Ms, most?: number): void {
+  tell(story, about, 40 * MINUTE, 1);
+  tell(story, about, within, most);
+}
+
 function announce(story: Story, facts: Fact[], at: Ms): void {
   // Somebody who only sees a picture of it has to see that it is none of this world's business.
   const title = `${story.grave ? 'SIMULATED: ' : ''}${story.title}`;
   const headline = publishHeadline({
     title,
-    facts: facts
+    // What only one side knows is not in the papers.
+    facts: matterOf(facts)
       .map(({ text }) => text)
       .join(' ')
       .slice(0, 900),
@@ -99,7 +106,10 @@ function announce(story: Story, facts: Fact[], at: Ms): void {
     tags: ['story', ...story.calls.slice(0, 3)],
     at
   });
-  editStory(story.id, (s) => void s.headlineIds.push(headline.id));
+  editStory(story.id, (s) => {
+    s.headlineIds.push(headline.id);
+    s.newsAt ??= at;
+  });
 }
 
 const nextStir = (story: Story, round: number, from: Ms): void => {
@@ -180,12 +190,16 @@ export function makeTrue(draft: Draft, reading: Reading, proof: Proof[]): Id {
   else if (before) {
     // Something new about a thing people know is news again.
     if (large) announce(story, [...reading.facts, ...story.facts.slice(0, 2)], now);
-  } else if (!isOld(story.since, now)) {
-    if (large) announce(story, story.facts, now);
-    tell(story, `${inShort(story)} It has just become known.`, 10 * HOUR);
-  } else if (large)
-    // The world has known it for long: nothing breaks today, but it goes on.
-    tell(story, `Still going on, and widely known: ${inShort(story)}`, 3 * DAY, 2);
+  } else if (!large) {
+    // A small thing is simply so. Who has a part in it hears of what is new.
+    if (story.sinceText && !isOld(story.since, now)) tell(story, inShort(story), DAY, 2);
+  } else if (reading.news ?? !isOld(story.since, now)) {
+    // However long it has been so: in this world nobody had read about it.
+    announce(story, story.facts, now);
+    tellAtOnce(story, `${inShort(story)} It has just become known.`, 10 * HOUR);
+  } else
+    // The world has known it for long: nothing breaks today, but it goes on, and somebody always has something to say.
+    tellAtOnce(story, `Still going on, and widely known: ${inShort(story)}`, 3 * DAY, 2);
   return id;
 }
 
@@ -275,7 +289,25 @@ export function cameOut(id: Id, headlineId: Id | undefined, at: Ms): void {
     });
 }
 
-export const startAfter = (): Unsubscribe[] => [
+/** Worlds from before 23 December: the memory of a house gave its secret away to everybody who works there. */
+function keepFromHouses(): void {
+  const secret = new Set(
+    stories.get().items.flatMap((story) => (holds(story) && !isOut(story) && story.entryId) || [])
+  );
+  const isHouse = (id: Id): boolean => getActor(id)?.kind === 'org';
+  if (!journal.get().entries.some(({ id, who }) => secret.has(id) && who.some(isHouse))) return;
+  journal.set((s) => {
+    for (const entry of s.entries)
+      if (secret.has(entry.id)) entry.who = entry.who.filter((id) => !isHouse(id));
+  });
+}
+
+export function startAfter(): Unsubscribe[] {
+  keepFromHouses();
+  return listeners();
+}
+
+const listeners = (): Unsubscribe[] => [
   onTask('story.stirs', ({ storyId, round }, task) => stirs(storyId, round, task.at)),
   // Whoever gives a secret away does it in the memory of the world, right before the headline.
   bus.on('headline', ({ id, at, tags }) => {
