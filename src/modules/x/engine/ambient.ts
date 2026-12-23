@@ -243,6 +243,8 @@ async function write(options: {
       `At most ${Math.ceil(count / 4)} of them ${count > 4 ? 'are' : 'is'} about ${names.map(({ name }) => name).join(' or ')}, what it makes or what happened to it; all the others are about something else entirely, each about something of their own.`
     : // Where two well-known names meet, nobody can say beforehand whom most of them cheer for.
       !names.some(({ known }) => known === 'everybody') && fansAmong(count, invented, about.fame);
+  const official = [...people].find(([, { id }]) => options.notes?.has(id))?.[0];
+  const all = official ? count + 1 : count;
   const answer = await brain.json({
     task: options.task,
     lane: options.lane ?? 'ambient',
@@ -257,13 +259,12 @@ ${timeline.map((p, i) => `${i + 1}. ${postLine(p, { limit: 260 })}`).join('\n') 
 <cast>
 ${[...people].map(([handle, actor]) => `${castLine(actor, handle, { stranger: !!knownAt })}${stands(actor)}${options.notes?.get(actor.id) ?? ''}`).join('\n')}
 </cast>
-Write ${count} posts by different people from the cast. ${share || ''}`.trim(),
-    schema: Post([...people.keys()] as [string, ...string[]], `${count} to ${count + 1} posts`)
+${official ? `The first post is by @${official}: it ANNOUNCES this, so that whoever reads only this one post knows what happened. After it write` : 'Write'} ${count} posts by different people from the cast. ${share || ''}`.trim(),
+    schema: Post([...people.keys()] as [string, ...string[]], `${all} to ${all + 1} posts`)
   });
-  const announces = ({ by }: Written): boolean => !!options.notes?.has(people.get(by)?.id ?? '');
   const list = answer.posts
-    .slice(0, count + 2)
-    .toSorted((a, b) => Number(announces(b)) - Number(announces(a)));
+    .slice(0, all + 1)
+    .toSorted((a, b) => Number(b.by === official) - Number(a.by === official));
   const gifs = wantedGifs(
     list.map(({ gif = '', text }) => {
       const [, says, words] = /^(.*):\s*([^:]+)$/.exec(gif.trim()) ?? [];
