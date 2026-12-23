@@ -37,6 +37,21 @@ describe('how somebody stands to a name', () => {
     expect(other.prompt).not.toMatch(/⟦|FAN|<standing>/);
   });
 
+  it('is also told in what was said before, when work goes on for many steps', () => {
+    begin();
+    const card = `<person>${fan.name}. ${standMark(fan)}</person>`;
+    const { history, prompt } = knowingTheName({
+      task: 'hands.step',
+      history: [
+        { role: 'user' as const, content: `${card}\nThe goal: a page about Claude.` },
+        { role: 'assistant' as const, content: 'Opens the editor.' }
+      ],
+      prompt: 'The editor is open.'
+    });
+    expect(history.map(({ content }) => content).join()).toContain('How they stand: FAN of Anthropic');
+    expect(JSON.stringify([history, prompt])).not.toContain('⟦');
+  });
+
   it('stays the same person after a price rise, in every channel', () => {
     begin();
     editCamp(ID, (camp) => {

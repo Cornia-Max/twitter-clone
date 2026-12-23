@@ -49,22 +49,43 @@ function lineOf(id: Id, fames: Fame[], own: Pick<Fame, 'id' | 'name'>[]): string
 }
 
 const PAPER = /^press\./;
+const marked = (text: string): boolean => text.includes('⟦stands:');
 
-/** Every question to Claude that has to do with a well-known name, on its way out. */
-export function knowingTheName<T extends { prompt: string; task: string }>(request: T): T {
-  const { prompt, task } = request;
-  const marks = prompt.includes('⟦stands:');
-  if (!marks && !PAPER.test(task)) return request;
-  const talk = talkOf(prompt);
+/** The text with every mark taken out, and the names it is about. */
+function read(text: string): { fames: Fame[]; people: string } {
+  const talk = talkOf(text);
   // The name the player speaks for comes first.
   const fames = famesIn(talk, 4)
     .toSorted((a, b) => Number(isTheirs(b)) - Number(isTheirs(a)))
     .slice(0, 2);
   const own = ownNames(talk);
-  const people = prompt.replace(MARK, (_, id: string) => {
+  const people = text.replace(MARK, (_, id: string) => {
     const line = fames.length || own.length ? lineOf(id, fames, own) : '';
     return line && `How they stand: ${line}`;
   });
+  return { fames, people };
+}
+
+interface Question {
+  prompt: string;
+  task: string;
+  history?: { role: 'user' | 'assistant'; content: string }[];
+}
+
+/** Every question to Claude that has to do with a well-known name, on its way out. */
+export function knowingTheName<T extends Question>(given: T): T {
+  // Work that takes many steps has the card of whoever does it in its first message.
+  const request = given.history?.some(({ content }) => marked(content))
+    ? {
+        ...given,
+        history: given.history.map((turn) =>
+          marked(turn.content) ? { ...turn, content: read(turn.content).people } : turn
+        )
+      }
+    : given;
+  const { prompt, task } = request;
+  if (!marked(prompt) && !PAPER.test(task)) return request;
+  const { fames, people } = read(prompt);
   const text =
     fames.length && !prompt.includes('<standing>')
       ? `${people}\n${standingText(fames, `${task}|${Math.floor(clock.now() / HOUR)}`)}`
