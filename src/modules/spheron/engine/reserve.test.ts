@@ -44,6 +44,8 @@ let stops: (() => void)[] = [];
 let accountId: string;
 
 beforeEach(async () => {
+  // A reservation starts at nine in the morning: whether that is still to come today must not depend on when this runs.
+  vi.useFakeTimers({ now: Date.UTC(2026, 11, 23, 8), toFake: ['Date'] });
   for (const slice of [customers, reservations, agreements, mail, money]) slice.reset();
   for (const kind of [
     'spheron.cluster.unpaid',
@@ -81,7 +83,10 @@ beforeEach(async () => {
   expect(send.allow?.(args)).toBe(true);
   await send.run(args);
 });
-afterEach(() => stops.forEach((stop) => stop()));
+afterEach(() => {
+  stops.forEach((stop) => stop());
+  vi.useRealTimers();
+});
 
 describe('a reserved cluster', () => {
   it('says what is missing in the terms', () => {
