@@ -22,6 +22,7 @@ import { areaAddress } from './address';
 import { complete, fileOf, homeOf, isApproved, isDecided } from './files';
 import { lookAt, siteNamedIn } from './look';
 import { planChanges } from './plans';
+import { owedChanges } from './owed';
 import { othersConfirm, readHanded } from './proof';
 import {
   baseOf,
@@ -44,6 +45,10 @@ import type { SimAccount } from '@/contracts/identity';
 import type { Lane } from '@/brain';
 
 const day = (at: Ms): string => inHomeTime(at, { month: 'short', day: 'numeric', year: 'numeric' });
+
+/** What an app does about its own reservations without anybody. */
+const BY_ITSELF =
+  /\b(hold|held|keep|kept|reserved?|reservation|hand(ed)? ?over|switch(ed)? (on|off)|deliver(ed|y)?|nodes?|cluster)\b/i;
 
 /* ------------------------------------------------- what they have in front of them --------------------------------- */
 
@@ -141,7 +146,7 @@ refund: numbers of paid invoices whose money you really send back. Almost always
 bookings: something you keep for them from a day to a day (capacity, a room, a table, a slot). fromDays and forDays count from today.
 changes: actions out of <possible>, with amount and text as described there. They really happen in the account. Only when the terms and conditions for them are met.
 notice: one line that is shown to the customer in the product, only for something they have to know every time they open it (a payment that is late, a limit, a date). What is still missing is on the list and no notice. One from before goes away with this look, so repeat it as long as it holds. Otherwise null.
-promises: what you will still do later, with days. You will be asked to do it then. settled: the numbers of open promises that are done with this.
+promises: what you will still do later by hand, with days. You will be asked to do it then. Never what happens by itself: that something keeps running or stays reserved, a handover on its day, a bill, a shut-off. settled: the numbers of open promises that are done with this.
 questions: every question in their newest message ("how much is it with less gpus"), each with the answer your side gives, in figures wherever there are figures: worked out from <account>, <procedure>, <possible> and <applicant>, never "tell us and we will quote". What you do not know is said to be so, with when they will hear. Empty when they asked nothing.
 tell: what the answer has to say about all this, in one to three plain sentences for your colleague who writes it, with every number. What they asked (a price, a date, how it goes on) is answered here as well, from <possible>, <procedure> and <account>.
 Names and facts that stand nowhere in the text do not exist: a company whose name was not given is "your company".`;
@@ -244,7 +249,7 @@ export function matterOf(actor: Actor, said = '', offered?: Ability[]): Matter {
     actor,
     product,
     account,
-    possible: [...known, ...planChanges(actor, known)],
+    possible: [...known, ...planChanges(actor, known), ...owedChanges(actor.id)],
     place: product?.place ?? areaAddress(actor)
   };
 }
@@ -427,6 +432,13 @@ export async function decide(matter: Matter, occasion: Occasion, lane: Lane): Pr
     decision.changes.some(({ abilityId }) => /contract/.test(abilityId))
   )
     decision = { ...decision, invoices: [], bookings: [], terms: [] };
+  // What is reserved there is held, handed over and billed by the app. Somebody asked to keep that promise can only repeat it.
+  if (product?.instead?.includes('give_payment_details'))
+    decision = {
+      ...decision,
+      bookings: [],
+      promises: decision.promises.filter(({ text }) => !BY_ITSELF.test(text))
+    };
   decision = renumbered(decision, file);
   const base = baseOf(decision, file);
   const kept = within(honest(decision, base, seen), base);

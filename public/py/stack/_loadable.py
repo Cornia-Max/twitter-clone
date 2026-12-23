@@ -247,6 +247,8 @@ class Source:
 
     def __init__(self, path, text):
         self.path, self.text = path, text
+        #: Code that was only pasted has no name anybody would know.
+        self.title = 'the training script' if path.startswith('pasted-') else path
         self.module = path.rsplit('/', 1)[-1].removesuffix('.py')
         lines = text.split('\n')
         self.parts, self.binds = [], {}
@@ -418,7 +420,7 @@ def _module(about, sources, first, constants, functions, given, header):
     return '\n'.join(filter(None, [
         f'"""{about}"""', top.rstrip() and '\n' + top.rstrip(), '', *imports, header, '',
         constants and f'# Fixed in the training run.\n{constants}\n',
-        copied and f'\n# ---- From {first.path}, unchanged ----\n\n{copied}\n\n\n# ---- For transformers ----',
+        copied and f'\n# ---- From {first.title}, unchanged ----\n\n{copied}\n\n\n# ---- For transformers ----',
         '\n', '\n\n\n'.join(functions)])) + '\n'
 
 
@@ -619,7 +621,7 @@ class Maker:
                   'from transformers.modeling_outputs import CausalLMOutput')
         ours = {'torch', 'GenerationMixin', 'PretrainedConfig', 'PreTrainedModel', 'CausalLMOutput', 'build', 'logits_of'}
         text = _module(
-            f'{self.title} for transformers. How the network is built comes from {self.first.path}; the weights are those of the repository.',
+            f'{self.title} for transformers. How the network is built comes from {self.first.title}; the weights are those of the repository.',
             self.sources, self.first, plan['constants'],
             [_function('build', 'config', plan['build']), _function('logits_of', 'network, input_ids', plan['logits'])], ours, header)
         text = text.rstrip() + '\n' + MODEL.format(config=config, model=model, kind=self.kind, prefix='network' if path == ['network'] else '',
@@ -834,7 +836,8 @@ class Maker:
         now = model.state_dict()
         for name, value in self.state.items():
             name = name[len(self.wrap):]
-            there = next((key for key in now if key == name or key.endswith('.' + name) and key.count('.') - name.count('.') <= 3), None)
+            # `norm.weight` is also the end of `layers.0.norm.weight`: the one that is meant has nothing but our prefix in front.
+            there = min((key for key in now if key == name or key.endswith('.' + name)), key=len, default=None)
             if there is None or now[there].shape != value.shape or not torch.equal(now[there].float(), value.float()):
                 raise Problem(f'After loading, `{name}` does not hold the numbers of the file.')
 

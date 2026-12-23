@@ -13,7 +13,9 @@ export const Plan = z.object({
     ),
   why: z
     .string()
-    .describe('Only for impossible: one plain sentence for the owner, what does not fit. Otherwise empty.'),
+    .describe(
+      'Only for impossible: one short sentence for the owner in everyday words, no tensor names: what the code builds and what the weights are instead, or which file is missing. Otherwise empty.'
+    ),
   name: z.string().describe('CamelCase name of the network as the script calls it, without ForCausalLM'),
   constants: z
     .string()

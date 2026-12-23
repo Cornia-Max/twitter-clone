@@ -424,6 +424,9 @@ export function otherDate(id: string, days: number, at: Ms): void {
   else if (!one.held) next(id, 'ship', at + time * DAY);
 }
 
+/** "It is already out", but not "it is out tomorrow". */
+const SAYS_OUT =
+  /\b(?:is|it's|went|goes|has gone|already|now)\s+(?:already\s+|now\s+)?(?:out|live)\b(?!\s+(?:tomorrow|on|by|in|next)\b)/i;
 const CODE_AT_WORK =
   'The code of the app lies ready for them at work, whatever was said about an empty folder: nobody sends them a repository, a branch or a key for it.';
 
@@ -440,7 +443,13 @@ export function leftAsItWas(
   if (does.includes('change_feature') || does.includes('build_feature')) return;
   // "Send me the repository" is asked of somebody who has none, and nothing would ever get built.
   const asksForCode = /\b(?:repo|repository|branch|codebase)\b/i.test(answer.join(' '));
-  if (!asksForCode && !['at_computer', 'do_it_now', 'propose_plan'].some((id) => does.includes(id))) return;
+  const saysOut = SAYS_OUT.test(answer.join(' ').replace(/[*_]/g, ''));
+  if (
+    !asksForCode &&
+    !saysOut &&
+    !['at_computer', 'do_it_now', 'propose_plan'].some((id) => does.includes(id))
+  )
+    return;
   const labId = labOfBuilder(actorId);
   if (!labId) return;
   const said = [...answer, transcript.at(-1)?.text ?? ''].join(' ').toLowerCase();
@@ -448,7 +457,7 @@ export function leftAsItWas(
     ({ name, stage }) => stage !== 'out' && stage !== 'dropped' && said.includes(name.toLowerCase())
   );
   return one
-    ? `${one.name} is being built already and is due ${new Date(one.dueAt).toDateString()}. ${CODE_AT_WORK} Its day, its place and what it does change only with change_feature`
+    ? `${one.name} is not out: it is being built and is due ${new Date(one.dueAt).toDateString()}. ${CODE_AT_WORK} Its day, its place and what it does change only with change_feature`
     : undefined;
 }
 
@@ -529,12 +538,15 @@ function builderPowers(actor: Actor): Power[] {
         .join(
           ', '
         )}. amount: working days for a change; with "other date" the days from now until it is out, 1 for tomorrow, which is the soonest while there is nothing to try yet. NAME is one of: ${all.map((one) => one.name).join(', ')}`,
-      allow: ({ text }) =>
-        !named(text)
-          ? 'text has to begin with the name of one of them'
-          : halves(text)[1]
-            ? true
-            : 'say what shall be different',
+      allow: ({ text }) => {
+        const one = named(text);
+        const [, wish] = halves(text);
+        if (!one) return 'text has to begin with the name of one of them';
+        if (!wish) return 'say what shall be different';
+        return /^release now\b/i.test(wish) && one.stage === 'building'
+          ? `there is nothing of ${one.name} to let out yet: "${one.name} | other date" with amount 1 has it out tomorrow, sooner is not possible, and that is what they say`
+          : true;
+      },
       run: ({ text, amount }, moment) => {
         const one = named(text);
         const [, wish] = halves(text);

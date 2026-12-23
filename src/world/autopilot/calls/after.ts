@@ -14,8 +14,9 @@ import { actsBeside, matters } from '../registry';
 import { autopilot, changeLine, changePilot, pilotOf, usedToday } from '../state';
 import { matterText } from '../think';
 import { bare, brief, bySelf, neutral, toYou } from './neutral';
-import { botName, changeTalk, phoneTalks, talkOf } from './state';
+import { agreedWith, botName, changeTalk, phoneTalks, talkOf } from './state';
 import { inDigits, spokenDigits } from './sums';
+import { readTime } from './when';
 import { answerBy, forgetLine, lineText, saidText, widened } from './words';
 import type { Id } from '@/contracts/common';
 import type { Act, Input, LogLine, Matter, Pilot } from '../types';
@@ -376,6 +377,8 @@ export async function settleCall(
       cents: one.usd && one.usd > 0 ? Math.round(one.usd * 100) : undefined,
       pick: one.pick?.trim() || undefined
     };
+    // "In seven to ten days" is no day, and an entry without one would only be a line that says it failed.
+    if (act.id === 'date' && !readTime(raw.pick, clock.now())) continue;
     const facts = `${matterText(matter, '')}\n${inDigits(kept.lines.map(({ text }) => text).join('\n'))}`;
     const input = act.fit?.(raw, facts) ?? raw;
     const beside = chosen.filter((c) => c !== one).map((c) => c.act.trim());
@@ -393,7 +396,8 @@ export async function settleCall(
       steps.set(matter, [...(steps.get(matter) ?? []), { ...step, cents: 0 }]);
       continue;
     }
-    const verdict = judge(pilot, spent, {
+    const may = act.says && !act.cents?.(input) ? widened(pilot, [], agreedWith(actorId)) : pilot;
+    const verdict = judge(may, spent, {
       matter,
       act,
       input,

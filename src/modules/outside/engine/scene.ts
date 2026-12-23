@@ -1,5 +1,5 @@
 import { brain, brainAvailable, BrainError } from '@/brain';
-import { clock, DAY, MINUTE } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
@@ -812,6 +812,7 @@ function finish(sceneId: string, how: How, why: string, summary: string | null, 
   setScene({
     ...scene,
     status: 'over',
+    activeAt: clock.now(),
     thinking: false,
     suggestions: [],
     bill: undefined,
@@ -834,8 +835,22 @@ function finish(sceneId: string, how: How, why: string, summary: string | null, 
       });
     });
   }
+  // Whoever has promised an answer, a paper or a price by tonight has to come to it by themselves.
+  if (scene.turns > 0 && scene.visitId && actorIds.length)
+    tryService('agency')?.stir({
+      actorIds: actorIds.slice(0, 2),
+      about: `They met ${playerName()} at ${scene.place.name}. ${plain} If they said they would ask, send or find out something, it is due now, with the result, whichever it is; else there is nothing to do. Last words: ${lastWords(scene)}`,
+      within: 6 * HOUR,
+      pressing: true
+    });
   for (const id of [...(scene.joined ?? []), scene.visitId]) if (id) conclude(id, plain, 'done', now);
 }
+
+const lastWords = (scene: Scene): string =>
+  spokenLines(scene)
+    .slice(-4)
+    .map(({ name, text }) => `${name}: "${text}"`)
+    .join(' ');
 
 /** Gets up and goes. */
 export async function leave(): Promise<void> {
@@ -942,6 +957,8 @@ const helpComing = (scene: Scene): boolean =>
 export function settleScene(now: number): void {
   const scene = currentScene();
   if (!scene) return;
+  // What came of it was there to read for hours; by now the player has walked away from it.
+  if (scene.status === 'over' && now - scene.activeAt > 3 * HOUR) return dismiss();
   letWaitingIn();
   const patience = helpComing(scene) ? 90 * MINUTE : 10 * MINUTE;
   if (scene.status === 'live' && now - scene.activeAt > patience)

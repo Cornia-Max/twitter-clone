@@ -12,7 +12,7 @@ import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { settings } from '@/world/settings';
 import { createAsk } from './asks';
-import { calledLately, onPhoneWith, phonedSince } from './calls/state';
+import { agreedWith, calledLately, onPhoneWith, phonedSince } from './calls/state';
 import { purseOf } from './cash';
 import { alwaysTheirs, costOf, holds, judge, promiseOf, withoutGaps } from './limits';
 import { tell } from './notice';
@@ -32,10 +32,10 @@ import {
 } from './state';
 import { unproven, without } from './reading';
 import { decide, matterText } from './think';
-import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Cents, Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Verdict } from './limits';
 import type { Decided } from './think';
-import type { Input, LogLine, Matter, Pilot } from './types';
+import type { Act, Input, LogLine, Matter, Pilot } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -255,18 +255,18 @@ export function mayIn(pilot: Pilot, { id, stamp }: Pick<Matter, 'id' | 'stamp'>)
   };
 }
 
+const upTo = (pilot: Pilot, cents: Cents): Pilot => ({
+  ...pilot,
+  perDecisionCents: Math.max(pilot.perDecisionCents, cents),
+  perDayCents: Math.max(pilot.perDayCents, usedToday(pilot.companyId) + cents),
+  perDealCents: Math.max(pilot.perDealCents, cents)
+});
 /** What the player said about it themselves goes further than the limits do. */
-function widened(pilot: Pilot, wish: string | undefined): Pilot {
-  if (!wish) return pilot;
-  const said = mostMoney(wish) * 100;
-  return {
-    ...pilot,
-    perDecisionCents: Math.max(pilot.perDecisionCents, said),
-    perDayCents: Math.max(pilot.perDayCents, usedToday(pilot.companyId) + said),
-    perDealCents: Math.max(pilot.perDealCents, said),
-    mine: []
-  };
-}
+const widened = (pilot: Pilot, wish: string | undefined): Pilot =>
+  wish ? { ...upTo(pilot, mostMoney(wish) * 100), mine: [] } : pilot;
+/** Whoever has their yes from the phone may also get it in writing. Paying them is another matter: that is not said twice. */
+const standing = ({ actorId }: Matter, act: Act, input: Input): Cents =>
+  act.says && !act.cents?.(input) ? agreedWith(actorId) : 0;
 
 const inputOf = (
   d: Pick<Decided, 'act' | 'text' | 'cents' | 'pick' | 'label'> & { papers?: string[]; why?: string },
@@ -371,7 +371,9 @@ function settle(by: Pilot, matter: Matter, decided: Decided[], again?: string): 
       const rest = withoutGaps(input.text);
       if (rest.length > 24) input.text = rest;
     }
-    const verdict: Verdict = judge(widened(pilot, wish), spent, {
+    const agreed = standing(matter, d.act, input);
+    const may = widened(pilot, wish);
+    const verdict: Verdict = judge(agreed ? upTo(may, agreed) : may, spent, {
       ...d,
       matter,
       input,
@@ -379,7 +381,9 @@ function settle(by: Pilot, matter: Matter, decided: Decided[], again?: string): 
       sure: d.sure || (!!again && !!d.act.says)
     });
     const cents = costOf({ act: d.act, input });
-    const promised = promiseOf({ ...d, matter, input });
+    const due = promiseOf({ ...d, matter, input });
+    // The call has filled the limit with it already.
+    const promised = due > agreed ? due : 0;
     spent += cents + promised;
     return { d, input, verdict, cents, promised };
   });
@@ -599,7 +603,7 @@ async function carry(lineId: Id): Promise<void | { retryIn: Ms }> {
   if (!line.approved && !line.holding && !act.still) {
     // The limits may have been lowered since.
     const rest = usedToday(companyId) - line.cents - (line.promised ?? 0);
-    const verdict = judge(mayIn(pilot, matter), rest, {
+    const verdict = judge(upTo(mayIn(pilot, matter), standing(matter, act, line.input)), rest, {
       matter,
       act,
       input: line.input,

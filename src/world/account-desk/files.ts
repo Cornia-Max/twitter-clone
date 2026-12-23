@@ -18,6 +18,8 @@ declare module '@/kernel/bus' {
     'customer.changed': { file: CustomerFile; what: 'opened' | 'decided' | 'changed' };
     /** The player paid an invoice of an organisation. */
     'customer.paid': { file: CustomerFile; invoice: CustomerInvoice };
+    /** They gave the player more time for an invoice. */
+    'customer.postponed': { file: CustomerFile; invoice: CustomerInvoice };
   }
 }
 

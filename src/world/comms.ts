@@ -210,6 +210,7 @@ export function deliverEmail(input: {
   actorId?: Id;
   brand?: string;
   important?: boolean;
+  automatic?: true;
   spam?: boolean;
   provenance?: Email['provenance'];
   at?: Ms;

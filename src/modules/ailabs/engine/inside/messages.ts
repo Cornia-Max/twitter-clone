@@ -146,7 +146,8 @@ export const fetchChats = (labId: Id): Promise<void> =>
     const returning = writers.flatMap((one) => one.back ?? []);
     const answer = await brain.json({
       task: 'ailabs.inside.messages',
-      lane: 'react',
+      // An empty page has somebody waiting in front of it.
+      lane: had.length ? 'react' : 'live',
       system: SYSTEM,
       prompt: [
         `<app>${oneLine(app.name)}, by ${labEntry(labId)?.name}</app>`,

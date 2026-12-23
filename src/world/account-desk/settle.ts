@@ -74,6 +74,7 @@ export function writeTo(
     threadId: thread.threadId,
     category: 'primary',
     important: true,
+    ...(own && { automatic: true as const }),
     provenance: actor.real ? 'simulated' : 'fictional',
     at
   });
@@ -400,7 +401,13 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
       const ability = matterOf(actor).possible.find(({ id }) => id === abilityId);
       if (!ability || (ability.allow?.(args) ?? true) !== true) continue;
       const done = await ability.run(args);
-      if (done) changeFile(actorId, (f) => void f.log.push({ at, by: 'them', text: clip(done, 300) }));
+      if (done)
+        changeFile(actorId, (f) => {
+          f.log.push({ at, by: 'them', text: clip(done, 300) });
+          // The estimates from before say something else than the contract of the app.
+          if (/contract/.test(abilityId) && matter.product?.instead?.includes('give_payment_details'))
+            f.terms = [];
+        });
     }
 
   const { account, product } = matter;

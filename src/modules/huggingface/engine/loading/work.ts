@@ -62,6 +62,10 @@ export interface Job {
 }
 
 const MOST_TRIES = 6;
+/** Trying again is of no use: other code is needed. */
+class OtherCode extends Error {}
+/** Python calls code that was only pasted pasted-1.py; nobody else knows that name. */
+const isPasted = (path: string | null): boolean => !!path?.startsWith('pasted-');
 const jobs = new Map<string, Job>();
 const watchers = new Set<() => void>();
 const stops = new Map<string, AbortController>();
@@ -254,7 +258,10 @@ export async function makeLoadable(id: string, pasted: string[] = []): Promise<v
           : 'The code that built the network is not in this repository.'
       });
     }
-    show(id, { reads: peek.first ?? undefined, weights: peek.weights });
+    show(id, {
+      reads: isPasted(peek.first) ? 'your code' : (peek.first ?? undefined),
+      weights: peek.weights
+    });
     const config = await vfs
       .readText(repo.volume, '/config.json')
       .then((text) => JSON.parse(text) as unknown)
@@ -267,7 +274,7 @@ export async function makeLoadable(id: string, pasted: string[] = []): Promise<v
   } catch (error) {
     if (stoppedBy(signal, id)) return;
     bench.close();
-    show(id, { stage: 'failed', problem: said(error) });
+    show(id, { stage: error instanceof OtherCode ? 'code' : 'failed', problem: said(error) });
   }
 }
 
@@ -295,7 +302,7 @@ async function attempts(
     if (plan.kind === 'impossible') {
       // It may have given up too early, but not twice.
       if (tries.at(-1)?.plan.kind === 'impossible' || tries.length)
-        throw new Error(plan.why || 'This code does not build the network these weights belong to.');
+        throw new OtherCode(plan.why || 'This code does not build the network these weights belong to.');
       tries.push({
         plan,
         problem:
@@ -341,7 +348,7 @@ async function card(repo: RepoRecord, result: Result, peek: Peek, volume: string
     before ||
     `# ${name}
 
-A ${readable(result.params)} parameter ${text ? 'language model' : 'network'} with an architecture of its own, trained with \`${peek.first}\`.
+A ${readable(result.params)} parameter ${text ? 'language model' : 'network'} with an architecture of its own${isPasted(peek.first) ? '' : `, trained with \`${peek.first}\``}.
 
 ${
   text
@@ -396,7 +403,7 @@ export async function saveMade(id: string, createPr: boolean): Promise<void> {
     volume: bench.volume,
     dir: '/made',
     message,
-    body: `Written by Claude from \`${reads}\` and tried on the weights before it was committed: all ${result.tensors} tensors are used. The weights are unchanged.`,
+    body: `Written by Claude from ${reads === 'your code' ? 'the training script' : `\`${reads}\``} and tried on the weights before it was committed: all ${result.tensors} tensors are used. The weights are unchanged.`,
     createPr
   }).catch((error: unknown) => ({ ok: false as const, error: String(error) }));
   if (!done.ok) return show(id, { stage: 'done', problem: done.error });

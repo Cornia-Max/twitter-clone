@@ -1,7 +1,9 @@
 import { clock, DAY, HOUR, SECOND } from '@/kernel/clock';
 import { oneLine, quoted } from '@/brain/quote';
 import { createSlice } from '@/kernel/slice';
-import type { Id, Ms } from '@/contracts/common';
+import { commits, mostMoney } from '../reading';
+import { inDigits } from './sums';
+import type { Cents, Id, Ms } from '@/contracts/common';
 
 /* Calls that Autopilot has for the player: which ones, what was said, and the one on the line right now. */
 
@@ -117,6 +119,15 @@ export function calledLately(actorId?: Id): string | undefined {
     ? `\nWhat the person themselves told you to say there, so it is decided and stands, whatever the limits are: ${talk.orders.map((one) => quoted(one)).join(' ')}`
     : '';
   return `${oneLine(`${talk.title}. ${talk.result ?? ''}`)}\n${lines.slice(-1600)}${yes}`;
+}
+/** Up to which sum the player has said yes to these people themselves, on the phone or before it rang them. */
+export function agreedWith(actorId?: Id): Cents {
+  const orders = actorId
+    ? phoneTalks
+        .get()
+        .talks.find((t) => t.actorId === actorId && t.orders?.length && clock.now() - t.at < 3 * DAY)?.orders
+    : undefined;
+  return Math.max(0, ...(orders ?? []).filter(commits).map((text) => mostMoney(inDigits(text)))) * 100;
 }
 export const talkOf = (id: Id): PhoneTalk | undefined => phoneTalks.get().talks.find((t) => t.id === id);
 export const changeTalk = (id: Id, change: Partial<PhoneTalk>): void =>

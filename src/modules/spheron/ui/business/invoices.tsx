@@ -10,7 +10,7 @@ import { day } from '../labels';
 import type { CustomerFile, CustomerInvoice } from '@/contracts/account-desk';
 import type { PaySource } from '@/contracts/money';
 
-function Pay({
+export function Pay({
   invoice,
   actorId,
   onClose
@@ -44,7 +44,7 @@ function Pay({
         </>
       }
     >
-      <div className='grid gap-4'>
+      <div className='grid grid-cols-1 gap-4'>
         <PayWith value={source} onChange={setSource} showBalance />
         {error && <Note tone='red'>{error}</Note>}
       </div>

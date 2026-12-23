@@ -265,6 +265,42 @@ const reasonIn = (text: string, who: string): string => {
     : reason;
 };
 
+/**
+ * Whether these are words of the company to this person, instead of theirs: it calls them by their name, or the name
+ * stands under it.
+ */
+export function spokenByTheName(text: string, who: string, names: string[]): boolean {
+  const first = (name: string): string => plain(name).split(' ')[0];
+  const lines = text
+    .trim()
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const under = plain(lines.at(-1) ?? '').replace(/^(?:the|your) | (?:team|support)$/g, '');
+  if (lines.length > 1 && names.some((name) => name && under === plain(name))) return true;
+  const own = first(who);
+  // Two people can have the same first name.
+  if (own.length < 3 || names.some((name) => first(name) === own)) return false;
+  const opening = plain(lines[0] ?? '');
+  if (
+    new RegExp(`^(?:dear|hi|hello|hey|good (?:morning|afternoon|evening)|thanks|thank you) ${own}\\b`).test(
+      opening
+    )
+  )
+    return true;
+  // "Thank you for saying it plainly, Satoshi. Pro is back". At the very end it is how they sign.
+  return new RegExp(`\\b(?:you|your)\\b[^.!?\\n]*, ${own}[.!?,] +\\S`, 'i').test(
+    text.normalize('NFKD').replace(/\p{M}/gu, '')
+  );
+}
+const plain = (text: string): string =>
+  text
+    .normalize('NFKD')
+    .replace(/[^\p{L}\p{N}\s]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
 /** How people take it, as a number for the mood that stays in the air. */
 const TOOK = {
   betrayed: -1,
@@ -357,13 +393,6 @@ async function look(nameId: Id, why: Why, at: Ms, answer?: Answer | '', posted =
   const deedBy = (who: [string, ...string[]], place?: string) =>
     z.object({
       who: z.enum(who),
-      it_did: z
-        .string()
-        .describe(
-          `what ${name.name}, or whoever runs it, has done for this person or to them. ${name.name} is the one who acts in it, never this person`
-        ),
-      // Nobody was ever against a name they had not heard of.
-      heart: z.enum(fame ? HEARTS : SMALL),
       ...(!place && { where: z.enum(where) }),
       ...(posts.length > 0 &&
         (!place || place === 'under') && {
@@ -373,9 +402,21 @@ async function look(nameId: Id, why: Why, at: Ms, answer?: Answer | '', posted =
           ])
         }),
       subject: z.string(),
-      text: z.string(),
+      text: z
+        .string()
+        .describe(
+          `in the words of this person, who writes to or about ${name.name}. Never anything ${name.name} says or answers: only it can do that`
+        ),
       ...(canvas && (!place || place === canvas) && { picture: z.string() }),
-      hours: z.number()
+      hours: z.number(),
+      // Nobody was ever against a name they had not heard of.
+      heart: z.enum(fame ? HEARTS : SMALL),
+      // Asked for before the text, Claude thinks up a new kindness of the company and writes that as the letter.
+      it_did: z
+        .string()
+        .describe(
+          `what ${name.name}, or whoever runs it, has already done for this person or to them, as told above: nothing new. ${name.name} is the one who acts in it, never this person`
+        )
     });
   const answered = await brain.json({
     task: 'fans.look',
@@ -453,6 +494,8 @@ async function look(nameId: Id, why: Why, at: Ms, answer?: Answer | '', posted =
     const person = people[refs.indexOf(one.who)];
     if (!person || seen.has(one.who)) continue;
     const text = one.text.trim();
+    // Only the player and the people who work there speak for the name.
+    if (spokenByTheName(text, person.name, [name.name, playerName()])) continue;
     // Now and then the number is forgotten. What they answer is what they talk about.
     const post =
       posts[Number(one.post?.slice(1)) - 1] ??
@@ -486,7 +529,7 @@ async function look(nameId: Id, why: Why, at: Ms, answer?: Answer | '', posted =
       // What came between them has a name also when they only said what they do about it.
       because:
         did ||
-        (heart !== known && ['hurt', 'left', 'back'].includes(heart) && reason) ||
+        (heart !== known && (lost || ['hurt', 'left', 'back'].includes(heart)) && reason) ||
         (heart !== known && why === 'answered' && 'wrote back in person') ||
         '',
       ...(known && { from: known }),
@@ -591,7 +634,8 @@ async function carryOut(
     camp.people[actorId] = {
       heart,
       since: known?.heart === heart ? known.since : at,
-      why: (heart === deed.heart && because) || known?.why || '',
+      // Whoever has been made good to does not go on naming what had hurt them.
+      why: (heart === deed.heart && because) || (known?.heart === heart && known.why) || '',
       did: [
         ...(isNew
           ? [{ at, text: told, where: `${place}${art ? DRAWING : ''}`, ...(drawnFor && { post: drawnFor }) }]

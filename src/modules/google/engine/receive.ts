@@ -97,6 +97,7 @@ function worthNotifying(item: Email, account: SimAccount): boolean {
 /** Written by a machine: no out-of-office answers, never important by itself. */
 export const isAutomatic = (item: Email): boolean =>
   item.provenance === 'system' ||
+  !!item.automatic ||
   isUnattended(item.from.email) ||
   item.category === 'promotions' ||
   item.category === 'social';

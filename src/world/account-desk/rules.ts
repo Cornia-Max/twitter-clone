@@ -68,6 +68,10 @@ export function standing(
   };
 }
 
+/** "The due date moves to the 29th", "you have until Friday to pay". */
+const MORE_TIME =
+  /\b(due|payment|invoice|deadline|pay)\b[^.]{0,60}\b(mov(es?|ed|ing)|extend(s|ed)?|push(es|ed)?|extension|more time)\b|\b(extend(s|ed)?|extension|more time|moves?d?)\b[^.]{0,60}\b(due|payment|invoice|deadline|pay)\b|\buntil [^.]{2,24} to pay\b/i;
+
 /** Everything in a decision that cannot stand, in words for one second look. */
 export function faultsOf(decision: Decision, matter: Matter, seen: string, wrote: boolean): string[] {
   const { product, actor, possible } = matter;
@@ -109,6 +113,17 @@ export function faultsOf(decision: Decision, matter: Matter, seen: string, wrote
     wrote &&
       unsaid.length > 0 &&
       `checks says nothing about ${unsaid.map(({ one, n }) => `${n}. ${one.text}`).join('; ')}. Read all their messages again: whatever they have said about it is accepted.`,
+    possible.some(({ id }) => id === 'move_due_date') &&
+      !decision.changes.some(({ abilityId }) => abilityId === 'move_due_date') &&
+      MORE_TIME.test(
+        [
+          decision.tell,
+          decision.notice,
+          ...decision.terms.map(({ label, value }) => `${label} ${value}`),
+          ...decision.promises.map(({ text }) => text)
+        ].join('. ')
+      ) &&
+      'More time to pay is only real with move_due_date under changes. Without it everything goes on as on the old day, so either it is there or nobody is told so.',
     needsYes &&
       !isApproved(known) &&
       decision.status !== 'approved' &&

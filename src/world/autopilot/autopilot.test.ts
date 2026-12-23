@@ -305,6 +305,36 @@ describe('at work', () => {
     expect(log().find((l) => l.id === id)).toMatchObject({ status: 'called_off' });
     phoneTalks.reset();
   });
+  it('may put in writing what the player has said yes to on the phone, but no more and without paying', async () => {
+    const tight = { ...limits, perDecisionCents: 1000_00 };
+    const talk = { id: 'call_7', actorId: 'marta', state: 'done', lines: [], at: clock.now(), seconds: 9 };
+    const orders = ['Yes, we take all 200 frames at $2,300.'];
+    phoneTalks.set((s) => void (s.talks = [{ ...talk, orders } as never]));
+    vi.setSystemTime(clock.now() + HOUR);
+    const send = vi.fn(() => ({}));
+    const letter = (sum: string, act: string) => {
+      const big = matter({ id: `test:${sum}${act}`, actorId: 'marta' });
+      big.acts[0].cents = () => 2300_00;
+      big.acts.push({ id: 'answer', area: 'mail', what: 'answers', says: true, run: send });
+      list = [big];
+      const text = `Yes, we take all 200 frames at ${sum}, as agreed.`;
+      json.mockResolvedValue({ decisions: [decided(act, { text, costs_usd: 2300, kind: 'routine' })] });
+    };
+    letter('$2,300', 'answer');
+    startPilot('co', 'Northwind', tight);
+    await pass(10 * MINUTE);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(log()[0].promised).toBeUndefined();
+    letter('$5,000', 'answer');
+    lookIn('co', 1000);
+    await pass(10 * MINUTE);
+    expect(send).toHaveBeenCalledTimes(1);
+    letter('$2,300', 'pay');
+    lookIn('co', 1000);
+    await pass(10 * MINUTE);
+    expect(paid).not.toHaveBeenCalled();
+    phoneTalks.reset();
+  });
   it('asks nothing any more once it accepts by itself, and goes through what is open', async () => {
     const loan = matter({ id: 'test:9', title: 'A loan' });
     list = [loan];

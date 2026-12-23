@@ -255,7 +255,9 @@ const withActions = (abilities: Ability[]) =>
           text: z.string().nullable()
         })
       )
-      .describe('usually empty')
+      .describe(
+        'what is really done with this answer: a meeting, a price, a contract or a call they say yes to in messages is only real with its ability here; else empty'
+      )
   });
 
 interface Planned extends PlannedAction {

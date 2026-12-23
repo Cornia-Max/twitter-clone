@@ -154,6 +154,8 @@ describe('something new for the app', () => {
     expect(leftAsItWas('hq:kim', ['Exam mode is ready tomorrow.'], ['change_feature'])).toBeUndefined();
     expect(leftAsItWas('hq:kim', ['Send me the repo for Exam mode first.'], [])).toContain('at work');
     expect(leftAsItWas('hq:kim', ['Exam mode is nearly there.'], [])).toBeUndefined();
+    expect(leftAsItWas('hq:kim', ['*Exam mode is already out*, since 11.'], [])).toContain('is not out');
+    expect(leftAsItWas('hq:kim', ['Exam mode is out tomorrow.'], [])).toBeUndefined();
     expect(leftAsItWas('hq:kim', ['I will look at the logs.'], ['at_computer'])).toBeUndefined();
   });
 

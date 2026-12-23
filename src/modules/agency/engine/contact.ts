@@ -5,11 +5,12 @@ import { tryService } from '@/kernel/services';
 import { actors, getActor } from '@/world/actors';
 import { deliverEmail, mail, playerEmail, receiveSms, sms } from '@/world/comms';
 import { activeEmployees } from '@/world/company';
-import { companyAddress, openDoor, roleInMail, roles } from '@/world/inname';
+import { companyAddress, openDoor, roleInMail, roleNamedIn, roles } from '@/world/inname';
 import { orgOf, localTime } from '@/world/orgs';
 import { alsoKnowsPhone, hasLogin, howTheyKnowPhone, PUBLIC } from '@/world/phone-number';
 import { getPlayer, playerName } from '@/world/player';
 import { readArrangement, ringPlayer } from '@/world/ringing';
+import { stories } from '@/world/story/state';
 import { agency } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Email } from '@/contracts/comms';
@@ -73,10 +74,19 @@ function howTheyKnowPrivateMail(actor: Actor): string | null {
   return email ? `it stands ${emailWhere}` : null;
 }
 
+/** The company of the player in which somebody works who carries one of its secrets. */
+const theirHouse = (actor: Actor): ReturnType<typeof roleNamedIn> =>
+  stories.get().items.some(({ witness }) => witness?.actorId === actor.id)
+    ? roleNamedIn(actor.occupation ?? '')
+    : null;
+
 /** How they know an address of the player, or null when they do not. */
 export function howTheyKnowMail(actor: Actor): string | null {
   const privately = howTheyKnowPrivateMail(actor);
   if (privately) return privately;
+  const house = theirHouse(actor);
+  if (house && companyAddress(house.companyId))
+    return `they work at ${house.name}, which ${playerName()} runs, and everybody there has the address`;
   // Whoever runs an organisation can be written to there. A stranger has to be somebody for that.
   const role = isPerson(actor) && actor.reach < 2000 ? null : openDoor();
   return role ? `${role.name}, which they run, prints its addresses on its website` : null;
@@ -162,8 +172,15 @@ export function senderOf(actor: Actor, department?: string, before?: Email): Ema
 export function sendLetter(actor: Actor, letter: Letter, at: Ms, thread = false): Email | null {
   const before = lastMail(actor);
   const goesOn = thread && before && clock.now() - before.at < 90 * DAY;
-  const role = (goesOn && roleInMail(before)) || (letter.to ? openDoor(letter.to) : howTheyKnowPrivateMail(actor) ? null : openDoor());
-  const box = isPerson(actor) && !actor.occupation?.match(/journalist|reporter|editor/i) ? 'partnerships' : 'press';
+  const role =
+    (goesOn && roleInMail(before)) ||
+    theirHouse(actor) ||
+    (letter.to ? openDoor(letter.to) : howTheyKnowPrivateMail(actor) ? null : openDoor());
+  const box = theirHouse(actor)
+    ? undefined
+    : isPerson(actor) && !actor.occupation?.match(/journalist|reporter|editor/i)
+      ? 'partnerships'
+      : 'press';
   const to = role && companyAddress(role.companyId, goesOn ? undefined : box);
   return deliverEmail({
     to: to ?? undefined,

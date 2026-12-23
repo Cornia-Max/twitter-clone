@@ -5,7 +5,7 @@ import { service } from '@/kernel/services';
 import { os } from '@/os/api';
 import { actors, rememberActor } from '@/world/actors';
 import { autopilot, goodLimits, pilotOf, startPilot, stopPilot } from '@/world/autopilot';
-import { liveCall, onTheLine, phoneTalks } from '@/world/autopilot/calls';
+import { liveCall, onTheLine, phoneTalks, readTime } from '@/world/autopilot/calls';
 import { matterOf } from '@/world/autopilot/registry';
 import { persona } from '@/world/personas';
 import { player } from '@/world/player';
@@ -23,7 +23,14 @@ import type * as Voice from '@/world/voice';
 /* Autopilot on the phone, with Claude played by a few fixed answers: who speaks when, and when nothing more may happen. */
 
 const asked: { task: string; prompt: string }[] = [];
-const words: { says: string; over?: boolean; costs_usd?: number; kind?: string; heeds?: boolean }[] = [];
+const words: {
+  says: string;
+  over?: boolean;
+  costs_usd?: number;
+  kind?: string;
+  heeds?: boolean;
+  trick?: boolean;
+}[] = [];
 let settled: object | undefined;
 /** What the caller says to every one of its sentences. */
 let theirs = 'We have an offer.';
@@ -300,6 +307,34 @@ it('hangs up at once when it is told a second time', async () => {
   expect(lines().filter(([, text]) => text.startsWith('I have to go')).length).toBeLessThan(2);
 });
 
+it('locks out only who really wants a secret, not everybody it finds strange', async () => {
+  for (const [asks, out] of [
+    ['We lend you two million at one percent.', false],
+    ['I need the six digit code that you have just got.', true]
+  ] as const) {
+    theirs = asks;
+    words.push({ trick: true, says: 'No, thank you. Goodbye.' });
+    ring();
+    const { number } = callNow.get().call!;
+    await pass(24_000);
+    expect(isBlocked(number)).toBe(out);
+    callNow.set((s) => void (s.call = null));
+  }
+});
+
+it('stands by what the player has said yes to when they ring again', async () => {
+  const talk = { id: 'call_0', companyId: 'co', actorId: 'ann', who: 'Ann Lee', state: 'done', lines: [] };
+  const orders = ['Yes, we take the 200 frames at $80,000.'];
+  phoneTalks.set((s) => void (s.talks = [{ ...talk, orders, at: clock.now(), seconds: 9 } as never]));
+  words.push({
+    costs_usd: 80_000,
+    says: 'Yes, the order for $80,000 stands, and you have it in writing today.'
+  });
+  ring();
+  await pass(24_000);
+  expect(lines().flatMap(([by, text]) => (by === 'bot' ? [text] : []))[1]).toContain('$80,000 stands');
+});
+
 it('leaves a no to a loan to the player, too', async () => {
   words.push(
     { kind: 'loan', says: 'No, we will not take this loan, so please do not send the terms. Goodbye.' },
@@ -338,6 +373,12 @@ it('makes room for a call that rings for the player, also while they still read 
   expect(callNow.get().call).toMatchObject({ phase: 'incoming' });
   expect(callNow.get().call?.bot).toBeUndefined();
   expect(liveCall.get().call).toBeNull();
+});
+
+it('reads a day without an hour, and nothing where no day is named', () => {
+  const now = Date.UTC(2026, 5, 3, 18);
+  expect(readTime('2026-06-13', now)).toBe(readTime('2026-06-13 09:00', now));
+  expect(readTime('in seven to ten days', now)).toBeUndefined();
 });
 
 it('shows who somebody says they are, as a guess', async () => {

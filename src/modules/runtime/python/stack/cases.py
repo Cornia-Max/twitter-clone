@@ -199,6 +199,9 @@ def an_own_network_becomes_loadable_from_its_script():
         # (4-2)/2 * 3 + (6-4)/2 * 5 + 1
         assert json.loads(made['text']) == {'price': 9.0} and made['tensors'] == 2, made
         assert [file['path'] for file in made['files']] == ['handler.py'], made['files']
+        maker.wrap, maker.state = '', {'norm.weight': bias}
+        loaded = {'network.layers.0.norm.weight': weight, 'network.norm.weight': bias}
+        maker.same(type('Loaded', (), {'state_dict': lambda self: loaded})())
         assert 'class Scale' in made['files'][0]['text'] and 'trains' not in made['files'][0]['text']
     finally:
         os.chdir(folder)

@@ -73,6 +73,8 @@ export interface Email {
   labels: string[];
   attachments?: EmailAttachment[];
   actorId?: Id;
+  /** Sent by a system of the sender: a bill, a confirmation. Nobody waits for a word back. */
+  automatic?: true;
   /** Gmail-style brand avatar, key into the brand registry. */
   brand?: string;
   provenance: Provenance;

@@ -7,12 +7,17 @@ import { chaos } from '@/kernel/rng';
 import { cancelTask, pendingTasks, runDueTasks, schedule } from '@/kernel/scheduler';
 import { provide } from '@/kernel/services';
 import { dueStirs, stir, unhear } from '@/modules/agency/engine/attention';
+import { howTheyKnowMail, sendLetter } from '@/modules/agency/engine/contact';
 import { dossier } from '@/modules/agency/engine/dossier';
-import { leakable } from '@/modules/agency/engine/grants';
+import { leakable, secretNumber, startGrants } from '@/modules/agency/engine/grants';
 import { agency } from '@/modules/agency/engine/state';
-import { actorCard, actors, rememberActor } from '@/world/actors';
+import { accountsState } from '@/world/accounts-state';
+import { actorCard, actors, getActor, rememberActor } from '@/world/actors';
 import { mail } from '@/world/comms';
+import { perform } from '@/world/deeds';
 import { headlines, publishHeadline } from '@/world/headlines';
+import { holdings, setHolding } from '@/world/holdings';
+import { mailboxIdOf } from '@/world/inname/mailbox';
 import { disclose, journal, recall, secretsOf } from '@/world/journal';
 import { staysHere } from '@/world/lookup/private';
 import { findOrg, orgActor } from '@/world/orgs';
@@ -188,6 +193,20 @@ describe('a secret', () => {
     expect(titleOfMemory(entryId!)).toBe(stories.get().items[0].title);
     // To know of it is not to have done it.
     expect(await dossier(witness!.actorId)).toBe('');
+
+    const stop = startGrants();
+    await perform(witness!.actorId, 'tip_off_press', {
+      text: 'It should be known',
+      amount: secretNumber(leakable(witness!.actorId)[0])
+    });
+    for (const end of stop) end();
+    const [story] = stories.get().items;
+    expect(isOut(story)).toBe(true);
+    const [news] = headlines.get().items;
+    expect(news.title).toBe(story.title);
+    expect(news.facts).toMatch(SECRET);
+    expect(news.facts).not.toContain(witness!.name);
+    expect(story.headlineIds).toContain(news.id);
   });
 
   it('is out once somebody has given it away: everybody can know it, as something that is said', () => {
@@ -222,6 +241,29 @@ describe('a secret', () => {
     const [task] = pendingTasks('story.stirs');
     expect(task.at - clock.now()).toBeGreaterThan(0.7 * DAY);
   });
+});
+
+it('whoever carries a secret of the house the player runs can write to the boss there, and nobody else can', () => {
+  tell('involved');
+  const companyId = org('anthropic.com').id;
+  const id = stories.get().items[0].witness!.actorId;
+  actors.set((s) => void (s.byId[id].occupation = "engineer at Anthropic's lab in Austin"));
+  expect(howTheyKnowMail(getActor(id)!)).toBeNull();
+  setHolding({ companyId, name: 'Anthropic', share: 0.6, costCents: 0, since: 1, control: true });
+  const google = { service: 'google', displayName: 'Alex Rivera', via: 'password', createdAt: 0 } as const;
+  accountsState.set((s) => {
+    s.accounts.g = { ...google, id: 'g', email: 'alex@gmail.com', twoFactor: false };
+    s.current.google = 'g';
+    const id = mailboxIdOf(companyId);
+    s.accounts[id] = { ...google, id, email: 'alex@anthropic.com', twoFactor: false, data: { companyId } };
+  });
+  expect(howTheyKnowMail(getActor(id)!)).toContain('they work at Anthropic');
+  sendLetter(getActor(id)!, { subject: 'The other matter', body: 'What may be said of it?' }, clock.now());
+  expect(mail.get().items.flatMap(({ to }) => to.map(({ email }) => email))).toContain('alex@anthropic.com');
+  const stranger = person('someone');
+  expect(howTheyKnowMail(stranger)).toBeNull();
+  holdings.reset();
+  accountsState.reset();
 });
 
 it('a secret of a house reaches the desk of whoever runs it, and no other desk', () => {

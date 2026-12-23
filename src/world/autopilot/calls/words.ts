@@ -17,11 +17,11 @@ import { backsOut, closesNothing, commits, declines, defers, unproven } from '..
 import { matters } from '../registry';
 import { usedToday } from '../state';
 import { insideOf, matterText } from '../think';
-import { botName, phoneTalks } from './state';
+import { agreedWith, botName, phoneTalks } from './state';
 import { neutral } from './neutral';
 import { inDigits } from './sums';
 import { localHour } from './when';
-import type { Id, Ms } from '@/contracts/common';
+import type { Cents, Id, Ms } from '@/contracts/common';
 import type { Kind, Verdict } from '../limits';
 import type { Matter, Pilot } from '../types';
 import type { PhoneTalk, Said } from './state';
@@ -332,7 +332,8 @@ export async function nextWords(
           .join('\n')
       )
     });
-  const may = widened(pilot, orders);
+  // They may ring again about what the player has said yes to: that is not taken back.
+  const may = widened(pilot, orders, agreedWith(talk.actorId));
   let said = await ask();
   for (let again = false; ; again = true) {
     const says = clean(said.says);
@@ -449,12 +450,12 @@ const passesOn = (kind: Kind, line: Line, says: string): boolean =>
   !(kind === 'police_or_court' && STATES.test(says));
 
 /** What the player whispers, or has said yes to, goes further than the limits do, for as long as this call lasts. */
-export function widened(pilot: Pilot, orders: string[] = []): Pilot {
-  if (!orders.length) return pilot;
-  const most = Math.max(0, ...orders.map((text) => mostMoney(inDigits(text)))) * 100;
+export function widened(pilot: Pilot, orders: string[] = [], agreed: Cents = 0): Pilot {
+  if (!orders.length && !agreed) return pilot;
+  const most = Math.max(agreed, ...orders.map((text) => mostMoney(inDigits(text)) * 100));
   return {
     ...pilot,
-    mine: [],
+    mine: orders.length ? [] : pilot.mine,
     accept: pilot.accept || orders.some((text) => commits(text) || declines(text)),
     perDecisionCents: Math.max(pilot.perDecisionCents, most),
     perDayCents: Math.max(pilot.perDayCents, usedToday(pilot.companyId) + most),

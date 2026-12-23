@@ -14,7 +14,7 @@ import { agreeToVideo, arrange, cancel, onVisitsChanged, reschedule, visitOf, vi
 import type { Power } from '@/world/powers';
 import type { Actor } from '@/contracts/actors';
 import type { GeoPlace, Id, Ms, Unsubscribe } from '@/contracts/common';
-import type { PlaceKind } from '@/contracts/outside';
+import type { Place, PlaceKind } from '@/contracts/outside';
 import type { Appointment } from './types';
 
 declare module '@/kernel/scheduler' {
@@ -42,16 +42,28 @@ const openWith = (actorId: Id): Appointment[] =>
     .filter(({ status, withIds }) => status === 'open' && withIds.includes(actorId))
     .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
 
-/** '2026-12-28T15:00 | cafe | what it is about' */
+/** Where they have met or were going to: "at the hall again" needs no kind of place. */
+function sharedPlaces(actorId: Id): Place[] {
+  const byName = new Map(
+    visits()
+      .filter(({ withIds, byVideo }) => withIds.includes(actorId) && !byVideo)
+      .map(({ place }) => [place.name, place])
+  );
+  return [...byName.values()].slice(-3);
+}
+
+/** '2026-12-28T15:00 | cafe | what it is about'; a place both know can stand there by its name. */
 export function parseInvitation(
   text = '',
-  timezone = homePlace().timezone
-): { at: Ms; kind: PlaceKind; about: string } | null {
+  timezone = homePlace().timezone,
+  shared: Place[] = []
+): { at: Ms; kind: PlaceKind; about: string; place?: Place } | null {
   const [when = '', where = '', ...rest] = text.split('|').map((part) => part.trim());
   const at = parseLocal(when, timezone);
-  const kind = WHERE.find((known) => where.toLowerCase().startsWith(known)) ?? 'cafe';
+  const place = shared.find(({ name }) => where.toLowerCase().includes(name.toLowerCase()));
+  const kind = place?.kind ?? WHERE.find((known) => where.toLowerCase().startsWith(known)) ?? 'cafe';
   const about = rest.join(' ').trim();
-  return at !== null && about ? { at, kind, about } : null;
+  return at !== null && about ? { at, kind, about, ...(place && { place }) } : null;
 }
 
 const inFuture = (at: Ms | null): true | string =>
@@ -72,39 +84,43 @@ function townOf(actor: Actor, { city }: GeoPlace): string {
 }
 
 /** Asks for a meeting in person. Used in conversations, by themselves, and at the end of a scene for "next time". */
-export const invitePower = (actor: Actor, near: GeoPlace = homePlace()): Power => ({
-  id: 'invite_to_meet',
-  what: `${
-    actor.kind === 'org'
-      ? `give the player an appointment in person${near.city ? ` in ${near.city}` : ''}: an interview, a talk with whoever decides, a viewing. The calendars of the colleagues concerned are open to you, nobody else arranges it for you, and it is only real when this is done`
-      : `arrange a meeting in person with the player${townOf(actor, near)}, when both really want it. Nothing is arranged without this: whoever says yes to a day, a time and a place uses it with the same answer`
-  }. text: local date and time, kind of place and topic, separated by |, like "${localIso(clock.now() + 3 * DAY, near.timezone).slice(0, 11)}15:00 | cafe | going through the numbers". Places: ${WHERE.join(', ')}.`,
-  allow: ({ text }) => {
-    const plan = parseInvitation(text, near.timezone);
-    if (!plan) return 'date, place and topic have to be given as described';
-    return openWith(actor.id).length > 1
-      ? 'they already have appointments with the player'
-      : inFuture(plan.at);
-  },
-  run: async ({ text }) => {
-    const plan = parseInvitation(text, near.timezone);
-    if (!plan) return '';
-    const theirs = actor.kind === 'org' && plan.kind === 'office';
-    const place = (theirs && (await officePlace(actor.id))) || (await nearest(plan.kind, near));
-    // No address of theirs is known in this town: some building of the town, with their name on the door.
-    if (theirs && place.id.startsWith('town:'))
-      Object.assign(place, { id: `${place.id}:${actor.id}`, name: `${actor.name}, ${place.city} office` });
-    arrange({
-      kind: 'meeting',
-      title: (plan.about.startsWith(actor.name) ? plan.about : `${actor.name}: ${plan.about}`).slice(0, 90),
-      place,
-      at: plan.at,
-      withIds: [actor.id],
-      situation: `${actor.name} and ${playerName()} agreed to meet. Topic: ${plan.about}`
-    });
-    return `${actor.name} arranged to meet ${playerName()} at ${place.name} on ${dateTime(plan.at, place.timezone)}: ${plan.about}.`;
-  }
-});
+export const invitePower = (actor: Actor, near: GeoPlace = homePlace()): Power => {
+  const shared = sharedPlaces(actor.id);
+  return {
+    id: 'invite_to_meet',
+    what: `${
+      actor.kind === 'org'
+        ? `give the player an appointment in person${near.city ? ` in ${near.city}` : ''}: an interview, a talk with whoever decides, a viewing. The calendars of the colleagues concerned are open to you, nobody else arranges it for you, and it is only real when this is done`
+        : `arrange a meeting in person with the player${townOf(actor, near)}, when both really want it. Nothing is arranged without this: whoever says yes to a day, a time and a place, be it with a condition, uses it with the same answer`
+    }. text: local date and time, kind of place and topic, separated by |, like "${localIso(clock.now() + 3 * DAY, near.timezone).slice(0, 11)}15:00 | cafe | going through the numbers". Places: ${WHERE.join(', ')}${shared.length ? `, or where they have been together: ${shared.map(({ name }) => name).join(', ')}` : ''}.`,
+    allow: ({ text }) => {
+      const plan = parseInvitation(text, near.timezone, shared);
+      if (!plan) return 'date, place and topic have to be given as described';
+      return openWith(actor.id).length > 1
+        ? 'they already have appointments with the player'
+        : inFuture(plan.at);
+    },
+    run: async ({ text }) => {
+      const plan = parseInvitation(text, near.timezone, shared);
+      if (!plan) return '';
+      const theirs = actor.kind === 'org' && plan.kind === 'office';
+      const place =
+        plan.place ?? ((theirs && (await officePlace(actor.id))) || (await nearest(plan.kind, near)));
+      // No address of theirs is known in this town: some building of the town, with their name on the door.
+      if (theirs && !plan.place && place.id.startsWith('town:'))
+        Object.assign(place, { id: `${place.id}:${actor.id}`, name: `${actor.name}, ${place.city} office` });
+      arrange({
+        kind: 'meeting',
+        title: (plan.about.startsWith(actor.name) ? plan.about : `${actor.name}: ${plan.about}`).slice(0, 90),
+        place,
+        at: plan.at,
+        withIds: [actor.id],
+        situation: `${actor.name} and ${playerName()} agreed to meet. Topic: ${plan.about}`
+      });
+      return `${actor.name} arranged to meet ${playerName()} at ${place.name} on ${dateTime(plan.at, place.timezone)}: ${plan.about}.`;
+    }
+  };
+};
 
 /** Where they would see the player: a company at its head office, a person in the player's town. */
 const doorOf = (actor: Actor): GeoPlace =>

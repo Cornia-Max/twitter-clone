@@ -14,7 +14,7 @@ import { persona } from '../personas';
 import { seats } from '../seats';
 import { secrets } from '../settings';
 import { knowingTheName } from './door';
-import { startFanLife, step } from './life';
+import { spokenByTheName, startFanLife, step } from './life';
 import { setBuyers, setRegulars } from './who';
 import { openMarks, standMark } from './mark';
 import { bondOf, campOf, editCamp, fans, forgetTheIdle, moodOf } from './state';
@@ -216,6 +216,54 @@ describe('what people do by themselves', () => {
     expect(await ask('time', 'rang the harbour office about two lines that did not match')).toBe('fan');
     expect(bondOf(firm.id, helped.id)?.why).toContain('harbour office');
     expect(bondOf(firm.id, waiting.id)).toBeUndefined();
+    for (const one of stop) one();
+    json.mockRestore();
+    secrets.set((s) => void (s.anthropicKey = ''));
+  });
+
+  it('lets nobody speak for the company', () => {
+    const names = ['Anthropic', 'Alex Rivera'];
+    const by = (who: string, text: string): boolean => spokenByTheName(text, who, names);
+    expect(by('Paul Riordan', 'Dear Paul,\n\nThe review is still coming.')).toBe(true);
+    expect(by('Trish Morley', 'The free plan stays for now.\n\nThe Anthropic team')).toBe(true);
+    expect(by('Satoshi Yamane', 'Thank you for saying it plainly, Satoshi. Pro is back.')).toBe(true);
+    expect(by('José Núñez', 'Hi José, we heard you.')).toBe(true);
+    expect(by('Paul Riordan', 'Dear Alex, thank you for telling us in advance.\n\nPaul Riordan')).toBe(false);
+    expect(by('Paul Riordan', 'My students asked about it twice. Thank you, Paul.')).toBe(false);
+    expect(
+      by('Alex Webb', 'Dear Alex,\n\nwe share a name, and I wanted to say thank you.\n\nAlex Webb')
+    ).toBe(false);
+  });
+
+  it('takes back what had hurt somebody together with the reason', async () => {
+    begin();
+    secrets.set((s) => void (s.anthropicKey = 'test'));
+    const raised = 'raised the price without a word';
+    editCamp(
+      ID,
+      (camp) =>
+        void (camp.people[fan.id] = {
+          heart: 'hurt',
+          since: 0,
+          why: raised,
+          did: [{ at: 0, text: 'That hurts.', where: 'on X' }]
+        })
+    );
+    const json = vi.spyOn(brain, 'json').mockImplementation((async ({ prompt }: { prompt: string }) => {
+      const at = prompt.indexOf(`: ${fan.name},`);
+      const who = prompt.slice(prompt.lastIndexOf('p', at - 1), at).split(' ')[0];
+      const nothing = { where: 'nowhere', subject: '', text: '', hours: 0 };
+      return {
+        took: { how: 'relieved', what: 'n1' },
+        people: [{ who, it_did: '', heart: 'fan', ...nothing }]
+      };
+    }) as never);
+    const stop = startFanLife();
+    const posted = 'The old price is back for everybody';
+    schedule('fans.look', { nameId: ID, why: 'news', said: posted }, { in: 0, key: 'test:back' });
+    await fastForward(DAY / 4);
+    expect(bondOf(ID, fan.id)?.heart).toBe('fan');
+    expect(bondOf(ID, fan.id)?.why).not.toContain(raised);
     for (const one of stop) one();
     json.mockRestore();
     secrets.set((s) => void (s.anthropicKey = ''));

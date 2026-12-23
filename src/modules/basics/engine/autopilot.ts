@@ -319,7 +319,11 @@ function throughMenu(call: Call, talk: PhoneTalk): void {
 }
 
 const tricks = new Set<Id>();
-function markTrick(call: Call): void {
+/** What nobody honest wants on the phone. A loan that sounds too good, or somebody who pushes, is no reason to lock them out. */
+const SECRET =
+  /\b(?:codes?|passwords?|passcode|pin|card number|cvv|(?:last|six|four|\d) digits|account number|log-?in|sign-?in|seed phrase|recovery phrase|gift cards?|remote access|any ?desk|team ?viewer|api key|social security)\b/i;
+function markTrick(call: Call, robotic = false): void {
+  if (!robotic && !call.lines.some(({ from, text }) => from === 'them' && SECRET.test(text))) return;
   tricks.add(call.id);
   // Whoever tries a trick has not told their name either.
   contactsState.set((s) => void (s.heard && delete s.heard[numberKey(call.number)]));
@@ -327,7 +331,7 @@ function markTrick(call: Call): void {
 }
 /** A machine is on the line: that needs no Claude. It hears one recording and that was it. */
 function robot(call: Call): void {
-  markTrick(call);
+  markTrick(call, true);
   hangUpFor(call.id);
 }
 
@@ -500,7 +504,7 @@ function matterOf(talk: PhoneTalk): Matter {
       {
         id: 'date',
         area: 'mail',
-        what: 'puts a date that was agreed into the calendar: "pick" is the start as "YYYY-MM-DD HH:MM" on the clock at home, "text" is what it is, with whom.',
+        what: 'puts a date that was agreed into the calendar: "pick" is the start as "YYYY-MM-DD HH:MM" on the clock at home, "text" is what it is, with whom. "In seven to ten days" is the tenth day, counted from now.',
         run: ({ pick, text }) => {
           const at = readTime(pick, clock.now());
           if (!at) throw new Error('No date could be read.');

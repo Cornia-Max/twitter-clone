@@ -2,16 +2,17 @@ import { useState } from 'react';
 import { BadgeCheck, X } from 'lucide-react';
 import { MINUTE, useNow } from '@/kernel/clock';
 import { mailTo } from './contact';
+import { usd } from '@/world/money';
 import { changeFile, isApproved, missing, useFile } from '@/world/account-desk/files';
-import { reservations, spheronActor } from '../../engine/reserve';
+import { reservations, spheronActor, unpaidStep } from '../../engine/reserve';
 import { Badge, IconButton, Note, Outline, Primary } from '../kit/controls';
 import { Caps, PageHead, Panel, SectionHead } from '../kit/panel';
 import { day } from '../labels';
 import { Clusters } from './clusters';
-import { Invoices } from './invoices';
+import { Invoices, Pay } from './invoices';
 import { OrderForm } from './order';
 import { Papers } from './papers';
-import type { CustomerFile } from '@/contracts/account-desk';
+import type { CustomerFile, CustomerInvoice } from '@/contracts/account-desk';
 import type { ReactNode } from 'react';
 
 const STATUS: Record<
@@ -55,12 +56,18 @@ export function Business({ go }: { go: (to: string) => void }): React.JSX.Elemen
   const file = useFile(actorId);
   const { items } = reservations.use((s) => ({ items: s.items }));
   const [asking, setAsking] = useState(false);
+  const [paying, setPaying] = useState<CustomerInvoice | null>(null);
   const all = Object.values(items);
   const notices = file?.notices.filter(({ dismissed, until }) => !dismissed && (!until || until > now)) ?? [];
   const terms = file?.terms.filter(({ until }) => !until || until > now) ?? [];
   // Being a verified customer stays while a new request is still looked at.
   const status = STATUS[isApproved(file) ? 'approved' : (file?.status ?? 'open')];
   const asked = file && isApproved(file) && file.status !== 'approved' ? REQUEST[file.status] : undefined;
+  const late = file?.invoices.find(
+    ({ status, kind, dueAt }) => status === 'open' && kind === 'invoice' && dueAt < now
+  );
+  const cluster = late?.ref ? items[late.ref.split(':')[1]] : undefined;
+  const next = late && cluster && unpaidStep(cluster, late);
   let step = 0;
   const number = (): string => String(++step).padStart(2, '0');
   return (
@@ -84,6 +91,20 @@ export function Business({ go }: { go: (to: string) => void }): React.JSX.Elemen
           </span>
         </Note>
       ))}
+      {late && (
+        <Note tone='red' className='mt-5'>
+          <span className='flex flex-wrap items-center gap-3'>
+            <span className='min-w-0 flex-1 basis-48 text-[13px]'>
+              Invoice {late.number} over {usd(late.amountCents)} was due on {day(late.dueAt)}.
+              {next && ` Without a payment your cluster is ${next.what} on ${day(next.at)}.`}
+            </span>
+            <Primary icon={null} onClick={() => setPaying(late)}>
+              Pay now
+            </Primary>
+          </span>
+        </Note>
+      )}
+      {paying && file && <Pay invoice={paying} actorId={file.actorId} onClose={() => setPaying(null)} />}
       <Panel tone='balance' fill='balance' cut={17} className='mt-7 p-6'>
         <div className='flex flex-wrap items-center justify-between gap-3'>
           <span className='flex items-center gap-2'>

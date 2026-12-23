@@ -867,6 +867,24 @@ export function startReservations(): Unsubscribe[] {
       service('cloud').resumeCluster(id);
       change(id, { status: 'running' });
     }),
+    bus.on('customer.postponed', ({ invoice }) => {
+      const [kind, id, part] = invoice.ref?.split(':') ?? [];
+      const r = kind === 'reservation' ? get(id) : undefined;
+      if (!r || r.status === 'ended') return;
+      if (part === 'deposit') {
+        schedule(
+          'spheron.cluster.deposit',
+          { id, stage: 'remind' },
+          { at: invoice.dueAt, key: `cluster-deposit:${id}` }
+        );
+        return;
+      }
+      chase(id, invoice.id, 'remind', invoice.dueAt);
+      reservations.set((s) => void delete s.warned?.[invoice.id]);
+      if (r.status !== 'suspended' || openBills(id).some(({ dueAt }) => dueAt < clock.now())) return;
+      service('cloud').resumeCluster(id);
+      change(id, { status: 'running' });
+    }),
     onTask('spheron.cluster.start', ({ id }, { at }) => begin(id, Math.min(at, clock.now()))),
     onTask('spheron.cluster.month', ({ id }, { at }) => bill(id, Math.min(at, clock.now()))),
     onTask('spheron.cluster.unpaid', ({ id, invoiceId, stage }, { at }) =>
