@@ -31,7 +31,7 @@ import { procedureFor, theCountry } from '../../engine/journey/entry';
 import { CABIN } from '../../engine/journey/flights';
 import { hostsIn, officePlace } from '../../engine/journey/hosts';
 import { departure, journeys, nextWay, segmentsOf } from '../../engine/journey/state';
-import { dateTime, spanText, timeOf } from '../../engine/localtime';
+import { capital, dateTime, spanText, timeOf } from '../../engine/localtime';
 import { currentPlace, outside, sameArea } from '../../engine/state';
 import { isThere, visitOf } from '../../engine/visits';
 import { LINE, Pill, Round, SOFT, SURFACE } from '../kit';
@@ -469,7 +469,7 @@ function Permission({
       {permit?.status === 'applied' ? (
         <>
           <p className={cn('mt-1 text-[14px]', SOFT)}>
-            Sent {dateTime(permit.appliedAt)}. {permit.office} usually needs{' '}
+            Sent {dateTime(permit.appliedAt)}. {capital(permit.office)} usually needs{' '}
             {spanText(procedure?.takes[0] ?? 0)} to {spanText(procedure?.takes[1] ?? 0)}.
             {permit.answerAt > departure(journey.out) && ' It may come too late for your flight.'}
           </p>
@@ -483,8 +483,8 @@ function Permission({
         procedure && (
           <>
             <p className={cn('mt-1 text-[14px]', SOFT)}>
-              {procedure.office}, {usd(procedure.feeCents)}, usually {spanText(procedure.takes[0])} to{' '}
-              {spanText(procedure.takes[1])}. Without it nobody lets you on the plane.
+              {capital(procedure.office)}, {usd(procedure.feeCents)}, usually {spanText(procedure.takes[0])}{' '}
+              to {spanText(procedure.takes[1])}. Without it nobody lets you on the plane.
             </p>
             <textarea
               value={reason}

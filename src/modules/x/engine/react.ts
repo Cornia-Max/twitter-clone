@@ -9,6 +9,7 @@ import { worldBrief } from '@/world/brief';
 import { publishHeadline } from '@/world/headlines';
 import { lookUp } from '@/world/lookup';
 import { inWords } from '@/world/pictures/look';
+import { withoutRole } from '@/world/player';
 import { accountById, playerLine } from './accounts';
 import { audienceOfPost, keepWatching } from './audience';
 import { circleOf } from './circles';
@@ -131,7 +132,7 @@ async function judge(postId: Id, at: Ms): Promise<void> {
   const above = ancestorsOf(post);
   const quoted = storedPost(post.quoteId);
   const audience = await audienceOfPost(post, author, { count: 20 });
-  const { people, mayReply } = audience;
+  const { people, mayReply, fits } = audience;
   if (!people.size) return patchPost(post.id, (p) => void (p.judgedAt = at));
   const handles = [...people.keys()] as [string, ...string[]];
   const who = z.enum(handles);
@@ -248,10 +249,12 @@ ${facing(post)}`;
   const replies = select(
     onePointEach(verdict.replies.slice(0, room + 2), made).map((reply) => {
       const actor = people.get(reply.by);
-      return actor && (reply.kind === 'quote' || mayReply(actor)) ? reply : { ...reply, text: '', what: '' };
+      const there = actor && (reply.kind === 'quote' || mayReply(actor)) && fits(reply.text);
+      return there ? reply : { ...reply, text: '', what: '' };
     }),
     [],
-    elsewhere
+    elsewhere,
+    (by) => people.get(by)
   );
   const extras = await furnish(replies, scene);
   const written = addReplies({
@@ -340,7 +343,7 @@ ${facing(post)}`;
   if (verdict.story.trim() && views > TALK_OF_THE_DAY)
     publishHeadline({
       at: start,
-      title: verdict.story.trim().slice(0, 140),
+      title: withoutRole(verdict.story.trim(), author.name).slice(0, 140),
       facts: `@${author.handle} (${author.name}) wrote on X: "${inWords(post.text, post.media).slice(0, 300)}".${above.length ? ` It answered: ${postLine(above.at(-1)!, { limit: 200 })}.` : ''} People ${judgement.backfires > 0.5 ? 'find it embarrassing or out of place' : judgement.funny > 0.5 ? 'laugh about it and show it around' : 'argue about the tone'}.`,
       kind: 'other',
       about: 'player',

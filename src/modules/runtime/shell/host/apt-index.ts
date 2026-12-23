@@ -169,6 +169,7 @@ fontconfig-config|2.15.0-1.1ubuntu2|239|37||fonts-dejavu-core|
 fonts-dejavu-core|2.37-8|2292|835||fonts-dejavu-mono|
 fonts-dejavu-mono|2.37-8|1281|502|||
 fonts-lmodern|2.005-1|10756|4799|u||
+fonts-lyx|2.4.0~RC3-1build4|346|171|u||TrueType versions of some TeX fonts used by LyX
 fonts-mathjax|2.7.9+dfsg-1|4415|2208|||
 fonts-ubuntu-console|0.869+git20240321-0ubuntu1|58|19|b||
 fonts-urw-base35|20200910-8|15560|10968||xfonts-utils|
@@ -191,6 +192,8 @@ gcc-13-base|13.3.0-6ubuntu2~24.04.2|113|52|||
 gcc-13-x86-64-linux-gnu|13.3.0-6ubuntu2~24.04.2|61333|21093||cpp-13-x86-64-linux-gnu gcc-13-base libcc1-0 binutils-x86-64-linux-gnu libgcc-13-dev libisl23 libmpc3|
 gcc-14-base|14.2.0-4ubuntu2~24.04.2|113|51|b||
 gcc-x86-64-linux-gnu|4:13.2.0-7ubuntu1|25|1||cpp-x86-64-linux-gnu gcc-13-x86-64-linux-gnu|
+gdal-data|3.8.4+dfsg-3ubuntu3|2753|262|u||Geospatial Data Abstraction Library - Data files
+gdal-plugins|3.8.4+dfsg-3ubuntu3|377|25|u||Geospatial Data Abstraction Library - Plugins
 gdb|15.1-1ubuntu1~24.04.1|10290|4083||libbabeltrace1 libdebuginfod1t64 libipt2 libsource-highlight4t64|GNU Debugger
 gdisk|1.0.10-1build1|784|253|b||GPT fdisk text-mode partitioning tool
 genders|1.22-1build8|103|31|u|libgenders0|
@@ -313,6 +316,8 @@ libapt-pkg6.0t64|2.8.4ubuntu0.1|3250|985|b||
 libarchive13t64|3.7.2-2ubuntu0.10|905|384|b||
 libargon2-1|0~20190702+dfsg-4build1|56|21|b||
 libaria2-0|1.37.0+debian-1build3|3403|1105|u|libcares2 libssh2-1t64|
+libarmadillo12|1:12.6.7+dfsg-1build2|743|106|u|libarpack2t64 libblas3 liblapack3 libsuperlu6|streamlined C++ linear algebra library
+libarpack2t64|3.9.1-1.1build2|312|106|u|libblas3 libgfortran5 liblapack3|Fortran77 subroutines to solve large scale eigenvalue problems
 libasan8|14.2.0-4ubuntu2~24.04.2|10791|3027|||
 libasound2-data|1.2.11-1ubuntu0.6|197|22|||
 libasound2t64|1.2.11-1ubuntu0.6|1175|397||libasound2-data|
@@ -355,6 +360,7 @@ libblockdev-part3|3.1.1-1ubuntu0.1|64|15|b||
 libblockdev-swap3|3.1.1-1ubuntu0.1|44|8|b||
 libblockdev-utils3|3.1.1-1ubuntu0.1|65|19|b||
 libblockdev3|3.1.1-1ubuntu0.1|263|47|b||
+libblosc1|1.21.5+ds-1build1|97|37|u|libsnappy1v5|high performance meta-compressor optimized for binary data
 libbluray2|1:1.3.4-1build1|387|159|u|libfontconfig1 libfreetype6 libudfread0|
 libboost-all-dev|1.83.0.1ubuntu2|10|2|u|libboost-dev libboost-tools-dev libboost-atomic-dev libboost-chrono-dev libboost-container-dev libboost-context-dev libboost-coroutine-dev libboost-date-time-dev libboost-exception-dev libboost-fiber-dev libboost-filesystem-dev libboost-graph-dev libboost-graph-parallel-dev libboost-iostreams-dev libboost-json-dev libboost-locale-dev libboost-log-dev libboost-math-dev libboost-mpi-dev libboost-mpi-python-dev libboost-numpy-dev libboost-program-options-dev libboost-python-dev libboost-random-dev libboost-regex-dev libboost-serialization-dev libboost-stacktrace-dev libboost-system-dev libboost-test-dev libboost-thread-dev libboost-timer-dev libboost-type-erasure-dev libboost-url-dev libboost-wave-dev libboost-nowide-dev|Boost C++ Libraries development files (ALL) (default version)
 libboost-atomic-dev|1.83.0.1ubuntu2|10|4|u|libboost-atomic1.83-dev|
@@ -489,8 +495,10 @@ libcdio-cdda2t64|10.2+2.0.1-1.1build2|55|16||libcdio19t64|
 libcdio-paranoia2t64|10.2+2.0.1-1.1build2|54|17||libcdio-cdda2t64 libcdio19t64|
 libcdio19t64|2.1.0-4.1ubuntu1.2|181|62|||
 libcdt5|2.42.2-9ubuntu0.1|65|22|u||
+libcfitsio10t64|4.3.1-1.1build2|1563|528|u||shared library for I/O with FITS format data files
 libcgraph6|2.42.2-9ubuntu0.1|122|45|u|libcdt5|
 libcgroup2|2.0.2-2build1|131|49|u||
+libcharls2|2.4.2-2build2|317|91|u||Implementation of the JPEG-LS standard
 libchromaprint1|1.5.1-5|80|31|u||
 libcjson1|1.7.17-1|82|25|u||
 libclang-common-16-dev|1:16.0.6-23ubuntu4|11963|631|u|libllvm16t64|
@@ -553,6 +561,7 @@ libevent-dev|2.1.12-stable-9ubuntu2.3|1693|274||libevent-2.1-7t64 libevent-extra
 libevent-extra-2.1-7t64|2.1.12-stable-9ubuntu2.3|183|65|||
 libevent-openssl-2.1-7t64|2.1.12-stable-9ubuntu2.3|66|16|||
 libevent-pthreads-2.1-7t64|2.1.12-stable-9ubuntu2.3|45|8|||
+libexif12|0.6.24-1ubuntu0.24.04.1|380|89|||library to parse EXIF files
 libexpat1|2.6.1-2ubuntu0.9|426|104|b||
 libexpat1-dev|2.6.1-2ubuntu0.9|881|153||libc6-dev|
 libext2fs2t64|1.47.0-2.4~exp1ubuntu4.1|538|222|b||
@@ -575,12 +584,14 @@ libfontenc1|1:1.1.8-1build1|52|14|||
 libfreeipmi17|1.6.13-3ubuntu0.2|5388|943||freeipmi-common|
 libfreetype-dev|2.13.2+dfsg-1ubuntu0.2|2066|574||libfreetype6 libbrotli-dev libbz2-dev libc6-dev libpng-dev zlib1g-dev|FreeType 2 font engine, development files
 libfreetype6|2.13.2+dfsg-1ubuntu0.2|875|403|||
+libfreexl1|2.0.0-1build2|152|42|u|libminizip1t64|library for direct reading of Microsoft Excel spreadsheets
 libfribidi0|1.0.13-3build1|144|26|b||
 libftdi1-2|1.5-6build5|81|28|b||
 libfuse2t64|2.9.9-8.1build1|318|90|u||
 libfuse3-3|3.14.0-5build1|287|83|b||
 libfwupd2|1.9.34-0ubuntu1~24.04.1|495|139|b||
 libfwupd3|2.0.20-1ubuntu2~24.04.2|499|140|b||
+libfyba0t64|4.1.1-11build1|307|120|u||FYBA library to read and write Norwegian geodata standard format SOSI
 libgbm1|25.2.8-0ubuntu0.24.04.5|135|34||mesa-libgallium|
 libgc1|1:8.2.6-1build1|395|90|||
 libgcc-13-dev|13.3.0-6ubuntu2~24.04.2|16082|2681||gcc-13-base libgomp1 libitm1 libatomic1 libasan8 liblsan0 libtsan2 libubsan1 libhwasan0 libquadmath0|
@@ -590,12 +601,17 @@ libgccjit0|14.2.0-4ubuntu2~24.04.2|37973|11412|u|libgcc-14-dev binutils libc6-de
 libgcrypt20|1.10.3-2ubuntu0.2|1400|536|b||
 libgcrypt20-dev|1.10.3-2ubuntu0.2|2249|596||libc6-dev libgpg-error-dev|
 libgd3|2.3.3-9ubuntu5.1|437|128||libfontconfig1 libfreetype6 libheif1 libjpeg8 libtiff6 libwebp7 libxpm4|
+libgdal34t64|3.8.4+dfsg-3ubuntu3|24834|8347|u|gdal-data gdal-plugins libaec0 libarmadillo12 libblosc1 libcfitsio10t64 libdeflate0 libfreexl1 libfyba0t64 libgeos-c1t64 libgeotiff5 libgif7 libhdf4-0-alt libhdf5-103-1t64 libheif1 libjpeg8 libkmlbase1t64 libkmldom1t64 libkmlengine1t64 libmysqlclient21 libnetcdf19t64 libodbc2 libodbcinst2 libogdi4.1 libopenjp2-7 libpoppler134 libpq5 libproj25 libqhull-r8.0 libspatialite8t64 libtiff6 libwebp7 libxerces-c3.2t64|Geospatial Data Abstraction Library
 libgdbm-compat4t64|1.23-5.1build1|34|7|b||
 libgdbm-dev|1.23-5.1build1|234|116||libc6-dev|GNU dbm database routines (development files) 
 libgdbm6t64|1.23-5.1build1|93|34|b||
+libgdcm3.0t64|3.0.22-2.1ubuntu1|10939|2160|u|libcharls2 libopenjp2-7 libsocket++1|Grassroots DICOM runtime libraries
 libgdk-pixbuf-2.0-0|2.42.10+dfsg-3ubuntu3.4|490|148||libgdk-pixbuf2.0-common libjpeg8 libtiff6|
 libgdk-pixbuf2.0-common|2.42.10+dfsg-3ubuntu3.4|48|8|||
 libgenders0|1.22-1build8|118|31|u||
+libgeos-c1t64|3.12.1-3build1|335|95|u|libgeos3.12.1t64|Geometry engine for Geographic Information Systems - C Library
+libgeos3.12.1t64|3.12.1-3build1|2855|850|u||Geometry engine for Geographic Information Systems - C++ Library
+libgeotiff5|1.7.1-5build1|254|63|u|libproj25 libtiff6|GeoTIFF (geografic enabled TIFF) library -- run-time files
 libgfapi0|11.1-4ubuntu0.1|239|80|u|libgfrpc0 libgfxdr0 libglusterfs0|
 libgflags-dev|2.2.2-2build1|662|109|u|libgflags2.2|commandline flags module for C++ (development files)
 libgflags2.2|2.2.2-2build1|270|75|u||
@@ -608,7 +624,9 @@ libgirepository-1.0-1|1.80.1-1|226|82|b||
 libgit2-1.7|1.7.2+ds-1ubuntu3.3|1237|530||libhttp-parser2.9 libssh2-1t64|
 libgl1|1.7.0-1build1|656|102||libglvnd0 libglx0|Vendor neutral GL dispatch library -- legacy GL support
 libgl1-mesa-dri|25.2.8-0ubuntu0.24.04.5|286|38||libgbm1 libvulkan1|
+libgl2ps1.4|1.4.2+dfsg1-2build1|102|42|u|libgl1|Lib providing high quality vector output for OpenGL application
 libgles2|1.7.0-1build1|105|17||libglvnd0|
+libglew2.2|2.2.0-4build1|933|188|u|libgl1|OpenGL Extension Wrangler - runtime environment
 libglib2.0-0t64|2.80.0-6ubuntu3.10|4195|1548|b||GLib library of C routines
 libglib2.0-bin|2.80.0-6ubuntu3.10|363|98|b||
 libglib2.0-data|2.80.0-6ubuntu3.10|120|50|b||
@@ -631,6 +649,8 @@ libgoogle-perftools4t64|2.15-3build1|973|212||libtcmalloc-minimal4t64|
 libgpg-error-dev|1.47-3build2.1|523|128|||
 libgpg-error0|1.47-3build2.1|185|70|b||
 libgpgme11t64|1.18.0-4.1ubuntu4.1|355|136|b||
+libgphoto2-6t64|2.5.31-2.1ubuntu1.3|2616|735||libexif12 libgd3 libgphoto2-port12t64 libjpeg8 libltdl7|gphoto2 digital camera library
+libgphoto2-port12t64|2.5.31-2.1ubuntu1.3|316|60||libltdl7|gphoto2 digital camera port library
 libgpm2|1.20.7-11|44|14|b||
 libgprofng0|2.42-4ubuntu2.12|3833|849||libbinutils|
 libgraphite2-3|1.3.14-2ubuntu0.24.04.1|171|73|||
@@ -639,6 +659,7 @@ libgs10|10.02.1~dfsg1-0ubuntu7.10|24588|3900||libgs10-common poppler-data libcup
 libgs10-common|10.02.1~dfsg1-0ubuntu7.10|2245|488||fonts-urw-base35 libgs-common|
 libgsm1|1.0.22-1build1|82|28|u||
 libgssapi-krb5-2|1.20.1-6ubuntu2.13|428|143|b||
+libgstreamer-plugins-base1.0-0|1.24.2-1ubuntu0.9|2816|865||liborc-0.4-0t64|GStreamer libraries from the "base" set
 libgstreamer1.0-0|1.24.2-1ubuntu0.3|3488|1166|b||
 libgtk-3-0t64|3.24.41-4ubuntu1.3|9772|2913||adwaita-icon-theme hicolor-icon-theme libatk-bridge2.0-0t64 libatk1.0-0t64 libcairo-gobject2 libcairo2 libcolord2 libcups2t64 libepoxy0 libfontconfig1 libgdk-pixbuf-2.0-0 libharfbuzz0b libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 libwayland-client0 libwayland-cursor0 libwayland-egl1 libxcomposite1 libxcursor1 libxdamage1 libxfixes3 libxi6 libxinerama1 libxrandr2 libgtk-3-common|
 libgtk-3-common|3.24.41-4ubuntu1.3|4324|1426||dconf-gsettings-backend|
@@ -651,6 +672,7 @@ libgvc6|2.42.2-9ubuntu0.1|1857|716|u|libcairo2 libcdt5 libcgraph6 libgd3 libgts-
 libgvpr2|2.42.2-9ubuntu0.1|511|187|u|libcdt5 libcgraph6|
 libharfbuzz0b|8.3.0-2ubuntu0.1|1140|469||libfreetype6 libgraphite2-3|
 libhavege2|1.9.14-1ubuntu2|121|25|u||
+libhdf4-0-alt|4.2.16-4build1|698|282|u|libjpeg8|Hierarchical Data Format library (without NetCDF)
 libhdf5-103-1t64|1.10.10+repack-3.1ubuntu4|3712|1270|u|libsz2|
 libhdf5-cpp-103-1t64|1.10.10+repack-3.1ubuntu4|610|128|u|libhdf5-103-1t64|
 libhdf5-dev|1.10.10+repack-3.1ubuntu4|12697|2777|u|libhdf5-103-1t64 libhdf5-fortran-102t64 libhdf5-hl-100t64 libhdf5-hl-fortran-100t64 libhdf5-cpp-103-1t64 libhdf5-hl-cpp-100t64 zlib1g-dev libjpeg-dev libaec-dev libcurl4-openssl-dev libssl-dev hdf5-helpers|HDF5 - development files - serial version
@@ -683,8 +705,12 @@ libidn2-0|2.3.7-2build1.1|224|66|b||
 libidn2-dev|2.3.7-2build1.1|335|121|||
 libiec61883-0|1.2.0-6build1|78|25||libraw1394-11|
 libijs-0.35|0.35-15.1build1|48|15|||
+libimagequant0|2.18.0-1build1|89|37||libgomp1|palette quantization library
+libimath-3-1-29t64|3.1.9-3.1ubuntu2|324|73|u||Utility libraries from ASF used by OpenEXR - runtime
 libinih1|55-1ubuntu2|30|7|b||
 libinotifytools0|3.22.6.0-4|65|22|u||
+libinput-bin|1.25.0-1ubuntu3.7|147|24||libwacom9|input device management and event handling library - udev quirks
+libinput10|1.25.0-1ubuntu3.7|371|134||libmtdev1t64 libwacom9 libinput-bin|input device management and event handling library - shared library
 libintl-perl|1.33-1build3|4290|702|b||
 libintl-xs-perl|1.33-1build3|54|14|b||
 libio-pty-perl|1:1.20-1build2|103|31|||
@@ -738,6 +764,9 @@ libjxl0.7|0.7.0-10.2ubuntu6.1|3596|1001|u|libhwy1t64 liblcms2-2|
 libk5crypto3|1.20.1-6ubuntu2.13|260|82|b||
 libkeyutils1|1.6.3-3build1|41|9|b||
 libklibc|2.0.13-4ubuntu0.2|102|47|b||
+libkmlbase1t64|1.3.0-12build1|149|50|u|libminizip1t64 liburiparser1|Library to manipulate KML 2.2 OGC standard files - libkmlbase
+libkmldom1t64|1.3.0-12build1|712|157|u|libkmlbase1t64|Library to manipulate KML 2.2 OGC standard files - libkmldom
+libkmlengine1t64|1.3.0-12build1|243|72|u|libkmlbase1t64 libkmldom1t64|Library to manipulate KML 2.2 OGC standard files - libkmlengine
 libkmod2|31+20240202-2ubuntu7.2|144|52|b||
 libkpathsea6|2023.20230311.66589-9build3|243|63|||
 libkrb5-3|1.20.1-6ubuntu2.13|1017|348|b||
@@ -746,6 +775,7 @@ libksba8|1.6.6-1build1|303|122|b||
 liblab-gamut1|2.42.2-9ubuntu0.1|2464|1886|u||
 liblapack-dev|3.12.0-3build1.1|24616|5196||liblapack3 libblas-dev|Library of linear algebra routines 3 - static version
 liblapack3|3.12.0-3build1.1|7126|2646||libblas3 libgfortran5|
+liblbfgsb0|3.0+dfsg.4-1build1|77|30|u|libblas3 libgfortran5 liblapack3|Limited-memory quasi-Newton bound-constrained optimization
 liblcms2-2|2.14-2ubuntu0.1|420|161|||
 libldap-common|2.6.10+dfsg-0ubuntu0.24.04.1|95|33|b||
 libldap2|2.6.10+dfsg-0ubuntu0.24.04.1|541|198|b||
@@ -785,6 +815,7 @@ libmbim-glib4|1.31.2-0ubuntu3.1|884|233|b||
 libmbim-proxy|1.31.2-0ubuntu3.1|32|6|b||
 libmbim-utils|1.31.2-0ubuntu3.1|255|72|b||
 libmd0|1.1.0-2build1.1|79|27|b||
+libmd4c0|0.4.8-1build1|104|43|u||Markdown for C
 libmecab2|0.996-14ubuntu4|852|201|||
 libminizip1t64|1:1.3.dfsg-3.1ubuntu2.3|104|22|u||
 libmm-glib0|1.23.4-0ubuntu2|1239|251|b||
@@ -801,6 +832,7 @@ libmpg123-dev|1.32.5-1ubuntu1.1|260|61||libmpg123-0t64 libout123-0t64 libsyn123-
 libmpich12|4.2.0-5build3|41441|8247|u|libgfortran5 libhwloc15 libpmix2t64 libucx0|
 libmsgpackc2|4.0.0-3build1|48|15|u||
 libmspack0t64|0.11-1.1ubuntu0.24.04.1|98|40|b||
+libmtdev1t64|1.1.6-1.1build1|58|15|||Multitouch Protocol Translation Library - shared library
 libmunge2|0.5.15-4ubuntu0.1|50|15|u||
 libmysofa1|1.3.2+dfsg-2ubuntu2|1267|1158|u||
 libmysqlclient-dev|8.0.46-0ubuntu0.24.04.6|8907|1592||libmysqlclient21 libssl-dev libzstd-dev zlib1g-dev|MySQL database development files
@@ -810,6 +842,7 @@ libncurses-dev|6.4+20240113-1ubuntu2.2|2360|384||libc6-dev|developer's libraries
 libncurses6|6.4+20240113-1ubuntu2.2|336|112|b||
 libncursesw6|6.4+20240113-1ubuntu2.2|422|148|b||
 libndctl6|77-2ubuntu2|202|63||libdaxctl1|
+libnetcdf19t64|1:4.9.2-5ubuntu4|1521|473|u|libhdf5-103-1t64 libhdf5-hl-100t64|Interface for scientific data access to large binary data
 libnetfilter-conntrack3|1.0.9-6build1|143|45|b||
 libnetplan1|1.1.2-8ubuntu1~24.04.3|377|133|b||
 libnettle8t64|3.9.1-2.2build1.1|424|182|b||
@@ -840,6 +873,9 @@ libnvme1t64|1.8-3ubuntu1|249|76|b||
 libnvpair3linux|2.2.2-0ubuntu9.5|188|62|||
 libobjc-13-dev|13.3.0-6ubuntu2~24.04.2|1435|194|u|gcc-13-base libgcc-13-dev libobjc4|
 libobjc4|14.2.0-4ubuntu2~24.04.2|210|47|u|libgc1|
+libodbc2|2.3.12-1ubuntu0.24.04.1|453|159||libltdl7|ODBC Driver Manager library for Unix
+libodbcinst2|2.3.12-1ubuntu0.24.04.1|89|31||unixodbc-common libltdl7|Support library for accessing ODBC configuration files
+libogdi4.1|4.1.1+ds-3build1|816|226|u||Open Geographic Datastore Interface Library -- library
 libogg-dev|1.3.5-3build1|460|161||libogg0|
 libogg0|1.3.5-3build1|55|23|||
 libomp-18-dev|1:18.1.3-1ubuntu1|26964|968|u|libomp5-18|
@@ -854,6 +890,25 @@ libopenblas0|0.3.26+ds-1ubuntu0.1|39|6|u|libopenblas0-pthread|
 libopenblas0-pthread|0.3.26+ds-1ubuntu0.1|43798|7183|u|libgfortran5|
 libopencore-amrnb0|0.1.6-1build1|179|98|u||
 libopencore-amrwb0|0.1.6-1build1|102|53|u||
+libopencv-calib3d406t64|4.6.0+dfsg-13.1ubuntu1|1909|698|u|libopencv-core406t64 libopencv-features2d406t64 libopencv-flann406t64 libopencv-imgproc406t64|computer vision Camera Calibration library
+libopencv-contrib406t64|4.6.0+dfsg-13.1ubuntu1|10158|3968|u|libfreetype6 libharfbuzz0b libhdf5-103-1t64 libopencv-calib3d406t64 libopencv-core406t64 libopencv-dnn406t64 libopencv-features2d406t64 libopencv-flann406t64 libopencv-highgui406t64 libopencv-imgcodecs406t64 libopencv-imgproc406t64 libopencv-ml406t64 libopencv-objdetect406t64 libopencv-video406t64 libopengl0 libqt5core5t64 libqt5gui5t64 libqt5widgets5t64 libtesseract5|computer vision contrlib library
+libopencv-core406t64|4.6.0+dfsg-13.1ubuntu1|3549|1202|u|libblas3 libglx0 liblapack3 libtbb12|computer vision core library
+libopencv-dnn406t64|4.6.0+dfsg-13.1ubuntu1|3768|1143|u|libopencv-core406t64 libopencv-imgproc406t64 libprotobuf32t64|computer vision Deep neural network module
+libopencv-features2d406t64|4.6.0+dfsg-13.1ubuntu1|769|273|u|libopencv-core406t64 libopencv-flann406t64 libopencv-imgproc406t64|computer vision Feature Detection and Descriptor Extraction library
+libopencv-flann406t64|4.6.0+dfsg-13.1ubuntu1|449|135|u|libopencv-core406t64|computer vision Clustering and Search in Multi-Dimensional spaces library
+libopencv-highgui406t64|4.6.0+dfsg-13.1ubuntu1|369|118|u|libopencv-core406t64 libopencv-imgcodecs406t64 libopencv-imgproc406t64 libopengl0 libqt5core5t64 libqt5gui5t64 libqt5opengl5t64 libqt5test5t64 libqt5widgets5t64|computer vision High-level GUI and Media I/O library
+libopencv-imgcodecs406t64|4.6.0+dfsg-13.1ubuntu1|385|128|u|libgdal34t64 libgdcm3.0t64 libjpeg8 libopencv-core406t64 libopencv-imgproc406t64 libopenexr-3-1-30 libopenjp2-7 libtiff6 libwebp7|computer vision Image Codecs library
+libopencv-imgproc406t64|4.6.0+dfsg-13.1ubuntu1|4869|1460|u|libopencv-core406t64|computer vision Image Processing library
+libopencv-ml406t64|4.6.0+dfsg-13.1ubuntu1|549|208|u|libopencv-core406t64|computer vision Machine Learning library
+libopencv-objdetect406t64|4.6.0+dfsg-13.1ubuntu1|557|220|u|libopencv-calib3d406t64 libopencv-core406t64 libopencv-dnn406t64 libopencv-imgproc406t64|computer vision Object Detection library
+libopencv-photo406t64|4.6.0+dfsg-13.1ubuntu1|625|201|u|libopencv-core406t64 libopencv-imgproc406t64|computer vision computational photography library
+libopencv-shape406t64|4.6.0+dfsg-13.1ubuntu1|165|52|u|libopencv-calib3d406t64 libopencv-core406t64 libopencv-imgproc406t64|computer vision shape descriptors and matchers library
+libopencv-stitching406t64|4.6.0+dfsg-13.1ubuntu1|577|196|u|libopencv-calib3d406t64 libopencv-core406t64 libopencv-features2d406t64 libopencv-flann406t64 libopencv-imgproc406t64|computer vision image stitching library
+libopencv-video406t64|4.6.0+dfsg-13.1ubuntu1|517|179|u|libopencv-calib3d406t64 libopencv-core406t64 libopencv-dnn406t64 libopencv-imgproc406t64|computer vision Video analysis library
+libopencv-videoio406t64|4.6.0+dfsg-13.1ubuntu1|573|199|u|libavcodec60 libavformat60 libavutil58 libdc1394-25 libgphoto2-6t64 libgphoto2-port12t64 libgstreamer-plugins-base1.0-0 libopencv-core406t64 libopencv-imgcodecs406t64 libopencv-imgproc406t64 libswscale7|computer vision Video I/O library
+libopencv-viz406t64|4.6.0+dfsg-13.1ubuntu1|361|109|u|libopencv-core406t64 libvtk9.1t64|computer vision 3D data visualization library
+libopenexr-3-1-30|3.1.5-5.1build3|4363|1005|u|libimath-3-1-29t64|runtime files for the OpenEXR image library
+libopengl0|1.7.0-1build1|219|33||libglvnd0|Vendor neutral GL dispatch library -- OpenGL support
 libopeniscsiusr|2.1.9-3ubuntu5.6|157|50|b||
 libopenjp2-7|2.5.0-2ubuntu0.6|441|174|||
 libopenmpi-dev|4.1.6-7ubuntu2|9114|864|u|gfortran-13 libopenmpi3t64 openmpi-common libibverbs-dev libhwloc-dev libevent-dev libpmix-dev libjs-jquery libjs-jquery-ui zlib1g-dev openmpi-bin|high performance message passing library -- header files
@@ -862,6 +917,7 @@ libopenmpt0t64|0.7.3-1.1build3|1596|647|u|libmpg123-0t64 libvorbis0a libvorbisfi
 libopensm9|3.3.23-2|104|25|u|libosmcomp5|
 libopus-dev|1.4-1build1|916|267||libopus0|
 libopus0|1.4-1build1|405|208|||
+liborc-0.4-0t64|1:0.4.38-1ubuntu0.1|787|208|||Library of Optimized Inner Loops Runtime Compiler
 libosmcomp5|3.3.23-2|87|25|u||
 libosmvendor5|3.3.23-2|57|16|u|libibumad3 libopensm9 libosmcomp5|
 libout123-0t64|1.32.5-1ubuntu1.1|83|31|||
@@ -893,6 +949,7 @@ libpcp-pmda3t64|6.2.0-1.1build4|119|45|u|libpcp3t64|
 libpcp-trace2t64|6.2.0-1.1build4|50|17|u|libpcp3t64|
 libpcp-web1t64|6.2.0-1.1build4|520|213|u|libpcp-mmv1t64 libpcp-pmda3t64 libpcp3t64|
 libpcp3t64|6.2.0-1.1build4|731|313|u|pcp-conf|
+libpcre2-16-0|10.42-4ubuntu2.2|583|212|||New Perl Compatible Regular Expression Library - 16 bit runtime files
 libpcre2-32-0|10.42-4ubuntu2.2|555|199|||
 libpcre2-8-0|10.42-4ubuntu2.2|636|229|b||
 libpcsclite1|2.0.3-1build1|61|21|||
@@ -924,6 +981,7 @@ libpq-dev|16.16-0ubuntu0.24.04.1|599|152||libpq5 libssl-dev|header files for lib
 libpq5|16.16-0ubuntu0.24.04.1|444|155|||
 libproc-processtable-perl|0.636-1build3|107|36|b||
 libproc2-0|2:4.0.4-4ubuntu3.3|235|59|b||
+libproj25|9.4.0-1build2|4068|1396|u|proj-data libtiff6|Cartographic projection library
 libprotobuf-c1|1.4.1-1ubuntu4|57|21|b||
 libprotobuf-dev|3.21.12-8.2ubuntu0.4|11996|1413||zlib1g-dev libprotobuf32t64 libprotobuf-lite32t64|protocol buffers C++ library (development files) and proto files
 libprotobuf-lite32t64|3.21.12-8.2ubuntu0.4|858|239|||
@@ -942,13 +1000,22 @@ libpython3.12-minimal|3.12.3-1ubuntu0.19|5207|845|b||
 libpython3.12-stdlib|3.12.3-1ubuntu0.19|9037|2073|b||
 libpython3.12-testsuite|3.12.3-1ubuntu0.19|27719|4655|u|net-tools|
 libpython3.12t64|3.12.3-1ubuntu0.19|8932|2339|b||
+libqhull-r8.0|2020.2-6build1|528|193|u||calculate convex hulls and related structures (reentrant shared library)
 libqmi-glib5|1.35.2-0ubuntu2|4340|884|b||
 libqmi-proxy|1.35.2-0ubuntu2|33|6|b||
 libqmi-utils|1.35.2-0ubuntu2|807|201|b||
 libqrtr-glib0|1.2.2-1ubuntu4|60|18|b||
+libqt5core5t64|5.15.13+dfsg-1ubuntu1|6054|2011|u|libdouble-conversion3 libpcre2-16-0|Qt 5 core module
+libqt5dbus5t64|5.15.13+dfsg-1ubuntu1|760|220|u|libqt5core5t64|Qt 5 D-Bus module
+libqt5gui5t64|5.15.13+dfsg-1ubuntu1|12859|3748|u|fontconfig libegl1 libfontconfig1 libfreetype6 libgbm1 libgl1 libharfbuzz0b libice6 libinput10 libjpeg8 libmd4c0 libmtdev1t64 libqt5core5t64 libqt5dbus5t64 libqt5network5t64 libsm6 libx11-xcb1 libxcb-glx0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-render0 libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xinput0 libxcb-xkb1 libxkbcommon-x11-0 libxrender1|Qt 5 GUI module
+libqt5network5t64|5.15.13+dfsg-1ubuntu1|2500|723|u|libqt5core5t64 libqt5dbus5t64|Qt 5 network module
+libqt5opengl5t64|5.15.13+dfsg-1ubuntu1|558|150|u|libqt5core5t64 libqt5gui5t64 libqt5widgets5t64|Qt 5 OpenGL module
+libqt5test5t64|5.15.13+dfsg-1ubuntu1|506|148|u|libqt5core5t64|Qt 5 test module
+libqt5widgets5t64|5.15.13+dfsg-1ubuntu1|7514|2561|u|libqt5core5t64 libqt5gui5t64|Qt 5 widgets module
 libquadmath0|14.2.0-4ubuntu2~24.04.2|300|153|||
 librabbitmq4|0.11.0-1ubuntu0.2|111|38|||
 librados2|19.2.3-0ubuntu0.24.04.3|15658|4041||libboost-iostreams1.83.0 libboost-thread1.83.0 librdmacm1t64|
+libraqm0|0.10.1-1build1|47|16||libfreetype6 libharfbuzz0b|Library for complex text layout
 librav1e0|0.7.1-2|3237|1022|u||
 libraw1394-11|2.1.2-2build3|83|26|||
 libraw23t64|0.21.2-2.1ubuntu0.24.04.2|2370|379||libgomp1 libjpeg8 liblcms2-2|
@@ -963,6 +1030,7 @@ librhash0|1.4.3-3build1|230|129|||
 librist4|0.2.10+dfsg-2|187|75|u|libcjson1 libmbedcrypto7t64|
 librsvg2-2|2.58.0+dfsg-1ubuntu0.1|6631|2141||libcairo-gobject2 libcairo2 libgdk-pixbuf-2.0-0 libpango-1.0-0 libpangocairo-1.0-0|
 librtmp1|2.4+20151223.gitfa8646d.1-2build7|137|56|b||
+librttopo1|1.1.0-3build2|483|191|u|libgeos-c1t64|Tuscany Region topology library
 librubberband2|3.3.0+dfsg-2build1|335|130|u|libfftw3-double3 libsamplerate0|
 libruby|1:3.2~ubuntu1|12|5||libruby3.2|
 libruby3.2|3.2.3-1ubuntu0.24.04.9|25617|5345||rake ruby-net-telnet ruby-xmlrpc ruby-webrick ruby-sdbm|
@@ -999,6 +1067,7 @@ libsnappy1v5|1.1.10-1build1|89|29|||
 libsndfile1|1.2.2-1ubuntu5.24.04.3|570|210||libflac12t64 libmp3lame0 libmpg123-0t64 libogg0 libopus0 libvorbis0a libvorbisenc2|Library for reading/writing audio files
 libsndfile1-dev|1.2.2-1ubuntu5.24.04.3|1228|290||libflac-dev libmpg123-dev libopus-dev libsndfile1 libvorbis-dev|Development files for libsndfile; a library for reading/writing audio files
 libsndio7.0|1.9.0-0.3build3|88|30|u|libasound2t64|
+libsocket++1|1.12.13+git20131030.5d039ba-1build1|484|84|u||lightweight convenience library to handle low level BSD sockets in C++ - libs
 libsodium23|1.0.18-1ubuntu0.24.04.1|401|161|b||
 libsord-0-0|0.16.16-2build1|54|16|u|libserd-0-0 libzix-0-0|
 libsort-naturally-perl|1.03-4|40|13|b||
@@ -1008,6 +1077,7 @@ libsox-fmt-alsa|14.4.2+git20190427-4build4|52|11|u|libasound2t64 libsox3|
 libsox-fmt-base|14.4.2+git20190427-4build4|380|34|u|libflac12t64 libgsm1 libogg0 libopencore-amrnb0 libopencore-amrwb0 libsndfile1 libsox3 libvorbis0a libvorbisenc2 libvorbisfile3 libwavpack1|
 libsox3|14.4.2+git20190427-4build4|568|240|u|libgomp1 libgsm1 libltdl7|
 libsoxr0|0.1.3-4build3|209|80|u|libgomp1|
+libspatialite8t64|5.1.0-3build1|7731|1919|u|libfreexl1 libgeos-c1t64 libminizip1t64 libproj25 librttopo1|Geospatial extension for SQLite - libraries
 libspeex1|1.2.1-2ubuntu2.24.04.2|134|60|||
 libsphinxbase3t64|0.8+5prealpha+1-17build2|318|126|u|libblas3 liblapack3 libpulse0|
 libsqlite3-0|3.45.1-1ubuntu2.12|1733|703|b||
@@ -1026,6 +1096,7 @@ libstdc++-13-dev|13.3.0-6ubuntu2~24.04.2|21662|2420||gcc-13-base libgcc-13-dev l
 libstdc++6|14.2.0-4ubuntu2~24.04.2|3110|792|b||
 libstemmer0d|2.2.0-4build1|842|161|b||
 libsubid4|1:4.13+dfsg1-4ubuntu3.4|69|24|||
+libsuperlu6|6.0.1+dfsg1-1build1|467|180|u|libblas3|Direct solution of large, sparse systems of linear equations
 libsvtav1enc1d1|1.7.0+dfsg-2build1|7049|2425|u||
 libswresample4|7:6.1.1-3ubuntu5|197|64|u|libavutil58 libsoxr0|
 libswscale7|7:6.1.1-3ubuntu5|689|193|u|libavutil58|
@@ -1037,6 +1108,9 @@ libsz2|1.1.2-1build1|28|5|u|libaec0|
 libtalloc2|2.4.2-1ubuntu0.1|84|28|||
 libtasn1-6|4.19.0-3ubuntu0.24.04.2|122|44|b||
 libtasn1-6-dev|4.19.0-3ubuntu0.24.04.2|268|91|||
+libtbb12|2021.11.0-2ubuntu2|277|107|u|libtbbmalloc2 libtbbbind-2-5|parallelism library for C++ - runtime files
+libtbbbind-2-5|2021.11.0-2ubuntu2|48|17|u|libhwloc15|parallelism library for C++ - runtime files
+libtbbmalloc2|2021.11.0-2ubuntu2|167|61|u||parallelism helper library for C++ - runtime files
 libtcl8.6|8.6.14+dfsg-1build1|4085|988|b||
 libtcmalloc-minimal4t64|2.15-3build1|336|89|||efficient thread-caching malloc
 libteckit0|2.5.12+ds1-1|2682|411|u||
@@ -1088,6 +1162,7 @@ libunwind-dev|1.6.2-3build1.1|6040|1906||liblzma-dev|
 libunwind8|1.6.2-3build1.1|187|55|b||
 liburcu8t64|0.14.0-3.1build1|341|63|b||
 liburing2|2.5-1build1|96|21|||
+liburiparser1|0.9.7+dfsg-2build1|107|36|u||URI parsing library compliant with RFC 3986
 libusb-1.0-0|2:1.0.27-1|137|54|b||
 libusbredirparser1t64|0.13.0-2.1build1|58|17|||
 libutempter0|1.2.1-3build1|51|10|b||
@@ -1117,7 +1192,10 @@ libvorbisfile3|1.3.7-1build3|53|17||libogg0 libvorbis0a|
 libvpl2|2023.3.0-1build1|288|100|u|libdrm-intel1 libwayland-client0|
 libvpx9|1.14.0-1ubuntu2.3|3349|1143|||
 libvterm0|0.3.3-2build1|93|36|u||
+libvtk9.1t64|9.1.0+really9.1.0+dfsg2-7.1build3|107956|20253|u|libdouble-conversion3 libfreetype6 libgl2ps1.4 libglew2.2 libglx0 libhdf5-103-1t64 libjpeg8 libjsoncpp25 libnetcdf19t64 libogg0 libopengl0 libopenmpi3t64 libproj25 libtbb12 libtheora0 libtiff6 libtk8.6|VTK libraries
 libvulkan1|1.3.275.0-1build1|530|142|||
+libwacom-common|2.10.0-2|920|64|||Wacom model feature query library (common files)
+libwacom9|2.10.0-2|73|24||libwacom-common|Wacom model feature query library
 libwavpack1|5.6.0-1build1|203|85|||
 libwayland-client0|1.22.0-2.1build1|82|26|||
 libwayland-cursor0|1.22.0-2.1build1|51|10||libwayland-client0|
@@ -1142,13 +1220,20 @@ libxaw7|2:1.0.14-1build2|491|187||libxmu6 libxpm4 libxt6t64|
 libxcb-damage0|1.15-1ubuntu2|30|5|||
 libxcb-dri3-0|1.15-1ubuntu2|40|7|||
 libxcb-glx0|1.15-1ubuntu2|148|25|||
+libxcb-icccm4|0.4.1-1.1build3|57|11|||utility libraries for X C Binding -- icccm
+libxcb-image0|0.4.0-2build1|36|11||libxcb-shm0 libxcb-util1|utility libraries for X C Binding -- image
+libxcb-keysyms1|0.4.0-1build4|41|8|||utility libraries for X C Binding -- keysyms
 libxcb-present0|1.15-1ubuntu2|30|6|||
 libxcb-randr0|1.15-1ubuntu2|96|18|||
+libxcb-render-util0|0.3.9-1build4|50|10||libxcb-render0|utility libraries for X C Binding -- render-util
 libxcb-render0|1.15-1ubuntu2|80|16|||
 libxcb-shape0|1.15-1ubuntu2|31|6|||
 libxcb-shm0|1.15-1ubuntu2|30|6|||
 libxcb-sync1|1.15-1ubuntu2|53|9|||
+libxcb-util1|0.4.0-1build3|47|11|||utility libraries for X C Binding -- atom, aux and event
 libxcb-xfixes0|1.15-1ubuntu2|55|10|||
+libxcb-xinerama0|1.15-1ubuntu2|31|6|||X C Binding, xinerama extension
+libxcb-xinput0|1.15-1ubuntu2|153|34|||X C Binding, xinput extension
 libxcb-xkb1|1.15-1ubuntu2|151|32|||
 libxcb1|1.15-1ubuntu2|196|48|b||
 libxcb1-dev|1.15-1ubuntu2|677|86||libpthread-stubs0-dev libxau-dev libxdmcp-dev|
@@ -1157,6 +1242,7 @@ libxcursor1|1:1.2.1-1build1|58|21||libxfixes3 libxrender1|
 libxdamage1|1:1.1.6-1build1|29|6|||
 libxdmcp-dev|1:1.1.3-0ubuntu6|65|27||x11proto-core-dev|
 libxdmcp6|1:1.1.3-0ubuntu6|41|10|b||
+libxerces-c3.2t64|3.2.4+debian-1.2ubuntu2|3436|920|u||validating XML parser library for C++
 libxext-dev|2:1.3.4-1build2|306|83||x11proto-dev libx11-dev|
 libxext6|2:1.3.4-1build2|103|30|b||X11 miscellaneous extension library
 libxfixes3|1:6.0.0-2build1|44|11|||
@@ -1735,6 +1821,7 @@ postgresql-client-common|257build1.1|131|36|||
 postgresql-common|257build1.1|649|161||libjson-perl postgresql-client-common ssl-cert|
 powermgmt-base|1.37ubuntu0.1|25|8|b||
 procps|2:4.0.4-4ubuntu3.3|1800|707|b||/proc file system utilities
+proj-data|9.4.0-1build2|23515|7886|u||Cartographic projection filter and library (datum package)
 protobuf-compiler|3.21.12-8.2ubuntu0.4|113|29|u|libprotoc32t64|compiler for protocol buffer definition files
 psmisc|23.7-1build1|596|179|b||utilities that use the proc file system
 pssh|2.3.5-2|87|31|u|python3-psshlib|Parallel versions of SSH-based tools
@@ -1742,133 +1829,243 @@ publicsuffix|20231001.0357-0.1|375|129|b||
 pv|1.8.5-2build1|184|74|||Shell pipeline element to meter data passing through
 python-apt-common|2.7.7ubuntu5.3|152|20|b||
 python-babel-localedata|2.10.3-3build1|29201|6357|b||
+python-matplotlib-data|3.6.3-1ubuntu5|9067|2937|u|fonts-dejavu-core fonts-lyx|Python based plotting system (data package)
 python3|3.12.3-0ubuntu2.1|81|23|b||interactive high-level object-oriented language (default python3 version)
 python3-acme|2.9.0-1|257|49|u|python3-josepy python3-rfc3339|
+python3-aiohttp|3.9.1-1ubuntu0.1|1369|283|u|python3-yarl python3-async-timeout python3-aiosignal python3-frozenlist python3-multidict|http client/server for asyncio
+python3-aiosignal|1.3.1-1|29|6|u|python3-frozenlist|manage callbacks in asyncio projects
+python3-anyio|4.2.0-1|358|57|u|python3-exceptiongroup python3-sniffio|Asynchronous compatibility layer (Python 3)
+python3-appdirs|1.4.4-4|57|11|||determining appropriate platform-specific directories (Python 3)
 python3-apport|2.28.3-0ubuntu0.1|488|94|b||
 python3-apt|2.7.7ubuntu5.3|694|169|b||
 python3-argcomplete|3.1.4-1ubuntu0.1|150|34|u||
+python3-asgiref|3.7.2-1|97|25|||ASGI in-memory channel layer (Python3 version)
+python3-asttokens|2.4.1-1|91|21|u||annotate Python asbtract syntax trees with code references (Python 3)
+python3-async-timeout|4.0.3-1|36|7|u||timeout context manager for asyncio programs in Python
 python3-attr|23.2.0-2|236|49|b||
 python3-automat|22.10.0-2|124|27|b||
 python3-babel|2.10.3-3build1|419|87|b||
 python3-bcrypt|3.2.2-1build1|94|33|b||
 python3-blinker|1.7.0-1|57|14|b||
+python3-boto3|1.34.46+dfsg-1ubuntu1|1037|73||python3-botocore python3-s3transfer python3-jmespath|Python interface to Amazon's Web Services - Python 3.x
+python3-botocore|1.34.46+repack-1ubuntu1|91883|6212||python3-dateutil python3-jmespath|Low-level, data-driven core of boto 3 (Python 3)
 python3-bpfcc|0.29.1+ds-1ubuntu7|220|40||libbpfcc|
+python3-brotli|1.1.0-2ubuntu0.1|833|333|u||lossless compression algorithm and format (Python 3 version)
+python3-bs4|4.12.3-1|679|110||python3-soupsieve|error-tolerant HTML parser for Python 3
 python3-cached-property|1.5.2-1|61|11|u||
 python3-certbot|2.9.0-1ubuntu0.1|1564|267|u|python3-acme python3-configargparse python3-josepy python3-parsedatetime python3-rfc3339|
 python3-certbot-nginx|2.9.0-1|367|66|u|certbot nginx python3-acme python3-certbot|Nginx plugin for Certbot
 python3-certifi|2023.11.17-1|325|165|b||
+python3-cffi|1.16.0-2build1|413|75||python3-pycparser|Foreign Function Interface for Python 3 calling C code
 python3-cffi-backend|1.16.0-2build1|216|77|b||
 python3-chardet|5.2.0+dfsg-1|1141|117|b||
 python3-click|8.1.6-2|371|79|b||
+python3-cloudpickle|3.0.0-2|84|22|u||Extended pickling support for Python 3 objects
 python3-colorama|0.4.6-4|127|32|b||
 python3-commandnotfound|23.04.0|51|11|b||
 python3-compose|1.29.2-6ubuntu1|445|85|u|python3-cached-property python3-docker python3-dockerpty python3-docopt python3-dotenv python3-texttable python3-websocket|
 python3-configargparse|1.7-1|114|32|u||
 python3-configobj|5.0.8-3|162|34|b||
 python3-constantly|23.10.4-1|78|14|b||
+python3-contourpy|1.0.7-2build1|568|181|u|python3-numpy|Python library for calculating contours of 2D quadrilateral grids
 python3-cryptography|41.0.7-4ubuntu0.4|3244|815|b||
+python3-cycler|0.11.0-2|34|9|u||composable kwarg iterator (Python 3)
 python3-dateutil|2.8.2-3ubuntu1|320|79|||
 python3-dbus|1.3.2-5build3|408|100|b||
 python3-debconf|1.5.86ubuntu1|19|4|b||
 python3-debian|0.1.49ubuntu2|591|115|b||
+python3-decorator|5.1.1-5|40|11|||simplify usage of Python decorators by programmers
 python3-defusedxml|0.7.1-2|111|42|||
+python3-deprecated|1.2.14-1|49|11|u|python3-wrapt|Python decorator for old classes, functions or methods
 python3-dev|3.12.3-0ubuntu2.1|151|27||libpython3-dev python3.12-dev libjs-sphinxdoc|header files and a static library for Python (default)
 python3-distlib|0.3.8-1|1156|318|u||
 python3-distro|1.9.0-1|79|19|b||
 python3-distro-info|1.7ubuntu0.1|36|7|b||
 python3-distupgrade|1:24.04.29|611|125|b||
+python3-django|3:4.2.11-1ubuntu1.18|25188|2924||python3-asgiref python3-sqlparse|High-level Python web development framework
 python3-dnspython|2.6.1-1ubuntu1.1|1108|164|||
 python3-docker|5.0.3-1ubuntu1.1|535|89|u|python3-websocket|
 python3-dockerpty|0.4.1-5|51|11|u||
 python3-docopt|0.6.2-6|89|26|u||
 python3-dotenv|1.0.1-1|93|22|u||
+python3-exceptiongroup|1.2.0-1|72|18|u||Backport of PEP 654 (exception groups)
+python3-executing|2.0.1-0.1|102|24|u|python3-asttokens|Inspect Python AST node being executed
+python3-fastapi|0.101.0-3|366|56|u|python3-pydantic python3-starlette python3-uvicorn|modern, fast, web framework for building APIs, based on type hints
 python3-filelock|3.13.1-1|47|11|u||
+python3-flask|3.0.2-1ubuntu1.1|435|84||python3-itsdangerous python3-werkzeug|micro web framework based on Werkzeug and Jinja2 - Python 3.x
+python3-fonttools|4.46.0-1build2|10727|1436|u|python3-brotli python3-scipy python3-ufolib2 python3-sympy python3-fs python3-lxml python3-lz4 python3-unicodedata2 unicode-data|Converts OpenType and TrueType fonts to and from XML (Python 3 Library)
+python3-frozenlist|1.4.0-1build2|139|42|u||list-like structure which implements collections.abc.MutableSequence
+python3-fs|2.4.16-3|549|92|u|python3-appdirs|Python filesystem abstraction
 python3-full|3.12.3-0ubuntu2.1|6|1|u|python3.12-full python3-venv 2to3 idle python3-lib2to3 python3-tk|Default Python Interpreter with complete class library
 python3-gdbm|3.12.3-0ubuntu1|55|17|b||
 python3-gi|3.48.2-1|742|232|b||
+python3-git|3.1.37-3|653|139|u|python3-gitdb|Python library to interact with Git repositories
+python3-gitdb|4.0.11-1|208|47|u|python3-smmap|pure-Python git object database (Python 3)
+python3-greenlet|3.0.3-0ubuntu5.1|681|155|||Lightweight in-process concurrent programming (python3)
+python3-gunicorn|20.1.0-6ubuntu0.1|282|59|u||Event-based HTTP/WSGI server (Python 3 libraries)
+python3-h11|0.14.0-1ubuntu0.24.04.1|238|52|u||Pure-Python, bring-your-own-I/O implementation of HTTP/1.1 (Python 3)
+python3-h5py|3.10.0-1ubuntu3|36|8|u|python3-h5py-serial python3-numpy|general-purpose Python interface to hdf5
+python3-h5py-serial|3.10.0-1ubuntu3|4159|907|u|python3-numpy libhdf5-103-1t64 libhdf5-hl-100t64 liblzf1|general-purpose Python interface to hdf5 (Python 3 serial)
 python3-hamcrest|2.1.0-1|174|28|b||
+python3-httpcore|1.0.2-2|310|39|u|python3-h11|minimal low-level HTTP client
 python3-httplib2|0.20.4-3ubuntu0.1|135|33|b||
+python3-httpx|0.26.0-2|335|62|u|python3-anyio python3-httpcore python3-sniffio|next generation HTTP client
 python3-hyperlink|21.0.0-5|229|68|b||
 python3-idna|3.6-2ubuntu0.2|336|50|b||
 python3-importlib-metadata|4.12.0-1|72|18|b||
 python3-importlib-resources|6.0.1-1|128|22|b||
 python3-incremental|22.10.0-1|103|18|b||
+python3-iniconfig|1.1.1-2|30|7|u||brain-dead simple parsing of ini files
+python3-ipython|8.20.0-1|2662|561|u|python3-decorator python3-exceptiongroup python3-jedi python3-matplotlib-inline python3-prompt-toolkit python3-stack-data python3-traitlets|Enhanced interactive Python shell (Python 3 version)
+python3-itsdangerous|2.1.2-4|66|15|||Various helpers to pass trusted data to untrusted environment - Python 3.x
+python3-jedi|0.19.1+ds1-1|5504|694|u|python3-parso python3-typeshed|autocompletion tool for Python 3
 python3-jinja2|3.1.2-1ubuntu1.3|539|108|b||
+python3-jmespath|1.0.1-1|95|22|||JSON Matching Expressions (Python 3)
+python3-joblib|1.3.2-1|991|208|u||tools to provide lightweight pipelining in Python
 python3-josepy|1.14.0-1|102|22|u||
 python3-json-pointer|2.0-0ubuntu1|44|8|b||
 python3-jsonpatch|1.32-3|58|12|b||
 python3-jsonschema|4.10.3-2ubuntu1|483|63|b||
 python3-jwt|2.7.0-1ubuntu0.6|117|24|b||
+python3-kiwisolver|1.4.4-2build1|159|51|u||fast implementation of the Cassowary constraint solver - Python 3.X
 python3-launchpadlib|1.11.0-6|1770|127|b||
 python3-lazr.restfulclient|0.14.6-1|177|51|b||
 python3-lazr.uri|1.0.6-3|73|13|b||
 python3-lib2to3|3.12.3-0ubuntu1|366|78|u||
 python3-linux-procfs|0.6.3-1.1build1|69|15|u||
+python3-lxml|5.2.1-1ubuntu0.2|4768|1240|||pythonic binding for the libxml2 and libxslt libraries
+python3-lz4|4.0.2+dfsg-1build4|138|27|u||Python interface to the lz4 compression library (Python 3)
 python3-magic|2:0.4.27-3|54|13|b||
+python3-markdown|3.5.2-1|352|73|||text-to-HTML conversion library/tool (Python 3 version)
 python3-markdown-it|3.0.0-2|287|57|b||
 python3-markupsafe|2.1.5-1build2|51|13|b||
+python3-matplotlib|3.6.3-1ubuntu5|19249|6079|u|libjs-jquery libjs-jquery-ui python-matplotlib-data python3-dateutil python3-pil.imagetk python3-numpy python3-contourpy python3-cycler python3-fonttools python3-kiwisolver python3-pil libfreetype6 libqhull-r8.0|Python based plotting system in a style similar to Matlab (Python 3)
+python3-matplotlib-inline|0.1.6-2|38|9|u|python3-traitlets|Matplotlib backend for inline use in IPython and Jupyter
 python3-mdurl|0.1.2-1|42|10|b||
 python3-minimal|3.12.3-0ubuntu2.1|112|27|b||
 python3-more-itertools|10.2.0-1|260|53|b||
+python3-mpmath|1.2.1-3|1962|422|u||library for arbitrary-precision floating-point arithmetic (Python3)
+python3-msgpack|1.0.3-3build2|253|81|||Python 3 implementation of MessagePack format
+python3-multidict|6.0.4-1.1build1|132|34|u||multidict implementation (Python library)
+python3-nacl|1.5.0-4build1|407|58|||Python bindings to libsodium (Python 3)
 python3-netaddr|0.8.0-2ubuntu1|1208|319||ieee-data|
 python3-netifaces|0.11.0-2build3|57|18|b||
 python3-netplan|1.1.2-8ubuntu1~24.04.3|149|24|b||
+python3-networkx|2.8.8-1ubuntu1|9498|1468|||tool to create, manipulate and study complex networks (Python3)
 python3-newt|0.52.24-2ubuntu2|95|21|b||
+python3-nltk|3.8.1-1|5731|1003|u|python3-joblib python3-regex python3-tqdm|Python3 libraries for natural language processing
 python3-ntp|1.2.2+dfsg1-4build2|347|91|u||
 python3-numpy|1:1.26.4+ds-6ubuntu1|23316|4437||libblas3 liblapack3|Fast array facility to the Python language (Python 3)
 python3-oauthlib|3.2.2-1ubuntu0.1|554|90|b||
+python3-opencv|4.6.0+dfsg-13.1ubuntu1|8117|1826|u|python3-numpy libopencv-calib3d406t64 libopencv-contrib406t64 libopencv-core406t64 libopencv-dnn406t64 libopencv-features2d406t64 libopencv-flann406t64 libopencv-highgui406t64 libopencv-imgcodecs406t64 libopencv-imgproc406t64 libopencv-ml406t64 libopencv-objdetect406t64 libopencv-photo406t64 libopencv-shape406t64 libopencv-stitching406t64 libopencv-video406t64 libopencv-videoio406t64 libopencv-viz406t64|Python 3 bindings for the computer vision library
 python3-openssl|23.2.0-1ubuntu0.1|253|48|b||
 python3-packaging|24.0-1|185|41|b||
+python3-pandas|2.1.4+dfsg-7|21514|3043|u|python3-dateutil python3-numpy python3-pandas-lib|data structures for "relational" or "labeled" data
+python3-pandas-lib|2.1.4+dfsg-7|21631|4450|u|python3-numpy|low-level implementations and bindings for pandas
+python3-paramiko|2.12.0-2ubuntu4.1|751|137||python3-nacl|Make ssh v2 connections (Python 3)
 python3-parsedatetime|2.6-3|176|33|u||
+python3-parso|0.8.3-1|359|68|u||Python parser that supports error recovery - Python 3.X
+python3-patsy|0.5.6-1|780|181|u|python3-numpy|statistical models in Python using symbolic formulas
 python3-pcp|6.2.0-1.1build4|429|77|u|libpcp-pmda3t64 libpcp3t64 libpcp-mmv1t64 libpcp-gui2t64 libpcp-import1t64|
 python3-pexpect|4.9-2|212|48|b||
+python3-pil|10.2.0-1ubuntu1.5|1781|456||libfreetype6 libimagequant0 libjpeg8 liblcms2-2 libopenjp2-7 libraqm0 libtiff6 libwebp7 libwebpdemux2 libwebpmux3|Python Imaging Library (Python3)
+python3-pil.imagetk|10.2.0-1ubuntu1.5|108|10|u|python3-pil python3-tk|Python Imaging Library - ImageTk Module (Python3)
 python3-pip|24.0+dfsg-1ubuntu1.3|6862|1320|ub||Python package installer
 python3-pip-whl|24.0+dfsg-1ubuntu1.3|1809|1707|u||
 python3-pkg-resources|68.1.2-2ubuntu1.3|742|168|b||
 python3-platformdirs|4.2.0-1|103|16|||
+python3-pluggy|1.4.0-1|99|21|u||plugin and hook calling mechanisms for Python - 3.x
+python3-ply|3.11-6|249|47|||Lex and Yacc implementation for Python3
 python3-problem-report|2.28.3-0ubuntu0.1|62|27|b||
+python3-prompt-toolkit|3.0.43-1|1440|256|u|python3-wcwidth|library for building interactive command lines (Python 3)
+python3-protobuf|3.21.12-8.2ubuntu0.4|1049|200|u|libprotobuf32t64|Python 3 bindings for protocol buffers
 python3-psshlib|2.3.5-2|72|17|u||
 python3-psutil|5.9.8-2build2|1139|195|||module providing convenience functions for managing processes (Python3)
+python3-psycopg2|2.9.9-1build1|465|132||libpq5|Python 3 module for PostgreSQL
 python3-ptyprocess|0.7.0-5|58|15|b||
+python3-pure-eval|0.2.2-1|52|12|u||Safely evaluate Python AST nodes without side effects
+python3-py|1.11.0-2|373|73|u||Advanced Python development support library (Python 3)
 python3-pyasn1|0.4.8-4ubuntu0.4|391|53|b||
 python3-pyasn1-modules|0.2.8-1|693|68|b||
 python3-pyasyncore|1.0.2-2|43|10|||
+python3-pycparser|2.21-1|613|77||python3-ply|C parser in Python 3
+python3-pycryptodome|3.20.0+dfsg-1|3956|1090|u||cryptographic Python library (Python 3)
+python3-pydantic|1.10.14-1|7456|1856|||Data validation and settings management using Python type hinting
 python3-pygments|2.17.2+dfsg-1|4418|819|b||
+python3-pymysql|1.0.2-2ubuntu1.1|165|39|||Pure-Python MySQL Driver - Python 3.x
 python3-pyparsing|3.1.1-1|415|86|b||
 python3-pyrsistent|0.20.0-1build2|256|56|b||
+python3-pytest|7.4.4-1|1175|306|u|python3-exceptiongroup python3-iniconfig python3-pluggy python3-tomli|Simple, powerful testing in Python3
 python3-pyudev|0.24.0-1|194|33|||
+python3-redis|4.3.4-3|1083|166|u|python3-async-timeout python3-deprecated|Persistent key-value database with network interface (Python 3 library)
+python3-regex|0.1.20221031-2build1|1377|285|u||alternative regular expression module (Python 3)
 python3-requests|2.31.0+dfsg-1ubuntu1.2|233|51|b||elegant and simple HTTP library for Python3, built for human beings
 python3-resolvelib|1.0.1-1|121|26|u||
 python3-rfc3339|1.1-4|32|7|u||
 python3-rich|13.7.1-1|1044|189|b||
+python3-s3transfer|0.10.1-1ubuntu2|313|55||python3-botocore|Amazon S3 Transfer Manager for Python3
+python3-scipy|1.11.4-6build1|60287|15517|u|python3-decorator python3-numpy libblas3 libgfortran5 liblapack3 liblbfgsb0|scientific tools for Python 3
+python3-seaborn|0.13.2-3|1066|225|u|python3-matplotlib python3-numpy python3-pandas python3-scipy|statistical visualization library for Python3
 python3-serial|3.5-2|458|79|b||
 python3-service-identity|24.1.0-1|52|11|b||
 python3-setuptools|68.1.2-2ubuntu1.3|2234|397|b||Python3 Distutils Enhancements
 python3-setuptools-whl|68.1.2-2ubuntu1.3|876|717|u||
+python3-simplejson|3.19.2-1build2|259|55|||simple, fast, extensible JSON encoder/decoder for Python 3.x
 python3-six|1.16.0-4|59|12|b||
+python3-sklearn|1.4.1.post1+dfsg-1build1|12325|2261|u|python3-joblib python3-numpy python3-scipy python3-threadpoolctl python3-sklearn-lib|Python modules for machine learning and data mining - Python 3
+python3-sklearn-lib|1.4.1.post1+dfsg-1build1|21808|3795|u|libgomp1 python3-numpy|low-level implementations and bindings for scikit-learn - Python 3
+python3-smmap|6.0.0-1|91|21|u||pure Python implementation of a sliding window memory map manager
+python3-sniffio|1.3.0-2|34|8|u||detect which async Python library is in use (Python3 version)
+python3-socks|1.7.1+dfsg-1|77|23|u||Python 3 SOCKS client module
 python3-software-properties|0.99.49.4|130|30|b||manage the repositories that you install software from
+python3-soupsieve|2.5-1|163|33|||modern CSS selector implementation for BeautifulSoup (Python 3)
+python3-sqlalchemy|1.4.50+ds1-1build1|6275|1020||python3-greenlet|SQL toolkit and Object Relational Mapper for Python 3
+python3-sqlparse|0.4.4-1ubuntu0.2|165|34|||non-validating SQL parser for Python 3
+python3-stack-data|0.6.3-1|96|23|u|python3-asttokens python3-executing python3-pure-eval|Better tracebacks for Python
+python3-starlette|0.31.1-1|283|50|u|python3-anyio|ASGI library ideal for building high performance asyncio services
+python3-statsmodels|0.14.1+dfsg-2build1|24564|5016|u|python3-numpy python3-pandas python3-patsy python3-scipy python3-statsmodels-lib|Python3 module for the estimation of statistical models
+python3-statsmodels-lib|0.14.1+dfsg-2build1|8367|1492|u|python3-numpy|Python3 low-level implementations and bindings for statsmodels
+python3-structlog|24.1.0-1|218|47|u||structured logging for Python (3.x)
+python3-sympy|1.12-7|24386|3967|u|python3-mpmath|Computer Algebra System (CAS) in Python (Python 3)
 python3-systemd|235-1build4|211|42|b||
+python3-tabulate|0.8.10-1|136|39|||pretty-print tabular data in Python3
+python3-termcolor|1.1.0-4|28|6|u||ANSII Color formatting for output in terminal - Python 3.x
 python3-texttable|1.6.7-1|51|11|u||
+python3-threadpoolctl|3.1.0-1|78|22|u||Python helpers for common threading libraries (BLAS, OpenMP)
 python3-tk|3.12.3-0ubuntu1|463|102||blt libtk8.6 tk8.6-blt2.5|Tkinter - Writing Tk applications with Python 3.x
 python3-toml|0.10.2-1|77|16|u||
 python3-tomli|2.0.1-2|60|16|u||
+python3-tornado|6.4.0-1ubuntu0.8|1750|314|||scalable, non-blocking web server and tools - Python 3 package
+python3-tqdm|4.66.2-2|311|92|u||fast, extensible progress bar for Python 3 and CLI tool
+python3-traitlets|5.5.0-2|467|85|u||Lightweight Traits-like package for Python 3
 python3-twisted|24.3.0-1ubuntu0.3|12961|2063|b||
+python3-typeshed|0.0~git20231111.6764465-3|10582|1275|u||collection of library stubs for Python, with static types
 python3-typing-extensions|4.10.0-1|361|61|b||
 python3-tz|2024.1-2|103|31|b||
+python3-ufolib2|0.16.0+dfsg1-1|185|34|u|python3-fonttools|Unified Font Object (UFO) fonts library
 python3-ujson|5.9.0-1build1|80|25|u|libdouble-conversion3|
+python3-unicodedata2|15.1.0+ds-1build1|1244|362|u||Python unicodedata backport/updates
 python3-update-manager|1:24.04.12|189|43|b||
 python3-urllib3|2.0.7-1ubuntu0.8|461|96|b||
 python3-userpath|1.9.1-1|45|9|u||
+python3-uvicorn|0.27.1-1|237|40|u|python3-wsproto python3-h11 python3-uvloop|ASGI server implementation, using uvloop and httptools (Python3 version)
+python3-uvloop|0.19.0+ds1-2.1|1854|562|u||fast implementation of asyncio event loop on top of libuv
 python3-venv|3.12.3-0ubuntu2.1|6|1|u|python3.12-venv|venv module for python3 (default python3 version)
 python3-virtualenv|20.25.0+ds-2|356|71|u|python3-pip-whl python3-setuptools-whl python3-wheel-whl python3-distlib python3-filelock python3-platformdirs|Python virtual environment creator
 python3-wadllib|1.3.6-5|331|36|b||
+python3-wcwidth|0.2.5+dfsg1-1.1ubuntu1|698|23|||determine printable width of a string on a terminal
 python3-websocket|1.7.0-1|228|38|u||
+python3-werkzeug|3.0.1-3ubuntu0.2|832|170||libjs-jquery|collection of utilities for WSGI applications (Python 3.x)
 python3-wheel|0.42.0-2|238|53|ub||built-package format for Python
 python3-wheel-whl|0.42.0-2|79|68|u||
+python3-wrapt|1.15.0-2build3|153|35|||decorators, wrappers and monkey patching. - Python 3.x
+python3-wsproto|1.2.0-1|102|24|u|python3-h11|WebSockets state-machine based protocol implementation (Python3)
 python3-xkit|0.5.0ubuntu6|110|17|b||
 python3-xmltodict|0.13.0-1ubuntu0.24.04.1|49|14|||
 python3-yaml|6.0.1-2build2|512|123|b||YAML parser and emitter for Python3
+python3-yarl|1.8.2-3build2|192|59|u|python3-multidict|yet another URL library for Python
 python3-zipp|1.0.0-6ubuntu0.1|28|7|b||
+python3-zmq|24.0.1-5build1|1425|287|u|python3-py libzmq5|Python3 bindings for 0MQ library
 python3-zope.interface|6.1-1build1|923|137|b||
 python3.12|3.12.3-1ubuntu0.19|742|651|b||
 python3.12-dev|3.12.3-1ubuntu0.19|502|498||libpython3.12-dev|
@@ -2009,6 +2206,8 @@ udev|255.4-1ubuntu8.19|10854|1875|b||
 udisks2|2.10.1-6ubuntu1.5|1264|298|b||
 ufw|0.36.2-6|849|169|b||program for managing a Netfilter firewall
 unattended-upgrades|2.9.1+nmu4ubuntu1|412|51|b||automatic installation of security upgrades
+unicode-data|15.1.0-1|39485|8879|u||Property data for the Unicode character set
+unixodbc-common|2.3.12-1ubuntu0.24.04.1|25|9|||Common ODBC configuration files
 unminimize|0.2.1|16|4|b||
 unrar-free|1:0.1.3-1build2|56|15|u||Unarchiver for .rar files
 unzip|6.0-28ubuntu4.1|375|174|b||De-archiver for .zip files

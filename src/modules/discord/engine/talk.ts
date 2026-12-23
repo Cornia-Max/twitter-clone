@@ -21,6 +21,7 @@ import {
 import { usd } from '@/world/money';
 import { atComputer, didLately, jobNow, WHAT_HANDS_DO } from '@/world/hands';
 import { overlap } from '@/world/journal';
+import { withoutRole } from '@/world/player';
 import { knownBy, lookUp } from '@/world/lookup';
 import { settings } from '@/world/settings';
 import { runPlannedAct } from './acts';
@@ -455,7 +456,7 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
       authorId: actor.id,
       at: 0,
       kind: 'text',
-      text: resolveText(harmless(said, isKnownAccount), {
+      text: resolveText(harmless(withoutRole(said), isKnownAccount), {
         server,
         channel,
         mayPingEveryone: moderators.includes(line.by)

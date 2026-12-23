@@ -5,6 +5,7 @@ import { chaos, clamp } from '@/kernel/rng';
 import { schedule } from '@/kernel/scheduler';
 import { worldBrief } from '@/world/brief';
 import { lookUp } from '@/world/lookup';
+import { isSeen } from '@/world/pictures';
 import { secrets } from '@/world/settings';
 import { accountById, playerLine } from './accounts';
 import { audienceOfPost, keepWatching } from './audience';
@@ -104,9 +105,6 @@ export interface CrowdOrder {
   quotes?: boolean;
 }
 
-export const ALL_QUOTES =
-  'Every one of these is a quote post: they show the post to their own followers and put a few words above it, so they talk about it and its author to people who have not seen it: "to" is 0.';
-
 /** More comments under one of the player's posts. Returns how many there are now that were not there before. */
 export async function writeCrowd(postId: Id, order: CrowdOrder): Promise<number> {
   const post = storedPost(postId);
@@ -124,17 +122,21 @@ export async function writeCrowd(postId: Id, order: CrowdOrder): Promise<number>
   const existing = said.slice(-14);
   const elsewhere = post.replyToId ? besides(post) : [];
   const older = [...elsewhere.slice(-20), ...said.slice(0, -14), ...quotes].slice(-40);
-  const made = pointsMade([...elsewhere, ...said, ...quotes]);
+  // Whoever quotes it talks to people who have not read the comments: there the same point may be made once more.
+  const made = pointsMade(onlyQuotes ? quotes : [...elsewhere, ...said, ...quotes]);
   const audience = await audienceOfPost(post, author, {
     lane,
     count: Math.min(26, order.count + 8),
-    without: (onlyQuotes ? quotes : said).map((p) => p.authorId).filter((id) => !isMine(id))
+    without: [...(onlyQuotes ? quotes : []), ...said].map((p) => p.authorId).filter((id) => !isMine(id))
   });
-  const { people, mayReply } = audience;
+  const { people, mayReply, fits } = audience;
   if (!people.size) return 0;
   const above = ancestorsOf(post);
   const quoted = storedPost(post.quoteId);
-  await seePictures([post, above.at(-1), quoted, ...existing.filter(({ media }) => media.length)], lane);
+  await seePictures(
+    [post, above.at(-1), quoted, ...existing.filter(({ media }) => media.some((one) => !isSeen(one)))],
+    lane
+  );
   const scene = await sceneOf(post, author);
   const { views } = finalMetrics(post);
   const strangers = views < 2000 ? 1 : 3;
@@ -183,7 +185,7 @@ ${audience.lines}
 <situation>
 The post is ${describeAge(age)} old.${order.because ? ` ${order.because}` : age > 3 * DAY ? ' Who comes now found it by searching, through a profile or a link, and knows how it went on.' : age > 4 * HOUR ? ' Who comes now slept, worked, or got it from somebody who shared it.' : ''}
 Who can reply: ${post.whoCanReply}. ${wishes(order.count, strangers, scene)} ${audience.fans(order.count)}
-Your first comment has number ${existing.length + 1}.${onlyQuotes ? ` ${ALL_QUOTES}` : ''}${onlyQuotes ? '' : ` ${facing(post)}`}
+Your first comment has number ${existing.length + 1}. ${facing(post, onlyQuotes)}
 </situation>${facts ? `\n${facts}` : ''}`,
     schema: Comments
   });
@@ -193,10 +195,11 @@ Your first comment has number ${existing.length + 1}.${onlyQuotes ? ` ${ALL_QUOT
   for (const [ref, { actor }] of fresh) people.set(ref, actor);
   const allowed = onePointEach(comments.slice(0, order.count + 3), made).map((one) => {
     const actor = people.get(one.by);
+    if (!fits(one.text)) return { ...one, text: '', what: '' };
     if (onlyQuotes) return { ...one, kind: 'quote' as const, to: 0 };
     return actor && (one.kind === 'quote' || mayReply(actor)) ? one : { ...one, text: '', what: '' };
   });
-  const chosen = select(allowed, existing, older);
+  const chosen = select(allowed, existing, older, (by) => people.get(by));
   const extras = await furnish(chosen, scene);
   const written = addReplies({
     post: current,
@@ -239,7 +242,7 @@ export async function scrollOn(
     if (!brainAvailable('live'))
       throw new BrainError(secrets.get().anthropicKey ? 'budget' : 'no_key', 'unavailable');
     const found = await write('live');
-    life.set((s) => void (s.more[place] = found ? (s.more[place] ?? 0) + 1 : MOST_MORE));
+    life.set((s) => void (s.more[place] = (s.more[place] ?? 0) + (found ? 1 : MOST_MORE / 2)));
   } catch (error) {
     if (error instanceof BrainError && error.problem === 'refused')
       life.set((s) => void (s.more[place] = MOST_MORE));

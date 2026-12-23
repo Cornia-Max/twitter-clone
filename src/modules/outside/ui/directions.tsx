@@ -93,16 +93,12 @@ export function Legs({
   return (
     <ol className='px-5 pb-2'>
       {legs.map((leg, i) => {
+        // What lies behind is of no use to somebody on the way.
+        if (done !== undefined && done >= leg.to) return null;
         const Icon = MODE_ICON[leg.kind];
         const active = done !== undefined && done >= leg.from && done < leg.to;
         return (
-          <li
-            key={i}
-            className={cn(
-              'flex gap-4 py-2 text-[14px]',
-              done !== undefined && done >= leg.to && 'opacity-50'
-            )}
-          >
+          <li key={i} className='flex gap-4 py-2 text-[14px]'>
             <span className={cn('w-16 shrink-0 pt-0.5 text-right text-[12.5px] tabular-nums', SOFT)}>
               {timeOf(startAt + leg.from, zone)}
             </span>

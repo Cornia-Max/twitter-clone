@@ -48,7 +48,7 @@ export function Travelling({ trip, wide }: { trip: Trip; wide: boolean }): React
         <MapView
           className='absolute! inset-0'
           center={here.at}
-          zoom={leg.kind === 'wait' ? 16 : ZOOM[leg.kind]}
+          zoom={leg.kind === 'wait' ? (trip.mode === 'flight' ? 13.6 : 16) : ZOOM[leg.kind]}
           pitch={trip.mode === 'flight' || trip.mode === 'train' ? 0 : 50}
           bearing={leg.path && trip.mode !== 'flight' && trip.mode !== 'train' ? here.heading : 0}
           fit={follow ? null : [trip.from, trip.to]}

@@ -8,6 +8,7 @@ import { cancelTask, onTask, schedule } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { getActor, noteAbout } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
+import { withoutRole } from '@/world/player';
 import {
   agentSpeaker,
   askForMicrophone,
@@ -404,12 +405,12 @@ export async function keepTalking(id: Id, answered = false): Promise<void> {
       task: 'x.space',
       lane: 'live',
       system: TALK_SYSTEM,
-      prompt: `${worldBrief({ news: 3 })}\n<space title="${space.title}" host="@${accountById(space.hostId)?.handle}">\n${[...cast].map(([handle, a]) => castLine(a, handle)).join('\n')}${space.hand === 'up' || isMine(space.hostId) ? `\n@${me?.handle}: ${me?.name} [THE PLAYER], ${me?.bio || 'no bio'}` : ''}\n</space>\n<said>\n${
+      prompt: `${worldBrief({ news: 3 })}\n<space title="${space.title}" host="@${accountById(space.hostId)?.handle}">\n${[...cast].map(([handle, a]) => castLine(a, handle)).join('\n')}${space.hand === 'up' || isMine(space.hostId) ? `\n@${me?.handle}: ${me?.name} (the player), ${me?.bio || 'no bio'}` : ''}\n</space>\n<said>\n${
         space.lines
           .slice(-16)
           .map(
             (l) =>
-              `@${accountById(l.by)?.handle}${isMine(l.by) ? ' [THE PLAYER]' : ''}: ${l.text.slice(0, 300)}`
+              `@${accountById(l.by)?.handle}${isMine(l.by) ? ' (the player)' : ''}: ${l.text.slice(0, 300)}`
           )
           .join('\n') || '(you join in the middle of the conversation)'
       }\n</said>\nWrite the next ${count} lines.${answered ? ' The player just spoke: the first line answers them.' : ''} Never write lines for the player.`,
@@ -427,7 +428,7 @@ export async function keepTalking(id: Id, answered = false): Promise<void> {
       for (const { by, text } of lines.slice(0, 14)) {
         const actor = cast.get(by);
         if (!actor || !text.trim()) continue;
-        s.lines.push({ at, by: accountOfActor(actor).id, text: text.trim().slice(0, 600) });
+        s.lines.push({ at, by: accountOfActor(actor).id, text: withoutRole(text.trim()).slice(0, 600) });
         at += speakingTime(text);
       }
       s.lines = s.lines.slice(-80);

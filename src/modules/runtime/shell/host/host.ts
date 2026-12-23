@@ -14,6 +14,7 @@ import { attrsOf, dropAttrs, setAttr, shellState } from './state';
 import { Storage } from './storage';
 import { Units } from './units';
 import { isBase, loadCommands, packagesWith } from './commands';
+import { debianPython, UBUNTU_SERVER } from './debian-python';
 import { APT, COMMAND_PACKAGE, PIP_COMMANDS, PREINSTALLED, TOOL_COMMANDS } from './packages';
 import { loadSettings } from './settings';
 import { seedFiles, systemFiles } from './system-files';
@@ -453,22 +454,29 @@ export class Host {
         else list[normalizeDist(name)] = version;
     });
   }
-  /** On the phone "pkg install python-numpy" brings numpy, not pip. */
-  private packaged(): Record<string, string> {
-    return this.kind === 'phone' ? pythonPackages(this.record.packages) : {};
+  /** What packages of the system bring into Python: "pkg install python-numpy", "apt install python3-numpy". */
+  private bring(packages: Record<string, string>): Record<string, string> {
+    return (this.kind === 'phone' ? pythonPackages : debianPython)(packages);
+  }
+  /** apt has set these up. What "pip uninstall" had taken away of them is back. */
+  addPackages(versions: Record<string, string>): void {
+    this.update((r) => {
+      Object.assign(r.packages, versions);
+      for (const name of Object.keys(this.bring(versions))) if (r.pip[name] === '') delete r.pip[name];
+    });
   }
   /** Installed by the player, oldest first; the rest came with the image. */
   addedPip(root?: string | null): string[] {
     const at = this.venv(root);
     if (at) return Object.keys(this.record.venvs![at]);
-    return [...new Set([...Object.keys(this.packaged()), ...Object.keys(this.record.pip)])];
+    return [...new Set([...Object.keys(this.bring(this.record.packages)), ...Object.keys(this.record.pip)])];
   }
   pipPackages(root?: string | null): Record<string, string> {
     const at = this.venv(root);
     if (at) return { ...this.record.venvs?.[at] };
     const base =
       this.kind === 'phone'
-        ? { ...BASE_PIP.phone, ...this.packaged() }
+        ? BASE_PIP.phone
         : this.kind === 'owned' && !this.personal && (!this.machine?.vm || this.record.server)
           ? BASE_PIP.minimal
           : this.kind === 'notebook' || this.personal
@@ -476,7 +484,8 @@ export class Host {
             : BASE_PIP.image;
     const out: Record<string, string> = {};
     const torch = /torch-?v?(\d)\.?(\d+)\.?(\d)/.exec(this.machine?.image ?? '');
-    for (const [name, version] of Object.entries({ ...base, ...this.record.pip }))
+    const brought = this.bring(this.record.packages);
+    for (const [name, version] of Object.entries({ ...brought, ...base, ...this.record.pip }))
       if (version) out[name] = version;
     if (torch && !this.record.pip.torch && out.torch)
       out.torch = `${torch[1]}.${torch[2]}.${torch[3]}+cu${this.cudaVersion.replace('.', '')}`;
@@ -882,7 +891,7 @@ const SYSTEM_PROCESSES: Record<HostKind, [number, string, number, string?][]> = 
 /** Python packages that come with the image. Names normalised like PyPI does. */
 const BASE_PIP: Record<'phone' | 'minimal' | 'image' | 'notebook', Record<string, string>> = {
   phone: { pip: '26.3.1' },
-  minimal: { pip: '24.0', setuptools: '68.1.2', wheel: '0.42.0' },
+  minimal: { ...debianPython(UBUNTU_SERVER), pip: '24.0' },
   image: {
     pip: '25.2',
     setuptools: '80.9.0',

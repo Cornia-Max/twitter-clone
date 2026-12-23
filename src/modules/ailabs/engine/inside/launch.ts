@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { brain, BrainError } from '@/brain';
 import { oneLine, quoted } from '@/brain/quote';
-import { clock, DAY, HOUR, SECOND } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
 import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
@@ -177,6 +177,9 @@ Never use the internal code name. Never promise what the notes about the model c
 It comes out at this very moment, so no list of models has it yet. Never say that it is not released or that something about it is not known.`;
 const Words = z.object({ blurb: z.string(), facts: z.string() });
 
+/** How long the announcement may take, by the clock on the wall. */
+const PATIENCE = 2 * MINUTE;
+
 /** Texts for the release. Without Claude it goes out all the same, with the bare facts. */
 async function wordsFor(
   internal: InternalModel,
@@ -190,8 +193,12 @@ async function wordsFor(
     blurb: launch.purpose || internal.purpose,
     facts: `${lab} released ${launch.name} ${who}.${launch.purpose ? ` What it is for: ${oneLine(launch.purpose).replace(/([^.!?])$/, '$1.')}` : ''} It costs ${priceTag(launch)}, with a context of ${launch.contextLength.toLocaleString('en-US')} tokens.${launch.openWeights ? ' The weights are open.' : ''}`
   };
+  // A bad key or a dead line can keep a question open for a long time. The day of a release does not wait for it.
+  const enough = new AbortController();
+  const timer = setTimeout(() => enough.abort(), PATIENCE);
   try {
     const words = await brain.json({
+      signal: enough.signal,
       task: 'ailabs.inside.words',
       // The day has come and everybody looks at the site: this does not wait behind what goes on in the background.
       lane: 'live',
@@ -207,6 +214,8 @@ async function wordsFor(
   } catch (error) {
     if (!(error instanceof BrainError)) throw error;
     return plain;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -255,7 +264,10 @@ async function letOut(id: string, at: Ms): Promise<void> {
       delete model.launch;
     });
   const nextThen = nextUp(labId)?.seed === candidate.seed;
-  const [{ blurb, facts }] = await Promise.all([wordsFor(internal, launch, entry.name), readRows()]);
+  const [{ blurb, facts }] = await Promise.all([
+    wordsFor(internal, launch, entry.name),
+    Promise.race([readRows(), new Promise<void>((resolve) => setTimeout(resolve, PATIENCE / 4))])
+  ]);
   if (internalById(id)?.state !== 'planned') return;
   // Cut short, as when a lab answers a rival: the finish is missing.
   const early = at < candidate.readyAt - DAY;

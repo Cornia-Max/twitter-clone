@@ -16,6 +16,7 @@ import { hurried } from '../pace';
 import { TOGETHER } from '../partners';
 import { wishForCall } from '../phone-number';
 import { getPlayer, playerName } from '../player';
+import { powersOf } from '../powers';
 import { describeCompany } from '@/world/companies';
 import { areaAddress } from './address';
 import { complete, fileOf, homeOf } from './files';
@@ -175,6 +176,9 @@ export interface Matter {
   place: { label: string; url: string } | undefined;
 }
 
+/** An interview, a viewing, a talk at the counter: whoever keeps the record also keeps the calendar. */
+const MEETING = new Set(['invite_to_meet', 'move_appointment', 'call_off_appointment']);
+
 export function matterOf(actor: Actor, said = '', offered?: Ability[]): Matter {
   const product = productOf(actor);
   const file = fileOf(actor.id);
@@ -187,7 +191,11 @@ export function matterOf(actor: Actor, said = '', offered?: Ability[]): Matter {
     );
   const support = offered ?? customerDesk(actor)?.abilities ?? [];
   // Who decides about the matter also decides whether it is better talked over.
-  const own = [...(product?.changes?.(account) ?? []), ...ringPowers(actor)];
+  const own = [
+    ...(product?.changes?.(account) ?? []),
+    ...ringPowers(actor),
+    ...powersOf(actor, 'talk').filter(({ id }) => MEETING.has(id))
+  ];
   return {
     actor,
     product,

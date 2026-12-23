@@ -5,6 +5,7 @@ import { fameOf, pullOf } from '../fame';
 import { roles } from '../inname';
 import { seats } from '../seats';
 import { campOf } from './state';
+import { mentions } from './words';
 import type { Actor } from '@/contracts/actors';
 import type { Id } from '@/contracts/common';
 import type { Lane } from '@/brain';
@@ -57,10 +58,7 @@ export function ledBy(text = ''): Id | undefined {
   const led = Object.values(seats.get().byId)
     .filter(({ status }) => status === 'active')
     .toSorted((a, b) => b.since - a.since);
-  const said = text.toLowerCase();
-  return (
-    led.find(({ name }) => said.includes(name.toLowerCase())) ?? (currentCompany() ? undefined : led[0])
-  )?.companyId;
+  return (led.find(({ name }) => mentions(text, name)) ?? (currentCompany() ? undefined : led[0]))?.companyId;
 }
 
 /** The well-known name something is said for, and the strangers who follow it. Nobody for a small company. */

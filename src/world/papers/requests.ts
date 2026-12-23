@@ -489,9 +489,12 @@ export function questionsOf(asked: Asked): { key: string; question: string; gues
 
 const REPLY = `You write the answer of the person in <me> to the message in <message>. Usually a draft exists, and since then something changed: they answered questions, or some papers are not attached, or will follow. Where there is no draft, write it from <me> and <attached>. Write the final text: the voice of the person in <me>, never that of the sender, point by point in the order of the sender, plain, first person, greeting and sign-off. Only facts from <me>, <answers> and the draft. Never add a wish, an offer or a weak point of your own. Say of every file in <attached> what it is for, never mention a file that is not there, and say plainly what cannot be given or, if something is named there, what follows later. No brackets, no placeholders.`;
 
+/** `written`: a document that was written for this one answer, by its title. Everything else is true whatever is said. */
+export type Made = Sent & { written?: string };
+
 /** With `question` one more thing has to be known before a document can be written. */
 export type Gathered =
-  | { ok: true; files: Sent[]; text: string; followed: string[] }
+  | { ok: true; files: Made[]; text: string; followed: string[] }
   | { ok: false; message: string; question?: string };
 
 /**
@@ -518,11 +521,12 @@ export async function gather(
   } = {}
 ): Promise<Gathered> {
   const company = asked.companyId ? companyById(asked.companyId) : undefined;
-  const files: Sent[] = [];
+  const files: Made[] = [];
   const follow: string[] = [];
   const failed: string[] = [];
-  const add = (url: string, name: string, sizeBytes: number): void => {
-    if (!files.some((file) => file.url === url)) files.push({ url, name, mime: mimeOf(name), sizeBytes });
+  const add = (url: string, name: string, sizeBytes: number, written?: string): void => {
+    if (!files.some((file) => file.url === url))
+      files.push({ url, name, mime: mimeOf(name), sizeBytes, ...(written && { written }) });
   };
   if (company && !guessed)
     for (const [question, answer] of Object.entries(answers)) tell(company.id, question, answer);
@@ -585,7 +589,13 @@ export async function gather(
           );
         const place = parseVfsUrl(paper.url);
         const stat = place && (await vfs.stat(place.volume, place.path));
-        if (stat) add(paper.url, stat.name, stat.size);
+        if (stat)
+          add(
+            paper.url,
+            stat.name,
+            stat.size,
+            kind && !(kind.by === 'words' && kind.asks) ? undefined : (need.write?.title ?? piece.title)
+          );
         else {
           // Thrown away in Files: papers of the register can always be printed again.
           paper = await makePaper(

@@ -5,6 +5,7 @@ import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { clamp, hash, rng } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { checkFiles, readFiles } from '@/world/papers';
+import { saidWithout } from '@/world/pictures';
 import { applyDecided } from '@/world/account-desk/start';
 import { restrictAccount } from '@/world/accounts';
 import { actorCard, converse, getActor, noteAbout } from '@/world/actors';
@@ -277,6 +278,10 @@ async function situationFor(item: Email, address: string, sender: string, actor?
     (m) => m.threadId === item.threadId && m.provenance !== 'player' && sameMailbox(m.from.email, address)
   );
   const role = roleInMail(item);
+  // A mail with nothing in it but a GIF.
+  const wordless =
+    !splitText(item.text).body.trim() &&
+    saidWithout(`[${/usually sent to say "[^"]+"/.exec(await describeAttachments(item))?.[0] ?? ''}]`);
   const [facts, links] = await Promise.all([
     actor?.real && org && (orgOf(actor) || actor.reach >= PUBLIC)
       ? tryService('agency')?.dossier(actor.id)
@@ -309,6 +314,7 @@ async function situationFor(item: Email, address: string, sender: string, actor?
       `They sit down to this matter for the ${ordinal(theirs.length + 1)} time since ${new Date(Math.min(...theirs.map(({ at }) => at))).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}, ${got ? `and the player has paid them ${usd(got)}` : 'so far for nothing'}. What they said they would do once they have what they asked for stands in their mails above, and the player holds them to it.`,
     actor && onTheirDesk(item.threadId, actor.id),
     links && `If they follow the links:\n${links}`,
+    wordless,
     'messages holds one email or none: the plain text exactly as this person would type it at this moment of their day, on the phone or the machine they have in front of them, greeting and sign-off as they do it. No subject line, no quoted text, no placeholders.'
   ]
     .filter(Boolean)

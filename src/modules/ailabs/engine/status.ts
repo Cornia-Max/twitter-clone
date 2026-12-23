@@ -350,6 +350,67 @@ export const updateIncident = (id: Id, stage: Stage, text: string): void =>
     if (stage === 'resolved') incident.to = at;
   });
 
+/** The notice that stands open on a status page because somebody there put it up. */
+export const openNotice = (host: string): Incident | undefined =>
+  statusBook.get().caused.findLast((one) => one.page === host && isOpen(one));
+const wordsOf = ({ title, updates }: Incident): string => `${title}: ${updates.at(-1)?.text ?? ''}`;
+export const noticeNow = (host: string): string => {
+  const one = openNotice(host);
+  return one ? wordsOf(one) : '';
+};
+/**
+ * Puts a notice on a status page in one line: 'title: what happens'. 'over: …' closes the open one, '' takes it off as if
+ * it had never been there, and a line that stood there before brings that notice back.
+ */
+export function putNotice(host: string, line: string): void {
+  const page = PAGES.find((entry) => entry.host === host);
+  if (!page) return;
+  const running = openNotice(host);
+  const text = line.trim();
+  const change = (id: Id, how: (incident: Incident) => void): void =>
+    statusBook.set((s) => {
+      const incident = s.caused.find((entry) => entry.id === id);
+      if (incident) how(incident);
+    });
+  if (!text) {
+    if (running) statusBook.set((s) => void (s.caused = s.caused.filter(({ id }) => id !== running.id)));
+    return;
+  }
+  const over = /^over\b\s*:?\s*/i.exec(text);
+  if (over) {
+    if (running)
+      updateIncident(
+        running.id,
+        'resolved',
+        text.slice(over[0].length) || 'This incident has been resolved.'
+      );
+    return;
+  }
+  const colon = text.indexOf(':');
+  const head = (colon < 0 ? text : text.slice(0, colon)).trim();
+  const rest = colon < 0 ? '' : text.slice(colon + 1).trim();
+  const earlier = statusBook
+    .get()
+    .caused.findLast((one) => one.page === host && one.title === head && clock.now() - one.from < 2 * DAY);
+  if (earlier && !isOpen(earlier) && earlier.updates.at(-2)?.text === rest)
+    return change(earlier.id, (one) => {
+      one.updates.pop();
+      one.to = OPEN_END;
+    });
+  if (running?.title === head) {
+    if (running.updates.at(-2)?.text === rest) return change(running.id, (one) => void one.updates.pop());
+    return updateIncident(running.id, 'identified', rest || text);
+  }
+  const said = text.toLowerCase();
+  const hit = page.components.filter((name) => said.includes(name.split(' (')[0].toLowerCase()));
+  declareIncident(host, {
+    title: head.slice(0, 120),
+    impact: /unavailable|outage|offline|\bdown\b/i.test(head) ? 'critical' : 'minor',
+    components: hit.length ? hit : page.components.slice(0, 1),
+    text: rest || 'We are currently investigating this issue.'
+  });
+}
+
 export function startStatus(): void {
   if (!statusBook.get().since) statusBook.set((s) => void (s.since = clock.now()));
 }

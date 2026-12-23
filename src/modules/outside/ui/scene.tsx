@@ -28,6 +28,7 @@ import { usd } from '@/world/money';
 import { getPlayer, playerName } from '@/world/player';
 import { unlockVoices, useMicrophoneLine } from '@/world/voice';
 import { playerLook } from '../engine/cast';
+import { capital } from '../engine/localtime';
 import { KIND_LABEL } from '../engine/kinds';
 import {
   dismiss,
@@ -244,7 +245,6 @@ function BillCard({ scene }: { scene: Scene }): React.JSX.Element | null {
   );
 }
 
-const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 const nameOf = (person?: ScenePerson): string => (person ? calledOf(person) : 'them');
 /** 'Shauna', or 'the barista'. */
 const shortOf = (person: ScenePerson): string =>

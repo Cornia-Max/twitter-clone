@@ -4,15 +4,17 @@ import { onTask, schedule } from '@/kernel/scheduler';
 import { actors, converse, getActor } from '@/world/actors';
 import { handleSmsTo, receiveSms, sendSms, sms, smsHandlerFor } from '@/world/comms';
 import { grantPowers } from '@/world/powers';
+import { officeKnown } from '@/world/offices';
 import { playerName, simulatedPhoneNumber } from '@/world/player';
+import { officePlace } from './journey/hosts';
 import { nearest } from './places';
 import { dateTime, localIso, parseLocal, timeOf } from './localtime';
 import { homePlace } from './state';
 import { agreeToVideo, arrange, cancel, onVisitsChanged, reschedule, visitOf, visits } from './visits';
 import type { Power } from '@/world/powers';
 import type { Actor } from '@/contracts/actors';
-import type { Id, Ms, Unsubscribe } from '@/contracts/common';
-import type { Place, PlaceKind } from '@/contracts/outside';
+import type { GeoPlace, Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { PlaceKind } from '@/contracts/outside';
 import type { Appointment } from './types';
 
 declare module '@/kernel/scheduler' {
@@ -62,7 +64,7 @@ const inFuture = (at: Ms | null): true | string =>
         : true;
 
 /** Whoever lives elsewhere has to travel for a meeting. */
-function townOf(actor: Actor, { city }: Place): string {
+function townOf(actor: Actor, { city }: GeoPlace): string {
   if (!city) return '';
   return actor.location && !actor.location.toLowerCase().includes(city.toLowerCase())
     ? ` in ${city}, only if they are there anyway or would really travel from ${actor.location} for it`
@@ -70,9 +72,13 @@ function townOf(actor: Actor, { city }: Place): string {
 }
 
 /** Asks for a meeting in person. Used in conversations, by themselves, and at the end of a scene for "next time". */
-export const invitePower = (actor: Actor, near: Place = homePlace()): Power => ({
+export const invitePower = (actor: Actor, near: GeoPlace = homePlace()): Power => ({
   id: 'invite_to_meet',
-  what: `arrange a meeting in person with the player${townOf(actor, near)}, when both really want it. Nothing is arranged without this: whoever says yes to a day, a time and a place uses it with the same answer. text: local date and time, kind of place and topic, separated by |, like "${localIso(clock.now() + 3 * DAY, near.timezone).slice(0, 11)}15:00 | cafe | going through the numbers". Places: ${WHERE.join(', ')}.`,
+  what: `${
+    actor.kind === 'org'
+      ? `give the player an appointment in person${near.city ? ` in ${near.city}` : ''}: an interview, a talk with whoever decides, a viewing. The calendars of the colleagues concerned are open to you, nobody else arranges it for you, and it is only real when this is done`
+      : `arrange a meeting in person with the player${townOf(actor, near)}, when both really want it. Nothing is arranged without this: whoever says yes to a day, a time and a place uses it with the same answer`
+  }. text: local date and time, kind of place and topic, separated by |, like "${localIso(clock.now() + 3 * DAY, near.timezone).slice(0, 11)}15:00 | cafe | going through the numbers". Places: ${WHERE.join(', ')}.`,
   allow: ({ text }) => {
     const plan = parseInvitation(text, near.timezone);
     if (!plan) return 'date, place and topic have to be given as described';
@@ -83,7 +89,8 @@ export const invitePower = (actor: Actor, near: Place = homePlace()): Power => (
   run: async ({ text }) => {
     const plan = parseInvitation(text, near.timezone);
     if (!plan) return '';
-    const place = await nearest(plan.kind, near);
+    const own = actor.kind === 'org' && plan.kind === 'office' ? await officePlace(actor.id) : null;
+    const place = own ?? (await nearest(plan.kind, near));
     arrange({
       kind: 'meeting',
       title: `${actor.name}: ${plan.about}`.slice(0, 90),
@@ -96,13 +103,22 @@ export const invitePower = (actor: Actor, near: Place = homePlace()): Power => (
   }
 });
 
+/** Where they would see the player: a company at its head office, a person in the player's town. */
+const doorOf = (actor: Actor): GeoPlace =>
+  (actor.kind === 'org' && officeKnown(actor.id)?.place) || homePlace();
+
 function powersOver(actor: Actor): Power[] {
   const [visit] = openWith(actor.id);
   const invitation: Power[] =
     actor.kind === 'service' || actor.relation.blockedPlayer
       ? []
       : // Nobody proposes that to a stranger out of the blue; asked for a coffee, they can say yes.
-        [{ ...invitePower(actor), ...(actor.relation.familiarity < 4 && { when: 'talk' as const }) }];
+        [
+          {
+            ...invitePower(actor, doorOf(actor)),
+            ...(actor.relation.familiarity < 4 && { when: 'talk' as const })
+          }
+        ];
   if (!visit) return invitation;
   const zone = homePlace().timezone;
   const about = `"${visit.title}" (${visit.at !== undefined ? localIso(visit.at, zone) : 'no fixed time'}, ${visit.byVideo ? 'by video' : visit.place.name})`;

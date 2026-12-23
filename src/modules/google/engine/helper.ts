@@ -6,6 +6,7 @@ import { roleInMail, roleLine } from '@/world/inname';
 import { companyById, companyFor, impostor, kindOf, lineOf, makePaper } from '@/world/papers';
 import { kindsFor } from '@/world/papers/kinds';
 import { attach, createDraft, getMail, saveDraft, send } from './compose';
+import { readAlong } from './files';
 import { reportSpam } from './actions';
 import { messageOf } from './requests';
 import { isAutomatic } from './receive';
@@ -58,6 +59,7 @@ async function read(ref: string): Promise<Talk | undefined> {
   if (!newest) return undefined;
   const message = await messageOf(newest);
   const role = roleInMail(newest);
+  const along = await readAlong(all);
   return {
     companyId: role?.companyId,
     app: 'gmail',
@@ -69,9 +71,9 @@ async function read(ref: string): Promise<Talk | undefined> {
     lines: all.map((m) => ({
       mine: isMine(m),
       name: nameOf(m),
-      text: splitText(m.text).body,
+      text: [splitText(m.text).body, along.get(m.id)?.said].filter(Boolean).join('\n'),
       at: m.at,
-      files: m.attachments?.map(({ name }) => name)
+      files: along.get(m.id)?.files
     })),
     stamp: all.at(-1)!.id,
     place: [

@@ -24,7 +24,8 @@ import {
   readChat,
   safetyKey,
   seeChat,
-  toSafety
+  toSafety,
+  writing
 } from '../../engine/inside/messages';
 import { people, treat, turnKey, unlock, usersOf } from '../../engine/inside/users';
 import { modelById } from '../../engine/race/state';
@@ -246,6 +247,7 @@ export function ChatPage({ chat, user }: { chat: Chat; user?: AppUser }): React.
   const app = productOfLab(lab.id);
   const dark = os.use((s) => s.theme === 'dark');
   const { state } = working.use((s) => ({ state: s.by[chatKey(chat.id)] }));
+  const { far } = writing.use((s) => ({ far: s.by[chat.id] }));
   const { examples } = behaviour.use((s) => ({ examples: s.examples[lab.id] }));
   crews.use((s) => s.by);
   const [english, setEnglish] = useState(false);
@@ -257,7 +259,7 @@ export function ChatPage({ chat, user }: { chat: Chat; user?: AppUser }): React.
   }, [missing, chat.id]);
   const name = user?.name ?? 'Somebody';
   const model = chat.modelId ? modelById(chat.modelId) : undefined;
-  const turns = chat.turns ?? (chat.opening ? [{ by: 'them' as const, text: chat.opening }] : []);
+  const turns = chat.turns ?? far ?? (chat.opening ? [{ by: 'them' as const, text: chat.opening }] : []);
   const kept = examples?.includes(chat.opening);
   const foreign = chat.language !== 'English';
   return (
@@ -319,7 +321,11 @@ export function ChatPage({ chat, user }: { chat: Chat; user?: AppUser }): React.
               </div>
             );
           })}
-          <Waiting work={chatKey(chat.id)} text='Opening the chat' onAgain={() => void readChat(chat.id)} />
+          <Waiting
+            work={chatKey(chat.id)}
+            text={far ? 'The rest is on its way' : 'Opening the chat'}
+            onAgain={() => void readChat(chat.id)}
+          />
         </div>
       )}
       {foreign && chat.turns && (

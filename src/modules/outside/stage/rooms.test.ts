@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { canMake } from './render/furniture';
 import { besidePerson, findPath, walkGrid } from './path';
-import { collides } from './plan';
+import { collides, halfExtents } from './plan';
 import { planOf, roomOf } from './rooms';
 import type { PlaceKind } from '@/contracts/outside';
 
@@ -27,7 +27,12 @@ const SEEDS = Array.from({ length: 40 }, (_, i) => `place-${i}`);
 const ROOMS: [string, PlaceKind, string][] = [
   ...KINDS.map((kind): [string, PlaceKind, string] => [kind, kind, '']),
   ['the seat of a government', 'government', 'seat:'],
-  ['a hearing', 'government', 'hearing:']
+  ['a hearing', 'government', 'hearing:'],
+  ['a border', 'airport', 'on:border:'],
+  ['a plane', 'other', 'on:plane:'],
+  ['a train', 'other', 'on:train:'],
+  ['a bus', 'other', 'on:bus:'],
+  ['a cab', 'other', 'on:cab:']
 ];
 
 describe.each(ROOMS)('%s', (_, kind, what) => {
@@ -126,4 +131,19 @@ it('knows how to build everything it plans', () => {
     ).filter((kind) => !canMake(kind))
   );
   expect([...missing]).toEqual([]);
+});
+
+it('has a chair under everybody who sits in a vehicle, and one of them is the player', () => {
+  for (const what of ['plane', 'train', 'bus', 'cab'])
+    for (const p of SEEDS.map((seed) => planOf('other', `on:${what}:${seed}`))) {
+      const chairs = p.items.filter(({ kind }) => kind === 'cabinSeats');
+      for (const { id, x, z } of p.spots.filter((s) => s.seat)) {
+        const under = chairs.some((c) => {
+          const [hx, hz] = halfExtents(c);
+          return Math.abs(c.x - x) < hx && Math.abs(c.z - z) < hz;
+        });
+        expect(under, `${what} ${id}`).toBe(true);
+      }
+      expect(p.spots.filter((s) => s.role === 'the player')).toHaveLength(1);
+    }
 });

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { brain, BrainError } from '@/brain';
+import { readSoFar } from '@/brain/partial';
 import { oneLine, quoted } from '@/brain/quote';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
@@ -67,6 +68,10 @@ export const messages = createSlice(
   }),
   { compact: (s) => ({ ...s, chats: s.chats.slice(0, 90) }) }
 );
+/** Chats that are being written at this moment, as far as they go: a long one takes half a minute, and nobody waits for its end. */
+export const writing = createSlice('ailabs_writing', () => ({ by: {} as Record<Id, Turn[]> }), {
+  persist: false
+});
 export const chatsOf = (labId: Id, all: Chat[]): Chat[] => all.filter((one) => one.labId === labId);
 
 export const inboxKey = (labId: Id): string => `messages:${labId}`;
@@ -85,7 +90,7 @@ export function moreDue(labId: Id, now: Ms = clock.now()): boolean {
 
 const SYSTEM = `You show the head of an AI company what people write to its assistant, in a game: chats that people agreed to share, and chats that were reported. All of them are invented; never a real person, and no real brand or company besides the app itself.
 <chats> gives the bare facts of each: age, country, initials, temperament from 0 to 1, what they pay, how long ago it was, what kind of chat it is, how long its first message is, and the letter with which the thing it is about begins in English. Work out who that turns out to be, one particular person with one particular life, the way a census of the whole planet would find them, and what brought exactly this person to an assistant at that hour. 
-matter: the one concrete thing it is about, in English, a noun with a detail of its own; its first letter is the letter of the facts, so it is never the first thing that comes to mind. It comes out of that life: something they own, owe, broke, have to say to somebody, cannot make sense of, are ashamed of, are curious about at that hour. Nothing about the app, its plans or its limits, unless the kind is wish or trouble, and then it is still about that matter.
+matter: the one concrete thing it is about, in English, a noun with a detail of its own; its first letter is the letter of the facts, so it is never the first thing that comes to mind. It comes out of that life: something they own, owe, broke, have to say to somebody, cannot make sense of, are ashamed of, are curious about at that hour. What stands in <not_again> comes no second time: not the matter, not the kind of paper or thing, not the person on the other side of it. Nothing about the app, its plans or its limits, unless the kind is wish or trouble, and then it is still about that matter.
 opening: the first message exactly as this person types it into the app: in the language they speak at home and in its own script, with their own spelling, haste, manners, half sentences and pasted bits, and about as long as the facts say. Many write in the middle of something and explain nothing. How they begin, how they ask and whether they ask at all differs from person to person. Nothing that sounds like an advertisement. What <what_is_going_on> tells may show in one or two of them, in passing.
 The kinds: thanks, wish (they want something the assistant cannot do yet), trouble (it was wrong, slow, too long, misunderstood them, or cost them something), funny, everyday.
 about: in English, one or two sentences: what they want and how the chat goes.
@@ -101,7 +106,7 @@ const Bunch = (refs: string[]) =>
       .array(
         z.object({
           ref: z.enum(refs as [string, ...string[]]),
-          name: z.string().describe('with the initials of the facts'),
+          name: z.string().describe('first and last name written out, with the initials of the facts'),
           picture: z.enum(['man', 'woman', 'something else', 'none']),
           handle: z.string().describe('on X, without @'),
           work: z.string().describe('1 to 4 words'),
@@ -289,6 +294,18 @@ export const seeChat = (id: Id): void => {
   if (!chatById(id)?.read) edit(id, (chat) => void (chat.read = true));
 };
 
+const whole = (opening: string, rest: { by?: unknown; text?: unknown }[]): Turn[] => {
+  const turns = rest
+    .slice(0, 13)
+    .flatMap(({ by, text }): Turn[] =>
+      (by === 'them' || by === 'it') && typeof text === 'string' && text.trim()
+        ? [{ by, text: text.trim().slice(0, 6000) }]
+        : []
+    );
+  if (turns[0]?.by === 'them') turns.shift();
+  return [{ by: 'them', text: opening }, ...turns];
+};
+
 /** The whole chat, from its first message to its last. */
 export const readChat = (id: Id): Promise<void> =>
   once(chatKey(id), async () => {
@@ -297,28 +314,34 @@ export const readChat = (id: Id): Promise<void> =>
     if (!chat || chat.turns || chat.refused) return;
     const model = chat.modelId ? modelById(chat.modelId) : undefined;
     const house = toldNow(appKey(chat.labId));
-    const { turns } = await brain.json({
-      task: 'ailabs.inside.chat',
-      lane: 'live',
-      system: CHAT,
-      prompt: [
-        `<the_assistant>\n${oneLine(chatAppOf(chat.labId).name)}${model ? `, with the model ${oneLine(model.name)}` : ''}, by ${labEntry(chat.labId)?.name}\n${house ? `How it is told to talk to everybody:\n    ${quoted(house)}\n` : ''}${model ? toldLines(model.id).join('\n') : ''}\n</the_assistant>`,
-        `<the_person>${oneLine(user?.name ?? 'Somebody')}, ${oneLine(user?.who ?? '')}. Writes like this: ${oneLine((user && getActor(user.actorId)?.voice) ?? '')}. Language: ${chat.language}</the_person>`,
-        `<about>${chat.about}</about>`,
-        `<opening>\n    ${quoted(chat.opening)}\n</opening>`
-      ].join('\n\n'),
-      schema: Rest,
-      maxTokens: 3600
-    });
-    const rest = turns.slice(0, 13).filter(({ text }) => text.trim());
-    if (rest[0]?.by === 'them') rest.shift();
-    if (!rest.length) throw new BrainError('bad_output', 'The chat did not load.');
-    edit(id, (one) => {
-      one.turns = [
-        { by: 'them', text: chat.opening },
-        ...rest.map(({ by, text }) => ({ by, text: text.trim().slice(0, 6000) }))
-      ];
-    });
+    const far = (turns?: Turn[]): void =>
+      writing.set((s) => {
+        if (turns) s.by[id] = turns;
+        else delete s.by[id];
+      });
+    const { turns } = await brain
+      .json({
+        task: 'ailabs.inside.chat',
+        lane: 'live',
+        system: CHAT,
+        prompt: [
+          `<the_assistant>\n${oneLine(chatAppOf(chat.labId).name)}${model ? `, with the model ${oneLine(model.name)}` : ''}, by ${labEntry(chat.labId)?.name}\n${house ? `How it is told to talk to everybody:\n    ${quoted(house)}\n` : ''}${model ? toldLines(model.id).join('\n') : ''}\n</the_assistant>`,
+          `<the_person>${oneLine(user?.name ?? 'Somebody')}, ${oneLine(user?.who ?? '')}. Writes like this: ${oneLine((user && getActor(user.actorId)?.voice) ?? '')}. Language: ${chat.language}</the_person>`,
+          `<about>${chat.about}</about>`,
+          `<opening>\n    ${quoted(chat.opening)}\n</opening>`
+        ].join('\n\n'),
+        schema: Rest,
+        // There is one attempt only while it is shown as it comes, so it has room.
+        maxTokens: 6000,
+        onText: (soFar) => {
+          const { turns: some } = (readSoFar(soFar) ?? {}) as { turns?: unknown };
+          if (Array.isArray(some)) far(whole(chat.opening, some as Partial<Turn>[]));
+        }
+      })
+      .finally(() => far());
+    const all = whole(chat.opening, turns);
+    if (all.length < 2) throw new BrainError('bad_output', 'The chat did not load.');
+    edit(id, (one) => void (one.turns = all));
   });
 
 export const englishKey = (id: Id): string => `english:${id}`;

@@ -210,7 +210,15 @@ export function movePlan(planId: Id, at: Ms): string | null {
 const apart = (plan: Pick<Launch, 'outputPerMUsd'>, basedOn: string): number =>
   Math.abs(Math.log(plan.outputPerMUsd / (modelById(basedOn)?.outputPerMUsd ?? plan.outputPerMUsd))) / 1.2;
 
-const freeOf = (labId: Id): InternalModel[] => internalsOf(labId).filter(({ state }) => state === 'inside');
+/** What can still become something. One that another plan is waiting for (not the one with this `id`) is spoken for. */
+const freeOf = (labId: Id, id: Id): InternalModel[] => {
+  const promised = new Set(
+    wantedOf(labId).flatMap((one) => (one.id !== id && one.candidate ? [one.candidate.seed] : []))
+  );
+  return internalsOf(labId).filter(
+    ({ state, candidate }) => state === 'inside' && !promised.has(candidate.seed)
+  );
+};
 
 /** The model becomes this plan. False: something is in the way, and the plan stays an idea. */
 function bind(plan: Wanted, model: InternalModel): boolean {
@@ -264,7 +272,7 @@ export function serve(labId: Id): void {
   // What lies in the drawer is not known yet. Without Claude it stays closed, and plans go by the calendar of the race.
   if (!chairOf(labId) || looking === 'busy' || (needsCast(labId) && !looking)) return;
   for (const plan of wantedOf(labId)) {
-    const best = freeOf(labId).sort(
+    const best = freeOf(labId, plan.id).sort(
       (a, b) => apart(plan, a.candidate.basedOn) - apart(plan, b.candidate.basedOn)
     )[0];
     // One of another class altogether is no answer to what was asked for.
@@ -372,7 +380,15 @@ async function talkAbout(labId: Id, id: Id): Promise<void> {
   const plan = planById(planId);
   const lab = labEntry(labId);
   if (!plan || !lab || !chairOf(labId)) return;
-  const free = freeOf(labId).filter(({ candidate }) => apart(plan, candidate.basedOn) < 1);
+  const free = freeOf(labId, planId).filter(({ candidate }) => apart(plan, candidate.basedOn) < 1);
+  // They speak of the day that stands on the card. With nothing free that is not the one the head asked for.
+  if (!isInternal(planId) && !free.length) lookAhead(planId);
+  const waits = wantedOf(labId).find((one) => one.id === planId);
+  const day = waits ? dayOf(waits) : plan.at;
+  const late =
+    waits?.candidate && day !== plan.at
+      ? ` The head asked for ${new Date(plan.at).toDateString()}, but research has nothing free for it before ${new Date(waits.candidate.readyAt).toDateString()}.`
+      : '';
   const others = cardsOf(labId).filter(({ id, standing }) => id !== planId && standing !== 'out');
   const app = productOfLab(labId);
   const plans = app?.plans.filter(({ id }) => plan.planIds.includes(id)).map(({ name }) => name) ?? [];
@@ -383,7 +399,7 @@ async function talkAbout(labId: Id, id: Id): Promise<void> {
       system: SYSTEM,
       prompt: [
         `<company>${lab.name}</company>\n<today>${new Date(clock.now()).toDateString()}</today>`,
-        `<the_plan>\n${oneLine(plan.name)}, on ${new Date(plan.at).toDateString()}. What it is for: ${oneLine(plan.purpose)}\n${priceTag(plan)}. ${plan.audience === 'preview' ? 'As a preview.' : 'For everybody.'} ${app ? (plans.length ? `In ${app.name} on ${plans.join(', ')}.` : `Not in ${app.name}, only through the API.`) : ''}${plan.openWeights ? ` Open weights, licence: ${LICENSES[plan.license ?? 'own'].name}.` : ''}${plan.stress ? `\nWhat people should talk about, in the head's words: ${quoted(plan.stress)}` : ''}\n</the_plan>`,
+        `<the_plan>\n${oneLine(plan.name)}, on ${new Date(day).toDateString()}.${late} What it is for: ${oneLine(plan.purpose)}\n${priceTag(plan)}. ${plan.audience === 'preview' ? 'As a preview.' : 'For everybody.'} ${app ? (plans.length ? `In ${app.name} on ${plans.join(', ')}.` : `Not in ${app.name}, only through the API.`) : ''}${plan.openWeights ? ` Open weights, licence: ${LICENSES[plan.license ?? 'own'].name}.` : ''}${plan.stress ? `\nWhat people should talk about, in the head's words: ${quoted(plan.stress)}` : ''}\n</the_plan>`,
         isInternal(planId)
           ? `<behind_it>${describe(internalById(planId)!)}</behind_it>`
           : `<free>\n${free.map(describe).join('\n') || 'nothing at the moment'}\n</free>`,

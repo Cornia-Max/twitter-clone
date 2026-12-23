@@ -33,7 +33,7 @@ import type {} from '@/contracts/emergency';
 import type {} from '@/contracts/household';
 import type { PaySource } from '@/contracts/money';
 import type { Place, PlaceKind } from '@/contracts/outside';
-import type { Room } from '../stage/types';
+import type { Look, Room } from '../stage/types';
 import type { Offer } from './scene-prompt';
 import type { Encounter, Scene, ScenePerson } from './types';
 
@@ -167,10 +167,10 @@ export function enterPlace(place: Place): string | null {
 }
 
 /** Looks for company where one happens to be: on the pavement, in a train, at a gate. */
-export function lookAround(place: Place, situation: string): string | null {
+export function lookAround(place: Place, situation: string, stopped?: Look): string | null {
   const { scene } = outside.get();
   if (scene && scene.status !== 'over') return 'You are in the middle of something.';
-  setScene(blank(place, situation, { passing: true }));
+  setScene(blank(place, situation, { passing: true, stopped }));
   void openScene();
   return null;
 }
@@ -273,6 +273,9 @@ export async function openScene(): Promise<void> {
     const [where, room] = await Promise.all([placeText(scene), loadRoom(scene.place.kind, scene.place.id)]);
     const listed = scene.people.map((person) => personCard(person, scene.situation)).join('\n\n');
     const mood = rng(scene.id);
+    // In a carriage the player has a seat of their own.
+    const own = room.spots.find(({ role }) => role === 'the player')?.id;
+    if (own) room.spots = room.spots.filter(({ id }) => id !== own);
     const answer = await brain.json({
       task: 'outside.enter',
       lane: 'live',
@@ -302,6 +305,9 @@ export async function openScene(): Promise<void> {
     const latest = currentScene();
     if (latest?.id !== scene.id || latest.status !== 'opening') return;
     const next = open(latest, answer, expected, now);
+    if (own) next.near = own;
+    const { stopped } = latest;
+    if (stopped && next.people[0]) Object.assign(next.people[0].look, stopped);
     const spots = new Set(room.spots.map(({ id }) => id));
     for (const [i, person] of next.people.entries()) {
       const listedAs = answer.people.find(({ who }) => who === person.id);

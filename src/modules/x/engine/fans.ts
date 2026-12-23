@@ -2,7 +2,7 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
 import { getActor } from '@/world/actors';
-import { setRegulars, setSpoke, setTalk } from '@/world/fans';
+import { mentions, setRegulars, setSpoke, setTalk } from '@/world/fans';
 import { accountById, accountOfCompany, findAccount } from './accounts';
 import { moveHead } from './head';
 import { settleFollowers } from './metrics';
@@ -17,7 +17,7 @@ import type { StoredAccount } from './types';
 /** What invented people have said about a name lately, newest first: somebody may take its side there. */
 function talkedOf(name: string, names: string[]): { id: Id; by: string; text: string }[] {
   const now = clock.now();
-  const words = [name, ...names].map((word) => word.toLowerCase()).filter((word) => word.length > 3);
+  const words = [name, ...names].filter((word) => word.length > 3);
   return Object.values(posts.get().byId)
     .filter(
       (post) =>
@@ -27,22 +27,20 @@ function talkedOf(name: string, names: string[]): { id: Id; by: string; text: st
         !isMine(post.authorId) &&
         post.createdAt <= now &&
         now - post.createdAt < 2 * DAY &&
-        words.some((word) => post.text.toLowerCase().includes(word))
+        mentions(post.text, ...words)
     )
     .toSorted((a, b) => b.createdAt - a.createdAt)
     .slice(0, 6)
     .map((post) => ({ id: post.id, by: `@${accountById(post.authorId)?.handle ?? '?'}`, text: post.text }));
 }
 
-function saidBy(actorId: Id, names: string[], since: Ms): string | undefined {
-  const words = names.map((word) => word.toLowerCase());
-  return Object.values(posts.get().byId).find(
-    ({ authorId, createdAt, text }) =>
-      createdAt >= since &&
-      accountById(authorId)?.actorId === actorId &&
-      words.some((word) => text.toLowerCase().includes(word))
-  )?.text;
-}
+const saidBy = (actorId: Id, names: string[], since: Ms): string[] =>
+  Object.values(posts.get().byId)
+    .filter(
+      ({ authorId, createdAt, text }) =>
+        createdAt >= since && accountById(authorId)?.actorId === actorId && mentions(text, ...names)
+    )
+    .map(({ text }) => text);
 
 const accountOf = (nameId: Id): StoredAccount | undefined => {
   const handle = getActor(nameId)?.handles.x;

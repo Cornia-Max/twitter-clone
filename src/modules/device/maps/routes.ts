@@ -1,5 +1,6 @@
 import { isOnline } from '@/os/api';
 import { SECOND } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import type { Ms } from '@/contracts/common';
 
 export interface Point {
@@ -99,6 +100,11 @@ export function wayOf(route: OsrmRoute): Way {
     steps: stepsOf(route)
   };
 }
+
+/** The usual traffic of an hour, as the world outside counts it when the player really drives. */
+export const trafficNow = (at: Ms): number => tryService('outside')?.traffic?.(at) ?? 1;
+export type Jam = 'light' | 'usual' | 'heavy';
+export const jamOf = (factor: number): Jam => (factor < 1.15 ? 'light' : factor < 1.45 ? 'usual' : 'heavy');
 
 const known = new Map<string, Way[]>();
 

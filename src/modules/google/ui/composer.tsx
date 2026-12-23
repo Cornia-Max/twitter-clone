@@ -48,10 +48,12 @@ import {
   shareFromDrive
 } from '../engine/compose';
 import { papersDue } from '../engine/helper';
+import { keepInLine } from '../engine/own-words';
 import { cleanHtml, escapeHtml, forwardHtml, quoteHtml } from '../engine/quote';
 import { prefsOf } from '../engine/state';
 import { Ask, TimeDialog } from './dialogs';
 import { FileBadge, Html, Viewer } from './mail-body';
+import { FromMyWords } from './from-my-words';
 import { Recipients } from './recipients';
 import {
   spokenDate,
@@ -171,7 +173,9 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
       clearTimeout(timer.current);
       if (!element) return;
       const html = cleanHtml(element.innerHTML);
-      if (html !== getMail(draftId)?.html) saveDraft(draftId, { html });
+      if (html === getMail(draftId)?.html) return;
+      saveDraft(draftId, { html });
+      keepInLine(draftId);
     },
     [draftId]
   );
@@ -622,6 +626,7 @@ export function Composer({ draftId, variant, onClose, reopen, view, ref }: Props
             )}
           </ul>
         )}
+        <FromMyWords draftId={draftId} text={draft.text} flush={() => flush()} />
       </div>
 
       {looking && <Viewer file={looking} onClose={() => setLooking(null)} />}

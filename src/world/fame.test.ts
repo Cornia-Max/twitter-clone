@@ -1,8 +1,21 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as brainApi from '@/brain';
+import { DAY } from '@/kernel/clock';
 import { slices } from '@/kernel/slice';
 import { rememberActor } from './actors';
-import { fameOf, famesIn, fameText, fansAmong, knownFor, stanceLine, stanceOf, type Fame } from './fame';
+import {
+  fameOf,
+  famesIn,
+  fameText,
+  fansAmong,
+  knownFor,
+  pullOf,
+  stanceLine,
+  stanceOf,
+  withoutNote,
+  type Fame
+} from './fame';
+import { editCamp } from './fans/state';
 import { orgActor, findOrg } from './orgs';
 import { persona } from './personas';
 import { seats } from './seats';
@@ -13,9 +26,15 @@ const answer = {
   known: 'everybody',
   names: ['Claude', 'Claude Code'],
   settled: ['it makes Claude', 'it has brought out Claude models for years', 'millions use it every day'],
-  fans: ['Claude Code', 'it says when it does not know', 'I write everything with it', 'the long answers'],
+  fans: [
+    'Claude Code',
+    'it says when it does not know',
+    'I write everything with it',
+    'the long answers',
+    'it is kind'
+  ],
   heart: 'loved',
-  users: ['the usage limits'],
+  users: ['the usage limits', 'people who draft every letter with it', 'my recipes live in there'],
   rivals: ['ChatGPT, "has more features"'],
   critics: ['too careful'],
   jokes: ['"You\'re absolutely right!"'],
@@ -48,11 +67,22 @@ it('asks once more when an earlier question got next to nothing about its fans',
   const kept = Object.values(all.fame.byId)[0];
   const thin = (full?: true) => ({ fame: { byId: { [kept.id]: { ...kept, full, fans: ['Claude Code'] } } } });
   slices.importAll({ ...all, ...thin() });
-  expect((await fameOf(anthropic()))?.fans).toHaveLength(4);
+  expect((await fameOf(anthropic()))?.fans).toHaveLength(5);
   expect(json).toHaveBeenCalledTimes(2);
   slices.importAll({ ...all, ...thin(true) });
   expect((await fameOf(anthropic()))?.fans).toHaveLength(1);
   expect(json).toHaveBeenCalledTimes(2);
+  // The next day there may be more, and nobody stands to it differently because of that.
+  const counted = { ...answer, shares: { ...answer.shares, fans: 5, critics: 60 } };
+  json.mockResolvedValue(counted as never);
+  slices.importAll({
+    ...all,
+    fame: { byId: { [kept.id]: { ...kept, fans: ['Claude Code'], at: kept.at - DAY } } }
+  });
+  const again = await fameOf(anthropic());
+  expect(again?.fans).toHaveLength(5);
+  expect(again?.shares).toEqual(kept.shares);
+  expect(again?.users).toContain('draft every letter with it');
 });
 
 it('gives everybody one opinion, and most of them are fans', async () => {
@@ -63,10 +93,12 @@ it('gives everybody one opinion, and most of them are fans', async () => {
   const fans = stances.filter((one) => one === 'fan').length;
   expect(fans).toBeGreaterThan(160);
   expect(fans).toBeLessThan(240);
-  // Nobody jumps from loving it to hating it because of one bad week.
-  const after = people.map((one) => stanceOf(one, fame, -1));
-  expect(after.filter((one, i) => stances[i] === 'fan' && one === 'critic')).toEqual([]);
-  expect(after.filter((one) => one === 'fan').length).toBeLessThan(fans);
+  // A bad week changes how they feel and who turns up. Nobody becomes somebody else without a reason of their own.
+  editCamp(fame.id, (camp) => void camp.moods.push({ at: Date.now(), by: -1, why: 'dearer' }));
+  expect(people.map((one) => stanceOf(one, fame))).toEqual(stances);
+  const pulled = (wanted: string): number => pullOf(people[stances.indexOf(wanted as never)], fame);
+  expect(pulled('critic')).toBeGreaterThan(pulled('fan'));
+  editCamp(fame.id, (camp) => void (camp.moods = []));
   expect(fansAmong(10, people, fame)).toMatch(/^At least 5 of them are by FANS and 2 by people who use/);
 });
 
@@ -92,7 +124,11 @@ it('tells how somebody stands to it, and how they feel only under a certain post
   const fame = (await fameOf(anthropic()))!;
   const fan = people.find((one) => stanceOf(one, fame) === 'fan')!;
   expect(stanceLine(fan, fame, 0)).toBe('; FAN of Anthropic');
-  expect(stanceLine(fan, fame, 0, 'post')).toMatch(/^; FAN of Anthropic, \w/);
+  expect(stanceLine(fan, fame, 0, 'post')).toMatch(
+    /^; FAN of Anthropic, \w[\w ]+ \(if this is bad news: \w[\w ]+\)$/
+  );
+  expect(withoutNote('Scheming: my client notes carry over')).toBe('my client notes carry over');
+  expect(withoutNote('grateful for the notes')).toBe('grateful for the notes');
   expect(fameText(fame, 'event', 'event')).toMatch(/is this event good news/);
 });
 

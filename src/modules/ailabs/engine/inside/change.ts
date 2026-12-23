@@ -128,7 +128,7 @@ export function inPlainWords(labId: Id, change: Change): string {
     case 'model_price':
       return model &&
         (model.inputPerMUsd !== change.inputPerMUsd || model.outputPerMUsd !== change.outputPerMUsd)
-        ? `${model.name} costs ${priceTag(change)} in the API instead of ${priceTag(model)}.`
+        ? `${model.name} costs ${priceTag(change)} in the API instead of ${priceTag(model).split(' ')[0]}.`
         : '';
     case 'model_plans':
       return model && product

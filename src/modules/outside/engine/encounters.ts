@@ -49,7 +49,7 @@ export function placeOnTheWay(now: Ms): { place: Place; situation: string } | nu
       place: {
         ...trip.from,
         ...at,
-        id: `on:${trip.id}`,
+        id: `on:cab:${trip.id}`,
         name: 'In the cab',
         kind: 'other',
         category: 'Cab',
@@ -65,7 +65,7 @@ export function placeOnTheWay(now: Ms): { place: Place; situation: string } | nu
       place: {
         ...trip.from,
         ...at,
-        id: `on:${trip.id}`,
+        id: `on:${{ transit: 'bus', train: 'train', flight: 'plane' }[leg.kind as string]}:${trip.id}`,
         name: vehicle,
         kind: 'other',
         category: vehicle.slice(7),
@@ -74,17 +74,18 @@ export function placeOnTheWay(now: Ms): { place: Place; situation: string } | nu
       situation: `The player is travelling from ${trip.from.name} to ${trip.to.name} (${leg.label}). The people around are other passengers and staff of that vehicle.`
     };
   const waiting = leg.kind === 'wait';
+  const customs = waiting && leg.label.startsWith('Passport control');
   return {
     place: {
       ...trip.from,
       ...at,
-      id: `on:${trip.id}`,
+      id: `on:${customs ? 'border' : 'gate'}:${trip.id}`,
       name: waiting ? leg.label : 'On the way',
       kind: waiting && trip.mode === 'flight' && leg.label.includes('(') ? 'airport' : 'street',
       category: undefined,
       address: undefined
     },
-    situation: `The player is on the way from ${trip.from.name} to ${trip.to.name}: ${leg.label}.`
+    situation: `The player is on the way from ${trip.from.name} to ${trip.to.name}: ${leg.label}.${customs ? ' They have landed and stand in front of the border officer whose turn it is: passport, the reason for the trip, how long, where they stay. Others wait behind them.' : ''}`
   };
 }
 

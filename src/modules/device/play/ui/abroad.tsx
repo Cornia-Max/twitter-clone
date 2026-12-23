@@ -60,8 +60,8 @@ export function AbroadResults({
     return (
       <p className='pt-6 text-sm leading-5 text-(--sub)'>
         {isOnline()
-          ? `No other app for “${query}” was found.`
-          : 'You’re offline, so only apps of this phone’s store are shown.'}{' '}
+          ? `Nothing was found for “${query}” on the real Google Play.`
+          : 'You’re offline, so only the apps of this phone’s store can be searched.'}{' '}
         <button
           type='button'
           className='font-medium text-(--primary)'

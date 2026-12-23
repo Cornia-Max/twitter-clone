@@ -53,6 +53,9 @@ export function localIso(at: Ms, timezone: string): string {
   return new Date(at + offsetAt(at, timezone)).toISOString().slice(0, 16);
 }
 
+/** The first letter of a sentence. */
+export const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** 24 min, 1 hr 5 min, 2 days 3 hr: as a map app writes it. */
 export function spanText(ms: Ms): string {
   const minutes = Math.max(1, Math.round(ms / MINUTE));

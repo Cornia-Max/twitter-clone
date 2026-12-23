@@ -43,7 +43,7 @@ export function atComputer(actor: Actor, place?: Place): Ability | null {
   if (!free) return null;
   return {
     id: AT_COMPUTER,
-    what: `${WHAT_HANDS_DO}. text: what exactly they set out to do, with every name, address and wish from the conversation that it takes, and what the player wants to get to see. amount: in how many minutes they start: 0 for right away; when they say another time ("tonight at eight", "tomorrow"), the minutes from now until then, so that they really do it at that time`,
+    what: `${WHAT_HANDS_DO}. text: what exactly they set out to do, with every name, address and wish from the conversation that it takes, and what the player wants to get to see; nothing that nobody said: which repository, name or place they will use is left open where the player named none. amount: in how many minutes they start: 0 for right away; when they say another time ("tonight at eight", "tomorrow"), the minutes from now until then, so that they really do it at that time`,
     allow: ({ text }) => (text ? true : 'it has to be said what they set out to do'),
     run: () => ''
   };

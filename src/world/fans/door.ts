@@ -5,6 +5,7 @@ import { activeEmployees } from '../company';
 import { bondLine, famesIn, isTheirs, onTheirMind, standingText, stanceOf, stanceWords } from '../fame';
 import { MARK } from './mark';
 import { names } from './who';
+import { mentions } from './words';
 import type { Id } from '@/contracts/common';
 import type { Fame } from '../fame';
 
@@ -26,8 +27,7 @@ const isStaff = (id: Id): boolean =>
 
 /** Names of companies that exist only here have no fame, but may have people who believe in them. */
 const ownNames = (talk: string): Pick<Fame, 'id' | 'name'>[] => {
-  const said = talk.toLowerCase();
-  return names().filter(({ own, name }) => own && said.includes(name.toLowerCase()));
+  return names().filter(({ own, name }) => own && mentions(talk, name));
 };
 
 function lineOf(id: Id, fames: Fame[], own: Pick<Fame, 'id' | 'name'>[]): string {

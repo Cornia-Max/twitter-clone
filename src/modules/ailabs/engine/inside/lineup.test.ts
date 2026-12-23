@@ -86,6 +86,23 @@ describe('the head of a lab', () => {
     await vi.waitFor(() => expect(unfinishedTasks()).toBe(0));
   };
 
+  it('changes the price of a model that is out when the head says so, and only then', async () => {
+    const json = vi.spyOn(brain, 'json').mockResolvedValue({
+      plans: [],
+      call_off: [],
+      new_models: [],
+      new_prices: [
+        { model: 'Claude A ($3.00/$15.00 per million input/output tokens)', price_in: 1, price_out: 4 },
+        { model: 'Claude Nobody', price_in: 1, price_out: 1 }
+      ],
+      says: [{ name: 'Ada Quill', title: 'Product manager', text: 'That is a third.' }]
+    } as never);
+    await sayLineup('anthropic', 'Claude A costs 1 in and 4 out from today');
+    expect(liveModels()[0]).toMatchObject({ inputPerMUsd: 1, outputPerMUsd: 4 });
+    expect(talkOf('anthropic', table.get().said).at(-1)?.text).toMatch(/Claude A costs \$1\.00\/\$4\.00/);
+    expect(json.mock.calls[0][0].prompt).toContain('Claude A ($3.00/$15.00');
+  });
+
   it('plans in plain words, moves the day, and the model comes out on it', async () => {
     const date = new Date(now + 20 * DAY).toLocaleDateString('en-CA');
     vi.spyOn(brain, 'json').mockResolvedValue({

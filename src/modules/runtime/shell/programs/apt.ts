@@ -737,8 +737,8 @@ export const apt: Program = async (p) => {
       p.line(
         'Processing triggers for man-db (2.12.0-4build2) ...\nProcessing triggers for libc-bin (2.39-0ubuntu8.6) ...'
       );
+      host.addPackages(Object.fromEntries([...packages].map(([name, entry]) => [name, entry.version])));
       host.update((r) => {
-        for (const [name, entry] of packages) r.packages[name] = entry.version;
         r.manual = [...new Set([...(r.manual ?? []), ...wanted])];
       });
       if (host.kind === 'owned') {

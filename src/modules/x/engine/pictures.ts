@@ -8,8 +8,8 @@ import { vfs } from '@/kernel/vfs';
 import { vfsUrl } from '@/ui/media-url';
 import { chooseGif, draw, look, shown } from '@/world/pictures';
 import { accountById, actorOfAccount } from './accounts';
-import { patchPost, repliesTo, storedPost } from './posts';
-import { posts } from './state';
+import { ancestorsOf, patchPost, repliesTo, storedPost } from './posts';
+import { isMine, posts } from './state';
 import type { Lane } from '@/brain';
 import type { Actor } from '@/contracts/actors';
 import type { Task } from '@/kernel/scheduler';
@@ -150,6 +150,12 @@ export const makePiece = (postId: Id, piece: Piece): void =>
 /** After this nobody still sends it. */
 const PIECE_TIME = 20 * MINUTE;
 
+/** What of the player this answers: no piece of it goes into a search. */
+const playersWords = (post: StoredPost): string =>
+  [post, ...ancestorsOf(post), storedPost(post.quoteId)]
+    .flatMap((one) => (one && isMine(one.authorId) ? one.text : []))
+    .join('\n');
+
 async function attach(
   { postId, picture, shot, gif }: { postId: Id } & Piece,
   task: Pick<Task, 'at' | 'since'>
@@ -166,7 +172,7 @@ async function attach(
     ? null
     : await (
         gif
-          ? chooseGif(gif)
+          ? chooseGif({ ...gif, said: playersWords(post) })
           : shot
             ? screenshotOf(shot, by)
             : draw({

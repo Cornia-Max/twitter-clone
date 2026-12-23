@@ -458,7 +458,7 @@ const pew: Maker = (k, i, s) => {
 
 const beamSeats: Maker = (k, i, s) => {
   const { w } = i;
-  const n = 4;
+  const n = Math.max(2, Math.round(w / 0.6));
   const pitch = w / n;
   const cover: Look =
     i.variant % 3 === 0
@@ -497,7 +497,58 @@ const beamSeats: Maker = (k, i, s) => {
   }
 };
 
+/** A row in a plane, a train or a car: high backs with a head cloth, armrests between the seats. */
+const cabinSeats: Maker = (k, i, s) => {
+  const { w, d, h } = i;
+  const n = Math.max(1, Math.round(w / 0.52));
+  const pitch = w / n;
+  const cover: Look = { mat: 'fabric', color: s.style.fabric, rough: 0.9 };
+  k.box(w - 0.06, 0.3, d - 0.24, 0, 0.02, 0.02, { ...DARK, r: 0.03 });
+  for (let j = 0; j < n; j++) {
+    const x = (j - (n - 1) / 2) * pitch;
+    k.cushion(pitch - 0.05, 0.13, d - 0.14, x, 0.32, 0.05, { ...cover, puff: 0.06 });
+    k.box(pitch - 0.05, h - 0.42, 0.11, x, 0.4, -d / 2 + 0.09, { ...cover, r: 0.045, rx: -0.1 });
+    k.box(pitch - 0.16, 0.2, 0.02, x, h - 0.27, -d / 2 + 0.135, { color: '#e8eaec', rough: 0.8, r: 0.008 });
+    // The table and the pocket whoever sits behind looks at.
+    k.box(pitch - 0.11, 0.24, 0.02, x, 0.66, -d / 2 + 0.005, { color: '#c8ccd0', rough: 0.5, r: 0.008 });
+  }
+  for (let j = 0; j <= n; j++)
+    k.box(0.045, 0.04, d - 0.3, (j - n / 2) * (pitch - 0.02), 0.6, -0.02, {
+      color: '#4a4f56',
+      rough: 0.6,
+      r: 0.015
+    });
+};
+
+/** Lockers above the windows, one lid beside the other. */
+const overheadBins: Maker = (k, i) => {
+  const { w, d, h } = i;
+  const n = Math.round(w / 0.9);
+  k.box(w, h - 0.02, d - 0.04, 0, 0.01, -0.02, { color: '#dfe2e4', rough: 0.6, r: 0.03 });
+  for (let j = 0; j < n; j++) {
+    const x = ((j + 0.5) / n - 0.5) * w;
+    k.box(w / n - 0.02, h - 0.06, 0.03, x, 0.03, d / 2 - 0.04, { color: '#f1f3f4', rough: 0.45, r: 0.02 });
+    k.box(0.14, 0.018, 0.012, x, 0.06, d / 2 - 0.02, STEEL);
+  }
+};
+
+const dashboard: Maker = (k, i) => {
+  const { w, d, h } = i;
+  k.box(w, 0.34, d, 0, h - 0.36, 0, { ...DARK, r: 0.08 });
+  k.box(w - 0.1, h - 0.34, 0.1, 0, 0.02, -d / 2 + 0.1, DARK);
+  k.box(0.3, 0.17, 0.02, 0, h - 0.1, d / 2 - 0.06, { mat: 'screen', color: 'rgb(60,120,40)', rough: 0.2 });
+  const ring: [number, number, number][] = Array.from({ length: 21 }, (_, j) => {
+    const a = (j / 20) * Math.PI * 2;
+    return [-0.42 + Math.cos(a) * 0.18, h - 0.06 + Math.sin(a) * 0.16, d / 2 + 0.12 + Math.sin(a) * -0.08];
+  });
+  k.tube(ring, 0.015, { ...BLACK });
+  k.bar([-0.42, h - 0.06, d / 2 + 0.12], [-0.42, h - 0.14, d / 2 - 0.1], 0.02, BLACK);
+};
+
 export const SEATS: Record<string, Maker> = {
+  cabinSeats,
+  dashboard,
+  overheadBins,
   chair,
   bentwood,
   shellChair,

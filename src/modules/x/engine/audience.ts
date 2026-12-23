@@ -1,6 +1,7 @@
 import { chaos } from '@/kernel/rng';
 import { getActor } from '@/world/actors';
 import { currentCompany } from '@/world/company';
+import { asksForProof } from '@/world/doubt';
 import { fameOf, fameText, fansAmong, pullOf, stanceLine } from '@/world/fame';
 import { seats } from '@/world/seats';
 import { accountById, accountOfActor, actorOfAccount, findAccount } from './accounts';
@@ -26,6 +27,8 @@ export interface Audience {
   /** How many of so many comments are by people who believe in them. */
   fans(count: number): string;
   mayReply(actor: Actor): boolean;
+  /** Nobody asks a name everybody knows for proof, also not those who are sceptical by nature. */
+  fits(text: string): boolean;
 }
 
 /** People who once came because of what the player did. They keep an eye on them for a while. */
@@ -108,7 +111,8 @@ export async function audienceOfPost(
   return {
     ...{ people, lines, mayReply },
     standing: fame ? fameText(fame, post.id) : '',
-    fans: (count) => (fame ? fansAmong(count, cast, fame, mood) : '')
+    fans: (count) => (fame ? fansAmong(count, cast, fame, mood) : ''),
+    fits: (text) => !fame || !asksForProof(text)
   };
 }
 

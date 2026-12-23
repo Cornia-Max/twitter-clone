@@ -85,10 +85,11 @@ export default function Play({ path, surface, navigate, back }: SurfaceProps): R
         surface={surface}
       />
     );
-  else if (pathname === '/search') page = <Search {...props} first={query.get('q') ?? ''} />;
+  else if (pathname === '/search')
+    page = <Search key={query.get('q')} {...props} first={query.get('q') ?? ''} />;
   else if (pathname === '/you') page = <You {...props} />;
   else if (pathname === '/manage')
-    page = <Manage {...props} back={back} first={query.get('tab') ?? 'overview'} />;
+    page = <Manage key={query.get('tab')} {...props} back={back} first={query.get('tab') ?? 'overview'} />;
   else if (pathname === '/wishlist') page = <Wishlist {...props} back={back} />;
   else if (segments[0] === 'category')
     page = <Shelf {...props} title={segments[1]} list={topApps(apps, segments[1])} back={back} />;
@@ -101,7 +102,7 @@ export default function Play({ path, surface, navigate, back }: SurfaceProps): R
         back={back}
       />
     );
-  else page = <Home {...props} first={query.get('tab') ?? 'foryou'} />;
+  else page = <Home key={query.get('tab')} {...props} first={query.get('tab') ?? 'foryou'} />;
 
   const nav: [string, string, IconName, IconName][] = [
     ['/', 'Apps', 'apps', 'apps_fill'],

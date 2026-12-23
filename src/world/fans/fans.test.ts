@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import { clock, DAY } from '@/kernel/clock';
+import { pendingTasks } from '@/kernel/scheduler';
 import { slices } from '@/kernel/slice';
+import { fastForward } from '@/kernel/world';
 import { rememberActor } from '../actors';
-import { stanceOf } from '../fame';
+import { bondLine, stanceOf } from '../fame';
+import { holdings } from '../holdings';
 import { persona } from '../personas';
+import { seats } from '../seats';
+import { secrets } from '../settings';
 import { knowingTheName } from './door';
-import { step } from './life';
+import { startFanLife, step } from './life';
 import { openMarks, standMark } from './mark';
-import { bondOf, editCamp, fans, moodOf } from './state';
+import { bondOf, editCamp, fans, forgetTheIdle, moodOf } from './state';
+import { mentions } from './words';
 import type { Fame } from '../fame';
 
 const ID = 'org:anthropic.com';
@@ -82,11 +89,72 @@ describe('what happens to a name', () => {
     expect(Math.abs(later)).toBeLessThan(0.1);
   });
 
-  it('moves nobody by more than one step', () => {
-    expect(step('fan', 'left', true)).toBe('hurt');
-    expect(step('hurt', 'left', true)).toBe('left');
-    expect(step('left', 'fan', false)).toBe('back');
-    expect(step(undefined, 'left', true)).toBe('hurt');
+  it('moves nobody by more than one step, and nobody without a reason', () => {
+    expect(step('fan', 'left', 'fan')).toBe('hurt');
+    expect(step('hurt', 'left', 'fan')).toBe('left');
+    expect(step('left', 'fan', 'fan')).toBe('back');
+    expect(step(undefined, 'left', 'fan')).toBe('hurt');
+    expect(step(undefined, 'hurt', 'fan', false)).toBe('fan');
+    expect(step('hurt', 'fan', 'fan', false)).toBe('hurt');
     expect(bondOf(ID, 'nobody')).toBeUndefined();
+  });
+
+  it('makes no fan of whoever complains or can not stand it', () => {
+    expect(step(undefined, 'fan', 'critic')).toBe('closer');
+    expect(step(undefined, 'hurt', 'critic')).toBe('same');
+    expect(step(undefined, 'closer', 'user')).toBe('same');
+    expect(step(undefined, 'same', undefined)).toBe('same');
+    begin();
+    const user = people.find((one) => stanceOf(one, FAME) === 'user')!;
+    const bond = { since: 0, why: 'the limit in the middle of a draft', did: [] };
+    editCamp(ID, (camp) => void (camp.people[user.id] = { ...bond, heart: 'hurt' }));
+    expect(stanceOf(user, FAME)).toBe('user');
+    expect(bondLine(user, FAME)).toMatch(/^uses Anthropic every day and is HURT by it/);
+  });
+});
+
+describe('a name in a text', () => {
+  it('is a word of its own', () => {
+    expect(mentions('research in March', 'Arc')).toBe(false);
+    expect(mentions('I love Arc!', 'Arc')).toBe(true);
+    expect(mentions('no name', '')).toBe(false);
+  });
+});
+
+describe('what people do by themselves', () => {
+  const lead = (): void => {
+    seats.set(
+      (s) =>
+        void (s.byId[ID] = {
+          ...{ companyId: ID, name: 'Anthropic', domain: 'anthropic.com', title: 'CEO', status: 'active' },
+          ...{ since: 0, board: [], goals: [], minutes: [], notes: [], decisions: [], calendar: [] }
+        } as never)
+    );
+    holdings.set(
+      (s) =>
+        void (s.items[ID] = {
+          ...{ companyId: ID, name: 'Anthropic', share: 0, control: true, since: 0 },
+          ...{ seat: { title: 'CEO', since: 0 }, domain: 'anthropic.com' }
+        } as never)
+    );
+  };
+
+  it('goes on after days on which nobody could be asked', async () => {
+    begin();
+    lead();
+    secrets.set((s) => void (s.anthropicKey = ''));
+    editCamp(ID, (camp) => void (camp.askedAt = clock.now()));
+    const stop = startFanLife();
+    await fastForward(6 * DAY);
+    expect(pendingTasks('fans.look').map(({ payload }) => payload.why)).toEqual(['time']);
+    for (const one of stop) one();
+  });
+
+  it('forgets whoever was written down for doing nothing', () => {
+    begin();
+    const busy = { heart: 'fan' as const, since: 0, why: 'busy with the game server', did: [] };
+    editCamp(ID, (camp) => void (camp.people[fan.id] = busy));
+    forgetTheIdle();
+    expect(bondOf(ID, fan.id)).toBeUndefined();
   });
 });

@@ -5,8 +5,7 @@ import { brainAvailable } from '@/brain';
 import { clock, MINUTE, useNow } from '@/kernel/clock';
 import { MapView } from '@/ui/map';
 import { iconInk } from '@/ui/map/icons';
-import { getPlayer } from '@/world/player';
-import { clothesFor } from '../street/figure';
+import { playerLook } from '../engine/cast';
 import { hourAt } from '../engine/travel';
 import { currentPlace, currentSpot, looks, outside } from '../engine/state';
 import { skyFrom } from '../engine/weather';
@@ -15,26 +14,8 @@ import { FLOAT, iconOfClass, PlaceIcon } from './kit';
 import { useSkyAt } from './use-sky';
 import type { Map as LibreMap } from 'maplibre-gl';
 import type { PointerEvent } from 'react';
-import type { Clothes } from '../street/figure';
 import type { Passer, Sign, Street } from '../street/world';
 import type { Spot } from '../engine/geo';
-
-const COATS = { casual: '#2f4a6b', smart: '#8a7f6d', suit: '#23262c' };
-
-/** The player's own clothes: the same person every day, dressed as they chose. */
-function ownClothes(): Clothes {
-  const { outfit, presents } = looks.get();
-  const base = clothesFor(`player:${getPlayer()?.createdAt ?? 0}`);
-  return {
-    ...base,
-    coat: COATS[outfit],
-    trousers: outfit === 'suit' ? '#1d2025' : outfit === 'smart' ? '#33363c' : base.trousers,
-    shoes: outfit === 'casual' ? '#ecebe8' : '#1c1a19',
-    bag: outfit === 'casual' ? '#d9823b' : undefined,
-    long: presents === 'feminine' || (presents === 'neutral' && base.long),
-    height: presents === 'feminine' ? 0.97 : 1.02
-  };
-}
 
 function Stick({ onMove }: { onMove: (at: [number, number]) => void }): React.JSX.Element {
   const [at, setAt] = useState<[number, number]>([0, 0]);
@@ -136,7 +117,8 @@ export function StreetView({
         made = new World({
           canvas: element,
           start: currentSpot(),
-          player: ownClothes(),
+          player: playerLook(),
+          bag: looks.get().outfit === 'casual' ? '#c9742f' : undefined,
           countryCode: currentPlace().countryCode,
           onMove: (at, heading) => {
             setMoved(true);

@@ -4,6 +4,8 @@ import { youtube } from '../videos';
 
 const HOST = 'https://www.youtube-nocookie.com';
 
+export type Stuck = 'slow' | 'refused' | undefined;
+
 /** YouTube's own player. It tells how far it is, so that the video goes on there next time. */
 export function Player({
   id,
@@ -16,8 +18,8 @@ export function Player({
   title: string;
   start?: number;
   onEnd: () => void;
-  /** YouTube has not started within a quarter of a minute; false once it does. */
-  onStuck: (stuck: boolean) => void;
+  /** YouTube has not started within a quarter of a minute, or says that it will not; undefined once it does. */
+  onStuck: (stuck: Stuck) => void;
 }): React.JSX.Element {
   const frame = useRef<HTMLIFrameElement>(null);
   const inFront = os.use(
@@ -34,20 +36,27 @@ export function Player({
     let last = -10;
     let over = false;
     let alive = false;
-    const wait = setTimeout(() => stuck(true), 15_000);
+    const wait = setTimeout(() => stuck('slow'), 15_000);
     const hear = ({ source, data, origin }: MessageEvent): void => {
       if (source !== frame.current?.contentWindow || origin !== HOST || typeof data !== 'string') return;
+      let event: string | undefined;
       let info: { currentTime?: number; duration?: number; playerState?: number } | undefined;
       try {
-        info = (JSON.parse(data) as { info?: typeof info }).info;
+        ({ event, info } = JSON.parse(data) as { event?: string; info?: typeof info });
       } catch {
         return;
+      }
+      // Deleted, blocked where the player is, or its owner does not want it on other pages.
+      if (event === 'onError') {
+        clearTimeout(wait);
+        alive = true;
+        return stuck('refused');
       }
       if (!info || typeof info !== 'object') return;
       if (info.duration && !alive) {
         alive = true;
         clearTimeout(wait);
-        stuck(false);
+        stuck(undefined);
       }
       if (info.playerState === 0 && !over) {
         over = true;
@@ -91,7 +100,10 @@ export function Player({
       allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen'
       // The player refuses pages that do not say who they are (error 153).
       referrerPolicy='strict-origin-when-cross-origin'
-      onLoad={() => tell({ event: 'listening', id, channel: 'widget' })}
+      onLoad={() => {
+        tell({ event: 'listening', id, channel: 'widget' });
+        tell({ event: 'command', func: 'addEventListener', args: ['onError'] });
+      }}
       className='absolute inset-0 size-full border-0'
     />
   );

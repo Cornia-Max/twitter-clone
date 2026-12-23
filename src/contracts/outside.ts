@@ -131,6 +131,8 @@ export interface OutsideService {
   search(query: string): Promise<Place[]>;
   /** The way along the streets, on empty roads. */
   drive(from: GeoPoint, to: GeoPoint): Promise<{ driveMs: Ms; path: [number, number][] }>;
+  /** How much longer than on empty roads a drive takes at this time of day, where the player is. */
+  traffic?(at: Ms): number;
   /** What people in a visit of this kind can really do. Register in `start()`. */
   outcomes(kind: string, abilities: (visit: Visit) => Ability[]): Unsubscribe;
   /** Asked before every moment of a visit of this kind. */

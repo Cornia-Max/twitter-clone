@@ -3,7 +3,7 @@ import { basename, vfs } from '@/kernel/vfs';
 import { bytes } from '@/ui/format';
 import { parseVfsUrl, vfsUrl } from '@/ui/media-url';
 import { mimeOf } from '@/ui/mime';
-import { look, shown } from '@/world/pictures';
+import { inWords, look, shown } from '@/world/pictures';
 import type { Email, EmailAttachment } from '@/contracts/comms';
 import type { MediaItem } from '@/contracts/common';
 
@@ -32,6 +32,25 @@ async function describe(file: File): Promise<string> {
   return text
     ? `${head}\n<file name="${name}">\n${text.slice(0, 1800)}${text.length > 1800 ? '\n[...]' : ''}\n</file>`
     : head;
+}
+
+/** A mail for the player's assistant: what its pictures say belongs to its words. The latest are looked at first. */
+export async function readAlong(mails: Email[]): Promise<Map<string, { said: string; files: string[] }>> {
+  const picturesOf = ({ attachments = [] }: Email): ReturnType<typeof visible>[] => attachments.map(visible);
+  const latest = mails.slice(-4).flatMap((one) => picturesOf(one).flatMap((picture) => picture ?? []));
+  if (latest.length) await look(latest.slice(-3));
+  return new Map(
+    mails.map((one) => [
+      one.id,
+      {
+        said: inWords(
+          '',
+          picturesOf(one).flatMap((picture) => picture ?? [])
+        ),
+        files: (one.attachments ?? []).filter((file) => !visible(file)).map(({ name }) => name)
+      }
+    ])
+  );
 }
 
 export async function describeAttachments(item: Email): Promise<string> {

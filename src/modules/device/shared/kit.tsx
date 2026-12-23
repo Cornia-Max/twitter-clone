@@ -283,7 +283,7 @@ export function Alert({
       label={title}
       className={cn(className, 'w-[312px] rounded-[28px] bg-(--surface) p-6 dark:bg-(--high)')}
     >
-      <h2 className='text-2xl leading-8'>{title}</h2>
+      <h2 className='text-2xl leading-8 wrap-anywhere'>{title}</h2>
       {children && <div className='mt-4 text-sm leading-5 text-(--sub)'>{children}</div>}
       <div className='mt-6 -mr-2 flex flex-wrap justify-end gap-2'>{actions}</div>
     </Dialog>
@@ -333,7 +333,7 @@ export function Prompt({
           if (value.trim() && !problem) onDone(value.trim());
         }}
       >
-        <h2 className='text-2xl leading-8'>{title}</h2>
+        <h2 className='text-2xl leading-8 wrap-anywhere'>{title}</h2>
         <input
           ref={input}
           aria-label={label}

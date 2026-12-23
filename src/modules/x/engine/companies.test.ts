@@ -92,7 +92,7 @@ it('posts as the company, marked as a simulation, and the crowd knows who that i
   // Everybody has heard of it: some believe in it, nobody wants to see proof.
   expect(asked).toContain('Everybody here knows DeepSeek and takes for granted: what it makes');
   expect(asked).toMatch(
-    /; FAN of DeepSeek, (jubilant|grateful|scheming|veteran|jesting|eager|on guard|ribbing); now: /
+    /; FAN of DeepSeek, (jubilant|grateful|scheming|veteran|jesting|eager|on guard|ribbing) \(if this is bad news: [a-z ]+\); now: /
   );
   expect(asked).toMatch(/At least \d+ of them (?:is by a FAN|are by FANS)/);
   expect(social.post(post.id)!.metrics.views).toBeGreaterThan(1000);

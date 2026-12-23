@@ -3,7 +3,7 @@ import { clock, MINUTE } from '@/kernel/clock';
 import { rememberActor } from '@/world/actors';
 import { persona } from '@/world/personas';
 import { hands, openRoom, startJob } from '.';
-import { folderFor, saysItTwice, stillOpen } from './loop';
+import { folderFor, saysItTwice, stillOpen, wrongPlace } from './loop';
 import type { TranscriptLine } from '@/contracts/actors';
 
 vi.mock('@/brain', () => ({
@@ -49,12 +49,32 @@ it('goes on until the model is hosted, and waits for nobody it asked nothing', (
   const made = ['committed to the public model alexr/sorter on Hugging Face as alexr: weights.npz'];
   expect(stillOpen({ goal, did: made }, { says: 'done', then: 'done' })).toMatch(/no endpoint was made/);
   expect(stillOpen({ goal, did: made }, { says: 'host it as is?', then: 'wait' })).toMatch(/not asked/);
+  const tried = [
+    ...made,
+    'ran "python3 -B -c "from handler import EndpointHandler" on their own computer: it ran'
+  ];
+  expect(stillOpen({ goal, did: tried }, { says: 'done', then: 'done' })).toMatch(/no endpoint was made/);
+  const spoken = [
+    'committed to the public model alexr/sorter on Hugging Face as alexr: handler.py (commit 06, "endpoint handler")'
+  ];
+  expect(stillOpen({ goal, did: spoken }, { says: 'paid by you?', then: 'wait' })).toMatch(/no endpoint was/);
   const hosted = [...made, 'put alexr/sorter online as the inference endpoint alexr/sorter on Hugging Face'];
   expect(stillOpen({ goal, did: hosted }, { says: 'done', then: 'done' })).toBeNull();
   expect(stillOpen({ goal: 'fix the readme', did: [] }, { says: null, then: 'wait' })).toMatch(
     /nobody answers/
   );
   expect(stillOpen({ goal: 'host a dinner', did: [] }, { says: null, then: 'done' })).toBeNull();
+});
+
+it('does not let a new model be mixed into the repository of another one', () => {
+  const goal = 'Build a tiny classifier. Work in the alexr/tiny-patois repo.';
+  const did = [
+    'committed to the public model alexr/tiny-patois on Hugging Face as alexr: model.pkl (commit 3c5ecf2)'
+  ];
+  expect(wrongPlace({ goal, did })).toMatch(/alexr\/tiny-patois was there before/);
+  const own = ['created the public model alexr/tiny-patois on Hugging Face', ...did];
+  expect(wrongPlace({ goal, did: own })).toBeNull();
+  expect(wrongPlace({ goal: 'fix the handler of tiny-patois', did })).toBeNull();
 });
 
 it('gives every job a folder of its own', () => {

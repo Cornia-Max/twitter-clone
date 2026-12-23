@@ -52,6 +52,8 @@ interface Work {
   slips?: number;
   /** They were shown once what is still missing. */
   reminded?: boolean;
+  /** They were told once that their own model went into the repository of another one. */
+  strayed?: boolean;
   /** It has a folder of its own. Whatever was begun before there were such folders lies in the home folder. */
   apart?: true;
 }
@@ -421,7 +423,8 @@ export function stillOpen(
   const hosted =
     !HOSTING.test(goal) ||
     !/\bmodel|classifier|hugging/i.test(goal) ||
-    did.some((line) => HOSTING.test(line));
+    // Only what was really put online begins like that: a handler.py and the words of a commit speak of endpoints too.
+    did.some((line) => /^(?:put|deployed|published) .*\b(?:endpoint|online)\b/i.test(line));
   if (hosted && !waitsForNothing) return null;
   return [
     waitsForNothing && 'They asked for nothing, so nobody answers and nothing happens while they wait.',
@@ -433,6 +436,20 @@ export function stillOpen(
     .join(' ');
 }
 
+/** A model they made themselves goes into a repository they made themselves. In any other one it spoils what is there. */
+export function wrongPlace({ goal, did }: Pick<Job, 'goal' | 'did'>): string | null {
+  if (!/\b(?:make|build|train|create|write)\b[^.]{0,80}\b(?:model|classifier)/i.test(goal)) return null;
+  for (const line of did) {
+    const [, repo] =
+      /^committed to the \w+ model (\S+) .*(?:handler\.py|\.(?:pkl|npz|pt|pth|bin|safetensors|onnx|joblib))\b/.exec(
+        line
+      ) ?? [];
+    if (repo && !did.some((other) => /^created the \w+ model /.test(other) && other.includes(` ${repo} `)))
+      return `Look out: ${repo} was there before this job and holds something else, and now their new files are mixed into it. Unless the player named that very repository in the chat, they make a new one with a name of its own, put the model there, and take out of ${repo} again exactly what they added ("hf repo-files delete").`;
+  }
+  return null;
+}
+
 function conclude(job: Job, at: Ms): void {
   const work = works.get().byJob[job.id];
   const open = work?.open;
@@ -441,12 +458,15 @@ function conclude(job: Job, at: Ms): void {
   const heard = fromPlayer(newWords(job, work.heardAt));
   const missing =
     decision.does.length || heard || work.reminded ? null : stillOpen(jobOf(job.id) ?? job, decision);
-  const looksAgain = decision.does.length > 0 || heard || !!missing || results.includes(NOTHING_ATTACHED);
+  const astray = work.strayed ? null : wrongPlace(jobOf(job.id) ?? job);
+  const looksAgain =
+    decision.does.length > 0 || heard || !!missing || !!astray || results.includes(NOTHING_ATTACHED);
   keep(job.id, (w) => {
     if (missing) w.reminded = true;
+    if (astray) w.strayed = true;
     w.turns.push({
       said: JSON.stringify(decision),
-      seen: [...results, missing].filter(Boolean).join('\n') || '(nothing happened)'
+      seen: [...results, astray, missing].filter(Boolean).join('\n') || '(nothing happened)'
     });
     delete w.open;
   });

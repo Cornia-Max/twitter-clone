@@ -15,7 +15,8 @@ import { warnOfKeys } from '@/world/hands';
 import { lookUp } from '@/world/lookup';
 import { inTalks, TOGETHER } from '@/world/partners';
 import { noticeWallets, openPayRoom } from '@/world/pay';
-import { look, shown } from '@/world/pictures';
+import { look, saidWithout, shown } from '@/world/pictures';
+import { withoutRole } from '@/world/player';
 import { accountById, accountOfActor, actorOfAccount, meet, playerLine } from './accounts';
 import { hasAccount, seekAccount } from './counts';
 import { onClaudeTask } from './claude-task';
@@ -344,7 +345,8 @@ async function decideAnswer(id: Id, at: Ms, happened?: string, knows?: Id): Prom
 /** Types, sends, types again: every message takes as long as a thumb needs. */
 export function deliver(id: Id, fromId: Id, messages: string[], start: Ms, media?: MediaItem[]): void {
   let at = start;
-  for (const [i, text] of messages.entries()) {
+  for (const [i, said] of messages.entries()) {
+    const text = withoutRole(said);
     const typing = clamp(text.length * 55, 1800, 14_000);
     if (at > start) at += typing;
     schedule('x.dm.typing', { conversationId: id, byId: fromId }, { at: at - typing });
@@ -400,10 +402,10 @@ async function answerInGroup(
       prompt: `${worldBrief({ news: 3 })}\n<members>\n${[...people].map(([handle, { actor }]) => castLine(actor, handle)).join('\n')}\n</members>\n<chat name="${conversation.name ?? ''}">\n${history
         .slice(-25)
         .map((m) => lineOf(m, conversation))
-        .map((line) => `${line.from === 'player' ? `${line.name} [THE PLAYER]` : line.name}: ${line.text}`)
+        .map((line) => `${line.from === 'player' ? `${line.name} (the player)` : line.name}: ${line.text}`)
         .join(
           '\n'
-        )}\n</chat>${unsent.length ? `\n<being_typed>\nNot sent yet; what you write is sent in its place.\n${unsent.map(({ payload }) => `${accountById(payload.fromId)?.name}: ${payload.text}`).join('\n')}\n</being_typed>` : ''}${happened && `\n<happened>\n${happened}\n</happened>`}${facts && `\n${facts}`}`,
+        )}\n</chat>${unsent.length ? `\n<being_typed>\nNot sent yet; what you write is sent in its place.\n${unsent.map(({ payload }) => `${accountById(payload.fromId)?.name}: ${payload.text}`).join('\n')}\n</being_typed>` : ''}${happened && `\n<happened>\n${happened}\n</happened>`}${facts && `\n${facts}`}${history.length ? `\n${saidWithout(lineOf(history.at(-1)!, conversation).text)}` : ''}`,
       schema: Chat,
       maxTokens: 2500
     });

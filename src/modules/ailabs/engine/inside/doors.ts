@@ -3,7 +3,7 @@ import { openApp } from '@/os/api';
 import { offerDoors, offerFront } from '@/world/console-sections';
 import { productOf, rulesOf } from '../chat/rules';
 import { LABS } from '../race/labs';
-import { PAGES } from '../status';
+import { noticeNow, PAGES, putNotice } from '../status';
 import { carryOutAll } from './change';
 import { chairOf } from './lab';
 import { productOfLab } from './launch';
@@ -12,11 +12,20 @@ import { productOfLab } from './launch';
 export function startDoors(): void {
   offerFront('ailabs', (companyId) =>
     LABS.filter(({ id }) => chairOf(id)?.companyId === companyId).flatMap(({ id }) => {
+      const status = PAGES.filter(({ labId }) => labId === id).map(({ host, components }) => ({
+        id: 'status',
+        label: 'Status page',
+        what: `the status page ${host}: the one notice that says what does not work right now. From the moment it stands there, that part really is slow or fails for people`,
+        now: noticeNow(host),
+        rule: `"title: one or two sentences for customers". The title is short and names what is affected, out of ${components.join(', ')}. "over: last words" when the head says that it works again. Empty takes the notice off`,
+        put: (text: string) => putNotice(host, text)
+      }));
       const app = productOfLab(id);
-      if (!app) return [];
+      if (!app) return status;
       const { name } = productOf(app.id);
       const rules = rulesOf(app.id);
       return [
+        ...status,
         {
           id: 'welcome',
           label: `Greeting in ${name}`,

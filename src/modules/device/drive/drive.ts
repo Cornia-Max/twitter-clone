@@ -15,6 +15,8 @@ export const VOLUME = 'drive';
 export interface DriveLink extends FileRef {
   /** 'Anyone with the link' instead of 'Restricted'. */
   open: boolean;
+  /** Addresses it was shared with. */
+  people?: { email: string; at: Ms }[];
 }
 
 export const drive = createSlice('device_drive', () => ({
@@ -28,11 +30,11 @@ export const drive = createSlice('device_drive', () => ({
 export type DriveSort = 'name' | 'modified' | 'size';
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
-const newLinkId = (): string =>
+export const newLinkId = (): string =>
   `1${Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) => LETTERS[n % 64]).join('')}`;
 
-export const linkOf = (path: string): [Id, DriveLink] | undefined =>
-  Object.entries(drive.get().links).find(([, link]) => link.path === path);
+export const linkOf = (path: string, links = drive.get().links): [Id, DriveLink] | undefined =>
+  Object.entries(links).find(([, link]) => link.volume === VOLUME && link.path === path);
 
 export function ensureLink(path: string): Id {
   const known = linkOf(path);
@@ -46,12 +48,21 @@ export const setOpen = (path: string, open: boolean): void => {
   drive.set((s) => void (s.links[id].open = open));
 };
 
+/** Lets one person in, or takes it back. */
+export function letIn(path: string, email: string, on = true): void {
+  const id = ensureLink(path);
+  drive.set((s) => {
+    const others = (s.links[id].people ?? []).filter((one) => one.email !== email);
+    s.links[id].people = on ? [...others, { email, at: clock.now() }] : others;
+  });
+}
+
 /** Links follow a file, or everything in a folder, to its new place in Drive. */
 export function moveLinks(from: FileRef, to: FileRef): void {
   if (from.volume !== VOLUME || to.volume !== VOLUME) return;
   drive.set((s) => {
     for (const link of Object.values(s.links))
-      if (link.path === from.path || link.path.startsWith(`${from.path}/`))
+      if (link.volume === VOLUME && (link.path === from.path || link.path.startsWith(`${from.path}/`)))
         link.path = to.path + link.path.slice(from.path.length);
   });
 }
@@ -72,7 +83,11 @@ export const provideDrive = (): void =>
     },
     addressOf: (path) => addressOf(ensureLink(path)),
     restrict: (path) => setOpen(path, false),
-    fileAt: (url) => drive.get().links[/\/(?:d|drive)\/([\w-]+)/.exec(url)?.[1] ?? '']
+    // Whoever is sent the link of a file is one of the people it was opened for.
+    fileAt: (url) => {
+      const link = drive.get().links[/\/(?:d|drive)\/([\w-]+)/.exec(url)?.[1] ?? ''];
+      return link && { ...link, open: link.open || !!link.people?.length };
+    }
   });
 
 export type DriveType = 'folders' | 'documents' | 'images' | 'videos' | 'audio' | 'notebooks' | 'archives';

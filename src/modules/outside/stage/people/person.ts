@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, rng } from '@/kernel/rng';
 import { ARM_ANGLE, buildBody, MODEL_HEIGHT } from './body';
+import { CYCLE, stand, stride } from './gait';
 import { traitsOf } from './looks';
 import { newPose, Rig } from './rig';
 import type { Rng } from '@/kernel/rng';
@@ -283,7 +284,7 @@ export class Person {
     if (resting && moment.time > this.idleUntil) this.chooseIdle(moment);
     if (moment.speaking || moment.listening) if (this.idle === 'phone') this.chooseIdle(moment);
 
-    this.stand(goal, t);
+    stand(goal, t, this.traits.fem);
     if (sit > 0) this.sit(goal, sit, t);
     this.hands(goal, sit, t, moment, resting);
     this.stride(goal);
@@ -335,20 +336,6 @@ export class Person {
       }
     }
     this.idle = this.restIdle();
-  }
-
-  private stand(goal: Pose, t: number): void {
-    const sway = Math.sin(t * 0.37) * 0.6 + Math.sin(t * 0.19 + 2) * 0.4;
-    const wide = 0.085 + (1 - this.traits.fem) * 0.035;
-    goal.hips.set(sway * 0.022, 0.932 - Math.abs(sway) * 0.004, 0.004 + Math.sin(t * 0.29) * 0.005);
-    goal.hipsRoll = sway * 0.035;
-    goal.hipsYaw = Math.sin(t * 0.13) * 0.04;
-    goal.spinePitch = 0.015;
-    goal.spineRoll = -sway * 0.012;
-    goal.feet[0].at.set(wide, 0.082, 0.012);
-    goal.feet[1].at.set(-wide, 0.082, -0.012);
-    goal.feet[0].yaw = 0.2;
-    goal.feet[1].yaw = -0.2;
   }
 
   private sit(goal: Pose, amount: number, t: number): void {
@@ -481,44 +468,7 @@ export class Person {
   }
 
   private stride(goal: Pose): void {
-    const w = this.walking;
-    if (w < 0.01) return;
-    const cycle = 1.36;
-    const p = (this.step / this.scale / cycle) % 1;
-    const swing = Math.min(1, w * 1.05);
-    goal.hips.y = mix(goal.hips.y, 0.922 + Math.cos(p * Math.PI * 4) * 0.014, w);
-    goal.hips.x = mix(goal.hips.x, Math.sin(p * Math.PI * 2) * 0.016, w);
-    goal.hips.z = mix(goal.hips.z, 0.015, w);
-    goal.hipsYaw = mix(goal.hipsYaw, -Math.cos(p * Math.PI * 2) * 0.1, w);
-    goal.hipsRoll = mix(goal.hipsRoll, Math.sin(p * Math.PI * 2) * 0.03, w);
-    goal.spineYaw = mix(goal.spineYaw, Math.cos(p * Math.PI * 2) * 0.17, w);
-    goal.spinePitch = mix(goal.spinePitch, 0.045, w);
-    for (const i of [0, 1] as const) {
-      const s = i ? -1 : 1;
-      const q = (p + (i ? 0.5 : 0)) % 1;
-      const foot = goal.feet[i];
-      let [z, y, pitch] = [0, 0, 0];
-      if (q < 0.6) {
-        const u = q / 0.6;
-        z = mix(0.34, -0.36, u);
-        const push = Math.max(0, u - 0.72) / 0.28;
-        pitch = u < 0.14 ? -0.3 * (1 - u / 0.14) : push * push * 0.75;
-        y = push * push * 0.075;
-      } else {
-        const u = (q - 0.6) / 0.4;
-        z = mix(-0.36, 0.34, ease(u));
-        y = 0.075 * (1 - u) + Math.sin(u * Math.PI) * 0.06;
-        pitch = mix(0.75, -0.3, u);
-      }
-      foot.at.lerp(v(s * 0.062, 0.082 + y * swing, z * swing), w);
-      foot.pitch = mix(foot.pitch, pitch * swing, w);
-      foot.yaw = mix(foot.yaw, s * 0.08, w);
-      const arm = -Math.cos(q * Math.PI * 2) * swing;
-      const hand = goal.hands[i];
-      hand.at.lerp(v(s * 0.235, 0.9 + Math.abs(arm) * 0.03 + Math.max(0, arm) * 0.05, 0.05 + arm * 0.2), w);
-      hand.fingers.lerp(v(-s * 0.05, -1, 0.2 + arm * 0.5), w);
-      hand.palm.lerp(v(-s, 0, -0.1), w);
-    }
+    if (this.walking >= 0.01) stride(goal, this.step / this.scale / CYCLE, this.walking);
   }
 
   /** Gestures on top of whatever the body does. Returns what the right hand holds. */

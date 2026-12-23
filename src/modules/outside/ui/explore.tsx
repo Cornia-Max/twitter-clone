@@ -33,6 +33,7 @@ import { hoursText } from '../engine/hours';
 import { timeOf } from '../engine/localtime';
 import { placeFromMap, placesOf, searchPlaces, spotPlace } from '../engine/places';
 import { callerHere } from '../engine/arrivals';
+import { appearance } from '../engine/cast';
 import { placeOnTheWay } from '../engine/encounters';
 import { ownHalls } from '../engine/halls';
 import { answerEncounter, doorOf, enterPlace, enterVisit, lookAround } from '../engine/scene';
@@ -443,10 +444,10 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
           onPasser={(passer) => {
             const way = placeOnTheWay(clock.now());
             if (!way) return;
-            const { clothes } = passer;
             const problem = lookAround(
               way.place,
-              `${way.situation} The player has just spoken to or stopped one passer-by who was on their way somewhere: ${clothes.long ? 'long hair' : 'short hair'}${clothes.bag ? ', with a bag' : ''}, a coat. Whoever that is has not expected it.`
+              `${way.situation} The player has just spoken to or stopped one passer-by who was on their way somewhere: ${appearance(passer.look)}. Whoever that is has not expected it.`,
+              passer.look
             );
             if (problem) toast(problem);
           }}

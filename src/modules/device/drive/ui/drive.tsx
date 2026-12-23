@@ -6,8 +6,10 @@ import { tryService } from '@/kernel/services';
 import { basename, dirname, normalizePath, useDir, vfs } from '@/kernel/vfs';
 import { BrandLogo } from '@/ui/brand-logo';
 import { bytes, plural, shortDate, timeOfDay } from '@/ui/format';
-import { filesFromDrop } from '@/ui/phone-files';
+import { filesFromDrop, freePath } from '@/ui/phone-files';
+import { Avatar } from '@/ui/avatar';
 import { useAccount } from '@/world/accounts';
+import { sendEmail } from '@/world/comms';
 import {
   AccountPicture,
   Alert,
@@ -36,6 +38,8 @@ import {
   arrange,
   drive,
   ensureLink,
+  letIn,
+  linkOf,
   matches,
   MODIFIED,
   placeName,
@@ -45,11 +49,13 @@ import {
   upload,
   VOLUME
 } from '../drive';
+import { removeShared, shared, SHARED } from '../shared';
 import type { SurfaceProps } from '@/contracts/module';
 import type { SourceFile } from '@/ui/phone-files';
 import type { VStat } from '@/kernel/vfs';
 import type { FileActions } from '../../files/ui/actions';
 import type { IconName } from '../../shared/kit';
+import type { SharedFile } from '../shared';
 import type { DriveSort, DriveType, Filter } from '../drive';
 
 const LOOK = cn(
@@ -115,7 +121,7 @@ export default function Drive({ path, navigate, back }: SurfaceProps): React.JSX
   if (page === 'file')
     return (
       <div className={cn(LOOK, 'dark @container relative flex h-full flex-col bg-[#1F1F1F]')}>
-        <Viewer path={link?.path} actions={actions} go={navigate} back={back} />
+        <Viewer path={link?.path} volume={link?.volume} actions={actions} go={navigate} back={back} />
         {actions.ui}
       </div>
     );
@@ -185,12 +191,7 @@ export default function Drive({ path, navigate, back }: SurfaceProps): React.JSX
                 ) : page === 'starred' ? (
                   <Starred go={navigate} actions={actions} />
                 ) : page === 'shared-with-me' ? (
-                  <>
-                    <Title text='Shared with me' />
-                    <Empty icon='group' title='Nothing has been shared with you'>
-                      Files and folders that others share with you show up here.
-                    </Empty>
-                  </>
+                  <SharedWithMe go={navigate} />
                 ) : page === 'trash' ? (
                   <Trash />
                 ) : page === 'quota' ? (
@@ -1060,6 +1061,8 @@ const copy = (text: string): void =>
     () => toast('Your browser did not allow copying')
   );
 
+const NOBODY: { email: string }[] = [];
+
 function ShareDialog({
   entry,
   onClose
@@ -1068,8 +1071,23 @@ function ShareDialog({
   onClose: () => void;
 }): React.JSX.Element {
   const account = useAccount('google');
-  const open = drive.use((s) => Object.values(s.links).some((link) => link.open && link.path === entry.path));
+  const open = drive.use((s) => !!linkOf(entry.path, s.links)?.[1].open);
+  const people = drive.use((s) => linkOf(entry.path, s.links)?.[1].people) ?? NOBODY;
+  const [who, setWho] = useState('');
   const address = (): string => addressOf(ensureLink(entry.path));
+  const invite = (): void => {
+    const email = who.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return toast('Enter an email address');
+    if (email === account?.email?.toLowerCase()) return toast('This file is yours already');
+    letIn(entry.path, email);
+    sendEmail({
+      to: [{ name: email.split('@')[0], email }],
+      subject: `Item shared with you: "${entry.name}"`,
+      text: `I have shared an item with you in Google Drive.\n\n${entry.name}\n${address()}`
+    });
+    setWho('');
+    toast(`Shared with ${email}`);
+  };
   const choices = [
     { label: 'Restricted', checked: !open, onSelect: () => setOpen(entry.path, false) },
     { label: 'Anyone with the link', checked: open, onSelect: () => setOpen(entry.path, true) }
@@ -1094,6 +1112,27 @@ function ShareDialog({
         </>
       }
     >
+      <form
+        className='flex gap-2 pb-5'
+        onSubmit={(event) => {
+          event.preventDefault();
+          invite();
+        }}
+      >
+        <input
+          type='email'
+          value={who}
+          aria-label='Add people'
+          placeholder='Add people by email address'
+          autoCapitalize='none'
+          autoComplete='off'
+          onChange={({ target }) => setWho(target.value)}
+          className='h-11 min-w-0 flex-1 rounded-lg border border-(--line) bg-transparent px-3 text-base text-(--text) outline-none focus:border-(--primary)'
+        />
+        <Btn type='submit' look='filled' disabled={!who.trim()}>
+          Invite
+        </Btn>
+      </form>
       <p className='pb-2 text-base font-medium text-(--text)'>People with access</p>
       <div className='flex items-center gap-3 text-sm'>
         <AccountPicture />
@@ -1103,6 +1142,21 @@ function ShareDialog({
         </span>
         Owner
       </div>
+      {people.map(({ email }) => (
+        <div key={email} className='flex items-center gap-3 pt-3 text-sm'>
+          <Avatar name={email} size={32} />
+          <span className='min-w-0 flex-1 truncate text-(--text)'>{email}</span>
+          <More
+            label={`Access of ${email}`}
+            items={[{ label: 'Remove access', onSelect: () => letIn(entry.path, email, false) }]}
+            trigger={
+              <button type='button' className='flex min-h-9 items-center'>
+                Viewer <Icon name='arrow_drop_down' size={20} />
+              </button>
+            }
+          />
+        </div>
+      ))}
       <p className='pt-5 pb-2 text-base font-medium text-(--text)'>General access</p>
       <div className='flex items-center gap-3 text-sm'>
         <span
@@ -1127,7 +1181,7 @@ function ShareDialog({
           <span className='block text-xs'>
             {open
               ? 'Anyone on the internet with the link can view'
-              : 'Only you can open the file with the link'}
+              : `Only ${people.length ? 'people with access' : 'you'} can open the file with the link`}
           </span>
         </span>
       </div>
@@ -1496,21 +1550,124 @@ function Storage({ go, actions }: { go: Go; actions: FileActions }): React.JSX.E
   );
 }
 
+function SharedMenu({ item, onGone }: { item: SharedFile; onGone?: () => void }): React.JSX.Element {
+  const name = basename(item.path);
+  return (
+    <More
+      size={40}
+      label={`Actions for ${name}`}
+      items={[
+        {
+          label: 'Make a copy in My Drive',
+          icon: <Icon name='file_copy' />,
+          onSelect: () => void keepCopy(item)
+        },
+        {
+          label: 'Download',
+          icon: <Icon name='download' />,
+          onSelect: () => handOver({ volume: SHARED, path: item.path })
+        },
+        {
+          label: 'Copy link',
+          icon: <Icon name='link' />,
+          onSelect: () => copy(addressOf(item.id))
+        },
+        {
+          label: 'Remove',
+          icon: <Icon name='delete' />,
+          onSelect: () => {
+            removeShared(item);
+            toast(`${name} removed`);
+            onGone?.();
+          }
+        }
+      ]}
+    />
+  );
+}
+
+async function keepCopy(item: SharedFile): Promise<void> {
+  if (item.size > (await roomInDrive())) return toast('Not enough storage in your Google Drive');
+  const path = await freePath(VOLUME, `/${basename(item.path)}`);
+  await vfs.write(VOLUME, path, await vfs.read(SHARED, item.path));
+  toast('Copy saved to My Drive', {
+    label: 'Show',
+    run: () => openApp('drive', routeTo('/drive/my-drive', { select: path }))
+  });
+}
+
+const handOver = (ref: { volume: string; path: string }): void =>
+  void exportToDevice([ref]).then(
+    ({ name }) => toast(`${name} handed to your browser’s downloads`),
+    () => toast('The download did not work.')
+  );
+
+function SharedWithMe({ go }: { go: Go }): React.JSX.Element {
+  const items = shared.use((s) => s.items);
+  const now = useNow(60_000);
+  return (
+    <>
+      <Title text='Shared with me' />
+      <div className={SCROLL}>
+        {!items.length && (
+          <Empty icon='group' title='Nothing has been shared with you'>
+            Files that others share with you show up here.
+          </Empty>
+        )}
+        <ul className='pb-24 @3xl:px-6'>
+          {items.map((item) => {
+            const name = basename(item.path);
+            const entry: VStat = { path: item.path, name, type: 'file', size: item.size, mtime: item.at };
+            return (
+              <li key={item.id} className='flex items-center pr-1 @3xl:border-b @3xl:border-(--line)'>
+                <button
+                  type='button'
+                  onClick={() => go(`/file/d/${item.id}/view`)}
+                  className='flex min-h-16 min-w-0 flex-1 items-center gap-4 py-2 pl-4 text-left'
+                >
+                  <Picture entry={entry} volume={SHARED} />
+                  <span className='min-w-0 flex-1'>
+                    <span className='block truncate text-sm font-medium'>{name}</span>
+                    <span className='block truncate text-xs text-(--sub)'>
+                      {item.from.name} shared · {dateOf(item.at, now)}
+                    </span>
+                    {item.note && <span className='block truncate text-xs text-(--sub)'>“{item.note}”</span>}
+                  </span>
+                  <span className='hidden text-xs text-(--sub) @3xl:block'>{bytes(item.size)}</span>
+                </button>
+                <SharedMenu item={item} />
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </>
+  );
+}
+
 function Viewer({
   path,
+  volume = VOLUME,
   actions,
   go,
   back
 }: {
   path?: string;
+  /** Files of other people lie on a disk of their own. */
+  volume?: string;
   actions: FileActions;
   go: Go;
   back: () => void;
 }): React.JSX.Element {
   const account = useAccount('google');
-  const tree = useTree(VOLUME);
+  const foreign = shared.use((s) =>
+    volume === SHARED ? s.items.find((item) => item.path === path) : undefined
+  );
+  const tree = useTree(volume);
   const [sharing, setSharing] = useState(false);
-  const open = drive.use((s) => Object.values(s.links).some((link) => link.open && link.path === path));
+  const open = drive.use((s) =>
+    Object.values(s.links).some((link) => link.open && link.volume === volume && link.path === path)
+  );
   const entry = tree?.find((other) => other.path === path && other.type === 'file');
   if (!tree) return <span />;
   if (!path || !entry || (!account && !open))
@@ -1540,7 +1697,7 @@ function Viewer({
         )}
       </>
     );
-  const ref = { volume: VOLUME, path };
+  const ref = { volume, path };
   const others = openersFor(ref).filter(({ appId }) => appId !== 'files');
   return (
     <>
@@ -1555,25 +1712,30 @@ function Viewer({
             </Btn>
           </span>
         )}
-        <IconBtn
-          icon='download'
-          label='Download to this device'
-          onClick={() =>
-            void exportToDevice([ref]).then(
-              ({ name }) => toast(`${name} handed to your browser’s downloads`),
-              () => toast('The download did not work.')
-            )
-          }
-        />
-        <span className='hidden @lg:block'>
-          <Btn look='filled' icon={open ? 'public' : 'lock'} onClick={() => setSharing(true)}>
-            Share
-          </Btn>
-        </span>
-        <More items={actions.menuFor(ref, entry, { share: () => setSharing(true), star: true })} />
+        <IconBtn icon='download' label='Download to this device' onClick={() => handOver(ref)} />
+        {foreign ? (
+          <SharedMenu item={foreign} onGone={back} />
+        ) : (
+          <>
+            <span className='hidden @lg:block'>
+              <Btn look='filled' icon={open ? 'public' : 'lock'} onClick={() => setSharing(true)}>
+                Share
+              </Btn>
+            </span>
+            <More items={actions.menuFor(ref, entry, { share: () => setSharing(true), star: true })} />
+          </>
+        )}
       </header>
+      {foreign && (
+        <p className='flex shrink-0 items-center gap-2 px-4 pb-3 text-xs text-(--sub)'>
+          <Avatar name={foreign.from.name} src={foreign.from.avatarUrl} size={24} />
+          <span className='min-w-0 truncate'>
+            {foreign.from.name} shared this with you{foreign.note && `: “${foreign.note}”`}
+          </span>
+        </p>
+      )}
       <div className='min-h-0 flex-1 overflow-hidden bg-(--surface)'>
-        <FilePreview volume={VOLUME} path={path} />
+        <FilePreview volume={volume} path={path} />
       </div>
       {sharing && <ShareDialog entry={entry} onClose={() => setSharing(false)} />}
     </>

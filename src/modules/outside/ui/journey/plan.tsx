@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
 import { ArrowLeft, Check, ChevronDown, Pencil, PlaneTakeoff } from 'lucide-react';
 import { clock, DAY, HOUR } from '@/kernel/clock';
@@ -10,7 +10,7 @@ import { usd } from '@/world/money';
 import { book, charterFor, entryRule, planesFor, roomsNear, wholePrice } from '../../engine/journey';
 import { procedureFor, SOURCE, theCountry } from '../../engine/journey/entry';
 import { CABIN } from '../../engine/journey/flights';
-import { passport, setPassport, journeys } from '../../engine/journey/state';
+import { journeys, passport, permitFor, setPassport } from '../../engine/journey/state';
 import { dateTime, localIso, parseLocal, spanText, timeOf } from '../../engine/localtime';
 import { currentPlace, homePlace } from '../../engine/state';
 import { visitOf } from '../../engine/visits';
@@ -23,7 +23,7 @@ import type { Place } from '@/contracts/outside';
 import type { Room } from '../../engine/journey';
 import type { EntryRule } from '../../engine/journey/entry';
 import type { Cabin, Flight } from '../../engine/journey/flights';
-import type { Payer } from '../../engine/journey/state';
+import type { Payer, Permit } from '../../engine/journey/state';
 
 const CABINS: Cabin[] = ['economy', 'premium', 'business', 'first', 'charter'];
 const dayOf = (at: Ms, zone: string): string => localIso(at, zone).slice(0, 10);
@@ -119,11 +119,17 @@ const Field = ({ label, children }: { label: string; children: React.ReactNode }
   </label>
 );
 
+const grantedFor = (country: string, holder: string): Permit | undefined => {
+  const permit = permitFor(country, clock.now(), holder);
+  return permit?.status === 'granted' ? permit : undefined;
+};
+
 /** What the border wants, for this passport. */
 function Entry({ country, rule }: { country: string; rule: EntryRule | null }): React.JSX.Element {
   const holder = journeys.use((s) => s.passport) ?? passport();
   const procedure = rule && procedureFor(rule.need, country);
   const name = theCountry(country);
+  const granted = grantedFor(country, holder);
   const text = !rule
     ? 'Looking it up'
     : rule.need === 'none'
@@ -136,7 +142,9 @@ function Entry({ country, rule }: { country: string; rule: EntryRule | null }): 
           ? `${name.replace(/^the/, 'The')} does not let in holders of this passport.`
           : rule.need === 'unknown'
             ? `Not sure what ${name} wants. Ask its embassy before you go.`
-            : `You need this first: ${procedure?.name}. ${usd(procedure?.feeCents ?? 0)}, usually ${spanText(procedure?.takes[0] ?? 0)} to ${spanText(procedure?.takes[1] ?? 0)}. You can apply as soon as the trip is booked.`;
+            : granted
+              ? `You have a ${granted.name}${granted.validUntil ? `, good until ${new Date(granted.validUntil).toLocaleDateString('en-US', { dateStyle: 'medium' })}` : ''}.`
+              : `You need this first: ${procedure?.name}. ${usd(procedure?.feeCents ?? 0)}, usually ${spanText(procedure?.takes[0] ?? 0)} to ${spanText(procedure?.takes[1] ?? 0)}. You can apply as soon as the trip is booked.`;
   return (
     <Block
       title={`Getting into ${theCountry(country)}`}
@@ -202,6 +210,12 @@ export function PlanTrip({
   const [home, setHome] = useState(() =>
     dayOf(visit?.at ? visit.at + DAY : clock.now() + 4 * DAY, from.timezone)
   );
+  const dated = useRef(false);
+  const chooseDay = (day: string, set: (day: string) => void): void => {
+    if (!day) return;
+    dated.current = true;
+    set(day);
+  };
   const [oneWay, setOneWay] = useState(false);
   const [cabin, setCabin] = useState<Cabin>('economy');
   const [picked, setPicked] = useState<{ out?: string; back?: string }>({});
@@ -255,9 +269,17 @@ export function PlanTrip({
   useEffect(() => {
     if (!to?.countryCode || !abroad) return;
     let gone = false;
-    void entryRule(holder, to.countryCode).then((found) => gone || setRule({ for: crossing, rule: found }));
+    void entryRule(holder, to.countryCode).then((found) => {
+      if (gone) return;
+      setRule({ for: crossing, rule: found });
+      const answer = procedureFor(found.need, to.countryCode)?.takes[1];
+      // A day nobody chose yet is one by which the permit has usually come.
+      if (!answer || visitId || dated.current || grantedFor(to.countryCode, holder)) return;
+      setLeave(dayOf(clock.now() + answer + 2 * DAY, from.timezone));
+      setHome(dayOf(clock.now() + answer + 5 * DAY, from.timezone));
+    });
     return () => void (gone = true);
-  }, [to, holder, abroad, crossing]);
+  }, [to, holder, abroad, crossing, visitId, from.timezone]);
 
   const entry: EntryRule | null = abroad ? (rule?.for === crossing ? rule.rule : null) : { need: 'none' };
   const near = rooms && rooms.for === to?.id ? rooms.rooms : null;
@@ -353,7 +375,7 @@ export function PlanTrip({
                       value={leave}
                       min={today}
                       className={INPUT}
-                      onChange={(event) => event.target.value && setLeave(event.target.value)}
+                      onChange={(event) => chooseDay(event.target.value, setLeave)}
                     />
                   </Field>
                   {!oneWay && (
@@ -363,7 +385,7 @@ export function PlanTrip({
                         value={home}
                         min={leave}
                         className={INPUT}
-                        onChange={(event) => event.target.value && setHome(event.target.value)}
+                        onChange={(event) => chooseDay(event.target.value, setHome)}
                       />
                     </Field>
                   )}

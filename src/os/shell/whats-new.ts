@@ -42,6 +42,38 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'a-gif-says-enough',
+    at: '2026-12-23T06:12Z',
+    title: 'A GIF says enough',
+    text: 'Send a GIF without a word on X, LinkedIn, Slack, Discord or in a mail. People answer what you said with it, not what can be seen in it.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x', path: '/' }
+  },
+  {
+    id: 'prices-by-one-sentence',
+    at: '2026-12-23T06:10Z',
+    title: 'Change a price with one sentence',
+    text: 'On the Line-up page of your lab, say what a model that is out costs from now on. Your rivals see it and may answer.',
+    app: 'company',
+    open: { label: 'Open Company', app: 'company', path: '/' }
+  },
+  {
+    id: 'python-from-packages',
+    at: '2026-12-23T06:08Z',
+    title: 'Python finds what you install',
+    text: 'pkg install python-numpy in Termux and apt install python3-numpy on a rented server really bring the package into Python. pandas, scipy, matplotlib and many more are there now.',
+    app: 'terminal',
+    open: { label: 'Open Termux', app: 'terminal', path: '/' }
+  },
+  {
+    id: 'your-site-asks-your-model',
+    at: '2026-12-23T06:03Z',
+    title: 'Your website can ask your own model',
+    text: 'Give v0 the address of your endpoint and its token, and it builds a page that asks your model and shows the answer. A static Space and a page you serve from Termux can do it too.',
+    app: 'huggingface',
+    open: { label: 'Open v0', url: 'https://v0.app/' }
+  },
+  {
     id: 'messages-for-every-lab',
     at: '2026-12-23T05:05Z',
     title: 'Every lab has its messages',
@@ -414,7 +446,7 @@ export const WHATS_NEW: WhatsNew[] = [
     at: '2026-12-22T19:30Z',
     title: 'Long startup scripts run to the end',
     text: 'Upload a script of any length on Spheron or copy it over with scp. Your machine runs it line by line like real bash, sudo included.',
-    app: 'termux',
+    app: 'terminal',
     open: { label: 'Open Spheron', url: 'https://app.spheron.ai' }
   },
   {
@@ -566,8 +598,8 @@ export const WHATS_NEW: WhatsNew[] = [
     at: '2026-12-22T16:54Z',
     title: 'GPU machines run your scripts',
     text: 'Paste or upload a script of any size and start it, with sudo too. Machines you rented before keep their files.',
-    app: 'termux',
-    open: { label: 'Open Termux', app: 'termux' }
+    app: 'terminal',
+    open: { label: 'Open Termux', app: 'terminal' }
   },
   {
     id: 'push-weights',

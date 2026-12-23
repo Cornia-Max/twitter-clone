@@ -104,7 +104,7 @@ export function RemoteView({ folder }: { folder: Folder | null }): React.JSX.Ele
         {!machines.length && (
           <Empty
             action={
-              <Button className='w-full' onClick={() => openApp('playstore', '/')}>
+              <Button className='w-full' onClick={() => openApp('play', '/')}>
                 Find a GPU Cloud
               </Button>
             }

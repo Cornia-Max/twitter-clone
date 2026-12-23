@@ -38,6 +38,7 @@ import { Community, Studio, useBoss } from './studio';
 import type { SurfaceProps } from '@/contracts/module';
 import type { IconName } from '../../shared/kit';
 import type { Video } from '../videos';
+import type { Stuck } from './player';
 
 const LOOK = cn(
   M3,
@@ -768,7 +769,7 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
   const [gone, setGone] = useState(false);
   const [more, setMore] = useState(false);
   const [over, setOver] = useState(false);
-  const [stuck, setStuck] = useState(false);
+  const [stuck, setStuck] = useState<Stuck>();
   const [resume] = useState(() => start ?? youtube.get().progress[id]?.at ?? 0);
   const change = changed.use((s) => s.videos[id]);
   const video = inThisWorld(known ?? { id, title: '', channel: '', channelPath: '', text: '' }, change);
@@ -846,20 +847,28 @@ function Watch({ id, start, go }: { id: string; start?: number; go: Go }): React
               onStuck={setStuck}
             />
             {stuck && (
-              <div className='absolute inset-0 grid place-items-center bg-black/80 p-6 text-center text-white'>
+              <div className='absolute inset-0 grid place-items-center bg-[#0F0F0F] p-6 text-center text-white'>
                 <div>
-                  <p className='text-base font-medium'>YouTube has not started this video here</p>
+                  <p className='text-base font-medium'>
+                    {stuck === 'refused'
+                      ? 'YouTube does not play this video here'
+                      : 'YouTube has not started this video here'}
+                  </p>
                   <p className='pt-1 text-sm opacity-80'>
-                    The connection may be slow, or YouTube refuses to play it inside another page.
+                    {stuck === 'refused'
+                      ? 'Its owner may allow it on YouTube only, or not in this country.'
+                      : 'The connection may be slow.'}
                   </p>
                   <span className='flex justify-center gap-2 pt-4 text-sm font-medium'>
-                    <button
-                      type='button'
-                      onClick={() => setStuck(false)}
-                      className='h-9 rounded-full bg-white/20 px-4'
-                    >
-                      Keep waiting
-                    </button>
+                    {stuck === 'slow' && (
+                      <button
+                        type='button'
+                        onClick={() => setStuck(undefined)}
+                        className='h-9 rounded-full bg-white/20 px-4'
+                      >
+                        Keep waiting
+                      </button>
+                    )}
                     <a
                       href={linkOf(id)}
                       target='_blank'

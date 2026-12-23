@@ -274,7 +274,7 @@ export function Messages({
               {message.pictures?.map((picture) => (
                 <Picture key={picture.path} chatId={chat.id} {...picture} />
               ))}
-              <p className='rounded-2xl rounded-br-md bg-(--fill) px-4 py-2.5 text-[15px] leading-6 wrap-break-word whitespace-pre-wrap'>
+              <p className='rounded-2xl rounded-br-md bg-(--fill) px-4 py-2.5 text-[15px] leading-6 wrap-anywhere whitespace-pre-wrap'>
                 {message.text}
               </p>
             </div>

@@ -25,6 +25,27 @@ it('reads the numbers of an app out of its store page', () => {
   expect(playFrom('<html>', 'dev.acme')).toBeNull();
 });
 
+it('reads what a store page shows and says, and takes pictures from Google alone', () => {
+  const app: unknown[] = [];
+  app[0] = ['Acme'];
+  app[9] = ['Teen'];
+  app[72] = [[null, 'Fast &amp; <b>small</b><br>It&#39;s free']];
+  app[78] = [
+    [
+      [null, null, null, [null, null, 'https://play-lh.googleusercontent.com/a']],
+      [null, null, null, [null, null, 'https://example.com/b.png']]
+    ]
+  ];
+  app[145] = [[null, [1_700_000_000]]];
+  const html = `AF_initDataCallback({key: 'ds:5', hash: '2', data:${JSON.stringify([null, [null, null, app]])}, sideChannel: {}});`;
+  expect(playFrom(html, 'dev.acme')).toMatchObject({
+    contentRating: 'Teen',
+    description: "Fast & small\nIt's free",
+    screenshots: ['https://play-lh.googleusercontent.com/a'],
+    updatedAt: 1_700_000_000_000
+  });
+});
+
 it('reads a channel with its newest videos', () => {
   const now = Date.UTC(2026, 11, 22);
   const card = (id: string, ...parts: object[]): object => ({

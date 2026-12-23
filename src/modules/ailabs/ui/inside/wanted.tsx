@@ -61,7 +61,9 @@ const Tap = ({
   </button>
 );
 const Row = ({ children }: { children: React.ReactNode }): React.JSX.Element => (
-  <div className='no-scrollbar -mx-4 mt-2.5 flex gap-2 overflow-x-auto px-4'>{children}</div>
+  <div className='no-scrollbar -mx-4 mt-2.5 flex gap-2 overflow-x-auto px-4 @2xl/app:flex-wrap'>
+    {children}
+  </div>
 );
 
 /** A new model, by what can be decided about it: name, purpose, who gets it, price, day. */

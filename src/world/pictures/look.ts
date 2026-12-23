@@ -4,6 +4,8 @@ import { oneLine } from '@/brain/quote';
 import { clock } from '@/kernel/clock';
 import { hash } from '@/kernel/rng';
 import { createSlice } from '@/kernel/slice';
+import { parseVfsUrl } from '@/ui/media-url';
+import { telling } from '../lookup/words';
 import { load } from './files';
 import { mayMove, sheetOf, twinOf } from './film';
 import type { Lane } from '@/brain';
@@ -18,20 +20,29 @@ interface Meaning {
   tone?: string;
   /** The drawn or invented figure in it, and where that is from. */
   from?: string;
+  /**
+   * Which question it was asked (`ASKED`). Until the second one an insult was often taken for a silly picture, until the
+   * third the words of one sender could pass for what it tells everybody.
+   */
+  asked?: number;
 }
 
+const ASKED = 3;
 const KEEP = 300;
-const sights = createSlice('sights', () => ({ byUrl: {} as Record<string, Meaning & { at: Ms }> }));
+export const sights = createSlice('sights', () => ({ byUrl: {} as Record<string, Meaning & { at: Ms }> }));
 /** Pictures in data: URLs are long; their fingerprint is enough. */
 const keyOf = ({ url, posterUrl }: Visible): string => {
   const address = posterUrl ?? url;
   return address.length > 300 ? `${address.length}:${hash(address)}` : address;
 };
-/** An older version of this world saw one frame of a GIF, or none, and took it for a photo. */
+/** A GIF an older version of this world looked at is looked at once more: it was often misunderstood. */
 const isKnown = (item: Visible): boolean => {
   const sight = sights.get().byUrl[keyOf(item)];
-  return !!sight && (item.kind !== 'gif' || sight.says !== undefined);
+  return !!sight && (item.kind !== 'gif' || sight.asked === ASKED);
 };
+
+/** Something is known about it, if only what its sender meant by it: enough for a comment among many. */
+export const isSeen = (item: Visible): boolean => !!sights.get().byUrl[keyOf(item)];
 
 /** What somebody typed to find a GIF says more about it than its title. Only until it has been looked at. */
 const searched = new Map<string, string>();
@@ -58,22 +69,18 @@ shows: one to three plain sentences: what kind of picture it is (photo, screensh
 A sheet of small numbered frames is one GIF or film: tell what happens from the first frame to the last as one thing, in one or two sentences, without a word about frames, numbers or a sheet.
 Never say or guess who a real person is, however famous: describe them the way a stranger would. Only a name that stands in the words that came with the picture may be used. Drawn and invented figures (cartoons, puppets, masks) are named.
 
-people: true when real people can be seen in it, also actors in a film.
+people: true when real people can be seen in it, also actors in a film. Drawn figures, puppets and masks are no people.
 
 from: the drawn or invented figure and what it is from ("Patrick Star, SpongeBob SquarePants"), or the name the meme is known by (find it first: it tells what people use it for). "" when there is none. With real people in it only what the words that came with it say, never what you recognise.
 
-known_for: what that figure, that gesture or that meme is known for, in two to six words ("the dimmest one in town", "making fun of what was said", "watching a quarrel with pleasure"). "" for a photo, a screenshot and a chart.
+sent: true for everything somebody sends to say something with it: every GIF with a figure, a face, an animal, a gesture or a scene in it, a meme, a sticker, a reaction picture, whatever has a caption one would say to another. false for a photo, a screenshot, a chart, a logo, a drawing for its own sake, and a film or GIF that merely shows how a thing works or looks (a product, a screen, a place). With false, does, says and tone are "" and dim is false.
 
-face: for a GIF, a meme, a sticker or a reaction picture, whose state it holds up. What came up in a search for GIFs, or has a caption somebody would say to somebody else, always has one of the first three. "nobody" for a photo, a screenshot, a chart, a logo, a drawing for its own sake, and a film that merely shows something.
-- "theirs": the sender holds up a mirror to whoever gets it: this is you. So with every figure that looks stupid, empty-headed, clumsy or ridiculous, above all one that is known for being dim or does something senseless. That it smiles or looks blank belongs to the joke: too dumb to notice. It is not about being fine, and the point is stupidity. A real person who merely pulls a face, stares or blinks is not that: it is the sender's own face.
-- "mine": the sender's own reaction to what they just read or saw: a face, a gesture, an exit, somebody watching, crying, sweating, cheering, showing off. A figure who takes the blame or makes a fool of itself step by step can be the sender too, when the meme is used like that. Whoever sneaks off, hides or vanishes is always the sender, however dim the figure is otherwise: they want nothing to do with it.
-- "the situation": what goes on around both: chaos, fire, everything falling apart and somebody in the middle of it acting as if nothing were wrong. The sender is in it too and speaks for themselves or for both, not about "you".
+does: what everybody uses this one for, as a verb in two to six words ("mocks what was just said", "enjoys other people's quarrel", "walks out of it", "is swamped with work"). Not what the figure is doing with its props: what the SENDER is doing to the other person or admitting about themselves. The titles are written by a machine that does not get the joke. The name it was filed under and the words somebody searched for are from people and often say outright what it means.
 
-point: the picture put into one or two words for what it calls somebody, admits or feels, such as relief, boredom, cowardice, stupidity, triumph. "" when face is "nobody".
+dim: true when a drawn or invented figure in it looks stupid, empty-headed or clumsy or does something senseless (a thing on its head, drooling, a blank grin, nothing in its skull), however pleased it is with itself, and also when the words in it or with it call somebody stupid. That is a mirror held up to whoever gets it, and "does" is "calls them stupid". It is not a mirror when the figure sneaks off, hides, cries, laughs, dances, works, celebrates, or sits in the middle of a disaster, nor when a real person pulls a face: there it is the sender.
 
-says: that point in the plainest words, as the sender would say it to the other person's face without any picture: one short sentence. "" when face is "nobody". Nothing that can be seen or read in the picture comes up in it: no thing, no gesture, no figure, no caption. No wit and nothing softened either: for "stupidity" held up to somebody it is simply "You are an idiot". For a well-known meme it is what everybody uses it for. Go by the whole course of it, from first to last, not by one gesture on the way: somebody who turns into a clown has made a fool of themselves. Used in two ways that are far apart: the usual one, then "or" and the other.
-The titles are written by a machine that does not get the joke. The name it was filed under and the words somebody searched for are from people and often say outright what it means.
-tone: one to three words for how that is said, such as mocking, fond, smug, sad, flirting, fed up, sarcastic. "" where says is "".`;
+says: Picture this: you wrote something, and the only answer you get is this GIF. Put into the plainest words what you have just been told: one short sentence to your face, with "you" when it is about you, with "I" when the sender talks about themselves. Whoever is told they are dim hears "You are an idiot". Nothing that can be seen or read in the picture comes up in it: no thing, no gesture, no figure, no caption, no actor. No wit and nothing softened. Go by the whole course of it, from first to last: somebody who turns into a clown has made a fool of themselves. Whoever watches something with relish enjoys the trouble the others are in, and not a film. Used in two ways that are far apart: the usual one, then "or" and the other.
+tone: one to three words for how that is said, such as mocking, fond, smug, sad, flirting, fed up, sarcastic.`;
 
 const Sights = (count: number) =>
   z.object({
@@ -83,10 +90,10 @@ const Sights = (count: number) =>
           shows: z.string(),
           people: z.boolean(),
           from: z.string().describe('a name of at most eight words, or ""'),
-          known_for: z.string().describe('two to six words, or ""'),
-          face: z.enum(['theirs', 'mine', 'the situation', 'nobody']),
-          point: z.string().describe('one or two words, or ""'),
-          says: z.string().describe('one plain sentence of at most 12 words; "" only with face "nobody"'),
+          sent: z.boolean(),
+          does: z.string().describe('a verb and what it does, two to six words, or ""'),
+          dim: z.boolean(),
+          says: z.string().describe('one plain sentence of at most 12 words; "" only when "sent" is false'),
           tone: z.string().describe('one to three words, or ""')
         })
       )
@@ -97,9 +104,12 @@ const Sights = (count: number) =>
 function labelOf(item: Visible, i: number, picture: Loaded | null, moves: boolean): string {
   const kind = item.kind === 'gif' ? 'a GIF' : moves ? 'a film' : 'a picture';
   const name = nameOf(item.url);
+  // A file from the player's phone has no title, but sometimes a name that says it all.
+  const file = !item.alt?.trim() && parseVfsUrl(item.url)?.path.split('/').at(-1);
   const words = searched.get(keyOf(item));
   const came = [
     item.alt?.trim() && `title: "${oneLine(item.alt).slice(0, 200)}"`,
+    file && `file name: "${oneLine(file).slice(0, 80)}"`,
     name && `filed under: "${name.slice(0, 80)}"`,
     words && `found by searching for: "${words}"`
   ].filter(Boolean);
@@ -155,6 +165,16 @@ export async function look(items: Visible[], lane: Lane = 'react'): Promise<void
   await Promise.all(others);
 }
 
+/**
+ * "Caught wearing the bottle like a hat": that is the picture once more and not what it says. Words it is filed under or
+ * was searched by are said with it, whatever can be seen.
+ */
+function onlyDescribes({ says, shows }: { says: string; shows: string }, came: string): boolean {
+  const seen = telling(shows.replace(/["“][^"”]*["”]/g, ''));
+  const known = telling(came);
+  return telling(says).some((word) => word.length > 3 && seen.includes(word) && !known.includes(word));
+}
+
 async function seeAll(items: Visible[], lane: Lane, again = false): Promise<void> {
   const views = await Promise.all(items.map(open));
   const seen = items.flatMap((item, i) =>
@@ -172,7 +192,7 @@ async function seeAll(items: Visible[], lane: Lane, again = false): Promise<void
       pictures: seen.flatMap(({ picture }, i) =>
         picture ? [{ label: `Picture ${i + 1}`, ...picture.sight }] : []
       ),
-      prompt: `${seen.map(({ item, picture, moves }, i) => labelOf(item, i, picture, moves)).join('\n')}\nTell what ${seen.length === 1 ? 'it shows and says' : `each of the ${seen.length} shows and says, in order`}.${again ? ' Somebody chose this GIF to say something with it to somebody else: "says" is never empty here.' : ''}`,
+      prompt: `${seen.map(({ item, picture, moves }, i) => labelOf(item, i, picture, moves)).join('\n')}\nTell what ${seen.length === 1 ? 'it shows and says' : `each of the ${seen.length} shows and says, in order`}.${again ? ' Somebody chose this to say something with it to somebody else, so "sent" is true and "says" is never empty here. Nothing that can be seen in it stands in "says", no thing and no gesture: only what the sender tells the other one, or admits about themselves. If the figure in it is dim or does something senseless, "says" tells whoever gets it that they are stupid, with "you".' : ''}`,
       schema: Sights(seen.length),
       maxTokens: 2000
     });
@@ -182,14 +202,17 @@ async function seeAll(items: Visible[], lane: Lane, again = false): Promise<void
       if (!sight?.shows.trim()) return;
       // Nobody searches for a GIF that says nothing. Told on as a mere description, an insult is laughed at. A clip of
       // one's own may really only show something.
-      const chosen = item.kind === 'gif' && (sight.face !== 'nobody' || !!nameOf(item.url));
-      if (chosen && !sight.says.trim() && !again) return void mute.push(item);
-      const came = `${item.alt ?? ''} ${nameOf(item.url)} ${searched.get(keyOf(item)) ?? ''}`;
-      const silent = sight.face === 'nobody' && item.kind !== 'gif';
+      const chosen =
+        sight.sent || (item.kind === 'gif' && (sight.dim || !!nameOf(item.url) || !!sight.from.trim()));
+      const filed = `${nameOf(item.url)} ${searched.get(keyOf(item)) ?? ''}`;
+      const spoken =
+        sight.says.trim() && (!sight.dim || /\byou/i.test(sight.says)) && !onlyDescribes(sight, filed);
+      if (chosen && !spoken && !again) return void mute.push(item);
+      const came = `${item.alt ?? ''} ${filed}`;
       keepSight(item, {
         ...sight,
         from: sight.people ? provenIn(sight.from, came) : sight.from,
-        ...(silent && { says: '', tone: '' })
+        ...(!chosen && { says: '', tone: '' })
       });
     });
     if (mute.length) await seeAll(mute, lane, true);
@@ -198,29 +221,38 @@ async function seeAll(items: Visible[], lane: Lane, again = false): Promise<void
   }
 }
 
-/** Remembers what is in a picture, so that nobody has to look again. */
+/**
+ * Remembers what is in a picture, so that nobody has to look again. What the one who sends a GIF makes of it holds until
+ * somebody else has to understand it: then it is looked at, for they mean it their own way.
+ */
 export function keepSight(
   item: Visible,
-  { shows, says, tone, from }: Record<'shows' | 'says' | 'tone' | 'from', string>
+  { shows, says, tone, from }: Record<'shows' | 'says' | 'tone' | 'from', string>,
+  bySender = false
 ): void {
+  if (bySender && sights.get().byUrl[keyOf(item)]) return;
   const line = (text: string, most: number): string => oneLine(text).slice(0, most).trim();
   sights.set((s) => {
     s.byUrl[keyOf(item)] = {
       text: shows.trim().slice(0, 700),
-      says: line(says, 180).replace(/^["“]|["”]$/g, ''),
+      says: line(says, 180)
+        .replace(/^["“]|["”]$/g, '')
+        .replaceAll('"', "'"),
       tone: line(tone, 40),
       from: line(from, 80),
+      ...(!bySender && { asked: ASKED }),
       at: clock.now()
     };
     const old = Object.entries(s.byUrl).sort(([, a], [, b]) => b.at - a.at);
     for (const [key] of old.slice(KEEP)) delete s.byUrl[key];
   });
-  searched.delete(keyOf(item));
+  if (!bySender) searched.delete(keyOf(item));
 }
 
 /**
- * What a picture tells whoever sees it, for a prompt. What it says comes first: that is what people react to. Without a
- * look at it, what it is called.
+ * What a picture tells whoever sees it, for a prompt. What it says comes first: that is what people react to. What can be
+ * seen in a GIF that says something is left out: whoever reads of a bottle on a head jokes about bottles and overhears
+ * the insult. A meme that is a still picture is read word for word. Without a look at it, what it is called.
  */
 export function shown(item: Visible): string | undefined {
   const sight = sights.get().byUrl[keyOf(item)];
@@ -232,7 +264,7 @@ export function shown(item: Visible): string | undefined {
   const { text, says, tone, from } = sight;
   if (!says) return text;
   const how = [tone, from].filter(Boolean).join('; ');
-  return `usually sent to say "${says}"${how ? ` (${how})` : ''}. It shows: ${text}`;
+  return `usually sent to say "${says}"${how ? ` (${how})` : ''}${item.kind === 'gif' ? '' : `. It shows: ${text}`}`;
 }
 
 /** Words and pictures as one thing that was said, for what is remembered and told on: `nice one [GIF: "You fool"]`. */
@@ -252,9 +284,9 @@ export const inWords = (text: string, media: Visible[] = []): string =>
  * For the end of a conversation whose newest words are nothing but a GIF. Read as a description it gets "what do you
  * mean?" for an answer, and the insult or the joke in it is lost.
  */
-export function saidWithout(words = ''): string {
+export function saidWithout(words = '', toAll = false): string {
   const says = /usually sent to say "([^"]+)"/.exec(words)?.[1];
   const rest = words.replace(/\[[^\]]*\]/g, '').trim();
   if (!says || rest) return '';
-  return `The newest message has no words, and it needs none: with it the sender says "${says}" to them, or whatever that becomes after what was said before. It lands as if it had been said out loud, by this sender, now. They show what it does to them the way they would (hurt, cold, laughing, giving it back), and never ask what it is supposed to mean.`;
+  return `The newest message has no words, and it needs none: with it the sender says "${says}" to ${toAll ? 'everybody who follows them' : 'them'}, or whatever that becomes after what was said before. It lands as if it had been said out loud, by this sender, now. They show what it does to them the way they would (hurt, cold, laughing, giving it back), and never ask what it is supposed to mean.`;
 }

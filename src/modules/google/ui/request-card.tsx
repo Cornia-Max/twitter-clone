@@ -21,6 +21,7 @@ import {
 import { money, usd } from '@/world/money';
 import { draftFor, filling, guessesFor } from '../engine/autofill';
 import { attach, createDraft, discardDraft } from '../engine/compose';
+import { writtenFor } from '../engine/own-words';
 import { messageOf, readMail, worthReading } from '../engine/requests';
 import { HOVER, IconButton, INK, LINE, LINK, Pill, QUIET, snack } from './shared';
 import type { Id } from '@/contracts/common';
@@ -156,6 +157,11 @@ function Card({
         { answers: { mailId: item.id, kind: 'reply' }, text: result.text, attachments },
         account
       );
+      if (filled)
+        writtenFor(filled.id, result.text, result.files, {
+          companyId: asked.companyId,
+          recipient: asked.who
+        });
       if (problem) snack(problem);
       if (old && filled) discardDraft(old.id);
       if (filled) open(filled.id);

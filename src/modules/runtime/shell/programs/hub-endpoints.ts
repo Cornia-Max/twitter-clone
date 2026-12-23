@@ -21,6 +21,39 @@ Commands:
   scale-to-zero  Scale an Inference Endpoint to zero.
   update         Update an existing endpoint.`;
 
+/** The two whose options nobody can guess. The rest only takes a name. */
+const SETUP = `  --repo TEXT                    The model on the Hub, e.g. alexr/my-model.
+  --task TEXT                    e.g. text-classification. Read from the model when left out.
+  --accelerator [cpu|gpu|neuron]
+  --instance-type TEXT           e.g. intel-spr, nvidia-t4, nvidia-a10g
+  --instance-size TEXT           e.g. x1
+  --min-replica INTEGER
+  --max-replica INTEGER
+  --scale-to-zero-timeout INTEGER  Minutes without a request until it sleeps.
+  --type [protected|public|authenticated]
+  --env TEXT                     KEY=VALUE, may be repeated.
+  --secrets TEXT                 KEY=VALUE, may be repeated.
+  --namespace TEXT`;
+const USAGE: Partial<Record<string, string>> = {
+  deploy: `Usage: hf endpoints deploy [OPTIONS] NAME
+
+  Deploy an Inference Endpoint from a Hub repository.
+
+Options:
+  --vendor TEXT                  e.g. aws  [required]
+  --region TEXT                  e.g. us-east-1  [required]
+${SETUP}
+
+Examples:
+  $ hf endpoints deploy my-endpoint --repo alexr/my-model --vendor aws --region us-east-1 --accelerator cpu --instance-type intel-spr --instance-size x1`,
+  update: `Usage: hf endpoints update [OPTIONS] NAME
+
+  Update an existing endpoint.
+
+Options:
+${SETUP}`
+};
+
 const wrong = (text: string): Fatal =>
   new Fatal(
     `Usage: hf endpoints [OPTIONS] COMMAND [ARGS]...\nTry 'hf endpoints --help' for help.\n\nError: ${text}`,
@@ -67,7 +100,7 @@ export async function endpoints(
     },
     { args: more, status: 2 }
   );
-  if (opts.help) return p.line(HELP);
+  if (opts.help) return p.line(USAGE[verb] ?? HELP);
   if (!token || !username) throw new Fatal('Error: Not logged in. Run `hf auth login` first.', 1, false);
   const text = (key: string): string | undefined => (typeof opts[key] === 'string' ? opts[key] : undefined);
   const owner = text('namespace') ?? username;

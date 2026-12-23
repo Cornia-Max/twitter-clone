@@ -32,7 +32,7 @@ const rooms = new Map<string, FanPlace>();
 let talk: (name: string, names: string[]) => Talked[] = () => [];
 export const setTalk = (find: typeof talk): void => void (talk = find);
 /** What one person has written about it in public since then: nobody says the same thing twice in one evening. */
-let spoke: (actorId: Id, names: string[], since: Ms) => string | undefined = () => undefined;
+let spoke: (actorId: Id, names: string[], since: Ms) => string[] = () => [];
 export const setSpoke = (find: typeof spoke): void => void (spoke = find);
 
 /** Where the player has opened an app by now is only known when people act: a place joins whenever its app starts. */
@@ -55,7 +55,7 @@ export function addFanPlace(room: FanPlace): Unsubscribe {
 }
 
 export const places = {
-  spoke: (actorId: Id, names: string[], since: Ms): string | undefined => spoke(actorId, names, since),
+  spoke: (actorId: Id, names: string[], since: Ms): string[] => spoke(actorId, names, since),
   talk: (name: string, names: string[]): Talked[] => talk(name, names),
   open: (nameId: Id): { id: string; what: string }[] =>
     [...rooms.values()].flatMap(({ id, what }) => {

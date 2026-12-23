@@ -61,7 +61,7 @@ export function chatAppOf(labId: Id): ChatApp {
         ]
       }
     : {
-        name: `the page of ${lab} on which anybody can try its models`,
+        name: `${lab}’s public test page`,
         plans: [{ id: 'free', name: 'Free', free: true }]
       };
 }

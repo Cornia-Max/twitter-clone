@@ -14,7 +14,7 @@ import { behaviour, keyOf, showFew, startTrials, toldNow, putIn } from './behavi
 import { chatAppOf, everydayModel, madeForOne } from './app';
 import { castInside } from './cast';
 import { startLaunches } from './launch';
-import { chatsOf, fetchChats, messages, moreDue, readChat } from './messages';
+import { chatsOf, fetchChats, messages, moreDue, readChat, writing } from './messages';
 import { inside, wanted, wantedOf } from './state';
 import { table } from './table';
 import { people, usersOf } from './users';
@@ -225,6 +225,25 @@ describe('a new model on the line-up', () => {
     expect(told(out!)).toContain('Contracts for law firms.');
   });
 
+  it('tells the staff the day that stands on the card when nothing is free before it', async () => {
+    const asked: string[] = [];
+    const { BrainError } = await import('@/brain');
+    vi.spyOn(brain, 'json').mockImplementation(((ask: { task: string; prompt: string }) => {
+      if (ask.task !== 'ailabs.inside.wanted') return Promise.reject(new BrainError('network', 'x'));
+      asked.push(ask.prompt);
+      return Promise.resolve({
+        fits: 'none',
+        says: [{ name: 'Mina Roth', title: 'Sales', text: 'So late?' }]
+      });
+    }) as never);
+    inside.set((s) => void (s.models = {}));
+    plan('Claude Law', 3);
+    await talkOver(LAB, wantedOf(LAB)[0].id);
+    const [card] = cardsOf(LAB);
+    expect(card.at).toBeGreaterThan(now + 4 * DAY);
+    expect(asked[0]).toContain(`Claude Law, on ${new Date(card.at).toDateString()}. The head asked for`);
+  });
+
   it('finds its model later on when nothing is free', async () => {
     vi.spyOn(brain, 'json').mockRejectedValue(new (await import('@/brain')).BrainError('no_key', 'x'));
     inside.set((s) => void (s.models = {}));
@@ -233,7 +252,7 @@ describe('a new model on the line-up', () => {
     serve(LAB);
     const [idea] = wantedOf(LAB);
     expect(idea.candidate).toBeTruthy();
-    await pass((idea.candidate!.readyAt - now) / DAY + 0.1);
+    await pass((idea.candidate!.readyAt - now) / DAY + 0.001);
     expect(wantedOf(LAB)).toHaveLength(0);
     // Not in the middle of the night on which it was ready: on the morning after, as the card said.
     const bound = cardsOf(LAB).find(({ name }) => name === 'Claude Law')!;
@@ -281,6 +300,19 @@ describe('a new model on the line-up', () => {
     await talk;
     expect(table.get().said.map(({ text }) => text)).toEqual(['Claude Quick', 'Claude Law']);
     expect(unsaidOf(LAB)).toEqual([]);
+  });
+
+  it('leaves a model that is promised to one plan alone when another one looks for its own', () => {
+    inside.set((s) => void (s.models = {}));
+    plan('Claude Later', 60);
+    serve(LAB);
+    const promised = wantedOf(LAB)[0].candidate!;
+    plan('Claude Sooner', 3);
+    // It has come out of the drawer while the first plan was not looking.
+    const one = { ...drawer('Heron', promised.basedOn), candidate: promised };
+    inside.set((s) => void (s.models[one.id] = one));
+    serve(LAB);
+    expect(cardsOf(LAB).find(({ model }) => model)?.name).toBe('Claude Later');
   });
 
   it('keeps a model of the right class for a plan that waits', () => {
@@ -365,6 +397,39 @@ describe('a new model on the line-up', () => {
     const met = usersOf(LAB, people.get().users);
     expect(met.length).toBeLessThanOrEqual(14);
     expect(new Set(met.map(({ name }) => name)).size).toBe(met.length);
+  });
+
+  it('shows a chat while the rest of it is still being written', async () => {
+    let answer = (ask: { prompt: string }): object => writes(ask);
+    type Ask = { prompt: string; onText?: (soFar: string) => void };
+    const seen: string[][] = [];
+    let id = '';
+    const look = (): unknown => seen.push((writing.get().by[id] ?? []).map(({ text }) => text));
+    vi.spyOn(brain, 'json').mockImplementation(((ask: Ask) => {
+      if (ask.onText)
+        for (const soFar of [
+          '{"tu',
+          '{"turns":[{"by":"it","text":"Is it wa',
+          '{"turns":[{"by":"it","text":"Is it warm?"},{"by":"th'
+        ]) {
+          ask.onText(soFar);
+          look();
+        }
+      return Promise.resolve(answer(ask));
+    }) as never);
+    await fetchChats(LAB);
+    id = messages.get().chats.find(({ refused }) => !refused)!.id;
+    answer = () => ({
+      turns: [
+        { by: 'it', text: 'Is it warm?' },
+        { by: 'them', text: 'Yes.' }
+      ]
+    });
+    await readChat(id);
+    const first = 'Bonjour, ma pâte ne lève pas';
+    expect(seen).toEqual([[], [first, 'Is it wa'], [first, 'Is it warm?']]);
+    expect(writing.get().by).toEqual({});
+    expect(messages.get().chats.find((one) => one.id === id)?.turns).toHaveLength(3);
   });
 
   it('writes under a chat only a model that was out and is meant for it', async () => {

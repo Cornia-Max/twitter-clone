@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { pendingTasks } from '@/kernel/scheduler';
 import { notifications } from '@/world/comms';
+import { keepSight } from '@/world/pictures/look';
 import { accountById, accountOfActor, me } from './accounts';
 import { alike, facing, momentOf, readWith, select, settle } from './crowd';
 import { allPeople } from './population';
@@ -27,6 +28,12 @@ vi.mock('@/world/pictures', () => ({
   shown: vi.fn()
 }));
 
+const gif = {
+  id: 'g1',
+  kind: 'gif' as const,
+  url: 'https://media.tenor.com/a/b.mp4',
+  provenance: 'mirrored' as const
+};
 const say = (text: string, to = 0, rest: object = {}): Said => ({ by: 'a', to, text, appeal: 3, ...rest });
 const WORDS = ['oven', 'ferry', 'socks', 'violin', 'gravel', 'lemon', 'anchor', 'candle', 'tunnel', 'pepper'];
 const comment = (by: string, i: number, rest: object = {}): object => ({
@@ -267,6 +274,35 @@ describe('under a post of the player', () => {
     expect(facing(joke)).toMatch(/2 hours before this .*"we are down for everybody"/);
     patchPost(down.id, (p) => void (p.createdAt -= 9 * HOUR));
     expect(facing(joke)).toBe('');
+  });
+
+  it('tells those who quote about the bad day as well', () => {
+    const down = mine('we are down for everybody');
+    const joke = mine('so how is your week going');
+    patchPost(down.id, (p) => {
+      p.mood = -0.5;
+      p.createdAt -= HOUR;
+    });
+    expect(facing(joke, true)).toMatch(/^Every one of these is a quote post[^]*"we are down for everybody"/);
+  });
+
+  it('answers what a GIF without words says', () => {
+    keepSight(gif, { shows: 'A starfish with a bottle.', says: 'You are an idiot.', tone: '', from: '' });
+    const alone = { ...mine('x'), text: '', media: [gif] };
+    expect(facing(alone)).toContain('told everybody "You are an idiot."');
+    expect(facing(alone, true)).toContain('told everybody "You are an idiot."');
+    expect(facing({ ...alone, text: 'you' })).not.toContain('typed nothing');
+  });
+
+  it('lets nobody say the same sentence under two posts', () => {
+    const [actor] = allPeople();
+    putPosts([writtenPost({ author: accountOfActor(actor), text: 'the cat wins this one i guess', at: 1 })]);
+    const again = [say('the cat wins this one i guess'), say('the servers do not')];
+    expect(select(again, [], [], () => actor).map((one) => one?.text)).toEqual([
+      undefined,
+      'the servers do not'
+    ]);
+    expect(select(again)[0]?.text).toBe('the cat wins this one i guess');
   });
 
   it('copes with a world saved before all this', async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
-import { useNow } from '@/kernel/clock';
+import { DAY, useNow } from '@/kernel/clock';
 import { openApp, openUrl, toast } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { timeAgo } from '@/ui/format';
@@ -49,9 +49,13 @@ export function Comments({
   }, [room, attempt]);
 
   const said = list.filter(({ at }) => at <= now + 1000);
+  // What the player has just written stands on top for them.
+  const fresh = ({ actorId, at }: Comment): boolean => !actorId && now - at < DAY;
   const heads = said
     .filter(({ to }) => !to)
-    .sort((a, b) => (order === 'new' ? b.at - a.at : b.likes - a.likes || b.at - a.at));
+    .sort((a, b) =>
+      order === 'new' ? b.at - a.at : Number(fresh(b)) - Number(fresh(a)) || b.likes - a.likes || b.at - a.at
+    );
   const problem = state !== 'busy' && state !== 'done' ? PROBLEMS[state] : undefined;
   return (
     <section

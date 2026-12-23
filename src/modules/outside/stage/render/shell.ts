@@ -181,7 +181,7 @@ function buildTrim(
   const { style, h } = plan;
   const white = '#f0eee8';
   const skirting = material === 'panel' ? style.wood : style.floor === 'concrete' ? '#8f8d88' : white;
-  for (const [a, b] of strips(span, holes, 0, 0.09))
+  for (const [a, b] of style.vehicle ? [] : strips(span, holes, 0, 0.09))
     kit.box(b - a, 0.085, 0.014, (a + b) / 2, 0, 0.007, { color: skirting, rough: 0.55 });
   if (material === 'wainscot') {
     const top = 1.02;
@@ -343,9 +343,9 @@ function buildWindow(kit: Kit, plan: Plan, window: Opening, frame: string, wall:
       kit.box(width + 0.2, 0.12, 0.08, at, head, 0.02, { color: '#d9d3c7', rough: 0.85, r: 0.01 });
     return;
   }
-  if (sill > 0.3)
+  if (sill > 0.3 && !plan.style.vehicle)
     kit.box(width + 0.1, 0.03, 0.2, at, sill - 0.026, 0.0, { color: '#f3f1ec', rough: 0.35, r: 0.008 });
-  if (sill > 0.75 && plan.kind !== 'court' && wall === 'back')
+  if (sill > 0.75 && !plan.style.vehicle && plan.kind !== 'court' && wall === 'back')
     radiator(kit, at, Math.min(1.2, width * 0.7), sill);
   if (dress === 'blind') {
     // Slats half drawn, slightly tilted.

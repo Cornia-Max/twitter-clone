@@ -204,6 +204,18 @@ describe('packages', () => {
       'Package: ripgrep\nStatus: install ok installed\nii  ripgrep\n'
     );
   });
+  it('brings packages of Python into Python, some of them from the start', async () => {
+    const { $ } = server();
+    const has = async (): Promise<string> => await $('pip list');
+    expect(await has()).toMatch(/^pyyaml +6\.0\.1\n/m);
+    expect(await has()).not.toContain('numpy');
+    await $('sudo apt-get update && sudo apt-get install -y python3-numpy python3-dotenv');
+    expect(await has()).toMatch(/^numpy +1\.26\.4\n(.*\n)*python-dotenv +1\.0\.1\n/m);
+    await $('sudo apt-get remove -y python3-numpy');
+    expect(await has()).not.toContain('numpy');
+    await $('sudo apt-get install -y python3-pandas');
+    expect(await has()).toMatch(/^numpy +1\.26\.4\n(.*\n)*pandas +2\.1\.4\n/m);
+  });
   it('brings the commands of a package under its old name too', async () => {
     const { $ } = server();
     await $('sudo apt-get install -y dnsutils >/dev/null');

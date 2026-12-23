@@ -8,8 +8,11 @@ import type { Id, Ms } from '@/contracts/common';
  * written down (src/world/fame.ts); here stand those who did something about it, and why they feel as they do.
  */
 
-/** hurt: still there, but it hurt. left: gave it up. back: came back after that. closer: was against it, is less so now. */
-export type Heart = 'fan' | 'hurt' | 'left' | 'back' | 'closer';
+/**
+ * hurt: still there, but it hurt. left: gave it up. back: came back after that. closer: was against it, is less so now.
+ * same: did something about it and stands to it as before.
+ */
+export type Heart = 'fan' | 'hurt' | 'left' | 'back' | 'closer' | 'same';
 
 export interface Bond {
   heart: Heart;
@@ -67,6 +70,16 @@ export const bondOf = (nameId: Id, actorId: Id): Bond | undefined => campOf(name
 
 export function editCamp(nameId: Id, recipe: (camp: Camp) => void): void {
   fans.set((s) => recipe((s.camps[nameId] ??= { people: {}, moods: [] })));
+}
+
+/** An earlier version wrote down whoever did nothing, with the reason why they did nothing. */
+export function forgetTheIdle(): void {
+  const idle = ({ heart, did, waits }: Bond): boolean => !did.length && !waits && heart === 'fan';
+  if (Object.values(fans.get().camps).some(({ people }) => Object.values(people).some(idle)))
+    fans.set((s) => {
+      for (const { people } of Object.values(s.camps))
+        for (const [id, bond] of Object.entries(people)) if (idle(bond)) delete people[id];
+    });
 }
 
 /** Anger and joy are gone after a few weeks; what somebody did because of it stays with them (`Bond`). */

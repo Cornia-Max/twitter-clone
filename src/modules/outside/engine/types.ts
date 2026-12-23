@@ -92,6 +92,8 @@ export interface Scene {
   place: Place;
   /** On the move: in a train, a queue, on a pavement. */
   passing?: boolean;
+  /** How the passer-by the player stopped looks: they stay the same person. */
+  stopped?: Look;
   byVideo?: boolean;
   /** Somebody came to the player's home. Shut: they are outside and can only be heard. */
   door?: 'shut' | 'open';

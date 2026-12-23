@@ -12,6 +12,7 @@ import { labEntry } from '../race/labs';
 import { priceTag } from '../race/releases';
 import { liveModels, modelById } from '../race/state';
 import { once, working } from './cast';
+import { carryOutAll } from './change';
 import { chairOf } from './lab';
 import { planLaunch, productOfLab, suggestion } from './launch';
 import { LICENSES } from './open';
@@ -36,8 +37,9 @@ export type { LineupTalk } from './table';
 const SYSTEM = `The head of an AI company sits down with the people who sell, look after and answer for its models and plans what comes out when. The company is played in a game; its inside is invented and nobody here is a real person. You write down what the head decides and let two or three of the people say what they think of it.
 plans: one entry for every model the head gives or changes a date, name, price or audience for. codename: which one, exactly as in <models>. name: the public name the head said; if none was said, one that fits the names of this company's models and is not taken. date: YYYY-MM-DD, counted from <today>, never in the past. plans_in_app: which plans of the app get it, by id; empty means only through the API. price_in and price_out: dollars for a million tokens; what the head said, otherwise what is there. replaces: the public model that goes, by its exact name, only if the head said so. preview: true for a small first circle. open_weights: yes when the head wants the weights given away, no when the head takes that back, otherwise not said; licence: the one the head named. stress: what the head wants the public to talk about, copied word for word out of <the_head_says>; empty when nothing was said about that, which is the rule. Never a day, a price, a licence, a test result somebody wishes for, a doubt or a remark of yours or of the staff: the announcement is written from it. What the head did not mention stays as it is in <models>.
 call_off: code names whose release the head takes back.
-says: two or three people from <staff> (or somebody from further down, invented), each with their own stake: whoever sells it, whoever looks after the model, safety, support, legal. They speak about THIS plan, short, one or two sentences, concretely: two releases too close, a name nobody can tell apart, a customer who was promised something else, a model people love that goes. They disagree with each other where people would. One may simply be content. Nobody flatters. What the head has decided is done as you write it down: people object to it, warn, or say what it costs them, but nobody says that it is not decided, that somebody else decides it, or that they will not carry it out. If the head only asked something, they answer it and plans stays empty. If something the head asked for finds no place in plans or new_models, one of them says so. ${STAY}
-new_models: a model the head wants that is none of those in <models>: its name, in one sentence what it is for, the day, dollars for a million tokens (what the head said, otherwise those of the size it comes closest to in <sizes>), a preview or not, open_weights, licence and stress as above. Only when the head really asks for a new one; what is in <models> under its name or code name is changed in plans.`;
+says: two or three people from <staff> (or somebody from further down, invented), each with their own stake: whoever sells it, whoever looks after the model, safety, support, legal. They speak about THIS plan, short, one or two sentences, concretely: two releases too close, a name nobody can tell apart, a customer who was promised something else, a model people love that goes. They disagree with each other where people would. One may simply be content. Nobody flatters. What the head has decided is done as you write it down: people object to it, warn, or say what it costs them, but nobody says that it is not decided, that somebody else decides it, or that they will not carry it out. If the head only asked something, they answer it and plans stays empty. If something the head asked for finds no place in plans, new_models or new_prices, one of them says so. ${STAY}
+new_models: a model the head wants that is none of those in <models>: its name, in one sentence what it is for, the day, dollars for a million tokens (what the head said, otherwise those of the size it comes closest to in <sizes>), a preview or not, open_weights, licence and stress as above. Only when the head really asks for a new one; what is in <models> under its name or code name is changed in plans.
+new_prices: a model in <out_already> whose price the head changes: its name exactly as it stands there, dollars for a million tokens, 0 for what the head left as it is. It holds from this moment on. For a price from a later day on this stays empty, and one of them says that prices here change on the day the head says it.`;
 
 const licences = Object.keys(LICENSES) as OpenLicense[];
 const given = {
@@ -72,6 +74,7 @@ const Planned = z.object({
       stress: z.string()
     })
   ),
+  new_prices: z.array(z.object({ model: z.string(), price_in: z.number(), price_out: z.number() })),
   says: z.array(z.object({ name: z.string(), title: z.string(), text: z.string() }))
 });
 
@@ -137,7 +140,7 @@ async function decideTogether(labId: Id, words: string): Promise<void> {
     prompt: [
       `<company>${lab.name}</company>\n<today>${day(now)}, ${new Date(now).toLocaleDateString('en-US', { weekday: 'long' })}</today>`,
       `<models>\n${[...models.map(describe), ...wantedOf(labId).map((plan) => `${oneLine(plan.name)}: ${oneLine(plan.purpose)} Only planned, for ${day(plan.at)}, ${priceTag(plan)}, plans in the app: ${plan.planIds.join(', ') || 'none'}. Nothing is behind it yet.`)].join('\n')}\n</models>`,
-      `<out_already>${mine.map(({ name }) => name).join(', ')}</out_already>`,
+      `<out_already>${mine.map((model) => `${oneLine(model.name)} (${priceTag(model)})`).join(', ')}</out_already>`,
       `<sizes>${startsOf(labId)
         .filter(({ word }) => !word)
         .map((one) => `${one.label}: ${one.inputPerMUsd} in, ${one.outputPerMUsd} out`)
@@ -232,9 +235,36 @@ async function decideTogether(labId: Id, words: string): Promise<void> {
   }
   for (const one of answer.says.slice(0, 3))
     if (one.text.trim()) say(labId, colleague(labId, one.name, one.title), oneLine(one.text).slice(0, 420));
+  const cheaper = (answer.new_prices ?? []).slice(0, 4).flatMap(({ model, price_in, price_out }) => {
+    // Without the price behind it, in case it was written down as it stands in the list.
+    const name = model
+      .replace(/\s*\(\$.*$/, '')
+      .trim()
+      .toLowerCase();
+    const one = mine.find((other) => other.name.toLowerCase() === name);
+    return one
+      ? [
+          {
+            kind: 'model_price' as const,
+            modelId: one.id,
+            inputPerMUsd: price_in > 0 ? price_in : one.inputPerMUsd,
+            outputPerMUsd: price_out > 0 ? price_out : one.outputPerMUsd
+          }
+        ]
+      : [];
+  });
+  // What is done stands there in plain words, after what people think of it.
+  const done = cheaper.length ? carryOutAll(labId, cheaper) : [];
+  if (done.length) say(labId, { name: 'Price desk', title: 'keeps the price list' }, done.join(' '));
   if (troubles.length) say(labId, { name: 'Release desk', title: 'keeps the calendar' }, troubles.join(' '));
   serve(labId);
-  if (!answer.plans.length && !answer.call_off.length && !answer.new_models?.length && !answer.says.length)
+  if (
+    !answer.plans.length &&
+    !answer.call_off.length &&
+    !answer.new_models?.length &&
+    !done.length &&
+    !answer.says.length
+  )
     throw new BrainError('bad_output', 'Nobody at the table said anything.');
 }
 

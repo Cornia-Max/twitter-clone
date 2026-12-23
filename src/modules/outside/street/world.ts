@@ -15,14 +15,15 @@ import {
   within
 } from './build';
 import { readCity } from './city';
-import { clothesFor, disposeTree, walker } from './figure';
+import { disposeTree, strangerLook, walker } from './figure';
 import { air, facade, ground, skyDome, uniforms, foliage } from './materials';
 import type { Map as LibreMap } from 'maplibre-gl';
 import type { Local, Point, Spot } from '../engine/geo';
 import type { Sky } from '../engine/weather';
 import type { Building, City, Door, Road } from './city';
 import type { Furniture, Layer, Thing } from './build';
-import type { Clothes, Walker } from './figure';
+import type { Look } from '../stage/types';
+import type { Walker } from './figure';
 
 const WALK = 1.42;
 const RUN = 3.6;
@@ -46,7 +47,7 @@ export interface Sign {
 
 export interface Passer {
   id: string;
-  clothes: Clothes;
+  look: Look;
   distance: number;
   x: number;
   y: number;
@@ -56,7 +57,9 @@ export interface Passer {
 export interface StreetOptions {
   canvas: HTMLCanvasElement;
   start: Spot & { heading: number };
-  player: Clothes;
+  player: Look;
+  /** The colour of what they carry on their back. */
+  bag?: string;
   countryCode: string;
   onMove: (spot: Spot, heading: number) => void;
   /** After every drawn frame, for labels that follow the picture. */
@@ -80,10 +83,16 @@ const GROUND: [Layer, string, number, Parameters<typeof ground>[1]?][] = [
 ];
 const CARS = ['#e9e9ea', '#1d1f22', '#8b9096', '#54606c', '#2d4a72', '#8c2f2f', '#c9c3b4', '#3c5a4c'];
 
+/** A passer-by costs a fifth of a second to make: a few of them walk the streets in turns. */
+interface Body {
+  look: Look;
+  walker: Walker;
+}
+const BODIES = 5;
+
 interface Stroller {
   id: string;
-  walker: Walker;
-  clothes: Clothes;
+  body: Body;
   road: Road;
   side: number;
   direction: 1 | -1;
@@ -112,6 +121,20 @@ function alongLine(line: Point[], distance: number): { at: Point; dir: Point } {
     left -= step;
   }
   return { at: line[0], dir: [0, 1] };
+}
+
+/** Where a line comes closest to a point: how far along it that is, and how far away. */
+function closest(line: Point[], [x, y]: Point): { along: number; away: number } {
+  let [along, away, walked] = [0, Infinity, 0];
+  for (let i = 1; i < line.length; i++) {
+    const [[ax, ay], [bx, by]] = [line[i - 1], line[i]];
+    const step = Math.hypot(bx - ax, by - ay) || 1e-6;
+    const t = clamp(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / step ** 2, 0, 1);
+    const off = Math.hypot(ax + (bx - ax) * t - x, ay + (by - ay) * t - y);
+    if (off < away) [along, away] = [walked + step * t, off];
+    walked += step;
+  }
+  return { along, away };
 }
 
 /** The street outside, seen from behind the player. Reads its city from a loaded map; owns one WebGL context. */
@@ -175,7 +198,7 @@ export class Street {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.local = localAround(start);
     this.heading = this.yaw = start.heading;
-    this.figure = walker(options.player);
+    this.figure = walker(options.player, { bag: options.bag });
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(1536, 1536);
     Object.assign(this.sun.shadow.camera, { left: -55, right: 55, top: 55, bottom: -55, near: 1, far: 420 });
@@ -597,7 +620,7 @@ export class Street {
 
   /** How many people are about. Nobody is, while nobody can speak for them. */
   setCrowd(count: number): void {
-    this.crowd = count;
+    this.crowd = Math.min(count, BODIES);
     this.wake(200);
   }
   hold(id: string | null): void {
@@ -609,21 +632,18 @@ export class Street {
     const far = (at: Point): number => Math.hypot(at[0] - this.at[0], at[1] - this.at[1]);
     this.strollers = this.strollers.filter((stroller, i) => {
       if (stroller.stopped) {
-        stroller.walker.pose(0, 0);
+        stroller.body.walker.pose(0, 0);
         return true;
       }
       stroller.along += stroller.direction * stroller.speed * dt;
       const { at, dir } = this.sidewalk(stroller);
       const ended = stroller.along < 0 || stroller.along > stroller.length || far(at) > 85 || i >= this.crowd;
       const bump = this.solid.blocked(at, 0.3) || this.lanes.has(at, -0.4);
-      stroller.walker.group.visible = !bump;
-      stroller.walker.group.position.set(at[0], 0, -at[1]);
-      stroller.walker.group.rotation.y = Math.PI - Math.atan2(dir[0], dir[1]);
-      stroller.walker.pose((time / 1000) * stroller.speed * 1.35 + i, 0.9);
-      if (ended) {
-        this.scene.remove(stroller.walker.group);
-        disposeTree(stroller.walker.group);
-      }
+      stroller.body.walker.group.visible = !bump;
+      stroller.body.walker.group.position.set(at[0], 0, -at[1]);
+      stroller.body.walker.group.rotation.y = Math.PI - Math.atan2(dir[0], dir[1]);
+      stroller.body.walker.pose((time / 1000) * stroller.speed * 1.35 + i, 0.9);
+      if (ended) this.scene.remove(stroller.body.walker.group);
       return !ended;
     });
     if (this.strollers.length >= this.crowd || !this.city) return;
@@ -631,34 +651,53 @@ export class Street {
     const r = rng(seed);
     const roads = this.city.roads.filter(({ walk, line }) => walk && far(line[0]) < 160);
     if (!roads.length) return;
-    const road = r.pick(roads);
+    // Most of the people one notices share the street one is in, and some come the other way.
+    const here = roads
+      .map((road) => ({ road, ...closest(road.line, this.at) }))
+      .reduce((best, one) => (one.away < best.away ? one : best));
+    const near = here.away < 25 && r.chance(0.7);
+    const road = near ? here.road : r.pick(roads);
     const length = lengthOf(road.line);
-    const clothes = clothesFor(seed);
-    const stroller: Stroller = {
+    const first = this.frameCount < 400;
+    const ahead = r.pick([-1, 1]) * r.float(first ? 7 : 42, first ? 45 : 75);
+    const plan: Omit<Stroller, 'body'> = {
       id: seed,
-      clothes,
-      walker: walker(clothes),
       road,
       length,
       side: r.pick([-1, 1]) * (road.width / 2 + road.walk * r.float(0.45, 0.8)),
-      direction: r.pick([1, -1] as const),
-      along: r.float(0, length),
+      direction: near && r.chance(0.7) ? (ahead > 0 ? -1 : 1) : r.pick([1, -1] as const),
+      along: near ? here.along + ahead : r.float(0, length),
       speed: r.float(1.05, 1.55),
       stopped: false
     };
-    const { at } = this.sidewalk(stroller);
+    if (plan.along < 0 || plan.along > length) return;
+    const { at } = this.sidewalk(plan);
     // They come from around the corner, not out of thin air, except when the street is looked at for the first time.
     const distance = far(at);
-    if (distance > 80 || distance < (this.frameCount < 400 ? 5 : 40) || this.solid.blocked(at, 0.4)) {
-      disposeTree(stroller.walker.group);
-      return;
-    }
-    this.strollers.push(stroller);
-    this.scene.add(stroller.walker.group);
+    if (distance > 80 || distance < (first ? 5 : 40) || this.solid.blocked(at, 0.4)) return;
+    const body = this.freeBody(seed, time);
+    if (!body) return;
+    body.walker.group.visible = false;
+    this.strollers.push({ ...plan, body });
+    this.scene.add(body.walker.group);
   }
   private frameCount = 0;
+  private readonly bodies: Body[] = [];
+  private bodyAt = 0;
 
-  private sidewalk({ road, along, side, direction }: Stroller): { at: Point; dir: Point } {
+  /** Somebody who is not on this street now. New ones are made one after the other, with a breath in between. */
+  private freeBody(seed: string, time: number): Body | undefined {
+    if (this.bodies.length < BODIES && time > this.bodyAt) {
+      const look = strangerLook(seed);
+      const body = { look, walker: walker(look) };
+      this.bodies.push(body);
+      this.bodyAt = performance.now() + 1200;
+      return body;
+    }
+    return this.bodies.find((one) => !this.strollers.some(({ body }) => body === one));
+  }
+
+  private sidewalk({ road, along, side, direction }: Omit<Stroller, 'body'>): { at: Point; dir: Point } {
     const { at, dir } = alongLine(road.line, along);
     return {
       at: [at[0] + dir[1] * side, at[1] - dir[0] * side],
@@ -1012,12 +1051,12 @@ export class Street {
         };
       });
     const passers = this.strollers.map((stroller): Passer => {
-      const { position, visible } = stroller.walker.group;
+      const { position, visible } = stroller.body.walker.group;
       const at: Point = [position.x, -position.z];
       const { x, y, ahead } = project(at, 1);
       return {
         id: stroller.id,
-        clothes: stroller.clothes,
+        look: stroller.body.look,
         distance: Math.hypot(at[0] - this.at[0], at[1] - this.at[1]),
         x,
         y,
@@ -1035,6 +1074,7 @@ export class Street {
   dispose(): void {
     cancelAnimationFrame(this.frame);
     for (const run of this.stop) run();
+    for (const { walker: one } of this.bodies) disposeTree(one.group);
     disposeTree(this.scene);
     this.renderer.dispose();
     this.renderer.forceContextLoss();

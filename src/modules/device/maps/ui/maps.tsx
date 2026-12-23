@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
 import { openApp, openUrl, os, share, toast } from '@/os/api';
-import { useNow } from '@/kernel/clock';
+import { clock, useNow } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { BrandLogo } from '@/ui/brand-logo';
@@ -27,12 +27,13 @@ import {
   toggleSaved,
   viewIn
 } from '../places';
-import { lengthText, tripText, waysBetween } from '../routes';
+import { jamOf, lengthText, trafficNow, tripText, waysBetween } from '../routes';
 import type { Map as LibreMap } from 'maplibre-gl';
 import type { SurfaceProps } from '@/contracts/module';
 import type { MapMarker, MapPoint, MapRoute } from '@/ui/map';
 import type { IconName } from '../../shared/kit';
 import type { MapPlace } from '../places';
+import type { Jam } from '../routes';
 import type { Step, Travel, Way } from '../routes';
 
 const LOOK = cn(
@@ -49,7 +50,7 @@ interface Mark {
   lat: number;
   lon: number;
   title: string;
-  kind: 'site' | 'hazard';
+  kind: 'site' | 'hazard' | 'visit';
   detail: string;
   place?: MapPlace;
   url?: string;
@@ -57,7 +58,7 @@ interface Mark {
   simulated?: boolean;
 }
 
-/** The player's data centres and what threatens them and their home, from the services that know. */
+/** The player's data centres and appointments, and what threatens them and their home, from the services that know. */
 function useMarks(home: MapPoint | null): Mark[] {
   const layers = maps.use((s) => s.layers);
   const minute = Math.floor(useNow(60_000) / 60_000);
@@ -121,6 +122,26 @@ function useMarks(home: MapPoint | null): Mark[] {
           }
         });
       }
+    for (const visit of tryService('outside')?.visits() ?? []) {
+      if (visit.status !== 'open' || visit.arrival) continue;
+      const { lat, lon, name, address } = visit.place;
+      out.push({
+        id: `v:${visit.id}`,
+        lat,
+        lon,
+        title: visit.title,
+        kind: 'visit',
+        detail: '',
+        place: {
+          lat,
+          lon,
+          name,
+          address: address ?? '',
+          category: `${visit.title}${visit.at ? `, ${shortDate(visit.at)} ${timeOfDay(visit.at)}` : ''}`,
+          icon: 'ticket'
+        }
+      });
+    }
     if (layers.hazards) {
       for (const h of compute?.hazards({ active: true }) ?? []) {
         const region = h.regionId ? regions.get(h.regionId) : undefined;
@@ -154,7 +175,9 @@ export default function Maps({ path, navigate, back, surface }: SurfaceProps): R
   const imperial = useImperial();
   const theme = os.use((s) => s.theme);
   const { layers, saved } = maps.use((s) => ({ layers: s.layers, saved: s.saved }));
-  const homePlace = player.use((s) => s.me?.home);
+  const lives = player.use((s) => s.me?.home);
+  // Where the door is, as soon as the world outside has given it a street.
+  const homePlace = tryService('outside')?.home?.() ?? lives;
   const me = standing();
   const home: MapPlace | null = homePlace
     ? {
@@ -260,7 +283,7 @@ export default function Maps({ path, navigate, back, surface }: SurfaceProps): R
           lat: m.lat,
           lon: m.lon,
           look: 'place',
-          icon: m.kind === 'site' ? 'work' : 'hazard',
+          icon: { site: 'work', hazard: 'hazard', visit: 'ticket' }[m.kind],
           label: m.title,
           onClick: () => (m.place ? navigate(placePath(m.place)) : setMark(m))
         });
@@ -1180,7 +1203,8 @@ function PlacePanel({
             {drive && (
               <>
                 {' · '}
-                <Icon name='directions_car' size={16} className='inline align-[-3px]' /> {tripText(drive.ms)}
+                <Icon name='directions_car' size={16} className='inline align-[-3px]' />{' '}
+                {tripText(drive.ms * trafficNow(clock.now()))}
               </>
             )}
           </p>
@@ -1297,6 +1321,12 @@ const STEP_ICON: Record<Step['icon'], [IconName, string?]> = {
   end: ['location_on']
 };
 
+const JAM: Record<Jam, { words: string; colour: string }> = {
+  light: { words: 'light traffic as usual', colour: 'text-[#188038] dark:text-[#81C995]' },
+  usual: { words: 'the usual traffic', colour: 'text-[#B06000] dark:text-[#FDD663]' },
+  heavy: { words: 'heavier traffic than most of the day', colour: 'text-[#C5221F] dark:text-[#F28B82]' }
+};
+
 function Directions({
   from,
   to,
@@ -1331,6 +1361,9 @@ function Directions({
     bike: 'directions_bike'
   };
   const way = options?.[picked];
+  const slower = trafficNow(now);
+  const jam = JAM[jamOf(slower)];
+  const lasts = (ms: number, mode = travel): number => (mode === 'car' ? ms * slower : ms);
   return (
     <div>
       <header className='flex items-center gap-2 px-5 pb-2'>
@@ -1355,7 +1388,8 @@ function Directions({
               travel === mode ? 'text-(--primary)' : 'text-(--sub)'
             )}
           >
-            <Icon name={icons[mode]} size={20} /> {times[mode] !== undefined ? tripText(times[mode]) : '–'}
+            <Icon name={icons[mode]} size={20} />{' '}
+            {times[mode] !== undefined ? tripText(lasts(times[mode], mode)) : '–'}
             {travel === mode && (
               <span className='absolute inset-x-4 bottom-0 h-[3px] rounded-t bg-(--primary)' />
             )}
@@ -1402,16 +1436,19 @@ function Directions({
             >
               <span className='min-w-0 flex-1'>
                 <span className='block text-lg font-medium'>
-                  <span className={cn(i === picked && 'text-[#188038] dark:text-[#81C995]')}>
-                    {tripText(option.ms)}
+                  <span className={cn(i === picked && (travel === 'car' ? jam.colour : JAM.light.colour))}>
+                    {tripText(lasts(option.ms))}
                   </span>{' '}
                   <span className='text-base font-normal text-(--sub)'>
                     ({lengthText(option.metres, imperial)})
                   </span>
                 </span>
                 <span className='block truncate text-sm text-(--sub)'>
-                  {option.via && `via ${option.via} · `}Arrive {timeOfDay(now + option.ms)}
+                  {option.via && `via ${option.via} · `}Arrive {timeOfDay(now + lasts(option.ms))}
                 </span>
+                {travel === 'car' && i === 0 && (
+                  <span className={cn('block text-sm', jam.colour)}>Fastest route now, {jam.words}</span>
+                )}
               </span>
             </button>
             {i === picked && (
@@ -1444,7 +1481,7 @@ function Directions({
       )}
       {!!options?.length && (
         <p className='px-5 pt-3 text-xs text-(--sub)'>
-          Routes by OSRM on OpenStreetMap data, without live traffic
+          Routes by OSRM on OpenStreetMap data. Traffic is what is usual at this hour, not live.
         </p>
       )}
     </div>

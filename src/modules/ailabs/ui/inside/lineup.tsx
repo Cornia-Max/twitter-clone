@@ -108,10 +108,13 @@ const Standing = ({ word }: { word: Card['standing'] }): React.JSX.Element => (
 function PlanCard({
   card,
   from,
+  due,
   onMove
 }: {
   card: Card;
   from: number;
+  /** Its hour has come: the announcement is being written. */
+  due: boolean;
   onMove: (at: number) => void;
 }): React.JSX.Element {
   const { go } = useLab();
@@ -132,41 +135,52 @@ function PlanCard({
         {dollars(launch.outputPerMUsd)} out.{launch.openWeights ? ' Open weights.' : ''}
         {gone ? ` ${gone} goes.` : ''}
       </p>
-      {early && (
-        <p className='mt-1 text-[14px] leading-5'>
-          {model
-            ? `The team wants until ${early}. On this day it goes out unfinished.`
-            : `Research has nothing free for it before ${early}.`}
+      {due ? (
+        <p role='status' className='mt-1 pb-2 text-[14px] leading-5'>
+          It is going out now. The announcement is being written.
         </p>
+      ) : (
+        <>
+          {early && (
+            <p className='mt-1 text-[14px] leading-5'>
+              {model
+                ? `The team wants until ${early}. On this day it goes out unfinished.`
+                : `Research has nothing free for it before ${early}.`}
+            </p>
+          )}
+          <Track name={card.name} at={card.at} from={from} onMove={onMove} />
+          <div className='flex flex-wrap gap-2 pb-1'>
+            <Outline
+              className='h-11! px-2.5!'
+              onClick={() => go(`/lineup/change/${encodeURIComponent(card.id)}`)}
+            >
+              Change
+            </Outline>
+            {model && (
+              <Outline className='h-11! px-2.5!' onClick={() => go(behaviourPath(model.id))}>
+                How it behaves
+              </Outline>
+            )}
+            {model && (
+              <Outline
+                className='h-11! px-2.5!'
+                onClick={() => go(`/models/${encodeURIComponent(model.id)}`)}
+              >
+                Details
+              </Outline>
+            )}
+            <Outline
+              className={cn('h-11! px-2.5!', sure && 'text-(--danger)!')}
+              onClick={() => {
+                if (sure) takeBack(card.id);
+                setSure(!sure);
+              }}
+            >
+              {sure ? 'Take it off now' : 'Take it back'}
+            </Outline>
+          </div>
+        </>
       )}
-      <Track name={card.name} at={card.at} from={from} onMove={onMove} />
-      <div className='flex flex-wrap gap-2 pb-1'>
-        <Outline
-          className='h-11! px-2.5!'
-          onClick={() => go(`/lineup/change/${encodeURIComponent(card.id)}`)}
-        >
-          Change
-        </Outline>
-        {model && (
-          <Outline className='h-11! px-2.5!' onClick={() => go(behaviourPath(model.id))}>
-            How it behaves
-          </Outline>
-        )}
-        {model && (
-          <Outline className='h-11! px-2.5!' onClick={() => go(`/models/${encodeURIComponent(model.id)}`)}>
-            Details
-          </Outline>
-        )}
-        <Outline
-          className={cn('h-11! px-2.5!', sure && 'text-(--danger)!')}
-          onClick={() => {
-            if (sure) takeBack(card.id);
-            setSure(!sure);
-          }}
-        >
-          {sure ? 'Take it off now' : 'Take it back'}
-        </Outline>
-      </div>
     </li>
   );
 }
@@ -194,7 +208,8 @@ export function Lineup(): React.JSX.Element {
   const { plans, unsaid } = wanted.use((s) => ({ plans: s.plans, unsaid: s.unsaid }));
   const cards = cardsOf(lab.id, models, plans, now);
   const planned = cards.filter(({ standing }) => standing !== 'out');
-  const out = cards.filter(({ standing }) => standing === 'out');
+  const next = planned.find(({ at }) => at > now);
+  const out = cards.filter(({ standing }) => standing === 'out').reverse();
   const waiting = internalsOf(lab.id, models).filter((one) => one.state === 'inside');
   const building = featuresOf(lab.id).filter(({ stage }) => stage === 'building' || stage === 'preview');
   const talk = talkOf(lab.id, said);
@@ -237,6 +252,7 @@ export function Lineup(): React.JSX.Element {
                   key={one.id}
                   card={one}
                   from={start}
+                  due={one.at <= now}
                   onMove={(at) => setTrouble(movePlan(one.id, at) ?? '')}
                 />
               ))}
@@ -246,12 +262,14 @@ export function Lineup(): React.JSX.Element {
                 {trouble}
               </p>
             )}
-            <Outline
-              className='mt-1 h-auto! min-h-11 w-full py-2 whitespace-normal'
-              onClick={() => void skipTo(planned[0].at + 30 * 60_000)}
-            >
-              Skip to {shortDate(planned[0].at)}, when {planned[0].name} comes out
-            </Outline>
+            {next && (
+              <Outline
+                className='mt-1 h-auto! min-h-11 w-full py-2 whitespace-normal'
+                onClick={() => void skipTo(next.at + 30 * 60_000)}
+              >
+                Skip to {shortDate(next.at)}, when {next.name} comes out
+              </Outline>
+            )}
           </>
         ) : (
           <p className='py-4 text-(--soft)'>No model has a day yet.</p>

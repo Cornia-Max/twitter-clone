@@ -9,7 +9,7 @@ import { notify } from '@/world/comms';
 import { warnOfKeys } from '@/world/hands';
 import { hurried } from '@/world/pace';
 import { noticeWallets, openPayRoom } from '@/world/pay';
-import { look, shown } from '@/world/pictures';
+import { inWords, look, shown } from '@/world/pictures';
 import { zoneOfPlace } from '@/world/zones';
 import { isInstalled, os } from '@/os/api';
 import { mimeOf } from '@/ui/mime';
@@ -161,6 +161,24 @@ const attached = (file: { name: string; url: string }): string => {
   const shows = picture && shown(picture);
   return shows ? `[${picture.kind}: ${shows}]` : `[Attached: ${file.name}]`;
 };
+/** A message the way one says it on, and the names of what else is attached. The last few pictures are looked at first. */
+export async function readable(
+  messages: Message[]
+): Promise<{ message: Message; text: string; files: string[] }[]> {
+  const pictures = messages.slice(-6).flatMap(({ files = [] }) => files.flatMap((f) => pictureIn(f) ?? []));
+  if (pictures.length) await look(pictures.slice(-3));
+  return messages.map((message) => {
+    const files = message.files ?? [];
+    return {
+      message,
+      text: inWords(
+        message.text,
+        files.flatMap((f) => pictureIn(f) ?? [])
+      ),
+      files: files.filter((f) => !pictureIn(f)).map(({ name }) => name)
+    };
+  });
+}
 export const transcriptOf = (actorId: Id): TranscriptLine[] =>
   (threadOf(actorId)?.messages ?? []).slice(-24).map(({ from, text, at, files = [] }) => ({
     from,

@@ -50,10 +50,9 @@ describe('comments of this world', () => {
           handle: 'rayito',
           text: 'no it is not',
           to: 'n1',
-          share: 1,
-          early: 1
+          share: 1
         },
-        { who: 'n1', ...someone, text: 'this is just matrices', to: 'none', share: 40, early: 0.4 }
+        { who: 'n1', ...someone, text: 'this is just matrices', to: 'none', share: 40 }
       ]
     });
     expect(await Promise.all([fill(ref), fill(ref)])).toEqual([null, null]);

@@ -42,6 +42,8 @@ export interface Style {
   accent: string;
   stone: string;
   lampWarmth: number;
+  /** It drives, rolls or flies: no skirting, no window sills, no heating under them. */
+  vehicle?: boolean;
 }
 
 export interface Opening {

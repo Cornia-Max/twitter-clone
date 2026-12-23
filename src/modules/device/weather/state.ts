@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { createSlice } from '@/kernel/slice';
 import { clock, useNow } from '@/kernel/clock';
 import { mirror } from '@/mirror';
@@ -110,6 +110,33 @@ export async function load(city: City, force = false): Promise<void> {
   }
 }
 
+const WEATHER = new Set(['hurricane', 'storm', 'flood', 'heatwave', 'winter_storm', 'wildfire']);
+/** What this world itself has going on near a city: the same storm that takes the power of a data centre there. */
+export function worldWarnings({ lat, lon }: Pick<City, 'lat' | 'lon'>): HazardItem[] {
+  const compute = tryService('compute');
+  if (!compute) return [];
+  const regions = new Map(compute.regions().map((region) => [region.id, region]));
+  return compute.hazards({ active: true }).flatMap((h) => {
+    const region = h.regionId ? regions.get(h.regionId) : undefined;
+    if (h.source !== 'simulated' || !WEATHER.has(h.kind) || !region) return [];
+    if (metresBetween(region, { lat, lon }) > 120_000) return [];
+    const { id, title, detail, severity, startsAt, endsAt } = h;
+    return [
+      {
+        id,
+        kind: 'storm' as const,
+        title,
+        detail,
+        severity,
+        startsAt,
+        endsAt,
+        lat: region.lat,
+        lon: region.lon
+      }
+    ];
+  });
+}
+
 export function useReading(city: City | null): {
   reading?: Reading;
   failed: boolean;
@@ -124,5 +151,14 @@ export function useReading(city: City | null): {
     if (city) void load(city);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the key says all there is to know about the place
   }, [key, minute]);
-  return { reading, failed, busy, reload: () => city && void load(city, true) };
+  const own = useMemo(
+    () => (key && city ? worldWarnings(city) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- asked again with every minute
+    [key, minute]
+  );
+  const whole = useMemo(
+    () => reading && (own.length ? { ...reading, hazards: [...own, ...reading.hazards] } : reading),
+    [reading, own]
+  );
+  return { reading: whole, failed, busy, reload: () => city && void load(city, true) };
 }

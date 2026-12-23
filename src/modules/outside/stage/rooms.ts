@@ -1,6 +1,7 @@
 import { bank, court, government, notary } from './plans/civic';
 import { cafe, home, hotel, restaurant } from './plans/living';
 import { airport, other, shop, street, venue } from './plans/public';
+import { ON_THE_WAY } from './plans/travel';
 import { audience, hearing } from './plans/state';
 import { datacenter, office } from './plans/work';
 import { plan } from './plan';
@@ -26,15 +27,16 @@ const DRAW: Record<PlaceKind, Draw> = {
   other
 };
 
-/** The seat of a government and its parliament are no office with counters. */
+/** A carriage is a carriage, and the seat of a government and its parliament are no office with counters. */
 const drawOf = (kind: PlaceKind, seed: string): Draw =>
-  kind !== 'government'
+  ON_THE_WAY[/^on:(\w+):/.exec(seed)?.[1] ?? ''] ??
+  (kind !== 'government'
     ? (DRAW[kind] ?? other)
     : seed.startsWith('seat:')
       ? audience
       : seed.startsWith('hearing:')
         ? hearing
-        : government;
+        : government);
 
 const drawn = new Map<string, Plan>();
 

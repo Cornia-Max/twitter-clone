@@ -8,6 +8,7 @@ import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { actorCard, getActor, noteAbout, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
+import { asksForProof } from '@/world/doubt';
 import { fansAmong } from '@/world/fame';
 import { comeUnder, ledBy, standMark } from '@/world/fans';
 import { activeEmployees, currentCompany } from '@/world/company';
@@ -198,7 +199,7 @@ async function comment(post: Post, wave: number, at: Ms): Promise<void> {
           .slice(-6)
           .map((c) => `${c.authorId === ME ? playerName() : getActor(c.authorId)?.name}: ${oneLine(c.text)}`)
           .join('\n')}\n</comments_so_far>`,
-      saidWithout(saidIn(post)),
+      saidWithout(saidIn(post), true),
       outside && `4 to 6 comments. ${fansAmong(5, strangers, outside.fame)}`
     ]
       .filter(Boolean)
@@ -214,7 +215,7 @@ async function comment(post: Post, wave: number, at: Ms): Promise<void> {
     const author = chosen[refs.indexOf(ref)];
     // Whoever has written under one's post can be looked up, and remembers it.
     if (author && strangers.includes(author)) rememberActor(author);
-    return author && text.trim()
+    return author && text.trim() && !(outside && asksForProof(text))
       ? [
           {
             id: newId('lic'),

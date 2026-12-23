@@ -17,6 +17,7 @@ import { nearest, placesOf, searchPlaces } from './places';
 import { streetsBetween } from './routes';
 import { enterVisit, settleScene, wakeScene } from './scene';
 import { currentPlace, homePlace, outside, sameTown } from './state';
+import { trafficAt } from './travel';
 import { onArrival, settleTrip, startTrips, travelTime } from './trips';
 import { amend, arrange, cancel, deadlineOf, outcomes, settleVisits, visitAt, visits } from './visits';
 import type { Ms, Unsubscribe } from '@/contracts/common';
@@ -66,6 +67,7 @@ export function startOutside(): Unsubscribe[] {
       const { driveMs, path } = await streetsBetween(from, to);
       return { driveMs, path };
     },
+    traffic: (at) => trafficAt(at, currentPlace().timezone),
     outcomes,
     direct,
     panel

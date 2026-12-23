@@ -6,6 +6,7 @@ import { chaos, clamp } from '@/kernel/rng';
 import { mirror } from '@/mirror';
 import { actors } from '@/world/actors';
 import { inHomeTime, worldBrief } from '@/world/brief';
+import { asksForProof } from '@/world/doubt';
 import { fameOf, fameText, fansAmong, pullOf, stanceLine } from '@/world/fame';
 import { headlines } from '@/world/headlines';
 import { overlap } from '@/world/journal';
@@ -49,7 +50,7 @@ import {
 } from './posts';
 import { isMine, life, setBusy, setTrouble } from './state';
 import { topicOf } from './topics';
-import { ALL_QUOTES, scrollOn, writeCrowd } from './waves';
+import { scrollOn, writeCrowd } from './waves';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms } from '@/contracts/common';
 import type { Extras, Said, Scene } from './crowd';
@@ -246,16 +247,19 @@ ${madeText(made)}
 ${[...people].map(([handle, actor]) => `${castLine(actor, handle, { stranger: !takesPart })}${actor.real ? '' : `${fame ? stanceLine(actor, fame, 0, post.id) : ''}${inPassing(chaos)}`}`).join('\n')}
 </people>
 <situation>
-Your first comment has number ${existing.length + 1}. ${wishes(wanted, past || round || !chaos.chance(0.5) ? 0 : 1)} ${fame && !above.length ? fansAmong(wanted, cast, fame) : ''}${quotes ? ` ${ALL_QUOTES}` : ` ${facing(post)}`}
+Your first comment has number ${existing.length + 1}. ${wishes(wanted, past || round || !chaos.chance(0.5) ? 0 : 1)} ${fame && !above.length ? fansAmong(wanted, cast, fame) : ''} ${facing(post, quotes)}
 </situation>`,
     schema: Replies
   });
   const fresh = settle(newcomers.slice(0, past ? 0 : 1));
   for (const [ref, { actor }] of fresh) people.set(ref, actor);
   const kept = select(
-    onePointEach(quotes ? replies.map((one) => ({ ...one, to: 0 })) : replies, made).slice(0, 20),
+    onePointEach(quotes ? replies.map((one) => ({ ...one, to: 0 })) : replies, made)
+      .slice(0, 20)
+      .map((one) => (fame && asksForProof(one.text) ? { ...one, text: '', what: '' } : one)),
     existing,
-    older
+    older,
+    (by) => people.get(by)
   );
   const extras = await furnish(kept, NOWHERE);
   const written = arrange(

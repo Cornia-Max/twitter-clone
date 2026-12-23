@@ -117,7 +117,7 @@ it('looks for a GIF that says what somebody means, and never puts up a wall of t
   vi.setSystemTime(now + MINUTE);
   runDueTasks(clock.now());
   await vi.waitFor(() => expect(storedPost(talking.id)?.making).toBeUndefined());
-  expect(vi.mocked(chooseGif).mock.calls[0][0]).toEqual(says);
+  expect(vi.mocked(chooseGif).mock.calls[0][0]).toMatchObject(says);
   expect(storedPost(silent.id)?.media).toEqual([gif]);
   // None of them said it: the words go out alone.
   expect(storedPost(talking.id)).toMatchObject({ media: [], text: 'sure' });

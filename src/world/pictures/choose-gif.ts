@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { brain, brainAvailable, BrainError } from '@/brain';
 import { oneLine } from '@/brain/quote';
 import { mirror } from '@/mirror';
+import { presentable } from '../lookup/private';
+import { fold, joined, SMALL, telling, wordsIn } from '../lookup/words';
 import { canvasOf, load, sightOf } from './files';
 import { foundBy, keepSight, nameOf } from './look';
 import type { Lane } from '@/brain';
@@ -18,7 +20,7 @@ const CELL = { width: 230, height: 180, gap: 5 };
 const CHOOSE_SYSTEM = `Somebody wants to say something with a GIF. They typed a few words into the search and now see the results on one sheet, numbered. Each stands there with one of its pictures; its title is written by a machine, the name behind it by whoever uploaded it.
 pick: the number of the one that says to the other person what they want to say, so that nobody takes it for something else. A face or a gesture that fits beats one that only has the right words in its title. 0 when none does: then they leave it, which happens often. Nothing sexual, no hate, nobody who is hurt for real, no politician.
 shows: what the picked one shows, one or two plain sentences. Real people are described and never named, unless its title does.
-says: what the sender tells the other one with it, one short sentence as if said out loud.
+says: what this GIF tells anybody who ever gets it, whoever sends it and whatever they were talking about: one short plain sentence with "you" or "I" ("I did not see that coming"). It is kept for the next one who uses it, so nothing of what this person wants to say goes in: no topic, no thing, no name from there.
 tone: one to three words. from: the drawn or invented figure in it and what it is from, else "".
 With 0 the other fields are "".`;
 
@@ -66,14 +68,51 @@ export const itemOf = (gif: Gif): MediaItem => ({
   provenance: 'mirrored'
 });
 
-/** A real GIF that says `means`, or none. `words` is what they type into the search. */
+const MOST_WORDS = 4;
+/**
+ * What somebody types into the search, out of what they thought of: two to four words. Told to do so, they still write
+ * whole scenes now and then, and a scene cut off in the middle finds anything.
+ */
+export function searchWords(thought: string): string {
+  const said = /\bto say ["“]([^"“”]+)/.exec(thought)?.[1] ?? thought.replace(/["“”[\]]+/g, ' ');
+  let words: string[] = [];
+  for (const part of said.split(/[:;,.()/!?\n]+/)) {
+    if (words.length > 1) break;
+    words.push(...wordsIn(part));
+  }
+  if (words.length > MOST_WORDS) words = words.filter((word) => !SMALL.has(fold(word)));
+  return words.slice(0, MOST_WORDS).join(' ');
+}
+
+/** The same lock as on every search: names of the player and pieces of what they wrote stay here. */
+function mayLeave(words: string, said: string): boolean {
+  if (wordsIn(words).length > 2 && joined(said).includes(joined(words))) return false;
+  if (wordsIn(words).every((word) => SMALL.has(fold(word)))) return true;
+  const open = presentable(words, said);
+  return !!open && telling(words).every((word) => telling(open).includes(word));
+}
+
+/** The sentence of whoever sends it now is not what the GIF says when the next one uses it. */
+function isTheirs(says: string, means: string): boolean {
+  const own = telling(means);
+  return telling(says).filter((word) => word.length > 3 && own.includes(word)).length > 1;
+}
+
+export interface GifWish {
+  /** What they think of typing into the search. */
+  words: string;
+  means: string;
+  /** Words of the player this answers. */
+  said?: string;
+}
+
+/** A real GIF that says `means`, or none. */
 export async function chooseGif(
-  { words, means }: { words: string; means: string },
+  { words, means, said = '' }: GifWish,
   lane: Lane = 'react'
 ): Promise<MediaItem | undefined> {
-  const wanted = oneLine(words)
-    .replace(/^["“”]+|["“”]+$/g, '')
-    .slice(0, 60);
+  const wanted = searchWords(oneLine(words));
+  if (!mayLeave(wanted, said)) return undefined;
   if (!wanted || !brainAvailable(lane)) return undefined;
   const found = await Promise.race([
     mirror.gifs(wanted),
@@ -99,8 +138,9 @@ ${gifs.map((gif, i) => `${i + 1}. ${oneLine(gif.title).slice(0, 140)}${nameOf(gi
     const gif = gifs[Math.round(choice.pick) - 1];
     if (!gif) return undefined;
     const item = itemOf(gif);
-    if (choice.shows.trim() && choice.says.trim()) keepSight(item, choice);
-    else foundBy(item, wanted);
+    if (choice.shows.trim() && choice.says.trim() && !isTheirs(choice.says, means))
+      keepSight(item, choice, true);
+    foundBy(item, wanted);
     return item;
   } catch (error) {
     if (!(error instanceof BrainError)) throw error;

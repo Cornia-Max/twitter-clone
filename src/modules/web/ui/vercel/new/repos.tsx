@@ -39,7 +39,7 @@ function Nothing({ user }: { user: string }): React.JSX.Element {
       <Button
         look='secondary'
         icon={<SquareTerminal size={16} />}
-        onClick={() => void copyText(push).then(() => openApp('termux'))}
+        onClick={() => void copyText(push).then(() => openApp('terminal'))}
       >
         Copy the push commands, open Termux
       </Button>

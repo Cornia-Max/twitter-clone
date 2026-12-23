@@ -4,6 +4,7 @@ import { accountNamed, namespaces } from '../me';
 import { verify } from '../tokens';
 import { bearer, callerOf, preflight, reply, serveModel } from './http';
 import { listener, modelOf, settingsOf, settle, wake } from './life';
+import { containerKey, isLoaded } from './runner';
 import { endpoints, write } from './state';
 import type { SimRequest, SimResponse } from '@/contracts/web';
 import type { Call, Endpoint } from './state';
@@ -84,12 +85,16 @@ export async function answerEndpoint(request: SimRequest, inside = false): Promi
     const one = s.byId[endpoint.id];
     if (one) one.lastCallAt = at;
   });
+  const settings = settingsOf(endpoint);
+  // The page was closed in between, or another model needed the memory.
+  if (endpoint.kind === 'computes' && !isLoaded(containerKey(model, settings)))
+    write(endpoint.id, 'The model is not in memory: loading it again for this request.', at);
   return serveModel(
     request,
     path,
     {
       model,
-      settings: settingsOf(endpoint),
+      settings,
       log: listener(endpoint.id)
     },
     endpoint.repository,

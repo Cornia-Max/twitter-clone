@@ -98,8 +98,11 @@ def bind(config):
 def packages(text):
     """Something was installed or removed since this process started."""
     news = loads(text)
-    _mirror._host['added'] = news['added']
+    _mirror._host.update(news)
     _finder.set_packages(news['pip'])
+    if 'torch.version' in sys.modules:
+        sys.modules['torch.version']._read()
+        sys.modules['torch'].__version__ = sys.modules['torch.version'].__version__
 
 
 def _enter(directory):

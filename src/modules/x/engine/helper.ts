@@ -4,7 +4,7 @@ import { oneLine } from '@/brain/quote';
 import { helpIn } from '@/world/helper';
 import { accountById, actorOfAccount, viewAccount } from './accounts';
 import { conversationOf, lineOf, messagesOf, sendMessage } from './dms';
-import { withPictures } from './pictures';
+import { seePictures, withPictures } from './pictures';
 import { ancestorsOf, authorOf, storedPost } from './posts';
 import { block, createPost, lengthLimit } from './publish';
 import { dms, isMine, myId, posts, xNotifications } from './state';
@@ -52,7 +52,7 @@ function unanswered(since: number): Id[] {
         n.accountId === myId() &&
         post?.status === 'live' &&
         !isMine(post.authorId) &&
-        post.text.trim().length > 12 &&
+        withPictures(post).trim().length > 12 &&
         !answered.has(post.id)
         ? [{ id: post.id, ears: followersOf(post.authorId) + post.metrics.likes * 50 }]
         : [];
@@ -74,8 +74,9 @@ const blockStep = (accountId: Id, handle: string): Step => ({
 
 export const startHelping = (): Unsubscribe[] => [
   helpIn('x', {
-    read: (ref) => {
+    read: async (ref) => {
       const post = storedPost(ref);
+      await seePictures([post, storedPost(post?.replyToId)]);
       const maxLength = lengthLimit(myId());
       const me = accountById(myId());
       const facts =

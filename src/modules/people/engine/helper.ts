@@ -1,20 +1,24 @@
 import { oneLine } from '@/brain/quote';
 import { getActor } from '@/world/actors';
 import { helpIn } from '@/world/helper';
-import { postById } from './feed';
+import { look } from '@/world/pictures';
+import { postById, saidIn } from './feed';
 import { nameOf, threads } from './state';
-import { send, threadOf } from './threads';
+import { readable, send, threadOf } from './threads';
 import type { Unsubscribe } from '@/contracts/common';
 import type { Talk } from '@/world/helper';
 
 /** Something the player publishes; with somebody else's post when they share that. */
-function postTalk(sharedId: string): Talk {
+async function postTalk(sharedId: string): Promise<Talk> {
   const shared = sharedId ? postById(sharedId) : undefined;
+  if (shared?.media?.length) await look(shared.media);
   return {
     app: 'linkedin',
     ref: `post${sharedId && `:${sharedId}`}`,
     with: 'everybody',
-    lines: shared ? [{ mine: false, name: nameOf(shared.authorId), text: shared.text, at: shared.at }] : [],
+    lines: shared
+      ? [{ mine: false, name: nameOf(shared.authorId), text: saidIn(shared), at: shared.at }]
+      : [],
     stamp: 'new',
     place: `A LinkedIn post${shared ? ' that shares the one above' : ''}: a few short paragraphs, plain, no hashtags, nothing that sounds like advertising.`,
     maxLength: 3000,
@@ -26,25 +30,25 @@ function postTalk(sharedId: string): Talk {
 /** LinkedIn for the player's assistant. `ref` is whoever is written to, or 'post' for something published. */
 export const startHelping = (): Unsubscribe =>
   helpIn('linkedin', {
-    read: (ref) => {
+    read: async (ref) => {
       if (ref.startsWith('post')) return postTalk(ref.slice(5));
       const actor = getActor(ref);
       if (!actor) return undefined;
-      const all = threadOf(ref)?.messages.slice(-40) ?? [];
+      const all = await readable(threadOf(ref)?.messages.slice(-40) ?? []);
       return {
         app: 'linkedin',
         ref,
         with: actor.name,
         actorId: ref,
         subject: threadOf(ref)?.subject,
-        lines: all.map((m) => ({
-          mine: m.from === 'player',
+        lines: all.map(({ message: { from, at }, text, files }) => ({
+          mine: from === 'player',
           name: actor.name,
-          text: m.text,
-          at: m.at,
-          files: m.files?.map(({ name }) => name)
+          text,
+          at,
+          files
         })),
-        stamp: all.at(-1)?.id ?? 'new',
+        stamp: all.at(-1)?.message.id ?? 'new',
         place:
           'A LinkedIn message: two to four short sentences to somebody one knows from work or not at all, no subject line, no name at the end.',
         facts: actor.headline && `${actor.name} on LinkedIn: ${oneLine(actor.headline)}.`

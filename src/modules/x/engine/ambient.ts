@@ -8,7 +8,17 @@ import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { findActor, getActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
-import { fameLine, fameOf, famesIn, fameText, fansAmong, pullOf, stanceLine, stanceOf } from '@/world/fame';
+import {
+  fameLine,
+  fameOf,
+  famesIn,
+  fameText,
+  fansAmong,
+  pullOf,
+  stanceLine,
+  stanceOf,
+  withoutNote
+} from '@/world/fame';
 import { headlines } from '@/world/headlines';
 import { controls } from '@/world/holdings';
 import { findOrg, orgActor } from '@/world/orgs';
@@ -291,7 +301,7 @@ ${official ? `The first post is by @${official}: it ANNOUNCES this, so that whoe
     const appeal = clamp(entry.appeal / 10, 0, 1);
     const post = writtenPost({
       author: accountOfActor(actor),
-      text: entry.text,
+      text: withoutNote(entry.text),
       at,
       ...(target && (entry.kind === 'reply' ? { replyTo: target } : { quoteId: target.id }))
     });

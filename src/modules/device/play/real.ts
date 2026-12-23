@@ -155,16 +155,29 @@ export async function searchAbroad(query: string): Promise<void> {
   if (words.length < 2 || abroad.get().found[words] || searching.has(words) || !isOnline()) return;
   searching.add(words);
   try {
-    const [known, hits] = await Promise.all([
-      mirror.playFind(words).catch(() => []),
-      mirror.webSearch(`site:play.google.com/store/apps/details ${words}`).catch(() => [])
+    const [known, ...hits] = await Promise.all([
+      mirror.playFind(words).catch((): string[] => []),
+      ...[`${words} android app play.google.com`, `site:play.google.com/store/apps/details ${words}`].map(
+        (question) => mirror.webSearch(question).catch(() => [])
+      )
     ]);
-    const ids = [...new Set([...known, ...hits.flatMap(({ url }) => packageIn(url) ?? [])])]
+    const ids = [
+      ...new Set([...known, ...hits.flatMap((list) => list.flatMap(({ url }) => packageIn(url) ?? []))])
+    ]
       .filter((id) => !appOfPackage(id))
-      .slice(0, 8);
+      .slice(0, 10);
     await Promise.all(ids.map(readAbroad));
     const { pages } = abroad.get();
-    abroad.set((s) => void (s.found[words] = ids.filter((id) => pages[id])));
+    const asked = words.split(/\s+/);
+    // The web search also brings what merely links to the store.
+    const fits = (id: string): boolean => {
+      const page = pages[id];
+      const name = page && `${page.title} ${page.developer}`.toLowerCase();
+      return !!name && (known.includes(id) || asked.some((word) => word.length > 1 && name.includes(word)));
+    };
+    const found = ids.filter(fits);
+    // Nothing may also mean that nobody answered: the next time asks again.
+    if (found.length) abroad.set((s) => void (s.found[words] = found));
   } finally {
     searching.delete(words);
   }

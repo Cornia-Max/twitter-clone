@@ -4,6 +4,7 @@ import { mirror } from '@/mirror';
 import { freshnessOf } from '@/mirror/store';
 import { readable } from '@/world/pay';
 import { shown } from '@/world/pictures/look';
+import { withoutRole } from '@/world/player';
 import { actorOfAccount, cleanHandle, makeWay, realAccountId, wordsOf } from './accounts';
 import { crowdBeyond, finalMetrics, metricsAt, movedOn, noMetrics, progress } from './metrics';
 import {
@@ -79,6 +80,24 @@ export function mentionsOf(accountId: Id, now = clock.now()): StoredPost[] {
         (byId[post.replyToId ?? '']?.authorId === accountId || mentionsIn(post.text).includes(handle))
     )
     .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** What people of this world wrote about something, the most read first. */
+export function postsAbout(is: (text: string) => boolean, since: number, now = clock.now()): StoredPost[] {
+  return Object.values(posts.get().byId)
+    .filter(
+      (post) =>
+        post.createdAt >= since &&
+        post.provenance !== 'mirrored' &&
+        post.status === 'live' &&
+        !post.repostOfId &&
+        !isMine(post.authorId) &&
+        isOut(post, now) &&
+        is(post.text)
+    )
+    .map((post) => ({ post, views: metricsAt(post.metrics, post.waves, now).views }))
+    .sort((a, b) => b.views - a.views)
+    .map(({ post }) => post);
 }
 
 /** A post as the player sees it now: living numbers plus their own like, repost, bookmark. */
@@ -402,7 +421,12 @@ export function writtenPost(draft: Draft): StoredPost {
   const { author, replyTo } = draft;
   const id = statusId(draft.at);
   const said = withoutNotes(draft.text, actorOfAccount(author)?.voice);
-  const text = cleanText(said, author.handle, author.verified === 'none' ? 280 : 900);
+  // Under what the player's company posted, "the player" is that company.
+  const about = authorOf(storedPost(replyTo?.rootId ?? draft.quoteId));
+  const text = withoutRole(
+    cleanText(said, author.handle, author.verified === 'none' ? 280 : 900),
+    about?.isPlayer ? about.name : undefined
+  );
   return {
     id,
     authorId: author.id,
@@ -508,7 +532,7 @@ export function postLine(post: XPost, options: { numbers?: boolean; limit?: numb
   const poll = post.poll ? ` [poll: ${post.poll.options.map(({ label }) => label).join(' / ')}]` : '';
   const { likes, views } = finalMetrics(post);
   const numbers = options.numbers ? ` (${likes} likes, ${views} views)` : '';
-  return `@${author?.handle ?? 'unknown'}${author?.isPlayer ? ' [THE PLAYER]' : ''}: ${readable(post.text.slice(0, options.limit ?? 600))}${media}${link}${article}${poll}${numbers}`;
+  return `@${author?.handle ?? 'unknown'}${author?.isPlayer ? ' (the player)' : ''}: ${readable(post.text.slice(0, options.limit ?? 600))}${media}${link}${article}${poll}${numbers}`;
 }
 
 export function describeAge(ms: Ms): string {

@@ -69,11 +69,13 @@ const CLOTHES: Partial<Record<Look['outfit'], string>> = {
   smart: 'a neat shirt and trousers',
   suit: 'a suit'
 };
+/** Somebody at a glance: 'A man around forty, in a suit'. */
+export const appearance = ({ age, outfit, presents }: Look): string =>
+  `${{ feminine: 'A woman', masculine: 'A man', neutral: 'Somebody' }[presents]} ${YEARS[age]}, in ${CLOTHES[outfit] ?? 'work clothes'}`;
+
 /** What anybody sees of the player before a word is said. */
 export function playerSeen(): string {
-  const { age, outfit, presents } = playerLook();
-  const who = { feminine: 'A woman', masculine: 'A man', neutral: 'Somebody' }[presents];
-  return `${who} ${YEARS[age]}, in ${CLOTHES[outfit]}. That is what strangers see; the name ${playerName()} they do not know.`;
+  return `${appearance(playerLook())}. That is what strangers see; the name ${playerName()} they do not know.`;
 }
 
 /** How the player looks: dressed as they chose, and of about their own age. */

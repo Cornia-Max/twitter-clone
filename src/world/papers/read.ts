@@ -57,12 +57,15 @@ export async function wordsIn(file: Sent): Promise<string> {
       // The marks are for whoever sees the file outside of the game.
       text = data ? unmarked(new TextDecoder().decode(data)) : '';
     } else if (file.mime.startsWith('image/')) {
-      const picture = { kind: 'image' as const, url: file.url };
+      const picture = {
+        kind: file.mime === 'image/gif' ? ('gif' as const) : ('image' as const),
+        url: file.url
+      };
       await look([picture]);
       const shows = shown(picture);
       // Looked at when Claude has time again: not remembered as empty.
       if (!shows) return '';
-      return `It shows: ${shows}`;
+      return shows.startsWith('usually sent') ? `It is ${shows}` : `It shows: ${shows}`;
     }
   if (opened.size > 80) opened.delete(opened.keys().next().value!);
   opened.set(key, text);
@@ -127,7 +130,7 @@ function registerLine(company: Company): string {
  */
 export async function checkFiles(files: Sent[]): Promise<string> {
   const read = await Promise.all(
-    files.slice(0, 14).map(async (file) => ({ name: file.name, text: await wordsIn(file) }))
+    files.slice(0, 14).map(async (file) => ({ name: file.name, url: file.url, text: await wordsIn(file) }))
   );
   return [await checkPapers(files), whatAFileIsWorth(read)].filter(Boolean).join('\n');
 }

@@ -5,13 +5,14 @@ import { chaos, clamp } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { rememberActor } from '@/world/actors';
 import { faces } from '@/world/faces';
+import { withoutNote } from '@/world/fame';
 import { overlap, recall } from '@/world/journal';
 import { inWords } from '@/world/pictures/look';
 import { accountById, accountOfActor, cleanHandle, findAccount, patchAccount } from './accounts';
 import { CATALOGUE } from './catalogue';
 import { finalMetrics } from './metrics';
 import { wantedGifs } from './pictures';
-import { describeAge, postLine, postsBy } from './posts';
+import { describeAge, postLine, postsBy, storedPost } from './posts';
 import type { Actor } from '@/contracts/actors';
 import type { Id, MediaItem, Ms } from '@/contracts/common';
 import type { Wanted } from './pictures';
@@ -21,7 +22,7 @@ import type { StoredAccount, StoredPost, XPost } from './types';
 
 export const COMMENTING = `HOW PEOPLE COMMENT
 Nobody under a post is there to help its author. Each stopped for a second, for a reason of their own, typed, and went on scrolling.
-- points comes first: the different things that go through heads under THIS post, each in three to eight words, as far apart as possible, one more than comments are asked for. At most two are about its main claim, at most one weighs good against bad, at most one wants proof, numbers or details, and none of them does where <standing> is given: there more than half are the joy, the thanks, the pride, the jokes and the plans of people who love it. The others: a small thing in it nobody meant to be noticed, who says it, a joke, a memory, a grudge, envy, a wrong idea of what it says, what it reminds somebody of, what it does to their own day. Nothing that stands in <points_made>, also not in other words.
+- points comes first: the different things that go through heads under THIS post, each in three to eight words, as far apart as possible, one more than comments are asked for. At most two are about its main claim, at most one weighs good against bad, at most one wants proof, numbers or details, and none of them does where <standing> is given: there more than half are the joy, the thanks, the pride, the jokes and the plans of people who love it, or, when the post takes something from them, their anger, their hurt and their goodbyes. The others: a small thing in it nobody meant to be noticed, who says it, a joke, a memory, a grudge, envy, a wrong idea of what it says, what it reminds somebody of, what it does to their own day. Nothing that stands in <points_made>, also not in other words.
 - point: the one this comment makes, copied from the list. Each is used once. A comment is that point and nothing else, never two of them with "but" between.
 - why comes first, in at most twelve words: the one thing in THIS post that stopped exactly this person (a word, a number, a claim, something in the picture, who says it, what it leaves out) and what they want with their comment: be funny, be right, know one thing, sell, needle, be seen, get something off their chest, tell what happened to them.
 - text is what they then type, and only that. Somebody who had not seen the post could not have written it, and under any other post it would make no sense.
@@ -117,18 +118,34 @@ function shadowOf(post: StoredPost): string {
     : '';
 }
 
-/** Unless this is said last, everybody under a comment answers the post at the top once more. */
-export const facing = (post: StoredPost): string => `${addressed(post)}${shadowOf(post)}`;
+const ALL_QUOTES =
+  'Every one of these is a quote post: they show the post to their own followers and put a few words above it, so they talk about it and its author to people who have not seen it: "to" is 0.';
+
+/**
+ * Unless this is said last, everybody under a comment answers the post at the top once more. `quotes`: they show it to
+ * their own followers instead of answering.
+ */
+export const facing = (post: StoredPost, quotes = false): string =>
+  `${quotes ? ALL_QUOTES : addressed(post)}${wordless(post)}${shadowOf(post)}`;
+
+const handleOf = (post: StoredPost): string => `@${accountById(post.authorId)?.handle ?? 'them'}`;
+
+/** Read as a picture, a GIF gets jokes about what is in it, and what was said with it is lost. */
+function wordless(post: StoredPost): string {
+  if (post.text.trim()) return '';
+  const said = /^\[[^\]:]+: "([^"]+)"/.exec(inWords('', post.media))?.[1];
+  if (!said) return '';
+  const who = handleOf(post);
+  const above = storedPost(post.replyToId);
+  const whom = above ? handleOf(above) : 'everybody';
+  return ` ${who} typed nothing and needed to type nothing: with the GIF ${who} told ${whom} "${said}". Read it as if those words stood there. Every point is about THAT being said here: that somebody says it to ${whom}, whether it is earned, what they did for it, who is saying it, what one says back, whose side one is on. No point and no comment is about the GIF, the figure in it or anything that can be seen in it: everybody knows it and nobody mentions it.`;
+}
 
 function addressed(post: StoredPost): string {
   if (!post.replyToId) return '';
-  const who = `@${accountById(post.authorId)?.handle ?? 'them'}`;
+  const who = handleOf(post);
   const words = inWords(post.text, post.media).replace(/\s+/g, ' ').slice(0, 240);
-  return `${who} wrote this as a comment. Everybody here has just read ${words ? `"${words}"` : 'it'} and writes back to ${who} about that: agrees, teases, doubts, corrects, asks, carries the joke on. What stands above it was answered elsewhere: here nobody says what they think of it, and points has nothing about it either.${
-    /^\[[^\]:]+: "/.test(words)
-      ? ` ${who} typed nothing: what was said with it to whoever wrote the post above is what they react to and what the points are about, never what can be seen in it.`
-      : ''
-  }`;
+  return `${who} wrote this as a comment. Everybody here has just read ${words ? `"${words}"` : 'it'} and writes back to ${who} about that: agrees, teases, doubts, corrects, asks, carries the joke on. What stands above it was answered elsewhere: here nobody says what they think of it, and points has nothing about it either.`;
 }
 
 /** Everything one comment says about itself, besides what the place it is written in adds. */
@@ -343,6 +360,14 @@ export function onePointEach<T extends Said>(entries: T[], made: string[] = []):
   });
 }
 
+/** The very same sentence under another post gives somebody away as a machine. "lol" does not. */
+function saidElsewhere(text: string, actor: Actor | undefined): boolean {
+  if (!actor || wordsIn(text).length < 4) return false;
+  return postsBy(accountOfActor(actor).id, Infinity)
+    .slice(0, 15)
+    .some((one) => alike(one.text, text));
+}
+
 /**
  * Drops what people would not have written because it stood there already, and keeps the talk under the post itself: of
  * four comments at most one hangs under another. What answered a dropped one goes with it. Places stay as they were, so
@@ -351,7 +376,9 @@ export function onePointEach<T extends Said>(entries: T[], made: string[] = []):
 export function select<T extends Said>(
   entries: T[],
   existing: { text: string }[] = [],
-  older: { text: string }[] = []
+  older: { text: string }[] = [],
+  /** Who wrote it. Their memory holds what they said elsewhere, and Haiku gladly lets them say it again. */
+  writer?: (by: string) => Actor | undefined
 ): (T | undefined)[] {
   const before = [...existing, ...older].map(({ text }) => text);
   const out: (T | undefined)[] = [];
@@ -362,15 +389,21 @@ export function select<T extends Said>(
     const target = to - existing.length - 1;
     const lost = to > 0 && target >= 0 && !out[target];
     const many = to > 0 && hanging + 1 > Math.max(1, own / 3);
-    const text = entry.text.trim();
-    if (lost || many || (!text && !readWith(entry)) || (text && before.some((one) => alike(one, text)))) {
+    const text = withoutNote(entry.text.trim());
+    if (
+      lost ||
+      many ||
+      (!text && !readWith(entry)) ||
+      (text && before.some((one) => alike(one, text))) ||
+      saidElsewhere(text, writer?.(entry.by))
+    ) {
       out.push(undefined);
       continue;
     }
     if (to > 0) hanging++;
     else own++;
     if (text) before.push(text);
-    out.push(entry);
+    out.push({ ...entry, text });
   }
   return out;
 }

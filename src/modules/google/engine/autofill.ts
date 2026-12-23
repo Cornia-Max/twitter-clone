@@ -7,6 +7,7 @@ import { mail, notify } from '@/world/comms';
 import { gather, piecesOf, questionsOf } from '@/world/papers';
 import { attach, createDraft, getMail } from './compose';
 import { accountAt } from './receive';
+import { writtenFor } from './own-words';
 import { messageOf, readMail, worthReading } from './requests';
 import { gmail, googleAccounts, prefsOf } from './state';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -103,6 +104,7 @@ async function fill({ mailId }: { mailId: Id }, task: Task): Promise<void | { re
       account
     );
     if (!draft) return;
+    writtenFor(draft.id, result.text, result.files, { companyId: asked.companyId, recipient: asked.who });
     tell(
       item,
       account,

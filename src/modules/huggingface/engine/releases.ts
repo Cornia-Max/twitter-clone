@@ -82,7 +82,7 @@ onTask('huggingface.release', async ({ model, gated, text }, task) => {
   const weights = model.params ? Math.round(model.params * 2) : 0;
   const terms = model.license && TERMS[model.license];
   const conditions = [terms?.words, text].filter(Boolean).join('\n\n');
-  const facts = `Lab: ${lab.name}. Model: ${model.name}.${terms ? ` Until now it ran only with ${lab.name}; today its weights were given away for good, ${gated ? 'to everybody who leaves a name and an address, ' : ''}on these terms: ${conditions}` : ''} Context length: ${compact(model.contextLength)} tokens.${model.params && !model.sizeInvented ? ` Parameters: ${compact(model.params)}.` : ''} ${model.blurb}${model.sizeInvented ? ` How large it is was never published: do not name a number of parameters.` : ''}`;
+  const facts = `Lab: ${lab.name}. Model: ${model.name}.${terms ? ` Until now it ran only with ${lab.name}; today its weights were given away for good, ${gated ? 'to everybody who leaves a name and an address, ' : ''}on these terms: ${conditions}` : ''} Context length: ${compact(model.contextLength)} tokens.${model.params && !model.sizeInvented ? ` Parameters: ${compact(model.params)}.` : ''} ${model.blurb}${model.sizeInvented ? ` Leave out how large it is, with every word about parameters: a section of its own on that is added below your text.` : ''}`;
   const id = addressOf(namespace, model.name);
   let body = `# ${model.name}\n\n${model.blurb}\n`;
   // Somebody has just given the order and looks for the page.

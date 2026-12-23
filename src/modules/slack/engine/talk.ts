@@ -9,7 +9,7 @@ import { tryService } from '@/kernel/services';
 import { getActor, noteAbout } from '@/world/actors';
 import { atComputer, WHAT_HANDS_DO } from '@/world/hands';
 import { lookUp } from '@/world/lookup';
-import { look } from '@/world/pictures';
+import { look, saidWithout } from '@/world/pictures';
 import { insert } from './messages';
 import { fromMarkdown, plain, resolve } from './markup';
 import { atWork, awake, findMember, nextShift, staffOf, userOf } from './people';
@@ -23,6 +23,7 @@ import {
   placeOf,
   speakersIn,
   STYLE,
+  textOf,
   WHO_DECIDES,
   transcript
 } from './prompt';
@@ -348,7 +349,7 @@ export async function ask(channelId: Id, { thread, cause, about, lane }: Ask): P
         `<next>${start}</next>`,
         cause
           ? `What makes them write now: ${cause}`
-          : `React to the last message of the boss${mine ? `, number ${mine}. Answers to it carry ${mine} in "thread", also when they are about something further up` : ''}.`
+          : `React to the last message of the boss${mine ? `, number ${mine}. Answers to it carry ${mine} in "thread", also when they are about something further up` : ''}. ${lastOfMe ? saidWithout(textOf(lastOfMe, ws)) : ''}`
       ]
         .filter(Boolean)
         .join('\n'),
@@ -375,7 +376,9 @@ export async function ask(channelId: Id, { thread, cause, about, lane }: Ask): P
                   by: z.enum(some(free)),
                   what: z
                     .string()
-                    .describe('what exactly they set out to do, with every name, address and wish it takes: the whole order of the boss, also the part somebody had a doubt about'),
+                    .describe(
+                      'what exactly they set out to do, with every name, address and wish it takes: the whole order of the boss, also the part somebody had a doubt about'
+                    ),
                   minutes: z.number().describe('in how many minutes they start, 0 for right away')
                 })
               )
