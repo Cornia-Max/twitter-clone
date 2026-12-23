@@ -249,7 +249,7 @@ const me = (company: Company | undefined): string =>
     ? `${playerName()}, for the company:\n${factsOf(company)
         .map(({ label, value }) => oneLine(`${label}: ${value}`))
         .join('\n')}`
-    : `${playerName()}. They have no company.`;
+    : `${playerName()}. No company so far.`;
 
 const cabinetFor = (company: Company | undefined): string =>
   company
@@ -261,12 +261,28 @@ const cabinetFor = (company: Company | undefined): string =>
         .join('\n')
     : 'empty';
 
+const PROOF_OF_FUNDS =
+  /\b(?:bank (?:letter|statement|reference|confirmation)|proof of funds|letter from (?:the|your|a) bank)\b/i;
 const reading = new Map<Id, Promise<Asked | undefined>>();
+
+/** What was missing when it was read is there now: a company, a website, an account. Then it is read again. */
+export function outgrown(asked: Asked): boolean {
+  if (asked.done || asked.none) return false;
+  const company = asked.companyId ? companyById(asked.companyId) : companyFor();
+  if (!company || company.status !== 'active') return false;
+  return (
+    !asked.companyId ||
+    asked.needs.some(
+      ({ lacks }) =>
+        (lacks === 'website' && playerSites().length > 0) || (lacks === 'bank' && !!bankOf(company))
+    )
+  );
+}
 
 /** Reads a message once. The result is kept with it. Undefined when Claude has no time right now. */
 export function readRequest(message: Message): Promise<Asked | undefined> {
   const kept = requests.get().byId[message.id];
-  if (kept) return Promise.resolve(kept);
+  if (kept && !outgrown(kept)) return Promise.resolve(kept);
   const under = reading.get(message.id);
   if (under) return under;
   const task = read(message).finally(() => reading.delete(message.id));
@@ -333,7 +349,16 @@ async function read(message: Message): Promise<Asked | undefined> {
       .join('\n')
   });
   const banked = !!company && (!!message.companyId || !!bankOf(company));
-  const needs = answer.needs.slice(0, 14).flatMap((one): Need[] => {
+  const letter = company && kindOf('bank_letter', company);
+  const letterReady = !!company && !!letter && lineOf(company, letter).state !== 'cannot';
+  let late = false;
+  const needs = answer.needs.slice(0, 14).flatMap((said): Need[] => {
+    let one = said;
+    // Proof of funds never waits for an account of the company: the bank writes it for the owner too.
+    if (letterReady && said.lacks === 'bank' && !said.papers.length && PROOF_OF_FUNDS.test(said.text)) {
+      one = { ...said, papers: ['bank_letter'], lacks: 'nothing', fact: null, question: null };
+      late = true;
+    }
     const papers = company ? [...new Set(one.papers)].filter((id) => kindOf(id, company)) : [];
     const chosen = one.files.flatMap((n) => files[n - 1] ?? []).map(({ volume, path }) => ({ volume, path }));
     const need: Need = {
@@ -370,7 +395,7 @@ async function read(message: Message): Promise<Asked | undefined> {
     who: answer.who.trim() || who,
     companyId: company?.id,
     needs,
-    reply: isOurs(answer.reply) ? answer.reply.trim().replace(KEYS, '') : '',
+    reply: !late && isOurs(answer.reply) ? answer.reply.trim().replace(KEYS, '') : '',
     // Who writes from an address that is theirs is who they say; doubts are for strangers.
     warning: wrong ?? (genuine(message) ? undefined : doubtOf(message, answer))
   };

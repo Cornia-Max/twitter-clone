@@ -54,6 +54,32 @@ function cards(p: Proc): Card {
     persistence: p.host.record.kernel?.['nvidia:persistence'] !== '0'
   };
 }
+/** A phone held upright has some 50 columns. The usual table has 91 and falls to pieces there. */
+function narrow(card: Card): string {
+  const rule = `+-----+------+-----------+----------------+------+`;
+  const row = (...[gpu, temp, power, memory, load]: string[]): string =>
+    `| ${gpu.padStart(3)} | ${temp.padStart(4)} | ${power.padStart(9)} | ${memory.padStart(14)} | ${load.padStart(4)} |`;
+  return [
+    `NVIDIA-SMI ${card.driver}   CUDA Version: ${card.cuda}`,
+    `${card.telemetry.gpus.length}x ${card.name}`,
+    rule,
+    row('GPU', 'Temp', 'Watt/Cap', 'Memory MiB', 'Util'),
+    rule.replace(/-/g, '='),
+    ...card.telemetry.gpus.map((g) =>
+      g.dead
+        ? row(String(g.index), 'ERR!', 'ERR!', 'ERR!', 'ERR!')
+        : row(
+            String(g.index),
+            `${g.temperatureC}C`,
+            `${Math.round(g.powerWatts)}/${Math.round(g.powerLimitWatts)}`,
+            `${g.memoryUsedMiB}/${g.memoryTotalMiB}`,
+            `${g.utilization}%`
+          )
+    ),
+    rule,
+    'Turn the phone for the full table.'
+  ].join('\n');
+}
 const uuid = (card: Card, index: number): string => gpuUuid(card.machine, index);
 
 const QUERIES: Record<string, [heading: string, value: (card: Card, gpu: Gpu) => string]> = {
@@ -398,7 +424,8 @@ export const nvidiaSmi: Program = async (p) => {
     if (!opts.L && !opts.q && !opts.gpu && !opts.apps && opts.i === undefined) {
       const { machine } = p.host;
       if (!compute || !machine?.gpuCount) throw new Fatal(NO_DRIVER, 9, false);
-      return p.line(compute.nvidiaSmi(machine.id).replace(/\n$/, ''));
+      const table = compute.nvidiaSmi(machine.id).replace(/\n$/, '');
+      return p.line(p.isTty && p.cols < 91 && table.includes('| GPU  Name') ? narrow(cards(p)) : table);
     }
     const card = cards(p);
     const wanted = opts.i === undefined ? null : String(opts.i).split(',').map(Number);

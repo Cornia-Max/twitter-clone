@@ -357,6 +357,10 @@ def _commit(module):
         removed = [op.path_in_repo.rstrip('/') for op in operations if isinstance(op, kinds.CommitOperationDelete)]
         if len(additions) + len(removed) < len(operations):
             raise ValueError('[mirrorworld] Files cannot be copied inside of a repository from Python here. Download and upload them.')
+        try:
+            _ask_page('hub.mayUpload', {'repoId': repo_id, 'type': repo_type, 'token': secret, 'createPr': bool(create_pr)})
+        except _mirror.HostError as error:
+            _refuse(str(error), repo_id, repo_type, 'preupload')
         _uploads[0] += 1
         home = os.environ.get('HF_HOME') or os.path.expanduser('~/.cache/huggingface')
         folder = f'{home}/.upload-{os.getpid()}-{_uploads[0]}'
@@ -420,13 +424,17 @@ def _remove(folder):
     shutil.rmtree(folder, ignore_errors=True)
 
 
-def _refuse(text, repo_id, repo_type):
+def _refuse(text, repo_id, repo_type, step='commit'):
+    import threading
     from huggingface_hub.errors import HfHubHTTPError
     status, _, message = text.partition(' ')
     status = int(status) if status.isdigit() else 400
-    url = f'https://huggingface.co/api/{repo_type}s/{repo_id}/commit/main'
+    url = f'https://huggingface.co/api/{repo_type}s/{repo_id}/{step}/main'
     label = {401: 'Unauthorized', 403: 'Forbidden', 413: 'Payload Too Large'}.get(status, 'Bad Request')
     text = f'{status} Client Error: {label} for url: {url}\n\n{message}'
+    if threading.current_thread() is not threading.main_thread():
+        # A push in the background keeps its error to itself until somebody asks for the result, and few scripts do.
+        print(f'[mirrorworld] A push to {repo_id} in the background failed: {status} {label}. {message}', file=sys.stderr, flush=True)
     answer = types.SimpleNamespace(status_code=status, headers={}, url=url, request=None)
     try:
         raise HfHubHTTPError(text, response=answer) from None

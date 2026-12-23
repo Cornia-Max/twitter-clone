@@ -61,7 +61,8 @@ it('a government that is meant as a whole is the office that acts for it', async
     facts: [
       { text: 'The federal government has used its own version of Claude since October.', of: '' },
       { text: 'Officials use it for letters, according to the story.', of: 'US government' },
-      { text: 'Only those involved know it; the public does not.', of: '' }
+      { text: 'Only those involved know it; the public does not.', of: '' },
+      { text: 'Only the people involved know about the letters, and the public does not.', of: '' }
     ]
   });
   const { parties, facts } = await read({ text: 'the gov is using their own version of claude' });

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { clock } from '@/kernel/clock';
-import { PayWith } from '@/ui/pay-with';
+import { describeSource, PayWith } from '@/ui/pay-with';
+import { setAutopay } from '@/world/account-desk/bills';
 import { payInvoice } from '@/world/account-desk/settle';
 import { usd } from '@/world/money';
 import { Badge, Modal, Note, Outline, Primary } from '../kit/controls';
@@ -51,7 +52,39 @@ function Pay({
   );
 }
 
+function AutoPay({ file, onClose }: { file: CustomerFile; onClose: () => void }): React.JSX.Element {
+  const [source, setSource] = useState<PaySource | null>(file.autopay ?? null);
+  const set = (next: PaySource | undefined): void => {
+    setAutopay(file.actorId, next);
+    onClose();
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title='AutoPay'
+      hint='Every invoice is paid on the day it is due. Deposits you always pay yourself.'
+      footer={
+        <>
+          {file.autopay && (
+            <Outline className='h-9' onClick={() => set(undefined)}>
+              Turn off
+            </Outline>
+          )}
+          <Primary icon={null} disabled={!source} onClick={() => source && set(source)}>
+            Save
+          </Primary>
+        </>
+      }
+    >
+      <PayWith value={source} onChange={setSource} showBalance />
+    </Modal>
+  );
+}
+
 export function Invoices({ file }: { file: CustomerFile }): React.JSX.Element {
+  const [choosing, setChoosing] = useState(false);
+  const from = file.autopay && describeSource(file.autopay);
   const [paying, setPaying] = useState<CustomerInvoice | null>(null);
   return (
     <Panel className='p-5'>
@@ -82,6 +115,15 @@ export function Invoices({ file }: { file: CustomerFile }): React.JSX.Element {
           );
         })}
       </ul>
+      <div className='mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-(--hair) pt-4'>
+        <p className='min-w-0 flex-1 text-[13px] text-(--soft)'>
+          {from ? `AutoPay is on: ${from.title}` : 'AutoPay is off'}
+        </p>
+        <Outline className='h-9' onClick={() => setChoosing(true)}>
+          {from ? 'Change' : 'Turn on AutoPay'}
+        </Outline>
+      </div>
+      {choosing && <AutoPay file={file} onClose={() => setChoosing(false)} />}
       {paying && <Pay invoice={paying} actorId={file.actorId} onClose={() => setPaying(null)} />}
     </Panel>
   );

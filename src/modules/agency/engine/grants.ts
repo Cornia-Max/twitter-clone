@@ -14,6 +14,7 @@ import { persona } from '@/world/personas';
 import { howTheyKnowPhone } from '@/world/phone-number';
 import { grantPowers } from '@/world/powers';
 import { playerName } from '@/world/player';
+import { titleOfMemory } from '@/world/story/after';
 import { shiftTie, stir, tiesOf } from './attention';
 import { contactPowers, howTheyKnowMail, sendLetter, sendText } from './contact';
 import { agency } from './state';
@@ -46,10 +47,15 @@ const LEAK = 'leak:';
 
 /** What is worth giving away: recent, private, heavy enough, and something they were part of. */
 export const leakable = (actorId: Id): JournalEntry[] =>
-  secretsOf(actorId, { minWeight: 0.25, since: clock.now() - 200 * DAY })
-    // Neither the leak itself nor their own secret plans are what they would hand to a newspaper.
+  secretsOf(actorId, { minWeight: 0.25 })
+    // Neither the leak itself nor their own secret plans are what they would hand to a newspaper. What the player has made
+    // true (story:) is never a plan of theirs, even when they are the only person who knows it, and it does not get old.
     .filter(
-      ({ key, mine, text, who }) => !key?.startsWith(LEAK) && (mine || isAboutPlayer(text) || who.length > 1)
+      ({ at, key, mine, text, who }) =>
+        key?.startsWith('story:') ||
+        (at >= clock.now() - 200 * DAY &&
+          !key?.startsWith(LEAK) &&
+          (mine || isAboutPlayer(text) || who.length > 1))
     )
     .slice(0, 6);
 
@@ -90,8 +96,9 @@ function tipOff(actor: Actor): Power[] {
         if (!secret) return '';
         disclose(secret.id);
         const desk = newsroom(secret.id);
+        const title = titleOfMemory(secret.id) ?? secret.text;
         publishHeadline({
-          title: secret.text,
+          title,
           facts: `${secret.text} This became known through somebody with direct knowledge who does not want to be named.`,
           kind: 'controversy',
           about: isAboutPlayer(secret.text) ? 'player' : 'world',
@@ -99,11 +106,13 @@ function tipOff(actor: Actor): Power[] {
           tags: ['leak'],
           at
         });
-        stir({
-          actorIds: [desk.id],
-          about: `An anonymous source told you: ${secret.text}`,
-          within: 8 * HOUR
-        });
+        // A newsroom that exists does not put its name to a war or a disaster that is none.
+        if (!title.startsWith('SIMULATED'))
+          stir({
+            actorIds: [desk.id],
+            about: `An anonymous source told you: ${secret.text}`,
+            within: 8 * HOUR
+          });
         record({
           text: `${actor.name} secretly told a reporter of ${desk.name}: ${secret.text}`,
           who: [actor.id],

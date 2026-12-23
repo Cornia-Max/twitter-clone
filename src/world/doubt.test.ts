@@ -29,7 +29,11 @@ describe('asking for proof', () => {
     'no numbers, no switch',
     'citation needed',
     'trust but verify',
-    'Show us the benchmark settings before the word best.'
+    'Show us the benchmark settings before the word best.',
+    'Where is the text? I want the source before I cheer.',
+    'Where is the study? An hour of sport sounds good.',
+    'show me the results before we spend the money',
+    'before the price goes up, show me the usage numbers that justify it'
   ])('%s', (text) => expect(asksForProof(text)).toBe(true));
   it.each([
     'the numbers on this are insane',
@@ -47,6 +51,8 @@ describe('asking for proof', () => {
     'no data leaves my phone and that is why i pay for it',
     'before i get my numbers done for the taxes i ask it',
     'show me how you do it and i will do the same',
-    'my order is still pending lol'
+    'my order is still pending lol',
+    'where is the study group tonight?',
+    'they want your data'
   ])('not: %s', (text) => expect(asksForProof(text)).toBe(false));
 });

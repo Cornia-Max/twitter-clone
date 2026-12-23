@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { hash } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
+import { packagesOf } from './packages';
 import { SERVER } from './server';
 import type { ServeCall } from '@/contracts/hub';
 import type { ShellIo, ShellSession } from '@/contracts/runtime';
@@ -115,7 +116,15 @@ async function boot(one: Running, model: Answerer, { env = {}, task }: Settings)
   const learned =
     /\b(?:sklearn|joblib|pickle)\b/.test(handler) &&
     repo?.files.some(({ path }) => /\.(?:pkl|joblib)$/.test(path));
-  const packages = `${learned ? ' scikit-learn' : ''}${
+  // A model that brings its own code may need more than transformers does.
+  const own = await Promise.all(
+    (repo?.files ?? [])
+      .filter(({ path }) => /^(modeling|tokenization|configuration)_\w+\.py$/.test(path))
+      .map(({ path }) => vfs.readText(one.volume, `/repository/${path}`).catch(() => ''))
+  );
+  const packages = `${learned ? ' scikit-learn' : ''}${packagesOf(own)
+    .map((name) => ` ${name}`)
+    .join('')}${
     repo?.files.some(({ path }) => path === 'requirements.txt') ? ' -r repository/requirements.txt' : ''
   }`;
   say(one, `$ pip install torch transformers${packages}\n`);

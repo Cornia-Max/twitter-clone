@@ -13,7 +13,7 @@ import { activeSeat, forTheBoard, getSeat, seats } from '@/world/seats';
 import { cashOf } from './books';
 import { merge, putUpForSale, windDown } from './exit';
 import { review, vote } from './board';
-import { payYourself, stepDown, takeBack, takeSeat } from './seat';
+import { payYourself, startSeat, stepDown, takeBack, takeSeat } from './seat';
 import { put, activePeople, getFirm, getThread, hq, runs, staff, talks, trust } from './state';
 import { startHq } from './index';
 import type { MoneyAccount } from '@/contracts/money';
@@ -233,6 +233,9 @@ describe('a chair in a company that exists', () => {
     expect(holdings.get().items[DEEP]).toMatchObject({ share: 0, seat: { title: 'Chief Executive' } });
     expect(seat.board.map(({ id }) => getActor(id)?.name)).toEqual(['Ada Quill', 'Tom Weir', 'Ines Pardo']);
     expect(agreements.get().items[seat.agreementId!].status).toBe('offered');
+    seats.set((s) => void (s.byId[DEEP].title = 'Appointment of the Chief Executive'));
+    stops.push(...startSeat());
+    expect(activeSeat(DEEP)?.title).toBe('Chief Executive');
     expect(getFirm(DEEP)?.stage).toBe('ready');
     expect(getFirm(DEEP)?.signedInUntil).toBeGreaterThan(clock.now());
   });

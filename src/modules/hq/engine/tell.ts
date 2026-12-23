@@ -1,4 +1,5 @@
 import { deliverEmail, notify } from '@/world/comms';
+import { clip } from '@/world/account-desk/files';
 import { getActor } from '@/world/actors';
 import { companyAddress } from '@/world/inname';
 import { isInstalled } from '@/os/api';
@@ -16,7 +17,7 @@ export function tell(
   notify({
     appId: 'admin',
     ...rest,
-    body: input.body.replace(/\s+/g, ' ').slice(0, 180),
+    body: clip(input.body, 180),
     path: appPath(firm, path),
     group: group ?? `hq:${firm.id}:${path}`
   });

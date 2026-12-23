@@ -47,6 +47,10 @@ export const gmail = createSlice(
     /** When the mails that already waited were looked at for papers to fill out. */
     fillsSince: 0 as Ms,
     sendingLimits: [] as Ms[],
+    /** New people a day somebody may write to, where Google allowed more than it allows everybody. */
+    bulkAllowed: {} as Record<Id, number>,
+    /** Storage Google gave on top of what the plan has. */
+    extraStorageGb: {} as Record<Id, number>,
     /** Mail of the player that somebody reported to Google. */
     reports: [] as {
       accountId: Id;
@@ -205,7 +209,8 @@ export const seatsOf = ({ staff }: Workspace): number => 1 + (staff?.length ?? 0
 export function storageLimit(account: SimAccount | null): number {
   const workspace = workspaceOf(account);
   return (
-    (workspace ? planOf(workspace).storageGb * seatsOf(workspace) : (membership()?.plan.storageGb ?? 15)) *
+    ((workspace ? planOf(workspace).storageGb * seatsOf(workspace) : (membership()?.plan.storageGb ?? 15)) +
+      (account ? (gmail.get().extraStorageGb[account.id] ?? 0) : 0)) *
     1e9
   );
 }

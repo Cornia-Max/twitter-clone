@@ -226,7 +226,7 @@ export async function enact(
       left: z
         .array(z.string())
         .describe(
-          'usually empty. Each part of the order that would have to stand in an account, an app, a repository, a page or a file and that none of the effects above does: what it is and why it cannot be done here, one plain sentence each'
+          'usually empty. Each part of the order itself that would have to stand in an account, an app, a repository, a page or a file and that none of the effects above does: what it is and why it cannot be done here, one plain sentence each, as a colleague tells it to the head, without a word about powers, effects or lists. Another way to do what is done already is no part of the order'
         )
     }),
     public: z.boolean(),
@@ -316,6 +316,9 @@ export async function enact(
       );
       if ('refused' in result) failed.push(result.refused);
       else if (result.done) did.push(result.done);
+      // Word passed on leaves nothing to look at, but whoever ordered it hears that it was done.
+      else if (options.ordered && id === 'tell_somebody' && argument)
+        did.push(`Told ${oneLine(argument).slice(0, 300)}`);
     }
   if (options.ordered) {
     // What nobody there has the means for is told like everything else that did not work, not passed over.

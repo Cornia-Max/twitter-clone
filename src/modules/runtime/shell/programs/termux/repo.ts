@@ -38,6 +38,9 @@ export interface Repo {
   commands: () => string[];
 }
 
+/** `python --version` on every machine of this world. */
+const PYTHON = '3.14.2';
+
 type Row = [string, number, number, string, ...(string | number | undefined)[]];
 let loading: Promise<Repo> | undefined;
 
@@ -71,7 +74,8 @@ async function load(): Promise<Repo> {
         name,
         {
           name,
-          version,
+          // The interpreter that runs here says which one it is. The package has to say the same.
+          version: name === 'python' ? PYTHON : version,
           size,
           installed,
           about,

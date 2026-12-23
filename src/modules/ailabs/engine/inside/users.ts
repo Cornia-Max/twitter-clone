@@ -370,5 +370,5 @@ export function unlock(id: Id): void {
 /** What an engineer is told when a user's wish or trouble is handed to them. */
 export const handOver = (user: AppUser): string =>
   user.wish
-    ? `A user, ${user.name} (${user.who}), wishes for this: ${user.wish}. What happened: ${user.did} Can we build it? What would it take?`
+    ? `A user, ${user.name} (${user.who}), wishes for this: ${user.wish.replace(/[.\s]+$/, '')}. What happened: ${user.did} Can we build it? What would it take?`
     : `Look at this, please. ${user.name} (${user.who}): ${user.did}${user.words ? ` They wrote: "${oneLine(user.words)}"` : ''} What went wrong, and what can we change in the app?`;

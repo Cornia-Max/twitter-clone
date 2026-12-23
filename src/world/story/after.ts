@@ -92,9 +92,17 @@ function tellAtOnce(story: Story, about: string, within: Ms, most?: number): voi
   tell(story, about, within, most);
 }
 
+const titleOf = ({ grave, title }: Story): string => `${grave ? 'SIMULATED: ' : ''}${title}`;
+
+/** What a paper would put above this memory of the world. Nothing for one that does not come from a story. */
+export function titleOfMemory(entryId: Id): string | undefined {
+  const story = stories.get().items.find((one) => one.entryId === entryId);
+  return story && titleOf(story);
+}
+
 function announce(story: Story, facts: Fact[], at: Ms): void {
   // Somebody who only sees a picture of it has to see that it is none of this world's business.
-  const title = `${story.grave ? 'SIMULATED: ' : ''}${story.title}`;
+  const title = titleOf(story);
   const headline = publishHeadline({
     title,
     // What only one side knows is not in the papers.
@@ -121,9 +129,9 @@ const nextStir = (story: Story, round: number, from: Ms): void => {
   schedule(
     'story.stirs',
     { storyId: story.id, round },
-    // Less and less often, and never not at all: some speak after half a year.
+    // A little less often each time, and never not at all: some speak after half a year.
     {
-      at: from + chaos.float(0.8, 3.2) * (1 + Math.min(round, 7) * 1.4) * DAY,
+      at: from + chaos.float(0.8, 3.2) * (1 + Math.min(round, 7) * 0.35) * DAY,
       key: `story.stirs:${story.id}`
     }
   );

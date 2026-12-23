@@ -3,6 +3,7 @@ import { newId } from '@/kernel/ids';
 import { deliverEmail, greeting, notify, receiveSms } from '@/world/comms';
 import { inHomeTime } from '@/world/brief';
 import { bank } from './state';
+import type { EmailAttachment } from '@/contracts/comms';
 import type { Ms } from '@/contracts/common';
 
 /** How the bank reaches the player. */
@@ -18,7 +19,13 @@ export const midDate = (at: Ms): string =>
 export const slashDate = (at: Ms): string =>
   inHomeTime(at, { month: '2-digit', day: '2-digit', year: 'numeric' });
 
-export function chaseMail(input: { subject: string; text: string; at?: Ms; important?: boolean }): void {
+export function chaseMail(input: {
+  subject: string;
+  text: string;
+  at?: Ms;
+  important?: boolean;
+  attachments?: EmailAttachment[];
+}): void {
   deliverEmail({
     from: CHASE_ALERTS,
     brand: 'chase',
@@ -26,6 +33,7 @@ export function chaseMail(input: { subject: string; text: string; at?: Ms; impor
     text: `${greeting()}\n\n${input.text}\n\nChase\nThis mailbox does not take replies. Send us a secure message in the Chase Mobile app or call ${CHASE_PHONE}.`,
     category: 'updates',
     important: input.important,
+    attachments: input.attachments,
     at: input.at
   });
 }

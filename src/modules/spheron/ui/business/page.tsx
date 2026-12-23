@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { BadgeCheck, X } from 'lucide-react';
 import { MINUTE, useNow } from '@/kernel/clock';
 import { mailTo } from './contact';
-import { changeFile, missing, useFile } from '@/world/account-desk/files';
+import { changeFile, isApproved, missing, useFile } from '@/world/account-desk/files';
 import { reservations, spheronActor } from '../../engine/reserve';
 import { Badge, IconButton, Note, Outline, Primary } from '../kit/controls';
 import { Caps, PageHead, Panel, SectionHead } from '../kit/panel';
@@ -24,6 +24,12 @@ const STATUS: Record<
   declined: { label: 'Declined', tone: 'red' },
   frozen: { label: 'On hold', tone: 'red' },
   closed: { label: 'Closed', tone: 'grey' }
+};
+
+const REQUEST: Partial<typeof STATUS> = {
+  open: { label: 'New request', tone: 'amber' },
+  review: { label: 'Request in review', tone: 'blue' },
+  declined: { label: 'Request declined', tone: 'red' }
 };
 
 const Fact = ({ label, children }: { label: string; children: ReactNode }): React.JSX.Element => (
@@ -52,7 +58,9 @@ export function Business({ go }: { go: (to: string) => void }): React.JSX.Elemen
   const all = Object.values(items);
   const notices = file?.notices.filter(({ dismissed, until }) => !dismissed && (!until || until > now)) ?? [];
   const terms = file?.terms.filter(({ until }) => !until || until > now) ?? [];
-  const status = STATUS[file?.status ?? 'open'];
+  // Being a verified customer stays while a new request is still looked at.
+  const status = STATUS[isApproved(file) ? 'approved' : (file?.status ?? 'open')];
+  const asked = file && isApproved(file) && file.status !== 'approved' ? REQUEST[file.status] : undefined;
   let step = 0;
   const number = (): string => String(++step).padStart(2, '0');
   return (
@@ -85,6 +93,11 @@ export function Business({ go }: { go: (to: string) => void }): React.JSX.Elemen
           <Badge tone={status.tone}>{status.label}</Badge>
         </div>
         <p className='mt-4 font-mono text-[20px] leading-7'>{file?.subject ?? 'Reserve a whole cluster'}</p>
+        {asked && (
+          <Badge tone={asked.tone} className='mt-2'>
+            {asked.label}
+          </Badge>
+        )}
         <p className='mt-1.5 text-[14px] leading-6 text-(--soft)'>
           {file
             ? nextStep(
@@ -103,8 +116,8 @@ export function Business({ go }: { go: (to: string) => void }): React.JSX.Elemen
             {file.status === 'review' && file.review ? (
               <Fact label='Answer by'>{day(file.review.dueAt)}</Fact>
             ) : (
-              <Fact label={file.decidedAt ? 'Decided' : 'Opened'}>
-                {day(file.decidedAt ?? file.openedAt)}
+              <Fact label={isApproved(file) ? 'Verified' : file.decidedAt ? 'Decided' : 'Opened'}>
+                {day((isApproved(file) && file.approvedAt) || (file.decidedAt ?? file.openedAt))}
               </Fact>
             )}
           </div>

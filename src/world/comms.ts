@@ -223,6 +223,8 @@ export function deliverEmail(input: {
   const id = newId('mail');
   const email: Email = {
     ...rest,
+    // Asked for a subject, Claude now and then writes the word in front of it as well.
+    subject: rest.subject.replace(/^\s*subject:\s*/i, ''),
     text: withoutEnvelope(rest.text),
     id,
     threadId: input.threadId ?? id,

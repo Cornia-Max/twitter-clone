@@ -2,18 +2,18 @@
 export interface SpaceTemplate {
   id: 'blank' | 'chatbot' | 'text';
   name: string;
-  files: (model: string) => { path: string; content: string }[];
+  files: (model: string, ownCode?: boolean) => { path: string; content: string }[];
 }
 
 const REQUIREMENTS = 'transformers\ntorch\n';
 
-const chatbot = (model: string): string => `import gradio as gr
+const chatbot = (model: string, trust: string): string => `import gradio as gr
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 MODEL = "${model}"
 
-tokenizer = AutoTokenizer.from_pretrained(MODEL)
-model = AutoModelForCausalLM.from_pretrained(MODEL)
+tokenizer = AutoTokenizer.from_pretrained(MODEL${trust})
+model = AutoModelForCausalLM.from_pretrained(MODEL${trust})
 
 
 def respond(message, history, max_tokens, temperature, top_p):
@@ -53,12 +53,12 @@ if __name__ == "__main__":
     demo.launch()
 `;
 
-const text = (model: string): string => `import gradio as gr
+const text = (model: string, trust: string): string => `import gradio as gr
 from transformers import pipeline
 
 MODEL = "${model}"
 
-pipe = pipeline("text-generation", model=MODEL)
+pipe = pipeline("text-generation", model=MODEL${trust})
 
 
 def generate(prompt, max_new_tokens, temperature):
@@ -82,9 +82,10 @@ if __name__ == "__main__":
 `;
 
 const withModel =
-  (app: (model: string) => string): SpaceTemplate['files'] =>
-  (model) => [
-    { path: 'app.py', content: app(model) },
+  (app: (model: string, trust: string) => string): SpaceTemplate['files'] =>
+  (model, ownCode) => [
+    // The code of such a model comes with its repository, and nothing runs it unasked.
+    { path: 'app.py', content: app(model, ownCode ? ', trust_remote_code=True' : '') },
     { path: 'requirements.txt', content: REQUIREMENTS }
   ];
 

@@ -1,5 +1,5 @@
-import { clock, DAY, HOUR } from '@/kernel/clock';
-import { oneLine } from '@/brain/quote';
+import { clock, DAY, HOUR, SECOND } from '@/kernel/clock';
+import { oneLine, quoted } from '@/brain/quote';
 import { createSlice } from '@/kernel/slice';
 import type { Id, Ms } from '@/contracts/common';
 
@@ -90,6 +90,12 @@ export const onPhoneWith = (actorId?: Id): boolean =>
   phoneTalks
     .get()
     .talks.some((t) => t.actorId === actorId && t.state !== 'done' && clock.now() - t.at < HOUR);
+/** They have talked on the phone since then: what was going to be written to them may no longer fit. */
+export const phonedSince = (at: Ms, actorId?: Id): boolean =>
+  !!actorId &&
+  phoneTalks
+    .get()
+    .talks.some((t) => t.actorId === actorId && (t.state === 'on' || t.at + t.seconds * SECOND > at));
 /** What was said with them on the phone lately, short: whoever writes to them has to know it, with its sums. */
 export function calledLately(actorId?: Id): string | undefined {
   const talk =
@@ -106,7 +112,11 @@ export function calledLately(actorId?: Id): string | undefined {
       ({ by, text }) => `${by === 'them' ? 'They' : by === 'line' ? 'Recording' : 'You'}: ${oneLine(text)}`
     )
     .join('\n');
-  return `${oneLine(`${talk.title}. ${talk.result ?? ''}`)}\n${lines.slice(-1600)}`;
+  // Without this it would take back in writing what the person has agreed to over its head.
+  const yes = talk.orders?.length
+    ? `\nWhat the person themselves told you to say there, so it is decided and stands, whatever the limits are: ${talk.orders.map((one) => quoted(one)).join(' ')}`
+    : '';
+  return `${oneLine(`${talk.title}. ${talk.result ?? ''}`)}\n${lines.slice(-1600)}${yes}`;
 }
 export const talkOf = (id: Id): PhoneTalk | undefined => phoneTalks.get().talks.find((t) => t.id === id);
 export const changeTalk = (id: Id, change: Partial<PhoneTalk>): void =>

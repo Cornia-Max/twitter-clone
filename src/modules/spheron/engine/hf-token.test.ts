@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseEnvironment } from '@/modules/runtime/shell/host/login';
-import { hideTokens, tokenIn, withToken } from './hf-token';
+import { hideTokens, keepToken, tokenIn, withToken } from './hf-token';
 import { parseStartup } from './startup';
 
 const A = `hf_${'a'.repeat(34)}`;
@@ -50,4 +50,14 @@ describe('/etc/environment', () => {
     expect(
       parseEnvironment('PATH="/usr/bin:/bin"\nexport HF_TOKEN=hf_x\n# a comment\nA=\'b c\'\n nonsense')
     ).toEqual({ PATH: '/usr/bin:/bin', HF_TOKEN: 'hf_x', A: 'b c' }));
+});
+
+it('goes along when another script takes the place of the one in the form', () => {
+  const token = `hf_${'k'.repeat(34)}`;
+  const before = withToken('#!/bin/bash\necho a\n', token);
+  expect(tokenIn(keepToken('#!/bin/bash\npython train.py\n', before))).toBe(token);
+  expect(keepToken('', before)).toBe(withToken('', token));
+  const own = `#!/bin/bash\nexport HF_TOKEN="hf_${'z'.repeat(34)}"\n`;
+  expect(keepToken(own, before)).toBe(own);
+  expect(keepToken('#!/bin/bash\nls\n', '#!/bin/bash\n')).toBe('#!/bin/bash\nls\n');
 });

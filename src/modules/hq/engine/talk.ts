@@ -616,7 +616,7 @@ export function approve(
     'note',
     itself
       ? `${nameOf(thread.withId)} is on it`
-      : `${playerName()} approved ${usd(plan.cents)} and ${daysOf(plan.days)}`,
+      : `${playerName()} approved ${plan.cents ? `${usd(plan.cents)} and ` : ''}${daysOf(plan.days)}`,
     now
   );
   noteWork(
@@ -935,7 +935,7 @@ async function carryOut(
   if (second) put(thread.id, thread.withId, second, at + SECOND);
 }
 
-const TELL = `Somebody in a company carried out what the boss ordered. Write what they now tell the boss in the company's chat: one or two short messages in their own way of writing. What stands under done is done, what stands under failed is not, and there is nothing beyond that: no check, test, second look or visit to a page that is not listed, nothing a colleague did, nothing that will "go out later". With everything done one sentence is enough, a doubt they still have may stand beside it. Where something failed they say what and why, and what they need or what could be done instead. No excuses by the book. The boss is called by name or role, never he or she; they speak of themselves as I.
+const TELL = `Somebody in a company carried out what the boss ordered. Write what they now tell the boss in the company's chat: one or two short messages in their own way of writing. What stands under done is done, what stands under failed is not, and there is nothing beyond that: no check, test, second look or visit to a page that is not listed, nothing a colleague did, nothing that will "go out later". With everything done one sentence is enough, a doubt they still have may stand beside it. Where something failed they say what and why, and what they need or what could be done instead. No excuses by the book. The boss is called by name or role, never he or she; they speak of themselves as I. It goes to the boss and to nobody else: a text for customers or partners does not belong here.
 again: only when the reason passes by itself (a limit for the hour, a service that is down, somebody who is asleep) and trying once more has a point: in how many hours, and what exactly will then be done, complete, with every name, word and number. It really happens then, so only with this they may say that they try again. Otherwise null, and they promise nothing.`;
 
 async function tellHow(

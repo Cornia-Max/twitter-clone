@@ -606,7 +606,8 @@ export const tmux: Program = async (p) => {
       window: typeof opts.n === 'string' ? opts.n : undefined,
       command: command || undefined,
       cols: Number(opts.x ?? p.cols),
-      rows: Number(opts.y ?? p.rows) - 1
+      rows: Number(opts.y ?? p.rows) - 1,
+      env: p.env
     });
     return opts.d ? 0 : attach(p, kind, session);
   }
@@ -749,7 +750,8 @@ export const screen: Program = async (p) => {
       ? rest.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`)).join(' ')
       : undefined,
     cols: p.cols,
-    rows: p.rows
+    rows: p.rows,
+    env: p.env
   });
   return detached ? 0 : attach(p, kind, session);
 };

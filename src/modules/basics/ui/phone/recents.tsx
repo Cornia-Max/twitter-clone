@@ -141,7 +141,8 @@ export function Recents({
                       <span className='truncate'>
                         {[
                           entry.spam && 'Suspected spam',
-                          entry.bot && `${entry.bot} took this call, ${callTime(entry.durationMs)}`,
+                          entry.bot &&
+                            `${entry.bot} ${entry.direction === 'in' ? 'took' : 'made'} this call, ${callTime(entry.durationMs)}`,
                           WORD[entry.outcome] || (shown.business ? 'Business' : shown.known ? 'Mobile' : ''),
                           shown.business && entry.as && entry.subject,
                           shortTime(entry.at, now)

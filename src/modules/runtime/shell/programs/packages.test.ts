@@ -112,6 +112,16 @@ describe('pip', () => {
     expect((await $('pip install hidden')).err).toContain('No matching distribution found for hidden');
     expect((await $('pip install user')).out).toContain('Successfully installed hidden-1.0 user-1.0\n');
   });
+  it('downloads what it would install into a folder, installed or not, and installs from there', async () => {
+    const { $ } = testShell();
+    await $('pip install helper');
+    const { out } = await $('cd /tmp && pip download tool -d wheels && ls wheels');
+    expect(out).toContain('Saved /tmp/wheels/');
+    expect(out).toContain('Successfully downloaded tool helper\n');
+    expect((await $('pip show tool')).status).toBe(1);
+    expect((await $('pip download')).err).toContain('You must give at least one requirement to download');
+    expect((await $('pip install /tmp/wheels/tool-9.9-py3-none-any.whl')).err).toContain('does not exist');
+  });
   it('only tells what it would do in a dry run', async () => {
     const { $ } = testShell();
     const { out } = await $('pip install --dry-run tool');

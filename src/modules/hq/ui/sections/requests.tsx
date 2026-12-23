@@ -176,7 +176,7 @@ function Detail({ thread }: { thread: Thread }): React.JSX.Element {
                 ['Asked', timeAgo(thread.at, { style: 'long' })],
                 [order.asked ? 'Asked by' : 'Responsible', actor?.name ?? 'Nobody yet'],
                 !!order.startedAt && ['Approved', fullDate(order.startedAt)],
-                order.paidCents !== undefined && ['Set aside', usd(order.paidCents)],
+                !!order.paidCents && ['Set aside', usd(order.paidCents)],
                 stage === 'running' && !!order.dueAt && ['Expected', fullDate(order.dueAt)]
               ].map(
                 (row) =>

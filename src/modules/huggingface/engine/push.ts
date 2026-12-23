@@ -14,6 +14,10 @@ import type { Person } from './types';
 
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 
+/** Said by the Hub to whoever may not commit there. */
+export const notYours = (id: string, type: RepoType): string =>
+  `403 Forbidden: Forbidden: pass \`create_pr=1\` as a query parameter to create a Pull Request.\nCannot access content at: https://huggingface.co/api/${type}s/${id}/commit/main.\nMake sure your token has the correct permissions.`;
+
 export async function uploadFolder(input: {
   repoId: string;
   type: RepoType;
@@ -33,7 +37,7 @@ export async function uploadFolder(input: {
   if (!input.createPr && !(repo && owns(repo.owner, account)))
     return fail(
       repo || (await getHub<RepoInfo>(apiOf(input.type, input.repoId))).data
-        ? `403 Forbidden: Forbidden: pass \`create_pr=1\` as a query parameter to create a Pull Request.\nCannot access content at: https://huggingface.co/api/${input.type}s/${repo?.id ?? input.repoId}/commit/main.\nMake sure your token has the correct permissions.`
+        ? notYours(repo?.id ?? input.repoId, input.type)
         : `404 Client Error: Not Found for url: https://huggingface.co/api/${input.type}s/${input.repoId}/preupload/main`
     );
   const dir = normalizePath(input.dir);

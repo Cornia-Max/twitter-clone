@@ -744,7 +744,9 @@ export function BillingPage(): React.JSX.Element {
                 <span className='text-(--muted)'>
                   {paid?.status === 'canceled'
                     ? `Ends on ${longDay(paid.nextAt)}`
-                    : `${usd(PRO_PRICE)} per month${paid ? `, next on ${longDay(paid.nextAt)}` : ''}`}
+                    : paid
+                      ? `${usd(paid.amountCents)} per month, next on ${longDay(paid.nextAt)}`
+                      : 'Sponsored by Cloudflare, no payment'}
                 </span>
               </span>
               {paid?.status !== 'canceled' && <Button onClick={() => setEnding(site)}>Cancel plan</Button>}

@@ -13,7 +13,7 @@ import { mostMoney, promisesMail, unproven, without } from '../reading';
 import { actsBeside, matters } from '../registry';
 import { autopilot, changeLine, changePilot, pilotOf, usedToday } from '../state';
 import { matterText } from '../think';
-import { bare, brief, neutral, toYou } from './neutral';
+import { bare, brief, bySelf, neutral, toYou } from './neutral';
 import { botName, changeTalk, phoneTalks, talkOf } from './state';
 import { inDigits, spokenDigits } from './sums';
 import { answerBy, forgetLine, lineText, saidText, widened } from './words';
@@ -298,7 +298,8 @@ export async function settleCall(
   forgetLine(id);
   // Everything from here on is read by the player: they are "you" in it, and a line is a line.
   const me = { first: getPlayer()?.firstName ?? playerName(), last: getPlayer()?.lastName };
-  const told = (text: string): string => toYou(neutral(text.trim()), me);
+  // What it did itself it tells as "I", in the headline and on the card, too.
+  const told = (text: string): string => bySelf(toYou(neutral(text.trim()), me), botName());
   const sentence = (text: string): string => (text && !/[.!?]$/.test(text) ? `${text}.` : text);
   const result = brief(told(said.result), 56) || 'Had a call';
   const title = brief(told(said.title), 64);
@@ -335,12 +336,10 @@ export async function settleCall(
   const mine = (text: string): string =>
     kept.tookOver
       ? text
-      : text
-          .replace(
-            /(^|[.!?] )You (?=(?:agreed|said|told|offered|promised|confirmed|accepted|declined|asked|named|turned)\b)/g,
-            '$1I '
-          )
-          .replace(/\b[Tt]he assistant (?=(?:\w+ed|said|told|gave|took|made|will|did)\b)/g, 'I ');
+      : text.replace(
+          /(^|[.!?] )You (?=(?:agreed|said|told|offered|promised|confirmed|accepted|declined|asked|named|turned)\b)/g,
+          '$1I '
+        );
   const whatWas = sentence(mine(told(said.why)));
   const spelled = `${whatWas} ${open.join(' ')}`;
   const why = [
@@ -496,7 +495,7 @@ export async function settleCall(
     );
   }
   // The question rings by itself: nobody wants two words about one call.
-  if (law || ((said.matters_much || kept.message) && !asked))
+  if (law || ((said.matters_much || kept.message || (pending && !pilot.accept && !orders.length)) && !asked))
     tellCall(
       kept,
       law ? `${who} called: this is for you` : `${botName()}: ${title || who}`,
@@ -526,11 +525,19 @@ const LABEL: Record<string, string> = {
 /** What it knows from the phone, for everything else it decides. */
 export function phoneFacts(companyId: Id): string[] {
   const { talks } = phoneTalks.get();
+  // What was open until they tapped an answer is open no longer.
+  const settled = (id: Id): string | undefined =>
+    autopilot.get().asks.find((a) => a.matter === `call:${id}` && a.status === 'answered')?.answer;
+  const rest = (t: PhoneTalk): string => {
+    const answer = settled(t.id);
+    if (answer) return ` It was open until they answered themselves: "${answer}". Now it is settled.`;
+    return t.open?.length ? ` Still open: ${t.open.join('; ')}.` : '';
+  };
   return talks
     .filter((t) => t.companyId === companyId && t.result && clock.now() - t.at < 14 * DAY)
     .slice(0, 6)
     .map(
       (t) =>
-        `On the phone, ${inHomeTime(t.at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}, ${t.title ?? t.who}: ${t.wanted ?? ''} ${t.result}.${t.open?.length ? ` Still open: ${t.open.join('; ')}.` : ''} That was you, for ${getPlayer()?.firstName ?? 'them'}.`
+        `On the phone, ${inHomeTime(t.at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}, ${t.title ?? t.who}: ${t.wanted ?? ''} ${t.result}.${rest(t)} That was you, for ${getPlayer()?.firstName ?? 'them'}.`
     );
 }

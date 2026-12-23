@@ -49,7 +49,7 @@ export function notebookFor(
       ...login,
       newCell(
         'code',
-        `# Use a pipeline as a high-level helper\nfrom transformers import pipeline\n\npipe = pipeline("${task}", model="${repo.id}")${call}`
+        `# Use a pipeline as a high-level helper\nfrom transformers import pipeline\n\npipe = pipeline("${task}", model="${repo.id}"${repo.tags.includes('custom_code') ? ', trust_remote_code=True' : ''})${call}`
       )
     ],
     metadata: {

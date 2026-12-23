@@ -42,6 +42,22 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'your-own-network-runs',
+    at: '2026-12-23T08:35Z',
+    title: 'Test a model you built yourself',
+    text: 'Train a network of your own design, push the weights, then open its page on Hugging Face and tap Make it loadable. Claude writes the missing files from your training code, and the model answers from your weights.',
+    app: 'huggingface',
+    open: { label: 'Open Hugging Face', app: 'huggingface' }
+  },
+  {
+    id: 'companies-look-after-your-account',
+    at: '2026-12-23T07:48Z',
+    title: 'Every company can change your account',
+    text: 'Write to Spheron, your bank, X, GitHub, Cloudflare or anybody else. They look at your account and your papers, say yes or no with a reason, and what they say really happens: machines reserved, limits raised, credits added.',
+    app: 'spheron',
+    open: { label: 'Open Spheron', app: 'spheron' }
+  },
+  {
     id: 'everybody-thinks-at-once',
     at: '2026-12-23T07:36Z',
     title: 'Skipped days fill up faster',

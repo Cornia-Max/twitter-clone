@@ -1,5 +1,6 @@
 import { createSlice } from '@/kernel/slice';
 import { clock } from '@/kernel/clock';
+import { tryService } from '@/kernel/services';
 import { replyTime } from './pace';
 import type { Actor, Channel, TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -79,7 +80,7 @@ export function changeTalk(actorId: Id, change: (talk: Talk) => void): void {
 /** One line for the prompt block that says who somebody is. '' while there is nothing between them and the player. */
 export function standpoint(actorId: Id): string {
   const talk = talkWith(actorId);
-  if (!talk?.view) return '';
+  if (!talk?.view || ownStaff(actorId)) return '';
   const { who, text } = talk.view;
   return `${
     talk.over
@@ -139,7 +140,10 @@ export function objectTo(
   }
   return undefined;
 }
-export const thinkFirst: Thinking = async (actor, transcript) => thinking?.(actor, transcript);
+/** Whoever is on the player's own payroll and speaks of "partners" means the customers, not a deal of their own. */
+const ownStaff = (actorId: Id): boolean => !!tryService('hq')?.insider(actorId);
+export const thinkFirst: Thinking = async (actor, transcript) =>
+  ownStaff(actor.id) ? undefined : thinking?.(actor, transcript);
 
 const words = (text: string): string =>
   text

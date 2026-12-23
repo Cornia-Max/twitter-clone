@@ -14,7 +14,7 @@ import { record } from '@/world/journal';
 import { charge } from '@/world/money';
 import { playerName } from '@/world/player';
 import { idCards, logoFor } from './art';
-import { businessAddress, companyById, homeAddress, longDay, ownersOf, signerOf } from './facts';
+import { businessAddress, companyById, fundsOf, homeAddress, longDay, ownersOf, signerOf } from './facts';
 import { kindOf } from './kinds';
 import { isOrganisation } from './organisation';
 import { printPaper } from './print';
@@ -66,6 +66,17 @@ export interface Line {
   cannot?: ReturnType<NonNullable<Kind['cannot']>>;
 }
 
+/** A bank letter is out of date when the accounts are others, or hold far more or far less than it says. */
+function fundsShown(company: Company): unknown[] {
+  const { accounts = [], ofOwner } = fundsOf(company) ?? {};
+  const cents = accounts.reduce((sum, { balanceCents }) => sum + balanceCents, 0);
+  return [
+    accounts.map(({ id }) => id).sort(),
+    ofOwner,
+    Math.round(Math.log(Math.max(1, cents)) / Math.log(1.5))
+  ];
+}
+
 /** What a paper says about the company: when one of these changes, it is out of date. */
 const stampOf = (company: Company, kind: Kind | undefined): string =>
   String(
@@ -73,15 +84,17 @@ const stampOf = (company: Company, kind: Kind | undefined): string =>
       JSON.stringify(
         kind?.id === 'owner_id'
           ? ['scan', ownersOf(company), homeAddress()]
-          : kind?.print
-            ? kind.print(company, 0).blocks
-            : [
-                company.legalName,
-                company.type,
-                company.ein,
-                businessAddress(company),
-                kind?.group === 'customers' ? company.description : ''
-              ]
+          : kind?.id === 'bank_letter'
+            ? fundsShown(company)
+            : kind?.print
+              ? kind.print(company, 0).blocks
+              : [
+                  company.legalName,
+                  company.type,
+                  company.ein,
+                  businessAddress(company),
+                  kind?.group === 'customers' ? company.description : ''
+                ]
       )
     )
   );

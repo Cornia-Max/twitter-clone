@@ -209,6 +209,8 @@ export interface HubService {
     /** Files and folders of the repo that go away with the same commit. */
     remove?: string[];
   }): Promise<HubCommitted>;
+  /** What an upload would be refused with, before a single byte is sent. Null: it may begin. */
+  mayUpload?(input: { repoId: string; type: RepoType; createPr?: boolean }): string | null;
   /**
    * The same Hub for whoever sends this token, whoever is signed in on the player's phone: what they see, may change, and
    * whose name stands on it. Null: a stranger, who sees what is public. `volume` is the disk it is done from.

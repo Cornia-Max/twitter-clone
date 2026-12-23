@@ -59,12 +59,13 @@ export function PaperSheet({
   const title = made?.title ?? line?.title ?? plan?.title ?? '';
   const questions = [...(line?.asks ?? []), ...extra];
   const signs = line?.signs ?? false;
-  const costs = line?.state === 'order' ? line.costCents : plan?.by === 'issued' ? plan.costCents : 0;
-  const issuer =
-    line?.state === 'order' ? line.kind.issuer?.(company) : plan?.by === 'issued' ? plan.issuer : undefined;
+  /** Issued by somebody else: also when there is one already, nobody writes the next one themselves. */
+  const ordering = line?.state === 'order' || (again && line?.kind.by === 'issuer');
+  const costs = ordering ? (line?.costCents ?? 0) : plan?.by === 'issued' ? plan.costCents : 0;
+  const issuer = ordering ? line?.kind.issuer?.(company) : plan?.by === 'issued' ? plan.issuer : undefined;
   /** The company pays for its papers itself. */
   const itself = isOrganisation(company);
-  const waits = line?.state === 'order' ? (line.kind.waits ?? 0) : plan?.by === 'issued' ? plan.waits : 0;
+  const waits = ordering ? (line?.kind.waits ?? 0) : plan?.by === 'issued' ? plan.waits : 0;
   const ready = made ?? (line?.state === 'ready' && !again ? (line.paper ?? 'filed') : null);
 
   const run = async (work: () => Promise<Paper | undefined>): Promise<void> => {
@@ -172,7 +173,7 @@ export function PaperSheet({
           </div>
           {line && line.kind.by !== 'register' && !made && (
             <Quiet className='mt-3 w-full' onClick={() => setAgain(true)}>
-              Make a new one
+              {line.kind.by === 'issuer' ? 'Get a new one' : 'Make a new one'}
             </Quiet>
           )}
         </>

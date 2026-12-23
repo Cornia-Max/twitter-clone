@@ -1,5 +1,5 @@
 import { bus } from '@/kernel/bus';
-import { clock } from '@/kernel/clock';
+import { clock, DAY } from '@/kernel/clock';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { currentCompany } from '@/world/company';
@@ -126,6 +126,33 @@ export function join(plan: PlanId, interval: Interval, source: PaySource, accoun
     mine: true
   });
   return { ok: true };
+}
+
+/** X gives Premium to an account for a while: nothing is charged, and it runs out by itself. */
+export function giftPremium(accountId: Id, months: number): Ms {
+  const now = clock.now();
+  const until = now + months * 30 * DAY;
+  premium.set((s) => {
+    s.byAccount[accountId] = {
+      plan: 'premium',
+      interval: 'month',
+      subscriptionId: '',
+      since: now,
+      until,
+      reviewedAt: now
+    };
+  });
+  patchAccount(accountId, (a) => {
+    a.plan = engineTier('premium');
+    a.verified = PLANS.premium.badge ?? 'blue';
+  });
+  schedule('x.badge', { accountId }, { at: until, key: `x.premium.end:${accountId}` });
+  systemNote(
+    accountId,
+    'system',
+    'You have X Premium for free for now. Your blue checkmark is on your profile.'
+  );
+  return until;
 }
 
 export function leave(accountId = myId()): void {

@@ -688,7 +688,7 @@ function answerAutomatically(item: Email): void {
 
 /* --------------------------------------------------------- abuse -------------------------------------------------- */
 
-const COLD_LIMIT = 100;
+export const COLD_LIMIT = 100;
 /** Hundreds of mails a day to people who never asked for them cost the account its right to send for a while. */
 function policeSending(item: Email): void {
   const account = googleAccounts().find(({ id }) => id === item.accountId) ?? accountAt(item.from.email);
@@ -706,7 +706,7 @@ function policeSending(item: Email): void {
       .flatMap((m) => recipientsOf(m).map(({ email }) => email.toLowerCase()))
       .filter((email) => !heardFrom.has(email))
   );
-  if (cold.size < COLD_LIMIT) return;
+  if (cold.size < (gmail.get().bulkAllowed[account.id] ?? COLD_LIMIT)) return;
   const recent = gmail.get().sendingLimits.filter((at) => now - at < 30 * DAY);
   gmail.set((s) => void (s.sendingLimits = [...recent, now]));
   const again = recent.length >= 2;

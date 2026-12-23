@@ -4,7 +4,7 @@ import { dirname } from '@/kernel/vfs';
 import { concat, toBytes } from '../../host/streams';
 import { Fatal } from '../../host/proc';
 import { getHost } from '../../host/host';
-import { findMachine, isAddress, isLocal, roundTrip, resolveHost } from '../../host/network';
+import { findMachine, isAddress, isLocal, peerOf, roundTrip, resolveHost } from '../../host/network';
 import { agentOf, tooOpen } from './agent';
 import { configFor, fromHome, parseOption } from './config';
 import { noteLogin, noteRefusal, takesPasswords } from './logins';
@@ -196,7 +196,9 @@ export async function connect(p: Proc, target: Target, login: Login = {}): Promi
   if (login.verbose) p.err(`debug1: ${versionText(p.host)}\n`);
 
   const proxied = isPodProxy(target);
-  const machine = proxied ? podBehind(target.user) : findMachine(host, port);
+  /** Another node of the same cluster: they know each other by name and trust each other's logins. */
+  const peer = proxied || port !== 22 ? undefined : peerOf(p.host, host);
+  const machine = proxied ? podBehind(target.user) : (peer ?? findMachine(host, port));
   const address = isAddress(host) ? host : await p.race(resolveHost(p.host, host));
   if (!address)
     throw fail(
@@ -239,7 +241,7 @@ export async function connect(p: Proc, target: Target, login: Login = {}): Promi
   say('Connection established.');
   // Versions, key exchange, new keys.
   await p.sleep(trip * 3 + 20);
-  await checkHostKey(p, target, address, proxied ? host : machine.id);
+  if (!peer) await checkHostKey(p, target, address, proxied ? host : machine.id);
   await p.sleep(trip * 2);
 
   await remote.ready();
@@ -250,8 +252,8 @@ export async function connect(p: Proc, target: Target, login: Login = {}): Promi
       : remote.accounts.user(target.user)?.shell.endsWith('sh')
         ? target.user
         : null;
-  let how = 'publickey for';
-  let allowed = false;
+  let how = peer ? 'hostbased for' : 'publickey for';
+  let allowed = !!peer && as === remote.user;
   const offer = async (line: string, from: string): Promise<boolean> => {
     say(`Offering public key: ${from}`);
     await p.sleep(trip);
@@ -272,7 +274,7 @@ export async function connect(p: Proc, target: Target, login: Login = {}): Promi
     files.push({ path, shown: path, line: known ? publicLine({ ...known, comment: '' }) : '' });
   }
   const agent = agentOf(p);
-  for (const key of agent?.keys ?? []) {
+  for (const key of allowed ? [] : (agent?.keys ?? [])) {
     const line = publicLine({ ...key, comment: '' });
     if (only && !files.some((f) => f.line === line)) continue;
     if (await offer(line, `${key.comment} ${typeName(key.algorithm)} ${await fingerprint(key.blob)} agent`)) {

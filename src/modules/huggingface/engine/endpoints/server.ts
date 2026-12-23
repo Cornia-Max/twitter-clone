@@ -65,7 +65,14 @@ def load():
     import torch
     from transformers import pipeline
     log(f'Loading {os.environ.get("HF_MODEL_ID")} for {TASK}')
-    pipe = pipeline(TASK, model=ROOT, tokenizer=ROOT if os.path.exists('tokenizer.json') or os.path.exists('tokenizer_config.json') or os.path.exists('vocab.txt') else None)
+    own = {}
+    if os.path.exists('config.json'):
+        with open('config.json') as file:
+            if json.load(file).get('auto_map'):
+                # Whoever runs this put the code there or chose the repository.
+                own['trust_remote_code'] = True
+                log('The code of the model comes with the repository (trust_remote_code)')
+    pipe = pipeline(TASK, model=ROOT, tokenizer=ROOT if os.path.exists('tokenizer.json') or os.path.exists('tokenizer_config.json') or os.path.exists('vocab.txt') else None, **own)
     count = sum(p.numel() for p in pipe.model.parameters())
     log(f'{type(pipe.model).__name__}, {count:,} parameters, {pipe.model.dtype}')
 
@@ -80,6 +87,9 @@ def load():
             ids = tokenizer(body['prompt'], return_tensors='pt')
         given = ids['input_ids'].shape[-1]
         room = getattr(model.config, 'max_position_embeddings', None) or getattr(model.config, 'n_positions', None) or 4096
+        if own and getattr(model.config, 'use_cache', True) is False:
+            # It reads the last part of the text anew for every token, so the text may be longer than what it can see.
+            room += given + 4096
         if given >= room:
             raise Bad(f'The input has {given} tokens. This model takes at most {room}.')
         most = max(1, min(int(body.get('max_tokens') or 128), room - given))

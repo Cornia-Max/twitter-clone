@@ -8,8 +8,10 @@ import { tryService } from '@/kernel/services';
 import { clockWaits } from '@/kernel/time';
 import { getActor } from '@/world/actors';
 import { notify } from '@/world/comms';
+import { callOff, jobsOf } from '@/world/hands';
 import { publishHeadline } from '@/world/headlines';
 import { record } from '@/world/journal';
+import { objectWith } from '@/world/partners';
 import { playerName } from '@/world/player';
 import { grantPowers } from '@/world/powers';
 import { pageAt, publishPage } from '@/world/sites';
@@ -23,7 +25,7 @@ import { editFeature, featureById, features, featuresOf, ICONS, noteOn, SPOTS } 
 import { chairOf } from './lab';
 import { productOfLab } from './launch';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
-import type { Actor } from '@/contracts/actors';
+import type { Actor, TranscriptLine } from '@/contracts/actors';
 import type { Power } from '@/world/powers';
 import type { AppFeature, Spot } from './features';
 
@@ -406,6 +408,66 @@ export function again(id: string, wish: string, days: number, at: Ms): void {
   next(id, 'draft', at + clamp(days, 0.25, 60) * DRAFT_AT * DAY);
 }
 
+/** Another day for what is on its way, sooner or later: the work already done on it stays done. */
+export function otherDate(id: string, days: number, at: Ms): void {
+  const one = featureById(id);
+  if (!one || one.stage === 'dropped' || one.stage === 'out') return;
+  const time = clamp(days, 0.25, 120);
+  editFeature(id, (f) => {
+    f.startedAt = at;
+    f.days = time;
+    f.dueAt = at + time * DAY;
+  });
+  noteOn(id, at, `Due ${new Date(at + time * DAY).toDateString()} now`);
+  if (one.stage === 'building') next(id, 'draft', at + time * DRAFT_AT * DAY);
+  else if (!one.repaired) next(id, 'review', at + time * REVIEW_AT * DAY);
+  else if (!one.held) next(id, 'ship', at + time * DAY);
+}
+
+const CODE_AT_WORK =
+  'The code of the app lies ready for them at work, whatever was said about an empty folder: nobody sends them a repository, a branch or a key for it.';
+
+/**
+ * Whoever says "ready tomorrow, then" and writes it down as work at their computer has moved nothing: the day in the
+ * plan is the one the head sees and the one it comes out on.
+ */
+export function leftAsItWas(
+  actorId: Id,
+  answer: string[],
+  does: string[],
+  transcript: TranscriptLine[] = []
+): string | undefined {
+  if (does.includes('change_feature') || does.includes('build_feature')) return;
+  // "Send me the repository" is asked of somebody who has none, and nothing would ever get built.
+  const asksForCode = /\b(?:repo|repository|branch|codebase)\b/i.test(answer.join(' '));
+  if (!asksForCode && !['at_computer', 'do_it_now', 'propose_plan'].some((id) => does.includes(id))) return;
+  const labId = labOfBuilder(actorId);
+  if (!labId) return;
+  const said = [...answer, transcript.at(-1)?.text ?? ''].join(' ').toLowerCase();
+  const one = featuresOf(labId).find(
+    ({ name, stage }) => stage !== 'out' && stage !== 'dropped' && said.includes(name.toLowerCase())
+  );
+  return one
+    ? `${one.name} is being built already and is due ${new Date(one.dueAt).toDateString()}. ${CODE_AT_WORK} Its day, its place and what it does change only with change_feature`
+    : undefined;
+}
+
+/**
+ * There is no code of the app on anybody's own machine. Whoever once sat down there to build something for it asks for
+ * the repository for ever, and takes every word about it as an answer to that.
+ */
+function getUp(): void {
+  for (const one of Object.values(features.get().byId))
+    if (one.stage === 'building' || one.stage === 'preview')
+      for (const job of jobsOf(one.by.id))
+        if (
+          job.status === 'asking' &&
+          !job.did.length &&
+          job.goal.toLowerCase().includes(one.name.toLowerCase())
+        )
+          callOff(job.id);
+}
+
 /* ------------------------------------------------- what engineers can do ------------------------------------------- */
 
 const labOfBuilder = (actorId: Id): Id | undefined =>
@@ -431,7 +493,7 @@ function builderPowers(actor: Actor): Power[] {
   const state = all
     .map(
       (one) =>
-        `${one.name} (${one.stage === 'out' ? 'out for everybody' : `${one.by.name} builds it, due ${new Date(one.dueAt).toDateString()}`})`
+        `${one.name} (${one.stage === 'out' ? 'out for everybody' : `${one.by.name} builds it, ${one.stage === 'preview' ? 'it can be tried already' : 'nothing to try yet'}, due ${new Date(one.dueAt).toDateString()}`})`
     )
     .join('; ');
   const list: Power[] = [
@@ -439,7 +501,7 @@ function builderPowers(actor: Actor): Power[] {
       id: 'build_feature',
       when: 'talk',
       weight: 0.4,
-      what: `take on something new the boss wants in the ${name} app and really build it. This is the only way anything new gets into the app; at_computer, propose_plan and do_it_now cannot do it. Use it in the answer in which you agree, once it is clear what is wanted; if the order is vague ask one good question first, if you think it is a mistake say so first, if it would harm people refuse. text: "NAME | PLACE | WHAT | PRICE". NAME: what it is called in the app, 1 to 3 words. PLACE is where the boss wants it, one of: ${placesOffered}. What you say about the place in your answer has to be the same. WHAT: exactly what it does for a user, one to three sentences. PRICE: what it takes or breaks, your honest words. amount: working days, honest: 2 to 5 for something small, 6 to 15 for a page of its own or anything delicate. Out of reach for everybody here: video, live calls, cameras, other companies' services, other people's data; say so and offer what comes closest.${state ? ` In the app or on the way: ${state}.` : ''}`,
+      what: `take on something new the boss wants in the ${name} app and really build it. This is the only way anything new gets into the app; at_computer, propose_plan and do_it_now cannot do it. ${CODE_AT_WORK} Use it in the answer in which you agree, once it is clear what is wanted; if the order is vague ask one good question first, if you think it is a mistake say so first, if it would harm people refuse. text: "NAME | PLACE | WHAT | PRICE". NAME: what it is called in the app, 1 to 3 words. PLACE is where the boss wants it, one of: ${placesOffered}. What you say about the place in your answer has to be the same. WHAT: exactly what it does for a user, one to three sentences. PRICE: what it takes or breaks, your honest words. amount: working days, honest: 2 to 5 for something small, 6 to 15 for a page of its own or anything delicate. Out of reach for everybody here: video, live calls, cameras, other companies' services, other people's data; say so and offer what comes closest.${state ? ` In the app or on the way: ${state}.` : ''}`,
       allow: ({ text, amount }) => {
         const wanted = readWanted(text);
         if (!wanted) return 'text has to be "NAME | PLACE | WHAT | PRICE" with one of the places';
@@ -460,13 +522,13 @@ function builderPowers(actor: Actor): Power[] {
       id: 'change_feature',
       when: 'talk',
       weight: 0.3,
-      what: `change something new in the app that is on the way or out already, let it out now, or take it out. text: "NAME | what shall be different", "NAME | release now" or "NAME | take out". When it moves to another place, the new one comes first: "NAME | menu: ...", with the places ${Object.keys(
+      what: `change something new in the app that is on the way or out already, give it another day, let it out now, or take it out. This is the only way to do that; at_computer, propose_plan and do_it_now cannot. ${CODE_AT_WORK} text: "NAME | what shall be different", "NAME | other date", "NAME | release now" or "NAME | take out". When it moves to another place, the new one comes first: "NAME | menu: ...", with the places ${Object.keys(
         PLACES
       )
         .filter((one) => one !== 'switch')
         .join(
           ', '
-        )}. amount: working days for a change. NAME is one of: ${all.map((one) => one.name).join(', ')}`,
+        )}. amount: working days for a change; with "other date" the days from now until it is out, 1 for tomorrow, which is the soonest while there is nothing to try yet. NAME is one of: ${all.map((one) => one.name).join(', ')}`,
       allow: ({ text }) =>
         !named(text)
           ? 'text has to begin with the name of one of them'
@@ -479,13 +541,23 @@ function builderPowers(actor: Actor): Power[] {
         if (!one) return '';
         const at = moment?.at ?? clock.now();
         if (/^release now\b/i.test(wish)) {
-          if (one.stage !== 'preview') return `${one.name} is not far enough to let out.`;
+          if (one.stage === 'out') return '';
+          if (one.stage !== 'preview') {
+            // Nobody can let out what nobody has written yet, but the word was given: then as soon as it can be done.
+            otherDate(one.id, 1, at);
+            return `${actor.name} drops everything else for ${one.name}: it is out tomorrow.`;
+          }
           releaseNow(one.id);
           return `${actor.name} lets ${one.name} out today.`;
         }
         if (/^take out\b/i.test(wish)) {
           drop(one.id, '', at);
           return '';
+        }
+        if (/^(?:other|new|another) (?:date|day)\b/i.test(wish)) {
+          if (one.stage === 'out' || !amount || amount <= 0) return '';
+          otherDate(one.id, amount, at);
+          return `${one.name} is due ${new Date(at + amount * DAY).toDateString()} now, ${actor.name} says.`;
         }
         again(one.id, wish, amount && amount > 0 ? amount : 2, at);
         return `${actor.name} is changing ${one.name}: ${wish}`;
@@ -494,29 +566,33 @@ function builderPowers(actor: Actor): Power[] {
   return list;
 }
 
-export const startBuilding = (): Unsubscribe[] => [
-  grantPowers('ailabs.builders', builderPowers, { always: true }),
-  onTask('ailabs.build', async ({ id, step }, task) => {
-    const one = featureById(id);
-    const chair = one && chairOf(one.labId);
-    if (!one || one.stage === 'dropped' || one.stage === 'out') return;
-    // Whoever left the chair does not get it any more; the next head decides about it.
-    if (!chair) return waitedFor(task) > 14 * DAY ? undefined : { retryIn: DAY };
-    if (step === 'draft') {
-      if (one.stage !== 'building') return;
-      if (!brainAvailable('react')) return { retryIn: HOUR };
-      try {
-        await clockWaits(draft(id, task.at));
-      } catch (error) {
-        if (!(error instanceof BrainError)) throw error;
-        return {
-          retryIn: ['network', 'rate_limited', 'bad_output'].includes(error.problem) ? HOUR / 4 : HOUR
-        };
-      }
-      next(id, 'review', one.startedAt + one.days * REVIEW_AT * DAY);
-    } else if (step === 'review') {
-      review(id, task.at);
-      if (!featureById(id)?.held) next(id, 'ship', one.dueAt);
-    } else if (!one.held) await ship(id, task.at);
-  })
-];
+export function startBuilding(): Unsubscribe[] {
+  getUp();
+  return [
+    grantPowers('ailabs.builders', builderPowers, { always: true }),
+    objectWith(leftAsItWas),
+    onTask('ailabs.build', async ({ id, step }, task) => {
+      const one = featureById(id);
+      const chair = one && chairOf(one.labId);
+      if (!one || one.stage === 'dropped' || one.stage === 'out') return;
+      // Whoever left the chair does not get it any more; the next head decides about it.
+      if (!chair) return waitedFor(task) > 14 * DAY ? undefined : { retryIn: DAY };
+      if (step === 'draft') {
+        if (one.stage !== 'building') return;
+        if (!brainAvailable('react')) return { retryIn: HOUR };
+        try {
+          await clockWaits(draft(id, task.at));
+        } catch (error) {
+          if (!(error instanceof BrainError)) throw error;
+          return {
+            retryIn: ['network', 'rate_limited', 'bad_output'].includes(error.problem) ? HOUR / 4 : HOUR
+          };
+        }
+        next(id, 'review', one.startedAt + one.days * REVIEW_AT * DAY);
+      } else if (step === 'review') {
+        review(id, task.at);
+        if (!featureById(id)?.held) next(id, 'ship', one.dueAt);
+      } else if (!one.held) await ship(id, task.at);
+    })
+  ];
+}

@@ -127,7 +127,7 @@ export function useRepoView(type: RepoType, id: string): RepoState {
         tags: tagsOf(type, record.meta, record.files, record.inspection),
         meta: record.meta,
         task: type === 'model' ? pipelineOf(record.meta, record.inspection) : undefined,
-        library: type === 'model' ? libraryOf(record.meta, record.files) : undefined,
+        library: type === 'model' ? libraryOf(record.meta, record.files, record.inspection) : undefined,
         params: record.inspection.params,
         dtypes: record.inspection.dtypes ?? {},
         chatTemplate: record.inspection.chatTemplate,

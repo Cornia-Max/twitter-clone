@@ -5,7 +5,7 @@ import { openUrl, toast } from '@/os/api';
 import { count } from '@/ui/format';
 import { pickFile } from '@/ui/file-picker';
 import { startupProblem } from '../../engine/deploy';
-import { tokenIn, withToken } from '../../engine/hf-token';
+import { keepToken, tokenIn, withToken } from '../../engine/hf-token';
 import { STARTUP_LIMIT } from '../../engine/startup';
 import { Field, Input, inputClass, Modal, Outline, Primary, Tabs } from '../kit/controls';
 import { useMarket } from '../hooks';
@@ -32,7 +32,7 @@ function Examples({ open, onClose }: { open: boolean; onClose: () => void }): Re
           <Primary
             onClick={() => {
               // The token stays when another script takes its place.
-              patch({ script: withToken(example.code, tokenIn(draft.get().script)), scriptName: '' });
+              patch({ script: keepToken(example.code, draft.get().script), scriptName: '' });
               onClose();
             }}
           >
@@ -136,7 +136,7 @@ export function StartupScript({ offer }: { offer: VmOffer }): React.JSX.Element 
     if (!file) return;
     const text = await vfs.readText(file.volume, file.path).catch(() => null);
     if (text === null) return toast(`${file.name} could not be read`);
-    patch({ script: text, scriptName: file.name });
+    patch({ script: keepToken(text, draft.get().script), scriptName: file.name });
   };
   const problem = startupProblem(script, offer);
   return (
@@ -148,8 +148,11 @@ export function StartupScript({ offer }: { offer: VmOffer }): React.JSX.Element 
         <Outline icon={<FileCode2 size={13} />} onClick={() => setExamples(true)}>
           Examples
         </Outline>
-        {script && (
-          <Outline icon={<X size={13} />} onClick={() => patch({ script: '', scriptName: '' })}>
+        {script && script !== keepToken('', script) && (
+          <Outline
+            icon={<X size={13} />}
+            onClick={() => patch({ script: keepToken('', script), scriptName: '' })}
+          >
             Clear
           </Outline>
         )}
@@ -166,7 +169,12 @@ export function StartupScript({ offer }: { offer: VmOffer }): React.JSX.Element 
           autoCapitalize='off'
           placeholder={'#!/bin/bash\npip install -r requirements.txt'}
           className={`${inputClass} h-auto resize-y py-2.5 font-mono text-xs leading-5`}
-          onChange={(event) => patch({ script: event.target.value, scriptName: '' })}
+          onChange={(event) => {
+            const next = event.target.value;
+            // Only a pasted script leaves the token out by accident. Who edits the line itself means it.
+            const pasted = (event.nativeEvent as InputEvent).inputType === 'insertFromPaste';
+            patch({ script: pasted ? keepToken(next, script) : next, scriptName: '' });
+          }}
         />
       )}
       <p className='flex flex-wrap justify-between gap-x-4 text-[11px] leading-4 text-(--muted)'>

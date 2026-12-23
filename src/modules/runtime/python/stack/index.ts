@@ -505,6 +505,15 @@ export function startPythonStack(): Unsubscribe[] {
         tryService('hub')?.serve?.(name, payload, { volume: host.volume, onEnd })
       )
     ),
+    // The real library asks this too (preupload), so nobody waits for an upload that will be turned away.
+    registerPythonHost<{ repoId: string; type: RepoType; token: string | null; createPr?: boolean }>(
+      'hub.mayUpload',
+      ({ token, ...input }, { host }) => {
+        const service = tryService('hub');
+        const no = (service?.as?.(token, { volume: host.volume }) ?? service)?.mayUpload?.(input);
+        if (no) throw new Error(no);
+      }
+    ),
     registerPythonHost<{
       repoId: string;
       type: RepoType;

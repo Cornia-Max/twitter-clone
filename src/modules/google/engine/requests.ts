@@ -2,7 +2,7 @@ import { brainAvailable } from '@/brain';
 import { clock, DAY } from '@/kernel/clock';
 import { mail } from '@/world/comms';
 import { roleInMail, roles } from '@/world/inname';
-import { readRequest, requests } from '@/world/papers';
+import { outgrown, readRequest, requests } from '@/world/papers';
 import { domainOf } from './addresses';
 import { splitText } from './quote';
 import { describeAttachments } from './correspondence';
@@ -62,7 +62,7 @@ export async function messageOf(item: Email): Promise<Message> {
 /** Reads the mail for this, once. Undefined while Claude has no time; then the next look at the mail tries again. */
 export async function readMail(item: Email): Promise<Asked | undefined> {
   const kept = requests.get().byId[item.id];
-  if (kept) return kept;
+  if (kept && !outgrown(kept)) return kept;
   if (!worthReading(item) || !brainAvailable('live')) return undefined;
   return readRequest(await messageOf(item));
 }

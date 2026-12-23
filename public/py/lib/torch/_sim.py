@@ -190,11 +190,11 @@ def usage():
     passed = max(now - _seen[0], 1e-3)
     everything, visible = machine()['gpus'], visible_gpus()
     each = [{'index': next(i for i, one in enumerate(everything) if one is visible[g.index]), 'vramGb': round((g.reserved + g.context) / GIB, 3),
-             'util': round(min(1, max(0, g.busy - before.get(g.index, 0)) / passed), 3)} for g in gpus]
+             'util': round(min(1, max(0, g.busy - before.get(g.index, 0)) / passed), 5)} for g in gpus]
     _seen[:] = now, {g.index: g.busy for g in gpus}
     count = len(everything)
     total = {'vramGb': round(sum(g['vramGb'] for g in each), 3),
-             'utilization': round(sum(g['util'] for g in each) / count, 3)}
+             'utilization': round(sum(g['util'] for g in each) / count, 5)}
     return total if len(each) == count else {**total, 'gpus': each}
 
 

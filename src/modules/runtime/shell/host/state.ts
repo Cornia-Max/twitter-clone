@@ -114,6 +114,10 @@ export interface SavedMux {
   createdAt: Ms;
   windows: { name: string; panes: SavedPane[] }[];
   active: number;
+  /** Missing in sessions from before these were kept. */
+  cols?: number;
+  rows?: number;
+  env?: Record<string, string>;
 }
 
 export interface HostRecord {

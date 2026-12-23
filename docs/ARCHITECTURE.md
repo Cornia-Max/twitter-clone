@@ -591,9 +591,15 @@ bold leads, the others do their part. Read the lines with your name on them befo
   An app adds what its staff sees and may change with `openAccountDesk({ service, domains, state, changes, asksFor, place })`;
   the abilities of `openDesk` are part of it anyway. Without an app the record is shown in the customer area of the real
   website, `https://<host>/customer` in Chrome (module `customers`), in the colours and type of its front page.
+  Whoever sells a plan can always give free time, lower its price or pay back the last payment (`plans.ts`); an app only adds
+  what is its own. What papers prove is read by code from the files themselves (`proof.ts`), and whatever the player already said
+  counts as said (`heard` in `rules.ts`). Invoices, automatic payment and what an unpaid one will cost stand in `bills.ts`; a skip
+  stops the day before something is lost over a bill.
 - **A reserved cluster at Spheron** (`src/modules/spheron/engine/reserve.ts`) is a contract, a deposit, a start date and machines:
-  eight GPUs a node (`cloud.openCluster`), billed by monthly invoice and not by the hour. A week after an invoice was due it is
-  switched off, after two weeks it ends and the deposit is kept.
+  eight GPUs a node (`cloud.openCluster`), billed by monthly invoice and not by the hour. An unpaid invoice is reminded of, then
+  warned about; a week after it was due the cluster is switched off, after two weeks it ends and the deposit is set against what
+  is owed. Otherwise the deposit comes back once the last invoice is paid. A contract whose deposit never comes lapses, and a new
+  one replaces it. The nodes know each other by name and `ssh` between them needs no key.
 - **Everybody decides from where they stand.** `src/world/partners.ts` keeps who the player is in talks with. Before
   somebody answers a proposal for the first time, they work out a private view (`thinkFirst`); it is part of `actorCard`, so
   they mean the same in a mail, a DM, a text and face to face. `heard` keeps what was said across apps. Code never decides a

@@ -11,7 +11,11 @@ def _read():
     from . import _sim
     installed = (_sim._mirror.host().get('pip') or {}).get('torch') if _sim._mirror else None
     __version__ = installed or ('2.16.0+cu130' if _sim.machine()['gpus'] else '2.16.0+cpu')
-    build = __version__.partition('+cu')[2]
+    build = __version__.partition('+')[2]
+    if not build and _sim.machine()['gpus']:
+        # The wheel on PyPI is a CUDA build and does not say so in its name.
+        build = 'cu130'
+    build = build.removeprefix('cu')
     cuda = f'{build[:-1]}.{build[-1]}' if build.isdigit() else None
 
 

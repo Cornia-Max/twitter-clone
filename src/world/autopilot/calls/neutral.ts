@@ -103,7 +103,7 @@ export function brief(text: string, max: number): string {
   const whole = bare(text);
   if (whole.length <= max) return whole;
   const parts = whole.split(
-    /(?<=[^\d]),\s|[;:.]\s|\s[-\u2013\u2014]\s|\s(?=(?:and|but|so|because|if|which)\b)/
+    /(?<=[^\d]),\s|[;:.]\s|\s[-\u2013\u2014]\s|\s(?=(?:and|but|so|because|if|which|once|when|until|unless|after|before)\b)/
   );
   let out = parts[0];
   for (const part of parts.slice(1)) {
@@ -115,4 +115,19 @@ export function brief(text: string, max: number): string {
   if (out.length <= max) return bare(out).replace(/,$/, '');
   const cut = out.slice(0, max + 1).replace(/\s+\S*$/, '');
   return bare(cut).replace(/[,;:]?(?:\s+(?:and|or|the|a|an|to|for|of|with|at|by|in|on|from|is|that))*$/i, '');
+}
+
+/** Whoever reads it is told by the assistant itself: 'above the bot's limit' -> 'above my limit', 'Autopilot said no' -> 'I said no'. */
+export function bySelf(text: string, name: string): string {
+  const it = `(?:[Tt]he (?:assistant|bot|Autopilot)|Autopilot|${quote(name.trim() || 'Autopilot')})`;
+  return text
+    .replace(new RegExp(`(^|[.!?] )${it}'s (?=\\p{Ll})`, 'gu'), '$1My ')
+    .replace(new RegExp(`(?<![\\p{L}\\d])${it}'s (?=\\p{Ll})`, 'gu'), 'my ')
+    .replace(
+      new RegExp(
+        `(?<![\\p{L}\\d])${it} (?=(?:\\w+ed|said|told|gave|took|made|will|did|could|cannot)\\b)`,
+        'gu'
+      ),
+      'I '
+    );
 }

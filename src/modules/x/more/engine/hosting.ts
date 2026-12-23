@@ -18,7 +18,7 @@ import { shown } from '@/world/pictures';
 import { usd } from '@/world/money';
 import { money, refund } from '@/world/money';
 import { creatorOf } from './creator';
-import { leave, membershipOf } from './premium';
+import { giftPremium, leave, membershipOf } from './premium';
 import { PLANS } from './plans';
 import type { StoredPost } from '../../engine';
 import type { Published, Removal } from '@/world/published';
@@ -153,6 +153,20 @@ const desk = (): Unsubscribe =>
             (t) => t.ref === `x-premium:${account.id}` && t.amountCents < 0 && t.status === 'posted'
           );
       return [
+        ...(!membership && !account.suspended && !account.locked
+          ? [
+              {
+                id: 'gift_premium',
+                what: 'give the account X Premium with its blue checkmark for nothing. X does this for accounts whose followers include many that are verified, for a real company or public figure that others imitate, or after a fault of X. amount: months, 1 to 12.',
+                allow: ({ amount = 0 }: { amount?: number }) =>
+                  amount >= 1 && amount <= 12 ? (true as const) : 'between 1 and 12 months',
+                run: ({ amount = 1 }: { amount?: number }) => {
+                  const until = giftPremium(account.id, Math.round(amount));
+                  return `@${account.handle} has X Premium with a blue checkmark for free until ${new Date(until).toLocaleDateString('en-US', { dateStyle: 'long' })}.`;
+                }
+              }
+            ]
+          : []),
         ...(open
           ? [
               {

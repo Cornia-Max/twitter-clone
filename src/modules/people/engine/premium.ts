@@ -3,6 +3,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { cancelSubscription, money, subscribe } from '@/world/money';
+import { openDesk } from '@/world/desks';
 import { record } from '@/world/journal';
 import { playerName } from '@/world/player';
 import { linkedin } from './state';
@@ -97,7 +98,37 @@ export function endPlan(): void {
 export const planEnds = (premium: Premium): number | undefined =>
   money.get().subscriptions[premium.subscriptionId]?.nextAt;
 
+const helpDesk = (): Unsubscribe =>
+  openDesk({
+    id: 'linkedin.support',
+    org: 'LinkedIn',
+    addresses: ['support@linkedin.com', 'linkedin.com'],
+    service: 'linkedin',
+    role: 'LinkedIn customer support. Polite, by the book, an answer within a day or two. They help with the plan, payments, InMail credits and the profile. They do not tell anybody who looked at whose profile and do not decide who gets a job.',
+    facts: () => {
+      const { me, premium } = linkedin.get();
+      if (!me) return 'The writer has no LinkedIn profile.';
+      return `Plan: ${premium ? `${PREMIUM[premium.plan].name} since ${new Date(premium.since).toDateString()}, ${premium.inmails} InMail credits left` : 'Basic, free'}.`;
+    },
+    abilities: () => {
+      const { me, premium } = linkedin.get();
+      if (!me || !premium) return [];
+      return [
+        {
+          id: 'add_inmail_credits',
+          what: 'put InMail credits on the account: for messages that never arrived, after a fault, or as a sign of goodwill. amount: credits, 1 to 30.',
+          allow: ({ amount = 0 }) => (amount >= 1 && amount <= 30 ? true : 'between 1 and 30 credits'),
+          run: ({ amount = 5 }) => {
+            linkedin.set((s) => void (s.premium && (s.premium.inmails += Math.round(amount))));
+            return `${Math.round(amount)} InMail credits were added.`;
+          }
+        }
+      ];
+    }
+  });
+
 export const startPremium = (): Unsubscribe[] => [
+  helpDesk(),
   bus.on('money.subscription', ({ subscription, event }) => {
     if (event === 'canceled' && linkedin.get().premium?.subscriptionId === subscription.id)
       linkedin.set((s) => void (s.premium = null));

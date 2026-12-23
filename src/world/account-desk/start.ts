@@ -17,7 +17,8 @@ import { changeFile, customers, fileOf } from './files';
 import { workWith } from './hook';
 import { playerSites } from './look';
 import { hasOwnPapers } from './registry';
-import { matchPayment, settle, tellDesk, writeTo } from './settle';
+import { checkFiles } from '../papers/read';
+import { matchPayment, paysItself, settle, tellDesk, writeTo } from './settle';
 import { decide, describeFile, matterOf, toldFrom } from './work';
 import type { Actor, Channel, ConverseRequest, TranscriptLine } from '@/contracts/actors';
 import type { Email } from '@/contracts/comms';
@@ -133,19 +134,27 @@ async function work(actor: Actor, request: ConverseRequest, lane: Parameters<typ
 /* ------------------------------------------------- when nobody wrote ---------------------------------------------- */
 
 /** The last lines between the player and them, by mail. */
-async function mailsBetween(actorId: Id, most = 10): Promise<TranscriptLine[]> {
+async function mailsBetween(
+  actorId: Id,
+  most = 10
+): Promise<{ transcript: TranscriptLine[]; checked: string }> {
   const theirs = mail.get().items.filter((m) => m.folder !== 'drafts' && !m.sendAt);
   const threads = new Set(theirs.filter((m) => m.actorId === actorId).map(({ threadId }) => threadId));
   const lines = theirs
     .filter((m) => threads.has(m.threadId))
     .sort((a, b) => a.at - b.at)
     .slice(-most);
-  return Promise.all(lines.map(lineOf));
+  const transcript = await Promise.all(lines.map(lineOf));
+  const papers = lines
+    .filter(({ provenance }) => provenance === 'player')
+    .flatMap(({ attachments }) => attachments ?? []);
+  const checked = papers.length ? await checkFiles(papers.slice(-12)).catch(() => '') : '';
+  return { transcript, checked };
 }
 const lineOf = async (m: Email): Promise<TranscriptLine> => {
   const mine = m.provenance === 'player';
   const files = m.attachments ?? [];
-  const read = mine && files.length ? await readFiles(files, { each: 900, all: 5000 }) : '';
+  const read = mine && files.length ? await readFiles(files, { each: 1300, all: 9000 }) : '';
   return {
     from: mine ? 'player' : 'actor',
     text: `Subject: ${m.subject}\n${m.text.split(/\n\s*(?:On .{5,120} wrote:|>)/)[0].slice(0, 2500)}${read ? `\n${read}` : ''}`,
@@ -153,20 +162,60 @@ const lineOf = async (m: Email): Promise<TranscriptLine> => {
   };
 };
 
-async function lookAgain(
+interface Look {
+  at: Ms;
+  silent?: boolean;
+  /** The player waits for a word about it. */
+  expected?: boolean;
+  only?: (matter: Matter) => Matter;
+}
+const looking = new Map<Id, Promise<unknown>>();
+/** One after the other: two letters written side by side say two different things. */
+async function lookAgain(actorId: Id, happened: string, how: Look): Promise<{ retryIn: Ms } | void> {
+  const before = looking.get(actorId);
+  // An answer that never comes keeps the next one waiting for two minutes, not for ever.
+  const patience = new Promise((resolve) => setTimeout(resolve, 2 * MINUTE));
+  const mine = (before ? Promise.race([before, patience]) : Promise.resolve())
+    .catch(() => undefined)
+    .then(() => lookNow(actorId, happened, how));
+  looking.set(actorId, mine);
+  try {
+    return await mine;
+  } finally {
+    if (looking.get(actorId) === mine) looking.delete(actorId);
+  }
+}
+
+/** What they have just written is not contradicted, and not said twice. */
+function justWrote(actorId: Id): string {
+  const last = mail
+    .get()
+    .items.filter((m) => m.actorId === actorId && m.provenance !== 'player' && m.folder !== 'drafts')
+    .reduce<Email | undefined>((a, b) => (a && a.at > b.at ? a : b), undefined);
+  return last && !last.brand && clock.now() - last.at < 3 * HOUR
+    ? 'You wrote to them only a short while ago: the last mail above. Another letter only if there is something in it that this one does not say; otherwise letter is null. Never the opposite of it.'
+    : '';
+}
+
+async function lookNow(
   actorId: Id,
   happened: string,
-  { at, silent, only }: { at: Ms; silent?: boolean; only?: (matter: Matter) => Matter }
+  { at, silent, expected, only }: Look
 ): Promise<{ retryIn: Ms } | void> {
   const actor = getActor(actorId);
   if (!isOffice(actor)) return;
   if (!brainAvailable('react')) return { retryIn: 2 * MINUTE };
   try {
-    const transcript = await mailsBetween(actorId);
+    const { transcript, checked } = await mailsBetween(actorId);
     const matter = matterOf(actor, transcript.map(({ text }) => text).join('\n'));
     const decision = await decide(
       only?.(matter) ?? matter,
-      { transcript, happened, letter: !silent },
+      {
+        transcript,
+        happened: [happened, checked, !silent && justWrote(actorId)].filter(Boolean).join('\n'),
+        letter: !silent,
+        expected: expected && !silent
+      },
       'react'
     );
     if (!decision) return;
@@ -313,17 +362,18 @@ export function startAccountDesk(): Unsubscribe {
       settle(actorId, decision, Math.min(clock.now(), Math.max(at, clock.now() - HOUR)))
     ),
     onTask('account.review', ({ actorId }, { at }) => review(actorId, at)),
-    onTask('account.event', async ({ actorId, happened, silent }, { at }) => {
+    onTask('account.event', async ({ actorId, happened, silent, expected }, { at }) => {
       const all = `${happened}${silent || !brainAvailable('react') ? '' : takeBack(actorId)}`;
-      const again = await lookAgain(actorId, all, { at, silent });
-      if (again) schedule('account.event', { actorId, happened: all, silent }, { in: again.retryIn });
+      const again = await lookAgain(actorId, all, { at, silent, expected });
+      if (again)
+        schedule('account.event', { actorId, happened: all, silent, expected }, { in: again.retryIn });
     }),
     onTask('account.promise', async ({ actorId, promiseId }, { at }) => keep(actorId, promiseId, at)),
     onTask('account.promise.day', async ({ actorId, promiseId }, { at }) => keep(actorId, promiseId, at)),
     onTask('account.overdue', ({ actorId, invoiceId, reminded }, { at }) => {
       const invoice = fileOf(actorId)?.invoices.find(({ id }) => id === invoiceId);
-      // What an app bills has its own consequences there.
-      if (invoice?.status !== 'open' || invoice.ref) return;
+      // What an app bills has its own reminders and consequences there.
+      if (invoice?.status !== 'open' || paysItself(actorId, invoiceId) || invoice.ref) return;
       const what = `${invoice.number} (${usd(invoice.amountCents)}, ${invoice.text}) has not been paid`;
       if (!reminded)
         schedule(

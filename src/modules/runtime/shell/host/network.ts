@@ -111,6 +111,8 @@ export async function resolveHost(host: Host, name: string): Promise<string | nu
   const hosts = await host.fs.readText('/etc/hosts').catch(() => '');
   const line = hosts.split('\n').find((l) => !l.startsWith('#') && l.split(/\s+/).slice(1).includes(name));
   if (line) return line.split(/\s+/)[0];
+  const peer = peerOf(host, name);
+  if (peer) return peer.ssh.host;
   if (findMachine(name)) return plausible(name);
   const found = await lookupDns(name, 'A');
   const address = found?.answers.find((a) => a.type === 'A')?.data;
@@ -119,6 +121,19 @@ export async function resolveHost(host: Host, name: string): Promise<string | nu
   if (found?.status !== 'NOERROR' && !tryService('net')?.isUp(name)) return null;
   return tryService('net')?.isUp(name) ? plausible(name) : null;
 }
+
+const netName = ({ name }: Machine): string => name.toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+/** The machines of one cluster know each other by name, as the provider sets them up. */
+export function clusterOf(host: Host): { name: string; machine: Machine }[] {
+  const clusterId = host.machine?.clusterId;
+  return clusterId
+    ? (tryService('compute')?.machines() ?? [])
+        .filter((m) => m.clusterId === clusterId && m.status !== 'terminated')
+        .map((machine) => ({ name: netName(machine), machine }))
+    : [];
+}
+export const peerOf = (host: Host, name: string): Machine | undefined =>
+  clusterOf(host).find((one) => one.name === name.toLowerCase() || one.machine.ssh.host === name)?.machine;
 
 /** A machine by the address its console shows. */
 export function findMachine(host: string, port?: number): Machine | undefined {

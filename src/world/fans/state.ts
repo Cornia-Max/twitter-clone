@@ -21,7 +21,12 @@ export interface Bond {
   /** What it comes from, in one short sentence: what happened, or what they do with it. */
   why: string;
   /** The last things they did about it, newest first, and where. */
-  did: { at: Ms; text: string; where: string }[];
+  did: {
+    at: Ms;
+    text: string;
+    where: string;
+    /** A post that waited for its drawing: only there one sees whether it came. */ post?: Id;
+  }[];
   /** They wrote to the name and nobody has answered yet. */
   waits?: Ms;
 }

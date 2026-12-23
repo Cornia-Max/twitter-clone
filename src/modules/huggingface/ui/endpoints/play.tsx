@@ -59,6 +59,7 @@ export interface PlaygroundProps {
   /** Null: somebody has to sign in first, and `onBlocked` takes them there. */
   bench: Bench | null;
   onBlocked?: () => void;
+  onProblem?: (text: string) => void;
   examples?: string[];
   tall?: boolean;
   /** Conversations survive a look at another page. */
@@ -121,7 +122,15 @@ const ExamplesMenu = ({
 /** Real seconds, whatever the clock of this world does. */
 const stopwatch = (): number => performance.now();
 
-function Chat({ model, bench, onBlocked, examples, tall, id }: PlaygroundProps): React.JSX.Element {
+function Chat({
+  model,
+  bench,
+  onBlocked,
+  onProblem,
+  examples,
+  tall,
+  id
+}: PlaygroundProps): React.JSX.Element {
   const [turns, setTurns] = useState<Said[]>(talks.get(id) ?? []);
   const [draft, setDraft] = useState('');
   const [writing, setWriting] = useState<string | null>(null);
@@ -169,7 +178,11 @@ function Chat({ model, bench, onBlocked, examples, tall, id }: PlaygroundProps):
         setTurns(turns);
         setDraft(said);
       }
-      if (!control.signal.aborted) setProblem(problemOf(error));
+      if (!control.signal.aborted) {
+        const said = problemOf(error);
+        setProblem(said);
+        onProblem?.(said.text);
+      }
     } finally {
       setWriting(null);
     }
@@ -314,12 +327,18 @@ const inputOf = (request: string): string => {
   }
 };
 
-function Form({ model, bench, onBlocked, examples, id }: PlaygroundProps): React.JSX.Element {
+/** A handler.py takes what its author decided. A card that shows a request knows best how one looks. */
+const requestOf = (readme = ''): string | undefined =>
+  [...readme.matchAll(/```json\s*\n([\s\S]*?)```/g)]
+    .map(([, text]) => text.trim())
+    .find((text) => /"inputs"/.test(text));
+
+function Form({ model, bench, onBlocked, onProblem, examples, id }: PlaygroundProps): React.JSX.Element {
   const { task } = model;
   const list = examples ?? EXAMPLES[task] ?? EXAMPLES['text-generation'];
   // A handler.py may want anything. Where its card names a task with words, a sentence is most likely right.
   const [custom, setCustom] = useState(model.handler && !(task in EXAMPLES));
-  const [text, setText] = useState(custom ? asRequest('Hello') : '');
+  const [text, setText] = useState(custom ? (requestOf(model.record?.readme) ?? asRequest('Hello')) : '');
   const [context, setContext] = useState(CONTEXT);
   const [labels, setLabels] = useState(LABELS);
   const [busy, setBusy] = useState(false);
@@ -360,7 +379,8 @@ function Form({ model, bench, onBlocked, examples, id }: PlaygroundProps): React
             setMore(got);
           }
         });
-        setText(text + (done.text || got));
+        // A small model often ends in nothing but empty lines.
+        setText(text + (done.text || got).trimEnd());
         setMore('');
       } else
         setAnswer(
@@ -383,7 +403,11 @@ function Form({ model, bench, onBlocked, examples, id }: PlaygroundProps): React
         );
       setTook(stopwatch() - began);
     } catch (error) {
-      if (!control.signal.aborted) setProblem(problemOf(error));
+      if (!control.signal.aborted) {
+        const said = problemOf(error);
+        setProblem(said);
+        onProblem?.(said.text);
+      }
     } finally {
       setBusy(false);
     }
@@ -412,7 +436,7 @@ function Form({ model, bench, onBlocked, examples, id }: PlaygroundProps): React
         placeholder='Your prompt here...'
         value={more ? text + more : text}
         readOnly={busy}
-        rows={custom ? 5 : more || text.length > 160 ? 6 : 2}
+        rows={custom ? 5 : more || text.length > 80 ? 6 : 2}
         onChange={(event) => setText(event.target.value)}
         className={area}
       />

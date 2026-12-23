@@ -28,6 +28,14 @@ export function withToken(script: string, token: string): string {
     : `${rest.trimEnd()}\n\nruncmd:\n${items}\n`;
 }
 
+/** Another script takes the place of this one: the token of the form goes along, unless the new one brings its own. */
+export const keepToken = (next: string, before: string): string => {
+  const token = tokenIn(before);
+  return !token || tokenIn(next) || /^[ \t]*(?:- |)export HF_TOKEN=["']?hf_/m.test(next)
+    ? next
+    : withToken(next, token);
+};
+
 /** Tokens in a text that is shown later, the way the Hub itself lists them. */
 export const hideTokens = (text: string): string =>
   text.replace(/hf_[A-Za-z0-9]{12,}/g, (token) => `hf_...${token.slice(-4)}`);

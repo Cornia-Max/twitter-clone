@@ -17,7 +17,8 @@ export const startHelping = (): Unsubscribe =>
         ref: threadKey(ref),
         with: shown.name,
         address,
-        actorId: shown.actorId,
+        // Whoever writes from another number than their own is still the one who rang from it.
+        actorId: shown.actorId ?? messages.findLast((m) => m.actorId)?.actorId,
         lines: messages.slice(-60).map((m) => ({
           mine: m.direction === 'out',
           name: shown.name,

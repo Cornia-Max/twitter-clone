@@ -12,6 +12,11 @@ export type Kind = 'tmux' | 'screen';
 
 const KEYWORDS = new Set(['while', 'until', 'for', 'if', 'case', 'select', 'function', 'time']);
 
+/** What belongs to one terminal, not to whoever starts the next one in it. */
+const OF_ONE_TERMINAL = new Set('TMUX TMUX_PANE STY WINDOW TERM PWD OLDPWD SHLVL _ COLUMNS LINES'.split(' '));
+export const inherited = (env: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(env).filter(([name]) => !OF_ONE_TERMINAL.has(name)));
+
 /** One terminal inside the multiplexer: a shell that runs whether or not anybody is attached. */
 export class Pane {
   readonly term: VTerm;
@@ -41,7 +46,7 @@ export class Pane {
     this.job.ignoresHangup = true;
     host.jobs.add(this.job);
     if (options.screen) this.tty.write(options.screen);
-    const env: Record<string, string> =
+    const own: Record<string, string> =
       kind === 'tmux'
         ? {
             TMUX: `/tmp/tmux-${uidOf(host, user)}/default,${window.session.entry.pid},${window.session.index}`,
@@ -53,6 +58,7 @@ export class Pane {
             WINDOW: String(window.index),
             TERM: 'screen'
           };
+    const env = { ...window.session.env, ...own };
     void (
       options.command
         ? this.run(options.command, cwd, env, user)
@@ -268,7 +274,9 @@ export class MuxSession {
     readonly server: MuxServer,
     public name: string,
     readonly index: number,
-    readonly createdAt: number
+    readonly createdAt: number,
+    /** Exported where the session was started: tokens, keys and the virtual environment go into every pane. */
+    readonly env: Record<string, string> = {}
   ) {}
   get host(): Host {
     return this.server.host;
@@ -346,11 +354,14 @@ export class MuxSession {
       kind: this.kind,
       createdAt: this.createdAt,
       active: this.windows.indexOf(this.active),
+      cols: this.cols,
+      rows: this.rows,
+      env: this.env,
       windows: this.windows.map((w) => ({
         name: w.name ?? '',
         panes: w.panes.map((pane) => ({
           cwd: pane.cwd,
-          running: pane.tty.foreground?.command.trim().slice(0, 120) || undefined,
+          running: pane.tty.foreground?.command.trim().slice(0, 4000) || undefined,
           screen: pane.term.alternate
             ? ''
             : [...pane.term.history.slice(-60), ...pane.term.lines()].join('\n').trimEnd().slice(-12_000)
@@ -396,6 +407,7 @@ export class MuxServer {
     rows: number;
     createdAt?: number;
     screen?: string;
+    env?: Record<string, string>;
   }): MuxSession {
     let name = options.name;
     if (!name)
@@ -404,7 +416,13 @@ export class MuxServer {
           name = String(i);
           break;
         }
-    const session = new MuxSession(this, name as string, this.count++, options.createdAt ?? clock.now());
+    const session = new MuxSession(
+      this,
+      name as string,
+      this.count++,
+      options.createdAt ?? clock.now(),
+      inherited(options.env ?? {})
+    );
     session.cols = options.cols;
     session.rows = options.rows;
     this.sessions.push(session);

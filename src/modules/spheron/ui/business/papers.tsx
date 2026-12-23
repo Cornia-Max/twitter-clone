@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Clock3, FileUp, X } from 'lucide-react';
+import { Check, Clock3, FileUp, RefreshCw, X } from 'lucide-react';
 import { pickFiles } from '@/ui/file-picker';
 import { handIn } from '@/world/account-desk/hand-in';
 import { Badge, inputClass, Outline, Primary } from '../kit/controls';
@@ -14,17 +14,26 @@ const STATE = {
   rejected: { label: 'Not accepted', tone: 'red', icon: <X size={16} /> }
 } as const;
 
+/** For one point of the list, or for the case as a whole. */
+async function send(actorId: string, one?: Requirement): Promise<void> {
+  const files = await pickFiles({ multiple: true, title: one?.text ?? 'Send a document' });
+  handIn(
+    actorId,
+    files.map(({ name, url, mime, sizeBytes }) => ({
+      ...(one && { requirementId: one.id }),
+      name,
+      url,
+      mime,
+      sizeBytes
+    })),
+    'uploaded in the console'
+  );
+}
+
 function Row({ one, actorId }: { one: Requirement; actorId: string }): React.JSX.Element {
   const [text, setText] = useState<string | null>(null);
   const state = STATE[one.state];
-  const upload = async (): Promise<void> => {
-    const files = await pickFiles({ multiple: true, title: one.text });
-    await handIn(
-      actorId,
-      files.map(({ name, url, mime, sizeBytes }) => ({ requirementId: one.id, name, url, mime, sizeBytes })),
-      'uploaded in the console'
-    );
-  };
+  const upload = (): Promise<void> => send(actorId, one);
   const open = one.state === 'missing' || one.state === 'rejected';
   return (
     <li className='flex gap-3.5 py-4 first:pt-0 last:pb-0'>
@@ -52,13 +61,18 @@ function Row({ one, actorId }: { one: Requirement; actorId: string }): React.JSX
             </Outline>
           </div>
         )}
+        {!open && one.kind === 'paper' && (
+          <Outline className='mt-2.5 h-9' onClick={() => void upload()}>
+            <RefreshCw aria-hidden size={13} /> Replace
+          </Outline>
+        )}
         {text !== null && (
           <form
             className='mt-2.5 grid gap-2'
             onSubmit={(event) => {
               event.preventDefault();
               if (!text.trim()) return;
-              void handIn(
+              handIn(
                 actorId,
                 [{ requirementId: one.id, name: 'answer', text: text.trim() }],
                 'written in the console'
@@ -97,5 +111,10 @@ export const Papers = ({ file }: { file: CustomerFile }): React.JSX.Element => (
         <Row key={one.id} one={one} actorId={file.actorId} />
       ))}
     </ul>
+    <div className='mt-5 border-t border-(--hair) pt-4'>
+      <Outline className='h-9' onClick={() => void send(file.actorId)}>
+        <FileUp aria-hidden size={14} /> Send another document
+      </Outline>
+    </div>
   </Panel>
 );

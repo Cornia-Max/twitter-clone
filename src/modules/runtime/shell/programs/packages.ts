@@ -11,6 +11,7 @@ import { installedRequires, resolve } from './pip/resolve';
 import { markerApplies, parseRequirement } from './pip/versions';
 import { stamp } from './util';
 import type { Proc, Program } from '../host/proc';
+import type { Release } from './pip/catalogue';
 import type { Requirement } from './pip/versions';
 
 const isRoot = (p: Proc): boolean => p.uid === 0 || p.host.kind === 'phone';
@@ -73,6 +74,22 @@ async function requirementsOf(
     if (/^-r\s*/.test(text)) return file(text.replace(/^-r\s*/, ''));
     if (/^(-e|--editable)\s+/.test(text)) return project(text.replace(/^\S+\s+/, ''));
     if (text.startsWith('-')) return;
+    // A file of `pip download`: its name says which release it is.
+    const wheel = /(?:^|\/)([A-Za-z0-9_.]+)-(\d[^-/]*)(?:-[^/]+\.whl|\.tar\.gz)$/.exec(text);
+    if (wheel && !text.includes('://')) {
+      if (!(await p.fs.exists(p.path(text))))
+        throw new Fatal(
+          `WARNING: Requirement '${text}' looks like a filename, but the file does not exist\nERROR: ${text} does not exist.`,
+          1,
+          false
+        );
+      return void reqs.push({
+        name: wheel[1].replace(/_/g, '-'),
+        extras: [],
+        spec: `==${wheel[2]}`,
+        marker: ''
+      });
+    }
     if (/^\.{0,2}\/|^\.(\[|$)/.test(text)) return project(text);
     const git =
       /(?:^|@\s*)git\+https?:\/\/(?:[^/]*@)?[^/]+\/[^/]+\/([\w.-]+?)(?:\.git)?(?:@[^#]*)?(?:#egg=([\w.-]+).*)?$/.exec(
@@ -129,12 +146,34 @@ const EXTERNALLY_MANAGED = `error: externally-managed-environment
 note: If you believe this is a mistake, please contact your Python installation or OS distribution provider. You can override this, at the risk of breaking your Python installation or OS, by passing --break-system-packages.
 hint: See PEP 668 for the detailed specification.`;
 
+const wantedOf = (req: Requirement): string =>
+  `${req.name}${req.extras.length ? `[${req.extras.join(',')}]` : ''}${req.spec.replace(/\s/g, '')}`;
+const collecting = (req: Requirement, from: string | undefined, { name, file }: Release): string =>
+  `Collecting ${wantedOf(req)}${from ? ` (from ${from})` : ''}\n  Downloading ${file.filename}${file.source ? '' : '.metadata'} (${file.source ? mb(file.size) : `${(1 + (hash(name) % 90) / 10).toFixed(1)} kB`})\n`;
+
+/** Bigger files would only fill the storage of the device: nobody reads a compiled library here. */
+const KEEP_WHEELS = 8_000_000;
+/** The real file, to be opened like any other. Null when it is too big or cannot be had. */
+async function wheelOf(p: Proc, { url, size }: Release['file']): Promise<Uint8Array | null> {
+  if (!url?.startsWith('https://files.pythonhosted.org/') || size > KEEP_WHEELS) return null;
+  const answer = await p.race(fetch(url).catch(() => null));
+  return answer?.ok ? new Uint8Array(await p.race(answer.arrayBuffer())) : null;
+}
+
 export const pip: Program = async (p) => {
   const { host } = p;
   const { opts, all, rest } = options(
     p,
-    'r:e:Uqvyi:f:c:Vt:',
+    'r:e:Uqvyi:f:c:Vt:d:',
     {
+      'dest:': 'd',
+      'destination-directory:': 'd',
+      'no-index': 'noindex',
+      'no-binary:': 'nob',
+      'platform:': 'platform',
+      'python-version:': 'pyv',
+      'implementation:': 'impl',
+      'abi:': 'abi',
       'requirement:': 'r',
       'editable:': 'e',
       upgrade: 'U',
@@ -186,6 +225,29 @@ export const pip: Program = async (p) => {
   const say = (text: string): void => {
     if (!opts.q) p.out(text);
   };
+  const lookingFor = (name: string): void =>
+    say(
+      `INFO: pip is looking at multiple versions of ${name} to determine which version is compatible with other requirements. This could take a while.\n`
+    );
+  const fetched = async (file: Release['file']): Promise<void> => {
+    say(`Downloading ${file.filename}${file.size ? ` (${mb(file.size)})` : ''}\n`);
+    const speed = lineSpeed(p);
+    const seconds = file.size / speed;
+    if (!p.isTty || opts.q || file.size < 300_000 || opts.bar === 'off') {
+      await p.sleep(Math.max(15, seconds * 1000));
+      return;
+    }
+    for (let t = 0; ; t += 0.2) {
+      const done = Math.min(1, seconds ? t / seconds : 1);
+      const cells = Math.round(done * 40);
+      p.out(
+        `\r   \x1b[${done === 1 ? 32 : 31}m${'━'.repeat(cells)}\x1b[90m${'━'.repeat(40 - cells)}\x1b[0m \x1b[32m${mb(file.size * done).replace(/ .*/, '')}/${mb(file.size)}\x1b[0m \x1b[31m${mb(speed)}/s\x1b[0m eta \x1b[36m0:${String(Math.floor((seconds - Math.min(t, seconds)) / 60)).padStart(2, '0')}:${String(Math.ceil(seconds - Math.min(t, seconds)) % 60).padStart(2, '0')}\x1b[0m`
+      );
+      if (done === 1) break;
+      await p.sleep(Math.min(200, (seconds - t) * 1000));
+    }
+    p.out('\n');
+  };
   switch (verb) {
     case 'install': {
       if (managed(p) && !opts.break) throw new Fatal(EXTERNALLY_MANAGED, 1, false);
@@ -208,20 +270,13 @@ export const pip: Program = async (p) => {
         force: !!opts.force,
         noDeps: !!opts.nodeps,
         pre: !!opts.pre,
-        onRetry: (name) =>
+        onRetry: lookingFor,
+        on: ({ req, from, pick }) =>
           say(
-            `INFO: pip is looking at multiple versions of ${name} to determine which version is compatible with other requirements. This could take a while.\n`
-          ),
-        on: ({ req, from, pick }) => {
-          const wanted = `${req.name}${req.extras.length ? `[${req.extras.join(',')}]` : ''}${req.spec.replace(/\s/g, '')}`;
-          const by = from ? ` (from ${from})` : '';
-          if (!pick.release)
-            return say(`Requirement already satisfied: ${wanted} in ${site}${by} (${pick.version})\n`);
-          const { filename, size, source } = pick.release.file;
-          say(
-            `Collecting ${wanted}${by}\n  Downloading ${filename}${source ? '' : '.metadata'} (${source ? mb(size) : `${(1 + (hash(pick.name) % 90) / 10).toFixed(1)} kB`})\n`
-          );
-        }
+            pick.release
+              ? collecting(req, from, pick.release)
+              : `Requirement already satisfied: ${wantedOf(req)} in ${site}${from ? ` (from ${from})` : ''} (${pick.version})\n`
+          )
       });
       const fresh = chosen.flatMap((c) => c.release ?? []);
       if (opts.dry) {
@@ -234,25 +289,7 @@ export const pip: Program = async (p) => {
           );
         return 0;
       }
-      for (const { file } of fresh) {
-        say(`Downloading ${file.filename}${file.size ? ` (${mb(file.size)})` : ''}\n`);
-        const speed = lineSpeed(p);
-        const seconds = file.size / speed;
-        if (!p.isTty || opts.q || file.size < 300_000 || opts.bar === 'off') {
-          await p.sleep(Math.max(15, seconds * 1000));
-          continue;
-        }
-        for (let t = 0; ; t += 0.2) {
-          const done = Math.min(1, seconds ? t / seconds : 1);
-          const cells = Math.round(done * 40);
-          p.out(
-            `\r   \x1b[${done === 1 ? 32 : 31}m${'━'.repeat(cells)}\x1b[90m${'━'.repeat(40 - cells)}\x1b[0m \x1b[32m${mb(file.size * done).replace(/ .*/, '')}/${mb(file.size)}\x1b[0m \x1b[31m${mb(speed)}/s\x1b[0m eta \x1b[36m0:${String(Math.floor((seconds - Math.min(t, seconds)) / 60)).padStart(2, '0')}:${String(Math.ceil(seconds - Math.min(t, seconds)) % 60).padStart(2, '0')}\x1b[0m`
-          );
-          if (done === 1) break;
-          await p.sleep(Math.min(200, (seconds - t) * 1000));
-        }
-        p.out('\n');
-      }
+      for (const { file } of fresh) await fetched(file);
       for (const c of fresh.filter((f) => f.file.source)) {
         say(
           `Building wheels for collected packages: ${c.name}\n  Building wheel for ${c.name} (pyproject.toml) ... `
@@ -298,6 +335,42 @@ export const pip: Program = async (p) => {
         p.err(
           `${p.isTty ? '\x1b[33m' : ''}WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.${p.isTty ? '\x1b[0m' : ''}\n`
         );
+      return 0;
+    }
+    case 'download': {
+      const { reqs } = await requirementsOf(p, names, all.r ?? []);
+      if (!reqs.length)
+        throw new Fatal(
+          'ERROR: You must give at least one requirement to download (see "pip help download")',
+          1,
+          false
+        );
+      const dir = p.path(typeof opts.d === 'string' ? opts.d : '.');
+      const chosen = await resolve(p, site, reqs, {
+        apart: true,
+        noDeps: !!opts.nodeps,
+        pre: !!opts.pre,
+        onRetry: lookingFor,
+        on: ({ req, from, pick }) => say(collecting(req, from, pick.release!))
+      });
+      await p.fs.mkdir(dir, { parents: true });
+      const releases = chosen.flatMap((c) => c.release ?? []);
+      for (const { file } of releases) {
+        const path = `${dir}/${file.filename}`;
+        if (await p.fs.exists(path)) {
+          say(`File was already downloaded ${path}\n`);
+          continue;
+        }
+        await fetched(file);
+        const bytes = await wheelOf(p, file);
+        await p.fs.write(
+          path,
+          bytes ?? `[mirrorworld] ${file.filename}: only its name and size are kept here.\n`
+        );
+        if (!bytes && file.size) await p.fs.setNominalSize(path, file.size);
+        say(`Saved ${path}\n`);
+      }
+      say(`Successfully downloaded ${releases.map((c) => c.name).join(' ')}\n`);
       return 0;
     }
     case 'uninstall': {
@@ -396,7 +469,7 @@ export const pip: Program = async (p) => {
     case undefined:
     case 'help':
       return p.line(
-        "\nUsage:   \n  pip <command> [options]\n\nCommands:\n  install                     Install packages.\n  uninstall                   Uninstall packages.\n  freeze                      Output installed packages in requirements format.\n  list                        List installed packages.\n  show                        Show information about installed packages.\n  check                       Verify installed packages have compatible dependencies.\n  cache                       Inspect and manage pip's wheel cache.\n  help                        Show help for commands."
+        "\nUsage:   \n  pip <command> [options]\n\nCommands:\n  install                     Install packages.\n  download                    Download packages.\n  uninstall                   Uninstall packages.\n  freeze                      Output installed packages in requirements format.\n  list                        List installed packages.\n  show                        Show information about installed packages.\n  check                       Verify installed packages have compatible dependencies.\n  cache                       Inspect and manage pip's wheel cache.\n  help                        Show help for commands."
       );
     default:
       throw new Fatal(`ERROR: unknown command "${verb}"`, 1, false);

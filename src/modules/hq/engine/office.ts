@@ -63,7 +63,10 @@ export function ordersInTheRoom({ ref }: Pick<Visit, 'ref'>): Ability[] {
         const { to, what } = read(text);
         const thread = giveOrder(firm.id, what, { to });
         if (!thread) return '';
-        return `${(to && getActor(to)?.name) || firm.name} is on it: ${thread.title.replace(/[.\u2026]+$/, '')}. It stands under Requests in the console of ${firm.name}.`;
+        const who = (to && getActor(to)?.name) || firm.name;
+        // A long order is not quoted in half: they have just said it themselves.
+        const order = what.length <= 110 ? `: ${what.replace(/[.\u2026\s]+$/, '')}` : '';
+        return `${who} is on it${order}. It stands under Requests in the console of ${firm.name}.`;
       }
     }
   ];

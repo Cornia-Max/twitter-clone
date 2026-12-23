@@ -98,6 +98,8 @@ export interface Ability {
   what: string;
   /** True, or why it cannot be done. Asked before anything is promised. */
   allow?: (args: AbilityArgs) => true | string;
+  /** Only for customers who are approved in the record, before or with the same decision. */
+  approvedOnly?: boolean;
   /**
    * Words that belong to it and go out as a message of their own, right behind what they say: an account number, a link.
    * Code writes them, because a model would invent them.

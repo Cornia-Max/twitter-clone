@@ -4,7 +4,7 @@ import { service } from '@/kernel/services';
 import { toast } from '@/os/api';
 import { useCompany } from '@/world/company';
 import { SERVICE } from '../../engine/account';
-import { requestReservation } from '../../engine/reserve';
+import { knownWish, requestReservation } from '../../engine/reserve';
 import { Field, Input, inputClass, Modal, Note, Outline, Primary, Select } from '../kit/controls';
 import { rate } from '../labels';
 
@@ -29,13 +29,19 @@ export function OrderForm({ onClose }: { onClose: () => void }): React.JSX.Eleme
       hourlyCents
     }))
     .sort((a, b) => b.hourlyCents - a.hourlyCents);
+  const [known] = useState(knownWish);
   const [skuId, setSku] = useState(
-    () => (options.find(({ value }) => value === 'h100-sxm') ?? options[0])?.value ?? 'h100-sxm'
+    () =>
+      (
+        options.find(({ value }) => value === known.skuId) ??
+        options.find(({ value }) => value === 'h100-sxm') ??
+        options[0]
+      )?.value ?? 'h100-sxm'
   );
-  const [count, setCount] = useState('1024');
-  const [months, setMonths] = useState(12);
-  const [start, setStart] = useState(() => day(clock.now() + 14 * DAY));
-  const [use, setUse] = useState(company?.description ?? '');
+  const [count, setCount] = useState(String(known.gpuCount ?? 1024));
+  const [months, setMonths] = useState(known.months ?? 12);
+  const [start, setStart] = useState(() => day(known.startsAt ?? clock.now() + 14 * DAY));
+  const [use, setUse] = useState(known.use || company?.description || '');
   const [error, setError] = useState<string | null>(null);
   const send = (): void => {
     const gpuCount = Math.round(Number(count));
@@ -86,7 +92,9 @@ export function OrderForm({ onClose }: { onClose: () => void }): React.JSX.Eleme
                 label='Months'
                 value={months}
                 onChange={setMonths}
-                options={TERMS.map((value) => ({ value, label: String(value) }))}
+                options={[...new Set([...TERMS, months])]
+                  .sort((a, b) => a - b)
+                  .map((value) => ({ value, label: String(value) }))}
               />
             )}
           </Field>

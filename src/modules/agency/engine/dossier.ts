@@ -193,7 +193,8 @@ function models(actor: Actor): string {
 const own = (actorId: Id): string[] =>
   journal
     .get()
-    .entries.filter((e) => e.who[0] === actorId && !e.mine && e.weight >= 0.2)
+    // What the player has made true (story:) is something they know, not something they did.
+    .entries.filter((e) => e.who[0] === actorId && !e.mine && e.weight >= 0.2 && !e.key?.startsWith('story:'))
     .slice(-4)
     .map((e) => `${day(e.at)}: ${e.text}`);
 

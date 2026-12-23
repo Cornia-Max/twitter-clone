@@ -4,6 +4,7 @@ import { pendingTasks } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
 import { skip } from '@/kernel/skip';
+import { invoiceTroubles } from './account-desk/bills';
 import { agreements } from './agreements';
 import { notifications } from './comms';
 import { headlines } from './headlines';
@@ -278,7 +279,7 @@ function troubles(from: Ms, to: Ms): Trouble[] {
             ? { appId: 'partners', path: `/with/${encodeURIComponent(agreement.counterpartyId)}` }
             : { appId: 'docusign', path: `/agreements/${agreement.id}` })
         });
-  return found;
+  return [...invoiceTroubles(from, to), ...found];
 }
 
 const INDUSTRY = new Set(['ai', 'model', 'gpu', 'compute', 'chips', 'chip', 'llm']);

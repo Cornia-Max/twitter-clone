@@ -82,9 +82,12 @@ export function snippetsOf(repo: RepoView, files: string[]): Snippet[] {
         }
       ]
     });
-  else if (library === 'transformers' || (!library && has(/^config\.json$/))) {
+  else if (library === 'transformers' || (!library && !repo.record && has(/^config\.json$/))) {
     const auto = AUTO[task ?? ''] ?? 'AutoModel';
     const speaks = task === 'text-generation' && chat;
+    // The real Hub writes this too where the code of the model comes with the repository.
+    const trust =
+      repo.tags.includes('custom_code') || has(/^modeling_\w+\.py$/) ? ', trust_remote_code=True' : '';
     out.push({
       id: 'transformers',
       label: 'Transformers',
@@ -95,13 +98,13 @@ export function snippetsOf(repo: RepoView, files: string[]): Snippet[] {
           ? [
               {
                 language: 'python',
-                code: `# Use a pipeline as a high-level helper\nfrom transformers import pipeline\n\npipe = pipeline("${task}", model="${id}")${speaks ? `\nmessages = [\n    {"role": "user", "content": "Who are you?"},\n]\npipe(messages)` : ''}`
+                code: `# Use a pipeline as a high-level helper\nfrom transformers import pipeline\n\npipe = pipeline("${task}", model="${id}"${trust})${speaks ? `\nmessages = [\n    {"role": "user", "content": "Who are you?"},\n]\npipe(messages)` : ''}`
               }
             ]
           : []),
         {
           language: 'python',
-          code: `# Load model directly\nfrom transformers import AutoTokenizer, ${auto}\n\ntokenizer = AutoTokenizer.from_pretrained("${id}")\nmodel = ${auto}.from_pretrained("${id}", device_map="auto")${speaks ? `\nmessages = [\n    {"role": "user", "content": "Who are you?"},\n]\ninputs = tokenizer.apply_chat_template(\n    messages,\n    add_generation_prompt=True,\n    tokenize=True,\n    return_dict=True,\n    return_tensors="pt",\n).to(model.device)\n\noutputs = model.generate(**inputs, max_new_tokens=40)\nprint(tokenizer.decode(outputs[0][inputs["input_ids"].shape[-1]:]))` : ''}`
+          code: `# Load model directly\nfrom transformers import AutoTokenizer, ${auto}\n\ntokenizer = AutoTokenizer.from_pretrained("${id}"${trust})\nmodel = ${auto}.from_pretrained("${id}"${trust}, device_map="auto")${speaks ? `\nmessages = [\n    {"role": "user", "content": "Who are you?"},\n]\ninputs = tokenizer.apply_chat_template(\n    messages,\n    add_generation_prompt=True,\n    tokenize=True,\n    return_dict=True,\n    return_tensors="pt",\n).to(model.device)\n\noutputs = model.generate(**inputs, max_new_tokens=40)\nprint(tokenizer.decode(outputs[0][inputs["input_ids"].shape[-1]:]))` : ''}`
         }
       ]
     });

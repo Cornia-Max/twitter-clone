@@ -7,6 +7,8 @@ import { chaos } from '@/kernel/rng';
 import { cancelTask, pendingTasks, runDueTasks, schedule } from '@/kernel/scheduler';
 import { provide } from '@/kernel/services';
 import { dueStirs, stir, unhear } from '@/modules/agency/engine/attention';
+import { dossier } from '@/modules/agency/engine/dossier';
+import { leakable } from '@/modules/agency/engine/grants';
 import { agency } from '@/modules/agency/engine/state';
 import { actorCard, actors, rememberActor } from '@/world/actors';
 import { mail } from '@/world/comms';
@@ -17,6 +19,7 @@ import { findOrg, orgActor } from '@/world/orgs';
 import { persona } from '@/world/personas';
 import { powersOf } from '@/world/powers';
 import { isPress } from '@/world/press-house';
+import { titleOfMemory } from './after';
 import { oddDates, readSince } from './dates';
 import { secretOfHouse } from './door';
 import {
@@ -173,6 +176,20 @@ describe('a secret', () => {
     );
   });
 
+  it('can be given to a reporter by the only person who carries it, however old it is', async () => {
+    tell('involved');
+    const { witness, entryId } = stories.get().items[0];
+    journal.set((s) => {
+      const entry = s.entries.find(({ id }) => id === entryId)!;
+      entry.who = [witness!.actorId];
+      entry.at -= 700 * DAY;
+    });
+    expect(leakable(witness!.actorId).map(({ id }) => id)).toEqual([entryId]);
+    expect(titleOfMemory(entryId!)).toBe(stories.get().items[0].title);
+    // To know of it is not to have done it.
+    expect(await dossier(witness!.actorId)).toBe('');
+  });
+
   it('is out once somebody has given it away: everybody can know it, as something that is said', () => {
     tell('involved');
     disclose(stories.get().items[0].entryId!);
@@ -210,6 +227,10 @@ describe('a secret', () => {
 it('a secret of a house reaches the desk of whoever runs it, and no other desk', () => {
   tell('involved');
   expect(secretOfHouse(org('anthropic.com'))).toContain('NOT public');
+  expect(secretOfHouse(org('anthropic.com'))).toContain('One of the decisions now is about it');
+  expect(secretOfHouse(org('anthropic.com'), 'Who is told about the White House Claude?')).toContain(
+    'on the desk already'
+  );
   expect(secretOfHouse(org('nytimes.com'))).toBe('');
   endStory(stories.get().items[0].id);
   expect(secretOfHouse(org('anthropic.com'))).toBe('');

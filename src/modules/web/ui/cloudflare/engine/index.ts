@@ -10,7 +10,8 @@ import { refundAbility } from '../../shared/refunds';
 import { startHelp } from '../../shared/support';
 import { AUTO, cloudflare, REGISTRAR, SERVICE } from './state';
 import { startEdge } from './edge';
-import { ownDomain, removeRecords, saveRecord, settleZones } from './zones';
+import { ownDomain, removeRecords, saveRecord, settleZones, sponsorSite } from './zones';
+import type { Ability } from '@/contracts/actors';
 import type { Unsubscribe } from '@/contracts/common';
 
 export const SUPPORT = 'cloudflare.support';
@@ -57,7 +58,23 @@ const desk = (): Unsubscribe =>
           days: 3,
           rule: 'Only the fee of a Pro plan that was bought by mistake, within 3 days. Domain registrations never.'
         });
-        return ability ? [ability] : [];
+        const list: Ability[] = ability ? [ability] : [];
+        const free = mySites().filter(({ plan, status }) => plan !== 'pro' && status === 'active');
+        if (free.length)
+          list.push({
+            id: 'sponsor_pro_plan',
+            what: `put a site on the Pro plan for nothing: for open source projects, charities, journalists and young companies in the startup program that say what the site does. text: the site, one of ${free.map(({ name }) => name).join(', ')}`,
+            allow: ({ text = '' }) =>
+              free.some(({ name }) => text.includes(name))
+                ? true
+                : 'needs the name of a site on the Free plan',
+            run: ({ text = '' }) => {
+              const site = free.find(({ name }) => text.includes(name)) ?? free[0];
+              sponsorSite(site.id);
+              return `${site.name} is on the Pro plan and pays nothing for it.`;
+            }
+          });
+        return list;
       }
     },
     situation: (now) => {

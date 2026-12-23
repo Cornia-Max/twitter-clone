@@ -9,7 +9,7 @@ export interface Release {
   /** As the project writes it. */
   name: string;
   version: string;
-  file: { filename: string; size: number; source: boolean };
+  file: { filename: string; size: number; source: boolean; url?: string };
   requires: string[];
   scripts: Record<string, string>;
   summary: string;
@@ -141,7 +141,7 @@ export const releaseOf = forOneRun(async (p, key): Promise<Release | null> => {
       found && {
         name: found.name,
         version,
-        file: { filename: found.filename, size: found.size, source: true },
+        file: { filename: found.filename, size: found.size, source: true, url: found.url },
         requires: conda?.requires ?? [],
         scripts: {},
         summary: found.summary || (conda?.summary ?? ''),
@@ -159,7 +159,12 @@ export const releaseOf = forOneRun(async (p, key): Promise<Release | null> => {
     file:
       compiled && p.host.kind === 'phone'
         ? { filename: `${name.replace(/-/g, '_')}-${version}.tar.gz`, size: found.size, source: true }
-        : { filename: found.filename, size: found.size, source: /\.tar\.gz$/.test(found.filename) },
+        : {
+            filename: found.filename,
+            size: found.size,
+            source: /\.tar\.gz$/.test(found.filename),
+            url: found.url
+          },
     requires: found.requires,
     scripts: found.scripts ?? {},
     summary: found.summary ?? '',

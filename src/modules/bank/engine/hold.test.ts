@@ -7,6 +7,7 @@ import { actors } from '@/world/actors';
 import { mail, sms } from '@/world/comms';
 import { credit, money } from '@/world/money';
 import { player } from '@/world/player';
+import { isTaken } from '@/world/autopilot/registry';
 import { kindOfCall } from '@/world/ringing';
 import { DEPOSIT_PRODUCTS, openDeposit } from './accounts';
 import { answerHold, heldAtDesk, onHoldReply } from './hold';
@@ -118,4 +119,9 @@ it('can also be settled by whoever answers the number on the card', async () => 
   await desk?.abilities.find(({ id }) => id === 'stop_payment')?.run({});
   expect(paymentOf(p.id)?.status).toBe('canceled');
   expect(heldAtDesk()).toBeUndefined();
+});
+
+it('is never answered by Autopilot in a text: only the player knows whether it was them', () => {
+  expect(isTaken('messages', '28107')).toBe(true);
+  expect(isTaken('messages', '+1 (360) 555-0131')).toBe(false);
 });

@@ -29,7 +29,7 @@ import type { Actor } from '@/contracts/actors';
 import type { EmailAttachment } from '@/contracts/comms';
 import type { Id, MediaItem, Ms, Unsubscribe } from '@/contracts/common';
 import type { Fame, Stance } from '../fame';
-import type { Heart } from './state';
+import type { Bond, Heart } from './state';
 import type { Name } from './who';
 
 /*
@@ -128,6 +128,11 @@ function famousOnes(fame: Fame, seed: string): Actor[] {
 
 const dayOf = (at: Ms): string => inHomeTime(at, { month: 'short', day: 'numeric' });
 
+const DRAWING = ', with a drawing';
+/** A post goes out without its drawing when that takes too long. Then nobody remembers one either. */
+const placeOf = ({ where, post }: Bond['did'][number]): string =>
+  post && !tryService('social')?.post(post)?.media.length ? where.replace(DRAWING, '') : where;
+
 function cardOf(one: Actor, name: Name, fame: Fame | undefined): string {
   const { traits: t, relation } = one;
   const bond = bondOf(name.id, one.id);
@@ -142,7 +147,7 @@ function cardOf(one: Actor, name: Name, fame: Fame | undefined): string {
     !fame && buyers().find(({ person }) => person.id === one.id)?.story,
     ...(bond?.did ?? [])
       .slice(0, 3)
-      .map(({ at, text, where }) => `${dayOf(at)}, ${where}: "${text.slice(0, 170)}"`),
+      .map((deed) => `${dayOf(deed.at)}, ${placeOf(deed)}: "${deed.text.slice(0, 170)}"`),
     bond?.waits && 'has had no answer to that until today',
     ...relation.notes.slice(-3).map(({ at, text }) => `remembers from ${dayOf(at)}: ${text.slice(0, 200)}`)
   ]
@@ -251,7 +256,7 @@ const NO_REASON =
   /\b(?:wants? to|wanted to|decides?|today|this week|tonight|busy|quiet|nothing to add|post(?:s|ed)?|repl(?:y|ies|ied)|sen(?:t|ds?) (?:an?|the|his|her|their) .*(?:mail|letter|note|message)|(?:writes?|wrote) (?:to|about|in|on|back))\b/i;
 /** Asked what was done for somebody, Claude now and then tells what they do themselves: by their name, or by what they feel. */
 const ABOUT_THEM =
-  /^(?:he|she|they|likes?|reads?|stays?|thinks?|feels?|hopes?|wishes|remains?|waits?|wants?|asks?|thanks?|says?|still)\b/i;
+  /^(?:nothing|no news|he|she|they|likes?|reads?|stays?|thinks?|feels?|hopes?|wishes|remains?|waits?|wants?|asks?|thanks?|says?|still)\b/i;
 const reasonIn = (text: string, who: string): string => {
   const reason = oneLine(text).replace(/\.$/, '').slice(0, 160);
   const [first] = who.toLowerCase().split(' ');
@@ -538,6 +543,7 @@ async function carryOut(
   const heart = deed.why && now && now.heart !== deed.from ? now.heart : deed.heart;
   let place = '';
   let art = false;
+  let drawnFor: Id | undefined;
   const fame = famesIn(name.name).find(({ id }) => id === nameId);
   const said =
     where === 'x' && !under
@@ -571,6 +577,7 @@ async function carryOut(
       })
     });
     art = !!post && !!picture;
+    if (art) drawnFor = post?.id;
     if (post) place = under ? 'on X, under the post of somebody else' : 'on X';
   } else if (where !== 'nowhere') {
     place = (await places.say(where, { nameId, actor: person, text, at })) ? places.nameOf(where) : '';
@@ -586,7 +593,9 @@ async function carryOut(
       since: known?.heart === heart ? known.since : at,
       why: (heart === deed.heart && because) || known?.why || '',
       did: [
-        ...(isNew ? [{ at, text: told, where: `${place}${art ? ', with a drawing' : ''}` }] : []),
+        ...(isNew
+          ? [{ at, text: told, where: `${place}${art ? DRAWING : ''}`, ...(drawnFor && { post: drawnFor }) }]
+          : []),
         ...(known?.did ?? [])
       ].slice(0, 5),
       ...(waits && { waits })

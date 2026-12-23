@@ -1,7 +1,9 @@
 import { expect, it } from 'vitest';
 import { clock, HOUR } from '@/kernel/clock';
+import { phoneFacts } from './calls/after';
 import { phoneTalks } from './calls/state';
 import { addSource, matters } from './registry';
+import { autopilot } from './state';
 import type { Matter, Pilot } from './types';
 
 it('decides about one thing once, and knows in writing what was said on the phone', async () => {
@@ -26,7 +28,26 @@ it('decides about one thing once, and knows in writing what was said on the phon
   const found = await matters({ companyId: 'co' } as Pilot);
   expect(found).toHaveLength(1);
   expect(found[0].facts).toContain('You: No, we do not take the loan of $90,000.');
+  phoneTalks.set((s) => void (s.talks[0].orders = ['Yes, we take it for $2,900.']));
+  expect((await matters({ companyId: 'co' } as Pilot))[0].facts).toContain('decided and stands');
   phoneTalks.reset();
   expect((await matters({ companyId: 'co' } as Pilot))[0].facts).toBe('He asks.');
   stop();
+});
+
+it('knows that a question from the phone is settled once the player has answered it', () => {
+  const talk = {
+    id: 'call_2',
+    companyId: 'co',
+    title: 'Chase: the wire',
+    result: 'On hold until you answer'
+  };
+  phoneTalks.set((s) => void (s.talks = [{ ...talk, open: ['Your answer'], at: clock.now() } as never]));
+  expect(phoneFacts('co')[0]).toContain('Still open: Your answer.');
+  const ask = { id: 'ask_1', matter: 'call:call_2', status: 'answered', answer: 'Yes, I sent it' };
+  autopilot.set((s) => void (s.asks = [ask as never]));
+  expect(phoneFacts('co')[0]).not.toContain('Still open');
+  expect(phoneFacts('co')[0]).toContain('"Yes, I sent it"');
+  phoneTalks.reset();
+  autopilot.reset();
 });

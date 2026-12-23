@@ -115,7 +115,7 @@ const DOUBT =
 
 /** Stands under 'Who knows it' already, and would go on standing there when the player changes that. */
 const WHO_KNOWS =
-  /^(?:only those (?:involved|concerned)|only a few(?: people)?|everybody|everyone|nobody outside|the public|the world)\b[^,.]*\b(?:knows?|been told)\b(?: (?:it|this|about it|about this|of it))?(?:[,;.]|$)/i;
+  /^(?:only (?:those|the (?:people|ones|parties)|people) (?:involved|concerned)|only a few(?: people)?|everybody|everyone|nobody outside|the public|the world)\b[^,.]*\b(?:knows?|been told)\b(?: (?:it|this|of it|about [^,.;]{1,40}))?(?:[,;.]|$)/i;
 
 /** What is so needs nobody who says it: 'according to the story' has no place in the world the story is about. */
 const plainly = (text: string): string =>

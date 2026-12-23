@@ -42,6 +42,7 @@ import {
   TypeBadge,
   upcoming
 } from './state';
+import { StartupLog } from './startup-log';
 import type { ReactNode } from 'react';
 import type { Machine, VmVolume } from '@/contracts/compute';
 import type { Ms } from '@/contracts/common';
@@ -265,9 +266,13 @@ function Overview({
               Run again
             </Outline>
           )}
-          <pre className='mt-3 max-h-48 overflow-auto border border-(--hair) bg-(--inner) p-3 font-mono text-[11px] leading-4'>
-            {hideTokens(machine.startCommand)}
-          </pre>
+          {run && <StartupLog machine={machine.id} />}
+          <details className='mt-3 text-xs'>
+            <summary className='cursor-pointer py-1 text-(--soft)'>The script</summary>
+            <pre className='mt-2 max-h-48 overflow-auto border border-(--hair) bg-(--inner) p-3 font-mono text-[11px] leading-4'>
+              {hideTokens(machine.startCommand)}
+            </pre>
+          </details>
         </Group>
       )}
       {!ended && (

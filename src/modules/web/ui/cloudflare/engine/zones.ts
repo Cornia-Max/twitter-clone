@@ -380,9 +380,17 @@ ${site.name} is now on the Pro plan for ${usd(PRO_PRICE)} per month. The first m
   return null;
 }
 
-/** The Pro plan stays until the end of the paid month; `settleZones` ends it. */
+/** Cloudflare pays for the plan itself: a project it sponsors has no subscription. */
+export function sponsorSite(siteId: Id): void {
+  const site = cloudflare.get().sites[siteId];
+  cloudflare.set((s) => void (s.sites[siteId].plan = 'pro'));
+  writeAudit(site.owner, 'Plan changed to Pro, sponsored by Cloudflare', site.name);
+}
+
+/** The Pro plan stays until the end of the paid month; `settleZones` ends it. A sponsored one ends at once. */
 export const downgradeSite = (site: Site): void => {
   if (site.subscriptionId) cancelSubscription(site.subscriptionId);
+  else cloudflare.set((s) => void (s.sites[site.id].plan = 'free'));
   writeAudit(site.owner, 'Pro plan cancelled', site.name);
 };
 

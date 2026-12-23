@@ -9,6 +9,7 @@ import { startHelp } from '../../shared/support';
 import { handleApi } from './api';
 import { startConnect } from './connect';
 import { balanceOf, exact, openrouter, SERVICE } from './state';
+import type { Ability } from '@/contracts/actors';
 import type { PaySource } from '@/contracts/money';
 import type { Cents, Unsubscribe } from '@/contracts/common';
 
@@ -114,7 +115,27 @@ export const startOpenRouter = (): Unsubscribe[] => [
               s.purchases = s.purchases.filter((p) => p !== bought);
             })
         });
-        return ability ? [ability] : [];
+        const list: Ability[] = ability ? [ability] : [];
+        if (owner)
+          list.push({
+            id: 'goodwill_credits',
+            what: 'put free credits on the account: for a request that failed and was charged, for an outage, or as a small push for a project you like. amount: dollars, at most 25. Once within a month.',
+            allow: ({ amount = 0 }) =>
+              amount <= 0 || amount > 25
+                ? 'between 1 and 25 dollars'
+                : clock.now() - (openrouter.get().goodwillAt[owner] ?? 0) < 30 * DAY
+                  ? 'they got some within the last month'
+                  : true,
+            run: ({ amount = 5 }) => {
+              openrouter.set((s) => {
+                const wallet = (s.wallets[owner] ??= { bought: 0, used: 0 });
+                wallet.bought = exact(wallet.bought + amount);
+                s.goodwillAt[owner] = clock.now();
+              });
+              return `OpenRouter added $${amount} in free credits.`;
+            }
+          });
+        return list;
       }
     },
     situation: (now) => `A support conversation on openrouter.ai, ${new Date(now).toUTCString()}.`,

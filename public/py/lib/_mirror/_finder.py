@@ -382,7 +382,11 @@ def _wheel(dist):
                       file=sys.stderr)
             return False
     except Exception as error:
-        reason = 'pypi.org cannot be reached' if 'XMLHttpRequest' in str(error) else error
+        reason = error
+        if str(error).strip().endswith(': no answer'):
+            found = re.search(r'https://([\w.-]+)', str(error))
+            reason = (f'this device cannot reach {found[1] if found else "files.pythonhosted.org"}. '
+                      'Check the connection, switch off a VPN or an ad blocker, then run the command again.')
         # What is installed on the machine is there: the reason has to be told, whoever asked for it.
         if not quiet or dist in _pip:
             print(f'[mirrorworld] {dist} {version} could not be loaded: {reason}', file=sys.stderr)

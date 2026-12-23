@@ -13,8 +13,8 @@ import { relationTo, setRelation, takesDms } from './dms';
 import { communityServers, companyServers } from './facts';
 import { isEmployee, userOf } from './people';
 import { lineText, transcriptOf } from './prompt';
-import { addMember, channelsOf, deleteServer, memberCount, removeMember } from './servers';
-import { account, channelOf, guilds, messages, messagesIn, myId, serverOf, talk } from './state';
+import { addMember, boostCount, channelsOf, deleteServer, memberCount, removeMember } from './servers';
+import { account, channelOf, me, messages, messagesIn, myId, serverOf, setServer, talk } from './state';
 import { talkSoon } from './talk';
 import type { Server } from './types';
 import type { Power } from '@/world/powers';
@@ -203,7 +203,7 @@ export function startGrants(): Unsubscribe[] {
       org: 'Discord',
       addresses: ['support@discord.com', 'discord.com'],
       service: 'discord',
-      role: 'Discord Support and Trust & Safety. They answer with a first name, a day or so later, politely and by the book. Appeals are decided on what really happened: a credible explanation of a mistake is accepted once, excuses for harassment or scams are not. They cannot hand out Nitro, vanity links or other people’s data.',
+      role: 'Discord Support and Trust & Safety. They answer with a first name, a day or so later, politely and by the book. Appeals are decided on what really happened: a credible explanation of a mistake is accepted once, excuses for harassment or scams are not. They cannot hand out vanity links or other people’s data. Free boosts go only to servers in good standing that are really in use.',
       facts: () => {
         const login = account();
         if (!login) return 'No Discord account is signed in.';
@@ -217,13 +217,40 @@ export function startGrants(): Unsubscribe[] {
           login.restriction
             ? `Restriction: ${login.restriction.kind}, since ${new Date(login.restriction.since).toDateString()}. Reason: ${login.restriction.reason}`
             : 'In good standing.',
-          `Owns ${Object.values(guilds.get().servers).filter(({ ownerId }) => ownerId === login.id).length} servers.`,
+          `Servers they own: ${
+            playerServers()
+              .map((s) => `"${s.name}", ${memberCount(s)} members, ${boostCount(s)} boosts`)
+              .join('; ') || 'none'
+          }.`,
+          `Nitro: ${me().nitro.tier === 'none' ? 'no' : me().nitro.tier}.`,
           said.length
             ? `Their latest messages:\n${said.map((m) => `- ${lineText(m, undefined).slice(0, 200)}`).join('\n')}`
             : ''
         ]
           .filter(Boolean)
           .join('\n');
+      },
+      abilities: () => {
+        const own = playerServers();
+        if (!own.length || account()?.restriction) return [];
+        return [
+          {
+            id: 'give_server_boosts',
+            what: `put free boosts on a server of theirs, for a community in the partner or student program or after an outage: 2 are level 1, 7 level 2, 14 level 3. text: the server (${own.map(({ name }) => name).join(', ')}). amount: boosts, 1 to 14.`,
+            allow: ({ text = '', amount = 0 }) =>
+              !own.some(({ name }) => text.toLowerCase().includes(name.toLowerCase()))
+                ? 'needs the name of a server of theirs'
+                : amount >= 1 && amount <= 14
+                  ? true
+                  : 'between 1 and 14 boosts',
+            run: ({ text = '', amount = 2 }) => {
+              const server =
+                own.find(({ name }) => text.toLowerCase().includes(name.toLowerCase())) ?? own[0];
+              setServer(server.id, (s) => void (s.extraBoosts = (s.extraBoosts ?? 0) + Math.round(amount)));
+              return `The server "${server.name}" got ${Math.round(amount)} free boosts.`;
+            }
+          }
+        ];
       }
     }),
     onTask('discord.review', async ({ serverId }) => {

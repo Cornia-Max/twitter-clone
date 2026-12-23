@@ -8,9 +8,12 @@ import { inHomeTime } from '../brief';
 import { deliverEmail, mail, notify } from '../comms';
 import { record } from '../journal';
 import { charge, refund, usd } from '../money';
+import { currentCompany } from '../company';
+import { playerName } from '../player';
 import { planWith } from '../ringing';
-import { changeFile, complete, fileOf, homeOf, openFile } from './files';
-import { inDays, matterOf, requirementAt, within } from './work';
+import { changeFile, clip, complete, fileOf, homeOf, isDecided, matterTitle, openFile } from './files';
+import { within } from './rules';
+import { inDays, matterOf, requirementAt } from './work';
 import type { CustomerFile, CustomerInvoice } from '@/contracts/account-desk';
 import type { Actor } from '@/contracts/actors';
 import type { Cents, Id, Ms } from '@/contracts/common';
@@ -24,7 +27,7 @@ declare module '@/kernel/scheduler' {
     /** The time a review was said to take is over. */
     'account.review': { actorId: Id };
     /** Something happened that whoever looks after the customer has to look at. `silent`: they do not write about it. */
-    'account.event': { actorId: Id; happened: string; silent?: boolean };
+    'account.event': { actorId: Id; happened: string; silent?: boolean; expected?: boolean };
     'account.promise': { actorId: Id; promiseId: Id };
     /** The same on its day, when quick replies could not bring it forward: it waits for something. */
     'account.promise.day': { actorId: Id; promiseId: Id };
@@ -76,16 +79,26 @@ export function writeTo(
   });
 }
 
-/** Opens a new event for whoever looks after the player there. Several within a moment are looked at together. */
-export function tellDesk(actorId: Id, happened: string, inMs: Ms = 20 * SECOND, silent = false): void {
+/**
+ * Opens a new event for whoever looks after the player there. Several within a moment are looked at together.
+ * `expected`: the player did something and waits for a word about it.
+ */
+export function tellDesk(
+  actorId: Id,
+  happened: string,
+  inMs: Ms = 20 * SECOND,
+  silent = false,
+  expected = false
+): void {
   const key = `event:${actorId}`;
   const before = pendingTasks('account.event').find((task) => task.key === key)?.payload;
   schedule(
     'account.event',
     {
       actorId,
-      happened: [before?.happened, happened].filter(Boolean).join('\n').slice(-6000),
-      silent: silent && (before?.silent ?? true)
+      happened: [before?.happened, happened].filter(Boolean).join('\n').slice(-12_000),
+      silent: silent && (before?.silent ?? true),
+      expected: expected || !!before?.expected
     },
     { in: inMs, key }
   );
@@ -208,6 +221,26 @@ export function matchPayment(memo: string, amountCents: Cents, files: CustomerFi
         return settleInvoice(file.actorId, invoice.id, txnId);
 }
 
+/** The day it is due, from where the player said. False when it is not switched on or the money is not there. */
+export function paysItself(actorId: Id, invoiceId: Id): boolean {
+  const file = fileOf(actorId);
+  const invoice = file?.invoices.find(({ id }) => id === invoiceId);
+  const actor = getActor(actorId);
+  if (!file?.autopay || invoice?.status !== 'open' || invoice.kind !== 'invoice' || !actor) return false;
+  const paid = payInvoice(actorId, invoiceId, file.autopay);
+  const { place, product } = matterOf(actor);
+  notify({
+    appId: product?.place?.appId ?? 'chrome',
+    path: product?.place?.path ?? place?.url,
+    title: actor.name,
+    body: paid.ok
+      ? `${usd(invoice.amountCents)} paid by AutoPay`
+      : `AutoPay could not pay ${usd(invoice.amountCents)}: ${paid.message}`,
+    group: `customer:${actorId}`
+  });
+  return paid.ok;
+}
+
 const USUAL_REVIEW_DAYS = 3;
 /** "You hear from us within three days": kept by the decision itself. */
 const ABOUT_DECISION = /decid|decision|review|check|verif|answer|reply/i;
@@ -216,7 +249,23 @@ const ABOUT_DECISION = /decid|decision|review|check|verif|answer|reply/i;
 export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Promise<void> {
   const actor = getActor(actorId);
   if (!actor || (!raw.concerns && !raw.changes.length && !fileOf(actorId))) return;
-  const before = openFile(actorId, raw.subject?.trim() || 'Your request', at);
+  let before = openFile(actorId, raw.subject?.trim() || 'Your request', at);
+  // What was settled stays on file; the new matter has a list, a review and an answer of its own.
+  if (raw.newMatter && isDecided(before))
+    before = changeFile(
+      actorId,
+      (f) => {
+        const { subject, status, requirements } = f;
+        f.earlier = [...(f.earlier ?? []), { subject, status, requirements, at: f.decidedAt ?? at }];
+        if (status === 'approved') f.approvedAt ??= f.decidedAt ?? at;
+        Object.assign(f, { requirements: [], status: 'open' });
+        delete f.listedAt;
+        delete f.review;
+        delete f.reason;
+      },
+      'changed',
+      at
+    )!;
   const decision = within(raw, before);
   const matter = matterOf(actor);
   const told = decision.ask.length > 0 || before.requirements.length > 0;
@@ -224,7 +273,11 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
   const file = changeFile(
     actorId,
     (f) => {
-      if (decision.subject?.trim()) f.subject = decision.subject.trim().slice(0, 140);
+      if (decision.subject?.trim() && !(f.subject && isMailLine(actorId, decision.subject)))
+        f.subject = matterTitle(decision.subject);
+      const company = currentCompany();
+      if (decision.holder === 'company' && company) f.holder = company.legalName || company.name;
+      else if (decision.holder === 'person') f.holder = playerName();
       if (decision.contact?.name.trim() && !f.contact)
         f.contact = {
           name: decision.contact.name.trim().split(/\s+/)[0].slice(0, 30),
@@ -233,7 +286,7 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
       for (const { text, kind } of decision.ask)
         f.requirements.push({
           id: newId('req'),
-          text: text.trim().slice(0, 140),
+          text: clip(text, 100),
           // A letter about money is a paper; only an amount that is to be paid counts as money.
           kind: kind === 'money' && /proof|letter|statement|reference/i.test(text) ? 'paper' : kind,
           state: 'missing'
@@ -244,19 +297,19 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
         // Money counts when it is there, not when somebody says so.
         if (!one || (one.kind === 'money' && one.state !== 'accepted')) continue;
         const known = one.state === state;
-        Object.assign(one, { state, at: known ? one.at : at, why: why?.trim().slice(0, 200) || one.why });
+        Object.assign(one, { state, at: known ? one.at : at, why: (why && clip(why, 220)) || one.why });
         if (known) continue;
         one.from ??= one.kind === 'website' ? 'opened by them' : 'by mail';
         f.log.push({
           at,
           by: 'them',
-          text: `${one.text}: ${state}${why ? `, ${why.trim()}` : ''}`.slice(0, 300)
+          text: clip(`${one.text}: ${state}${why ? `, ${why}` : ''}`, 300)
         });
       }
       for (const { label, value, days } of decision.terms) {
         const term = {
           label: label.trim().slice(0, 60),
-          value: value.trim().slice(0, 140),
+          value: clip(value, 140),
           at,
           ...(days && days > 0 && { until: inDays(days, at) })
         };
@@ -266,7 +319,7 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
       for (const { what, fromDays, forDays } of decision.bookings)
         f.bookings.push({
           id: newId('book'),
-          what: what.trim().slice(0, 160),
+          what: clip(what, 160),
           from: inDays(Math.max(0, fromDays), at),
           until: forDays ? inDays(Math.max(0, fromDays) + forDays, at) : undefined,
           status: 'confirmed'
@@ -276,7 +329,7 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
             {
               id: newId('ntc'),
               at,
-              text: decision.notice.trim().slice(0, 240),
+              text: clip(decision.notice, 240),
               tone: ['declined', 'frozen', 'closed'].includes(decision.status) ? 'warning' : 'info'
             }
           ]
@@ -285,11 +338,13 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
       for (const n of decision.settled) if (open[n - 1]) open[n - 1].status = 'done';
       if (decision.status !== 'unchanged' && !(decision.status === 'open' && f.status === 'open')) {
         f.status = decision.status;
-        f.reason = decision.reason?.trim().slice(0, 300) || undefined;
+        f.reason = (decision.reason && clip(decision.reason, 300)) || undefined;
         if (decision.status === 'review')
           f.review = { startedAt: at, dueAt: inDays(decision.reviewDays ?? USUAL_REVIEW_DAYS, at) };
         if (['approved', 'declined', 'closed'].includes(decision.status)) {
           f.decidedAt = at;
+          if (decision.status === 'approved') f.approvedAt ??= at;
+          if (decision.status === 'closed') delete f.approvedAt;
           for (const one of f.promises)
             if (one.status === 'open' && ABOUT_DECISION.test(one.text)) one.status = 'done';
         }
@@ -314,7 +369,7 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
   for (const { kind, text, usd: amount, dueDays } of decision.invoices)
     issueInvoice(actorId, {
       kind,
-      text: text.trim().slice(0, 200),
+      text: clip(text, 200),
       amountCents: Math.round(amount * 100),
       dueAt: inDays(Math.min(90, Math.max(1, dueDays)), at),
       at
@@ -328,7 +383,7 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
     if (reviewed && ABOUT_DECISION.test(text)) continue;
     const promise = {
       id: newId('prm'),
-      text: text.trim().slice(0, 240),
+      text: clip(text, 240),
       dueAt: inDays(days, at),
       status: 'open' as const
     };
@@ -345,7 +400,7 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
       const ability = matterOf(actor).possible.find(({ id }) => id === abilityId);
       if (!ability || (ability.allow?.(args) ?? true) !== true) continue;
       const done = await ability.run(args);
-      if (done) changeFile(actorId, (f) => void f.log.push({ at, by: 'them', text: done.slice(0, 300) }));
+      if (done) changeFile(actorId, (f) => void f.log.push({ at, by: 'them', text: clip(done, 300) }));
     }
 
   const { account, product } = matter;
@@ -382,6 +437,19 @@ export async function settle(actorId: Id, raw: Decision, at: Ms, run = true): Pr
       });
   }
 }
+
+/** 'gpus', 'laptops': the line of a mail that the player wrote says less than the title there is. */
+const isMailLine = (actorId: Id, title: string): boolean => {
+  const plain = matterTitle(title).toLowerCase();
+  return mail
+    .get()
+    .items.some(
+      ({ subject, provenance, actorId: from }) =>
+        (provenance === 'player' || from === actorId) &&
+        !!subject &&
+        matterTitle(subject).toLowerCase() === plain
+    );
+};
 
 /** A complete list leads to a review, and the end of a review to a decision, whether anybody thinks of it or not. */
 function watchReview(actorId: Id, at: Ms): void {

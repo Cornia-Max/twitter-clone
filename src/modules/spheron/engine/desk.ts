@@ -2,7 +2,7 @@ import { service } from '@/kernel/services';
 import { openAccountDesk } from '@/world/account-desk/registry';
 import { credit, usd } from '@/world/money';
 import { me, SERVICE } from './account';
-import { describeReservations, reservationChanges } from './reserve';
+import { describeReservations, estimate, reservationChanges } from './reserve';
 import type { Ability } from '@/contracts/actors';
 import type { Unsubscribe } from '@/contracts/common';
 
@@ -35,16 +35,19 @@ export const openSpheronDesk = (): Unsubscribe =>
   openAccountDesk({
     service: SERVICE,
     domains: ['spheron.ai', 'spheron.network'],
-    state: (account) =>
+    state: (account, said = '') =>
       [
         account
           ? `Console account ${account.displayName} <${account.email ?? 'no address'}>.`
           : 'No console account yet; they sign up at app.spheron.ai.',
-        describeReservations() || 'No reserved cluster so far.'
-      ].join('\n'),
+        describeReservations() || 'No reserved cluster so far.',
+        estimate(said)
+      ]
+        .filter(Boolean)
+        .join('\n'),
     changes: () => [...reservationChanges(), giveCredits()],
     asksFor:
-      'Single machines need no approval: whoever has credit deploys. Reserved clusters (from 64 GPUs) go to verified businesses only. For that the business has to send: certificate of incorporation, tax number, name and title of who signs, the company website, a short description of the workload with GPU type, number, start and term, and proof of funds (bank letter or statement, for a young company also of its owner) for more than 256 GPUs. Nothing else is asked for. The check takes 1 to 3 working days. A real product and money behind it is approved also when the company is young; then with a deposit. What the bank letter shows has to cover the deposit and the first month; the deposit makes up for a short history. An order that is far too big for the money that is there is approved smaller or with a higher deposit. Declined is only what looks false or has no money behind it.',
+      'Single machines need no approval: whoever has credit deploys. Reserved clusters (from 64 GPUs) go to verified businesses only. For that the business has to send: certificate of incorporation, tax number, name and title of who signs, the company website, what the machines are for in one sentence (with GPU type, number, start and term only as far as they have not said them), and proof of funds (bank letter or statement, for a young company also of its owner) for more than 256 GPUs. Nothing else is asked for. The check takes 1 to 3 working days. A real product and money behind it is approved also when the company is young; then with a deposit. A business that says it has no website yet is not kept waiting for one: what it makes, said in a sentence, stands in for it for up to 512 GPUs, with a whole month as the deposit; then the website counts as answered. The price is no secret at any point: whoever asks gets the estimate. What the bank letter shows has to cover the deposit and the first month; a bank letter is issued by the bank, a newer one always replaces the older one. For more GPUs later only what has changed is needed: usually a new bank letter. The deposit makes up for a short history. An order that is far too big for the money that is there is approved smaller or with a higher deposit. Declined is only what looks false or has no money behind it.',
     place: {
       appId: SERVICE,
       path: '/verification',

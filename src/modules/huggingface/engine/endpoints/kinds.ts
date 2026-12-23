@@ -5,6 +5,7 @@ import { accountNamed, me } from '../me';
 import { canSee, settled } from '../repos';
 import { accessOf } from '../service';
 import { findRepo } from '../state';
+import { unexplained } from '../loading/need';
 import type { RepoInfo, TreeEntry } from '../../data/api';
 import type { RepoRecord } from '../types';
 
@@ -36,6 +37,8 @@ export interface Answerer {
   private: boolean;
   /** Runs through its own handler.py. */
   handler: boolean;
+  /** The weights are there, but nothing says how the network around them is built. In one sentence. */
+  unexplained?: string;
   record?: RepoRecord;
   base?: string;
   labels?: string[];
@@ -157,7 +160,10 @@ export async function lookUp(id: string, account = me()): Promise<Lookup> {
         error: `Access to model ${id} is restricted. Ask for access on its page first.`
       };
     await settled(own.key);
-    return { ok: true, model: ofThisWorld(findRepo('model', id) ?? own) };
+    const repo = findRepo('model', id) ?? own;
+    const model = ofThisWorld(repo);
+    const lacks = model.kind === 'computes' ? await unexplained(repo) : null;
+    return { ok: true, model: lacks ? { ...model, unexplained: lacks } : model };
   }
   if (!/^[\w.-]+(\/[\w.-]+)?$/.test(id)) return missing();
   const [{ data }, tree] = await Promise.all([

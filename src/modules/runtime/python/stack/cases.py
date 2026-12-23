@@ -156,6 +156,54 @@ def vllm_refuses_impossible_sampling():
         raise AssertionError(wrong)
 
 
+OWN_MODEL = """import sys
+import torch
+import torch.nn as nn
+WIDTH = int(sys.argv[1])
+MEAN = torch.tensor([2.0, 4.0])
+class Scale(nn.Module):
+    def forward(self, x): return x / WIDTH
+class Price(nn.Module):
+    def __init__(self):
+        super().__init__(); self.scale = Scale(); self.out = nn.Linear(2, 1)
+    def forward(self, x): return self.out(self.scale(x - MEAN))
+if __name__ == '__main__':
+    print('trains')
+"""
+
+
+@check
+def an_own_network_becomes_loadable_from_its_script():
+    import _loadable
+    folder = os.getcwd()
+    _loadable.ROOT, _loadable.MADE = f'{folder}/repository', f'{folder}/made'
+    os.makedirs(_loadable.ROOT)
+    with open(f'{_loadable.ROOT}/train.py', 'w') as file:
+        file.write(OWN_MODEL)
+    weight, bias = torch.tensor([[3.0, 5.0]]), torch.tensor([1.0])
+    torch.save({'model': {'_orig_mod.out.weight': weight, '_orig_mod.out.bias': bias}, 'step': 7}, f'{_loadable.ROOT}/last.pt')
+    maker = _loadable.Maker()
+    try:
+        seen = maker.peek({'weights': ['last.pt'], 'code': ['train.py'], 'pasted': [], 'texts': []})
+        assert (seen['weights'], seen['keys'], seen['wrap'], seen['count'], seen['builds']) == ('last.pt', ['model'], '_orig_mod.', 2, True), seen
+        plan = {'kind': 'other', 'why': '', 'name': 'Price', 'constants': '', 'config': '{}', 'build': 'return Price()', 'logits': '',
+                'context': 0, 'tokenizer': 'script', 'tokenizer_id': '', 'vocabulary': '', 'encode': '', 'decode': '', 'start_token': -1,
+                'stop_token': -1, 'sample': '', 'answer': 'return {"price": network(torch.tensor([inputs])).item()}', 'example': '[4.0, 6.0]'}
+        try:
+            maker.make({'plan': plan, 'config': {}})
+        except _loadable.Problem as problem:
+            assert 'WIDTH' in str(problem) and 'constants' in str(problem), problem
+        else:
+            raise AssertionError('took a line that reads the arguments of the training')
+        made = maker.make({'plan': plan | {'constants': 'WIDTH = 2'}, 'config': {}})
+        # (4-2)/2 * 3 + (6-4)/2 * 5 + 1
+        assert json.loads(made['text']) == {'price': 9.0} and made['tensors'] == 2, made
+        assert [file['path'] for file in made['files']] == ['handler.py'], made['files']
+        assert 'class Scale' in made['files'][0]['text'] and 'trains' not in made['files'][0]['text']
+    finally:
+        os.chdir(folder)
+
+
 results = {}
 with tempfile.TemporaryDirectory() as folder:
     os.chdir(folder)

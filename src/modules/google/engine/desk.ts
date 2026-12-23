@@ -9,6 +9,8 @@ import { APPEALS, recentEvents, google, gmail, planOf } from './state';
 import { DAEMON } from './bounce';
 import { getMail } from './compose';
 import { splitText } from './quote';
+import { COLD_LIMIT } from './correspondence';
+import type { Ability } from '@/contracts/actors';
 import type { Desk, DeskAction } from '@/world/desks';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { SimAccount } from '@/contracts/identity';
@@ -98,19 +100,47 @@ const DESK: Desk = {
   service: 'google',
   facts,
   abilities: (account) => {
-    const workspace = Object.values(gmail.get().workspaces).find((w) => w.accountId === account?.id);
-    return workspace
-      ? [
-          {
-            id: 'cancel_workspace',
-            what: 'end the Google Workspace subscription, only when the customer clearly asks for it',
-            run: () => {
-              cancelWorkspace(workspace.id);
-              return `The Google Workspace subscription for ${workspace.domain} was cancelled.`;
-            }
-          }
-        ]
-      : [];
+    if (!account) return [];
+    const workspace = Object.values(gmail.get().workspaces).find((w) => w.accountId === account.id);
+    const allowed = gmail.get().bulkAllowed[account.id] ?? COLD_LIMIT;
+    const list: Ability[] = [
+      {
+        id: 'raise_sending_limit',
+        what: `let the account write to more people a day who have never written to it (now ${allowed}; above that sending is paused for a day). For a real business that says who gets the mail, why they expect it and how they unsubscribe; never after reports of spam. amount: people a day, at most ${workspace ? 2000 : 500}.`,
+        allow: ({ amount = 0 }) =>
+          gmail.get().reports.some((report) => report.accountId === account.id)
+            ? 'people have reported mail of this account'
+            : amount > allowed && amount <= (workspace ? 2000 : 500)
+              ? true
+              : `between ${allowed + 1} and ${workspace ? 2000 : 500}`,
+        run: ({ amount = COLD_LIMIT }) => {
+          gmail.set((s) => void (s.bulkAllowed[account.id] = Math.round(amount)));
+          return `${account.email} may write to ${Math.round(amount)} new people a day now.`;
+        }
+      },
+      {
+        id: 'more_storage',
+        what: 'give storage on top of the plan, for a school, a charity, or as an apology for an outage. amount: gigabytes, 5 to 100.',
+        allow: ({ amount = 0 }) => (amount >= 5 && amount <= 100 ? true : 'between 5 and 100 gigabytes'),
+        run: ({ amount = 15 }) => {
+          gmail.set(
+            (s) =>
+              void (s.extraStorageGb[account.id] = (s.extraStorageGb[account.id] ?? 0) + Math.round(amount))
+          );
+          return `${account.email} has ${Math.round(amount)} GB more storage.`;
+        }
+      }
+    ];
+    if (workspace)
+      list.push({
+        id: 'cancel_workspace',
+        what: 'end the Google Workspace subscription, only when the customer clearly asks for it',
+        run: () => {
+          cancelWorkspace(workspace.id);
+          return `The Google Workspace subscription for ${workspace.domain} was cancelled.`;
+        }
+      });
+    return list;
   }
 };
 

@@ -39,7 +39,9 @@ export const customers = createSlice(
               log: file.log.slice(-60),
               notices: file.notices.slice(-12),
               promises: file.promises.slice(-20),
-              invoices: file.invoices.slice(-60)
+              invoices: file.invoices.slice(-60),
+              ...(file.handed && { handed: file.handed.slice(-24) }),
+              ...(file.earlier && { earlier: file.earlier.slice(-8) })
             }
           ])
       )
@@ -67,6 +69,20 @@ export const holderName = (): string => {
   return company ? company.legalName || company.name : playerName();
 };
 
+/** Not in the middle of a word. */
+export function clip(text: string, most: number): string {
+  const whole = text.replace(/\s+/g, ' ').trim();
+  if (whole.length <= most) return whole;
+  const cut = whole.slice(0, most - 1);
+  const end = cut.lastIndexOf(' ');
+  return `${(end > most / 2 ? cut.slice(0, end) : cut).replace(/[\s,;:(.-]+$/, '')}…`;
+}
+/** 'Re: gpus' is the line of a mail and not what something is about. */
+export function matterTitle(text: string): string {
+  const plain = text.replace(/^(?:\s*(?:re|fwd?|aw|wg)\s*:)+\s*/i, '').trim();
+  return clip(plain.charAt(0).toUpperCase() + plain.slice(1), 120);
+}
+
 /** Opens the record, or returns the one there is. */
 export function openFile(actorId: Id, subject: string, at: Ms = clock.now()): CustomerFile {
   const known = fileOf(actorId);
@@ -84,7 +100,7 @@ export function openFile(actorId: Id, subject: string, at: Ms = clock.now()): Cu
     number: `${initials}-${100_000 + (hash(`customer:${actorId}`) % 899_999)}`,
     openedAt: at,
     updatedAt: at,
-    subject: subject.trim().slice(0, 140),
+    subject: matterTitle(subject),
     holder: holderName(),
     email: playerEmail()?.email,
     status: 'open',
@@ -120,9 +136,28 @@ export function changeFile(
 export const logLine = (actorId: Id, by: 'player' | 'them', text: string, at: Ms = clock.now()): void =>
   void changeFile(actorId, (file) => void file.log.push({ at, by, text: text.slice(0, 300) }), 'changed', at);
 
-/** Nothing they need for a decision is still with the player. Money comes after the yes. */
-export const complete = ({ requirements }: CustomerFile): boolean =>
-  requirements.length > 0 &&
-  requirements.every(({ kind, state }) => kind === 'money' || state === 'accepted' || state === 'received');
+/** They are a customer there. A new request that is still being looked at does not change that. */
+export const isApproved = (file: CustomerFile | undefined): boolean =>
+  !!file &&
+  !['frozen', 'closed'].includes(file.status) &&
+  (file.status === 'approved' || file.approvedAt !== undefined);
+/** What the record was about is settled. */
+export const isDecided = (file: CustomerFile | undefined): boolean =>
+  !!file && ['approved', 'declined', 'closed'].includes(file.status);
+
+/**
+ * Nothing they need for a decision is still with the player. A deposit comes after the yes; what is to be paid before
+ * anything happens has its invoice by then, and is waited for.
+ */
+export const complete = ({ requirements, invoices }: CustomerFile): boolean => {
+  const money = requirements.filter(({ kind }) => kind === 'money');
+  const rest = requirements.filter(({ kind }) => kind !== 'money');
+  return (
+    requirements.length > 0 &&
+    rest.every(({ state }) => state === 'accepted' || state === 'received') &&
+    (money.every(({ state }) => state === 'accepted') ||
+      (rest.length > 0 && !invoices.some(({ status }) => status === 'open')))
+  );
+};
 export const missing = ({ requirements }: CustomerFile): CustomerFile['requirements'] =>
   requirements.filter(({ state }) => state === 'missing' || state === 'rejected');

@@ -1,18 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clock, DAY, MINUTE } from '@/kernel/clock';
-import { pendingTasks, runDueTasks, schedule } from '@/kernel/scheduler';
+import { cancelTask, pendingTasks, runDueTasks, schedule } from '@/kernel/scheduler';
 import { accountsState, createAccount } from '../accounts';
 import { actors, converse, rememberActor } from '../actors';
 import { deliverEmail, mail } from '../comms';
 import { money, openAccount } from '../money';
 import { persona } from '../personas';
 import { areaAt } from './address';
-import { changeFile, customers, fileOf } from './files';
+import { invoicesDue, setAutopay } from './bills';
+import { changeFile, customers, fileOf, isApproved } from './files';
 import { handIn } from './hand-in';
 import { openAccountDesk } from './registry';
 import { issueInvoice, payInvoice, tellDesk } from './settle';
 import { applyDecided, startAccountDesk } from './start';
-import { honest } from './work';
+import { readHanded } from './proof';
+import { honest } from './rules';
 import type { Actor } from '@/contracts/actors';
 import type { Decision } from './work';
 
@@ -92,6 +94,8 @@ const write = (text: string) =>
 
 beforeEach(async () => {
   for (const slice of [customers, mail, accountsState, actors, money]) slice.reset();
+  for (const kind of ['account.event', 'account.review', 'account.promise'] as const)
+    for (const { id } of pendingTasks(kind)) cancelTask(id);
   json.mockReset();
   mind = { 'account.desk': () => LIST, 'converse.email': () => reply };
   json.mockImplementation(async (request: Request) => {
@@ -287,11 +291,87 @@ describe('the desk of a company', () => {
     await write('1,024 GPUs please');
     await applyDecided(cloud.id);
     const [paper] = fileOf(cloud.id)!.requirements;
-    await handIn(cloud.id, [{ requirementId: paper.id, name: 'answer', text: 'File number 123' }], 'here');
+    handIn(cloud.id, [{ requirementId: paper.id, name: 'answer', text: 'File number 123' }], 'here');
     expect(fileOf(cloud.id)?.requirements[0].state).toBe('received');
     tellDesk(cloud.id, 'Something else');
     expect(pendingTasks('account.event')).toHaveLength(1);
-    expect(pendingTasks('account.event')[0].payload.happened).toContain('File number 123');
+    expect(pendingTasks('account.event')[0].payload.happened).toContain('Something else');
+    expect(await readHanded(fileOf(cloud.id))).toContain('File number 123');
+  });
+
+  it('opens a new matter for a customer who wants more, and keeps the yes they have', async () => {
+    await write('64 GPUs please');
+    await applyDecided(cloud.id);
+    changeFile(cloud.id, (file) => {
+      file.status = 'approved';
+      file.approvedAt = clock.now();
+      for (const one of file.requirements) one.state = 'accepted';
+    });
+    clock.advance(DAY);
+    mind['account.desk'] = () => ({
+      ...NOTHING,
+      newMatter: true,
+      status: 'open',
+      subject: 'Re: more gpus',
+      ask: [{ text: 'New bank letter', kind: 'paper' }]
+    });
+    await write('Now 1,024 GPUs please');
+    await applyDecided(cloud.id);
+    const file = fileOf(cloud.id)!;
+    expect(isApproved(file)).toBe(true);
+    expect(file).toMatchObject({ status: 'open', subject: 'More gpus', earlier: [{ status: 'approved' }] });
+    expect(file.requirements.map(({ text }) => text)).toEqual(['New bank letter']);
+  });
+
+  it('asks once more when a decision contradicts itself, and then says plainly how things stand', async () => {
+    await write('1,024 GPUs please');
+    await applyDecided(cloud.id);
+    mind['account.desk'] = () => ({ ...NOTHING, status: 'declined', reason: 'No papers.', tell: 'No.' });
+    json.mockClear();
+    await write('Hello, is anybody there?');
+    expect(last('account.desk')).toContain('Nobody is turned down for something that has not come yet');
+    expect(last('converse.email')).toContain('Nothing has been decided');
+    await applyDecided(cloud.id);
+    expect(fileOf(cloud.id)?.status).toBe('open');
+  });
+
+  it('does not ask again for what the customer has said in their own words', async () => {
+    mind['account.desk'] = () => ({
+      ...LIST,
+      ask: [
+        { text: 'Name and title of who signs', kind: 'answer' },
+        { text: 'Purpose', kind: 'answer' }
+      ],
+      checks: [
+        { n: 1, words: 'i sign, im the founder', why: 'not yet received', state: 'missing' },
+        { n: 2, words: 'For research', why: null, state: 'missing' }
+      ]
+    });
+    await write('yo 1024 gpus. I sign, im the founder');
+    await applyDecided(cloud.id);
+    expect(fileOf(cloud.id)?.requirements.map(({ state }) => state)).toEqual(['accepted', 'missing']);
+  });
+
+  it('pays invoices by itself when the player wants that, and nothing beyond the balance', async () => {
+    const { id: accountId } = openAccount({
+      kind: 'checking',
+      institution: 'chase',
+      name: 'Checking',
+      balanceCents: 150_000
+    });
+    await write('Hello');
+    await applyDecided(cloud.id);
+    const bill = (text: string) =>
+      issueInvoice(cloud.id, { kind: 'invoice', text, amountCents: 100_000, dueAt: clock.now() + DAY })!;
+    bill('May');
+    expect(invoicesDue(clock.now() + 2 * DAY)).toMatchObject([{ name: 'Bigcloud', cents: 100_000 }]);
+    setAutopay(cloud.id, { accountId });
+    expect(invoicesDue(clock.now() + 2 * DAY)).toEqual([]);
+    await later(DAY + MINUTE);
+    expect(fileOf(cloud.id)?.invoices[0].status).toBe('paid');
+    bill('June');
+    await later(DAY + MINUTE);
+    expect(fileOf(cloud.id)?.invoices[1].status).toBe('open');
   });
 
   it('reads in a conversation from before there were records, without a mail', async () => {

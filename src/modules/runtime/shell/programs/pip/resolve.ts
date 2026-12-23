@@ -26,6 +26,8 @@ interface Options {
   upgrade?: boolean;
   /** Take new copies of what is here. */
   force?: boolean;
+  /** As if nothing were installed. */
+  apart?: boolean;
   noDeps?: boolean;
   pre?: boolean;
   on?: (event: { req: Requirement; from?: string; pick: Pick }) => void;
@@ -87,9 +89,9 @@ export async function resolve(
   p: Proc,
   site: string,
   roots: Requirement[],
-  { upgrade, force, noDeps, pre, on, onRetry }: Options = {}
+  { upgrade, force, apart, noDeps, pre, on, onRetry }: Options = {}
 ): Promise<Pick[]> {
-  const here = p.host.pipPackages(p.env.VIRTUAL_ENV);
+  const here: Record<string, string> = apart ? {} : p.host.pipPackages(p.env.VIRTUAL_ENV);
   const machine = p.host.kind === 'phone' ? 'aarch64' : 'x86_64';
   const pins = new Map<string, string>();
   const told = new Set<string>();

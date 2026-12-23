@@ -233,9 +233,9 @@ const sentences = (text: string): string[] =>
     ?.map((s) => s.trim())
     .filter(Boolean) ?? [text];
 
-/** Somebody from a number nobody has saved says who they are: from then on the phone shows it, as a guess. */
-function hearName({ id, number, actorId, direction, spam, lines }: Call): void {
-  if (direction !== 'in' || spam || tricks.has(id) || !isNumber(number) || shownAt(number).known) return;
+/** Somebody at a number nobody has saved says who they are, as a caller or when they pick up: from then on the phone shows it, as a guess. */
+function hearName({ id, number, actorId, spam, lines }: Call): void {
+  if (spam || tricks.has(id) || !isNumber(number) || shownAt(number).known) return;
   const key = numberKey(number);
   if (contactsState.get().heard?.[key]) return;
   const said = lines.flatMap(({ from, text }) => (from === 'them' ? [text] : [])).join('\n');
@@ -748,7 +748,9 @@ function mirror(): void {
   const { call, speaking, thinking, waiting } = callNow.get();
   const before = liveCall.get().call;
   if (!call || !(call.bot || (before?.id === call.id && call.phase === 'ended' && !call.tookOver))) {
-    if (before && before.step !== 'ended') liveCall.set((s) => void (s.call = null));
+    // A call that rings for the player lies under nothing, least of all under one that is over.
+    const next = !!call && call.id !== before?.id && call.phase !== 'ended';
+    if (before && (before.step !== 'ended' || next)) liveCall.set((s) => void (s.call = null));
     return;
   }
   const talk = talkFor(call);

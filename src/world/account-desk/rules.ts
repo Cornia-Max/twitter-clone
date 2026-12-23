@@ -1,0 +1,248 @@
+import { clamp } from '@/kernel/rng';
+import { currentCompany } from '../company';
+import { hurried } from '../pace';
+import { playerName } from '../player';
+import { fileOf, isApproved, isDecided } from './files';
+import type { CustomerFile, Requirement } from '@/contracts/account-desk';
+import type { Actor } from '@/contracts/actors';
+import type { Decision, Matter } from './work';
+
+/* What a decision may not do, whoever made it: say one thing and do another. */
+
+export const REOPENS = new Set<Decision['status']>(['open', 'review', 'declined']);
+/** Files in a mail. */
+const SENT = /\[Attachment/;
+
+type Asked = Decision['ask'][number];
+type Point = Requirement | Asked;
+
+/** The record a decision is about: for a new matter one with an empty list. */
+export const baseOf = (decision: Decision, file: CustomerFile | undefined): CustomerFile | undefined =>
+  file && decision.newMatter && isDecided(file)
+    ? { ...file, requirements: [], listedAt: undefined, status: 'open' }
+    : file;
+
+/** The lines of a new matter were numbered after those of the old one; from here on they begin with one. */
+export function renumbered(decision: Decision, file: CustomerFile | undefined): Decision {
+  const offset = baseOf(decision, file) === file ? 0 : (file?.requirements.length ?? 0);
+  return offset
+    ? {
+        ...decision,
+        checks: decision.checks.flatMap((one) => (one.n > offset ? [{ ...one, n: one.n - offset }] : []))
+      }
+    : decision;
+}
+
+/** What was asked for before and what is asked for now, in the order of the numbers in `checks`. */
+export const listOf = (decision: Decision, file: CustomerFile | undefined): Point[] => [
+  ...(file?.requirements ?? []),
+  ...(file?.listedAt ? [] : decision.ask)
+];
+const stateOf = (one: Point): Requirement['state'] => ('state' in one ? one.state : 'missing');
+
+/** Every point with where it stands after this decision. Money only counts when it is there. */
+const after = (
+  decision: Decision,
+  file: CustomerFile | undefined
+): { one: Point; n: number; state: Requirement['state']; checked?: Decision['checks'][number] }[] =>
+  listOf(decision, file).map((one, i) => {
+    const checked = decision.checks.find(({ n }) => Math.round(n) === i + 1);
+    const known = stateOf(one);
+    // 'Missing' says that nothing new came. It takes nothing back.
+    const state = !checked || checked.state === 'missing' || one.kind === 'money' ? known : checked.state;
+    return { one, n: i + 1, state, checked };
+  });
+const isMoney = ({ kind }: Point): boolean => kind === 'money';
+
+export function standing(
+  decision: Decision,
+  file: CustomerFile | undefined
+): { here: string[]; wrong: string[]; open: string[] } {
+  const all = after(decision, file);
+  return {
+    here: all.filter(({ state }) => ['received', 'accepted'].includes(state)).map(({ one }) => one.text),
+    wrong: all
+      .filter(({ state }) => state === 'rejected')
+      .map(({ one, checked }) => `${one.text}${checked?.why ? ` (${checked.why})` : ''}`),
+    open: all.filter(({ state }) => state === 'missing').map(({ one }) => one.text)
+  };
+}
+
+/** Everything in a decision that cannot stand, in words for one second look. */
+export function faultsOf(decision: Decision, matter: Matter, seen: string, wrote: boolean): string[] {
+  const { product, actor, possible } = matter;
+  const known = fileOf(actor.id);
+  if (!decision.concerns && !known) return [];
+  const file = baseOf(decision, known);
+  const all = after(decision, file);
+  const names = (of: typeof all): string => of.map(({ one }) => one.text).join('; ');
+  const never = all.filter(({ one, state }) => !isMoney(one) && state === 'missing');
+  const unpaid = all.filter(({ one, state }) => isMoney(one) && state !== 'accepted');
+  const unsaid = all.filter(
+    ({ one, state, checked }) => ['answer', 'website'].includes(one.kind) && state === 'missing' && !checked
+  );
+  const fresh = all.filter(
+    ({ one, state }) => one.kind === 'paper' && stateOf(one) !== 'accepted' && state !== 'missing'
+  );
+  const needsYes = decision.changes.some(
+    ({ abilityId }) => possible.find(({ id }) => id === abilityId)?.approvedOnly
+  );
+  const again = known?.status === 'approved' && !decision.newMatter && REOPENS.has(decision.status);
+  return [
+    again &&
+      (wrote
+        ? `They are an approved customer, so the status cannot become ${decision.status}. If they want something new or more, newMatter is true and status is about that; otherwise status is unchanged and you say what you do about their message.`
+        : 'They are an approved customer: status stays unchanged.'),
+    decision.status === 'declined' &&
+      never.length > 0 &&
+      `Nobody is turned down for something that has not come yet: ${names(never)}. Status is open; say what has arrived, what it is worth, and what you still wait for.`,
+    decision.status === 'review' &&
+      never.length > 0 &&
+      `A review begins when everything is there. Still missing: ${names(never)}. Status is open.`,
+    unpaid.length > 0 &&
+      !never.length &&
+      !decision.invoices.length &&
+      !['closed', 'frozen'].includes(decision.status) &&
+      !product?.instead?.includes('give_payment_details') &&
+      !file?.invoices.some(({ status }) => status === 'open') &&
+      `"${unpaid[0].one.text}" waits for money, but there is no invoice, so the customer has no way to pay. Put it under invoices now, with the whole amount by your real prices, or decide without it.`,
+    wrote &&
+      unsaid.length > 0 &&
+      `checks says nothing about ${unsaid.map(({ one, n }) => `${n}. ${one.text}`).join('; ')}. Read all their messages again: whatever they have said about it is accepted.`,
+    needsYes &&
+      !isApproved(known) &&
+      decision.status !== 'approved' &&
+      'The contract goes to approved customers only. Either everything is there and status is approved with this very decision, or there is no contract yet.',
+    !hurried() &&
+      fresh.length > 1 &&
+      (SENT.test(seen) || !!file?.handed?.length) &&
+      known?.status !== 'review' &&
+      ['approved', 'declined'].includes(decision.status) &&
+      'Several papers have only just arrived and nobody checks them in the same minute. Status is review with the reviewDays it really takes there; no contract, no invoice and no terms before it is over. Say that everything is there and when they hear from you.'
+  ].filter((one): one is string => !!one);
+}
+
+/** Papers nobody sent have not arrived, and nobody decides about a list that has gaps, whatever was made of it. */
+export function honest(decision: Decision, file: CustomerFile | undefined, seen: string): Decision {
+  const list = listOf(decision, file);
+  const registered = currentCompany()?.status === 'active';
+  // On the page the player says which point a file is for. A file for none of them can be for any.
+  const loose = SENT.test(seen) || !!file?.handed?.some(({ requirementId, url }) => url && !requirementId);
+  const checks = decision.checks.filter(({ n, state }) => {
+    const one = list[Math.round(n) - 1];
+    if (!one || state === 'missing') return false;
+    if (one.kind !== 'paper' || stateOf(one) !== 'missing') return true;
+    return loose || (state === 'accepted' && registered);
+  });
+  const now = after({ ...decision, checks }, file).filter(({ one }) => !isMoney(one));
+  const early =
+    (decision.status === 'review' && now.some(({ state }) => ['missing', 'rejected'].includes(state))) ||
+    // Whoever has sent something for every point can be told no. Whoever has not is waited for.
+    (decision.status === 'declined' && now.some(({ state }) => state === 'missing'));
+  if (file?.status === 'approved' && REOPENS.has(decision.status))
+    return { ...decision, checks, status: 'unchanged', reason: null, letter: null };
+  if (!early) return { ...decision, checks };
+  return { ...decision, checks, status: file && !decision.newMatter ? 'unchanged' : 'open', reason: null };
+}
+
+/** Whoever copied out what the customer said about a point cannot call it missing in the same breath. */
+export function heard(decision: Decision, file: CustomerFile | undefined, said: string): Decision {
+  const spoken = same(said);
+  const list: Point[] = [
+    ...(file?.requirements ?? []),
+    ...(file?.listedAt && !decision.newMatter ? [] : decision.ask)
+  ];
+  return {
+    ...decision,
+    checks: decision.checks.map((one) => {
+      const words = same(one.words ?? '');
+      return one.state === 'missing' &&
+        list[Math.round(one.n) - 1]?.kind === 'answer' &&
+        words.length > 1 &&
+        spoken.includes(words)
+        ? { ...one, state: 'accepted', why: one.words!.trim() }
+        : one;
+    })
+  };
+}
+
+const same = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** What a look at the record would leave behind, put within its limits. */
+export function within(decision: Decision, file: CustomerFile | undefined): Decision {
+  const known = file?.requirements ?? [];
+  const asked = file?.listedAt ? [] : decision.ask;
+  const ask = asked
+    .filter(
+      ({ text }, i) =>
+        text.trim() &&
+        !known.some((one) => same(one.text) === same(text)) &&
+        asked.findIndex((one) => same(one.text) === same(text)) === i
+    )
+    .slice(0, 9);
+  /** What was left out of the list takes its checks with it, and the lines behind it move up. */
+  const placeOf = (n: number): number => {
+    if (n <= known.length) return n;
+    const at = ask.indexOf(asked[n - known.length - 1]);
+    return at < 0 ? 0 : known.length + at + 1;
+  };
+  return {
+    ...decision,
+    ask,
+    checks: decision.checks
+      .map((one) => ({ ...one, n: placeOf(Math.round(one.n)) }))
+      .filter(({ n, state }) => n > 0 && state !== 'missing'),
+    terms: decision.terms.filter(({ label, value }) => label.trim() && value.trim()).slice(0, 6),
+    invoices: decision.invoices.filter(({ usd: amount }) => amount > 0 && amount < 1e9).slice(0, 2),
+    bookings: decision.bookings.filter(({ what }) => what.trim()).slice(0, 3),
+    promises: decision.promises
+      .filter(({ text }) => text.trim())
+      .slice(0, 2)
+      .map((one) => ({ ...one, days: clamp(one.days, 0.02, 60) })),
+    reviewDays: decision.reviewDays === null ? null : clamp(decision.reviewDays, 0.05, 45)
+  };
+}
+
+/* ------------------------------------------- when the words did not fit the deed ---------------------------------- */
+
+export const plainly = (decision: Decision, file: CustomerFile | undefined): string => {
+  const { here, wrong, open } = standing(decision, file);
+  return [
+    ['unchanged', 'open'].includes(decision.status)
+      ? 'Nothing has been decided with this: no yes and no no.'
+      : `Status: ${decision.status}${decision.reason ? `, ${decision.reason}` : ''}.`,
+    here.length > 0 && `Arrived: ${here.join('; ')}.`,
+    wrong.length > 0 && `Not accepted: ${wrong.join('; ')}.`,
+    open.length > 0 && `Still waited for: ${open.join('; ')}.`
+  ]
+    .filter(Boolean)
+    .join(' ');
+};
+
+/** The confirmation every such office sends by itself, for when nobody there wrote one that fits what was done. */
+export function plainLetter(
+  decision: Decision,
+  file: CustomerFile | undefined,
+  actor: Actor
+): { subject: string; text: string } {
+  const { here, wrong, open } = standing(decision, file);
+  const rows = (title: string, all: string[]): string | false =>
+    all.length > 0 && `${title}\n${all.map((one) => `- ${one}`).join('\n')}`;
+  return {
+    subject: decision.subject ?? file?.subject ?? 'Your request',
+    text: [
+      `Hello ${playerName().split(' ')[0]},`,
+      'Thank you, your message has arrived.',
+      rows('We have:', here),
+      rows('We could not accept:', wrong),
+      rows('We are still waiting for:', open),
+      decision.status === 'review' &&
+        'Everything is there. We are checking it now and write to you when we have decided.',
+      decision.status === 'approved' && 'You are approved.',
+      decision.status === 'declined' && `We cannot go ahead with this. ${decision.reason ?? ''}`.trim(),
+      `${file?.contact ? `${file.contact.name}\n` : ''}${actor.name}`
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+  };
+}

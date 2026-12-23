@@ -6,6 +6,7 @@ import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { receiveSms } from '@/world/comms';
 import { activeEmployees } from '@/world/company';
+import { addSource } from '@/world/autopilot';
 import { liveCall } from '@/world/autopilot/calls';
 import { actorAtDesk, actorOfDomain } from '@/world/desks';
 import { usd } from '@/world/money';
@@ -198,6 +199,12 @@ export function heldAtDesk(): { facts: string; abilities: Ability[] } | undefine
 
 export const watchHolds = (): Unsubscribe => {
   const stops = [
+    // Whether a payment was theirs only the account holder knows: no YES and no NO is texted to the bank in their place.
+    addSource({
+      id: 'bank.hold',
+      list: () => [],
+      takes: (app, ref) => app === 'messages' && ref.replace(/\D/g, '') === CHASE_FRAUD_SMS
+    }),
     callKind(KIND, {
       facts,
       records,

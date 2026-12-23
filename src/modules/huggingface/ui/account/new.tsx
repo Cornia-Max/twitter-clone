@@ -7,7 +7,7 @@ import { namespaces, useMe } from '../../engine/me';
 import { nounOf, repoNameProblem, tidyName } from '../../engine/names';
 import { createRepo } from '../../engine/repos';
 import { SPACE_TEMPLATES } from '../../engine/space-templates';
-import { pathOf, repos } from '../../engine/state';
+import { findRepo, pathOf, repos } from '../../engine/state';
 import { SPACE_COLOURS, gradientOf } from '../cards';
 import {
   A,
@@ -133,7 +133,12 @@ export function NewRepo({ type }: { type: RepoType }): React.JSX.Element {
                   colorFrom: look.from,
                   colorTo: look.to,
                   short: short.trim() || undefined,
-                  files: app ? app.files(model.trim()) : undefined
+                  files: app
+                    ? app.files(
+                        model.trim(),
+                        findRepo('model', model.trim())?.meta.tags.includes('custom_code')
+                      )
+                    : undefined
                 }
               })
             });

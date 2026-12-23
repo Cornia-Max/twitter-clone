@@ -119,6 +119,9 @@
   ]
  },
  "stack": {
+  "_loadable": [
+   "_loadable.py"
+  ],
   "_stack": [
    "_stack/__init__.py",
    "_stack/anyio_threads.py",

@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react';
 import cn from 'clsx';
-import { Check, Clock, FileText, Lock, Upload, X } from 'lucide-react';
+import { Check, Clock, FileText, Lock, RefreshCw, Upload, X } from 'lucide-react';
 import { clock, MINUTE, useNow } from '@/kernel/clock';
 import { mirror } from '@/mirror';
 import { composeEmail } from '../engine/compose';
 import { pickFiles } from '@/ui/file-picker';
-import { PayWith } from '@/ui/pay-with';
+import { describeSource, PayWith } from '@/ui/pay-with';
 import { SimMark } from '@/ui/sim-mark';
 import { areaAt, isPublicOffice } from '@/world/account-desk/address';
-import { changeFile, useFile } from '@/world/account-desk/files';
+import { changeFile, isApproved, logLine, useFile } from '@/world/account-desk/files';
+import { setAutopay } from '@/world/account-desk/bills';
 import { handIn } from '@/world/account-desk/hand-in';
-import { payInvoice } from '@/world/account-desk/settle';
+import { payInvoice, tellDesk } from '@/world/account-desk/settle';
 import { playerEmail } from '@/world/comms';
 import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
@@ -67,8 +68,16 @@ function Button({
   );
 }
 
-const Section = ({ title, children }: { title: string; children: ReactNode }): React.JSX.Element => (
-  <section className={cn('border-t py-6', line)}>
+const Section = ({
+  title,
+  id,
+  children
+}: {
+  title: string;
+  id?: string;
+  children: ReactNode;
+}): React.JSX.Element => (
+  <section id={id} className={cn('border-t py-6', line)}>
     <h2 className='mb-3 text-[19px] font-semibold' style={{ fontFamily: 'var(--heading)' }}>
       {title}
     </h2>
@@ -83,18 +92,64 @@ const MARK = {
   rejected: { icon: X, text: 'Not accepted' }
 };
 
-function Needed({ one, actorId }: { one: Requirement; actorId: string }): React.JSX.Element {
+/** For one point of the list, or for the case as a whole. */
+async function upload(actorId: string, one?: Requirement): Promise<void> {
+  const files = await pickFiles({ multiple: true, title: one?.text ?? 'Files for this case' });
+  handIn(
+    actorId,
+    files.map(({ name, url, mime, sizeBytes }) => ({
+      ...(one && { requirementId: one.id }),
+      name,
+      url,
+      mime,
+      sizeBytes
+    })),
+    'uploaded on the website'
+  );
+}
+
+/** What is to be paid is paid under Invoices. Where nobody has written one yet, the player can ask for it. */
+function Money({ one, file }: { one: Requirement; file: CustomerFile }): React.JSX.Element {
+  const [asked, setAsked] = useState(false);
+  if (file.invoices.some(({ status }) => status === 'open'))
+    return (
+      <div className='mt-2'>
+        <Button
+          quiet
+          onClick={() => document.getElementById('invoices')?.scrollIntoView({ behavior: 'smooth' })}
+        >
+          Go to the invoice
+        </Button>
+      </div>
+    );
+  return (
+    <div className='mt-2'>
+      <Button
+        quiet
+        disabled={asked}
+        onClick={() => {
+          setAsked(true);
+          logLine(file.actorId, 'player', `Asked for the invoice for ${one.text}`);
+          tellDesk(
+            file.actorId,
+            `The customer pressed "Ask for the invoice" beside "${one.text}": they want to pay it and have nothing to pay. Issue the invoice now, with the whole amount.`,
+            undefined,
+            false,
+            true
+          );
+        }}
+      >
+        {asked ? 'Invoice asked for' : 'Ask for the invoice'}
+      </Button>
+    </div>
+  );
+}
+
+function Needed({ one, file }: { one: Requirement; file: CustomerFile }): React.JSX.Element {
+  const { actorId } = file;
   const [writing, setWriting] = useState<string | null>(null);
   const { icon: Icon, text } = MARK[one.state];
   const wanted = one.state === 'missing' || one.state === 'rejected';
-  const upload = async (): Promise<void> => {
-    const files = await pickFiles({ multiple: true, title: one.text });
-    await handIn(
-      actorId,
-      files.map(({ name, url, mime, sizeBytes }) => ({ requirementId: one.id, name, url, mime, sizeBytes })),
-      'uploaded on the website'
-    );
-  };
   return (
     <li className={cn('border-b py-3 last:border-0', line)}>
       <div className='flex items-start gap-3'>
@@ -110,12 +165,20 @@ function Needed({ one, actorId }: { one: Requirement; actorId: string }): React.
           {wanted && writing === null && one.kind !== 'money' && (
             <div className='mt-2 flex flex-wrap gap-2'>
               {one.kind === 'paper' && (
-                <Button quiet onClick={() => void upload()}>
+                <Button quiet onClick={() => void upload(actorId, one)}>
                   <Upload size={16} /> Upload
                 </Button>
               )}
               <Button quiet onClick={() => setWriting('')}>
                 {one.kind === 'website' ? 'Enter address' : 'Write an answer'}
+              </Button>
+            </div>
+          )}
+          {wanted && one.kind === 'money' && <Money one={one} file={file} />}
+          {!wanted && one.kind === 'paper' && (
+            <div className='mt-2'>
+              <Button quiet onClick={() => void upload(actorId, one)}>
+                <RefreshCw size={15} /> Replace
               </Button>
             </div>
           )}
@@ -125,7 +188,7 @@ function Needed({ one, actorId }: { one: Requirement; actorId: string }): React.
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!writing.trim()) return;
-                void handIn(
+                handIn(
                   actorId,
                   [{ requirementId: one.id, name: 'answer', text: writing.trim() }],
                   'written on the website'
@@ -197,20 +260,46 @@ function Invoice({ invoice, actorId }: { invoice: CustomerInvoice; actorId: stri
   );
 }
 
+function AutoPay({ file }: { file: CustomerFile }): React.JSX.Element {
+  const [choosing, setChoosing] = useState(false);
+  const [source, setSource] = useState<PaySource | null>(file.autopay ?? null);
+  const from = file.autopay && describeSource(file.autopay);
+  const set = (next: PaySource | undefined): void => {
+    setAutopay(file.actorId, next);
+    setChoosing(false);
+  };
+  if (!choosing)
+    return (
+      <div className='mt-4 flex flex-wrap items-center justify-between gap-3'>
+        <p className={cn('min-w-0 flex-1 text-[14px]', soft)}>
+          {from ? `Paid by itself on the due date from ${from.title}` : 'Invoices are not paid by themselves'}
+        </p>
+        <Button quiet onClick={() => setChoosing(true)}>
+          {from ? 'Change' : 'Turn on AutoPay'}
+        </Button>
+      </div>
+    );
+  return (
+    <div className='mt-4 grid gap-3'>
+      <PayWith value={source} onChange={setSource} showBalance />
+      <div className='flex flex-wrap gap-2'>
+        <Button disabled={!source} onClick={() => source && set(source)}>
+          Pay from here
+        </Button>
+        <Button quiet onClick={() => (file.autopay ? set(undefined) : setChoosing(false))}>
+          {file.autopay ? 'Turn off' : 'Cancel'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function Record({ file, actor }: { file: CustomerFile; actor: Actor }): React.JSX.Element {
   const office = isPublicOffice(actor);
   const notices = file.notices.filter(
     ({ dismissed, until }) => !dismissed && (!until || until > clock.now())
   );
   const terms = file.terms.filter(({ until }) => !until || until > clock.now());
-  const upload = async (): Promise<void> => {
-    const files = await pickFiles({ multiple: true, title: 'Files for this case' });
-    await handIn(
-      actor.id,
-      files.map(({ name, url, mime, sizeBytes }) => ({ name, url, mime, sizeBytes })),
-      'uploaded on the website'
-    );
-  };
   return (
     <>
       {notices.map((notice) => (
@@ -236,6 +325,9 @@ function Record({ file, actor }: { file: CustomerFile; actor: Actor }): React.JS
       <dl className='my-5 grid grid-cols-2 gap-x-4 gap-y-3 text-[14px]'>
         {[
           ['Status', STATUS[file.status]],
+          ...(isApproved(file) && file.status !== 'approved'
+            ? [['Customer since', day(file.approvedAt ?? file.openedAt)]]
+            : []),
           [office ? 'File number' : 'Customer number', file.number],
           [office ? 'About' : 'Customer', file.holder],
           ['Your contact', file.contact ? `${file.contact.name}, ${file.contact.role}` : actor.name],
@@ -252,18 +344,19 @@ function Record({ file, actor }: { file: CustomerFile; actor: Actor }): React.JS
         <Section title='What we need from you'>
           <ul>
             {file.requirements.map((one) => (
-              <Needed key={one.id} one={one} actorId={actor.id} />
+              <Needed key={one.id} one={one} file={file} />
             ))}
           </ul>
         </Section>
       )}
       {file.invoices.length > 0 && (
-        <Section title='Invoices'>
+        <Section title='Invoices' id='invoices'>
           <ul>
             {[...file.invoices].reverse().map((one) => (
               <Invoice key={one.id} invoice={one} actorId={actor.id} />
             ))}
           </ul>
+          <AutoPay file={file} />
         </Section>
       )}
       {terms.length > 0 && (
@@ -312,7 +405,7 @@ function Record({ file, actor }: { file: CustomerFile; actor: Actor }): React.JS
         </Section>
       )}
       <div className={cn('flex flex-wrap gap-2 border-t py-6', line)}>
-        <Button quiet onClick={() => void upload()}>
+        <Button quiet onClick={() => void upload(actor.id)}>
           <FileText size={16} /> Send a file
         </Button>
         <Button quiet onClick={() => composeEmail(actor, file)}>

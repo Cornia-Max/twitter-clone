@@ -345,7 +345,7 @@ function buildWindow(kit: Kit, plan: Plan, window: Opening, frame: string, wall:
   }
   if (sill > 0.3 && !plan.style.vehicle)
     kit.box(width + 0.1, 0.03, 0.2, at, sill - 0.026, 0.0, { color: '#f3f1ec', rough: 0.35, r: 0.008 });
-  if (sill > 0.75 && !plan.style.vehicle && plan.kind !== 'court' && wall === 'back')
+  if (sill > 0.75 && sill < 1.6 && !plan.style.vehicle && plan.kind !== 'court' && wall === 'back')
     radiator(kit, at, Math.min(1.2, width * 0.7), sill);
   if (dress === 'blind') {
     // Slats half drawn, slightly tilted.

@@ -1,7 +1,12 @@
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { brainAvailable } from '@/brain';
+import { newId } from '@/kernel/ids';
+import { getActor } from '@/world/actors';
+import { customers } from '@/world/account-desk/files';
 import { currentCompany } from '@/world/company';
+import { fundsOf } from '@/world/papers/facts';
+import { orderPaper } from '@/world/papers/make';
 import { openDesk, askDesk, carryOut } from '@/world/desks';
 import { openAccountDesk } from '@/world/account-desk/registry';
 import { liftRestriction, currentAccount } from '@/world/accounts';
@@ -12,7 +17,7 @@ import { DISPUTE_REASONS, openDispute, canDispute } from './disputes';
 import { isCreditCard, settingsOf } from './credit-card';
 import { heldAtDesk } from './hold';
 import { dailyLimit } from './payments';
-import { chasePush, longDate } from './notice';
+import { chaseMail, chasePush, longDate } from './notice';
 import { creditScore, addScoreEvent } from './score';
 import { bank } from './state';
 import { replaceCard } from './fraud';
@@ -59,6 +64,7 @@ function chaseFacts(): string {
       ),
     ...applications.slice(0, 2).map((a) => `Loan application over ${usd(a.amountCents)}: ${a.status}`),
     ...disputes.slice(0, 3).map((d) => `Dispute over ${usd(d.amountCents)} at ${d.merchant}: ${d.status}`),
+    confirmed(),
     heldAtDesk()?.facts
   ]
     .filter(Boolean)
@@ -91,6 +97,38 @@ function noLimitIncrease(card: MoneyAccount): string | undefined {
   if (asked && now - asked.at < 180 * DAY)
     return `the last increase was on ${longDate(asked.at)}, one is possible every six months`;
   if (creditScore() < 660) return 'the credit score is below 660';
+}
+
+async function sendBankLetter(companyId: Id): Promise<string> {
+  const title = 'Bank letter and proof of funds';
+  const made = await orderPaper(
+    companyId,
+    { kind: 'bank_letter', title, issuer: 'JPMorgan Chase Bank, N.A.', brief: '', costCents: 0, waits: 0 },
+    null
+  );
+  if (!made.ok || !made.paper) return 'Chase could not print the bank letter.';
+  const { url, sizeBytes } = made.paper;
+  chaseMail({
+    subject: 'Your bank letter',
+    text: 'The letter you asked for is attached. It shows the balances of today. You can pass it on, and it is also in the Company app under Legal.',
+    attachments: [{ id: newId('att'), name: `${title}.pdf`, mime: 'application/pdf', sizeBytes, url }]
+  });
+  return 'Chase issued the bank letter and sent it by mail as a PDF.';
+}
+
+/** Bills and contracts of other companies, as they themselves confirm them: nobody has to prove those to the bank. */
+function confirmed(): string {
+  const bills = Object.values(customers.get().files).flatMap((file) =>
+    file.invoices
+      .filter(({ status, amountCents }) => status === 'open' && amountCents >= 100_000)
+      .map(
+        (one) =>
+          `${getActor(file.actorId)?.name ?? 'A company'}, ${one.kind} ${one.number} over ${usd(one.amountCents)}, due ${longDate(one.dueAt)}`
+      )
+  );
+  return bills.length
+    ? `Open bills of this customer that the companies themselves have confirmed to the bank: ${bills.slice(-5).join('; ')}. For a higher wire limit such a bill is proof enough, the customer does not have to send it again.`
+    : '';
 }
 
 function chaseAbilities(): Ability[] {
@@ -159,6 +197,13 @@ function chaseAbilities(): Ability[] {
         chasePush('Wire limit raised', what, '/transfer/wire');
         return what;
       }
+    });
+  const company = currentCompany();
+  if (company && fundsOf(company)?.accounts.some(({ institution }) => institution === 'chase'))
+    list.push({
+      id: 'send_bank_letter',
+      what: 'issue the bank letter with proof of funds, on the letterhead of the bank with the balances of today, and send it by mail as a PDF the customer can pass on. Done at once and free, whenever they ask for a bank letter, a reference or proof of funds. amount and text: nothing.',
+      run: () => sendBankLetter(company.id)
     });
   const own = new Set(accounts.map((a) => a.id));
   const live = Object.values(money.get().cards).filter(
@@ -356,7 +401,7 @@ export const openDesks = (): (() => void)[] => [
     domains: ['chase.com', 'jpmorgan.com'],
     place: { appId: 'bank', path: '/', label: 'the Chase Mobile app', url: 'https://www.chase.com' },
     asksFor:
-      'Who they are was checked when the account was opened. Cards, fees, limits, locked accounts and disputes are settled in the conversation, from what the bank sees in the accounts and what the customer states; no papers, no checklist. A higher wire limit: the invoice or contract behind the payment. Loans and new accounts: the application in the Chase app, nowhere else.'
+      'Who they are was checked when the account was opened. Cards, fees, limits, locked accounts and disputes are settled in the conversation, from what the bank sees in the accounts and what the customer states; no papers, no checklist. A higher wire limit: the invoice or contract behind the payment, unless the bank already has it confirmed. A bank letter is issued in the conversation. Loans and new accounts: the application in the Chase app, nowhere else.'
   }),
   openAccountDesk({
     service: 'paypal',

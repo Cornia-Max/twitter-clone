@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { brain } from '@/brain';
 import { clock, DAY } from '@/kernel/clock';
 import { runDueTasks, unfinishedTasks } from '@/kernel/scheduler';
+import { hands, startJob } from '@/world/hands';
 import { holdings } from '@/world/holdings';
 import { headlines } from '@/world/headlines';
 import { sites } from '@/world/sites';
@@ -9,7 +10,9 @@ import {
   again,
   drop,
   hold,
+  leftAsItWas,
   notesUrl,
+  otherDate,
   readWanted,
   releaseNow,
   startBuilding,
@@ -32,6 +35,10 @@ const built = {
 };
 const WANTED = readWanted('"Exam mode" | menu | asks questions until it sits | long answers get shorter')!;
 
+vi.mock('./crew', async (original) => ({
+  ...(await original()),
+  buildersOf: () => [{ actorId: 'hq:kim', name: 'Kim Ode', title: 'Front end' }]
+}));
 vi.mock('@/brain', async (original) => ({ ...(await original()), brainAvailable: () => true }));
 
 describe('something new for the app', () => {
@@ -123,5 +130,38 @@ describe('something new for the app', () => {
     expect(featureById(id)).toMatchObject({ spot: 'menu', stage: 'building' });
     await pass(2);
     expect(featureById(id)?.stage).toBe('preview');
+  });
+
+  it('comes out on the new day when the engineer gives it one', async () => {
+    const id = takeOn('anthropic', 'hq:kim', WANTED, 6);
+    otherDate(id, 1, now);
+    await pass(0.4);
+    expect(featureById(id)?.stage).toBe('preview');
+    otherDate(id, 3, now);
+    await pass(2.5);
+    expect(featureById(id)).toMatchObject({ stage: 'preview', repaired: true });
+    await pass(0.6);
+    expect(featureById(id)?.stage).toBe('out');
+  });
+
+  it('does not let a new day stay a promise', () => {
+    // Whoever does not build here is not asked about it.
+    expect(leftAsItWas('hq:nobody', ['Exam mode is ready tomorrow.'], ['at_computer'])).toBeUndefined();
+    takeOn('anthropic', 'hq:kim', WANTED, 6);
+    expect(leftAsItWas('hq:kim', ['Exam mode is ready tomorrow.'], ['at_computer'])).toContain(
+      'change_feature'
+    );
+    expect(leftAsItWas('hq:kim', ['Exam mode is ready tomorrow.'], ['change_feature'])).toBeUndefined();
+    expect(leftAsItWas('hq:kim', ['Send me the repo for Exam mode first.'], [])).toContain('at work');
+    expect(leftAsItWas('hq:kim', ['Exam mode is nearly there.'], [])).toBeUndefined();
+    expect(leftAsItWas('hq:kim', ['I will look at the logs.'], ['at_computer'])).toBeUndefined();
+  });
+
+  it('does not wait at a computer for the code of the app', () => {
+    takeOn('anthropic', 'hq:kim', WANTED, 6);
+    const job = startJob({ actorId: 'hq:kim', goal: 'Build Exam mode as a switch in Claude' });
+    hands.set((s) => void (s.jobs[job.id].status = 'asking'));
+    stop.push(...startBuilding());
+    expect(hands.get().jobs[job.id].status).toBe('gave_up');
   });
 });

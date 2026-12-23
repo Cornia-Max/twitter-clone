@@ -15,6 +15,7 @@ import { hangUpFor, startCalls } from './calls/calls';
 import { callNow, calls } from './calls/state';
 import { isBlocked } from './contacts';
 import { contactsState } from './contacts-state';
+import { asTheOther } from './calls/callers';
 import { partyAt, shownAt } from './directory';
 import type { Player } from '@/contracts/identity';
 import type * as Voice from '@/world/voice';
@@ -26,6 +27,10 @@ const words: { says: string; over?: boolean; costs_usd?: number; kind?: string; 
 let settled: object | undefined;
 /** What the caller says to every one of its sentences. */
 let theirs = 'We have an offer.';
+/** The first words of somebody it rings; without them nobody ever picks up. */
+let picksUp = '';
+/** What it says before that, once each. */
+const slips: string[] = [];
 const settle = (more: object = {}): object => ({
   title: 'Ann Lee: the shelf',
   caller: null,
@@ -59,6 +64,11 @@ vi.mock('@/brain', () => ({
           ...words.shift()
         };
       if (task === 'autopilot.call.after' && settled) return settled;
+      if (picksUp && prompt.includes('is calling them right now'))
+        return {
+          ...{ decision: 'reply', messages: [picksUp], delayMinutes: 0, reaction: null, memory: null },
+          ...{ sentimentDelta: 0, conduct: 'fine', actions: [] }
+        };
       return new Promise(() => undefined);
     }
   },
@@ -70,8 +80,9 @@ vi.mock('@/world/voice', async (actual) => ({
   ...(await actual<typeof Voice>()),
   openEar: () => undefined,
   talk: async ({ hear }: { hear?: (text: string) => void }) => {
-    hear?.(theirs);
-    return { actions: [], says: theirs };
+    const says = slips.shift() ?? theirs;
+    hear?.(says);
+    return { actions: [], says };
   }
 }));
 
@@ -85,8 +96,9 @@ beforeEach(() => {
   vi.useFakeTimers({ now: Date.UTC(2026, 5, 3, 18) });
   for (const slice of [calls, callNow, player, actors, os, autopilot, phoneTalks, liveCall, contactsState])
     slice.reset();
-  asked.length = words.length = 0;
+  asked.length = words.length = slips.length = 0;
   settled = undefined;
+  picksUp = '';
   theirs = 'We have an offer.';
   player.set(
     (s) =>
@@ -288,6 +300,46 @@ it('hangs up at once when it is told a second time', async () => {
   expect(lines().filter(([, text]) => text.startsWith('I have to go')).length).toBeLessThan(2);
 });
 
+it('leaves a no to a loan to the player, too', async () => {
+  words.push(
+    { kind: 'loan', says: 'No, we will not take this loan, so please do not send the terms. Goodbye.' },
+    { kind: 'loan', says: 'That is for Alex to decide, and you will have an answer by tomorrow.' }
+  );
+  ring();
+  await pass(24_000);
+  const own = lines().flatMap(([by, text]) => (by === 'bot' ? [text] : []));
+  expect(own[1]).toBe('That is for Alex to decide, and you will have an answer by tomorrow.');
+});
+
+it('never lets the caller say the words of the assistant', async () => {
+  slips.push('No, Ann, we are not taking it. Goodbye.');
+  ring();
+  await pass(20_000);
+  const said = lines().flatMap(([by, text]) => (by === 'them' ? [text] : []));
+  expect(said[0]).toBe('We have an offer.');
+  expect(asTheOther('Hello, this is Autopilot, the assistant of Alex.', 'Ann Lee', 'Autopilot')).toBe(true);
+  for (const own of [
+    'Hello, Ann Lee speaking.',
+    'No, this is Ann, we spoke before.',
+    'Ann, credit manager at Lee.'
+  ])
+    expect(asTheOther(own, 'Ann Lee', 'Autopilot')).toBe(false);
+});
+
+it('makes room for a call that rings for the player, also while they still read the last one', async () => {
+  ring();
+  await pass(4000);
+  liveCall.set((s) => void (s.watched = true));
+  hangUpFor(callNow.get().call!.id);
+  await pass(6000);
+  expect(liveCall.get().call).toMatchObject({ step: 'ended' });
+  phoneTalks.set((s) => void (s.takes = 'none'));
+  ring();
+  expect(callNow.get().call).toMatchObject({ phase: 'incoming' });
+  expect(callNow.get().call?.bot).toBeUndefined();
+  expect(liveCall.get().call).toBeNull();
+});
+
 it('shows who somebody says they are, as a guess', async () => {
   theirs = 'Hello, my name is Ann Lee, I ring about the shelf.';
   ring();
@@ -295,6 +347,25 @@ it('shows who somebody says they are, as a guess', async () => {
   await pass(20_000);
   expect(liveCall.get().call?.who ?? shownAt(number).name).toBe('Maybe: Ann Lee');
   expect(phoneTalks.get().talks[0].who).toBe('Ann Lee');
+});
+
+it('also takes the name of somebody it rang itself', async () => {
+  const number = '+1 (360) 555-0129';
+  service('calls').ring({ actorId: 'ann', number, situation: 'She sells paper.' });
+  await pass(3000);
+  hangUpFor(callNow.get().call!.id);
+  await pass(3000);
+  expect(shownAt(number).name).toBe('(360) 555-0129');
+  picksUp = 'Hello? Ann Lee speaking.';
+  const goal = 'Ask for the price.';
+  schedule(
+    'basics.bot.ring',
+    { companyId: 'co', run: pilotOf('co')!.run, number, goal, tries: 0 },
+    { at: clock.now(), key: 'bot.ring:name' }
+  );
+  await pass(500);
+  await pass(60_000);
+  expect(shownAt(number).name).toBe('Maybe: Ann Lee');
 });
 
 it('says goodbye to the first caller, and the player has the second one', async () => {

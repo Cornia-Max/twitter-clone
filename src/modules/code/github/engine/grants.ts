@@ -5,6 +5,8 @@ import { contributeBrief } from '@/world/brief';
 import { orgOf } from '@/world/orgs';
 import { grantPowers } from '@/world/powers';
 import { compact, plural } from '@/ui/format';
+import { isPro } from '../../vscode/engine/copilot';
+import { code } from '../../vscode/engine/state';
 import { me, SERVICE } from './account';
 import { gained, stop, totalAt } from './growth';
 import { personOf } from './people';
@@ -12,7 +14,7 @@ import { proposeChange } from './pulls';
 import { myRepos, receiveFork, receiveStar } from './repos';
 import { findRepo, fullNameOf, patchRepo, tell } from './state';
 import { openThread } from './threads';
-import type { Actor } from '@/contracts/actors';
+import type { Ability, Actor } from '@/contracts/actors';
 import type { Unsubscribe } from '@/contracts/common';
 import type { Power } from '@/world/powers';
 import type { Published } from '@/world/published';
@@ -164,7 +166,7 @@ function facts(): string {
   const now = clock.now();
   const list = myRepos();
   return [
-    `Account @${account.username}, since ${new Date(account.createdAt).toDateString()}, GitHub Free.`,
+    `Account @${account.username}, since ${new Date(account.createdAt).toDateString()}, GitHub Free, ${isPro(code.get().copilot) ? 'Copilot Pro' : 'Copilot Free'}.`,
     `${plural(list.length, 'repository', 'repositories')}: ${
       list
         .slice(0, 12)
@@ -187,7 +189,21 @@ const support = (): Unsubscribe =>
     facts,
     abilities: () => {
       const gone = myRepos().filter(({ removal }) => removal?.reason === 'rules');
-      return gone.length
+      const copilot: Ability[] = isPro(code.get().copilot)
+        ? []
+        : [
+            {
+              id: 'copilot_for_free',
+              what: 'give Copilot Pro for nothing: to verified students and teachers, to the maintainer of an open source project many people use, or after an outage. amount: months, 1 to 12.',
+              allow: ({ amount = 0 }) => (amount >= 1 && amount <= 12 ? true : 'between 1 and 12 months'),
+              run: ({ amount = 1 }) => {
+                const until = clock.now() + Math.round(amount) * 30 * DAY;
+                code.set(({ copilot: own }) => void Object.assign(own, { on: true, proUntil: until }));
+                return `Copilot Pro is free on this account until ${new Date(until).toDateString()}.`;
+              }
+            }
+          ];
+      const restore: Ability[] = gone.length
         ? [
             {
               id: 'restore_repository',
@@ -202,6 +218,7 @@ const support = (): Unsubscribe =>
             }
           ]
         : [];
+      return [...restore, ...copilot];
     }
   });
 

@@ -83,7 +83,7 @@ export function toHubRepo(repo: RepoRecord): HubRepo {
     head: repo.head,
     tags: tagsOf(type, repo.meta, repo.files, repo.inspection),
     pipeline: type === 'model' ? pipelineOf(repo.meta, repo.inspection) : undefined,
-    library: type === 'model' ? libraryOf(repo.meta, repo.files) : undefined,
+    library: type === 'model' ? libraryOf(repo.meta, repo.files, repo.inspection) : undefined,
     license: repo.meta.license,
     createdAt: repo.createdAt,
     updatedAt: repo.updatedAt,

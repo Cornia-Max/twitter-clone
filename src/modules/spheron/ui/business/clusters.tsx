@@ -38,7 +38,7 @@ function Cluster({ r, go }: { r: ClusterReservation; go: (to: string) => void })
       </div>
       <dl className='mt-4 grid grid-cols-2 gap-4 @2xl:grid-cols-4'>
         {[
-          ['Nodes', `${nodesOf(r.gpuCount)} of 8 GPUs`],
+          ['Nodes', `${nodesOf(r.gpuCount)} with 8 GPUs each`],
           ['Price', `${rate(r.hourlyCents)}/hr per GPU`],
           ['Per 30 days', usd(monthly(r))],
           ['From', day(r.startsAt)],

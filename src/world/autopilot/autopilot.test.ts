@@ -5,6 +5,7 @@ import { moveByHand } from '@/kernel/time';
 import { startAutopilot } from '.';
 import { answerAsk, answerFreely, letDecide } from './asks';
 import { talkTo } from './chat';
+import { phoneTalks } from './calls/state';
 import { goodLimits, holds, judge, meansStop } from './limits';
 import { lookIn } from './look';
 import { addSource, addUndo } from './registry';
@@ -290,6 +291,19 @@ describe('at work', () => {
     await pass(DAY + HOUR);
     expect(autopilot.get().asks.find(({ id }) => id === b.id)?.status).toBe('lapsed');
     expect(paid).toHaveBeenCalledTimes(1);
+  });
+  it('looks at it again when they have talked on the phone since', async () => {
+    list = [matter({ actorId: 'dale' })];
+    json.mockResolvedValue({ decisions: [decided('pay')] });
+    startPilot('co', 'Northwind', limits);
+    for (let i = 0; i < 60 && log()[0]?.status !== 'planned'; i++) await pass(5 * SECOND);
+    expect(log()[0]).toMatchObject({ status: 'planned' });
+    const talk = { id: 'call_9', actorId: 'dale', state: 'done', lines: [], at: clock.now(), seconds: 30 };
+    phoneTalks.set((s) => void (s.talks = [talk as never]));
+    const { id } = log()[0];
+    await pass(5 * MINUTE);
+    expect(log().find((l) => l.id === id)).toMatchObject({ status: 'called_off' });
+    phoneTalks.reset();
   });
   it('asks nothing any more once it accepts by itself, and goes through what is open', async () => {
     const loan = matter({ id: 'test:9', title: 'A loan' });

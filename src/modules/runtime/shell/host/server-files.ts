@@ -1,4 +1,5 @@
 import { SECOND } from '@/kernel/clock';
+import { clusterOf } from './network';
 import type { Host } from './host';
 
 const SYSTEM_USERS = `root:x:0:0:root:/root:/bin/bash
@@ -311,7 +312,11 @@ export function serverFiles(
       'CONFIG_TRANSPARENT_HUGEPAGE=y\nCONFIG_TCP_CONG_BBR=m\nCONFIG_MD_RAID0=m\nCONFIG_XFS_FS=m\n',
     '/boot/grub': null,
     '/boot/efi/EFI/ubuntu': null,
-    [`/etc/hosts`]: `127.0.0.1 localhost\n127.0.1.1 ${name}\n\n# The following lines are desirable for IPv6 capable hosts\n::1 ip6-localhost ip6-loopback\nfe00::0 ip6-localnet\nff00::0 ip6-mcastprefix\nff02::1 ip6-allnodes\nff02::2 ip6-allrouters\n`
+    [`/etc/hosts`]: `127.0.0.1 localhost\n127.0.1.1 ${name}\n\n# The following lines are desirable for IPv6 capable hosts\n::1 ip6-localhost ip6-loopback\nfe00::0 ip6-localnet\nff00::0 ip6-mcastprefix\nff02::1 ip6-allnodes\nff02::2 ip6-allrouters\n${clusterOf(
+      host
+    )
+      .map((one) => `${one.machine.ssh.host} ${one.name}\n`)
+      .join('')}`
   };
   if (own) files[`/home/${own}/.bash_logout`] = BASH_LOGOUT;
   return files;

@@ -60,6 +60,7 @@ import { dtmf, LINE_SOUNDS, loop, openLine, wakeSound } from '../sound';
 import { lineVolume, speakingTime } from './speech';
 import { callNow, calls, logCall } from './state';
 import {
+  asTheOther,
   callersSide,
   getsThrough,
   leftMessage,
@@ -1222,34 +1223,60 @@ function think(
       ? lines
       : [{ from: 'other' as const, name: 'The line', text: 'is connected.', at: clock.now() }]
   };
-  const aside = {
-    signal: mine.stop.signal,
-    doing: (actions: PlannedAction[]) => {
-      mine.actions = actions as DeskAction[];
-    },
-    hear: (sentence: string) => {
-      mine.sentences.push(sentence);
-      if (mine.out) utterFirst(mine, mine.out);
-    },
-    found: () => tellFound(mine, call.id, saidSoFar(call.id))
+  type Answered = (ConverseResult & { actorId?: Id }) | undefined;
+  /** `side`: they have begun with the words of the one they are talking to, and are asked once more. */
+  const ask = async (side?: string): Promise<Answered> => {
+    const stop = new AbortController();
+    const off = (): void => stop.abort();
+    mine.stop.signal.addEventListener('abort', off, { once: true });
+    let wrong = false;
+    let first = true;
+    const aside = {
+      signal: stop.signal,
+      doing: (actions: PlannedAction[]) => {
+        if (!wrong) mine.actions = actions as DeskAction[];
+      },
+      hear: (sentence: string) => {
+        if (!side && first && call.bot && actor && asTheOther(sentence, actor.name, call.bot.name)) {
+          wrong = true;
+          mine.actions = [];
+          stop.abort();
+        }
+        first = false;
+        if (wrong) return;
+        mine.sentences.push(sentence);
+        if (mine.out) utterFirst(mine, mine.out);
+      },
+      found: () => tellFound(mine, call.id, saidSoFar(call.id))
+    };
+    const asked = side ? { ...request, situation: `${situation}\n${side}` } : request;
+    try {
+      const result = await (party.desk && !rang
+        ? askDesk(
+            {
+              ...party.desk,
+              abilities: (account) => [...(party.desk?.abilities?.(account) ?? []), ...leave]
+            },
+            asked,
+            'live',
+            (one, lane) => talk({ ...one, ...aside }, lane)
+          )
+        : actor
+          ? talk({ ...asked, ...aside, actorId: actor.id, abilities: [...own, ...leave] }, 'live')
+          : undefined);
+      if (!wrong) return result;
+    } catch (error) {
+      if (!wrong || mine.stop.signal.aborted) throw error;
+    } finally {
+      mine.stop.signal.removeEventListener('abort', off);
+    }
+    return ask(
+      `What is written now is said by ${actor?.name}, to the assistant ${call.bot?.name}, and by nobody else: the answer to what they want is the assistant's to give, not theirs.`
+    );
   };
   const leave = stay ? [] : [HANG_UP];
   const own = (kind && call.matter && kind.abilities?.(call.matter.ref, lines)) ?? [];
-  const work: Promise<(ConverseResult & { actorId?: Id }) | undefined> =
-    party.desk && !rang
-      ? askDesk(
-          {
-            ...party.desk,
-            abilities: (account) => [...(party.desk?.abilities?.(account) ?? []), ...leave]
-          },
-          request,
-          'live',
-          (asked, lane) => talk({ ...asked, ...aside }, lane)
-        )
-      : actor
-        ? talk({ ...request, ...aside, actorId: actor.id, abilities: [...own, ...leave] }, 'live')
-        : Promise.resolve(undefined);
-  void work.then(
+  void ask().then(
     (result) => {
       mine.over = true;
       // Only the finished answer knows which department and which login the deeds belong to.

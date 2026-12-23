@@ -15,7 +15,7 @@ import {
   resolveRevision
 } from './branches';
 import { hashOf } from './pulls';
-import { send, uploadFolder } from './push';
+import { notYours, send, uploadFolder } from './push';
 import {
   canSee,
   createRepo,
@@ -32,6 +32,7 @@ import { gradio } from './running';
 import { lookUpAs } from './endpoints/kinds';
 import { providersFor } from './endpoints/router';
 import { serve } from './endpoints/runner';
+import { serveBench } from './loading/work';
 import { changeOf, differs } from './changes';
 import { pushReal, realKey, realName, realTarget, uploadReal } from './real';
 import { findRepo, hub, keyOf, liveRepos } from './state';
@@ -456,6 +457,13 @@ function hubWith(token: string | null, volume?: string): HubService {
         );
       return made;
     },
+    mayUpload: ({ repoId, type, createPr }) => {
+      const repo = findRepo(type, repoId);
+      return (
+        refused() ??
+        (createPr || !repo || owns(repo.owner, accountNamed(record!.owner)) ? null : notYours(repo.id, type))
+      );
+    },
     uploadFolder: async (input) => {
       const no = refused();
       if (no) return { ok: false, error: no };
@@ -543,7 +551,7 @@ function hubWith(token: string | null, volume?: string): HubService {
 export const hubService: HubService = {
   ...hubFor(() => me()),
   gradio,
-  serve,
+  serve: (name, payload, from) => serveBench(name, payload, from) ?? serve(name, payload, from),
   providers: async (id, username) => {
     const found = await lookUpAs(id, username);
     return found.ok && found.model.kind !== 'empty' ? providersFor(found.model) : null;

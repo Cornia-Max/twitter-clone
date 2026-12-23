@@ -508,7 +508,12 @@ function downloadBlocking(url) {
   const request = new XMLHttpRequest();
   request.open('GET', url, false);
   request.responseType = 'arraybuffer';
-  request.send();
+  try {
+    request.send();
+  } catch {
+    // Every browser words this in its own way, and Safari leaves out the address.
+    throw new Error(`${url}: no answer`);
+  }
   if (request.status !== 200) throw new Error(`${url}: ${request.status}`);
   return new Uint8Array(request.response);
 }

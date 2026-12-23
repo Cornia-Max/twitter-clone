@@ -11,6 +11,7 @@ import {
   cabinet,
   companyById,
   gather,
+  outgrown,
   piecesOf,
   putAway,
   questionsOf,
@@ -55,7 +56,8 @@ export function RequestCard({
   account: SimAccount;
   open: (draftId: Id) => void;
 }): React.JSX.Element | null {
-  const { asked } = requests.use((s) => ({ asked: s.byId[item.id] }));
+  const { kept } = requests.use((s) => ({ kept: s.byId[item.id] }));
+  const asked = kept && outgrown(kept) ? undefined : kept;
   const worth = worthReading(item);
   const [reading, setReading] = useState(false);
   useEffect(() => {

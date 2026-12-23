@@ -144,6 +144,21 @@ describe('editors', () => {
 });
 
 describe('tmux', () => {
+  it('hands what was exported on to its panes', async () => {
+    const t = testTerminal();
+    await t.shows(PROMPT);
+    t.type('export HF_TOKEN=hf_handed_on\r');
+    t.type(
+      'tmux new -d "echo token=$HF_TOKEN > /tmp/a; env > /tmp/b"; sleep 0.5; grep -c hf_handed_on /tmp/b\r'
+    );
+    await t.shows(/\n1\n/);
+    t.type('tmux\r');
+    await t.shows(/\[\d\] 0:bash\*/);
+    t.type('echo "is $HF_TOKEN in $TERM"\r');
+    await t.shows('is hf_handed_on in tmux-256color');
+    t.type('tmux kill-server\r');
+    await t.shows('[server exited]');
+  });
   it('keeps programs running while detached, in several windows and panes', async () => {
     const t = testTerminal({ volume: 'mux' });
     await t.shows(PROMPT);

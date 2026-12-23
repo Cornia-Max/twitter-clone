@@ -124,13 +124,19 @@ export function cardProblems(readme: string, type: RepoType, licences: readonly 
 const has = (files: readonly Pick<RepoFile, 'path'>[], pattern: RegExp): boolean =>
   files.some(({ path }) => pattern.test(path));
 
-export function libraryOf(meta: CardMeta, files: readonly Pick<RepoFile, 'path'>[]): string | undefined {
+export function libraryOf(
+  meta: CardMeta,
+  files: readonly Pick<RepoFile, 'path'>[],
+  config?: Inspection
+): string | undefined {
   if (meta.library) return meta.library.toLowerCase();
   if (has(files, /^adapter_config\.json$/)) return 'peft';
   if (has(files, /^model_index\.json$/)) return 'diffusers';
   if (has(files, /^modules\.json$|^config_sentence_transformers\.json$/)) return 'sentence-transformers';
   if (has(files, /\.gguf$/) && !has(files, /^config\.json$/)) return 'gguf';
-  if (has(files, /^config\.json$/) && has(files, /\.(safetensors|bin)$/)) return 'transformers';
+  if (has(files, /^config\.json$/) && has(files, /\.(safetensors|bin)$/))
+    // Any script can write a config.json. It is one for transformers when it names a kind of model.
+    return !config || config.modelType || config.architecture ? 'transformers' : undefined;
   if (has(files, /\.keras$/)) return 'keras';
   if (has(files, /\.(joblib|pkl|skops)$/)) return 'sklearn';
   if (has(files, /\.onnx$/)) return 'onnx';
@@ -176,7 +182,7 @@ export function tagsOf(
   return [
     ...new Set(
       [
-        type === 'model' && libraryOf(meta, files),
+        type === 'model' && libraryOf(meta, files, inspection),
         ...formats,
         inspection.modelType,
         type === 'model' && pipelineOf(meta, inspection),

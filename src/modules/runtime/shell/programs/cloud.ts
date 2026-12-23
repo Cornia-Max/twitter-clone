@@ -407,7 +407,6 @@ async function finalStage(p: Proc): Promise<number> {
     // Reported by the stage before.
   }
   const env = { ...p.env, HOME: '/root', USER: 'root', LOGNAME: 'root', SHELL: '/bin/bash' };
-  const started = clock.now();
   let failed = 0;
   const packages = texts(c.packages);
   const apt = async (...args: string[]): Promise<number> =>
@@ -491,7 +490,7 @@ async function finalStage(p: Proc): Promise<number> {
         ],
         { env }
       );
-  const seconds = ((clock.now() - started) / 1000 + p.host.uptimeMs() / 1000).toFixed(2);
+  const seconds = up(p);
   const message =
     typeof c.final_message === 'string'
       ? c.final_message

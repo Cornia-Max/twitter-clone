@@ -11,8 +11,10 @@ import { canAsk, dollars, includedLeft } from '../../engine/endpoints/wallet';
 import { endpoints } from '../../engine/endpoints/state';
 import { openUrl } from '@/os/api';
 import { A, Drop, Icon, line, Modal, useNav } from '../kit';
+import { isUnexplained } from '../../engine/loading/need';
 import { CodeModal } from './code';
 import { PayModal } from './credits';
+import { Loadable } from './loadable';
 import { Playground } from './play';
 import type { Lookup } from '../../engine/endpoints/kinds';
 import type { Offer, Price } from '../../engine/endpoints/router';
@@ -55,6 +57,13 @@ export function TryBox({ repo }: { repo: RepoView }): React.JSX.Element | null {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `version` says when any of it is another one
   }, [version]);
   const model = found?.ok ? found.model : null;
+  /** The version whose files looked complete until transformers read them. */
+  const [refused, setRefused] = useState<string>();
+  const unexplained =
+    model?.unexplained ??
+    (model?.record && refused === version
+      ? 'config.json names a kind of model that transformers does not know, and the code for it is not here. So nothing can load it yet.'
+      : undefined);
   useEffect(() => {
     let alive = true;
     if (model && model.kind !== 'empty')
@@ -82,6 +91,7 @@ export function TryBox({ repo }: { repo: RepoView }): React.JSX.Element | null {
       : 'HF Inference API';
   const icon = PROVIDERS.find(({ id }) => id === (chosen?.provider ?? 'hf-inference'))?.icon;
 
+  const toLogin = (): void => navigate(`/login?next=${encodeURIComponent(pathname)}`);
   const play = (tall: boolean): React.JSX.Element | null =>
     model && (
       <Playground
@@ -91,7 +101,8 @@ export function TryBox({ repo }: { repo: RepoView }): React.JSX.Element | null {
         bench={bench}
         examples={examplesOf(repo)}
         tall={tall}
-        onBlocked={() => navigate(`/login?next=${encodeURIComponent(pathname)}`)}
+        onBlocked={toLogin}
+        onProblem={(text) => isUnexplained(text) && (setBig(false), setRefused(version))}
       />
     );
   const broke = model?.kind === 'played' && username && !canAsk(username);
@@ -109,7 +120,7 @@ export function TryBox({ repo }: { repo: RepoView }): React.JSX.Element | null {
             NEW
           </A>
         </span>
-        {model && model.kind !== 'empty' && (
+        {model && model.kind !== 'empty' && !unexplained && (
           <Drop
             label='Provider'
             align='end'
@@ -145,7 +156,7 @@ export function TryBox({ repo }: { repo: RepoView }): React.JSX.Element | null {
           />
         )}
       </div>
-      {task && (
+      {task && !(unexplained && !repo.task) && (
         <p className='mb-2 flex h-6 items-center text-sm text-gray-500'>
           <Icon name={task.icon} className='mr-1' />
           {task.name}
@@ -164,6 +175,8 @@ export function TryBox({ repo }: { repo: RepoView }): React.JSX.Element | null {
           <p>{model.why}</p>
           {model.help && <p className='mt-1 text-gray-400'>{model.help}</p>}
         </div>
+      ) : unexplained ? (
+        <Loadable repo={repo} why={unexplained} onBlocked={toLogin} />
       ) : (
         <>
           {!big && play(false)}

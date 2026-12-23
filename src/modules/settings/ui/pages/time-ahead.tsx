@@ -5,6 +5,7 @@ import { tryService } from '@/kernel/services';
 import { LONGEST_SKIP, skipTo } from '@/kernel/skip';
 import { chooseSpeed, heldBy, runningPrograms, SPEEDS, useRealTime, useSpeed } from '@/kernel/time';
 import { openApp } from '@/os/api';
+import { invoicesDue, invoicesInWords, setAutopay } from '@/world/account-desk/bills';
 import { comingUp, dueInWords, helpUnderWay, homeBills } from '@/world/meanwhile';
 import { usd } from '@/world/money';
 import { duration } from '@/ui/format';
@@ -57,6 +58,7 @@ const isWorthAsking = (from: number, to: number): boolean =>
   comingUp(from, to).length > 0 ||
   helpUnderWay(from, to).length > 0 ||
   runningPrograms().length > 0 ||
+  invoicesDue(to).length > 0 ||
   homeBills(to)?.autopay === false;
 
 export function SkipSection(): React.JSX.Element {
@@ -144,10 +146,15 @@ function householdAccount(cents: number): PaymentSource | undefined {
 const stop = (text: string): string => (text.endsWith('.') ? text : `${text}.`);
 
 function PayOnTime({
+  title,
+  without,
   source,
   on,
   onChange
 }: {
+  title: string;
+  /** What happens when it stays off. */
+  without: string;
   source: PaymentSource;
   on: boolean;
   onChange: (on: boolean) => void;
@@ -160,11 +167,9 @@ function PayOnTime({
       onClick={() => onChange(!on)}
     >
       <span className='min-w-0 flex-1'>
-        <span className='block font-medium text-(--m-text)'>Pay them on time</span>
+        <span className='block font-medium text-(--m-text)'>{title}</span>
         <span className='block text-[13px] leading-[18px]'>
-          {on
-            ? `From ${source.title}. This turns AutoPay on, and it stays on.`
-            : 'Off: first come reminders, then they cut you off, and in the end you lose your home.'}
+          {on ? `From ${source.title}. This turns AutoPay on, and it stays on.` : without}
         </span>
       </span>
       <Toggle on={on} />
@@ -174,10 +179,12 @@ function PayOnTime({
 
 /** What the player should know before it is too late to turn back. */
 function AskDialog({ jump, onClose }: { jump: Jump; onClose: () => void }): React.JSX.Element {
-  const [{ from, to, due, programs, help, home, account }] = useState(() => {
+  const [{ from, to, due, programs, help, home, account, invoices, owed, payer }] = useState(() => {
     const now = clock.now();
     const until = jump.to(now);
     const bills = homeBills(until);
+    const open = invoicesDue(until);
+    const sum = open.reduce((all, { cents }) => all + cents, 0);
     return {
       from: now,
       to: until,
@@ -185,9 +192,13 @@ function AskDialog({ jump, onClose }: { jump: Jump; onClose: () => void }): Reac
       programs: runningPrograms(),
       help: helpUnderWay(now, until),
       home: bills,
-      account: bills?.autopay === false ? householdAccount(bills.cents) : undefined
+      account: bills?.autopay === false ? householdAccount(bills.cents) : undefined,
+      invoices: open,
+      owed: sum,
+      payer: open.length ? householdAccount(sum) : undefined
     };
   });
+  const [settling, setSettling] = useState(!!payer && payer.availableCents >= owed);
   const [paying, setPaying] = useState(!!home && !!account && account.availableCents >= home.cents);
   const [late, setLate] = useState(false);
   useRealTime('You are choosing how far to skip');
@@ -199,6 +210,8 @@ function AskDialog({ jump, onClose }: { jump: Jump; onClose: () => void }): Reac
     if (to <= clock.now()) return setLate(true);
     for (const { stop: end } of programs) end();
     if (paying && account) tryService('local')?.payByItself(account.source);
+    if (settling && payer)
+      for (const actorId of new Set(invoices.map((one) => one.actorId))) setAutopay(actorId, payer.source);
     onClose();
     void skipTo(to);
   };
@@ -244,11 +257,36 @@ function AskDialog({ jump, onClose }: { jump: Jump; onClose: () => void }): Reac
               : !account && 'You have no bank account they could be paid from.'}
           </p>
         )}
-        {account && <PayOnTime source={account} on={paying} onChange={setPaying} />}
+        {account && (
+          <PayOnTime
+            title='Pay them on time'
+            without='Off: first come reminders, then they cut you off, and in the end you lose your home.'
+            source={account}
+            on={paying}
+            onChange={setPaying}
+          />
+        )}
         {account && home && account.availableCents < home.cents && (
           <p>{`There is only ${usd(Math.max(0, account.availableCents))} in ${account.title}.`}</p>
         )}
-        {!due.length && !home && !help.length && (
+        {invoices.length > 0 && (
+          <p>
+            {`${invoices.length === 1 ? 'An invoice' : `${invoices.length} invoices`} from companies: ${invoicesInWords(invoices, usd)}. ${usd(owed)} altogether.`}
+          </p>
+        )}
+        {payer && (
+          <PayOnTime
+            title={invoices.length === 1 ? 'Pay this invoice on time' : 'Pay the invoices on time'}
+            without='Off: whoever is not paid sends reminders, then switches off what you have from them. The skip stops the day before.'
+            source={payer}
+            on={settling}
+            onChange={setSettling}
+          />
+        )}
+        {payer && payer.availableCents < owed && (
+          <p>{`There is only ${usd(Math.max(0, payer.availableCents))} in ${payer.title}.`}</p>
+        )}
+        {!due.length && !home && !help.length && !invoices.length && (
           <p>{`${duration(Math.round((to - from) / MINUTE) * MINUTE, 'long')} will pass. Nothing you know of comes due.`}</p>
         )}
         {late && <p role='alert'>This moment has passed while you were reading. Go back and choose again.</p>}

@@ -18,16 +18,18 @@ export async function restoreMux(host: Host): Promise<void> {
       const { running, screen } = pane;
       const ended = running && !host.record.daemons.some((d) => running.includes(d.command));
       const note = ended
-        ? `[mirrorworld] Mirrorworld was closed or reloaded, and\nthis stopped with it: ${running}\n`
+        ? `[mirrorworld] Mirrorworld was closed or reloaded, and this stopped with it (the up arrow brings it back):\n${running}\n`
         : '';
-      return screen || note ? `${screen}\x1b[0m\n${note}` : undefined;
+      // A terminal goes back to the left edge only when it is told to.
+      return screen || note ? `${screen}\x1b[0m\n${note}`.replace(/\r?\n/g, '\r\n') : undefined;
     };
     const [first, ...others] = saved.windows;
     const session = server.create({
       name: saved.name,
       cwd: first.panes[0]?.cwd ?? host.home,
-      cols: 80,
-      rows: 23,
+      cols: saved.cols ?? 80,
+      rows: saved.rows ?? 23,
+      env: saved.env,
       createdAt: saved.createdAt,
       window: first.name || undefined,
       screen: text(first.panes[0])

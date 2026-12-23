@@ -155,6 +155,20 @@ export function sizeOf({ facts }: Known): number {
   return clamp((Math.log10(weight) - 5.5) / 6, 0.05, 0.95);
 }
 
+/** 'Appointment of the Chief Executive Officer' is the name of the letter, not of the job. */
+const NOT_A_JOB = /^\s*(?:appointment|election|office|position|post|role)\s+(?:of|as)\s+(?:the\s+)?/i;
+
+/** Badges printed with the name of the letter, before anybody looked at it. */
+function reprintBadges(): void {
+  for (const { companyId, title } of Object.values(seats.get().byId)) {
+    if (!NOT_A_JOB.test(title)) continue;
+    const job = title.replace(NOT_A_JOB, '');
+    editSeat(companyId, (s) => void (s.title = job));
+    const holding = holdingOf(companyId);
+    if (holding?.seat) setHolding({ ...holding, seat: { ...holding.seat, title: job } });
+  }
+}
+
 async function appoint(companyId: Id, at: Ms): Promise<void> {
   const actor = getActor(companyId);
   if (!actor || !activeSeat(companyId) || getSeat(companyId)!.board.length) return;
@@ -180,11 +194,7 @@ async function appoint(companyId: Id, at: Ms): Promise<void> {
   if (!activeSeat(companyId)) return;
   // Only what stands on the door: 'Chief Executive Officer', without the company and the day.
   const title =
-    answer.title
-      .split(/[,(]/)[0]
-      .replace(` of ${actor.name}`, '')
-      .replace(/^\s*(?:appointment|election|office|position|post|role)\s+(?:of|as)\s+(?:the\s+)?/i, '')
-      .trim() ||
+    answer.title.split(/[,(]/)[0].replace(` of ${actor.name}`, '').replace(NOT_A_JOB, '').trim() ||
     facts.head?.title ||
     'Chief Executive Officer';
   const board = answer.members
@@ -605,44 +615,47 @@ export const seatService: SeatService = {
   note: (companyId, text, weight) => forTheBoard(companyId, clock.now(), text, weight)
 };
 
-export const startSeat = (): Unsubscribe[] => [
-  bus.on('agreement.changed', ({ agreement, event }) => onContract(agreement, event)),
-  bus.on('holding.changed', ({ holding }) => {
-    const seat = activeSeat(holding.companyId);
-    // The player bought a majority of the place: nobody appoints them any more.
-    if (seat && holding.control && !holding.seat)
-      editSeat(holding.companyId, (s) => {
-        Object.assign(s, { status: 'left', endedAt: 0, endReason: 'You own it now' });
-      });
-  }),
-  onTask('seat.appoint', async ({ companyId }, task) => {
-    if (!activeSeat(companyId)) return;
-    if (!brainAvailable('react')) return { retryIn: 10 * MINUTE };
-    try {
-      await appoint(companyId, Math.max(task.at, clock.now()));
-    } catch (error) {
-      return later(error) ?? { retryIn: 15 * MINUTE };
-    }
-  }),
-  onTask('seat.echo', async ({ companyId }, task) => {
-    if (!activeSeat(companyId)) return;
-    if (!brainAvailable('ambient')) return { retryIn: 45 * MINUTE };
-    try {
-      await echo(companyId, Math.max(task.at, clock.now()));
-    } catch (error) {
-      return later(error);
-    }
-  }),
-  onTask('seat.pay', ({ companyId, from }, task) => payday(companyId, from, task.at)),
-  onTask('seat.gone', ({ companyId }, task) => {
-    const seat = getSeat(companyId);
-    if (seat && seat.status !== 'active')
-      announceSuccessor(
-        seat,
-        task.at,
-        seat.status === 'left'
-          ? `${playerName()} stepped down of their own accord.`
-          : `The board removed ${playerName()} a day earlier.`
-      );
-  })
-];
+export function startSeat(): Unsubscribe[] {
+  reprintBadges();
+  return [
+    bus.on('agreement.changed', ({ agreement, event }) => onContract(agreement, event)),
+    bus.on('holding.changed', ({ holding }) => {
+      const seat = activeSeat(holding.companyId);
+      // The player bought a majority of the place: nobody appoints them any more.
+      if (seat && holding.control && !holding.seat)
+        editSeat(holding.companyId, (s) => {
+          Object.assign(s, { status: 'left', endedAt: 0, endReason: 'You own it now' });
+        });
+    }),
+    onTask('seat.appoint', async ({ companyId }, task) => {
+      if (!activeSeat(companyId)) return;
+      if (!brainAvailable('react')) return { retryIn: 10 * MINUTE };
+      try {
+        await appoint(companyId, Math.max(task.at, clock.now()));
+      } catch (error) {
+        return later(error) ?? { retryIn: 15 * MINUTE };
+      }
+    }),
+    onTask('seat.echo', async ({ companyId }, task) => {
+      if (!activeSeat(companyId)) return;
+      if (!brainAvailable('ambient')) return { retryIn: 45 * MINUTE };
+      try {
+        await echo(companyId, Math.max(task.at, clock.now()));
+      } catch (error) {
+        return later(error);
+      }
+    }),
+    onTask('seat.pay', ({ companyId, from }, task) => payday(companyId, from, task.at)),
+    onTask('seat.gone', ({ companyId }, task) => {
+      const seat = getSeat(companyId);
+      if (seat && seat.status !== 'active')
+        announceSuccessor(
+          seat,
+          task.at,
+          seat.status === 'left'
+            ? `${playerName()} stepped down of their own accord.`
+            : `The board removed ${playerName()} a day earlier.`
+        );
+    })
+  ];
+}

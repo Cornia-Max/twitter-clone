@@ -78,6 +78,8 @@ export const openrouter = createSlice(
     /** Dollars bought and dollars used, per account. */
     wallets: {} as Record<Id, { bought: number; used: number }>,
     purchases: [] as Purchase[],
+    /** When support last gave somebody credits for nothing. */
+    goodwillAt: {} as Record<Id, Ms>,
     /** Newest first. */
     generations: [] as Generation[],
     rooms: {} as Record<Id, Room>,

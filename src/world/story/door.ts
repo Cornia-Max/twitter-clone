@@ -152,9 +152,9 @@ function placed(prompt: string): string {
 
 /**
  * For whoever writes the day of the one who runs a house: a secret their own house has part in can end up on their desk,
- * long before anybody outside hears of it. '' for every house without one.
+ * long before anybody outside hears of it. '' for every house without one. `before`: what lay there in the last days.
  */
-export function secretOfHouse(house: Actor | undefined): string {
+export function secretOfHouse(house: Actor | undefined, before = ''): string {
   if (!house) return '';
   const story = stories
     .get()
@@ -168,7 +168,11 @@ export function secretOfHouse(house: Actor | undefined): string {
         sideOf(one, house)
     );
   return story
-    ? `True inside this company and NOT public (${when(story)}): ${core(story, 200)} Only those whose work it is know it. When something about it needs the head of the company, one of them brings it, in private.`
+    ? `True inside this company and NOT public (${when(story)}): ${core(story, 200)} Only those whose work it is know it. ${
+        touches(story, before) >= ABOUT_IT
+          ? 'It was on the desk already: it comes back only when something new has happened with it.'
+          : 'One of the decisions now is about it, brought in private by somebody whose work it is: a cost, a risk, a date, or who else has to be told.'
+      }`
     : '';
 }
 

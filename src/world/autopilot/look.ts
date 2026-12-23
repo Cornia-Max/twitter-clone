@@ -12,7 +12,7 @@ import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { settings } from '@/world/settings';
 import { createAsk } from './asks';
-import { calledLately, onPhoneWith } from './calls/state';
+import { calledLately, onPhoneWith, phonedSince } from './calls/state';
 import { purseOf } from './cash';
 import { alwaysTheirs, costOf, holds, judge, promiseOf, withoutGaps } from './limits';
 import { tell } from './notice';
@@ -585,6 +585,13 @@ async function carry(lineId: Id): Promise<void | { retryIn: Ms }> {
   if (!matter) return changeLine(lineId, { status: 'called_off', note: 'It was settled in the meantime.' });
   if (matter.stamp !== line.stamp) {
     changeLine(lineId, { status: 'called_off', note: 'Something new came in, so I look at it again.' });
+    return again(companyId, line.matter);
+  }
+  if (!own && !line.approved && !line.matter.startsWith('call:') && phonedSince(line.at, matter.actorId)) {
+    changeLine(lineId, {
+      status: 'called_off',
+      note: 'We have talked on the phone since, so I look at it again.'
+    });
     return again(companyId, line.matter);
   }
   const act = matter.acts.find(({ id }) => id === line.act);

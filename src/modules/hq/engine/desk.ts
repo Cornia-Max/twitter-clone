@@ -174,7 +174,13 @@ export async function prepareDesk(firmId: Id, at: Ms, lane: 'live' | 'react' = '
       `<company>\n${insideOf(firm)}\nProducts: ${firm.about.products.map((p) => `${p.name}: ${p.what}`).join('; ')}\n</company>`,
       `<staff>\n${team.map((p, i) => `${refs[i]}: ${personLine(p)}${p.secret ? `; keeps to themselves: ${p.secret}` : ''}; writes: ${oneLine(getActor(p.id)?.voice ?? '')}`).join('\n')}\n</staff>`,
       `<happened>\n${recall({ actorId: firmId, about: firm.name, limit: 8 }).join('\n')}\n</happened>`,
-      secretOfHouse(getActor(firmId)),
+      secretOfHouse(
+        getActor(firmId),
+        seat.decisions
+          .slice(0, 30)
+          .map((d) => `${d.title} ${d.text}`)
+          .join('\n')
+      ),
       !first &&
         `<was_on_the_desk_already>\n${seat.decisions
           .slice(0, 12)

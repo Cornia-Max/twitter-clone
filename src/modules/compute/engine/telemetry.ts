@@ -37,7 +37,8 @@ export function telemetryOf(machine: Machine, at: Ms = clock.now()): Telemetry {
     ? Array.from({ length: machine.gpuCount }, (_, index): Telemetry['gpus'][number] => {
         const dead = machine.deadGpus?.includes(index);
         const wanted = utilOf(load, index);
-        const busy = wanted > 0.004;
+        // A GPU that waits for the rest of the program most of the time shows 1 %, one without work 0 %.
+        const busy = wanted > 0;
         // Data loading and synchronisation make short dips in an otherwise flat line.
         const dip = busy && hash(`${id}:dip:${Math.floor(at / (7 * SECOND))}`) % 23 === 0 ? 0.25 : 0;
         const util =

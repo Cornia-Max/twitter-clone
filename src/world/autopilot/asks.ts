@@ -8,7 +8,7 @@ import { judge } from './limits';
 import { lookIn, ownMatter, plan, write } from './look';
 import { HOME, pathOf } from './notice';
 import { matterOf } from './registry';
-import { askOf, autopilot, changePilot, pilotOf, usedToday } from './state';
+import { askOf, autopilot, changeLine, changePilot, pilotOf, usedToday } from './state';
 import type { Cents, Id, Unsubscribe } from '@/contracts/common';
 import type { Ask, Choice, Matter, Pilot } from './types';
 
@@ -130,6 +130,11 @@ async function follow(ask: Ask, choice: Choice, approved: boolean): Promise<void
     });
     return lookIn(ask.companyId, 1000);
   }
+  // What it had meant to write after the call, "before we can decide", no longer fits their word.
+  if (approved && ask.matter.startsWith('call:'))
+    for (const { id, matter: of, status } of autopilot.get().log)
+      if (of === ask.matter && status === 'planned')
+        changeLine(id, { status: 'called_off', note: 'You have decided it.' });
   plan(pilot, matter, steps, { approved });
 }
 

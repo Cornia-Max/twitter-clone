@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from 'vitest';
-import { brief, neutral, neutralFor, toYou } from './neutral';
+import { brief, bySelf, neutral, neutralFor, toYou } from './neutral';
 
 test.each([
   ['Alex decides whether he is coming.', 'Alex decides whether they are coming.'],
@@ -33,6 +33,9 @@ describe('cards the player reads', () => {
       'Yes, buy the HP DesignJet'
     );
     expect(brief('Say no.', 34)).toBe('Say no');
+    expect(brief('Agreed to the $2,900 yearly ink deal once the written terms arrive', 56)).toBe(
+      'Agreed to the $2,900 yearly ink deal'
+    );
   });
 });
 
@@ -46,3 +49,11 @@ describe('neutralFor', () => {
     ['Alex met Tom Hale, and he agreed.', 'Alex met Tom Hale, and he agreed.']
   ])('%s', (text, out) => expect(neutralFor(text, 'Alex')).toBe(out));
 });
+
+test.each([
+  ["That is above the bot's limit.", 'That is above my limit.'],
+  ['Autopilot did not agree to the payment', 'I did not agree to the payment'],
+  ['The assistant said no.', 'I said no.'],
+  ["It is final. Autopilot's yes stands.", 'It is final. My yes stands.'],
+  ['You can switch Autopilot off.', 'You can switch Autopilot off.']
+])('tells it itself: %s', (text, out) => expect(bySelf(text, 'Autopilot')).toBe(out));

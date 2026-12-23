@@ -18,7 +18,16 @@ export { dropCabinet, dropOrder, legalPath, lineOf, makePaper, newestOf, orderPa
 export type { Line, OrderInput } from './make';
 export { PaperQuestion, planPaper } from './write';
 export type { Plan } from './write';
-export { gather, impostor, piecesOf, putAway, questionsOf, readRequest, requests } from './requests';
+export {
+  gather,
+  impostor,
+  outgrown,
+  piecesOf,
+  putAway,
+  questionsOf,
+  readRequest,
+  requests
+} from './requests';
 export type { Asked, Gathered, Message, Need, Piece } from './requests';
 export { checkFiles, readFiles, wordsIn } from './read';
 export type { Sent } from './read';

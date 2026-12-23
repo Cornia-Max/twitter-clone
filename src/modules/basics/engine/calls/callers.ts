@@ -144,3 +144,17 @@ export const WHO_RINGS = [
   ['contacts', 'Contacts only']
 ] as const;
 export type WhoRings = (typeof WHO_RINGS)[number][0];
+
+/** Speaks with the words of the other end: greets itself by name, or says that it is the assistant. */
+export function asTheOther(text: string, name: string, bot: string): boolean {
+  const safe = (word: string): string => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const first = safe(name.trim().split(/\s+/)[0] ?? '');
+  return (
+    (!!first &&
+      new RegExp(
+        `^\\W*(?:no|yes|yeah|hi|hello|hey|thanks|thank you|ok|okay|sorry|understood|right|sure|good (?:morning|afternoon|evening))[,.!]? ${first}[,.!?]`,
+        'i'
+      ).test(text)) ||
+    new RegExp(`\\b(?:this is|I am|I['\\u2019]m) ${safe(bot)}\\b`, 'i').test(text)
+  );
+}
