@@ -8,7 +8,7 @@ import { withAbroad } from '@/world/companies/register';
 import { mail } from '@/world/comms';
 import { companies } from '@/world/company';
 import { money } from '@/world/money';
-import { kindsFor, factsOf } from '@/world/papers';
+import { kindsFor, factsOf, lineOf } from '@/world/papers';
 import { bringBack, startAbroad } from '.';
 import { fileAbroad } from './founding';
 import { newDraft } from '../state';
@@ -89,6 +89,11 @@ it('founds a GmbH: the notary first, half the capital in an account, no EIN', as
   expect(letters()).toContain('Nordlicht GmbH is registered, with all its papers');
   expect(kindsFor(company).some(({ id: kind }) => kind === 'ein')).toBe(false);
   expect(kindsFor(company).some(({ id: kind }) => kind === 'tax_number')).toBe(true);
+  // The papers of the register lie in the cabinet, and the mail holds them under their titles.
+  for (const kind of kindsFor(company).filter(({ by }) => by === 'register'))
+    expect(lineOf(company, kind).state).toBe('ready');
+  const sent = mail.get().items.find(({ subject }) => subject.endsWith('with all its papers'))!;
+  expect(sent.attachments?.map(({ name }) => name)).toContain(`${kindsFor(company)[0].title(company)}.pdf`);
   expect(factsOf(company).find(({ label }) => label === 'EIN')?.value).toMatch(/not an American company/);
 });
 

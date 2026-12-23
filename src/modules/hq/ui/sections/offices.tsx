@@ -364,7 +364,7 @@ export function Offices(): React.JSX.Element {
               <p className='text-[17px] font-medium'>
                 {office ? placeText(office.place) : (street ?? 'Not known')}
               </p>
-              {office && street && <p className={QUIET}>{street}</p>}
+              {office && street && street !== placeText(office.place) && <p className={QUIET}>{street}</p>}
               {office?.since ? (
                 <p className={cn('mt-1 flex flex-wrap items-center gap-1.5', QUIET)}>
                   <SimMark provenance='simulated' /> Since {day(office.since)}, in this world.

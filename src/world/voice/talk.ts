@@ -72,7 +72,10 @@ function transcriptOf(actor: Actor, lines: TranscriptLine[], most = 40): string 
   return lines
     .slice(-most)
     .map(({ from, name, text }) =>
-      line(from === 'player' ? (name ?? playerName()) : (name ?? (from === 'actor' ? actor.name : 'Someone')), text)
+      line(
+        from === 'player' ? (name ?? playerName()) : (name ?? (from === 'actor' ? actor.name : 'Someone')),
+        text
+      )
     )
     .join('\n');
 }

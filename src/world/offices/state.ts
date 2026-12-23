@@ -29,7 +29,7 @@ export interface Voice {
 export interface MovePlan {
   to: GeoPlace;
   /** Where it sat when this was worked out. */
-  from?: GeoPlace;
+  from?: GeoPlace | null;
   /** Street and number, from the open map. */
   address?: string;
   spot?: { lat: number; lon: number };

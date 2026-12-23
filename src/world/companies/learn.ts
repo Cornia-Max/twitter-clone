@@ -3,6 +3,7 @@ import { brain } from '@/brain';
 import { clock } from '@/kernel/clock';
 import { lookUp } from '@/world/lookup';
 import { sheetOf } from './index';
+import { unitsOf } from './money';
 import { abroad } from './state';
 import type { Form, Sheet } from './types';
 
@@ -22,7 +23,7 @@ export const otherCountries = (): { id: string; name: string }[] =>
 
 const SYSTEM = `You know company law and taxes of every country and fill in one sheet about founding and keeping a small company in one of them: the rules of a game that wants to be true to life. Use the notes from the web first, then what you know. All sums are in the money of that country, whole units, without tax. The sheet is always complete, also when the notes are empty: you know these countries, so give your best figure for every number, of the size it really has there. 0 stands only where something really costs nothing or does not exist. Every text is a plain statement for the founder. Doubt has one place, the list under open; words like "not verified", "unknown" or "check with" stand nowhere. Short plain English, native names of forms and offices where people there use them.
 - currency: ISO code.
-- form: the limited company a young company takes there. short: what people say (d.o.o., AS, Oy). ending: what stands behind the name. owned_like: "LLC" for a private limited liability company with parts, "C Corporation" for one with shares.
+- form: the limited company a young company takes there. short: what people say (d.o.o., AS, Oy). ending: only the letters behind the name. owned_like: "LLC" for a private limited liability company with parts, "C Corporation" for one with shares.
 - fees: what a founder pays until it exists, each with what for. With notary or lawyer if the law wants one.
 - capital_least: the least share capital, 0 when there is none. capital_paid: which part of it has to be paid in before the registration, 0 to 1.
 - register, tax_office: names of the two offices. register_days, tax_days: calendar days each really takes.
@@ -30,7 +31,7 @@ const SYSTEM = `You know company law and taxes of every country and fill in one 
 - who: one or two sentences: who may found it, whether one person is enough, whether somebody from the country is needed.
 - needs: under six words, what a founder from abroad needs ("Passport, address, tax number").
 - local_person: true when somebody living there has to be director or agent; local_person_fee: what a firm takes for it a year.
-- address_fee: a rented address, a year.
+- address_fee: what an office that takes the mail in costs a year, never 0.
 - register_number, tax_number, tax_number_long: how the two numbers are called there.
 - papers: what the certificate, the articles, the register extract and the proof of good standing are called.
 - profit_rate 0 to 1 with profit_text; sales tax with rate and threshold (0 rate when there is none); social_text: what employers pay on top.
@@ -92,21 +93,22 @@ const Learned = z.object({
 /** Somebody careful answered with doubts instead of a sheet: nobody can found a company with that. */
 const HEDGED = /not (been )?(verified|confirmed|checked)|unverified|unknown|do not rely/i;
 export const isPoor = (a: z.infer<typeof Learned>): boolean =>
-  HEDGED.test(JSON.stringify({ ...a, open: [] })) ||
-  !a.banks.length ||
-  a.register_days <= 0 ||
-  a.address_fee <= 0;
+  HEDGED.test(JSON.stringify({ ...a, open: [] })) || !a.banks.length;
 
 const clean = (n: number, most = 1e12): number => (Number.isFinite(n) ? Math.min(most, Math.max(0, n)) : 0);
 const part = (n: number): number => clean(n > 1 ? n / 100 : n, 1);
 const dayIn = (text: string, instead: string): string => /\d\d-\d\d$/.exec(text)?.[0] ?? instead;
 
 export function sheetFrom(id: string, name: string, a: z.infer<typeof Learned>, at: number): Sheet {
+  const currency = /\b[A-Z]{3}\b/.exec(a.currency)?.[0] ?? 'USD';
+  const ending = a.form.ending.replace(/\s*\(.*$/, '').trim() || a.form.short;
+  // Nowhere does an office take in mail for nothing.
+  const address = clean(a.address_fee) || Number(unitsOf(35_000, currency).toPrecision(1));
   const form: Form = {
     id: 'main',
     short: a.form.short,
     long: a.form.long,
-    ending: a.form.ending,
+    ending,
     type: a.form.owned_like,
     fees: a.fees.slice(0, 6).map(({ label, units }) => [label, clean(units)]),
     ...(a.capital_least > 0 && {
@@ -127,9 +129,9 @@ export function sheetFrom(id: string, name: string, a: z.infer<typeof Learned>, 
     id,
     flag: id.toLowerCase(),
     name,
-    currency: /\b[A-Z]{3}\b/.exec(a.currency)?.[0] ?? 'USD',
+    currency,
     forms: [form],
-    names: `It ends with ${a.form.ending}.`,
+    names: `It ends with ${ending.replace(/\.$/, '')}.`,
     words: a.words.slice(0, 8).map((word) => word.toLowerCase()),
     who: a.who,
     needs: a.needs,
@@ -160,7 +162,7 @@ export function sheetFrom(id: string, name: string, a: z.infer<typeof Learned>, 
           {
             id: 'virtual',
             text: 'An office that takes the mail in and scans it',
-            fee: clean(a.address_fee),
+            fee: address,
             yearly: true
           },
           { id: 'own', text: 'I have one', asks: 'Street, number, town' }

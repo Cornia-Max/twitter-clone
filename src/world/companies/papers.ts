@@ -52,8 +52,7 @@ function paper(
   for (const byte of bytes) binary += String.fromCharCode(byte);
   const made: Paper = {
     id: `${companyId}:${name}`,
-    // By its title: Gmail tells by it that this is the same paper as the one in the cabinet.
-    name: `${title.replace(/[\\/:*?"<>|]+/g, ' ')}.pdf`,
+    name: `${name}.pdf`,
     mime: 'application/pdf',
     sizeBytes: bytes.length,
     url: `data:application/pdf;base64,${btoa(binary)}`,

@@ -330,6 +330,17 @@ describe('at work', () => {
     expect(by('Hello.', { kind: 'unlawful' })).toBe('leave');
     expect(by('Hello.', { kind: 'trick' })).toBe('leave');
   });
+  it('may name a sum it neither pays nor promises', async () => {
+    const say = matter({ id: 'test:13' });
+    list = [{ ...say, acts: say.acts.filter(({ id }) => id === 'post') }];
+    json.mockResolvedValue({
+      decisions: [decided('post', { text: 'The range is $24,000,000 to $30,000,000 a year. No offer yet.' })],
+      next: []
+    });
+    startPilot('co1', 'Acme', limits);
+    await pass(MINUTE);
+    expect(log()[0]).toMatchObject({ status: 'done' });
+  });
   it('gives one question back and asks about the next', async () => {
     list = [matter({ id: 'test:11' })];
     json.mockResolvedValue({ decisions: [decided('pay', { kind: 'loan' })], next: [] });

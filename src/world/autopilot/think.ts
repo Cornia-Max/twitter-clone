@@ -156,11 +156,14 @@ function earlier(pilot: Pilot): string[] {
         `${day(l.at)}: ${l.title}: ${l.what} (${HOW[l.status]})${l.taught ? `. They would have: ${l.taught}` : ''}`
     );
   const answers = asks
-    .filter((a) => a.companyId === pilot.companyId && a.status === 'answered')
+    // What it was told to decide itself says nothing about what the player wants.
+    .filter(
+      (a) => a.companyId === pilot.companyId && a.status === 'answered' && a.answer !== 'Autopilot decides'
+    )
     .slice(0, 8)
     .map(
       (a) =>
-        `${day(a.at)}: asked about ${a.title}, wanted to "${a.choices[0]?.label}", they chose "${a.answer}"`
+        `${day(a.at)}: you asked about ${a.title} and proposed "${a.choices[0]?.label}", they chose "${a.answer}"`
     );
   return [...lines.reverse(), ...answers.reverse()].map((line) => cut(oneLine(line), 260));
 }

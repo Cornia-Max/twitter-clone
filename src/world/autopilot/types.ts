@@ -181,6 +181,8 @@ export interface LogLine {
   began?: boolean;
   /** It would have been a question, and why. The player lets it decide those, too. */
   unasked?: string;
+  /** Money comes in by it: the limit for deals counts, not the one for spending. */
+  income?: boolean;
   /** Only says that an answer comes. */
   holding?: boolean;
   /** The player said yes to it. The limits do not count for it any more. */

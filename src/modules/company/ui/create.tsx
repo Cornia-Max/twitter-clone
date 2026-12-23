@@ -303,7 +303,7 @@ export function Create({
             </dl>
             <p className={cn('mt-3 text-[13px] leading-[18px]', QUIET)}>
               {sheet &&
-                `It exists ${daysOf(draft, sheet) ? `in about ${daysText(daysOf(draft, sheet))}` : 'the same day'}. After that, every year: ${sheet.duties
+                `It exists ${daysOf(draft, sheet) >= 1 ? `in about ${daysText(daysOf(draft, sheet))}` : 'the same day'}. After that, every year: ${sheet.duties
                   .map(({ title, fee }) => `${title}${fee ? `, ${local(fee, sheet.currency)}` : ''}`)
                   .join('; ')}. ${sheet.profit.text} goes to the ${sheet.taxOffice}. `}
               {!sheet &&

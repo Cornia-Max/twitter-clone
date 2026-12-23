@@ -119,7 +119,7 @@ export function Wants({
                 </span>
                 {way.fee ? (
                   <span className='text-right text-[14px] tabular-nums'>
-                    {usd(centsOf(way.fee, sheet.currency)).replace(/\.\d\d$/, '')}
+                    {usd(Math.round(centsOf(way.fee, sheet.currency) / 100) * 100).replace(/\.\d\d$/, '')}
                     {way.yearly && <span className={cn('block text-[12px]', QUIET)}>a year</span>}
                   </span>
                 ) : null}

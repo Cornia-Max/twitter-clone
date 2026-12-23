@@ -110,8 +110,8 @@ export function costsOf(draft: Draft, sheet: Sheet): Cost[] {
     ...form.fees.filter(([, units]) => units > 0).map(([label, units, note]) => line(label, units, note)),
     ...answersOf(draft, sheet)
       .filter(({ chosen }) => chosen.fee)
-      .map(({ id, chosen }) => {
-        const what = ROLES[id];
+      .map(({ id, ask, chosen }) => {
+        const what = ROLES[id === 'second' && ask.includes('secretary') ? 'secretary' : id];
         const every = chosen.yearly && 'Every year';
         return what
           ? line(what, chosen.fee!, [chosen.text, every && 'every year'].filter(Boolean).join(', '))
@@ -348,7 +348,11 @@ function stepDone(companyId: Id, at: Ms): void {
       category: 'primary',
       important: true,
       brand: 'company',
-      attachments: papersOf(after).map(({ title: _title, at: _at, ...paper }) => paper),
+      // Named by its title: Gmail tells by it that this is the same paper as the one in the cabinet.
+      attachments: papersOf(after).map(({ title, at: _at, ...paper }) => ({
+        ...paper,
+        name: `${title.replace(/[\\/:*?"<>|]+/g, ' ')}.pdf`
+      })),
       at: Math.min(at, clock.now())
     });
     notify({

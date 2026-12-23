@@ -162,16 +162,20 @@ async function look(companyId: Id, run: Id): Promise<void | { retryIn: Ms }> {
       return { retryIn: HOUR };
     }
     thinking.set((s) => void (s.looking[companyId] = true));
+    // The player asked for something while it was thinking: that is not answered by this.
+    const ordered = (one: Matter): boolean =>
+      one === own && pilotOf(companyId)?.wishes[one.id] !== pilot.wishes[one.id];
     const decided = await decide(pilot, now);
     // Stopped while it was thinking: nothing of it counts.
     if (!isOn(companyId, run)) return;
     quiet(companyId, undefined);
     changePilot(companyId, (p) => {
       p.lookedAt = clock.now();
-      if (own) p.ownDay = today;
+      if (own && !ordered(own)) p.ownDay = today;
     });
     const not = new Map<Id, string>();
     for (const matter of now) {
+      if (ordered(matter)) continue;
       const of = decided.filter((d) => d.matter === matter);
       const why = settle(pilotOf(companyId)!, matter, of);
       if (why) not.set(matter.id, `You wanted: ${of.map(({ label }) => label).join(', ')}. ${why}`);
@@ -188,7 +192,9 @@ async function look(companyId: Id, run: Id): Promise<void | { retryIn: Ms }> {
           not.get(matter.id)
         );
     }
-    if (all.length > AT_ONCE) lookIn(companyId, 20 * SECOND);
+    if (pilotOf(companyId)?.wishes[`own:${today}`] !== pilot.wishes[`own:${today}`])
+      lookIn(companyId, SECOND);
+    else if (all.length > AT_ONCE) lookIn(companyId, 20 * SECOND);
   } catch (error) {
     if (!(error instanceof BrainError)) throw error;
     if (isOn(companyId, run)) quiet(companyId, problemOf(error));
@@ -405,7 +411,8 @@ function settle(by: Pilot, matter: Matter, decided: Decided[], again?: string): 
       cents,
       promised,
       wait: d.act.wait,
-      unasked: verdict.go === 'do' ? verdict.unasked : undefined
+      unasked: verdict.go === 'do' ? verdict.unasked : undefined,
+      income: d.comesIn
     })),
     // The player said themselves what they want there.
     wish ? { approved: true } : {}
@@ -424,13 +431,14 @@ export function plan(
     promised?: number;
     wait?: Ms;
     unasked?: string;
+    income?: boolean;
   }[],
   more: Partial<LogLine> = {}
 ): void {
   const now = clock.now();
   const queue = pendingTasks('autopilot.do').length;
   let after: Id | undefined;
-  steps.forEach(({ d, input, cents, promised, wait, unasked }, i) => {
+  steps.forEach(({ d, input, cents, promised, wait, unasked, income }, i) => {
     const doneAt = now + (more.approved ? 4 * SECOND : Math.max(NOTICE, wait ?? 0)) + (queue + i) * APART;
     const line = write(pilot, matter, d, {
       ...more,
@@ -439,6 +447,7 @@ export function plan(
       cents,
       ...(promised && { promised }),
       ...(unasked && !more.approved && { unasked }),
+      ...(income && { income }),
       doneAt,
       after
     });
@@ -519,13 +528,13 @@ async function carry(lineId: Id): Promise<void | { retryIn: Ms }> {
       input: line.input,
       kind: 'routine',
       costsUsd: 0,
-      comesIn: true,
+      comesIn: !!line.income,
       sure: true
     });
     if (verdict.go !== 'do') {
       changeLine(lineId, { status: 'called_off', note: verdict.because });
-      // "Accept by itself" was turned off since: now it is a question again.
-      return verdict.go === 'ask' && line.unasked ? again(companyId, line.matter) : undefined;
+      // The settings are others now, so it needs another way or an answer of the player.
+      return verdict.go === 'leave' ? undefined : again(companyId, line.matter);
     }
   }
   changeLine(lineId, { began: true });

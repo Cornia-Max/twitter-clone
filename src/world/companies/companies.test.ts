@@ -127,10 +127,10 @@ describe('papers', () => {
     const company = put('JM', 'limited');
     const papers = papersOf(company);
     expect(papers.map(({ name }) => name)).toEqual([
-      'Certificate of incorporation.pdf',
-      'Articles of incorporation.pdf',
-      expect.stringContaining('.pdf'),
-      'TRN, confirmation.pdf'
+      'certificate.pdf',
+      'articles.pdf',
+      'register-extract.pdf',
+      'tax-number.pdf'
     ]);
     expect(papers.every(({ url }) => url.startsWith('data:application/pdf'))).toBe(true);
     expect(abroad.get().records[company.id].registerNumber).toMatch(/^JM-[A-Z]{4}-\d{4}$/);
