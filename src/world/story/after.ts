@@ -10,6 +10,7 @@ import { headlines, publishHeadline } from '../headlines';
 import { journal, record } from '../journal';
 import { persona } from '../personas';
 import { playerName } from '../player';
+import { touches } from './door';
 import { isOld } from './read';
 import { editStory, holds, isOut, matterOf, stories, storyOf } from './state';
 import { isPlayersOwn, knowers, settle } from './who';
@@ -188,8 +189,9 @@ export function makeTrue(draft: Draft, reading: Reading, proof: Proof[]): Id {
   const large = story.size >= 0.12;
   if (!isOut(story)) nextStir(story, 0, now);
   else if (before) {
-    // Something new about a thing people know is news again.
-    if (large) announce(story, [...reading.facts, ...story.facts.slice(0, 2)], now);
+    // Something new about a thing people know is news again, unless only one side knows it.
+    if (large && reading.facts.some(({ of }) => !of))
+      announce(story, [...reading.facts, ...story.facts.slice(0, 2)], now);
   } else if (!large) {
     // A small thing is simply so. Who has a part in it hears of what is new.
     if (story.sinceText && !isOld(story.since, now)) tell(story, inShort(story), DAY, 2);
@@ -237,6 +239,9 @@ export function neverHappened(id: Id): void {
         (entry) => entry.id !== story.entryId && !(entry.key && keys.has(entry.key))
       ))
   );
+  tryService('agency')?.forget?.((heard) => touches(story, heard) >= 3);
+  // What people were still going to say about the news of it.
+  for (const news of headlineIds) for (const wave of ['', ':1', ':2']) cancelTask(`x.story:${news}${wave}`);
   const printed = headlineIds.length > 0;
   stories.set((s) => {
     s.tips = s.tips.filter(({ storyId }) => storyId !== id);
@@ -270,6 +275,8 @@ function stirs(storyId: Id, round: number, at: Ms): void {
     actorIds: [actor.id],
     about: `You are one of the few who know this, and it has been on your mind: ${inShort(story, 320)} Nobody outside knows. Keeping quiet is what most people do most days. Others talk to a reporter without their name, warn somebody, write to somebody outside they have heard of such as ${playerName()}, get rid of what could be found, or raise it inside.`,
     within: 12 * HOUR,
+    // No headline tells of it. What they do can still be followed back to here.
+    because: storyId,
     pressing: true
   });
 }

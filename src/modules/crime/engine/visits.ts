@@ -23,6 +23,7 @@ import { guardOn } from './protect';
 import { homeRisk, sentAway, siteRisk } from './risk';
 import { crime, editTheft, has, log, theftById } from './state';
 import type {} from '@/contracts/security';
+import type {} from '@/modules/shopping/amazon/engine/orders';
 import type { GeoPlace, Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { StolenThing, Target, Theft } from '@/contracts/crime';
 import type { Loot } from './home';
@@ -555,6 +556,33 @@ export function followVisits(): Unsubscribe[] {
         if (s.bought.length > 40) s.bought.splice(0, s.bought.length - 40);
       })
     ),
+    // What went back to the shop can no longer be stolen, and nobody guards the house with it.
+    bus.on('order.returned', ({ items }) =>
+      crime.set((s) => {
+        for (const { title, quantity } of items) {
+          s.bought = s.bought.filter((thing) => thing.title !== title);
+          for (let i = 0; i < quantity; i++) {
+            const first = s.gear.find((gear) => gear.title === title);
+            if (first) s.gear = s.gear.filter(({ title: name, at }) => name !== title || at !== first.at);
+          }
+        }
+      })
+    ),
+    // The shop only knows that a parcel was delivered. A camera at the door saw who took it.
+    bus.on('order.stolen', ({ at }) => {
+      const camera = crime.get().gear.find(({ kind, view }) => kind === 'camera' && view !== 'room');
+      if (!camera || !tells()) return;
+      const text = 'Person picks up a package and leaves';
+      log({ kind: 'person', text, at, gearId: camera.id });
+      notify({
+        appId: APP,
+        title: 'Front door: person seen',
+        body: text,
+        path: `/camera/${camera.id}?at=${at}`,
+        group: 'camera',
+        at
+      });
+    }),
     bus.on('x.posted', (post) => {
       if (!/\b(rack|server|gpus?|h100|h200|a100|b200|rtx|homelab|setup)\b/i.test(post.text)) return;
       const address = homeStreet();

@@ -214,6 +214,8 @@ async function write(options: {
   body: string;
   times: (index: number, total: number) => Ms;
   notes?: Map<Id, string>;
+  /** What the post of whoever announces it shows. */
+  shows?: string;
   lane?: 'ambient' | 'react';
   boost?: number;
   /** They write in the past: this is the last moment they know of, and nothing of what the player did since. */
@@ -259,7 +261,7 @@ ${timeline.map((p, i) => `${i + 1}. ${postLine(p, { limit: 260 })}`).join('\n') 
 <cast>
 ${[...people].map(([handle, actor]) => `${castLine(actor, handle, { stranger: !!knownAt })}${stands(actor)}${options.notes?.get(actor.id) ?? ''}`).join('\n')}
 </cast>
-${official ? `The first post is by @${official}: it ANNOUNCES this, so that whoever reads only this one post knows what happened. After it write` : 'Write'} ${count} posts by different people from the cast. ${share || ''}`.trim(),
+${official ? `The first post is by @${official}: it ANNOUNCES this, so that whoever reads only this one post knows what happened.${options.shows ? ` The post itself shows ${options.shows}.` : ''} After it write` : 'Write'} ${count} posts by different people from the cast. ${share || ''}`.trim(),
     schema: Post([...people.keys()] as [string, ...string[]], `${all} to ${all + 1} posts`)
   });
   const list = answer.posts
@@ -411,6 +413,12 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
   });
   if (story.importance >= 0.5) cast.push(...concerned(story, main));
   const notes = new Map(announces && main ? [[main.id, '; ANNOUNCES this']] : []);
+  // A release comes with the chart its maker drew up from the results. Nobody draws a second picture of it.
+  const chart = headlines
+    .get()
+    .items.find(
+      ({ title, kind, media }) => kind === 'model_release' && title === story.title && media?.length
+    )?.media;
   const written = await write({
     system: STORY_SYSTEM,
     task: 'x.story',
@@ -418,6 +426,7 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
     cast,
     count,
     notes,
+    ...(chart && { shows: 'the chart with all the test results' }),
     ...(fame && { about: { fame, seed: `${story.key}:${story.wave}` } }),
     timeline: Object.values(posts.get().byId)
       .filter((p) => isOut(p, now) && now - p.createdAt < 8 * HOUR && p.text.includes(story.phrase))
@@ -432,12 +441,6 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
   });
   const account = main && accountOfActor(main);
   const announcement = announces && written.find((p) => p.authorId === account?.id);
-  // A release comes with the chart its maker drew up from the results. Nobody draws a second picture of it.
-  const chart = headlines
-    .get()
-    .items.find(
-      ({ title, kind, media }) => kind === 'model_release' && title === story.title && media?.length
-    )?.media;
   if (announcement && chart) patchPost(announcement.id, (draft) => void (draft.media = chart));
   else if (announcement && story.importance >= 0.3)
     illustrate(announcement.id, `The picture for this announcement: ${story.title}. ${story.facts}`);

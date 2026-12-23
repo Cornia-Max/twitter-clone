@@ -61,6 +61,22 @@ export function line(
   };
 }
 
+const wordsOf = (text: string): string[] => text.match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** A name is known from the moment it is said, or read off a badge. */
+function hearNames(people: ScenePerson[], lines: SceneLine[]): void {
+  const heard = new Set(lines.flatMap(({ say, do: doing }) => wordsOf(`${say ?? ''} ${doing ?? ''}`)));
+  for (const person of people) {
+    const [first, ...rest] = wordsOf(person.name).filter((word) => word.length > 1);
+    const last = rest.at(-1);
+    if ((first && heard.has(first)) || (last && heard.has(last))) person.known = true;
+  }
+}
+
+/** What the player calls them. */
+export const calledOf = ({ known, actorId, name, role }: ScenePerson): string =>
+  (known ?? !!actorId) ? name : role;
+
 const add = (scene: Scene, lines: SceneLine[]): void => {
   scene.lines = [...scene.lines, ...lines.filter(({ say, do: doing }) => say || doing)].slice(-LINES);
 };
@@ -79,7 +95,7 @@ export function open(scene: Scene, answer: Opening, expected: Record<string, Sce
     const id = known?.id ?? `p${Object.keys(expected).length + order.length + 1}`;
     seen.add(id);
     const person = personFrom(id, who, known ? known.look.seed : `${scene.id}:${id}`);
-    order.push(known ? { ...person, name: known.name, actorId: known.actorId } : person);
+    order.push(known ? { ...person, name: known.name, actorId: known.actorId, known: known.known } : person);
   }
   // Somebody with an appointment does not vanish because the model forgot to list them.
   for (const known of Object.values(expected)) if (!seen.has(known.id)) order.push(known);
@@ -102,6 +118,7 @@ export function open(scene: Scene, answer: Opening, expected: Record<string, Sce
       ];
     })
   );
+  hearNames(next.people, [line(now, 'world', '', null, next.setting), ...next.lines]);
   next.suggestions = ideas(answer.suggestions);
   next.status = 'live';
   next.thinking = false;
@@ -151,6 +168,8 @@ export function play(scene: Scene, answer: Turn, now: Ms, spots: Set<string>): P
     const person = present.get(id);
     if (person) person.present = false;
   }
+  hearNames(next.people, next.lines.slice(-12));
+  if (answer.player_spot && spots.has(answer.player_spot)) next.near = answer.player_spot;
   next.suggestions = ideas(answer.suggestions);
   next.conduct = answer.conduct;
   next.thinking = false;
@@ -180,9 +199,10 @@ export function spoken(scene: Scene, text: string, to: string | undefined, name:
     suggestions: [],
     silences: 0,
     activeAt: now,
+    ...(target && { near: target.id }),
     lines: [
       ...scene.lines,
-      line(now, 'player', name, text.slice(0, 600), target ? `to ${target.name}` : null)
+      line(now, 'player', name, text.slice(0, 600), target ? `to ${calledOf(target)}` : null)
     ].slice(-LINES)
   };
   return next;
@@ -193,7 +213,7 @@ export const silenceAfter = (silences: number): Ms | null =>
   [35_000, 75_000, 150_000, 300_000][silences] ?? null;
 
 /** What has been said and done, for a prompt. */
-export function transcript(scene: Scene, limit = 28): string {
+export function transcript(scene: Pick<Scene, 'lines'>, limit = 28): string {
   return scene.lines
     .slice(-limit)
     .map(({ by, name, say, do: doing }) =>

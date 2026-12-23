@@ -3,6 +3,7 @@ import { rng } from '@/kernel/rng';
 import { getActor, rememberActor } from '@/world/actors';
 import { COUNTRIES } from '@/world/names';
 import { crowd, persona, personaId } from '@/world/personas';
+import { standMark } from '@/world/fans/mark';
 import { getPlayer } from '@/world/player';
 import type { Id } from '@/contracts/common';
 import type { Actor } from '@/contracts/actors';
@@ -18,7 +19,7 @@ export function slot(seed: string): string {
   const home = getPlayer()?.home.country;
   const country = home && r.chance(0.07) ? home : r.weighted(COUNTRIES);
   const letter = (): string => r.pick([...'AABBCCDDEEFFGGHHIIJJKKLLMMNNOOPPRRSSTTUVVWWXYYZZ']);
-  return `${age}, ${country}, name begins with ${letter()} and ${letter()}; warm ${share(t.warmth)}, distrustful ${share(t.skepticism)}, funny ${share(t.humor)}, hot-headed ${share(t.temper)}, good with tech ${share(t.techSavvy)}`;
+  return `${age}, ${country}, name begins with ${letter()} and ${letter()}; warm ${share(t.warmth)}, distrustful ${share(t.skepticism)}, funny ${share(t.humor)}, hot-headed ${share(t.temper)}, good with tech ${share(t.techSavvy)}. ${standMark({ id: personaId(seed) })}`;
 }
 
 /** Who somebody new turns out to be. Left empty for those who are known already. */

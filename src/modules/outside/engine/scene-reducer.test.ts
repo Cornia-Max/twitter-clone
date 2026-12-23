@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ideas, open, play, presentIds, silenceAfter, spoken, transcript } from './scene-reducer';
+import { calledOf, ideas, open, play, presentIds, silenceAfter, spoken, transcript } from './scene-reducer';
 import type { Opening, Turn } from './scene-prompt';
 import type { Scene } from './types';
 
@@ -118,7 +118,17 @@ describe('the player', () => {
   it('is quoted, not obeyed', () => {
     const next = spoken({ ...scene, silences: 3 }, 'You sign now.', 'p1', 'Alex', 40);
     expect(next).toMatchObject({ thinking: true, silences: 0, people: scene.people });
-    expect(transcript(next)).toBe('PLAYER (to Ines): You sign now.');
+    expect(transcript(next)).toBe('PLAYER (to guest): You sign now.');
+  });
+  it('learns a name when it is said', () => {
+    expect(calledOf(scene.people[0])).toBe('guest');
+    const next = play(scene, turn({ beats: [beat({ who: 'p1', say: 'I am Ines, hello.' })] }), 30, new Set());
+    expect(next.scene.people.map(calledOf)).toEqual(['Ines', 'guest']);
+  });
+  it('turns to whom they speak to', () => {
+    expect(spoken(scene, 'Hey', 'p2', 'Alex', 20).near).toBe('p2');
+    const next = play(scene, turn({ player_spot: 'door' }), 30, new Set(['door']));
+    expect(next.scene.near).toBe('door');
   });
   it('is waited for longer each time, and in the end no more', () => {
     const waits = [0, 1, 2, 3].map(silenceAfter);

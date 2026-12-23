@@ -4,6 +4,7 @@ import {
   Bed,
   CalendarClock,
   Coffee,
+  DoorOpen,
   Footprints,
   Home,
   Landmark,
@@ -33,7 +34,7 @@ import { timeOf } from '../engine/localtime';
 import { placeFromMap, placesOf, searchPlaces, spotPlace } from '../engine/places';
 import { callerHere } from '../engine/arrivals';
 import { placeOnTheWay } from '../engine/encounters';
-import { answerEncounter, enterPlace, enterVisit, lookAround } from '../engine/scene';
+import { answerEncounter, doorOf, enterPlace, enterVisit, lookAround } from '../engine/scene';
 import { currentPlace, currentSpot, homePlace, looks, outside } from '../engine/state';
 import { leaveBy, visitAt, visits } from '../engine/visits';
 import { goIndoors } from '../engine/walking';
@@ -266,6 +267,11 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
     </Sheet>
   ) : null;
 
+  /** The door the player stands in front of, when they came here for a place and not for the street. */
+  const atDoor =
+    !indoors && place.kind !== 'home' && place.kind !== 'street' && isHere(place)
+      ? doorOf(place, now)
+      : undefined;
   const pill =
     'pointer-events-auto flex items-center gap-3 rounded-[24px] p-3 pl-4 font-google shadow-[0_1px_3px_rgba(0,0,0,.3),0_2px_10px_rgba(0,0,0,.18)]';
   const custody = tryService('justice')?.held();
@@ -370,27 +376,39 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
     </div>
   ) : !walking && !textOnly ? (
     <div className={cn(pill, SURFACE)}>
-      <PlaceIcon name={iconOf(place)} size={36} />
-      <span className='min-w-0 flex-1'>
-        <span className='block truncate text-[15.5px] font-medium'>
-          {place.kind === 'home'
-            ? indoors
-              ? 'You are at home'
-              : 'You are in front of your home'
-            : place.id === 'street'
-              ? 'You are outdoors'
-              : `You are at ${place.name}`}
+      <button
+        type='button'
+        disabled={place.id === 'street'}
+        onClick={() => open(place.kind === 'home' ? homePlace() : place)}
+        className={cn('flex min-w-0 flex-1 items-center gap-3 rounded-[18px] text-left', FOCUS)}
+      >
+        <PlaceIcon name={iconOf(place)} size={36} />
+        <span className='min-w-0 flex-1'>
+          <span className='block truncate text-[15.5px] font-medium'>{whereText(place, indoors)}</span>
+          <span className={cn('block truncate text-[13px]', SOFT)}>
+            {atDoor && !atDoor.open
+              ? atDoor.why
+              : `${timeOf(now, place.timezone)}${weather ? ` · ${Math.round(sky.tempC ?? weather.tempC)}°, ${skyWord(sky.code)}` : ''}${soon ? ` · leave by ${timeOf(soon.at, place.timezone)}` : ''}`}
+          </span>
         </span>
-        <span className={cn('block truncate text-[13px]', SOFT)}>
-          {timeOf(now, place.timezone)}
-          {weather ? ` · ${Math.round(sky.tempC ?? weather.tempC)}°, ${skyWord(sky.code)}` : ''}
-          {soon && ` · leave by ${timeOf(soon.at, currentPlace().timezone)}`}
-        </span>
-      </span>
-      {!noStreet && (
-        <Pill tone='primary' icon={<Footprints size={18} />} onClick={stepOut}>
-          {indoors ? 'Go out' : 'Walk'}
+      </button>
+      {atDoor?.open ? (
+        <Pill
+          tone='primary'
+          icon={<DoorOpen size={18} />}
+          onClick={() => {
+            const problem = enterPlace(place);
+            if (problem) toast(problem);
+          }}
+        >
+          Go in
         </Pill>
+      ) : (
+        !noStreet && (
+          <Pill tone='primary' icon={<Footprints size={18} />} onClick={stepOut}>
+            {indoors ? 'Go out' : 'Walk'}
+          </Pill>
+        )
       )}
     </div>
   ) : null;
@@ -580,6 +598,15 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
   );
 }
 
+const whereText = (place: Place, indoors: boolean): string =>
+  place.kind === 'home'
+    ? indoors
+      ? 'You are at home'
+      : 'You are in front of your home'
+    : place.id === 'street'
+      ? 'You are outdoors'
+      : `You are at ${place.name}`;
+
 /** The same world in words: what is around, how far, open or not. */
 function Around({
   onOpen,
@@ -623,15 +650,7 @@ function Around({
     >
       <div className={cn('mx-auto max-w-2xl', wide && 'mr-8 ml-[440px]')}>
         <div className={cn('mx-5 mb-4 rounded-2xl border p-4', LINE)}>
-          <p className='text-[16px] font-medium'>
-            {place.kind === 'home'
-              ? indoors
-                ? 'You are at home'
-                : 'You are in front of your home'
-              : place.id === 'street'
-                ? 'You are outdoors'
-                : `You are at ${place.name}`}
-          </p>
+          <p className='text-[16px] font-medium'>{whereText(place, indoors)}</p>
           <p className={cn('text-[14px]', SOFT)}>
             {timeOf(now, place.timezone)},{' '}
             {sky.altitude > 0 ? 'daylight' : sky.altitude > -6 ? 'dusk' : 'dark'}

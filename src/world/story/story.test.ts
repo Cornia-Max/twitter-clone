@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { informed } from '@/brain/knowledge';
 import { bus } from '@/kernel/bus';
 import { clock, DAY } from '@/kernel/clock';
-import { cancelTask, pendingTasks } from '@/kernel/scheduler';
+import { cancelTask, pendingTasks, schedule } from '@/kernel/scheduler';
+import { provide } from '@/kernel/services';
+import { stir, unhear } from '@/modules/agency/engine/attention';
+import { agency } from '@/modules/agency/engine/state';
 import { actorCard, actors, rememberActor } from '@/world/actors';
 import { mail } from '@/world/comms';
 import { headlines, publishHeadline } from '@/world/headlines';
@@ -253,6 +256,21 @@ describe('what everybody knows', () => {
     expect(stories.get().items).toHaveLength(0);
     expect(journal.get().entries).toHaveLength(0);
     expect(pendingTasks('story.stirs')).toHaveLength(0);
+  });
+  it('who was still going to act on it does not, and people stop talking about the news of it', () => {
+    provide('agency', { stir, forget: unhear } as unknown as Parameters<typeof provide<'agency'>>[1]);
+    const id = tell('everybody');
+    publishHeadline({ title: 'x', facts: '', kind: 'other', about: 'world', importance: 0.1, tags: [] });
+    const news = headlines.get().items[0].id;
+    editStory(id, (s) => void s.headlineIds.push(news));
+    agency.set((s) => void (s.stirs = []));
+    schedule('x.story', { key: news, wave: 1 } as never, { in: DAY, key: `x.story:${news}:1` });
+    const ids = [person('one').id, person('two').id];
+    stir({ actorIds: [ids[0]], about: stories.get().items[0].facts[0].text });
+    stir({ actorIds: [ids[1]], about: 'The bakery on Hope Road has new opening hours.' });
+    neverHappened(id);
+    expect(agency.get().stirs.map(({ actorId }) => actorId)).toEqual([ids[1]]);
+    expect(pendingTasks('x.story')).toHaveLength(0);
   });
   it('a corrected line replaces the old one everywhere', () => {
     const id = tell('everybody');

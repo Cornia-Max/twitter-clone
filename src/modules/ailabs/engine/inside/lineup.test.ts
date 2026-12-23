@@ -47,6 +47,7 @@ describe('the head of a lab', () => {
       };
     });
     race.set((s) => {
+      s.curves = [{ id: 'gpqa-diamond', name: 'GPQA Diamond', points: [] }] as never;
       s.real = [
         {
           id: 'anthropic/a',
@@ -123,7 +124,10 @@ describe('the head of a lab', () => {
     vi.spyOn(brain, 'json').mockResolvedValue({ blurb: 'Reads long papers.', facts: 'It is out.' } as never);
     await pass(1.1);
     expect(plannedOf('anthropic')).toHaveLength(0);
-    expect(liveModels().some(({ name }) => name === 'Claude Tern')).toBe(true);
+    const tern = liveModels().find(({ name }) => name === 'Claude Tern');
+    // The news knows the results that stand in the chart of the announcement.
+    const [{ test, score }] = tern!.results!;
+    expect(headlines.get().items[0].facts).toBe(`It is out. By its own count it gets ${score}% on ${test}.`);
   });
 
   it('meets single users once a day and hears what they say to an answer', async () => {

@@ -6,9 +6,9 @@ import { schedule } from '@/kernel/scheduler';
 import { getActor, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { endEmployment } from '@/world/company';
+import { faces } from '@/world/faces';
 import { record } from '@/world/journal';
 import { usd } from '@/world/money';
-import { personaAvatar } from '@/world/personas';
 import { standing } from '@/world/holdings';
 import { isTooClose, mailName } from '@/world/inname/mailbox';
 import { playerName } from '@/world/player';
@@ -225,7 +225,7 @@ export function join(firm: Firm, who: Cast, managerId?: Id, at: Ms = clock.now()
     real: false,
     simulatable: true,
     handles: { ...(firm.domain && { email: `${mailName(who.name)}@${firm.domain}` }) },
-    avatarUrl: personaAvatar(id, who.picture),
+    avatarUrl: faces().any(id, who.picture, who.age),
     headline: `${who.title} at ${firm.name}`,
     occupation: `${who.title} at ${firm.name}`,
     location: who.city,

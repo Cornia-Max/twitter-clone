@@ -5,6 +5,7 @@ import { rememberActor } from './actors';
 import { fameOf, famesIn, fameText, fansAmong, knownFor, stanceLine, stanceOf } from './fame';
 import { orgActor, findOrg } from './orgs';
 import { persona } from './personas';
+import { seats } from './seats';
 import { secrets } from './settings';
 
 const blank = slices.exportAll();
@@ -85,6 +86,11 @@ it('lets what the player did to somebody count for more', async () => {
   const fame = (await fameOf(anthropic()))!;
   const [one] = people;
   const hurt = { ...one, relation: { ...one.relation, sentiment: -60 } };
+  // What somebody holds against the player is no reason to turn on a name the player has nothing to do with.
+  expect(stanceOf(hurt, fame)).toBe(stanceOf(one, fame));
+  seats.set(
+    (s) => void (s.byId[fame.id] = { companyId: fame.id, name: fame.name, status: 'active' } as never)
+  );
   expect(stanceLine(hurt, fame, 0, 'post')).toBe('; can not stand Anthropic');
 });
 

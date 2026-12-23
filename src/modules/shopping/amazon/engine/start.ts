@@ -8,15 +8,17 @@ import { noteAbout } from '@/world/actors';
 import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { grantPowers } from '@/world/powers';
-import { atHour } from '../../shared/zone';
 import { listenForBusiness } from './business';
 import { currentAddress } from './cart';
+import { startClaims } from './claims';
+import { watchTheDoor } from './door';
 import { listenToPrime, tellDelayed } from './messages';
 import { advanceParcel, delayParcels, follow } from './orders';
 import { priceOf, stockOf } from './pricing';
 import { productById, shortTitle } from './products';
 import { listenForReturns } from './returns';
-import { planParcel } from './shipping';
+import { checkReviews } from './reviews';
+import { freeOption, planParcel } from './shipping';
 import { amazon } from './state';
 import { startSupport } from './support';
 import type { Hazard } from '@/contracts/compute';
@@ -72,7 +74,7 @@ function sendGift(actor: Actor, product: Product, message: string, at: number): 
     id: `${id}-1`,
     lines: [0],
     at,
-    option: { speed: 'two_day', promise: [atHour(at, 2, 8), atHour(at, 2, 20)] },
+    option: freeOption(at, address.countryCode, product),
     address,
     products: [product]
   });
@@ -122,6 +124,9 @@ function sendGift(actor: Actor, product: Product, message: string, at: number): 
 export const startAmazon = (): Unsubscribe[] => [
   ...startSupport(),
   listenForReturns(),
+  watchTheDoor(),
+  startClaims(),
+  checkReviews(),
   listenForBusiness(),
   listenToPrime(),
   onTask('shopping.parcel', ({ orderId, parcelId }, { at }) => advanceParcel(orderId, parcelId, at)),

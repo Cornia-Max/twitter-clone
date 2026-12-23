@@ -69,12 +69,12 @@ export interface Product {
   tags?: string[];
 }
 
-/** What the customers of this world think of it, in numbers. */
+/** What the customers of this world think of it. Every rating is one of them: nothing is counted that nobody gave. */
 export interface Opinion {
   stars: number;
   count: number;
-  /** Bought in the past month, rounded down as the shop does. */
-  monthly?: number;
+  /** The stars each of them gave, newest first. Numbers without it are from an older version and are not shown. */
+  votes?: number[];
 }
 
 export interface Review {
@@ -89,6 +89,9 @@ export interface Review {
   helpful: number;
   /** Written by the player. */
   mine?: boolean;
+  /** Not to be seen by others: still being checked, or refused with a reason. */
+  held?: 'checking' | 'refused';
+  why?: string;
   media?: MediaItem[];
   option?: string;
 }
@@ -96,8 +99,6 @@ export interface Review {
 export interface Details {
   about: string[];
   specs: [string, string][];
-  /** Percent of 5, 4, 3, 2, 1 stars. */
-  spread: number[];
   customersSay: string;
   aspects: { name: string; good: boolean }[];
   reviews: Review[];
@@ -155,8 +156,10 @@ export interface Parcel {
   /** Everything that will happen to it if nothing gets in the way, oldest first. */
   events: TrackingEvent[];
   delays: { at: Ms; ms: Ms; reason: string; hazardId?: Id }[];
-  /** 'lost' parcels stop moving after they were shipped. */
-  fate?: 'lost' | 'damaged';
+  /** 'lost' parcels stop moving after they were shipped. 'stolen': from the door, the shop only knows it was delivered. */
+  fate?: 'lost' | 'damaged' | 'stolen';
+  /** When the player saw at the door what had become of it. */
+  noticedAt?: Ms;
   deliveredAt?: Ms;
   canceledAt?: Ms;
 }
@@ -208,6 +211,18 @@ export interface Order {
   paidWith: string;
   txnId?: Id;
   refundedCents: Cents;
+  /** Money that customer service gave back without having the thing back. */
+  claims?: { line: number; quantity: number; cents: Cents; at: Ms }[];
+  /** Cases the claims team decides, the newest last. */
+  cases?: {
+    line: number;
+    at: Ms;
+    due: Ms;
+    /** What the service agent wrote down. */
+    story: string;
+    outcome?: 'paid' | 'denied';
+    decidedAt?: Ms;
+  }[];
   returns: ReturnCase[];
   business?: { name: string; po?: string };
   /** Free replacement for something lost, broken or returned. */

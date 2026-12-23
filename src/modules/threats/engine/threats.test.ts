@@ -58,6 +58,8 @@ let route: SimResponse;
 let cash = 0;
 let handlers = new Map<string, (req: SimRequest) => Promise<SimResponse>>();
 const stirred: { actorIds: string[]; about: string }[] = [];
+/** Who has something to think about, and what. */
+const roused = () => pendingTasks('threats.turn').map(({ payload }) => payload);
 const complaints: { about: string }[] = [];
 const visitors = vi.fn();
 let stop: () => void = () => undefined;
@@ -583,18 +585,17 @@ describe('data, demands and what follows', () => {
     });
     expect(allIncidents()[0]).toMatchObject({ status: 'over', lossCents: 200_000 });
     expect(threats.get().crews[thief.actorId].earnedCents).toBe(200_000);
-    expect(stirred.at(-1)!.actorIds).toEqual([thief.actorId]);
+    expect(roused().map(({ actorId }) => actorId)).toEqual([thief.actorId]);
     expect(offered(thief)).not.toContain('publish_data');
   });
 
   it('tells them when the time is over, and publishing reaches the papers and the authority', async () => {
     const thief = await steal();
     await does(thief, 'demand_money', { amount: 2000, text: 'Subject: Hi\n\nWe have it.' });
-    stirred.length = 0;
     clock.advance(allIncidents()[0].demand!.dueAt - clock.now() + MINUTE);
     runDueTasks(clock.now());
     await flush();
-    expect(stirred.some(({ about }) => /time you gave/.test(about))).toBe(true);
+    expect(roused().some(({ about }) => /time you gave/.test(about))).toBe(true);
     await does(thief, 'publish_data');
     expect(headlines.get().items[0].title).toContain('40 records');
     expect(complaints).toHaveLength(1);
@@ -722,7 +723,7 @@ describe('who comes, and how often', () => {
     await flush();
     await flush();
     expect(Object.keys(threats.get().crews)).toEqual(['crew:ferret']);
-    expect(stirred.map(({ actorIds }) => actorIds)).toEqual([['crew:ferret']]);
+    expect(roused().map(({ actorId }) => actorId)).toEqual(['crew:ferret']);
     expect(pendingTasks('threats.prowl')).toHaveLength(1);
   });
 
@@ -745,7 +746,7 @@ describe('who comes, and how often', () => {
     brain.answers['threats.cast'] = { people: [] };
     clock.advance(60 * DAY);
     runDueTasks(clock.now());
-    await vi.waitFor(() => expect(stirred.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(roused().length).toBeGreaterThan(0));
     expect(allIncidents().find(({ ref }) => ref === 'huggingface')).toMatchObject({
       kind: 'data_theft',
       status: 'held',
@@ -753,7 +754,19 @@ describe('who comes, and how often', () => {
       target: 'arivera/closed',
       taken: { records: 1 }
     });
-    expect(stirred[0].about).toContain('has caught something');
+    expect(roused()[0].about).toContain('has caught something');
+    brain.answers['threats.turn'] = {
+      thinks: 'worth a try',
+      does: 'demand_money',
+      amount: 400,
+      text: 'Subject: Your files\n\nFour hundred.'
+    };
+    clock.advance(4 * HOUR);
+    runDueTasks(clock.now());
+    await vi.waitFor(() =>
+      expect(mail.get().items.some(({ subject }) => subject === 'Your files')).toBe(true)
+    );
+    expect(brain.calls.find(({ task }) => task === 'threats.turn')?.prompt).toContain('- demand_money: ');
   });
 
   it('tells each only what they have an eye for', async () => {

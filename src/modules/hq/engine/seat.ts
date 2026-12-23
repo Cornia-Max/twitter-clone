@@ -12,11 +12,11 @@ import { getAgreement, offerAgreement, receivingAccount, withdrawAgreement } fro
 import { worldBrief } from '@/world/brief';
 import { deliverEmail, notify } from '@/world/comms';
 import { enact, whoIsCalled } from '@/world/deeds';
+import { faces } from '@/world/faces';
 import { publishHeadline } from '@/world/headlines';
 import { controls, holdingOf, setHolding } from '@/world/holdings';
 import { record } from '@/world/journal';
 import { credit, usd } from '@/world/money';
-import { personaAvatar } from '@/world/personas';
 import { playerName } from '@/world/player';
 import { factsAbout } from '@/world/public-facts';
 import { activeSeat, editSeat, forTheBoard, getSeat, seats } from '@/world/seats';
@@ -247,7 +247,7 @@ function joinBoard(org: Actor, m: z.infer<typeof Board>['members'][number]): Act
     real: false,
     simulatable: true,
     handles: domain ? { email: `${mailName(m.name)}@${domain}` } : {},
-    avatarUrl: personaAvatar(id, m.picture),
+    avatarUrl: faces().any(id, m.picture, m.age),
     headline: `${m.role.trim()}, board of ${org.name}`,
     occupation: m.background.trim(),
     location: m.city,

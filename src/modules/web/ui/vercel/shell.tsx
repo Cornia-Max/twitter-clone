@@ -330,6 +330,8 @@ export function Shell({
   const projects = useProjects();
   const [drawer, setDrawer] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const [reading, setReading] = useState(false);
+  const top = useRef(0);
 
   return (
     <div
@@ -391,7 +393,17 @@ export function Shell({
           </div>
           {tabs && <div className='px-3 pb-2 @4xl:px-4'>{tabs}</div>}
         </header>
-        <div ref={scroller} className='min-h-0 flex-1 overflow-y-auto'>
+        <div
+          ref={scroller}
+          className='min-h-0 flex-1 overflow-y-auto'
+          onScroll={({ currentTarget: el }) => {
+            // Things inside the page that scroll by themselves are not meant.
+            const { scrollTop } = el;
+            if (Math.abs(scrollTop - top.current) < 6) return;
+            setReading(scrollTop > top.current && scrollTop > 24);
+            top.current = scrollTop;
+          }}
+        >
           <main
             className={cn('w-full', wide ? 'h-full' : 'mx-auto max-w-[1200px] px-4 py-6 @3xl:px-6 @3xl:py-8')}
           >
@@ -401,7 +413,7 @@ export function Shell({
           {!wide && !asking && <div aria-hidden className='h-16 @4xl:hidden' />}
         </div>
       </div>
-      {!asking && <AgentButton place='corner' project={project} />}
+      {!asking && <AgentButton place='corner' project={project} small={reading} />}
       <Agent project={project} where={`${title}, page "${active}" of Vercel`} />
     </div>
   );

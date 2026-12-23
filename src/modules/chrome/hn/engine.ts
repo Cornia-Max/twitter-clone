@@ -10,6 +10,7 @@ import { tryService } from '@/kernel/services';
 import { catches, paced, travels } from '@/world/buzz';
 import { castPeople } from '@/world/casting';
 import { notify } from '@/world/comms';
+import { standMark } from '@/world/fans/mark';
 import { controls } from '@/world/holdings';
 import { persona } from '@/world/personas';
 import { findPublished } from '@/world/published';
@@ -185,7 +186,7 @@ ${oneLine(thread.facts)}
 ${before.map(line).join('\n') || 'none'}
 </comments_so_far>
 <people>
-${seeds.map((seed, i) => `${refs[i]}: ${handleOf(seed)}, ${persona(seed).occupation}. Writes: ${persona(seed).voice}`).join('\n')}
+${seeds.map((seed, i) => `${refs[i]}: ${handleOf(seed)}, ${persona(seed).occupation}. Writes: ${persona(seed).voice}. ${standMark(persona(seed))}`).join('\n')}
 </people>
 ${answerTo ? `They read what the player wrote in c${before.findIndex(({ id }) => id === answerTo) + 1} and answer that, if anything.` : ''}`
   });

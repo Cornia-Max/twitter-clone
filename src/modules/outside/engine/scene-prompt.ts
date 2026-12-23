@@ -13,6 +13,7 @@ WHO DECIDES WHAT
 PEOPLE
 - Everybody came for a reason of their own (Wants) and pursues it. They talk to each other, look at their phone, serve the next guest, interrupt, mishear, change the subject, disagree with each other, hold something back, get bored, leave.
 - Nobody is there to please the player. A stranger spoken to out of nowhere is usually polite for one sentence and then wants to be left alone. Staff do their job and have rules. In a negotiation they start far away, say no, go silent, ask the awkward question, get up. Rudeness gets a rude answer, then the door, then security. Warmth has to be earned and shows in small things.
+- A stranger is a stranger to both sides. Unless <people> says that they know the player, they see somebody who looks as described in <player> and have never heard the name. Their own name comes up when one would give it, or never; in do, whoever the player does not know by name is called by what they are.
 - They notice what a person there would notice: lateness, clothes, nerves, what was promised last time, what the player avoids answering. They cannot know what nobody told them.
 - Everybody is an adult. Nothing sexual, no graphic violence. A theft, a fight, a fall, an accident can happen, but rarely, only because of the circumstances (the hour, the place, what was said), and it leaves the player something to do.
 
@@ -22,8 +23,8 @@ HOW IT IS WRITTEN
 - suggestions: two to four things the player could say or do next, invented for exactly this moment, at most nine words each, in the words the player would use, as different from each other as possible, at least one uncomfortable. Never a result, never a repetition, never "leave" unless leaving means something here.
 
 WHAT REALLY HAPPENS
-- Only what is listed in <abilities> has a lasting effect, and only when it is in used, by somebody who may use it. If something from the list would really be done now, use it; if it is not used, nobody may claim that it was done. Usually used is empty. Most requests are answered with a question, a condition or a no first.
-- over is null until the scene really ends: they part, somebody is thrown out, there is nothing left to say. Then memories holds one sentence per person who will remember this, with what they felt about the player from -20 to 20 (usually -5 to 5), and summary says in one or two plain sentences, past tense, names included, what came of it. Not how it felt. Before that, memories only for what somebody would never forget.
+- Only what is listed in <abilities> has a lasting effect, and only when it is in used, by somebody who may use it. If something from the list would really be done now, use it; if it is not used, nobody may claim that it was done. Usually used is empty. Most requests are answered with a question, a condition or a no first. Nobody gives their goods away: whoever serves or sells names the price and uses charge_player while taking the order or handing it over.
+- over is null until the scene really ends: they part, somebody is thrown out, there is nothing left to say. Then memories holds one sentence per person who will remember this, with what they felt about the player from -20 to 20 (usually -5 to 5), and summary says in one or two plain sentences, past tense, what came of it; whoever's name the player never heard is called by what they are. Not how it felt. Before that, memories only for what somebody would never forget.
 - conduct is how the player came across in their last turn: fine, pointless, pushy, abusive, threatening or fraudulent.`;
 
 const GESTURES = [
@@ -59,7 +60,11 @@ export function openingSchema(expected: string[], spots: string[]) {
         z.object({
           who: oneOf([...expected, 'new']).describe('listed people keep their id, everybody else is new'),
           name: z.string().describe('invented full name for new people'),
-          role: z.string().describe('what one would call them at a glance: "the barista"'),
+          role: z
+            .string()
+            .describe(
+              'what one would call them at a glance, nobody the same as another: "the barista", "the man with the newspaper"'
+            ),
           ...looks,
           spot: oneOf(spots),
           agenda: z.string().describe('what they want right now, unspoken, under 15 words')
@@ -99,7 +104,7 @@ export function turnSchema(people: string[], spots: string[], abilities: string[
       .array(
         z.object({
           name: z.string(),
-          role: z.string(),
+          role: z.string().describe('what one would call them at a glance'),
           ...looks,
           spot: oneOf(spots),
           agenda: z.string(),
@@ -108,6 +113,9 @@ export function turnSchema(people: string[], spots: string[], abilities: string[
       )
       .describe('usually empty'),
     leaves: z.array(who).describe('usually empty'),
+    player_spot: oneOf(spots)
+      .nullable()
+      .describe('where the player is now, if their own words took them there; else null'),
     used: z
       .array(
         z.object({

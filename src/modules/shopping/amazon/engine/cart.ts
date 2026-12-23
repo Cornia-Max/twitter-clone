@@ -180,7 +180,9 @@ export const addressLines = ({ line1, line2, city, region, zip, country }: Addre
   [
     line1,
     line2 ?? '',
-    [city, [stateCode(region), zip].filter(Boolean).join(' ')].filter(Boolean).join(', '),
+    [city, [region === city ? '' : stateCode(region), zip].filter(Boolean).join(' ')]
+      .filter(Boolean)
+      .join(', '),
     country
   ].filter(Boolean);
 

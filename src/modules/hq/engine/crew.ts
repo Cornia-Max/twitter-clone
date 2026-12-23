@@ -9,9 +9,9 @@ import { tryService } from '@/kernel/services';
 import { getActor, noteAbout, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { employ } from '@/world/company';
+import { faces } from '@/world/faces';
 import { record } from '@/world/journal';
 import { usd } from '@/world/money';
-import { personaAvatar } from '@/world/personas';
 import { playerName } from '@/world/player';
 import { forTheBoard } from '@/world/seats';
 import { affect, book, changeHeads } from './books';
@@ -117,6 +117,7 @@ async function findCandidates(firm: Firm, opening: Opening): Promise<void> {
       note: z.string().describe('what the recruiter tells the boss about the search, one or two sentences')
     })
   });
+  const looks = faces();
   const found = people
     .filter(({ name }) => name.trim() && !isTooClose(name, firm.avoid))
     .slice(0, 4)
@@ -129,7 +130,7 @@ async function findCandidates(firm: Firm, opening: Opening): Promise<void> {
         real: false,
         simulatable: true,
         handles: {},
-        avatarUrl: personaAvatar(id, p.picture),
+        avatarUrl: looks.any(id, p.picture, p.age),
         headline: p.background,
         location: p.city,
         age: Math.round(clamp(p.age, 18, 72)),

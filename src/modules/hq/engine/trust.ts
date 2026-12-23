@@ -10,7 +10,6 @@ import { tryService } from '@/kernel/services';
 import { converse, getActor, noteAbout, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { record } from '@/world/journal';
-import { personaAvatar } from '@/world/personas';
 import { playerName } from '@/world/player';
 import { affect, levelsNow } from './books';
 import {
@@ -298,7 +297,6 @@ function personBehind(account: UserAccount): Id {
     real: false,
     simulatable: true,
     handles: {},
-    avatarUrl: personaAvatar(account.id),
     occupation: account.about,
     location: account.country,
     interests: [],

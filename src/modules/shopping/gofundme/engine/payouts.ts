@@ -85,9 +85,10 @@ function finishBank(accountId: Id, at: number): void {
   });
 }
 
-/** Sends everything that is there to the bank. */
+/** Sends everything that is there to the bank, or straight to whom it was raised for. A charity gets it in no other way. */
 export function withdraw(
-  campaignId: Id
+  campaignId: Id,
+  straight = false
 ): { ok: true; cents: Cents; arrivesAt: number } | { ok: false; message: string } {
   const campaign = myCampaign(campaignId);
   const { bank } = gofundme.get();
@@ -95,8 +96,10 @@ export function withdraw(
     return { ok: false, message: 'This fundraiser is no longer available.' };
   if (campaign.status === 'review')
     return { ok: false, message: 'Transfers are paused while we review this fundraiser.' };
-  if (!bank) return { ok: false, message: 'Set up transfers first.' };
-  if (bank.status !== 'ready')
+  const charity = campaign.beneficiary === 'charity';
+  const direct = charity || (straight && campaign.beneficiary === 'other');
+  if (!direct && !bank) return { ok: false, message: 'Set up transfers first.' };
+  if (!direct && bank && bank.status !== 'ready')
     return {
       ok: false,
       message:
@@ -108,15 +111,19 @@ export function withdraw(
   if (cents < 1_00) return { ok: false, message: 'There is no money to transfer yet.' };
   const at = clock.now();
   const id = newId('payout');
-  const arrivesAt = businessDay(at, chaos.int(2, 4), 6) + chaos.int(0, 3) * HOUR;
+  const target = direct
+    ? `${campaign.beneficiaryName}${charity ? ' (PayPal Giving Fund)' : ''}`
+    : (bank?.bank ?? '');
+  const arrivesAt = businessDay(at, charity ? chaos.int(9, 16) : chaos.int(2, 4), 6) + chaos.int(0, 3) * HOUR;
   change(campaignId, (c) => {
     c.transfers.unshift({
       id,
       at,
       arrivesAt,
       cents,
-      accountId: bank.accountId,
-      bank: bank.bank,
+      accountId: direct ? '' : (bank?.accountId ?? ''),
+      bank: target,
+      ...(direct && { direct }),
       status: 'on_its_way'
     });
   });
@@ -126,14 +133,16 @@ export function withdraw(
     { at: arrivesAt, key: `gofundme.transfer:${id}` }
   );
   record({
-    text: `${campaign.organizer} withdrew ${usd(cents)} from the GoFundMe "${campaign.title}".`,
+    text: direct
+      ? `${usd(cents)} from the GoFundMe "${campaign.title}" went straight to ${campaign.beneficiaryName}.`
+      : `${campaign.organizer} withdrew ${usd(cents)} from the GoFundMe "${campaign.title}" to their own bank account${campaign.beneficiary === 'other' ? `, though it is for ${campaign.beneficiaryName}` : ''}.`,
     weight: 0.2,
     mine: true
   });
   mailPlayer({
     subject: `${usd(cents)} is on its way`,
     paragraphs: [
-      `We have sent ${usd(cents)} from “${campaign.title}” to ${bank.bank}. It should arrive by ${localText(arrivesAt, { weekday: 'long', month: 'long', day: 'numeric' })}.`,
+      `We have sent ${usd(cents)} from “${campaign.title}” to ${target}. It should arrive by ${localText(arrivesAt, { weekday: 'long', month: 'long', day: 'numeric' })}.`,
       'Tell your donors what the money is used for: it is the update they look forward to most.'
     ],
     button: { label: 'Post an update', path: managePath(campaignId, 'updates') }
@@ -145,12 +154,12 @@ export function finishTransfer(campaignId: Id, transferId: Id, at: number): void
   const transfer = myCampaign(campaignId)?.transfers.find(({ id }) => id === transferId);
   if (transfer?.status !== 'on_its_way') return;
   const account = money.get().accounts[transfer.accountId];
-  const lands = !!account && account.status !== 'closed';
+  const lands = transfer.direct || (!!account && account.status !== 'closed');
   change(campaignId, (c) => {
     const target = c.transfers.find(({ id }) => id === transferId);
     if (target) target.status = lands ? 'arrived' : 'returned';
   });
-  if (lands)
+  if (lands && !transfer.direct)
     credit({
       accountId: transfer.accountId,
       amountCents: transfer.cents,
@@ -161,7 +170,11 @@ export function finishTransfer(campaignId: Id, transferId: Id, at: number): void
       at
     });
   ring({
-    title: lands ? `${usd(transfer.cents)} arrived in your bank account` : 'A transfer came back',
+    title: !lands
+      ? 'A transfer came back'
+      : transfer.direct
+        ? `${usd(transfer.cents)} arrived`
+        : `${usd(transfer.cents)} arrived in your bank account`,
     body: lands
       ? transfer.bank
       : `${transfer.bank} could not accept it. The money is back on your fundraiser.`,

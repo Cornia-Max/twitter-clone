@@ -6,7 +6,6 @@ import { openUrl, os } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { timeAgo } from '@/ui/format';
 import { Markdown } from '@/ui/markdown';
-import { useActor } from '@/world/actors';
 import { behaviour, keepExample } from '../../engine/inside/behaviour';
 import { working } from '../../engine/inside/cast';
 import { buildersOf, crews } from '../../engine/inside/crew';
@@ -186,7 +185,6 @@ function Inbox(): React.JSX.Element {
 
 function Row({ chat, user }: { chat: Chat; user?: AppUser }): React.JSX.Element {
   const { go } = useLab();
-  const face = useActor(user?.actorId ?? '')?.avatarUrl;
   const name = user?.name ?? 'Somebody';
   return (
     <li className='border-b border-(--line) last:border-0'>
@@ -198,7 +196,7 @@ function Row({ chat, user }: { chat: Chat; user?: AppUser }): React.JSX.Element 
           RING
         )}
       >
-        <Avatar src={face} name={name} size={42} />
+        <Avatar name={name} size={42} />
         <span className='min-w-0 flex-1'>
           <span className='flex items-baseline gap-2'>
             <span
@@ -263,7 +261,6 @@ export function ChatPage({ chat, user }: { chat: Chat; user?: AppUser }): React.
     if (missing) void readChat(chat.id);
   }, [missing, chat.id]);
   const name = user?.name ?? 'Somebody';
-  const face = useActor(user?.actorId ?? '')?.avatarUrl;
   const model = chat.modelId ? modelById(chat.modelId) : undefined;
   const turns = chat.turns ?? (chat.opening ? [{ by: 'them' as const, text: chat.opening }] : []);
   const kept = examples?.includes(chat.opening);
@@ -272,7 +269,7 @@ export function ChatPage({ chat, user }: { chat: Chat; user?: AppUser }): React.
     <Body
       title={
         <span className='flex items-center gap-3'>
-          <Avatar src={face} name={name} size={44} />
+          <Avatar name={name} size={44} />
           <span className='min-w-0'>
             <span className='block text-[20px] leading-6'>{name}</span>
             <span className='block text-[14px] leading-5 font-normal text-(--soft)'>

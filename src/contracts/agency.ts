@@ -36,6 +36,8 @@ export interface AgencyService {
     /** Their own wages or job hang on it: they think about it before anything they only read about. */
     pressing?: boolean;
   }): void;
+  /** It turned out that something never happened: whoever has heard of it and not acted yet does not act on it any more. */
+  forget?(isAboutIt: (heard: string) => boolean): void;
   /** The one actor behind a name, a domain or an X handle, with real facts about them. */
   meet(nameOrDomain: string): Promise<Actor | null>;
   /**

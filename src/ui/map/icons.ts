@@ -39,7 +39,8 @@ const GLYPHS = {
   flame:
     'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153 .433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z',
   court:
-    'M12 3v18M19 8m0 0 3 8a5 5 0 0 1-6 0zV7M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1M5 8m0 0 3 8a5 5 0 0 1-6 0zV7M7 21h10'
+    'M12 3v18M19 8m0 0 3 8a5 5 0 0 1-6 0zV7M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1M5 8m0 0 3 8a5 5 0 0 1-6 0zV7M7 21h10',
+  warning: 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01'
 };
 type Glyph = keyof typeof GLYPHS;
 
@@ -83,6 +84,7 @@ const LOOKS = {
   train: { glyph: 'train', colour: '#3f74e0', ink: BLUE },
   bus: { glyph: 'bus', colour: '#3f74e0', ink: BLUE },
   plane: { glyph: 'plane', colour: '#5a7fc4', ink: BLUE },
+  hazard: { glyph: 'warning', colour: '#e8710a', ink: FOOD },
   home: { glyph: 'home', colour: '#007b8b', ink: ['#00646f', '#7fd6e3'] },
   other: { glyph: 'other', colour: '#7488a3', ink: SLATE }
 } satisfies Record<string, Look>;

@@ -4,7 +4,7 @@ import { newId } from '@/kernel/ids';
 import { chaos, clamp } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
 import { rememberActor } from '@/world/actors';
-import { personaAvatar } from '@/world/personas';
+import { faces } from '@/world/faces';
 import { overlap, recall } from '@/world/journal';
 import { inWords } from '@/world/pictures/look';
 import { accountById, accountOfActor, cleanHandle, findAccount, patchAccount } from './accounts';
@@ -107,8 +107,20 @@ export const pointsMade = (said: StoredPost[]): string[] =>
 export const madeText = (made: string[]): string =>
   made.length ? `<points_made>\n${made.join('\n')}\n</points_made>` : '';
 
+/** Trouble of the same day hangs over whatever its author says next. In the list of earlier posts it is overlooked. */
+function shadowOf(post: StoredPost): string {
+  const bad = postsBy(post.authorId, post.createdAt).find(
+    ({ id, mood = 0, createdAt }) => id !== post.id && mood <= -0.3 && post.createdAt - createdAt < 10 * HOUR
+  );
+  return bad
+    ? `\n${describeAge(post.createdAt - bad.createdAt)} before this the same account wrote: "${bad.text.replace(/\s+/g, ' ').slice(0, 220)}", and people took it badly. If something is broken, gone, dearer or somebody was harmed, and neither this post nor one after that says it is over, then it is NOT over, and everybody here reads this post against it. A post about the trouble itself is answered as what it says. But a joke, a jab or a boast now counts as bad news in the sense of <standing>, and backfires: two or three laugh all the same, all the others ask in their own words whether this is what the author has time for, hold that post next to it, throw the joke back at the author, or say what they themselves are waiting for since then.`
+    : '';
+}
+
 /** Unless this is said last, everybody under a comment answers the post at the top once more. */
-export function facing(post: StoredPost): string {
+export const facing = (post: StoredPost): string => `${addressed(post)}${shadowOf(post)}`;
+
+function addressed(post: StoredPost): string {
   if (!post.replyToId) return '';
   const who = `@${accountById(post.authorId)?.handle ?? 'them'}`;
   const words = inWords(post.text, post.media).replace(/\s+/g, ' ').slice(0, 240);
@@ -256,6 +268,7 @@ function ownHandle(wanted: string, name: string): string {
 /** Somebody steps out of the crowd, and stays: whoever has it in for the player does not forget them tomorrow. */
 export function settle(newcomers: Newcomer[]): Map<string, { actor: Actor; spam: boolean }> {
   const found = new Map<string, { actor: Actor; spam: boolean }>();
+  const looks = faces();
   for (const [i, one] of newcomers.slice(0, NEW.length).entries()) {
     if (!one.name.trim() || !one.is.trim()) continue;
     const id = newId('p');
@@ -266,7 +279,7 @@ export function settle(newcomers: Newcomer[]): Map<string, { actor: Actor; spam:
       real: false,
       simulatable: true,
       handles: { x: ownHandle(one.handle, one.name) },
-      avatarUrl: personaAvatar(id, one.picture),
+      avatarUrl: looks.profile(id, one.picture),
       bio: one.bio.trim().slice(0, 160),
       occupation: one.is.trim().slice(0, 220),
       interests: [],

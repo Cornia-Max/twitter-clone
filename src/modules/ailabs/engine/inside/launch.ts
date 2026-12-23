@@ -208,6 +208,14 @@ async function wordsFor(
   }
 }
 
+/** What stands in the chart of the announcement stands in the news about it too. */
+function withResults(facts: string, { results = [] }: LabModel): string {
+  const shown = results.slice(0, 3).map(({ test, score }) => `${score}% on ${test}`);
+  return shown.length
+    ? `${facts} By its own count it gets ${new Intl.ListFormat('en').format(shown)}.`
+    : facts;
+}
+
 /** Those outside who look at such things, in the lab's own country first. */
 function watchdogs(labId: Id): Id[] {
   const entry = labEntry(labId);
@@ -273,7 +281,7 @@ async function letOut(id: string, at: Ms): Promise<void> {
     });
     if (launch.planIds.length) announceIn(product.id, `${model.name} is here`, blurb, at);
   }
-  release(model, facts, at);
+  release(model, withResults(facts, model), at);
   if (nextThen) plan(labId);
   felt({ labId, modelId: model.id, why: 'release' }, at);
 

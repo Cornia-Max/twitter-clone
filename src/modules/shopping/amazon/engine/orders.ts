@@ -5,9 +5,10 @@ import { clamp, rng } from '@/kernel/rng';
 import { schedule } from '@/kernel/scheduler';
 import { currentAccount } from '@/world/accounts';
 import { charge, refund, resolveSource } from '@/world/money';
+import { goToTheDoor } from './door';
 import { mailOrdered, tellDelivered, tellOut, tellShipped } from './messages';
 import { optionText, productById } from './products';
-import { expected, nextEvent, parcelStatus, planParcel, timeline } from './shipping';
+import { expected, freeOption, nextEvent, parcelStatus, planParcel, timeline } from './shipping';
 import { amazon } from './state';
 import type { Cents, Id, Ms } from '@/contracts/common';
 import type { PaySource } from '@/contracts/money';
@@ -30,6 +31,8 @@ declare module '@/kernel/bus' {
       at: Ms;
       items: { title: string; category: string; quantity: number; gpuSkuId?: string }[];
     };
+    /** Somebody took a parcel from the player's door. Only a camera there sees it. */
+    'order.stolen': { orderId: Id; at: Ms };
   }
 }
 
@@ -201,6 +204,9 @@ export const remaining = (order: Order, parcel: Parcel): { line: OrderLine; quan
     .map((i) => ({ line: order.lines[i], quantity: order.lines[i].quantity - order.lines[i].gone }))
     .filter(({ quantity }) => quantity > 0);
 
+/** It is in the house and works: nobody took it from the door, and it was not crushed on the way. */
+export const arrivedWell = ({ fate }: Parcel): boolean => fate !== 'stolen' && fate !== 'damaged';
+
 function deliver(order: StoredOrder, parcel: Parcel, at: Ms): void {
   changeOrder(order.id, (o) => {
     const target = o.parcels.find((p) => p.id === parcel.id);
@@ -208,7 +214,8 @@ function deliver(order: StoredOrder, parcel: Parcel, at: Ms): void {
   });
   const items = remaining(order, parcel);
   tellDelivered(order, parcel, at);
-  if (items.length)
+  goToTheDoor(order.id, parcel, at);
+  if (items.length && arrivedWell(parcel))
     bus.emit('order.delivered', {
       orderId: order.parcels.length > 1 ? parcel.id : order.id,
       at,
@@ -314,12 +321,11 @@ export function replace(
   const product = line && productById(line.productId);
   if (!original || !line || !product) return null;
   const id = orderNumber(newId('replacement'));
-  const speed = product.freight ? 'freight' : 'two_day';
   const parcel = planParcel({
     id: `${id}-1`,
     lines: [0],
     at,
-    option: { speed, promise: [at + 2 * DAY, at + 2 * DAY + 10 * 60 * MINUTE] },
+    option: freeOption(at, original.address.countryCode, product),
     address: original.address,
     products: [product]
   });

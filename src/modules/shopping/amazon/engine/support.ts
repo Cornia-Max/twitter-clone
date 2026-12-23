@@ -6,8 +6,11 @@ import { notify } from '@/world/comms';
 import { askDesk, carryOut, openDesk } from '@/world/desks';
 import { usd } from '@/world/money';
 import { localText } from '../../shared/zone';
-import { canCancel, cancelParcel, lostSince, orderById, payBack, remaining, replace } from './orders';
+import { canClaim, openCase, settle } from './claims';
+import { mailRefunded } from './messages';
+import { canCancel, cancelParcel, lostSince, orderById, paidPerPiece, remaining, replace } from './orders';
 import { primeStatus } from './prime';
+import { leftOf, parcelOfLine, returnState, startReturn } from './returns';
 import { expected, parcelStatus } from './shipping';
 import { amazon } from './state';
 import type { Ability } from '@/contracts/actors';
@@ -15,6 +18,7 @@ import type { Id, Unsubscribe } from '@/contracts/common';
 import type { SimAccount } from '@/contracts/identity';
 import type { Desk, DeskAction } from '@/world/desks';
 import type { StoredOrder } from './orders';
+import type { Parcel } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -23,6 +27,13 @@ declare module '@/kernel/scheduler' {
   }
 }
 
+/** The most somebody in the chat may give away without asking. */
+const AUTHORITY = 150_00;
+const TOO_MUCH = `Above ${usd(AUTHORITY)} a parcel marked as delivered is not theirs to give away: the claims team decides (open_claim), or the item comes back first (start_return).`;
+const isLost = (parcel?: Parcel): boolean => {
+  const since = parcel && lostSince(parcel);
+  return since !== undefined && clock.now() > since;
+};
 const CREDIT_LIMIT = 25_00;
 const CREDIT_TEXT = 'Courtesy credit from customer service';
 
@@ -36,7 +47,7 @@ function describe(order: StoredOrder, now: number): string {
     const status = parcelStatus(parcel, now);
     const state =
       status.stage === 'delivered'
-        ? `delivered ${day(status.deliveredAt ?? now)} (${status.history[0].text})${parcel.fate === 'damaged' ? '; the driver noted a crushed box' : ''}`
+        ? `delivered ${day(status.deliveredAt ?? now)} (${status.history[0].text})${amazon.get().deliveryPhotos ? '; the driver’s photo shows the box there' : ''}${parcel.fate === 'damaged' ? '; the driver noted a crushed box' : ''}`
         : status.stage === 'lost'
           ? 'LOST: no scan since it left the warehouse'
           : `${status.stage}${status.late ? ', LATE' : ''}, promised until ${day(expected(parcel)[1])}`;
@@ -46,7 +57,11 @@ function describe(order: StoredOrder, now: number): string {
     (line, i) =>
       `#${i + 1} ${line.quantity}x ${line.title.slice(0, 70)} at ${usd(line.unitCents)}, sold by ${line.seller}${line.gone ? `, ${line.gone} already cancelled or returned` : ''}`
   );
-  return `Order ${order.id}, ${day(order.at)}, paid ${usd(order.chargedCents + order.giftCents)}, refunded ${usd(order.refundedCents)}. ${lines.join('; ')}. Parcels: ${parcels.join('; ')}.`;
+  const cases = (order.cases ?? []).map(
+    ({ line, at, due, outcome }) =>
+      `#${line + 1} claim of ${day(at)}: ${outcome ? `${outcome} by the claims team` : `with the claims team until about ${day(due)}`}`
+  );
+  return `Order ${order.id}, ${day(order.at)}, paid ${usd(order.chargedCents + order.giftCents)}, refunded ${usd(order.refundedCents)}. ${lines.join('; ')}. Parcels: ${parcels.join('; ')}.${` Claims with the claims team: ${cases.join('; ') || 'none, nobody has opened one'}.`}`;
 }
 
 function facts(account?: SimAccount): string {
@@ -59,12 +74,13 @@ function facts(account?: SimAccount): string {
     ...orders.filter(({ id }) => id !== about)
   ].slice(0, 6);
   const returns = orders.reduce((sum, order) => sum + order.returns.length, 0);
+  const claims = orders.flatMap((order) => order.claims ?? []).filter(({ at }) => now - at < 365 * DAY);
   return [
     account
       ? `Customer ${account.displayName}, ${account.email ?? 'no email'}.`
       : 'Not signed in: no order can be looked up.',
     `Prime: ${prime.active ? (prime.trial ? 'free trial' : 'member') : prime.paused ? 'on hold, payment failed' : 'no'}.`,
-    `${orders.length} orders, ${returns} returns, gift card balance ${usd(amazon.get().giftCents)}.`,
+    `${orders.length} orders, ${returns} returns, gift card balance ${usd(amazon.get().giftCents)}. Refunded within a year without anything coming back: ${claims.length ? `${claims.length} times, ${usd(claims.reduce((sum, { cents }) => sum + cents, 0))} (last ${day(Math.max(...claims.map(({ at }) => at)))})` : 'never'}.`,
     ...shown.map((order) => describe(order, now))
   ].join('\n');
 }
@@ -83,30 +99,73 @@ function abilities(account?: SimAccount): Ability[] {
   const list: Ability[] = [
     {
       id: 'refund_item',
-      what: `Refunds an item without a return, right away. For lost, damaged, wrong or faulty things; for expensive things only when the system shows a problem. ${known}; amount is the refund in dollars.`,
+      what: `Refunds an item right away, and nothing comes back. The company eats this one, so it is for what the system itself shows as lost or crushed, and for cheap things. ${known}; amount is the refund in dollars, leave it out for everything that was paid for the item, tax included.`,
       allow: ({ text, amount }) => {
         const order = orderIn(text, account);
-        if (!order?.lines[itemIn(text)]) return 'No such order or item in this account.';
+        const line = order?.lines[itemIn(text)];
+        if (!order || !line) return 'No such order or item in this account.';
+        if (!leftOf(line)) return 'This item was refunded or sent back already.';
         const left = order.chargedCents + order.giftCents - order.refundedCents;
         if (left <= 0) return 'This order has been refunded completely.';
+        const cents = amount ? amount * 100 : paidPerPiece(order, line) * leftOf(line);
+        if (cents > AUTHORITY && !isLost(parcelOfLine(order, itemIn(text)))) return TOO_MUCH;
         return !amount || amount * 100 <= left + 1 || `At most ${usd(left)} is left to refund.`;
       },
       run: ({ text, amount }) => {
         const order = orderIn(text, account);
         if (!order) return '';
-        const line = order.lines[itemIn(text)];
-        const paid = payBack(
-          order.id,
-          amount ? amount * 100 : line.unitCents * (line.quantity - line.gone),
-          clock.now(),
-          `Refund for order ${order.id}`
-        );
+        const index = itemIn(text);
+        const at = clock.now();
+        const paid = settle(order.id, index, amount ? Math.round(amount * 100) : undefined, at);
+        mailRefunded(order, order.lines[index].title, paid, at, !order.txnId);
         return `Amazon refunded ${usd(paid)} for order ${order.id}.`;
       }
     },
     {
+      id: 'open_claim',
+      what: `Hands a missing, stolen, broken or empty parcel that is worth more than about 100 dollars to the claims team, who decide within two to five days and write to the customer themselves. Say this, promise nothing. ${known}, followed by what the customer says and what they could show (police report number).`,
+      allow: ({ text }) => {
+        const order = orderIn(text, account);
+        if (!order?.lines[itemIn(text)]) return 'No such order or item in this account.';
+        return canClaim(order, itemIn(text));
+      },
+      run: ({ text = '' }) => {
+        const order = orderIn(text, account);
+        if (!order) return '';
+        const due = openCase(order.id, itemIn(text), text);
+        return `Amazon opened a claim for order ${order.id}. The claims team decides by ${day(due)}.`;
+      }
+    },
+    {
+      id: 'start_return',
+      what: `Sets up a return: a driver fetches the item, and the refund follows when it was received and checked. The normal way for anything that is worth money and that the customer has. ${known}.`,
+      allow: ({ text }) => {
+        const order = orderIn(text, account);
+        if (!order?.lines[itemIn(text)]) return 'No such order or item in this account.';
+        return (
+          returnState(order, itemIn(text)).open ||
+          'It cannot go back: not delivered, already gone, or too late.'
+        );
+      },
+      run: ({ text }) => {
+        const order = orderIn(text, account);
+        const index = itemIn(text);
+        const entry =
+          order &&
+          startReturn(order.id, {
+            line: index,
+            quantity: leftOf(order.lines[index]),
+            reason: 'Item defective or doesn’t work',
+            want: 'refund'
+          });
+        return entry
+          ? `Amazon set up a return for order ${order.id}: ${usd(entry.refundCents)} is refunded when the item is back.`
+          : '';
+      }
+    },
+    {
       id: 'replace_item',
-      what: `Sends the same item again for free, there in two days. ${known}.`,
+      what: `Sends the same item again for free. ${known}.`,
       allow: ({ text }) => {
         const order = orderIn(text, account);
         const index = itemIn(text);
@@ -121,10 +180,9 @@ function abilities(account?: SimAccount): Ability[] {
             )
         )
           return 'A replacement for it was sent already.';
-        const lost = lostSince(parcel);
-        return (
-          !!parcel.deliveredAt || (lost !== undefined && clock.now() > lost) || 'It is still on its way.'
-        );
+        if (isLost(parcel)) return true;
+        if (!parcel.deliveredAt) return 'It is still on its way.';
+        return paidPerPiece(order, order.lines[index]) <= AUTHORITY || TOO_MUCH;
       },
       run: ({ text }) => {
         const order = orderIn(text, account);
@@ -177,7 +235,7 @@ const desk: Desk = {
   org: 'Amazon',
   service: 'amazon',
   addresses: ['cs-reply@amazon.com', 'amazon.com'],
-  role: 'Amazon customer service. Friendly, scripted, quick; introduces itself with a first name once; solves the case in as few messages as possible. Looks at the order before it promises anything, follows the return policy (30 days, longer for holiday purchases), and does not discuss anything but orders, deliveries, returns, payments, Prime and the account. Business and legal questions are for other departments.',
+  role: 'Amazon customer service: one person on a shift with four chats open at once and a handle time to keep. Friendly, quick, half their sentences come from the script; gives a first name once. They want to close the case in few messages and keep their numbers: every refund without a return counts against them, above about 100 dollars somebody in Risk reads it. They have heard every story. They see only what the system shows, and say so: for a parcel marked delivered they ask to look around and with neighbours, wait two days, and for something expensive they want a police report number and then hand it to the claims team. A customer who has been paid like this before gets a cooler tone and a no. Somebody honest, patient and with a clear case gets help fast; shouting changes nothing. The policy is 30 days, longer for holiday purchases. They discuss orders, deliveries, returns, payments, Prime and the account, nothing else.',
   facts,
   abilities
 };

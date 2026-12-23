@@ -307,7 +307,7 @@ export function Stuff(): React.JSX.Element {
   const orders = amazon.use((s) => s.orders).filter(({ accountId }) => accountId === me?.id);
   const things = orders.flatMap((order) =>
     order.parcels
-      .filter(({ deliveredAt }) => deliveredAt)
+      .filter(({ deliveredAt, fate }) => deliveredAt && fate !== 'stolen')
       .flatMap((parcel) =>
         parcel.lines
           .map((i) => ({
@@ -351,6 +351,7 @@ export function Stuff(): React.JSX.Element {
                     day: 'numeric',
                     year: 'numeric'
                   })}
+                  {parcel.fate === 'damaged' && '. Arrived broken'}
                   {until &&
                     until > now &&
                     `. Can go back until ${localText(until, { month: 'short', day: 'numeric' })}`}

@@ -7,7 +7,7 @@ import { dayText, localText } from '../../shared/zone';
 import { addressLines } from './cart';
 import { deliveryPhoto } from './doorstep';
 import { shortTitle } from './products';
-import { expected } from './shipping';
+import { collection, expected } from './shipping';
 import { amazon } from './state';
 import type { Cents, Ms } from '@/contracts/common';
 import type { Order, OrderLine, Parcel, ReturnCase } from './types';
@@ -205,6 +205,7 @@ export function tellDelayed(order: Order, parcel: Parcel, reason: string, at: Ms
 export function mailReturnStarted(order: Order, entry: ReturnCase): void {
   const line = order.lines[entry.line];
   const day = localText(entry.pickupAt, { weekday: 'long', month: 'long', day: 'numeric' });
+  const { by, todo } = collection(order.address.countryCode);
   const next =
     entry.want === 'replacement'
       ? 'Your replacement is on its way and costs nothing.'
@@ -212,10 +213,10 @@ export function mailReturnStarted(order: Order, entry: ReturnCase): void {
   deliverEmail({
     from: FROM.returns,
     subject: `Your return of ${subjectOf([line])}`,
-    text: `Return started\n\n${line.title}\nQuantity: ${entry.quantity}\n\nUPS picks it up on ${day}. No box or label needed.\n${next}`,
+    text: `Return started\n\n${line.title}\nQuantity: ${entry.quantity}\n\n${by} picks it up on ${day}. ${todo}\n${next}`,
     html: page({
       heading: 'Your return is set up',
-      lead: `UPS picks it up on ${day}. No box or label needed. ${next}`,
+      lead: `${by} picks it up on ${day}. ${todo} ${next}`,
       button: { label: 'View return status', url: `${SITE}${orderPath(order)}` },
       rows: [{ title: shortTitle(line.title, 90), detail: `Quantity: ${entry.quantity}` }],
       note: `Order # ${order.id}`
@@ -251,7 +252,8 @@ export const mailAccount = (
   heading: string,
   lead: string,
   path: string,
-  label: string
+  label: string,
+  at?: Ms
 ): void =>
   void deliverEmail({
     from: FROM.account,
@@ -259,7 +261,8 @@ export const mailAccount = (
     text: `${heading}\n\n${lead}\n\n${label}: ${SITE}${path}`,
     html: page({ heading, lead, button: { label, url: SITE + path } }),
     category: 'updates',
-    brand: 'amazon'
+    brand: 'amazon',
+    ...(at && { at })
   });
 
 /** Members hear about what happens to the money from the shop too. */

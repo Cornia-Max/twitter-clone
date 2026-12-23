@@ -1,3 +1,4 @@
+import { numberLeft } from './after';
 import { describe, expect, it } from 'vitest';
 import { inDigits, spokenSums } from './sums';
 
@@ -19,4 +20,11 @@ describe('sums that are spoken', () => {
   });
   it('adds them in digits for whoever counts those', () =>
     expect(inDigits('Fifty thousand dollars, deal?')).toContain('$50000'));
+});
+
+it('finds the number somebody left, and takes no sum for one', () => {
+  const them = (text: string) => [{ by: 'them' as const, text }];
+  expect(numberLeft(them('Call me back by Friday at 5 PM on 202-555-0143, please.'))).toBe('202-555-0143');
+  expect(numberLeft(them('It is +1 (202) 555-0143.'))).toBe('+1 (202) 555-0143');
+  expect(numberLeft(them('An order over $1,200 from November 2026.'))).toBeUndefined();
 });

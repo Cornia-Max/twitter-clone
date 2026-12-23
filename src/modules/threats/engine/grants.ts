@@ -478,17 +478,21 @@ function defence(actor: Actor): Power[] {
   ];
 }
 
+/** What somebody who came for the player's things can do right now. */
+export function handOf(crew: Crew): Power[] {
+  if (crew.role === 'finder' || crew.role === 'beggar') return reports(crew);
+  const ways = openings()
+    .filter((o) => can(o, crew))
+    .sort((a, b) => b.worth - a.worth)
+    .flatMap((o) => openingPower(o, crew) ?? []);
+  return [...pressure(crew), ...ways, ...lures(crew)];
+}
+
 export function startGrants(): Unsubscribe[] {
   return [
     grantPowers('threats', (actor) => {
       const crew = crewOf(actor.id);
-      if (!crew) return [...insider(actor), ...defence(actor)];
-      if (crew.role === 'finder' || crew.role === 'beggar') return reports(crew);
-      const ways = openings()
-        .filter((o) => can(o, crew))
-        .sort((a, b) => b.worth - a.worth)
-        .flatMap((o) => openingPower(o, crew) ?? []);
-      return [...pressure(crew), ...ways, ...lures(crew)];
+      return crew ? handOf(crew) : [...insider(actor), ...defence(actor)];
     }),
     onTask('threats.fix', async ({ openingId, byId }, task) => {
       const opening = openingOf(openingId);

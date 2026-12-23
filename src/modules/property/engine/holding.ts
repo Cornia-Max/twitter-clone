@@ -111,7 +111,7 @@ function runLoan(loan: LoanOffer, { listing }: Holding, at: Ms): LoanOffer {
     counterpartyId: loan.officerId,
     counterpartyName: loan.lender,
     companyId: currentCompany()?.id,
-    text: `# Mortgage\n\n**Lender:** ${loan.lender}\n**Borrower:** ${currentCompany()?.name ?? playerName()}\n**Security:** ${factsOf(listing)}\n\n${usd(amountCents)} at ${aprPct.toFixed(2)} % over ${years} years, paid out at closing.\n\nInstalments of ${usd(monthlyCents)} a month. If one is more than 30 days late, the lender may call the whole loan and sell the property.`,
+    text: `# Mortgage\n\n**Lender:** ${loan.lender}\n**Borrower:** ${currentCompany()?.name ?? playerName()}\n**Security:** ${factsOf(listing, false)}\n\n${usd(amountCents)} at ${aprPct.toFixed(2)} % over ${years} years, paid out at closing.\n\nInstalments of ${usd(monthlyCents)} a month. If one is more than 30 days late, the lender may call the whole loan and sell the property.`,
     obligations: [
       {
         by: 'player',
@@ -383,7 +383,7 @@ onTask('property.buyer', async ({ holdingId }, { at }) => {
       task: 'property.buyer',
       lane: 'react',
       system: BUYER,
-      prompt: `Building: ${factsOf(holding.listing).replace(/, [^,]*$/, '')}\nAsked: ${cash(holding.sale.ask, currency)}, for ${Math.round((at - holding.sale.since) / DAY)} days\nEstimate of an appraiser: ${cash(worth, currency)}\nWhat an inspection finds: ${
+      prompt: `Building: ${factsOf(holding.listing, false)}\nAsked: ${cash(holding.sale.ask, currency)}, for ${Math.round((at - holding.sale.since) / DAY)} days\nEstimate of an appraiser: ${cash(worth, currency)}\nWhat an inspection finds: ${
         holding.listing.secret.faults
           .filter(({ id }) => !holding.repaired?.includes(id))
           .map(({ text }) => text)

@@ -13,6 +13,7 @@ import { readable } from '@/world/pay';
 import { look, saidWithout, shown } from '@/world/pictures';
 import { getPlayer } from '@/world/player';
 import { insideMark } from '@/world/story/door';
+import { standMark } from '@/world/fans/mark';
 import type { Channel, Message, Server, UserId } from './types';
 import type { Actor } from '@/contracts/actors';
 import type { Id, Ms } from '@/contracts/common';
@@ -135,7 +136,8 @@ export function personLine(actor: Actor, server: Server | undefined, now: Ms): s
         }`
       : '',
     strikes > 3 ? 'fed up with the player' : '',
-    insideMark(actor)
+    insideMark(actor),
+    !employee && standMark(actor)
   ]
     .filter(Boolean)
     .join('; ');

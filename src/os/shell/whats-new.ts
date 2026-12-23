@@ -42,6 +42,22 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'faces-of-their-own',
+    at: '2026-12-23T04:20Z',
+    title: 'Everybody has their own face',
+    text: 'New people get a photo that fits their age, and nobody else has it. And the papers write about one event once, not twice in other words.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x', path: '/' }
+  },
+  {
+    id: 'fans-everywhere',
+    at: '2026-12-23T04:10Z',
+    title: 'Companies have fans now, everywhere',
+    text: 'Run a company people love and some write to you by themselves: thanks, a drawing, a wish. Answer one and they show it around. Raise the price and some leave. The same people are on X, LinkedIn, Discord and in your mail.',
+    app: 'gmail',
+    open: { label: 'Open Gmail', app: 'gmail', path: '/' }
+  },
+  {
     id: 'plan-a-new-model',
     at: '2026-12-23T03:35Z',
     title: 'Plan a new model, read what people write to it',

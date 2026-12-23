@@ -10,7 +10,7 @@ import { dateOnly, dateTime } from '../../shared/labels';
 import { Badge, Button, Cell, Empty, Field, Input, Note, Panel, Table } from '../kit';
 import { Pay } from '../pay';
 import { Facts, numberOf, Steps, useRun } from './parts';
-import { knownFaults, local, property, PURSUIT, sizeOf, usd0, useBook } from './use';
+import { knownFaults, local, property, PURSUIT, sizeOf, span, usd0, useBook } from './use';
 import type { PaySource } from '@/contracts/money';
 import type { Listing, Pursuit } from '@/contracts/property';
 
@@ -125,7 +125,7 @@ export function DealPage({ id, go }: { id: string; go: (to: string) => void }): 
             }
           >
             {agreement
-              ? 'The contract is in DocuSign.'
+              ? `The contract is in DocuSign.${agreement.expiresAt ? ` It has to be signed by ${dateOnly(agreement.expiresAt)}, or it lapses.` : ''}`
               : 'The lawyers are drafting the contract. It arrives in DocuSign within two days.'}
           </Note>
         )}
@@ -191,7 +191,7 @@ export function DealPage({ id, go }: { id: string; go: (to: string) => void }): 
                       one.zoning.dataHall
                     ]
                   ],
-                  ['Nearest homes', `${Math.round(one.homesM)} m`]
+                  ['Nearest homes', span(one.homesM, one.place).join(' ')]
                 ]}
               />
               <div className='mt-3 flex flex-wrap gap-2'>
@@ -239,6 +239,15 @@ function Offers({ pursuit, one }: { pursuit: Pursuit; one: Listing }): React.JSX
               </b>
             </li>
           ))}
+          {!!pursuit.agreed && (
+            <li className='flex justify-between gap-3 border-t border-[#25272d] pt-1.5'>
+              <span className='text-[#73bf69]'>Agreed</span>
+              <b className='font-medium text-[#e6e6f0] tabular-nums'>
+                {local(pursuit.agreed, one.currency)}
+                {lease && pursuit.months ? ` × ${pursuit.months} mo` : ''}
+              </b>
+            </li>
+          )}
         </ol>
       ) : (
         <p className='text-[#9fa0ab]'>No figure has been named yet.</p>

@@ -47,18 +47,19 @@ export function DeliveryText({
   const address = useAddress();
   const prime = usePrime().active;
   const at = now - (now % (10 * MINUTE));
-  const { free, fastest, member } = useMemo(
-    () => promiseFor(product, address, { at, prime }),
-    [product, address, at, prime]
-  );
+  const {
+    free,
+    usual: best,
+    fastest,
+    member
+  } = useMemo(() => promiseFor(product, address, { at, prime }), [product, address, at, prime]);
   if (stockOf(product, at).left === 0) return null;
-  const best = free ?? fastest;
   const christmas = beforeChristmas((member ?? best).promise[1], now);
   if (short)
     return (
       <span className='text-[13px] leading-[18px]'>
         {prime && best.prime && <PrimeMark className='mr-1 inline-block h-[15px] align-[-3px]' />}
-        {free ? '' : `${fastest.cents ? `$${(fastest.cents / 100).toFixed(2)} delivery ` : ''}`}
+        {free ? '' : `$${(best.cents / 100).toFixed(2)} delivery `}
         {free && !(prime && best.prime) && 'FREE delivery '}
         <b className={cn(prime && best.prime && 'font-normal')}>{whenText(best, now)}</b>
         {prime && best.prime && <span className='text-[#565959]'> Free</span>}
@@ -86,6 +87,11 @@ export function DeliveryText({
             {best.cents === 0 ? 'FREE delivery' : `$${(best.cents / 100).toFixed(2)} delivery`}{' '}
             <b>{whenText(best, now)}</b>
           </p>
+          {!member && fastest.cents > 0 && fastest.promise[1] < best.promise[1] && (
+            <p>
+              Or fastest delivery <b>{whenText(fastest, now)}</b>
+            </p>
+          )}
         </>
       )}
       {christmas && <p className='font-bold text-[#0b7b3c]'>Arrives before Christmas</p>}

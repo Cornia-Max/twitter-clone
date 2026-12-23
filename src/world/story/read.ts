@@ -231,6 +231,8 @@ ${files ? `<files_with_it>\n${files}\n</files_with_it>` : ''}`,
     // What Claude makes of it goes by the same rules.
     .filter(({ text }) => text && !DOUBT.test(text) && !plainlyNot(text))
     .slice(0, 6);
+  // Something has to be the matter itself, or only one side would know that there is one.
+  if (!before && facts.length && facts.every(({ of }) => of)) facts[0].of = '';
   // The player decides what is so: when nothing usable was taken down, their own sentences stand as they are.
   if (!facts.length) facts.push(...asWritten(said));
   if (!facts.length)

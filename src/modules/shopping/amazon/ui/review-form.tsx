@@ -7,7 +7,7 @@ import { pickPictures } from '../../shared/media';
 import { useProduct } from '../engine/products';
 import { writeReview } from '../engine/reviews';
 import { amazon } from '../engine/state';
-import { Button, Field, Page, PageTitle, Picture, Rule } from './kit';
+import { Button, Field, Note, Page, PageTitle, Picture, Rule } from './kit';
 import { NeedsSignIn } from './orders';
 import { productPath, useShop } from './shop';
 
@@ -33,6 +33,11 @@ export function ReviewForm({ id }: { id: string }): React.JSX.Element {
         <p className='line-clamp-2'>{product.title}</p>
       </div>
       <Rule className='my-4' />
+      {before?.held === 'refused' && (
+        <Note tone='warn' title='We couldn’t post your review' className='mb-4'>
+          {before.why}
+        </Note>
+      )}
       <form
         className='space-y-4'
         onSubmit={(event) => {
@@ -40,7 +45,7 @@ export function ReviewForm({ id }: { id: string }): React.JSX.Element {
           setTried(true);
           if (!stars || !text.trim()) return;
           writeReview(id, { stars, title: title || WORDS[stars], text, media });
-          toast('Thanks! Your review was published');
+          toast('Thanks! We’ll email you when your review is live');
           go(productPath(id), { replace: true });
         }}
       >

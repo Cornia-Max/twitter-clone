@@ -95,9 +95,9 @@ export const bank: Draw = (r) => {
   p.spot('atm', 'the cash machine', 'object', -w / 2 + 1.7, d / 2 - 1.15, 0);
   p.add('plant', w / 2 - 0.35, -d / 2 + 0.36, 0, [0.5, 0.5, r.float(1.4, 1.9)]);
   p.add('plant', w / 2 - 0.32, d / 2 - 0.35, 0, [0.44, 0.44, r.float(1.1, 1.6)]);
-  p.add('pendant', cx - 0.8, cz, 0, [0.3, 0.3, 1.1], { y: 2.1, solid: false });
-  p.add('pendant', cx + 0.8, cz, 0, [0.3, 0.3, 1.1], {
-    y: 2.1,
+  p.add('pendant', cx - 0.8, cz, 0, [0.3, 0.3, 0.85], { y: 2.35, solid: false });
+  p.add('pendant', cx + 0.8, cz, 0, [0.3, 0.3, 0.85], {
+    y: 2.35,
     solid: false,
     variant: p.items.at(-1)?.variant
   });

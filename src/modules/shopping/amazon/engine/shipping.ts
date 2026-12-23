@@ -11,6 +11,15 @@ const DOMESTIC = new Set(
 );
 export const hasWarehouses = (countryCode: string): boolean => DOMESTIC.has(countryCode.toUpperCase());
 
+/** Who comes for a return, and what has to be done for it. Things that go over a border need a paper on the box. */
+export const collection = (countryCode: string): { by: string; todo: string } =>
+  hasWarehouses(countryCode)
+    ? { by: 'UPS', todo: 'No box or label needed.' }
+    : {
+        by: 'DHL Express',
+        todo: 'Pack it in the original box. The driver brings the label and the customs form.'
+      };
+
 export interface DeliveryOption {
   speed: Speed;
   /** Window it arrives in. */
@@ -32,6 +41,20 @@ function deliveryDay(at: Ms, days: number, weekdaysOnly = false): number {
     if (!isDeliveryHoliday(noon) && !(weekdaysOnly && (weekday === 0 || weekday === 6))) return day;
   }
 }
+
+/** What the shop sends for free on its own account: two days at home, five over a border. */
+export const freeOption = (
+  at: Ms,
+  countryCode: string,
+  product: Pick<Product, 'freight'>
+): Pick<DeliveryOption, 'speed' | 'promise'> => {
+  const abroad = !hasWarehouses(countryCode);
+  const day = deliveryDay(at, abroad ? 5 : product.freight ? 6 : 2, product.freight);
+  return {
+    speed: abroad ? 'global' : product.freight ? 'freight' : 'two_day',
+    promise: [atHour(at, day, 8), atHour(at, day, 20)]
+  };
+};
 
 export interface ShipmentFacts {
   products: { product: Product; quantity: number }[];
@@ -174,15 +197,18 @@ export function planParcel(input: {
   const { id, lines, at, option, address, products } = input;
   const { speed, promise } = option;
   const r = rng(`parcel:${id}`);
-  const own = products.every(({ fulfilled }) => fulfilled) && speed !== 'global' && speed !== 'freight';
-  const carrier = CARRIER[speed] ?? (own ? 'Amazon Logistics' : r.pick(['UPS', 'FedEx', 'USPS']));
+  const domestic = hasWarehouses(address.countryCode);
+  const own =
+    domestic && products.every(({ fulfilled }) => fulfilled) && speed !== 'global' && speed !== 'freight';
+  const carrier =
+    CARRIER[speed] ??
+    (own ? 'Amazon Logistics' : r.pick(domestic ? ['UPS', 'FedEx', 'USPS'] : ['Aramex', 'DHL eCommerce']));
   const tracking =
     carrier === 'UPS'
       ? `1Z${digits(`${id}a`, 16)}`
       : carrier === 'Amazon Logistics'
         ? `TBA${digits(id, 12)}`
         : digits(id, 12);
-  const domestic = hasWarehouses(address.countryCode);
   const hub = r.pick(HUBS[address.countryCode] ?? HUBS.US);
   const near = [address.city, address.region].filter(Boolean).join(', ');
 
@@ -213,8 +239,10 @@ export function planParcel(input: {
     if (span > 14 * HOUR) push(at + span * 0.66, 'shipped', 'Package arrived at a carrier facility', near);
   }
   push(out, 'out', 'Out for delivery', near);
-  push(delivered, 'delivered', deliveredText(speed, r.pick(PLACES)), near);
+  const spot = r.pick(PLACES);
+  push(delivered, 'delivered', deliveredText(speed, spot), near);
   const fate = r.next();
+  const outside = speed !== 'freight' && spot !== 'mailroom' && spot !== 'resident';
   return {
     id,
     lines,
@@ -225,7 +253,8 @@ export function planParcel(input: {
     events,
     delays: [],
     ...(speed !== 'freight' && fate < 0.006 && { fate: 'lost' as const }),
-    ...(fate >= 0.006 && fate < 0.018 && { fate: 'damaged' as const })
+    ...(fate >= 0.006 && fate < 0.018 && { fate: 'damaged' as const }),
+    ...(outside && fate >= 0.018 && fate < 0.036 && { fate: 'stolen' as const })
   };
 }
 

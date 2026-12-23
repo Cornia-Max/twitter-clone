@@ -126,7 +126,7 @@ export function publicLines(words: string): string {
       story.goneAt
         ? `What was reported about "${oneLine(story.title)}" was a rumour. Nobody could ever show that anything like it happened.`
         : story.known === 'everybody'
-          ? `Widely known, and nobody doubts that it is so, ${when(story)}${heard(story)}: ${core(story, found.length > 1 ? 260 : 400)} Nobody asks for a source, a proof, a number or a contract${story.accuses ? ', though whoever it blames may deny their part' : ''}: people say what they think of it, what it means for them, or joke.`
+          ? `Widely known, and nobody doubts that it is so, ${when(story)}${heard(story)}: ${core(story, found.length > 1 ? 260 : 400)} It is settled, so people go straight to what they think of it, what it means for them, or a joke.${story.accuses ? ' Whoever it blames may deny their part.' : ''}`
           : `It has come out and people talk about it (${when(story)}), those concerned have their own version: ${core(story, found.length > 1 ? 260 : 380)}`
     )
     .join('\n');

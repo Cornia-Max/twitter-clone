@@ -505,6 +505,7 @@ export const startInvestors = (): Unsubscribe[] => [
     if (agreement.owner === 'people' && agreement.kind === 'investment')
       onAgreement(agreement, event, agreement.signedAt ?? clock.now());
   }),
+  bus.on('linkedin.sent', ({ actorId }) => touched(actorId)),
   bus.on('mail.sent', (email) => {
     for (const { email: address } of email.to)
       for (const { actor } of investors())

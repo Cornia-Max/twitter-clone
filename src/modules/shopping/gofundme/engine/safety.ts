@@ -126,7 +126,7 @@ export function removeCampaign(
   const { reason, message, at, fraud } = input;
   cancelTask(`gofundme.review:${id}`);
   cancelTask(`gofundme.wave:${id}`);
-  const arrived = campaign.transfers.filter(({ status }) => status === 'arrived');
+  const arrived = campaign.transfers.filter(({ status, direct }) => status === 'arrived' && !direct);
   for (const transfer of campaign.transfers) cancelTask(`gofundme.transfer:${transfer.id}`);
   for (const { id: transferId, accountId, cents } of arrived)
     debit({

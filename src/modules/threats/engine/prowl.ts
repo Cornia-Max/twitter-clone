@@ -1,5 +1,5 @@
 import { brainAvailable } from '@/brain';
-import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
+import { clock, DAY, HOUR } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
@@ -9,6 +9,7 @@ import { castCrews, suited, TRADE_OF } from './crews';
 import { caught, inUse } from './deeds';
 import { look } from './look';
 import { program, reportable } from './bounty';
+import { honest, rouse } from './rouse';
 import { allIncidents, openings, threats } from './state';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 import type { Opening } from '@/contracts/security';
@@ -90,8 +91,6 @@ export function sight(crew: Crew, open: Opening[]): string {
     .join(' ');
 }
 
-const honest = (crew: Crew): boolean => crew.role === 'finder' || crew.role === 'beggar';
-
 const seenNow = (crew: Crew): void =>
   threats.set((s) => void (s.crews[crew.actorId] && (s.crews[crew.actorId].lastAt = clock.now())));
 
@@ -124,12 +123,11 @@ async function scan(open: Opening[], at: Ms): Promise<void> {
   const got = await caught(loose(crew), crew.actorId, at);
   if (!got) return;
   seenNow(crew);
-  tryService('agency')?.stir({
-    actorIds: [crew.actorId],
-    about: `Your program, which searches the net day and night, has caught something at ${playerName()}: ${oneLine(got.trace[0]?.text ?? `${got.target}.`)} What becomes of it is up to you.`,
-    within: chaos.int(5, 240) * MINUTE,
-    pressing: true
-  });
+  rouse(
+    crew.actorId,
+    `Your program, which searches the net day and night, has caught something at ${playerName()}: ${oneLine(got.trace[0]?.text ?? `${got.target}.`)} The owner has not noticed. What becomes of it is up to you.`,
+    4 * HOUR
+  );
 }
 
 /** Somebody looks in themselves. */
@@ -151,11 +149,7 @@ async function visit(open: Opening[], at: Ms): Promise<void> {
     }))
   );
   seenNow(crew);
-  tryService('agency')?.stir({
-    actorIds: [crew.actorId],
-    about: sight(crew, open),
-    within: chaos.int(5, 240) * MINUTE
-  });
+  rouse(crew.actorId, sight(crew, open), 4 * HOUR);
 }
 
 const LATE = 12 * HOUR;

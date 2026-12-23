@@ -3,7 +3,7 @@ import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { pendingTasks } from '@/kernel/scheduler';
 import { notifications } from '@/world/comms';
 import { accountById, accountOfActor, me } from './accounts';
-import { alike, momentOf, readWith, select, settle } from './crowd';
+import { alike, facing, momentOf, readWith, select, settle } from './crowd';
 import { allPeople } from './population';
 import { patchPost, putPosts, repliesTo, storedPost, viewPost, writtenPost } from './posts';
 import { block, createPost, deletePost, hideReply, setWhoCanReply } from './publish';
@@ -254,6 +254,19 @@ describe('under a post of the player', () => {
     expect(items().map(({ id }) => id)).toEqual(['1']);
     deletePost(post.id);
     expect(items()).toEqual([]);
+  });
+
+  it('reads a joke against the trouble of the same day', () => {
+    const down = mine('we are down for everybody');
+    const joke = mine('our interns ship that at lunch');
+    expect(facing(joke)).toBe('');
+    patchPost(down.id, (p) => {
+      p.mood = -0.5;
+      p.createdAt -= 2 * HOUR;
+    });
+    expect(facing(joke)).toMatch(/2 hours before this .*"we are down for everybody"/);
+    patchPost(down.id, (p) => void (p.createdAt -= 9 * HOUR));
+    expect(facing(joke)).toBe('');
   });
 
   it('copes with a world saved before all this', async () => {

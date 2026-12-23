@@ -311,6 +311,13 @@ export function stir(
   }
 }
 
+/** Nobody acts any more on what never happened. */
+export const unhear = (isAboutIt: (heard: string) => boolean): void =>
+  agency.set((s) => {
+    for (const one of s.stirs) one.about = one.about.filter((text) => !isAboutIt(text));
+    s.stirs = s.stirs.filter(({ about }) => about.length);
+  });
+
 /** What everybody talks about is not put off for something older: this long it goes first. */
 const HOT = 8 * HOUR;
 const HOT_FROM = 0.3;

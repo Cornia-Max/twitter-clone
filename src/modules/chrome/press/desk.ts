@@ -42,6 +42,7 @@ What you can do:
 - article: a real story, when the facts carry one.
 - ask_first: an article for which the player should be asked before it runs, because it accuses them, because something decisive is missing, or because their side is the story. Only for events about the player.
 - update: the event continues a story this newsroom already ran (listed under "ran"). Add to that one instead of writing again.
+What a newsroom has under "in_work" is being written at this moment. Another event about the same thing is a skip for it.
 For anything but skip give the angle: one sentence saying what the story is really about for these readers and what is odd or unanswered. The angle uses only facts given here.
 For ask_first also write the reporter's mail to the player: a plain subject, then two to five sentences in which the reporter, who is not the player, speaks to the player with one to three concrete questions that the facts leave open. Say what you know and what the story is about. No flattery, no "I hope this finds you well", no signature and no deadline: both are added. hours: how long the player gets, 3 to 30, short when others will have it soon.
 slip: newsrooms work fast. Now and then, in about one story of six, a reporter misreads one detail that others can check: a figure in the wrong unit, two dates swapped, a plan taken for a done thing, a part taken for the whole. Then stands is the passage of the event it is about, copied letter for letter and as short as possible, and read is what the reporter's notes say in its place, so that the sentence still reads well. Never an accusation, a crime, a private matter or a quotation. Normally both are empty.
@@ -104,6 +105,13 @@ async function conference(at: Ms): Promise<void | { retryIn: Ms }> {
   );
   const rooms = [...new Set(list.map(({ outlet }) => outlet))];
   const ran = rooms.flatMap((outlet) => ranLately(outlet.id, at).map((a) => ({ ...a, outlet })));
+  const inWork = press
+    .get()
+    .stories.filter(({ stage }) => stage === 'writing' || stage === 'asked')
+    .flatMap((story) => {
+      const outlet = rooms.find(({ id }) => id === story.outlet);
+      return outlet ? [`${outlet.name}: ${oneLine(story.title)} (${oneLine(story.angle)})`] : [];
+    });
   const events = [...new Set(list.map(({ event }) => event))];
   const { decisions, big: covered } = await brain.json({
     task: 'press.desk',
@@ -143,7 +151,7 @@ ${events.map((event, i) => `e${i + 1}: ${line(event)}`).join('\n')}
 <ran>
 ${ran.map((a, i) => `r${i + 1}: ${a.outlet.name}: ${oneLine(a.title)}`).join('\n') || 'nothing yet'}
 </ran>
-<to_decide>
+${inWork.length ? `<in_work>\n${inWork.join('\n')}\n</in_work>\n` : ''}<to_decide>
 ${list.map(({ event, outlet }, i) => `${refs[i]}: ${outlet.name} on e${events.indexOf(event) + 1}`).join('\n')}
 </to_decide>
 ${big.length ? `<big>${big.map((event) => `e${events.indexOf(event) + 1}`).join(', ')}</big>` : ''}
@@ -337,12 +345,17 @@ const passing = (error: unknown): { retryIn: Ms } => {
 };
 
 export function openDesk(): Unsubscribe {
+  /* One conference at a time. What comes in while the editors still talk, as when a week is skipped, is heard by the next
+     one, which knows what has been given out by then. */
+  let sitting: Promise<unknown> = Promise.resolve();
   const stops = [
     bus.on('headline', take),
     bus.on('mail.sent', hear),
-    onTask('chrome.press.desk', async (_, task) =>
-      conference(Math.max(task.at, clock.now() - DAY)).catch(passing)
-    )
+    onTask('chrome.press.desk', (_, task) => {
+      const next = sitting.then(() => conference(Math.max(task.at, clock.now() - DAY)).catch(passing));
+      sitting = next.catch(() => undefined);
+      return next;
+    })
   ];
   return () => stops.forEach((stop) => stop());
 }

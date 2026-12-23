@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { brain } from '@/brain';
 import { rng } from '@/kernel/rng';
 import { getActor } from './actors';
+import { faces } from './faces';
 import { COUNTRIES } from './names';
 import { crowd, persona, personaId } from './personas';
 import { getPlayer } from './player';
@@ -106,13 +107,18 @@ async function cast(seeds: string[], lane: Lane, meeting?: Meeting): Promise<voi
   });
   crowd.set((s) => {
     const taken = new Set(Object.values(s.lives).map(({ handle }) => handle.toLowerCase()));
+    const looks = faces();
     for (const { ref, ...person } of people) {
       const seed = seeds[refs.indexOf(ref)];
       const life = tidy(person);
       if (!seed || s.lives[personaId(seed)] || !life) continue;
       life.handle = freeHandle(life, taken);
       taken.add(life.handle.toLowerCase());
-      s.lives[personaId(seed)] = { ...life, country: known[refs.indexOf(ref)].country };
+      s.lives[personaId(seed)] = {
+        ...life,
+        face: looks.profile(seed, life.picture, persona(seed).age),
+        country: known[refs.indexOf(ref)].country
+      };
     }
   });
 }

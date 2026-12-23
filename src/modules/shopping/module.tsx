@@ -1,4 +1,6 @@
 import { lazy } from 'react';
+import { provide } from '@/kernel/services';
+import { household } from './amazon/engine/household';
 import { startAmazon } from './amazon/engine/start';
 import { startGoFundMe } from './gofundme/engine/start';
 import type { ModuleDef } from '@/contracts/module';
@@ -65,7 +67,10 @@ const definition: ModuleDef = {
       appId: 'gofundme'
     }
   ],
-  start: () => [...startAmazon(), ...startGoFundMe()]
+  start: () => {
+    provide('household', household);
+    return [...startAmazon(), ...startGoFundMe()];
+  }
 };
 
 export default definition;

@@ -1,5 +1,6 @@
 import { oneLine } from '@/brain/quote';
-import { clock } from '@/kernel/clock';
+import { clock, DAY } from '@/kernel/clock';
+import { pendingTasks } from '@/kernel/scheduler';
 import { inHomeTime } from '@/world/brief';
 import { currentCompany } from '@/world/company';
 import { playerName } from '@/world/player';
@@ -90,14 +91,17 @@ export function staffText(actorId: Id): string | null {
 
 /** An investor in talks has the papers themselves. Whoever has asked their questions knows what they think. */
 function booksText(actorId: Id): string {
-  const asked = (threads.get().byId[actorId]?.messages ?? []).filter(({ from }) => from === 'actor').length;
+  const messages = threads.get().byId[actorId]?.messages ?? [];
+  const asked = messages.filter(({ from }) => from === 'actor').length;
+  const verdict = pendingTasks('people.verdict').find(({ key }) => key === `verdict:${actorId}`);
+  const days = Math.round((clock.now() - (messages[0]?.at ?? clock.now())) / DAY);
   return [
     `The data room of ${currentCompany()?.name} is open in front of them, every deposit of the bank statement with its date and payer, invoices, customers. This is what it says as of today:`,
     trueNumbers(),
     'So nothing of this is missing, late or still to be sent, also when they remember waiting for it: they have it and have done the sums. Founders round and mix up which month a fee belongs to; the days of the deposits settle that. Where the player said something else, they can name the difference and what they make of it.',
     memberOf(actorId)?.investor?.status !== 'invested' &&
-      asked > 4 &&
-      'They see thirty companies a month. A founder gets a round or two of questions from them, and those are over here: they know by now whether they want in, at which price and size, or not at all. That decision is what is left to do.'
+      asked > 3 &&
+      `They have been talking for ${days} days, and the questions are asked: what was asked for and has come is done with.${verdict ? ` They sit down and decide about it on ${inHomeTime(verdict.at, { weekday: 'long', month: 'long', day: 'numeric' })}, yes with terms or no; until then they need nothing more, and say so when somebody presses them.` : ''}`
   ]
     .filter(Boolean)
     .join('\n');

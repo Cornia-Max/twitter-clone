@@ -2,7 +2,7 @@ import { clock } from '@/kernel/clock';
 import { rng } from '@/kernel/rng';
 import { actorCard, getActor, rememberActor } from '@/world/actors';
 import { recall } from '@/world/journal';
-import { getPlayer } from '@/world/player';
+import { getPlayer, playerName } from '@/world/player';
 import { persona } from '@/world/personas';
 import { looks } from './state';
 import type { Look } from '../stage/types';
@@ -52,7 +52,7 @@ export function personCard(person: ScenePerson, about: string): string {
   const actor = actorOfPerson(person);
   const known = person.actorId ? recall({ actorId: person.actorId, about, limit: 5 }) : [];
   return [
-    `[${person.id}] ${person.name}, ${person.role}; standing or sitting at: ${person.spotId}`,
+    `[${person.id}] ${person.name}, ${person.role}; standing or sitting at: ${person.spotId}${person.known ? '' : '. The player has not heard this name'}`,
     person.agenda && `Wants, unspoken: ${person.agenda}`,
     actor && person.actorId
       ? actorCard(actor)
@@ -61,6 +61,19 @@ export function personCard(person: ScenePerson, about: string): string {
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+const YEARS = { young: 'in their twenties', middle: 'around forty', older: 'past sixty' };
+const CLOTHES: Partial<Record<Look['outfit'], string>> = {
+  casual: 'jeans and a T-shirt',
+  smart: 'a neat shirt and trousers',
+  suit: 'a suit'
+};
+/** What anybody sees of the player before a word is said. */
+export function playerSeen(): string {
+  const { age, outfit, presents } = playerLook();
+  const who = { feminine: 'A woman', masculine: 'A man', neutral: 'Somebody' }[presents];
+  return `${who} ${YEARS[age]}, in ${CLOTHES[outfit]}. That is what strangers see; the name ${playerName()} they do not know.`;
 }
 
 /** How the player looks: dressed as they chose, and of about their own age. */

@@ -6,8 +6,10 @@ import { newId } from '@/kernel/ids';
 import { clamp, rng } from '@/kernel/rng';
 import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
-import { actorCard, getActor, noteAbout } from '@/world/actors';
+import { actorCard, getActor, noteAbout, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
+import { fansAmong } from '@/world/fame';
+import { comeUnder, ledBy, standMark } from '@/world/fans';
 import { activeEmployees, currentCompany } from '@/world/company';
 import { record } from '@/world/journal';
 import { orgActor, orgOf, orgsIn } from '@/world/orgs';
@@ -130,7 +132,8 @@ export function publish(input: {
       .catch(() => undefined)
       .then(write);
   else write();
-  if (readers(as).length)
+  // Whoever speaks for a name everybody knows is read by people they have never met.
+  if (readers(as).length || nameOf(post))
     schedule(
       'people.comments',
       { postId: id, wave: 0 },
@@ -138,6 +141,10 @@ export function publish(input: {
     );
   return post;
 }
+
+/** The organisation a post speaks for. */
+const nameOf = ({ authorId, text }: Post): Id | undefined =>
+  authorId === PAGE ? currentCompany()?.id : authorId === ME ? ledBy(text) : authorId;
 
 const teamOf = (author: Id): Id[] =>
   author === ME || author === PAGE
@@ -152,7 +159,7 @@ const readers = (author: Id): Actor[] => {
   });
 };
 
-const COMMENTS = `You decide who of the player's LinkedIn contacts reacts to a post and what they write, in each person's own voice. LinkedIn is polite and a little stiff, but these are people: a short "Congrats!", a real question, a story of their own that is only half about it, honest doubt, a colleague who knows better. No hashtags. Most write one or two lines. Nobody writes when the post gives them nothing to say: leave comments empty then.
+const COMMENTS = `You decide who of the player's LinkedIn contacts reacts to a post and what they write, in each person's own voice. LinkedIn is polite and a little stiff, but these are people: a short "Congrats!", a real question, a story of their own that is only half about it, honest doubt, a colleague who knows better. No hashtags. Most write one or two lines. Nobody writes when the post gives them nothing to say: leave comments empty then. Whoever is marked as a follower has never met the player: they follow the page because of what the organisation does, write under their own name where their boss and their clients can read it, and say what it is to their own work.
 appeal: how much this post makes such people react, 0 (nobody cares) to 1 (they tell others about it).
 reactions: those who only press a button.`;
 
@@ -165,7 +172,13 @@ async function comment(post: Post, wave: number, at: Ms): Promise<void> {
   const r = rng(`${post.id}:${wave}`);
   const crowd = readers(post.authorId);
   const team = new Set(teamOf(post.authorId));
-  const chosen = r.sample(crowd, Math.min(6, crowd.length));
+  const outside = await comeUnder(nameOf(post), {
+    ...{ count: 7, seed: `${post.id}:${wave}`, named: true },
+    not: new Set([...team, ...crowd.map(({ id }) => id), ...post.comments.map(({ authorId }) => authorId)])
+  });
+  const strangers = outside?.people ?? [];
+  const chosen = [...r.sample(crowd, Math.min(strangers.length ? 2 : 6, crowd.length)), ...strangers];
+  const most = strangers.length ? 6 : 3;
   if (!chosen.length) return;
   const refs = chosen.map((_, i) => `r${i + 1}`) as [string, ...string[]];
   if (post.media?.length) await look(post.media);
@@ -177,26 +190,29 @@ async function comment(post: Post, wave: number, at: Ms): Promise<void> {
       worldBrief({ news: 1 }),
       ...chosen.map(
         (a, i) =>
-          `<${refs[i]}>${a.name}, ${memberOf(a.id)?.headline ?? profileFor(a).headline}. Voice: ${a.voice}. Feels about ${playerName()}: ${a.relation.sentiment}${team.has(a.id) ? '. Works for them' : ''}</${refs[i]}>`
+          `<${refs[i]}>${a.name}, ${memberOf(a.id)?.headline ?? profileFor(a).headline}. Voice: ${a.voice}. ${strangers.includes(a) ? `A follower. ${standMark(a)}` : `Feels about ${playerName()}: ${a.relation.sentiment}${team.has(a.id) ? '. Works for them' : ''}`}</${refs[i]}>`
       ),
       `<post by="${authorName(post.authorId)}">\n${quoted(saidIn(post))}\n</post>`,
       post.comments.length > 0 &&
         `<comments_so_far>\n${post.comments
           .slice(-6)
           .map((c) => `${c.authorId === ME ? playerName() : getActor(c.authorId)?.name}: ${oneLine(c.text)}`)
-          .join('\n')}\n</comments_so_far>`
+          .join('\n')}\n</comments_so_far>`,
+      outside && `4 to 6 comments. ${fansAmong(5, strangers, outside.fame)}`
     ]
       .filter(Boolean)
       .join('\n'),
     schema: z.object({
       appeal: z.number(),
-      comments: z.array(z.object({ ref: z.enum(refs), text: z.string() })).describe('0 to 3'),
+      comments: z.array(z.object({ ref: z.enum(refs), text: z.string() })).describe(`0 to ${most}`),
       reactions: z.array(z.object({ ref: z.enum(refs), kind: z.enum(REACTIONS) }))
     }),
-    maxTokens: 900
+    maxTokens: 1400
   });
-  const written = comments.slice(0, 3).flatMap(({ ref, text }, i): Comment[] => {
+  const written = comments.slice(0, most).flatMap(({ ref, text }, i): Comment[] => {
     const author = chosen[refs.indexOf(ref)];
+    // Whoever has written under one's post can be looked up, and remembers it.
+    if (author && strangers.includes(author)) rememberActor(author);
     return author && text.trim()
       ? [
           {

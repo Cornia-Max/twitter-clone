@@ -48,6 +48,8 @@ export interface Figure {
   spotId: string;
   speaking?: boolean;
   gesture?: Gesture;
+  /** They came to meet the player: hands are shaken. */
+  greets?: boolean;
 }
 
 /** A server rack in the player's own data centre, lit according to its real state. */
@@ -75,6 +77,8 @@ export interface StageProps {
   racks?: Rack[];
   /** Spots, racks and people worth using right now: subtly highlighted. */
   active?: string[];
+  /** Whom or what the player has turned to without a tap; their figure goes there too. */
+  near?: StageTarget;
   /** The player tapped something; their figure walks there by itself. */
   onSelect: (target: StageTarget) => void;
   /** Their figure got there. */

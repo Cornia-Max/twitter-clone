@@ -7,7 +7,14 @@ import { share, toast } from '@/os/api';
 import { Menu } from '@/ui/menu';
 import { SimMark } from '@/ui/sim-mark';
 import { Spinner } from '@/ui/spinner';
-import { addToCart, MOST_PER_LINE, placeText, rememberSeen, useAddress } from '../engine/cart';
+import {
+  addToCart,
+  currentAddress,
+  MOST_PER_LINE,
+  placeText,
+  rememberSeen,
+  useAddress
+} from '../engine/cart';
 import { beginCheckout, buyNow } from '../engine/checkout';
 import { loadDetails } from '../engine/details';
 import { newList, toggleListed } from '../engine/lists';
@@ -18,12 +25,12 @@ import { optionText, shortTitle, useOpinion, useProduct } from '../engine/produc
 import { goesWith, similarTo } from '../engine/recommend';
 import { quote } from '../engine/quote';
 import { amazon, shelves } from '../engine/state';
+import { hasWarehouses } from '../engine/shipping';
 import css from './amazon.module.css';
 import { AddressDialog } from './addresses';
 import { Gallery } from './gallery';
 import {
   Button,
-  compact,
   Crumbs,
   DealBadge,
   Go,
@@ -42,7 +49,7 @@ import {
 import { DeliveryText, HeartButton, Shelf, StockText } from './pieces';
 import { ReviewSection } from './reviews';
 import { searchPath, signInPath, useMe, useShop } from './shop';
-import type { Details, Product } from '../engine/types';
+import type { Address, Details, Product } from '../engine/types';
 
 /** Bold up to the colon, like sellers write it. */
 const Point = ({ text }: { text: string }): React.JSX.Element => {
@@ -239,10 +246,7 @@ function BuyBox({
         {[
           ['Ships from', product.fulfilled ? 'Amazon' : product.seller],
           ['Sold by', product.seller],
-          [
-            'Returns',
-            product.freight ? '30-day return, pickup fee applies' : 'FREE 30-day refund/replacement'
-          ]
+          ['Returns', returnsText(product, address, true)]
         ].map(([name, value]) => (
           <div key={name} className='contents'>
             <dt className='text-[#565959]'>{name}</dt>
@@ -448,6 +452,16 @@ export function ProductPage({ id }: { id: string }): React.JSX.Element {
   return <Loaded key={product.id} product={product} />;
 }
 
+/** Sending something back is free only where the shop has warehouses. */
+const returnsText = (product: Product, address: Address | null, long?: boolean): string =>
+  product.freight
+    ? '30-day return, pickup fee applies'
+    : address && !hasWarehouses(address.countryCode)
+      ? '30-day return, you pay return shipping'
+      : long
+        ? 'FREE 30-day refund/replacement'
+        : 'FREE Returns';
+
 const TABS = ['Top', 'Details', 'Related', 'Reviews'] as const;
 
 function Loaded({ product }: { product: Product }): React.JSX.Element {
@@ -510,7 +524,7 @@ function Loaded({ product }: { product: Product }): React.JSX.Element {
       {product.dept === 'Books' ? `by ${product.brand}` : `Visit the ${product.brand} Store`}
     </Go>
   );
-  const rating = opinion && (
+  const rating = opinion ? (
     <button
       type='button'
       onClick={() => jump('Reviews')}
@@ -519,6 +533,8 @@ function Loaded({ product }: { product: Product }): React.JSX.Element {
       {opinion.stars.toFixed(1)} <Stars value={opinion.stars} size={16} />
       <span className={css.link}>({opinion.count.toLocaleString('en-US')})</span>
     </button>
+  ) : (
+    details && <span className='text-[14px] text-[#565959]'>No reviews yet</span>
   );
   const priceBlock = (
     <div>
@@ -538,15 +554,12 @@ function Loaded({ product }: { product: Product }): React.JSX.Element {
         </p>
       )}
       <p className='mt-1 flex items-center gap-1 text-[13px] text-[#565959]'>
-        <Undo2 size={14} /> {product.freight ? '30-day returns, pickup by truck' : 'FREE Returns'}
+        <Undo2 size={14} /> {returnsText(product, currentAddress())}
       </p>
     </div>
   );
   const heading = (
     <h1 className={cn(wide ? 'text-[24px] leading-8' : 'text-[15px] leading-[21px]')}>{product.title}</h1>
-  );
-  const monthly = !!opinion?.monthly && opinion.monthly >= 50 && (
-    <p className='text-[13px] text-[#565959]'>{compact(opinion.monthly)}+ bought in past month</p>
   );
   const shareIt = (
     <button
@@ -613,7 +626,6 @@ function Loaded({ product }: { product: Product }): React.JSX.Element {
                 {heading}
                 {store}
                 <div>{rating}</div>
-                {monthly}
                 <Rule />
                 {priceBlock}
                 <Options product={product} choice={choice} onChange={setChoice} />
@@ -646,7 +658,6 @@ function Loaded({ product }: { product: Product }): React.JSX.Element {
                 {rating}
               </div>
               <div className='mt-1'>{heading}</div>
-              {monthly}
             </div>
             <div className='relative mt-2'>
               <Gallery product={product} wide={false} />

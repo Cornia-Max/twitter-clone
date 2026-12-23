@@ -1,4 +1,5 @@
 import { brainAvailable, BrainError } from '@/brain';
+import { bus } from '@/kernel/bus';
 import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { chaos } from '@/kernel/rng';
@@ -135,6 +136,7 @@ export function send(
     place: { app: 'linkedin', ref: actorId }
   });
   if (!options.quiet) askToRead(actorId, options.cue);
+  bus.emit('linkedin.sent', { actorId, text: body });
   return { ok: true };
 }
 

@@ -42,6 +42,7 @@ import {
   threads,
   work
 } from './state';
+import { receive, send } from './threads';
 import { letGo, resign } from './staff';
 import { assign, workById } from './tasks';
 import { addDays, dayAt, dayKey, momentOf } from './worktime';
@@ -98,6 +99,7 @@ const person = (ref: string, n: number) => ({
   truth: 'Built the pipeline alone.',
   voice: 'dry'
 });
+let verdict: object = {};
 let planned: object = { decision: 'start', hours: 6, clarity: 0.9, question: '' };
 
 function reply({ task, prompt }: Ask): unknown {
@@ -132,6 +134,8 @@ function reply({ task, prompt }: Ask): unknown {
           thesis: 'Tools.'
         }))
       };
+    case 'people.verdict':
+      return verdict;
     default:
       return task.startsWith('people.work')
         ? { report: 'Done, see the file.', files: [], posts: [] }
@@ -196,6 +200,7 @@ const TASKS = [
   'people.plan',
   'people.finish',
   'people.closing',
+  'people.verdict',
   'people.investorUpdate',
   'people.backFromLeave',
   'agreements.due',
@@ -482,6 +487,62 @@ describe('investors', () => {
       optionPool: 0.1,
       boardSeat: true
     });
+  });
+
+  it('decide within days once their questions are asked, with terms in the paper or a plain no', async () => {
+    const [seed, vc] = await inventInvestors(2);
+    linkedin.set((state) => {
+      state.connections[seed] = now;
+      state.connections[vc] = now;
+    });
+    const talk = (id: string): void => {
+      for (let i = 0; i < 4; i++) {
+        receive(id, 'And one more question.');
+        send(id, 'Here is the answer.', { quiet: true });
+      }
+    };
+    receive(seed, 'Who pays you?');
+    send(seed, 'Nine customers.', { quiet: true });
+    expect(pendingTasks('people.verdict')).toHaveLength(0);
+    talk(seed);
+    verdict = {
+      because: 'Everybody renews.',
+      in: true,
+      terms: {
+        instrument: 'safe',
+        amount_usd: 150_000,
+        cap_or_pre_money_usd: 3_000_000,
+        discount_percent: 20,
+        pool_percent: 0,
+        board_seat: false,
+        conditions: 'monthly numbers'
+      },
+      message: 'In for 150 at a 3 cap. The paper comes by DocuSign.'
+    };
+    expect(pendingTasks('people.verdict')).toHaveLength(1);
+    await pass(5 * DAY);
+    expect(funding.get().deals).toMatchObject([
+      {
+        investorId: seed,
+        kind: 'safe',
+        status: 'offered',
+        capCents: 300_000_000,
+        conditions: 'monthly numbers'
+      }
+    ]);
+    expect(threads.get().byId[seed].messages.at(-1)?.text).toContain('In for 150');
+
+    verdict = {
+      because: 'Too small for a fund.',
+      in: false,
+      terms: null,
+      message: 'We pass. Too small for us.'
+    };
+    talk(vc);
+    await pass(5 * DAY);
+    expect(memberOf(vc)?.investor?.status).toBe('passed');
+    talk(vc);
+    expect(pendingTasks('people.verdict')).toHaveLength(0);
   });
 
   it('wire the money some days after the signature, and SAFEs convert in the next round', async () => {

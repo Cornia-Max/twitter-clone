@@ -8,6 +8,7 @@ import { CATALOGUE } from './catalogue';
 import { homeAddress, selectedLines } from './cart';
 import { cancelParcel, orderById, payBack, placeOrder } from './orders';
 import { quote } from './quote';
+import { watchTheDoor } from './door';
 import { cancelReturn, returnState, startReturn } from './returns';
 import { onHazard, startAmazon } from './start';
 import { amazon } from './state';
@@ -114,7 +115,7 @@ describe('delivery', () => {
     const order = placed(buy(card, checking));
     const plan = order.parcels[0].events.at(-1)?.at ?? 0;
     await passTo(TUESDAY + 30 * DAY);
-    if (order.parcels[0].fate === 'lost') return;
+    if (order.parcels[0].fate) return;
     expect(delivered).toHaveLength(1);
     expect(delivered[0].at).toBe(plan);
     expect(delivered[0].items[0]).toMatchObject({ gpuSkuId: 'rtx-5090', quantity: 1 });
@@ -144,10 +145,23 @@ describe('delivery', () => {
     await passTo(plan + HOUR);
     expect(delivered).toHaveLength(0);
     await passTo(TUESDAY + 16 * DAY);
-    if (order.parcels[0].fate === 'lost') return;
+    if (order.parcels[0].fate) return;
     expect(delivered).toHaveLength(1);
     expect(delivered[0].at).toBeGreaterThan(TUESDAY + 6 * DAY);
     expect((delivered[0].at - plan) % DAY).toBe(0);
+  });
+
+  it('is delivered for the shop and gone for the player when somebody takes it from the door', async () => {
+    const order = placed(buy(card, checking));
+    amazon.set((s) => void (s.orders[0].parcels[0].fate = 'stolen'));
+    const seen = vi.fn();
+    stops.push(bus.on('order.stolen', seen), watchTheDoor());
+    await passTo(TUESDAY + 20 * DAY);
+    const parcel = orderById(order.id)?.parcels[0];
+    expect(parcel?.deliveredAt).toBeTruthy();
+    expect(parcel?.noticedAt).toBeGreaterThan(parcel?.deliveredAt ?? Infinity);
+    expect(delivered).toHaveLength(0);
+    expect(seen).toHaveBeenCalledTimes(1);
   });
 
   it('never delivers what was cancelled, and pays it back in full', async () => {

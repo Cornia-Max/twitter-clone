@@ -10,6 +10,8 @@ import { PayWith } from '@/ui/pay-with';
 import { localText } from '../../shared/zone';
 import { applyForBusiness } from '../engine/business';
 import { GIFT_DESIGNS, redeemGiftCard, reloadBalance, sendGiftCard } from '../engine/gifts';
+import { useAddress } from '../engine/cart';
+import { hasWarehouses } from '../engine/shipping';
 import { joinPrime, leavePrime, PRIME, usePrime } from '../engine/prime';
 import { amazon } from '../engine/state';
 import css from './amazon.module.css';
@@ -52,6 +54,7 @@ const BENEFITS: [string, string][] = [
 export function Prime(): React.JSX.Element {
   const me = useAccount('amazon');
   const prime = usePrime();
+  const address = useAddress();
   const { go } = useShop();
   const [plan, setPlan] = useState<'month' | 'year'>('month');
   const [source, setSource] = useState<PaySource | null>(() => methodOnFile('amazon'));
@@ -146,6 +149,12 @@ export function Prime(): React.JSX.Element {
         {prime.paused && (
           <Note tone='error' title='We couldn’t renew your membership' className='mb-4'>
             Your payment was declined. Choose another payment method to get your benefits back.
+          </Note>
+        )}
+        {address && !hasWarehouses(address.countryCode) && (
+          <Note tone='warn' title={`Free delivery is not available in ${address.country}`} className='mb-4'>
+            Orders to {address.city} come from the United States and cost shipping, also for members. Member
+            prices and deals apply.
           </Note>
         )}
         {problem && (

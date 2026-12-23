@@ -8,6 +8,7 @@ import { orderById } from '../engine/orders';
 import { stockOf } from '../engine/pricing';
 import { productById } from '../engine/products';
 import { leftOf, RETURN_REASONS, returnQuote, returnState, startReturn } from '../engine/returns';
+import { collection } from '../engine/shipping';
 import { amazon } from '../engine/state';
 import { Button, Go, Note, Page, PageTitle, Picture, plain, Rule, Select } from './kit';
 import { NoOrder } from './orders';
@@ -28,18 +29,19 @@ export function Returns({ id }: { id: string }): React.JSX.Element {
   const [step, setStep] = useState<1 | 2>(1);
   const [done, setDone] = useState<ReturnCase | null>(null);
   if (!order || order.accountId !== me?.id) return <NoOrder />;
+  const way = collection(order.address.countryCode);
 
   if (done)
     return (
       <Page width='max-w-[720px]'>
         <Note tone='good' title='Your return is set up'>
           <p>
-            UPS picks it up on {localText(done.pickupAt, { weekday: 'long', month: 'long', day: 'numeric' })}.
-            You don’t need a box or a label.
+            {way.by} picks it up on{' '}
+            {localText(done.pickupAt, { weekday: 'long', month: 'long', day: 'numeric' })}. {way.todo}
           </p>
           <p className='mt-1'>
             {done.want === 'replacement'
-              ? 'Your replacement has been ordered and arrives in about two days.'
+              ? 'Your replacement has been ordered. You find it in your orders.'
               : `${plain(done.refundCents)} goes to ${done.want === 'gift_balance' ? 'your gift card balance' : order.paidWith} after we have received it.`}
           </p>
         </Note>
@@ -72,11 +74,11 @@ export function Returns({ id }: { id: string }): React.JSX.Element {
   const { refundCents, feeCents } = returnQuote(order, plan);
   const replaceable = !!product && stockOf(product).left >= count;
   const wants: [ReturnCase['want'], string, string][] = [
-    ['refund', `Refund to ${order.paidWith}`, `${plain(refundCents)} about 3 days after pickup`],
+    ['refund', `Refund to ${order.paidWith}`, `${plain(refundCents)} when we have received it`],
     [
       'gift_balance',
       'Refund to your Amazon Gift Card balance',
-      `${plain(refundCents)} about 3 days after pickup`
+      `${plain(refundCents)} when we have received it`
     ],
     ...(replaceable
       ? ([['replacement', 'Replacement', 'The same item again, at no cost']] as [
@@ -190,11 +192,14 @@ export function Returns({ id }: { id: string }): React.JSX.Element {
           </fieldset>
           {feeCents > 0 && want !== 'replacement' && (
             <Note tone='warn'>
-              Items on a pallet are collected by a freight truck. {plain(feeCents)} is taken off your refund.
+              {product?.freight
+                ? 'Items on a pallet are collected by a freight truck.'
+                : 'You pay for the way back to the United States.'}{' '}
+              {plain(feeCents)} is taken off your refund.
             </Note>
           )}
           <p className='flex items-center gap-2 text-[#565959]'>
-            <PackageOpen size={18} /> UPS comes to your address. No box or label needed.
+            <PackageOpen size={18} /> {way.by} comes to your address. {way.todo}
           </p>
           <Rule />
           <span className='flex gap-2'>

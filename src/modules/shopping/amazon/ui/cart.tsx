@@ -2,6 +2,7 @@ import cn from 'clsx';
 import { MINUTE, useNow } from '@/kernel/clock';
 import { toast } from '@/os/api';
 import { changeLine, MOST_PER_LINE, useAddress } from '../engine/cart';
+import { hasWarehouses } from '../engine/shipping';
 import { beginCheckout } from '../engine/checkout';
 import { toggleListed } from '../engine/lists';
 import { stockOf, unitCents } from '../engine/pricing';
@@ -161,7 +162,7 @@ export function Cart(): React.JSX.Element {
   );
   const box = (
     <div className='bg-white p-4 @3xl:p-5'>
-      {count > 0 && !prime && (
+      {count > 0 && !prime && (!address || hasWarehouses(address.countryCode)) && (
         <div className='mb-3 text-[13px] leading-[18px]'>
           <span className='mb-1.5 block h-2.5 overflow-hidden rounded-full border border-[#888c8c]'>
             <span

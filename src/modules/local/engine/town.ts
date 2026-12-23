@@ -8,9 +8,11 @@ import { onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { actors, getActor, rememberActor } from '@/world/actors';
+import { askWhen, canCome, readWhen } from '@/world/appointment';
+import { faces } from '@/world/faces';
 import { publishHeadline } from '@/world/headlines';
 import { record } from '@/world/journal';
-import { personaAvatar, personaId } from '@/world/personas';
+import { personaId } from '@/world/personas';
 import { playerName, simulatedPhoneNumber } from '@/world/player';
 import { cash } from './money';
 import { adjust, editAccount } from './billing';
@@ -173,7 +175,7 @@ async function cast(at: Ms, now: boolean): Promise<void> {
           email: `${mail || id}@gmail.com`,
           ...(one.hasNumber && { phone: simulatedPhoneNumber(seed) })
         },
-        avatarUrl: personaAvatar(seed, one.woman ? 'woman' : 'man'),
+        avatarUrl: faces().any(seed, one.woman ? 'woman' : 'man', one.age),
         location: dwelling.place.city,
         age: Math.round(clamp(one.age, 16, 90)),
         reach: 120,
@@ -315,25 +317,31 @@ function neighbourPowers(actor: Actor): Power[] {
       ? [
           {
             id: 'invite_over',
-            what: 'invite the player to something in the neighbourhood: coffee, a game, a street party, a meeting of the association. amount: hours from now, 3 to 200; the day and the hour come from this and do not belong in the text. text: what it is, a few words.',
+            what:
+              'invite the player to something in the neighbourhood: coffee, a game, a street party, a meeting of the association. text: ' +
+              askWhen(dwelling.place.city, dwelling.place.timezone) +
+              '; then what it is, a few words.',
             weight: 0.2,
-            allow: ({ text }: { text?: string }) => (text ? true : 'say what it is'),
-            run: async ({ amount = 30, text }: { amount?: number; text?: string }, moment?: { at: Ms }) => {
+            allow: ({ text = '' }: { text?: string }) =>
+              readWhen(text).rest ? canCome(text, dwelling.place.timezone) : 'say what it is',
+            run: async ({ text = '' }: { text?: string }, moment?: { at: Ms }) => {
               const outside = tryService('outside');
               if (!outside) return '';
-              const asked = moment?.at ?? clock.now();
-              const wanted = inWakingHours(asked + clamp(amount, 3, 200) * HOUR);
-              const at = wanted > asked + HOUR ? wanted : wanted + DAY;
+              const { rest, at = inWakingHours((moment?.at ?? clock.now()) + DAY) } = readWhen(
+                text,
+                dwelling.place.timezone
+              );
               outside.arrange({
                 kind: 'town.invitation',
-                title: sentence(text).slice(0, 60),
+                title: sentence(rest).slice(0, 60),
                 place: await outside.nearest('cafe', dwelling.place),
                 at,
                 until: at + 2 * HOUR,
                 withIds: [actor.id],
-                situation: `${actor.name} (${actor.occupation ?? 'neighbour'}) invited the player: ${sentence(text)}`
+                situation: `${actor.name} (${actor.occupation ?? 'neighbour'}) invited the player: ${sentence(rest)}`,
+                note: sentence(rest)
               });
-              return `${actor.name} invited ${playerName()}: ${sentence(text)}`;
+              return `${actor.name} invited ${playerName()}: ${sentence(rest)}`;
             }
           }
         ]

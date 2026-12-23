@@ -15,6 +15,8 @@ export interface Life {
   voice: string;
   bio: string;
   picture: Picture;
+  /** Their profile picture, '' without one. Not known of those who came to be before 23 December. */
+  face?: string;
   /** The country they were drawn from. Not known of those who came to be before 22 December, evening. */
   country?: string;
 }
@@ -93,7 +95,7 @@ export function persona(seed: string): Actor {
   const drawn = sketch(seed);
   const life = crowd.get().lives[drawn.id];
   if (!life) return drawn;
-  const { name, handle, city, picture, occupation, interests, voice, bio } = life;
+  const { name, handle, city, picture, face, occupation, interests, voice, bio } = life;
   return {
     ...drawn,
     occupation,
@@ -102,7 +104,7 @@ export function persona(seed: string): Actor {
     bio,
     name,
     handles: handlesOf(handle, name),
-    avatarUrl: personaAvatar(seed, picture),
+    avatarUrl: face ?? personaAvatar(seed, picture),
     location: city || undefined
   };
 }

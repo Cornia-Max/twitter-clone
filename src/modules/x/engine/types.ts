@@ -68,6 +68,8 @@ export interface StoredPost extends XPost {
   point?: string;
   /** The judge has decided how the world reacts to this post of the player's. */
   judgedAt?: Ms;
+  /** How people feel about its author after reading it, -1 to 1, as the judge saw it. */
+  mood?: number;
   /** Real posts: when their numbers were last read. */
   mirroredAt?: Ms;
   /** The author of the post above chose "Hide reply". It stays readable behind the icon for hidden replies. */

@@ -2,10 +2,11 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { onTask, schedule } from '@/kernel/scheduler';
-import { atHour, localDate } from '../../shared/zone';
+import { businessDay, localDate } from '../../shared/zone';
 import { mailRefunded, mailReturnStarted } from './messages';
-import { changeOrder, orderById, paidPerPiece, payBack, replace } from './orders';
+import { arrivedWell, changeOrder, orderById, paidPerPiece, payBack, replace } from './orders';
 import { productById } from './products';
+import { hasWarehouses } from './shipping';
 import type { Id, Ms } from '@/contracts/common';
 import type { Order, OrderLine, Parcel, ReturnCase } from './types';
 
@@ -27,7 +28,7 @@ export const RETURN_REASONS = [
   'Item defective or doesn’t work',
   'Inaccurate website description'
 ] as const;
-/** The shop pays the way back when it is its fault. Otherwise only pallets cost something. */
+/** The shop pays the way back when it is its fault. */
 const OUR_FAULT = new Set<string>(RETURN_REASONS.slice(3));
 
 /** 30 days; what was bought for the holidays until the end of January. */
@@ -66,8 +67,14 @@ export interface ReturnPlan {
 /** What comes back and what the way back costs. */
 export function returnQuote(order: Order, plan: ReturnPlan): { refundCents: number; feeCents: number } {
   const line = order.lines[plan.line];
-  const pallet = productById(line.productId)?.freight ?? false;
-  const feeCents = pallet && !OUR_FAULT.has(plan.reason) ? 14_900 : 0;
+  const product = productById(line.productId);
+  // From another country the customer pays the way back, unless the shop got it wrong.
+  const wayBack = hasWarehouses(order.address.countryCode)
+    ? product?.freight
+      ? 14_900
+      : 0
+    : Math.round(1499 + (product?.kg ?? 1) * plan.quantity * 550);
+  const feeCents = OUR_FAULT.has(plan.reason) ? 0 : wayBack;
   return { feeCents, refundCents: Math.max(0, paidPerPiece(order, line) * plan.quantity - feeCents) };
 }
 
@@ -76,7 +83,8 @@ export function startReturn(orderId: Id, plan: ReturnPlan): ReturnCase | null {
   if (!order || !returnState(order, plan.line).open || plan.quantity < 1) return null;
   const quantity = Math.min(plan.quantity, leftOf(order.lines[plan.line]));
   const at = clock.now();
-  const pickupAt = atHour(at, localDate(at).hour < 15 ? 1 : 2, 13);
+  const abroad = !hasWarehouses(order.address.countryCode);
+  const pickupAt = businessDay(at, localDate(at).hour < 15 ? 1 : 2, 13);
   const pallet = productById(order.lines[plan.line].productId)?.freight;
   const entry: ReturnCase = {
     id: newId('ret'),
@@ -87,7 +95,7 @@ export function startReturn(orderId: Id, plan: ReturnPlan): ReturnCase | null {
     want: plan.want,
     startedAt: at,
     pickupAt,
-    doneAt: pickupAt + (pallet ? 8 * DAY : 3 * DAY) + 5 * HOUR,
+    doneAt: pickupAt + (abroad ? 9 * DAY : pallet ? 8 * DAY : 3 * DAY) + 5 * HOUR,
     refundCents: plan.want === 'replacement' ? 0 : returnQuote(order, { ...plan, quantity }).refundCents,
     status: 'started'
   };
@@ -129,18 +137,20 @@ export const listenForReturns = (): (() => void) =>
         const target = o.returns.find((r) => r.id === returnId);
         if (target) target.status = 'picked_up';
       });
-      bus.emit('order.returned', {
-        orderId,
-        at,
-        items: [
-          {
-            title: line.title,
-            category: line.category,
-            quantity: entry.quantity,
-            ...(line.skuId && { gpuSkuId: line.skuId })
-          }
-        ]
-      });
+      const parcel = parcelOfLine(order, entry.line);
+      if (parcel && arrivedWell(parcel))
+        bus.emit('order.returned', {
+          orderId,
+          at,
+          items: [
+            {
+              title: line.title,
+              category: line.category,
+              quantity: entry.quantity,
+              ...(line.skuId && { gpuSkuId: line.skuId })
+            }
+          ]
+        });
       schedule(
         'shopping.return',
         { orderId, returnId, step: 'done' },

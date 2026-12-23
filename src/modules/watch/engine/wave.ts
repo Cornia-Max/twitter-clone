@@ -8,6 +8,7 @@ import { cancelTask, onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { inHomeTime, worldBrief } from '@/world/brief';
 import { currentCompany } from '@/world/company';
+import { standMark } from '@/world/fans/mark';
 import { controls } from '@/world/holdings';
 import { recall } from '@/world/journal';
 import { carry } from './act';
@@ -173,7 +174,7 @@ ${
     : ''
 }
 <known>
-${known.map(({ line }, i) => `k${i + 1}: ${oneLine(line)}`).join('\n') || 'nobody'}
+${known.map(({ line }, i) => `k${i + 1}: ${oneLine(line)}. ${standMark(known[i])}`).join('\n') || 'nobody'}
 </known>
 <seats>
 ${seats.map((line, i) => `n${i + 1}: ${line}`).join('\n')}

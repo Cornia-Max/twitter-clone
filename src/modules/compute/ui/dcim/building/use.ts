@@ -41,6 +41,11 @@ export const area = (m2: number, { countryCode }: Pick<GeoPlace, 'countryCode'>)
   ['US', 'GB', 'JM'].includes(countryCode)
     ? `${Math.round(m2 * 10.7639).toLocaleString('en-US')} sq ft`
     : `${Math.round(m2).toLocaleString('en-US')} m²`;
+/** A height or a distance as people say it there: feet in the States and Jamaica. */
+export const span = (m: number, { countryCode }: Pick<GeoPlace, 'countryCode'>): [string, string] =>
+  ['US', 'JM'].includes(countryCode)
+    ? [Math.round(m * 3.281).toLocaleString('en-US'), 'ft']
+    : [m < 20 ? m.toFixed(1) : Math.round(m).toLocaleString('en-US'), 'm'];
 export const sizeOf = (one: Listing): string => area(one.floorM2 || one.lotM2, one.place);
 export const knownFaults = (one: Listing, ids: string[]): Listing['secret']['faults'] =>
   one.secret.faults.filter(({ id }) => ids.includes(id));

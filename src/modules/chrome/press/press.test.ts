@@ -220,6 +220,31 @@ describe('from headline to article', () => {
     );
   });
 
+  it('sits down again for what comes in while the editors still talk, and gives nothing out twice', async () => {
+    let settle = (): void => undefined;
+    const thinking = new Promise<void>((resolve) => (settle = resolve));
+    let sat = 0;
+    brain.answers['press.desk'] = (prompt) =>
+      sat++ ? decide('article')(prompt) : thinking.then(() => decide('article')(prompt));
+    brain.answers['press.write'] = piece('It is out.');
+    publishHeadline(event({ importance: 0.5 }));
+    await pass(HOUR);
+    publishHeadline(event({ importance: 0.5, title: 'Tern-1B is free for schools', facts: 'No fee.' }));
+    await pass(HOUR);
+    const asked = (): string[] =>
+      brain.calls.filter(({ task }) => task === 'press.desk').map(({ prompt }) => prompt);
+    expect(asked()).toHaveLength(1);
+    settle();
+    await pass(10 * MINUTE);
+    const [, second] = asked();
+    expect(second.split('<events>')[1].split('</events>')[0]).not.toContain('Alex Rivera releases');
+    expect(second.split('<in_work>')[1].split('</in_work>')[0]).toContain('Alex Rivera releases Tern-1B');
+    await pass(4 * HOUR);
+    const given = press.get().stories.map(({ outlet, headlineId }) => `${outlet} ${headlineId}`);
+    expect(given.length).toBeGreaterThan(1);
+    expect(new Set(given).size).toBe(given.length);
+  });
+
   it('waits for Claude instead of losing the story', async () => {
     brain.key = false;
     publishHeadline(event({ importance: 0.5 }));

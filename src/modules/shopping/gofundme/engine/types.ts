@@ -86,6 +86,8 @@ export interface Transfer {
   cents: Cents;
   accountId: Id;
   bank: string;
+  /** It went straight to the person or charity on the page, not to the player. */
+  direct?: boolean;
   status: 'on_its_way' | 'arrived' | 'returned';
 }
 
@@ -135,6 +137,8 @@ export interface MyCampaign {
   seenUntil: Ms;
   wave: number;
   reports: { at: Ms; reason: string; actorId?: Id }[];
+  /** What people wrote to the organiser about it. They wait for an answer by mail. */
+  questions?: { at: Ms; text: string; actorId: Id }[];
   safety?: SafetyCase;
   /** Taken offline because somebody else asked for it: a copyright notice, a court. */
   hidden?: { by: string; reason: string; at: Ms; was: CampaignStatus };

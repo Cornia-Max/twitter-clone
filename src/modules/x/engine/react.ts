@@ -238,6 +238,7 @@ ${facing(post)}`;
   patchPost(post.id, (p) => {
     addWave(p, impact, at);
     p.judgedAt = at;
+    p.mood = mood;
     collectVotes(p, impact, verdict.pollShares);
   });
   addPulse({ at: start, weight: pulseWeight(impact.views), mood });

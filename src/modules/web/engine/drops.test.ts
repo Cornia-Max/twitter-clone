@@ -7,6 +7,17 @@ import { startDrops, wantedAt } from './drops';
 import { registrations, web } from './state';
 
 vi.mock('@/mirror', () => ({ mirror: { domain: () => Promise.resolve({ registered: false }) } }));
+// The draw always lies in the middle: only what a name is worth decides here.
+vi.mock('@/kernel/rng', async (original) => {
+  const real = await original<{ rng: (seed: string) => object }>();
+  return {
+    ...real,
+    rng: (seed: string) => ({
+      ...real.rng(seed),
+      ...(seed.startsWith('drop:') && { chance: (p: number) => p > 0.5 })
+    })
+  };
+});
 vi.mock('@/world/money', async (original) => ({
   ...(await original<object>()),
   charge: () => ({ ok: true })
@@ -32,10 +43,9 @@ it('a name worth money is caught by a trader when it is deleted, one nobody want
   passTo(releaseTime(good) - DAY);
   expect((await checkDomain(good.name)).available).toBe(false);
   passTo(releaseTime(good) + DAY);
-  const [caught, free] = [await checkDomain(good.name), await checkDomain(poor.name)];
-  expect(free.available).toBe(true);
-  // Luck has a word in it: either somebody has it for sale now, or nobody was waiting.
-  expect(caught.available).toBe(web.get().domains[good.id].releasedAt === undefined);
+  expect((await checkDomain(good.name)).available).toBe(false);
+  expect(web.get().domains[good.id].releasedAt).toBeDefined();
+  expect((await checkDomain(poor.name)).available).toBe(true);
 });
 
 it('a renewed name is left alone until it runs out again', async () => {

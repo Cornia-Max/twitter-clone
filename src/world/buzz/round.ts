@@ -8,6 +8,7 @@ import { cancelTask, isScheduled, onTask, pendingTasks, schedule, waitedFor } fr
 import { tryService } from '@/kernel/services';
 import { actors, getActor, noteAbout } from '../actors';
 import { worldBrief } from '../brief';
+import { standMark } from '../fans/mark';
 import { publishHeadline } from '../headlines';
 import { persona } from '../personas';
 import { meet, slot, Someone } from './people';
@@ -142,7 +143,8 @@ const lineOf = (actor: Actor): string =>
     actor.age && `${actor.age}`,
     actor.occupation,
     actor.voice && `writes: ${actor.voice}`,
-    actor.relation.notes.at(-1)?.text.slice(0, 160)
+    actor.relation.notes.at(-1)?.text.slice(0, 160),
+    standMark(actor)
   ]
     .filter(Boolean)
     .join(', ');

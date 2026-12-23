@@ -224,10 +224,13 @@ export function Agent({
 /** Always in reach: at the bottom of the screen on a phone, in the header line of a wide window. */
 export function AgentButton({
   place,
-  project
+  project,
+  small
 }: {
   place: 'header' | 'corner';
   project?: HostingProject;
+  /** Only the mark, while somebody reads down the page. */
+  small?: boolean;
 }): React.JSX.Element | null {
   const { open, chatId } = panel.use((s) => ({ open: s.open, chatId: s.chatId }));
   const free = useChat(chatId ?? '');
@@ -238,18 +241,27 @@ export function AgentButton({
   return (
     <button
       type='button'
+      aria-label={label}
       onClick={() => openAgent()}
       className={cn(
         ring,
-        'items-center gap-2 bg-(--primary) font-medium text-(--primary-ink) hover:bg-(--primary-hover)',
+        'items-center bg-(--primary) font-medium text-(--primary-ink) hover:bg-(--primary-hover)',
         place === 'corner'
-          ? 'absolute right-4 bottom-4 z-20 flex h-12 rounded-full px-5 text-[15px] shadow-[0_6px_24px_rgb(0_0_0/0.28)] @4xl:hidden'
-          : 'hidden h-8 shrink-0 rounded-md px-3 @4xl:flex'
+          ? 'absolute right-4 bottom-4 z-20 flex h-12 rounded-full text-[15px] shadow-[0_6px_24px_rgb(0_0_0/0.28)] transition-[padding] duration-200 @4xl:hidden'
+          : 'hidden h-8 shrink-0 rounded-md px-3 @4xl:flex',
+        place === 'corner' && (small ? 'px-[11px]' : 'px-5')
       )}
     >
       <V0Mark size={place === 'corner' ? 26 : 22} />
-      {label}
-      {working && <span aria-hidden className='size-2 animate-pulse rounded-full bg-current' />}
+      <span
+        className={cn(
+          'overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200',
+          small ? 'max-w-0 opacity-0' : 'max-w-40 pl-2'
+        )}
+      >
+        {label}
+      </span>
+      {working && <span aria-hidden className='ml-2 size-2 animate-pulse rounded-full bg-current' />}
     </button>
   );
 }

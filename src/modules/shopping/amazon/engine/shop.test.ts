@@ -4,14 +4,14 @@ import { DAY, HOUR } from '@/kernel/clock';
 import { atHour, localDate } from '../../shared/zone';
 import { CATALOGUE } from './catalogue';
 import { businessPercent } from './business-price';
-import { spreadOf } from './details';
 import { namesIt } from './pictures';
 import { priceOf, stockOf } from './pricing';
+import { spreadOf } from './products';
 import { isChristmasSeason, saleAt } from './sales';
 import { findLocally, opinionFrom, searchKey, weave } from './search';
 import { deliveryOptions, planParcel, timeline } from './shipping';
 import { shelves } from './state';
-import { salesTax } from './tax';
+import { importFees, salesTax } from './tax';
 import { freshShopper } from './testing';
 
 const NOON = Date.UTC(2026, 3, 14, 17);
@@ -67,6 +67,12 @@ describe('prices', () => {
     expect(salesTax(10_000, { countryCode: 'US', region: 'Texas' })).toBe(820);
     expect(salesTax(10_000, { countryCode: 'US', region: 'OR' })).toBe(0);
     expect(salesTax(10_000, { countryCode: 'DE', region: 'Berlin' })).toBe(0);
+  });
+  it('asks for duty and GCT on a parcel to Jamaica, and nothing on a small one', () => {
+    expect(importFees([{ dept: 'Computers', cents: 100_000 }], 0, 'JM')).toBe(15_000);
+    expect(importFees([{ dept: 'Tools & Home Improvement', cents: 100_000 }], 0, 'JM')).toBe(38_000);
+    expect(importFees([{ dept: 'Books', cents: 2_000 }], 900, 'JM')).toBe(0);
+    expect(importFees([{ dept: 'Computers', cents: 100_000 }], 0, 'US')).toBe(0);
   });
 });
 
@@ -133,14 +139,9 @@ describe('search', () => {
     expect(weave(['a', 'b', 'c'], ['x', 'y', 'z'])).toEqual(['a', 'b', 'x', 'c', 'y', 'z']);
   });
   it('keeps numbers from the model within reason', () => {
-    expect(opinionFrom({ stars: 9, ratings: 1234, bought_past_month: 2450 })).toEqual({
-      stars: 5,
-      count: 1234,
-      monthly: 2000
-    });
-    expect(opinionFrom({ stars: 4, ratings: 0, bought_past_month: 0 })).toBeNull();
-    expect(spreadOf([70, 15, 5, 3, 7], 4.4).reduce((a, b) => a + b)).toBe(100);
-    expect(spreadOf([], 4.4).reduce((a, b) => a + b)).toBe(100);
+    expect(opinionFrom([9, 4, 5, 2])).toMatchObject({ stars: 4, count: 4, votes: [5, 4, 5, 2] });
+    expect(opinionFrom([]).count).toBe(0);
+    expect(spreadOf([5, 5, 4, 1]).reduce((a, b) => a + b)).toBe(100);
   });
   it('shows a photo only when its title names the very same thing', () => {
     expect(namesIt('Nvidia GeForce RTX 4090 Founders Edition', 'GeForce RTX 4090')).toBe(true);

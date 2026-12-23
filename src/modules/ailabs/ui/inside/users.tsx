@@ -5,7 +5,6 @@ import { useNow } from '@/kernel/clock';
 import { openUrl } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { timeAgo } from '@/ui/format';
-import { useActor } from '@/world/actors';
 import { working } from '../../engine/inside/cast';
 import { buildersOf, crews } from '../../engine/inside/crew';
 import {
@@ -62,8 +61,9 @@ function SignLine({ user }: { user: AppUser }): React.JSX.Element | null {
   );
 }
 
+/** An account with an assistant has no photo, only initials. */
 const Face = ({ user, size }: { user: AppUser; size: number }): React.JSX.Element => (
-  <Avatar src={useActor(user.actorId)?.avatarUrl} name={user.name} size={size} />
+  <Avatar name={user.name} size={size} />
 );
 
 export function Users(): React.JSX.Element {

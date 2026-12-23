@@ -8,12 +8,8 @@ import { persona } from '@/world/personas';
 import { rememberActor } from '@/world/actors';
 import { currentCompany } from '@/world/company';
 import { playerName } from '@/world/player';
-import type { Id, Ms } from '@/contracts/common';
+import type { Ms } from '@/contracts/common';
 import type { StoredIncident } from './state';
-
-/** Something happened that whoever is behind it wants to know. They decide what follows. */
-export const tellCrew = (actorId: Id, about: string): void =>
-  tryService('agency')?.stir({ actorIds: [actorId], about, within: 10 * HOUR });
 
 const victim = (): string => currentCompany()?.name ?? playerName();
 

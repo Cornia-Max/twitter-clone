@@ -230,6 +230,12 @@ export class Cast {
     this.walk(player, this.placeAt(target.id, PLAYER));
   }
 
+  /** The same without a tap, because of what was said. Whoever is already there stays. */
+  bring(target: StageTarget): void {
+    if (this.target?.kind === target.kind && this.target.id === target.id) return;
+    this.send(target);
+  }
+
   racks: string[] = [];
 
   /** To a free point of the floor, without a target. */
@@ -340,7 +346,7 @@ export class Cast {
       this.met.add(target.id);
       const [a, b] = [this.people.get(PLAYER)!, this.people.get(target.id)];
       // Hands are shaken standing, with nothing between the two.
-      if (b && !still && !b.place.seat && !b.place.top && !b.busy) {
+      if (b && this.figures.get(target.id)?.greets && !still && !b.place.seat && !b.place.top && !b.busy) {
         const at = a.group.position.clone().add(b.group.position).multiplyScalar(0.5);
         if (a.group.position.distanceTo(b.group.position) < 1.45) {
           b.place.face = Math.atan2(

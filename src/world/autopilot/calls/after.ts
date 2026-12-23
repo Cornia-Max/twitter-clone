@@ -7,7 +7,7 @@ import { notify } from '@/world/comms';
 import { mask } from '@/world/hands/doors';
 import { getPlayer, playerName } from '@/world/player';
 import { createAsk } from '../asks';
-import { costOf, judge, KINDS, promiseOf } from '../limits';
+import { costOf, givesAway, judge, KINDS, promiseOf } from '../limits';
 import { arrived, plan, write } from '../look';
 import { matters } from '../registry';
 import { autopilot, changeLine, changePilot, pilotOf, usedToday } from '../state';
@@ -30,7 +30,8 @@ const SYSTEM = `You are the assistant of one person, an AI, and have just hung u
 
 - Only what was said counts. An offer nobody accepted is not agreed. A number the other side named is their number, not a deal.
 - What you promised is done: a date goes into the calendar, a mail that was promised is written, a bill you said you would pay is paid, an open matter that was settled on the phone is answered with what was agreed. What the other side promised to send is only noted. Nothing is done that was not said. Often nothing has to be done.
-- What the person has to decide goes into "ask", once, with the words you will say when you ring back with a yes. Never two questions, and none when you decided it yourself on the line.
+- Only this call. Other calls and offers you know of have their own place: they are never in "why", "open" or "ask" here, and nobody is told on the phone what belongs to somebody else.
+- What the person has to decide goes into "ask", once, with the words you will say when you ring back with a yes. Never two questions, and none when you decided it yourself on the line. A yes is always to the best offer they made in the call, not to their first one.
 - Mails: as the assistant of the person, short, plain, the agreed facts with their numbers and dates, no gaps in square brackets, nothing that was not said.
 
 title: who, and what about, 3 to 8 words ("Spheron: price for 64 GPUs").
@@ -139,6 +140,15 @@ export function noteCall(
   );
 }
 
+/** The number somebody asked to be rung back on, in the way the phone writes it: the player needs it in the word about the call. */
+export function numberLeft(lines: Said[]): string | undefined {
+  const told = inDigits(lines.flatMap(({ by, text }) => (by === 'them' ? [text] : [])).join('\n'));
+  return told
+    .match(/\+?\d{0,2}[ -]?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}\b/g)
+    ?.at(-1)
+    ?.trim();
+}
+
 export function tellCall(talk: PhoneTalk, title: string, body: string, loud = false): void {
   notify({
     appId: 'phone',
@@ -196,6 +206,7 @@ export async function settleCall(
           talk.pending?.length
             ? `<for_the_person_to_decide>\n${talk.pending.map(oneLine).join('\n')}\n</for_the_person_to_decide>`
             : '',
+          whole && line.moment,
           whole
             ? `<their_side>\n${whole.side.join('\n')}\n</their_side>`
             : `<said>\n${saidText(talk.lines, talk.who)}\n(The line is dead.)\n</said>`,
@@ -243,6 +254,10 @@ export async function settleCall(
     ...(open.length && { open })
   });
   const kept = talkOf(id) ?? talk;
+  const back = said.kind === 'police_or_court' ? numberLeft(kept.lines) : undefined;
+  const why = [said.why.trim(), back && !said.why.includes(back) && `The number they left: ${back}.`]
+    .filter(Boolean)
+    .join(' ');
   const titled = { ...own, title: said.title.trim() || own.title };
   let spent = usedToday(pilot.companyId);
   // It has been looked at, also when a question about it stays open.
@@ -250,7 +265,7 @@ export async function settleCall(
   noteCall(pilot, kept, {
     title: said.title.trim() || talk.who,
     what: result,
-    why: said.why.trim(),
+    why,
     note: open.length ? `Still open: ${open.join('; ')}` : undefined,
     promised: promiseOf(binds)
   });
@@ -269,6 +284,11 @@ export async function settleCall(
     };
     const facts = `${matterText(matter, '')}\n${inDigits(talk.lines.map(({ text }) => text).join('\n'))}`;
     const input = act.fit?.(raw, facts) ?? raw;
+    // What they said themselves on the phone needs no leave of the limits to be put on paper.
+    if (talk.tookOver && matter === own && !givesAway(input.text ?? '')) {
+      steps.set(matter, [...(steps.get(matter) ?? []), { act, input, cents: 0 }]);
+      continue;
+    }
     const verdict = judge(pilot, spent, {
       matter,
       act,
@@ -296,7 +316,8 @@ export async function settleCall(
         input,
         cents,
         wait: act.wait
-      }))
+      })),
+      talk.tookOver && matter === own ? { approved: true } : {}
     );
   }
 
@@ -365,7 +386,7 @@ export async function settleCall(
     tellCall(
       kept,
       law ? `${talk.who} called: this is for you` : `${botName()}: ${said.title.trim()}`,
-      [`${result}.`, said.why.trim(), open.length && `Still open: ${open.join('; ')}.`]
+      [`${result}.`, why, open.length && `Still open: ${open.join('; ')}.`]
         .filter(Boolean)
         .join(' ')
         .replace(/\.\./g, '.'),

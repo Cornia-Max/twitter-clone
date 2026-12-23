@@ -204,7 +204,7 @@ export const shop: Draw = (r) => {
   p.add('plant', w / 2 - 0.36, -0.3, 0, [0.48, 0.48, r.float(1.1, 1.7)]);
   p.add('plant', w / 2 - 0.32, d / 2 - 0.32, 0, [0.42, 0.42, r.float(0.9, 1.4)]);
   for (const x of [-1.6, 0, 1.6])
-    p.add('pendant', x, 0, 0, [0.3, 0.3, 0.95], { y: 2.05, solid: false, variant: 40 });
+    p.add('pendant', x, 0, 0, [0.3, 0.3, 0.7], { y: 2.3, solid: false, variant: 40 });
   return {
     planner: p,
     describe: `A ${goods} of about ${Math.round(w)} by ${Math.round(d)} metres with shelves along the walls, a ${goods === 'clothes shop' ? 'rail of clothes' : 'display table'} in the middle and a counter with a till.`
@@ -454,7 +454,7 @@ export const other: Draw = (r) => {
     });
   p.add('plant', w / 2 - 0.36, -d / 2 + 0.38, 0, [0.5, 0.5, r.float(1.2, 1.8)]);
   p.add('coatRack', -w / 2 + 0.3, d / 2 - 1.8, quarter, [0.4, 0.4, 1.7]);
-  p.add('pendant', x, z, 0, [0.44, 0.44, 0.95], { y: 1.85, solid: false });
+  p.add('pendant', x, z, 0, [0.44, 0.44, 0.75], { y: 2.1, solid: false });
   p.spot('window', 'the window', 'object', 0, -d / 2 + 0.7, Math.PI);
   return {
     planner: p,

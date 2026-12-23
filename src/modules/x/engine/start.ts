@@ -16,6 +16,7 @@ import { startDelegates } from './delegates';
 import { startDms } from './dms';
 import { startHelping } from './helper';
 import { startFamous } from './famous';
+import { startFans } from './fans';
 import { refillFeed } from './feed';
 import { startHandsRoom } from './hands';
 import { hastenReactions } from './hasten';
@@ -53,6 +54,7 @@ export function startX(): Unsubscribe[] {
     ...startReactions(),
     ...startWaves(),
     ...startFamous(),
+    ...startFans(),
     ...startModeration(),
     ...startNotes(),
     ...startDms(),

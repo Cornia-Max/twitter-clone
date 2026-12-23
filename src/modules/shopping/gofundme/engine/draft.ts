@@ -24,7 +24,7 @@ export function freshDraft(): Draft {
   return {
     country: home?.country ?? 'United States',
     zip: '',
-    place: home ? [home.city, home.region].filter(Boolean).join(', ') : '',
+    place: home ? [...new Set([home.city, home.region])].filter(Boolean).join(', ') : '',
     category: null,
     beneficiary: null,
     beneficiaryName: '',

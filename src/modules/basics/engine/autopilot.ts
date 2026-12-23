@@ -135,6 +135,10 @@ const said = (lines: CallLine[]): Said[] =>
     return by && text ? [{ by, text }] : [];
   });
 
+/** Somebody of the staff has come with their business, and was told that whoever sits in decides it. */
+const IN_THE_HOUSE =
+  '<appointment>\nThis is an appointment inside the company, with one of its own people. You were sent to settle what they bring, not to take a message: they present it, you ask at most one thing that is really missing, then you decide like somebody who leads the house (yes, no, or a smaller version of it with who does what until when) and say why in half a sentence. That holds for a promise to a customer, a project, an office, a budget inside the limits. "theirs" only for what stands under WHAT YOU DECIDE as the person\'s own. They wanted this hour, so you are done when they know what happens next.\n</appointment>';
+
 type Known = Pick<Call, 'number'> & Partial<Pick<Call, 'as' | 'subject' | 'spam' | 'matter'>>;
 function lineOf(call: Known, talk: PhoneTalk, moment?: string): Line {
   const shown = shownAt(call.number);
@@ -146,7 +150,7 @@ function lineOf(call: Known, talk: PhoneTalk, moment?: string): Line {
     spam: !!call.spam,
     known: shown.known,
     records: call.matter && kindOfCall(call.matter)?.records?.(call.matter.ref),
-    moment
+    moment: [call.matter?.kind === MEETING && IN_THE_HOUSE, moment].filter(Boolean).join('\n') || undefined
   };
 }
 

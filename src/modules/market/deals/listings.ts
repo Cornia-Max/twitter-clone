@@ -8,9 +8,10 @@ import { createSlice } from '@/kernel/slice';
 import { rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { notify } from '@/world/comms';
+import { faces } from '@/world/faces';
 import { usd } from '@/world/money';
 import { COUNTRIES } from '@/world/names';
-import { persona, personaAvatar } from '@/world/personas';
+import { persona } from '@/world/personas';
 import type { Actor } from '@/contracts/actors';
 import type { Cents, Id, Ms, Unsubscribe } from '@/contracts/common';
 
@@ -157,7 +158,7 @@ function founderOf(id: Id, domain: string, fresh: z.infer<typeof Fresh>): Actor 
     ...base,
     id: founderId(id),
     name,
-    avatarUrl: personaAvatar(`founder:${id}`, fresh.founderPicture),
+    avatarUrl: faces().any(id, fresh.founderPicture),
     location: fresh.country.trim(),
     occupation: `Founder of ${fresh.name}, for sale on Acquire.com`,
     headline: `Founder of ${fresh.name}. ${fresh.founderRole}`,

@@ -9,6 +9,7 @@ import { createSlice } from '@/kernel/slice';
 import { tryService } from '@/kernel/services';
 import { mirror } from '@/mirror';
 import { getActor, rememberActor } from '@/world/actors';
+import { askWhen, canCome, clockAt, readWhen } from '@/world/appointment';
 import { getAgreement, offerAgreement } from '@/world/agreements';
 import { currentCompany } from '@/world/company';
 import { usd } from '@/world/money';
@@ -602,11 +603,12 @@ export function ownerPowers(actor: Actor): Power[] {
     },
     {
       id: 'arrange_viewing',
-      what: `invite the player to see ${one.address} in person. amount: hours from now, 4 to 240, during the day. text: what to bring or know, one sentence.`,
+      what: `invite the player to see ${one.address} in person. text: ${askWhen(one.place.city, one.place.timezone)}, by day; then what to bring or know, one sentence.`,
       weight: 0.2,
-      allow: () => (tryService('outside') ? true : 'there is no way to meet now'),
-      run: ({ amount = 26, text = '' }, moment) => {
-        const at = (moment?.at ?? clock.now()) + Math.min(240, Math.max(4, amount)) * HOUR;
+      allow: ({ text = '' }) =>
+        tryService('outside') ? canCome(text, one.place.timezone) : 'there is no way to meet now',
+      run: ({ text = '' }, moment) => {
+        const { rest, at = (moment?.at ?? clock.now()) + 26 * HOUR } = readWhen(text, one.place.timezone);
         tryService('outside')?.arrange({
           kind: 'lease.viewing',
           title: `Viewing: ${one.address}`,
@@ -620,10 +622,11 @@ export function ownerPowers(actor: Actor): Power[] {
           at,
           until: at + 40 * 60_000,
           withIds: [actor.id],
-          situation: `${actor.name} shows the ${describeShort(one)}, advertised for ${asked} a month. ${one.facts.join(', ')}. ${text}`,
+          situation: `${actor.name} shows the ${describeShort(one)}, advertised for ${asked} a month. ${one.facts.join(', ')}. ${rest}`,
+          note: `${actor.name} shows you the ${describeShort(one)}, ${asked} a month. ${rest}`.trim(),
           ref: one.id
         });
-        return `${actor.name} agreed to show ${one.address}.`;
+        return `${actor.name} shows ${one.address} on ${clockAt(at, one.place.timezone)}.`;
       }
     }
   ];

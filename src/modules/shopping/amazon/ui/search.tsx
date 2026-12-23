@@ -15,22 +15,11 @@ import { shelves } from '../engine/state';
 import { DEPARTMENTS } from '../engine/types';
 import css from './amazon.module.css';
 import { FilterList } from './filters';
-import {
-  Button,
-  compact,
-  DealBadge,
-  Go,
-  Note,
-  Picture,
-  PriceLine,
-  RatingLine,
-  Select,
-  useDrawings
-} from './kit';
+import { Button, DealBadge, Go, Note, Picture, PriceLine, RatingLine, Select, useDrawings } from './kit';
 import { AddButton, DeliveryText, StockText } from './pieces';
 import { productPath, useShop } from './shop';
 import type { Filters, Sort } from '../engine/filters';
-import type { Department, Product } from '../engine/types';
+import type { Department, Opinion, Product } from '../engine/types';
 
 type Badge = 'pick' | 'best' | null;
 
@@ -69,7 +58,6 @@ function Result({
   const now = useNow(5 * MINUTE);
   const price = priceOf(product, now);
   const prime = usePrime().active;
-  const opinion = useOpinion(product.id);
   const gone = stockOf(product, now).left === 0;
   const [name, rest] = wide ? parts(product.title) : [product.title, ''];
   return (
@@ -108,11 +96,6 @@ function Result({
         <div className='mt-1'>
           <RatingLine product={product} />
         </div>
-        {!!opinion?.monthly && opinion.monthly >= 50 && (
-          <p className='text-[13px] leading-[18px] text-[#565959]'>
-            {compact(opinion.monthly)}+ bought in past month
-          </p>
-        )}
         {price.deal && !gone && (
           <p className='mt-1'>
             <DealBadge price={price} />
@@ -136,8 +119,13 @@ function Result({
   );
 }
 
-const byMonth = (products: Product[]): Product[] =>
-  [...products].sort((a, b) => (opinionOf(b.id)?.monthly ?? 0) - (opinionOf(a.id)?.monthly ?? 0));
+const well = (opinion?: Opinion): boolean => !!opinion && opinion.count >= 5 && opinion.stars >= 4.3;
+
+/** What most customers here have bought and rated. */
+const bestSeller = (products: Product[]): Product | undefined => {
+  const [first] = sorted(products, 'sales', 0);
+  return first && (opinionOf(first.id)?.count ?? 0) >= 12 ? first : undefined;
+};
 
 export function Search(): React.JSX.Element {
   const { params, wide, go, layout } = useShop();
@@ -195,9 +183,9 @@ export function Search(): React.JSX.Element {
     if (complete) void rateUnrated(page);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per page of results
   }, [complete, query, dept, shown]);
-  const best = useMemo(() => byMonth(all).find((p) => (opinionOf(p.id)?.monthly ?? 0) >= 500)?.id, [all]);
+  const best = useMemo(() => bestSeller(all)?.id, [all]);
   const pick = useMemo(
-    () => all.find((p) => p.id !== best && p.fulfilled && (opinionOf(p.id)?.stars ?? 0) >= 4.4)?.id,
+    () => all.find((p) => p.id !== best && p.fulfilled && well(opinionOf(p.id)))?.id,
     [all, best]
   );
   const count = filterCount(filters);

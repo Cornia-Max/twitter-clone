@@ -92,7 +92,14 @@ export function quote(
   const itemsCents = sum(priced);
   const shippingCents = parcels.reduce((total, { chosen }) => total + chosen.cents, 0);
   const taxCents = salesTax(itemsCents, address);
-  const importCents = itemsCents ? importFees(itemsCents, address.countryCode) : 0;
+  const importCents = importFees(
+    priced.map(({ product, unitCents: unit, line }) => ({
+      dept: product.dept,
+      cents: unit * line.quantity
+    })),
+    shippingCents,
+    address.countryCode
+  );
   return {
     parcels,
     itemsCents,
@@ -110,7 +117,7 @@ export function promiseFor(
   product: Product,
   address: Pick<Address, 'countryCode'> | null,
   { at = clock.now(), prime = isPrime(at), quantity = 1 } = {}
-): { free?: DeliveryOption; fastest: DeliveryOption; member?: DeliveryOption } {
+): { free?: DeliveryOption; usual: DeliveryOption; fastest: DeliveryOption; member?: DeliveryOption } {
   const subtotalCents = priceOf(product, at).cents * quantity;
   const facts = {
     products: [{ product, quantity }],
@@ -122,8 +129,10 @@ export function promiseFor(
   const member = prime
     ? undefined
     : deliveryOptions({ ...facts, prime: true }).find(({ cents }) => cents === 0);
+  const free = options.find(({ cents }) => cents === 0);
   return {
-    free: options.find(({ cents }) => cents === 0),
+    free,
+    usual: free ?? options.reduce((best, option) => (option.cents < best.cents ? option : best)),
     fastest: options[0],
     ...(product.fulfilled && !product.freight && member && { member })
   };

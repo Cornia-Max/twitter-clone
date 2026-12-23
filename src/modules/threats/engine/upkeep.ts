@@ -4,7 +4,7 @@ import { vfs } from '@/kernel/vfs';
 import { accountsState } from '@/world/accounts-state';
 import { getActor, noteAbout } from '@/world/actors';
 import { usd } from '@/world/money';
-import { tellCrew } from './aftermath';
+import { rouse } from './rouse';
 import { finish, notice } from './incidents';
 import { hostOf } from './look';
 import { guarded } from './shield';
@@ -146,7 +146,7 @@ export function onPayment(txn: Txn): void {
     noteAbout(actorId, `The player paid me ${usd(cents)}. They pay when pressed.`, 0, 10);
     const open = allIncidents().find((i) => i.actorId === actorId && i.status !== 'over' && i.demand);
     if (!open?.demand) {
-      tellCrew(actorId, `${usd(cents)} from the player arrived.`);
+      rouse(actorId, `${usd(cents)} from the player arrived.`);
       return;
     }
     changeIncident(open.id, (i) => {
@@ -159,7 +159,7 @@ export function onPayment(txn: Txn): void {
       finish(open.id, `${usd(open.demand.cents)} was paid.`, txn.at);
       if (open.taken) changeIncident(open.id, (i) => void (i.status = 'over'));
     }
-    tellCrew(actorId, `The player paid ${usd(cents)} of the ${usd(open.demand.cents)} you asked for.`);
+    rouse(actorId, `The player paid ${usd(cents)} of the ${usd(open.demand.cents)} you asked for.`);
     return;
   }
 }

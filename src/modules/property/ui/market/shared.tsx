@@ -6,6 +6,7 @@ import { openUrl, toast } from '@/os/api';
 import { getPlayer } from '@/world/player';
 import { useActor } from '@/world/actors';
 import { SimMark } from '@/ui/sim-mark';
+import { rulesAt } from '../../engine/country';
 import { brokerOf, describe, firmOf, look, onMarket } from '../../engine/market';
 import { offer, visit, write } from '../../engine/pursuit';
 import { cash, listingById, property, pursuitOf, sqft } from '../../engine/state';
@@ -56,12 +57,27 @@ const EMPTY: Query = {
   map: false
 };
 
+/** Town and kind of deal as the real sites carry them in their address: /search/warehouses/ashburn-va/for-lease/. */
+function inPath(path: string): { q?: string; deal?: Query['deal'] } {
+  const way = path.split(/[?#]/)[0];
+  const town =
+    /^\/search\/[\w-]+\/([a-z-]+)\/for-(?:sale|lease)/i.exec(way)?.[1].replace(/-(\w\w)$/, ', $1') ??
+    /^\/Suche\/de\/[\w-]+\/([\w-]+)\/[\w-]+/.exec(way)?.[1].replace(/-kreis$/, '') ??
+    /^\/commercial-property-[a-z-]+\/([\w-]+)\.html/.exec(way)?.[1].replace(/^find$/, '');
+  const lease = /for-lease|mieten|to-let/.test(way);
+  return {
+    q: town?.replace(/-/g, ' '),
+    deal: lease ? 'lease' : /for-sale|kaufen/.test(way) ? 'sale' : undefined
+  };
+}
+
 export function readQuery(path: string): Query {
   const params = new URLSearchParams(path.split('?')[1]?.split('#')[0] ?? '');
   const number = (key: string): number => Math.max(0, Number(params.get(key)) || 0);
+  const real = inPath(path);
   return {
-    q: params.get('q') ?? '',
-    deal: (params.get('deal') ?? '') as Query['deal'],
+    q: params.get('q') ?? real.q ?? '',
+    deal: (params.get('deal') ?? (real.q && real.deal) ?? '') as Query['deal'],
     kind: (params.get('kind') ?? '') as Query['kind'],
     min: number('min'),
     max: number('max'),
@@ -126,7 +142,7 @@ export function useMarket(
   const query = useMemo(() => readQuery(path), [path]);
   const home = getPlayer()?.home;
   const only = COUNTRY[portal];
-  const near = home && (only ? home.countryCode === only : home.countryCode !== '') ? home : undefined;
+  const near = home?.countryCode && rulesAt(home).portals.includes(portal) ? home : undefined;
   const wanted = query.q.trim() || (near ? '' : HOME[portal]);
   const key = `${portal}:${wanted}`;
   const [place, setPlace] = useState<GeoPlace | undefined>(() => (wanted ? found.get(key) : near));

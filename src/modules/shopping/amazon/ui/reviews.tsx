@@ -4,7 +4,7 @@ import { Check as Tick, UserRound } from 'lucide-react';
 import { Media } from '@/ui/media';
 import { SimMark } from '@/ui/sim-mark';
 import { localText } from '../../shared/zone';
-import { useOpinion } from '../engine/products';
+import { spreadOf, useOpinion } from '../engine/products';
 import { removeReview, toggleHelpful } from '../engine/reviews';
 import { amazon } from '../engine/state';
 import { Button, Go, Select, Stars, TextButton } from './kit';
@@ -48,6 +48,13 @@ function ReviewCard({ review, productId }: { review: Review; productId: string }
           {count === 1 ? 'One person' : `${count.toLocaleString('en-US')} people`} found this helpful
         </p>
       )}
+      {review.held && (
+        <p className='mt-2 text-[13px] text-[#c45500]'>
+          {review.held === 'checking'
+            ? 'We’re checking your review. Only you can see it until then.'
+            : `Not posted. ${review.why ?? ''}`}
+        </p>
+      )}
       {review.mine ? (
         <span className='mt-2 flex gap-3 text-[13px]'>
           <Go to={`/review/${productId}`}>Edit</Go>
@@ -85,7 +92,7 @@ export function ReviewSection({
   const [stars, setStars] = useState(0);
   const [about, setAbout] = useState<string | null>(null);
   const [all, setAll] = useState(false);
-  const spread = details?.spread;
+  const spread = opinion && spreadOf(opinion.votes);
   const list = [...(mine ? [mine] : []), ...(details?.reviews ?? [])]
     .filter((review) => !stars || review.stars === stars)
     .filter((review) => {
@@ -108,9 +115,12 @@ export function ReviewSection({
             <p className='mt-1 flex items-center gap-2 text-[17px]'>
               <Stars value={opinion.stars} size={19} /> {opinion.stars.toFixed(1)} out of 5
             </p>
-            <p className='mt-1 text-[#565959]'>{opinion.count.toLocaleString('en-US')} global ratings</p>
+            <p className='mt-1 text-[#565959]'>
+              {opinion.count.toLocaleString('en-US')} global rating{opinion.count === 1 ? '' : 's'}
+            </p>
           </>
         )}
+        {!opinion && details && <p className='mt-1 text-[#565959]'>No customer reviews yet</p>}
         {spread && (
           <ul className='mt-3 space-y-3'>
             {spread.map((share, i) => (
@@ -148,7 +158,7 @@ export function ReviewSection({
         </div>
       </div>
       <div className='min-w-0'>
-        {details && (
+        {details?.customersSay && details.reviews.length > 0 && (
           <div className='mb-4'>
             <h3 className='text-[17px] leading-6 font-bold'>Customers say</h3>
             <p className='mt-1'>{details.customersSay}</p>
@@ -180,7 +190,7 @@ export function ReviewSection({
             )}
           </div>
         )}
-        {(details || mine) && (
+        {(details?.reviews.length || mine) && (
           <>
             <Select
               aria-label='Sort reviews'

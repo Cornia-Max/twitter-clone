@@ -10,7 +10,7 @@ import { Pay } from '../pay';
 import { GridPage } from './grid';
 import { Facts, numberOf, useRun } from './parts';
 import { PlanPage } from './plan';
-import { area, brief, knownFaults, local, PROJECT, property, sizeOf, usd0, useBook } from './use';
+import { area, brief, knownFaults, local, PROJECT, property, sizeOf, span, usd0, useBook } from './use';
 import { WorksPage } from './works';
 import type { PaySource } from '@/contracts/money';
 import type { Holding, Project } from '@/contracts/property';
@@ -119,6 +119,9 @@ function Building({
   const known = knownFaults(listing, holding.known);
   const monthly = holding.rentCents + holding.taxCents + holding.insuranceCents + (loan?.monthlyCents ?? 0);
   const lease = useAgreement(holding.agreementId ?? '');
+  const agreed = Object.values(useBook().pursuits).findLast(
+    (p) => p.listingId === holding.listing.id && p.stage === 'done'
+  )?.agreed;
   const aerial = listing.pictures.find((p) => p.what === 'aerial');
   return (
     <>
@@ -160,14 +163,14 @@ function Building({
         />
         <Stat
           label='Clear height'
-          value={listing.clearM ? listing.clearM.toFixed(1) : '-'}
-          unit={listing.clearM ? 'm' : undefined}
+          value={listing.clearM ? span(listing.clearM, listing.place)[0] : '-'}
+          unit={listing.clearM ? span(listing.clearM, listing.place)[1] : undefined}
           detail={`${listing.docks} dock${listing.docks === 1 ? '' : 's'}`}
         />
         <Stat
           label='Nearest homes'
-          value={Math.round(listing.homesM)}
-          unit='m'
+          value={span(listing.homesM, listing.place)[0]}
+          unit={span(listing.homesM, listing.place)[1]}
           level={listing.homesM < 80 ? 'warning' : 'plain'}
         />
       </Stats>
@@ -265,7 +268,7 @@ function Building({
               <Facts
                 rows={[
                   ['Landlord', lease.counterpartyName],
-                  ['Rent', `${local(listing.ask, listing.currency)} asked`],
+                  ['Rent', `${local(agreed ?? listing.ask, listing.currency)}${agreed ? '' : ' asked'}`],
                   ...(lease.endsAt ? ([['Runs until', dateOnly(lease.endsAt)]] as [string, string][]) : [])
                 ]}
               />
@@ -417,7 +420,8 @@ function People({ holding }: { holding: Holding }): React.JSX.Element {
           </ul>
         ) : (
           <p className='text-[13px] text-[#9fa0ab]'>
-            Nobody has complained. The nearest homes are {Math.round(holding.listing.homesM)} m away.
+            Nobody has complained. The nearest homes are{' '}
+            {span(holding.listing.homesM, holding.listing.place).join(' ')} away.
           </p>
         )}
       </Panel>

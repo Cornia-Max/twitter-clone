@@ -22,6 +22,7 @@ import { saidWithout } from './pictures';
 import { powersOf } from './powers';
 import { playerName } from './player';
 import { keepWords, lastCall } from './ringing';
+import { standMark } from './fans/mark';
 import { insideMark } from './story/door';
 import { untitled } from './voice/untitled';
 import type {
@@ -181,6 +182,7 @@ export function actorCard(actor: Actor): string {
       `Patience with the player: ${strikesOf(actor) > 3.3 ? 'almost gone after repeated bad behaviour' : 'wearing thin, they have wasted their time or misbehaved'}.`,
     standpoint(actor.id),
     insideMark(actor),
+    actor.kind === 'persona' && !actor.real && standMark(actor),
     ...relation.notes
       .slice(-8)
       .map(

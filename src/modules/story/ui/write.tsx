@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { Paperclip, X } from 'lucide-react';
-import { brainAvailable, BrainError } from '@/brain';
+import { BrainError } from '@/brain';
 import { newId } from '@/kernel/ids';
 import { openApp } from '@/os/api';
 import { pickFiles } from '@/ui/file-picker';
@@ -169,7 +169,6 @@ export function Write({
     const now = { ...draft, storyId, asked };
     const no = plainlyNot(now.text);
     if (no) return setTrouble(no);
-    if (!brainAvailable('live')) return setTrouble(problemOf(new BrainError('no_key', '')));
     setBusy(true);
     try {
       const outcome = await readStory(now);

@@ -159,6 +159,22 @@ function LineRow({ order, index }: { order: StoredOrder; index: number }): React
             )}
           </p>
         ))}
+        {(order.cases ?? [])
+          .filter((entry) => entry.line === index)
+          .slice(-1)
+          .map((entry) => (
+            <p key={entry.at} className='mt-1 text-[13px] leading-[18px]'>
+              {entry.outcome === 'paid' ? (
+                <b className='text-[#0b7b3c]'>Refunded after your claim</b>
+              ) : entry.outcome ? (
+                <b>Claim closed without a refund</b>
+              ) : (
+                <>
+                  <b className='text-[#c45500]'>Claim under review</b>: we’ll email you by {date(entry.due)}
+                </>
+              )}
+            </p>
+          ))}
         {wide && product && stockOf(product, now).left > 0 && (
           <span className='mt-2 flex gap-2'>
             <Button

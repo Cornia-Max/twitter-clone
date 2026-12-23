@@ -7,6 +7,7 @@ import { rng } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { paced, travels } from '@/world/buzz';
 import { castPeople } from '@/world/casting';
+import { standMark } from '@/world/fans/mark';
 import { persona } from '@/world/personas';
 import { getPlayer, playerName } from '@/world/player';
 import { readerCount } from './choose';
@@ -76,7 +77,7 @@ ${oneLine(article.body).slice(0, 2500)}
 ${thread(before) || 'none'}
 </comments_so_far>
 <readers>
-${people.map((p, i) => `${refs[i]}: ${p.name}, ${p.age}, ${p.occupation}. Writes: ${p.voice}`).join('\n')}
+${people.map((p, i) => `${refs[i]}: ${p.name}, ${p.age}, ${p.occupation}. Writes: ${p.voice}. ${standMark(p)}`).join('\n')}
 </readers>
 ${note}`
   });

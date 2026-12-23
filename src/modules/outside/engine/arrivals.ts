@@ -28,7 +28,8 @@ export function callersOf(visit: Visit, arrival: Arrival, first = 1): ScenePerso
         spotId: 'door',
         gesture: 'none',
         agenda: how.agenda,
-        present: true
+        present: true,
+        known: actor.relation.familiarity >= 3
       }
     ];
   });

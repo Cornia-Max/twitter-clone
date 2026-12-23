@@ -3,7 +3,7 @@ import { clock, DAY, HOUR } from '@/kernel/clock';
 import { pendingTasks, runDueTasks } from '@/kernel/scheduler';
 import { actors, converse, getActor, noteAbout, rememberActor } from './actors';
 import { deedsState, enact, isAboutPlayer, perform, startDeeds, whoIsCalled } from './deeds';
-import { headlines } from './headlines';
+import { headlines, publishHeadline } from './headlines';
 import { closeChapter, disclose, journal, readJournal, recall, record, secretsOf } from './journal';
 import { findOrg, orgActor, orgOf, ORGS } from './orgs';
 import { persona } from './personas';
@@ -224,6 +224,32 @@ describe('own ideas', () => {
     await vi.waitFor(() => expect(json).toHaveBeenCalledTimes(2));
     expect(json.mock.calls[1][0].prompt).toContain('raises the prices');
     expect(json.mock.calls[1][0].prompt).toContain('runs out of money');
+  });
+
+  it('makes no second headline of what the papers have already', async () => {
+    publishHeadline({
+      title: 'Acme names Bo Lind as its new Chief Executive Officer',
+      facts: '',
+      kind: 'hire',
+      about: 'player',
+      actorId: ann.id,
+      importance: 0.9,
+      tags: []
+    });
+    const headline = (title: string) =>
+      json.mockResolvedValue(ruling({ headline: title, effects: [], later: [] }));
+
+    headline('Acme names Bo Lind its new chief executive');
+    await enact(ann.id, 'publish the notice that Bo Lind is the new chief executive');
+    expect(headlines.get().items).toHaveLength(1);
+    expect(recall().join()).toContain('noodle bar');
+
+    headline('Acme opens an office in Lisbon');
+    await enact(ann.id, 'open an office in Lisbon');
+    clock.advance(2 * DAY);
+    headline('Acme names Bo Lind its new chief executive');
+    await enact(ann.id, 'name the chief executive once more');
+    expect(headlines.get().items).toHaveLength(3);
   });
 
   it('uses some powers only on an order of the player, and then also twice', async () => {

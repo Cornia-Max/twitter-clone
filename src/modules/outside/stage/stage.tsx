@@ -190,6 +190,7 @@ class Engine {
   private frames = 0;
   private shadowTurn = 0;
   private focusKey = '';
+  private nearKey = '';
   private readonly fingers = new Map<number, { x: number; y: number }>();
   private moved = 0;
   private hover: string | null = null;
@@ -319,8 +320,10 @@ class Engine {
 
   /** New props: people, racks, speech, gestures. */
   changed(): void {
-    const { people, racks } = this.props.current;
+    const { people, racks, near } = this.props.current;
     this.cast.sync(people);
+    if (near && keyOf(near) !== this.nearKey) this.cast.bring(near);
+    this.nearKey = near ? keyOf(near) : '';
     this.cast.racks = (racks ?? []).map((r) => r.id);
     this.room.leds?.show(racks);
     this.room.dirty = true;

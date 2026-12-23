@@ -8,7 +8,6 @@ import { handleMailTo } from '@/world/comms';
 import { playerName } from '@/world/player';
 import { startVishing } from './vishing';
 import { startBounty } from './bounty';
-import { tellCrew } from './aftermath';
 import { addCheckout, enter, given } from './deeds';
 import { startGrants } from './grants';
 import { lossAt } from './incidents';
@@ -16,9 +15,11 @@ import { addIssuer } from './issuers';
 import { hear, look, spotKeys } from './look';
 import { pageAt, servePages, takeDown, whenGiven } from './pages';
 import { hurry, startProwl } from './prowl';
+import { rouse } from './rouse';
 import { secure } from './secure';
 import { setShield, shieldOf } from './shield';
 import { allIncidents, incidentOf, openings, publicView, threats } from './state';
+import { startTurns } from './turn';
 import { onPayment, tend, throttleSites } from './upkeep';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { SecurityService } from '@/contracts/security';
@@ -100,6 +101,7 @@ export function startThreats(): () => void {
   const stops: Unsubscribe[] = [
     ...startGrants(),
     ...startProwl(),
+    ...startTurns(),
     ...startBounty(),
     ...startVishing(),
     onTask('threats.enter', ({ host }, task) => void enter(host, task.at)),
@@ -109,7 +111,7 @@ export function startThreats(): () => void {
       if (!incident?.demand || incident.status === 'over' || clock.now() - task.at > 5 * DAY) return;
       const { cents, paidCents } = incident.demand;
       if (paidCents < cents)
-        tellCrew(
+        rouse(
           incident.actorId,
           'The time you gave the player is over and the money has not come. Do what you said, or let it go.'
         );

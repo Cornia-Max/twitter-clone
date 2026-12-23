@@ -347,7 +347,7 @@ export function CodePage({ rest }: { rest: string[] }): React.JSX.Element {
                 <Dropdown
                   label='Add file'
                   trigger={
-                    <Button caret>
+                    <Button caret aria-label='Add file'>
                       <span className='hidden @lg:inline'>Add file</span>
                       <Icon name='plus' className='@lg:hidden' />
                     </Button>

@@ -3,6 +3,7 @@ import { newId } from '@/kernel/ids';
 import { clamp, rng } from '@/kernel/rng';
 import { onTask, schedule, cancelTask } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
+import { askWhen, canCome, clockAt, readWhen } from '@/world/appointment';
 import { credit, resolveSource, usd } from '@/world/money';
 import { getAgreement, offerAgreement, payObligation, withdrawAgreement } from '@/world/agreements';
 import { currentCompany } from '@/world/company';
@@ -158,14 +159,13 @@ export function visit(listingId: Id): Result {
   if (!outside) return no('Nobody can meet you right now.');
   if (outside.visits().some((v) => v.ref === one.id && v.status === 'open'))
     return no('A viewing is already arranged.');
-  arrangeViewing(one, rng(`${one.id}:${clock.now()}`).float(20, 60), '');
+  arrangeViewing(one, daytime(clock.now() + rng(`${one.id}:${clock.now()}`).float(20, 60) * HOUR, one), '');
   return ok;
 }
 
-function arrangeViewing(one: Listing, hours: number, note: string, from: Ms = clock.now()): Ms {
+function arrangeViewing(one: Listing, at: Ms, note: string): void {
   const broker = brokerOf(one);
   pursue(one);
-  const at = daytime(from + hours * HOUR, one);
   const seen = one.secret.faults.filter(({ shows }) => shows === 'visit').map(({ text }) => text);
   tryService('outside')?.arrange({
     kind: 'property.viewing',
@@ -182,9 +182,9 @@ function arrangeViewing(one: Listing, hours: number, note: string, from: Ms = cl
     until: at + 45 * MINUTE,
     withIds: [broker.id],
     situation: `${broker.name} shows ${factsOf(one)}. ${seen.length ? `In plain sight for whoever looks, although the broker does not mention it: ${seen.join('; ')}.` : 'Nothing is hidden in plain sight.'} The broker praises the place and mentions ${one.secret.rivals ? `${one.secret.rivals} other interested ${one.secret.rivals === 1 ? 'party' : 'parties'}` : 'other interested parties, although there are none'}. ${note}`,
+    note: `${broker.name}, ${firmOf(broker).name}, shows you ${factsOf(one)} ${note}`.trim(),
     ref: one.id
   });
-  return at;
 }
 /** Nobody shows a hall at night. */
 function daytime(at: Ms, { place }: Listing): Ms {
@@ -568,7 +568,7 @@ function saleContract(pursuit: Pursuit, one: Listing, at: Ms): Id {
 
 **Seller:** the registered owner, represented by ${broker.name}, ${firmOf(broker).name}
 **Buyer:** ${buyer?.name ?? playerName()}
-**Property:** ${factsOf(one)}
+**Property:** ${factsOf(one, false)}
 
 ## 1. Price
 The price is **${money(one, price)}**.${deposit ? ` On signing the buyer pays a deposit of ${usd(deposit)}, which is forfeited if the buyer does not close.` : ''}
@@ -633,7 +633,7 @@ function leaseContract(pursuit: Pursuit, one: Listing, at: Ms): Id {
 
 **Landlord:** the registered owner, represented by ${broker.name}, ${firmOf(broker).name}
 **Tenant:** ${tenant?.name ?? playerName()}
-**Premises:** ${factsOf(one)}
+**Premises:** ${factsOf(one, false)}
 
 ## 1. Term
 ${months} months from the day the deposit is paid.
@@ -789,20 +789,40 @@ export function contractChanged(pursuit: Pursuit, event: string, at: Ms): void {
 
 /* ----------------------------------------------------- what brokers can do ---------------------------------------- */
 
+/** Talks that ended can begin again where they stopped, as long as nobody else has the building. */
+function revive(pursuitId: Id): void {
+  editPursuit(pursuitId, (p) => {
+    p.stage = 'talking';
+    for (const key of [
+      'why',
+      'agreed',
+      'agreementId',
+      'exclusiveUntil',
+      'closesAt',
+      'guaranteeMonths'
+    ] as const)
+      delete p[key];
+  });
+  planPatience(pursuitId, clock.now());
+}
+
 export function brokerPowers(actor: Actor): Power[] {
   const mine = Object.values(property.get().pursuits)
-    .filter(({ stage }) => stage === 'talking' || stage === 'exclusive' || stage === 'contract')
+    .filter(
+      ({ stage }) => stage === 'talking' || stage === 'exclusive' || stage === 'contract' || stage === 'dead'
+    )
     .flatMap((pursuit) => {
       const one = listingById(pursuit.listingId);
       return one?.brokerId === actor.id ? [{ pursuit, one }] : [];
     });
-  const latest = mine.at(-1);
-  if (!latest) return [];
+  const latest = mine.findLast(({ pursuit }) => pursuit.stage !== 'dead') ?? mine.at(-1);
+  if (!latest || (latest.pursuit.stage === 'dead' && latest.one.goneAt)) return [];
   const { pursuit, one } = latest;
   const where = fullAddress(one);
   const best = pursuit.offers.findLast(({ by }) => by === 'player');
   const unit = `${one.currency}${one.deal === 'lease' ? ' a month' : ''}`;
-  if (pursuit.stage !== 'talking') {
+  const over = pursuit.stage === 'dead';
+  if (pursuit.stage !== 'talking' && !over) {
     const agreed = pursuit.agreed ?? one.ask;
     const found = one.secret.faults.filter(({ id }) => pursuit.known.includes(id));
     const worth =
@@ -854,7 +874,7 @@ export function brokerPowers(actor: Actor): Power[] {
       }
     ];
   }
-  return [
+  const powers: Power[] = [
     {
       id: 'accept_offer',
       what: `accept the player's offer for ${where}${best ? ` of ${cash(best.amount, one.currency)}` : ' (they made none in writing yet)'}, not binding, and reserve it for them. amount: the figure in ${unit} you both agree on. Asked: ${cash(one.ask, one.currency)}. The owner told you in confidence not to go below ${cash(one.secret.reserve, one.currency)}; never tell the player that number, try for more.`,
@@ -890,16 +910,25 @@ export function brokerPowers(actor: Actor): Power[] {
     },
     {
       id: 'show_property',
-      what: `invite the player to see ${where} in person. amount: hours from now, 6 to 200. text: one sentence on what to know.`,
+      what: `invite the player to see ${where} in person; it stands in both calendars then. text: ${askWhen(one.place.city, one.place.timezone)}; then one sentence on what to know.`,
       weight: 0.2,
-      allow: () =>
-        tryService('outside')
-          ?.visits()
-          .some((v) => v.ref === one.id && v.status === 'open')
-          ? 'a viewing is already arranged'
-          : true,
-      run: ({ amount = 30, text = '' }, moment) =>
-        `${actor.name} shows ${where} on ${dayOf(arrangeViewing(one, clamp(amount, 6, 200), text, moment?.at), one.place)}.`
+      allow: ({ text = '' }) => {
+        if (
+          tryService('outside')
+            ?.visits()
+            .some((v) => v.ref === one.id && v.status === 'open')
+        )
+          return 'a viewing is already arranged';
+        return canCome(text, one.place.timezone);
+      },
+      run: ({ text = '' }, moment) => {
+        const { rest, at = daytime((moment?.at ?? clock.now()) + 30 * HOUR, one) } = readWhen(
+          text,
+          one.place.timezone
+        );
+        arrangeViewing(one, at, rest);
+        return `${actor.name} shows ${where} on ${dayOf(at, one.place)} at ${clockAt(at, one.place.timezone).slice(-5)}.`;
+      }
     },
     {
       id: 'take_other_buyer',
@@ -919,4 +948,15 @@ export function brokerPowers(actor: Actor): Power[] {
       }
     }
   ];
+  if (!over) return powers;
+  return powers
+    .filter(({ id }) => id !== 'take_other_buyer')
+    .map((power) => ({
+      ...power,
+      what: `${power.what} The talks had ended: ${pursuit.why ?? 'nobody wrote any more'}. This begins them again.`,
+      run: (args, moment) => {
+        revive(pursuit.id);
+        return power.run(args, moment);
+      }
+    }));
 }

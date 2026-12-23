@@ -44,6 +44,8 @@ export interface Investor {
   /** Where things stand with the player. */
   status: 'unknown' | 'talking' | 'offered' | 'invested' | 'passed';
   statusAt?: Ms;
+  /** When they last sat down and decided. */
+  decidedAt?: Ms;
   investedCents?: Cents;
   /** Last time they heard how the company is doing. */
   updatedAt?: Ms;

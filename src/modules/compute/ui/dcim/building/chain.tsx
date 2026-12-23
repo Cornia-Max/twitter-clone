@@ -91,11 +91,86 @@ export function SingleLine({
     fill: 'none',
     strokeDasharray: on ? undefined : '4 4'
   });
+  const transfer = (x: number, y: number): React.JSX.Element => (
+    <g transform={`translate(${x} ${y})`}>
+      <title>Transfer switch</title>
+      <circle cx={20} cy={20} r={19} fill='#1d2025' stroke={live ? '#73bf69' : '#f2495c'} />
+      <path d={grid ? 'M6 20H34' : 'M20 34V20H34'} stroke='#e6e6f0' strokeWidth={2} fill='none' />
+    </g>
+  );
   return (
-    <div className='thin-scrollbar overflow-x-auto'>
+    <>
+      {/* On a phone the line runs from top to bottom, as on the drawing inside a switchboard's door. */}
+      <svg
+        viewBox='0 0 340 480'
+        className='block w-full @2xl:hidden'
+        role='img'
+        aria-label='Single-line diagram of the power chain'
+      >
+        <path d='M80 60V84M80 144V168M80 228V248' {...wire(grid)} />
+        <path d='M190 268H102' {...wire(chain.source === 'generators')} />
+        <path d='M80 288V320' {...wire(live)} />
+        <path d='M80 380V410' {...wire(live && !!stage('ups') && stage('ups')?.state !== 'off')} />
+        <path d='M80 304H172V439H190' {...wire(live)} />
+        {plant.solarKwp > 0 && <path d='M190 197H172V268' {...wire(chain.solarKw > 0)} />}
+        {plant.battery.kwh > 0 && <path d='M190 349H157' {...wire(chain.source === 'batteries')} />}
+        <Node x={5} y={2} icon={Zap} title={`Street, ${plant.feeder.kv} kV`} stage={stage('feeder')} />
+        <Node x={5} y={85} icon={PlugZap} title='Meter' stage={stage('contract')} />
+        <Node x={5} y={169} icon={PlugZap} title='Transformer' stage={stage('transformer')} />
+        {transfer(60, 248)}
+        <Node x={5} y={320} icon={Zap} title={`UPS ×${plant.ups.units}`} stage={stage('ups')} />
+        <Node
+          x={5}
+          y={410}
+          icon={Server}
+          title={`Racks ×${chain.racks.length || 0}`}
+          stage={stage('racks')}
+          note={kw(chain.itKw + chain.tenantsKw)}
+        />
+        <Node
+          x={190}
+          y={410}
+          icon={Fan}
+          title={`Cooling ×${plant.cooling.units}`}
+          stage={stage('cooling')}
+          note={kw(chain.coolingKw)}
+          wide={145}
+        />
+        {plant.generators.units > 0 && (
+          <Node
+            x={190}
+            y={239}
+            icon={Fuel}
+            title={`Generators ×${plant.generators.units}`}
+            stage={stage('generators')}
+            note={`${plant.generators.litres.toLocaleString('en-US')} l of diesel`}
+            wide={145}
+          />
+        )}
+        {plant.solarKwp > 0 && (
+          <Node
+            x={190}
+            y={168}
+            icon={Sun}
+            title='Solar'
+            note={`${Math.round(chain.solarKw)} of ${plant.solarKwp} kWp`}
+            wide={145}
+          />
+        )}
+        {plant.battery.kwh > 0 && (
+          <Node
+            x={190}
+            y={320}
+            icon={Zap}
+            title='Batteries'
+            note={`${plant.battery.kwh.toLocaleString('en-US')} kWh`}
+            wide={145}
+          />
+        )}
+      </svg>
       <svg
         viewBox='0 0 960 268'
-        className='block w-full min-w-[760px]'
+        className='hidden w-full @2xl:block'
         role='img'
         aria-label='Single-line diagram of the power chain'
       >
@@ -109,11 +184,7 @@ export function SingleLine({
         <Node x={5} y={40} icon={Zap} title={`Street, ${plant.feeder.kv} kV`} stage={stage('feeder')} />
         <Node x={185} y={40} icon={PlugZap} title='Meter' stage={stage('contract')} />
         <Node x={365} y={40} icon={PlugZap} title='Transformer' stage={stage('transformer')} />
-        <g transform='translate(552 49)'>
-          <title>Transfer switch</title>
-          <circle cx={20} cy={20} r={19} fill='#1d2025' stroke={live ? '#73bf69' : '#f2495c'} />
-          <path d={grid ? 'M6 20H34' : 'M20 34V20H34'} stroke='#e6e6f0' strokeWidth={2} fill='none' />
-        </g>
+        {transfer(552, 49)}
         <text x={572} y={42} fontSize={11} fill='#9fa0ab' textAnchor='middle'>
           Transfer
         </text>
@@ -165,7 +236,7 @@ export function SingleLine({
           />
         )}
       </svg>
-    </div>
+    </>
   );
 }
 

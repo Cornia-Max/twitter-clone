@@ -6,6 +6,7 @@ import { chaos, rng } from '@/kernel/rng';
 import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { getActor, noteAbout, rememberActor } from '@/world/actors';
+import { setBuyers } from '@/world/fans';
 import { deliverEmail, mailArrives, playerEmail } from '@/world/comms';
 import { usd } from '@/world/money';
 import { persona } from '@/world/personas';
@@ -395,7 +396,24 @@ function letPass(at: Ms): void {
     if (customer.thinksAt && customer.thinksAt <= at) next(customer, at, { asked: false });
 }
 
+/** Who has paid and kept it: the only ones who could come to love what a small company makes. */
+function content(): { person: Actor; story: string }[] {
+  const { refunds, disputes, customers } = flows.get();
+  const now = clock.now();
+  return Object.values(customers)
+    .filter((c) => c.live && !c.isPlayer)
+    .slice(-60)
+    .flatMap((customer) => {
+      const payments = paidBy(customer.id);
+      const unhappy = [...refunds, ...disputes].some(({ paymentId }) =>
+        payments.some(({ id }) => id === paymentId)
+      );
+      return payments.length && !unhappy ? [{ person: personOf(customer), story: story(customer, now) }] : [];
+    });
+}
+
 export function startPatrons(): (() => void)[] {
+  setBuyers(content);
   // A round that was given up leaves people behind whose moment has passed.
   const now = clock.now();
   if (Object.values(flows.get().customers).some(({ thinksAt }) => thinksAt && thinksAt < now)) thinkAt(now);

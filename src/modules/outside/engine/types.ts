@@ -57,7 +57,9 @@ export interface ScenePerson {
   /** Someone met here for the first time: kept with the scene until there is a reason to remember them. */
   stranger?: Actor;
   name: string;
-  /** What the player calls them as long as they have not introduced themselves: 'the barista'. */
+  /** The player has heard the name. Until then they are what they look like. */
+  known?: boolean;
+  /** What one would call them at a glance: 'the barista'. */
   role: string;
   look: Look;
   spotId: string;
@@ -107,6 +109,8 @@ export interface Scene {
   people: ScenePerson[];
   lines: SceneLine[];
   suggestions: string[];
+  /** Whom (a person) or what (a spot) the player has turned to: their figure goes there. */
+  near?: string;
   bill?: Bill;
   /** Last time anybody did anything. */
   activeAt: Ms;

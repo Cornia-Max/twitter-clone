@@ -446,7 +446,9 @@ types say the rest. Look here before you build something of your own: most of wh
 - **Story** (`src/world/story`). What the player says is true. Everybody learns it through one door (`door.ts`): what is public
   is added to every question that touches it, what is secret stands next to the name of whoever knows it, because every card of
   a person carries `insideMark(actor)`. Whoever writes a new kind of card puts it in as well. `makeItTrue(text)` opens the
-  notebook with something the player said. What is written as proof carries its marks from `marks.ts`, set by code.
+  notebook with something the player said. A line with `of` is how it was for one side and reaches nobody else, also when the
+  matter is public (`matterOf(facts)` for papers and talk). What everybody knows is news on the day it is said, whatever date
+  it began, unless they have known it for long. What is written as proof carries its marks from `marks.ts`, set by code.
 - **Governments** (`src/world/governments`). Who governs which country, and the offices that speak for it: `officialOf(handle)`,
   `leaderOf(country)`, `officeOf(actor)`. Their real posts are mirrored unaltered; whatever they say here is marked. No
   invented wars, attacks, deaths, illnesses or crimes, no advice on voting, no pictures of them.

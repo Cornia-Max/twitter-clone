@@ -15,21 +15,33 @@ export const allProducts = (): Product[] => [...CATALOGUE, ...Object.values(shel
 
 export const isGpu = (product: Pick<Product, 'skuId'>): boolean => !!product.skuId;
 
-/** What people think of it, with the player's own review counted in. */
-export function opinionOf(id: Id): Opinion | undefined {
-  const known = shelves.get().opinions[id];
+export const averageOf = (votes: number[]): { stars: number; count: number } => ({
+  stars: votes.length ? votes.reduce((sum, stars) => sum + stars, 0) / votes.length : 0,
+  count: votes.length
+});
+
+/** What people think of it, with the player's own review counted in. Undefined when nobody has rated it. */
+export function opinionOf(id: Id): Required<Opinion> | undefined {
+  const { opinions, details } = shelves.get();
+  const others = opinions[id]?.votes ?? details[id]?.reviews.map(({ stars }) => stars) ?? [];
   const mine = amazon.get().reviews[id];
-  if (!mine) return known;
-  if (!known) return { stars: mine.stars, count: 1 };
-  return {
-    ...known,
-    stars: (known.stars * known.count + mine.stars) / (known.count + 1),
-    count: known.count + 1
-  };
+  const votes = mine && !mine.held ? [mine.stars, ...others] : others;
+  return votes.length ? { ...averageOf(votes), votes } : undefined;
 }
 
-export function useOpinion(id: Id): Opinion | undefined {
+/** Percent of 5, 4, 3, 2 and 1 stars, 100 in all. */
+export function spreadOf(votes: number[]): number[] {
+  const share = [5, 4, 3, 2, 1].map((n) =>
+    Math.round((votes.filter((stars) => stars === n).length / votes.length) * 100)
+  );
+  const most = share.indexOf(Math.max(...share));
+  share[most] += 100 - share.reduce((a, b) => a + b, 0);
+  return share;
+}
+
+export function useOpinion(id: Id): Required<Opinion> | undefined {
   shelves.use((s) => s.opinions[id]);
+  shelves.use((s) => s.details[id]);
   amazon.use((s) => s.reviews[id]);
   return opinionOf(id);
 }

@@ -10,7 +10,7 @@ import { charge, usd } from '@/world/money';
 import { heard, inTalks } from '@/world/partners';
 import { playerName } from '@/world/player';
 import { powersOf } from '@/world/powers';
-import { actorOfPerson, keepPerson, personCard, strangerFrom } from './cast';
+import { actorOfPerson, keepPerson, personCard, playerSeen, strangerFrom } from './cast';
 import { atTheDoor, letWaitingIn } from './arrivals';
 import { invitePower, numberOf } from './contact';
 import { directionOf } from './direction';
@@ -19,7 +19,7 @@ import { hoursText } from './hours';
 import { KIND_LABEL } from './kinds';
 import { dateTime, timeOf } from './localtime';
 import { block, offersText, openingSchema, STAGE_MANAGER, turnSchema } from './scene-prompt';
-import { line, open, play, presentIds, silenceAfter, spoken, transcript } from './scene-reducer';
+import { calledOf, line, open, play, presentIds, silenceAfter, spoken, transcript } from './scene-reducer';
 import { banOf, currentSpot, outside, pastAt } from './state';
 import { atTheDesk } from './journey/hosts';
 import { currentTrip, ride } from './trips';
@@ -28,6 +28,7 @@ import { skyFrom, skyWord, weatherAt } from './weather';
 import type { AbilityArgs, TranscriptLine } from '@/contracts/actors';
 import type {} from '@/contracts/crime';
 import type {} from '@/contracts/emergency';
+import type {} from '@/contracts/household';
 import type { PaySource } from '@/contracts/money';
 import type { Place, PlaceKind } from '@/contracts/outside';
 import type { Room } from '../stage/types';
@@ -120,7 +121,8 @@ export function enterVisit(visitId: string): string | null {
         spotId: '',
         gesture: 'none',
         agenda: '',
-        present: true
+        present: true,
+        known: actor.kind !== 'org'
       }
     ];
   });
@@ -186,6 +188,14 @@ function goInside(place?: Place): void {
 
 /* -------------------------------------------------- the first moment ------------------------------------------------ */
 
+/** What the player ordered and kept: a book lies on the desk, and whoever visits sees it. */
+function belongings(): string {
+  const things = tryService('household')?.things(6) ?? [];
+  return things.length
+    ? `Things the player bought lately stand or lie around here: ${things.join('; ')}.`
+    : '';
+}
+
 async function placeText(scene: Scene): Promise<string> {
   const { place } = scene;
   const now = clock.now();
@@ -199,6 +209,7 @@ async function placeText(scene: Scene): Promise<string> {
     !scene.visitId && hours.detail && `${hours.label}. ${hours.detail}.`,
     !scene.byVideo && `The room: ${room.description}`,
     ...(tryService('crime')?.look(place) ?? []),
+    place.kind === 'home' && !scene.byVideo && belongings(),
     ...before.map((past) => `The player was here on ${dateTime(past.at, place.timezone)}: ${past.summary}`)
   ]
     .filter(Boolean)
@@ -208,8 +219,17 @@ async function placeText(scene: Scene): Promise<string> {
 const spotText = (room: Room): string =>
   room.spots.map(({ id, label, role }) => `${id}: ${label}${role ? ` (${role})` : ''}`).join('\n');
 
-/** What the world at large knows is in the brief; three headlines are enough for small talk. */
-const brief = (): string => worldBrief({ news: 3 });
+/**
+ * What the world at large knows is in the brief; three headlines are enough for small talk. Whoever is met by chance
+ * has heard of the weather, the news and the power cut, and nothing of what the player does.
+ */
+const brief = (scene: Scene): string =>
+  worldBrief({
+    news: 3,
+    ...(!scene.visitId &&
+      !scene.situation.includes('head office') &&
+      !scene.people.some(({ actorId }) => actorId) && { only: ['local', 'justice', 'government'] })
+  });
 
 export async function openScene(): Promise<void> {
   const scene = currentScene();
@@ -241,8 +261,9 @@ export async function openScene(): Promise<void> {
         room.spots.map(({ id }) => id)
       ),
       prompt: [
-        brief(),
+        brief(scene),
         block('place', where),
+        block('player', !scene.byVideo && playerSeen()),
         block('spots', spotText(room)),
         block('expected_people', listed),
         block('why', scene.situation),
@@ -305,6 +326,16 @@ const spokenLines = (scene: Scene): TranscriptLine[] =>
       text: words,
       at
     }));
+
+/** What nobody does while they stand in front of each other; a next meeting has an offer of its own. */
+const FROM_AFAR = new Set([
+  'invite_to_meet',
+  'ring_player',
+  'call_player',
+  'text_player',
+  'message_on_x',
+  'follow_on_x'
+]);
 
 /** Everything that can really come out of this moment, and through whom. */
 export function offersIn(scene: Scene): Offer[] {
@@ -401,7 +432,7 @@ export function offersIn(scene: Scene): Offer[] {
     const actor = actorOfPerson(person);
     if (!actor) continue;
     for (const power of powersOf(actor, 'talk'))
-      if (power.id !== 'invite_to_meet') add({ ability: power, who: [person.id], actorPower: true });
+      if (!FROM_AFAR.has(power.id)) add({ ability: power, who: [person.id], actorPower: true });
   }
   return offers.slice(0, 22);
 }
@@ -477,8 +508,9 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
         offers.map(({ ability }) => ability.id)
       ),
       prompt: [
-        brief(),
+        brief(scene),
         block('place', where),
+        block('player', !scene.byVideo && playerSeen()),
         block('spots', spotText(room)),
         block('why', scene.situation),
         block(
@@ -495,7 +527,16 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
         scene.bill && `Still to be paid by the player: ${scene.bill.item}, ${usd(scene.bill.amountCents)}.`,
         block('door', scene.door && DOOR[scene.door]),
         block('right_now', directionOf(scene)?.text),
-        block('so_far', [scene.setting, transcript(scene)].filter(Boolean).join('\n')),
+        block(
+          'so_far',
+          [
+            scene.setting,
+            // The last word stands on its own below.
+            transcript({ lines: doing.text || doing.deed ? scene.lines.slice(0, -1) : scene.lines })
+          ]
+            .filter(Boolean)
+            .join('\n')
+        ),
         doing.leaving
           ? `The player ${scene.place.kind === 'home' ? 'turns away and goes to another room' : 'gets up and leaves'} now, whatever anybody thinks of it. One or two last beats, then the scene is over: fill over, memories and summary.`
           : doing.text
@@ -542,6 +583,10 @@ async function moment(scene: Scene, doing: Doing): Promise<void> {
   const there = new Set(latest.people.filter(({ present }) => present).map(({ name }) => name));
   answer = { ...answer, enters: answer.enters.filter(({ name }) => !there.has(name)) };
   const played = play(latest, answer, clock.now(), spots);
+  // Whoever is spoken to and answers has the player in front of them.
+  const answering =
+    doing.text && !scene.door && answer.beats.find(({ who, say: words }) => who !== 'world' && words);
+  if (answering && !answer.player_spot && !doing.to) played.scene.near = answering.who;
   for (const person of played.scene.people)
     if (!person.actorId && !person.stranger)
       person.stranger = strangerFrom(person.look.seed, {
@@ -707,7 +752,7 @@ function finish(sceneId: string, how: How, why: string, summary: string | null, 
   const scene = currentScene();
   if (scene?.id !== sceneId || scene.status === 'over') return;
   const now = clock.now();
-  const names = scene.people.filter(({ id }) => witnesses.includes(id)).map(({ name }) => name);
+  const names = scene.people.filter(({ id }) => witnesses.includes(id)).map(calledOf);
   const plain =
     summary?.trim() ||
     `${playerName()} was at ${scene.place.name}${names.length ? ` with ${names.join(', ')}` : ''}${how === 'left' ? ' and left' : how === 'faded' ? ' and stopped answering' : ''}.`;

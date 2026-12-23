@@ -7,10 +7,10 @@ import { clamp, hash } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { getActor, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
+import { faces } from '@/world/faces';
 import { knownFor } from '@/world/fame';
 import { recall } from '@/world/journal';
 import { usd } from '@/world/money';
-import { personaAvatar } from '@/world/personas';
 import { playerName } from '@/world/player';
 import { activeSeat } from '@/world/seats';
 import { closeMonth, nextMonth, profitOf } from './books';
@@ -192,7 +192,7 @@ function outsider(
     real: false,
     simulatable: true,
     handles: {},
-    avatarUrl: personaAvatar(id, c.picture),
+    avatarUrl: faces().any(id, c.picture),
     headline: c.who.trim(),
     interests: [],
     voice: 'as in their first message',

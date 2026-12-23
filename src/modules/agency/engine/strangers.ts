@@ -7,6 +7,7 @@ import { tryService } from '@/kernel/services';
 import { vfs } from '@/kernel/vfs';
 import { actors, getActor, noteAbout, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
+import { standMark } from '@/world/fans/mark';
 import { mail, playerEmail } from '@/world/comms';
 import { perform } from '@/world/deeds';
 import { headlines } from '@/world/headlines';
@@ -213,7 +214,7 @@ export async function comeForward(now: Ms, count: number): Promise<number> {
       `Channels: ${channels.join(', ')}`,
       ...seeds.map(
         (a, i) =>
-          `<${refs[i]}>${a.name}, ${a.age}, ${a.location ?? 'somewhere'}; at the moment ${a.occupation}; into ${a.interests.join(', ')}; writes: ${a.voice}; ${a.traits.temper > 0.6 ? 'short fuse' : 'even temper'}, ${a.traits.skepticism > 0.6 ? 'distrustful' : 'open'}</${refs[i]}>`
+          `<${refs[i]}>${a.name}, ${a.age}, ${a.location ?? 'somewhere'}; at the moment ${a.occupation}; into ${a.interests.join(', ')}; writes: ${a.voice}; ${a.traits.temper > 0.6 ? 'short fuse' : 'even temper'}, ${a.traits.skepticism > 0.6 ? 'distrustful' : 'open'}. ${standMark(a)}</${refs[i]}>`
       )
     ]
       .filter(Boolean)

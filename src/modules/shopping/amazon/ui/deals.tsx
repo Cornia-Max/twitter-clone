@@ -127,18 +127,13 @@ export function BestSellers(): React.JSX.Element {
   const [dept, setDept] = useState<string>('Computers');
   const list = allProducts()
     .filter((product) => product.dept === dept)
-    .sort(
-      (a, b) =>
-        (opinionOf(b.id)?.monthly ?? 0) - (opinionOf(a.id)?.monthly ?? 0) ||
-        (opinionOf(b.id)?.count ?? 0) - (opinionOf(a.id)?.count ?? 0) ||
-        a.cents - b.cents
-    );
+    .sort((a, b) => (opinionOf(b.id)?.count ?? 0) - (opinionOf(a.id)?.count ?? 0) || a.cents - b.cents);
   const depts = DEPARTMENTS.filter((name) => allProducts().some((product) => product.dept === name));
   return (
     <Page width='max-w-[1400px]'>
       <PageTitle>Amazon Best Sellers</PageTitle>
       <p className='mb-3 text-[#565959]'>
-        Our most popular products in {dept}, from what was bought in the past month.
+        Our most popular products in {dept}: what most customers have bought and rated.
       </p>
       <div className={cn('mb-5 flex gap-2 overflow-x-auto', css.row)}>
         {depts.map((name) => (

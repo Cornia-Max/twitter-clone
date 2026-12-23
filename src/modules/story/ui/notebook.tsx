@@ -41,12 +41,9 @@ const knownText = (story: Story): string =>
           }[story.known];
 
 const sinceText = (story: Story): string =>
-  [
-    story.sinceText ? `Since ${story.sinceText}` : `Since ${shortDate(story.since)}`,
-    story.endedAt && `until ${shortDate(story.endedAt)}`
-  ]
-    .filter(Boolean)
-    .join(' ');
+  `${story.sinceText ? `Since ${story.sinceText}` : `Written down ${shortDate(story.at)}`}${
+    story.endedAt ? `, ended ${shortDate(story.endedAt)}` : ''
+  }`;
 
 function List({ onOpen }: { onOpen: (id: string) => void }): React.JSX.Element | null {
   const items = stories.use((s) => s.items);
@@ -163,7 +160,20 @@ function stepsOf(story: Story): Step[] {
         text: `${outlet}: ${title}`,
         open: { label: 'Read it', run: () => openUrl(url) }
       }));
-  const follows = whatFollowed(roots);
+  const follows = whatFollowed([
+    ...roots,
+    // What those who know a secret have done with it goes back to the story itself.
+    {
+      id: story.id,
+      at: story.at,
+      title: story.title,
+      facts: '',
+      kind: 'other',
+      about: 'world',
+      importance: 0,
+      tags: []
+    }
+  ]);
   return [
     ...roots.flatMap(({ id, at, title }) => {
       const pieces = written(id);

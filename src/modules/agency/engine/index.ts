@@ -6,7 +6,7 @@ import { startDeeds } from '@/world/deeds';
 import { startHands } from '@/world/hands';
 import { startLevers } from '@/world/levers';
 import { startPace } from '@/world/pace';
-import { stir } from './attention';
+import { stir, unhear } from './attention';
 import { beatTick, missed, startBeats, worldPace } from './beat';
 import { condense } from './chapters';
 import { settleTallies, startChronicle } from './chronicle';
@@ -19,7 +19,7 @@ import type { ModuleDef } from '@/contracts/module';
 import type { Unsubscribe } from '@/contracts/common';
 
 export function startAgency(): Unsubscribe[] {
-  provide('agency', { stir, meet, dossier, pace: worldPace });
+  provide('agency', { stir, forget: unhear, meet, dossier, pace: worldPace });
   return [
     startPace(),
     ...startBuzz(),

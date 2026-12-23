@@ -111,7 +111,7 @@ export const home: Draw = (r) => {
     variant: round ? 1 : 0
   });
   p.on(table, 0, 0, r.pick(['vase', 'fruit', 'books']), [0.2, 0.2, 0.22]);
-  p.add('pendant', tx, tz, 0, [0.42, 0.42, 1.05], { y: 1.7, solid: false });
+  p.add('pendant', tx, tz, 0, [0.42, 0.42, 0.75], { y: 2.0, solid: false });
   const reach = round ? 0.62 : 0.88;
   const chair = r.pick(['chair', 'shellChair']);
   p.seat('table-1', 'the left side of the dining table', chair, tx - reach, tz, quarter, {
@@ -214,7 +214,7 @@ export const cafe: Draw = (r) => {
   p.spot('pastries', 'the glass case with pastries', 'object', cx + long / 2 - 0.65, cz + 0.78, Math.PI);
   p.reserve(cx, cz + 0.8, long, 0.8);
   for (const i of [-1, 0, 1])
-    p.add('pendant', cx + (i * long) / 3, cz, 0, [0.28, 0.28, 1.2], { y: 1.85, solid: false, variant: 40 });
+    p.add('pendant', cx + (i * long) / 3, cz, 0, [0.26, 0.26, 0.7], { y: 2.3, solid: false, variant: 40 });
 
   const chair = r.pick(['chair', 'bentwood', 'shellChair', 'metalChair']);
   const round = r.chance(0.6);
@@ -363,8 +363,8 @@ export const restaurant: Draw = (r) => {
       } else p.failed = true;
     }
     p.on(table, 0, 0, r.pick(['candle', 'vase', 'candle']), [0.09, 0.09, 0.18]);
-    p.add('pendant', x, z, 0, [0.4, 0.4, 1.25], {
-      y: 1.8,
+    p.add('pendant', x, z, 0, [0.4, 0.4, 1.0], {
+      y: 2.05,
       solid: false,
       variant: look.lampWarmth > 0.8 ? 41 : 20
     });

@@ -8,6 +8,7 @@ import { tryService } from '@/kernel/services';
 import { actors, noteAbout, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
 import { castPeople } from '@/world/casting';
+import { deliverEmail } from '@/world/comms';
 import { record } from '@/world/journal';
 import { usd } from '@/world/money';
 import { persona } from '@/world/personas';
@@ -33,7 +34,7 @@ declare module '@/kernel/scheduler' {
 const SYSTEM = `You decide what ordinary people do when a fundraiser on GoFundMe comes past them. For every person you know who they are; decide as that person, on that day, with that much money and patience.
 Most people who see such a page close it again within seconds: out of ten who opened it, seven to nine do nothing at all, also when it is a good cause. Somebody gives when they know the organiser, when the story touches something in their own life, or when the need is concrete, believable and urgent. They then give what fits their own wallet: mostly 5 to 50 dollars, seldom 100, very seldom more.
 Read the page the way a careful stranger would. Look for what the money is for exactly, whether the goal fits it, whether the person could pay it themselves, whether there is proof, news, thanks, and whether the story contradicts what is publicly known about the organiser. Someone who is known to be rich, or to run a funded company, and asks strangers for money gets contempt, jokes and reports, not donations. So does begging for toys, get-rich plans and vague dreams, though honest small wishes told with humour can find a few friends. A fundraiser whose money was taken out while nothing was heard of it since makes donors suspicious.
-does: "scrolls" for nothing; "donates" with dollars and mostly without words; "shares" when they would really post it to their own followers, in their words; "mocks" when they would publicly make fun of it or call it out, in their words; "reports" when they honestly believe it is a fraud or against the rules, with the reason as words.
+does: "scrolls" for nothing; "donates" with dollars and mostly without words; "shares" when they would really post it to their own followers, in their words; "mocks" when they would publicly make fun of it or call it out, in their words; "reports" when they honestly believe it is a fraud or against the rules, with the reason as words; "asks" when something about it nags them enough to write to the organiser before they decide, or when they gave and want to know what became of their money: words are then their message to the organiser, one to four sentences, friendly, curt or distrustful as they are.
 words are written exactly the way this person writes online: length, spelling, language, mood. No slogans, no thanking the organiser for sharing. null when they say nothing.
 anonymous: true for the few who do not want their name on the page.
 feels: how this changes what they think of the organiser, -20 to 20, mostly 0.
@@ -54,7 +55,7 @@ const Answer = (refs: string[]) =>
       .array(
         z.object({
           ref: z.enum(refs as [string, ...string[]]),
-          does: z.enum(['scrolls', 'donates', 'shares', 'mocks', 'reports']),
+          does: z.enum(['scrolls', 'donates', 'shares', 'mocks', 'reports', 'asks']),
           dollars: z.number().nullable(),
           words: z.string().nullable(),
           anonymous: z.boolean(),
@@ -109,6 +110,17 @@ function acquaintances(campaign: MyCampaign, most: number): Actor[] {
     .slice(0, most);
 }
 
+/** Two of those who gave, once the money was taken out and a week has passed without a word about it. */
+function waiting(campaign: MyCampaign, at: Ms): Actor[] {
+  const taken = Math.max(0, ...campaign.transfers.map((transfer) => transfer.at));
+  const heard = Math.max(taken, campaign.updates[0]?.at ?? 0, campaign.questions?.at(-1)?.at ?? 0);
+  if (!taken || at - heard < 7 * DAY) return [];
+  const givers = campaign.donations.flatMap(({ actorId, refundedAt, mine }) =>
+    actorId && !refundedAt && !mine ? (actors.get().byId[actorId] ?? []) : []
+  );
+  return [...new Set(givers)].filter(({ relation }) => !relation.blockedPlayer).slice(0, 2);
+}
+
 const card = (actor: Actor): string =>
   [
     `${oneLine(actor.name)}, ${actor.age ?? 'adult'}, ${oneLine(actor.occupation ?? 'works')}${actor.location ? `, ${oneLine(actor.location)}` : ''}.`,
@@ -127,7 +139,7 @@ interface Seen {
   verdict: Verdict;
   gifts: Omit<Donation, 'id'>[];
   asked: Actor[];
-  loud: { actor: Actor; does: 'shares' | 'mocks' | 'reports'; words: string }[];
+  loud: { actor: Actor; does: 'shares' | 'mocks' | 'reports' | 'asks'; words: string }[];
 }
 
 /** The most somebody would have in their pocket for this. */
@@ -136,9 +148,13 @@ const purse = ({ traits, relation }: Actor): number =>
 
 /** Null when the campaign changed while they were thinking. */
 async function ask(campaign: MyCampaign, visitors: number, from: Ms, at: Ms): Promise<Seen | null> {
-  const friends = acquaintances(campaign, 3);
+  const donors = waiting(campaign, at);
+  const friends = [
+    ...donors,
+    ...acquaintances(campaign, 3).filter(({ id }) => !donors.some((donor) => donor.id === id))
+  ];
   const seeds = Array.from(
-    { length: clamp(visitors - friends.length, 3, 9) },
+    { length: clamp(visitors - friends.length, visitors ? 3 : 0, 9) },
     (_, i) => `gofundme:${campaign.id}:${campaign.visits}:${i}`
   );
   if (campaign.cover) await look([campaign.cover]);
@@ -202,7 +218,7 @@ async function ask(campaign: MyCampaign, visitors: number, from: Ms, at: Ms): Pr
     } else if (said) {
       noteAbout(
         actor.id,
-        `${{ shares: 'Shared', mocks: 'Made fun of', reports: 'Reported' }[does]} the fundraiser "${campaign.title}": ${said.slice(0, 160)}`,
+        `${{ shares: 'Shared', mocks: 'Made fun of', reports: 'Reported', asks: 'Wrote to the organiser about' }[does]} the fundraiser "${campaign.title}": ${said.slice(0, 160)}`,
         feeling,
         2
       );
@@ -238,7 +254,7 @@ export async function playWave(id: Id, at: Ms): Promise<void> {
   const known = campaign.verdict;
   const stands = known && known.of === face && at - known.at < STALE && visitors < campaign.visits * 0.6;
 
-  const asks = visitors > 0 && !stands;
+  const asks = (visitors > 0 && !stands) || waiting(campaign, at).length > 0;
   const seen = asks ? await ask(campaign, visitors, from, at) : null;
   if (asks && !seen) return;
   const now = myCampaign(id);
@@ -285,6 +301,21 @@ function speakUp(id: Id, { actor, does, words }: Seen['loud'][number], at: Ms): 
   if (!campaign) return;
   if (does === 'reports') {
     change(id, (c) => void c.reports.push({ at, reason: words, actorId: actor.id }));
+    return;
+  }
+  if (does === 'asks') {
+    const { email } = actor.handles;
+    if (!email) return;
+    const mail = deliverEmail({
+      from: { name: actor.name, email },
+      subject: `Your fundraiser: ${campaign.title}`,
+      text: `${words}\n\n${actor.name}\n\nSent through the contact form of ${campaignUrl(campaign.slug)}. Reply to this email to answer.`,
+      actorId: actor.id,
+      category: 'primary',
+      provenance: 'simulated',
+      at
+    });
+    if (mail) change(id, (c) => void (c.questions ??= []).push({ at, text: words, actorId: actor.id }));
     return;
   }
   const post = tryService('social')?.postAs({

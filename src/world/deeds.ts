@@ -9,7 +9,7 @@ import { createSlice } from '@/kernel/slice';
 import { actorCard, actors, getActor, noteAbout } from './actors';
 import { inHomeTime, worldBrief } from './brief';
 import { currentCompany } from './company';
-import { publishHeadline } from './headlines';
+import { headlines, publishHeadline } from './headlines';
 import { overlap, recall, record } from './journal';
 import { controls, standing } from './holdings';
 import { findOrg, orgActor, ORGS } from './orgs';
@@ -294,9 +294,10 @@ export async function enact(
     if (!text) return { happened: true, text: failed.join(' '), public: false, importance, did, failed };
     remember();
   }
-  if (ruling.public && importance >= 0.15)
+  const title = (!failed.length && ruling.headline?.trim()) || text;
+  if (ruling.public && importance >= 0.15 && !inTheNews(actorId, title, at))
     publishHeadline({
-      title: (!failed.length && ruling.headline?.trim()) || text,
+      title,
       facts: text,
       kind: ruling.kind,
       about: isAboutPlayer(text) ? 'player' : 'world',
@@ -326,6 +327,17 @@ export async function enact(
         );
   return { happened: true, text, public: ruling.public, importance, did, failed };
 }
+
+/**
+ * Whether the papers have it already. A company that announces what was reported about it an hour ago, in its own words,
+ * is no second event for everybody to write about.
+ */
+const inTheNews = (actorId: Id, title: string, at: Ms): boolean =>
+  headlines
+    .get()
+    .items.some(
+      (item) => item.actorId === actorId && Math.abs(at - item.at) < DAY && overlap(item.title, title) >= 0.8
+    );
 
 /** Everybody has this one. */
 export const OWN_IDEA = 'own_idea';

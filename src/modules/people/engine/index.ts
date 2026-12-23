@@ -11,6 +11,7 @@ import { startAutopilotStaff } from './autopilot';
 import { startCandidates } from './candidates';
 import { startPageTalk } from './about-pages';
 import { whatThereIs } from './facts';
+import { startFanLetters } from './fans';
 import { startFeed } from './feed';
 import { startHandsWork } from './hands';
 import { startHouse } from './house';
@@ -27,6 +28,7 @@ import { assign, clarify, startTasks } from './tasks';
 import { startSales } from './sale';
 import { startSupport, unanswered } from './support';
 import { startThreads } from './threads';
+import { startVerdicts } from './verdict';
 import { mindOf, startWeek } from './week';
 import { startPremium } from './premium';
 import { startRecruiters } from './recruiters';
@@ -119,8 +121,10 @@ export function startPeople(): Unsubscribe {
     ...startPayroll(),
     ...startInvestors(),
     ...startSales(),
+    ...startVerdicts(),
     ...startNetwork(),
     ...startFeed(),
+    startFanLetters(),
     ...startPremium(),
     startPageTalk(),
     ...grantPeoplePowers()

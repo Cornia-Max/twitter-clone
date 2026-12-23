@@ -248,7 +248,7 @@ function Overview({ campaign, onShare }: { campaign: MyCampaign; onShare: () => 
       onShare
     ],
     [
-      !!bank && bank.status !== 'failed',
+      campaign.beneficiary === 'charity' || (!!bank && bank.status !== 'failed'),
       'Set up bank transfers',
       'Donors look for organizers who are verified, and you can receive the money right away.',
       () => go('/transfers')
@@ -567,6 +567,18 @@ export function Transfers({ campaign }: { campaign: MyCampaign }): React.JSX.Ele
   const { bank } = gofundme.use((s) => ({ bank: s.bank }));
   const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
   const cents = balanceCents(campaign);
+  const { beneficiary, beneficiaryName = '' } = campaign;
+  const send = (straight: boolean): void => {
+    const result = withdraw(campaign.id, straight);
+    setSaid(
+      result.ok
+        ? {
+            ok: true,
+            text: `${usd(result.cents)} is on its way. It should arrive by ${localText(result.arrivesAt, { weekday: 'long', month: 'long', day: 'numeric' })}.`
+          }
+        : { ok: false, text: result.message }
+    );
+  };
   const rows: [string, string][] = [
     ['Raised', usd(campaign.raisedCents)],
     ['Payment processing (2.9% + $0.30 each)', `− ${usd(campaign.feeCents)}`],
@@ -587,23 +599,32 @@ export function Transfers({ campaign }: { campaign: MyCampaign }): React.JSX.Ele
               </div>
             ))}
           </dl>
-          <Button
-            className='mt-5 w-full'
-            disabled={cents < 1_00 || bank?.status !== 'ready' || campaign.status === 'review'}
-            onClick={() => {
-              const result = withdraw(campaign.id);
-              setSaid(
-                result.ok
-                  ? {
-                      ok: true,
-                      text: `${usd(result.cents)} is on its way. It should arrive by ${localText(result.arrivesAt, { weekday: 'long', month: 'long', day: 'numeric' })}.`
-                    }
-                  : { ok: false, text: result.message }
-              );
-            }}
-          >
-            Transfer to your bank
-          </Button>
+          {beneficiary !== 'self' && (
+            <Button
+              className='mt-5 w-full'
+              disabled={cents < 1_00 || (campaign.status !== 'live' && campaign.status !== 'ended')}
+              onClick={() => send(true)}
+            >
+              Send to {beneficiaryName}
+            </Button>
+          )}
+          {beneficiary !== 'charity' && (
+            <Button
+              tone={beneficiary === 'other' ? 'white' : 'dark'}
+              className={cn('w-full', beneficiary === 'other' ? 'mt-3' : 'mt-5')}
+              disabled={cents < 1_00 || bank?.status !== 'ready' || campaign.status === 'review'}
+              onClick={() => send(false)}
+            >
+              Transfer to your bank
+            </Button>
+          )}
+          {beneficiary !== 'self' && (
+            <p className='mt-3 text-[14px] leading-5 text-[#6f6f6f]'>
+              {beneficiary === 'charity'
+                ? `Donations for a charity never pass through your hands. PayPal Giving Fund pays them out to ${beneficiaryName}.`
+                : `Donors see who received the money. If you take it to your own bank, you have to pass it on to ${beneficiaryName}.`}
+            </p>
+          )}
           {said && (
             <p
               role='status'
@@ -616,26 +637,28 @@ export function Transfers({ campaign }: { campaign: MyCampaign }): React.JSX.Ele
             </p>
           )}
         </div>
-        <button
-          type='button'
-          onClick={() => go('/transfers')}
-          className='flex items-center gap-4 rounded-3xl bg-[#f5f5f5] p-5 text-left hover:bg-[#ececec]'
-        >
-          <Icon name='bank' size={26} className='shrink-0 text-[#274a34]' />
-          <span className='min-w-0 flex-1'>
-            <b className='block'>{bank ? bank.bank : 'Set up transfers'}</b>
-            <span className='text-[15px] leading-[22px] text-[#6f6f6f]'>
-              {!bank
-                ? 'Add the bank account the money goes to.'
-                : bank.status === 'ready'
-                  ? 'Verified'
-                  : bank.status === 'checking'
-                    ? `Being verified until ${day(bank.readyAt)}`
-                    : bank.problem}
+        {beneficiary !== 'charity' && (
+          <button
+            type='button'
+            onClick={() => go('/transfers')}
+            className='flex items-center gap-4 rounded-3xl bg-[#f5f5f5] p-5 text-left hover:bg-[#ececec]'
+          >
+            <Icon name='bank' size={26} className='shrink-0 text-[#274a34]' />
+            <span className='min-w-0 flex-1'>
+              <b className='block'>{bank ? bank.bank : 'Set up transfers'}</b>
+              <span className='text-[15px] leading-[22px] text-[#6f6f6f]'>
+                {!bank
+                  ? 'Add the bank account the money goes to.'
+                  : bank.status === 'ready'
+                    ? 'Verified'
+                    : bank.status === 'checking'
+                      ? `Being verified until ${day(bank.readyAt)}`
+                      : bank.problem}
+              </span>
             </span>
-          </span>
-          <Icon name='chevron-right' size={16} />
-        </button>
+            <Icon name='chevron-right' size={16} />
+          </button>
+        )}
       </div>
       {campaign.transfers.length > 0 && (
         <section className='mt-8'>

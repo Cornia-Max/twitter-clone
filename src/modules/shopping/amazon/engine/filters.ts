@@ -76,7 +76,7 @@ export function sorted(products: Product[], sort: Sort, at: Ms): Product[] {
     sort === 'review'
       ? -(opinionOf(product.id)?.stars ?? 0) * 1000 - Math.log10(1 + (opinionOf(product.id)?.count ?? 0))
       : sort === 'sales'
-        ? -(opinionOf(product.id)?.monthly ?? 0)
+        ? -(opinionOf(product.id)?.count ?? 0)
         : priceOf(product, at).cents * (sort === 'price-asc' ? 1 : -1);
   return products
     .map((p) => [value(p), p] as const)

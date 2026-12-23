@@ -6,8 +6,8 @@ import { newId } from '@/kernel/ids';
 import { chaos, clamp, hash, rng } from '@/kernel/rng';
 import { cancelTask, onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { actorCard, converse, getActor, rememberActor } from '@/world/actors';
-import { personaAvatar } from '@/world/personas';
 import { deliverEmail, handleMailTo } from '@/world/comms';
+import { faces } from '@/world/faces';
 import { lookUp } from '@/world/lookup';
 import { charge, usd } from '@/world/money';
 import { LAST_NAMES } from '@/world/names';
@@ -283,7 +283,7 @@ function settle(seat: Seat, who: Cast, house: Cast, domain: string, place: strin
   lawyerActor({
     id,
     seed: id,
-    avatarUrl: personaAvatar(id, who.picture),
+    avatarUrl: faces().any(id, who.picture, 27 + seat.years),
     name: who.name.trim(),
     firm: firm.name,
     domain,

@@ -44,6 +44,7 @@ import {
   stepBack
 } from '../engine/scene';
 import { directionOf, panelOf } from '../engine/direction';
+import { calledOf } from '../engine/scene-reducer';
 import { looks } from '../engine/state';
 import { visitOf } from '../engine/visits';
 import { skyFrom } from '../engine/weather';
@@ -133,6 +134,8 @@ function Beat({
     );
   const actor = person?.actorId ? getActor(person.actorId) : person?.stranger;
   const provenance = actor && provenanceOf(actor);
+  // A voice behind the door was heard before there was a face to it.
+  const name = person && line.name === person.name ? calledOf(person) : line.name;
   return (
     <div className='pr-8'>
       <button
@@ -140,7 +143,7 @@ function Beat({
         onClick={() => onPerson(line.by)}
         className={cn('flex max-w-full items-center gap-1.5 text-[12.5px] font-medium', SOFT, FOCUS)}
       >
-        <span className='truncate first-letter:uppercase'>{line.name}</span>
+        <span className='truncate first-letter:uppercase'>{name}</span>
         {provenance && <SimMark provenance={provenance} />}
       </button>
       {line.say && (
@@ -241,6 +244,12 @@ function BillCard({ scene }: { scene: Scene }): React.JSX.Element | null {
   );
 }
 
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+const nameOf = (person?: ScenePerson): string => (person ? calledOf(person) : 'them');
+/** 'Shauna', or 'the barista'. */
+const shortOf = (person: ScenePerson): string =>
+  calledOf(person) === person.name ? person.name.split(' ')[0] : person.role;
+
 const ENDS = {
   over: 'That was it',
   left: 'You left',
@@ -313,17 +322,23 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
     (): Figure[] =>
       scene.people
         .filter(({ present }) => present)
-        .map(({ id, name, look, spotId, gesture }) => ({
-          id,
-          name,
-          look,
-          spotId,
-          gesture: lines.some(({ by }) => by === id) ? gesture : 'none',
-          speaking: speaking === id
+        .map((one) => ({
+          id: one.id,
+          name: capital(calledOf(one)),
+          look: one.look,
+          spotId: one.spotId,
+          greets: one.known && !!scene.visitId,
+          gesture: lines.some(({ by }) => by === one.id) ? one.gesture : 'none',
+          speaking: speaking === one.id
         })),
     // `lines` changes identity on every render; its ids do not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [scene.people, speaking, shownIds]
+    [scene.people, scene.visitId, speaking, shownIds]
+  );
+  const near = useMemo(
+    (): StageTarget | undefined =>
+      scene.near ? { kind: /^p\d+$/.test(scene.near) ? 'person' : 'spot', id: scene.near } : undefined,
+    [scene.near]
   );
   const racks = useMemo(() => racksOf(scene), [scene.place.id, now]); // eslint-disable-line react-hooks/exhaustive-deps
   const sky = skyFrom(weather, now, scene.place);
@@ -336,7 +351,9 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
     setText('');
     void speak(wanted, { to });
   };
+  const tapped = useRef(false);
   const selected = (kind: StageTarget['kind'], id: string): void => {
+    tapped.current = true;
     if (kind === 'person') setTo((known) => (known === id ? undefined : id));
     const spot = room?.spots.find((one) => one.id === id);
     if (spot?.kind === 'door') setLeaving(true);
@@ -344,14 +361,13 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
   const arrived = ({ kind, id }: StageTarget): void => {
     const label =
       kind === 'person'
-        ? `next to ${here.find((one) => one.id === id)?.name ?? 'them'}`
+        ? `next to ${nameOf(here.find((one) => one.id === id))}`
         : kind === 'rack'
           ? (racks?.find((rack) => rack.id === id)?.label ?? id)
           : room?.spots.find((one) => one.id === id)?.label;
     standAt(label);
-    if (kind !== 'person' && label && !text) {
-      field.current?.focus();
-    }
+    if (tapped.current && kind !== 'person' && label && !text) field.current?.focus();
+    tapped.current = false;
   };
   useEffect(() => () => standAt(undefined), []);
 
@@ -430,6 +446,7 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
               player={playerLook(style)}
               daylight={daylight}
               racks={racks}
+              near={near}
               active={to ? [to] : undefined}
               onSelect={({ kind, id }) => selected(kind, id)}
               onArrive={arrived}
@@ -571,7 +588,7 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
                   >
                     {[
                       { id: undefined, name: 'Everybody' },
-                      ...here.map(({ id, name, role }) => ({ id, name: shut ? role : name }))
+                      ...here.map((one) => ({ id: one.id, name: capital(shut ? one.role : calledOf(one)) }))
                     ].map(({ id, name }) => (
                       <button
                         key={id ?? 'all'}
@@ -618,7 +635,7 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
                   shut
                     ? 'Say something through the door'
                     : target
-                      ? `Say something to ${target.name.split(' ')[0]}`
+                      ? `Say something to ${shortOf(target)}`
                       : 'Say or do anything'
                 }
                 aria-label='What you say or do'
@@ -690,7 +707,7 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
       <Dialog
         open={!!shownPerson}
         onClose={() => setPerson(null)}
-        label={shownPerson?.name ?? ''}
+        label={shownPerson ? calledOf(shownPerson) : ''}
         placement='sheet'
         className={cn('w-full max-w-md rounded-t-[28px] p-6 font-google', SURFACE)}
       >
@@ -711,10 +728,10 @@ function Person({ person, onSpeak }: { person: ScenePerson; onSpeak: () => void 
   return (
     <>
       <div className='flex items-center gap-4'>
-        <Avatar name={person.name} src={actor?.avatarUrl} size={52} />
+        <Avatar name={calledOf(person)} src={actor?.avatarUrl} size={52} />
         <div className='min-w-0'>
           <h2 className='flex items-center gap-2 text-[19px] font-medium'>
-            {person.name} {actor && <SimMark provenance={provenanceOf(actor)} verbose />}
+            {capital(calledOf(person))} {actor && <SimMark provenance={provenanceOf(actor)} verbose />}
           </h2>
           <p className={cn('text-[14px]', SOFT)}>{actor?.occupation ?? person.role}</p>
         </div>
@@ -735,7 +752,7 @@ function Person({ person, onSpeak }: { person: ScenePerson; onSpeak: () => void 
       )}
       {person.present && (
         <Pill tone='primary' className='mt-5 w-full' onClick={onSpeak}>
-          Speak to {person.name.split(' ')[0]}
+          Speak to {shortOf(person)}
         </Pill>
       )}
     </>

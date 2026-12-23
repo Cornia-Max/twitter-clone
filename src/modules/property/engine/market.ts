@@ -323,7 +323,8 @@ async function illustrate(place: GeoPlace): Promise<void> {
 /* ------------------------------------------------------- words --------------------------------------------------- */
 
 /** What the advertisement knows, one line. */
-export function factsOf(one: Listing): string {
+/** `offered`: with what it says in the advertisement about price and deal. In a contract only the thing itself stands. */
+export function factsOf(one: Listing, offered = true): string {
   const { units } = rulesAt(one.place);
   const kind = {
     warehouse: 'Warehouse',
@@ -332,7 +333,7 @@ export function factsOf(one: Listing): string {
     converted: 'Building already fitted out as a small data hall'
   }[one.kind];
   return [
-    `${kind} ${one.deal === 'sale' ? 'for sale' : 'to let'}, ${fullAddress(one)}`,
+    `${kind}${offered ? (one.deal === 'sale' ? ' for sale' : ' to let') : ''}, ${fullAddress(one)}`,
     one.floorM2
       ? `${areaText(one.floorM2, units)} on ${one.floors === 1 ? 'one floor' : `${one.floors} floors`}`
       : '',
@@ -343,9 +344,9 @@ export function factsOf(one: Listing): string {
     one.docks ? `${one.docks} dock${one.docks > 1 ? 's' : ''}` : '',
     one.built ? `built ${one.built}` : '',
     `zoned ${one.zoning.code}`,
-    `${one.powerKw} kW electrical service`,
+    offered ? `${one.powerKw} kW electrical service` : '',
     one.sprinklers ? 'sprinklers' : '',
-    `${cash(one.ask, one.currency)}${one.deal === 'lease' ? ' a month' : ''}`
+    offered ? `${cash(one.ask, one.currency)}${one.deal === 'lease' ? ' a month' : ''}` : ''
   ]
     .filter(Boolean)
     .join(', ');
@@ -406,14 +407,20 @@ export function describe(place: GeoPlace, first?: Id): Promise<void> {
 /* ------------------------------------------------------- brokers ------------------------------------------------- */
 
 /** The office a fictional broker works for: named after themselves, on a domain that cannot exist. */
-export function firmOf(broker: Actor): { name: string; domain: string } {
+const FIRMS_ELSEWHERE = ['Industrial Partners', 'Commercial', 'Property Advisors', 'Realty Group'];
+const FIRMS: Record<string, string[]> = {
+  DE: ['Gewerbeimmobilien', 'Immobilien', 'Industrieimmobilien', '& Partner Immobilien'],
+  GB: ['Commercial', '& Co Surveyors', 'Industrial Agency', 'Property Consultants'],
+  JM: ['Realty', 'Commercial', 'Property Advisors', 'Real Estate Services']
+};
+export function firmOf(broker: Actor, countryCode = ''): { name: string; domain: string } {
   const last = broker.name.split(' ').at(-1) ?? broker.name;
-  const kind = rng(`firm:${broker.id}`).pick([
-    'Industrial Partners',
-    'Commercial',
-    'Property Advisors',
-    'Realty Group'
-  ]);
+  // What their address already says stays.
+  const domain = broker.handles.email?.split('@')[1] ?? '';
+  const known = [...Object.values(FIRMS).flat(), ...FIRMS_ELSEWHERE].find(
+    (kind) => domain === `${slug(`${last} ${kind}`)}.example`
+  );
+  const kind = known ?? rng(`firm:${broker.id}`).pick(FIRMS[countryCode] ?? FIRMS_ELSEWHERE);
   return { name: `${last} ${kind}`, domain: `${slug(`${last} ${kind}`)}.example` };
 }
 
@@ -425,7 +432,7 @@ export function brokerOf(one: Listing): Actor {
       (seed) => persona(seed).id === one.brokerId
     ) ?? one.brokerId;
   const person = inFull(key, one.place);
-  const firm = firmOf(person);
+  const firm = firmOf(person, one.place.countryCode);
   const what = `Commercial real estate broker at ${firm.name} in ${one.place.city}. Paid by the seller, a share of the price, only if it closes.`;
   return rememberActor({
     ...person,
