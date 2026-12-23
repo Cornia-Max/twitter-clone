@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
+import { isOnline } from '@/os/connection';
 import { WalletMinimal } from 'lucide-react';
 import { clock } from '@/kernel/clock';
 import { openUrl, useOnScreen } from '@/os/api';
@@ -544,6 +545,7 @@ function Writer({
     if (!ready) return;
     const real = realNumberIn(text) || openGap(text);
     if (real) return toast(real);
+    if (!isOnline()) return toast('You’re offline. Your message was not sent.');
     const what = [text, media.length ? media : undefined, post] as const;
     setText('');
     setMedia([]);

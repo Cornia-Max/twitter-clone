@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { brain, BrainError } from '@/brain';
 import { clock, DAY } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
+import { isOnline } from '@/os/connection';
 import { getActor, rememberActor } from '@/world/actors';
 import { actorOfAccount, isUnread, localAccount, patchAccount } from './accounts';
 import { troubleText } from './brain-trouble';
@@ -36,6 +37,13 @@ export async function openProfile(handle: string, retry = false): Promise<Stored
   setBusy(key, true);
   setTrouble(key);
   try {
+    // Whoever was open before is still there without a line; nobody new comes in.
+    if (!isOnline()) {
+      const before = localAccount(handle);
+      if (before && !isUnread(before)) return before;
+      setTrouble(key, 'Something went wrong. Check your connection and try again.');
+      return null;
+    }
     const account =
       localAccount(handle)?.provenance === 'fictional'
         ? localAccount(handle)

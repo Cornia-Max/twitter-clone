@@ -21,6 +21,7 @@ import { offerCommands, patchPage, reload, usePage } from './page-state';
 import { Reader } from './reader';
 import { useDestination } from './resolution';
 import { DangerPage, passed } from './danger-page';
+import { AppGone, HeldLine, useHeldPage } from './held-page';
 import type { LivePageHandle } from '@/ui/live-page';
 import type { PageMessage } from '@/contracts/mirror';
 import type { Tab } from '../../engine/browser';
@@ -162,6 +163,7 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
     }
   };
 
+  const held = useHeldPage(url);
   const danger = useHeld('safe_browsing', URL.parse(url)?.hostname ?? '');
   const content = useMemo(() => {
     const { host, pathname, search, hash } = new URL(url);
@@ -214,6 +216,9 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
     return null;
   }, [found, id, url, turn, title]);
 
+  if (held.code && kind !== 'offline')
+    return <ErrorPage code={held.code} host={new URL(url).hostname} onReload={() => reload(id)} />;
+  if (held.app && kind !== 'offline') return <AppGone hold={held.app} />;
   if (danger && kind !== 'nxdomain' && !passed(danger.id))
     return (
       <DangerPage
@@ -242,7 +247,7 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
           ?.domains()
           .find(({ name }) => name === found.domain)
       : undefined;
-  return (
+  const shown = (
     <div ref={root} className='relative h-full'>
       {content}
       {kind === 'press' && <RealPressArticle url={url} onOpen={(to) => open(id, to)} />}
@@ -287,6 +292,12 @@ function WebPage({ tab, url }: { tab: Tab; url: string }): React.JSX.Element {
         ) : (
           <LivePage key={turn} ref={frame} url={url} theme={theme} onMessage={receive} className='h-full' />
         ))}
+    </div>
+  );
+  return (
+    <div className='flex h-full flex-col'>
+      {held.line && <HeldLine key={held.line.id} hold={held.line} />}
+      <div className='min-h-0 flex-1'>{shown}</div>
     </div>
   );
 }

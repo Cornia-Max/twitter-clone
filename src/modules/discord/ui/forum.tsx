@@ -3,6 +3,7 @@ import cn from 'clsx';
 import { ArrowLeft, Plus, Search } from 'lucide-react';
 import { openApp } from '@/os/api';
 import { compact, timeAgo } from '@/ui/format';
+import { useMediaUrl } from '@/ui/media-url';
 import { Spinner } from '@/ui/spinner';
 import { useNow, MINUTE } from '@/kernel/clock';
 import { preview } from '../engine/notify';
@@ -165,9 +166,7 @@ export function Forum({
                       <span>{timeAgo(last?.at ?? post.createdAt, { now })}</span>
                     </span>
                   </span>
-                  {image && (
-                    <img src={image.url} alt='' className='size-[72px] shrink-0 rounded-lg object-cover' />
-                  )}
+                  {image && <FirstPicture url={image.url} />}
                 </button>
               );
             })}
@@ -271,5 +270,15 @@ function NewPost({
         </Button>
       </div>
     </form>
+  );
+}
+
+/** The picture beside a post in the list; one that was sent from this phone lies in its storage. */
+function FirstPicture({ url }: { url: string }): React.JSX.Element | null {
+  const src = useMediaUrl(url);
+  return src === null ? null : (
+    <span className='size-[72px] shrink-0 overflow-hidden rounded-lg bg-neutral-500/15'>
+      {src && <img src={src} alt='' className='size-full object-cover' />}
+    </span>
   );
 }

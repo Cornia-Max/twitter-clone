@@ -20,6 +20,7 @@ import { startTrials } from './inside/behaviour';
 import { startPeople } from './people';
 import { startAnswers } from './race/answer-back';
 import { indexOf } from './race/capability';
+import { catchUpWithLabs } from './race/doings';
 import { startKnowledge } from './race/known';
 import { labEntry } from './race/labs';
 import { lookAtReality } from './race/reality';
@@ -56,7 +57,10 @@ function brief(): string[] {
   const now = clock.now();
   const models = liveModels();
   if (!models.length) return [];
-  const best = [...models].sort((a, b) => indexOf(b.capability) - indexOf(a.capability)).slice(0, 4);
+  const best = models
+    .filter(({ unmeasured }) => !unmeasured)
+    .sort((a, b) => indexOf(b.capability) - indexOf(a.capability))
+    .slice(0, 4);
   const fresh = models
     .filter((model) => now - model.releasedAt < 21 * DAY && (labEntry(model.labId)?.fame ?? 0) > 0.4)
     .slice(0, 6);
@@ -110,6 +114,7 @@ export const ticks: ModuleDef['ticks'] = [
     everyMs: MINUTE,
     run: () => {
       void lookAtReality().then(planAll);
+      void catchUpWithLabs();
       announceTrouble();
       tidyLists();
     }

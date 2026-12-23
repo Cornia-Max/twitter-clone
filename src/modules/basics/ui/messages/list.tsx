@@ -171,6 +171,7 @@ export function ThreadList({
                   <Face
                     name={google?.displayName ?? playerName()}
                     src={google?.avatarUrl ?? me?.avatarUrl}
+                    own
                     size={32}
                   />
                 </button>

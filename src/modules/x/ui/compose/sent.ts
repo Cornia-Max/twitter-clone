@@ -1,3 +1,4 @@
+import { isOnline } from '@/os/api';
 import { useMe } from '../../engine';
 import { useActions } from '../core/act';
 import { useNav } from '../core/nav';
@@ -19,6 +20,15 @@ export function useSend(
     label: scheduledFor ? 'Schedule' : segments.length > 1 ? 'Post all' : replyTo ? 'Reply' : 'Post',
     send: () => {
       if (!composer.ready || !me) return;
+      if (!isOnline()) {
+        composer.keep();
+        composer.reset();
+        toast({
+          text: 'You’re offline. Your post was saved to your drafts.',
+          action: { label: 'View', run: () => navigate(to.drafts) }
+        });
+        return onSent?.([]);
+      }
       attempt(() => {
         const sent = composer.send();
         composer.reset();

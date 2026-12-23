@@ -27,6 +27,7 @@ import {
   toggleSaved,
   viewIn
 } from '../places';
+import { Contribute, FactRows, OpenLine, OwnStars, PlacePicture, RateIt, useFacts } from './facts';
 import { jamOf, lengthText, trafficNow, tripText, waysBetween } from '../routes';
 import type { Map as LibreMap } from 'maplibre-gl';
 import type { SurfaceProps } from '@/contracts/module';
@@ -440,6 +441,14 @@ export default function Maps({ path, navigate, back, surface }: SurfaceProps): R
         <Missing onClose={close} />
       );
   if (page === 'saved') panel = <Saved home={home} go={navigate} onClose={close} />;
+  if (page === 'contribute')
+    panel = (
+      <Contribute
+        go={navigate}
+        look={LOOK}
+        close={<Round icon='close' label='Close' flat onClick={close} />}
+      />
+    );
 
   return (
     <div ref={root} className={cn(LOOK, '@container relative h-full overflow-hidden bg-(--rail)')}>
@@ -572,7 +581,7 @@ export default function Maps({ path, navigate, back, surface }: SurfaceProps): R
             key={page}
             height={height}
             onHeight={setSheet}
-            tall={page === 'saved'}
+            tall={page === 'saved' || page === 'contribute'}
             top={page === 'dir' ? 116 : 76}
           >
             {panel}
@@ -584,7 +593,8 @@ export default function Maps({ path, navigate, back, surface }: SurfaceProps): R
           {(
             [
               ['location_on_fill', 'Explore', () => navigate('/', { replace: true })],
-              ['bookmark', 'You', () => navigate('/saved')]
+              ['bookmark', 'You', () => navigate('/saved')],
+              ['add_circle', 'Contribute', () => navigate('/contribute')]
             ] as [IconName, string, () => void][]
           ).map(([icon, label, run], i) => (
             <button
@@ -1094,9 +1104,14 @@ function Results({
                   .join(' · ')}
               </span>
               {place.address && <span className='block truncate text-sm text-(--sub)'>{place.address}</span>}
+              <OpenLine place={place} />
+              <OwnStars place={place} />
             </button>
-            <div className='flex gap-2 pt-3'>
+            <div className='-mx-5 flex gap-2 overflow-x-auto px-5 pt-3 [scrollbar-width:none]'>
               <Pill icon='directions' label='Directions' onClick={() => onGo(place)} />
+              {place.more?.phone && (
+                <Pill icon='call' label='Call' onClick={() => callThem(place.more!.phone!)} />
+              )}
               <Pill icon='share' label='Share' onClick={() => sharePlace(place)} />
             </div>
           </li>
@@ -1140,8 +1155,11 @@ const sharePlace = (place: MapPlace): void =>
     url: linkOf(place)
   });
 
+const callThem = (phone: string): void =>
+  void openApp('phone', `/dial?number=${encodeURIComponent(phone.split(/[;,/]/)[0].trim())}`);
+
 function PlacePanel({
-  place,
+  place: bare,
   from,
   imperial,
   go,
@@ -1155,6 +1173,8 @@ function PlacePanel({
   onClose: () => void;
   onNearby: (label: string, tag: string, spot: MapPoint) => void;
 }): React.JSX.Element {
+  const more = useFacts(bare);
+  const place = more === bare.more ? bare : { ...bare, more };
   const isSaved = maps.use((s) => s.saved.some((other) => samePlace(other, place)));
   const [region, setRegion] = useState('');
   const [drive, setDrive] = useState<Way>();
@@ -1208,6 +1228,7 @@ function PlacePanel({
               </>
             )}
           </p>
+          <OpenLine place={place} />
         </div>
         <Round
           icon={isSaved ? 'bookmark_fill' : 'bookmark'}
@@ -1227,6 +1248,7 @@ function PlacePanel({
       <div className='flex gap-2 overflow-x-auto px-5 pt-4 pb-4 [scrollbar-width:none]'>
         <Pill icon='directions' label='Directions' filled onClick={() => go(goPath(place))} />
         <Pill icon='navigation' label='Start' onClick={() => startTrip(place)} />
+        {more?.phone && <Pill icon='call' label='Call' onClick={() => callThem(more.phone!)} />}
         <Pill
           icon='restaurant'
           label='Food nearby'
@@ -1238,8 +1260,10 @@ function PlacePanel({
           onClick={() => onNearby('Hotels', '[tourism=hotel]', place)}
         />
       </div>
+      <PlacePicture key={more?.picture} place={place} />
       <div className='border-t border-(--hair) pt-1'>
         {address && row('location_on', address, () => copy(address), 'Copy')}
+        <FactRows place={place} />
         {row('my_location', coordinates, () => copy(coordinates), 'Copy')}
         {from &&
           !here &&
@@ -1262,6 +1286,9 @@ function PlacePanel({
             )
           )}
       </div>
+      {!pin && place.icon !== 'home' && !/City|area|Street/.test(place.category) && (
+        <RateIt place={place} look={LOOK} />
+      )}
     </div>
   );
 }

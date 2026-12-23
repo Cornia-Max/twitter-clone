@@ -4,6 +4,7 @@ import { gitStore } from '../../git/store';
 import { allRepos, findRepo, fullNameOf } from './state';
 import { commitFiles, onPushed } from './commits';
 import { heldBack, refusal } from './protection';
+import { lockedFor } from './held';
 import { createRepo, myRepos, rightsIn } from './repos';
 import { verifyToken } from './tokens';
 import type { GitHubService } from '@/contracts/runtime';
@@ -46,6 +47,7 @@ export const githubService: GitHubService = {
     const made = await createRepo(input);
     return made.ok ? { ok: true, fullName: fullNameOf(made.repo) } : made;
   },
+  locked: lockedFor,
   mayUse: (login, fullName) => {
     const repo = findRepo(fullName);
     const role = repo && rightsIn(repo, login);

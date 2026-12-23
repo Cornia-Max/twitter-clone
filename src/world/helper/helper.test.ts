@@ -22,6 +22,7 @@ import {
 import { atWork } from './state';
 import { theRightWay, warned } from './answers';
 import { whyNot } from './auto';
+import { elsewhere } from './facts';
 import type { Line, Talk } from '.';
 
 const { json } = vi.hoisted(() => ({ json: vi.fn() }));
@@ -335,5 +336,21 @@ describe('answer for me', () => {
     });
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith('a', 'Friday works, no doors.'));
     stops.forEach((stop) => stop());
+  });
+});
+
+describe('what is known from elsewhere', () => {
+  const mistral = {
+    who: ['org:mistral.ai'],
+    public: false,
+    text: 'Mistral AI Sales emailed Alex Rivera: "Re: new model". Nano is out as an open-weight model.'
+  };
+  it('leaves out what was agreed with somebody else', () => {
+    const talking = { actorId: 'org:deepseek.com' };
+    expect(elsewhere(mistral, talking, 'A listing for my app')).toBe(true);
+    expect(elsewhere(mistral, talking, 'Mistral AI Sales told me something else')).toBe(false);
+    expect(elsewhere({ ...mistral, who: ['org:deepseek.com'] }, talking, 'A listing')).toBe(false);
+    expect(elsewhere({ ...mistral, public: true }, talking, 'A listing')).toBe(false);
+    expect(elsewhere({ ...mistral, text: 'Alex Rivera created a model.' }, talking, 'A listing')).toBe(false);
   });
 });

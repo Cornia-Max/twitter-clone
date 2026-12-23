@@ -142,6 +142,7 @@ const SYSTEM = `You know Discord very well. You get the public invite card of on
 Recreate the server as it really is, as far as you know it: its category and channel names in its own style (emoji, separators, capitals and in-jokes as they use them), its rules, its roles, what people do there all day. What you do not know you fill in the way exactly this kind of community would have it; no two servers are alike, a game, a study hall and a developer tool have nothing in common. Never write that something is a guess.
 vibe: 60 to 110 words for the people who will play the members: who comes here, how they write, running jokes, what they argue and complain about at the moment, how newcomers and the team are treated, what gets people warned or banned.
 people: 11 invented members: 3 of the staff (when an organisation or a creator runs it: people of that team), 2 moderators, 6 regulars who could not be from any other server. Never the name or the handle of a real member, moderator, employee, founder or creator, not even a similar one. Take their first names from the list. Staff show only that; most regulars go by a nick of their own making instead, as people do on Discord. Staff say in "about" what they do there, as in "Community team at <organisation>". handle: lower case, 3 to 20 characters. voice: how exactly they type: length, spelling, punctuation, habits.
+<rooms_there> are the channels members already see. Every one of them stays, spelled exactly like that, in the category where it belongs; you add what is missing.
 groups: 3 to 7 categories with 16 to 30 channels altogether, in the order of the sidebar, always with a general chat, without a channel for rules or welcome when the card says where the invite leads. kind: "forum" where it has help or showcase forums, "announcement" where only the team posts, "voice" for voice channels. slow: true for the one or two busiest channels.
 roles: 4 to 9 in the server's own names, highest first: at least one for staff and one for moderators, the rest what members pick or earn (platform, rank, region, interest). color: hex.
 questions: what newcomers are asked while entering, 1 or 2 questions with 3 to 6 answers of one to three words each; empty when a server like this asks nothing.
@@ -233,7 +234,9 @@ async function ask(entry: PublicServer, real: RealServer): Promise<void> {
       entry.org && `Run by: ${entry.org}`
     ]
       .filter(Boolean)
-      .join('\n')}\n</card>\nFirst names for the people, in this order: ${namesFor(entry.id).join(', ')}`,
+      .join(
+        '\n'
+      )}\n</card>\n<rooms_there>\n${roomNames(entry)}\n</rooms_there>\nFirst names for the people, in this order: ${namesFor(entry.id).join(', ')}`,
     schema: Place
   });
   const now = publicServer(entry.id);
@@ -305,8 +308,10 @@ async function ask(entry: PublicServer, real: RealServer): Promise<void> {
   };
   keepFound([entryNow]);
   const copy = joinedCopy(real);
-  if (copy) furnish(copy.id, entryNow);
+  if (copy) furnish(copy.id, entryNow, true);
 }
+const roomNames = ({ groups }: PublicServer): string =>
+  groups.flatMap(({ channels }) => channels.map(({ name }) => `#${name}`)).join(', ') || '(none)';
 /** As they write it: emoji and separators stay, spaces cannot be in a channel's name. */
 const roomName = (name: string): string => name.trim().replace(/^#\s*/, '').replace(/\s+/g, '-').slice(0, 60);
 
@@ -315,7 +320,7 @@ const roomName = (name: string): string => name.trim().replace(/^#\s*/, '').repl
 const written = (channelId: Id): boolean => messagesIn(channelId).some(({ authorId }) => authorId === myId());
 
 /** Rooms, roles and people as described. Rooms with the same name stay the same ones, and so does whatever the player wrote in. */
-export function furnish(serverId: Id, entry: PublicServer): void {
+export function furnish(serverId: Id, entry: PublicServer, seen = false): void {
   const server = serverOf(serverId);
   if (!server) return;
   const now = clock.now();
@@ -336,13 +341,15 @@ export function furnish(serverId: Id, entry: PublicServer): void {
     return { ...channel, id: twin.id, createdAt: twin.createdAt };
   });
   const parents = new Set<Id>();
-  // Where the player already said something stays, below the rest when the server has no such room.
+  // Where the player already said something stays, below the rest when the server has no such room. So does every room
+  // they have looked at: nobody's list of channels is exchanged while they stand in it.
   const kept = before.filter(
     (channel) =>
       channel.kind !== 'category' &&
       channel.kind !== 'thread' &&
       !next.some(({ id }) => id === channel.id) &&
-      (written(channel.id) ||
+      (seen ||
+        written(channel.id) ||
         live.get().openId === channel.id ||
         before.some(({ kind, parentId, id }) => kind === 'thread' && parentId === channel.id && written(id)))
   );

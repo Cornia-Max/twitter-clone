@@ -85,18 +85,27 @@ export function startDuty(caseId: Id, duty: Duty, at: Ms): void {
 const roundHours = ({ total, done }: Duty): number =>
   Math.min(total - done, Math.ceil(total / Math.min(ROUNDS, Math.ceil(total / 8))));
 
-async function placeFor(duty: Duty, seed: string): Promise<Place> {
+/** "At Austin" is no address: without a map only the name of the town comes back. */
+const isExact = (place?: Place): place is Place => !!place && place.name !== place.city;
+
+async function placeFor(duty: Duty, file: LegalCase): Promise<Place> {
   const outside = tryService('outside')!;
+  const visits = outside.visits();
+  // Where they have been before, the same supervisor waits again.
+  const before = visits.find(({ id }) => id === duty.visitId)?.place;
+  if (isExact(before)) return before;
   const home = outside.home?.() ?? outside.whereabouts().place;
   if (duty.kind === 'service') {
     const parks = await outside.find('[leisure=park]', home, 0.06, 6);
-    if (parks.length) return rng(seed).pick(parks);
+    if (parks.length) return rng(`duty:${file.id}`).pick(parks);
   }
   if (duty.kind === 'bail') {
     const [station] = await outside.find('[amenity=police]', home, 0.12, 1);
     if (station) return station;
   }
-  const office = await outside.nearest('government');
+  const found = await outside.nearest('government');
+  const court = visits.find(({ kind, ref }) => kind === 'law.hearing' && ref === file.id)?.place;
+  const office = !isExact(found) && isExact(court) ? court : found;
   return duty.kind === 'probation' ? { ...office, name: 'Probation office' } : office;
 }
 
@@ -184,7 +193,7 @@ export async function arrangeDuty(file: LegalCase, now: Ms): Promise<void> {
   if (file.stage === 'appeal') return plan(file.id, 'duty', now + 20 * DAY);
   const held = tryService('justice')?.held?.();
   if (held) return plan(file.id, 'duty', Math.max(now, held.until) + 2 * DAY);
-  const place = await placeFor(duty, `duty:${file.id}`);
+  const place = await placeFor(duty, file);
   let at = courtDay(now + 2 * DAY, 9 + (duty.kind === 'probation' ? 2 : 0), homeOf().timezone);
   if (duty.kind === 'bail' && file.hearingAt && at > file.hearingAt - 12 * HOUR) return;
   if (at < now + 6 * HOUR) at += DAY;
@@ -306,20 +315,19 @@ function missed(file: LegalCase, duty: Duty, visit: Visit, what: string, at: Ms)
     file.id,
     (draft) => void (draft.duty = { ...duty, missed: count, ...(last && { over: 'broken' as const }) })
   );
+  const follows = !last
+    ? 'This is a written warning. A new appointment follows. If you cannot come, say so there and bring a proof; if nobody comes a second time, the court is told.'
+    : duty.kind === 'bail'
+      ? 'It is the second time. A condition of the release was broken. The police have been told to bring you in.'
+      : 'It is the second time. The matter goes back to the court, which can put something harder in its place.';
   const entry = enter(file.id, {
     at,
     by: 'court',
     kind: 'notice',
     title: last ? `${NAMES[visitKind(duty)]}: report to the court` : `${NAMES[visitKind(duty)]}: warning`,
-    text: `${visit.title}, ${place}. ${what}\n\n${
-      last
-        ? duty.kind === 'bail'
-          ? 'It is the second time. A condition of the release was broken. The police have been told to bring you in.'
-          : 'It is the second time. The matter goes back to the court, which can put something harder in its place.'
-        : 'This is a written warning. A new appointment follows. If you cannot come, say so there and bring a proof; if nobody comes a second time, the court is told.'
-    }`
+    text: `${visit.title}, ${place}. ${what}\n\n${follows}`
   });
-  postNotice(caseOf(file.id) ?? file, entry, at);
+  postNotice(caseOf(file.id) ?? file, entry, at, follows);
   if (!last) return plan(file.id, 'duty', at + DAY);
   if (duty.kind === 'bail') return brokeBail(file, at);
   finishOrders(file, 'Not done. It went back to the court.', at);

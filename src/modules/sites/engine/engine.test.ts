@@ -222,6 +222,40 @@ describe('edits', () => {
     expect(doc.querySelectorAll('.card')).toHaveLength(3);
   });
 
+  it('give a table that gets one more model a cell for it in every row', () => {
+    const { doc, editor } = open(`<table>
+      <tr><td colspan="2">MODEL</td><td>flash</td><td>pro</td></tr>
+      <tr><td colspan="2">BASE URL</td><td colspan="2">api.acme.dev</td></tr>
+      <tr><td colspan="2">MAX OUTPUT</td><td colspan="2">384K</td></tr>
+      <tr><td rowspan="2">INPUT</td><td>OFF-PEAK</td><td>$0.15</td><td>$0.66</td></tr>
+      <tr><td>PEAK</td><td>$0.30</td><td>$1.32</td></tr>
+    </table>`);
+    const cell = (row: number, column: number, value: string): PageEdit => ({
+      selector: `tr:nth-of-type(${row}) > td:nth-of-type(${column})`,
+      op: 'copy',
+      value: '',
+      place: 'before',
+      inside: [{ selector: ':scope', op: 'text', value }]
+    });
+    expect(editor.edit([cell(1, 2, 'five'), cell(5, 2, '$0.30')])).toEqual([true, true]);
+    expect(
+      [...doc.querySelectorAll('tr')].map((row) =>
+        [...row.cells].map(({ textContent, colSpan }) => (colSpan > 1 ? [textContent, colSpan] : textContent))
+      )
+    ).toEqual([
+      [['MODEL', 2], 'five', 'flash', 'pro'],
+      [
+        ['BASE URL', 2],
+        ['api.acme.dev', 3]
+      ],
+      [['MAX OUTPUT', 2], '–', ['384K', 2]],
+      ['INPUT', 'OFF-PEAK', '–', '$0.15', '$0.66'],
+      ['PEAK', '$0.30', '$0.30', '$1.32']
+    ]);
+    editor.edit([]);
+    expect(doc.querySelectorAll('td')).toHaveLength(14);
+  });
+
   it('start from the untouched page every time, and an empty list brings it back', () => {
     const { doc, editor } = open(HOME);
     const before = doc.body.innerHTML;

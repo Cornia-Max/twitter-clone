@@ -8,6 +8,7 @@ import {
   useState
 } from 'react';
 import cn from 'clsx';
+import { isOnline } from '@/os/connection';
 import { File as FileIcon, Keyboard, Trash2, Wallet, X } from 'lucide-react';
 import { SECOND, useNow } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
@@ -229,6 +230,8 @@ export function Composer({
       replyToId: replyTo?.id,
       pingReply: ping
     };
+    if (!isOnline())
+      return setProblem('You’re offline. Your message could not be sent. Try again when you’re connected.');
     const reason = whyNotSend(channelOf(channel.id) ?? channel, draft);
     if (reason) {
       if (reason.kind === 'too_long')

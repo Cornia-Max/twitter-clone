@@ -2,7 +2,9 @@ import { clock, DAY, HOUR } from '@/kernel/clock';
 import { chaos } from '@/kernel/rng';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { usd } from '@/world/money';
+import { currentAccount } from '@/world/accounts';
 import { record } from '@/world/journal';
+import { givenBack } from '@/world/levers';
 import { tell } from './account';
 import { judgeHold } from './review';
 import { changeMerchant, flows, getMerchant } from './state';
@@ -101,6 +103,9 @@ export function release(note?: string): void {
     ],
     '/balances'
   );
+  // It may have been Stripe itself that wanted it held back: with this it no longer does.
+  const account = currentAccount('stripe');
+  if (account) givenBack(account.id);
 }
 
 export function answerHold(answer: string): void {

@@ -20,6 +20,7 @@ import { newYorkTime } from '../engine/calendar';
 import { boardAgreed } from './buyer';
 import { offerByMail, priceIn, readsAsOffer, shareIn, wantsToBuy } from './by-mail';
 import { dollars } from './orders';
+import { confidentiality, ndaLapsed } from './papers';
 import { showFunds } from './powers';
 import { situationOf } from './situation';
 import { deals, getPursuit, pursuitOf, startPursuit } from './state';
@@ -264,7 +265,9 @@ describe('the own board, asked before anybody signs', () => {
   it('lets the seller see its yes, and is not asked a second time', async () => {
     const id = await talks(60 * M);
     expect(getPursuit(id)!.board).toMatchObject({ status: 'approved', finance: 'We can pay it.' });
-    expect(situationOf(getPursuit(id)!)).toContain("The buyer's own board has resolved on $60,000,000");
+    expect(situationOf(getPursuit(id)!)).toContain(
+      "The buyer's own board has agreed in writing to $60,000,000"
+    );
     showFunds(id);
     agree(id, 60 * M);
     await pass(1);
@@ -287,6 +290,13 @@ describe('the own board, asked before anybody signs', () => {
     expect(boardAgreed(p, 50 * M)).toBe(true);
     expect(boardAgreed(p, 60 * M)).toBe(false);
     expect(situationOf(p)).not.toContain('50,000,000');
+    expect(situationOf(p)).toContain('does not cover $60,000,000');
+    // A lower offer within that limit has its yes at once, without giving the limit away.
+    const lower = situationOf({ ...p, bidCents: 45 * M });
+    expect(lower).toContain('has agreed in writing to $45,000,000');
+    expect(lower).not.toContain('50,000,000');
+    // Under what the head may decide alone nobody can ask for the board.
+    expect(situationOf({ ...p, board: undefined, bidCents: 10 * M })).toContain('no board has to agree');
   });
 
   it('is not needed for what the head may decide alone', () => {
@@ -302,6 +312,21 @@ describe('the own board, asked before anybody signs', () => {
 });
 
 describe('whose turn it is', () => {
+  it('can sign a confidentiality agreement that ran out while they were away', async () => {
+    const p = startPursuit({ companyId: org('cohere.com'), share: 1, buyerId: org('anthropic.com') });
+    openTalks(p.id, 'Talks');
+    confidentiality(getPursuit(p.id)!);
+    const offers = (): boolean =>
+      powersOf(getActor(org('cohere.com'))!, 'talk').some(({ id }) => id === 'send_nda');
+    expect(offers()).toBe(false);
+    await pass(11);
+    expect(situationOf(getPursuit(p.id)!)).toContain('ran out unsigned');
+    expect(offers()).toBe(true);
+    signAgreement(confidentiality(getPursuit(p.id)!), 'Alex Rivera');
+    expect(ndaLapsed(getPursuit(p.id)!)).toBe(false);
+    expect(situationOf(getPursuit(p.id)!)).toContain('the buyer has signed it');
+  });
+
   it('never takes its own missing answer for the silence of the buyer', async () => {
     const p = startPursuit({ companyId: org('cohere.com'), share: 1, buyerId: org('anthropic.com') });
     openTalks(p.id, 'Talks');

@@ -470,7 +470,10 @@ types say the rest. Look here before you build something of your own: most of wh
   an update, a release, an article. `cameOut()` says that something new is there; `led()` and `whatFollowed()` keep which thing
   led to which.
 - **Power over others** (`src/world/levers`). Companies hold back what others need: sign-ups, a place in a store, a model, a
-  domain. Whoever shows or does such a thing asks first: `heldUp(grip, key)`, in a component `useHeld(grip, key)`.
+  domain. Whoever shows or does such a thing asks first: `heldUp(grip, key)`, in a component `useHeld(grip, key)`. Each
+  kind has a place where everybody sees it (`placeOf(hold)`): a new one needs that sentence and the thing that stops there.
+  Accounts of the player at a supplier are found by `account:<id>` and restricted through `restrictAccount`. Whoever is held
+  up can `appeal()`, go to law (`law.ts`), take an offer (`desk.ts`) or have a way round built (`around.ts`).
 - **Story** (`src/world/story`). What the player says is true. Everybody learns it through one door (`door.ts`): what is public
   is added to every question that touches it, what is secret stands next to the name of whoever knows it, because every card of
   a person carries `insideMark(actor)`. Whoever writes a new kind of card puts it in as well. `makeItTrue(text)` opens the
@@ -661,9 +664,12 @@ bold leads, the others do their part. Read the lines with your name on them befo
 
 ### Whom the server asks
 
-The browser talks to Claude, the server to public sources, and nobody else is asked for anything. A new source belongs
-here, in `src/mirror/server`, with a limit and a cache of its own, and only if its owner lets programs read it: look at
-its robots.txt first, take no for an answer, and go no other way round.
+The browser talks to Claude, the server to public sources, and nobody else is asked for anything. Only a few open sources
+that turn a hosted server away because many strangers share its address are asked by the browser itself: Wikipedia,
+Wikidata, Wikimedia Commons and Stack Exchange. They see the player's address on the internet. A new source belongs in
+`src/mirror/server`, with a limit and a cache of its own, and only if its owner lets programs read it: look at its
+robots.txt first, take no for an answer, and go no other way round. Whoever adds one also adds it to the page the player
+can read, `src/modules/settings/ui/pages/services.tsx`; a test looks at the ones the browser asks.
 
 - X (public embeds), Hugging Face, OpenRouter, Artificial Analysis (its public pages), Epoch AI and the LMArena data set
   (credit line on every screen), Wikipedia, Wikidata, GLEIF, museums and Wikimedia for pictures.

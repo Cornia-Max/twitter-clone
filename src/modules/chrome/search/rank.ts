@@ -174,6 +174,10 @@ export function snippetOf(text: string, query: Query, length = 158): string {
   return `${from ? '... ' : ''}${cut.slice(0, Math.max(cut.lastIndexOf(' '), length - 20))} ...`;
 }
 
+/** Many texts arrive cut off by length. Google ends them after a whole word, with dots. */
+export const ended = (text: string): string =>
+  text.length < 120 || /[.!?…)"”’:]\s*$/.test(text) ? text : `${text.replace(/[\s,;–-]*\s\S*$/, '')} ...`;
+
 /** Splits a snippet so that the words searched for can be set in bold. */
 export function marked(text: string, query: Query): { text: string; hit: boolean }[] {
   const list = query.words.filter((word) => !STOP.has(word) && word.length > 1);

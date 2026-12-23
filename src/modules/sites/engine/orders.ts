@@ -6,6 +6,7 @@ import {
   inventedOwner,
   mayChange,
   pageAt,
+  pagesOn,
   placeOf,
   saveSiteChange,
   siteOf,
@@ -16,6 +17,7 @@ import { announcePage } from './announce';
 import { changeSite } from './change';
 import { documentOfFront, makeFront } from './front';
 import { newsroomOf } from './templates';
+import { missingAt } from './there';
 import { visit } from './invented/visit';
 import type { ChangeOrder, Failure, Finished } from './change';
 import type { PageOrder } from './announce';
@@ -79,13 +81,57 @@ const oneLine = (text: string): string => {
   return clean.length <= 120 ? clean : `${clean.slice(0, 118).replace(/\s+\S*$/, '')}…`;
 };
 
+/** Not everything on a site is news: a list of integrations stays where it is and grows. */
+async function onStandingPage(order: ChangeOrder, url: string): Promise<SiteChange | null> {
+  const { host, path } = placeOf(url);
+  const now = pageAt(url);
+  const told = await announcePage({
+    host,
+    byId: order.byId,
+    brief: order.brief,
+    kind: 'page',
+    lane: order.lane,
+    at: order.at,
+    logos: [...(order.images ?? []), ...(now?.logos ?? [])]
+      .filter((image, i, all) => all.findIndex(({ url: same }) => same === image.url) === i)
+      .slice(0, 3),
+    standing: { url, ...(now && { now: { title: now.title, body: now.body } }) }
+  });
+  if ('error' in told) return null;
+  return saveSiteChange({
+    host,
+    path,
+    byId: told.page.byId,
+    at: order.at,
+    summary: told.teaser.trim().slice(0, 240) || told.page.title,
+    edits: [],
+    brief: order.brief,
+    images: order.images,
+    agreementId: order.agreementId,
+    until: order.until,
+    pageUrl: url
+  });
+}
+
+/** Whether the order is about a page that the real site does not have, or that exists only here. */
+async function isOurs({ host, path, redo: again }: ChangeOrder): Promise<string | undefined> {
+  const place = placeOf(`${placeOf(host).host}${path ?? '/'}`);
+  if (again || path === '*' || place.path === '/' || inventedOwner(place.host)) return undefined;
+  const url = `https://${place.host}${place.path}`;
+  const own = pageAt(url);
+  if (own) return own.kind === 'page' ? url : undefined;
+  return (await missingAt(place.host, place.path)) ? url : undefined;
+}
+
 export function change(order: ChangeOrder): Promise<SiteChange | null> {
   const { host } = placeOf(order.host);
   meet(host);
   return inLine(host, async () => {
+    const own = await isOurs(order);
+    if (own) return onStandingPage(order, own);
     const result = await onPage(order);
     if ('change' in result) return result.change;
-    if (!CLOSED.test(result.error) || order.redo) return null;
+    if (!CLOSED.test(result.error) || order.redo || order.thereOnly) return null;
     const drawn = DRAWN.test(host);
     const told = await announcePage({
       ...order,
@@ -144,7 +190,11 @@ export async function whileAwake<T>(work: () => Promise<T>, retryIn: Ms): Promis
 /** Puts a page that was just published where the site shows its news. */
 export async function putOnFront(url: string, teaser: string): Promise<void> {
   const page = pageAt(url);
-  if (!page || clock.now() - page.publishedAt > 7 * DAY) return;
+  // After weeks that were skipped it still is the newest thing there, unless more has come since.
+  const age = page ? clock.now() - page.publishedAt : Infinity;
+  if (!page || age > FRESH) return;
+  const site0 = siteOf(page.byId) ?? placeOf(url).host;
+  if (age > 7 * DAY && pagesOn(site0).filter((one) => one.publishedAt > page.publishedAt).length >= 3) return;
   const site = siteOf(page.byId);
   const host = site && placeOf(url).host.endsWith(site) ? site : placeOf(url).host;
   const list = inventedOwner(host) ? undefined : (await newsroomOf(host).catch(() => null))?.list;

@@ -2,20 +2,26 @@ import { BrainError } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, MINUTE } from '@/kernel/clock';
 import { onTask, waitedFor } from '@/kernel/scheduler';
-import { fullDate } from '@/ui/format';
 import { gripOf } from './grips';
-import { comesOut, describe, lift } from './hold';
-import { around, rule, tell, turn } from './mind';
+import { around } from './around';
+import { comesOut, describe, lift, untilWhen } from './hold';
+import { rule, tell } from './law';
+import { turn } from './mind';
+import { placeOf } from './places';
 import { startLooks } from './open';
 import { startLeverPowers } from './powers';
 import { startRules } from './rules';
+import { startSuppliers } from './suppliers';
 import { domainOf, isMine } from './reach';
 import { productsOf } from './ties';
 import { holdById, levers } from './state';
 import type { ProductOutage } from '@/contracts/status';
 import type { Ms, Unsubscribe } from '@/contracts/common';
 
-export { heldUp, useHeld } from './state';
+export { heldUp, holdsAt, levers, useHeld } from './state';
+export { APP_STORE, downAt, failingWith, linesAt, placeOf } from './places';
+export { givenBack } from './suppliers';
+export { accountKey } from './reach';
 export type { Fight, Hold } from './types';
 
 const STATUS_PAGES: Record<string, string> = {
@@ -36,7 +42,11 @@ const FELT = new Set([
   'server',
   'repo',
   'x_account',
-  'domain'
+  'domain',
+  'cloud',
+  'machine',
+  'video',
+  'workspace'
 ]);
 
 /** For those who play the people in the middle, see src/modules/watch. */
@@ -54,7 +64,7 @@ export function heldOutages(since: Ms, now: Ms = clock.now()): ProductOutage[] {
         domain,
         name: product?.name ?? hold.onName,
         // The page of the reports shows what stands before "Affected".
-        what: `${describe(hold)}. ${hold.byName} decided it and says: "${hold.said}". Affected: only this. It is no failure.${hold.grip === 'sign_in' ? ` Whoever tries sees Google’s page "${hold.mode === 'off' ? 'Access blocked: Authorization Error' : 'Sign in with Google temporarily disabled for this app'}"; email and other ways in still work.` : ''}`,
+        what: `${describe(hold)}. ${hold.byName} decided it and says: "${hold.said}". Affected: only this. It is no failure.${hold.grip === 'sign_in' ? ` Whoever tries sees Google’s page "${hold.mode === 'off' ? 'Access blocked: Authorization Error' : 'Sign in with Google temporarily disabled for this app'}"; email and other ways in still work.` : ` Where it shows: ${placeOf(hold).text}`}`,
         from: hold.from,
         ...(end !== undefined && { endedAt: end }),
         ...(statusUrl && { statusUrl }),
@@ -79,6 +89,7 @@ export function startLevers(): Unsubscribe[] {
   return [
     startLeverPowers(),
     ...startRules(),
+    ...startSuppliers(),
     startLooks(),
     // Whoever runs a company hears of it from their own people, whether the other side has written or not.
     bus.on('levers.changed', ({ hold, on, at }) => {
@@ -86,7 +97,7 @@ export function startLevers(): Unsubscribe[] {
       tell(
         hold.on,
         `${hold.byName} holds up ${hold.thing}`,
-        `${describe(hold)}.\n\n${hold.byName} says: "${hold.said}"\n\nIt lasts until ${fullDate(hold.until)} unless they let go earlier. In the console under Leverage you can write to them, take an offer, use something of ours, let our engineers look for a way round it, or take it to a court or an authority.`,
+        `${describe(hold)}.\n\n${hold.byName} says: "${hold.said}"\n\nIt lasts ${untilWhen(hold)}${hold.open ? '' : ', unless they do so earlier'}.${hold.notice && hold.notice !== hold.said ? `\n\nThe letter that came with it:\n"${hold.notice}"` : ''}\n\nWhere it shows: ${placeOf(hold).text}\n\nIn the console under Leverage you can write to them, take an offer, use something of ours, let our engineers look for a way round it, or take it to a court or an authority.`,
         at
       );
     }),
@@ -99,7 +110,7 @@ export function startLevers(): Unsubscribe[] {
       if (hold) lift(holdId, `The time ${hold.byName} had set for it was over.`, at);
     }),
     onTask('levers.leak', ({ holdId }, { at }) => comesOut(holdId, at)),
-    onTask('levers.around', ({ fightId }, { at }) => around(fightId, at)),
+    onTask('levers.around', ({ fightId, by }, { at }) => around(fightId, by, at)),
     onTask('levers.turn', async ({ fightId, by }, task) => {
       try {
         await turn(fightId, by, task.at);
@@ -107,9 +118,9 @@ export function startLevers(): Unsubscribe[] {
         return later(error, waitedFor(task));
       }
     }),
-    onTask('levers.rule', async ({ fightId, by, where, about }, task) => {
+    onTask('levers.rule', async ({ fightId, by, where, about, caseId }, task) => {
       try {
-        await rule(fightId, by, where, about, task.at);
+        await rule(fightId, by, where, about, task.at, caseId);
       } catch (error) {
         return later(error, waitedFor(task));
       }

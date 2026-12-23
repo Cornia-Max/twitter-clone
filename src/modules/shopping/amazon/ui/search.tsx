@@ -219,8 +219,11 @@ export function Search(): React.JSX.Element {
     <div className='min-h-full bg-white'>
       <div className='flex min-h-[42px] flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#d5d9d9] px-4 py-1.5 shadow-[0_1px_3px_rgba(15,17,17,.12)]'>
         <p className='min-w-0 flex-1 truncate'>
-          {list.length > 0 &&
-            `${Math.min(1, list.length)}-${page.length} of ${list.length} results${query ? ' for ' : ' in '}`}
+          {/* The number is only known once everybody has been asked. */}
+          {busy
+            ? `Results ${query ? 'for' : 'in'} `
+            : list.length > 0 &&
+              `${list.length > page.length ? `1-${page.length} of ` : ''}${list.length} ${list.length === 1 ? 'result' : 'results'} ${query ? 'for' : 'in'} `}
           <b className='text-[#c45500]'>{query ? `“${query}”` : (dept ?? 'All Departments')}</b>
         </p>
         {wide && sorter}

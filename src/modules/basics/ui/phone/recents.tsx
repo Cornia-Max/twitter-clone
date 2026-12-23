@@ -43,6 +43,26 @@ const WORD: Record<LogEntry['outcome'], string> = {
 const arrow = (e: LogEntry): IconName =>
   e.direction === 'in' && e.outcome === 'answered' ? 'call_received' : ARROW[e.outcome];
 
+type Only = 'all' | 'missed' | 'contacts' | 'spam';
+const CHIPS: [Only, string][] = [
+  ['all', 'All'],
+  ['missed', 'Missed'],
+  ['contacts', 'Contacts'],
+  ['spam', 'Spam']
+];
+const FITS: Record<Only, (entry: LogEntry) => boolean> = {
+  all: () => true,
+  missed: ({ outcome }) => outcome === 'missed',
+  contacts: ({ number }) => !!shownAt(number).contactId,
+  spam: ({ spam }) => !!spam
+};
+const NONE: Record<Only, string> = {
+  all: '',
+  missed: 'No missed calls',
+  contacts: 'No calls with your contacts yet',
+  spam: 'No suspected spam'
+};
+
 export function Recents({
   onCall,
   navigate
@@ -54,6 +74,7 @@ export function Recents({
   contactsState.use();
   actors.use((s) => Object.keys(s.byId).length);
   const [open, setOpen] = useState<string | null>(null);
+  const [only, setOnly] = useState<Only>('all');
   const now = useNow(MINUTE / 2);
   const zone = deviceZone();
   useEffect(() => {
@@ -71,7 +92,7 @@ export function Recents({
 
   // Calls with the same number after each other are one row.
   const rows: LogEntry[][] = [];
-  for (const entry of log.toSorted((a, b) => b.at - a.at)) {
+  for (const entry of log.filter(FITS[only]).toSorted((a, b) => b.at - a.at)) {
     const last = rows.at(-1);
     if (
       last &&
@@ -87,127 +108,163 @@ export function Recents({
     return day === today ? 'Today' : day === addDays(today, -1) ? 'Yesterday' : 'Older';
   };
   return (
-    <ul className='px-3'>
-      {rows.map((entries, i) => {
-        const [entry] = entries;
-        const head = headOf(entry.at);
-        const shown = shownAt(entry.number);
-        const missed = entry.outcome === 'missed';
-        const isOpen = open === entry.id;
-        const blocked = isBlocked(entry.number);
-        return (
-          <li key={entry.id}>
-            {(!i || headOf(rows[i - 1][0].at) !== head) && (
-              <h2 className='px-3 pt-5 pb-2 text-sm font-medium text-(--sub)'>{head}</h2>
+    <>
+      <div
+        role='group'
+        aria-label='Which calls'
+        className='flex gap-2 overflow-x-auto px-4 pt-3 [scrollbar-width:none]'
+      >
+        {CHIPS.map(([id, label]) => (
+          <button
+            key={id}
+            type='button'
+            aria-pressed={only === id}
+            onClick={() => setOnly(id)}
+            className={cn(
+              'flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-medium',
+              only === id ? 'bg-(--active) text-(--on-active)' : 'border border-(--line) text-(--sub)',
+              TAP
             )}
-            <div
-              className={cn(
-                'mb-0.5 overflow-hidden rounded-3xl transition-colors',
-                isOpen ? 'bg-(--surface) dark:bg-(--high)' : ''
+          >
+            {only === id && <Icon name='check' size={18} />}
+            {label}
+          </button>
+        ))}
+      </div>
+      {!rows.length && <p className='px-6 py-10 text-center text-sm text-(--sub)'>{NONE[only]}</p>}
+      <ul className='px-3'>
+        {rows.map((entries, i) => {
+          const [entry] = entries;
+          const head = headOf(entry.at);
+          const shown = shownAt(entry.number);
+          const missed = entry.outcome === 'missed';
+          const isOpen = open === entry.id;
+          const blocked = isBlocked(entry.number);
+          return (
+            <li key={entry.id}>
+              {(!i || headOf(rows[i - 1][0].at) !== head) && (
+                <h2 className='px-3 pt-5 pb-2 text-sm font-medium text-(--sub)'>{head}</h2>
               )}
-            >
-              <div className='flex items-center'>
-                <button
-                  type='button'
-                  aria-expanded={isOpen}
-                  onClick={() => setOpen(isOpen ? null : entry.id)}
-                  className={cn(
-                    'flex h-[72px] min-w-0 flex-1 items-center gap-4 rounded-3xl pl-3 text-left',
-                    TAP
-                  )}
-                >
-                  <Face
-                    name={shown.name}
-                    src={shown.avatarUrl}
-                    size={44}
-                    unknown={!shown.known}
-                    business={shown.business}
-                  />
-                  <span className='min-w-0'>
-                    <span className={cn('flex items-center gap-1.5 text-base', missed && 'text-(--error)')}>
-                      <span className='truncate'>{shown.name}</span>
-                      {entries.length > 1 && <span>({entries.length})</span>}
-                      {shown.simulated && <SimMark provenance='simulated' />}
-                    </span>
-                    <span className='flex items-center gap-1 text-sm text-(--sub)'>
-                      <Icon
-                        name={arrow(entry)}
-                        size={16}
-                        className={cn(
-                          'shrink-0',
-                          missed ? 'text-(--error)' : 'text-(--green-ink,var(--sub))'
-                        )}
-                      />
-                      <span className='truncate'>
-                        {[
-                          entry.spam && 'Suspected spam',
-                          entry.bot &&
-                            `${entry.bot} ${entry.direction === 'in' ? 'took' : 'made'} this call, ${callTime(entry.durationMs)}`,
-                          WORD[entry.outcome] || (shown.business ? 'Business' : shown.known ? 'Mobile' : ''),
-                          shown.business && entry.as && entry.subject,
-                          shortTime(entry.at, now)
-                        ]
-                          .filter(Boolean)
-                          .join(' • ')}
+              <div
+                className={cn(
+                  'mb-0.5 overflow-hidden bg-(--surface) transition-[border-radius] dark:bg-(--high)',
+                  isOpen
+                    ? 'my-1 rounded-3xl'
+                    : cn(
+                        'rounded-[4px]',
+                        (!i || headOf(rows[i - 1][0].at) !== head) && 'rounded-t-[20px]',
+                        (i === rows.length - 1 || headOf(rows[i + 1][0].at) !== head) && 'rounded-b-[20px]'
+                      )
+                )}
+              >
+                <div className='flex items-center'>
+                  <button
+                    type='button'
+                    aria-expanded={isOpen}
+                    onClick={() => setOpen(isOpen ? null : entry.id)}
+                    className={cn(
+                      'flex h-[72px] min-w-0 flex-1 items-center gap-4 rounded-3xl pl-3 text-left',
+                      TAP
+                    )}
+                  >
+                    <Face
+                      name={shown.name}
+                      src={shown.avatarUrl}
+                      size={44}
+                      unknown={!shown.known}
+                      business={shown.business}
+                    />
+                    <span className='min-w-0'>
+                      <span className={cn('flex items-center gap-1.5 text-base', missed && 'text-(--error)')}>
+                        <span className='truncate'>{shown.name}</span>
+                        {entries.length > 1 && <span>({entries.length})</span>}
+                        {shown.simulated && <SimMark provenance='simulated' />}
+                      </span>
+                      <span className='flex items-center gap-1 text-sm text-(--sub)'>
+                        <Icon
+                          name={arrow(entry)}
+                          size={16}
+                          className={cn(
+                            'shrink-0',
+                            missed ? 'text-(--error)' : 'text-(--green-ink,var(--sub))'
+                          )}
+                        />
+                        <span className='truncate'>
+                          {[
+                            entry.spam && 'Suspected spam',
+                            entry.bot &&
+                              `${entry.bot} ${entry.direction === 'in' ? 'took' : 'made'} this call, ${callTime(entry.durationMs)}`,
+                            WORD[entry.outcome] ||
+                              (shown.business ? 'Business' : shown.known ? 'Mobile' : ''),
+                            shown.business && entry.as && entry.subject,
+                            shortTime(entry.at, now)
+                          ]
+                            .filter(Boolean)
+                            .join(' • ')}
+                        </span>
                       </span>
                     </span>
-                  </span>
-                </button>
-                <IconBtn
-                  icon='call'
-                  label={`Call ${shown.name}`}
-                  onClick={() => onCall(entry.number)}
-                  className='mr-1 text-(--sub)'
-                />
-              </div>
-              {isOpen && (
-                <div className='grid grid-cols-4 border-t border-(--hair) pt-1 pb-2'>
-                  {(
-                    [
-                      [
-                        'chat',
-                        'Message',
-                        () => openApp('messages', `/thread/${encodeURIComponent(entry.number)}`)
-                      ],
-                      shown.contactId
-                        ? ['person', 'Contact', () => openApp('contacts', `/person/${shown.contactId}`)]
-                        : [
-                            'person_add',
-                            'Add contact',
-                            () => openApp('contacts', `/new?phone=${encodeURIComponent(entry.number)}`)
-                          ],
-                      ['history', 'History', () => navigate(`/history/${encodeURIComponent(entry.number)}`)],
-                      [
-                        'block',
-                        blocked ? 'Unblock' : 'Block/report',
-                        () => {
-                          if (blocked) return setBlocked(entry.number, false);
-                          void confirmThat({
-                            title: `Block ${shown.name}?`,
-                            text: 'You will no longer get calls or texts from this number.',
-                            yes: 'Block'
-                          }).then((yes) => yes && setBlocked(entry.number, true));
-                        }
-                      ]
-                    ] as [IconName, string, () => void][]
-                  ).map(([icon, label, run]) => (
-                    <button
-                      key={label}
-                      type='button'
-                      onClick={run}
-                      className={cn('flex flex-col items-center gap-1.5 rounded-2xl py-2.5 text-xs', TAP)}
-                    >
-                      <Icon name={icon} className='text-(--sub)' />
-                      {label}
-                    </button>
-                  ))}
+                  </button>
+                  <IconBtn
+                    icon='call'
+                    label={`Call ${shown.name}`}
+                    onClick={() => onCall(entry.number)}
+                    className='mr-1 text-(--sub)'
+                  />
                 </div>
-              )}
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+                {isOpen && (
+                  <div className='grid grid-cols-4 border-t border-(--hair) pt-1 pb-2'>
+                    {(
+                      [
+                        [
+                          'chat',
+                          'Message',
+                          () => openApp('messages', `/thread/${encodeURIComponent(entry.number)}`)
+                        ],
+                        shown.contactId
+                          ? ['person', 'Contact', () => openApp('contacts', `/person/${shown.contactId}`)]
+                          : [
+                              'person_add',
+                              'Add contact',
+                              () => openApp('contacts', `/new?phone=${encodeURIComponent(entry.number)}`)
+                            ],
+                        [
+                          'history',
+                          'History',
+                          () => navigate(`/history/${encodeURIComponent(entry.number)}`)
+                        ],
+                        [
+                          'block',
+                          blocked ? 'Unblock' : 'Block/report',
+                          () => {
+                            if (blocked) return setBlocked(entry.number, false);
+                            void confirmThat({
+                              title: `Block ${shown.name}?`,
+                              text: 'You will no longer get calls or texts from this number.',
+                              yes: 'Block'
+                            }).then((yes) => yes && setBlocked(entry.number, true));
+                          }
+                        ]
+                      ] as [IconName, string, () => void][]
+                    ).map(([icon, label, run]) => (
+                      <button
+                        key={label}
+                        type='button'
+                        onClick={run}
+                        className={cn('flex flex-col items-center gap-1.5 rounded-2xl py-2.5 text-xs', TAP)}
+                      >
+                        <Icon name={icon} className='text-(--sub)' />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }
 

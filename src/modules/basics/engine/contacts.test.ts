@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { allContacts, emptyDraft, removeContact, restoreContact, saveContact, trashed } from './contacts';
-import { rememberActor } from '@/world/actors';
+import { provide } from '@/kernel/services';
+import { noteAbout, rememberActor } from '@/world/actors';
 import { persona } from '@/world/personas';
+import type { Services } from '@/kernel/services';
 
 describe('the trash', () => {
   it('keeps a contact the player typed in, and gives it back whole', () => {
@@ -31,4 +33,18 @@ describe('the trash', () => {
     expect(names()).toEqual(['met']);
     expect(trashed()).toEqual([]);
   });
+});
+
+it('has the number of a colleague at the company the player runs, once the two have talked', () => {
+  const drawn = persona('contacts-colleague');
+  const { id } = rememberActor({ ...drawn, relation: { ...drawn.relation, familiarity: 6 } });
+  provide('hq', {
+    firms: () => [{ id: 'org:roof.example', name: 'Roof' }],
+    staff: () => [{ actorId: id }]
+  } as unknown as Services['hq']);
+  const listed = (): boolean => allContacts().some((contact) => contact.id === id);
+  expect(listed()).toBe(false);
+  noteAbout(id, 'The boss gave them an order.');
+  expect(listed()).toBe(true);
+  provide('hq', undefined as never);
 });

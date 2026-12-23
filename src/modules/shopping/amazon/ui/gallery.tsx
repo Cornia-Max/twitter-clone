@@ -66,9 +66,13 @@ const SHORT = /^.{1,30}$/;
 function viewsOf(product: Product, photos: { url: string; credit: string; source: string }[]): View[] {
   const facts = product.specs.filter(([, value]) => SHORT.test(value)).slice(0, 4);
   const drawn = !!(product.look ?? product.svg);
+  if (photos.length)
+    return [
+      ...photos.map((photo): View => ({ kind: 'photo', ...photo })),
+      ...(facts.length >= 3 ? [{ kind: 'facts', facts } as const] : [])
+    ];
   return [
     { kind: 'whole' },
-    ...photos.map((photo): View => ({ kind: 'photo', ...photo })),
     ...(drawn ? [{ kind: 'close' } as const] : []),
     ...(drawn && facts.length >= 3 ? [{ kind: 'facts', facts } as const] : [])
   ];

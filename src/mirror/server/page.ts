@@ -9,6 +9,7 @@ import { resolveNewsLink } from './news';
 import { PAGE_SCRIPT } from './page-script';
 import { finishStream } from './stream';
 import { decodeEntities, hostOf, httpsUrl } from './text';
+import { writtenOut } from './written';
 
 /* A real page as a read-only picture of itself: its markup and styles, none of its code. */
 
@@ -21,6 +22,8 @@ export interface PageInfo {
   themeColor?: string;
   hash?: string;
   error?: string;
+  /** The site says itself that it has no such page. */
+  missing?: boolean;
   /** An invented site: what is filled into its forms is handed to the embedder instead of being refused. */
   forms?: boolean;
 }
@@ -137,7 +140,7 @@ function openTemplates(document: Document): void {
   }
 }
 
-export function mirrorHtml(html: string, url: string, nonce: string): string {
+export function mirrorHtml(html: string, url: string, nonce: string, missing = false): string {
   const document = openDocument(html);
   finishStream(document);
   openTemplates(document);
@@ -156,7 +159,8 @@ export function mirrorHtml(html: string, url: string, nonce: string): string {
       document.querySelector('head title')?.textContent?.trim() || content('meta[property="og:title"]') || '',
     icon: httpsUrl(icon, base),
     themeColor: content('meta[name="theme-color"]'),
-    hash: new URL(url).hash || undefined
+    hash: new URL(url).hash || undefined,
+    ...(missing && { missing })
   };
 
   // Scripts are gone, so what the page has for browsers without them is what should show.
@@ -429,8 +433,12 @@ export async function page(input: string, theme?: string): Promise<PageSnapshot 
     if (FORBIDDEN.has(response.status) || (CHALLENGE.test(html.slice(0, 60_000)) && html.length < 60_000))
       return fail(url, 'forbidden');
     html = await fill(html, url);
-    if (isShell(html)) return fail(url, 'needs-js', shellPreview(html, url));
-    const shown = mirrorHtml(html, url, nonce);
+    if (isShell(html)) {
+      const written = writtenOut(html, url);
+      if (!written) return fail(url, 'needs-js', shellPreview(html, url));
+      html = written;
+    }
+    const shown = mirrorHtml(html, url, nonce, response.status === 404 || response.status === 410);
     return { nonce, html: await dressed(shown, openDocument(shown), fontsAnnounced(html, url)) };
   } catch (error) {
     return fail(input, error instanceof MirrorError ? error.reason : 'unreachable');

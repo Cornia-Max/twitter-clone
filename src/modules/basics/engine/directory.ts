@@ -5,6 +5,7 @@ import { areaCodes } from '@/world/area-codes';
 import { actors, getActor, rememberActor } from '@/world/actors';
 import { actorOfDomain, deskAtNumber, deskFor } from '@/world/desks';
 import { activeEmployees } from '@/world/company';
+import { employerOf } from '@/world/hands';
 import { persona, personaId } from '@/world/personas';
 import { seats } from '@/world/seats';
 import { getPlayer } from '@/world/player';
@@ -169,10 +170,14 @@ export interface Shown {
   simulated: boolean;
 }
 
+/** How well somebody knows the new head of the company before the first word (hq/engine/opening.ts). */
+const ON_PAYROLL = 6;
 /** People the player really knows are in the phone's contacts by themselves (accounts, colleagues, friends). */
 export const knows = (actor: Actor): boolean =>
   (actor.relation.familiarity >= 12 && !isStranger(actor)) ||
   activeEmployees().some(({ actorId }) => actorId === actor.id) ||
+  // Colleagues at a company the player runs, once the two have dealt with each other.
+  (actor.relation.familiarity > ON_PAYROLL && !!employerOf(actor.id)) ||
   // Whoever leads a house has the numbers of those who come to them there.
   Object.values(seats.get().byId).some(
     ({ status, calendar, decisions }) =>

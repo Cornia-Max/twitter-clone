@@ -290,6 +290,8 @@ export function ClaimForm({
   const [urgent, setUrgent] = useState(false);
   const [evidence, setEvidence] = useState<string[]>([]);
   const [source, setSource] = useState<PaySource | null>(null);
+  /** Said beside the name, not under the long form: the button that asked is up there. */
+  const [unknown, setUnknown] = useState('');
   const [error, setError] = useState('');
 
   const demandCents = Math.round(Math.max(0, Number(amount.replace(/[^\d.]/g, '')) || 0) * 100);
@@ -332,11 +334,12 @@ export function ClaimForm({
   const find = async (): Promise<void> => {
     setLooking(true);
     setError('');
+    setUnknown('');
     const found = await findDefendant(name.trim());
     setLooking(false);
     setDefendant(found);
     if (!found)
-      setError(
+      setUnknown(
         `Nobody called "${name.trim()}" could be found. Check the spelling, or use the full legal name.`
       );
   };
@@ -393,6 +396,7 @@ export function ClaimForm({
             value={name}
             onChange={({ target }) => {
               setName(target.value);
+              setUnknown('');
               setDefendant(null);
               setEvidence([]);
             }}
@@ -411,6 +415,11 @@ export function ClaimForm({
             {defendant.name}
             {defendant.headline ? `, ${defendant.headline}` : ''}
             {defendant.location ? ` (${defendant.location})` : ''}
+          </p>
+        )}
+        {unknown && (
+          <p role='alert' className={skin.error}>
+            {unknown}
           </p>
         )}
       </Row>

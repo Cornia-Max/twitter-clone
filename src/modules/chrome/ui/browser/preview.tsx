@@ -1,27 +1,59 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import { mirror } from '@/mirror';
 import { hostOf, internalPage, queryOf, shownAddress } from '../../engine/address';
 import { currentEntry, tabTitle } from '../../engine/browser';
 import { GoogleLogo } from '../google-logo';
 import { Incognito } from '../icon';
 import { Favicon } from './favicon';
+import { pictureOf } from './page-picture';
 import type { Tab } from '../../engine/browser';
+import type { PagePicture } from './page-picture';
+
+/** The page itself, small and still. */
+function Still({ picture }: { picture: PagePicture }): React.JSX.Element {
+  const box = useRef<HTMLSpanElement>(null);
+  const [scale, setScale] = useState(0);
+  useLayoutEffect(() => {
+    const frame = box.current;
+    if (!frame) return;
+    setScale(frame.clientWidth / picture.width);
+    frame.firstElementChild?.replaceChildren(picture.page);
+    const parts = picture.page.querySelectorAll('*');
+    for (const [i, top] of picture.scrolled) if (parts[i]) parts[i].scrollTop = top;
+  }, [picture]);
+  return (
+    <span
+      ref={box}
+      inert
+      aria-hidden
+      className='block h-52 w-full overflow-hidden rounded-xl bg-white dark:bg-[#1f1f1f]'
+    >
+      <span
+        className='block origin-top-left text-left'
+        style={{ width: picture.width, height: picture.height, transform: `scale(${scale})` }}
+      />
+    </span>
+  );
+}
 
 /**
- * What a tab looks like in the switcher. A picture of the page cannot be taken from inside the page, so the card shows
- * what is known about it: where it is and what is written there.
+ * What a tab looks like in the switcher: its page as it was left. Of a tab that has not been open since the start, and of
+ * a page inside a frame, the card shows what is known about it: where it is and what is written there.
  */
 export function Preview({ tab }: { tab: Tab }): React.JSX.Element {
   const { url, icon } = currentEntry(tab);
   const page = internalPage(url);
   const query = queryOf(url);
   const box =
-    'flex h-44 w-full flex-col items-center justify-center overflow-hidden rounded-xl bg-white px-4 text-center text-[#1f1f1f] dark:bg-[#1f1f1f] dark:text-[#e3e3e3]';
+    'flex h-52 w-full flex-col items-center justify-center overflow-hidden rounded-xl bg-white px-4 text-center text-[#1f1f1f] dark:bg-[#1f1f1f] dark:text-[#e3e3e3]';
   if (tab.incognito && page)
     return (
       <span className={`${box} bg-[#202124]! text-[#9aa0a6]!`}>
         <Incognito size={52} />
       </span>
     );
+  const picture = pictureOf(tab.id, url);
+  if (picture) return <Still picture={picture} />;
   if (page === 'newtab')
     return (
       <span className={box}>

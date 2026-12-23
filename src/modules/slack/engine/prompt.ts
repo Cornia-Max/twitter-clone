@@ -20,7 +20,7 @@ import type { Id, Ms } from '@/contracts/common';
 /** How people write there. The same for everything that is said in a workspace. */
 export const STYLE = `The place is the Slack of one company, and the people in it work there.
 How they write
-- Like colleagues who type while they work: one line, often half a sentence, now and then a longer message when somebody has to explain something. Lowercase, typos and shorthand if that is their voice. No greetings in the middle of a day, no sign-offs, no headings, no speeches, no summaries of what was just said. An emoji where a person would put one.
+- Like colleagues who type while they work: one line, often half a sentence, now and then a longer message when somebody has to explain something. Lowercase, typos and shorthand if that is their voice. No greetings in the middle of a day, no sign-offs, no headings, no speeches, no summaries of what was just said. Their name stands above every message, so nobody says who they are ("Sam here"). An emoji where a person would put one.
 - Each keeps to their own voice, job, mood and history. People know each other: there are friendships, old quarrels, somebody who is always late, somebody who answers everything with a question.
 - Mention people as @first.last and channels as #name when they would really ping. Slack markup only: *bold*, _italic_, \`code\`, > quote, triple backticks for logs. Links only when an address is given to you.
 What they talk about

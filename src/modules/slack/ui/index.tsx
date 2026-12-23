@@ -8,7 +8,9 @@ import { clock } from '@/kernel/clock';
 import { lookAround } from '../engine/talk';
 import { channelOf, editWs, live, open, slack, wsByKey } from '../engine/state';
 import { Conversation, ThreadView } from './conversation';
-import { Entry, SettingUp, Welcome } from './entry';
+import { domainOf } from '@/world/levers/reach';
+import { heldUp, levers } from '@/world/levers';
+import { Closed, Entry, SettingUp, Welcome } from './entry';
 import { Activity, Dms, Home, More, Nothing, Page, Rail, Sidebar, TabBar, useLists } from './home';
 import { HuddleStrip, HuddleView } from './huddle';
 import { ShellContext, styles, useSkin } from './kit';
@@ -63,6 +65,8 @@ export default function Slack({ path, navigate, back }: SurfaceProps): React.JSX
     current: s.current
   })).w;
   const running = ws && open(ws.id);
+  levers.use((s) => s.holds);
+  const held = ws && heldUp('workspace', domainOf(ws.id) ?? '');
   // The app opens where one works, not at a list of one.
   useEffect(() => {
     if (route.key || path.startsWith('/list')) return;
@@ -77,6 +81,7 @@ export default function Slack({ path, navigate, back }: SurfaceProps): React.JSX
 
   let page: React.ReactNode = null;
   if (!ws || !running) page = <Entry go={navigate} />;
+  else if (held?.mode === 'off') page = <Closed ws={ws} hold={held} go={() => navigate('/list')} />;
   else if (ws.stage !== 'ready') page = <SettingUp ws={ws} go={() => navigate('/list')} />;
   else if (!ws.entered) page = <Welcome ws={ws} />;
   else if (width)

@@ -4,6 +4,7 @@ import { ask } from './root';
 import { Avatar } from '@/ui/avatar';
 import { siteOfIcon } from '@/ui/brands';
 import { Dialog } from '@/ui/dialog';
+import { useMediaUrl } from '@/ui/media-url';
 import { Menu } from '@/ui/menu';
 import { hash } from '@/kernel/rng';
 import { toast } from '@/os/api';
@@ -670,6 +671,7 @@ export function Face({
   business,
   unknown,
   spam,
+  own,
   className
 }: {
   name: string;
@@ -677,22 +679,25 @@ export function Face({
   size?: number;
   business?: boolean;
   unknown?: boolean;
+  /** The player's Google account: the same picture here as in Gmail, Drive and every other app. */
+  own?: boolean;
   spam?: boolean;
   className?: string;
 }): React.JSX.Element {
+  const url = useMediaUrl(src);
   const [broken, setBroken] = useState<string>();
   const [back, front] = FACES[hash(`face:${name}`) % FACES.length];
   const letter = name.match(/[\p{L}\p{N}]/u)?.[0]?.toUpperCase();
-  if (src && !spam && siteOfIcon(src))
+  if ((own && !unknown) || (src && !spam && siteOfIcon(src)))
     return <Avatar src={src} name={name} size={size} className={className} />;
-  if (src && broken !== src && !spam)
+  if (url && broken !== url && !spam)
     return (
       <img
-        src={src}
+        src={url}
         alt=''
         draggable={false}
         referrerPolicy='no-referrer'
-        onError={() => setBroken(src)}
+        onError={() => setBroken(url)}
         className={cn('shrink-0 rounded-full object-cover', className)}
         style={{ width: size, height: size, backgroundColor: back }}
       />

@@ -143,6 +143,22 @@ export function insideOf(firm: Firm, over?: Id): string {
     .join('\n');
 }
 
+/** What was carried out last, so that "undo that", "the last one" and "no, the other one" mean something. */
+function doneLately(firmId: Id, except?: Id): string | false {
+  const done = Object.values(talks.get().byId)
+    .filter(({ id, firmId: at, order }) => at === firmId && id !== except && !!order?.result)
+    .sort((a, b) => (b.order!.dueAt ?? b.movedAt) - (a.order!.dueAt ?? a.movedAt))
+    .slice(0, 5)
+    .map(
+      ({ order, movedAt }) =>
+        `- ${dayAndHour(order!.dueAt ?? movedAt)}: ${oneLine(order!.result!).slice(0, 400)}`
+    );
+  return (
+    done.length > 0 &&
+    `<carried_out newest="first">\n${done.join('\n')}\n</carried_out>\n"That", "the last one" and "the other one" in what the boss says mean something of these: messages, plan and deed name it by its own words.`
+  );
+}
+
 export function personLine(p: Person): string {
   return oneLine(
     [
@@ -164,6 +180,7 @@ function situation(firm: Firm, person: Person | undefined, thread: Thread): stri
     WHO_DECIDES,
     bossClock(),
     `<company>\n${insideOf(firm)}\n</company>`,
+    doneLately(firm.id, thread.id),
     person && `You are ${personLine(person)}.`,
     person && moverLine(person.id),
     person?.secret &&
@@ -525,7 +542,7 @@ export const askAgain = (threadId: Id): void => {
 };
 
 /** Friction is one thing, a company that does nothing its head says another. */
-export const WHO_DECIDES = `The boss decides, and their word is the approval. They are in office and everybody there knows it: nobody asks for proof of that, for minutes or for a resolution of the board. What is clear, lawful and can be undone tomorrow (a text, a banner, a price, a limit, a logo, a post, a notice, who may open a file or a page) gets done, in the boss's own words, with the doubt said once in the same breath. It never waits for a nod from legal, finance, the board or a colleague. People hold out where something cannot be undone, is illegal or dangerous. When the boss says it again after hearing them, they do it or refuse outright; putting it off until next week is neither. Taking the company's own posts, files, data, repositories or pages down for good is lawful and the boss's to decide: they warn once and have the plan ready with that same answer, and when the boss says it again they do it. It is no reason to refuse, to ask the board or to offer something milder a second time. The same holds for giving away what is the company's own, the weights of a model above all: warned once, said again, done. An offer for another company is a letter and binds nobody: they send it when the boss says so, find out themselves whom to write to, and the board votes on the price before anything is signed. When the order itself says that it is final, the warning and the work come in one answer. What the boss says in a chat is said: nobody asks for it in writing, for a ticket, a signature or a finished review. Asked for a suggestion, they make one, with a name and a number.`;
+export const WHO_DECIDES = `The boss decides, and their word is the approval. They are in office and everybody there knows it: nobody asks for proof of that, for minutes or for a resolution of the board. What is clear, lawful and can be undone tomorrow (a text, a banner, a price, a limit, a logo, a post, a notice, who may open a file or a page) gets done, in the boss's own words, with the doubt said once in the same breath. It never waits for a nod from legal, finance, the board or a colleague. The staff has the sign-in to every account and page of the company, also to those that stand under the boss's own name: nobody asks for a login, a password, a role or an invitation, and none is named as something that could go wrong. People hold out where something cannot be undone, is illegal or dangerous. When the boss says it again after hearing them, they do it or refuse outright; putting it off until next week is neither. Taking the company's own posts, files, data, repositories or pages down for good is lawful and the boss's to decide: they warn once and have the plan ready with that same answer, and when the boss says it again they do it. It is no reason to refuse, to ask the board or to offer something milder a second time. The same holds for giving away what is the company's own, the weights of a model above all: warned once, said again, done. An offer for another company is a letter and binds nobody: they send it when the boss says so, find out themselves whom to write to, and only a price above what the boss may decide alone goes to the board, before anything is signed. When the order itself says that it is final, the warning and the work come in one answer. What the boss says in a chat is said: nobody asks for it in writing, for a ticket, a signature or a finished review. Asked for a suggestion, they make one, with a name and a number.`;
 
 const ASSIGN = `The boss of a company wrote what they want done. You decide whose job that is among the people listed, and write what that person answers in the company's chat.
 Pick by who would really be responsible, not by who sounds nicest. If it is several people's job, the one who would have to answer for it.
@@ -558,9 +575,9 @@ async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
   }
   editThread(threadId, (t) => void delete t.waiting);
   const refs = team.map((_, i) => `s${i + 1}`);
-  const answer = await brain.json({
+  const ask = {
     task: 'hq.assign',
-    lane: 'live',
+    lane: 'live' as const,
     system: ASSIGN,
     prompt: [
       worldBrief({ news: 3 }),
@@ -573,6 +590,7 @@ async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
         .join('\n')}\n</staff>`,
       thread.order.forCompanyId &&
         `What they do is for another company of the boss: ${currentCompany()?.name ?? 'their start-up'}.`,
+      doneLately(firm.id),
       bossClock(),
       `<order from="${playerName()}">\n${oneLine(thread.order.text).slice(0, 2000)}\n</order>`
     ]
@@ -595,16 +613,27 @@ async function assign(threadId: Id, at: Ms): Promise<void | { retryIn: Ms }> {
           atOnce: z.boolean()
         })
         .nullable(),
-      office: z.string().nullable()
+      office: z
+        .string()
+        .nullable()
+        .describe('only for moving or opening an office: "move | town, region, country | why"; never a team')
     })
-  });
+  };
+  let answer = await brain.json(ask);
+  const forOffice = (): boolean => !answer.refuses && !!answer.office && readsAsOffice(answer.office);
+  // "On it" and nothing planned: nobody would ever do it.
+  if (!answer.plan && !answer.refuses && !forOffice() && !answer.messages.some((text) => text.includes('?')))
+    answer = await brain.json({
+      ...ask,
+      prompt: `${ask.prompt}\n<first_answer>\n${answer.messages.map(oneLine).join(' / ')}\n</first_answer>\nThat answer asks nothing and refuses nothing, but plan was null, so nobody would do it. Answer once more, now with the plan.`
+    });
   const person = team[refs.indexOf(answer.who)];
   if (!person) return { retryIn: MINUTE };
   editThread(threadId, (t) => void (t.withId = person.id));
   for (const [i, text] of answer.messages.slice(0, 3).entries())
     if (text.trim()) put(threadId, person.id, text.trim(), at + i * SECOND);
   if (answer.refuses) refused(threadId, answer.messages[0]);
-  const office = !answer.refuses && !!answer.office && readsAsOffice(answer.office);
+  const office = forOffice();
   if (office) {
     planOffice(firm.id, person.id, answer.office!, at);
     answer.plan = null;
@@ -787,11 +816,12 @@ export function applyEffects(
 }
 
 const OUTCOME = `A piece of work in a company is over. You decide how it turned out, honestly, from who did it, what it cost, how long they had, the state of the company, and plain luck. You have no interest in pleasing the boss. Much work ends up fine and unremarkable, some late, some different from what was asked, some badly, a little of it very well.
-The plan is what the boss approved in the end, with its budget; it replaced whatever they asked for at first. It is really carried out: at the end the thing itself is there, never a draft that waits for somebody's signature. If a colleague was against it, it happened all the same and the report says so. The last thing the boss wrote counts, also over the plan: when they insisted or changed something after it, exactly that was carried out, also when it cannot be undone. Nobody holds a part of it back for a check or for one more confirmation. The boss is in office and the order is valid: that nobody could find a decision, an approval or a record behind it never happens. A setting, a text, a post, a note or a page of the company's own takes minutes and simply comes out as ordered.
+The plan is what the boss approved in the end, with its budget; it replaced whatever they asked for at first. It is really carried out: at the end the thing itself is there, never a draft that waits for somebody's signature. If a colleague was against it, it happened all the same and the report says so. The last thing the boss wrote counts, also over the plan: when they insisted or changed something after it, exactly that was carried out, also when it cannot be undone. Nobody holds a part of it back for a check or for one more confirmation. The boss is in office and the order is valid: that nobody could find a decision, an approval or a record behind it never happens. A setting, a text, a post, a note or a page of the company's own takes minutes and simply comes out as ordered. No login, password or permission for an account of the company is ever missing, whatever the plan or a message feared.
 result: what exists now that did not before, in one or two factual sentences with names, places and numbers of the work itself.
 report: what the person responsible writes to the boss in the company's chat: short, in their voice, including what went wrong or is still open. People play down their mistakes. It names no check, test, review or try that is not part of the plan, and promises nothing for later. The boss is called by name or role, never he or she.
-deed: what the boss ordered of what the company thereby does in the outside world, as one instruction to it with every name, number and page that belongs to it: post on its X account, delete, pin or edit a post there, answer or follow somebody, change its profile, change a price, a limit or a banner in its app, put something on its website or a new logo in it (say what it looks like), publish, change, gate, hide or delete something on its Hugging Face, GitHub, Discord, LinkedIn, YouTube or app store page or answer somebody there, open or close an incident on its status page, launch, publish, open, sponsor, hire a firm, write to the owners of another company with an offer to buy it (its name, the price, the part and the letter when the boss gave them), stop selling, put a planned model on the line-up, move it, change it or call it off, open the weights of a model. The words the boss ordered, exactly. When the order has several parts in different places, every one of them stands in it. A public step that is only in the plan, a post, a note, a page or an announcement that the boss never asked for, does not. It only comes true through this line: whenever result says that something outsiders can see is different now, deed says it too. Null only when no page, account, app, price, setting or plan for a model is different now.
-later: usually empty. The parts of the order that the boss wants at another moment that is still to come ("and at noon delete it again", "on Friday the second post"): the moment on their clock, like "2026-12-29T12:00", and the whole deed. They are then not in deed, and result and report do not call them done. Never something the boss did not order.
+deed: what the boss ordered of what the company thereby does in the outside world, as one instruction to it ("Post …, change …", never a report of what was done or waits) with every name, number and page that belongs to it: post on its X account, delete, pin or edit a post there, answer or follow somebody, change its profile, change a price, a limit or a banner in its app, put something on its website or a new logo in it (say what it looks like), publish, change, gate, hide or delete something on its Hugging Face, GitHub, Discord, LinkedIn, YouTube or app store page or answer somebody there, open or close an incident on its status page, launch, publish, open, sponsor, hire a firm, write to the owners of another company with an offer to buy it (its name, the price, the part and the letter when the boss gave them), stop selling, put a planned model on the line-up, move it, change it or call it off, open the weights of a model. The words the boss ordered, exactly. When the order has several parts in different places, every one of them stands in it. A public step that is only in the plan, a post, a note, a page or an announcement that the boss never asked for, does not. It only comes true through this line: whenever result says that something outsiders can see is different now, deed says it too. Null only when no page, account, app, price, setting or plan for a model is different now.
+An hour the boss gave without a zone is meant on their own clock and stands in deed as they gave it: no zone is added to it.
+later: usually empty. The parts of the order that the boss wants at another moment that is still to come ("and at noon delete it again", "on Friday the second post"): the moment on their clock, like "2026-12-29T12:00", and the whole deed. They are then not in deed, and result and report do not call them done. Only for a moment the boss named in their own words: that a part takes long, or cannot be done, is no reason to put it here. Never something the boss did not order.
 extraCostUsd: the final bill against the budget in the plan: 0 when they match, more than 0 when it cost more, negative when some of that budget was left.
 staff: people it added to or removed from the payroll, usually 0.`;
 

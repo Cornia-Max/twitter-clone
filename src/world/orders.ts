@@ -120,6 +120,11 @@ export function pick<T extends Thing>(
   }
   if (year) return dated.length ? dated.slice(0, MOST_AT_ONCE) : `nothing there is from ${year}`;
   if (/\b(all|every|everything)\b/i.test(wanted)) return typed.slice(0, MOST_AT_ONCE);
+  // "Our datasets", and nothing that tells one from another: all of them.
+  if (
+    kinds.some(([word]) => new RegExp(`^(?:the |our |its |both )*(?:public )?${word}s$`).test(words.trim()))
+  )
+    return typed.slice(0, MOST_AT_ONCE);
   const near = typed.filter(({ id }) => {
     const name = plain(id);
     const rest = words
@@ -201,6 +206,15 @@ export function whichTalks(open: Talk[], said: string, noun = 'discussion'): num
     if (!words.length && open.length === 1 && !count) return [open[0].num];
   }
   return `${quoted.length || words.length ? `no open ${noun} there is called "${said.trim().slice(0, 80)}"` : `it was not said which ${noun} is meant`}. Open are ${listed(open)}`;
+}
+
+/** "recipe-ideas: thirty rows of ideas", "Safety datasets - all of ours": what it is called, and what is said about it. */
+export function called(line: string): { name: string; about?: string } {
+  const [, name, about] = /^\s*([^:\n]{2,80}?)(?::\s+|\s+[-–—]\s+)(\S[\s\S]*)$/.exec(line) ?? [];
+  // "New dataset: recipe-ideas" says what kind of thing it is, and then its name.
+  const kind =
+    /^(?:(?:an?|the|our|new|open|publish|create|public)\s+)*(?:model|data ?set|space|repo|repository|collection|name|title)$/i;
+  return name && !kind.test(name.trim()) ? { name: name.trim(), about: about.trim() } : { name: line.trim() };
 }
 
 /**

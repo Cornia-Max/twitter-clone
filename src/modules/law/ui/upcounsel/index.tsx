@@ -23,7 +23,7 @@ import { homeOf } from '../../engine/cast';
 import { openMarket } from '../../engine/counsel';
 import { acceptProposal, closeJob, postJob } from '../../engine/jobs';
 import { portalLink } from '../../engine/portal';
-import { law } from '../../engine/state';
+import { law, saidNo } from '../../engine/state';
 import { UpcounselLogo } from '../marks';
 import { routeOf, visit } from '../route';
 import styles from '../law.module.css';
@@ -309,7 +309,9 @@ function Directory({
               <p className='mt-3 flex items-center justify-center gap-2 text-[16px] font-semibold'>
                 {average(reviews).toFixed(1)} <Stars value={average(reviews)} size={20} />
               </p>
-              <p className='text-[11px] text-[#75808f]'>Based on {reviews.length} reviews</p>
+              <p className='text-[11px] text-[#75808f]'>
+                Based on {reviews.length === 1 ? 'one review' : `${reviews.length} reviews`}
+              </p>
             </div>
           )}
           <p className='flex items-center gap-4 rounded-[3px] bg-[#f2f4f6] p-3 text-[13px]'>
@@ -421,7 +423,8 @@ function Profile({ lawyer, navigate }: { lawyer: Lawyer; navigate: Go }): React.
           </p>
           {lawyer.reviews.length > 0 && (
             <p className='mt-2 flex items-center justify-center gap-2 text-[13px] font-semibold text-[#777] @3xl:justify-start'>
-              <Stars value={average(lawyer.reviews)} /> {lawyer.reviews.length} reviews
+              <Stars value={average(lawyer.reviews)} /> {lawyer.reviews.length}{' '}
+              {lawyer.reviews.length === 1 ? 'review' : 'reviews'}
             </p>
           )}
           <Facts lawyer={lawyer} />
@@ -503,7 +506,10 @@ function PostJob({
   field: string | null;
   navigate: Go;
 }): React.JSX.Element {
-  const cases = Object.values(law.use((s) => s.cases)).filter(({ stage }) => stage !== 'closed');
+  // The one that is still being fought comes first, not the one that was decided last month.
+  const cases = Object.values(law.use((s) => s.cases))
+    .filter(({ stage }) => stage !== 'closed')
+    .sort((a, b) => Number(!!a.judgment) - Number(!!b.judgment) || b.openedAt - a.openedAt);
   const firms = Object.values(companyState.use((s) => s.items));
   const [about, setAbout] = useState('');
   const [service, setService] = useState(field ?? 'Litigation');
@@ -608,6 +614,7 @@ function Jobs({ id, navigate }: { id?: string; navigate: Go }): React.JSX.Elemen
         <h1 className='mb-6 text-[30px] leading-9 font-semibold'>My Jobs</h1>
         {Object.values(jobs)
           .sort((a, b) => b.at - a.at)
+          .map((j) => ({ ...j, offers: j.proposals.filter((p) => !saidNo(p)).length }))
           .map((j) => (
             <button
               key={j.id}
@@ -616,8 +623,7 @@ function Jobs({ id, navigate }: { id?: string; navigate: Go }): React.JSX.Elemen
             >
               <span className='line-clamp-2'>{j.about}</span>
               <span className='mt-2 block text-[13px] text-[#777]'>
-                {j.field}, <RelativeTime at={j.at} />, {j.proposals.length}{' '}
-                {j.proposals.length === 1 ? 'proposal' : 'proposals'}
+                {j.field}, <RelativeTime at={j.at} />, {j.offers} {j.offers === 1 ? 'proposal' : 'proposals'}
                 {j.closedAt ? ', closed' : ''}
               </span>
             </button>
@@ -625,6 +631,7 @@ function Jobs({ id, navigate }: { id?: string; navigate: Go }): React.JSX.Elemen
         {!Object.keys(jobs).length && <p>You have not posted a job yet.</p>}
       </main>
     );
+  const offers = job.proposals.filter((p) => !saidNo(p));
   return (
     <main className='mx-auto max-w-[930px] px-4 pt-10'>
       <h1 className='mb-2 text-[24px] leading-8 font-semibold'>{job.field}</h1>
@@ -638,7 +645,7 @@ function Jobs({ id, navigate }: { id?: string; navigate: Go }): React.JSX.Elemen
         )}
       </p>
       <h2 className='mt-8 mb-4 text-[20px] font-semibold'>
-        {job.proposals.length} {job.proposals.length === 1 ? 'Proposal' : 'Proposals'}
+        {offers.length} {offers.length === 1 ? 'Proposal' : 'Proposals'}
       </h2>
       {!job.proposals.length && (
         <p className='rounded-[3px] bg-[#f2f4f6] p-6'>
@@ -667,13 +674,19 @@ function Jobs({ id, navigate }: { id?: string; navigate: Go }): React.JSX.Elemen
                 </div>
               </div>
               <p className='mt-3 leading-[22px] whitespace-pre-wrap text-[#777]'>{p.text}</p>
-              <p className='mt-3 text-[13px]'>
-                {p.contingency
-                  ? `Fee: ${Math.round(p.contingency * 100)}% of what is recovered`
-                  : `Estimated total: ${usd(p.estimateCents)}`}{' '}
-                · Retainer: {p.retainerCents ? usd(p.retainerCents) : 'none'}
-              </p>
-              {p.status === 'open' ? (
+              {!saidNo(p) && (
+                <p className='mt-3 text-[13px]'>
+                  {p.contingency
+                    ? `Fee: ${Math.round(p.contingency * 100)}% of what is recovered`
+                    : `Estimated total: ${usd(p.estimateCents)}`}{' '}
+                  · Retainer: {p.retainerCents ? usd(p.retainerCents) : 'none'}
+                </p>
+              )}
+              {saidNo(p) ? (
+                <button className={cn(BLUE, 'mt-4 w-auto! px-5')} onClick={() => navigate('/lawyers')}>
+                  Ask somebody else
+                </button>
+              ) : p.status === 'open' ? (
                 <button
                   className={cn(BLUE, 'mt-4 w-auto! px-5')}
                   onClick={() => {

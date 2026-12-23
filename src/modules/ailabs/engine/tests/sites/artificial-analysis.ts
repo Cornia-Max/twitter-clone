@@ -13,12 +13,18 @@ export const artificialAnalysis: TestSite = {
   url: 'https://artificialanalysis.ai/leaderboards/models',
 
   async test(model) {
+    if (model.unmeasured) return {};
     const result = await evaluate(model);
     return result && { ...result, priceThen: model.outputPerMUsd };
   },
 
   report(model, { at, index = 0, place }) {
     const lab = labEntry(model.labId)?.name;
+    if (model.unmeasured)
+      return {
+        title: `${NAME} lists ${model.name}`,
+        facts: `${NAME} lists ${model.name} by ${lab} with its context window. It has not evaluated the model yet, so there is no result.`
+      };
     // Somebody else measures, so the numbers come out a little different from what the maker says.
     const results = resultsOf(model.capability, NAME, at, model.id, -0.9);
     const compared = results
@@ -38,7 +44,7 @@ export const artificialAnalysis: TestSite = {
     const pages = new Map<string, ChangedPage>();
     for (const { model, found } of listed) {
       const maker = MAKERS[model.labId];
-      if (!maker || found.index === undefined) continue;
+      if (!maker) continue;
       const { cost, priceThen } = found;
       for (const { path, edits, until } of pagesWith({
         name: model.name,

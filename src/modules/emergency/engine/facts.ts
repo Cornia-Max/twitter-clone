@@ -101,6 +101,11 @@ export function truthAbout(one: Pick<Case, 'what' | 'lines' | 'place'>): string 
       : heard && metresBetween(heard.place, one.place) < 120
         ? 'The player is at that place. Who else lives, works or is visiting there is not recorded anywhere.'
         : 'The player is not at that place now.',
+    ...(one.place.kind === 'home'
+      ? []
+      : [
+          'That place is not the home of the player. No shut door is between them and the crew: the crew walks up to them, nobody knocks, nobody asks for a door to be opened.'
+        ]),
     ...machinesAt(one.place),
     ...(tryService('crime')?.truth() ?? []),
     ...publicTrouble(),

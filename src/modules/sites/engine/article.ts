@@ -93,7 +93,7 @@ export function dissect(view: PageView): ArticleParts | null {
   const count = (flow: Element): number => flows.filter((other) => other === flow).length;
   const flow = flows.reduce((best, one) => (count(one) > count(best) ? one : best));
   const head = view.box(title);
-  const hero = [...view.body.querySelectorAll('img, video, svg, picture')].find((one) => {
+  const shown = [...view.body.querySelectorAll('img, video, svg, picture')].find((one) => {
     const box = view.box(one);
     return (
       box.visible &&
@@ -106,6 +106,18 @@ export function dissect(view: PageView): ArticleParts | null {
       !one.parentElement?.closest('picture, svg')
     );
   });
+  // A picture that has not arrived yet takes no room. It stands between the title and the text all the same.
+  const hero =
+    shown ??
+    [...view.body.querySelectorAll('img[src]')].find(
+      (one) =>
+        view.box(one).height < 8 &&
+        !(Number(one.getAttribute('width') ?? 999) < 200) &&
+        !!(title.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+        !!(one.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+        !units.some((unit) => unit.contains(one)) &&
+        !one.closest('nav, header nav, footer, button')
+    );
   return {
     title,
     units,

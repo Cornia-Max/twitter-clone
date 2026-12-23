@@ -1,9 +1,9 @@
 import { bus } from '@/kernel/bus';
 import { clock, DAY, MINUTE } from '@/kernel/clock';
-import { clamp } from '@/kernel/rng';
 import { cancelTask, onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { record } from '@/world/journal';
 import { playerName } from '@/world/player';
+import { sizeOf } from '../race/size';
 import { changeModel, modelById } from '../race/state';
 import { chairOf } from './lab';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
@@ -44,9 +44,6 @@ export function licenseIn(text: string): OpenLicense | undefined {
   if (/own (terms|licen)|condition|custom|communit/i.test(text)) return 'own';
   return undefined;
 }
-
-/** Files need a size, and the maker of a closed model never told it: dearer means larger. It is marked as made up. */
-const sizeOf = (outputPerMUsd: number): number => Math.round(clamp(outputPerMUsd * 14, 4, 2000)) * 1e9;
 
 /** Nine in the morning, that many days from now: when releases go out. */
 export function morningIn(days: number): Ms {

@@ -113,7 +113,7 @@ function AllTab({ query, page, onOpen }: TabProps & { page: number }): React.JSX
               <TopStories query={query} onOpen={onOpen} onMore={() => kinds('news')} />
             )}
             {item(2, 4)}
-            {first && !answer && !local && <PeopleAlsoAsk query={query} onOpen={onOpen} />}
+            {first && !answer && !local && <PeopleAlsoAsk query={query} results={results} onOpen={onOpen} />}
             {item(4, 7)}
             {first && !answer && !local && (
               <ImageStrip query={query} onOpen={onOpen} onMore={() => kinds('images')} />

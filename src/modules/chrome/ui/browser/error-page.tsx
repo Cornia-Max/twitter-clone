@@ -54,6 +54,12 @@ export function problemOf(input: { code: string; host: string }): Problem {
         ],
         code
       };
+    case 'HTTP ERROR 503':
+      return {
+        title: 'This page isn’t working',
+        lines: [`${host} is currently unable to handle this request.`],
+        code
+      };
     default:
       return { title: 'This page isn’t working', lines: [`${host} didn’t send any data.`], code };
   }

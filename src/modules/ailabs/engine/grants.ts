@@ -226,7 +226,10 @@ function testerPowers(actor: Actor): Power[] {
   const untested = race
     .get()
     .sims.filter(
-      (model) => now - model.releasedAt < 40 * DAY && !model.results?.some(({ by }) => by === actor.name)
+      (model) =>
+        !model.unmeasured &&
+        now - model.releasedAt < 40 * DAY &&
+        !model.results?.some(({ by }) => by === actor.name)
     )
     .slice(-5);
   if (!untested.length) return [];

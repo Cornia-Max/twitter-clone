@@ -1,5 +1,6 @@
 import { mail } from '@/world/comms';
 import { clock } from '@/kernel/clock';
+import { asPdf } from '@/ui/sheet-pdf';
 import { gmail } from './state';
 import { looksInBin, matches, parseQuery } from './search';
 import type { Email, EmailAddress, EmailAttachment, EmailCategory } from '@/contracts/comms';
@@ -65,7 +66,7 @@ function toThread(id: Id, items: Email[], muted: ReadonlySet<Id>): Thread {
     muted: muted.has(id),
     category: CATEGORY_ORDER.find((c) => received.some(({ category }) => category === c)) ?? 'primary',
     labels: [...new Set(sorted.flatMap(({ labels }) => labels))],
-    attachments: messages.flatMap(({ attachments }) => attachments ?? []),
+    attachments: messages.flatMap(({ attachments }) => attachments ?? []).map(asPdf),
     snoozedUntil: sorted.find(({ snoozedUntil }) => snoozedUntil)?.snoozedUntil,
     sendAt: sorted.find(({ sendAt }) => sendAt)?.sendAt
   };

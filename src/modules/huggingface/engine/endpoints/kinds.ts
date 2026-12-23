@@ -91,6 +91,12 @@ function weightOf(files: { path: string; size: number }[]): number {
   return some.reduce((sum, { size }) => sum + size, 0);
 }
 
+const cannotBePlayed = (task: string): Pick<Answerer, 'kind' | 'why' | 'help'> => ({
+  kind: 'empty',
+  why: `The real model does ${task.replaceAll('-', ' ')}, and its weights cannot run here. Claude only stands in where words are enough, so nothing answers for it.`,
+  help: 'Models for chat, completion, classification, summaries, translation and questions can be used here.'
+});
+
 function ofThisWorld(repo: RepoRecord): Answerer {
   const { files, inspection, meta } = repo;
   const handler = files.some(({ path }) => path === 'handler.py');
@@ -116,6 +122,11 @@ function ofThisWorld(repo: RepoRecord): Answerer {
   if (weights.length > described.length || (handler && !weights.length)) return { ...base, kind: 'computes' };
   // A lab of this world gave it away, or a stranger built on such a model. Nobody claims the player made it.
   if (described.length && repo.by !== 'player') return { ...base, kind: 'played', chat: isChatTask(task) };
+  // The very files of another model, under a new name: what answers there answers here.
+  if (described.length && repo.copyOf && described.every(({ sha }) => sha === repo.copyOf?.sha))
+    return saysInWords(task)
+      ? { ...base, kind: 'played', chat: isChatTask(task), base: repo.copyOf.id }
+      : { ...base, ...cannotBePlayed(task) };
   if (!weights.length)
     return {
       ...base,
@@ -200,16 +211,7 @@ export async function lookUp(id: string, account = me()): Promise<Lookup> {
   };
   if (!listed.some(({ path }) => isWeights(path)))
     return { ok: true, model: { ...model, kind: 'empty', why: 'There are no weights in this repository.' } };
-  if (!saysInWords(task))
-    return {
-      ok: true,
-      model: {
-        ...model,
-        kind: 'empty',
-        why: `The real model does ${task.replaceAll('-', ' ')}, and its weights cannot run here. Claude only stands in where words are enough, so nothing answers for it.`,
-        help: 'Models for chat, completion, classification, summaries, translation and questions can be used here.'
-      }
-    };
+  if (!saysInWords(task)) return { ok: true, model: { ...model, ...cannotBePlayed(task) } };
   if (task === 'text-classification') model.labels = await labelsOf(data.id);
   return { ok: true, model };
 }

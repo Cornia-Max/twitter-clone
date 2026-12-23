@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { channelFrom, playFrom } from './listings';
+import { channelFrom, playFrom, shortsFrom } from './listings';
 
 it('reads the numbers of an app out of its store page', () => {
   const app: unknown[] = [];
@@ -77,4 +77,34 @@ it('reads a channel with its newest videos', () => {
     videos: '445',
     latest: [{ id: 'aaaaaaaaaaa', title: 'Film aaaaaaaaaaa', views: '133K', publishedAt: now - 2 * 864e5 }]
   });
+});
+
+it('reads the Shorts of a channel, and the length printed on the picture of a video', () => {
+  const page = (list: unknown[]): string =>
+    `<script>var ytInitialData = ${JSON.stringify({ list })};</script>`;
+  const one = (id: string, accessibilityText: string): unknown => ({
+    shortsLockupViewModel: { entityId: `shorts-shelf-item-${id}`, accessibilityText }
+  });
+  expect(
+    shortsFrom(
+      page([
+        one('k5Z7sFwFF7Q', 'Up, up, and away!, 109 thousand views - play Short'),
+        one('aaaaaaaaaaa', 'Quiet, 812 views - play Short'),
+        one('bbbbbbbbbbb', 'Something else')
+      ])
+    )
+  ).toEqual([
+    { id: 'k5Z7sFwFF7Q', title: 'Up, up, and away!', views: '109K' },
+    { id: 'aaaaaaaaaaa', title: 'Quiet', views: '812' }
+  ]);
+  const film = {
+    lockupViewModel: {
+      contentId: 'aaaaaaaaaaa',
+      contentImage: { overlays: [{ thumbnailBadgeViewModel: { text: '1:02:25' } }] },
+      metadata: { lockupMetadataViewModel: { title: { content: 'Film' } } }
+    }
+  };
+  expect(channelFrom(`<meta property="og:title" content="Acme">${page([film])}`)?.latest).toMatchObject([
+    { seconds: 3745 }
+  ]);
 });

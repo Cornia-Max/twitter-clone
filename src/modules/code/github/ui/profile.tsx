@@ -4,6 +4,7 @@ import { Markdown } from '@/ui/markdown';
 import { SimMark } from '@/ui/sim-mark';
 import { updateAccount } from '@/world/accounts';
 import { clock } from '@/kernel/clock';
+import { levers } from '@/world/levers';
 import { compact } from './count';
 import { getApi } from '../data/client';
 import { loadFile, viewOwn } from '../data/source';
@@ -11,6 +12,7 @@ import { asPerson, isMe, useMe } from '../engine/account';
 import { followersNow, myRepos } from '../engine/repos';
 import { pathOf } from '../engine/threads';
 import { allRepos, findRepo, github, threads } from '../engine/state';
+import { holdOn } from '../engine/held';
 import { changed, nameNow } from '../engine/changes';
 import { domainOf, orgNamed } from '../engine/orgs';
 import { A, usePage } from './context';
@@ -545,10 +547,29 @@ function UnreadOrg({ login, tab, retry }: { login: string; tab: Tab; retry: () =
   );
 }
 
+/** GitHub has locked the organisation: the page is there, and nothing on it. */
+function LockedProfile({ login }: { login: string }): React.JSX.Element {
+  return (
+    <div className='mx-auto w-full max-w-3xl p-6'>
+      <Blank icon='no-entry' title={`The ${login} organization has been flagged.`}>
+        <p>
+          Because of that, its profile and repositories are hidden from the public. If you are an owner of
+          this organization and believe this is a mistake, contact support.
+        </p>
+        <p className='mt-4'>
+          GitHub: “{holdOn(login)?.said}” <SimMark provenance='simulated' />
+        </p>
+      </Blank>
+    </div>
+  );
+}
+
 export function ProfilePage({ login, tab: given }: { login: string; tab: string | null }): React.JSX.Element {
   const account = useMe();
   const tab: Tab = given === 'repositories' || given === 'stars' ? given : 'overview';
+  levers.use((s) => s.holds);
   if (isMe(login, account)) return <MyProfile tab={tab} />;
+  if (holdOn(login)) return <LockedProfile login={login} />;
   // An organisation that has written here is still the real one with its real repositories.
   const person = domainOf(login) ? undefined : findPerson(login);
   if (person) return <Simulated person={person} tab={tab} />;

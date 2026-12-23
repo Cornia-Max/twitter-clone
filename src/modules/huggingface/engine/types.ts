@@ -101,6 +101,8 @@ export interface RepoRecord {
   artifactId?: Id;
   /** Nobody has ever said how large the real model is: its size was made up for this world. */
   sizeInvented?: true;
+  /** Duplicated from another repository, and the commit that brought its files. */
+  copyOf?: { id: string; sha: string };
   discussionsOff?: boolean;
   /** Taken down by Hugging Face. `cause` when a notice or a court asked for it, `noticeUrl` where that can be read. */
   disabled?: { reason: string; at: Ms; cause?: Removal['reason']; noticeUrl?: string };

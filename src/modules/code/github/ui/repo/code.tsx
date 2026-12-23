@@ -164,7 +164,7 @@ function FileTable({
           </CommitLine>
         ) : (
           <p className='flex h-[53px] items-center px-4 text-sm text-(--c-fg2)'>
-            {repo.own ? '…' : `Files of ${ref_}. The history cannot be read right now.`}
+            {repo.own ? '…' : 'The history cannot be read right now.'}
           </p>
         )}
       </div>
@@ -389,6 +389,11 @@ export function CodePage({ rest }: { rest: string[] }): React.JSX.Element {
           </div>
           {root && <AheadBehind ref_={ref} />}
           <FileTable tree={files} dir={dir} ref_={ref} latest={commits?.commits[0]} total={commits?.total} />
+          {!repo.own && files.tip === null && (
+            <p className='pt-2 text-xs text-(--c-fg2)'>
+              There may be more files than these: GitHub does not give the whole list right now.
+            </p>
+          )}
           {readmePath && readmeText !== null && (
             <div ref={readmeRef}>
               <ReadmeBox

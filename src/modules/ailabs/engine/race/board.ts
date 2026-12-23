@@ -59,7 +59,8 @@ const all = (value: number): LabModel['capability'] => ({
 export const ENOUGH_VOTES = 600;
 
 /** Arena puts a model on its list some time after its release: votes have to come in first. */
-export const onArena = ({ id }: LabModel): boolean => {
+export const onArena = ({ id, unmeasured }: LabModel): boolean => {
+  if (unmeasured) return false;
   const { due, found } = tests.get();
   return due[id]?.arena === undefined || !!found[id]?.arena;
 };

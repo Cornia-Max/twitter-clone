@@ -58,6 +58,8 @@ declare module '@/kernel/bus' {
     'order.delivered': DeliveredOrder;
     /* ai labs */
     'race.release': LabModel;
+    /** A model of this world never existed after all: its page, its repository and its entries go with it. */
+    'race.unsaid': LabModel;
     /** The weights of a model that was closed are given away. */
     'race.opened': { model: LabModel; license: OpenLicense; gated: boolean; text: string };
     /* press */

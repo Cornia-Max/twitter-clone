@@ -455,10 +455,10 @@ export function MapView(props: MapViewProps): React.JSX.Element {
       ) : (
         <p
           className={cn(
-            'pointer-events-none absolute right-1.5 bottom-0.5 font-google text-[9px] leading-3',
-            theme === 'dark' ? 'text-white/55' : 'text-black/50'
+            'pointer-events-none absolute rounded-[3px] px-1 font-google text-[9px] leading-[13px]',
+            theme === 'dark' ? 'bg-[#1b2530]/80 text-white/60' : 'bg-white/75 text-black/55'
           )}
-          style={{ bottom: (padding?.bottom ?? 0) + 3, right: (padding?.right ?? 0) + 6 }}
+          style={{ bottom: (padding?.bottom ?? 0) + 3, right: 6 }}
         >
           OpenFreeMap © OpenMapTiles Data from OpenStreetMap
         </p>

@@ -3,6 +3,7 @@ import { brain, brainAvailable, BrainError } from '@/brain';
 import { oneLine, quoted } from '@/brain/quote';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
+import { mirror } from '@/mirror';
 import { clamp, rng } from '@/kernel/rng';
 import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
@@ -13,7 +14,7 @@ import { fansAmong } from '@/world/fame';
 import { comeUnder, ledBy, standMark } from '@/world/fans';
 import { activeEmployees, currentCompany } from '@/world/company';
 import { record } from '@/world/journal';
-import { orgActor, orgOf, orgsIn } from '@/world/orgs';
+import { findOrg, orgActor, orgOf, orgsIn } from '@/world/orgs';
 import { inWords, look, saidWithout, shown } from '@/world/pictures';
 import { playerName, withoutRole } from '@/world/player';
 import { profileFor } from './folk';
@@ -23,6 +24,7 @@ import { linkedin, ME, memberOf, members, PAGE, posts } from './state';
 import { REACTIONS } from './types';
 import type { Actor } from '@/contracts/actors';
 import type { Id, MediaItem, Ms, Unsubscribe } from '@/contracts/common';
+import type { NewsItem } from '@/contracts/mirror';
 import type { Comment, Post, Reaction } from './types';
 
 declare module '@/kernel/scheduler' {
@@ -373,7 +375,51 @@ export function refreshFeed(): Promise<boolean> {
 }
 export const feedIsOld = (now: Ms = clock.now()): boolean => now - linkedin.get().feedAt > 5 * HOUR;
 
+/** The pages of newspapers put their real articles there, with the picture. */
+export function pressPosts(news: NewsItem[], old: Post[], now: Ms): Post[] {
+  const there = new Set(old.map(({ article }) => article?.url));
+  const outlets = new Set<string>();
+  return news.flatMap((item): Post[] => {
+    const org = item.sourceDomain ? findOrg(item.sourceDomain) : undefined;
+    if (!org || org.sector !== 'media' || outlets.has(org.domain) || outlets.size > 3) return [];
+    if (!item.imageUrl || !item.snippet || there.has(item.url) || now - item.publishedAt > 2 * DAY) return [];
+    outlets.add(org.domain);
+    const actor = getActor(orgActor(org).id) ?? rememberActor(orgActor(org));
+    const r = rng(item.url);
+    const appeal = r.float(0.2, 0.6);
+    return [
+      {
+        id: newId('lip'),
+        authorId: actor.id,
+        text: item.snippet.trim(),
+        at: Math.min(item.publishedAt, now),
+        article: { url: item.url, title: item.title, site: item.sourceDomain!, imageUrl: item.imageUrl },
+        provenance: 'simulated',
+        appeal,
+        reach: Math.round(followersOfPage(actor) * 0.0004 * (0.2 + appeal * 2)),
+        comments: [],
+        reactedBy: []
+      }
+    ];
+  });
+}
+
 async function fill(): Promise<boolean> {
+  const [papers, people] = await Promise.all([fromThePress(), fromPeople()]);
+  return papers || people;
+}
+
+async function fromThePress(): Promise<boolean> {
+  const topics = await Promise.all(
+    ['business', 'technology'].map((topic) => mirror.news({ topic, limit: 40 }).catch(() => []))
+  );
+  const news = topics.flat();
+  const fresh = pressPosts(news, posts.get().items, clock.now());
+  if (fresh.length) posts.set((s) => void (s.items = [...s.items, ...fresh].sort((a, b) => b.at - a.at)));
+  return fresh.length > 0;
+}
+
+async function fromPeople(): Promise<boolean> {
   if (!brainAvailable('live')) return false;
   const now = clock.now();
   const { connections, following, feedAt } = linkedin.get();
@@ -398,7 +444,8 @@ async function fill(): Promise<boolean> {
     r
       .sample(
         orgs.filter(({ id }) => !recent.has(id)),
-        agency ? 2 : 0
+        // Somebody without contacts yet reads what companies post.
+        agency ? Math.max(2, 6 - people.length) : 0
       )
       .map(async (actor) => ({ actor, facts: await agency!.dossier(actor.id).catch(() => '') }))
   );

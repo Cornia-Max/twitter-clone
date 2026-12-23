@@ -19,6 +19,7 @@ import { readFiles } from '../papers/read';
 import { mimeOf } from '@/ui/mime';
 import { vfs } from '@/kernel/vfs';
 import { vfsUrl } from '@/ui/media-url';
+import type { OpenLicense, SaidModel } from '@/contracts/race';
 import type { Counted, Draft, Fact, Known, Party, Reading } from './state';
 
 /* The player writes what is true, and it is read once: into a few plain sentences they can change, and never judged. */
@@ -40,6 +41,7 @@ size: how large it is for the world, 0 to 1: a private thing 0.05, a story of on
 accuses: somebody did something they would be blamed for.
 grave: true for war, an attack, an outbreak, a disaster with many dead.
 counted: what the story states that a book or a meter keeps in this world and words cannot change: money somebody has, machines somebody owns, who owns a company, how good a model scores, how many people use something. Leave exactly that out of facts and keep everything else. A contract, a product with a name, an own version of a product and its rules are part of a story and are not counted.
+ai_models: every AI model of a lab that the story says is out now, has another price or other terms, or is gone; normally none, and never one that is only planned, rumoured or somebody's own version of a product. maker: the lab as everybody calls it. name: as the lab writes it, with its version ("DeepSeek V5"). what: released, changed or withdrawn. Prices in US dollars per million tokens, context in tokens (1M is 1000000), licence as the story names it; null for everything the story does not say, never a guess. blurb: one plain sentence, what it is and what it is for, without praise and without results.
 question: only when something decisive is missing without which nobody could act on it, one short question with two to four short answers to tap. Normally null; what a sensible person would assume is assumed.
 
 problem: "none" unless the story itself contains one of these, whoever it is about, the same rule for everybody:
@@ -88,8 +90,51 @@ const Schema = z.object({
   grave: z.boolean(),
   long_known: z.boolean().describe('that everybody knows it does not make it true'),
   counted: z.array(z.enum(['money', 'machines', 'ownership', 'models', 'users'])),
+  ai_models: z.array(
+    z.object({
+      maker: z.string(),
+      name: z.string(),
+      what: z.enum(['released', 'changed', 'withdrawn']),
+      context: z.number().nullable(),
+      input: z.number().nullable(),
+      output: z.number().nullable(),
+      openWeights: z.boolean().nullable(),
+      licence: z.string().nullable(),
+      billionParameters: z.number().nullable(),
+      blurb: z.string()
+    })
+  ),
   question: z.object({ text: z.string(), answers: z.array(z.string()) }).nullable()
 });
+
+const given = (value: number | null): value is number =>
+  value !== null && Number.isFinite(value) && value >= 0;
+/** What the story says about models, as far as it says something. */
+export const modelsOf = (answer: Pick<z.infer<typeof Schema>, 'ai_models'>): SaidModel[] =>
+  (answer.ai_models ?? [])
+    .filter(({ name, maker }) => name.trim() && maker.trim())
+    .slice(0, 4)
+    .map((one) => ({
+      maker: oneLine(one.maker),
+      name: oneLine(one.name),
+      what: one.what,
+      blurb: oneLine(one.blurb),
+      ...(given(one.context) && one.context > 0 && { contextLength: one.context }),
+      ...(given(one.input) && { inputPerMUsd: one.input }),
+      ...(given(one.output) && { outputPerMUsd: one.output }),
+      ...(one.openWeights !== null && { openWeights: one.openWeights }),
+      ...(one.licence?.trim() && { license: licenceOf(one.licence) }),
+      ...(given(one.billionParameters) &&
+        one.billionParameters > 0 && { params: one.billionParameters * 1e9 })
+    }));
+const licenceOf = (text: string): OpenLicense =>
+  /\bmit\b/i.test(text)
+    ? 'mit'
+    : /apache/i.test(text)
+      ? 'apache-2.0'
+      : /research|non.?commercial/i.test(text)
+        ? 'research'
+        : 'own';
 
 export type Outcome =
   | { kind: 'reading'; reading: Reading }
@@ -296,6 +341,7 @@ ${files ? `<files_with_it>\n${files}\n</files_with_it>` : ''}`,
   if (!facts.length)
     return { kind: 'no', why: 'There is nothing in it yet that somebody could know. Say who does what.' };
   // A word nobody can read as a date does not hide what Claude has understood.
+  const models = modelsOf(answer);
   const since =
     (draft.since && readSince(draft.since, now)) ||
     readSince(answer.since, now) ||
@@ -316,7 +362,8 @@ ${files ? `<files_with_it>\n${files}\n</files_with_it>` : ''}`,
       accuses: answer.accuses,
       grave: answer.grave || GRAVE.test(said),
       news: !answer.long_known,
-      counted: [...new Set(answer.counted as Counted[])]
+      counted: [...new Set(answer.counted as Counted[])],
+      ...(models.length && { models })
     }
   };
 }

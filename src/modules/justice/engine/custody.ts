@@ -14,7 +14,7 @@ import { notify } from '@/world/comms';
 import { publishHeadline } from '@/world/headlines';
 import { record } from '@/world/journal';
 import { usd } from '@/world/money';
-import { localName } from '@/world/local-names';
+import { ownName } from '@/world/local-names';
 import { persona } from '@/world/personas';
 import { isPoliceStation, policeActor, policeIn, wordFor } from '@/world/police';
 import { byTheirName, playerName, simulatedPhoneNumber } from '@/world/player';
@@ -56,7 +56,7 @@ const custodyOf = (id: Id | undefined): Custody | undefined => {
 function sergeantAt(place: Place): Officer {
   const seed = `justice:sergeant:${place.id}`;
   const base = persona(seed);
-  const local = localName(seed, place.countryCode);
+  const local = ownName(`justice_${base.id}`, seed, place.countryCode);
   const rank = wordFor(policeIn(place).sergeant, local?.presents);
   const actor = rememberActor({
     ...base,
@@ -828,7 +828,7 @@ export function held(): ReturnType<JusticeService['held']> {
 function cellmate(custody: Custody): Id {
   const seed = `justice:cellmate:${custody.id}`;
   const base = persona(seed);
-  const local = localName(seed, custody.country);
+  const local = ownName(`justice_${base.id}`, seed, custody.country);
   return rememberActor({
     ...base,
     id: `justice_${base.id}`,
@@ -995,7 +995,7 @@ export function officersOf(place: Place, shift = 'car'): Officer[] {
   return [0, 1].map((i): Officer => {
     const seed = `justice:officer:${place.city}:${shift}:${i}:${Math.floor(clock.now() / (7 * DAY))}`;
     const base = persona(seed);
-    const local = localName(seed, place.countryCode);
+    const local = ownName(`justice_${base.id}`, seed, place.countryCode);
     const rank = wordFor(force.officer, local?.presents);
     const actor = rememberActor({
       ...base,

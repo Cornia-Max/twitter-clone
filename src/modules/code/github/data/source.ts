@@ -282,7 +282,7 @@ export async function loadCommits(
   repo: RepoView,
   ref: string,
   options: { path?: string; page?: number } = {}
-): Promise<Loaded<{ commits: CommitView[]; more: boolean; total?: number }>> {
+): Promise<Loaded<{ commits: CommitView[]; more: boolean; total?: number; partial?: boolean }>> {
   const { path, page = 1 } = options;
   if (repo.own) {
     const store = gitStore(repo.own.volume);
@@ -302,11 +302,11 @@ export async function loadCommits(
   const query = new URLSearchParams({ sha: ref, per_page: String(COMMITS_PER_PAGE) });
   if (page > 1) query.set('page', String(page));
   if (path) query.set('path', path);
-  const { data, status } = await getApi<ApiCommit[]>(`/repos/${repo.fullName}/commits?${query}`);
+  const { data, status, partial } = await getApi<ApiCommit[]>(`/repos/${repo.fullName}/commits?${query}`);
   if (!data) return { state: status === 404 ? 'missing' : 'offline' };
   return {
     state: 'ok',
-    data: { commits: data.map(viewApiCommit), more: data.length === COMMITS_PER_PAGE }
+    data: { commits: data.map(viewApiCommit), more: data.length === COMMITS_PER_PAGE, partial }
   };
 }
 

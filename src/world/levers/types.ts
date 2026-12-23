@@ -1,4 +1,5 @@
 import type { Id, Ms } from '@/contracts/common';
+import type { Plan } from './plan';
 
 /** Something one company holds that others cannot do without. */
 export type GripId =
@@ -81,6 +82,8 @@ export interface Hold {
   truth: string;
   fightId?: Id;
   headlineId?: Id;
+  /** 'Until I let go': it has no date of its own. */
+  open?: boolean;
   /** What the one hit tells its own users at the place. */
   answer?: { at: Ms; text: string };
   /** A way round it that works from then on. */
@@ -110,6 +113,38 @@ export interface FightStep {
   quiet?: boolean;
 }
 
+export interface Offer {
+  by: Id;
+  text: string;
+  cents: number;
+  /** Who pays that money. Offers from before this was kept are paid by whoever made them. */
+  payer?: Id;
+  at: Ms;
+}
+
+export interface Around {
+  /** Whose engineers. Absent in older worlds: those of the one hit first. */
+  by?: Id;
+  text: string;
+  days: number;
+  cents: number;
+  startedAt?: Ms;
+}
+
+export interface Case {
+  id: Id;
+  by: Id;
+  law: 'authority' | 'court';
+  /** 'the European Commission' */
+  where: string;
+  about: string;
+  at: Ms;
+  dueAt: Ms;
+  /** What it is about: these were held up when it was filed. */
+  holds: Id[];
+  ruled?: { at: Ms; stop: boolean; text: string };
+}
+
 /** Two companies that go at each other, from the first blow to the end. */
 export interface Fight {
   id: Id;
@@ -120,10 +155,24 @@ export interface Fight {
   steps: FightStep[];
   turns: number;
   /** Terms on the table that would end it. */
-  offer?: { by: Id; text: string; cents: number; at: Ms };
-  /** A way round that the staff of the player could build. */
-  plan?: { text: string; days: number; cents: number; startedAt?: Ms };
+  offer?: Offer;
+  /** A way round it, planned or being built. `by`: whose engineers. */
+  plan?: Around;
+  /** The same of the other side, when both are held up. */
+  otherPlan?: Around;
+  /** Brought before a judge or an authority, oldest first. */
+  cases?: Case[];
   /** What reaches the support of the one hit, when the player runs it. */
   tickets?: { id: Id; at: Ms; name: string; text: string }[];
   over?: { at: Ms; how: string };
+}
+
+/** A decision that is being thought about: against whom, the wish, how long, and the paper once it is written. */
+export interface Sheet {
+  who: Id;
+  text: string;
+  days: string;
+  /** Their people are asked since then. */
+  askedAt?: Ms;
+  plan?: Plan;
 }

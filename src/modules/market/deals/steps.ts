@@ -44,7 +44,7 @@ import {
   buyerRole,
   purse
 } from './buyer';
-import { accepted, booksOf, filingOf, situationOf } from './situation';
+import { accepted, booksOf, filingOf, ownersTurn, situationOf } from './situation';
 import {
   change,
   DEAL_ROOM,
@@ -402,7 +402,7 @@ const Resolution = z.object({
 });
 
 const RESOLVES = `You are the board of a company. Its head wants it to buy another company and asks for your resolution, because the price is above what they may decide alone. First your head of finance and your general counsel tell you what they think, each from their own desk and not always of one mind; then you decide.
-Weigh the price against what the company to be bought is worth and against the money that is there, what the purchase brings, what it distracts from, and how far you trust the head. You may say yes, no, yes under a condition, or yes only up to another price. You are neither against buying nor for it: most boards approve a sensible purchase that the company can pay, and turn down one that eats its reserves or that nobody has explained.`;
+Weigh the price against what the company to be bought is worth and against the money that is there, what the purchase brings, what it distracts from, and how far you trust the head. You may say yes, no, yes under a condition, or yes only up to another price. The order in which such a purchase goes is fixed: first both sides settle on a price, then a letter of intent that binds nobody opens the books of the other company, then the accountants go through them, and only the purchase agreement binds. So nobody can show you audited books before the letter of intent. Your vote is about the price: a yes allows the head to go up to it. A condition says what the books have to show or the purchase agreement has to contain, never what has to be there before the letter of intent. Whoever does not want to pay that price names another one, or says no. You are neither against buying nor for it: most boards approve a sensible purchase that the company can pay, and turn down one that eats its reserves or that nobody has explained.`;
 
 /** Its own board votes on a price. `at` is the price the yes may cover at most when they name none. */
 async function resolve(
@@ -418,7 +418,7 @@ async function resolve(
       worldBrief(),
       `<body>\nBoard of ${buyerName(p)}.\n${boardCard(p)}\n</body>`,
       situationOf({ ...p, approvals: [], board: undefined }),
-      `The head asks for a resolution to buy ${percent(p.share)} of ${p.name} for ${usd(cents)}. ${buyerName(p)} has ${big(purse(p))}.${p.planned ? ' It would be a public offer to all shareholders, over the head of the board there.' : ''}`
+      `The head asks for a resolution to buy ${percent(p.share)} of ${p.name} for ${usd(cents)}. ${buyerName(p)} has ${big(purse(p))}${purse(p) > cents ? `: the price is ${Math.max(1, Math.round((cents / purse(p)) * 100))}% of that` : ', which is less than the price'}.${p.planned ? ' It would be a public offer to all shareholders, over the head of the board there.' : ''}`
     ].join('\n'),
     schema: Resolution
   });
@@ -1247,6 +1247,16 @@ function check(id: Id): void {
   if (p.silence >= 2) {
     noteAbout(p.companyId, `The player asked about buying ${p.name}, then stopped answering.`, -5);
     return over(id, `${p.name} stopped waiting for an answer.`);
+  }
+  // Once they are made to say it. After that a buyer who stays away is one who stays away.
+  if (ownersTurn(p) && !p.askCents && !p.silence) {
+    change(id, (d) => void d.silence++);
+    nudge(
+      id,
+      'The buyer has given all that was asked for and waits for the owners, who have met by now. Write what they say to the price: yes, no, or the price they want instead, with their reason.',
+      { in: 0 }
+    );
+    return checkLater(id);
   }
   change(id, (d) => void d.silence++);
   nudge(

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
+import { isOnline } from '@/os/connection';
 import { AtSign, CaseSensitive, Clock, Hash, Plus, SendHorizontal, Slash, Smile, X } from 'lucide-react';
 import { useNow } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
@@ -173,6 +174,8 @@ export function Composer({
     if (!text.trim() && !files.length) return;
     const real = realNumberIn(text) || openGap(text);
     if (real) return setProblem(real);
+    if (!isOnline())
+      return setProblem('You’re offline. This stays here as a draft until you’re connected again.');
     if (text.startsWith('/') && !thread) {
       const done = runCommand(channel.id, text);
       if (done) {

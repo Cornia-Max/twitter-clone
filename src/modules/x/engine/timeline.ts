@@ -1,5 +1,6 @@
 import { clock, MINUTE } from '@/kernel/clock';
 import { mirror } from '@/mirror';
+import { isOnline } from '@/os/connection';
 import { importPosts } from './posts';
 import { profilePosts } from './selectors';
 import { accounts, reach, reachKey, session, setBusy, setTrouble } from './state';
@@ -53,6 +54,7 @@ export async function readOn(accountId: Id, tab: XProfileTab): Promise<void> {
   if (!part || !handle) return;
   const key = reachKey(accountId, part);
   if (session.get().busy[key] || reach.get().by[key]?.end) return;
+  if (!isOnline()) return setTrouble(key, 'Something went wrong. Try reloading.');
   setBusy(key, true);
   setTrouble(key);
   try {

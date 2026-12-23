@@ -31,7 +31,7 @@ import { topicOf } from './topics';
 import type { Actor, TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { SocialService } from '@/contracts/social';
-import type { StoredAccount, StoredPost } from './types';
+import type { StoredAccount, StoredPost, Wave } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -178,6 +178,29 @@ async function speak(
   return { text, when: Math.max(at, clock.now()) + Math.min(answer.delayMs, 36 * HOUR) };
 }
 
+/** They answer whoever calls them, thousands of times a day. Nobody has those answers in their feed. */
+const ON_CALL = new Set(['grok', 'askperplexity', 'threadreaderapp']);
+
+/** How many have an answer of theirs on the screen: the larger the account, the smaller the part that sees answers. */
+const readersOfAnswer = ({ handle, followers }: StoredAccount): number =>
+  ON_CALL.has(handle.toLowerCase())
+    ? chaos.float(60, 900)
+    : followers * chaos.float(0.003, 0.014) * Math.min(1.5, (Math.max(1, followers) / 1_000_000) ** -0.2);
+
+function waveOfAnswer(readers: number, at: Ms): Wave {
+  const likes = Math.round(readers * chaos.float(0.005, 0.022));
+  return {
+    at,
+    tau: chaos.float(60, 240) * MINUTE,
+    views: Math.round(readers),
+    likes,
+    reposts: Math.round(likes * chaos.float(0.02, 0.08)),
+    replies: Math.min(90, Math.round(likes * chaos.float(0.004, 0.03))),
+    quotes: 0,
+    bookmarks: Math.round(likes * chaos.float(0.01, 0.05))
+  };
+}
+
 /** Their words are out, and everybody who reads them comes to look. */
 function publish(
   post: StoredPost,
@@ -194,14 +217,11 @@ function publish(
     at: when,
     ...(quote ? { quoteId: post.id } : { replyTo: parent ?? post })
   });
+  const readers = readersOfAnswer(real) + readersOf(post) * chaos.float(0.02, 0.2);
   reply.waves = [
-    bystanderWave({
-      actor: { reach: quote ? real.followers : real.followers * 0.2 },
-      appeal: 0.4,
-      at: when,
-      crowd: quote ? 0 : readersOf(post),
-      seed: reply.id
-    })
+    quote
+      ? bystanderWave({ actor: { reach: real.followers }, appeal: 0.4, at: when, seed: reply.id })
+      : waveOfAnswer(readers, when)
   ];
   if (picture) reply.making = true;
   putPosts([reply]);
@@ -212,8 +232,12 @@ function publish(
     { at: when }
   );
   if (parent) return reply.id;
-  // Their followers now see the player's post too.
-  const views = Math.round(real.followers * chaos.float(0.0015, 0.008));
+  // Their followers now see the player's post too: an answer is shown below what it answers.
+  const views = Math.round(
+    quote
+      ? real.followers * chaos.float(0.0015, 0.008)
+      : readersOfAnswer(real) + readers * chaos.float(0.4, 0.7)
+  );
   const likes = Math.round(views * chaos.float(0.004, 0.015));
   const wave = {
     at: when,
@@ -228,6 +252,24 @@ function publish(
     addWave(p, wave, clock.now());
     collectVotes(p, wave);
   });
+  // Whoever opens the answer reads the conversation from its beginning.
+  for (const above of quote ? [] : ancestorsOf(post))
+    if (above.provenance !== 'mirrored')
+      patchPost(above.id, (p) => {
+        const part = chaos.float(0.5, 0.9);
+        const liked = Math.round(likes * part * chaos.float(0.3, 0.9));
+        addWave(
+          p,
+          {
+            at: when,
+            tau: wave.tau,
+            views: Math.round(views * part),
+            likes: liked,
+            reposts: Math.round(liked * 0.05)
+          },
+          clock.now()
+        );
+      });
   addPulse({ at: when, weight: pulseWeight(views), mood: 0.2 });
   // Hardly one in two thousand stays, and out of a crowd like that it still is a crowd.
   const staying = Math.round(views * chaos.float(0.0002, 0.0007));

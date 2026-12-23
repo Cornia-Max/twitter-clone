@@ -17,20 +17,7 @@ import { WHO_RINGS } from '../../engine/calls/callers';
 import { openCallScreen } from '../../engine/calls/calls';
 import { callNow, calls } from '../../engine/calls/state';
 import { numberOf } from '../../engine/directory';
-import {
-  Btn,
-  choose,
-  Fab,
-  Icon,
-  IconBtn,
-  More,
-  Nav,
-  routeOf,
-  SearchField,
-  Setting,
-  Switch,
-  TAP
-} from '../kit';
+import { Btn, choose, Icon, IconBtn, More, Nav, routeOf, SearchField, Setting, Switch, TAP } from '../kit';
 import { Root } from '../root';
 import { CallBar } from './call-screen';
 import { DialPad, useCall } from './dial-pad';
@@ -40,15 +27,14 @@ import { Voicemails } from './voicemail';
 import type { SurfaceProps } from '@/contracts/module';
 
 const TABS = [
-  { id: 'favorites', label: 'Favorites', icon: 'star', iconOn: 'star_fill' },
-  { id: 'recents', label: 'Recents', icon: 'schedule', iconOn: 'schedule_fill' },
-  { id: 'contacts', label: 'Contacts', icon: 'perm_contact_calendar', iconOn: 'perm_contact_calendar_fill' },
+  { id: 'home', label: 'Home', icon: 'home', iconOn: 'home_fill' },
+  { id: 'dial', label: 'Keypad', icon: 'dialpad', iconOn: 'dialpad_fill' },
   { id: 'voicemail', label: 'Voicemail', icon: 'voicemail', iconOn: 'voicemail_fill' }
 ] as const;
 
 export default function Phone({ path, navigate, back }: SurfaceProps): React.JSX.Element {
   const { parts, query } = routeOf(path);
-  const [page = 'recents', id] = parts;
+  const [page = 'home', id] = parts;
   const { log, voicemails } = calls.use();
   const active = callNow.use((s) => !!s.call && s.call.phase !== 'ended');
   const { call, refused } = useCall();
@@ -57,7 +43,7 @@ export default function Phone({ path, navigate, back }: SurfaceProps): React.JSX
   // '/call' leads back to the call that is on, '/call/<person>' starts one.
   useEffect(() => {
     if (page !== 'call') return;
-    navigate('/recents', { replace: true });
+    navigate('/home', { replace: true });
     if (active) return openCallScreen();
     const actor = id ? getActor(id) : undefined;
     if (actor) call(actor.handles.phone ?? numberOf(actor));
@@ -66,17 +52,11 @@ export default function Phone({ path, navigate, back }: SurfaceProps): React.JSX
 
   const missed = log.filter((e) => e.outcome === 'missed' && !e.seen).length;
   const unheard = voicemails.filter(({ heard }) => !heard).length;
-  const tab = TABS.some((t) => t.id === page) ? page : 'recents';
+  // '/recents' and '/favorites' are both on the first page.
+  const tab = TABS.some((t) => t.id === page) ? page : 'home';
 
   const main =
-    page === 'dial' ? (
-      <DialPad
-        key={path}
-        first={query.get('number') ?? ''}
-        onClose={back}
-        onVoicemail={() => navigate('/voicemail', { replace: true })}
-      />
-    ) : page === 'search' ? (
+    page === 'search' ? (
       <section className='flex h-full flex-col'>
         <SearchField
           value={text}
@@ -94,6 +74,16 @@ export default function Phone({ path, navigate, back }: SurfaceProps): React.JSX
       <History key={path} number={id} call={query.get('call')} onCall={call} back={back} />
     ) : page === 'settings' ? (
       <PhoneSettings back={back} />
+    ) : page === 'contacts' ? (
+      <section className='flex h-full flex-col'>
+        <header className='flex h-16 shrink-0 items-center px-1'>
+          <IconBtn icon='arrow_back' label='Back' onClick={back} />
+          <h1 className='px-2 text-[22px]'>Contacts</h1>
+        </header>
+        <div className='min-h-0 flex-1 overflow-y-auto pb-6'>
+          <ContactsTab />
+        </div>
+      </section>
     ) : null;
 
   return (
@@ -104,48 +94,53 @@ export default function Phone({ path, navigate, back }: SurfaceProps): React.JSX
       ) : (
         <div className='flex min-h-0 flex-1 flex-col @min-[44rem]:flex-row'>
           <div className='relative flex min-h-0 min-w-0 flex-1 flex-col'>
-            <div className='mx-3 mt-3 flex h-14 shrink-0 items-center rounded-full bg-(--surface) dark:bg-(--high) @min-[44rem]:mx-auto @min-[44rem]:w-[calc(100%-3rem)] @min-[44rem]:max-w-[52rem]'>
-              <button
-                type='button'
-                onClick={() => navigate('/search')}
-                className={cn(
-                  'flex h-full min-w-0 flex-1 items-center gap-4 rounded-full pl-4 text-left text-(--sub)',
-                  TAP
-                )}
-              >
-                <Icon name='search' /> <span className='truncate text-base'>Search contacts & places</span>
-              </button>
-              <More
-                items={[
-                  {
-                    label: 'Clear call history',
-                    disabled: !log.length,
-                    onSelect: () => calls.set((s) => void (s.log = []))
-                  },
-                  { label: 'Blocked numbers', onSelect: () => openApp('messages', '/settings') },
-                  { label: 'Settings', onSelect: () => navigate('/settings') }
-                ]}
+            {tab === 'dial' ? (
+              <DialPad
+                key={path}
+                first={query.get('number') ?? ''}
+                onClose={back}
+                onVoicemail={() => navigate('/voicemail', { replace: true })}
               />
-            </div>
-            <div className='min-h-0 flex-1 overflow-y-auto pb-24'>
-              <div className='mx-auto max-w-[54rem] @min-[44rem]:px-3'>
-                {tab === 'favorites' ? (
-                  <Favourites onCall={call} />
-                ) : tab === 'contacts' ? (
-                  <ContactsTab />
-                ) : tab === 'voicemail' ? (
-                  <Voicemails onCall={call} />
-                ) : (
-                  <Recents onCall={call} navigate={navigate} />
-                )}
-              </div>
-            </div>
-            <Fab
-              icon='dialpad'
-              label='Dial pad'
-              onClick={() => navigate('/dial')}
-              className='absolute right-4 bottom-4'
-            />
+            ) : (
+              <>
+                <div className='mx-3 mt-3 flex h-14 shrink-0 items-center rounded-full bg-(--surface) dark:bg-(--high) @min-[44rem]:mx-auto @min-[44rem]:w-[calc(100%-3rem)] @min-[44rem]:max-w-[52rem]'>
+                  <button
+                    type='button'
+                    onClick={() => navigate('/search')}
+                    className={cn(
+                      'flex h-full min-w-0 flex-1 items-center gap-4 rounded-full pl-4 text-left text-(--sub)',
+                      TAP
+                    )}
+                  >
+                    <Icon name='search' /> <span className='truncate text-base'>Search contacts</span>
+                  </button>
+                  <More
+                    items={[
+                      {
+                        label: 'Clear call history',
+                        disabled: !log.length,
+                        onSelect: () => calls.set((s) => void (s.log = []))
+                      },
+                      { label: 'Contacts', onSelect: () => navigate('/contacts') },
+                      { label: 'Blocked numbers', onSelect: () => openApp('messages', '/settings') },
+                      { label: 'Settings', onSelect: () => navigate('/settings') }
+                    ]}
+                  />
+                </div>
+                <div className='min-h-0 flex-1 overflow-y-auto pb-6'>
+                  <div className='mx-auto max-w-[54rem] @min-[44rem]:px-3'>
+                    {tab === 'voicemail' ? (
+                      <Voicemails onCall={call} />
+                    ) : (
+                      <>
+                        <Favourites onCall={call} onAll={() => navigate('/contacts')} />
+                        <Recents onCall={call} navigate={navigate} />
+                      </>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
           <Nav
             className='bg-(--high) dark:bg-(--surface) @min-[44rem]:bg-transparent!'
@@ -153,7 +148,7 @@ export default function Phone({ path, navigate, back }: SurfaceProps): React.JSX
             onSelect={(next) => navigate(`/${next}`, { replace: true })}
             items={TABS.map((t) => ({
               ...t,
-              badge: t.id === 'recents' ? missed : t.id === 'voicemail' ? unheard : 0
+              badge: t.id === 'home' ? missed : t.id === 'voicemail' ? unheard : 0
             }))}
           />
         </div>

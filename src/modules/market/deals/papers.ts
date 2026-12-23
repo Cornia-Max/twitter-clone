@@ -3,7 +3,7 @@ import { brain, brainAvailable, BrainError } from '@/brain';
 import { clock, DAY } from '@/kernel/clock';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { getActor } from '@/world/actors';
-import { offerAgreement } from '@/world/agreements';
+import { getAgreement, offerAgreement } from '@/world/agreements';
 import { usd } from '@/world/money';
 import { buyerName } from './buyer';
 import { listings } from './listings';
@@ -229,7 +229,13 @@ export const paperKey = (id: Id, kind: 'letter' | 'contract'): string => `paper:
 export const drawUp = (id: Id, kind: 'letter' | 'contract', after = 3 * 3_600_000): void =>
   void schedule('market.paper', { id, kind }, { in: after, key: paperKey(id, kind) });
 
-export function confidentiality(p: Pursuit): void {
+/** Ten days are short for somebody who is away. What ran out or was refused can be had again, from either side. */
+export function ndaLapsed(p: Pursuit): boolean {
+  const status = p.ndaId && getAgreement(p.ndaId)?.status;
+  return status === 'expired' || status === 'declined';
+}
+
+export function confidentiality(p: Pursuit): Id {
   const office = officeOf(p);
   const agreement = offerAgreement({
     kind: 'nda',
@@ -254,6 +260,7 @@ export function confidentiality(p: Pursuit): void {
     expiresAt: clock.now() + 10 * DAY
   });
   change(p.id, (d) => void (d.ndaId = agreement.id), 'Confidentiality agreement sent');
+  return agreement.id;
 }
 const ndaPenalty = (p: Pursuit): number =>
   Math.round(Math.min(500_000_000, Math.max(500_000, (p.worthCents ?? 0) * p.share * 0.001)));

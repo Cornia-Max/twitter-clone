@@ -3,7 +3,7 @@ import { BrandLogo } from '@/ui/brand-logo';
 import { getBrand } from '@/ui/brands';
 import { getApp, os, osUi } from '../api';
 import { AppSurface, HostedSurface } from '../surface';
-import { colourAt, css, isDark, tones } from './chrome-tone';
+import { colourAt, css, isDark, pictureAt, runsAcross, tones } from './chrome-tone';
 import { useMetrics } from './metrics';
 import { stage } from './stage';
 
@@ -34,6 +34,8 @@ function useEdges(id: string, ref: React.RefObject<HTMLDivElement | null>): void
       const surface = root.querySelector('[data-surface]')?.getBoundingClientRect();
       if (!surface || root.style.transform || document.hidden) return;
       const top = colourAt(root, surface.left + 3, surface.top + 2);
+      const right = colourAt(root, surface.right - 3, surface.top + 2);
+      const picture = pictureAt(root, surface);
       // The rounded corner of a drawn phone cuts the edge off.
       const bottom =
         colourAt(root, surface.left + 3, surface.bottom - 2) ??
@@ -41,25 +43,70 @@ function useEdges(id: string, ref: React.RefObject<HTMLDivElement | null>): void
         top;
       const old = tones.get().byApp[id];
       const next = {
-        top: fixed?.background ?? (top ? css(top) : (old?.top ?? '')),
-        bottom: bottom ? css(bottom) : (fixed?.background ?? old?.bottom ?? ''),
-        lightIcons: fixed
-          ? fixed.foreground === 'light'
-          : top
+        top: top
+          ? right && css(right) !== css(top) && runsAcross(surface)
+            ? `linear-gradient(90deg, ${css(top)}, ${css(right)})`
+            : css(top)
+          : (old?.top ?? fixed?.background ?? ''),
+        bottom: bottom ? css(bottom) : (old?.bottom ?? fixed?.background ?? ''),
+        lightIcons:
+          !!picture ||
+          (top
             ? isDark(top)
-            : (old?.lightIcons ?? theme === 'dark'),
-        lightPill: bottom ? isDark(bottom) : (old?.lightPill ?? theme === 'dark')
+            : (old?.lightIcons ?? (fixed ? fixed.foreground === 'light' : theme === 'dark'))),
+        lightPill: bottom ? isDark(bottom) : (old?.lightPill ?? theme === 'dark'),
+        picture
       };
-      if (old && Object.entries(next).every(([key, value]) => old[key as keyof typeof old] === value)) return;
+      if (old && JSON.stringify(old) === JSON.stringify(next)) return;
       tones.set((s) => void (s.byApp[id] = next));
     };
     const soon = [60, 250, 440, 540].map((ms) => setTimeout(read, ms));
     const timer = setInterval(read, 700);
+    // A banner under the bar moves along with every bit of scrolling; for plain colours the timer is enough.
+    let asked = 0;
+    const scrolled = (): void => {
+      if (!tones.get().byApp[id]?.picture) return;
+      asked ||= requestAnimationFrame(() => {
+        asked = 0;
+        read();
+      });
+    };
+    root.addEventListener('scroll', scrolled, { capture: true, passive: true });
     return () => {
+      root.removeEventListener('scroll', scrolled, { capture: true });
+      cancelAnimationFrame(asked);
       soon.forEach(clearTimeout);
       clearInterval(timer);
     };
   }, [id, ref, active, awake, path, theme, mode]);
+}
+
+/**
+ * A banner goes on under the status bar: its upper edge mirrored and out of focus, a little darker so that the clock
+ * can be read.
+ */
+function PictureTop({
+  src,
+  width,
+  height,
+  x,
+  y,
+  bar
+}: NonNullable<ReturnType<typeof pictureAt>> & { bar: number | string }): React.JSX.Element {
+  return (
+    <div aria-hidden className='absolute inset-x-0 top-0 overflow-hidden' style={{ height: bar }}>
+      <div
+        className='absolute inset-0 -scale-y-100 blur-[5px]'
+        style={{
+          backgroundImage: `url(${JSON.stringify(src)})`,
+          backgroundSize: `${width}px ${height}px`,
+          backgroundPosition: `${x}px ${y}px`,
+          backgroundRepeat: 'no-repeat'
+        }}
+      />
+      <div className='absolute inset-0 bg-linear-to-b from-black/45 to-black/10' />
+    </div>
+  );
 }
 
 const AppWindow = memo(function AppWindow({ id }: { id: string }): React.JSX.Element {
@@ -80,6 +127,7 @@ const AppWindow = memo(function AppWindow({ id }: { id: string }): React.JSX.Ele
         className='absolute inset-x-0 top-0 transition-colors duration-150'
         style={{ height: statusBar, background: tone?.top || fixed || fallback }}
       />
+      {tone?.picture && <PictureTop {...tone.picture} bar={statusBar} />}
       <div className='absolute inset-x-0' style={{ top: statusBar, bottom: appBottom }}>
         <AppSurface appId={id} />
       </div>

@@ -330,7 +330,7 @@ export async function castStaff(firm: Firm, at: Ms): Promise<void> {
           `<real_people_never_to_be_used>\n${real.join(', ')}\n</real_people_never_to_be_used>`,
         seated
           ? `${standing(firm.id)} Nobody was bought or sold: only the chief changed. The chief is ${playerName()}, who is not in the list. The first one in it is the second in command.`
-          : `${playerName()} took it over ${new Date(firm.since).toLocaleDateString('en-US', { dateStyle: 'medium' })}.`,
+          : `${playerName()} took it over ${new Date(firm.since).toLocaleDateString('en-US', { dateStyle: 'medium' })}. Who founded it has sold and is not in the list: nobody here is a founder.`,
         `Invent ${count} people. ${seated ? 'Everybody who leads a department is among them, whoever speaks for safety, legal, press, finance and staff first.' : 'With fewer than fifteen on the payroll that is everybody.'}`
       ]
         .filter(Boolean)

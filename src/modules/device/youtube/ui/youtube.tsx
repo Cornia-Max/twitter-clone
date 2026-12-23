@@ -14,10 +14,13 @@ import { record } from '@/world/journal';
 import { AccountPicture, Btn, Empty, Icon, IconBtn, M3, More, TAP } from '../../shared/kit';
 import { parseRoute, routeTo } from '../../shared/route';
 import {
+  alsoFits,
+  channelMeant,
   clockText,
   countChannel,
   countVideo,
   dayLabel,
+  fillResults,
   interleave,
   loadVideo,
   noteSearch,
@@ -33,7 +36,9 @@ import {
 import { changed, inThisWorld, listed } from '../changed';
 import { videoRef } from '../talk';
 import { Comments, CommentsCard } from './comments';
+import { BellButton, CastButton, Notifications } from './bell';
 import { Player } from './player';
+import { Shorts, ShortsMark } from './shorts';
 import { Community, Studio, useBoss } from './studio';
 import type { SurfaceProps } from '@/contracts/module';
 import type { IconName } from '../../shared/kit';
@@ -69,6 +74,11 @@ export default function YouTube({ path, host, navigate, back }: SurfaceProps): R
         go={navigate}
       />
     );
+  else if (first === 'shorts' && !id)
+    [page, tab] = [
+      <Shorts key='shorts' go={navigate} share={shareVideo} Subscribe={SubscribeButton} />,
+      'shorts'
+    ];
   else if (term) page = <Results key={term} term={term} go={navigate} />;
   else if (first.startsWith('@') || first === 'channel' || first === 'c' || first === 'user')
     page = (
@@ -82,6 +92,7 @@ export default function YouTube({ path, host, navigate, back }: SurfaceProps): R
     [page, tab] = [<Subscriptions key='subs' go={navigate} />, 'subs'];
   else if (pathname === '/feed/you' || pathname === '/feed/library')
     [page, tab] = [<You key='you' go={navigate} />, 'you'];
+  else if (pathname === '/feed/notifications') page = <Notifications key='news' go={navigate} />;
   else if (pathname === '/feed/history') page = <History key='history' go={navigate} />;
   else if (pathname === '/playlist' && (list === 'WL' || list === 'LL'))
     page = <List key={list} kind={list === 'WL' ? 'later' : 'liked'} go={navigate} />;
@@ -89,6 +100,7 @@ export default function YouTube({ path, host, navigate, back }: SurfaceProps): R
 
   const nav: [string, string, IconName, IconName, string][] = [
     ['home', 'Home', 'home', 'home_fill', '/'],
+    ['shorts', 'Shorts', 'play_arrow', 'play_arrow_fill', '/shorts'],
     ['subs', 'Subscriptions', 'subscriptions', 'subscriptions_fill', '/feed/subscriptions'],
     ['you', 'You', 'account_circle', 'account_circle_fill', '/feed/you']
   ];
@@ -101,7 +113,7 @@ export default function YouTube({ path, host, navigate, back }: SurfaceProps): R
         setSearching={setSearching}
         go={navigate}
         back={back}
-        hideOnPhone={!!id}
+        hideOnPhone={!!id || tab === 'shorts'}
       />
       <div className='flex min-h-0 flex-1'>
         {!id && (
@@ -114,7 +126,7 @@ export default function YouTube({ path, host, navigate, back }: SurfaceProps): R
                 onClick={() => navigate(to)}
                 className={cn('flex w-16 flex-col items-center gap-1.5 rounded-xl py-3.5 text-[10px]', TAP)}
               >
-                <Icon name={tab === key ? on : icon} />
+                {key === 'shorts' ? <ShortsMark on={tab === key} /> : <Icon name={tab === key ? on : icon} />}
                 {label}
               </button>
             ))}
@@ -132,7 +144,13 @@ export default function YouTube({ path, host, navigate, back }: SurfaceProps): R
               onClick={() => navigate(to, { replace: true })}
               className={cn('flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]', TAP)}
             >
-              {key === 'you' ? <AccountPicture size={24} /> : <Icon name={tab === key ? on : icon} />}
+              {key === 'you' ? (
+                <AccountPicture size={24} />
+              ) : key === 'shorts' ? (
+                <ShortsMark on={tab === key} />
+              ) : (
+                <Icon name={tab === key ? on : icon} />
+              )}
               {label}
             </button>
           ))}
@@ -317,6 +335,8 @@ function Header({
         ) : (
           <span className='flex-1 @3xl:hidden' />
         )}
+        <CastButton />
+        <BellButton go={go} />
         <IconBtn icon='search' label='Search' onClick={() => setSearching(true)} className='@3xl:hidden' />
         <button
           type='button'
@@ -358,6 +378,8 @@ function Thumbnail({
   big?: boolean;
 }): React.JSX.Element {
   const progress = youtube.use((s) => s.progress[id]);
+  const seconds = youtube.use((s) => s.videos[id]?.seconds);
+  const length = progress?.of || seconds;
   const own = changed.use((s) => s.videos[id]?.thumbnail);
   const picture = useMediaUrl(own);
   const [plain, setPlain] = useState(!big);
@@ -375,9 +397,9 @@ function Thumbnail({
         }}
         className='size-full object-cover'
       />
-      {!!progress?.of && (
+      {!!length && (
         <span className='absolute right-2 bottom-2 rounded bg-black/70 px-1 text-xs leading-[18px] font-medium text-white'>
-          {clockText(progress.of)}
+          {clockText(length)}
         </span>
       )}
       {!!progress?.of && progress.at > 3 && (
@@ -526,7 +548,7 @@ function Row({
           >
             {video.title}
           </span>
-          <span className='block truncate pt-0.5 text-xs leading-[18px] text-(--sub)'>
+          <span className='line-clamp-2 pt-0.5 text-xs leading-[18px] text-(--sub)'>
             {note ?? meta(video)}
           </span>
           {wide && (
@@ -725,7 +747,17 @@ function Results({ term, go }: { term: string; go: Go }): React.JSX.Element {
   const history = youtube.use((s) => s.history);
   const [fresh, setFresh] = useState(false);
   const all = lists[term];
-  const videos = all?.filter(({ id }) => !fresh || !history.some((item) => item.id === id));
+  const more = youtube.use((s) => (all ? alsoFits(s, term, all) : []));
+  const numbers = youtube.use((s) => s.videos);
+  const meant = youtube.use((s) => channelMeant(s, term));
+  const about = youtube.use((s) => (meant ? s.about[meant] : undefined));
+  useEffect(() => {
+    if (all) void fillResults(term, all);
+  }, [all, term]);
+  const videos = all
+    ?.concat(more)
+    .map((video) => numbers[video.id] ?? video)
+    .filter(({ id }) => !fresh || !history.some((item) => item.id === id));
   return (
     <div className={SCROLL}>
       <div className='flex gap-3 px-3 py-3 @3xl:px-6'>
@@ -750,7 +782,17 @@ function Results({ term, go }: { term: string; go: Go }): React.JSX.Element {
           </Btn>
         </Empty>
       )}
-      <div className='px-3 pb-8 @3xl:px-6'>
+      {videos && meant && about && (
+        <div className='border-b border-(--line) px-3 py-4 @3xl:px-6'>
+          <ChannelLine path={meant} name={about.name} go={go} />
+        </div>
+      )}
+      <div className='pb-8 @3xl:hidden'>
+        {videos?.map((video) => (
+          <Card key={video.id} video={video} go={go} />
+        ))}
+      </div>
+      <div className='hidden px-6 pt-1 pb-8 @3xl:block'>
         {videos?.map((video) => (
           <Row key={video.id} video={video} go={go} wide />
         ))}
@@ -1144,7 +1186,7 @@ function Channel({ path, go }: { path: string; go: Go }): React.JSX.Element {
     ].filter(({ id }) => listed(changes[id]) || (mine && changes[id]?.state !== 'deleted'));
   });
   const others = (lists[name] ?? []).filter((video) => video.channelPath !== path);
-  const held = useHeld('video', path.replace(/^\/@?/, ''));
+  const held = useHeld('video', [path.replace(/^\/@?/, ''), name]);
   if (held?.mode === 'gone')
     return (
       <div className={SCROLL}>

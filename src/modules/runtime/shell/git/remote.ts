@@ -114,6 +114,15 @@ async function reach(p: Proc, address: Address): Promise<void> {
       128,
       false
     );
+  const locked = /(^|\.)github\.com$/.test(address.host)
+    ? tryService('github')?.locked?.(address.repo)
+    : null;
+  if (locked)
+    throw new Fatal(
+      `remote: ${locked}\nfatal: unable to access '${plainUrl(address)}/': The requested URL returned error: 403`,
+      128,
+      false
+    );
 }
 
 interface Login {

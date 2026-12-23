@@ -278,3 +278,14 @@ it('finds a repository by its exact name when GitHub answers no more questions',
     refused: expect.stringContaining('tag')
   });
 });
+
+// Last: GitHub is not asked again for a while after this.
+it('shows what the company did when GitHub answers nothing any more', async () => {
+  const path = '/repos/anthropics/hh-rlhf/releases?per_page=10';
+  await act('gh_release', 'hh-rlhf\ntag: v1.0\ntitle: Spring clean\nnotes: Shorter.');
+  vi.spyOn(untouched, 'raw').mockResolvedValue({ status: 403, contentType: 'application/json', body: '{}' });
+  const { data, partial } = await getApi<{ tag_name: string }[]>(path, true);
+  expect(data?.map(({ tag_name }) => tag_name)).toEqual(['v1.0']);
+  expect(partial).toBe(true);
+  expect((await getApi('/repos/anthropics/hh-rlhf/branches')).data).toBeNull();
+});

@@ -63,6 +63,14 @@ export async function findPhotos(product: Product): Promise<void> {
   if (found.length) shelves.set((s) => void (s.photos[product.id] = photos));
 }
 
+let line: Promise<void> = Promise.resolve();
+/** The same for a list, one after the other: the archive slows down whoever asks for much at once. */
+export function findPhotosOf(products: Product[]): void {
+  for (const product of products.slice(0, 12))
+    if (product.photo && !shelves.get().photos[product.id])
+      line = line.then(() => findPhotos(product)).catch(() => undefined);
+}
+
 const HARD: Record<string, number> = { High: 0.1, Medium: 0.4, Low: 0.75, None: 1 };
 
 /** What the clouds have left tells how scarce a card is. Looked up twice a day at most. */

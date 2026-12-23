@@ -9,7 +9,8 @@ import { Favicon } from '../browser/favicon';
 import { sourceIcon, StoryPicture } from '../browser/story-card';
 import { Icon } from '../icon';
 import { press } from '../../press/state';
-import { parseQuery, relevance } from '../../search/rank';
+import { asQuestion, spelled } from '../../search/questions';
+import { ended, parseQuery, relevance } from '../../search/rank';
 import { companyPanel } from '../../search/corpus';
 import { INK, LINE, LINK, SOFT } from './result-item';
 import type { ReactNode } from 'react';
@@ -124,14 +125,14 @@ function Question({
         onClick={() => setOpen(!open)}
         className={cn('flex min-h-13 w-full items-center gap-4 py-2 text-left text-base', INK)}
       >
-        <span className='flex-1'>{question[0].toUpperCase() + question.slice(1)}?</span>
+        <span className='flex-1'>{question}</span>
         <Icon name={open ? 'keyboard_arrow_up' : 'keyboard_arrow_down'} size={24} className={SOFT} />
       </button>
       {open && (
         <div className='pb-4 text-[15px] leading-6'>
           {best ? (
             <>
-              <p className={INK}>{best.snippet}</p>
+              <p className={INK}>{ended(best.snippet)}</p>
               <button
                 onClick={() => onOpen(best.url)}
                 className={cn('mt-2 block text-left text-lg leading-6 hover:underline', LINK)}
@@ -154,7 +155,11 @@ function Question({
   );
 }
 
-export function PeopleAlsoAsk({ query, onOpen }: PartProps): React.JSX.Element | null {
+export function PeopleAlsoAsk({
+  query,
+  results,
+  onOpen
+}: PartProps & { results: Result[] }): React.JSX.Element | null {
   const { data } = useMirror(
     () =>
       Promise.all(
@@ -164,22 +169,15 @@ export function PeopleAlsoAsk({ query, onOpen }: PartProps): React.JSX.Element |
       ),
     [query]
   );
-  const seen = new Set([query.toLowerCase()]);
+  const seen = new Set<string>();
   const questions: string[] = [];
+  const titles = results.map(({ title }) => title);
   for (let row = 0; row < 3 && questions.length < 4; row++)
     for (const list of data ?? []) {
-      const one = list[row]?.replace(/\?+$/, '');
-      if (
-        !one ||
-        seen.has(one) ||
-        // The words put together, which nobody ever asked like that.
-        one.endsWith(` ${query.toLowerCase()}`) ||
-        !/^(what|why|how|is|who|when|where|can|does|are) /.test(one) ||
-        one.split(' ').length < 4
-      )
-        continue;
+      const one = list[row] ? asQuestion(list[row], query) : null;
+      if (!one || seen.has(one)) continue;
       seen.add(one);
-      questions.push(one);
+      questions.push(spelled(one, titles));
     }
   if (questions.length < 2) return null;
   return (

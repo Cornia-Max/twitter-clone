@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { provide } from '@/kernel/services';
 import { connectMissing, siteOf } from '@/world/connect';
+import { currentAccount } from '@/world/accounts';
+import { accountKey } from '@/world/levers';
+import { bus } from '@/kernel/bus';
 import { startConnect } from './connect';
+import { startHeld } from './held';
 import { saveActivation, signUp, submitApplication } from './account';
 import { changeMerchant, dev, getMerchant } from './state';
 import type { HostingProject, NetService, WebService } from '@/contracts/web';
@@ -73,4 +77,24 @@ it('keeps the name of the shop when its owner sells as themselves', () => {
   });
   submitApplication();
   expect(getMerchant()).toMatchObject({ status: 'review', name: 'Tidemark Prints' });
+});
+
+it('keeps the money while Stripe itself holds it back, and pays again when it lets go', () => {
+  const stop = startHeld();
+  changeMerchant((m) => void (m.status = 'active'));
+  const hold = {
+    grip: 'payouts',
+    mode: 'held',
+    said: 'We are checking a rise in disputed payments.',
+    keys: [accountKey(currentAccount('stripe')!.id)]
+  } as never;
+  bus.emit('levers.changed', { hold, on: true, at: 1 });
+  expect(getMerchant()!.hold).toMatchObject({
+    payouts: true,
+    charges: false,
+    reason: expect.stringContaining('disputed') as string
+  });
+  bus.emit('levers.changed', { hold, on: false, at: 2 });
+  expect(getMerchant()!.hold).toBeUndefined();
+  stop();
 });

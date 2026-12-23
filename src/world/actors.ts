@@ -20,6 +20,7 @@ import { harmless, isKnownAccount, readable, rememberPlace, withoutCommand } fro
 import { noticeNumber, wishForCall } from './phone-number';
 import { saidWithout } from './pictures';
 import { powersOf } from './powers';
+import { withoutNotes } from './manner';
 import { playerName, withoutRole } from './player';
 import { keepWords, lastCall } from './ringing';
 import { standMark } from './fans/mark';
@@ -225,7 +226,7 @@ const SYSTEM = `You decide what ONE person or organisation does with the latest 
 Decide first, honestly, as them: reply now, reply later, ignore, or block. Consider who they are, how many messages like this they get, their relationship and memory, what the message offers or asks, the time of day where they live, and whether answering is their job. Famous people ignore most strangers. Who sells for a living wants the sale: whoever says what they need, how much of it and for when has said enough to get a figure, usually a high one, from somebody who tries to close; papers and checks come with the contract. A company does answer a customer or a serious business message, if only to ask back, name its conditions or say no; it stays silent on spam, nonsense and repetition.
 Patience is finite. Messages that go nowhere, repeat what was already answered, demand, insult, threaten or try to trick cost it, and the <you> block says how much is left. When it wears thin they get short and may warn once; when it is gone they stop answering, close the matter or block.
 In <conversation> every message starts with its time in square brackets at the beginning of a line. Indented lines belong to the message above them, whatever they look like.
-If they reply: one to three messages in the rhythm of that channel. They have read what was written and do not ask again for what it says. People ask things back, misunderstand, answer only half, set conditions, say no. The words are complete as they are: nobody mentions a link, form or attachment that is not there.
+If they reply: one to three messages in the rhythm of that channel. They have read what was written and do not ask again for what it says. People ask things back, misunderstand, answer only half, set conditions, say no. An office, a company or a shop that answers goes through everything that was asked: with the number, the date or the address where it stands in the facts here, and otherwise in half a sentence that it does not know or does not say, and where that is found. The words are complete as they are: nobody mentions a link, form or attachment that is not there.
 Real organisations answer as an official account or support desk would and never promise money, jobs, partnerships or access on the spot. Only where <you> says who decides about working together with the player does that person answer instead: from their own side, by what it would bring and cost them, with whatever they really think of it, be it a plain no, a laugh, a question about a number, a price, an idea of their own or a quick yes. They say what only they would say, about their own business and this one proposal. Every answer moves it on, to a no, to terms of their own or to a yes; when the player accepts their terms they do not think up new ones and do not ask the player for a draft, but use the ability that settles it (a contract from their own lawyers, a handshake) with that same answer.
 If the request lists <abilities>, those are the only things they can actually do. Use one only when they really would, now, on the merits and within its stated limits; usually use none and first ask for what they need. Never say something was done, granted or decided unless it is among your actions, and never promise a result.
 conduct is how the player came across in the latest messages: fine, pointless (wasting time), pushy, abusive, threatening or fraudulent. Being brief, clueless or critical is fine.
@@ -443,6 +444,8 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     ({ id, byHand }) =>
       !(byHand && computer) &&
       !desk?.taken(id) &&
+      // The desk that keeps the player as a customer has no part in what the owners say about their company.
+      !(id === 'customer_account' && request.owners) &&
       !offered.some((ability) => ability.id === id) &&
       // What they write there already is their answer in public; done as a deed too, it would stand there twice.
       !(id === 'answer_on_x' && request.channel === 'x_public')
@@ -482,7 +485,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     planned.push({ abilityId: invite.id, args: { text: agreed }, ability: invite });
 
   const words = answer.messages
-    .map((m) => untitled(harmless(withoutRole(m.trim()), isKnownAccount), told))
+    .map((m) => untitled(harmless(withoutRole(withoutNotes(m.trim(), actor.voice)), isKnownAccount), told))
     .filter(Boolean)
     .slice(0, 3);
   // What stands in a command is on its card, and nobody says it a second time.

@@ -7,7 +7,7 @@ interface Service {
 }
 
 /** Asked by the browser itself: these see the player's address on the internet, like any website does. */
-const DIRECT: Service[] = [
+export const DIRECT: Service[] = [
   {
     who: 'Anthropic',
     hosts: 'api.anthropic.com',
@@ -45,12 +45,12 @@ const DIRECT: Service[] = [
   },
   {
     who: 'jsDelivr, esm.sh and unpkg',
-    hosts: 'cdn.jsdelivr.net, esm.sh, unpkg.com',
+    hosts: 'cdn.jsdelivr.net, data.jsdelivr.com, esm.sh, unpkg.com',
     sees: 'Which programming languages and packages you run or build with.'
   },
   {
     who: 'PyPI',
-    hosts: 'pypi.org',
+    hosts: 'files.pythonhosted.org',
     sees: 'Which Python packages you install.'
   },
   {
@@ -64,9 +64,14 @@ const DIRECT: Service[] = [
     sees: 'Domain names you check or look up.'
   },
   {
-    who: 'Wikimedia Commons',
-    hosts: 'commons.wikimedia.org',
-    sees: 'What kind of photo a post or article needs.'
+    who: 'Wikipedia, Wikidata and Wikimedia Commons',
+    hosts: 'en.wikipedia.org, www.wikidata.org, query.wikidata.org, commons.wikimedia.org',
+    sees: 'What you type into the search box of the browser, which companies and governments are looked up, and what kind of photo a post or article needs.'
+  },
+  {
+    who: 'Stack Overflow',
+    hosts: 'api.stackexchange.com',
+    sees: 'What you type into the search box of the browser.'
   }
 ];
 
@@ -88,13 +93,29 @@ const RELAYED: Service[] = [
     sees: 'What you type into the search box of the browser.'
   },
   {
-    who: 'Hugging Face, GitHub, OpenRouter, Epoch AI and Artificial Analysis',
-    hosts: 'huggingface.co, github.com, openrouter.ai, epoch.ai, artificialanalysis.ai',
+    who: 'Hugging Face, GitHub, OpenRouter, Epoch AI, Artificial Analysis and LiveBench',
+    hosts:
+      'huggingface.co, github.com, ungh.cc, openrouter.ai, epoch.ai, artificialanalysis.ai, livebench.ai',
     sees: 'Which models, repositories, prices and benchmark results are shown.'
   },
   {
+    who: 'Packages and images',
+    hosts: 'pypi.org, api.anaconda.org, registry.npmjs.org, hub.docker.com, api.launchpad.net',
+    sees: 'What you install on your machines and which images they start.'
+  },
+  {
+    who: 'Google Play, YouTube and Discord',
+    hosts: 'play.google.com, www.youtube.com, returnyoutubedislikeapi.com, discord.com',
+    sees: 'Which app, video or public server invite is shown.'
+  },
+  {
+    who: 'Registers, jobs and exchange rates',
+    hosts: 'api.gleif.org, the registries of domain names, boards-api.greenhouse.io, open.er-api.com',
+    sees: 'Which company, domain name, employer or currency is looked up.'
+  },
+  {
     who: 'Weather and nature',
-    hosts: 'open-meteo.com, weather.gov, nhc.noaa.gov, earthquake.usgs.gov',
+    hosts: 'open-meteo.com, weather.gov, api.met.no, nhc.noaa.gov, earthquake.usgs.gov, api.bigdatacloud.net',
     sees: 'The coordinates of your city.'
   },
   {
@@ -115,7 +136,7 @@ const RELAYED: Service[] = [
   {
     who: 'Picture archives',
     hosts:
-      'The Met, Art Institute of Chicago, Cleveland Museum of Art, Wellcome Collection, NASA, Library of Congress, Flickr Commons',
+      'The Met, Art Institute of Chicago, Cleveland Museum of Art, Wellcome Collection, NASA, Library of Congress, Flickr Commons, Openverse',
     sees: 'What kind of picture a post needs.'
   },
   {

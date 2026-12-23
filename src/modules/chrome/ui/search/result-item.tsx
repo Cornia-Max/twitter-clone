@@ -2,7 +2,7 @@ import cn from 'clsx';
 import { Menu } from '@/ui/menu';
 import { shortDate } from '@/ui/format';
 import { openTab } from '../../engine/browser';
-import { marked, partsOf, siteName } from '../../search/rank';
+import { ended, marked, partsOf, siteName } from '../../search/rank';
 import { outletOnHost } from '../../press/outlets';
 import { copyLink } from '../browser/actions';
 import { Favicon } from '../browser/favicon';
@@ -134,7 +134,7 @@ export function ResultItem({
           </h3>
           <p className='mt-1 line-clamp-4 text-sm leading-[1.58] break-words text-[#474747] @3xl:line-clamp-3 dark:text-[#bdc1c6]'>
             {result.at && <span className={SOFT}>{shortDate(result.at)} — </span>}
-            {marked(result.snippet, query).map(({ text, hit }, i) =>
+            {marked(ended(result.snippet), query).map(({ text, hit }, i) =>
               hit ? (
                 <em key={i} className='font-bold text-[#5e5e5e] not-italic dark:text-[#dadce0]'>
                   {text}

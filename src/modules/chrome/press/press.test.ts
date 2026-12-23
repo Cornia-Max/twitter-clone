@@ -10,6 +10,7 @@ import { mail, sendEmail } from '@/world/comms';
 import { publishHeadline } from '@/world/headlines';
 import { powersOf } from '@/world/powers';
 import { answerTime, readerCount, interest, interested, noticeIn } from './choose';
+import { startStory } from './desk';
 import { outletActor, outlets, staff } from './outlets';
 import { answerIn, inventedQuotes, without } from './quotes';
 import { press } from './state';
@@ -208,6 +209,18 @@ describe('from headline to article', () => {
     publishHeadline(event({ ...story, title: 'SIMULATED: War in the north' }));
     await pass(6 * HOUR);
     expect(press.get().articles).toHaveLength(1);
+  });
+
+  it('is never older than what it is about, however late the editors sat down', () => {
+    const headline = publishHeadline(event({ importance: 0.5 }));
+    const story = startStory({
+      outlet: outlets()[0].id,
+      event: headline,
+      angle: 'What it is.',
+      kind: 'article',
+      at: headline.at - 9 * HOUR
+    });
+    expect(story.startedAt).toBe(headline.at);
   });
 
   it('stops writing about what never happened', async () => {

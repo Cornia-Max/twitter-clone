@@ -2,7 +2,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { createSlice } from '@/kernel/slice';
 import { getPlayer } from '../player';
 import type { Id, Ms } from '@/contracts/common';
-import type { Fight, GripId, Hold } from './types';
+import type { Fight, GripId, Hold, Sheet } from './types';
 
 export const levers = createSlice(
   'levers',
@@ -14,7 +14,9 @@ export const levers = createSlice(
     begunAt: 0 as Ms,
     lookAt: 0 as Ms,
     /** Sites whose pages have been held against the rules, with the version that was read. */
-    read: {} as Record<string, string>
+    read: {} as Record<string, string>,
+    /** What lies half written on the desk of the head of a company, so that a reload does not take it away. */
+    sheets: {} as Record<Id, Sheet | undefined>
   }),
   {
     compact: (s) => {
@@ -25,6 +27,7 @@ export const levers = createSlice(
         fights: s.fights.slice(0, 30).map((one) => ({
           ...one,
           steps: one.steps.slice(-30),
+          ...(one.cases && { cases: one.cases.slice(-8) }),
           ...(one.tickets && { tickets: one.tickets.slice(-20) })
         })),
         read: Object.fromEntries(Object.entries(s.read).slice(-40))
@@ -43,34 +46,88 @@ const bare = (key: string): string => key.toLowerCase().replace(/^www\./, '');
 const fits = (own: string, asked: string): boolean =>
   own === asked || (own.includes('.') && asked.endsWith(`.${own}`));
 
-/** Some things are held up in a few countries only: then it depends on where the player lives. */
-const here = ({ countries }: Hold): boolean => {
-  const home = getPlayer()?.home.country.toLowerCase();
-  return (
-    !countries?.length ||
-    !home ||
-    countries.some((one) => one.toLowerCase().includes(home) || home.includes(one.toLowerCase()))
+/** What people write for a country, beside its name. */
+const SHORT: Record<string, string[]> = {
+  'united states': ['us', 'usa', 'u.s.', 'u.s.a.', 'america', 'united states of america', 'the states'],
+  'united kingdom': ['uk', 'u.k.', 'gb', 'great britain', 'britain', 'england'],
+  'united arab emirates': ['uae', 'u.a.e.', 'emirates'],
+  'south korea': ['korea', 'republic of korea'],
+  czechia: ['czech republic'],
+  netherlands: ['the netherlands', 'holland'],
+  turkey: ['türkiye', 'turkiye'],
+  russia: ['russian federation'],
+  'ivory coast': ["côte d'ivoire", "cote d'ivoire"]
+};
+const EU =
+  'austria belgium bulgaria croatia cyprus czechia denmark estonia finland france germany greece hungary ireland italy latvia lithuania luxembourg malta netherlands poland portugal romania slovakia slovenia spain sweden'.split(
+    ' '
   );
+const NEAR: Record<string, string[]> = {
+  eu: EU,
+  'european union': EU,
+  'the eu': EU,
+  eea: [...EU, 'norway', 'iceland', 'liechtenstein'],
+  europe: [
+    ...EU,
+    'united kingdom',
+    'switzerland',
+    'norway',
+    'iceland',
+    'liechtenstein',
+    'ukraine',
+    'serbia',
+    'albania'
+  ]
+};
+const country = (name: string): string => {
+  const plain = name.trim().toLowerCase();
+  return Object.keys(SHORT).find((full) => SHORT[full].includes(plain)) ?? plain.replace(/^the /, '');
 };
 
-const find = (holds: Hold[], grip: GripId, key: string, now: Ms): Hold | undefined => {
-  if (!holds.length || !key) return undefined;
-  const asked = bare(key);
+/** Whether somebody who lives in `home` is meant by one of these names of countries. */
+export const isMeant = (countries: string[], home: string): boolean => {
+  const lives = country(home);
+  return countries.some((one) => {
+    const area = NEAR[one.trim().toLowerCase()];
+    return area ? area.includes(lives) : country(one) === lives;
+  });
+};
+
+/** Some things are held up in a few countries only: then it depends on where the player lives. */
+const here = ({ countries }: Hold): boolean => {
+  const home = getPlayer()?.home.country;
+  return !countries?.length || !home || isMeant(countries, home);
+};
+
+const find = (holds: Hold[], grip: GripId, key: string | string[], now: Ms): Hold | undefined => {
+  if (!holds.length) return undefined;
+  const asked = [key].flat().filter(Boolean).map(bare);
   return holds.find(
     (hold) =>
-      hold.grip === grip && isOn(hold, now) && here(hold) && hold.keys.some((own) => fits(bare(own), asked))
+      hold.grip === grip &&
+      isOn(hold, now) &&
+      here(hold) &&
+      hold.keys.some((own) => asked.some((one) => fits(bare(own), one)))
   );
 };
 
 /**
  * The one question everybody asks before they show or do something: does anybody hold this up right now? `key` is what
- * the place knows about it: the service somebody signs in to, the id of an app, a host, a handle.
+ * the place knows about it: the service somebody signs in to, the id of an app, a host, a handle, or several of them.
  */
-export const heldUp = (grip: GripId, key: string, now: Ms = clock.now()): Hold | undefined =>
+export const heldUp = (grip: GripId, key: string | string[], now: Ms = clock.now()): Hold | undefined =>
   find(levers.get().holds, grip, key, now);
 
-export const useHeld = (grip: GripId, key: string): Hold | undefined =>
+export const useHeld = (grip: GripId, key: string | string[]): Hold | undefined =>
   levers.use((s) => ({ hold: find(s.holds, grip, key, clock.now()) })).hold;
+
+/** Everything somebody may see at one address, whoever holds it. */
+export const holdsAt = (key: string, now: Ms = clock.now()): Hold[] => {
+  const asked = bare(key);
+  return levers
+    .get()
+    .holds.filter((hold) => isOn(hold, now) && here(hold) && hold.keys.some((own) => fits(bare(own), asked)));
+};
 
 export const holdById = (id: Id): Hold | undefined => levers.get().holds.find((one) => one.id === id);
 export const fightById = (id: Id | undefined): Fight | undefined =>

@@ -3,6 +3,7 @@ import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { chaos, clamp } from '@/kernel/rng';
 import { onTask, schedule, cancelTask } from '@/kernel/scheduler';
+import { isOnline } from '@/os/connection';
 import { charge } from '@/world/money';
 import { methodOnFile } from '@/world/methods';
 import { noteAbout } from '@/world/actors';
@@ -48,6 +49,9 @@ export class XError extends Error {
     this.name = 'XError';
   }
 }
+
+/** What the app says when the phone has no line. */
+export const OFFLINE = 'Something went wrong. Check your connection and try again.';
 
 const MAX_MEDIA = 4;
 /** X counts links as 23 characters and most CJK characters and emoji as two. */
@@ -262,6 +266,8 @@ const requireMe = (accountId?: Id): Id => {
   if (!id) throw new XError('Log in to X first.');
   const block = postingBlock(id);
   if (block) throw new XError(block.message);
+  // The staff of a company sit at computers of their own.
+  if (!accountId && !isOnline()) throw new XError(OFFLINE);
   return id;
 };
 

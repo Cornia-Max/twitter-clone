@@ -192,6 +192,10 @@ export const ORGS: Org[] = [
      theverge.com|verge|The Verge|US
      techcrunch.com|TechCrunch|TechCrunch|US
      wired.com|WIRED|WIRED|US
+     engadget.com|engadget|Engadget|US
+     fortune.com|FortuneMagazine|Fortune|US
+     marketwatch.com|MarketWatch|MarketWatch|US
+     cnbc.com|CNBC|CNBC|US
      theguardian.com|guardian|The Guardian|GB
      aljazeera.com|AJEnglish|Al Jazeera|QA`
   )

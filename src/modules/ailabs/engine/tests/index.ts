@@ -33,8 +33,8 @@ declare module '@/kernel/scheduler' {
 }
 
 const RETRY = 40 * MINUTE;
-/** Longer than this without a network, and the site turns to newer models. */
-const PATIENCE = 14 * DAY;
+/** Longer than this without a network, and the site turns to newer models. A skipped month is over in a minute and no reason. */
+const PATIENCE = 60 * DAY;
 /** What came to light later than this is no news any more: it stands on the page with its date, and nobody makes a fuss. */
 const STALE = 12 * HOUR;
 /** More on one page and the real models disappear between them. */
@@ -110,7 +110,9 @@ function redraw(site: SiteId): void {
       host,
       byId: orgActor(org).id,
       at: newest.found.at,
-      summary: `${newest.model.name} was tested and stands beside the other models.`
+      summary: newest.model.unmeasured
+        ? `${newest.model.name} is listed. It has not been evaluated yet.`
+        : `${newest.model.name} was tested and stands beside the other models.`
     });
   }
 }
@@ -146,7 +148,8 @@ async function test(modelId: string, site: SiteId, at: Ms, quiet: boolean): Prom
   const fresh = !model.results?.some((entry) => entry.by === by);
   if (results?.length && fresh) addResults(modelId, results);
   const org = findOrg(here.host);
-  if (org && (quiet || late || !fresh))
+  // That a list has one more line is no news.
+  if (org && (quiet || late || !fresh || model.unmeasured))
     record({
       text: facts,
       who: [orgActor(org).id],
@@ -201,7 +204,14 @@ function tellMaker(model: LabModel, site: SiteId, { at, place }: Found, facts: s
 /** The lab hands a model in. Checking the run takes a day or two. */
 export function handIn(modelId: string): void {
   const model = modelById(modelId);
-  if (!model || !isTestable(model) || foundBy(modelId, 'swe') || tests.get().due[modelId]?.swe) return;
+  if (
+    !model ||
+    !isTestable(model) ||
+    model.unmeasured ||
+    foundBy(modelId, 'swe') ||
+    tests.get().due[modelId]?.swe
+  )
+    return;
   bringTo(modelId, 'swe', clock.now() + Math.round(rng(`${modelId}:handed-in`).float(1, 2) * DAY));
 }
 

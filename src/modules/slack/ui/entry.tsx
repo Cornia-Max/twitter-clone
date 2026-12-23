@@ -3,7 +3,7 @@ import cn from 'clsx';
 import { Lock } from 'lucide-react';
 import { tryService } from '@/kernel/services';
 import { useNow } from '@/kernel/clock';
-import { isInstalled, openApp } from '@/os/api';
+import { isInstalled, openApp, openUrl } from '@/os/api';
 import { BrandLogo } from '@/ui/brand-logo';
 import { SimMark } from '@/ui/sim-mark';
 import { Spinner } from '@/ui/spinner';
@@ -14,6 +14,7 @@ import { aboutLine } from './home';
 import { Button, styles, useSkin, WsIcon } from './kit';
 import { useSilence, wordsFor } from './trouble';
 import type { Workspace } from '../engine/types';
+import type { Hold } from '@/world/levers';
 
 const Logo = (): React.JSX.Element => (
   <p className='flex items-center justify-center gap-2.5 text-[30px] font-black tracking-tight'>
@@ -109,6 +110,47 @@ export function Entry({
             </div>
           </>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** Slack has closed the workspace of the company: nobody gets in, the boss included. */
+export function Closed({ ws, hold, go }: { ws: Workspace; hold: Hold; go: () => void }): React.JSX.Element {
+  const skin = useSkin();
+  return (
+    <div className={cn(skin, 'grid h-full place-items-center bg-[var(--s-bg)] px-8 text-center')}>
+      <div className='max-w-sm'>
+        <span className='mb-5 inline-block'>
+          <WsIcon ws={ws} size={72} />
+        </span>
+        <h1 className='text-[24px] leading-8 font-black'>This workspace has been deactivated</h1>
+        <p className='mt-3 text-[16px] leading-6 text-[var(--s-dim)]'>
+          Nobody at {ws.name} can sign in. {hold.byName}: “{hold.said}” <SimMark provenance='simulated' />
+        </p>
+        <p className='mt-3 text-[16px] leading-6 text-[var(--s-dim)]'>
+          You reach your people in the company console, and by phone and mail.
+        </p>
+        <div className='mt-6 flex flex-col items-center gap-3'>
+          <Button
+            tone='green'
+            className='min-h-11'
+            onClick={() =>
+              openUrl(
+                `${
+                  tryService('hq')
+                    ?.firms()
+                    .find(({ id }) => id === ws.id)?.url ?? ''
+                }levers`
+              )
+            }
+          >
+            Open the console
+          </Button>
+          <Button className='min-h-11' onClick={go}>
+            Your other workspaces
+          </Button>
+        </div>
       </div>
     </div>
   );

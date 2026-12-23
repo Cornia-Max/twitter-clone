@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blocks, fields, missing, whichTalks } from './orders';
+import { blocks, called, fields, missing, pick, whichTalks } from './orders';
 
 const OPEN = [
   { num: 31, title: 'Bug in the loader' },
@@ -66,5 +66,22 @@ describe('an order with several parts', () => {
     const all = [repo('Anthropic/hh-rlhf'), repo('Anthropic/EconomicIndex')];
     expect(missing(all, 'hh-rlhf, Anthropic/EconomicIndex and red-team-2')).toEqual(['red-team-2']);
     expect(missing(all, 'the most downloaded dataset and all from 2023')).toEqual([]);
+  });
+});
+
+describe('a name with a remark behind it', () => {
+  it('is only the name', () => {
+    expect(called('recipe-ideas: a small dataset with 30 rows')).toEqual({
+      name: 'recipe-ideas',
+      about: 'a small dataset with 30 rows'
+    });
+    expect(called('Safety datasets - all of ours').name).toBe('Safety datasets');
+    expect(called('new dataset: recipe-ideas')).toEqual({ name: 'new dataset: recipe-ideas' });
+    expect(called('quiet-hours')).toEqual({ name: 'quiet-hours' });
+  });
+  it('and "our datasets" are all of them', () => {
+    const items = [repo('a/one'), repo('a/two'), { ...repo('a/three'), type: 'model' }];
+    expect(pick(items, 'our datasets', { model: 'model', dataset: 'dataset' })).toHaveLength(2);
+    expect(pick(items, 'our dataset', { model: 'model', dataset: 'dataset' })).toEqual(expect.any(String));
   });
 });

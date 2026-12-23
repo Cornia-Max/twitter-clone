@@ -43,6 +43,27 @@ export interface LabModel {
   retiredAt?: Ms;
   /** Something its maker changed in this world only: a price, the end of a real model. */
   changedAt?: Ms;
+  /**
+   * It is out because the player's story says so, and nobody has measured it: lists show it without a result, and
+   * `capability` only says which kind of model it is.
+   */
+  unmeasured?: true;
+}
+
+/** What a story of the player says about a model of a lab: that it is out, costs something else now, or is gone. */
+export interface SaidModel {
+  /** 'DeepSeek' */
+  maker: string;
+  name: string;
+  what: 'released' | 'changed' | 'withdrawn';
+  contextLength?: number;
+  inputPerMUsd?: number;
+  outputPerMUsd?: number;
+  openWeights?: boolean;
+  license?: OpenLicense;
+  params?: number;
+  /** One plain sentence: what it is and what it is for. */
+  blurb: string;
 }
 
 /** Percent of a public test. `by` is the maker for its own claims, else the organisation that checked them. */
@@ -58,6 +79,14 @@ export interface RaceService {
   labs(): Lab[];
   models(): LabModel[];
   model(id: string): LabModel | undefined;
+  /**
+   * Makes it so. A new model stands on its maker's site, on X, in the shops and lists of models, without any result.
+   * Returns the headline its release made, '' when nothing had to be said, undefined when no lab of that name is known.
+   * `quiet`: it has been so for long.
+   */
+  said(model: SaidModel, how: { facts: string; at: Ms; size: number; quiet?: boolean }): Id | '' | undefined;
+  /** The story was taken back: whatever came of these models goes with it. */
+  unsaid(models: SaidModel[]): void;
   /** 0..1 how much the world cares about its release: who made it, and how far it moves the front or its own maker. */
   importance(model: LabModel): number;
   /** Arena-style ranking, best first. */

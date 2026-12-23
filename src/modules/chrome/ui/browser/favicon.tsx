@@ -2,7 +2,7 @@ import { useState } from 'react';
 import cn from 'clsx';
 import { mirror } from '@/mirror';
 import { findSite } from '@/os/api';
-import { getBrand } from '@/ui/brands';
+import { getBrand, isInk } from '@/ui/brands';
 import { getActor } from '@/world/actors';
 import { inventedSite } from '@/world/sites';
 import { BrandLogo } from '@/ui/brand-logo';
@@ -35,10 +35,15 @@ export function Favicon({
   if (outlet)
     return <img src={badge(outlet)} alt='' width={size} height={size} className={cn(box, 'rounded-[20%]')} />;
   const brand = findSite(host)?.site.brand;
+  // A black mark (X, GitHub, Vercel) is white on a dark page.
+  const ink = isInk(brand);
   if (brand && getBrand(brand))
     return (
-      <span className={cn(box, 'grid place-items-center')} style={{ width: size, height: size }}>
-        <BrandLogo brand={brand} size={size} />
+      <span
+        className={cn(box, 'grid place-items-center', ink && 'text-black dark:text-white')}
+        style={{ width: size, height: size }}
+      >
+        <BrandLogo brand={brand} size={size} mono={ink} />
       </span>
     );
   const invented = inventedSite(host);

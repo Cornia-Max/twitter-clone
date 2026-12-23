@@ -188,6 +188,8 @@ export interface Lens {
   /** Only this world knows the answer. */
   answer?: unknown;
   patch?: (data: unknown) => unknown;
+  /** What was added here, for when GitHub does not answer and the rest cannot be known. */
+  known?: unknown[];
 }
 
 /** How the answer of GitHub's API at this address looks through what was changed here. null: it does not. */
@@ -245,17 +247,13 @@ function inRepo(change: RepoChange, path: string, rest: string): Lens {
       ({ edits }) => !at || edits.some((edit) => edit.path === at || edit.path.startsWith(`${at}/`))
     );
     if (!mine.length || (query.get('page') ?? '1') !== '1') return { path };
-    return {
-      path,
-      patch: (data) => [
-        ...mine.map((commit, i) => asCommit(commit, mine[i + 1]?.sha)),
-        ...(data as ApiCommit[])
-      ]
-    };
+    const known = mine.map((commit, i) => asCommit(commit, mine[i + 1]?.sha));
+    return { path, known, patch: (data) => [...known, ...(data as ApiCommit[])] };
   }
   if (parts[0] === 'releases')
     return {
       path,
+      known: change.releases,
       patch: (data) => [
         ...(change.releases ?? []),
         ...(data as ApiRelease[]).filter(({ id }) => !change.released?.includes(id))

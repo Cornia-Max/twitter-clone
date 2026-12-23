@@ -3,18 +3,67 @@ import { tryService } from '@/kernel/services';
 import { useMirror } from '@/mirror/use-mirror';
 import type { MirrorState } from '@/mirror/use-mirror';
 import type { AiModelItem } from '@/contracts/mirror';
+import type { LabModel } from '@/contracts/race';
 
-/** The real list, and with it whose weights were given away in this world. */
+const VENDORS: Record<string, string> = { xai: 'xAI', zai: 'Z.ai', qwen: 'Qwen', kimi: 'MoonshotAI' };
+
+/** A model that came out in this world, as the site lists it from its first day. */
+const listed = (model: LabModel, vendor: string): AiModelItem => ({
+  id: model.id,
+  name: model.name,
+  vendor,
+  createdAt: model.releasedAt,
+  contextLength: model.contextLength,
+  inputPerMUsd: model.inputPerMUsd,
+  outputPerMUsd: model.outputPerMUsd,
+  description: model.blurb,
+  modalities: ['text'],
+  openWeights: model.openWeights
+});
+
+/** The real list with what this world changed about it: new models, other prices, weights that were given away. */
+export function withThisWorld(real: AiModelItem[], race = tryService('race')): AiModelItem[] {
+  const models = race?.models() ?? [];
+  if (!real.length || !models.length) return real;
+  const here = new Map(models.map((model) => [model.id, model]));
+  const known = new Set(real.map(({ id }) => id));
+  const vendorOf = ({ id, labId }: LabModel): string =>
+    real.find((one) => one.id.split('/')[0] === id.split('/')[0])?.vendor ??
+    VENDORS[labId] ??
+    race?.labs().find((lab) => lab.id === labId)?.name ??
+    id.split('/')[0];
+  return [
+    ...models
+      .filter(
+        ({ id, provenance, retiredAt, labId }) =>
+          provenance === 'simulated' && !retiredAt && labId !== 'player' && !known.has(id)
+      )
+      .map((model) => listed(model, vendorOf(model))),
+    ...real.flatMap((one) => {
+      const model = here.get(one.id);
+      if (!model?.changedAt && !model?.license) return [one];
+      if (model.retiredAt && model.changedAt) return [];
+      return [
+        {
+          ...one,
+          ...(model.changedAt && {
+            inputPerMUsd: model.inputPerMUsd,
+            outputPerMUsd: model.outputPerMUsd
+          }),
+          ...(model.license && { openWeights: true })
+        }
+      ];
+    })
+  ];
+}
+export const catalogue = async (): Promise<AiModelItem[]> => withThisWorld(await mirror.aiModels());
+
 export const useModels = (): MirrorState<AiModelItem[]> =>
-  useMirror(async () => {
-    const opened = new Set(
-      tryService('race')
-        ?.models()
-        .flatMap(({ id, license }) => (license ? [id] : []))
-    );
-    const list = await mirror.aiModels();
-    return opened.size ? list.map((one) => (opened.has(one.id) ? { ...one, openWeights: true } : one)) : list;
-  }, []);
+  useMirror(catalogue, [
+    tryService('race')
+      ?.models()
+      .filter(({ provenance, changedAt }) => provenance === 'simulated' || changedAt).length ?? 0
+  ]);
 
 export const isFree = (m: AiModelItem): boolean => !m.inputPerMUsd && !m.outputPerMUsd;
 
@@ -125,10 +174,35 @@ export function readEndpoints(json: string): Endpoints | null {
 
 const known = new Map<string, Endpoints>();
 
+/** A model of this world is served by whoever made it. */
+const fromItsMaker = (model: LabModel): Endpoints => ({
+  inputs: ['text'],
+  outputs: ['text'],
+  list: [
+    {
+      provider:
+        tryService('race')
+          ?.labs()
+          .find(({ id }) => id === model.labId)?.name ?? model.id.split('/')[0],
+      tag: model.id.split('/')[0],
+      contextLength: model.contextLength,
+      maxOutput: null,
+      inputPerMUsd: model.inputPerMUsd,
+      outputPerMUsd: model.outputPerMUsd,
+      cacheReadPerMUsd: null,
+      uptime: null,
+      quantization: null,
+      parameters: []
+    }
+  ]
+});
+
 /** The companies that serve a model today, from the real catalogue. Null when it cannot be asked right now. */
 export async function endpointsOf(modelId: string): Promise<Endpoints | null> {
   const cached = known.get(modelId);
   if (cached) return cached;
+  const own = tryService('race')?.model(modelId);
+  if (own?.provenance === 'simulated') return fromItsMaker(own);
   const path = modelId.split('/').map(encodeURIComponent).join('/');
   const answer = await mirror.raw(`https://openrouter.ai/api/v1/models/${path}/endpoints`).catch(() => null);
   const read = answer ? readEndpoints(answer.body) : null;

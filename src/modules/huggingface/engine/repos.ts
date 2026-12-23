@@ -569,6 +569,8 @@ export function setVisibility(key: RepoKey, makePrivate: boolean): Outcome {
 export const setGated = (key: RepoKey, gated: RepoRecord['gated']): void =>
   isReal(key) ? gateReal(key, gated) : patchRepo(key, (r) => void (r.gated = gated));
 export const noteInvented = (key: RepoKey): void => patchRepo(key, (r) => void (r.sizeInvented = true));
+export const noteCopy = (key: RepoKey, id: string, sha: string): void =>
+  patchRepo(key, (r) => void (r.copyOf = { id, sha }));
 export const setDiscussionsOff = (key: RepoKey, off: boolean): void =>
   isReal(key) ? hushReal(key, off) : patchRepo(key, (r) => void (r.discussionsOff = off));
 

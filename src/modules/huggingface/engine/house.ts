@@ -10,6 +10,7 @@ import { draw } from '@/world/pictures';
 import { updateAccount } from '@/world/accounts';
 import { founded } from '@/world/company';
 import {
+  called,
   asWritten,
   blocks,
   fields,
@@ -445,8 +446,10 @@ async function profile(house: House, text: string): Promise<string> {
 }
 
 /** "dataset name: claude-help-questions", "a new model called quiet-hours", "Anthropic/quiet-hours". */
-export function nameOf(said: string): { type: RepoType; name: string } {
-  const type = (/\b(model|dataset|space)\b/i.exec(said)?.[1].toLowerCase() ?? 'model') as RepoType;
+/** `whole`: where the kind stands when the name alone does not tell it. */
+export function nameOf(said: string, whole = said): { type: RepoType; name: string } {
+  const type = (/\b(model|dataset|space)\b/i.exec(`${said}\n${whole}`)?.[1].toLowerCase() ??
+    'model') as RepoType;
   const quoted = /["“'`]([\w./ -]+)["”'`]/.exec(said)?.[1];
   const called = /\b(?:named|called|name)\b\W*([\w./-]+)/i.exec(said)?.[1];
   const rest = said
@@ -473,7 +476,9 @@ const Published = z.object({
 async function publish(house: House, text: string): Promise<string> {
   const wish = fields(text, ['type', 'name', 'about', 'private', 'gated'], ['about']);
   const [first, ...more] = wish.head.split('\n');
-  const { type, name } = nameOf([wish.type, wish.name].filter(Boolean).join(' ') || first);
+  const said = called(wish.name ?? first);
+  const { type, name } = nameOf([wish.type, said.name].filter(Boolean).join(' '), first);
+  const what = [said.about, wish.about].filter(Boolean).join('\n');
   if (!name) return no('it was not said what it is called');
   const id = `${house.space}/${name}`;
   const there =
@@ -487,7 +492,7 @@ async function publish(house: House, text: string): Promise<string> {
       system: WRITER,
       schema: Published,
       maxTokens: 6000,
-      prompt: `${about(house)}\n<order>\nPublish a new ${type} named ${id}.\n${wish.about ?? ''}\n${more.join('\n')}\n</order>\nWrite what goes into the repository so that it can really be opened: ${
+      prompt: `${about(house)}\n<order>\nPublish a new ${type} named ${id}.\n${what}\n${more.join('\n')}\n</order>\nWrite what goes into the repository so that it can really be opened: ${
         type === 'model'
           ? 'the card, the licence, a configuration or code when the order gives what is needed for it. There are no weights: say where or how they are to be had only when the order says so, otherwise say plainly that they are not in this repository.'
           : type === 'dataset'
@@ -652,7 +657,7 @@ async function conversations(house: House, text: string): Promise<string> {
           system: WRITER,
           schema: Said,
           maxTokens: 900,
-          prompt: `${about(house)}\n<card of="${target.id}">\n${card}\n</card>\n<discussion number="${num}" title="${thread.title}">\n${talk}\n</discussion>\n<order>\n${wish.answer || 'Answer it.'}\n</order>\nWrite the comment the organisation posts there now. When the order already gives the words, use them. What nobody knows is said to be looked into, without a promise or a date.`
+          prompt: `${about(house)}\n<card of="${target.id}">\n${card}\n</card>\n<discussion number="${num}" title="${thread.title}">\n${talk}\n</discussion>\n<order>\n${wish.answer || 'Answer it.'}\n</order>\nWrite the comment the organisation posts there now. When the order already gives the words, use them. What nobody knows is left open in plain words: no promise to look, to answer later or to change something, and no date, unless the order says so. A conversation without text is answered by its title, and nothing is made up about it.`
         })
       );
       if (typeof said === 'string') lines.push({ what: `answer #${num}`, error: said });
@@ -708,8 +713,8 @@ const slugOf = (title: string): string =>
 
 async function collection(house: House, text: string): Promise<string> {
   const wish = fields(text, ['title', 'about', 'add', 'remove', 'delete'], ['about', 'add', 'remove']);
-  const title = (wish.title ?? wish.head)
-    .split('\n')[0]
+  const said = called((wish.title ?? wish.head).split('\n')[0]);
+  const title = said.name
     .replace(/^\W*(?:(?:new|the|our|a)\s+)*collection\b\W*(?:(?:called|named|title)\b\W*)?/i, '')
     .replace(/^["“']|["”']$/g, '')
     .trim();
@@ -718,6 +723,9 @@ async function collection(house: House, text: string): Promise<string> {
     `/api/collections?owner=${house.space}&limit=40&sort=lastModified`
   );
   const known = data?.find((entry) => plain(entry.title) === plain(title) || entry.slug === title);
+  // "Safety datasets: our datasets"
+  if (!known && !wish.add && /\b(?:model|dataset|space|repo|repositorie)s\b/i.test(said.about ?? ''))
+    wish.add = said.about;
   if (wish.delete !== undefined) {
     if (!known) return no(`there is no collection called "${title}"`);
     changed.set((s) => void (s.collections[known.slug] = null));
@@ -980,7 +988,7 @@ export function housePowers(actor: Actor): Power[] {
       : [
           power({
             id: 'hf_collection',
-            what: `collections of ${space} on Hugging Face. text: "title: …", "about: …", "add: repositories" (a new one needs them), "remove: repositories" or "delete: yes"`,
+            what: `collections of ${space} on Hugging Face. text: "title: …", "about: …", "add: repositories" by name or like "all our datasets" (a new one needs them), "remove: repositories" or "delete: yes"`,
             run: ({ text = '' }) => collection(house, text)
           }),
           power({

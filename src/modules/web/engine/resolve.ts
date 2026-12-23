@@ -8,6 +8,7 @@ import { certificateProblem, hostedSite } from './hosted/hook';
 import { web } from './state';
 import { registrableDomain } from './tlds';
 import { previewAt } from './v0/hook';
+import { heldUp } from '@/world/levers';
 import type { Deployment, DomainConfig, HostingProject, Resolution } from '@/contracts/web';
 import type { Ms } from '@/contracts/common';
 
@@ -122,6 +123,9 @@ export function resolve(input: string): Resolution {
   const url = parsed.href;
   const host = parsed.hostname.toLowerCase();
   if (isOffline()) return { kind: 'offline', host, reason: 'ERR_INTERNET_DISCONNECTED' };
+
+  // Whoever keeps the names can take one off the net.
+  if (heldUp('domain', host)) return { kind: 'nxdomain', host };
 
   const bare = host.replace(/^www\./, '');
   // Whoever bought the address of something that exists puts their own site there.

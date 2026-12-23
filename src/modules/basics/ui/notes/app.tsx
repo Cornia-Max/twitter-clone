@@ -596,7 +596,13 @@ function Shelves({
             onClick={() => openApp('settings', '/')}
             className={cn('rounded-full p-1', TAP)}
           >
-            <Face name={google?.displayName ?? 'You'} src={google?.avatarUrl} size={32} unknown={!google} />
+            <Face
+              name={google?.displayName ?? 'You'}
+              src={google?.avatarUrl}
+              own
+              size={32}
+              unknown={!google}
+            />
           </button>
         </header>
       )}

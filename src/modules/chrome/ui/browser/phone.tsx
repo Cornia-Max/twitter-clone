@@ -14,6 +14,7 @@ import { MainMenu } from './main-menu';
 import { useOmnibox } from './omnibox';
 import { connectionOf, PageInfo } from './page-info';
 import { PageTalk } from './page-talk';
+import { photographTabs } from './page-picture';
 import { offerAddressBar, usePage } from './page-state';
 import { SuggestionList } from './suggestion-list';
 import { Count, TabGrid } from './tab-grid';
@@ -145,6 +146,14 @@ export function PhoneChrome({ tab, children }: { tab: Tab; children: ReactNode }
   const inside = internalPage(url);
   const [typing, setTyping] = useState(false);
   const [switching, setSwitching] = useState(false);
+  const openSwitcher = (): void => {
+    const all = tabs.get().tabs;
+    photographTabs((id) => {
+      const one = all.find((other) => other.id === id);
+      return one && currentEntry(one).url;
+    });
+    setSwitching(true);
+  };
   const [finding, setFinding] = useState<string | null>(null);
   const [info, setInfo] = useState(false);
   const [talk, setTalk] = useState(false);
@@ -190,7 +199,7 @@ export function PhoneChrome({ tab, children }: { tab: Tab; children: ReactNode }
   const swipe = useSwipe({
     onLeft: () => neighbour(1),
     onRight: () => neighbour(-1),
-    onDown: () => setSwitching(true)
+    onDown: () => openSwitcher()
   });
 
   const { host, rest } = shownAddress(url);
@@ -257,7 +266,7 @@ export function PhoneChrome({ tab, children }: { tab: Tab; children: ReactNode }
         <button
           aria-label={`Switch tabs, ${count} open`}
           className={cn(ROUND, 'w-10')}
-          onClick={() => setSwitching(true)}
+          onClick={() => openSwitcher()}
         >
           <Count n={count} />
         </button>

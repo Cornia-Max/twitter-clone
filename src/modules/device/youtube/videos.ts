@@ -19,6 +19,8 @@ export interface Video {
   views?: string;
   counts?: { views: number; likes?: number; at: Ms };
   publishedAt?: Ms;
+  /** How long it is, as its channel's page prints it. */
+  seconds?: number;
   /** Deleted since: YouTube only has its grey stand-in picture. */
   gone?: boolean;
 }
@@ -39,7 +41,9 @@ export const youtube = createSlice('device_youtube', () => ({
   /** 'Not interested'. */
   hidden: [] as string[],
   /** By their path. */
-  about: {} as Record<string, Omit<MirrorChannel, 'latest'> & { latest: string[]; at: Ms }>
+  about: {} as Record<string, Omit<MirrorChannel, 'latest'> & { latest: string[]; at: Ms }>,
+  /** When the page behind the bell was last opened. */
+  newsAt: 0 as Ms
 }));
 
 const ID = /^[\w-]{11}$/;
@@ -208,6 +212,59 @@ export async function countChannel(path: string): Promise<void> {
       .slice(150))
       delete s.about[old];
   });
+}
+
+/** What the channels one follows put online, newest first: the page behind the bell. */
+export function newsOf(s: ReturnType<typeof youtube.get>): (Video & { publishedAt: Ms })[] {
+  return s.channels
+    .flatMap(({ path }) => (s.about[path]?.latest ?? []).slice(0, 6))
+    .flatMap((id) => s.videos[id] ?? [])
+    .filter((video): video is Video & { publishedAt: Ms } => !!video.publishedAt && !video.gone)
+    .sort((a, b) => b.publishedAt - a.publishedAt)
+    .slice(0, 40);
+}
+
+/** Channels that may be meant by some words: '/@raspberrypi' for 'raspberry pi'. */
+function handlesFor(query: string): string[] {
+  const asked = telling(query).filter((word) => /^[a-z\d]+$/.test(word));
+  if (!asked.length || asked.length > 4) return [];
+  const names = [asked.join(''), asked.join('-'), ...asked.filter((word) => word.length > 4)];
+  return [...new Set(names)].flatMap((name) => (/^[\w-]{3,30}$/.test(name) ? `/@${name}` : [])).slice(0, 3);
+}
+/** Names are taken by anybody: only a channel many people follow is what somebody looks for. */
+const wellKnown = (subscribers = ''): boolean => /^(\d{2,3}(\.\d+)?K|[\d.]+[MB])$/.test(subscribers);
+
+/**
+ * Real views, age and length for the first results of a search, and the channel somebody may have meant: the web search
+ * finds only a handful of videos.
+ */
+export async function fillResults(query: string, found: Video[]): Promise<void> {
+  for (const path of handlesFor(query)) await countChannel(path);
+  for (const { id } of found.slice(0, 8)) await countVideo(id);
+}
+/** The channel with the name that was typed, as YouTube puts it above the videos. */
+export function channelMeant(s: ReturnType<typeof youtube.get>, query: string): string | undefined {
+  const asked = new Set(telling(query));
+  return handlesFor(query).find((path) => {
+    const about = s.about[path];
+    return about && wellKnown(about.subscribers) && words(about.name).some((word) => asked.has(word));
+  });
+}
+/** What the channels among the results have besides that fits the words. */
+export function alsoFits(s: ReturnType<typeof youtube.get>, query: string, found: Video[]): Video[] {
+  const asked = telling(query);
+  const meant = channelMeant(s, query);
+  const there = new Set(found.map(({ id }) => id));
+  const fits = (video: Video): boolean => {
+    if (video.channelPath === meant) return true;
+    const title = new Set(words(`${video.title} ${video.channel}`));
+    return asked.length > 0 && asked.every((word) => title.has(word));
+  };
+  return [...new Set([...(meant ? [meant] : []), ...found.map(({ channelPath }) => channelPath)])]
+    .flatMap((path) => s.about[path]?.latest ?? [])
+    .flatMap((id) => s.videos[id] ?? [])
+    .filter((video) => !there.has(video.id) && !video.gone && fits(video))
+    .slice(0, 15);
 }
 
 /** 1.2M, 45K, 812: rounded down like YouTube does. */

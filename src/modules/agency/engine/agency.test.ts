@@ -205,6 +205,8 @@ beforeEach(() => {
   ann = rememberActor({
     ...persona('ann'),
     name: 'Ann Lee',
+    // A friend with a number of her own: whoever is only known from posts cannot text.
+    handles: { ...persona('ann').handles, phone: '(415) 555-0144' },
     relation: { sentiment: 0, familiarity: 30, notes: [] }
   });
   stops = startAgency();

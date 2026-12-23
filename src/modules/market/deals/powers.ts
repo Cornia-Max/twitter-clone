@@ -13,7 +13,7 @@ import { grantPowers } from '@/world/powers';
 import { companyBehind, parentOf } from '../engine/register';
 import { setListing } from './listings';
 import { ownPowers } from './own';
-import { confidentiality, listingOf } from './papers';
+import { confidentiality, listingOf, ndaLapsed } from './papers';
 import { shop } from './rivals';
 import { buyerMail, buyerName, buyerPerson, purse } from './buyer';
 import { mayInvest, mayLend } from './rules';
@@ -139,7 +139,7 @@ function talking(p: Pursuit): Power[] {
         return `${p.name} asked ${buyerPerson(p)} for proof of funds.`;
       }
     });
-  if (open && !p.ndaId && listing?.access !== 'granted')
+  if (open && (!p.ndaId || ndaLapsed(p)) && listing?.access !== 'granted')
     list.push({
       id: 'send_nda',
       when: 'talk',

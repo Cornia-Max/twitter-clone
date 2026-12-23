@@ -319,6 +319,13 @@ export const Offline = ({ retry, what }: { retry: () => void; what: string }): R
   </Blank>
 );
 
+/** Under a list that holds only what happened in this world. */
+export const OlderUnread = (): React.JSX.Element => (
+  <p className='py-4 text-center text-sm text-(--c-fg2)'>
+    What came before cannot be read right now: GitHub answers only sixty requests an hour without a key.
+  </p>
+);
+
 export function Face({
   person,
   size = 20,

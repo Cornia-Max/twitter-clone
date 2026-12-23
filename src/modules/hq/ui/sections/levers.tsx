@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import cn from 'clsx';
 import { ChevronDown } from 'lucide-react';
 import { BrainError } from '@/brain';
-import { clock, useNow } from '@/kernel/clock';
-import { toast } from '@/os/api';
+import { clock, DAY, useNow } from '@/kernel/clock';
+import { openUrl, toast } from '@/os/api';
 import { Avatar } from '@/ui/avatar';
 import { BrandLogo } from '@/ui/brand-logo';
 import { brandOfHost } from '@/ui/brands';
@@ -12,16 +12,21 @@ import { SimMark } from '@/ui/sim-mark';
 import { getActor } from '@/world/actors';
 import { usd } from '@/world/money';
 import { gripOf, modeOf } from '@/world/levers/grips';
+import { askStaff, planOf } from '@/world/levers/around';
 import { build, goToLaw, sayTo, takeOffer } from '@/world/levers/desk';
-import { lift } from '@/world/levers/hold';
-import { askStaff, goAhead, plan } from '@/world/levers/mind';
+import { answerAt, lift, untilWhen } from '@/world/levers/hold';
+import { complaintsLeft } from '@/world/levers/law';
+import { termsOf } from '@/world/levers/mind';
+import { goAhead, ideaOf, plan } from '@/world/levers/plan';
+import { placeOf } from '@/world/levers/places';
+import { appeal } from '@/world/levers/rules';
+import { moneyIn } from '@/world/levers/words';
 import { domainOf, nameOf, neighbours, reachOver } from '@/world/levers/reach';
 import { fightsOf, isOn, isSet, levers, otherSide } from '@/world/levers/state';
 import { Area, Badge, Block, Button, Choice, Empty, LINE, Page, QUIET, useConsole } from '../kit';
 import type { Id } from '@/contracts/common';
-import type { Fight, Hold } from '@/world/levers/types';
-import type { Done } from '@/world/levers/desk';
-import type { Plan } from '@/world/levers/mind';
+import type { Fight, Hold, Sheet } from '@/world/levers/types';
+import type { Done, Terms } from '@/world/levers/desk';
 import type { Reach } from '@/world/levers/reach';
 
 /** Things of this kind that wait for the head of the company: somebody holds something up, or has made an offer. */
@@ -60,6 +65,19 @@ function Logo({ id, size = 28 }: { id: Id; size?: number }): React.JSX.Element {
 
 function HoldRow({ hold, firm }: { hold: Hold; firm: Id }): React.JSX.Element {
   const mine = hold.by === firm;
+  const place = placeOf(hold);
+  const [form, setForm] = useState<'appeal' | 'users' | null>(null);
+  const [text, setText] = useState('');
+  const waits = hold.appeals?.find(({ decided }) => !decided);
+  const last = hold.appeals?.findLast(({ decided }) => decided);
+  const send = (): void => {
+    if (form === 'users') answerAt(hold.id, text);
+    const done = form === 'appeal' ? appeal(hold.id, text) : { ok: true as const };
+    toast(!done.ok ? done.message : form === 'appeal' ? `Sent to ${hold.byName}` : 'Your users read it now');
+    if (!done.ok) return;
+    setForm(null);
+    setText('');
+  };
   return (
     <div className={cn('flex flex-wrap items-start gap-3 border-b px-3.5 py-3 last:border-b-0', LINE)}>
       <Logo id={mine ? hold.on : hold.by} />
@@ -70,7 +88,12 @@ function HoldRow({ hold, firm }: { hold: Hold; firm: Id }): React.JSX.Element {
         <p className={cn('text-[12.5px] first-letter:uppercase', QUIET)}>
           {modeOf(hold.grip, hold.mode).what}
           {hold.countries?.length ? ` (${hold.countries.join(', ')})` : ''}.{' '}
-          {isOn(hold) ? `Until ${fullDate(hold.until)}` : `Starts ${fullDate(hold.from)}`}
+          {isOn(hold)
+            ? hold.open && mine
+              ? 'Until you let go of it'
+              : `U${untilWhen(hold).slice(1)}`
+            : `Starts ${fullDate(hold.from)}`}
+          .
         </p>
         <p className='mt-1 text-[13px] leading-[1.45]'>
           {mine ? 'We say' : `${hold.byName} says`}: “{hold.said}”{' '}
@@ -82,19 +105,75 @@ function HoldRow({ hold, firm }: { hold: Hold; firm: Id }): React.JSX.Element {
           </p>
         )}
         {hold.around && <p className={cn('mt-1 text-[12.5px]', QUIET)}>Way round it: {hold.around.text}</p>}
+        <p className='mt-1 text-[12.5px] leading-[1.45]'>
+          <span className='font-medium'>Where it shows: </span>
+          {place.text}{' '}
+          {place.url && isOn(hold) && (
+            <button
+              type='button'
+              onClick={() => openUrl(place.url!)}
+              className='-my-2 py-2 font-medium underline underline-offset-2'
+            >
+              Go and look
+            </button>
+          )}
+        </p>
+        {!mine && waits && (
+          <p className={cn('mt-1 text-[12.5px]', QUIET)}>
+            Your appeal is being read. An answer comes by {fullDate(waits.dueAt)}.
+          </p>
+        )}
+        {!mine && !waits && last?.decided && (
+          <p className='mt-1 text-[12.5px] leading-[1.45]'>
+            Their answer to your appeal: {last.decided.text}
+          </p>
+        )}
+        {!mine && (
+          <div className='mt-2.5 space-y-2.5'>
+            {form && (
+              <Area
+                label={form === 'appeal' ? `To the support of ${hold.byName}` : 'What your users read there'}
+                rows={3}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                placeholder={
+                  form === 'appeal'
+                    ? 'Why the reason they give is wrong, or what you have changed.'
+                    : 'What does not work, and what still does. One or two short sentences.'
+                }
+              />
+            )}
+            <div className='flex flex-wrap gap-2'>
+              {form ? (
+                <>
+                  <Button look='main' disabled={!text.trim()} onClick={send}>
+                    {form === 'appeal' ? 'Send the appeal' : 'Put it there'}
+                  </Button>
+                  <Button look='ghost' onClick={() => setForm(null)}>
+                    Cancel
+                  </Button>
+                </>
+              ) : (
+                <>
+                  {!waits && <Button onClick={() => setForm('appeal')}>Appeal</Button>}
+                  <Button onClick={() => setForm('users')}>Tell our users</Button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+        {mine && (
+          <Button
+            className='mt-2.5'
+            onClick={() => {
+              lift(hold.id, `${hold.byName} let go of it.`);
+              toast(`${gripOf(hold.grip).name} works again for ${hold.thing}`);
+            }}
+          >
+            Let go
+          </Button>
+        )}
       </div>
-      {mine ? (
-        <Button
-          onClick={() => {
-            lift(hold.id, `${hold.byName} let go of it by itself.`);
-            toast(`${gripOf(hold.grip).name} works again for ${hold.thing}`);
-          }}
-        >
-          Let go
-        </Button>
-      ) : (
-        <Badge tone='bad'>Held up</Badge>
-      )}
     </div>
   );
 }
@@ -120,14 +199,14 @@ function FightCard({
     .some((one) => one.fightId === fight.id && one.on === firm.id && isSet(one, now));
   const steps = fight.steps.filter((one) => one.at <= now && (!one.quiet || one.by === firm.id)).toReversed();
   const said = (done: Done, good: string): void => void toast(done.ok ? good : done.message);
-  const money = /\$\s?([\d,.]+)\s*(k|m|million|b|billion)?\b/i.exec(text);
-  const cents = money
-    ? Math.round(
-        Number(money[1].replace(/,/g, '')) *
-          ({ k: 1e3, m: 1e6, million: 1e6, b: 1e9, billion: 1e9 }[money[2]?.toLowerCase() ?? ''] ?? 1) *
-          100
-      ) || 0
-    : 0;
+  // A sum in a letter moves nothing unless somebody is to pay it. What the words say is chosen already.
+  const found = moneyIn(text);
+  const [payer, setPayer] = useState<'read' | 'none' | Terms['payer']>('read');
+  const pays = payer === 'read' ? (found?.payer ?? 'none') : payer;
+  const terms: Terms | undefined = found && pays !== 'none' ? { cents: found.cents, payer: pays } : undefined;
+  const way = planOf(fight, firm.id);
+  const open = (fight.cases ?? []).filter(({ ruled }) => !ruled);
+  const orders = (fight.cases ?? []).filter(({ ruled }) => ruled?.stop);
   return (
     <Block
       title={
@@ -141,10 +220,9 @@ function FightCard({
         {fight.over && <p>{fight.over.how}</p>}
         {fight.offer && !fight.over && fight.offer.by !== firm.id && (
           <div className={cn('space-y-2.5 rounded-[6px] border p-3', LINE)}>
-            <p className='font-medium'>
-              {name} offers{fight.offer.cents ? ` (${usd(fight.offer.cents, { compact: true })} to pay)` : ''}
-            </p>
+            <p className='font-medium'>{name} offers</p>
             <p className='leading-[1.5]'>{fight.offer.text}</p>
+            {fight.offer.cents > 0 && <p className='font-medium'>{termsOf(fight.offer, firm.id)}.</p>}
             <Button
               look='main'
               onClick={() => said(takeOffer(fight.id, firm.id), 'Agreed. Everything works again.')}
@@ -153,6 +231,20 @@ function FightCard({
             </Button>
           </div>
         )}
+        {!fight.over &&
+          open.map((one) => (
+            <p key={one.id} className='leading-[1.5]'>
+              <span className='font-medium'>Before {one.where}: </span>
+              {nameOf(one.by)} against {nameOf(otherSide(fight, one.by))}. The decision comes by{' '}
+              {fullDate(one.dueAt)}.
+            </p>
+          ))}
+        {orders.map((one) => (
+          <p key={one.id} className='leading-[1.5]'>
+            <span className='font-medium'>Order of {one.where}: </span>
+            {one.ruled?.text}
+          </p>
+        ))}
         <ol className='space-y-3'>
           {steps.slice(0, all ? 40 : 4).map((one, i) => (
             <li key={`${one.at}-${i}`} className='flex gap-3'>
@@ -190,15 +282,16 @@ function FightCard({
             </ul>
           </div>
         )}
-        {fight.plan && hit && (
+        {way && hit && (
           <div className={cn('space-y-2 rounded-[6px] border p-3', LINE)}>
             <p className='font-medium'>A way round it</p>
-            <p className='leading-[1.5]'>{fight.plan.text}</p>
+            <p className='leading-[1.5]'>{way.text}</p>
             <p className={cn('text-[12.5px]', QUIET)}>
-              {Math.max(1, Math.round(fight.plan.days))} days, {usd(fight.plan.cents, { compact: true })}
-              {fight.plan.startedAt ? '. Being built.' : ''}
+              {way.startedAt
+                ? `Being built. Ready on ${fullDate(way.startedAt + way.days * DAY)}.`
+                : `${Math.max(1, Math.round(way.days))} days, ${usd(way.cents, { compact: true })}`}
             </p>
-            {!fight.plan.startedAt && (
+            {!way.startedAt && (
               <Button look='main' onClick={() => said(build(fight.id, firm.id), 'They have started')}>
                 Build it
               </Button>
@@ -211,59 +304,79 @@ function FightCard({
               label={`Write to ${name}`}
               value={text}
               onChange={(event) => setText(event.target.value)}
-              placeholder='What you want, what you offer, what you will do otherwise. Name a sum if you would pay.'
+              placeholder='What you want, what you offer, what you will do otherwise.'
             />
+            {found && (
+              <Choice
+                label={`The ${usd(found.cents, { compact: true })} in it`}
+                value={pays}
+                onChange={(value) => setPayer(value as typeof pays)}
+                options={[
+                  { value: 'none', label: 'Only mentioned, nobody pays' },
+                  { value: 'we', label: `${firm.name} pays it when they agree` },
+                  { value: 'they', label: `${name} pays it when they agree` }
+                ]}
+              />
+            )}
             <div className='flex flex-wrap gap-2'>
               <Button
                 look='main'
                 disabled={!text.trim()}
                 onClick={() => {
-                  said(
-                    sayTo(fight.id, firm.id, text, cents),
-                    `Sent to ${name}${cents ? `, with ${usd(cents, { compact: true })}` : ''}`
-                  );
+                  const done = sayTo(fight.id, firm.id, text, terms);
+                  said(done, `Sent to ${name}`);
+                  if (!done.ok) return;
                   setText('');
+                  setPayer('read');
                 }}
               >
                 Send
               </Button>
-              <Button onClick={() => onHitBack(other)}>Use something against them</Button>
+              {reachOver(firm.id, other).length > 0 && (
+                <Button onClick={() => onHitBack(other)}>Use something against them</Button>
+              )}
               {hit && (
                 <>
-                  <Button
-                    busy={busy}
-                    onClick={() => {
-                      setBusy(true);
-                      askStaff(fight.id, firm.id, text)
-                        .then(
-                          (one) => one && toast(`${one.who} has an idea`),
-                          (error: unknown) => toast(sorry(error))
+                  {!way?.startedAt && (
+                    <Button
+                      busy={busy}
+                      onClick={() => {
+                        setBusy(true);
+                        askStaff(fight.id, firm.id, text)
+                          .then(
+                            (one) => one && toast(`${one.who} has an idea`),
+                            (error: unknown) => toast(sorry(error))
+                          )
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      Ask the engineers for a way round
+                    </Button>
+                  )}
+                  {complaintsLeft(fight, firm.id, 'court', now).length > 0 && (
+                    <Button
+                      onClick={() =>
+                        said(
+                          goToLaw(fight.id, firm.id, 'court', text),
+                          'Filed. The judge decides in about five days.'
                         )
-                        .finally(() => setBusy(false));
-                    }}
-                  >
-                    Ask the engineers for a way round
-                  </Button>
-                  <Button
-                    onClick={() =>
-                      said(
-                        goToLaw(fight.id, firm.id, 'court', text),
-                        'Filed. The judge decides in about five days.'
-                      )
-                    }
-                  >
-                    Go to court
-                  </Button>
-                  <Button
-                    onClick={() =>
-                      said(
-                        goToLaw(fight.id, firm.id, 'authority', text),
-                        'Sent. An answer takes about eleven days.'
-                      )
-                    }
-                  >
-                    Complain to the authorities
-                  </Button>
+                      }
+                    >
+                      Go to court
+                    </Button>
+                  )}
+                  {complaintsLeft(fight, firm.id, 'authority', now).length > 0 && (
+                    <Button
+                      onClick={() =>
+                        said(
+                          goToLaw(fight.id, firm.id, 'authority', text),
+                          'Sent. An answer takes about eleven days.'
+                        )
+                      }
+                    >
+                      Complain to the authorities
+                    </Button>
+                  )}
                 </>
               )}
               <Button look='ghost' onClick={() => go('/people')}>
@@ -280,6 +393,7 @@ function FightCard({
 /* ------------------------------------------------------ a new decision -------------------------------------------- */
 
 const SPANS = [
+  { value: '', label: 'As I write it' },
   { value: '3', label: '3 days' },
   { value: '14', label: '2 weeks' },
   { value: '30', label: '1 month' },
@@ -292,23 +406,44 @@ const STAND = {
   refuses: ['bad', 'Refuses']
 } as const;
 
+/** Companies whose people are writing the paper right now. After a reload nobody is, whatever the sheet says. */
+const asking = new Set<Id>();
+const editSheet = (firm: Id, change: Partial<Sheet> | null): void =>
+  levers.set((s) => {
+    if (change) s.sheets[firm] = { who: '', text: '', days: '', ...s.sheets[firm], ...change };
+    else delete s.sheets[firm];
+  });
+
 function Decide({ onto, onDone }: { onto?: Id; onDone: () => void }): React.JSX.Element {
   const { firm } = useConsole();
   const near = useMemo(
     () => neighbours(firm.id).filter((id) => reachOver(firm.id, id).length > 0),
     [firm.id]
   );
-  const [who, setWho] = useState(onto && near.includes(onto) ? onto : (near[0] ?? ''));
-  const [text, setText] = useState('');
-  const [days, setDays] = useState('14');
-  const [busy, setBusy] = useState(false);
-  const [no, setNo] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Plan | null>(null);
+  const { sheet } = levers.use((s) => ({ sheet: s.sheets[firm.id] }));
+  const [who, setWho] = useState(
+    () => [onto, sheet?.who].find((id) => id && near.includes(id)) ?? near[0] ?? ''
+  );
+  const [text, setText] = useState(sheet?.text ?? '');
+  const [days, setDays] = useState(sheet?.days ?? '');
+  const [busy, setBusy] = useState(() => asking.has(firm.id));
+  const [no, setNo] = useState<string | null>(() =>
+    sheet?.askedAt && !asking.has(firm.id) ? 'Your people were interrupted. Ask them again.' : null
+  );
   const reaches = who ? reachOver(firm.id, who) : [];
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (onto) top.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }, [onto]);
+  // Kept a moment after the last key, so that closing the page loses nothing.
+  useEffect(() => {
+    const save = setTimeout(() => {
+      const known = levers.get().sheets[firm.id];
+      if (known ? known.text !== text || known.who !== who || known.days !== days : text)
+        editSheet(firm.id, { who, text, days });
+    }, 400);
+    return () => clearTimeout(save);
+  }, [firm.id, who, text, days]);
   if (!near.length)
     return (
       <Block title='Use what you control'>
@@ -318,32 +453,46 @@ function Decide({ onto, onDone }: { onto?: Id; onDone: () => void }): React.JSX.
         </Empty>
       </Block>
     );
-  const idea = ({ grip, target }: Reach, mode: string): string =>
-    `${gripOf(grip).name} for ${target.thing}: ${modeOf(grip, mode).what}.`;
   const ask = (): void => {
+    if (asking.has(firm.id)) return;
+    asking.add(firm.id);
     setBusy(true);
     setNo(null);
-    plan(firm.id, text, { on: who, days: Number(days) })
+    editSheet(firm.id, { who, text, days, askedAt: clock.now() });
+    plan(firm.id, text, { on: who, ...(days && { days: Number(days) }) })
       .then(
-        (found) => ('no' in found ? setNo(found.no) : setDraft(found)),
-        (error: unknown) => setNo(sorry(error))
+        (found) => {
+          if ('no' in found) setNo(found.no);
+          editSheet(firm.id, { askedAt: undefined, ...('no' in found ? {} : { plan: found }) });
+        },
+        (error: unknown) => {
+          setNo(sorry(error));
+          editSheet(firm.id, { askedAt: undefined });
+        }
       )
-      .finally(() => setBusy(false));
+      .finally(() => {
+        asking.delete(firm.id);
+        setBusy(false);
+      });
   };
-  if (draft)
+  const draft = sheet?.plan;
+  if (draft) {
+    const what = modeOf(draft.reach.grip, draft.mode).what;
+    const write = (change: Partial<typeof draft>): void =>
+      editSheet(firm.id, { plan: { ...draft, ...change } });
     return (
       <Block title={`${gripOf(draft.reach.grip).name}: ${draft.reach.target.thing}`}>
         <div className='space-y-4'>
           <p className='text-[14px] leading-[1.5] font-medium'>
-            {modeOf(draft.reach.grip, draft.mode).what[0].toUpperCase()}
-            {modeOf(draft.reach.grip, draft.mode).what.slice(1)}.{' '}
-            {draft.inDays ? `Starts in ${draft.inDays} days, for` : 'Starts at once, for'} {draft.days} days
+            {what[0].toUpperCase()}
+            {what.slice(1)}. {draft.inDays ? `Starts in ${draft.inDays} days` : 'Starts at once'},{' '}
+            {draft.open ? 'until you let go of it' : `for ${draft.days} ${draft.days === 1 ? 'day' : 'days'}`}
             {draft.countries.length ? `, in ${draft.countries.join(', ')}` : ''}.
           </p>
           {draft.missing && <p className={cn('leading-[1.5]', QUIET)}>{draft.missing}</p>}
           <ul className='space-y-3.5'>
-            {draft.voices.map((one) => (
-              <li key={one.name} className='flex gap-3'>
+            {draft.voices.map((one, i) => (
+              <li key={`${one.name}-${i}`} className='flex gap-3'>
                 <Avatar src={one.id && getActor(one.id)?.avatarUrl} name={one.name} size={36} />
                 <div className='min-w-0 flex-1'>
                   <p className='flex flex-wrap items-center gap-x-2 gap-y-1'>
@@ -365,33 +514,50 @@ function Decide({ onto, onDone }: { onto?: Id; onDone: () => void }): React.JSX.
           <Area
             label='What you say publicly'
             value={draft.said}
-            onChange={(event) => setDraft({ ...draft, said: event.target.value })}
+            onChange={(event) => write({ said: event.target.value })}
           />
           <Area
-            label={`What ${nameOf(who)} gets`}
+            label={`The letter ${draft.reach.target.name} gets`}
             rows={5}
             value={draft.notice}
-            onChange={(event) => setDraft({ ...draft, notice: event.target.value })}
+            onChange={(event) => write({ notice: event.target.value })}
           />
           <div className='flex flex-wrap gap-2'>
             <Button
               look='danger'
               disabled={!draft.said.trim()}
               onClick={() => {
+                // A second tap finds nothing on the desk any more.
+                if (!levers.get().sheets[firm.id]?.plan) return;
+                editSheet(firm.id, null);
                 const hold = goAhead(draft);
-                setDraft(null);
                 setText('');
                 toast(isOn(hold) ? 'Done. It works from now on.' : `Set. It starts ${fullDate(hold.from)}.`);
                 onDone();
               }}
             >
-              Do it anyway
+              {draft.voices.some(({ stand }) => stand !== 'for') ? 'Do it anyway' : 'Do it'}
             </Button>
-            <Button onClick={() => setDraft(null)}>Rather not</Button>
+            <Button onClick={() => editSheet(firm.id, { plan: undefined })}>Change it</Button>
+            <Button
+              look='ghost'
+              onClick={() => {
+                editSheet(firm.id, null);
+                setText('');
+              }}
+            >
+              Rather not
+            </Button>
           </div>
         </div>
       </Block>
     );
+  }
+  const chosen = reaches.find((reach) =>
+    gripOf(reach.grip).modes.some(({ id }) => text.startsWith(ideaOf(reach, id).slice(0, -1)))
+  );
+  const chip = cn('min-h-9 rounded-2xl border px-3 py-1.5 text-left text-[12.5px] leading-4', LINE);
+  const lit = 'border-current font-medium';
   return (
     <Block title='Use what you control'>
       <div ref={top} className='scroll-mt-16 space-y-3.5'>
@@ -418,27 +584,44 @@ function Decide({ onto, onDone }: { onto?: Id; onDone: () => void }): React.JSX.
           label='What you want'
           value={text}
           onChange={(event) => setText(event.target.value)}
-          placeholder={reaches[0] && `For example: ${idea(reaches[0], gripOf(reaches[0].grip).modes[0].id)}`}
+          placeholder={
+            reaches[0] && `For example: ${ideaOf(reaches[0], gripOf(reaches[0].grip).modes[0].id)}`
+          }
         />
         <div className='flex flex-wrap gap-2'>
-          {reaches.slice(0, 5).map((reach) => {
-            const { modes } = gripOf(reach.grip);
-            const mode = modes[Math.min(1, modes.length - 1)];
+          {reaches.map((reach) => {
+            const { modes, name } = gripOf(reach.grip);
             return (
               <button
                 key={`${reach.grip}-${reach.target.thing}`}
                 type='button'
-                onClick={() => setText(idea(reach, mode.id))}
-                className={cn(
-                  'min-h-8 rounded-2xl border px-3 py-1.5 text-left text-[12.5px] leading-4',
-                  LINE
-                )}
+                aria-pressed={reach === chosen}
+                onClick={() => setText(ideaOf(reach, modes[Math.min(1, modes.length - 1)].id))}
+                className={cn(chip, reach === chosen && lit)}
               >
-                {gripOf(reach.grip).name}: {reach.target.thing}
+                {name}: {reach.target.thing}
               </button>
             );
           })}
         </div>
+        {chosen && gripOf(chosen.grip).modes.length > 1 && (
+          <div>
+            <p className={cn('mb-1.5 text-[12px]', QUIET)}>How hard</p>
+            <div className='flex flex-wrap gap-2'>
+              {gripOf(chosen.grip).modes.map(({ id, what }) => (
+                <button
+                  key={id}
+                  type='button'
+                  aria-pressed={text === ideaOf(chosen, id)}
+                  onClick={() => setText(ideaOf(chosen, id))}
+                  className={cn(chip, 'first-letter:uppercase', text === ideaOf(chosen, id) && lit)}
+                >
+                  {what}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {no && (
           <p role='alert' className='text-[#b3261e] dark:text-[#ff9b93]'>
             {no}

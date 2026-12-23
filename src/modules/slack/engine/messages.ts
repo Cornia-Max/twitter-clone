@@ -3,6 +3,8 @@ import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
 import { chats, channelOf, editChannel, editWs, live, markRead, messageOf, wsOf } from './state';
 import { maybeNotify } from './notify';
+import { getActor } from '@/world/actors';
+import { withoutOwnName } from '@/world/chat-manners';
 import { ME } from './types';
 import type { Message, UserId } from './types';
 import type { Id, Ms } from '@/contracts/common';
@@ -22,9 +24,12 @@ export function insert(channelId: Id, drafts: Message[]): void {
   chats.set((s) => {
     const list = s.byChannel[channelId] ?? [];
     const known = new Set(list.map(({ id }) => id));
-    s.byChannel[channelId] = [...list, ...drafts.filter(({ id }) => !known.has(id))].sort(
-      (a, b) => a.at - b.at
-    );
+    s.byChannel[channelId] = [
+      ...list,
+      ...drafts
+        .filter(({ id }) => !known.has(id))
+        .map((m) => (m.by === ME ? m : { ...m, text: withoutOwnName(m.text, getActor(m.by)?.name ?? '') }))
+    ].sort((a, b) => a.at - b.at);
   });
 }
 

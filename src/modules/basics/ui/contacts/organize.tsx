@@ -63,7 +63,7 @@ export function Organize({
       <div className='mx-2.5 rounded-xl bg-(--surface) p-4'>
         <p className='flex items-center gap-3 text-sm'>
           {google ? (
-            <Face name={google.displayName} src={google.avatarUrl} size={24} />
+            <Face name={google.displayName} src={google.avatarUrl} own size={24} />
           ) : (
             <Icon name='smartphone' className='text-(--sub)' />
           )}

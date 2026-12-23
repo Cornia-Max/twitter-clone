@@ -19,7 +19,7 @@ import {
   waysOf
 } from '@/world/pay';
 import { usd } from '@/world/money';
-import { atComputer, didLately, employerOf, jobNow, WHAT_HANDS_DO } from '@/world/hands';
+import { atComputer, didLately, employerOf, inOneSitting, jobNow, WHAT_HANDS_DO } from '@/world/hands';
 import { overlap } from '@/world/journal';
 import { withoutRole } from '@/world/player';
 import { knownBy, lookUp } from '@/world/lookup';
@@ -543,7 +543,7 @@ export async function askChannel(channelId: Id, request: TalkRequest): Promise<n
       }
     });
   }
-  for (const { by, what, minutes } of answer.computer?.slice(0, 2) ?? []) {
+  for (const { by, what, minutes } of inOneSitting(answer.computer ?? []).slice(0, 2)) {
     const actor = byHandle.get(by);
     if (!actor || what.trim().length < 8) continue;
     keepActor(actor.id);

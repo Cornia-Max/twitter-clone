@@ -235,6 +235,7 @@ export function EventView({
               <Person
                 name={google?.displayName ?? 'You'}
                 photo={google?.avatarUrl}
+                own
                 note='Organizer'
                 response='yes'
               />
@@ -315,12 +316,14 @@ export function EventView({
 function Person({
   name,
   photo,
+  own,
   note,
   response,
   onClick
 }: {
   name: string;
   photo?: string;
+  own?: boolean;
   note?: string;
   response: Guest['response'];
   onClick?: () => void;
@@ -339,7 +342,7 @@ function Person({
       className={cn('flex min-h-14 w-full items-center gap-4 py-1.5 pr-6 pl-18 text-left', onClick && TAP)}
     >
       <span className='relative'>
-        <Face name={name} src={photo} size={32} />
+        <Face name={name} src={photo} own={own} size={32} />
         {badge && (
           <span
             aria-label={response}

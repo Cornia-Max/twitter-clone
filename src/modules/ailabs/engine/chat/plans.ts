@@ -6,6 +6,8 @@ import { accountsState, currentAccount, updateAccount } from '@/world/accounts';
 import { deliverEmail, mailboxAt } from '@/world/comms';
 import { cancelSubscription, money, subscribe, usd } from '@/world/money';
 import { describeSource } from '@/ui/payment-sources';
+import { heldUp } from '@/world/levers';
+import { PRODUCTS } from '@/world/levers/ties';
 import { PRODUCT_LIST } from './products';
 import { productOf } from './rules';
 import { deskKey, deskOf } from './store';
@@ -50,6 +52,12 @@ export function choosePlan(
   const { plans, merchant, name, maker, mailFrom } = productOf(product);
   const plan = plans.find((entry) => entry.id === planId);
   if (!account || !plan || !plan.monthlyCents) return { ok: false, message: 'Sign in to choose a plan.' };
+  // Stripe has closed the account of the maker: nobody can pay there by card.
+  if (heldUp('payouts', PRODUCTS.find(({ service }) => service === product)?.domain ?? '')?.mode === 'closed')
+    return {
+      ok: false,
+      message: `${maker} cannot take card payments at the moment. Please try again later.`
+    };
   const before = subscriptionOf(account);
   const amountCents = yearly && plan.yearlyCents ? plan.yearlyCents : plan.monthlyCents;
   const result = subscribe({

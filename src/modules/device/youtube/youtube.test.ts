@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { clockText, interleave, pickVideos, topicsOf, videoIdOf, viewsIn, youtube } from './videos';
+import {
+  alsoFits,
+  channelMeant,
+  clockText,
+  interleave,
+  pickVideos,
+  topicsOf,
+  videoIdOf,
+  viewsIn,
+  youtube
+} from './videos';
 import type { Video } from './videos';
 
 const video = (id: string): Video => ({ id, title: id, channel: 'c', channelPath: '/@c', text: '' });
@@ -48,6 +58,35 @@ describe('youtube', () => {
     ]);
     expect(viewsIn(picked[0].text)).toBe('2.4M');
     expect(viewsIn('great views of the sea')).toBeUndefined();
+  });
+  it('puts the channel somebody means above the videos, never one that only took the name', () => {
+    const film = (id: string, title: string, path: string): Video => ({
+      ...video(id),
+      title,
+      channelPath: path
+    });
+    const mine = film('aaaaaaaaaaa', 'Grow with us', '/@raspberrypi');
+    const other = film('bbbbbbbbbbb', 'Raspberry Pi projects', '/@maker');
+    const off = film('ccccccccccc', 'My garden', '/@maker');
+    const channel = (name: string, subscribers: string, latest: Video[]): object => ({
+      name,
+      subscribers,
+      latest: latest.map(({ id }) => id),
+      at: 0
+    });
+    const s = {
+      ...youtube.get(),
+      videos: { [mine.id]: mine, [other.id]: other, [off.id]: off },
+      about: {
+        '/@raspberrypi': channel('Raspberry Pi', '182K', [mine]),
+        '/@maker': channel('Maker', '3K', [other, off]),
+        '/@spheron': channel('spheron', '3', [])
+      }
+    } as ReturnType<typeof youtube.get>;
+    expect(channelMeant(s, 'raspberry pi')).toBe('/@raspberrypi');
+    expect(channelMeant(s, 'spheron')).toBeUndefined();
+    const found = [film('ddddddddddd', 'Pi tour', '/@maker')];
+    expect(alsoFits(s, 'raspberry pi', found).map(({ id }) => id)).toEqual([mine.id, other.id]);
   });
   it('builds the feed from what the player did', () => {
     const empty = youtube.get();

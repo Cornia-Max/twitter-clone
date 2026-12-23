@@ -45,6 +45,11 @@ describe('text entities', () => {
   });
   it('separates the names a reply starts with', () => {
     expect(splitReplyNames('@a @b_c hello @d')).toEqual({ names: ['a', 'b_c'], rest: 'hello @d' });
+    // Whoever is only called in stays in the text.
+    expect(splitReplyNames('@a @grok is that so', new Set(['a']))).toEqual({
+      names: ['a'],
+      rest: '@grok is that so'
+    });
     expect(splitReplyNames('hello @d')).toEqual({ names: [], rest: 'hello @d' });
   });
   it('drops only a trailing link that is drawn below', () => {

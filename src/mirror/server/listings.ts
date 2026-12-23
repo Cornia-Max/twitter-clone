@@ -1,7 +1,7 @@
 import { MirrorError } from './guard';
 import { getJson, requestPage } from './http';
 import { permit } from './raw';
-import type { MirrorPlayApp, MirrorChannel, MirrorVideo } from '@/contracts/mirror';
+import type { MirrorPlayApp, MirrorChannel, MirrorShort, MirrorVideo } from '@/contracts/mirror';
 
 /* What Google writes on its public pages: an app in the Play Store, a video, a channel. Their numbers and nothing more. */
 
@@ -111,6 +111,52 @@ interface Lockup {
   };
 }
 
+/** The length printed on the picture of a card: '1:02:25'. */
+function secondsIn(image: Node | undefined): number | undefined {
+  const [, clock] =
+    /"thumbnailBadgeViewModel":\{"text":"((?:\d+:)?\d{1,2}:\d{2})"/.exec(JSON.stringify(image ?? null)) ?? [];
+  return clock?.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+}
+
+function initialData(html: string): unknown {
+  try {
+    return JSON.parse(/var ytInitialData = (\{[^]*?\});<\/script>/.exec(html)?.[1] ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+interface ShortLockup {
+  entityId?: string;
+  accessibilityText?: string;
+}
+/** The Shorts on that tab of a channel: 'Name of it, 109 thousand views - play Short'. */
+export function shortsFrom(html: string): MirrorShort[] {
+  const found = new Map<string, MirrorShort>();
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== 'object' || found.size >= 20) return;
+    for (const [key, inner] of Object.entries(node)) {
+      if (key !== 'shortsLockupViewModel') {
+        walk(inner);
+        continue;
+      }
+      const { entityId = '', accessibilityText = '' } = inner as ShortLockup;
+      const id = /([\w-]{11})$/.exec(entityId)?.[1];
+      const [, title, count, unit] =
+        /^([^]*), ([\d.,]+)(?: (thousand|million|billion))? views? - play Short$/.exec(accessibilityText) ??
+        [];
+      if (id && title)
+        found.set(id, {
+          id,
+          title,
+          views: `${count}${{ thousand: 'K', million: 'M', billion: 'B' }[unit ?? ''] ?? ''}`
+        });
+    }
+  };
+  walk(initialData(html));
+  return [...found.values()];
+}
+
 /** The cards of a channel page, each video once. */
 function cardsIn(html: string, now: number): NonNullable<MirrorChannel['latest']> {
   const found = new Map<string, NonNullable<MirrorChannel['latest']>[number]>();
@@ -127,7 +173,8 @@ function cardsIn(html: string, now: number): NonNullable<MirrorChannel['latest']
       id,
       title,
       views: short(views && new RegExp(SHORT).exec(views)?.[0]),
-      publishedAt: agoFrom(parts.join(' '), now)
+      publishedAt: agoFrom(parts.join(' '), now),
+      seconds: secondsIn(card.contentImage)
     });
   };
   const walk = (node: unknown): void => {
@@ -137,12 +184,13 @@ function cardsIn(html: string, now: number): NonNullable<MirrorChannel['latest']
       else walk(inner);
     }
   };
-  try {
-    walk(JSON.parse(/var ytInitialData = (\{[^]*?\});<\/script>/.exec(html)?.[1] ?? 'null'));
-  } catch {
-    // The numbers of the channel are still worth having.
-  }
+  walk(initialData(html));
   return [...found.values()];
+}
+
+export async function shorts(path: string): Promise<MirrorShort[]> {
+  const html = await page(`https://www.youtube.com${path}/shorts?hl=en&gl=US`);
+  return html === null ? [] : shortsFrom(html);
 }
 
 export function channelFrom(html: string, now = Date.now()): MirrorChannel | null {

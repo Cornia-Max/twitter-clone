@@ -15,7 +15,7 @@ import { orgActor, orgsIn, findOrg } from '@/world/orgs';
 import { Avatar } from '@/ui/avatar';
 import { compact, timeAgo } from '@/ui/format';
 import { askBacker, lenders, showFunds } from '../../deals/powers';
-import { paperKey } from '../../deals/papers';
+import { confidentiality, ndaLapsed, paperKey } from '../../deals/papers';
 import { accepted } from '../../deals/situation';
 import { booksOf, connectsPayments } from '../../deals/books';
 import { listings } from '../../deals/listings';
@@ -194,6 +194,29 @@ function Next({ p }: { p: Pursuit }): React.JSX.Element {
       <Card title='Sign the confidentiality agreement'>
         <p className='mb-4'>{p.name} opens its books only to people who may not talk about them.</p>
         <Btn onClick={() => openAgreement(unsignedNda.id)}>Review and sign</Btn>
+      </Card>
+    );
+  if (nda && ndaLapsed(p) && (p.stage === 'opening' || p.stage === 'talks') && !p.agreedCents)
+    return (
+      <Card
+        title={
+          nda.status === 'expired'
+            ? 'The confidentiality agreement ran out'
+            : 'You refused the confidentiality agreement'
+        }
+      >
+        <p className='mb-4'>
+          {nda.status === 'expired' ? 'It was not signed in time. ' : ''}
+          {p.name} opens its books only to people who may not talk about them.
+        </p>
+        <Btn onClick={() => openAgreement(confidentiality(p))}>Get a new copy and sign</Btn>
+        {p.funds === 'asked' && (
+          <div className='mt-3'>
+            <Btn tone='line' onClick={() => showFunds(p.id)}>
+              Send proof of funds
+            </Btn>
+          </div>
+        )}
       </Card>
     );
   const wrote = p.messages.some(({ from }) => from === 'them');

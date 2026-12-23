@@ -72,7 +72,14 @@ export interface MirrorChannel {
   subscribers?: string;
   videos?: string;
   /** Its newest videos. */
-  latest?: { id: string; title: string; views?: string; publishedAt?: Ms }[];
+  latest?: { id: string; title: string; views?: string; publishedAt?: Ms; seconds?: number }[];
+}
+
+export interface MirrorShort {
+  id: string;
+  title: string;
+  /** '109K' */
+  views?: string;
 }
 
 export interface MirrorXCounts {
@@ -239,6 +246,12 @@ export interface DataCredit {
   text: string;
   url: string;
   licence: string;
+}
+
+/** The Intelligence Index of Artificial Analysis as published, best first. */
+export interface AiIndex {
+  models: { name: string; index: number }[];
+  credit: DataCredit;
 }
 
 export interface BenchmarkInfo {
@@ -727,6 +740,8 @@ export interface MirrorApi {
     }[]
   >;
   aiModels(): Promise<AiModelItem[]>;
+  /** What stands on the leaderboard of Artificial Analysis today. Null when it cannot be read. */
+  aiIndex(): Promise<AiIndex | null>;
   /** Real benchmark results. Null when the source cannot be reached. */
   aiBenchmarks(): Promise<AiBenchmarks | null>;
   /** Real rankings from blind votes. `category`: 'overall', 'coding', 'math'... one of the board's `categories`. */
@@ -755,6 +770,8 @@ export interface MirrorApi {
   youtubeVideo(id: string): Promise<MirrorVideo | null>;
   /** '/@name' or '/channel/UC…' */
   youtubeChannel(path: string): Promise<MirrorChannel | null>;
+  /** The newest Shorts of a channel, by the same path. */
+  youtubeShorts(path: string): Promise<MirrorShort[]>;
   weather(lat: number, lon: number): Promise<WeatherNow | null>;
   hazards(lat: number, lon: number): Promise<HazardItem[]>;
   reverseGeocode(lat: number, lon: number): Promise<GeoPlace | null>;

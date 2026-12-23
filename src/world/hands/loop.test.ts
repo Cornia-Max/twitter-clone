@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clock, MINUTE } from '@/kernel/clock';
 import { rememberActor } from '@/world/actors';
 import { persona } from '@/world/personas';
-import { hands, openRoom, startJob } from '.';
+import { hands, inOneSitting, openRoom, startJob } from '.';
 import { folderFor, saysItTwice, stillOpen, wrongPlace } from './loop';
 import type { TranscriptLine } from '@/contracts/actors';
 
@@ -42,6 +42,21 @@ it('is on it once: what was said in the chat is not said again when they sit dow
   expect(saysItTwice(job, first)).toBe(true);
   lines.push(line('player', 'and be nice', 0));
   expect(saysItTwice(job, first)).toBe(false);
+});
+
+it('makes one piece of work of all the parts one person takes on for the same hour', () => {
+  const parts = [
+    { by: 'mei', what: 'change the README', minutes: 5 },
+    { by: 'mei', what: 'post in #general', minutes: 12 },
+    { by: 'tom', what: 'look at the logs', minutes: 0 },
+    { by: 'mei', what: 'set the bio', minutes: 18 },
+    { by: 'mei', what: 'delete the post again', minutes: 600 }
+  ];
+  expect(inOneSitting(parts)).toEqual([
+    { by: 'mei', what: '1) change the README\n2) post in #general\n3) set the bio', minutes: 5 },
+    { by: 'tom', what: 'look at the logs', minutes: 0 },
+    { by: 'mei', what: 'delete the post again', minutes: 600 }
+  ]);
 });
 
 it('goes on until the model is hosted, and waits for nobody it asked nothing', () => {

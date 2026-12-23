@@ -33,6 +33,8 @@ export interface Answer<T> {
   status: number;
   /** An earlier answer, because no new one could be had. */
   stale: boolean;
+  /** GitHub did not answer: this is only what was added in this world. */
+  partial?: boolean;
 }
 
 const parsed = new Map<string, { at: number; data: unknown }>();
@@ -91,7 +93,10 @@ export async function getApi<T>(path: string, force = false): Promise<Answer<T>>
   if (lens.gone) return { data: null, status: 404, stale: false };
   if (lens.answer) return { data: lens.answer as T, status: 200, stale: false };
   const answer = await getReal<T>(lens.path, force);
-  return answer.data && lens.patch ? { ...answer, data: lens.patch(answer.data) as T } : answer;
+  if (answer.data && lens.patch) return { ...answer, data: lens.patch(answer.data) as T };
+  return !answer.data && answer.status !== 404 && lens.known?.length
+    ? { data: lens.known as T, status: 200, stale: true, partial: true }
+    : answer;
 }
 
 /** A text file of a real repository, or null. */

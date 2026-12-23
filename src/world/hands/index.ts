@@ -23,6 +23,7 @@ export {
   callOff,
   didLately,
   employerOf,
+  inOneSitting,
   hasHands,
   sitDown,
   WHAT_HANDS_DO,

@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import cn from 'clsx';
 import { ICON_PATHS } from './brand-icons';
 import { MARKS } from './brand-marks';
 import { getBrand } from './brands';
+import { shapeOf, type IconShape } from './icon-shape';
 
 interface BrandLogoProps {
   brand: string;
@@ -24,7 +25,9 @@ export function BrandLogo({
   title
 }: BrandLogoProps): React.JSX.Element {
   const brand = getBrand(key);
+  const id = useId();
   const [icon, setIcon] = useState<'loaded' | 'broken'>();
+  const [shape, setShape] = useState<IconShape | null>(null);
   const name = brand?.name ?? key;
   const inner = variant === 'tile' ? Math.round(size * 0.58) : size;
   const colour = mono
@@ -38,10 +41,23 @@ export function BrandLogo({
       {name[0]?.toUpperCase()}
     </span>
   );
+  const own = MARKS[key];
+  const alone = mono ? shape?.mark : undefined;
   const mark =
-    MARKS[key] && !mono ? (
-      <svg viewBox={MARKS[key].viewBox} width={inner} height={inner} fill='none' aria-hidden>
-        {MARKS[key].art}
+    own && (own.mono || !mono || !brand?.icon) ? (
+      <svg viewBox={own.viewBox} width={inner} height={inner} fill='none' aria-hidden>
+        {!mono ? (
+          (variant === 'tile' && own.tile) || own.art
+        ) : own.mono ? (
+          own.mono
+        ) : (
+          <>
+            <mask id={id} style={{ maskType: 'alpha' }}>
+              {own.art}
+            </mask>
+            <rect x='-50%' y='-50%' width='200%' height='200%' fill='currentColor' mask={`url(#${id})`} />
+          </>
+        )}
       </svg>
     ) : brand?.icon ? (
       <svg viewBox='0 0 24 24' width={inner} height={inner} fill={colour} aria-hidden>
@@ -60,9 +76,23 @@ export function BrandLogo({
           alt=''
           draggable={false}
           className='rounded-[22%] object-contain'
-          onLoad={() => setIcon('loaded')}
+          style={alone ? { opacity: 0 } : undefined}
+          onLoad={(event) => {
+            if (mono || variant === 'tile') setShape(shapeOf(event.currentTarget));
+            setIcon('loaded');
+          }}
           onError={() => setIcon('broken')}
         />
+        {alone && (
+          <span
+            style={{
+              width: inner,
+              height: inner,
+              background: 'currentColor',
+              mask: `url("${alone}") center / contain no-repeat`
+            }}
+          />
+        )}
       </span>
     ) : (
       initial
@@ -76,7 +106,10 @@ export function BrandLogo({
       style={{
         width: size,
         height: size,
-        ...(variant === 'tile' && { background: brand?.tile ?? '#ffffff', borderRadius: size * 0.27 })
+        ...(variant === 'tile' && {
+          background: (!own && shape?.ground) || (brand?.tile ?? '#ffffff'),
+          borderRadius: size * 0.27
+        })
       }}
     >
       {mark}

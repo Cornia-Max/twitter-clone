@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DAY, HOUR } from '@/kernel/clock';
 import { authorityOf, indexedAt, mayIndex } from './index-delay';
-import { marked, merge, parseQuery, relevance, snippetOf, siteName } from './rank';
+import { ended, marked, merge, parseQuery, relevance, snippetOf, siteName } from './rank';
 import type { Indexed, Result } from './rank';
 
 const real = (n: number, title = 'GPU cloud pricing'): Result[] =>
@@ -57,6 +57,9 @@ describe('ranking', () => {
   });
   it('cuts snippets around the words and marks them', () => {
     const text = `${'Lorem '.repeat(60)}the pricing page is here ${'dolor '.repeat(40)}`;
+    const cut = `${'The board has named a chief executive. '.repeat(4)}Alex Rivera lead`;
+    expect(ended(cut)).toMatch(/Alex Rivera \.\.\.$/);
+    expect(ended('Short and without a dot')).toBe('Short and without a dot');
     expect(snippetOf(text, parseQuery('pricing'))).toMatch(/^\.\.\. .*pricing.* \.\.\.$/);
     expect(marked('Rent GPUs now', parseQuery('gpu'))).toEqual([
       { text: 'Rent ', hit: false },

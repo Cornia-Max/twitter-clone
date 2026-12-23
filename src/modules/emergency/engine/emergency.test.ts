@@ -195,7 +195,7 @@ beforeEach(() => {
   provide('outside', outside);
   provide('calls', { ring, dial: () => null });
   provide('locality', { levy, neighbours: () => [], outage: () => undefined, cutHome: vi.fn() } as never);
-  provide('law', { open } as never);
+  provide('law', { open, cases: () => [] } as never);
   stops = startEmergency({ dialler: () => null, help: () => null });
 });
 afterEach(() => {

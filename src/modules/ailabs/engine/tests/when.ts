@@ -19,6 +19,8 @@ export function dueAt(model: LabModel, site: SiteId): Ms | null {
   const fame = labEntry(model.labId)?.fame ?? 0;
   const known = fame >= KNOWN;
   const after = (from: Ms, to: Ms): Ms => model.releasedAt + Math.round(dice.float(from, to));
+  // Nobody has a result for it. One site lists every model there is, and says that it has none.
+  if (model.unmeasured) return site === 'aa' ? after(HOUR, 6 * HOUR) : null;
   // It runs only some of the big ones, when somebody there finds the time.
   if (site === 'arc') return known && dice.chance(0.6) ? after(2 * DAY, 9 * DAY) : null;
   // Whoever makes it has to hand it in, and only some do.

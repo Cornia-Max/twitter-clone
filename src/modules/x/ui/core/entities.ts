@@ -61,17 +61,21 @@ export function parseText(text: string): TextPart[] {
   return parts;
 }
 
-/** The names a reply starts with are shown as "Replying to", not in the text. */
-export function splitReplyNames(text: string): { names: string[]; rest: string } {
-  const match = /^(?:@\w{1,15}\s+)+/.exec(text);
-  if (!match) return { names: [], rest: text };
-  return {
-    names: match[0]
-      .trim()
-      .split(/\s+/)
-      .map((name) => name.slice(1)),
-    rest: text.slice(match[0].length)
-  };
+/**
+ * The names a reply starts with are shown as "Replying to", not in the text. `there` are those who are in the
+ * conversation already, in small letters: whoever is called in by name stays readable. Left out: all of them.
+ */
+export function splitReplyNames(
+  text: string,
+  there?: ReadonlySet<string>
+): { names: string[]; rest: string } {
+  const names: string[] = [];
+  let rest = text;
+  for (let match; (match = /^@(\w{1,15})\s+/.exec(rest)); rest = rest.slice(match[0].length)) {
+    if (there && !there.has(match[1].toLowerCase())) break;
+    names.push(match[1]);
+  }
+  return { names, rest };
 }
 
 /** A link that is already drawn as a card, picture or quoted post is not repeated at the end of the text. */

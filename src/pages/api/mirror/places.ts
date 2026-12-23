@@ -56,6 +56,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     q,
     format: 'jsonv2',
     addressdetails: '1',
+    extratags: '1',
     'accept-language': 'en',
     limit: String(Math.min(40, Math.max(1, Math.floor(Number(one(req.query.limit)) || 12))))
   });

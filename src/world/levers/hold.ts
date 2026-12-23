@@ -22,7 +22,7 @@ import {
   otherSide
 } from './state';
 import type { Id, Ms } from '@/contracts/common';
-import type { Fight, GripId, Hold, Target } from './types';
+import type { Case, Fight, GripId, Hold, Target } from './types';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
@@ -30,9 +30,9 @@ declare module '@/kernel/scheduler' {
     'levers.end': { holdId: Id };
     /** Whoever is to move in a fight does. */
     'levers.turn': { fightId: Id; by: Id };
-    'levers.rule': { fightId: Id; by: Id; where: string; about: string };
+    'levers.rule': { fightId: Id; by: Id; where: string; about: string; caseId?: Id };
     'levers.leak': { holdId: Id; who: Id };
-    'levers.around': { fightId: Id };
+    'levers.around': { fightId: Id; by?: Id };
     'levers.appeal': { holdId: Id; appealId: Id };
   }
 }
@@ -42,6 +42,8 @@ declare module '@/kernel/bus' {
     'levers.changed': { hold: Hold; on: boolean; at: Ms };
     /** The one hit tells its own users about it, at the place. */
     'levers.answered': { hold: Hold; text: string; at: Ms };
+    /** They have found a way round it: it is still held up, and hurts nobody any more. */
+    'levers.eased': { hold: Hold; at: Ms };
   }
 }
 
@@ -77,14 +79,46 @@ export interface Pull {
   notice: string;
   truth: string;
   countries?: string[];
+  /** 'Until I let go'. */
+  open?: boolean;
   headline?: string;
   rule?: Hold['rule'];
   at?: Ms;
 }
 
+/** Kept in the order in which it happened: after an absence things are not worked off in that order. */
 export function stepIn(fightId: Id | undefined, by: Id, text: string, at: Ms, quiet = false): void {
-  editFight(fightId, (f) => void f.steps.push({ at, by, text, ...(quiet && { quiet }) }));
+  editFight(fightId, (f) => {
+    const later = f.steps.findIndex((one) => one.at > at);
+    f.steps.splice(later < 0 ? f.steps.length : later, 0, { at, by, text, ...(quiet && { quiet }) });
+  });
 }
+
+/** Until when, in words. */
+export const untilWhen = ({ open, until }: Pick<Hold, 'open' | 'until'>): string =>
+  open ? 'until they let go of it' : `until ${fullDate(until)}`;
+
+/** An order of a judge or an authority that `by` has to let go of this thing. It holds for a year. */
+export const orderAgainst = (
+  by: Id,
+  on: Id,
+  what: { grip: GripId; thing: string },
+  at: Ms = clock.now()
+): Case | undefined =>
+  levers
+    .get()
+    .fights.filter(({ a, b }) => (a === by && b === on) || (a === on && b === by))
+    .flatMap(({ cases = [] }) => cases)
+    .find(
+      (one) =>
+        one.by === on &&
+        one.ruled?.stop &&
+        at - one.ruled.at < 365 * DAY &&
+        one.holds.some((id) => {
+          const hold = holdById(id);
+          return hold?.grip === what.grip && hold.thing === what.thing;
+        })
+    );
 
 /** When the other side has read it and decided. People are asked at once whether they will wait; companies meet first. */
 export function nextTurn(fight: Fight, by: Id, hours: number, at: Ms = clock.now()): void {
@@ -110,11 +144,14 @@ export function pull(input: Pull): Hold {
         one.thing === target.thing &&
         isSet(one, at)
     );
-  if (before)
-    editHold(before.id, (one) =>
+  if (before) {
+    const ended = editHold(before.id, (one) =>
       Object.assign(one, { endedAt: at, end: 'It was replaced by a new decision.' })
-    );
-  if (before) cancelTask(`levers.end:${before.id}`);
+    )!;
+    for (const task of ['end', 'begin', 'leak']) cancelTask(`levers.${task}:${before.id}`);
+    // Whoever shows it takes the old one away before the new one comes.
+    bus.emit('levers.changed', { hold: ended, on: false, at });
+  }
   let fight = rule ? undefined : fightBetween(by, target.id);
   const first = !fight;
   if (!fight && !rule) {
@@ -136,7 +173,8 @@ export function pull(input: Pull): Hold {
     ...(countries?.length && { countries }),
     at,
     from,
-    until: from + clamp(input.days, 0.05, 3650) * DAY,
+    until: from + (input.open ? 3650 : clamp(input.days, 0.05, 3650)) * DAY,
+    ...(input.open && { open: true }),
     said: input.said.trim(),
     notice: input.notice.trim() || input.said.trim(),
     truth: input.truth.trim(),
@@ -148,8 +186,9 @@ export function pull(input: Pull): Hold {
   if (from > at) schedule('levers.begin', { holdId: hold.id }, { at: from, key: `levers.begin:${hold.id}` });
 
   const what = describe(hold);
-  const until = `until ${fullDate(hold.until)}`;
-  stepIn(fight?.id, by, `${what}. From ${fullDate(from)} ${until}. Publicly: "${hold.said}"`, at);
+  const until = untilWhen(hold);
+  const letter = hold.notice && hold.notice !== hold.said ? ` The letter with it: "${hold.notice}"` : '';
+  stepIn(fight?.id, by, `${what}. From ${fullDate(from)} ${until}. Publicly: "${hold.said}"${letter}`, at);
   record({
     text: `${hold.byName} did this to ${hold.onName}: ${what}, ${until}.`,
     who: [by, target.id],
@@ -191,16 +230,66 @@ export function pull(input: Pull): Hold {
     noteAbout(target.id, `${hold.byName} did this to them: ${what}.`, isMine(by) ? -14 : 0, 2, at);
   }
   if (from <= at) bus.emit('levers.changed', { hold: holdById(hold.id)!, on: true, at });
+  const order = fight && orderAgainst(by, target.id, hold, at);
+  if (fight && order) breach(fight.id, hold, order, at);
   if (fight) nextTurn(fightById(fight.id)!, target.id, first ? 0.25 : 1.5, at);
   return holdById(hold.id)!;
 }
+
+/** Whoever does again what a judge has forbidden stands before that judge the next day, without anybody asking. */
+function breach(fightId: Id, hold: Hold, order: Case, at: Ms): void {
+  stepIn(fightId, hold.on, `This breaks the order of ${order.where}. The case is open again.`, at);
+  publishHeadline({
+    title: `${hold.byName} defies the order about ${hold.thing}`,
+    facts: `${order.where[0].toUpperCase()}${order.where.slice(1)} had ordered ${hold.byName} to let go: ${order.ruled?.text} Now it holds it up again.`,
+    kind: 'legal',
+    about: isMine(hold.by) || isMine(hold.on) ? 'player' : 'world',
+    actorId: hold.by,
+    importance: Math.min(0.85, loudness(hold) + 0.1),
+    tags: ['ai', 'dispute', 'court'],
+    because: hold.headlineId,
+    at
+  });
+  openCase(
+    { fightId, by: hold.on, law: order.law, where: order.where, holds: [hold.id] },
+    `${hold.byName} breaks the order it was given: ${describe(hold)}`,
+    1,
+    at
+  );
+}
+
+/** From here somebody decides on a date, whatever the two of them do until then. */
+export function openCase(
+  input: Pick<Case, 'by' | 'law' | 'where' | 'holds'> & { fightId: Id },
+  about: string,
+  days: number,
+  at: Ms
+): void {
+  const { fightId, ...rest } = input;
+  const one: Case = { ...rest, id: newId('case'), about, at, dueAt: at + days * DAY };
+  editFight(fightId, (f) => void (f.cases = [...(f.cases ?? []), one]));
+  schedule(
+    'levers.rule',
+    { fightId, by: one.by, where: one.where, about, caseId: one.id },
+    { at: one.dueAt, key: `levers.rule:${one.id}` }
+  );
+}
+
+/** What it does to the books of a company the player runs, besides the mood: only what is bought, sold and paid. */
+const BOOKS: Partial<Record<GripId, { on: 'costs' | 'revenue'; by: number; why: string }>> = {
+  cloud: { on: 'costs', by: 0.015, why: 'Machines have to come from somewhere else' },
+  machine: { on: 'costs', by: 0.015, why: 'Machines have to come from somewhere else' },
+  supply: { on: 'costs', by: 0.02, why: 'Chips are bought elsewhere, at a higher price' },
+  payouts: { on: 'costs', by: 0.01, why: 'Borrowed money until the payouts come' },
+  orders: { on: 'revenue', by: -0.01, why: 'A very large customer stopped ordering' }
+};
 
 /** The player's own company feels it: among its people and in what others think of it. */
 function feel(hold: Hold, at: Ms): void {
   const hq = tryService('hq');
   if (!hq) return;
   const { force } = modeOf(hold.grip, hold.mode);
-  if (isMine(hold.on) && hold.on !== ME)
+  if (isMine(hold.on) && hold.on !== ME) {
     hq.affect(hold.on, {
       on: 'mood',
       by: -0.02 * force,
@@ -209,6 +298,17 @@ function feel(hold: Hold, at: Ms): void {
       why: `${hold.byName}: ${describe(hold)}`,
       at
     });
+    const felt = BOOKS[hold.grip];
+    if (felt)
+      hq.affect(hold.on, {
+        on: felt.on,
+        by: felt.by * force,
+        rampDays: 4,
+        fadeDays: 30,
+        why: `${felt.why} (${hold.byName})`,
+        at
+      });
+  }
   if (isMine(hold.by) && hold.by !== ME) {
     hq.affect(hold.by, {
       on: 'reputation',
@@ -278,6 +378,8 @@ export function close(fightId: Id, how: string, at: Ms = clock.now()): void {
   if (!fight || fight.over) return;
   cancelTask(`levers.turn:${fightId}`);
   cancelTask(`levers.rule:${fightId}`);
+  for (const one of fight.cases ?? []) if (!one.ruled) cancelTask(`levers.rule:${one.id}`);
+  for (const side of [fight.a, fight.b]) cancelTask(`levers.around:${fightId}:${side}`);
   editFight(fightId, (f) => Object.assign(f, { over: { at, how }, offer: undefined }));
   for (const side of [fight.a, fight.b])
     if (side !== ME)

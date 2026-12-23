@@ -13,6 +13,7 @@ import { startWebhooks } from './events';
 import { payoutsUnderway, settlePayouts } from './ledger';
 import { startRecipients } from './recipients';
 import { startRisk, watchRisk } from './risk';
+import { startHeld } from './held';
 import { startPatrons } from './patrons';
 import { SALES_EVERY, settlePosts, startSales } from './sales';
 import { startGuards } from './security';
@@ -41,6 +42,7 @@ export function startStripe(): (() => void)[] {
     startWebhooks(),
     startReviews(),
     startRisk(),
+    startHeld(),
     startSales(),
     ...startDisputes(),
     ...startAutopilotSales(),

@@ -3,6 +3,7 @@ import cn from 'clsx';
 import { mirror } from '@/mirror';
 import { BrandLogo } from '@/ui/brand-logo';
 import { BRANDS } from '@/ui/brands';
+import { useMediaUrl } from '@/ui/media-url';
 
 const keyFor = (domain: string): string | undefined =>
   Object.entries(BRANDS).find(([, brand]) => brand.domain === domain)?.[0];
@@ -22,6 +23,8 @@ export function CompanyLogo({
   className?: string;
 }): React.JSX.Element {
   const [failed, setFailed] = useState<string[]>([]);
+  // The logo of the player's own company is a file on this phone.
+  const own = useMediaUrl(src);
   const key = domain && keyFor(domain);
   const frame = cn('shrink-0 ring-1 ring-black/8 dark:ring-white/12', className);
   if (key)
@@ -30,7 +33,7 @@ export function CompanyLogo({
         <BrandLogo brand={key} variant='tile' size={size} title={name} />
       </span>
     );
-  const picture = [src, domain && mirror.faviconUrl(domain, 128)].find((url) => url && !failed.includes(url));
+  const picture = [own, domain && mirror.faviconUrl(domain, 128)].find((url) => url && !failed.includes(url));
   return (
     <span
       aria-hidden
@@ -45,7 +48,7 @@ export function CompanyLogo({
           loading='lazy'
           className='object-contain'
           style={
-            picture === src
+            picture === own
               ? { width: size, height: size, objectFit: 'cover' }
               : { width: size * 0.62, height: size * 0.62 }
           }

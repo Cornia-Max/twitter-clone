@@ -888,9 +888,13 @@ function HowYouLook({ open, onClose }: { open: boolean; onClose: () => void }): 
           ))}
         </div>
       </fieldset>
-      <label
+      <button
+        type='button'
+        role='switch'
+        aria-checked={chosen.textOnly}
+        onClick={() => looks.set((s) => void (s.textOnly = !s.textOnly))}
         className={cn(
-          'mt-6 flex cursor-pointer items-center justify-between gap-4 border-t pt-4 text-[15px]',
+          'mt-6 flex w-full items-center justify-between gap-4 border-t pt-4 text-left text-[15px]',
           LINE
         )}
       >
@@ -898,14 +902,25 @@ function HowYouLook({ open, onClose }: { open: boolean; onClose: () => void }): 
           Words instead of pictures
           <span className={cn('block text-[13px]', SOFT)}>For screen readers and slow devices</span>
         </span>
-        <input
-          type='checkbox'
-          role='switch'
-          className='size-5 accent-[#007b8b]'
-          checked={chosen.textOnly}
-          onChange={() => looks.set((s) => void (s.textOnly = !s.textOnly))}
-        />
-      </label>
+        <span
+          aria-hidden
+          className={cn(
+            'flex h-8 w-[52px] shrink-0 items-center rounded-full border-2 transition-colors',
+            chosen.textOnly
+              ? 'border-[#007b8b] bg-[#007b8b] dark:border-[#7fd6e0] dark:bg-[#7fd6e0]'
+              : 'border-[#747a85] dark:border-[#8f96a3]'
+          )}
+        >
+          <span
+            className={cn(
+              'rounded-full transition-[transform,width,height] motion-reduce:transition-none',
+              chosen.textOnly
+                ? 'size-6 translate-x-[22px] bg-white dark:bg-[#00363d]'
+                : 'size-4 translate-x-[6px] bg-[#747a85] dark:bg-[#8f96a3]'
+            )}
+          />
+        </span>
+      </button>
       <Pill tone='primary' className='mt-6 w-full' onClick={onClose}>
         Done
       </Pill>

@@ -18,6 +18,8 @@ export interface Spot {
   region: string;
   country: string;
   countryCode: string;
+  /** Hours, telephone and page, where the map knows them. */
+  more?: { hours?: string; phone?: string; website?: string; cuisine?: string; picture?: string };
 }
 
 const known = new Map<string, Spot[]>();

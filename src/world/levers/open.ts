@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import { brain, brainAvailable, BrainError } from '@/brain';
+import { oneLine } from '@/brain/quote';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
 import { isScheduled, onTask, schedule } from '@/kernel/scheduler';
 import { worldBrief } from '../brief';
+import { companies } from '../company';
 import { recall } from '../journal';
 import { findOrg, orgActor } from '../orgs';
 import { gripOf, modeOf } from './grips';
@@ -53,6 +55,22 @@ async function look(at: Ms): Promise<void> {
       .map((on) => ({ by, on, reaches: chaos.sample(reachOver(by, on), 2) }));
     return reached.filter(({ reaches }) => reaches.length);
   });
+  // Among so many large ones the player's own small company would never come up, although its suppliers see it daily.
+  const { items, currentId } = companies.get();
+  const own = currentId && items[currentId];
+  const supplier =
+    own && chaos.chance(0.5)
+      ? chaos.sample(
+          neighbours(own.id).flatMap((by) => {
+            const reaches = reachOver(by, own.id).filter(({ target }) =>
+              target.keys[0]?.startsWith('account:')
+            );
+            return reaches.length && !isMine(by) ? [{ by, on: own.id, reaches }] : [];
+          }),
+          1
+        )
+      : [];
+  pairs.push(...supplier);
   const options = pairs.flatMap(({ by, on, reaches }) => reaches.map((reach) => ({ by, on, reach })));
   if (!options.length) return;
   const answer = await brain.json({
@@ -73,7 +91,7 @@ async function look(at: Ms): Promise<void> {
     prompt: `${worldBrief({ news: 12, at })}
 <remembered>\n${recall({ about: [...new Set(pairs.flatMap(({ by, on }) => [nameOf(by), nameOf(on)]))].join(' '), limit: 10, at }).join('\n') || 'nothing special'}\n</remembered>
 <ties>\n${[...new Set(pairs.flatMap(({ by, on }) => bondsOf(by, on)))].join('\n') || 'none known'}\n</ties>
-<could>\n${options
+${supplier.length && own ? `<small_customer>\n${own.name}: ${oneLine(own.description).slice(0, 300)}. A small company, one of very many customers. A supplier acts against it only when something above shows a rule of the supplier that it broke, or an unpaid bill, and names that.\n</small_customer>\n` : ''}<could>\n${options
       .map(
         ({ by, on, reach }, i) =>
           `g${i + 1}: ${nameOf(by)} against ${nameOf(on)}: ${gripOf(reach.grip).name} for ${reach.target.thing}. how: ${gripOf(

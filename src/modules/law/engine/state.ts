@@ -42,6 +42,10 @@ export interface Proposal {
   status: 'open' | 'accepted' | 'declined';
 }
 
+/** Whoever was asked alone may say no; that is an answer and nothing one could hire. */
+export const saidNo = ({ retainerCents, estimateCents, contingency }: Proposal): boolean =>
+  !retainerCents && !estimateCents && !contingency;
+
 /** A job on UpCounsel. */
 export interface Job {
   id: Id;

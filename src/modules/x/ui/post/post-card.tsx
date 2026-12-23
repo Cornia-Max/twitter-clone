@@ -1,7 +1,16 @@
 import { memo, useState } from 'react';
 import cn from 'clsx';
 import { fullDate, plural, RelativeTime, shortDate, timeOfDay } from '@/ui/format';
-import { circleOf, storedPost, useMyId, usePost, useXAccount } from '../../engine';
+import {
+  accountById,
+  ancestorsOf,
+  circleOf,
+  mentionsIn,
+  storedPost,
+  useMyId,
+  usePost,
+  useXAccount
+} from '../../engine';
 import { cutText, dropLastLink, splitReplyNames } from '../core/entities';
 import { GrokIcon, Icon } from '../core/icons';
 import { useNav } from '../core/nav';
@@ -41,6 +50,18 @@ function isOwnClick(event: React.MouseEvent): boolean {
   return !!window.getSelection()?.toString();
 }
 
+/** Who is in the conversation above a reply. Of a real one that is not known: X itself puts all their names in front. */
+const inTalk = (post: XPost): Set<string> | undefined =>
+  post.provenance === 'mirrored'
+    ? undefined
+    : new Set(
+        ancestorsOf(post).flatMap((above) =>
+          [accountById(above.authorId)?.handle ?? '', ...mentionsIn(above.text)].map((name) =>
+            name.toLowerCase()
+          )
+        )
+      );
+
 /** Words, pictures, cards, polls and quotes: everything between the name and the buttons. */
 export function PostContent({
   post,
@@ -54,7 +75,7 @@ export function PostContent({
   const me = useMyId();
   const [expanded, setExpanded] = useState(false);
   const card = post.card?.title && !post.media.length && !post.quoteId ? post.card : undefined;
-  const body = post.replyToId ? splitReplyNames(post.text).rest : post.text;
+  const body = post.replyToId ? splitReplyNames(post.text, inTalk(post)).rest : post.text;
   const writer = author.isPlayer ? undefined : (author.actorId ?? author.id);
   const payable = hasPayCards(body, writer);
   const text = dropLastLink(body, (url) =>
@@ -130,7 +151,7 @@ export function PostContent({
 function ReplyingTo({ post }: { post: XPost }): React.JSX.Element | null {
   const parent = usePost(post.replyToId);
   const author = useXAccount(parent?.authorId);
-  const { names } = splitReplyNames(post.text);
+  const { names } = splitReplyNames(post.text, inTalk(post));
   const all = [...new Set([author?.handle, ...names].filter((name): name is string => !!name))];
   const unique = all.filter((name, i) => all.findIndex((n) => n.toLowerCase() === name.toLowerCase()) === i);
   if (!unique.length) return null;

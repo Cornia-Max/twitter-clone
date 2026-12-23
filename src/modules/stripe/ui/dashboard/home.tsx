@@ -87,14 +87,14 @@ function Today(): React.JSX.Element {
             />
           </div>
           <div className='relative mt-1.5 h-4 text-[12px] leading-4 text-[#6a7383]'>
-            {x(now) > 22 && <span className='absolute left-0'>12:00 AM</span>}
+            {x(now) > 32 && <span className='absolute left-0'>12:00 AM</span>}
             <span
               className='absolute -translate-x-1/2 whitespace-nowrap text-[#533afd]'
               style={{ left: `${Math.min(88, Math.max(12, x(now)))}%` }}
             >
               Now, {time(now)}
             </span>
-            {x(now) < 74 && <span className='absolute right-0'>11:59 PM</span>}
+            {x(now) < 68 && <span className='absolute right-0'>11:59 PM</span>}
           </div>
         </div>
         <div className='grid content-start gap-6 @lg/page:grid-cols-2 @4xl/page:grid-cols-1'>

@@ -2,7 +2,7 @@ import { mirror } from '@/mirror';
 import { clock } from '@/kernel/clock';
 import { restrictionOf } from '@/world/accounts';
 import { complete, RouterError } from './complete';
-import { endpointsOf, findModel, isFree } from './models';
+import { catalogue, endpointsOf, findModel, isFree } from './models';
 import { exact, generationId, hashKey, limitLeft, openrouter, SERVICE } from './state';
 import type { Sight } from '@/brain';
 import type { AiModelItem } from '@/contracts/mirror';
@@ -215,18 +215,16 @@ async function chat(request: SimRequest, plain: boolean): Promise<SimResponse> {
   if (!isObject(body)) throw new RouterError(400, 'Invalid input: expected object');
   if (plain && typeof body.prompt === 'string') body.messages = [{ role: 'user', content: body.prompt }];
   const question = readQuestion(body);
-  const catalogue = await mirror.aiModels();
-  if (!catalogue.length) throw new RouterError(503, 'The model catalogue cannot be reached right now.');
+  const all = await catalogue();
+  if (!all.length) throw new RouterError(503, 'The model catalogue cannot be reached right now.');
   const wanted = [body.model, ...(Array.isArray(body.models) ? body.models : [])].filter(
     (m): m is string => typeof m === 'string'
   );
-  const model = (wanted.length ? wanted : ['openrouter/auto'])
-    .map((id) => findModel(catalogue, id))
-    .find(Boolean);
+  const model = (wanted.length ? wanted : ['openrouter/auto']).map((id) => findModel(all, id)).find(Boolean);
   if (!model) throw new RouterError(400, `${wanted[0]} is not a valid model ID`);
   if (question.turns.some((t) => t.pictures?.length) && !model.modalities.includes('image'))
     throw new RouterError(404, 'No endpoints found that support image input');
-  const freeIds = new Set(catalogue.filter(isFree).map(({ id }) => id));
+  const freeIds = new Set(all.filter(isFree).map(({ id }) => id));
   const lane = request.origin === 'visitor' ? 'react' : 'live';
   const created = Math.floor(clock.now() / 1000);
   const object = plain ? 'text_completion' : 'chat.completion';
@@ -360,8 +358,8 @@ async function route(request: SimRequest): Promise<SimResponse> {
     return chat(request, path === '/completions');
   }
   if (method !== 'GET') throw new RouterError(404, 'Not Found');
-  if (path === '/models') return answer(200, { data: (await mirror.aiModels()).map(listed) });
-  if (path === '/models/count') return answer(200, { data: { count: (await mirror.aiModels()).length } });
+  if (path === '/models') return answer(200, { data: (await catalogue()).map(listed) });
+  if (path === '/models/count') return answer(200, { data: { count: (await catalogue()).length } });
   const endpoints = /^\/models\/([^/]+\/[^/]+)\/endpoints$/.exec(path);
   if (endpoints) {
     const id = decodeURIComponent(endpoints[1]);

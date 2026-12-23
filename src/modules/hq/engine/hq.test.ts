@@ -588,6 +588,35 @@ describe('orders', () => {
     expect(getThread(second.id)!.order!.stage).toBe('dropped');
   });
 
+  it('are never only promised, and "that" means what was carried out last', async () => {
+    const asked: string[] = [];
+    const at = { what: 'We take it down.', costUsd: 0, days: 0.02, atOnce: true, startAt: null };
+    brain.answers['hq.outcome'] = pageUp;
+    brain.answers['world.referee'] = ruled;
+    brain.answers['hq.assign'] = (prompt) => {
+      asked.push(prompt);
+      return { ...planned(), messages: ['On it.'], office: 'Product', plan: asked.length === 1 ? at : null };
+    };
+    giveOrder(DEEP, 'Make a page about our roof');
+    for (let i = 0; i < 4; i++) await flush(HOUR);
+    const { result } = Object.values(talks.get().byId).find(({ order }) => order?.stage === 'done')!.order!;
+    brain.answers['hq.assign'] = (prompt) => {
+      asked.push(prompt);
+      return {
+        ...planned(),
+        messages: ['On it.'],
+        office: 'Product',
+        plan: prompt.includes('<first_answer>') ? at : null
+      };
+    };
+    const undo = giveOrder(DEEP, 'Undo that')!;
+    for (let i = 0; i < 4; i++) await flush(HOUR);
+    expect(asked).toHaveLength(3);
+    expect(asked[1]).toContain(result!.slice(0, 40));
+    expect(getThread(undo.id)!.order!.stage).toBe('done');
+    expect(getThread(undo.id)!.messages.filter(({ text }) => text === 'On it.')).toHaveLength(1);
+  });
+
   it('are looked at once more when a page asks which one was meant, and what is done stays done', async () => {
     const asked: string[] = [];
     const stop = grantPowers('toy', () => [

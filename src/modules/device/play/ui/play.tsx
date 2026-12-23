@@ -1141,20 +1141,23 @@ function MainButtons({ app }: { app: StoreApp }): React.JSX.Element {
         </button>
       </div>
     );
-  if (!installed && held && held.mode !== 'review')
-    return (
-      <p role='status' className='rounded-lg bg-(--high) px-4 py-3 text-sm leading-5 text-(--sub)'>
-        {held.mode === 'country'
+  const notice = held && (
+    <p role='status' className='rounded-lg bg-(--high) px-4 py-3 text-sm leading-5 text-(--sub)'>
+      {held.mode === 'review'
+        ? 'The latest version of this app is still in review at Google Play. Until then there are no updates.'
+        : held.mode === 'country'
           ? 'This item isn’t available in your country.'
           : 'This app isn’t available on Google Play any more.'}{' '}
-        {held.answer && (
-          <>
-            {app.store.developer}: “{held.answer.text}”{' '}
-          </>
-        )}
-        <SimMark provenance='simulated' />
-      </p>
-    );
+      {installed && held.mode !== 'review' && 'You can go on using it, but it gets no updates. '}
+      {held.answer && (
+        <>
+          {app.store.developer}: “{held.answer.text}”{' '}
+        </>
+      )}
+      <SimMark provenance='simulated' />
+    </p>
+  );
+  if (!installed && held && held.mode !== 'review') return <>{notice}</>;
   if (!installed && off)
     return (
       <p role='status' className='rounded-lg bg-(--high) px-4 py-3 text-sm leading-5 text-(--sub)'>
@@ -1163,24 +1166,30 @@ function MainButtons({ app }: { app: StoreApp }): React.JSX.Element {
     );
   if (!installed)
     return (
-      <button type='button' onClick={() => void install(app.id)} className={cn('w-full', big, filled, TAP)}>
-        Install
-      </button>
+      <div className='space-y-3'>
+        <button type='button' onClick={() => void install(app.id)} className={cn('w-full', big, filled, TAP)}>
+          Install
+        </button>
+        {notice}
+      </div>
     );
   return (
-    <div className='flex gap-3'>
-      {canUninstall(app.id) && (
-        <button type='button' onClick={() => void askUninstall(app.id)} className={cn(big, plain, TAP)}>
-          Uninstall
+    <div className='space-y-3'>
+      <div className='flex gap-3'>
+        {canUninstall(app.id) && (
+          <button type='button' onClick={() => void askUninstall(app.id)} className={cn(big, plain, TAP)}>
+            Uninstall
+          </button>
+        )}
+        <button
+          type='button'
+          onClick={() => (update ? void install(app.id) : openApp(app.id))}
+          className={cn(big, filled, TAP)}
+        >
+          {update ? 'Update' : 'Open'}
         </button>
-      )}
-      <button
-        type='button'
-        onClick={() => (update ? void install(app.id) : openApp(app.id))}
-        className={cn(big, filled, TAP)}
-      >
-        {update ? 'Update' : 'Open'}
-      </button>
+      </div>
+      {notice}
     </div>
   );
 }

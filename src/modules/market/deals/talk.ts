@@ -9,7 +9,7 @@ import { playerName } from '@/world/player';
 import { buyerMail, buyerSends } from './buyer';
 import { change, DEAL_ROOM, deals, getPursuit, isRunning, onMarket, percent, urlOf } from './state';
 import { listedActor } from '../engine/register';
-import { deskOf, situationOf } from './situation';
+import { deskOf, onFile, situationOf } from './situation';
 import type { Line, Pursuit } from './state';
 import type { Email } from '@/contracts/comms';
 import type { TranscriptLine } from '@/contracts/actors';
@@ -133,6 +133,7 @@ async function answer(id: Id, about?: string, sure?: boolean): Promise<void> {
   const heard = lastWord(p);
   const draft = drafts.get(id);
   const office = officeOf(p);
+  const standing = onFile(p);
   const ask = (again?: string): ReturnType<typeof converse> =>
     converse({
       actorId: p.companyId,
@@ -140,7 +141,10 @@ async function answer(id: Id, about?: string, sure?: boolean): Promise<void> {
       // What the owners say about their company stands in no customer's record.
       owners: true,
       transcript: transcript.length
-        ? transcript
+        ? [
+            ...transcript,
+            ...(standing ? [{ from: 'other' as const, name: 'Event', text: standing, at: clock.now() }] : [])
+          ]
         : [{ from: 'other', name: 'Event', text: about ?? '', at: clock.now() }],
       situation: [
         situationOf(p),
@@ -160,19 +164,27 @@ async function answer(id: Id, about?: string, sure?: boolean): Promise<void> {
     result = await ask(
       `A first try came out as if ${playerName()} had written it and was thrown away. You are ${office.name}: you answer the offer, you do not make it.`
     );
-  drafts.delete(id);
-  const overtaken = lastWord(getPursuit(id)) > heard;
-  if (result.messages.length)
-    schedule(
-      'market.deliver',
-      { id, messages: result.messages },
-      {
-        in: Math.max(
-          onMarket(p) ? Math.min(result.delayMs, 6 * HOUR) : result.delayMs,
-          overtaken ? 3 * MINUTE : 0
-        )
-      }
+  // The day they named has come: whoever only promises it once more would keep the buyer waiting for ever.
+  if (p.owes && clock.now() >= p.owes.by - HOUR && promises(result.messages.join('\n\n')))
+    result = await ask(
+      `A first try only announced the answer once more, or asked for something that is here already, and was thrown away. The owners have met. Write what they said to the price: yes, no, or the price they want instead, with their reason.`
     );
+  drafts.delete(id);
+  if (!result.messages.length) return;
+  // The buyer wrote or sent something while this was being written, and the answer to that is already due:
+  // a letter that still asks for what has just come would only cross theirs.
+  if (
+    lastWord(getPursuit(id)) > heard &&
+    pendingTasks('market.answer').some(
+      ({ payload, at }) => payload.id === id && !payload.about && at < clock.now() + 2 * MINUTE
+    )
+  )
+    return void drafts.set(id, result.messages.join('\n\n'));
+  schedule(
+    'market.deliver',
+    { id, messages: result.messages },
+    { in: onMarket(p) ? Math.min(result.delayMs, 6 * HOUR) : result.delayMs }
+  );
 }
 
 function deliver(id: Id, messages: string[], at: Ms): void {
@@ -184,7 +196,8 @@ function deliver(id: Id, messages: string[], at: Ms): void {
   const due = !!p.owes && at >= p.owes.by - HOUR;
   addLine(id, { from: 'them', name: from.name, text, at, mail: !market });
   if (due) change(id, (d) => void delete d.owes);
-  else if (!p.owes && isRunning(p) && promises(text)) promise(id, text.slice(0, 600), dayOf(text));
+  // Whoever puts it off once more has a new day, and the buyer still nothing to answer.
+  if ((due || !p.owes) && isRunning(p) && promises(text)) promise(id, text.slice(0, 600), dayOf(text));
   deliverEmail({
     to: buyerMail(p),
     from: market ? { name: `${from.name} via Acquire.com`, email: from.email } : from,

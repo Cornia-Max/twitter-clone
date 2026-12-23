@@ -4,6 +4,7 @@ import { isOnline, openUrl } from '@/os/api';
 import { useNow, MINUTE } from '@/kernel/clock';
 import { hash } from '@/kernel/rng';
 import { Dialog } from '@/ui/dialog';
+import { useMediaUrl } from '@/ui/media-url';
 import { Menu } from '@/ui/menu';
 import { copyText } from '@/ui/code-block';
 import { SimMark } from '@/ui/sim-mark';
@@ -233,16 +234,18 @@ export function Face({
   size?: number;
   className?: string;
 }): React.JSX.Element {
+  // A logo or photo that was picked on this phone lies in its storage and has to be read first.
+  const url = useMediaUrl(src);
   const [failed, setFailed] = useState<string>();
   const shape = cn(
     'inline-block shrink-0 object-cover select-none',
     org ? (size > 40 ? 'rounded-lg' : 'rounded-sm') : 'rounded-full',
     className
   );
-  if (src && failed !== src)
+  if (url && failed !== url)
     return (
       <img
-        src={src.startsWith('/') ? `https://huggingface.co${src}` : src}
+        src={url.startsWith('/') ? `https://huggingface.co${url}` : url}
         alt=''
         loading='lazy'
         referrerPolicy='no-referrer'
@@ -250,7 +253,15 @@ export function Face({
         height={size}
         style={{ width: size, height: size }}
         className={shape}
-        onError={() => setFailed(src)}
+        onError={() => setFailed(url)}
+      />
+    );
+  if (url === undefined)
+    return (
+      <span
+        aria-hidden
+        className={cn(shape, 'bg-gray-100 dark:bg-gray-800')}
+        style={{ width: size, height: size }}
       />
     );
   const [from, to] = GRADIENTS[hash(name) % GRADIENTS.length];

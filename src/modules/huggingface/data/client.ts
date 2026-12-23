@@ -147,6 +147,8 @@ export interface HubState<T> extends Answer<T> {
 const settled = new Map<string, Answer<unknown>>();
 
 /** Null asks for nothing. */
+const isBusy = ({ data, status }: Answer<unknown>): boolean => !data && (status === 429 || status >= 502);
+
 export function useHub<T>(address: string | null): HubState<T> {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   changed.use();
@@ -157,12 +159,22 @@ export function useHub<T>(address: string | null): HubState<T> {
   useEffect(() => {
     if (!path) return;
     let alive = true;
-    void getReal<T>(path).then((answer) => {
-      settled.set(path, answer);
-      if (alive) redraw();
-    });
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = (pause: number): void =>
+      void getReal<T>(path).then((answer) => {
+        if (!alive) return;
+        // Too many questions at once is over in a moment: a page with nothing to show asks again before it gives up.
+        if (isBusy(answer) && pause <= 8000) {
+          timer = setTimeout(() => ask(pause * 2), pause);
+          return;
+        }
+        settled.set(path, answer);
+        redraw();
+      });
+    ask(2000);
     return () => {
       alive = false;
+      clearTimeout(timer);
       settled.delete(path);
     };
   }, [path]);

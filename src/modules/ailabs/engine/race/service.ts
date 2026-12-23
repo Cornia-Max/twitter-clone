@@ -4,6 +4,7 @@ import { LABS } from './labs';
 import { importanceOf } from './releases';
 import { clock, DAY } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
+import { said, unsaid } from './said';
 import { allModels, liveModels, modelById } from './state';
 import type { Lab, RaceService } from '@/contracts/race';
 
@@ -35,6 +36,8 @@ export const raceService: RaceService = {
   labs,
   models: allModels,
   model: modelById,
+  said,
+  unsaid,
   importance: (model) => importanceOf(model, liveModels()),
   leaderboard: (category) =>
     leaderboard(category).map(({ model, elo, votes, rank }) => ({ model, elo, votes, rank }))

@@ -109,6 +109,37 @@ const BONDS: [a: string, b: string, fact: string][] = [
   ]
 ];
 
+/** What a small customer has at a company, by the login of it: enough to be hurt by whoever runs it. */
+export interface Supplier {
+  service: string;
+  by: string;
+  grip: GripId;
+  /** What it is for the one who has it; '@' stands for the name of the account. */
+  thing: string;
+  label: string;
+  contact: string;
+}
+export const SUPPLIERS: Supplier[] = `
+  stripe|stripe.com|payouts|the money its customers pay by card|Stripe|support@stripe.com
+  github|github.com|repo|the GitHub account @ and its repositories|GitHub|support@github.com
+  huggingface|huggingface.co|repo|the Hugging Face account @ and its models|Hugging Face|website@huggingface.co
+  vercel|vercel.com|site|its websites at Vercel|Vercel|support@vercel.com
+  cloudflare|cloudflare.com|site|what stands in front of its websites at Cloudflare|Cloudflare|support@cloudflare.com
+  discord|discord.com|server|the Discord account @ and its servers|Discord|support@discord.com
+  runpod|runpod.io|machine|its GPU machines at Runpod|Runpod|help@runpod.io
+  vast|vast.ai|machine|its GPU machines at Vast.ai|Vast.ai|support@vast.ai
+  spheron|spheron.network|machine|its GPU machines at Spheron|Spheron|support@spheron.network
+  claude|anthropic.com|model|its access to Claude|Anthropic|support@anthropic.com
+  chatgpt|openai.com|model|its access to ChatGPT and the OpenAI API|OpenAI|support@openai.com
+  x|x.com|x_account|the account @ on X|X|support@x.com
+`
+  .trim()
+  .split('\n')
+  .map((row) => {
+    const [service, by, grip, thing, label, contact] = row.trim().split('|');
+    return { service, by, grip: grip as GripId, thing, label, contact };
+  });
+
 /** Parts of one house. The head of the house decides over all of it, a part only over itself. */
 const HOUSES: Record<string, string[]> = {
   'google.com': ['deepmind.google', 'cloud.google.com', 'youtube.com'],
@@ -144,45 +175,71 @@ export interface Product {
   service?: string;
   app?: string;
   host: string;
-  /** Offers "Continue with Apple" as well. */
-  apple?: boolean;
 }
 const products = (rows: string): Product[] =>
   rows
     .trim()
     .split('\n')
     .map((row) => {
-      const [domain, name, service, app, host, apple] = row.trim().split('|');
-      return { domain, name, service: service || undefined, app: app || undefined, host, apple: !!apple };
+      const [domain, name, service, app, host] = row.trim().split('|');
+      return { domain, name, service: service || undefined, app: app || undefined, host };
     });
 
 export const PRODUCTS: Product[] = products(`
-  anthropic.com|Claude|claude|claude|claude.ai|apple
-  openai.com|ChatGPT|chatgpt|chatgpt|chatgpt.com|apple
-  x.ai|Grok|grok|grok|grok.com|apple
-  x.com|X|x|x|x.com|apple
+  anthropic.com|Claude|claude|claude|claude.ai
+  openai.com|ChatGPT|chatgpt|chatgpt|chatgpt.com
+  x.ai|Grok|grok|grok|grok.com
+  x.com|X|x|x|x.com
   discord.com|Discord|discord|discord|discord.com
-  github.com|GitHub|github|github|github.com|apple
+  github.com|GitHub|github|github|github.com
   huggingface.co|Hugging Face|huggingface|huggingface|huggingface.co
   stripe.com|Stripe|stripe|stripe|dashboard.stripe.com
   vercel.com|Vercel|vercel|vercel|vercel.com
   runpod.io|Runpod|runpod|runpod|runpod.io
   vast.ai|Vast.ai|vast||vast.ai
   spheron.network|Spheron|spheron|spheron|spheron.network
-  linkedin.com|LinkedIn|linkedin|linkedin|linkedin.com|apple
-  gofundme.com|GoFundMe|gofundme|gofundme|gofundme.com|apple
+  linkedin.com|LinkedIn|linkedin|linkedin|linkedin.com
+  gofundme.com|GoFundMe|gofundme|gofundme|gofundme.com
   amazon.com|Amazon|amazon|amazon|amazon.com
-  perplexity.ai|Perplexity||| perplexity.ai|apple
+  perplexity.ai|Perplexity|||perplexity.ai
   midjourney.com|Midjourney|||midjourney.com
   cursor.com|Cursor|||cursor.com
-  mistral.ai|Le Chat|||chat.mistral.ai|apple
-  deepseek.com|DeepSeek|||chat.deepseek.com|apple
+  mistral.ai|Le Chat|||chat.mistral.ai
+  deepseek.com|DeepSeek|||chat.deepseek.com
   figma.com|Figma|||figma.com
-  spotify.com|Spotify|||spotify.com|apple
-  tiktok.com|TikTok|||tiktok.com|apple
-  reddit.com|Reddit|||reddit.com|apple
+  spotify.com|Spotify|||spotify.com
+  tiktok.com|TikTok|||tiktok.com
+  reddit.com|Reddit|||reddit.com
   netflix.com|Netflix|||netflix.com
 `).map((one) => ({ ...one, host: one.host.trim() }));
+
+/** Every address somebody is at home at, beside the one they are known by and those of their products. */
+const SITES: Record<string, string[]> = {
+  'anthropic.com': ['claude.com'],
+  'openai.com': ['sora.com'],
+  'meta.com': ['facebook.com', 'instagram.com', 'whatsapp.com', 'threads.com'],
+  'google.com': ['youtube.com'],
+  'microsoft.com': ['bing.com', 'office.com', 'live.com'],
+  'github.com': ['githubusercontent.com', 'github.io'],
+  'huggingface.co': ['hf.co'],
+  'discord.com': ['discord.gg'],
+  'x.com': ['twitter.com'],
+  'vercel.com': ['v0.dev', 'v0.app'],
+  'stripe.com': ['stripe.dev']
+};
+/** All of them, the best known first. What is held up for a company is held up at every one. */
+export const hostsOf = (domain: string): string[] => [
+  ...new Set([domain, ...productsOf(domain).map(({ host }) => host), ...(SITES[domain] ?? [])])
+];
+
+/** Channels on YouTube whose address does not follow from the name. */
+const CHANNELS: Record<string, string[]> = {
+  'anthropic.com': ['anthropic-ai', 'claude'],
+  'deepmind.google': ['googledeepmind'],
+  'x.ai': ['xai'],
+  'stripe.com': ['stripedevelopers']
+};
+export const channelsOf = (domain: string): string[] => CHANNELS[domain] ?? [];
 
 export const productsOf = (domain: string): Product[] => {
   const parts = partsOf(domain);

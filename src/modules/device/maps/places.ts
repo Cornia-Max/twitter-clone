@@ -2,6 +2,7 @@ import { createSlice } from '@/kernel/slice';
 import { routeTo } from '../shared/route';
 import type { Spot } from '../shared/places';
 import type { IconName } from '../shared/kit';
+import type { Ms } from '@/contracts/common';
 
 export interface MapPlace {
   lat: number;
@@ -12,12 +13,22 @@ export interface MapPlace {
   category: string;
   /** Icon of the round marker (src/ui/map/icons.ts). */
   icon: string;
+  more?: Spot['more'];
+}
+
+/** What the player thinks of a place, as everybody sees it on its page. */
+export interface Review {
+  place: MapPlace;
+  stars: number;
+  text: string;
+  at: Ms;
 }
 
 export const maps = createSlice('device_maps', () => ({
   saved: [] as MapPlace[],
   recent: [] as MapPlace[],
   searches: [] as string[],
+  reviews: [] as Review[],
   view: null as { lat: number; lon: number; zoom: number } | null,
   layers: { buildings: false, sites: true, hazards: true }
 }));
@@ -26,6 +37,13 @@ export const samePlace = (
   a: Pick<MapPlace, 'lat' | 'lon' | 'name'>,
   b: Pick<MapPlace, 'lat' | 'lon' | 'name'>
 ): boolean => a.name === b.name && Math.abs(a.lat - b.lat) < 0.001 && Math.abs(a.lon - b.lon) < 0.001;
+
+export function review(place: MapPlace, stars: number, text: string, at: Ms): void {
+  maps.set((s) => {
+    const others = (s.reviews ?? []).filter((other) => !samePlace(other.place, place));
+    s.reviews = stars ? [{ place, stars, text, at }, ...others] : others;
+  });
+}
 
 export const remember = (place: MapPlace): void =>
   maps.set(
@@ -120,7 +138,8 @@ export const placeOf = (spot: Spot): MapPlace => ({
   address:
     spot.address ||
     [spot.city !== spot.name && spot.city, spot.region, spot.country].filter(Boolean).join(', '),
-  ...kindOf(spot.key, spot.value)
+  ...kindOf(spot.key, spot.value),
+  ...(spot.more && { more: spot.more })
 });
 
 export const NEARBY: { label: string; tag: string; icon: IconName }[] = [
@@ -136,12 +155,26 @@ export const NEARBY: { label: string; tag: string; icon: IconName }[] = [
   { label: 'Parks', tag: '[leisure=park]', icon: 'park' }
 ];
 
+function factsIn(text: string | null): MapPlace['more'] {
+  try {
+    const facts = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+    return facts && typeof facts === 'object'
+      ? (Object.fromEntries(
+          Object.entries(facts).filter(([, v]) => typeof v === 'string')
+        ) as MapPlace['more'])
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const packed = (place: MapPlace): Record<string, string> => ({
   ll: `${place.lat.toFixed(6)},${place.lon.toFixed(6)}`,
   name: place.name,
   address: place.address,
   category: place.category,
-  icon: place.icon
+  icon: place.icon,
+  ...(place.more && { more: JSON.stringify(place.more) })
 });
 export const placePath = (place: MapPlace): string => routeTo('/place', packed(place));
 export const goPath = (place: MapPlace, from?: MapPlace): string =>
@@ -160,7 +193,8 @@ export function placeIn(query: URLSearchParams): MapPlace | null {
     name: query.get('name') || 'Dropped pin',
     address: query.get('address') ?? '',
     category: query.get('category') ?? '',
-    icon: query.get('icon') ?? 'other'
+    icon: query.get('icon') ?? 'other',
+    more: factsIn(query.get('more'))
   };
 }
 

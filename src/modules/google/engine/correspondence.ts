@@ -751,6 +751,7 @@ export const startCorrespondence = (): Unsubscribe[] => [
   bus.on('mail.sent', onSent),
   bus.on('mail.received', answerAutomatically),
   bus.on('agreement.changed', ({ agreement, event }) => {
-    if (event === 'signed' && !agreement.handshake) signedBack(agreement);
+    // The talks about a purchase have their own desk, which reads the paper and writes the answer.
+    if (event === 'signed' && !agreement.handshake && agreement.owner !== 'market') signedBack(agreement);
   })
 ];

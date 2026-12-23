@@ -189,7 +189,7 @@ ${playerEmail() ? '' : 'The player has no address anybody knows: ask_first is no
         subject: decision.subject,
         letter: decision.letter,
         hours: decision.hours,
-        at
+        at: story.startedAt
       });
   }
   for (const { event, organisation, angle } of covered.slice(0, 2 * big.length)) {
@@ -220,7 +220,9 @@ export function startStory(input: {
   slip?: string;
   at: Ms;
 }): Story {
-  const { event, outlet, at } = input;
+  const { event, outlet } = input;
+  // The editors may sit down late, over a desk that has filled up since: nothing is written before it happened.
+  const at = Math.max(input.at, event?.at ?? 0);
   const ours = outletById(outlet);
   const id = newId('story');
   const importance = input.importance ?? event?.importance ?? 0.1;

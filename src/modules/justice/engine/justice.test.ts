@@ -10,7 +10,7 @@ import { settlePayment } from '@/modules/law/engine/judgment';
 import { law } from '@/modules/law/engine/state';
 import { mail, mailHandlerFor, sendEmail } from '@/world/comms';
 import { accountsState } from '@/world/accounts';
-import { player } from '@/world/player';
+import { player, playerName } from '@/world/player';
 import { startJustice } from '.';
 import { finalWarning } from './calls';
 import { COUNSEL, COUNTER, STATION } from './custody';
@@ -259,6 +259,11 @@ describe('from the arrest to the decision', () => {
       'Four calls in one day are proven by the log of the control room, and the accused did not deny them.';
     // Not on offer yet, so that nobody hears a sentence that does not count.
     await expect(take(day, 'decide_fine', { amount: 300, text: reasons })).rejects.toThrow(/no ability/);
+    // Whoever has pleaded guilty is not questioned for ten rounds; "not guilty" is another matter.
+    const heard = (words: string): string =>
+      say(day, { turns: 5, said: 3, words: [`${playerName()}: ${words}`] })?.text ?? '';
+    expect(heard('Guilty, Your Honor.')).toMatch(/the sentence NOW/);
+    expect(heard('I am not guilty.')).not.toMatch(/the sentence NOW/);
     say(day, { turns: 6, said: 4 });
     expect(say(day, { turns: 6, said: 4 })?.stay).toBeTruthy();
     expect(await take(day, 'decide_fine', { amount: 9_000_000, text: reasons })).toMatch(/^NO: between/);

@@ -6,6 +6,7 @@ import { getActor } from '@/world/actors';
 import { controls, holdings } from '@/world/holdings';
 import { founded } from '@/world/company';
 import {
+  called,
   asWritten,
   blocks,
   fields,
@@ -382,7 +383,7 @@ async function conversations(house: House, text: string): Promise<string> {
               .map(({ author, text: words }) => `${author.login}: ${words!.slice(0, 1800)}`)
               .join(
                 '\n---\n'
-              )}\n</${thread.kind}>\n<order>\n${wish.answer || 'Answer it.'}\n</order>\nWrite the comment the organisation posts there now. When the order already gives the words, use them. What nobody knows is said to be looked into, without a promise or a date.`
+              )}\n</${thread.kind}>\n<order>\n${wish.answer || 'Answer it.'}\n</order>\nWrite the comment the organisation posts there now. When the order already gives the words, use them. What nobody knows is left open in plain words: no promise to look, to answer later or to change something, and no date, unless the order says so. A conversation without text is answered by its title, and nothing is made up about it.`
           })
         );
         if (typeof said === 'string') out.push({ what: `answer #${num}`, error: said });
@@ -445,7 +446,9 @@ const licenseNamed = (text: string): string | undefined =>
 
 async function open(house: House, text: string): Promise<string> {
   const wish = fields(text, ['description', 'license', 'readme', 'back'], ['readme']);
-  const name = repoSlug(wish.head.split('\n')[0].replace(/["'`]/g, '').split('/').at(-1)!.trim());
+  const name = repoSlug(
+    called(wish.head.split('\n')[0]).name.replace(/["'`]/g, '').split('/').at(-1)!.trim()
+  );
   if (!name) return no('it was not said what the repository is called');
   const full = `${house.login}/${name}`;
   const there = findRepo(full);

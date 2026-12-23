@@ -63,6 +63,8 @@ export class TerminalScreen {
   private readonly frame: HTMLDivElement;
   private scale = 1;
   private lastPointer = '';
+  /** The window has been measured: hidden, or before its font is there, it has no size. */
+  private measured = false;
   private replaying = false;
   private remainder = 0;
   private readonly cleanups: (() => void)[] = [];
@@ -145,6 +147,8 @@ export class TerminalScreen {
     const cols = Math.max(4, Math.floor(this.host.clientWidth / width + 0.01));
     const rows = Math.max(2, Math.floor(this.host.clientHeight / height + 0.01));
     if (cols !== this.term.cols || rows !== this.term.rows) this.term.resize(cols, rows);
+    if (!this.measured) this.session.resize(cols, rows);
+    this.measured = true;
     this.hooks().onView?.();
   }
 
@@ -189,6 +193,7 @@ export class TerminalScreen {
     const detach = this.session.attach({
       cols: term.cols,
       rows: term.rows,
+      measured: this.measured,
       write: (data) => term.write(data)
     });
     term.write('', () => (this.replaying = false));

@@ -35,6 +35,8 @@ export interface PageOrder {
   /** The same for a page that is no news but looks like their articles. */
   under?: string;
   headlineId?: Id;
+  /** A page that stays, like '/integrations', at this address. `now`: what it says already. */
+  standing?: { url: string; now?: { title: string; body: string } };
   lane?: Lane;
   /** When it went online, for what happened during an absence. */
   at?: Ms;
@@ -47,6 +49,12 @@ const SYSTEM = `You are the communications team of an organisation and publish o
 - title: as long as their titles are, in their capitalisation. slug: 2 to 6 words, lower case, hyphens.
 - around lists what stands above, beside and below the text, by number. In changes give every one that speaks about the old article its new words: date (today, written the same way), category, subtitle, reading time, author. There is no personal author: put the organisation's name or remove it. remove what makes no sense for the new page. Leave alone what belongs to the site as a whole.
 - teaser: one sentence for the list of news.`;
+
+const STANDING = `This is no news. It is a page of the site that stays, at the address given, and visitors come back to it: a list of integrations or partners, a price list, terms.
+- title: the name of the page as it would stand in the menu ("Integrations"), never a sentence. slug is ignored.
+- body: one plain sentence that says what the page is, then what it holds. In a list every entry is a ### heading with the name, linked to its address where one is given, and below it one or two sentences about what it does with your product. No date, no thanks, no "we are pleased". Only entries and facts you were given: a list may well have a single entry. There is no lower limit for its length.
+- <page_now> is what it says today. Keep all of that word for word, in the same order, and change only what the brief changes.
+- Category, date, reading time and author around the text belong to an article: remove them.`;
 
 const Changes = z.array(z.object({ ref: z.number(), text: z.string().nullable(), remove: z.boolean() }));
 const Words = z.object({ title: z.string(), slug: z.string(), teaser: z.string(), body: z.string() });
@@ -142,6 +150,30 @@ function leftovers({ parts, around, view }: Template, handled: Element[], by: st
   return found;
 }
 
+const READING = /^(\D{0,20})\d{1,3}(\s*-?\s*min(?:ute)?s?\b\.?(?:\s+(?:read|reading time))?)$/i;
+
+/** "8 minute read" counts the words of the old article. */
+function readingTimes(
+  { view, parts }: Template,
+  body: string,
+  standing: boolean,
+  handled: Element[],
+  where: (element: Element) => Pick<PageEdit, 'selector' | 'was'>
+): PageEdit[] {
+  const minutes = Math.max(1, Math.round(body.split(/\s+/).length / 220));
+  return [...view.body.querySelectorAll('span, p, div, time, li, small')].flatMap((element) => {
+    const found = !element.children.length && READING.exec(labelOf(element));
+    if (!found || Math.abs(view.box(element).y - view.box(parts.title).y) > 700) return [];
+    if (handled.some((one) => one.contains(element))) return [];
+    handled.push(element);
+    return [
+      standing
+        ? { ...where(element), op: 'remove' as const, value: '' }
+        : { ...where(element), op: 'text' as const, value: `${found[1]}${minutes}${found[2]}` }
+    ];
+  });
+}
+
 const COMPLAINT: Record<Leftover['what'], string> = {
   title: 'still carries the old title.',
   subtitle: 'still says what the old article was about. Give it new words or remove it.',
@@ -194,7 +226,8 @@ async function layOut(
       : [];
   });
   edits.push({ ...where(parts.title), op: 'text', value: words.title });
-  if (parts.hero && order.heroUrl) {
+  edits.push(...readingTimes(template, words.body, !!order.standing, handled, where));
+  if (parts.hero && order.heroUrl && view.box(parts.hero).height > 8) {
     const spot: PageEdit = { ...where(parts.hero), op: 'image', value: '' };
     const image = { url: order.heroUrl, alt: words.title };
     const job = { image: 'H', kind: 'cover' as const, target: parts.hero, neighbours: [parts.hero] };
@@ -257,6 +290,9 @@ function promptFor(order: PageOrder, sample: string, around: string, notes: stri
     `<brief kind="${order.kind ?? 'announcement'}">\n${order.brief.slice(0, 2400)}\n</brief>`,
     sample && `<example>\n${sample}\n</example>`,
     around && `<around>\n${around}\n</around>`,
+    order.standing && `<address>${order.standing.url}</address>\n${STANDING}`,
+    order.standing?.now &&
+      `<page_now>\n# ${order.standing.now.title}\n${order.standing.now.body}\n</page_now>`,
     ...notes
   ]
     .filter(Boolean)
@@ -321,8 +357,8 @@ export async function announcePage(
         ? folderFor(room, template.studio.url)
         : `https://${host}${order.folder ?? order.under ?? '/news/'}`;
     const slug = slugOf(words.slug) || slugOf(words.title) || 'announcement';
-    let url = new URL(slug, folder).href;
-    for (let n = 2; pageAt(url); n++) url = new URL(`${slug}-${n}`, folder).href;
+    let url = order.standing?.url ?? new URL(slug, folder).href;
+    for (let n = 2; !order.standing && pageAt(url); n++) url = new URL(`${slug}-${n}`, folder).href;
     const page = publishPage({
       url,
       title: words.title.trim(),

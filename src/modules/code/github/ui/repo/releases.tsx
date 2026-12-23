@@ -21,6 +21,7 @@ import {
   Loading,
   Modal,
   Offline,
+  OlderUnread,
   Pill,
   When
 } from '../kit';
@@ -194,7 +195,7 @@ export function ReleasesPage({ tag }: { tag?: string }): React.JSX.Element {
   if (!own && !data?.data)
     return (
       <div className='p-6'>
-        <Offline retry={reload} what='The releases' />
+        <Offline retry={reload} what='The list of releases' />
       </div>
     );
   const all: Shown[] = own
@@ -239,6 +240,7 @@ export function ReleasesPage({ tag }: { tag?: string }): React.JSX.Element {
           Releases give people a version to download, with notes about what is new.
         </Blank>
       )}
+      {data?.partial && <OlderUnread />}
     </div>
   );
 }

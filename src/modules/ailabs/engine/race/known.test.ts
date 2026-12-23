@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { knownModels, mentioned, near } from './known';
+import { knownModels, leaderboardLines, mentioned, near } from './known';
 import type { LabModel } from '@/contracts/race';
 
 const model = (labId: string, name: string, releasedAt: string, blurb = ''): LabModel => ({
@@ -64,5 +64,23 @@ describe('what somebody knows about AI models', () => {
     expect(knownModels('mythos 5.1?', MODELS).split('\n')[0]).toBe(
       '- Claude Mythos 5.1 (Anthropic): out since October 2026, $10.00 in and $50.00 out per million tokens, 1M tokens of context. The same model as Claude Fable 5.1.'
     );
+  });
+});
+
+describe('published results', () => {
+  const real = [
+    { name: 'Claude Opus 5.6', index: 65 },
+    ...Array.from({ length: 12 }, (_, i) => ({ name: `Model ${i}`, index: 60 - i })),
+    { name: 'Claude Mythos 5.1', index: 41 }
+  ];
+  it('name the best and those that were asked for', () => {
+    const wanted = MODELS.filter(({ name }) => /mythos 5\.1/i.test(name));
+    const line = leaderboardLines(wanted, MODELS, real);
+    expect(line).toContain('Claude Opus 5.6 65');
+    expect(line).toContain('Claude Mythos 5.1 41');
+    expect(line).not.toContain('Model 11');
+  });
+  it('are left out when nobody could read them', () => {
+    expect(leaderboardLines(MODELS, MODELS, [])).toBe('');
   });
 });

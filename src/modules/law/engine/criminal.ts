@@ -242,6 +242,15 @@ ${recordOf(file, { for: 'judge', room: 4200 })}`;
 
 const progress = new Map<Id, SceneSoFar>();
 
+/** In their own words, and not taken back since: "Not guilty" is the other thing. */
+export const pleadedGuilty = ({ words = [] }: SceneSoFar): boolean => {
+  const pleas = words.filter(
+    (line) => line.startsWith(`${playerName()}:`) && /(guilty|schuldig)\b/i.test(line)
+  );
+  const last = pleas.at(-1);
+  return !!last && !/\b(not|never|nicht|won't)\b[^.!?]*(guilty|schuldig)|unschuldig/i.test(last);
+};
+
 /** Where the hearing stands. The order is the law's; what is said in it is everybody's own. */
 export function trialDirection(file: LegalCase, visit: Visit, so: SceneSoFar): Direction {
   progress.set(visit.id, so);
@@ -257,18 +266,24 @@ export function trialDirection(file: LegalCase, visit: Visit, so: SceneSoFar): D
   const rules = criminalLaw(courtOf(file).country);
   const mine = defence(file.id);
   const again = satBefore(file);
+  // Nothing is left to be proved: such a hearing is over in ten minutes and not in an hour.
+  const pleaded = pleadedGuilty(so);
   const stage =
-    turns < 2
-      ? 'The clerk or the judge calls the matter; the judge asks the accused for their name, the charge is read in one sentence, the judge asks how they plead.'
-      : turns < 5
-        ? 'The prosecution puts its case: what happened, with exhibit numbers and exact quotes; it calls the officer, who tells what they saw and can be asked by the defence.'
-        : turns < 8
-          ? 'The defence has the word: the accused is asked and may speak or stay silent, their lawyer asks and argues, the prosecution asks back.'
-          : turns < 11
-            ? 'Closing words: prosecution, then defence, then the judge asks the accused whether they want to say something last. Then the judge decides.'
-            : 'Everything has been said. The judge decides NOW and says why.';
+    pleaded && turns >= 2
+      ? turns < 5
+        ? 'The accused has pleaded guilty: the prosecution says in two sentences what happened, the defence what speaks for the accused, the judge asks one question.'
+        : 'The accused has pleaded guilty and was heard. No further question: the judge pronounces the sentence NOW and says why.'
+      : turns < 2
+        ? 'The clerk or the judge calls the matter; the judge asks the accused for their name, the charge is read in one sentence, the judge asks how they plead.'
+        : turns < 5
+          ? 'The prosecution puts its case: what happened, with exhibit numbers and exact quotes; it calls the officer, who tells what they saw and can be asked by the defence.'
+          : turns < 8
+            ? 'The defence has the word: the accused is asked and may speak or stay silent, their lawyer asks and argues, the prosecution asks back.'
+            : turns < 11
+              ? 'Closing words: prosecution, then defence, then the judge asks the accused whether they want to say something last. Then the judge decides.'
+              : 'Everything has been said. The judge decides NOW and says why.';
   return {
-    text: `THE HEARING, exchange ${turns + 1} of about ten. ${stage}${wasHeard(so) ? '' : ' It is too early for a finding or a sentence: the judge asks the next question instead.'} After a guilty plea there is no need for witnesses: the prosecution reads out what happened, with the player's own words; the defence says what speaks for the accused; the judge asks the accused themselves why they did it and what is different now, and does not let a rehearsed sorry pass; then the sentence. Somebody speaks in every beat; only one at a time.
+    text: `THE HEARING, exchange ${turns + 1} of about ${pleaded ? 'six' : 'ten'}. ${stage}${wasHeard(so) ? '' : ' It is too early for a finding or a sentence: the judge asks the next question instead.'} After a guilty plea there is no need for witnesses: the prosecution reads out what happened, with the player's own words; the defence says what speaks for the accused; the judge asks the accused themselves why they did it and what is different now, and does not let a rehearsed sorry pass; then the sentence. Somebody speaks in every beat; only one at a time.
 - The judge leads: gives and takes the word, stops speeches, repeats a question that was dodged ("That was not my question"), rules on every objection at once with one word and at most one reason, and does not forget an insult or an interruption (a line that breaks off with a dash was cut off by the player). Contempt costs money, and only for shouting, insults or defying an order after a clear warning; somebody who speaks out of turn without knowing the rules is told how it goes, not fined.
 - It is the player's day in court: whoever politely wants to ask or say something gets the word at the next moment, also with a lawyer. A question to a witness is put by the judge or by counsel right away and the witness answers it. The accused may change the plea themselves at any moment, over the head of their lawyer: the judge asks once whether they mean it, enters it and goes straight on to the sentence.
 - Everybody says "${playerName()}", the whole name, to the accused and "the accused" about them; Mr, Ms, sir and madam are for the lawyers.
@@ -395,7 +410,7 @@ export function trialOutcomes(file: LegalCase, visit: Visit, contempt: Ability[]
       const [least, most] = bounds[result];
       return {
         id: `decide_${result}`,
-        what: `The judge decides${rules.jury.startsWith('None') ? '' : ' (with whoever decides there)'}: ${RESULTS[result]}${result === 'fine' ? ` At most ${Math.round(most)}.` : ''} text: the reasons as they go into the record, 40 to 110 words.`,
+        what: `The judge decides${rules.jury.startsWith('None') ? '' : ' (with whoever decides there)'}: ${RESULTS[result]}${result === 'fine' ? ` At most ${Math.round(most)}.` : ''} In the same moment the judge says it aloud in plain words: guilty or not, what the sentence is, how much or how long. text: the reasons as they go into the record, 40 to 110 words.`,
         allow: ({ amount = 0, text }) => {
           if ((text?.trim().length ?? 0) < 30) return 'a decision needs reasons';
           if (most && (amount < least || amount > most)) return `between ${least} and ${Math.round(most)}`;

@@ -2,9 +2,11 @@ import { useEffect, useRef } from 'react';
 import cn from 'clsx';
 import { openUrl } from '@/os/api';
 import { SimMark } from '@/ui/sim-mark';
+import { levers } from '@/world/levers';
 import { useHub } from '../../data/client';
 import { apiOf } from '../../data/api';
 import { LICENSES, taskOf } from '../../data/facets';
+import { holdOn } from '../../engine/held';
 import { useMe } from '../../engine/me';
 import { toggleLike } from '../../engine/repos';
 import { MAIN } from '../../engine/branches';
@@ -12,6 +14,7 @@ import { hub, pathOf, threads } from '../../engine/state';
 import { A, Copy, Face, Icon, Offline, Tag, useNav, Waiting, wrap } from '../kit';
 import { short } from '../format';
 import { NotFound } from '../frame';
+import { Locked } from '../locked';
 import { toggleFollow } from '../profile';
 import { DeployMenu, MoreMenu, UseMenu } from './actions';
 import { CardPage } from './card';
@@ -46,6 +49,8 @@ export function RepoPage({
     if (movedTo) navigate(movedTo + tail, { replace: true });
   }, [movedTo, tail, navigate]);
 
+  levers.use((s) => s.holds);
+  if (holdOn(id.split('/')[0])) return <Locked namespace={id.split('/')[0]} what='this repository' />;
   if (!repo) {
     if (loading) return <Waiting rows={8} className={cn(wrap, 'flex-1 pt-10')} />;
     if (failed) return <Offline reload={reload} what='this repository' />;

@@ -38,6 +38,8 @@ export interface ChangeOrder {
   pageUrl?: string;
   /** Replaces this change: the real page was rebuilt and the old edits no longer fit. */
   redo?: Id;
+  /** Only on this page of the real site: where it cannot be shown, nothing takes its place. */
+  thereOnly?: boolean;
   /** Part of something that is reported anyway. */
   quiet?: boolean;
   lane?: Lane;

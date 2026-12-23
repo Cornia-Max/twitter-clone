@@ -1,5 +1,8 @@
 import { contributeKnowledge } from '@/brain/knowledge';
 import { oneLine } from '@/brain/quote';
+import { HOUR, MINUTE } from '@/kernel/clock';
+import { mirror } from '@/mirror';
+import { foundBy } from '../tests/state';
 import { LABS } from './labs';
 import { lineOf, nameKey } from './names';
 import { dollars } from './price';
@@ -149,10 +152,54 @@ function lineUp(labId: string, models: LabModel[]): string {
   return list.length ? `- ${makerOf(labId)}'s models today, newest first: ${list.join(', ')}.` : '';
 }
 
+/* The leaderboard everybody quotes, as it stands on its own page in this phone. The mirror keeps it, nothing is saved. */
+let board: { name: string; index: number }[] = [];
+let askedAt = 0;
+export function readBoard(): void {
+  if (Date.now() - askedAt < (board.length ? 12 * HOUR : 5 * MINUTE)) return;
+  askedAt = Date.now();
+  void mirror
+    .aiIndex?.()
+    .then((found) => void (board = found?.models ?? board))
+    .catch(() => {});
+}
+
+const COMPARES =
+  /\b(benchmarks?|leaderboards?|rank(?:s|ed|ing|ings)?|scor(?:e|es|ed|ing)|smart(?:er|est)|best|better|strong(?:er|est)|top|vs|versus|compar\w+|artificial ?analysis|intelligence index|sota|ahead)\b/i;
+
+/** The published figures. A model of this world has one when the site has tested it here. */
+export function leaderboardLines(wanted: LabModel[], models: LabModel[], real = board): string {
+  if (!real.length) return '';
+  const own = models.flatMap((model) => {
+    const index = model.provenance === 'simulated' ? foundBy(model.id, 'aa')?.index : undefined;
+    return index === undefined || model.retiredAt
+      ? []
+      : [{ name: plain(model.name), index: Math.round(index) }];
+  });
+  const all = [...real, ...own].sort((a, b) => b.index - a.index);
+  const top = all.slice(0, 10);
+  const named = wanted.flatMap(({ name }) => all.find((one) => nameKey(one.name) === nameKey(name)) ?? []);
+  const list = [...top, ...named.filter((one) => !top.includes(one))];
+  return `- Artificial Analysis Intelligence Index today (0 to 100, artificialanalysis.ai/leaderboards/models): ${[...new Set(list)].map(({ name, index }) => `${name} ${index}`).join(', ')}. Who is asked for scores names these; a model that is not listed has none there.`;
+}
+
 /** What somebody has to know who talks about AI models. '' when the text is about something else. */
 export function knownModels(text: string, models = allModels()): string {
   const { models: wanted, labs } = mentioned(text, models);
-  return [...wanted.map(about), ...labs.map((labId) => lineUp(labId, models)).filter(Boolean)].join('\n');
+  const compares =
+    (wanted.length || labs.length || /\b(ai|llms?) models?\b/i.test(text)) && COMPARES.test(text);
+  if (compares) readBoard();
+  return [
+    ...wanted.map(about),
+    ...labs.map((labId) => lineUp(labId, models)),
+    compares && leaderboardLines(wanted, models)
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
-export const startKnowledge = (): void => contributeKnowledge('ai_models', knownModels);
+export const startKnowledge = (): void => {
+  contributeKnowledge('ai_models', knownModels);
+  // Who is asked first already knows it. Not in the first moments: the phone has more urgent things to load.
+  if (typeof window !== 'undefined') setTimeout(readBoard, 25_000);
+};

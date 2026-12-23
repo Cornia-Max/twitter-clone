@@ -1,7 +1,10 @@
 import { useMemo } from 'react';
 import cn from 'clsx';
 import { MINUTE, useNow } from '@/kernel/clock';
+import { SimMark } from '@/ui/sim-mark';
+import { levers } from '@/world/levers';
 import { compact } from '../count';
+import { holdOn } from '../../engine/held';
 import { leads } from '../../engine/orgs';
 import { isMine } from '../../engine/repos';
 import { shielding } from '../../engine/protection';
@@ -325,6 +328,25 @@ export function RepoScreen({
     [own, value, now, byId, state]
   );
   const parts = rest.map(decode);
+  levers.use((s) => s.holds);
+  const locked = holdOn(owner);
+  if (locked)
+    return (
+      <>
+        <Header crumb={fullName} />
+        <div className='mx-auto w-full max-w-3xl p-6'>
+          <Blank icon='no-entry' title='This repository has been disabled.'>
+            <p>
+              Access to this repository has been disabled by GitHub Staff. If you are the owner of the
+              repository, you may reach out to GitHub Support for more information.
+            </p>
+            <p className='mt-4'>
+              GitHub: “{locked.said}” <SimMark provenance='simulated' />
+            </p>
+          </Blank>
+        </div>
+      </>
+    );
 
   if (!repo) {
     if (loaded.loading)

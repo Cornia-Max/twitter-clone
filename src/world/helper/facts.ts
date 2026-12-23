@@ -19,6 +19,7 @@ import { getBrand } from '@/ui/brands';
 import { isOurs } from './state';
 import type { Agreement } from '@/contracts/agreements';
 import type { Company } from '@/contracts/company';
+import type { JournalEntry } from '@/world/journal';
 import type { Ms } from '@/contracts/common';
 import type { Talk } from './types';
 
@@ -117,6 +118,22 @@ function record({ actorId, companyId }: Talk): string[] {
   ].flatMap((line) => (line ? [oneLine(line)] : []));
 }
 
+const DEALT =
+  /^(.{2,60}?) (?:emailed|texted|messaged|wrote to|phoned|called|answered|approved|declined|refused|offered)\b/;
+
+/** Mail, calls and decisions between the player and somebody else, of whom nobody has said a word here. */
+export function elsewhere(
+  { who, text, public: open }: Pick<JournalEntry, 'who' | 'text' | 'public'>,
+  talk: Pick<Talk, 'actorId'>,
+  said: string
+): boolean {
+  const by = DEALT.exec(text)?.[1];
+  if (!by || open || !talk.actorId || who.includes(talk.actorId)) return false;
+  const low = said.toLowerCase();
+  const names = [...who.flatMap((id) => getActor(id)?.name ?? []), ...(by === playerName() ? [] : [by])];
+  return names.length > 0 && !names.some((name) => low.includes(name.toLowerCase()));
+}
+
 /** What happened with them, and what else in the player's life touches this. */
 function past(talk: Talk, said: string): string[] {
   const all = readJournal({ limit: 600 }).entries;
@@ -134,6 +151,8 @@ function past(talk: Talk, said: string): string[] {
     .filter(
       ({ entry, score }) =>
         score > 0.55 &&
+        // What they asked one company is not asked again at the next one, however alike the two matters sound.
+        !elsewhere(entry, talk, said) &&
         // Getting into the console comes with the job. Read alone it sounds like a break-in.
         !/ got access to the internal console of /.test(entry.text) &&
         // What stands in the conversation itself is read there.

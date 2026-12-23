@@ -8,6 +8,8 @@ import { bytes } from '@/ui/format';
 import { HtmlFrame } from '@/ui/html-frame';
 import { Media, parseVfsUrl } from '@/ui/media';
 import { extensionOf } from '@/ui/mime';
+import { asLetter } from '../engine/letter';
+import { asPdf, printed } from '@/ui/sheet-pdf';
 import { PayCards } from '@/ui/pay';
 import { Pdf } from '@/ui/pdf';
 import { freePath, PHONE } from '@/ui/phone-files';
@@ -91,8 +93,8 @@ export function MailBody({
 }): React.JSX.Element {
   const [open, setOpen] = useState(!!expanded);
   const { body, quote } = useMemo(
-    () => (item.html ? splitHtml(item.html) : splitText(item.text)),
-    [item.html, item.text]
+    () => (item.html ? splitHtml(item.html) : splitText(asLetter(item.text, item.from.name))),
+    [item.html, item.text, item.from.name]
   );
   const show = (text: string): ReactNode =>
     item.html ? (
@@ -136,12 +138,17 @@ export function MailBody({
 /* ---------------------------------------------------- attachments ------------------------------------------------- */
 
 async function save(file: EmailAttachment): Promise<void> {
-  const target = await freePath(PHONE, `/Download/${file.name}`);
   const place = parseVfsUrl(file.url);
+  const pdf = await printed(file);
+  // Where no PDF can be made of the sheet, it is saved under the name of what it really is.
+  const drawn = file.mime === 'image/svg+xml' && !pdf;
+  const name = drawn ? file.name.replace(/\.pdf$/, '.svg') : file.name;
+  const target = await freePath(PHONE, `/Download/${name}`);
   try {
-    if (place) await vfs.copy(place.volume, place.path, PHONE, target);
+    if (pdf) await vfs.write(PHONE, target, pdf);
+    else if (place) await vfs.copy(place.volume, place.path, PHONE, target);
     else await vfs.write(PHONE, target, new Uint8Array(await (await fetch(file.url)).arrayBuffer()));
-    snack(`${file.name} saved to Downloads`, [
+    snack(`${name} saved to Downloads`, [
       { label: 'Open', run: () => openApp('files', `/?volume=phone&path=${encodeURIComponent('/Download')}`) }
     ]);
   } catch {
@@ -246,7 +253,8 @@ export function FileBadge({ name, size = 20 }: { name: string; size?: number }):
   );
 }
 
-export function Attachments({ files }: { files: EmailAttachment[] }): React.JSX.Element | null {
+export function Attachments({ files: sent }: { files: EmailAttachment[] }): React.JSX.Element | null {
+  const files = sent.map(asPdf);
   const [open, setOpen] = useState<EmailAttachment | null>(null);
   if (!files.length) return null;
   return (

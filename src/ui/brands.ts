@@ -117,9 +117,9 @@ export const BRANDS = {
   }),
   acquire: b('Acquire', 'acquire.com', '#3E50F7', { tile: '#ffffff' }),
   mercury: b('Mercury', 'mercury.com', '#1c1c2b', { tile: '#ffffff' }),
-  amazon: b('Amazon', 'amazon.com', '#FF9900', { tile: '#ffffff' }),
+  amazon: b('Amazon', 'amazon.com', '#FF9900', { tile: '#FF6200' }),
   gofundme: b('GoFundMe', 'gofundme.com', '#02A95C', { icon: 'gofundme' }),
-  linkedin: b('LinkedIn', 'linkedin.com', '#0A66C2', { tile: '#ffffff' }),
+  linkedin: b('LinkedIn', 'linkedin.com', '#0A66C2', { tile: '#0A66C2' }),
   gusto: b('Gusto', 'gusto.com', '#F45D48', { icon: 'gusto' }),
   carta: b('Carta', 'carta.com', '#1D1D1D', { tile: '#ffffff' }),
   meet: b('Google Meet', 'meet.google.com', '#00832D', { tile: '#ffffff' }),
@@ -172,6 +172,12 @@ export const siteOfIcon = (src?: string): string | undefined =>
   src?.startsWith('/api/mirror/favicon?')
     ? (new URLSearchParams(src.split('?')[1]).get('domain') ?? undefined)
     : undefined;
+
+/** A mark that is only black: on a dark page it has to turn white, as the real sites do it. */
+export function isInk(key: string | undefined): boolean {
+  const brand = getBrand(key);
+  return Boolean(brand?.icon && [1, 3, 5].every((at) => parseInt(brand.color.slice(at, at + 2), 16) < 48));
+}
 
 /**
  * The company an address belongs to: mail.stripe.com is Stripe's. Only whole names count, so that whoever writes from

@@ -186,7 +186,9 @@ export async function talk(request: TalkRequest, lane: Lane = 'live'): Promise<C
           refusals.length > 0 &&
             `<not_possible>\nThey tried and it cannot be done, so they must not claim or promise it:\n${refusals.join('\n')}\n</not_possible>`,
           `<conversation>\n${transcriptOf(actor, request.transcript)}\n</conversation>`,
-          'What do they say now?'
+          request.transcript.some(({ from }) => from === 'actor')
+            ? 'They are in the middle of the talk: the greeting is over, so no hello, no name, no thanks for calling and nothing they have said a moment ago. What do they say now?'
+            : 'What do they say now?'
         ]
           .filter(Boolean)
           .join('\n'),

@@ -1,4 +1,6 @@
 import { rng } from '@/kernel/rng';
+import { actors } from './actors';
+import type { Id } from '@/contracts/common';
 
 /* People who serve one country are named as people there are. Invented: ordinary first names with ordinary last names. */
 
@@ -50,4 +52,23 @@ export function localName(seed: string, country: string): { name: string; presen
   const r = rng(`name:${seed}`);
   const presents: Presents = r.chance(0.5) ? 'feminine' : 'masculine';
   return { name: `${r.pick(names[presents].split(' '))} ${r.pick(names.last.split(' '))}`, presents };
+}
+
+/**
+ * The same person for the same seed, called like nobody else this world has met: the officer who made the arrest and the
+ * lawyer who comes for the player are not both Tamika Ramirez.
+ */
+export function ownName(id: Id, seed: string, country: string): ReturnType<typeof localName> {
+  const { byId } = actors.get();
+  const taken = new Set(Object.values(byId).flatMap((other) => (other.id === id ? [] : other.name)));
+  const all = [
+    localName(seed, country),
+    ...Array.from({ length: 8 }, (_, i) => localName(`${seed}:${i}`, country))
+  ];
+  // Whoever has been met keeps the name they gave.
+  return (
+    all.find((one) => one && one.name === byId[id]?.name) ??
+    all.find((one) => one && !taken.has(one.name)) ??
+    all[0]
+  );
 }

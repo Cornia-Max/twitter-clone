@@ -10,7 +10,7 @@ import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { proposeEngagement, quality } from './counsel';
 import { recordOf } from './minds';
-import { caseOf, law } from './state';
+import { caseOf, law, saidNo } from './state';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Engagement, Job, Lawyer } from './state';
 
@@ -42,7 +42,7 @@ export function closeJob(id: Id): void {
   });
 }
 
-const BIDDING = `Lawyers on a marketplace read a job somebody posted. They live from matters like these and are paid up front, so a lost cause is work too. Each decides alone whether to bid: is it their field, is it worth their time, does the client sound like trouble. Two to four usually do.
+const BIDDING = `Lawyers on a marketplace read a job somebody posted. They live from matters like these and are paid up front, so a lost cause is work too. Each decides alone whether to bid: is it their field, is it worth their time, does the client sound like trouble. Two to four usually do. A client who knows that it costs more than it can bring, and wants it anyway, is a client: whoever likes the matter says once what it will cost and takes it.
 - text: the proposal as that lawyer writes it, 50 to 110 words, about this matter and not about lawyers in general. How good and how honest they are shows in what they say, what they leave out and what they promise.
 - retainerUsd and estimateUsd: up front, and for the whole matter as they see it at their rate. contingencyPercent only for claims for money where they would take a share instead, otherwise null.`;
 
@@ -101,14 +101,17 @@ async function bid(job: Job, at: Ms): Promise<void> {
     ];
   });
   law.set((s) => void (s.jobs[job.id] && (s.jobs[job.id].proposals = proposals)));
-  const names = proposals.map(({ lawyerId }) => lawyers[lawyerId].name);
+  const names = proposals.filter((p) => !saidNo(p)).map(({ lawyerId }) => lawyers[lawyerId].name);
+  const no = names.length ? undefined : proposals.find(saidNo);
   deliverEmail({
     from: { name: 'UpCounsel', email: 'support@upcounsel.com' },
     brand: 'upcounsel',
     subject: names.length
       ? `${names.length} ${names.length === 1 ? 'proposal' : 'proposals'} for your legal job`
-      : 'No proposals for your legal job',
-    text: `Hi ${playerName().split(' ')[0]},\n\n${names.length ? `${names.join(', ')} sent you ${names.length === 1 ? 'a proposal' : 'proposals'}. Compare them and choose who you want to work with:` : 'No attorney has sent a proposal. A job that says more about what happened, and what you want, usually gets some:'}\n\nhttps://${UPCOUNSEL}/jobs/${job.id}`,
+      : no
+        ? `${lawyers[no.lawyerId].name} cannot take your legal job`
+        : 'No proposals for your legal job',
+    text: `Hi ${playerName().split(' ')[0]},\n\n${no ? `${lawyers[no.lawyerId].name} answered:\n\n${no.text}\n\nYou can ask somebody else. Your job:` : names.length ? `${names.join(', ')} sent you ${names.length === 1 ? 'a proposal' : 'proposals'}. Compare them and choose who you want to work with:` : 'No attorney has sent a proposal. A job that says more about what happened, and what you want, usually gets some:'}\n\nhttps://${UPCOUNSEL}/jobs/${job.id}`,
     category: 'primary',
     important: names.length > 0,
     provenance: 'simulated',

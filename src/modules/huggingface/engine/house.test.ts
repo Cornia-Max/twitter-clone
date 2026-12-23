@@ -244,7 +244,7 @@ it('does not call missing what the Hub did not tell', async () => {
     clock.now(),
     true
   );
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(600_000);
   vi.useRealTimers();
   expect(JSON.stringify(await asked)).toContain('does not answer right now');
 });
@@ -302,6 +302,8 @@ it('publishes under the name that was ordered', async () => {
 it('makes no collection out of a sentence, and says which repository is not there', async () => {
   expect(await act('hf_collection', 'Our research data')).toHaveProperty('refused');
   expect(changed.get().collections).toEqual({});
+  expect(await act('hf_collection', 'Safety data: our datasets')).toHaveProperty('done');
+  expect(Object.values(changed.get().collections)).toMatchObject([{ title: 'Safety data' }]);
   expect(await act('hf_collection', 'title: Research data\nadd: hh-rlhf, red-team-2')).toMatchObject({
     done: expect.stringMatching(/1 entry.*Did not work: red-team-2/s)
   });

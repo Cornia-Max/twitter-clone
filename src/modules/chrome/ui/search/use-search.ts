@@ -4,6 +4,7 @@ import { mirror, useMirror } from '@/mirror';
 import { corpus } from '../../search/corpus';
 import { goDeeper, knownDeep, mayGoDeeper, missed } from '../../search/deeper';
 import { heldUp } from '@/world/levers';
+import { findOrg } from '@/world/orgs';
 import { merge, parseQuery, relevance, sameKey } from '../../search/rank';
 import type { Indexed, Result } from '../../search/rank';
 
@@ -28,7 +29,13 @@ export function useWorldPages(): Indexed[] | null {
 }
 
 /** What Google has pushed down stands at the end, what it has thrown out is not there. */
-function heldBack(results: Result[]): Result[] {
+function heldBack(all: Result[]): Result[] {
+  // Reddit has taken its content away from Google: nothing of it is found there.
+  const feed = heldUp('data', 'google.com');
+  const from = feed && findOrg(feed.byName)?.domain;
+  const results = from
+    ? all.filter(({ url }) => !`.${URL.parse(url)?.hostname ?? ''}`.endsWith(`.${from}`))
+    : all;
   const holds = results.map(({ url }) => heldUp('search', URL.parse(url)?.hostname ?? ''));
   if (!holds.some(Boolean)) return results;
   return [...results.filter((_, i) => !holds[i]), ...results.filter((_, i) => holds[i]?.mode === 'down')];

@@ -136,7 +136,7 @@ export function AppIcon({
         )}
       </span>
       {label && (
-        <span className='w-full truncate px-0.5 text-center text-[12.5px] leading-4 font-medium'>
+        <span className='-mx-1 w-[calc(100%+8px)] truncate text-center text-[12px] leading-4 font-medium tracking-[-0.012em]'>
           {installing ? 'Installing…' : app.name}
         </span>
       )}

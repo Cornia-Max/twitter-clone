@@ -90,7 +90,9 @@ These hosts see something:
 | YouTube (`youtube-nocookie.com`), Google Fonts  | Videos you play, typefaces of websites                                     |
 | Picsum, DiceBear, Random User                   | Profile pictures of invented people                                        |
 | jsDelivr, esm.sh, unpkg, PyPI, Hugging Face     | Packages, files and small models you use in the terminal or build with     |
-| Google Public DNS, Wikimedia                    | Domain names you check, pictures                                           |
+| Wikipedia, Wikidata, Wikimedia Commons          | What you search for in the phone's browser, facts about companies, photos  |
+| Stack Overflow                                  | What you search for in the phone's browser                                 |
+| Google Public DNS                               | Domain names you check                                                     |
 
 Everything else is asked by the server of the site. It passes on which page, profile, place or price is wanted, and
 nothing about who wants it. It stores no profile of anybody. The phone lists every service under **Settings, About phone,

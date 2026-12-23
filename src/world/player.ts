@@ -25,6 +25,17 @@ export function withoutRole(text: string, name = playerName()): string {
   return SPORT.test(loud) ? loud : loud.replace(/[[(]?\bthe player\b[\])]?/gi, name);
 }
 
+/**
+ * For news that is about them: reporters are told what "the player" did, and some of them print "a player's post". Whose
+ * readers have never heard of a player see a name.
+ */
+export const inPrint = (text: string, name = playerName()): string =>
+  text
+    .replace(/\b(the|an?) (?:X )?player['’]?s? (?=(?:X )?account\b)/gi, (_, article: string) =>
+      article.startsWith('T') || article.startsWith('A') ? 'The ' : 'the '
+    )
+    .replace(/[[(]?\b(?:the|an?) (?:X )?player\b[\])]?/gi, name);
+
 /** The same where nobody can be meant but them: in their file, in a record of a court, in what happened around them. */
 export const byTheirName = (text: string): string =>
   text.replace(/[[(]?\bthe player\b[\])]?/gi, playerName());

@@ -32,6 +32,7 @@ import { changeSite } from './change';
 import { localCss, takeApart } from './invented/shell';
 import { familiesIn } from './invented/typefaces';
 import { start } from './start';
+import { missingAt } from './there';
 import type { Agreement } from '@/contracts/agreements';
 import type { LabModel } from '@/contracts/race';
 import type { PageDraft, SiteChange } from '@/contracts/sites';
@@ -61,6 +62,7 @@ vi.mock('@/mirror', () => ({
 }));
 vi.mock('./change', () => ({ changeSite: vi.fn() }));
 vi.mock('./announce', () => ({ announcePage: vi.fn() }));
+vi.mock('./there', () => ({ missingAt: vi.fn(async () => false) }));
 
 const stops = start();
 afterAll(() => stops.forEach((stop) => stop()));
@@ -269,6 +271,31 @@ describe('powers', () => {
   });
 });
 
+describe('a page that only exists here', () => {
+  it('stays at its address and grows, instead of a line above the front page', async () => {
+    const { id } = org('deepseek.com');
+    const url = 'https://deepseek.com/integrations';
+    vi.mocked(missingAt).mockResolvedValue(true);
+    vi.mocked(announcePage).mockImplementation(async ({ byId, brief, standing, kind = 'page' }) => ({
+      teaser: 'A list of integrations.',
+      page: publishPage({
+        url: standing!.url,
+        title: 'Integrations',
+        kind,
+        byId,
+        body: `${standing!.now?.body ?? ''}### ${brief}\n`
+      })
+    }));
+    const add = (brief: string) =>
+      service('sites').change({ host: 'deepseek.com', path: '/integrations', byId: id, brief });
+    expect(await add('PatoisPal')).toMatchObject({ path: '/integrations', pageUrl: url, edits: [] });
+    await add('Another App');
+    expect(pageAt(url)?.body).toBe('### PatoisPal\n### Another App\n');
+    expect(changeSite).not.toHaveBeenCalled();
+    vi.mocked(missingAt).mockResolvedValue(false);
+  });
+});
+
 describe('what happens in the world', () => {
   it('is announced when a lab releases a model here, not when it did in reality', () => {
     const model = { id: 'm1', labId: 'l', name: 'V9', provenance: 'mirrored' } as LabModel;
@@ -276,6 +303,14 @@ describe('what happens in the world', () => {
     expect(pendingTasks('sites.release')).toHaveLength(0);
     bus.emit('race.release', { ...model, provenance: 'simulated' });
     expect(pendingTasks('sites.release')).toHaveLength(1);
+  });
+
+  it('lets a lab keep its own list of models and prices', () => {
+    const { id } = org('deepseek.com');
+    expect(mayChange(id, 'api-docs.deepseek.com', '/quick_start/pricing')).toBe(true);
+    const model = { id: 'm2', labId: 'deepseek', name: 'V9', provenance: 'simulated' } as LabModel;
+    bus.emit('race.release', model);
+    expect(pendingTasks('sites.prices').map(({ payload }) => payload.model.id)).toEqual(['m2']);
   });
 
   it('reaches the site of a company that changed hands', () => {

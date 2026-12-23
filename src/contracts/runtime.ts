@@ -134,6 +134,8 @@ export const containerVolume = (machineId: Id): string => `sys_${machineId}`;
 export interface TerminalView {
   cols: number;
   rows: number;
+  /** False while the window has no size yet: it calls resize as soon as it does. */
+  measured?: boolean;
   /** Text with ANSI escapes. */
   write(data: string): void;
 }
@@ -217,6 +219,8 @@ export interface GitHubService {
   }): Promise<{ ok: true; fullName: string } | { ok: false; error: string }>;
   /** What an account may do in a repository of this world: read it, or push to it as well. Null: it does not see it. */
   mayUse?(login: string, fullName: string): 'read' | 'write' | null;
+  /** GitHub lets nobody at it, its owner included: what git prints then. Null: it does. */
+  locked?(fullName: string): string | null;
   /**
    * Asked when the objects of a push have arrived, before the branch moves. What git prints when GitHub refuses it; null
    * lets it in.

@@ -4,6 +4,7 @@ import { Globe } from 'lucide-react';
 import { hash } from '@/kernel/rng';
 import { vfs } from '@/kernel/vfs';
 import { BrandLogo } from '@/ui/brand-logo';
+import { useMediaUrl } from '@/ui/media-url';
 import type { Deployment, HostingProject } from '@/contracts/web';
 
 export const Triangle = ({
@@ -54,10 +55,12 @@ export function Orb({
   src?: string;
   size?: number;
 }): React.JSX.Element {
-  if (src)
+  // Often the photo of the Google or GitHub account behind it, which lies in the phone's storage.
+  const url = useMediaUrl(src);
+  if (url)
     return (
       <img
-        src={src}
+        src={url}
         alt=''
         className='shrink-0 rounded-full object-cover'
         style={{ width: size, height: size }}

@@ -16,9 +16,21 @@ export interface FoundPlace {
   region: string;
   country: string;
   countryCode: string;
+  /** What the map knows about it besides, as OpenStreetMap writes it. */
+  more?: PlaceFacts;
+}
+
+export interface PlaceFacts {
+  hours?: string;
+  phone?: string;
+  website?: string;
+  cuisine?: string;
+  /** A picture of it on Wikimedia Commons, 'File:Name.jpg'. */
+  picture?: string;
 }
 
 interface RawPlace {
+  extratags?: Record<string, string | undefined> | null;
   osm_type?: string;
   osm_id?: number;
   lat?: string;
@@ -32,6 +44,20 @@ interface RawPlace {
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.slice(0, 200) : '');
+
+function factsFrom(tags: RawPlace['extratags']): PlaceFacts | undefined {
+  if (!tags) return undefined;
+  const website = text(tags.website ?? tags['contact:website']);
+  const picture = [tags.wikimedia_commons, tags.image].find((name) => /^File:/.test(name ?? ''));
+  const facts: PlaceFacts = {
+    hours: text(tags.opening_hours) || undefined,
+    phone: text(tags.phone ?? tags['contact:phone']) || undefined,
+    website: /^https?:\/\//.test(website) ? website : undefined,
+    cuisine: text(tags.cuisine) || undefined,
+    picture: text(picture) || undefined
+  };
+  return Object.values(facts).some(Boolean) ? facts : undefined;
+}
 
 export function placesFromNominatim(raw: unknown): FoundPlace[] {
   if (!Array.isArray(raw)) return [];
@@ -50,6 +76,7 @@ export function placesFromNominatim(raw: unknown): FoundPlace[] {
       a.city ?? a.town ?? a.village ?? a.municipality ?? a.suburb ?? a.county ?? a.state ?? hit.name
     );
     const name = text(hit.name) || street || text(hit.display_name).split(',')[0];
+    const more = factsFrom(hit.extratags);
     return name
       ? [
           {
@@ -70,7 +97,8 @@ export function placesFromNominatim(raw: unknown): FoundPlace[] {
             ...(!a.city && !a.town && !a.village && !a.municipality && { quarter: true as const }),
             region: text(a.state ?? a.region),
             country: text(a.country),
-            countryCode: text(a.country_code).toUpperCase()
+            countryCode: text(a.country_code).toUpperCase(),
+            ...(more && { more })
           }
         ]
       : [];

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { joinPublic, publicServers } from '../engine/catalogue';
+import { heldUp, levers } from '@/world/levers';
+import { findOrg } from '@/world/orgs';
 import { describe, enterReal, joinedCopy, realEntry } from '../engine/place';
 import { codeOf, readInvite, realServers } from '../engine/real';
 import { firstChannel, joinServer, serverByInvite } from '../engine/servers';
@@ -38,6 +40,7 @@ const inventedBy = (code: string): PublicServer | undefined =>
 export function useInvite(text: string, options: { soon?: boolean; attempt?: number } = {}): Invited {
   const { soon, attempt = 0 } = options;
   const code = codeOf(text) ?? '';
+  levers.use((s) => s.holds);
   guilds.use((s) => s.servers);
   const [answer, setAnswer] = useState<{ code: string; attempt: number; result: Invitation } | null>(null);
   const own = code ? serverByInvite(code) : undefined;
@@ -64,10 +67,17 @@ export function useInvite(text: string, options: { soon?: boolean; attempt?: num
   const real = result?.ok ? result.server : known;
   const copy = real ? joinedCopy(real) : own;
   if (!real && !copy) return { state: 'loading' };
+  if (real && isLocked(realEntry(real))) return { state: 'invalid' };
   return { state: refusalOf(copy) ?? 'ready', server: copy, real };
 }
 const refusalOf = (server: Server | undefined): 'banned' | undefined =>
   server?.bans.some(({ userId }) => userId === myId()) ? 'banned' : undefined;
+
+/** Discord has disabled the server of a company: its invites lead nowhere. */
+const isLocked = (entry: PublicServer): boolean => {
+  const domain = entry.org && (findOrg(entry.org)?.domain ?? entry.org);
+  return !!domain && !!heldUp('server', domain);
+};
 
 export type Accepted = { ok: true; path: string } | { ok: false; why: Refusal };
 
@@ -85,6 +95,7 @@ export async function acceptInvite(text: string): Promise<Accepted> {
   if (entry) return enterEntry(entry);
   const answer = await readInvite(code);
   if (!answer.ok) return answer;
+  if (isLocked(realEntry(answer.server))) return { ok: false, why: 'invalid' };
   const entered = enterReal(answer.server);
   return entered.ok ? entered : { ok: false, why: entered.why === 'banned' ? 'banned' : 'invalid' };
 }

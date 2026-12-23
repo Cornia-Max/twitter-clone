@@ -25,7 +25,7 @@ export function testDeskPowers(actor: Actor): Power[] {
   const waiting = race
     .get()
     .sims.flatMap(({ id }) => modelById(id) ?? [])
-    .filter((model) => !model.retiredAt && due[model.id] && !foundBy(model.id, site.id))
+    .filter((model) => !model.retiredAt && !model.unmeasured && due[model.id] && !foundBy(model.id, site.id))
     .sort((a, b) => b.releasedAt - a.releasedAt)
     .slice(0, 5);
   const find = (text = ''): LabModel | undefined => namedModel(text, waiting)?.model;

@@ -43,9 +43,32 @@ export const employerOf = (actorId: Id): { id: Id; name: string } | undefined =>
 const forTheCompany = (actorId: Id): string => {
   const firm = employerOf(actorId);
   return firm
-    ? `. The player is their boss at ${oneLine(firm.name)}: from that computer they also do everything on its accounts and pages (post, pin, edit and delete on X, Hugging Face, GitHub, Discord, LinkedIn, YouTube and in the app store, change its website). What the boss tells them to do there is their job, and it happens only through this`
+    ? `. The player is their boss at ${oneLine(firm.name)}: from that computer they also do everything on its accounts and pages (post, pin, edit and delete on X, Hugging Face, GitHub, Discord, LinkedIn, YouTube and in the app store, change its website). What the boss tells them to do there is their job, and it happens only through this: the whole of it, in the words the boss gave, also the part they have a doubt about. Words the boss gave for a post, a page or an answer go out as they are and today, without a missing date, a detail or a proof being asked for first; the boss answers for them. A doubt goes into their messages in one sentence and holds nothing back, unless it is against the law or would hurt somebody`
     : '';
 };
+
+interface Sitting {
+  by: string;
+  what: string;
+  minutes: number;
+}
+/** Nobody sits at two computers: what one person takes on for the same hour is one piece of work with all its parts. */
+export function inOneSitting<T extends Sitting>(list: T[]): T[] {
+  const sittings: T[][] = [];
+  for (const entry of list) {
+    const same = sittings.find(
+      ([{ by, minutes }]) => by === entry.by && Math.abs(minutes - entry.minutes) <= 60
+    );
+    if (same) same.push(entry);
+    else sittings.push([entry]);
+  }
+  return sittings.map((parts) => ({
+    ...parts[0],
+    what:
+      parts.length > 1 ? parts.map(({ what }, i) => `${i + 1}) ${what.trim()}`).join('\n') : parts[0].what,
+    minutes: Math.min(...parts.map(({ minutes }) => minutes))
+  }));
+}
 
 /** The offer to do it, for whoever could: they are somebody, there is a place to come back to, and they are not busy. */
 export function atComputer(actor: Actor, place?: Place): Ability | null {

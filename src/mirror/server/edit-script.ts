@@ -269,6 +269,67 @@ const pageEditor = (doc) => {
     return ok;
   };
 
+  /* A table with one more model in it has one more cell in every row. Whoever changes a page thinks of those that say
+     something; without the others all that follows moves over, and old numbers stand under a new name. */
+  const gridOf = (table) => {
+    const grid = [];
+    [...table.rows].forEach((row, r) => {
+      const line = (grid[r] = grid[r] || []);
+      let c = 0;
+      for (const cell of row.cells) {
+        while (line[c]) c++;
+        const down = Math.min(cell.rowSpan || 1, table.rows.length - r);
+        for (let y = 0; y < down; y++)
+          for (let x = 0; x < (cell.colSpan || 1); x++) (grid[r + y] = grid[r + y] || [])[c + x] = cell;
+        c += cell.colSpan || 1;
+      }
+    });
+    return grid;
+  };
+  let columns = new Map();
+  /* Asked before anything moves: where in its table a cell stands that is about to get a neighbour. */
+  const placeInTable = (node, place) => {
+    const table = /^t[dh]$/.test(node.localName) && node.closest('table');
+    if (!table || !table.rows) return;
+    const known = columns.get(table) || { rows: [...table.rows], grid: gridOf(table), added: [] };
+    columns.set(table, known);
+    const r = known.rows.indexOf(node.parentNode);
+    const c = r < 0 ? -1 : known.grid[r].indexOf(node);
+    return c < 0 ? undefined : { known, r, at: place === 'before' ? c : c + (node.colSpan || 1) };
+  };
+  const square = () => {
+    for (const { rows, grid, added } of columns.values())
+      for (const at of new Set(added.map((one) => one.at)).values()) {
+        const here = added.filter((one) => one.at === at);
+        const filled = new Set(here.map(({ r }) => r));
+        if (filled.size < 2 && !filled.has(0)) continue;
+        const times = Math.max(...[...filled].map((r) => here.filter((one) => one.r === r).length));
+        const { edit, n } = here[0];
+        const widened = new Set();
+        rows.forEach((row, r) => {
+          const cell = (grid[r] || [])[at];
+          const left = (grid[r] || [])[at - 1];
+          let missing = times - here.filter((one) => one.r === r).length;
+          if (missing <= 0 || (!cell && !left) || !row.isConnected) return;
+          const wide = cell && cell === left ? cell : cell && cell.colSpan > 1 ? cell : left && left.colSpan > 1 && !cell ? left : null;
+          // What holds for all models holds for the new one too. A number was only said of those it stands under.
+          if (wide && (wide === left && wide === cell || !/\d/.test(textNodes(wide).map((text) => text.data).join('')))) {
+            if (!widened.has(wide)) { widened.add(wide); wide.colSpan += missing; }
+            return;
+          }
+          const pattern = cell || left;
+          const next = [...row.cells].find((one) => !one.hasAttribute('data-mw') && (grid[r] || []).indexOf(one) >= at) || null;
+          for (; missing > 0; missing--) {
+            const blank = pattern.cloneNode(false);
+            for (const name of ['id', 'colspan', 'rowspan', 'data-mw']) blank.removeAttribute(name);
+            blank.textContent = '\u2013';
+            mark(blank, edit, n);
+            row.insertBefore(blank, next);
+          }
+        });
+      }
+  };
+
   /* A strip above everything. Headers that are fixed to the top of the window make room until it is scrolled away. */
   let release = null;
   const bar = (edit, n) => {
@@ -326,6 +387,8 @@ const pageEditor = (doc) => {
     tails = new Map();
     const inserted = (selector) => selector.includes('data-mw');
     const targets = list.map((e) => (e.op === 'bar' || inserted(e.selector) ? null : locate(e)));
+    columns = new Map();
+    const spots = list.map((e, i) => (e.op === 'copy' && targets[i] ? placeInTable(targets[i], e.place) : undefined));
     const counters = new Map();
     const results = list.map((e, i) => {
       const n = counters.get(e.group) || 0;
@@ -334,9 +397,13 @@ const pageEditor = (doc) => {
         if (e.op === 'bar') return bar(e, n);
         const node = inserted(e.selector) ? locate(e) : targets[i];
         if (!node || (!node.isConnected && e.op !== 'copy')) return false;
-        return e.op === 'copy' ? copy(node, e, n) : simple(node, e, n);
+        if (e.op !== 'copy') return simple(node, e, n);
+        const done = copy(node, e, n);
+        if (done && spots[i]) spots[i].known.added.push({ ...spots[i], edit: e, n });
+        return done;
       } catch { return false; }
     });
+    square();
     makeRoom();
     return results;
   };

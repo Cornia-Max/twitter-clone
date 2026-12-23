@@ -93,7 +93,7 @@ export default function Contacts({ path, navigate, back }: SurfaceProps): React.
                 onClick={() => navigate('/person/me')}
                 className={cn('mr-2 rounded-full p-1', TAP)}
               >
-                <Face name={me?.name ?? 'You'} src={me?.photo} size={32} />
+                <Face name={me?.name ?? 'You'} src={me?.photo} own size={32} />
               </button>
             </div>
           )}
@@ -261,7 +261,7 @@ function List({
             onClick={() => navigate('/person/me')}
             className={cn('flex h-16 min-w-0 flex-1 items-center gap-4 px-4 text-left', TAP)}
           >
-            <Face name={me.name} src={me.photo} />
+            <Face name={me.name} src={me.photo} own />
             <span className='min-w-0'>
               <span className='block text-xs text-(--sub)'>Your info</span>
               <span className='block truncate'>{me.name}</span>

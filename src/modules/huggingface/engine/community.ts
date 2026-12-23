@@ -37,7 +37,7 @@ declare module '@/kernel/scheduler' {
     /** People come across a repo. */
     'huggingface.visit': { key: RepoKey };
     /** Somebody read what the player wrote in a thread. */
-    'huggingface.reply': { threadId: Id };
+    'huggingface.reply': { threadId: Id; byUser?: true };
     'huggingface.comment': {
       threadId: Id;
       actorId: Id;
@@ -523,7 +523,22 @@ export function awaitAnswer(threadId: Id): string {
   );
 }
 
-async function counterpart(thread: Thread): Promise<{ actor: Actor; owner: boolean } | null> {
+/** One of the many who use the same model and look into its discussions. */
+function passerBy(): Actor {
+  let person = hubPerson(`hub-${chaos.int(0, 9000)}`);
+  for (let tries = 0; tries < 60 && !TRADE.test(person.occupation ?? ''); tries++)
+    person = hubPerson(`hub-${chaos.int(0, 9000)}`);
+  return getActor(person.id) ?? rememberActor(person);
+}
+
+/** Repos that so many people use that a question there finds a reader. */
+async function isBusy(key: RepoKey): Promise<boolean> {
+  const { data } = await getHub<RepoInfo>(apiOf(typeOf(key), repoIdOf(key))).catch(() => ({ data: null }));
+  return (data?.likes ?? 0) >= 100 || (data?.downloads ?? 0) >= 20_000;
+}
+
+async function counterpart(thread: Thread, byUser = false): Promise<{ actor: Actor; owner: boolean } | null> {
+  if (byUser) return { actor: passerBy(), owner: false };
   const others = thread.events
     .filter(({ author }) => author.actorId)
     .map(({ author }) => author.actorId as Id);
@@ -545,9 +560,8 @@ async function counterpart(thread: Thread): Promise<{ actor: Actor; owner: boole
     const met = org ? orgActor(org) : await tryService('agency')?.meet(domain);
     if (met?.simulatable) return { actor: met, owner: true };
   }
-  if (chaos.chance(0.65)) return null;
-  const passerBy = hubPerson(`hub-${chaos.int(0, 9000)}`);
-  return { actor: getActor(passerBy.id) ?? rememberActor(passerBy), owner: false };
+  if (chaos.chance((await isBusy(thread.key)) ? 0.1 : 0.65)) return null;
+  return { actor: passerBy(), owner: false };
 }
 
 /** What the other side can do in this thread. */
@@ -626,13 +640,13 @@ async function considerGrant(thread: Thread): Promise<void> {
     );
 }
 
-onTask('huggingface.reply', async ({ threadId }, task) => {
+onTask('huggingface.reply', async ({ threadId, byUser }, task) => {
   const thread = threads.get().byId[threadId];
   if (!thread || thread.locked) return;
   if (!brainAvailable('react')) return waitedFor(task) < 3 * DAY ? { retryIn: 30 * MINUTE } : undefined;
   try {
     if (isApplication(thread)) return await considerGrant(thread);
-    const who = await counterpart(thread);
+    const who = await counterpart(thread, byUser);
     if (!who) return;
     const { actor, owner } = who;
     const id = repoIdOf(thread.key);
@@ -649,7 +663,7 @@ onTask('huggingface.reply', async ({ threadId }, task) => {
           ? `The player maintains this repo. ${isAuthor ? 'You opened this thread.' : 'You took part in this thread.'}`
           : owner
             ? 'This is your repo; the player is one of many users who write here. Maintainers of popular repos leave most threads unanswered.'
-            : 'You are another user who came across this thread and may know the answer, or have the same problem.',
+            : 'You are another user who came across this thread and has something to say to it: you run this model or one like it yourself, on your own hardware, and tell what works for you, or you have the same problem. What you do not know (plans of the makers, for instance) you say you do not know.',
         thread.patch &&
           `The change:\n${thread.patch.map(({ path, after }) => `${path}:\n${after.slice(0, 1500)}`).join('\n')}`,
         await pageOf(thread.key)
@@ -664,6 +678,13 @@ onTask('huggingface.reply', async ({ threadId }, task) => {
         'huggingface.comment',
         { threadId, actorId: actor.id, messages: result.messages, actions },
         { in: result.delayMs }
+      );
+    // The makers leave most threads to the others who use the same thing. On a busy page somebody does answer.
+    else if (owner && !mine && !byUser && (await isBusy(thread.key)))
+      schedule(
+        'huggingface.reply',
+        { threadId, byUser: true },
+        { in: chaos.float(0.4, 5) * HOUR, key: `hf.user:${threadId}` }
       );
   } catch (error) {
     if (error instanceof BrainError && error.problem !== 'refused' && waitedFor(task) < 3 * DAY)

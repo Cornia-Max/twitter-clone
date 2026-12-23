@@ -14,6 +14,7 @@ import { myRepos } from './repos';
 import { stop } from './growth';
 import { patchRepo } from './state';
 import { startReal } from './real';
+import { startHeld } from './held';
 import { startHouse } from './house';
 import './replies';
 import { startPreviewComments } from './preview-comment';
@@ -24,6 +25,7 @@ export function startGitHub(): Unsubscribe[] {
   provide('github', githubService);
   return [
     ...startReal(),
+    startHeld(),
     ...startHouse(),
     ...startActions(),
     ...startCommunity(),

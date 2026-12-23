@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { brain, BrainError } from '@/brain';
 import { bus } from '@/kernel/bus';
-import { clock, DAY, HOUR } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { cancelTask, pendingTasks, runDueTasks } from '@/kernel/scheduler';
 import type { TaskMap } from '@/kernel/scheduler';
 import { mirror } from '@/mirror';
@@ -27,7 +27,7 @@ import { situationOf } from './situation';
 import { deals, getPursuit, lastWith, pursuitOf, startPursuit } from './state';
 import { acceptFinance, agree, askForContract, launchTender, openTalks, payPrice, walkAway } from './steps';
 import { showFunds } from './powers';
-import { say } from './talk';
+import { promise, say } from './talk';
 import { worths } from './worth';
 import type { Company } from '@/contracts/company';
 import type { Id } from '@/contracts/common';
@@ -286,6 +286,57 @@ describe('the conversation', () => {
     const said = getPursuit(id)!.messages.filter(({ from }) => from === 'them');
     expect(said.map(({ text }) => text)).toEqual(['answer 2']);
     expect(prompts[1]).toContain('answer 1');
+  });
+
+  /** They answer with `texts`, one after the other. A gate holds the first one back while it is being written. */
+  const written = (texts: string[], gate?: Promise<void>): string[] => {
+    const prompts: string[] = [];
+    vi.spyOn(brain, 'json').mockImplementation(async (request) => {
+      if (!request.task.startsWith('converse')) throw new BrainError('no_key', request.task);
+      prompts.push(JSON.stringify(request));
+      const text = texts[Math.min(prompts.length, texts.length) - 1];
+      if (prompts.length === 1) await gate;
+      return {
+        decision: 'reply',
+        delayMinutes: 0,
+        messages: [text],
+        reaction: null,
+        memory: null,
+        sentimentDelta: 0,
+        conduct: 'fine',
+        actions: []
+      } as never;
+    });
+    return prompts;
+  };
+  const heard = (id: string): string[] =>
+    getPursuit(id)!
+      .messages.filter(({ from }) => from === 'them')
+      .map(({ text }) => text);
+
+  it('sends no letter that asks for what came while it was being written', async () => {
+    const id = await talkTo('anthropic.com');
+    let open = (): void => undefined;
+    const prompts = written(
+      ['Send us proof of the money.', 'We have it.'],
+      new Promise((done) => (open = done))
+    );
+    say(id, 'What do you need?');
+    await pass(MINUTE);
+    say(id, 'Here is the letter of the bank.');
+    open();
+    await pass(2 * HOUR, 12);
+    expect(heard(id)).toEqual(['We have it.']);
+    expect(prompts[1]).toContain('Send us proof of the money.');
+  });
+
+  it('brings the answer on the day it was promised for', async () => {
+    const id = await talkTo('anthropic.com');
+    const prompts = written(['We will come back to you within three days.', 'The owners want $90 million.']);
+    promise(id, 'the answer of the owners', 2);
+    await pass(3 * DAY, 12);
+    expect(heard(id)).toEqual(['The owners want $90 million.']);
+    expect(prompts).toHaveLength(2);
   });
 });
 

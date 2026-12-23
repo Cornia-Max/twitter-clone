@@ -276,6 +276,9 @@ function screen(
   const trouble = publicTrouble();
   const own = customsOf(one.country);
   const earlier = one.after ? caseOf(one.after) : undefined;
+  const charged = tryService('law')
+    ?.cases()
+    .find(({ kind, stage, judgment }) => kind === 'criminal' && stage !== 'closed' && !judgment);
   return [
     `Number of the caller: ${me?.phone ?? 'withheld'} (shown to you even when it is hidden), registered to ${playerName()}.`,
     `Position of the phone: ${[now.address ?? now.name, now.city, now.region].filter(Boolean).join(', ')}, within ${now.kind === 'street' ? '40' : '15'} metres.`,
@@ -284,6 +287,8 @@ function screen(
     before.length
       ? `Earlier calls from this number: ${before.map(({ openedAt, what, belief, found }) => `${minutesAgo(openedAt)}: ${what || 'nothing said'}${belief === 'prank' || found === 'invented' ? ' (false call)' : found === 'nothing' ? ' (nothing was found)' : ''}`).join('; ')}.`
       : 'No earlier calls from this number.',
+    charged &&
+      `The caller is charged with ${charged.cause}${charged.bail ? ` (${charged.bail})` : ''}. The time of warnings is over: another call without need is told that it goes to the police now, and one that is real is helped like any other.`,
     earlier &&
       `Open file from a call ${minutesAgo(earlier.openedAt)} (whether this call is about it: file): ${earlier.what || 'the caller said little'}, at ${earlier.place.address ?? earlier.place.name}.${earlier.units.length ? ` Sent there:\n${unitsText(earlier)}` : ' Nobody was sent.'}`,
     one.units.length > 0 && `Sent because of this call:\n${unitsText(one)}`,

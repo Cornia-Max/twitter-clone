@@ -5,6 +5,7 @@ import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { chaos, clamp } from '@/kernel/rng';
 import { schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
+import { skipping } from '@/kernel/time';
 import { mirror } from '@/mirror';
 import { findActor, getActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
@@ -414,12 +415,14 @@ export function tell(story: Omit<Story, 'wave' | 'since'>, now = clock.now()): v
  * news, but what the player's own company brings out stands on X from the day on which it came out.
  */
 export function timeOf(
-  story: Pick<Story, 'announce' | 'wave' | 'since' | 'actorId'>,
+  story: Pick<Story, 'announce' | 'wave' | 'since' | 'actorId'> & { key?: string },
   now: Ms
 ): Ms | undefined {
   const since = story.since ?? now;
-  if (story.announce && story.wave === 0 && story.actorId && controls(story.actorId))
-    return now - since > 21 * DAY ? undefined : since;
+  const own = !!story.actorId && controls(story.actorId);
+  // So does a new model: whoever looks at the account of its maker finds it there.
+  if (story.announce && story.wave === 0 && (own || story.key?.startsWith('release:')))
+    return now - since > (own ? 21 : 60) * DAY ? undefined : since;
   // Somebody who skips an hour finds what was said in that hour, not everybody starting to talk as they come back.
   return now - since > 2 * DAY ? undefined : story.wave === 0 ? Math.max(since, now - 6 * HOUR) : now;
 }
@@ -434,7 +437,8 @@ async function runStory(story: Story): Promise<void | { retryIn: Ms }> {
   if (about?.kind === 'org') await seekAccount(about);
   const main = story.actorId ? getActor(story.actorId) : undefined;
   const announces = story.announce && story.wave === 0 && !!main?.simulatable && !!main.handles.x;
-  const lane = story.importance >= 0.2 || story.about === 'player' ? 'react' : 'ambient';
+  const lane =
+    story.importance >= 0.2 || story.about === 'player' || (announces && skipping()) ? 'react' : 'ambient';
   const [fame] = await Promise.all([fameIn(story, main, lane), peopleKnown()]);
   const count = Math.max(1, Math.round(storySize(story.importance) / (story.wave + 1)));
   const cast = pickCast({
@@ -522,19 +526,22 @@ function concerned(story: Story, main: Actor | undefined): Actor[] {
 
 /** A headline of this world becomes a conversation in proportion to its importance. */
 function onHeadline(headline: Headline): void {
-  tell({
-    key: headline.id,
-    title: headline.title,
-    facts: headline.facts,
-    importance: clamp(headline.importance, 0, 1),
-    about: headline.about,
-    phrase: phraseOf(headline.title),
-    actorId: headline.actorId,
-    announce:
-      headline.about === 'rival' &&
-      ['model_release', 'product_launch', 'outage', 'funding', 'research'].includes(headline.kind),
-    url: headline.url
-  });
+  tell(
+    {
+      key: headline.id,
+      title: headline.title,
+      facts: headline.facts,
+      importance: clamp(headline.importance, 0, 1),
+      about: headline.about,
+      phrase: phraseOf(headline.title),
+      actorId: headline.actorId,
+      announce:
+        headline.about === 'rival' &&
+        ['model_release', 'product_launch', 'outage', 'funding', 'research'].includes(headline.kind),
+      url: headline.url
+    },
+    Math.min(headline.at, clock.now())
+  );
 }
 
 async function onRelease(model: LabModel): Promise<void> {
@@ -544,7 +551,8 @@ async function onRelease(model: LabModel): Promise<void> {
     ?.labs()
     .find(({ id }) => id === model.labId);
   if (!lab || lab.brand === 'player') return;
-  const now = clock.now();
+  // Decided while weeks went by within seconds: it was said on the day on which it came out, not today.
+  const now = Math.min(model.releasedAt, clock.now());
   const claims = model.results
     ?.filter(({ by }) => by === lab.name)
     .map(({ test, score }) => `${test} ${score}%`);
@@ -562,7 +570,18 @@ async function onRelease(model: LabModel): Promise<void> {
   const account = lab.xHandle ? await lookup(lab.xHandle) : null;
   // The account of a company the player runs belongs to nobody else, and its people still announce what it releases.
   const org = findOrg(lab.xHandle ?? lab.name);
-  tell({ ...story, actorId: actorOfAccount(account ?? undefined)?.id ?? (org && orgActor(org).id) });
+  // The papers write about the same thing: as large as it is there, so that nobody announces it a second time.
+  const news = headlines
+    .get()
+    .items.find(({ kind, title }) => kind === 'model_release' && title === story.title);
+  tell(
+    {
+      ...story,
+      importance: Math.max(story.importance, news?.importance ?? 0),
+      actorId: actorOfAccount(account ?? undefined)?.id ?? (org && orgActor(org).id)
+    },
+    now
+  );
 }
 
 export const startAmbient = (): Unsubscribe[] => [

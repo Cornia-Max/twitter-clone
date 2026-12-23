@@ -14,6 +14,7 @@ import { lastMonth, totalAt } from './growth';
 import { me } from './me';
 import { startHouse } from './house';
 import { startReal } from './real';
+import { startHeld } from './held';
 import { startReleases } from './releases';
 import { clearSpaces } from './running';
 import { hubService } from './service';
@@ -39,6 +40,7 @@ export function start(): Unsubscribe[] {
   });
   return [
     ...startReal(),
+    startHeld(),
     ...startHouse(),
     ...startCommunity(),
     ...startAccount(),

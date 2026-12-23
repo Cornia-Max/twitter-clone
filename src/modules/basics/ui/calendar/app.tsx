@@ -566,7 +566,7 @@ function Account(): React.JSX.Element {
       onClick={() => openApp('settings', '/')}
       className={cn('mr-2 rounded-full p-1', TAP)}
     >
-      <Face name={google?.displayName ?? 'You'} src={google?.avatarUrl} size={32} unknown={!google} />
+      <Face name={google?.displayName ?? 'You'} src={google?.avatarUrl} own size={32} unknown={!google} />
     </button>
   );
 }
@@ -575,7 +575,7 @@ function MenuAccount(): React.JSX.Element | null {
   if (!google) return null;
   return (
     <p className='flex h-13 items-center gap-5 px-5 text-sm'>
-      <Face name={google.displayName} src={google.avatarUrl} size={26} />{' '}
+      <Face name={google.displayName} src={google.avatarUrl} own size={26} />{' '}
       <span className='truncate'>{google.email}</span>
     </p>
   );

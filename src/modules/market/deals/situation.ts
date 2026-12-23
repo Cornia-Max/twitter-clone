@@ -6,7 +6,7 @@ import { usd } from '@/world/money';
 import { player, playerName } from '@/world/player';
 import { getAgreement } from '@/world/agreements';
 import { connectsPayments } from './books';
-import { boardAgreed, buyerName, buyerPerson, buyerRole, purse } from './buyer';
+import { boardAgreed, boardNeeded, buyerName, buyerPerson, buyerRole, purse } from './buyer';
 import { floorCents } from './rules';
 import { listings } from './listings';
 import { ownedBefore, percent, refusedBefore } from './state';
@@ -41,6 +41,35 @@ export function floorOf(p: Pursuit): Cents | null {
   return Math.max(0, Math.round(least - known * p.share));
 }
 
+/** Nothing is missing any more on the buyer's side, and the price is open: only the owners can go on from here. */
+export const ownersTurn = (p: Pursuit): boolean =>
+  p.funds === 'shown' &&
+  !!p.ndaId &&
+  getAgreement(p.ndaId)?.status === 'signed' &&
+  !!p.bidCents &&
+  !p.agreedCents &&
+  (!boardNeeded(p, p.bidCents) || boardAgreed(p, p.bidCents));
+
+/** The last thing they read before they write. A small model takes up what it has said itself, also when that has long been settled. */
+export const onFile = (p: Pursuit): string | undefined =>
+  ownersTurn(p)
+    ? `On file in the deal room, checked and complete: the signed confidentiality agreement, the bank's letter${boardNeeded(p, p.bidCents!) ? `, the written yes of the buyer's board` : ''} and one valid bid, ${usd(p.bidCents!)}. Whatever was asked for earlier in this conversation is here or no longer needed.${p.askCents ? '' : ' Open is only what the owners say to the price.'}`
+    : undefined;
+
+/** What the seller sees of the buyer's own board. How far its yes goes beyond the bid is the buyer's secret. */
+function boardLine(p: Pursuit): string | undefined {
+  const { board } = p;
+  const cents = p.agreedCents ?? p.bidCents ?? board?.cents;
+  if (!board && p.buyer && cents && !boardNeeded(p, cents))
+    return `${usd(cents)} is within what the head of ${p.buyer.name} may sign alone: no board has to agree, whatever was said before.`;
+  if (!board || !cents) return undefined;
+  if (board.status === 'waiting')
+    return `The buyer's own board was asked about ${usd(board.cents)} and decides by ${day(board.dueAt)}.`;
+  return boardAgreed(p, cents)
+    ? `The buyer's own board has agreed in writing to ${usd(cents)}. The resolution is in the deal room, signed and seen by both sides: it is the confirmation of the board, whatever was asked for before, and nobody has to ask for it again.`
+    : `The buyer's own board has decided and does not cover ${usd(cents)}: for that price the buyer has to ask it again, or offer less.`;
+}
+
 /** Who writes for a company that has not put itself on sale. A founder with a listing is described there. */
 export const deskOf = (p: Pursuit): string | undefined =>
   p.listingId
@@ -66,7 +95,7 @@ export function situationOf(p: Pursuit): string {
     `${buyerPerson(p)} wants to buy ${percent(p.share)} of ${p.name}${ownedBefore(p) ? ` and owns ${percent(ownedBefore(p))} already` : ''}.`,
     STAGE[p.stage],
     (p.stage === 'opening' || p.stage === 'talks') &&
-      `${buyerName(p)} buys and ${p.name} is what is bought: the seller asks a price and gives access to the books, the buyer bids and pays. There is no term sheet or draft that either side has to send: as soon as the owners settle on a price with the buyer, the lawyers of the deal room write the letter of intent and both get it to sign.`,
+      `${buyerName(p)} buys and ${p.name} is what is bought: the seller asks a price and gives access to the books, the buyer bids and pays. Books and audited accounts in this deal are always those of ${p.name}; the buyer hands in none. There is no term sheet or draft that either side has to send: as soon as the owners settle on a price with the buyer, the lawyers of the deal room write the letter of intent and both get it to sign.`,
     p.owes &&
       `The seller's side has promised to bring this by ${day(p.owes.by)}: "${p.owes.text}" Until it is there the buyer has nothing to answer, and their silence means nothing.`,
     refused?.ended && `The last attempt ended on ${day(refused.ended.at)}: ${refused.ended.reason}`,
@@ -81,20 +110,15 @@ The buyer ${listing.access === 'granted' ? `sees the name, the website and the m
         ]
           .filter(Boolean)
           .join('\n'),
-    p.bidCents && `Latest bid for this part: ${usd(p.bidCents)}.`,
+    p.bidCents &&
+      `Bid for this part as the deal room shows it: ${usd(p.bidCents)}. It has taken the place of every number the buyer named before.`,
     p.askCents && `They asked for ${usd(p.askCents)}.`,
     p.agreedCents && `Agreed price: ${usd(p.agreedCents)}.`,
     funds,
-    p.board &&
-      p.board.status !== 'waiting' &&
-      boardAgreed(p, p.board.cents) &&
-      `The buyer's own board has resolved on ${usd(p.board.cents)} for it. The resolution is in the deal room, signed and seen by both sides; nobody has to ask for it again.`,
+    boardLine(p),
     nda &&
-      `The confidentiality agreement was sent on ${day(nda.offeredAt)}, ${nda.status === 'signed' ? 'and the buyer has signed it' : nda.status === 'declined' ? 'and the buyer refused to sign it' : 'and is not signed yet'}.`,
-    p.funds === 'shown' &&
-      nda?.status === 'signed' &&
-      p.bidCents &&
-      !p.agreedCents &&
+      `The confidentiality agreement was sent on ${day(nda.offeredAt)}, ${nda.status === 'signed' ? 'and the buyer has signed it' : nda.status === 'declined' ? 'and the buyer refused to sign it' : nda.status === 'expired' ? 'and ran out unsigned after ten days. The buyer can get a new copy in the deal room at any time' : 'and is not signed yet'}.`,
+    ownersTurn(p) &&
       'The buyer has given everything that can be asked for at this point. What is open is the price: the owners take the bid, say what they want instead, or do not sell.',
     p.agreedCents &&
       'The money goes through escrow from the deal room when the deal closes, never straight to somebody.',

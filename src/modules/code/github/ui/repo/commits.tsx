@@ -1,7 +1,18 @@
 import { useMemo } from 'react';
 import { A, usePage } from '../context';
 import { Icon } from '../icon';
-import { Blank, Button, Copy, Face, IconButton, Loading, Offline, PersonLink, When } from '../kit';
+import {
+  Blank,
+  Button,
+  Copy,
+  Face,
+  IconButton,
+  Loading,
+  Offline,
+  OlderUnread,
+  PersonLink,
+  When
+} from '../kit';
 import { useAsync } from '../use';
 import { loadCommits } from '../../data/source';
 import { BranchMenu } from './branch-menu';
@@ -131,6 +142,7 @@ export function CommitsPage({ rest, page }: { rest: string[]; page: number }): R
       ) : (
         <>
           <CommitDays commits={data.data.commits} browse />
+          {data.data.partial && <OlderUnread />}
           {(page > 1 || data.data.more) && (
             <div className='mt-2 flex justify-center gap-2'>
               <Button disabled={page <= 1} onClick={() => go(page - 1)}>

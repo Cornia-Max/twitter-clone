@@ -35,6 +35,6 @@ export function informed(given: BrainRequest): BrainRequest {
     }
   });
   if (!lines.length) return request;
-  const facts = `<newer_than_your_memory>\nPublic facts, looked up today. They count even where your own memory says otherwise or knows nothing.\n${lines.join('\n')}\n</newer_than_your_memory>`;
+  const facts = `<newer_than_your_memory>\nPublic facts, looked up today. They count even where your own memory says otherwise or knows nothing. Whatever stands here exists and is out: nobody calls it a rumour, unconfirmed or made up, or waits for proof of it. When somebody asks whether it is real, what it costs or how it does, at least one of those who answer knows and says it from these lines instead of sending them to look it up.\n${lines.join('\n')}\n</newer_than_your_memory>`;
   return { ...request, prompt: `${facts}\n${request.prompt}` };
 }

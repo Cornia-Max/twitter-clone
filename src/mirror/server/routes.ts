@@ -323,6 +323,12 @@ export const ROUTES: Record<string, Route> = {
     key: () => ({}),
     run: async () => (await import('./benchmarks')).aiBenchmarks()
   },
+  'models/index': {
+    ttl: 12 * HOUR,
+    swr: 14 * DAY,
+    key: () => ({}),
+    run: async () => (await import('./ai-index')).aiIndex()
+  },
   'models/arena': {
     ttl: 12 * HOUR,
     swr: 14 * DAY,
@@ -362,6 +368,13 @@ export const ROUTES: Record<string, Route> = {
     key: (q) =>
       /^\/(@[\w.-]{3,30}|channel\/UC[\w-]{22})$/.test(q.channel ?? '') ? { channel: q.channel } : null,
     run: async (q) => (await import('./listings')).channel(q.channel)
+  },
+  'youtube/shorts': {
+    ttl: 12 * HOUR,
+    swr: 14 * DAY,
+    key: (q) =>
+      /^\/(@[\w.-]{3,30}|channel\/UC[\w-]{22})$/.test(q.channel ?? '') ? { channel: q.channel } : null,
+    run: async (q) => (await import('./listings')).shorts(q.channel)
   },
   'github/repo': {
     ttl: HOUR,

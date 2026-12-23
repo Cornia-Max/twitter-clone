@@ -16,6 +16,7 @@ import { isOld } from './read';
 import { editStory, holds, isOut, matterOf, stories, storyOf } from './state';
 import { isPlayersOwn, knowers, settle } from './who';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { SaidModel } from '@/contracts/race';
 import type { Draft, Fact, Proof, Reading, Story } from './state';
 
 declare module '@/kernel/scheduler' {
@@ -122,6 +123,33 @@ function announce(story: Story, facts: Fact[], at: Ms): void {
   });
 }
 
+/**
+ * A model that is out is out everywhere: its maker says so first, on X and on its own site, and every shop and list has
+ * it. True when its release was the news of it, so that nobody publishes a second one.
+ */
+function bringOut(story: Story, models: SaidModel[] = [], quiet: boolean): boolean {
+  if (!models.length || !isOut(story)) return false;
+  const now = clock.now();
+  const race = tryService('race');
+  const facts = matterOf(story.facts)
+    .map(({ text }) => text)
+    .join(' ')
+    .slice(0, 900);
+  let told = false;
+  for (const model of models) {
+    // It is news on the day on which this world hears of it, whatever day the story gives it.
+    const at = quiet ? Math.min(story.since, now) : now;
+    const id = race?.said(model, { facts, at, size: clamp(story.size * 0.7, 0.03, 0.7), quiet });
+    if (!id) continue;
+    told = true;
+    editStory(story.id, (s) => {
+      s.headlineIds.push(id);
+      s.newsAt ??= now;
+    });
+  }
+  return told;
+}
+
 const nextStir = (story: Story, round: number, from: Ms): void => {
   if (story.known === 'me' || story.endedAt) return;
   // The larger the secret, the sooner somebody cannot sleep. A small one is simply kept.
@@ -216,6 +244,7 @@ export function makeTrue(draft: Draft, reading: Reading, proof: Proof[]): Id {
       s.accuses ||= reading.accuses;
       s.grave ||= reading.grave;
       s.proof.push(...proof);
+      if (reading.models) s.models = [...(s.models ?? []), ...reading.models].slice(-8);
       if (reading.known !== s.known) s.known = reading.known;
       if (draft.picked.length) s.picked = draft.picked;
     });
@@ -238,7 +267,8 @@ export function makeTrue(draft: Draft, reading: Reading, proof: Proof[]): Id {
       grave: reading.grave,
       proof,
       came: [],
-      headlineIds: []
+      headlineIds: [],
+      ...(reading.models && { models: reading.models })
     };
     const witness = somebodyWho(reading);
     if (witness) story.witness = hire(witness);
@@ -247,7 +277,10 @@ export function makeTrue(draft: Draft, reading: Reading, proof: Proof[]): Id {
   const story = storyOf(id)!;
   remember(story);
   const large = story.size >= 0.12;
+  const news = reading.news ?? !isOld(story.since, now);
   if (!isOut(story)) nextStir(story, 0, now);
+  else if (bringOut(story, reading.models, !news))
+    tell(storyOf(id)!, `${inShort(story)} It is out since today.`, 10 * HOUR);
   else if (before) {
     // Something new about a thing people know is news again, unless only one side knows it.
     if (large && reading.facts.some(({ of }) => !of))
@@ -255,7 +288,7 @@ export function makeTrue(draft: Draft, reading: Reading, proof: Proof[]): Id {
   } else if (!large) {
     // A small thing is simply so. Who has a part in it hears of what is new.
     if (story.sinceText && !isOld(story.since, now)) tell(story, inShort(story), DAY, 2);
-  } else if (reading.news ?? !isOld(story.since, now)) {
+  } else if (news) {
     // However long it has been so: in this world nobody had read about it.
     announce(story, story.facts, now);
     tellAtOnce(story, `${inShort(story)} It has just become known.`, 10 * HOUR);
@@ -272,7 +305,8 @@ export function changed(id: Id, how: { opened?: boolean } = {}): void {
   remember(story);
   cancelTask(`story.stirs:${id}`);
   if (!isOut(story)) nextStir(story, 0, clock.now());
-  else if (how.opened && story.size >= 0.12) announce(story, story.facts, clock.now());
+  else if (how.opened && !bringOut(story, story.models, false) && story.size >= 0.12)
+    announce(story, story.facts, clock.now());
 }
 
 /** It was so until today. */
@@ -306,6 +340,7 @@ export function neverHappened(id: Id): void {
   for (const { id: task, payload } of pendingTasks('deeds.later'))
     if (isAbout(story, `${payload.what} ${payload.cause ?? ''}`)) cancelTask(task);
   tryService('press')?.drop?.(headlineIds);
+  if (story.models) tryService('race')?.unsaid(story.models);
   // What people were still going to say about the news of it.
   for (const news of headlineIds) for (const wave of ['', ':1', ':2']) cancelTask(`x.story:${news}${wave}`);
   const printed = headlineIds.length > 0;

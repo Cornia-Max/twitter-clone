@@ -4,7 +4,8 @@ import { ChevronDown, ChevronRight, ImageOff, Minus, Plus, Trash2 } from 'lucide
 import { brainAvailable } from '@/brain';
 import { svgDataUrl } from '@/ui/safe-svg';
 import { Spinner } from '@/ui/spinner';
-import { drawProducts } from '../engine/pictures';
+import { drawProducts, findPhotosOf } from '../engine/pictures';
+import { shelves } from '../engine/state';
 import { useOpinion } from '../engine/products';
 import css from './amazon.module.css';
 import { drawingOf } from './drawings';
@@ -428,6 +429,14 @@ export function useDrawings(products: Product[]): void {
     if (key) void drawProducts(products);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when other products appear
   }, [key]);
+  const named = products
+    .filter(({ photo }) => photo)
+    .map(({ id }) => id)
+    .join();
+  useEffect(() => {
+    if (named) findPhotosOf(products);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when other products appear
+  }, [named]);
 }
 
 export function Picture({
@@ -442,6 +451,9 @@ export function Picture({
 }): React.JSX.Element {
   const drawn = drawingOf(product);
   const [late, setLate] = useState(false);
+  const photos = shelves.use((s) => s.photos[product.id]);
+  const [lost, setLost] = useState<string>();
+  const photo = photos?.find((one) => one.url !== lost);
   const url = drawn ?? (product.svg ? svgDataUrl(product.svg) : null);
   useEffect(() => {
     if (url) return;
@@ -452,7 +464,18 @@ export function Picture({
     <span
       className={cn('relative grid place-items-center overflow-hidden', !bare && 'bg-[#f7f7f7]', className)}
     >
-      {url ? (
+      {photo ? (
+        <img
+          src={photo.url}
+          alt=''
+          title={photo.credit}
+          referrerPolicy='no-referrer'
+          loading='lazy'
+          draggable={false}
+          onError={() => setLost(photo.url)}
+          className='absolute inset-0 size-full object-contain'
+        />
+      ) : url ? (
         // A data: URL of our own drawing or of SVG that went through the sanitiser.
         <img
           src={url}

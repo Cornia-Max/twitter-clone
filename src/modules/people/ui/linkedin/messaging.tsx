@@ -13,7 +13,7 @@ import {
   X
 } from 'lucide-react';
 import { MINUTE, SECOND, useNow } from '@/kernel/clock';
-import { openUrl, toast, useOnScreen } from '@/os/api';
+import { isOnline, openUrl, toast, useOnScreen } from '@/os/api';
 import { EmojiPicker } from '@/ui/emoji-picker';
 import { pickFiles } from '@/ui/file-picker';
 import { bytes, timeAgo, timeOfDay } from '@/ui/format';
@@ -431,6 +431,7 @@ function Writer({ id, inmail }: { id: Id; inmail: boolean }): React.JSX.Element 
     if (!text.trim() && !files.length) return;
     const real = realNumberIn(text) || openGap(text);
     if (real) return toast(real);
+    if (!isOnline()) return toast('You’re offline. Your message was not sent.');
     const result = send(id, text, { ...(inmail && subject.trim() && { subject: subject.trim() }), files });
     if (!result.ok) return navigate('/premium');
     setText('');

@@ -36,6 +36,9 @@ export async function startDirectory(host: Host, cwd: string): Promise<string> {
   return (await host.fs.isDir(inside)) ? inside : data;
 }
 
+/** What fits on a phone held upright, for a window nobody has measured. */
+const PHONE_COLUMNS = 45;
+
 class Session implements TerminalSession {
   readonly id = newId('tty');
   readonly machineId?: string;
@@ -49,6 +52,7 @@ class Session implements TerminalSession {
   private readonly tty: Tty;
   private readonly machine: Host;
   private readonly views = new Set<TerminalView>();
+  private sized = false;
   private seen!: () => void;
   /** Somebody looks at the window, so its size is known. */
   private readonly opened = new Promise<void>((resolve) => (this.seen = resolve));
@@ -151,8 +155,10 @@ class Session implements TerminalSession {
           await machine.ready();
           await restoreMux(machine);
           // The greeting is laid out for the width of the window.
-          await Promise.race([this.opened, this.window.sleep(1000)]);
-          if (!this.options.failsafe) tty.write(await welcome(machine, tty.cols));
+          const phone = machine.kind === 'phone';
+          await Promise.race([this.opened, this.window.sleep(phone ? 6000 : 1000)]);
+          if (!this.options.failsafe)
+            tty.write(await welcome(machine, phone && !this.sized ? PHONE_COLUMNS : tty.cols));
           const cwd = await startDirectory(machine, this.options.cwd);
           let dropped = false;
           this.cut = () => {
@@ -221,8 +227,7 @@ class Session implements TerminalSession {
   attach(view: TerminalView): () => void {
     this.views.add(view);
     if (this.replay) view.write(this.replay);
-    this.resize(view.cols, view.rows);
-    this.seen();
+    if (view.measured !== false) this.resize(view.cols, view.rows);
     return () => void this.views.delete(view);
   }
   input(data: string): void {
@@ -230,6 +235,8 @@ class Session implements TerminalSession {
   }
   resize(cols: number, rows: number): void {
     this.tty.resize(cols, rows);
+    this.sized = true;
+    this.seen();
   }
   /** SIGKILL for the shell; the window stays and says so. */
   kill(): void {

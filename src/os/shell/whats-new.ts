@@ -43,6 +43,62 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'models-of-your-story',
+    at: '2026-12-23T12:08Z',
+    title: 'A model from your story is really out',
+    text: 'Say in Story that a lab has brought out a new model. It stands on the lab’s own site, on Hugging Face, OpenRouter and Artificial Analysis, and people talk about it. Take the story back and it is gone again.',
+    app: 'story',
+    open: { label: 'Open Story', app: 'story', path: '/' }
+  },
+  {
+    id: 'youtube-shorts',
+    at: '2026-12-23T12:07Z',
+    title: 'YouTube has Shorts',
+    text: 'Swipe through real Shorts of real channels. Search shows large pictures with views and age, and the bell tells you what is new.',
+    app: 'youtube',
+    open: { label: 'Watch Shorts', app: 'youtube', path: '/shorts' }
+  },
+  {
+    id: 'undo-that',
+    at: '2026-12-23T12:06Z',
+    title: 'Tell your team to undo it',
+    text: '“Undo that” or “the other one” is enough, and they take back what they really did last. Several things in one order each get done, or they tell you why not.',
+    app: 'admin',
+    open: { label: 'Open your console', app: 'admin' }
+  },
+  {
+    id: 'your-logo-shows',
+    at: '2026-12-23T12:05Z',
+    title: 'Your logo shows up everywhere',
+    text: 'The picture you choose for your company, your team on Vercel or your organization on Hugging Face now stands there, instead of a colored field.',
+    app: 'huggingface',
+    open: { label: 'Open Hugging Face', app: 'huggingface' }
+  },
+  {
+    id: 'labs-work-while-you-skip',
+    at: '2026-12-23T12:04Z',
+    title: 'Skip a month, and the labs did not wait',
+    text: 'While you jump ahead, AI labs bring out models and tell the news of those weeks on X and on their own sites.',
+    icon: FastForward,
+    open: { label: 'Skip ahead', app: 'settings', path: '/time' }
+  },
+  {
+    id: 'phone-and-maps',
+    at: '2026-12-23T12:03Z',
+    title: 'Phone and Maps look like the new ones',
+    text: 'Phone opens with favorites and calls on one page, next to the keypad and voicemail. Maps shows when a place opens, its number and its website.',
+    app: 'phone',
+    open: { label: 'Open Phone', app: 'phone' }
+  },
+  {
+    id: 'go-and-look-where-it-hurts',
+    at: '2026-12-23T12:02Z',
+    title: 'Pull a lever, then go and look',
+    text: 'What one company holds back from another now shows where it happens: in the store, in search, on the site, on GitHub or on the status page. Your suppliers can do it to you as well, and you can appeal, pay, build a way round or go to court.',
+    app: 'admin',
+    open: { label: 'Open Company', app: 'company' }
+  },
+  {
     id: 'a-thousand-gpus',
     at: '2026-12-23T11:24Z',
     title: 'A thousand GPUs, from mail to login',

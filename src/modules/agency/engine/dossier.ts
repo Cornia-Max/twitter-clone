@@ -50,7 +50,7 @@ const ORGANISATION =
 
 /** Signs that a small site belongs to a business and not to a private person, who must never be made to act. */
 const BUSINESS =
-  /\b(we|our|us|team|teams|customers?|clients?|pricing|products?|software|apps?|tools?|shop|store|studio|group|solutions|inc|llc|ltd|gmbh|corp)\b/i;
+  /\b(we|our|us|team|teams|customers?|clients?|pricing|products?|software|apps?|tools?|shop|store|studio|group|solutions|inc|llc|ltd|gmbh|corp|deliver(?:s|y)|subscriptions?|broadband|internet|flights|airlines?|insurance|loans?|mortgages?|pay your bill|careers|checkout)\b/i;
 
 /** Clubs, schools and causes speak of members and not of customers. */
 const SOCIETY =
@@ -63,7 +63,7 @@ const SOMEONES_OWN =
 
 const plain = (text: string): string =>
   text
-    .replace(/&(amp|#0?38);/g, '&')
+    .replace(/&(amp|#0?38|#x26);/g, '&')
     .replace(/&(quot|#34);/g, '"')
     .replace(/&(apos|#0?39|#x27|rsquo|#8217);/g, "'")
     .replace(/&\w+;|&#\d+;/g, ' ')
@@ -83,7 +83,7 @@ export function frontOf(html: string): { name?: string; says: string } {
   // "Home | Kingston Creative": the part that is no menu entry.
   const parts = title
     .split(/\s+[|\u2013\u2014\u00b7:-]\s+/)
-    .filter((part) => !/^(home|homepage|welcome|index|start)\b/i.test(part));
+    .filter((part) => !/^(home|homepage|welcome|index|start|(the )?official (web)?site)\b/i.test(part));
   const short = parts.sort((a, b) => a.length - b.length)[0];
   const name =
     called && !called.includes('.') && called.length <= 60
@@ -317,9 +317,19 @@ export async function meet(nameOrDomain: string): Promise<Actor | null> {
   if (!actor && !domain && !wanted.startsWith('@')) {
     // A name nobody here knows: the first result that is their own site settles who they are.
     const base = wanted.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const hit = (await mirror.webSearch(`${wanted} official site`)).find(({ url }) =>
-      new URL(url).hostname.replace(/[^a-z0-9]/g, '').includes(base)
-    );
+    // "Charter Communications" lives at charter.com: a long first word that is the whole address is them as well.
+    const first = wanted
+      .split(/\s+/)[0]
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+    const hosts = (await mirror.webSearch(`${wanted} official site`)).map((hit) => ({
+      hit,
+      host: new URL(hit.url).hostname
+    }));
+    const { hit } =
+      hosts.find(({ host }) => host.replace(/[^a-z0-9]/g, '').includes(base)) ??
+      hosts.find(({ host }) => first.length >= 5 && host.split('.').at(-2) === first) ??
+      {};
     if (hit) actor = await organisationAt(new URL(hit.url).hostname.replace(/^www\./, ''));
   }
   if (actor?.real && actor.kind === 'org') await look(actor);

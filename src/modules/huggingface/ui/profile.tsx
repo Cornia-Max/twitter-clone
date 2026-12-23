@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import cn from 'clsx';
 import { clock } from '@/kernel/clock';
+import { actorOfDomain } from '@/world/desks';
+import { findOrg } from '@/world/orgs';
 import { Markdown } from '@/ui/markdown';
 import { SimMark } from '@/ui/sim-mark';
 import { useTextOf } from './repo/text';
 import { useHub } from '../data/client';
-import { colleagues, isPro, owns, useMe } from '../engine/me';
+import { colleagues, domainOf, isPro, owns, useMe } from '../engine/me';
 import { canSee, ownerAvatar } from '../engine/repos';
 import { splitCard } from '../engine/card';
 import { hub, liveRepos, repos } from '../engine/state';
@@ -32,6 +34,9 @@ import { Articles, OrgTools, Pinned } from './org';
 import { changed } from '../engine/changes';
 import { Activity } from './activity';
 import { NotFound } from './frame';
+import { holdOn } from '../engine/held';
+import { levers } from '@/world/levers';
+import { Locked } from './locked';
 import type { OrgMember } from '../engine/types';
 import type { RepoType } from '@/contracts/hub';
 import type { Collection, DatasetsPage, ModelsPage, Overview, SpacesPage } from '../data/api';
@@ -70,11 +75,20 @@ export function Profile({ name, section }: { name: string; section?: string }): 
   const here = mine || !!myOrg || !!colleague;
   const org = useHub<Overview>(here ? null : `/api/organizations/${name}/overview`);
   const user = useHub<Overview>(here || org.data || org.loading ? null : `/api/users/${name}/overview`);
-  const person = org.data ?? user.data;
+  // The Hub is silent. That the organisation is there, and what was changed on its page here, is known all the same.
+  const domain = domainOf(name);
+  const unread: Overview | undefined =
+    !here && !org.data && !user.data && !org.loading && org.failed && domain
+      ? { name, fullname: findOrg(domain)?.name, avatarUrl: actorOfDomain(domain)?.avatarUrl }
+      : undefined;
+  const about = org.data ?? unread;
+  const person = about ?? user.data;
   // Somebody who only exists in this world.
   const invented = !here && !person ? own.find((repo) => repo.by === 'fictional') : undefined;
-  const isOrg = !!myOrg || !!org.data;
+  const isOrg = !!myOrg || !!about;
 
+  levers.use((s) => s.holds);
+  if (!here && holdOn(name)) return <Locked namespace={name} what={`the ${name} organization`} />;
   if (!here && !person && !invented) {
     if (org.loading || user.loading) return <Waiting rows={6} className={cn(wrap, 'flex-1 pt-12')} />;
     if (org.failed || user.failed)
@@ -102,7 +116,7 @@ export function Profile({ name, section }: { name: string; section?: string }): 
           ? ('fictional' as const)
           : ('mirrored' as const),
     pro: mine ? isPro(state) : !!person?.isPro,
-    kind: myOrg?.kind ?? (org.data ? '' : undefined),
+    kind: myOrg?.kind ?? (about ? '' : undefined),
     bio: social.bio ?? myOrg?.interests ?? person?.details,
     social: { ...social, website: social.website ?? myOrg?.website }
   };
@@ -111,7 +125,7 @@ export function Profile({ name, section }: { name: string; section?: string }): 
       <Activity
         name={view.name}
         own={own}
-        real={org.data ? 'org' : user.data ? 'user' : undefined}
+        real={about ? 'org' : user.data ? 'user' : undefined}
         mine={mine}
         all
       />
@@ -152,7 +166,7 @@ export function Profile({ name, section }: { name: string; section?: string }): 
                   )}
                 </h1>
                 <Socials social={view.social} name={name} org />
-                {!!org.data && changes.orgs[name.toLowerCase()] && (
+                {!!about && changes.orgs[name.toLowerCase()] && (
                   <p className='mt-1 text-xs text-gray-500'>
                     A real page that was changed in this world ·{' '}
                     <button
@@ -169,7 +183,7 @@ export function Profile({ name, section }: { name: string; section?: string }): 
             <div className='flex items-center gap-2 self-start @5xl:self-end'>
               {owns(view.name) ? (
                 <>
-                  {!!org.data && <OrgTools name={view.name} overview={org.data} />}
+                  {!!about && <OrgTools name={view.name} overview={about} />}
                   <A to='/new' className={cn(btn, 'text-sm')}>
                     <Icon name='new' className='mr-1.5 text-xs' />
                     New
@@ -184,10 +198,10 @@ export function Profile({ name, section }: { name: string; section?: string }): 
         <div className={cn(wrap, 'grid gap-6 pt-8 pb-16 @3xl:grid-cols-10')}>
           <aside className='min-w-0 @3xl:col-span-4 @3xl:pr-6 @5xl:col-span-3'>
             <Interests text={view.bio} />
-            <Activity name={view.name} own={own} real={org.data ? 'org' : undefined} />
+            <Activity name={view.name} own={own} real={about ? 'org' : undefined} />
             <Members
               name={view.name}
-              real={!!org.data}
+              real={!!about}
               count={person?.numUsers}
               me={myOrg ? me?.username : undefined}
               avatar={me?.avatarUrl}
@@ -201,6 +215,7 @@ export function Profile({ name, section }: { name: string; section?: string }): 
             {lists}
           </div>
         </div>
+        {unread && <Offline reload={org.reload} what='the rest of this page' />}
       </main>
     );
 

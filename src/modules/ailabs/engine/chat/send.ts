@@ -7,6 +7,7 @@ import { mirror } from '@/mirror';
 import { draw } from '@/world/pictures';
 import { load } from '@/world/pictures/files';
 import { isInternal } from '../inside/state';
+import { isOnline } from '@/os/connection';
 import { troubleAt } from '../status';
 import { splitOrders, visible } from './parse';
 import { contextOf, filesFor, systemOf } from './persona';
@@ -208,6 +209,7 @@ async function answer(product: ProductId, key: string, chatId: Id): Promise<void
   try {
     // The staff try their own models without a plan, on machines customers do not reach.
     const internal = isInternal(model?.id);
+    if (!isOnline()) return finish({ text: '', failed: 'network' });
     if (!internal && allowance(product).blocked) return finish({ text: '', failed: 'limit' });
     const trouble = internal ? undefined : troubleAt(labId, statusPart);
     if (trouble && chaos.chance(trouble.failing)) {

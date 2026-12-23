@@ -168,7 +168,7 @@ export function DialPad({
   return (
     <div
       ref={root}
-      role='dialog'
+      role='group'
       aria-label='Dial pad'
       tabIndex={-1}
       onKeyDown={(event) => {
@@ -191,7 +191,6 @@ export function DialPad({
       className='flex h-full flex-col bg-(--page) outline-none'
     >
       <div className='flex h-16 shrink-0 items-center px-1'>
-        <IconBtn icon='arrow_back' label='Close dial pad' onClick={onClose} />
         <span className='flex-1' />
         <More
           items={[
@@ -249,8 +248,8 @@ export function DialPad({
           </p>
         )}
       </div>
-      <div className='shrink-0 rounded-t-[28px] bg-(--highest) px-4 pt-3 pb-8 dark:bg-(--surface)'>
-        <div className='mx-auto flex h-16 max-w-88 items-center'>
+      <div className='shrink-0 rounded-t-[28px] bg-(--highest) px-4 pt-2 pb-4 dark:bg-(--surface)'>
+        <div className='mx-auto flex h-14 max-w-88 items-center'>
           <span className='size-12' />
           <output
             aria-label='Number'
@@ -281,7 +280,7 @@ export function DialPad({
           aria-label='Call'
           onClick={dial}
           className={cn(
-            'mx-auto mt-4 flex h-16 w-32 items-center justify-center gap-2 rounded-full bg-[#188038] text-base font-medium text-white',
+            'mx-auto mt-3 flex h-14 w-36 items-center justify-center gap-2 rounded-full bg-[#188038] text-base font-medium text-white',
             TAP
           )}
         >

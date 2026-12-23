@@ -1,27 +1,38 @@
 import { bus } from '@/kernel/bus';
 import { DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { chaos } from '@/kernel/rng';
-import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
+import { cancelTask, onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { provide, tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { currentCompany } from '@/world/company';
 import { controls, holdingOf } from '@/world/holdings';
 import { findOrg, orgActor } from '@/world/orgs';
 import { grantPowers } from '@/world/powers';
-import { mayChange, pagesOn, siteOf, undoForAgreement } from '@/world/sites';
+import {
+  mayChange,
+  pagesOn,
+  placeOf,
+  removePage,
+  siteOf,
+  sites,
+  undoForAgreement,
+  undoSiteChange
+} from '@/world/sites';
 import { standIn } from './front';
 import { look } from './look';
 import { drawLogo, openSite } from './invented/identity';
 import { submitForm, visit } from './invented/visit';
 import { announce, change, changeBroke, putOnFront, redo, whileAwake } from './orders';
 import { websitePowers } from './powers';
-import type { Id, Unsubscribe } from '@/contracts/common';
-import type { LabModel } from '@/contracts/race';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { LabModel, OpenLicense } from '@/contracts/race';
 import type { Headline } from '@/world/headlines';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
     'sites.release': { model: LabModel };
+    /** The page with the models and prices of a lab gets a new line. */
+    'sites.prices': { model: LabModel };
     'sites.owner': { companyId: Id };
   }
 }
@@ -38,6 +49,13 @@ const OWN_NEWS: Headline['kind'][] = [
 ];
 const RETRY = 20 * MINUTE;
 
+const LICENCES: Record<OpenLicense, string> = {
+  'apache-2.0': 'Apache 2.0',
+  mit: 'MIT licence',
+  own: 'under its own licence',
+  research: 'for research only'
+};
+
 /** The lab behind a model of this world, as somebody with a website. */
 function labOf({ labId }: LabModel): { id: Id; host: string } | undefined {
   const lab = tryService('race')
@@ -49,7 +67,7 @@ function labOf({ labId }: LabModel): { id: Id; host: string } | undefined {
   return mayChange(id, org.domain) === true ? { id, host: org.domain } : undefined;
 }
 
-async function announceModel(model: LabModel): Promise<void> {
+async function announceModel(model: LabModel, at: Ms): Promise<void> {
   const lab = labOf(model);
   if (!lab) return;
   // Whoever decided on the release may have written the page already.
@@ -66,15 +84,67 @@ async function announceModel(model: LabModel): Promise<void> {
     model.params &&
       `${(model.params / 1e9).toLocaleString('en-US', { maximumFractionDigits: 1 })} billion parameters.`,
     `API price: $${model.inputPerMUsd} per million input tokens, $${model.outputPerMUsd} per million output tokens.`,
-    model.openWeights ? 'The weights are open.' : 'Available through the API; no weights are published.'
+    model.openWeights
+      ? `The weights are open${model.license ? ` (${LICENCES[model.license]})` : ''}.`
+      : 'Available through the API; no weights are published.'
   ];
   await announce({
     host: lab.host,
     byId: lab.id,
     brief: `Announce the model.\n${facts.filter(Boolean).join('\n')}`,
     kind: 'product',
-    lane: 'ambient'
+    // A visitor looks here first, also after weeks that went by in a minute.
+    lane: 'react',
+    at
   });
+}
+
+/** Where the labs keep their list of models and prices, as pages that can be shown here. */
+const PRICES: Record<Id, string> = {
+  anthropic: 'platform.claude.com/docs/en/about-claude/pricing',
+  deepseek: 'api-docs.deepseek.com/quick_start/pricing',
+  google: 'aistudio.google.com/docs/pricing',
+  mistral: 'docs.mistral.ai/getting-started/models',
+  moonshot: 'platform.moonshot.ai/docs/pricing/chat',
+  openai: 'platform.openai.com/docs/pricing',
+  xai: 'docs.x.ai/docs/models',
+  zai: 'docs.z.ai/guides/overview/pricing'
+};
+const pricesBrief = (name: string): string => `${name} is out. This page lists`;
+
+async function addToPrices(model: LabModel): Promise<void> {
+  const page = PRICES[model.labId];
+  if (!page || !tryService('race')?.model(model.id)) return;
+  const { host, path } = placeOf(page);
+  const org = findOrg(host);
+  const byId = org && orgActor(org).id;
+  if (!byId || mayChange(byId, host, path) !== true) return;
+  await change({
+    host,
+    path,
+    byId,
+    brief: `${pricesBrief(model.name)} our models with their prices: put it first there, as an entry of its own in the form the others have (a column or a row of the table, or a section), and leave the other models as they are.\nName: ${model.name}. Name in the API: ${model.id.split('/').pop()}. Context length: ${model.contextLength.toLocaleString('en-US')} tokens. Price per million tokens: input $${model.inputPerMUsd}, output $${model.outputPerMUsd}, the same at every hour. In a table that has a column for each model, give it a cell in every row. Whatever else the table asks for and is not said here gets a dash.`,
+    lane: 'ambient',
+    thereOnly: true,
+    quiet: true
+  });
+}
+
+/** The story of this model was taken back: nothing of it stays on the site of its maker. */
+function withdraw(model: LabModel): void {
+  const lab = labOf(model);
+  cancelTask(`sites.release:${model.id}`);
+  cancelTask(`sites.prices:${model.id}`);
+  for (const { id, endedAt, brief } of sites.get().changes)
+    if (!endedAt && brief?.startsWith(pricesBrief(model.name))) undoSiteChange(id);
+  if (!lab) return;
+  for (const { url, title, publishedAt } of pagesOn(lab.host)) {
+    if (publishedAt < model.releasedAt || !title.toLowerCase().includes(model.name.toLowerCase())) continue;
+    for (const change of sites.get().changes)
+      if (change.pageUrl === url && !change.endedAt) undoSiteChange(change.id);
+    cancelTask(`sites.front:${url}`);
+    removePage(url);
+  }
 }
 
 async function newOwner(companyId: Id): Promise<void> {
@@ -105,8 +175,15 @@ export function start(): Unsubscribe[] {
       if (result) return result;
     }),
     onTask('sites.release', async ({ model }, task) => {
-      if (waitedFor(task) > 3 * DAY) return;
-      const result = await whileAwake(() => announceModel(model), RETRY);
+      // Several weeks can go by within one skip, and the page still belongs on the site.
+      if (waitedFor(task) > 60 * DAY) return;
+      const at = Math.min(task.at, model.releasedAt + HOUR);
+      const result = await whileAwake(() => announceModel(model, at), RETRY);
+      if (result) return result;
+    }),
+    onTask('sites.prices', async ({ model }, task) => {
+      if (waitedFor(task) > 60 * DAY) return;
+      const result = await whileAwake(() => addToPrices(model), HOUR);
       if (result) return result;
     }),
     onTask('sites.owner', async ({ companyId }) => {
@@ -121,7 +198,14 @@ export function start(): Unsubscribe[] {
         { model },
         { in: chaos.float(2, 12) * MINUTE, key: `sites.release:${model.id}` }
       );
+      if (PRICES[model.labId])
+        schedule(
+          'sites.prices',
+          { model },
+          { in: chaos.float(12, 40) * MINUTE, key: `sites.prices:${model.id}` }
+        );
     }),
+    bus.on('race.unsaid', withdraw),
     bus.on('holding.changed', ({ holding, previousShare }) => {
       if (holding.control && !holding.seat && previousShare < 0.5)
         schedule(

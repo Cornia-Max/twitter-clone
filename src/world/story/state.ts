@@ -1,5 +1,6 @@
 import { createSlice } from '@/kernel/slice';
 import type { Id, Ms } from '@/contracts/common';
+import type { SaidModel } from '@/contracts/race';
 import type { ProofKind } from './marks';
 
 /** Who knows it, as the player says. '' leaves it to their words. */
@@ -81,6 +82,8 @@ export interface Story {
   /** Known to everybody, and they only heard of it on this day, however long it has been so. */
   newsAt?: Ms;
   headlineIds: Id[];
+  /** What it says about AI models, for the day on which everybody knows it. */
+  models?: SaidModel[];
   /** Over since then: it was so. */
   endedAt?: Ms;
   /** It never happened. */
@@ -104,6 +107,8 @@ export interface Reading {
   news?: boolean;
   /** What stays with those who count it, with the way there. */
   counted: Counted[];
+  /** AI models of labs that are out, cost something else or are gone because of it. */
+  models?: SaidModel[];
 }
 export type Counted = 'money' | 'machines' | 'ownership' | 'models' | 'users';
 

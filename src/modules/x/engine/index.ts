@@ -91,4 +91,4 @@ export {
 export { isMine, myId, posts, session, setBusy, setTrouble, useMyId, worldSeed, xInFront } from './state';
 export { circleOf, setCircles } from './circles';
 export { openProfile } from './profiles';
-export { mentionsIn } from './posts';
+export { ancestorsOf, mentionsIn } from './posts';

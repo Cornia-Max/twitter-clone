@@ -4,8 +4,9 @@ import { oneLine } from '@/brain/quote';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR } from '@/kernel/clock';
 import { clamp, rng } from '@/kernel/rng';
-import { onTask, pendingTasks, schedule, waitedFor } from '@/kernel/scheduler';
+import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
+import { skipping } from '@/kernel/time';
 import { worldBrief } from '@/world/brief';
 import { actors } from '@/world/actors';
 import { publishHeadline } from '@/world/headlines';
@@ -24,6 +25,7 @@ import { allModels, inWords, liveModels, modelById, race } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Capability, Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { LabModel, TestResult } from '@/contracts/race';
+import type { Headline } from '@/world/headlines';
 import type { LabEntry } from './labs';
 import type { Candidate } from './pipeline';
 
@@ -34,7 +36,6 @@ declare module '@/kernel/scheduler' {
   }
 }
 
-const PATIENCE = 9 * DAY;
 const day = (at: Ms): string => new Date(at).toLocaleDateString('en-US', { dateStyle: 'medium' });
 const keyOf = (labId: Id): string => `ailabs.ready:${labId}`;
 
@@ -72,7 +73,7 @@ export const priceTag = ({
   `${dollars(inputPerMUsd)}/${dollars(outputPerMUsd)} per million input/output tokens`;
 
 const described = (model: LabModel): string =>
-  `${model.id} · ${oneLine(model.name)} · ${day(model.releasedAt)} · ${priceTag(model)} · ${model.contextLength.toLocaleString('en-US')} context${model.openWeights ? ' · open weights' : ''} · number ${placeOf(model.capability)}`;
+  `${model.id} · ${oneLine(model.name)} · ${day(model.releasedAt)} · ${priceTag(model)} · ${model.contextLength.toLocaleString('en-US')} context${model.openWeights ? ' · open weights' : ''}${model.unmeasured ? '' : ` · number ${placeOf(model.capability)}`}`;
 
 /** Where it would stand among everything one can use today, 1 is the best. */
 const placeOf = (capability: Capability): number =>
@@ -89,7 +90,7 @@ const howMuch = (gain: number): string =>
           : 'a class of its own next to';
 
 const SYSTEM = `You are the leadership of an AI lab. Training of a new model is finished, its results are on the table, and you decide what happens with it.
-You are this company with its real habits: how it names things, how often and how loudly it ships, what it charges, whether it gives weights away, whom it competes with. <known> is what is really on your site and in your posts these days and what you did in this world; <own_memory> is what only you remember. Decide what is good for the company now, looking at its line-up, its rivals and what is going on. The model has cost you months and a great deal of money, and in a drawer it earns nothing and gets older every week; outsiders test a model after it is out, never before. What stays in the drawer is what would embarrass you, or what your own cheaper models already do. Shipping quietly, shipping cheap, waiting a few days because a rival owns the news, replacing an older model or adding a new size are all possible.
+You are this company with its real habits: how it names things, how often and how loudly it ships, what it charges, whether it gives weights away, whom it competes with. <known> is what is really on your site and in your posts these days and what you did in this world; <own_memory> is what only you remember. Decide what is good for the company now, looking at its line-up, its rivals and what is going on. The model has cost you months and a great deal of money, and in a drawer it earns nothing and gets older every week; outsiders test a model after it is out, never before. So neither a missing outside evaluation nor test settings nobody has published nor a price that is still open is a reason to wait: the price is settled in this answer. A model that is only a little better than its predecessor is an ordinary point release, as most releases are. What stays in the drawer is what would embarrass you, or what your own cheaper models already do. Shipping quietly, shipping cheap, waiting a few days because a rival owns the news, replacing an older model or adding a new size are all possible.
 <result> tells you where the new model stands when you compare it yourselves with everything on the market; the world outside only ever sees the test results. Do not overstate what the numbers do not show.
 name follows the company's own scheme and is the next logical one in it, never a name that already exists. Never use a real model name that is not in the supplied lists.
 replaces is the id of the older model of your own that disappears from the menus because of it, or null.
@@ -167,19 +168,19 @@ function invite(model: LabModel, entry: LabEntry | undefined, facts: string, imp
   });
 }
 
-/** Puts a model of this world on the market and lets everybody know. */
-export function release(model: LabModel, facts: string, at: Ms = clock.now()): LabModel {
+/** Puts a model of this world on the market and lets everybody know. `size`: how much the world cares at least. */
+export function bringOut(model: LabModel, facts: string, at: Ms = clock.now(), size = 0): Headline {
   const entry = labEntry(model.labId);
   const before = model.replaces ? modelById(model.replaces) : undefined;
   race.set((s) => {
     s.sims = [...s.sims.filter((other) => other.id !== model.id), model];
     if (before) s.changes = { ...s.changes, [before.id]: { ...s.changes[before.id], retiredAt: at, at } };
   });
-  const importance = importanceOf(model, liveModels());
+  const importance = Math.max(size, importanceOf(model, liveModels()));
   bus.emit('race.release', model);
   const org = orgOfLab(model.labId);
   const chart = launchChart(model);
-  publishHeadline({
+  const headline = publishHeadline({
     title: `${entry?.name ?? 'A lab'} releases ${model.name}`,
     facts,
     kind: 'model_release',
@@ -191,6 +192,10 @@ export function release(model: LabModel, facts: string, at: Ms = clock.now()): L
     tags: ['ai', 'model', model.labId]
   });
   invite(model, entry, facts, importance);
+  return headline;
+}
+export function release(model: LabModel, facts: string, at?: Ms): LabModel {
+  bringOut(model, facts, at);
   return model;
 }
 
@@ -198,7 +203,11 @@ const round = (usd: number): number =>
   usd >= 1 ? Math.round(usd * 100) / 100 : Math.round(usd * 1000) / 1000;
 
 /** After a jump in time everybody looks at what came out meanwhile, so that is settled before the small talk. */
-const laneAt = (at: Ms): 'react' | 'ambient' => (clock.now() - at > HOUR ? 'react' : 'ambient');
+const laneAt = (at: Ms): 'react' | 'ambient' => (skipping() || clock.now() - at > HOUR ? 'react' : 'ambient');
+
+/** While weeks pass within a minute, only so many labs can be heard. The others decide right after it. */
+const MOST_IN_SKIP = 6;
+let inSkip = 0;
 
 /** Asks the lab. Null when nobody could be asked. */
 export async function decide(
@@ -330,13 +339,16 @@ const later = (labId: Id): void => {
 };
 
 export function startReleases(): Unsubscribe {
-  return onTask('ailabs.ready', async (candidate, task) => {
+  const forget = bus.on('world.skipping', () => void (inSkip = 0));
+  const stop = onTask('ailabs.ready', async (candidate, task) => {
     if (chairOf(candidate.labId)) {
       tellReady(candidate.labId, candidate.seed);
       return { retryIn: 7 * DAY };
     }
-    if (!brainAvailable(laneAt(task.at)))
-      return waitedFor(task) > PATIENCE ? later(candidate.labId) : { retryIn: 5 * HOUR };
+    // However long nobody could be asked: the model is finished, and it does not go away by waiting.
+    if (!brainAvailable(laneAt(task.at)) || (skipping() && inSkip >= MOST_IN_SKIP))
+      return { retryIn: 5 * HOUR };
+    if (skipping()) inSkip += 1;
     deciding.add(candidate.labId);
     try {
       const outcome = await decide(candidate, task.at);
@@ -345,9 +357,15 @@ export function startReleases(): Unsubscribe {
       else plan(candidate.labId);
     } catch (error) {
       if (!(error instanceof BrainError)) throw error;
-      return waitedFor(task) > PATIENCE ? later(candidate.labId) : { retryIn: 5 * HOUR };
+      // The same question would get the same answer.
+      if (/^(refused|bad_output)$/.test(error.problem)) return later(candidate.labId);
+      return { retryIn: 5 * HOUR };
     } finally {
       deciding.delete(candidate.labId);
     }
   });
+  return () => {
+    forget();
+    stop();
+  };
 }

@@ -7,7 +7,7 @@ import { chaos, clamp } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { getActor, noteAbout } from '@/world/actors';
-import { atComputer, WHAT_HANDS_DO } from '@/world/hands';
+import { atComputer, inOneSitting, WHAT_HANDS_DO } from '@/world/hands';
 import { lookUp } from '@/world/lookup';
 import { look, saidWithout } from '@/world/pictures';
 import { insert } from './messages';
@@ -489,7 +489,9 @@ export async function ask(channelId: Id, { thread, cause, about, lane }: Ask): P
           emoji: symbol
         });
     }
-    for (const { by, what, minutes } of answer.computer.slice(0, 2)) {
+    for (const { by, what, minutes } of inOneSitting<{ by: string; what: string; minutes: number }>(
+      answer.computer
+    ).slice(0, 2)) {
       const id = byHandle.get(by);
       if (id && what.trim().length > 8)
         items.push({

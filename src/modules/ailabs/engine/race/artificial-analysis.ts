@@ -56,8 +56,8 @@ export interface Evaluation {
   maker: Maker;
   /** Where a click leads: a page of this world, such as the lab's announcement. */
   url: string;
-  /** Intelligence Index, 0 to 100. */
-  index: number;
+  /** Intelligence Index, 0 to 100. Without it the model is only listed: it has not been evaluated. */
+  index?: number;
   /** US dollars and minutes for one task of the index. Without them the model is missing in those charts. */
   cost?: number;
   minutes?: number;
@@ -85,7 +85,7 @@ export function pagesWith(found: Evaluation): { path: string; edits: PageEdit[];
   const { name, level, maker, url, index, cost, minutes, context, at } = found;
   const { logo, color } = maker;
   const label = level ? `${name} (${level.toLowerCase()})` : name;
-  const score = String(Math.round(index));
+  const score = index === undefined ? '--' : String(Math.round(index));
 
   // Any solid bar will do as a pattern. Hatched ones mean that a model cannot be used by everybody.
   const solid = '.aa-bar:not([hidden], [style*="--checkered"], [style*="--crosshatch"]):has(> a)';
@@ -99,7 +99,7 @@ export function pagesWith(found: Evaluation): { path: string; edits: PageEdit[];
     ]);
   const point = (chart: string, x: number): PageEdit =>
     copy(`${chart} a.aa-point:has(> span)`, [
-      style(':scope', `--x:${x};--y:${index};--color:${color}`),
+      style(':scope', `--x:${x};--y:${index ?? 0};--color:${color}`),
       text(':scope > span', label),
       link(':scope', url)
     ]);
@@ -139,7 +139,10 @@ export function pagesWith(found: Evaluation): { path: string; edits: PageEdit[];
   // The box on the home page has only the latest entries, so this one leaves it again.
   const latest = copy('[data-aa-entry]:has(a[href*="/models/"])', [
     style(':scope', 'order:-1'),
-    text('[data-part="news"]', `New language model evaluation · ${date.slice(0, -5)}`),
+    text(
+      '[data-part="news"]',
+      `New language model${index === undefined ? '' : ' evaluation'} · ${date.slice(0, -5)}`
+    ),
     image('a img', logo, ''),
     text('a > span', label),
     link('a', url)
@@ -167,11 +170,18 @@ export function pagesWith(found: Evaluation): { path: string; edits: PageEdit[];
   const day = copy(`[data-aa-timeline] > div:has(${entry})`, [
     text('h4', date),
     text(`${entry} h3`, label),
-    text(`${entry} p`, `Intelligence Index: ${score}`),
+    text(`${entry} p`, index === undefined ? 'Added, not evaluated yet' : `Intelligence Index: ${score}`),
     image(`${entry} img`, logo, label),
     link(`${entry} a`, url)
   ]);
 
+  // A bar needs a length and a point needs a place. What nobody measured has neither.
+  if (index === undefined)
+    return [
+      { path: '/', edits: [latest], until: at + 2 * DAY },
+      { path: '/leaderboards/models', edits: [row] },
+      { path: '/changelog', edits: [day] }
+    ];
   return [
     { path: '/', edits: [...charts, ...grouped('#leading-models-by-country-chart')] },
     { path: '/', edits: [latest], until: at + 2 * DAY },

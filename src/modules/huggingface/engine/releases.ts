@@ -1,14 +1,15 @@
 import { brain, brainAvailable, BrainError } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { DAY, HOUR } from '@/kernel/clock';
-import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
+import { cancelTask, onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
+import { skipping } from '@/kernel/time';
 import { findActor } from '@/world/actors';
 import { findOrg, orgActor } from '@/world/orgs';
 import { compact } from '@/ui/format';
 import { setMeta } from './card';
 import { namespaceOf } from './me';
-import { commit, createRepo, noteInvented, setGated } from './repos';
+import { commit, createRepo, deleteRepo, noteInvented, setGated } from './repos';
 import { findRepo } from './state';
 import { expectVersions, refillVersions } from './versions';
 import type { LabModel, OpenLicense } from '@/contracts/race';
@@ -80,13 +81,15 @@ onTask('huggingface.release', async ({ model, gated, text }, task) => {
   const namespace = org && namespaceOf(org.domain);
   if (!lab || !org || !namespace) return;
   const weights = model.params ? Math.round(model.params * 2) : 0;
+  // Weights that are given away later come with a word of the lab, a new model does not.
+  const opened = text !== undefined;
   const terms = model.license && TERMS[model.license];
   const conditions = [terms?.words, text].filter(Boolean).join('\n\n');
-  const facts = `Lab: ${lab.name}. Model: ${model.name}.${terms ? ` Until now it ran only with ${lab.name}; today its weights were given away for good, ${gated ? 'to everybody who leaves a name and an address, ' : ''}on these terms: ${conditions}` : ''} Context length: ${compact(model.contextLength)} tokens.${model.params && !model.sizeInvented ? ` Parameters: ${compact(model.params)}.` : ''} ${model.blurb}${model.sizeInvented ? ` Leave out how large it is, with every word about parameters: a section of its own on that is added below your text.` : ''}`;
+  const facts = `Lab: ${lab.name}. Model: ${model.name}.${terms ? (opened ? ` Until now it ran only with ${lab.name}; today its weights were given away for good, ${gated ? 'to everybody who leaves a name and an address, ' : ''}on these terms: ${conditions}` : ` It is new, and its weights are open from the first day. ${conditions}`) : ''} Context length: ${compact(model.contextLength)} tokens.${model.params && !model.sizeInvented ? ` Parameters: ${compact(model.params)}.` : ''} ${model.blurb}${model.sizeInvented ? ` Leave out how large it is, with every word about parameters: a section of its own on that is added below your text.` : ''}`;
   const id = addressOf(namespace, model.name);
   let body = `# ${model.name}\n\n${model.blurb}\n`;
   // Somebody has just given the order and looks for the page.
-  const lane = terms ? 'react' : 'ambient';
+  const lane = terms || skipping() ? 'react' : 'ambient';
   if (brainAvailable(lane))
     try {
       body = await brain.text({
@@ -177,5 +180,11 @@ export const startReleases = (): (() => void)[] => [
   bus.on('race.release', (model) => {
     if (!model.openWeights || model.provenance !== 'simulated') return;
     schedule('huggingface.release', { model }, { in: 1000 * 60, key: `hf.release:${model.id}` });
+  }),
+  bus.on('race.unsaid', (model) => {
+    cancelTask(`hf.release:${model.id}`);
+    const namespace = namespaceOf(orgOfLab(model.labId)?.domain ?? '');
+    const repo = namespace && findRepo('model', addressOf(namespace, model.name));
+    if (repo && repo.by === 'simulated') deleteRepo(repo.key);
   })
 ];

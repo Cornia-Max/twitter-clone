@@ -4,10 +4,17 @@ import { findContacts, letterOf, useContacts } from '../../engine/contacts';
 import { calls } from '../../engine/calls/state';
 import { prettyNumber } from '../../engine/numbers';
 import { SimMark } from '@/ui/sim-mark';
-import { Btn, Empty, Face, Icon, TAP } from '../kit';
+import { Btn, Face, Icon, TAP } from '../kit';
 import type { Contact } from '../../engine/contacts';
 
-export function Favourites({ onCall }: { onCall: (number: string) => void }): React.JSX.Element {
+/** The people one calls, in one line above the calls. */
+export function Favourites({
+  onCall,
+  onAll
+}: {
+  onCall: (number: string) => void;
+  onAll: () => void;
+}): React.JSX.Element {
   const contacts = useContacts();
   const { log } = calls.use();
   const callable = contacts.filter(({ phones }) => phones.length);
@@ -26,45 +33,37 @@ export function Favourites({ onCall }: { onCall: (number: string) => void }): Re
     .sort((a, b) => b.n - a.n)
     .slice(0, 6)
     .map(({ c }) => c);
-  if (!starred.length && !often.length)
-    return (
-      <Empty
-        icon='star'
-        title='No one is on your speed dial yet'
-        text='Mark people with a star in Contacts, and they are one tap away here'
-      >
-        <Btn onClick={() => openApp('contacts', '/')}>Add a favorite</Btn>
-      </Empty>
-    );
-  const tile = (c: Contact): React.JSX.Element => (
-    <button
-      key={c.id}
-      type='button'
-      onClick={() => onCall(c.phones[0].value)}
-      className={cn('flex flex-col items-center gap-2 rounded-3xl px-1 py-3', TAP)}
-    >
-      <Face name={c.name} src={c.photo} size={88} business={c.business} />
-      <span className='max-w-full truncate text-sm'>{c.first || c.name}</span>
-      <span className='-mt-1.5 text-xs text-(--sub)'>{c.phones[0].label}</span>
-    </button>
-  );
+  const shown = [...starred, ...often];
   return (
-    <div className='px-3'>
-      {!!starred.length && (
-        <>
-          <h2 className='flex items-center justify-between px-3 pt-4 pb-1 text-sm font-medium text-(--sub)'>
-            Favorites <Btn onClick={() => openApp('contacts', '/')}>Add</Btn>
-          </h2>
-          <div className='grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))]'>{starred.map(tile)}</div>
-        </>
-      )}
-      {!!often.length && (
-        <>
-          <h2 className='px-3 pt-5 pb-2 text-sm font-medium text-(--sub)'>Frequents</h2>
-          <div className='grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))]'>{often.map(tile)}</div>
-        </>
-      )}
-    </div>
+    <section aria-label='Favorites' className='pt-2'>
+      <h2 className='flex items-center justify-between pr-3 pl-6 text-sm font-medium text-(--sub)'>
+        Favorites <Btn onClick={onAll}>View contacts</Btn>
+      </h2>
+      <div className='flex gap-1 overflow-x-auto px-3 pb-1 [scrollbar-width:none]'>
+        {shown.map((c) => (
+          <button
+            key={c.id}
+            type='button'
+            aria-label={`Call ${c.name}`}
+            onClick={() => onCall(c.phones[0].value)}
+            className={cn('flex w-[84px] shrink-0 flex-col items-center gap-1.5 rounded-3xl py-2', TAP)}
+          >
+            <Face name={c.name} src={c.photo} size={64} business={c.business} />
+            <span className='max-w-full truncate px-1 text-[13px]'>{c.first || c.name}</span>
+          </button>
+        ))}
+        <button
+          type='button'
+          onClick={() => openApp('contacts', '/')}
+          className={cn('flex w-[84px] shrink-0 flex-col items-center gap-1.5 rounded-3xl py-2', TAP)}
+        >
+          <span className='grid size-16 place-items-center rounded-full bg-(--tint) text-(--on-tint)'>
+            <Icon name='add' />
+          </span>
+          <span className='text-[13px]'>Add</span>
+        </button>
+      </div>
+    </section>
   );
 }
 

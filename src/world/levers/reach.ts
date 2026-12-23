@@ -6,9 +6,24 @@ import { whoIsCalled } from '../deeds';
 import { controls } from '../holdings';
 import { findOrg, orgActor, orgOf, ORGS } from '../orgs';
 import { getPlayer, playerName } from '../player';
-import { bondsBetween, partsOf, PRODUCTS, productsOf, sameHouse, speaksFor, TIES } from './ties';
+import { tryService } from '@/kernel/services';
+import { accountsOf } from '../accounts';
+import {
+  bondsBetween,
+  channelsOf,
+  hostsOf,
+  partsOf,
+  PRODUCTS,
+  productsOf,
+  sameHouse,
+  speaksFor,
+  SUPPLIERS,
+  TIES
+} from './ties';
 import type { Id } from '@/contracts/common';
+import type {} from '@/contracts/web';
 import type { GripId, Target } from './types';
+import type { Supplier, Tie } from './ties';
 
 /* What somebody holds, over whom. Everybody has only what follows from what they really are: a bakery has nothing. */
 
@@ -27,7 +42,7 @@ export const nameOf = (id: Id): string =>
 /** The player decides for them. */
 export const isMine = (id: Id): boolean => id === ME || controls(id) || !!companies.get().items[id];
 
-/** Real services that let people in with a button of Google's. */
+/** The part of a house that decides about a lever, as its notices are signed. */
 const ASKED: Partial<Record<GripId, string>> = {
   sign_in: 'google.com',
   store_app: 'google.com',
@@ -35,7 +50,6 @@ const ASKED: Partial<Record<GripId, string>> = {
   safe_browsing: 'google.com',
   mail: 'google.com',
   video: 'youtube.com',
-  apple_sign_in: 'apple.com',
   ios_app: 'apple.com',
   x_account: 'x.com',
   x_links: 'x.com'
@@ -53,7 +67,50 @@ export interface Reach {
   target: Target;
 }
 
+/** The account of the player that belongs to one of their suppliers. */
+export const accountKey = (id: Id): string => `account:${id}`;
+export const supplierOf = (service: string): Supplier | undefined =>
+  SUPPLIERS.find((one) => one.service === service);
+
+/** What a company the player founded, or the player alone, really has at `parts`: read from their accounts. */
+function atSuppliers(parts: string[], on: Id): Reach[] {
+  // Accounts belong to the player and work for the one company they have in front of them.
+  const { items, currentId } = companies.get();
+  if (on !== (currentId && items[currentId] ? currentId : ME)) return [];
+  const out: Reach[] = SUPPLIERS.filter(({ by }) => parts.includes(by)).flatMap((supplier) => {
+    const [account] = accountsOf(supplier.service);
+    if (!account || (supplier.grip === 'payouts' && !tryService('billing')?.ready())) return [];
+    const thing = supplier.thing
+      .replace('@', account.username ? `@${account.username}` : '')
+      .replace(/ +/g, ' ');
+    const keys = [accountKey(account.id)];
+    if (supplier.grip === 'x_account' && account.username) keys.push(account.username);
+    return [{ grip: supplier.grip, target: { id: on, name: nameOf(on), thing, keys, why: thing } }];
+  });
+  for (const { name, registrar } of tryService('web')?.domains() ?? []) {
+    const seller =
+      findOrg(registrar.replace(/,? Inc\.?$/, ''))?.domain ?? `${plain(registrar).split(' ')[0]}.com`;
+    if (parts.includes(seller))
+      out.push({
+        grip: 'domain',
+        target: { id: on, name: nameOf(on), thing: name, keys: [name], why: name }
+      });
+  }
+  return out;
+}
+
 const named = (thing: string, name: string): Target => ({ id: '', name, thing, keys: [] });
+
+/** 'a, b and c' */
+export const list = (words: string[]): string =>
+  words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
+
+/** What the places ask by. A site is found by its address, a repository by who keeps it and whose it is. */
+function keysOf({ by, grip, on }: Tie, whole: string): string[] {
+  if (grip === 'repo') return [`${by}/${on}`, ...(whole !== on ? [`${by}/${whole}`] : [])];
+  if (grip === 'site') return hostsOf(on);
+  return [on];
+}
 
 /** Everything `by` could hold back from one other, found without asking anybody. */
 export function reachOver(by: Id, on: Id): Reach[] {
@@ -66,7 +123,10 @@ export function reachOver(by: Id, on: Id): Reach[] {
   const out: Reach[] = [];
   const add = (grip: GripId, thing: string, keys: string[], why?: string): void => {
     if (!out.some((one) => one.grip === grip && one.target.thing === thing))
-      out.push({ grip, target: { ...named(thing, name), id: on, keys, ...(why && { why }) } });
+      out.push({
+        grip,
+        target: { ...named(thing, name), id: on, keys: [...new Set(keys)], ...(why && { why }) }
+      });
   };
   const holds = (grip: GripId): boolean => parts.includes(ASKED[grip]!);
   const theirParts = theirs ? partsOf(theirs) : [];
@@ -74,24 +134,32 @@ export function reachOver(by: Id, on: Id): Reach[] {
   for (const product of sells) {
     if (product.service && holds('sign_in')) add('sign_in', product.name, [product.service, product.host]);
     if (!product.service && holds('sign_in')) add('sign_in', product.name, [product.host]);
-    if (product.apple && holds('apple_sign_in'))
-      add('apple_sign_in', product.name, [product.service ?? product.host]);
     if (holds('store_app')) add('store_app', product.name, [product.app ?? product.host]);
     if (holds('ios_app')) add('ios_app', product.name, [product.app ?? product.host]);
   }
   for (const tie of TIES)
-    if (parts.includes(tie.by) && theirParts.includes(tie.on)) add(tie.grip, tie.thing, [tie.on], tie.thing);
+    if (parts.includes(tie.by) && theirParts.includes(tie.on))
+      add(tie.grip, tie.thing, keysOf(tie, theirs ?? tie.on), tie.thing);
   if (theirs) {
-    const hosts = [...new Set([theirs, ...sells.map(({ host }) => host)])];
-    if (holds('search')) add('search', hosts.join(' and '), hosts);
-    if (holds('safe_browsing')) add('safe_browsing', hosts.join(' and '), hosts);
+    const hosts = hostsOf(theirs);
+    const said = list(hosts.slice(0, 3));
+    if (holds('search')) add('search', said, hosts);
+    if (holds('safe_browsing')) add('safe_browsing', said, hosts);
     if (holds('mail')) add('mail', `mail from ${theirs}`, hosts);
-    if (holds('x_links')) add('x_links', hosts.join(' and '), hosts);
+    if (holds('x_links')) add('x_links', said, hosts);
     const org = findOrg(theirs);
     if (org?.x && holds('x_account')) add('x_account', `@${org.x}`, [org.x]);
     if (org && holds('video'))
-      add('video', `the channel of ${org.name}`, [org.name.replace(/\s+/g, ''), ...(org.x ? [org.x] : [])]);
+      add('video', org.name, [
+        theirs,
+        org.name,
+        org.name.replace(/\s+/g, ''),
+        ...(org.x ? [org.x] : []),
+        ...channelsOf(theirs)
+      ]);
   }
+  if (on === ME || companies.get().items[on])
+    for (const { grip, target } of atSuppliers(parts, on)) add(grip, target.thing, target.keys, target.why);
   // Whoever signed something with the player's company waits for what was promised there.
   for (const one of Object.values(agreements.get().items))
     if (
@@ -139,7 +207,18 @@ export function neighbours(id: Id): Id[] {
     return org && !(domain && sameHouse(domain, other)) ? [orgActor(org).id] : [];
   });
   for (const one of Object.values(agreements.get().items))
-    if (one.status === 'signed' && one.companyId === id) ids.push(one.counterpartyId);
+    if (one.status === 'signed') {
+      if (one.companyId === id) ids.push(one.counterpartyId);
+      if (one.counterpartyId === id && one.companyId) ids.push(one.companyId);
+    }
+  // Whoever supplies the player's own company knows it as a customer, and the company knows them.
+  const founded = companies.get().currentId ?? ME;
+  if (id === founded || companies.get().items[id]) {
+    for (const { service, by } of SUPPLIERS) {
+      const org = accountsOf(service).length ? findOrg(by) : undefined;
+      if (org) ids.push(orgActor(org).id);
+    }
+  } else if (!isMine(id) && reachOver(id, founded).length) ids.push(founded);
   return [...new Set(ids)].filter((other) => other !== id);
 }
 
