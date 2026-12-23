@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import cn from 'clsx';
 import { BrandLogo } from '@/ui/brand-logo';
 import { useMediaUrl } from '@/ui/media';
@@ -7,12 +7,12 @@ import { signIn } from '@/world/accounts';
 import {
   confirmEmail,
   emailProblem,
+  freeName,
   nameProblem,
   passwordProblem,
   signUp,
   withGoogle
 } from '../../engine/account';
-import { tidyName } from '../../engine/names';
 import { SERVICE, useMe } from '../../engine/me';
 import { A, btn, btnBlack, Busy, Face, Field, HubLogo, link, panel, TextInput, useNav } from '../kit';
 import type { ReactNode } from 'react';
@@ -206,12 +206,20 @@ export function Join(): React.JSX.Element {
 function Profile({ known }: { known: Known }): React.JSX.Element {
   const { navigate } = useNav();
   const next = useNext();
-  const [username, setUsername] = useState(known.name ? tidyName(known.name).slice(0, 42) : '');
+  const [username, setUsername] = useState('');
+  /** Instead of a name that is taken. */
+  const [offer, setOffer] = useState('');
   const [fullName, setFullName] = useState(known.name ?? '');
   const [avatarUrl, setAvatar] = useState(known.avatarUrl);
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let open = true;
+    // What was typed in the meantime stays.
+    if (known.name) void freeName(known.name).then((name) => open && setUsername((typed) => typed || name));
+    return () => void (open = false);
+  }, [known.name]);
   return (
     <Frame title='Complete your profile' sub='One last step to join the community'>
       <form
@@ -221,7 +229,8 @@ function Profile({ known }: { known: Known }): React.JSX.Element {
           const problem = await nameProblem(username.trim());
           if (problem) {
             setBusy(false);
-            return setError(problem);
+            setError(problem);
+            return void freeName(username.trim()).then(setOffer);
           }
           await signUp({
             email: known.email,
@@ -243,9 +252,18 @@ function Profile({ known }: { known: Known }): React.JSX.Element {
             autoFocus
             autoComplete='off'
             value={username}
-            onChange={(event) => (setUsername(event.target.value), setError(null))}
+            onChange={(event) => (setUsername(event.target.value), setError(null), setOffer(''))}
           />
         </Field>
+        {offer && (
+          <button
+            type='button'
+            className='-mt-3 mb-4 block cursor-pointer text-sm text-blue-600 underline dark:text-blue-400'
+            onClick={() => (setUsername(offer), setError(null), setOffer(''))}
+          >
+            Use {offer}
+          </button>
+        )}
         <Field label='Full name'>
           <TextInput
             autoComplete='off'

@@ -177,6 +177,8 @@ export interface SitesService {
     agreementId?: Id;
     until?: Ms;
     at?: Ms;
+    /** The player waits in front of the screen for it: it comes before what everybody else has to say. */
+    lane?: 'live';
     /** Without this the change counts as done when anything changed. */
     proof?: SiteProof;
   }): Promise<SiteChange | null>;
@@ -196,6 +198,7 @@ export interface SitesService {
     logos?: SiteImage[];
     /** Where it belongs when it is no news: '/partners/'. It is then not shown among the news either. */
     under?: string;
+    lane?: 'live';
     /** When it went online, when that lies in the past. */
     at?: Ms;
   }): Promise<SitePage | null>;

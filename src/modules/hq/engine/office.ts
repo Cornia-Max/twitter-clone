@@ -2,11 +2,13 @@ import { clock, DAY } from '@/kernel/clock';
 import { tryService } from '@/kernel/services';
 import { getActor } from '@/world/actors';
 import { headOffice, officeKnown, sameTown, townName } from '@/world/offices';
-import { getPlayer, playerName } from '@/world/player';
+import { getPlayer, player, playerName } from '@/world/player';
 import { activeSeat, seats } from '@/world/seats';
-import { activePeople, getFirm } from './state';
-import type { Place } from '@/contracts/outside';
-import type { Id, Ms } from '@/contracts/common';
+import { activePeople, getFirm, hq, runs } from './state';
+import { giveOrder } from './talk';
+import type { Ability } from '@/contracts/actors';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+import type { Place, Visit } from '@/contracts/outside';
 
 const KIND = 'hq.office';
 const asking = new Set<Id>();
@@ -31,6 +33,66 @@ async function buildingOf(companyId: Id, name: string): Promise<Place | null> {
     kind: 'office',
     category: 'Corporate office',
     ...((office.address ?? found?.address) && { address: office.address ?? found?.address })
+  };
+}
+
+/**
+ * What the boss says in the building counts as much as what is typed in the console. It becomes a request there, so that
+ * it is really carried out by whoever took it on, and one can read afterwards what came of it.
+ */
+export function ordersInTheRoom({ ref }: Pick<Visit, 'ref'>): Ability[] {
+  const firm = ref ? getFirm(ref) : undefined;
+  if (!firm || !runs(firm.id)) return [];
+  const team = activePeople(firm);
+  const read = (text = ''): { to?: Id; what: string } => {
+    const [, name = '', rest = ''] = /^([^:\n]{3,60}):\s*([\s\S]+)$/.exec(text.trim()) ?? [];
+    const said = name.trim().toLowerCase();
+    const to = team.find(({ id }) => {
+      const full = getActor(id)?.name.toLowerCase();
+      return !!full && (full === said || full.split(' ')[0] === said);
+    })?.id;
+    const what = (to ? rest : text).trim();
+    return { to, what: what.charAt(0).toUpperCase() + what.slice(1) };
+  };
+  return [
+    {
+      id: 'order_from_the_boss',
+      what: 'whoever is told by the boss to do something for the company gets it going. Saying that it is being done does nothing, only this does. Use it the moment a clear order was given to somebody here (post, pin or delete something, change a page or a price, build, plan, hire, write to somebody), and not for a chat, a question or a loose idea. text: "full name of who takes it on: exactly what is to be done, complete, with every name, word and number that was said". The result comes later, in the console: nobody says that it is done, sent or online already, only that they do it now',
+      allow: ({ text }) => (read(text).what.length > 7 ? true : 'text has to say who does what'),
+      run: ({ text }) => {
+        const { to, what } = read(text);
+        const thread = giveOrder(firm.id, what, { to });
+        if (!thread) return '';
+        return `${(to && getActor(to)?.name) || firm.name} is on it: ${thread.title.replace(/[.\u2026]+$/, '')}. It stands under Requests in the console of ${firm.name}.`;
+      }
+    }
+  ];
+}
+
+export function startOffice(): Unsubscribe {
+  let stop: Unsubscribe | undefined;
+  let stopped = false;
+  // The other modules are starting too: the map is there a moment later.
+  queueMicrotask(() => {
+    if (!stopped) stop = tryService('outside')?.outcomes(KIND, ordersInTheRoom);
+  });
+  // Who has just been let in, or has just moved to town, finds the building on the map now and not at the next round.
+  const door = (): string =>
+    `${getPlayer()?.home.city} ${Object.values(hq.get().firms)
+      .filter(({ id, stage }) => stage === 'ready' && activeSeat(id))
+      .map(({ id }) => id)}`;
+  let last = door();
+  const look = (): void => {
+    const now = door();
+    if (now === last) return;
+    last = now;
+    queueMicrotask(() => !stopped && keepOffices());
+  };
+  const offs = [hq.subscribe(look), player.subscribe(look)];
+  return () => {
+    stopped = true;
+    stop?.();
+    for (const off of offs) off();
   };
 }
 

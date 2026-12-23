@@ -44,6 +44,21 @@ export const neutral = (text: string): string =>
     .replace(/\bhim\b/gi, (one) => like(one, 'them'))
     .replace(/\bhis\b/gi, (one) => like(one, 'their'));
 
+/** The same for a sentence in writing that names the player: 'Alex decides it himself' -> 'Alex decides it themselves'. */
+export const neutralFor = (text: string, first: string): string =>
+  first.trim()
+    ? text.replace(/[^.!?\n]+[.!?]*/g, (one) => {
+        const at = one.indexOf(first);
+        // A second name in it may be the one they mean.
+        const rest = at < 0 ? '' : one.slice(at + first.length).replace(/^ \p{Lu}[\p{L}'\u2019-]+/u, '');
+        return at < 0 || !/\b(?:s?he|him|his|(?:him|her)self)\b/i.test(rest) || /\s\p{Lu}\p{Ll}+/u.test(rest)
+          ? one
+          : one.slice(0, one.length - rest.length) + neutral(rest);
+      })
+    : text;
+/** A line that begins and ends like one. */
+export const asLine = (text: string): string => text.replace(/^\p{Ll}/u, (one) => one.toUpperCase());
+
 const quote = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** On a card that the player reads they are "you", whatever it was called when it was written: 'Alex decides' -> 'you decide'. */
 export function toYou(text: string, name: { first: string; last?: string }): string {

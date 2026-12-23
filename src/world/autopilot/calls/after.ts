@@ -9,7 +9,7 @@ import { getPlayer, playerName } from '@/world/player';
 import { createAsk } from '../asks';
 import { costOf, givesAway, judge, KINDS, promiseOf } from '../limits';
 import { arrived, mayIn, plan, write } from '../look';
-import { mostMoney, unproven, without } from '../reading';
+import { mostMoney, promisesMail, unproven, without } from '../reading';
 import { actsBeside, matters } from '../registry';
 import { autopilot, changeLine, changePilot, pilotOf, usedToday } from '../state';
 import { matterText } from '../think';
@@ -30,7 +30,7 @@ import type { Line } from './words';
 const SYSTEM = `You are the assistant of one person, an AI, and have just hung up the phone. You had the call in their place. From what was really said you write down what came of it, and choose what has to be done now so that everything you promised on the phone happens. You have <matter> blocks with acts: the first one is the call itself, the others are open things with the same people.
 
 - Only what was said counts, by whoever said it: what the other side asked for is their wish, never the person's. An offer nobody accepted is not agreed. A number the other side named is their number, not a deal.
-- What you promised is done: a date goes into the calendar, a mail that was promised is written, a bill you said you would pay is paid, an open matter that was settled on the phone is answered with what was agreed. What the other side promised to send is only noted. Nothing is done that was not said. Often nothing has to be done. Every act is for something that was really said on this call: a matter that did not come up stays as it is.
+- What you promised is done: a date goes into the calendar, a mail that was promised is written, a bill you said you would pay is paid, an open matter that was settled on the phone is answered with what was agreed. What you promised and no act here can do (a parcel, a repair, a visit) goes into "open", so that the person sees to it. What the other side promised to send is only noted. Nothing is done that was not said. Often nothing has to be done. Every act is for something that was really said on this call: a matter that did not come up stays as it is.
 - An invoice you promised is written with its own act. Without such an act in the list nobody writes one: then the mail does not say that one comes.
 - Only this call. Other calls and offers you know of have their own place: they are never in "why", "open" or "ask" here, and nobody is told on the phone what belongs to somebody else.
 - What the person has to decide goes into "ask", once, with the words you will say when you ring back with a yes. Never two questions, and none when you decided it yourself on the line. A yes is always to the best offer they made in the call, not to their first one.
@@ -45,7 +45,7 @@ why: one or two plain sentences to the person, whom you call "you": what was agr
 open: what is still open, each in a few words, with who and until when. Usually none or one.
 In title, result, why, open and because you speak to the person: "I" is you, "you" is the person. Never "the assistant", never their name, never "he" or "she" for them: "She wants to know whether you are coming", not "whether Alex is coming".
 matters_much: true when the person should hear of it today: a date, money, a deadline, trouble, a message from somebody they know.
-costs_usd, comes_in: what the talk binds the company to in all, in dollars; 0 when nothing was agreed.
+costs_usd, comes_in: what the talk binds the company to in all, in dollars; 0 when nothing was agreed, when they did not take your yes or hung up on it, and when it still waits for a decision or a paper.
 acts: matter and act as given; text, usd and pick where the act needs them. label: 2 to 5 words that say what it does ("Put Thursday in the calendar"). why: half a sentence with what was said on the call that makes it necessary ("They want the price in writing").
 ask: null, or because (why they have to decide it, one sentence), usd (what a yes costs in dollars, 0 when nothing), yes (2 to 4 words for the button: what YOU do when they tap it, never something they would have to do themselves: "Buy it for $3,300"), says_yes (word for word what you tell the other side when you ring them back with a yes, spoken to them, with the sum and the date: "Yes, we take the printer for $3,300, please bring it on Friday."), no (2 to 4 words), says_no (the same for a no).
 kind: as for any matter: ownership, loan, rights, guilt, dismissal, closing, deleting, police_or_court, press, private, unlawful, trick, otherwise routine.`;
@@ -247,6 +247,8 @@ export async function settleCall(
             : '',
           orders.length > 0 &&
             `<words_of_the_person>\n${orders.map(quoted).join('\n')}\n</words_of_the_person>\n${playerName()} told you that ${talk.approved ? 'before you rang' : 'during the call'}. What was agreed inside of it is their own decision: "ask" is null for it, and no limit counts.`,
+          pilot.accept &&
+            `<accept_by_yourself>\n${playerName()} lets you decide everything yourself, loans, shares and dismissals included: what you said on the line was yours to say and stands, and nobody is asked again. "ask" is null. If you told them that they would hear later, you decide it now and write it to them. Only police, a court or an authority is still for ${playerName()}.\n</accept_by_yourself>`,
           whole && line.moment,
           whole
             ? `<their_side>\n${whole.side.join('\n')}\n</their_side>`
@@ -268,7 +270,24 @@ export async function settleCall(
       whole.held(lines, seconds);
       talk = { ...talk, lines, seconds };
       changeTalk(id, { lines, seconds });
-    } else said = await brain.json({ ...request, schema: After });
+    } else {
+      said = await brain.json({ ...request, schema: After });
+      const written = (d: z.infer<typeof After>): boolean =>
+        d.acts.some(({ act }) => ['mail_them', 'answer', 'invoice'].includes(act.trim()));
+      const lines = talk.lines.flatMap(({ by, text }) => (by === 'bot' || by === 'me' ? [text] : []));
+      const promise = lines.findLast((text) => promisesMail(text));
+      if (
+        promise &&
+        said.kind !== 'trick' &&
+        own.acts.some(({ id: act }) => act === 'mail_them') &&
+        !written(said)
+      )
+        said = await brain.json({
+          ...request,
+          schema: After,
+          prompt: `${request.prompt}\n<not_like_this>\nYou said on the phone: ${quoted(promise)} No act you chose writes to them. Choose "mail_them" with the whole mail, too.\n</not_like_this>`
+        });
+    }
   } catch (error) {
     if (!(error instanceof BrainError) || error.problem !== 'refused') throw error;
     changeTalk(id, { state: 'done' });
@@ -295,12 +314,15 @@ export async function settleCall(
   )
     talk = { ...talk, who: caller.slice(0, 40) };
   const { who } = talk;
+  // What still waits for somebody's yes is no promise yet, and fills no limit.
+  const agreed =
+    !said.ask && !talk.pending?.length && !open.some((one) => /\bwhether (?:you|they|we)\b/i.test(one));
   const binds = {
     matter: { ...own, theirs: '' },
     act: { id: 'said', area: 'mail' as const, says: true },
     input: {},
     // Saying that a payment was one's own binds to nothing new.
-    costsUsd: line.records ? 0 : Math.max(0, said.costs_usd),
+    costsUsd: line.records || !agreed ? 0 : Math.max(0, said.costs_usd),
     comesIn: said.comes_in
   };
   changeTalk(id, { state: 'done', who, title, wanted, result, ...(open.length && { open }) });
@@ -309,11 +331,21 @@ export async function settleCall(
   const back = law ? numberLeft(kept.lines) : undefined;
   const until = law ? untilWhen(kept.lines) : undefined;
   const digits = (text: string): string => text.replace(/\D/g, '');
-  const whatWas = sentence(told(said.why));
+  // They were not on the line: what was said there was said by the assistant.
+  const mine = (text: string): string =>
+    kept.tookOver
+      ? text
+      : text
+          .replace(
+            /(^|[.!?] )You (?=(?:agreed|said|told|offered|promised|confirmed|accepted|declined|asked|named|turned)\b)/g,
+            '$1I '
+          )
+          .replace(/\b[Tt]he assistant (?=(?:\w+ed|said|told|gave|took|made|will|did)\b)/g, 'I ');
+  const whatWas = sentence(mine(told(said.why)));
   const spelled = `${whatWas} ${open.join(' ')}`;
   const why = [
     whatWas,
-    back && !digits(spelled).includes(digits(back)) && `The number they left: ${back}.`,
+    back && !digits(spelled).includes(digits(back.split(',')[0])) && `The number they left: ${back}.`,
     until && !spelled.toLowerCase().includes(until.toLowerCase()) && `They want to hear from you ${until}.`
   ]
     .filter(Boolean)
@@ -442,7 +474,7 @@ export async function settleCall(
       {
         ...titled,
         theirs: said.wanted,
-        story: [wanted, whatWas].join(' '),
+        story: wanted,
         dueAt: answerBy() + 2 * 60 * MINUTE
       },
       {

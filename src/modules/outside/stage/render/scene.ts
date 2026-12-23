@@ -165,7 +165,8 @@ export class RoomScene {
     this.applySky();
   }
 
-  private applySky(): void {
+  /** Sun, lamps and backdrop. Once a room is lit they wait for the light worked out for them, so nothing glares meanwhile. */
+  private showSky(): void {
     const { sky, plan } = this;
     this.panes.uniforms.uZenith.value = sky.zenith;
     this.panes.uniforms.uHorizon.value = sky.horizon;
@@ -187,7 +188,11 @@ export class RoomScene {
       Math.min(1, sky.night * 1.15)
     );
     this.ground.uniforms.uDark.value = 0.5 + sky.night * 0.4;
+  }
 
+  private applySky(): void {
+    const { sky, plan } = this;
+    if (!this.lit) this.showSky();
     const wall = new THREE.Color(plan.style.wallTint);
     const accent = plan.style.accentWall && {
       wall: plan.style.accentWall.wall,
@@ -221,6 +226,7 @@ export class RoomScene {
   }
 
   private useLight(baked: Baked): void {
+    if (this.lit) this.showSky();
     const { light } = this.materials;
     light.uLightA.value?.dispose();
     light.uLightB.value?.dispose();

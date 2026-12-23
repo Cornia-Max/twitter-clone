@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import cn from 'clsx';
 import { CircleAlert, CircleCheck } from 'lucide-react';
-import { DAY, useNow } from '@/kernel/clock';
+import { DAY, MINUTE, useNow } from '@/kernel/clock';
 import { duration } from '@/ui/format';
 import { incidentsOf, PAGES, statusBook, uptime } from '../../engine/status';
 import type { Incident } from '../../engine/status';
@@ -98,6 +98,7 @@ function Bars({
 }
 
 export function IncidentText({ incident, now }: { incident: Incident; now: number }): React.JSX.Element {
+  const lasted = Math.min(now, incident.to) - incident.from;
   return (
     <article>
       <h3
@@ -107,8 +108,9 @@ export function IncidentText({ incident, now }: { incident: Incident; now: numbe
         {incident.title}
       </h3>
       <p className='mt-0.5 text-[13px] opacity-65'>
-        {incident.components.join(', ')} · {incident.to > now ? 'ongoing for' : 'lasted'}{' '}
-        {duration(Math.min(now, incident.to) - incident.from)}
+        {incident.components.join(', ')}
+        {/* What was put on the page after it was over has no length anybody measured. */}
+        {lasted >= MINUTE && ` · ${incident.to > now ? 'ongoing for' : 'lasted'} ${duration(lasted)}`}
       </p>
       <ul className='mt-2 grid gap-2.5 text-[14px] leading-5'>
         {incident.updates.map((update) => (

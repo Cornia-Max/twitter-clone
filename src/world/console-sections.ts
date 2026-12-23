@@ -36,8 +36,8 @@ export interface FrontPart {
   now: string;
   /** What the new words have to be like: 'at most 8 words'. */
   rule: string;
-  /** Puts it there, for everybody, at once. */
-  put: (text: string) => void;
+  /** Puts it there, for everybody, at once. Gives back what to tell the person when that is not the text itself. */
+  put: (text: string) => string | void;
 }
 
 const fronts = new Map<string, (companyId: Id) => FrontPart[]>();

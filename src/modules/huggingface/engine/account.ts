@@ -14,7 +14,7 @@ import { findOrg, orgActor } from '@/world/orgs';
 import { continueWithGoogle } from '@/os/api';
 import { getHub } from '../data/client';
 import { domainOf, lockOf, me, SERVICE } from './me';
-import { usernameProblem } from './names';
+import { tidyName, usernameProblem } from './names';
 import { hub, pathOf, tell, typeOf } from './state';
 import { repoIdOf } from './threads';
 import type { PaySource } from '@/contracts/money';
@@ -48,6 +48,25 @@ export async function nameProblem(name: string, what: 'user' | 'org' = 'user'): 
     getHub(`/api/organizations/${name}/overview`)
   ]);
   return user.data || org.data ? taken : null;
+}
+
+/** The name somebody would like, or one close to it that nobody has. Empty when even those are gone. */
+export async function freeName(wanted: string): Promise<string> {
+  const stem = tidyName(wanted)
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 36);
+  if (!stem) return '';
+  const plain = stem.toLowerCase().replaceAll('-', '');
+  for (const name of [
+    stem,
+    plain,
+    `${stem}-ai`,
+    `${plain}${chaos.int(10, 99)}`,
+    `${stem}-${chaos.int(100, 9999)}`
+  ])
+    if (!(await nameProblem(name))) return name;
+  return '';
 }
 
 export const emailProblem = (email: string): string | null =>

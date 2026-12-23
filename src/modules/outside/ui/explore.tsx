@@ -3,6 +3,7 @@ import cn from 'clsx';
 import {
   Bed,
   CalendarClock,
+  ChevronRight,
   Coffee,
   DoorOpen,
   Footprints,
@@ -402,7 +403,7 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
           <span className={cn('block truncate text-[13px]', SOFT)}>
             {atDoor && !atDoor.open
               ? atDoor.why
-              : `${timeOf(now, place.timezone)}${weather ? ` · ${Math.round(sky.tempC ?? weather.tempC)}°, ${skyWord(sky.code)}` : ''}${soon ? ` · leave by ${timeOf(soon.at, place.timezone)}` : ''}`}
+              : `${timeOf(now, place.timezone)}${weather ? ` · ${Math.round(sky.tempC ?? weather.tempC)}°, ${skyWord(sky.code)}` : ''}`}
           </span>
         </span>
       </button>
@@ -426,6 +427,26 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
       )}
     </div>
   ) : null;
+  const ahead =
+    urgent && soon && !walking && !sheet && !waiting && !caller && !custody && !encounter ? (
+      <button
+        type='button'
+        onClick={() => navigate(`/visit/${urgent.id}`)}
+        className={cn(pill, SURFACE, 'mb-2 w-full text-left', FOCUS)}
+      >
+        <PlaceIcon name={iconOf(urgent.place)} size={36} />
+        <span className='min-w-0 flex-1'>
+          <span className='block truncate text-[15.5px] font-medium'>{urgent.title}</span>
+          <span className={cn('block truncate text-[13px]', SOFT)}>
+            {`${timeOf(urgent.at!, urgent.place.timezone)} · `}
+            <span className={now > soon.at ? 'text-[#c5221f] dark:text-[#f28b82]' : undefined}>
+              {now > soon.at ? 'you should be on your way' : `leave by ${timeOf(soon.at, place.timezone)}`}
+            </span>
+          </span>
+        </span>
+        <ChevronRight size={20} className={SOFT} />
+      </button>
+    ) : null;
 
   return (
     <div className='absolute inset-0 overflow-hidden'>
@@ -605,6 +626,7 @@ export function Explore({ path, wide, navigate, back }: Props): React.JSX.Elemen
         )}
         style={wide ? undefined : { bottom: (sheet ? covered : 0) + 12 }}
       >
+        {ahead}
         {(!sheet || (walking && wide) || encounter) && card}
       </div>
       <HowYouLook open={dressing} onClose={() => setDressing(false)} />

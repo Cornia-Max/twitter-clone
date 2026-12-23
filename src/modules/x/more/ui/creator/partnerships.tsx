@@ -302,6 +302,8 @@ function Deal({ deal: { agreement, duty } }: { deal: PostDeal }): React.JSX.Elem
   const postId = duty.evidence?.startsWith('post:') ? duty.evidence.slice(5) : undefined;
   const post = storedPost(postId);
   const now = useNow(MINUTE);
+  // With the contract gone nothing is left to do.
+  const over = !['offered', 'signed', 'completed'].includes(agreement.status) && duty.status !== 'met';
   const late = duty.status === 'open' && !!duty.dueAt && duty.dueAt < now;
   // After the reminder there is still time to put it right.
   const lastDay = duty.status === 'missed' && duty.cureBy && duty.cureBy > now ? duty.cureBy : undefined;
@@ -317,24 +319,31 @@ function Deal({ deal: { agreement, duty } }: { deal: PostDeal }): React.JSX.Elem
             'rounded-full px-2 py-0.5 text-[13px] font-bold',
             duty.status === 'met'
               ? 'bg-(--x-repost)/15 text-(--x-repost)'
-              : late || duty.status === 'missed'
+              : over || late || duty.status === 'missed'
                 ? 'bg-(--x-danger)/15 text-(--x-danger)'
                 : 'bg-(--x-field)'
           )}
         >
-          {agreement.status === 'offered' ? 'Waiting for your signature' : (DUTY[duty.status] ?? duty.status)}
+          {over
+            ? 'Contract ended'
+            : agreement.status === 'offered'
+              ? 'Waiting for your signature'
+              : (DUTY[duty.status] ?? duty.status)}
         </span>
       </div>
       <p className='mt-1'>{duty.text}</p>
-      <p className='mt-1 text-[13px] text-(--x-dim)'>
-        {lastDay
-          ? `Overdue, still possible until ${shortDate(lastDay)} · `
-          : duty.dueAt && `Due ${shortDate(duty.dueAt)} · `}
-        {pay?.check?.kind === 'payment'
-          ? `${usd(pay.check.amountCents)} ${pay.status === 'met' ? 'paid' : pay.status === 'missed' ? 'overdue' : 'after it’s online'}`
-          : 'No payment agreed'}
-        {mentions.length > 0 && ` · has to mention ${mentions.join(', ')}`}
-      </p>
+      {!over && (
+        <p className='mt-1 text-[13px] text-(--x-dim)'>
+          {lastDay
+            ? `Overdue, still possible until ${shortDate(lastDay)} · `
+            : duty.status !== 'met' && duty.dueAt && `Due ${shortDate(duty.dueAt)} · `}
+          {pay?.check?.kind === 'payment'
+            ? `${usd(pay.check.amountCents)} ${pay.status === 'met' ? 'paid' : pay.status === 'missed' ? 'overdue' : 'after it’s online'}`
+            : 'No payment agreed'}
+          {/* Any of the words is enough; the first is the one they asked for. */}
+          {mentions[0] && ` · has to mention ${mentions[0]}`}
+        </p>
+      )}
       <div className='mt-3 flex flex-wrap gap-2'>
         <XButton size='sm' look='outline' onClick={() => openApp('docusign', `/agreements/${agreement.id}`)}>
           {agreement.status === 'offered' ? 'Read and sign' : 'Open contract'}
@@ -373,10 +382,27 @@ function Pitch(): React.JSX.Element {
   const [until, setUntil] = useState('');
   const [sending, setSending] = useState(false);
   const { accounts } = useSuggestions(query);
+  const typed = query.trim().replace(/^@/, '');
+  const shown = accounts.slice(0, 5);
+  // X only suggests whom it has met. The big names are there from the start, and any other username can be looked up.
+  const others = (typed.length > 1 ? (tryService('brands')?.named(typed) ?? []) : [])
+    .filter(({ handle }) => !shown.some((one) => one.handle.toLowerCase() === handle.toLowerCase()))
+    .slice(0, 5 - shown.length);
+  const canLookUp =
+    /^\w{2,15}$/.test(typed) &&
+    ![...shown, ...others].some(({ handle }) => handle.toLowerCase() === typed.toLowerCase());
+  const [looking, setLooking] = useState('');
   const pick = (account: StoredAccount): void => {
     if (!meet(account)?.simulatable) return toast('X can’t send offers to this account.');
     setCompany(account);
     setQuery('');
+  };
+  const lookUp = async (handle: string): Promise<void> => {
+    setLooking(handle);
+    const { account, why } = await findOnX(handle);
+    setLooking('');
+    if (account) pick(account);
+    else toast(why);
   };
   const send = async (): Promise<void> => {
     const desk = tryService('deals')?.partners;
@@ -437,9 +463,7 @@ function Pitch(): React.JSX.Element {
             className='flex h-10 items-center gap-2 rounded-full border border-(--x-line-strong) px-4 focus-within:border-(--x-accent)'
             onSubmit={(event) => {
               event.preventDefault();
-              const handle = query.trim().replace(/^@/, '');
-              if (/^\w{2,15}$/.test(handle))
-                void findOnX(handle).then(({ account, why }) => (account ? pick(account) : toast(why)));
+              if (/^\w{2,15}$/.test(typed)) void lookUp(typed);
             }}
           >
             <Icon name='search' size={17} className='text-(--x-dim)' />
@@ -451,8 +475,8 @@ function Pitch(): React.JSX.Element {
               className='min-w-0 flex-1 bg-transparent outline-none placeholder:text-(--x-dim)'
             />
           </form>
-          {query.trim() &&
-            accounts.slice(0, 5).map((account) => (
+          {typed &&
+            shown.map((account) => (
               <button
                 key={account.id}
                 type='button'
@@ -466,6 +490,25 @@ function Pitch(): React.JSX.Element {
                 <span className='truncate text-(--x-dim)'>@{account.handle}</span>
               </button>
             ))}
+          {[...others, ...(canLookUp ? [{ handle: typed, name: `Look up @${typed}` }] : [])].map(
+            ({ handle, name }) => (
+              <button
+                key={handle}
+                type='button'
+                disabled={!!looking}
+                onClick={() => void lookUp(handle)}
+                className='mt-1 flex min-h-11 w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-(--x-hover)'
+              >
+                <span className='grid size-8 shrink-0 place-items-center'>
+                  <Icon name='search' size={17} className='text-(--x-dim)' />
+                </span>
+                <span className='truncate font-bold'>{name}</span>
+                <span className='truncate text-(--x-dim)'>
+                  {looking === handle ? 'Looking' : handle === typed ? '' : `@${handle}`}
+                </span>
+              </button>
+            )
+          )}
         </>
       )}
     </Card>

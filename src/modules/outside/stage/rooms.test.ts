@@ -32,7 +32,9 @@ const ROOMS: [string, PlaceKind, string][] = [
   ['a plane', 'other', 'on:plane:'],
   ['a train', 'other', 'on:train:'],
   ['a bus', 'other', 'on:bus:'],
-  ['a cab', 'other', 'on:cab:']
+  ['a cab', 'other', 'on:cab:'],
+  ['a warehouse', 'other', 'property:'],
+  ['a plot', 'other', 'plot:']
 ];
 
 describe.each(ROOMS)('%s', (_, kind, what) => {

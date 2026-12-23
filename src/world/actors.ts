@@ -452,7 +452,7 @@ export async function converse(request: ConverseRequest, lane: Lane = 'react'): 
     request.channel.startsWith('x') ? withoutHomework(actor, messages, request.transcript) : messages;
   answer = { ...answer, messages: inChat(answer.messages) };
   const objection =
-    objectTo(actor.id, answer.messages, does()) ??
+    objectTo(actor.id, answer.messages, does(), request.transcript) ??
     officeObjects(actor, answer.messages, request.transcript, does());
   if (objection) {
     const again = await ask(abilities, [...refusals, objection]);

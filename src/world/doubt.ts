@@ -1,5 +1,5 @@
 const THING =
-  '(?:proof|numbers|receipts|evidence|data|benchmarks?|evals?|sources?|citations?|stats|timings?|test results|methodology)(?! (?:code|files?|class|cent(?:er|re)s?|export|sets?|science|teams?|plan|entry|loss))';
+  '(?:proof|numbers|receipts|evidence|data|benchmarks?|evals?|sources?|citations?|stats|timings?|test results|methodology)(?! (?:code|files?|class|cent(?:er|re)s?|export|sets?|science|teams?|plan|entry|loss)\\b)';
 const ASKS = [
   `^(?:any |got |a |the |your )*${THING}(?: (?:for|on|of|to|behind) [^.!?]*)?\\?`,
   `\\b(?:show|send|give|post|share|drop|publish|put)(?: (?:me|us|them|it|up|out))?(?: (?:the|your|some|any|actual|real|hard|raw|full|same|those|speed|test))* ${THING}\\b`,
@@ -9,7 +9,13 @@ const ASKS = [
   `\\b${THING} (?:or it (?:did|does)n.?t happen|please|pls|plz|first|or gtfo)\\b`,
   '\\b(?:pics|screenshots?) or it (?:did|does)n.?t happen\\b',
   '\\bin writing\\b[^.!?]*(?:nice|please|pls|first|\\?|would|need|want)',
-  '\\b(?:want|need|get|put|see|have)\\b[^.!?]*\\bin writing\\b',
+  '\\b(?:want|need|get|put|see|have|show|send|give|share|post)\\b[^.!?]*\\bin writing\\b',
+  '\\b(?:put|write) (?:it|that|this) (?:in|into) (?:the|your) (?:terms|contract|policy|privacy policy)\\b',
+  `\\b(?:pending|awaiting)(?: (?:the|any|some|actual|real|hard|further|more))* ${THING}\\b`,
+  `\\b(?:until|till|unless|before) (?:i|we|somebody|someone|anybody|anyone) (?:see|sees|get|gets|have|has|read|reads)(?: (?:the|your|their|some|any|actual|real|hard|independent|speed|test))* ${THING}\\b`,
+  '\\bno (?:numbers|proof|evidence|benchmarks?|evals?|receipts)(?=[.,!?;]|$| no\\b)',
+  '\\bcitation needed\\b',
+  '\\btrust,? but verify\\b',
   '\\bbelieve (?:it|that|this|them|you) when\\b',
   '\\b(?:independent|third.party|outside)(?: \\w+)? (?:tests?|evals?|benchmarks?|audits?|checks?|reviews?|numbers|results)\\b',
   '\\b(?:talk|words|promises|announcements) (?:is|are) (?:cheap|easy)\\b',

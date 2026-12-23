@@ -61,6 +61,10 @@ const NUMBER = /(?<![\d.,$])\d{1,5}(?![\d.,]*\d)/g;
 const LAST =
   /\b(?:last|latest|newest|(?:most )?recent)\b\s*(\d+|two|three|four|five|six|seven|eight|nine|ten)?/i;
 const COUNT = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+/** Where a number has to be given, 0 often only means that none is known. With words of a post beside it, that post is meant. */
+const takesOff = ({ amount, text = '' }: AbilityArgs): boolean =>
+  /^\W*(?:none|nothing|off|unpin|no (?:pinned )?post)\b/i.test(text) || (amount === 0 && !text.trim());
+
 /** The posts somebody means: by number, "the last three", or by words that stand in them. */
 export function meant(list: StoredPost[], { amount, text = '' }: AbilityArgs): StoredPost[] {
   const numbers = new Set([
@@ -124,7 +128,7 @@ export async function sayAs(
       brief: `${picture}\nThe picture goes with this post on X: "${text.slice(0, 400)}"`,
       by: actor,
       task: 'x.art',
-      lane: 'react'
+      lane: 'live'
     }).catch(() => null));
   try {
     const parts = text
@@ -236,13 +240,14 @@ export function housePowers(actor: Actor): Power[] {
       }),
       power({
         id: 'pin_on_x',
-        what: `pin one of your posts to the top of ${at}, or take the pinned one off. amount: its number, 0 to have none pinned${pinned ? '' : ' (none is now)'}. The numbers are the same as for delete_on_x; text: words that stand in it, when it is an older one`,
-        allow: (args) => (args.amount === 0 ? true : none(args)),
+        what: `pin one of your posts to the top of ${at}, or take the pinned one off. amount: its number, 0 without any text to have none pinned${pinned ? '' : ' (none is now)'}. The numbers are the same as for delete_on_x; text: words that stand in it, when it is an older one`,
+        allow: (args) => (takesOff(args) ? true : none(args)),
         run: (args) =>
           asX(() => {
-            const [post] = args.amount === 0 ? [] : meant(own(account), args);
+            const off = takesOff(args);
+            const [post] = off ? [] : meant(own(account), args);
             const now = accountById(account.id)?.pinnedPostId;
-            if (args.amount === 0) {
+            if (off) {
               if (now) pinPost(null, account.id);
               return `${actor.name} has no pinned post on ${at} any more.`;
             }
@@ -367,7 +372,7 @@ export function housePowers(actor: Actor): Power[] {
             width: key === 'picture' ? 800 : 1500,
             height: key === 'picture' ? 800 : 500,
             task: 'x.art',
-            lane: 'react'
+            lane: 'live'
           }).catch(() => null);
           if (art) patch[key === 'picture' ? 'avatarUrl' : 'bannerUrl'] = art.url;
           else failed.push(`the new ${key} could not be made`);

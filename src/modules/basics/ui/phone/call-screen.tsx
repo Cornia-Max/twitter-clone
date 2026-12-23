@@ -1026,7 +1026,9 @@ function Write({ call }: { call: Call }): React.JSX.Element {
 export function CallBar({ onOpen }: { onOpen: () => void }): React.JSX.Element | null {
   const { call, minimized } = callNow.use();
   const now = useNow(SECOND);
-  if (!call || !minimized || call.phase === 'ended') return null;
+  // Autopilot has a line of its own at the top of the phone.
+  const strip = liveCall.use((s) => ({ on: !!s.call })).on;
+  if (!call || !minimized || call.phase === 'ended' || (call.bot && strip)) return null;
   return (
     <button
       type='button'

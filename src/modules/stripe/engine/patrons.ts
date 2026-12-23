@@ -6,7 +6,7 @@ import { chaos, rng } from '@/kernel/rng';
 import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
 import { getActor, noteAbout, rememberActor } from '@/world/actors';
-import { setBuyers } from '@/world/fans';
+import { setBuyerAt, setBuyers } from '@/world/fans';
 import { deliverEmail, mailArrives, playerEmail } from '@/world/comms';
 import { usd } from '@/world/money';
 import { persona } from '@/world/personas';
@@ -412,8 +412,23 @@ function content(): { person: Actor; story: string }[] {
     });
 }
 
+/** Writing to a customer reaches the customer: they know what they bought, and are somebody from then on. */
+function customerAt(address: string): { person: Actor; story: string } | undefined {
+  const wanted = address.trim().toLowerCase();
+  const customer = Object.values(flows.get().customers)
+    .toReversed()
+    .find((c) => c.live && !c.isPlayer && c.email.toLowerCase() === wanted && paidBy(c.id).length > 0);
+  return (
+    customer && {
+      person: remembered(customer),
+      story: `A customer of ${getMerchant()?.name}. ${story(customer, clock.now())}`
+    }
+  );
+}
+
 export function startPatrons(): (() => void)[] {
   setBuyers(content);
+  setBuyerAt(customerAt);
   // A round that was given up leaves people behind whose moment has passed.
   const now = clock.now();
   if (Object.values(flows.get().customers).some(({ thinksAt }) => thinksAt && thinksAt < now)) thinkAt(now);

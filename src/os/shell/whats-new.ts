@@ -42,6 +42,46 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'everybody-thinks-at-once',
+    at: '2026-12-23T07:36Z',
+    title: 'Skipped days fill up faster',
+    text: 'Many more people think and write at the same time now. Skip a day or a week and far more has happened when you come back, and a busy thread fills up sooner.',
+    icon: FastForward,
+    open: { label: 'Skip ahead', app: 'settings', path: '/time' }
+  },
+  {
+    id: 'newspapers-check-your-tip',
+    at: '2026-12-23T07:27Z',
+    title: 'Newspapers check what you send them',
+    text: 'Send a log or a tip to any newsroom: they look into it, ask the people it is about, and print what is proven or confirmed. A secret has somebody who carries it, and it can come out while you skip days.',
+    app: 'story',
+    open: { label: 'Open Story', app: 'story', path: '/' }
+  },
+  {
+    id: 'autopilot-settles-on-the-phone',
+    at: '2026-12-23T07:11Z',
+    title: 'Autopilot settles it on the phone',
+    text: 'Daily business is decided right there in the call, and it stands by what it said, in mails too. A second caller waits in line, and after a skip you read what was decided.',
+    icon: PhoneCall,
+    open: { label: 'Open Company', app: 'company' }
+  },
+  {
+    id: 'your-word-in-the-office-counts',
+    at: '2026-12-23T07:09Z',
+    title: 'What the boss says gets done, anywhere',
+    text: 'Give an order in the console, on Slack or standing in your own office: your people really post, delete, open a repository or change the status page, and say honestly what did not work. A change of your website is ready in under a minute.',
+    app: 'company',
+    open: { label: 'Open Company', app: 'company' }
+  },
+  {
+    id: 'mail-goes-by-your-words',
+    at: '2026-12-23T07:05Z',
+    title: 'Gmail goes by what you type',
+    text: 'When you write something else than the prepared letter, the prepared paper no longer goes along; one tap writes it again from your own text. Customers you mail know what they bought from you.',
+    app: 'gmail',
+    open: { label: 'Open Gmail', app: 'gmail' }
+  },
+  {
     id: 'brands-bid-and-send',
     at: '2026-12-23T06:19Z',
     title: 'Brands send things and outbid each other',

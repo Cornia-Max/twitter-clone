@@ -111,9 +111,34 @@ export function thinkWith(
     if (thinking === think) thinking = afterwards = standing = objection = undefined;
   };
 }
+/** What a module finds wrong with an answer, given everything that was said before it. */
+type Objection = (
+  actorId: Id,
+  answer: string[],
+  does: string[],
+  transcript: TranscriptLine[]
+) => string | undefined;
+const objections = new Set<Objection>();
+/** For whoever promised something in somebody's name and sees to it that it is kept. */
+export function objectWith(objects: Objection): Unsubscribe {
+  objections.add(objects);
+  return () => void objections.delete(objects);
+}
 /** `does` names the abilities they use with this answer. */
-export const objectTo = (actorId: Id, answer: string[], does: string[]): string | undefined =>
-  objection?.(actorId, answer, does);
+export function objectTo(
+  actorId: Id,
+  answer: string[],
+  does: string[],
+  transcript: TranscriptLine[] = []
+): string | undefined {
+  const first = objection?.(actorId, answer, does);
+  if (first) return first;
+  for (const objects of objections) {
+    const found = objects(actorId, answer, does, transcript);
+    if (found) return found;
+  }
+  return undefined;
+}
 export const thinkFirst: Thinking = async (actor, transcript) => thinking?.(actor, transcript);
 
 const words = (text: string): string =>

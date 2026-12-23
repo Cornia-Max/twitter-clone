@@ -149,7 +149,7 @@ async function say(house: House, text: string): Promise<string> {
         brief: `${wish.picture}\nThe picture goes with this message on Discord: "${words.slice(0, 400)}"`,
         by: actor,
         task: 'discord.art',
-        lane: 'react'
+        lane: 'live'
       }).catch(() => null)
     : null;
   if (wish.picture && !art && !words) return no('nobody could draw the picture just now');
@@ -283,7 +283,7 @@ async function face(house: House, text: string): Promise<string> {
   const wish = fields(text, ['name', 'description', 'rules', 'picture', 'emoji', 'blocked', 'invite']);
   const lines: Line[] = [];
   const art = async (brief: string): Promise<string | undefined> =>
-    (await draw({ brief, by: actor, task: 'discord.art', lane: 'react' }).catch(() => null))?.url;
+    (await draw({ brief, by: actor, task: 'discord.art', lane: 'live' }).catch(() => null))?.url;
   const picture = wish.picture
     ? await art(`${wish.picture}\nA square picture for the Discord server of ${actor.name}.`)
     : undefined;

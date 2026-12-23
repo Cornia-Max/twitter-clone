@@ -15,6 +15,7 @@ import { localTime } from '@/world/orgs';
 import { getPlayer, playerName } from '@/world/player';
 import { callKind, ringPlayer } from '@/world/ringing';
 import { activeSeat, editSeat } from '@/world/seats';
+import { secretOfHouse } from '@/world/story/door';
 import { numbersLine } from './books';
 import { isTooClose, join } from './opening';
 import { insideOf, later, personLine, writeToOwner } from './talk';
@@ -173,6 +174,7 @@ export async function prepareDesk(firmId: Id, at: Ms, lane: 'live' | 'react' = '
       `<company>\n${insideOf(firm)}\nProducts: ${firm.about.products.map((p) => `${p.name}: ${p.what}`).join('; ')}\n</company>`,
       `<staff>\n${team.map((p, i) => `${refs[i]}: ${personLine(p)}${p.secret ? `; keeps to themselves: ${p.secret}` : ''}; writes: ${oneLine(getActor(p.id)?.voice ?? '')}`).join('\n')}\n</staff>`,
       `<happened>\n${recall({ actorId: firmId, about: firm.name, limit: 8 }).join('\n')}\n</happened>`,
+      secretOfHouse(getActor(firmId)),
       !first &&
         `<was_on_the_desk_already>\n${seat.decisions
           .slice(0, 12)

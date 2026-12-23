@@ -476,7 +476,7 @@ export const WHO_DECIDES = `The boss decides, and their word is the approval. Th
 
 const ASSIGN = `The boss of a company wrote what they want done. You decide whose job that is among the people listed, and write what that person answers in the company's chat.
 Pick by who would really be responsible, not by who sounds nicest. If it is several people's job, the one who would have to answer for it.
-The answer is theirs: one to three short messages in their own way of writing. They judge the order like somebody who has to carry it out and live with it. Vague orders get a question back. Bad ideas get an objection. Good ones may still be too expensive, too early or not their priority. They never simply cheer.
+The answer is theirs: one to three short messages in their own way of writing. At this moment nothing is done yet, not even when it goes fast: they never write "Done" or that something is up, they say that they are on it. They judge the order like somebody who has to carry it out and live with it. Vague orders get a question back. Bad ideas get an objection. Good ones may still be too expensive, too early or not their priority. They never simply cheer.
 ${WHO_DECIDES}
 plan: whenever it is clear enough to say what will be done, what it costs and how long it takes. The work only happens through plan: when messages say that they do it, are doing it or have done it, plan is there. Null only when they ask back or refuse. costUsd is everything the company pays for it at real prices for a company of this size; 0 when it is only the time of people who are paid anyway. days are working days in reality, also parts of one: a text, a price or a banner on a page 0.03, a post or a notice 0.02, a statement to the press 0.1, a letter to customers 0.3, a campaign two or three weeks, a new product months.
 What cannot be taken back (jobs, a purchase, a lawsuit, a contract over years) is where they dig in; still, when the order says what is wanted, they also put a plan with a price and a date on the table instead of only asking.
@@ -890,11 +890,9 @@ async function carryOut(
   });
   const did = done?.did ?? [];
   // Nobody came to a decision about it: nothing has changed.
-  const failed = !done
-    ? ['nothing came of it']
-    : !done.happened
-      ? [done.text]
-      : (done.failed ?? []).filter(Boolean);
+  const failed = (
+    !done ? ['nothing came of it'] : !done.happened ? [done.text] : (done.failed ?? []).filter(Boolean)
+  ).map((why) => why.replace(/^not done\s*[.:]\s*/i, ''));
   // What is really different now, whatever was reported before: the boss sees it here first.
   for (const what of did) put(threadId, 'note', oneLine(what).slice(0, 300), at);
   for (const why of failed) put(threadId, 'note', `Not done: ${oneLine(why).slice(0, 260)}`, at);
@@ -918,6 +916,14 @@ async function carryOut(
     );
   } else if (nothing) {
     editThread(threadId, (t) => void Object.assign(t.order!, { stage: 'failed', result }));
+    // Nothing was done, so nothing was used up.
+    if (thread.order.paidCents)
+      book(firm.id, {
+        cents: thread.order.paidCents,
+        what: `Not done: ${thread.title}`,
+        kind: 'project',
+        at
+      });
     backToWishes(firm.id, threadId);
     logged(firm.id, nameOf(thread.withId), `Not done: ${thread.title}`);
   } else if (outcome) settle(firm, threadId, outcome, result, at);

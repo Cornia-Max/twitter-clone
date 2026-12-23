@@ -3,9 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { informed } from '@/brain/knowledge';
 import { bus } from '@/kernel/bus';
 import { clock, DAY } from '@/kernel/clock';
-import { cancelTask, pendingTasks, schedule } from '@/kernel/scheduler';
+import { chaos } from '@/kernel/rng';
+import { cancelTask, pendingTasks, runDueTasks, schedule } from '@/kernel/scheduler';
 import { provide } from '@/kernel/services';
-import { stir, unhear } from '@/modules/agency/engine/attention';
+import { dueStirs, stir, unhear } from '@/modules/agency/engine/attention';
 import { agency } from '@/modules/agency/engine/state';
 import { actorCard, actors, rememberActor } from '@/world/actors';
 import { mail } from '@/world/comms';
@@ -17,6 +18,7 @@ import { persona } from '@/world/personas';
 import { powersOf } from '@/world/powers';
 import { isPress } from '@/world/press-house';
 import { oddDates, readSince } from './dates';
+import { secretOfHouse } from './door';
 import {
   ABOUT_IT,
   changed,
@@ -203,6 +205,14 @@ describe('a secret', () => {
     const [task] = pendingTasks('story.stirs');
     expect(task.at - clock.now()).toBeGreaterThan(0.7 * DAY);
   });
+});
+
+it('a secret of a house reaches the desk of whoever runs it, and no other desk', () => {
+  tell('involved');
+  expect(secretOfHouse(org('anthropic.com'))).toContain('NOT public');
+  expect(secretOfHouse(org('nytimes.com'))).toBe('');
+  endStory(stories.get().items[0].id);
+  expect(secretOfHouse(org('anthropic.com'))).toBe('');
 });
 
 describe('what everybody knows', () => {
@@ -554,6 +564,28 @@ describe('afterwards', () => {
     const { witness } = stories.get().items[0];
     expect(witness?.name).toMatch(/^\S+ \S+/);
     expect(actors.get().byId[witness!.actorId].occupation).toMatch(/ at (?:the White House|Anthropic)$/);
+  });
+  it('one day somebody cannot carry it any longer, and what they do then is up to them', () => {
+    tell('involved');
+    const heard: string[] = [];
+    provide('agency', { stir: ({ about }: { about: string }) => void heard.unshift(about) } as never);
+    const night = (dice: number): string => {
+      const chance = vi.spyOn(chaos, 'float').mockReturnValue(dice);
+      runDueTasks(pendingTasks('story.stirs')[0].at);
+      chance.mockRestore();
+      return heard[0] ?? '';
+    };
+    expect(night(0.99)).toContain('Most people keep quiet most days');
+    const text = night(0);
+    expect(text).toContain('Today you cannot carry it any longer');
+    // Longer than this it would be cut off at the end.
+    expect(text.length).toBeLessThan(700);
+  });
+  it('what weighs on somebody outlasts a skip of several days, other news does not', () => {
+    const [ann, bob] = [person('ann'), person('bob')].map(rememberActor);
+    stir({ actorIds: [ann.id], about: 'You know something nobody else knows.', pressing: true });
+    stir({ actorIds: [bob.id], about: 'A shop has closed.' });
+    expect(dueStirs(clock.now() + 9 * DAY, 9).map(({ actorId }) => actorId)).toEqual([ann.id]);
   });
   it('a secret that goes on after all keeps somebody awake again', () => {
     const id = tell('involved');

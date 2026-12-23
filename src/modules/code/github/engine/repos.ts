@@ -176,6 +176,39 @@ export async function draftRepoOf(owner: string, name: string, description: stri
 }
 export const keepRepo = (repo: RepoRecord): void => github.set((s) => void (s.repos[repo.key] = repo));
 
+/** A public repository of an organisation the player runs, put online by the people who work there. */
+export async function openRepoOf(
+  person: Person,
+  input: { name: string; description: string; readme: string; license?: string }
+): Promise<RepoRecord> {
+  const at = clock.now();
+  const repo = await draftRepoOf(person.login, input.name, input.description);
+  const files: FileInput[] = [{ path: 'README.md', data: input.readme }];
+  if (input.license)
+    files.push({
+      path: 'LICENSE',
+      data: await licenseText(input.license, person.login, new Date(at).getUTCFullYear())
+    });
+  await inTurn(repo.volume, async () => {
+    const store = gitStore(repo.volume);
+    const sha = await commitTree(store, {
+      files: await withChanges(store, new Map(), files),
+      parents: [],
+      author: {
+        name: person.login,
+        email: `${person.login}@users.noreply.github.com`,
+        at: Math.floor(at / 1000),
+        zone: '+0000'
+      },
+      message: 'Initial commit'
+    });
+    await store.setRef(`refs/heads/${repo.defaultBranch}`, sha);
+    await publishFiles(repo.volume, sha);
+  });
+  keepRepo(repo);
+  return repo;
+}
+
 const hasFiles = async ({ volume, defaultBranch }: RepoRecord): Promise<boolean> =>
   !!(await gitStore(volume).ref(`refs/heads/${defaultBranch}`));
 

@@ -424,6 +424,19 @@ const byHandle = new Map(LISTENERS.map((one) => [one.handle.toLowerCase(), one])
 export const listenerOf = (handle: string): Listener | undefined =>
   byHandle.get(handle.replace(/^@/, '').toLowerCase());
 
+/** Companies called like this: those whose name begins so first, then a later word of it or a product. */
+export function companiesNamed(start: string): Listener[] {
+  const wanted = start.trim().toLowerCase();
+  if (!wanted) return [];
+  const rank = ({ handle, name, words }: Listener): number =>
+    [name, handle].some((one) => one.toLowerCase().startsWith(wanted))
+      ? 0
+      : [...name.split(' '), ...words].some((one) => one.toLowerCase().startsWith(wanted))
+        ? 1
+        : 2;
+  return LISTENERS.filter((one) => !one.person && rank(one) < 2).sort((a, b) => rank(a) - rank(b));
+}
+
 /** Whether two accounts belong to the same company or team. */
 export const sameHouse = (a: string, b: string): boolean => {
   const [one, other] = [a, b].map((handle) => handle.replace(/^@/, '').toLowerCase());

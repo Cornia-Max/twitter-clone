@@ -9,6 +9,10 @@ import type { Scene, SceneLine, ScenePerson } from './types';
 const MOST_PEOPLE = 7;
 const LINES = 160;
 
+/** What somebody does is read by the player: 'waits for you', not 'waits for the player'. */
+const toYou = (text: string): string =>
+  text.replace(/\bthe player's\b/g, 'your').replace(/\bthe player\b/g, 'you');
+
 const clean = (text: string | null | undefined, max = 280): string | undefined =>
   text
     ?.trim()
@@ -50,7 +54,7 @@ export function line(
   doing?: string | null
 ): SceneLine {
   const said = clean(say, 600);
-  const done = clean(doing);
+  const done = clean(doing && toYou(doing));
   return {
     id: `l${at.toString(36)}${(count = (count + 1) % 46656).toString(36)}`,
     at,
@@ -77,7 +81,8 @@ function hearNames(people: ScenePerson[], lines: SceneLine[]): void {
 function deed(text: string | null, name: string): string | null {
   const called = [name, name.split(' ')[0]].find((one) => text?.startsWith(`${one} `));
   const bare = text && called ? text.slice(called.length + 1) : text;
-  return bare && /^\p{Lu}\p{Ll}/u.test(bare) ? bare[0].toLowerCase() + bare.slice(1) : bare;
+  const act = bare?.replace(/(?<!\.)\.$/, '');
+  return act && /^\p{Lu}\p{Ll}/u.test(act) ? act[0].toLowerCase() + act.slice(1) : (act ?? null);
 }
 
 /** What the player calls them. */
@@ -107,7 +112,7 @@ export function open(scene: Scene, answer: Opening, expected: Record<string, Sce
   // Somebody with an appointment does not vanish because the model forgot to list them.
   for (const known of Object.values(expected)) if (!seen.has(known.id)) order.push(known);
   next.people = order.filter((person): person is ScenePerson => !!person);
-  next.setting = clean(answer.setting, 400) ?? '';
+  next.setting = toYou(clean(answer.setting, 400) ?? '');
   add(
     next,
     answer.beats.slice(0, 3).flatMap((beat, i) => {

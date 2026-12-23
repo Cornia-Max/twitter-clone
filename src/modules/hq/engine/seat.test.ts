@@ -151,7 +151,8 @@ beforeEach(async () => {
     answers: {
       'hq.facts': () => facts,
       'seat.appoint': () => ({
-        title: 'Chief Executive',
+        // Haiku once gave the name of the letter in place of the job.
+        title: 'Appointment of the Chief Executive',
         salaryUsd: 1_200_000,
         sharePercent: 0.48,
         members: [

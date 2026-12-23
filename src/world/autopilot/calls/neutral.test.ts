@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from 'vitest';
-import { brief, neutral, toYou } from './neutral';
+import { brief, neutral, neutralFor, toYou } from './neutral';
 
 test.each([
   ['Alex decides whether he is coming.', 'Alex decides whether they are coming.'],
@@ -34,4 +34,15 @@ describe('cards the player reads', () => {
     );
     expect(brief('Say no.', 34)).toBe('Say no');
   });
+});
+
+describe('neutralFor', () => {
+  it.each([
+    [
+      'Alex Rivera has your request and will decide on any statement himself.',
+      'Alex Rivera has your request and will decide on any statement themselves.'
+    ],
+    ['Tom is ill. He comes on Friday.', 'Tom is ill. He comes on Friday.'],
+    ['Alex met Tom Hale, and he agreed.', 'Alex met Tom Hale, and he agreed.']
+  ])('%s', (text, out) => expect(neutralFor(text, 'Alex')).toBe(out));
 });

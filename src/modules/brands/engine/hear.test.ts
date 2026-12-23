@@ -6,7 +6,7 @@ import { provide, tryService } from '@/kernel/services';
 import { getActor, rememberActor } from '@/world/actors';
 import { partners, talkWith } from '@/world/partners';
 import { persona } from '@/world/personas';
-import { arrive, giftPowers } from './gifts';
+import { arrive, giftPowers, unsent } from './gifts';
 import { hear } from './hear';
 import { lapse, makeOffer, offerRoom, openBid } from './offers';
 import { brands } from './state';
@@ -127,6 +127,14 @@ describe('a post of the player', () => {
     expect(asked).toBe(0);
   });
 
+  it('makes a company of whoever X took for a person, for lack of a golden badge', async () => {
+    rememberActor({ ...getActor(wendys.id)!, kind: 'public_figure' });
+    write('@Wendys my smoke alarm wants a job at your place');
+    say([reply('Wendys', 'Tell it to apply.')]);
+    await hear(post.id, clock.now());
+    expect(getActor(wendys.id)?.kind).toBe('org');
+  });
+
   it('asks nobody everybody knows for proof', async () => {
     write('@Wendys fries now come out twice as fast');
     say([
@@ -142,6 +150,21 @@ describe('a post of the player', () => {
     say([reply('Wendys', 'Show the timings and we will believe it.')]);
     await hear(post.id, clock.now());
     expect([asked, came.length]).toEqual([2, 0]);
+  });
+
+  it('promises nothing free in public that nobody sends', async () => {
+    // Somebody else has made an offer today, so nobody has anything to give away.
+    brands.set((s) => {
+      s.offers.push({ actorId: 'x', handle: 'x', at: clock.now(), until: clock.now() + 1 });
+    });
+    write('@Wendys I proposed in your drive thru');
+    say([
+      reply('Wendys', 'The chili is on the house for the bride.'),
+      reply('Wendys', 'She said yes to the chili. You were there.', { does: 'quote' })
+    ]);
+    await hear(post.id, clock.now());
+    expect(asked).toBe(2);
+    expect(came.map(({ text }) => text)).toEqual(['She said yes to the chili. You were there.']);
   });
 
   it('may take a joke back that went wrong, but only their own', async () => {
@@ -278,6 +301,13 @@ describe('an offer', () => {
     expect(talkWith(wendys.id)?.view?.text).toContain('no other burger chain');
   });
 
+  it('speaks to the player of what it wants, not about them', async () => {
+    const shown: string[] = [];
+    bus.on('brand.offered', ({ wants }) => void shown.push(wants));
+    await untilOffered({ ...offer, wants: "a post on the player's own account that mentions @Wendys" });
+    expect(shown).toEqual(['A post on your own account that mentions @Wendys']);
+  });
+
   it('never comes while the player has the switch for brand deals off', async () => {
     provide('x.offers', { open: () => false });
     say([reply('Wendys', 'that is bold. check your DMs')], offer);
@@ -335,6 +365,23 @@ describe('an offer', () => {
     expect(giftPowers(wendy)).toEqual([]);
     arrive(gift.id, gift.arrivesAt!);
     expect(delivered).toEqual(['two chilis and a Frosty (from Wendy’s)']);
+  });
+
+  it('of something free is not talked away once they know where to', () => {
+    makes('food');
+    const at = clock.now() + 60_000;
+    const says = (text: string) => [{ from: 'player' as const, text, at }];
+    const wrong = (text: string, does: string[] = []) =>
+      unsent(wendys.id, ['Address noted. The team will confirm the order.'], does, says(text));
+    for (const where of [
+      'Alex, 118 Maple Street, Austin, blue door',
+      'Hauptstraße 5 in Berlin, bei Rivera',
+      'the front desk of the Pegasus hotel'
+    ])
+      expect(wrong(where)).toContain('send_present');
+    expect(wrong('118 Maple Street, Austin', ['send_present'])).toBeUndefined();
+    expect(wrong('wait, is this real?')).toBeUndefined();
+    expect(unsent('somebody_else', ['Hi'], [], says('118 Maple Street'))).toBeUndefined();
   });
 
   it('of credits books them where they count', async () => {
@@ -425,7 +472,9 @@ describe('how often somebody offers something', () => {
     );
     const text = '@Wendys offered me $100 for a post';
     const bid = openBid(['Wendys'], text, at0 + 1);
-    expect(bid?.cents).toBe(100_00);
+    expect(bid).toMatchObject({ cents: 100_00, said: '$100' });
+    // The sum stands in a private message: nobody else knows it until the player says it.
+    expect(openBid(['Wendys'], '@Wendys sent me an offer', at0 + 1)?.said).toBeUndefined();
     const made = offerRoom({
       postId: 'b',
       text,

@@ -35,6 +35,7 @@ import {
   keepQuiet,
   leave,
   loadRoom,
+  roomSeed,
   moveDoor,
   payBill,
   refuseBill,
@@ -296,9 +297,9 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
   });
   useEffect(() => {
     let gone = false;
-    void loadRoom(scene.place.kind, scene.place.id).then((found) => !gone && setRoom(found));
+    void loadRoom(scene.place).then((found) => !gone && setRoom(found));
     return () => void (gone = true);
-  }, [scene.place.kind, scene.place.id]);
+  }, [scene.place]);
   useEffect(() => {
     const timer = setInterval(() => {
       // Nobody waits for an answer to something that is still being said.
@@ -310,6 +311,19 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight, behavior: 'smooth' });
   }, [lines.length, scene.thinking, scene.status, scene.bill]);
+  // What Haiku suggests takes room away below: the last words stay in sight.
+  useEffect(() => {
+    const box = list.current;
+    if (!box) return;
+    let height = box.clientHeight;
+    const watch = new ResizeObserver(() => {
+      const lost = height - box.clientHeight;
+      height = box.clientHeight;
+      if (lost > 0) box.scrollTop += lost;
+    });
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, []);
   useEffect(
     () =>
       onBack(() => {
@@ -445,7 +459,7 @@ export function SceneView({ scene, wide }: { scene: Scene; wide: boolean }): Rea
             <Stage
               className='absolute inset-0 size-full'
               kind={scene.place.kind}
-              seed={scene.place.id}
+              seed={roomSeed(scene.place)}
               people={figures}
               player={playerLook(style)}
               daylight={daylight}

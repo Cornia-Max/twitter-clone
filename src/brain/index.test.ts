@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { bus } from '@/kernel/bus';
-import { HOUR, MINUTE } from '@/kernel/clock';
+import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { slices } from '@/kernel/slice';
 import { secrets, settings } from '@/world/settings';
 import { brain, brainState, spentToday, usage } from './index';
@@ -176,16 +176,16 @@ describe('long answers', () => {
 describe('the queue', () => {
   it('keeps a place free for the player', async () => {
     const open = gated();
-    const crowd = [...Array.from({ length: 4 }, () => ask('react')), ask('ambient'), ask('ambient')];
+    const crowd = [...Array.from({ length: 11 }, () => ask('react')), ask('ambient'), ask('ambient')];
     await settled();
-    expect(open).toHaveLength(4);
+    expect(open).toHaveLength(10);
     const live = ask('live');
     await settled();
-    expect(open).toHaveLength(5);
-    open[4]();
+    expect(open).toHaveLength(11);
+    open[10]();
     await settled();
     expect(await live).toEqual({ ok: true });
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 14; i++) {
       open[i]?.();
       await settled();
     }
@@ -206,6 +206,86 @@ describe('the queue', () => {
     await settled();
     open[2]();
     await Promise.all(drawings);
+  });
+
+  it('lets everybody think at once while days are skipped', async () => {
+    const still = vi.spyOn(clock, 'speed').mockReturnValue(0);
+    bus.emit('world.skipping', { from: 0, to: 30 * DAY });
+    const open = gated();
+    const crowd = [
+      ...Array.from({ length: 5 }, () => ask('ambient')),
+      ask('ambient', { effort: 'medium' }),
+      ask('ambient', { effort: 'medium' })
+    ];
+    await settled();
+    expect(open).toHaveLength(7);
+    open.forEach((go) => go());
+    await Promise.all(crowd);
+    still.mockRestore();
+  });
+});
+
+describe('a form Anthropic turns down', () => {
+  const Deeds = z.object({
+    says: z.string().nullable(),
+    does: z.array(z.object({ what: z.enum(['Wave', 'Leave']), because: z.string().nullable() }))
+  });
+  const deeds = (): Promise<z.infer<typeof Deeds>> =>
+    brain.json({ task: 'test.live', lane: 'live', system: 's', prompt: 'What now?', schema: Deeds });
+  const sent = (
+    n: number
+  ): { output_config?: object; max_tokens: number; messages: { content: unknown }[] } =>
+    JSON.parse(String(server.fetch.mock.calls[n][1].body)) as never;
+
+  it('is asked for in words instead, at once and from then on', async () => {
+    server.fetch.mockResolvedValueOnce(failure(400, 'Schema is too complex for compilation.'));
+    server.fetch.mockImplementation(async () =>
+      respond(events('Sure:\n```json\n{"does":[{"what":"wave"}]}\n```'))
+    );
+    const first = deeds();
+    await vi.advanceTimersByTimeAsync(3000);
+    // What was left out is null, and the choice has its capital.
+    expect(await first).toEqual({ says: null, does: [{ what: 'Wave', because: null }] });
+    expect(sent(0).output_config).toHaveProperty('format');
+    expect(sent(1).output_config).toBeUndefined();
+    expect(sent(1).max_tokens).toBe(sent(0).max_tokens);
+    expect(JSON.stringify(sent(1).messages)).toMatch(/What now\?.*JSON Schema.*Leave/);
+    expect(offline).not.toHaveBeenCalled();
+
+    await deeds();
+    expect(server.fetch).toHaveBeenCalledTimes(3);
+    expect(sent(2).output_config).toBeUndefined();
+    // Another form is held to as ever.
+    server.fetch.mockResolvedValueOnce(respond(events('{"ok":true}')));
+    await ask();
+    expect(sent(3).output_config).toHaveProperty('format');
+  });
+
+  it('is asked for in words too when nobody begins to answer', async () => {
+    const Big = z.object({ far: z.object({ away: z.string() }) });
+    const big = (): Promise<unknown> =>
+      brain.json({ task: 'test.live', lane: 'live', system: 's', prompt: 'p', schema: Big });
+    server.fetch.mockImplementationOnce((_, init) => never(init));
+    server.fetch.mockImplementation(async () => respond(events('{"far":{"away":"x"}}')));
+    const answer = big();
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(await answer).toEqual({ far: { away: 'x' } });
+    expect(sent(1).output_config).toBeUndefined();
+  });
+
+  it('hears once what was wrong with the answer', async () => {
+    server.fetch.mockResolvedValueOnce(
+      respond(events('{"says":"hi","does":[{"what":"Dance","because":null}]}'))
+    );
+    server.fetch.mockResolvedValueOnce(respond(events('{"says":"hi","does":[]}')));
+    expect(await deeds()).toEqual({ says: 'hi', does: [] });
+    expect(JSON.stringify(sent(1).messages)).toContain('did not fit');
+  });
+
+  it('does not take other refusals for one', async () => {
+    server.fetch.mockResolvedValue(failure(400, 'messages: text content blocks must be non-empty'));
+    await expect(ask()).rejects.toMatchObject({ problem: 'refused' });
+    expect(server.fetch).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -251,10 +331,31 @@ describe('answers that will not come', () => {
     server.fetch.mockImplementation(async () => failure(400, 'prompt is too long: 250000 tokens'));
     await expect(ask()).rejects.toMatchObject({ problem: 'refused' });
     expect(brainState.get().problem?.message).toContain('prompt is too long');
-    server.fetch.mockImplementation(async () =>
-      failure(400, 'You have reached your specified API usage limits.')
-    );
-    await expect(ask()).rejects.toMatchObject({ problem: 'network' });
+  });
+
+  it('does not wait for a limit that ends with the month', async () => {
+    for (const status of [400, 429]) {
+      server.fetch.mockReset();
+      server.fetch.mockImplementation(async () =>
+        Response.json(
+          {
+            type: 'error',
+            error: {
+              type: status === 429 ? 'rate_limit_error' : 'invalid_request_error',
+              message:
+                'You have reached your API usage limits: your organization has crossed its monthly API usage threshold.'
+            }
+          },
+          { status, headers: { 'x-should-retry': 'false' } }
+        )
+      );
+      await expect(ask()).rejects.toMatchObject({ problem: 'no_credit' });
+      expect(server.fetch).toHaveBeenCalledTimes(1);
+      expect(brainState.get().problem?.message).toContain('spending limit');
+    }
+    server.fetch.mockImplementation(async () => respond(events('{"ok":true}')));
+    expect(await ask()).toEqual({ ok: true });
+    expect(brainState.get().problem).toBeNull();
   });
 
   it('asks again when the key was too fast, the background last', async () => {

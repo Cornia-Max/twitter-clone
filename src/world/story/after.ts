@@ -150,6 +150,10 @@ function hire({ name, job, city }: NonNullable<Reading['witness']>): Story['witn
     name,
     occupation: job,
     bio: '',
+    // Whoever has worked in such a house for years does not write like somebody in a chat room.
+    voice: /language|slang|lowercase|emoji|abbrev/i.test(base.voice ?? '')
+      ? 'plain, careful, short sentences'
+      : base.voice,
     location: city?.trim() || undefined,
     age: chaos.int(27, 61),
     interests: [],
@@ -334,10 +338,22 @@ function stirs(storyId: Id, round: number, at: Ms): void {
   const actor =
     who.find(({ id }) => id === story.witness?.actorId && round < 3) ?? who[round % (who.length || 1)];
   if (!actor) return;
+  const days = Math.round((at - story.at) / DAY);
+  const carried = round > 0 && days > 1 ? ` You have said nothing for ${days} days.` : '';
+  // Asked whether they would talk, everybody says 'not today', for months. When the day has come is a matter of chance, of
+  // how large the thing is and of how long they have carried it; what they do on that day is theirs alone.
+  const cannotAnyMore = chaos.float(0, 1) < Math.min(0.85, (0.15 + 0.18 * round) * (0.6 + story.size));
+  const ways =
+    'tell a reporter without their name, warn whoever it is done to, ' +
+    `write to somebody outside like ${playerName()}, make what could be found disappear, or speak up inside.`;
   tryService('agency')?.stir({
     actorIds: [actor.id],
     // All of it has to fit into what somebody can have on their mind (agency cuts at 700).
-    about: `You are one of the few who know this, and it weighs on you: ${inShort(story, 300)} Nobody outside knows. Most people keep quiet most days. Others tell a reporter without their name, warn whoever it is done to, write to somebody outside like ${playerName()}, make what could be found disappear, or speak up inside. What you do depends on what you believe, fear and have to lose.`,
+    about: `You are one of the few who know this, and it weighs on you: ${inShort(story, 230)} Nobody outside knows.${carried} ${
+      cannotAnyMore
+        ? `Today you cannot carry it any longer and do something about it. People in your place ${ways} Which it is, or what else,`
+        : `Most people keep quiet most days. Others ${ways} What you do`
+    } follows from what you believe, fear and have to lose.`,
     within: 12 * HOUR,
     // No headline tells of it. What they do can still be followed back to here.
     because: storyId,

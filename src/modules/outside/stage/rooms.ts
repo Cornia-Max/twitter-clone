@@ -1,4 +1,5 @@
 import { bank, court, government, notary } from './plans/civic';
+import { plot, warehouse } from './plans/industry';
 import { cafe, home, hotel, restaurant } from './plans/living';
 import { airport, other, shop, street, venue } from './plans/public';
 import { ON_THE_WAY } from './plans/travel';
@@ -27,9 +28,13 @@ const DRAW: Record<PlaceKind, Draw> = {
   other
 };
 
+/** What somebody shows who has it to let or to sell. */
+const INDUSTRY: Record<string, Draw> = { property: warehouse, plot };
+
 /** A carriage is a carriage, and the seat of a government and its parliament are no office with counters. */
 const drawOf = (kind: PlaceKind, seed: string): Draw =>
   ON_THE_WAY[/^on:(\w+):/.exec(seed)?.[1] ?? ''] ??
+  (kind === 'other' ? INDUSTRY[seed.split(':')[0]] : undefined) ??
   (kind !== 'government'
     ? (DRAW[kind] ?? other)
     : seed.startsWith('seat:')

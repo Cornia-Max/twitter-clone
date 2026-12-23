@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import cn from 'clsx';
 import { os } from '@/os/api';
 import { iconColour, iconPath, isIconName } from './map/icons';
+import { thinOut } from './map/labels';
 import { mapStyle } from './map/style';
 import type { ReactNode } from 'react';
 import type { GeoJSONSource, Map as LibreMap, Marker } from 'maplibre-gl';
@@ -356,6 +357,8 @@ export function MapView(props: MapViewProps): React.JSX.Element {
     if (!map) return;
     let gone = false;
     const known = shown.current;
+    const tidy = (): void => thinOut([...known.values()].map(({ marker }) => marker));
+    map.on('moveend', tidy);
     void import('./map/engine').then(({ mapLibrary }) => {
       if (gone) return;
       const wanted = new Set(markers?.map(({ id }) => id));
@@ -407,8 +410,12 @@ export function MapView(props: MapViewProps): React.JSX.Element {
           .addTo(map);
         known.set(spot.id, { marker, key });
       }
+      tidy();
     });
-    return () => void (gone = true);
+    return () => {
+      gone = true;
+      map.off('moveend', tidy);
+    };
   }, [map, markers, theme]);
   useEffect(() => {
     const known = shown.current;

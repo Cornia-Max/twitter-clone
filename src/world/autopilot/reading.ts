@@ -152,8 +152,24 @@ export const without = (text: string, sentence: string): string =>
 
 export { bracketsIn, mostMoney, numbersIn };
 
+/** Leaves it to somebody else and says when they hear back. */
+export const defers = (text: string): boolean =>
+  /\b(?:(?:is|are|be|that's|it's) (?:for \w+ to decide|up to \w+|\w+['\u2019]s (?:decision|to decide))|\w+ (?:decides|will decide|has to decide|must decide|needs to decide)|(?:pass|put|take) (?:it|this|that|your \w+) (?:on )?(?:to|back to) \w+|(?:will|['\u2019]ll) (?:have|get|hear) (?:an answer|back))\b/i.test(
+    text
+  ) && !/\b(?:I|we) (?:decide|will decide)\b/i.test(text);
+
 /** It takes back what it has offered itself: nobody does business with somebody like that. */
 export const backsOut = (text: string): boolean =>
   /\b(?:should(?: not|n['\u2019]t) have|was wrong to|had no right to|was not allowed to|wasn['\u2019]t allowed to) (?:\w+ )?(?:offer|agree|promise|say|said|name|quote|give|accept)|\b(?:I|we) (?:have to |must |need to )?(?:withdraw|take (?:that|it|this|my|our|the) [^.!?]{0,30}\bback|take back)\b|\bno right to (?:set|name|offer|give)\b/i.test(
+    text
+  );
+/** Has said yes, and now says that this yes is none. Before a yes the same words are fine. */
+export const closesNothing = (text: string): boolean =>
+  /\b(?:(?:I|we) (?:can(?:not|['\u2019]t)|will not|won['\u2019]t|am not able to|are not able to) (?:\w+ )?(?:close|confirm|settle|finali[sz]e|place|agree(?: to)?|commit(?: to)?) |nothing (?:is|has been|was) (?:agreed|settled|decided)|(?:has|have|needs?) to (?:sign|confirm|approve) (?:it|this|that|the)\b)/i.test(
+    text
+  );
+/** Says that something will come in writing. */
+export const promisesMail = (text: string): boolean =>
+  /\b(?:I|we)(?:['\u2019]ll| will| am going to| are going to) (?:\w+ ){0,3}?(?:send|e-?mail|write|mail|put)\b[^.!?]{0,80}\b(?:e-?mail|mail|in writing|quote|letter|written|you)\b/i.test(
     text
   );

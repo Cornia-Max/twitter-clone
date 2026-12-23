@@ -112,6 +112,12 @@ export function SearchBar({
     ({ status, byVideo, arrival }) => status === 'open' && !byVideo && !arrival
   );
   const now = clock.now();
+  // What is the player's own is found by its name too: no public map knows it.
+  const said = wanted.toLowerCase();
+  const mine = [
+    ...upcoming.map(({ place, title }) => ({ place, note: title })),
+    ...ownHalls().map((place) => ({ place, note: `${place.category} · ${place.city}` }))
+  ].filter(({ place, note }) => `${place.name} ${note}`.toLowerCase().includes(said));
 
   return (
     <div
@@ -126,7 +132,8 @@ export function SearchBar({
         'pointer-events-auto font-google',
         SURFACE,
         open && !wide
-          ? 'absolute inset-0 z-40 flex flex-col'
+          ? // Over the whole app, not only over the strip at the top that holds the field and the chips.
+            'absolute -inset-x-3 -top-3 z-40 flex h-[100cqh] flex-col'
           : cn('relative', FLOAT, open ? 'rounded-[24px] rounded-b-2xl' : 'rounded-[27px]')
       )}
     >
@@ -261,7 +268,12 @@ export function SearchBar({
                 />
               ))}
             </>
-          ) : found?.query === wanted ? (
+          ) : (
+            mine.map(({ place, note }) => (
+              <PlaceLine key={`${place.id} ${note}`} place={place} note={note} onClick={() => pick(place)} />
+            ))
+          )}
+          {wanted.length < 3 ? null : found?.query === wanted ? (
             found.places === null ? (
               <p className={cn('px-6 py-8 text-center text-sm', SOFT)}>
                 Search is not answering. Places on the map and your recent places still work.
@@ -279,7 +291,7 @@ export function SearchBar({
                   onClick={() => pick(place)}
                 />
               ))
-            ) : (
+            ) : mine.length ? null : (
               <p className={cn('px-6 py-8 text-center text-sm', SOFT)}>
                 No place called &ldquo;{wanted}&rdquo; found. Try the street, or add a city.
               </p>

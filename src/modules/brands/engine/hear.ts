@@ -4,7 +4,7 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { chaos, clamp, rng } from '@/kernel/rng';
 import { tryService } from '@/kernel/services';
-import { findActor, getActor, noteAbout } from '@/world/actors';
+import { findActor, getActor, noteAbout, rememberActor } from '@/world/actors';
 import { agreementsWith } from '@/world/agreements';
 import { worldBrief } from '@/world/brief';
 import { asksForProof } from '@/world/doubt';
@@ -19,7 +19,7 @@ import { promiseAmends } from './gifts';
 import { listenerOf } from './list';
 import { FOR_FOUNDERS, LAUNCH, makeOffer, offerRoom, openBid, roomInWords } from './offers';
 import { brands } from './state';
-import { Answer, asMessage, asPost, isWho, same, SYSTEM } from './words';
+import { Answer, asMessage, asPost, atMost, isWho, promisesFree, same, SYSTEM, wrongWay } from './words';
 import type { Id, Ms } from '@/contracts/common';
 import type { SocialService, XAccount, XPost } from '@/contracts/social';
 import type { Present } from './card';
@@ -76,8 +76,13 @@ async function present(x: SocialService, guests: Guest[]): Promise<Present[]> {
     guests.map(async (guest) => {
       const account = (await within(x.lookup(guest.handle), null)) ?? x.account(guest.handle);
       if (!account || account.isPlayer || account.suspended || !isThem(guest, account)) return [];
-      const actor =
+      const met =
         (account.actorId && getActor(account.actorId)) || findActor('x', account.handle) || undefined;
+      // Without the golden badge X cannot tell a burger chain from a person: it would shake hands and write from Gmail.
+      const actor =
+        met?.real && met.kind === 'public_figure' && guest.listener && !guest.listener.person
+          ? rememberActor({ ...met, kind: 'org' })
+          : met;
       return actor?.real && actor.simulatable && !actor.relation.blockedPlayer
         ? [{ ...guest, handle: account.handle, actor, account }]
         : [];
@@ -230,14 +235,40 @@ export async function hear(postId: Id, at: Ms, waited: Ms = 0): Promise<boolean>
             isWho(move.who, account)
         )
     );
+  // "A burger is on the house" and then no burger: a word of theirs has to be true here.
+  const sends = ({ actor, handle }: Present): boolean =>
+    brands.get().gifts.some((one) => one.actorId === actor.id) ||
+    (!!room && (room.kind === 'food' || room.kind === 'parcel') && room.maker.handle === handle);
+  const empty = (): string[] =>
+    answer.complaint
+      ? []
+      : answer.moves
+          .filter(({ text: said }) => promisesFree(said))
+          .filter(({ who }) => here.some((one) => isWho(who, one.account) && !sends(one)))
+          .map(({ who }) => `@${who.replace(/^@/, '')}`);
   // A small account seems to Claude like nobody a president would answer. Asked once more, he does.
-  if (answer.silence === 'none' && quiet().length)
-    answer = await ask(
-      `\nLast time ${quiet()
+  const again = [
+    answer.silence === 'none' &&
+      quiet().length > 0 &&
+      `${quiet()
         .map(({ handle }) => `@${handle}`)
-        .join(' and ')} was missing in moves, or asked for proof.`
-    );
-  answer = { ...answer, moves: answer.moves.filter((move) => !doubts(move)) };
+        .join(' and ')} was missing in moves, or asked for proof.`,
+    answer.offer &&
+      wrongWay(answer.offer) &&
+      `The offer had the post on the account of the company. The player posts it on @${author.handle}, in their own words, and is paid for that.`,
+    empty().length > 0 &&
+      `${empty().join(' and ')} promised something free in public and does not send it: nothing free this time, not even as a joke.`
+  ].filter(Boolean);
+  if (again.length) answer = await ask(`\nLast time this was wrong: ${again.join(' ')}`);
+  if (answer.offer && wrongWay(answer.offer)) answer = { ...answer, offer: null };
+  const liars = empty();
+  answer = {
+    ...answer,
+    moves: answer.moves.filter(
+      (move) =>
+        !doubts(move) && !(liars.includes(`@${move.who.replace(/^@/, '')}`) && promisesFree(move.text))
+    )
+  };
   if (x.post(postId)?.status !== 'live') return done();
 
   // In the past when the world was closed; otherwise from this moment on.
@@ -366,7 +397,7 @@ function play(
     noteAbout(
       guest.actor.id,
       speaks
-        ? `The player wrote on X: "${oneLine(inWords(post.text, post.media)).slice(0, 150)}". ${move.does === 'quote' ? 'Shared it' : 'Answered'} with "${oneLine(text).slice(0, 110)}".${kept ? ` ${kept}` : ''}`
+        ? `The player wrote on X: "${atMost(oneLine(inWords(post.text, post.media)), 150)}". ${move.does === 'quote' ? 'Shared it' : 'Answered'} with "${atMost(oneLine(text), 160)}".${kept ? ` ${kept}` : ''}`
         : kept || null,
       clamp(move.feeling, -5, 5),
       move.does === 'follow' ? 8 : 4,

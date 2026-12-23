@@ -265,7 +265,7 @@ export function pickSome(from: Candidate[], count: number, random: Rng = chaos):
 /* ------------------------------------------------------- stirs ---------------------------------------------------- */
 
 const MOST_WAITING = 80;
-/** News nobody got round to is no news any more. */
+/** News nobody got round to is no news any more. What weighs on somebody does not go away with a few skipped days. */
 const STALE = 5 * DAY;
 
 /** Tells somebody what happened. They will think about it when they get to it. */
@@ -329,8 +329,8 @@ const heat = ({ because, noticeAt }: Stir, at: Ms): number => {
 
 /** Who has come round to what they heard: the big news of the hour first, then who has waited longest. Forgets what went stale. */
 export function dueStirs(at: Ms, count: number): Stir[] {
-  if (agency.get().stirs.some((s) => at - s.noticeAt > STALE))
-    agency.set((s) => void (s.stirs = s.stirs.filter((x) => at - x.noticeAt <= STALE)));
+  const stale = ({ noticeAt, pressing }: Stir): boolean => at - noticeAt > (pressing ? 6 * STALE : STALE);
+  if (agency.get().stirs.some(stale)) agency.set((s) => void (s.stirs = s.stirs.filter((x) => !stale(x))));
   return agency
     .get()
     .stirs.filter((s) => s.noticeAt <= at && hasWill(getActor(s.actorId)) && !busyToday(s.actorId, at))

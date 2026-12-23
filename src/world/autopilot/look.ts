@@ -12,7 +12,7 @@ import { usd } from '@/world/money';
 import { playerName } from '@/world/player';
 import { settings } from '@/world/settings';
 import { createAsk } from './asks';
-import { onPhoneWith } from './calls/state';
+import { calledLately, onPhoneWith } from './calls/state';
 import { purseOf } from './cash';
 import { alwaysTheirs, costOf, holds, judge, promiseOf, withoutGaps } from './limits';
 import { tell } from './notice';
@@ -341,7 +341,8 @@ function settle(by: Pilot, matter: Matter, decided: Decided[], again?: string): 
   const wish = pilot.wishes[matter.id];
   const real = decided.filter(({ act }) => act.id !== 'leave').flatMap((d) => withWords(d, matter, decided));
   const own = !real.length && decided[0] && alwaysTheirs(decided[0].kind);
-  if (own && !again && matter.acts.length && pilot.accept)
+  // What was settled on the phone needs no second no.
+  if (own && !again && matter.acts.length && pilot.accept && !calledLately(matter.actorId))
     return `${own} But the person lets you decide this one, too, and does not want to be asked. Choose what is best for the company, a yes, a no or a counter offer, and give the finished text.`;
   if (own && !again && matter.acts.length)
     return `${own} So it goes to the person as a question. Choose the act you would take, with its text, so that a yes is enough, and write in "holding" only that you have it and come back to them by tomorrow, never the answer itself.`;

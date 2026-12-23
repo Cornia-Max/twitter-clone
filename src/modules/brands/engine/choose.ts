@@ -116,6 +116,15 @@ const WEIGHT = [
 ];
 const weightOf = (line: string): number => (WEIGHT.includes(line) ? WEIGHT.length - WEIGHT.indexOf(line) : 0);
 
+/** Who listens when a known company speaks about itself. Everywhere else it is the others in the same business. */
+const LISTENS: Record<string, string> = {
+  'ai labs': 'people in ai',
+  'tools for builders': 'founders and investors',
+  apps: 'founders and investors'
+};
+/** Somebody speaks for a company, not about their breakfast. */
+const FOR_US = /\b(we|we['’]\w+|our|ours|us|wir|unser\w*|uns|nosotros|nuestr\w+|nous|notre|nos)\b/i;
+
 const AMERICA =
   /\b(americans?|u\.?s\.?a?|united states|trump|vance|white house|washington|congress|tariffs?|texas|california|ohio|pennsylvania|michigan|florida|georgia|arizona|nevada|new york|illinois|indiana|wisconsin|tennessee|carolina|virginia|alabama|kentucky|missouri|iowa|kansas|utah|oregon|detroit|pittsburgh|cleveland|chicago|austin|houston|dallas|atlanta|phoenix|miami|seattle|boston)\b/i;
 
@@ -177,6 +186,9 @@ export function guestsFor(heard: Heard, moments: { at: Ms; handle: string }[]): 
   if (patrons.length && today < often) add(random.pick(patrons), 'passing');
 
   const lines = [...linesAbout(text)].sort((a, b) => weightOf(b) - weightOf(a));
+  // "We will never sell your data" names no subject. From the head of a known company it is news to the whole trade.
+  const trade = listenerOf(own.find((one) => listenerOf(one)) ?? '')?.line;
+  if (!lines.length && trade && FOR_US.test(text)) lines.push(LISTENS[trade] ?? trade);
   const chance = !today ? 0.95 : today >= often ? 0 : Math.min(0.9, 0.5 + often * 0.06);
   if (!lines.length || !random.chance(chance)) return [...guests.values()];
   const lately = new Set(moments.filter((one) => at - one.at < 3 * DAY).map(({ handle }) => handle));

@@ -3,6 +3,7 @@ import { brain, BrainError } from '@/brain';
 import { oneLine, quoted } from '@/brain/quote';
 import { clock } from '@/kernel/clock';
 import { newId } from '@/kernel/ids';
+import { onTask, schedule } from '@/kernel/scheduler';
 import { createSlice } from '@/kernel/slice';
 import { tryService } from '@/kernel/services';
 import { frontParts } from '@/world/console-sections';
@@ -10,7 +11,14 @@ import { playerName } from '@/world/player';
 import { siteOf, sites, undoSiteChange } from '@/world/sites';
 import { getFirm, logged, runs } from './state';
 import type { BrainProblem } from '@/brain';
-import type { Id, Ms } from '@/contracts/common';
+import type { Id, Ms, Unsubscribe } from '@/contracts/common';
+
+declare module '@/kernel/scheduler' {
+  interface TaskMap {
+    /** The web team goes on with what the end of the page cut off. */
+    'hq.front': { id: Id };
+  }
+}
 
 /** One thing that became different, so that it can be taken back again. */
 export type FrontPiece =
@@ -29,6 +37,8 @@ export interface FrontOrder {
   /** What the web team is at right now, what it asks, or why it did not work. */
   note: string;
   pieces: FrontPiece[];
+  /** How often it was taken up again after the phone was closed. */
+  resumed?: number;
 }
 
 export const front = createSlice('hq_front', () => ({ items: [] as FrontOrder[] }), {
@@ -138,10 +148,7 @@ export async function sayFront(companyId: Id, words: string): Promise<void> {
   const firm = getFirm(companyId);
   const text = words.trim().slice(0, 2000);
   if (!firm || !text || !runs(companyId) || isBusyFront(companyId)) return;
-  const host = siteOf(companyId) ?? firm.domain;
-  const parts = frontParts(companyId);
   const mine = front.get().items.filter((one) => one.companyId === companyId);
-  const last = mine.find((one) => one.state === 'done');
   // Only what was asked last waits for an answer.
   const asked = mine[0]?.state === 'asked' ? mine[0] : undefined;
   const id = newId('front');
@@ -157,7 +164,27 @@ export async function sayFront(companyId: Id, words: string): Promise<void> {
       pieces: []
     });
   });
-  const pieces: FrontPiece[] = [];
+  await carryOutFront(id, asked);
+}
+
+/** Does what an order says. What is there already, from before the phone was closed, is not done a second time. */
+async function carryOutFront(id: Id, asked?: FrontOrder): Promise<void> {
+  const { items } = front.get();
+  const place = items.findIndex((one) => one.id === id);
+  const order = items[place];
+  const firm = order && getFirm(order.companyId);
+  if (!firm || order.state !== 'busy') return;
+  const companyId = firm.id;
+  const text = asked ? order.words.slice(asked.words.length + 1) : order.words;
+  const host = siteOf(companyId) ?? firm.domain;
+  const parts = frontParts(companyId);
+  const last = items.slice(place + 1).find((one) => one.companyId === companyId && one.state === 'done');
+  const pieces: FrontPiece[] = [...order.pieces];
+  // Noted at once: it can only be taken back when it is known, also after the phone was closed in the middle.
+  const did = (piece: FrontPiece): void => {
+    pieces.push(piece);
+    edit(id, (one) => void (one.pieces = [...pieces]));
+  };
   const fail = (note: string): void =>
     edit(id, (one) => {
       one.state = pieces.length ? 'done' : 'failed';
@@ -194,14 +221,23 @@ export async function sayFront(companyId: Id, words: string): Promise<void> {
         one.state = 'asked';
         one.note = plan.question.trim();
       });
+    let already = false;
     for (const { where, what } of plan.jobs) {
       const part = parts.find((one) => one.id === where);
       if (!part || pieces.some((piece) => piece.kind === 'part' && piece.id === where)) continue;
       const after = oneLine(what)
         .replace(/^["“”]+|["“”]+$/g, '')
         .slice(0, 240);
-      part.put(after);
-      pieces.push({ kind: 'part', id: part.id, label: part.label, before: part.now, after });
+      // The rest of the last job comes along when only one thing of it was meant.
+      if (
+        after === oneLine(part.now) ||
+        last?.pieces.some((piece) => piece.kind === 'part' && piece.id === where && piece.after === after)
+      ) {
+        already = true;
+        continue;
+      }
+      const shown = part.put(after) || after;
+      did({ kind: 'part', id: part.id, label: part.label, before: part.now, after: shown });
     }
     const team = tryService('sites');
     const page = plan.jobs.find(({ where, what }) => where === 'new_page' && isBrief(what))?.what.trim();
@@ -214,17 +250,18 @@ export async function sayFront(companyId: Id, words: string): Promise<void> {
     }
     let missed = false;
     for (const [path, briefs] of host && team ? [...pages].slice(0, 3) : []) {
+      if (pieces.some((piece) => piece.kind === 'site' && piece.path === path)) continue;
       edit(id, (one) => void (one.note = 'Changing the page'));
       const brief = briefs.join('\n');
-      const done = await team!.change({ host: host!, path, byId: companyId, brief });
-      if (done) pieces.push({ kind: 'site', id: done.id, text: brief, path });
+      const done = await team!.change({ host: host!, path, byId: companyId, brief, lane: 'live' });
+      if (done) did({ kind: 'site', id: done.id, text: brief, path });
       else missed = true;
     }
-    if (host && team && page) {
+    if (host && team && page && !pieces.some(({ kind }) => kind === 'page')) {
       edit(id, (one) => void (one.note = 'Writing the new page'));
-      const made = await team.announce({ host, byId: companyId, brief: page, kind: 'page' });
+      const made = await team.announce({ host, byId: companyId, brief: page, kind: 'page', lane: 'live' });
       if (made) {
-        pieces.push({ kind: 'page', url: made.url, text: page });
+        did({ kind: 'page', url: made.url, text: page });
         // The page it was written again for goes, whatever address the new one got.
         if (plan.instead)
           for (const piece of last?.pieces ?? [])
@@ -239,9 +276,11 @@ export async function sayFront(companyId: Id, words: string): Promise<void> {
       );
     if (!pieces.length)
       return fail(
-        host
-          ? 'Nothing came of it. Say what should be different, and where.'
-          : `${firm.name} has no website yet.`
+        already
+          ? 'It stands there like that already.'
+          : host
+            ? 'Nothing came of it. Say what should be different, and where.'
+            : `${firm.name} has no website yet.`
       );
     edit(id, (one) => {
       one.state = 'done';
@@ -255,12 +294,26 @@ export async function sayFront(companyId: Id, words: string): Promise<void> {
   }
 }
 
-/** Work that was cut off by a reload is not going on any more. */
-export const settleFront = (): void =>
+/** An order that never comes to an end is given up on after this many times. */
+const RESUMES = 3;
+
+/** Work that was cut off when the phone was closed goes on, as it would in any company. */
+export const settleFront = (): void => {
   front.set((s) => {
-    for (const one of s.items)
-      if (one.state === 'busy') {
-        one.state = 'failed';
-        one.note = 'The phone was closed in the middle of it. Say it again.';
-      }
+    for (const one of s.items) {
+      if (one.state !== 'busy') continue;
+      one.resumed = (one.resumed ?? 0) + 1;
+      one.note = 'The web team goes on with it';
+      if (one.resumed <= RESUMES) continue;
+      one.state = one.pieces.length ? 'done' : 'failed';
+      one.note = 'The phone was closed in the middle of it. Say it again.';
+    }
   });
+  for (const { id, state } of front.get().items)
+    if (state === 'busy') schedule('hq.front', { id }, { in: 0, key: `hq.front:${id}` });
+};
+
+export const startFront = (): Unsubscribe[] => {
+  settleFront();
+  return [onTask('hq.front', ({ id }) => carryOutFront(id))];
+};

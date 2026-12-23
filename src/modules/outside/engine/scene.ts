@@ -41,9 +41,13 @@ import type { Encounter, Scene, ScenePerson } from './types';
 export const currentScene = (): Scene | null => outside.get().scene;
 const setScene = (scene: Scene | null): void => outside.set((s) => void (s.scene = scene));
 
-export async function loadRoom(kind: PlaceKind, seed: string): Promise<Room> {
+/** What a room looks like follows from the place; an empty plot has no hall on it. */
+export const roomSeed = ({ id, category }: Place): string =>
+  category === 'Industrial plot' ? `plot:${id}` : id;
+
+export async function loadRoom(place: Place): Promise<Room> {
   const { roomOf } = await import('../stage/rooms');
-  return roomOf(kind, seed);
+  return roomOf(place.kind, roomSeed(place));
 }
 
 const say = (error: unknown): string =>
@@ -207,7 +211,7 @@ function belongings(): string {
 async function placeText(scene: Scene): Promise<string> {
   const { place } = scene;
   const now = clock.now();
-  const [weather, room] = await Promise.all([weatherAt(place), loadRoom(place.kind, place.id)]);
+  const [weather, room] = await Promise.all([weatherAt(place), loadRoom(place)]);
   const sky = skyFrom(weather, now, place);
   const before = pastAt(place.id).slice(0, 3);
   const hours = hoursText(place, now);
@@ -271,7 +275,7 @@ export async function openScene(): Promise<void> {
   });
   const expected = Object.fromEntries(scene.people.map((person) => [person.id, person]));
   try {
-    const [where, room] = await Promise.all([placeText(scene), loadRoom(scene.place.kind, scene.place.id)]);
+    const [where, room] = await Promise.all([placeText(scene), loadRoom(scene.place)]);
     const listed = scene.people.map((person) => personCard(person, scene.situation)).join('\n\n');
     const mood = rng(scene.id);
     // In a carriage the player has a seat of their own.
@@ -377,9 +381,11 @@ const meetingTown = ({ place, byVideo }: Scene): Place =>
   byVideo || sameArea(place, homePlace()) ? homePlace() : place;
 
 /** Everything that can really come out of this moment, and through whom. */
-export function offersIn(scene: Scene): Offer[] {
+export function offersIn(scene: Scene, room?: Room): Offer[] {
   const here = scene.people.filter((person) => person.present);
   const ids = here.map(({ id }) => id);
+  const customers = new Set(room?.spots.filter(({ role }) => role === 'customer').map(({ id }) => id));
+  const staff = here.filter(({ spotId }) => !customers.has(spotId)).map(({ id }) => id);
   const { place } = scene;
   const offers: Offer[] = [];
   const add = (offer: Offer): void => {
@@ -398,7 +404,7 @@ export function offersIn(scene: Scene): Offer[] {
     for (const ability of outcomesOf(visit)) add({ ability, who: [...invited, 'world'] });
   }
   for (const ability of [...hallDeeds(place), ...branchDeeds(place), ...borderDeeds(place)])
-    add({ ability, who: ids });
+    add({ ability, who: staff.length ? staff : ids });
   const strangers = here.filter((person) => !person.actorId).map(({ id }) => id);
   if (strangers.length)
     add({
@@ -528,9 +534,9 @@ const DOOR = {
 };
 
 async function moment(scene: Scene, doing: Doing): Promise<void> {
-  const [where, room] = await Promise.all([placeText(scene), loadRoom(scene.place.kind, scene.place.id)]);
+  const [where, room] = await Promise.all([placeText(scene), loadRoom(scene.place)]);
   const spots = new Set(room.spots.map(({ id }) => id));
-  const everyOffer = offersIn(scene);
+  const everyOffer = offersIn(scene, room);
   const here = scene.people.filter((person) => person.present);
   const last = doing.text ?? scene.lines.at(-1)?.say ?? '';
   const gone = scene.people.filter((person) => !person.present).map(({ name }) => name);

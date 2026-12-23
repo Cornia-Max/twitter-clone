@@ -17,7 +17,7 @@ export default function LinkPage({ id }: { id: string }): React.JSX.Element {
     prices: s.prices,
     products: s.products
   }));
-  const { payments } = flows.use((s) => ({ payments: s.payments }));
+  const { payments, sessions } = flows.use((s) => ({ payments: s.payments, sessions: s.sessions }));
   const link = links[id];
   const crumb = { label: 'Payment Links', to: '/payment-links' };
   if (!link)
@@ -27,7 +27,9 @@ export default function LinkPage({ id }: { id: string }): React.JSX.Element {
         <Empty title='We couldn’t find that payment link'>It may belong to the other mode.</Empty>
       </>
     );
-  const paid = payments.filter((p) => p.linkId === id);
+  // The first payment of a subscription belongs to an invoice: only the checkout knows which link it came through.
+  const through = new Set(Object.values(sessions).flatMap((s) => (s.linkId === id && s.paymentId) || []));
+  const paid = payments.filter((p) => p.linkId === id || through.has(p.id));
   const total = paid.reduce((sum, p) => sum + (p.status === 'succeeded' ? p.amountCents : 0), 0);
   const url = linkUrl(link);
   return (

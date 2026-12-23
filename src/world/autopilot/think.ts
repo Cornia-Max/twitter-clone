@@ -14,8 +14,9 @@ import { helper } from '@/world/helper/state';
 import { recall } from '@/world/journal';
 import { cashflow, money, usd } from '@/world/money';
 import { factsOf } from '@/world/papers/facts';
-import { playerName } from '@/world/player';
+import { getPlayer, playerName } from '@/world/player';
 import { playerKnows } from '@/world/story/door';
+import { asLine, neutralFor } from './calls/neutral';
 import { KINDS } from './limits';
 import { factsFrom } from './registry';
 import { AREAS, autopilot, usedToday } from './state';
@@ -301,14 +302,14 @@ export async function decide(
       {
         matter,
         act,
-        text: d.text?.trim() || undefined,
+        text: d.text ? neutralFor(d.text.trim(), getPlayer()?.firstName ?? '') || undefined : undefined,
         cents: d.usd && d.usd > 0 ? Math.round(d.usd * 100) : undefined,
         pick: d.pick?.trim() || undefined,
         papers: d.papers,
         costsUsd: Math.max(0, d.costs_usd),
         comesIn: d.comes_in,
-        label: labelOf(d.label, act),
-        why: named(d.why.trim()),
+        label: asLine(labelOf(d.label, act)),
+        why: asLine(named(d.why.trim())).replace(/(?<=[\p{L}\d)])$/u, '.'),
         kind: d.kind,
         sure: d.sure === 'sure',
         holding: d.holding?.trim() || undefined,
@@ -317,7 +318,7 @@ export async function decide(
             ? {
                 act: careful,
                 text: d.careful.text?.trim() || undefined,
-                label: d.careful.label.trim() || 'Leave it'
+                label: asLine(d.careful.label.trim()) || 'Leave it'
               }
             : undefined
       }

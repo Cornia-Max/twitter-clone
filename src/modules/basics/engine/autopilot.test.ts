@@ -15,7 +15,7 @@ import { hangUpFor, startCalls } from './calls/calls';
 import { callNow, calls } from './calls/state';
 import { isBlocked } from './contacts';
 import { contactsState } from './contacts-state';
-import { shownAt } from './directory';
+import { partyAt, shownAt } from './directory';
 import type { Player } from '@/contracts/identity';
 import type * as Voice from '@/world/voice';
 
@@ -237,13 +237,27 @@ it('gives the call to the player who takes it over', async () => {
 
 it('a page that was closed in the middle of a call still thinks about what was said', async () => {
   ring();
-  await pass(8000);
+  await pass(16_000);
+  expect(lines().filter(([by]) => by === 'bot').length).toBeGreaterThan(1);
   stops.splice(0).forEach((end) => end());
   callNow.set((s) => void (s.call = null));
   expect(phoneTalks.get().talks[0].state).toBe('on');
   stops = [...startCalls(), ...startAutopilotCalls()];
   await pass(6000);
   expect(asked.at(-1)?.task).toBe('autopilot.call.after');
+});
+
+it('somebody who was cut off before anything was said rings again', async () => {
+  ring();
+  await pass(3000);
+  stops.splice(0).forEach((end) => end());
+  callNow.set((s) => void (s.call = null));
+  stops = [...startCalls(), ...startAutopilotCalls()];
+  expect(phoneTalks.get().talks[0]).toMatchObject({ state: 'done', result: 'The line dropped' });
+  await pass(23_000);
+  await pass(4000);
+  expect(phoneTalks.get().talks).toHaveLength(2);
+  expect(asked.some(({ task }) => task === 'autopilot.call.after')).toBe(false);
 });
 
 it('keeps what the player whispers for the whole call, and says it was done only when it was', async () => {
@@ -296,6 +310,29 @@ it('says goodbye to the first caller, and the player has the second one', async 
   expect(phoneTalks.get().talks.at(-1)!.lines.at(-1)!.text).toMatch(/Goodbye\.$/);
 });
 
+it('reaches somebody at the number they rang from, also when their own is another one', async () => {
+  service('calls').ring({ actorId: 'ann', number: '+1 (360) 555-0129', situation: 'She sells paper.' });
+  await pass(4000);
+  hangUpFor(callNow.get().call!.id);
+  await pass(3000);
+  expect(partyAt('+1 (360) 555-0129')).toMatchObject({
+    kind: 'person',
+    actorId: 'ann',
+    number: '+1 (360) 555-0129'
+  });
+});
+
+it('takes the second caller when it is through with the first, however long that takes', async () => {
+  rememberActor({ ...persona('ben'), id: 'ben', name: 'Ben Ode' });
+  ring();
+  await pass(4000);
+  service('calls').ring({ actorId: 'ben', situation: 'He asks for ten maps.' });
+  await pass(60_000);
+  hangUpFor(phoneTalks.get().talks[0].id);
+  await pass(20_000);
+  expect(phoneTalks.get().talks.some(({ actorId }) => actorId === 'ben')).toBe(true);
+});
+
 it('rings again when nobody picks up, with what the player has said yes to', async () => {
   const words = 'Yes, we take it for $3,300.';
   schedule(
@@ -320,4 +357,13 @@ it('rings again when nobody picks up, with what the player has said yes to', asy
   expect(again.payload).toMatchObject({ missed: 1, orders: [words], goal: words });
   expect(again.at - clock.now()).toBeGreaterThan(50 * 60_000);
   expect(autopilot.get().log[0].note).toMatch(/^I try again/);
+});
+
+it('writes to the address that somebody gives on the phone, unless they have written from another one', async () => {
+  theirs = 'Send it to ann at cedarandpine dot com, please.';
+  words.push({ says: 'I will. Goodbye.', over: true });
+  settled = settle();
+  ring();
+  await pass(40_000);
+  expect(actors.get().byId.ann.handles.email).toBe('ann@cedarandpine.com');
 });

@@ -150,6 +150,28 @@ function placed(prompt: string): string {
   return `<known_to_few>\n${matters.join('\n')}\n${manner.join('\n')}\n</known_to_few>\n${text}`;
 }
 
+/**
+ * For whoever writes the day of the one who runs a house: a secret their own house has part in can end up on their desk,
+ * long before anybody outside hears of it. '' for every house without one.
+ */
+export function secretOfHouse(house: Actor | undefined): string {
+  if (!house) return '';
+  const story = stories
+    .get()
+    .items.find(
+      (one) =>
+        !one.goneAt &&
+        !one.endedAt &&
+        one.known !== 'me' &&
+        !isOut(one) &&
+        one.size >= 0.1 &&
+        sideOf(one, house)
+    );
+  return story
+    ? `True inside this company and NOT public (${when(story)}): ${core(story, 200)} Only those whose work it is know it. When something about it needs the head of the company, one of them brings it, in private.`
+    : '';
+}
+
 /** Stands in what ./check has found out about a file: then the dates are in there already. */
 export const CHECKED = 'Whoever looks into these files finds';
 const HAS_FILE = /\[(?:Attachment|file|image|gif)\b|<file name=/;

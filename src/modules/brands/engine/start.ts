@@ -5,9 +5,11 @@ import { chaos } from '@/kernel/rng';
 import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
 import { provide, tryService } from '@/kernel/services';
 import { officialOf } from '@/world/governments';
+import { objectWith } from '@/world/partners';
 import { grantPowers } from '@/world/powers';
-import { arrive, giftPowers } from './gifts';
+import { arrive, giftPowers, unsent } from './gifts';
 import { hear } from './hear';
+import { companiesNamed } from './list';
 import { lapse } from './offers';
 import { brands } from './state';
 import type { Id, Unsubscribe } from '@/contracts/common';
@@ -22,6 +24,7 @@ declare module '@/kernel/scheduler' {
 export function startBrands(): Unsubscribe[] {
   provide('brands', {
     hears: (handle) => !officialOf(handle),
+    named: companiesNamed,
     gifts: (accountId) =>
       brands
         .get()
@@ -57,6 +60,7 @@ export function startBrands(): Unsubscribe[] {
     onTask('brands.lapse', ({ actorId, at }, task) => lapse(actorId, at, task.at)),
     onTask('brands.arrives', ({ giftId }, task) => arrive(giftId, task.at)),
     // Whoever offered something hands it over themselves, in the middle of the conversation.
-    grantPowers('brands', giftPowers, { always: true })
+    grantPowers('brands', giftPowers, { always: true }),
+    objectWith(unsent)
   ];
 }

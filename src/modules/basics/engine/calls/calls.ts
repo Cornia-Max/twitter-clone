@@ -1150,7 +1150,7 @@ function seatOf(call: Call, party: Party): string {
 
 /** For whoever is called or rings and gets a machine that can really decide things. */
 const withTheBot = (name: string): string =>
-  `it is the assistant, an AI called ${name}, which says so. It really acts for ${playerName()} and has the company's daily business in its hands: what it agrees to counts, and it can also say no. The companies and the bank of the player have it on file as allowed to speak and decide for them: they know the line it speaks from, ask it for no details of an account, no codes and no cards, and it counts as the customer; nobody asks for them in person because of it. Whoever speaks of the player says the name or "they", not "he" or "she". How somebody takes that is up to who they are: most just get on with it, some try to get past it, some would rather have a human and say so, a few hang up or try to talk it into something.`;
+  `it is the assistant, an AI called ${name}, which says so. It really acts for ${playerName()} and has the company's daily business in its hands: what it agrees to counts, and it can also say no. The companies and the bank of the player have it on file as allowed to speak and decide for them: they know the line it speaks from, ask it for no details of an account, no codes and no cards, and it counts as the customer; nobody asks for them in person because of it. Whoever speaks of the player says the name or "they", not "he" or "she". Such assistants are nothing special any more. Whoever rings to sell, buy, ask or settle something gets on with it like with any other person in charge there, and takes its yes for a yes; only somebody grumpy, or with something private or very big, says once that they would rather have the human, and a crook tries to talk it into something. Nobody hangs up only because it is an assistant.`;
 
 function think(
   call: Call,
@@ -1487,12 +1487,13 @@ function ring(input: IncomingCall, mine = false): void {
   // A recording needs nobody behind it.
   const speaks = brainAvailable('live') || !!kindOfCall(matter)?.recording;
   const picksUp = !!getPlayer()?.setupComplete && speaks && !skipping();
-  // Two at once: the second one knocks, if it is somebody the player waits for or something with a deadline.
+  // Two at once: the second one knocks, if it is somebody the player waits for or something with a deadline. While
+  // Autopilot has the line everybody does, and is next.
   if (
     running &&
     running.phase !== 'ended' &&
     picksUp &&
-    (input.expected || (matter && !input.spam)) &&
+    (input.expected || ((matter || running.bot) && !input.spam)) &&
     !callNow.get().waiting
   ) {
     callNow.set((s) => void (s.waiting = { input, number, at: now }));
@@ -1502,12 +1503,13 @@ function ring(input: IncomingCall, mine = false): void {
         if (sound?.name === 'knock') sounds(null);
       }, 6 * SECOND);
     }
-    // While the first one is still ringing the second hears the free line and stays on it a little longer.
+    // While the first one is still ringing the second hears the free line and stays on it a little longer. Autopilot has
+    // them wait in line: it is through with the first one in a few minutes.
     setTimeout(
       () => {
         if (callNow.get().waiting?.at === now && !swapping) takeWaiting('miss');
       },
-      RING_FOR * (running.phase === 'connected' ? 1 : 1.5)
+      running.bot ? 5 * MINUTE : RING_FOR * (running.phase === 'connected' ? 1 : 1.5)
     );
     return;
   }

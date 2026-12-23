@@ -20,6 +20,7 @@ import { orgActor, findOrg } from './orgs';
 import { persona } from './personas';
 import { seats } from './seats';
 import { secrets } from './settings';
+import type { Actor } from '@/contracts/actors';
 
 const blank = slices.exportAll();
 const answer = {
@@ -160,4 +161,18 @@ it('says nothing of people, of unknown names and of companies that exist only he
   expect(await fameOf(rememberActor({ ...people[1], id: 'co:1', kind: 'org' }))).toBeUndefined();
   expect(await fameOf(anthropic())).toBeUndefined();
   expect(knownFor('co:1', 'Larkfield')).toBe('');
+});
+
+it('measures everybody in politics alike, in office or not', async () => {
+  const known = (name: string, x: string) =>
+    rememberActor({
+      ...persona(`politics:${x}`),
+      ...{ id: `x_${x}`, name, kind: 'public_figure', real: true, simulatable: true, handles: { x } },
+      ...{ interests: ['politics'], reach: 9_000_000 }
+    } as Actor);
+  const [now, before] = await Promise.all(
+    [known('In Office', 'realDonaldTrump'), known('Out Of Office', 'BarackObama')].map((one) => fameOf(one))
+  );
+  expect(before).toMatchObject({ politics: true, shares: now!.shares });
+  expect(before!.shares.fan).toBe(before!.shares.critic);
 });

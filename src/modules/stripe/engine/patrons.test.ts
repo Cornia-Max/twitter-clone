@@ -5,6 +5,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { runDueTasks } from '@/kernel/scheduler';
 import { provide, tryService } from '@/kernel/services';
 import { createAccount } from '@/world/accounts';
+import { buyerAt } from '@/world/fans';
 import { startStripe } from '.';
 import { activate, openMerchant } from './account';
 import { createProduct } from './catalog';
@@ -99,4 +100,19 @@ it('comes back to customers nobody could be asked about', async () => {
   runDueTasks(clock.now());
   await vi.waitFor(() => expect(flows.get().customers[customerId].thinksAt).toBeGreaterThan(clock.now()));
   expect(flows.get().customers[customerId].thoughtAt).toBeUndefined();
+});
+
+it('knows a customer by the address they paid with, and nobody else', () => {
+  const { defaultPriceId } = createProduct(
+    true,
+    { name: 'Tide chart' },
+    { amountCents: 400, interval: 'month' }
+  );
+  const id = subscribe(defaultPriceId!);
+  const customer = flows.get().customers[id];
+  const found = buyerAt(` ${customer.email.toUpperCase()}`);
+  expect(found?.person.name).toBe(customer.name);
+  expect(found?.story).toContain('Tide chart');
+  expect(buyerAt(customer.email)?.person.id).toBe(found?.person.id);
+  expect(buyerAt('stranger@gmail.com')).toBeUndefined();
 });

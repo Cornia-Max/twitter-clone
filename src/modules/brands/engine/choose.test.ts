@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { guestsFor, momentsPerDay, namedIn } from './choose';
-import { LISTENERS, opponentsOf, sameHouse } from './list';
+import { companiesNamed, LISTENERS, opponentsOf, sameHouse } from './list';
 import type { Heard } from './choose';
 
 const heard = (text: string, more: Partial<Heard> = {}): Heard => ({
@@ -45,6 +45,16 @@ describe('who comes', () => {
       guestsFor(heard('hey you', { id, addressed: [handle] }), []).some((one) => one.handle === handle);
     expect(often(with_('Wendys'))).toBe(100);
     expect(often(with_('Apple'))).toBeLessThan(8);
+  });
+  it('people of the trade, when the head of a known company speaks for it and names no subject', () => {
+    const count = (text: string, own?: string[]) =>
+      often((id) => guestsFor(heard(text, { id, ...(own && { own }) }), []).some(({ speaks }) => speaks));
+    const posts = ['We will never sell your data. Ever.', 'Sorry. We broke it, and we fixed it.'];
+    for (const post of posts) {
+      expect(count(post, ['AnthropicAI'])).toBeGreaterThan(85);
+      expect(count(post)).toBeLessThan(5);
+    }
+    expect(count('Good morning. Nice weather today.', ['AnthropicAI'])).toBeLessThan(5);
   });
   it('nobody for a dull post', () => {
     expect(often((id) => guestsFor(heard('Good morning. Nice weather today.', { id }), []).length > 0)).toBe(
@@ -111,6 +121,12 @@ it('lists everybody once, with a name of X', () => {
   expect(LISTENERS.every(({ handle }) => /^\w{1,15}$/.test(handle))).toBe(true);
   // A name in one of the groups that nobody carries would silently never come.
   expect(LISTENERS.filter(({ manner }) => manner).length).toBeGreaterThan(60);
+});
+
+it('finds a company by the first letters, for the field in which one is picked', () => {
+  expect(companiesNamed('duo')[0]?.handle.toLowerCase()).toBe('duolingo');
+  expect(companiesNamed('Burger').map(({ handle }) => handle)).toContain('BurgerKing');
+  expect(companiesNamed('  ')).toEqual([]);
 });
 
 it('names only people of the list as rivals, houses and characters', () => {

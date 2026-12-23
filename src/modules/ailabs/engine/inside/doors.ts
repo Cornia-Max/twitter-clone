@@ -17,7 +17,7 @@ export function startDoors(): void {
         label: 'Status page',
         what: `the status page ${host}: the one notice that says what does not work right now. From the moment it stands there, that part really is slow or fails for people`,
         now: noticeNow(host),
-        rule: `"title: one or two sentences for customers". The title is short and names what is affected, out of ${components.join(', ')}. "over: last words" when the head says that it works again. Empty takes the notice off`,
+        rule: `one line, the headline, a colon, and then one or two sentences for customers, like "Slow answers in the app: Long chats take longer than usual." The headline is short and names what is affected, out of ${components.join(', ')}. When it works again, or is over already as the head tells it, the line ends with "over: " and the last words. Empty takes the notice off`,
         put: (text: string) => putNotice(host, text)
       }));
       const app = productOfLab(id);

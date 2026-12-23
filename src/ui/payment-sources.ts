@@ -17,7 +17,7 @@ export interface PaymentSource {
   account: MoneyAccount;
   card?: PaymentCard;
   availableCents: Cents;
-  /** '$1,204.50 available', '$18,000.00 credit available'. */
+  /** '$1,204.50 available', '$18,000.00 credit': short enough to stand behind the name of a card on a phone. */
   balanceHint: string;
   /** Why it cannot be chosen: 'Locked', 'Expired', 'Restricted'. */
   disabled?: string;
@@ -35,7 +35,7 @@ export function cardExpired(card: PaymentCard, now = clock.now()): boolean {
 }
 
 const hint = (account: MoneyAccount): string =>
-  `${usd(Math.max(0, availableCents(account)))} ${account.creditLimitCents ? 'credit available' : 'available'}`;
+  `${usd(Math.max(0, availableCents(account)))} ${account.creditLimitCents ? 'credit' : 'available'}`;
 
 function describeAccount(account: MoneyAccount): PaymentSource {
   const bank = getBrand(account.institution)?.name ?? account.institution;

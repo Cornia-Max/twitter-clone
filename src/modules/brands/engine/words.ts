@@ -47,7 +47,7 @@ offer is null unless <offer> names who makes one. Then write that one: it has be
 - wants: for paid_post and series one checkable sentence: which name or handle the post has to mention, and that it goes up within a few days (series: one a week, three in all). For business what they would need from the other company. Otherwise ''.
 - condition: what they keep to themselves for now and only bring up later, so it never stands in message: rivals may not be mentioned for a month, nothing about certain other products next to it, the picture must be the player's own, they want to use the post in adverts for free, they read the text before it goes out, they pay 30 days after the post, or one that fits this company better. '' when there is none.
 - message: the first direct message as the player will read it, 15 to 50 words, typed on a phone by the very person who writes the account, in the same voice, humour included; not a form letter, no "we would like to". It picks up the joke or the thing the player wrote, and claims nothing about how the post did. For something free it asks where to send it; for credits whether they want them and for what. For money it says what they want and names exactly the opening sum given in <offer>, nothing higher and no word about a limit. No placeholders, no links, no notes about tone.
-- When <offer> says that nobody makes one: no post promises a message, money, a sponsorship or anything free.
+- When <offer> says that nobody makes one: no post promises a message, money, a sponsorship or anything free. When it names money, no post promises something to eat, a present or anything "on the house" on top: whatever is promised here really has to come.
 
 FIELDS OF moves, in the order in which it happens
 who: the handle without @. does: reply, quote, like, repost, follow or delete. to: "post", or the handle of a guest whose post from this same round it answers. text: the finished post, '' for like, repost, follow and delete. picture: '' nearly always; now and then, for a brand that lives on pictures, one sentence describing a simple drawn picture or meme that goes with the words; never a real person in it. minutes: after how many minutes, 1 to 3 for whoever was addressed or named, up to 60 for others. feeling: -5 to 5, what the player is to them after this. remembers: one short sentence they keep in mind about it.
@@ -141,4 +141,23 @@ export function asPost(text: string, inEarnest = false): string {
   const sentences = post.match(/[^.!?…\n]+(?:[.!?…]+["”’)]*|\n|$)\s*/g) ?? [post];
   while (sentences.length > 1 && FAREWELL.test(sentences.at(-1)!.trim())) sentences.pop();
   return sentences.join('').trim().slice(0, 280);
+}
+
+/** They pay for a post of the player's. Haiku now and then turns it round and wants it on the account of the brand. */
+export const wrongWay = ({ kind, message }: NewOffer): boolean =>
+  (kind === 'paid_post' || kind === 'series') &&
+  /\b(on|to|from) our (own )?(x |official |main )?(account|page|profile|feed|channel|timeline)\b/i.test(
+    message
+  );
+
+/** Something for nothing, promised in public. Only whoever really sends it may say so. */
+export const promisesFree = (text: string): boolean =>
+  /\b(?:on the house|(?:is|are|it['’]s|that['’]s|this one['’]s|all|next (?:one|round)(?: is|['’]s)) on us|our treat|free of charge|for free|we owe you (?:a|an|one|two)|(?:we['’]?(?:ll| will| are|re)|i['’]?ll) (?:send|sending|bring|bringing|ship|shipping|give|giving|hook|buy) (?:you|u|her|him|them|both))\b/i.test(
+    text
+  );
+
+/** Never in the middle of a word: Claude takes the lonely letter at the end for a signature and signs with it. */
+export function atMost(text: string, most: number): string {
+  if (text.length <= most) return text;
+  return `${text.slice(0, most - 1).replace(/\s+\S*$/, '')}…`;
 }

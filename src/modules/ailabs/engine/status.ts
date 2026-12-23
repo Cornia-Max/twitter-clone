@@ -72,6 +72,8 @@ export interface Incident {
   /** Share of requests that fail while it lasts. */
   failing: number;
   updates: { at: Ms; stage: Stage; text: string }[];
+  /** Put up in one line by whoever runs the page, and taken off again the same way. */
+  notice?: true;
 }
 
 /** What people wrote about failures: explanations afterwards, and failures a lab brought on itself. */
@@ -359,56 +361,73 @@ export const noticeNow = (host: string): string => {
   return one ? wordsOf(one) : '';
 };
 /**
- * Puts a notice on a status page in one line: 'title: what happens'. 'over: …' closes the open one, '' takes it off as if
- * it had never been there, and a line that stood there before brings that notice back.
+ * Puts a notice on a status page in one line: 'title: what happens'. 'over: …' closes the open one, also right behind
+ * the words that open it, '' takes it off as if it had never been there, and a line that stood there before brings that
+ * notice back. Gives back in words what stands on the page then.
  */
-export function putNotice(host: string, line: string): void {
+export function putNotice(host: string, line: string): string {
   const page = PAGES.find((entry) => entry.host === host);
-  if (!page) return;
+  if (!page) return '';
   const running = openNotice(host);
-  const text = line.trim();
+  // The word for the place comes along as if it belonged to the headline.
+  const [text, last] = line
+    .trim()
+    .replace(/^["“]?(?:title|headline)\s*:\s*/i, '')
+    .split(/(?<=\S)[\s"”]+over\s*:\s*/i);
+  if (last !== undefined) {
+    const said = putNotice(host, text);
+    const ended = /^["”]?\s*$/.test(last) ? '' : putNotice(host, `over: ${last}`);
+    return [said, ended].filter(Boolean).join(' ');
+  }
   const change = (id: Id, how: (incident: Incident) => void): void =>
     statusBook.set((s) => {
       const incident = s.caused.find((entry) => entry.id === id);
       if (incident) how(incident);
     });
   if (!text) {
-    if (running) statusBook.set((s) => void (s.caused = s.caused.filter(({ id }) => id !== running.id)));
-    return;
+    const off =
+      running ??
+      statusBook
+        .get()
+        .caused.findLast((one) => one.page === host && one.notice && clock.now() - one.from < 2 * DAY);
+    if (off) statusBook.set((s) => void (s.caused = s.caused.filter(({ id }) => id !== off.id)));
+    return '';
   }
   const over = /^over\b\s*:?\s*/i.exec(text);
   if (over) {
-    if (running)
-      updateIncident(
-        running.id,
-        'resolved',
-        text.slice(over[0].length) || 'This incident has been resolved.'
-      );
-    return;
+    if (!running) return '';
+    const words = text.slice(over[0].length) || 'This incident has been resolved.';
+    updateIncident(running.id, 'resolved', words);
+    return `Resolved: ${words}`;
   }
   const colon = text.indexOf(':');
-  const head = (colon < 0 ? text : text.slice(0, colon)).trim();
+  const head = (colon < 0 ? text : text.slice(0, colon)).trim().replace(/\.$/, '');
   const rest = colon < 0 ? '' : text.slice(colon + 1).trim();
   const earlier = statusBook
     .get()
     .caused.findLast((one) => one.page === host && one.title === head && clock.now() - one.from < 2 * DAY);
-  if (earlier && !isOpen(earlier) && earlier.updates.at(-2)?.text === rest)
-    return change(earlier.id, (one) => {
+  if (earlier && !isOpen(earlier) && earlier.updates.at(-2)?.text === rest) {
+    change(earlier.id, (one) => {
       one.updates.pop();
       one.to = OPEN_END;
     });
+    return text;
+  }
   if (running?.title === head) {
-    if (running.updates.at(-2)?.text === rest) return change(running.id, (one) => void one.updates.pop());
-    return updateIncident(running.id, 'identified', rest || text);
+    if (running.updates.at(-2)?.text === rest) change(running.id, (one) => void one.updates.pop());
+    else updateIncident(running.id, 'identified', rest || text);
+    return text;
   }
   const said = text.toLowerCase();
   const hit = page.components.filter((name) => said.includes(name.split(' (')[0].toLowerCase()));
-  declareIncident(host, {
+  const id = declareIncident(host, {
     title: head.slice(0, 120),
     impact: /unavailable|outage|offline|\bdown\b/i.test(head) ? 'critical' : 'minor',
     components: hit.length ? hit : page.components.slice(0, 1),
-    text: rest || 'We are currently investigating this issue.'
+    text: rest || text
   });
+  if (id) change(id, (one) => void (one.notice = true));
+  return text;
 }
 
 export function startStatus(): void {

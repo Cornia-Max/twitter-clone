@@ -17,6 +17,7 @@ import { allHands, approve, giveOrder } from './talk';
 import { changePolicy, decide, fillQueue, getAccount, lookInside } from './trust';
 import { activePeople, edit, getFirm, getThread, hq, runs, staff, talks, trust } from './state';
 import { HOSTS, startHq } from './index';
+import { ordersInTheRoom } from './office';
 import { letGo } from './crew';
 import type { BusinessFacts } from '@/contracts/holdings';
 import type { MoneyAccount } from '@/contracts/money';
@@ -618,6 +619,17 @@ describe('people', () => {
     expect(activePeople(getFirm(DEEP)!).some(({ id }) => id === person.id)).toBe(false);
     expect(levelsNow(getFirm(DEEP)!)!.headcount).toBe(before - 1);
     expect(await perform(person.id, 'quit_job', { text: 'Again' })).toHaveProperty('refused');
+  });
+
+  it('take on what the boss tells them in the building, as a request in the console', () => {
+    const one = activePeople(getFirm(DEEP)!)[0];
+    const [order] = ordersInTheRoom({ ref: DEEP });
+    expect(order.allow?.({ text: 'ok' })).not.toBe(true);
+    const said = order.run({ text: `${getActor(one.id)!.name}: Pin the newest post on X.` });
+    expect(said).toContain('is on it');
+    const thread = Object.values(talks.get().byId).find((t) => t.order?.text === 'Pin the newest post on X.');
+    expect(thread?.withId).toBe(one.id);
+    expect(ordersInTheRoom({ ref: 'nobody' })).toEqual([]);
   });
 
   it('go when they are let go, with their severance out of the company', () => {

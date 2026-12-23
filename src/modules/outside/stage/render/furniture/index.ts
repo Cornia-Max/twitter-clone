@@ -3,6 +3,7 @@ import { rng } from '@/kernel/rng';
 import { CIVIC } from './civic';
 import { FIXTURES } from './fixtures';
 import { GREEN } from './green';
+import { INDUSTRIAL } from './industrial';
 import { LAMPS } from './lamps';
 import { MACHINES } from './machines';
 import { SEATS } from './seats';
@@ -23,7 +24,8 @@ const MAKERS: Record<string, Maker> = {
   ...GREEN,
   ...FIXTURES,
   ...MACHINES,
-  ...CIVIC
+  ...CIVIC,
+  ...INDUSTRIAL
 };
 
 export const canMake = (kind: string): boolean => kind in MAKERS;

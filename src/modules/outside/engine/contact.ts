@@ -89,11 +89,14 @@ export const invitePower = (actor: Actor, near: GeoPlace = homePlace()): Power =
   run: async ({ text }) => {
     const plan = parseInvitation(text, near.timezone);
     if (!plan) return '';
-    const own = actor.kind === 'org' && plan.kind === 'office' ? await officePlace(actor.id) : null;
-    const place = own ?? (await nearest(plan.kind, near));
+    const theirs = actor.kind === 'org' && plan.kind === 'office';
+    const place = (theirs && (await officePlace(actor.id))) || (await nearest(plan.kind, near));
+    // No address of theirs is known in this town: some building of the town, with their name on the door.
+    if (theirs && place.id.startsWith('town:'))
+      Object.assign(place, { id: `${place.id}:${actor.id}`, name: `${actor.name}, ${place.city} office` });
     arrange({
       kind: 'meeting',
-      title: `${actor.name}: ${plan.about}`.slice(0, 90),
+      title: (plan.about.startsWith(actor.name) ? plan.about : `${actor.name}: ${plan.about}`).slice(0, 90),
       place,
       at: plan.at,
       withIds: [actor.id],

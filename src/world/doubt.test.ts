@@ -21,7 +21,15 @@ describe('asking for proof', () => {
     'Send the same speed numbers for the big one.',
     'Show the timings and we will believe it.',
     'i want that in writing',
-    'Fair start imo. Put the numbers on the page when you have them.'
+    'Good to hear it said out loud. Put it in the terms and link the page here.',
+    'Fair start imo. Put the numbers on the page when you have them.',
+    'twice as fast. Fine. Noted, pending proof',
+    'Free for teachers, sure. Show me the limits in writing.',
+    "i'm not switching until i see some numbers",
+    'no numbers, no switch',
+    'citation needed',
+    'trust but verify',
+    'Show us the benchmark settings before the word best.'
   ])('%s', (text) => expect(asksForProof(text)).toBe(true));
   it.each([
     'the numbers on this are insane',
@@ -30,10 +38,15 @@ describe('asking for proof', () => {
     'love that you share the source code',
     'where do i turn it on?',
     'show me where the setting is',
+    'i put it in the notes app and it still works',
     'i need it for my data class tonight',
     'finally. i am better in writing with it than without',
     'been here since the first one. told you all',
     'does it work on my old phone?',
-    'nobody believes me when i say how good this is'
+    'nobody believes me when i say how good this is',
+    'no data leaves my phone and that is why i pay for it',
+    'before i get my numbers done for the taxes i ask it',
+    'show me how you do it and i will do the same',
+    'my order is still pending lol'
   ])('not: %s', (text) => expect(asksForProof(text)).toBe(false));
 });

@@ -444,7 +444,7 @@ function FollowButton({ login, on }: { login: string; on: boolean }): React.JSX.
 }
 
 function RealProfile({ login, tab }: { login: string; tab: Tab }): React.JSX.Element {
-  const { following } = github.use((s) => ({ following: s.following }));
+  const { following } = github.use((s) => ({ following: s.following, repos: s.repos }));
   const profile = useAsync(() => getApi<ApiProfile>(`/users/${login}`), [login], login);
   const list = useAsync(
     () => getApi<ApiRepo[]>(`/users/${login}/repos?per_page=100&sort=pushed`),
@@ -461,7 +461,12 @@ function RealProfile({ login, tab }: { login: string; tab: Tab }): React.JSX.Ele
         <Offline retry={profile.reload} what={`The profile of ${login}`} />
       </div>
     );
-  const rows = (list ?? []).map(rowOfApiRepo);
+  // A company the player runs has opened these since: they stand first, being the newest.
+  const opened = allRepos().filter(
+    ({ owner, private: hidden, removal }) =>
+      owner.toLowerCase() === login.toLowerCase() && !hidden && !removal
+  );
+  const rows = [...ownRows(opened), ...(list ?? []).map(rowOfApiRepo)];
   const top = [...rows]
     .filter(({ view }) => !view.parent)
     .sort((a, b) => b.view.stars - a.view.stars)
@@ -483,7 +488,7 @@ function RealProfile({ login, tab }: { login: string; tab: Tab }): React.JSX.Ele
       }}
       followers={data.followers}
       following={data.following}
-      repos={data.public_repos}
+      repos={data.public_repos + opened.length}
       action={<FollowButton login={data.login} on={data.login in following} />}
     >
       {tab === 'repositories' ? (

@@ -81,6 +81,11 @@ export const setBuyers = (all: typeof paid): void => void (paid = all);
 export const buyers = (): Buyer[] =>
   paid().map(({ person, story }) => ({ person: getActor(person.id) ?? person, story }));
 
+let paidFrom: (address: string) => Buyer | undefined = () => undefined;
+export const setBuyerAt = (find: typeof paidFrom): void => void (paidFrom = find);
+/** Whoever has ever paid the player's own company from this address, happy with it or not. */
+export const buyerAt = (address: string): Buyer | undefined => paidFrom(address);
+
 export interface Name {
   id: Id;
   name: string;

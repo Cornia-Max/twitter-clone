@@ -263,12 +263,12 @@ export const meetUsers = (labId: Id): Promise<void> =>
 
 const TURN = `You play one user of an AI chat app and, where it is asked for, the support team of its company, in a game. The company has just done something about this user. What follows is what would really follow, no kinder: whoever lost something is not won back with a phrase, whoever is told the truth notices it, a copied answer annoys, a refund settles money and not trust, and somebody locked out without a reason is angry or goes public.
 found: only when the company looks into it: what the support team finds out about this case, two sentences, plain, with the cause as far as it can be seen and what could be done. Not always the user's fault, not always the company's. Otherwise empty.
-reply: what the user writes back, in their own way of writing, 4 to 60 words, or empty when they would not answer at all.
+reply: what the user then writes back to the company, as the user, about their own case, in their own way of writing, 4 to 60 words, or empty when they would not answer at all. The company's letter has gone out already and is never written here again: no greeting to the user, no signature of a support team.
 feels: how they feel now. settled: true when nothing more is to be expected from them.
 post: only if this person would now go public about it: their post on X, at most 240 characters. Otherwise empty.`;
 const Turn = z.object({
   found: z.string(),
-  reply: z.string(),
+  reply: z.string().describe('from the user to the company, never the other way round'),
   feels: z.enum(FEELS),
   settled: z.boolean(),
   post: z.string()
@@ -290,28 +290,43 @@ export const treat = (id: Id, act: Act, words = ''): Promise<void> =>
     const app = chatAppOf(user.labId);
     const said = words.trim().slice(0, 1500);
     if (act === 'answer' && !said) return;
-    const answer = await brain.json({
-      task: 'ailabs.inside.user',
-      lane: 'live',
-      system: TURN,
-      prompt: [
-        `<app>${oneLine(app.name)}, by ${labEntry(user.labId)?.name}</app>`,
-        `<user>${user.name}, ${user.who}, plan ${user.plan}. Writes like this: ${oneLine(getActor(user.actorId)?.voice ?? '')} ${standMark(getActor(user.actorId))}\nWhat happened: ${user.did}\nFeels: ${user.feels}. ${user.words ? `Wrote (${user.sign}): "${oneLine(user.words)}"` : ''}</user>`,
-        user.talk.length &&
-          `<so_far>\n${user.talk
-            .slice(-8)
-            .map(
-              ({ by, text }) =>
-                `${by === 'us' ? 'Company' : by === 'them' ? user.name : 'Note'}: ${oneLine(text)}`
-            )
-            .join('\n')}\n</so_far>`,
-        `<now>${DONE[act]}${said ? `\n    ${quoted(said)}` : act === 'suspend' ? ' No reason was given.' : ''}</now>`
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
-      schema: Turn,
-      maxTokens: 700
-    });
+    const first = user.name.split(' ')[0];
+    const ask = (more = ''): Promise<z.infer<typeof Turn>> =>
+      brain.json({
+        task: 'ailabs.inside.user',
+        lane: 'live',
+        system: TURN,
+        prompt: [
+          `<app>${oneLine(app.name)}, by ${labEntry(user.labId)?.name}</app>`,
+          `<user>${user.name}, ${user.who}, plan ${user.plan}. Writes like this: ${oneLine(getActor(user.actorId)?.voice ?? '')} ${standMark(getActor(user.actorId))}\nWhat happened: ${user.did}\nFeels: ${user.feels}. ${user.words ? `Wrote (${user.sign}): "${oneLine(user.words)}"` : ''}</user>`,
+          user.talk.length &&
+            `<so_far>\n${user.talk
+              .slice(-8)
+              .map(
+                ({ by, text }) =>
+                  `${by === 'us' ? 'Company' : by === 'them' ? user.name : 'Note'}: ${oneLine(text)}`
+              )
+              .join('\n')}\n</so_far>`,
+          `<now>${DONE[act]}${said ? `\n    ${quoted(said)}` : act === 'suspend' ? ' No reason was given.' : ''}</now>`,
+          `${user.name} has read that. Now comes what ${first} does.${more}`
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+        schema: Turn,
+        maxTokens: 700
+      });
+    // Sometimes the letter of the company comes back once more instead of an answer to it.
+    const isOurs = ({ reply }: z.infer<typeof Turn>): boolean =>
+      new RegExp(
+        `^\\W*(?:(?:hi|hello|dear|hey)\\s+)?${first.replace(/[^\p{L}]/gu, '.')}\\b\\s*[,:!]`,
+        'iu'
+      ).test(reply) || /\b(?:support|team)\W*$/i.test(reply);
+    let answer = await ask();
+    if (isOurs(answer))
+      answer = await ask(
+        ` It is ${first} who writes in reply, to the company, and not the company to ${first}.`
+      );
+    if (isOurs(answer)) answer.reply = '';
     const at = clock.now();
     const post = answer.post.trim().slice(0, 270);
     const published =

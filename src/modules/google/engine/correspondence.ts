@@ -14,6 +14,7 @@ import { agreementsWith } from '@/world/agreements';
 import { mail, mailHandlerFor } from '@/world/comms';
 import { roleInMail, roleLine } from '@/world/inname';
 import { askDesk, carryOut, deskFor } from '@/world/desks';
+import { buyerAt } from '@/world/fans';
 import { tryService } from '@/kernel/services';
 import { localTime, orgOf } from '@/world/orgs';
 import { usd } from '@/world/money';
@@ -278,6 +279,7 @@ async function situationFor(item: Email, address: string, sender: string, actor?
     (m) => m.threadId === item.threadId && m.provenance !== 'player' && sameMailbox(m.from.email, address)
   );
   const role = roleInMail(item);
+  const bought = org ? undefined : buyerAt(address)?.story;
   // A mail with nothing in it but a GIF.
   const wordless =
     !splitText(item.text).body.trim() &&
@@ -300,6 +302,7 @@ async function situationFor(item: Email, address: string, sender: string, actor?
         ? `${playerName()}, who has written this personally from the shared address "${item.from.name}": one and the same person, also in what they wrote before`
         : item.from.name || 'the player'
     }. A greeting names them, never ${sender}. It is written and signed by ${sender}, who speaks for their own side only: what was asked of them is theirs to do or to refuse.`,
+    bought && `What they have to do with the player's company, and know well: ${bought}`,
     zone && `It is ${localTime(zone, now).text} where they are.`,
     actor?.real &&
       org &&
@@ -573,7 +576,7 @@ onTask('gmail.readMany', async ({ mailId, readers }) => {
       prompt: `${worldBrief()}\n<mail from="${showAddress(item.from)}" recipients="${recipientsOf(item).length}">\nSubject: ${item.subject}\n${item.text.slice(0, 3000)}\n${await describeAttachments(item)}\n</mail>\n${role ? `${roleLine(role)}\n` : ''}${known
         .map(
           ({ address, actor }, i) =>
-            `<reader id="${ids[i]}" address="${address}">\n${actorCard(actor)}\n${departmentOf(address)?.is ?? ''}\n</reader>`
+            `<reader id="${ids[i]}" address="${address}">\n${actorCard(actor)}\n${departmentOf(address)?.is ?? buyerAt(address)?.story ?? ''}\n</reader>`
         )
         .join('\n')}`,
       schema: Answers

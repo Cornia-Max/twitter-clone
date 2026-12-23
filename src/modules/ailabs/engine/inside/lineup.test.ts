@@ -231,6 +231,16 @@ describe('the head of a lab', () => {
     await treat(user.id, 'suspend');
     expect(userById(user.id)).toMatchObject({ feels: 'mixed', suspended: true });
     expect(userById(user.id)?.talk.map(({ by }) => by)).toEqual(['us', 'them', 'note', 'them']);
+    // The company's own letter coming back is no answer to it.
+    const turn = { found: '', feels: 'glad', settled: true, post: '' };
+    ask
+      .mockResolvedValueOnce({
+        ...turn,
+        reply: 'Denise,\n\nThat was our mistake.\n\nClaude Support'
+      } as never)
+      .mockResolvedValue({ ...turn, reply: 'thank you, that helps' } as never);
+    await treat(user.id, 'answer', 'It is repaired.');
+    expect(userById(user.id)?.talk.at(-1)?.text).toBe('thank you, that helps');
     now += 1.1 * DAY;
     expect(needsDay('anthropic')).toBe(true);
   });

@@ -109,6 +109,18 @@ describe('what staff do to the products on an order', () => {
     expect(incidentsOf(HOST).some(({ id }) => id === open.id)).toBe(false);
   });
 
+  it('understands a notice that says in one go what happened and that it is over', () => {
+    sit(true);
+    expect(putNotice(HOST, 'title: Quiet Hours held messages in claude.ai. over: Fixed at noon.')).toBe(
+      'Quiet Hours held messages in claude.ai. Resolved: Fixed at noon.'
+    );
+    const [notice] = incidentsOf(HOST).filter((one) => one.notice);
+    expect(notice.title).toBe('Quiet Hours held messages in claude.ai');
+    expect(notice.updates.map(({ stage }) => stage)).toEqual(['resolved', 'investigating']);
+    putNotice(HOST, '');
+    expect(incidentsOf(HOST).some(({ id }) => id === notice.id)).toBe(false);
+  });
+
   it('plans the day the weights go out, moves it and calls it off', () => {
     sit(true);
     haiku();

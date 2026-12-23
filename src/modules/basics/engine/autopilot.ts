@@ -3,7 +3,7 @@ import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { clockWaits } from '@/kernel/time';
 import { onTask, schedule } from '@/kernel/scheduler';
 import { tryService } from '@/kernel/services';
-import { getActor } from '@/world/actors';
+import { actors, getActor, rememberActor } from '@/world/actors';
 import { addSource, autopilot, pilotOf, running } from '@/world/autopilot';
 import {
   botName,
@@ -28,7 +28,7 @@ import {
   tellCall,
   unable
 } from '@/world/autopilot/calls';
-import { sendEmail } from '@/world/comms';
+import { mail, sendEmail } from '@/world/comms';
 import { findOrg, orgActor, orgOf, zoneOf } from '@/world/orgs';
 import { usd } from '@/world/money';
 import { getPlayer, playerName } from '@/world/player';
@@ -57,6 +57,7 @@ import { isPerson, numberOf, shownAt } from './directory';
 import { isNumber, kindOfNumber, numberKey } from './numbers';
 import type { Id, Ms, Unsubscribe } from '@/contracts/common';
 import type { Act, Matter, Pilot } from '@/world/autopilot';
+import type { IncomingCall } from '@/contracts/system';
 import type { Line, LiveCall, NextWords, PhoneTalk, Said } from '@/world/autopilot/calls';
 import type { Call, CallLine, Seat } from './calls/machine';
 
@@ -69,6 +70,8 @@ declare module '@/kernel/scheduler' {
   interface TaskMap {
     /** A call is over and has to be thought about: what came of it, what follows. */
     'basics.bot.after': { id: Id; tries: number; whole?: { call: Call; side: string[] } };
+    /** The page was closed before they came to their point: they ring once more. */
+    'basics.bot.dropped': { input: IncomingCall };
     /** It rings somebody. */
     'basics.bot.ring': {
       companyId: Id;
@@ -440,6 +443,31 @@ function isUnsettled({ id, pending }: PhoneTalk): boolean {
     log.some((l) => l.matter === own && l.status === 'planned') ||
     asks.some((a) => a.matter === own && a.status === 'open')
   );
+}
+
+/** An invented person who names their mail address on the phone has it: what was promised goes there. */
+function hearAddress({ actorId = '', lines }: PhoneTalk): void {
+  const actor = getActor(actorId);
+  if (!actor || actor.real || !actor.simulatable || actor.kind === 'org') return;
+  const said = lines
+    .flatMap(({ by, text }) => (by === 'them' ? [text] : []))
+    .join('\n')
+    // "nadia at trails dot org"
+    .replace(
+      /\b([\w.+-]+) at ([\w-]+(?: dot [\w-]+)+)/gi,
+      (_, name: string, host: string) => `${name}@${host.replace(/ dot /gi, '.')}`
+    );
+  const given = [...said.matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)].at(-1)?.[0].toLowerCase();
+  const known = actor.handles.email?.toLowerCase();
+  if (!given || given === known) return;
+  const taken = Object.values(actors.get().byId).some(
+    ({ id, handles }) => id !== actorId && handles.email?.toLowerCase() === given
+  );
+  // Whoever has written from the old one keeps it, or the thread would break off.
+  const used =
+    !!known &&
+    mail.get().items.some((m) => [m.from, ...m.to].some(({ email }) => email.toLowerCase() === known));
+  if (!taken && !used) rememberActor({ ...actor, handles: { ...actor.handles, email: given } });
 }
 
 function matterOf(talk: PhoneTalk): Matter {
@@ -900,6 +928,7 @@ export function startAutopilotCalls(): Unsubscribe[] {
       const talk = talkOf(id);
       const entry = calls.get().log.find((e) => e.id === id);
       if (!talk || talk.state !== 'over') return;
+      hearAddress(talk);
       try {
         const settled = settleCall(
           id,
@@ -944,6 +973,7 @@ export function startAutopilotCalls(): Unsubscribe[] {
         tellCall(talk, `${botName()} was on the phone with ${talk.who}`, 'Read what was said.');
       }
     }),
+    onTask('basics.bot.dropped', ({ input }) => tryService('calls')?.ring(input)),
     onTask('basics.bot.ring', (task) => {
       const { companyId, run, number, goal, matter, tries, orders, missed } = task;
       const pilot = pilotOf(companyId);
@@ -995,7 +1025,9 @@ export function startAutopilotCalls(): Unsubscribe[] {
     })
   ];
   // The page was closed in the middle of a call: what was said till then still counts.
-  for (const { id, state } of phoneTalks.get().talks)
+  for (const talk of phoneTalks.get().talks) {
+    const { id, state } = talk;
+    if (state === 'on' && droppedEarly(talk)) continue;
     if (state !== 'done') {
       changeTalk(id, { state: 'over' });
       schedule(
@@ -1004,7 +1036,35 @@ export function startAutopilotCalls(): Unsubscribe[] {
         { at: clock.now() + 3 * SECOND, key: `bot.after:${id}` }
       );
     }
+  }
   return stops;
+}
+
+/** Whoever was cut off before anything was settled rings again and starts anew. */
+function droppedEarly({ id, direction, at, actorId, number, lines }: PhoneTalk): boolean {
+  const entry = calls.get().log.find((e) => e.id === id);
+  if (
+    direction !== 'in' ||
+    !actorId ||
+    !entry?.situation ||
+    lines.filter(({ by }) => by === 'bot').length > 1 ||
+    clock.now() - at > HOUR
+  )
+    return false;
+  changeTalk(id, { state: 'done', result: 'The line dropped' });
+  schedule(
+    'basics.bot.dropped',
+    {
+      input: {
+        actorId,
+        number,
+        situation: `${entry.situation} They rang a minute ago and the line dropped before they had come to their point.`,
+        ...(entry.matter && { matter: entry.matter })
+      }
+    },
+    { at: clock.now() + 20 * SECOND, key: `bot.dropped:${id}` }
+  );
+  return true;
 }
 
 /** The call that is about to be dialled gets its purpose before anybody asks for it. */

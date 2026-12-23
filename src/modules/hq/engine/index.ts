@@ -19,9 +19,9 @@ import { affect, book, cashOf, setPlatform } from './books';
 import { startCrew } from './crew';
 import { startDesk } from './desk';
 import { endFirm, onHolding, startExit } from './exit';
-import { settleFront } from './front';
+import { startFront } from './front';
 import { lookAround, ownerBrief, settleFirms, startLife, startMonths } from './life';
-import { keepOffices, leaveOldOffice } from './office';
+import { keepOffices, leaveOldOffice, startOffice } from './office';
 import { countAgain, lacksNumbers, leaves, openFirm } from './opening';
 import { insidePowers } from './powers';
 import { seatService, startSeat } from './seat';
@@ -166,7 +166,6 @@ function comeBy(now: Ms): void {
 
 export function startHq(): Unsubscribe[] {
   sync();
-  settleFront();
   for (const { id, platform } of Object.values(hq.get().firms))
     if (platform === 'ai') setPlatform(id, platform);
   provide('hq', {
@@ -262,6 +261,8 @@ export function startHq(): Unsubscribe[] {
     ...startSeat(),
     ...startBoard(),
     ...startDesk(),
+    ...startFront(),
+    startOffice(),
     ...startLife()
   ];
 }

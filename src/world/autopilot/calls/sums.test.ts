@@ -46,6 +46,7 @@ describe('the number somebody left', () => {
       'Agent Torres, two oh two, five five five, oh one four three, extension twelve, by Friday at five.',
       '202-555-0143, extension 12'
     ],
+    ['Five oh three, five five five, oh one four seven, extension two two.', '503-555-0147, extension 22'],
     ['Case 24-1187. Ring me at 202-555-0143, extension 12.', '202-555-0143, extension 12'],
     ['You reach us in London on +44 20 7946 0958.', '+44 20 7946 0958'],
     ['The number is 030 5550 0143, ask for Lena.', '030 5550 0143']

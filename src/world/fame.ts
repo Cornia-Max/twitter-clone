@@ -147,17 +147,20 @@ function plainly({ id, name, bio, headline }: Actor): Fame {
   };
 }
 
-/** Whoever governs has as many people behind them as against them here, whatever their party and country. */
-function inOffice(actor: Actor): Fame | undefined {
+/**
+ * Whoever governs, or is known from politics without an office at the moment, has as many people behind them as against
+ * them here, whatever their party and country.
+ */
+function inPolitics(actor: Actor): Fame | undefined {
   const office = officeOf(actor);
-  return (
-    office && {
-      ...{ id: actor.id, name: actor.name, at: 0, known: 'everybody', politics: true },
-      settled: [office.role],
-      ...{ fans: [], users: [], rivals: [], critics: [], jokes: [] },
-      shares: { fan: 38, user: 0, other: 24, rival: 0, critic: 38 }
-    }
-  );
+  if (!office && !(actor.real && actor.kind === 'public_figure' && actor.interests.includes('politics')))
+    return undefined;
+  return {
+    ...{ id: actor.id, name: actor.name, at: 0, known: 'everybody', politics: true },
+    settled: [office?.role ?? 'everybody knows them from politics'],
+    ...{ fans: [], users: [], rivals: [], critics: [], jokes: [] },
+    shares: { fan: 38, user: 0, other: 24, rival: 0, critic: 38 }
+  };
 }
 
 const isKnown = (actor: Actor | undefined): actor is Actor =>
@@ -170,7 +173,7 @@ const asking = new Map<Id, Promise<Fame | undefined>>();
  * throws, and gives nothing for other people, for companies that exist only in this world and for names hardly anybody has heard of.
  */
 export async function fameOf(actor: Actor | undefined, lane: Lane = 'react'): Promise<Fame | undefined> {
-  const office = actor && inOffice(actor);
+  const office = actor && inPolitics(actor);
   if (office) return office;
   if (!isKnown(actor)) return undefined;
   const kept = store.get().byId[actor.id];
@@ -451,7 +454,7 @@ Everybody here knows who ${name} is (${settled[0]}), and nobody asks.
 - SUPPORTERS back them, out loud and glad about it: what they like about this very ${what}, why they voted for it or would, a cheer, a joke at the cost of the other camp.
 - OPPONENTS are against them, just as loud: what they dislike about this very ${what}, what they would rather see done, a joke at the cost of this camp.
 - Who has no opinion talks about what it means for them, or about something else in the ${what}.
-Both camps are equally clever, equally funny and get equally many lines, whoever this is and whatever country or party it is about. Nobody asks for figures or a source. Laughter is spelled as English spells it: lol, haha. They argue about what is said and decided here and about positions everybody knows. No rumours, no crimes nobody was convicted of, nothing about health, family or private life, no hate against groups of people, no threats, no call to vote.
+Both camps are equally clever, equally funny and get equally many lines, whoever this is and whatever country or party it is about. Nobody asks for figures, a study or a source, whatever their line says about how they write. Laughter is spelled as English spells it: lol, haha. They argue about what is said and decided here and about positions everybody knows. No rumours, no crimes nobody was convicted of, nothing about health, family or private life, no hate against groups of people, no threats, no call to vote.
 </standing>`;
 
 /** Whose name or product stands in a text, where it is known already what people think of it. Asks nobody. */

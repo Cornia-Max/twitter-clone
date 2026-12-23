@@ -118,32 +118,48 @@ export interface Room {
   /** Whose credits they are. */
   provider?: string;
   /** They want what another company has already asked for, and know what that one put on the table. */
-  over?: { name: string; cents: Cents };
+  over?: Bid;
 }
 
 const MAKES: Guest['why'][] = ['addressed', 'named'];
 type Guest = Pick<Present, 'why'>;
 
-/** An offer for money that still stands, and that the player talks about here. */
-export function openBid(
-  handles: string[],
-  text: string,
-  now: Ms
-): { name: string; cents: Cents; actorId: Id } | undefined {
+export interface Bid {
+  name: string;
+  actorId: Id;
+  /** What the player says in public that it is. What stands in their messages nobody else knows. */
+  said?: string;
+  /** What it is worth to outbid them. */
+  cents: Cents;
+}
+
+/** An offer for money that still stands and is not signed, and that the player talks about here. */
+export function openBid(handles: string[], text: string, now: Ms): Bid | undefined {
   if (!/[$€£]\s?\d|\b(offer(s|ed|ing)?|sponsor\w*|deal|paid|pay(s|ing)?|dms?|bid|contract)\b/i.test(text))
     return;
   const one = brands
     .get()
     .offers.findLast(
-      ({ handle, openingCents, at, until }) =>
+      ({ actorId, handle, openingCents, at, until }) =>
         !!openingCents &&
+        !agreementsWith(actorId).some((deal) => deal.offeredAt >= at && deal.status !== 'offered') &&
         at <= now &&
         until > now &&
         handles.some((it) => it.toLowerCase() === handle.toLowerCase())
     );
-  return (
-    one && { name: getActor(one.actorId)?.name ?? one.handle, cents: one.openingCents!, actorId: one.actorId }
-  );
+  if (!one) return;
+  const [said, sum] = /[$€£]\s?(\d[\d,]*(?:\.\d+)?)(?!\s?[km]\b)/i.exec(text) ?? [];
+  return {
+    name: getActor(one.actorId)?.name ?? one.handle,
+    actorId: one.actorId,
+    ...(said && { said }),
+    // A sum the player only made up is not followed far.
+    cents: clamp(
+      Math.round(Number(sum?.replaceAll(',', '') ?? 0) * 100),
+      one.openingCents!,
+      one.openingCents! * 3
+    )
+  };
 }
 
 /**
@@ -156,7 +172,7 @@ export function offerRoom(input: {
   author: XAccount;
   here: Present[];
   turn: number;
-  bid?: { name: string; cents: Cents };
+  bid?: Bid;
   now?: Ms;
 }): Room | null {
   const { postId, text, author, here, turn, bid, now = clock.now() } = input;
@@ -237,6 +253,9 @@ export function offerRoom(input: {
   return { maker, kind: 'paid_post', budget };
 }
 
+const isNamedIn = (text: string, { handle, account }: Present): boolean =>
+  [handle, account.name].some((name) => text.toLowerCase().includes(name.toLowerCase()));
+
 /** What stands in the question about it. */
 export function roomInWords({ maker, kind, budget, over }: Room, author: XAccount, postId: Id): string {
   const who = `@${maker.handle}`;
@@ -255,11 +274,21 @@ export function roomInWords({ maker, kind, budget, over }: Room, author: XAccoun
     case 'business':
       return `${who} makes one, kind "business", to ${author.name}: the opening sum for the whole thing is exactly ${sum}, paid by @${maker.handle}.${open}`;
     default:
-      return `${who} makes one, kind "${kind}". The opening sum${kind === 'series' ? ' for all three posts together' : ''} is exactly ${sum}.${open}${over ? ` They have seen that ${over.name} put ${usd(over.cents)} on the table and want the player for themselves; they may tease ${over.name} about it.` : ''}`;
+      return `${who} makes one, kind "${kind}": the player writes ${kind === 'series' ? 'three posts and puts them' : 'one post and puts it'} up on their own account @${author.handle}, never on that of ${who}, and it mentions ${who}. The opening sum${kind === 'series' ? ' for all three posts together' : ''} is exactly ${sum}.${open}${over ? ` They have read here that ${over.name} ${over.said ? `put ${over.said} on the table` : 'made an offer, but not how much, and ask or guess at most'} and want the player for themselves; they may tease ${over.name} about it.` : ''}`;
   }
 }
 
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+/** The player reads it, and to them nobody is "the player". */
+const toYou = (text: string): string =>
+  text
+    .replace(/\bthe player['’]s\b/gi, 'your')
+    .replace(
+      /\bthe player (is|has|was|does|puts|posts|writes|mentions)\b/gi,
+      (_, verb: string) =>
+        `you ${{ is: 'are', has: 'have', was: 'were', does: 'do' }[verb.toLowerCase()] ?? verb.replace(/s$/i, '')}`
+    )
+    .replace(/\bthe player\b/gi, 'you');
 const STANDS = 7 * DAY;
 
 /** They write to the address that stands in the profile, when there is one. */
@@ -285,8 +314,17 @@ export function makeOffer(
   const opening = budget ? usd(budget.openingCents) : '';
   const limit = budget ? usd(budget.limitCents) : '';
   const condition = offer.condition.trim().slice(0, 200);
-  const what = kind === 'credits' ? `${opening} in credits` : offer.what.trim().slice(0, 120);
-  const wants = capital(offer.wants.trim().slice(0, 200)) || capital(what);
+  const what = kind === 'credits' ? `${opening} in credits` : toYou(offer.what.trim().slice(0, 120));
+  const asked = capital(toYou(offer.wants.trim().slice(0, 200)));
+  // What is paid for has to be something one can check, and "the wording first" is not.
+  const checkable = kind === 'business' || kind === 'credits' || isNamedIn(asked, maker);
+  const wants = !money
+    ? asked || capital(what)
+    : checkable && asked
+      ? asked
+      : kind === 'series'
+        ? `Three posts on your X account within three weeks, each mentions @${maker.handle}`
+        : `One post on your X account that mentions @${maker.handle} and goes up within a few days`;
   const word = account.companyId ? `the company behind @${account.handle}` : playerName();
   const via = mailGiven(account, postText) && rng(`via:${postId}`).chance(0.6) ? 'email' : 'x';
   if (money && budget) {
@@ -312,7 +350,7 @@ export function makeOffer(
           kind === 'business'
             ? `The head of partnerships at ${actor.name}, who has a budget for this and closes it after a word with their boss. Businesslike, quick.`
             : `Whoever runs the social media of ${actor.name} and has a small budget of their own. Quick, informal, in the voice of the account; may close this alone.`,
-        text: `We want this, today rather than next month. Opened with ${opening}; can go up to ${limit} and not a dollar beyond, never says so and moves in small steps, a little for every good argument.${over ? ` ${over.name} had offered ${usd(over.cents)}; we want the player before they do.` : ''} ${condition ? `Still has to tell them before anything is signed: ${condition}. ` : ''}Once they say yes to a sum: a contract at once (send_contract) ${duties}. Walks away from rudeness, from spam and from anybody who wants more than the limit twice.`,
+        text: `We want this, today rather than next month. Opened with ${opening}; can go up to ${limit} and not a dollar beyond, never says so and moves in small steps, a little for every good argument.${over ? ` ${over.name} ${over.said ? `had offered ${over.said}` : 'made them an offer, the sum is not known to us'}; we want the player before they do.` : ''} ${condition ? `Still has to tell them before anything is signed: ${condition}. ` : ''}Once they say yes to a sum: a contract at once (send_contract) ${duties}. Walks away from rudeness, from spam and from anybody who wants more than the limit twice.`,
         at
       }
     });

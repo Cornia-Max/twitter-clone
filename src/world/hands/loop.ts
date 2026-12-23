@@ -1,4 +1,5 @@
 import { brain, brainAvailable, BrainError } from '@/brain';
+import { oneLine } from '@/brain/quote';
 import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE, SECOND } from '@/kernel/clock';
 import { onTask, schedule, waitedFor } from '@/kernel/scheduler';
@@ -605,6 +606,10 @@ async function step(job: Job, due: Ms): Promise<void | { retryIn: Ms }> {
       `They had meant to get to it around ${inHomeTime(planned, { hour: 'numeric', minute: '2-digit' })}, and have time for it now already.`,
     work.turns.length > 0 && !!job.restsUntil && 'They come back to it now, as they had meant to.',
     !work.turns.length && 'They sit down and begin.',
+    // Many steps on, with only results in sight, somebody forgets that they were asked, and refuses what they have done.
+    work.turns.length > 0 &&
+      !job.unasked &&
+      `This was asked of them, they said yes and are in the middle of it: "${oneLine(job.goal).slice(-600)}" What the results above show is done; what of it is still missing comes now.`,
     inARow(job) > 2 &&
       `They have written ${inARow(job)} messages in a row since the player's last word. Nobody narrates their work like that: until there is the result, or a question without which it does not go on, says is null.`,
     !heard.length &&

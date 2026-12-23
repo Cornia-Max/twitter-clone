@@ -6,10 +6,12 @@ import { setHolding } from '@/world/holdings';
 import { orgActor, ORGS } from '@/world/orgs';
 import { perform } from '@/world/deeds';
 import { closeTestWorld, openTestWorld, pass } from '@/modules/x/engine/test-world';
+import { gitStore } from '../../git/store';
 import { getApi, getRawFile } from '../data/client';
 import { changed } from './changes';
 import { housePowers, startHouse } from './house';
 import { startReal } from './real';
+import { findRepo } from './state';
 import type { ApiRepo } from '../data/api';
 import type { Unsubscribe } from '@/contracts/common';
 import type { RawResponse } from '@/contracts/mirror';
@@ -108,6 +110,22 @@ it('commits a README that git and the page both show', async () => {
   } as never);
   await act('gh_file', 'hh-rlhf\nsay that it is no longer maintained');
   expect(await getRawFile('anthropics/hh-rlhf', 'main', 'README.md')).toContain('No longer maintained');
+});
+
+it('opens a new repository with a README, and takes it off again', async () => {
+  vi.spyOn(brain, 'json').mockResolvedValue({
+    description: 'Notes for people who work at night',
+    readme: '# quiet-hours\n\nNothing but this page yet.\n'
+  } as never);
+  const done = await act('gh_new', 'quiet-hours\nlicense: MIT\nreadme: what Quiet Hours is');
+  expect(done).toMatchObject({ done: expect.stringContaining('github.com/anthropics/quiet-hours') });
+  const repo = findRepo('anthropics/quiet-hours')!;
+  const tip = await gitStore(repo.volume).ref('refs/heads/main');
+  expect(tip).toBeTruthy();
+  expect(repo).toMatchObject({ private: false, description: 'Notes for people who work at night' });
+  expect(await act('gh_new', 'quiet-hours')).not.toHaveProperty('done');
+  await act('gh_new', 'quiet-hours\nback: yes');
+  expect(findRepo('anthropics/quiet-hours')).toBeUndefined();
 });
 
 it('grants nothing to a company the player does not run', () => {

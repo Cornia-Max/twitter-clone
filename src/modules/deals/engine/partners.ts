@@ -13,6 +13,7 @@ import { hasOwnPapers } from '@/world/account-desk/registry';
 import { actorCard, actors, getActor, noteAbout, rememberActor } from '@/world/actors';
 import {
   agreements,
+  agreementsWith,
   endAgreement,
   getAgreement,
   meetObligation,
@@ -180,6 +181,13 @@ function open(input: Pick<Talk, 'actorId' | 'by' | 'idea' | 'companyId'> & Parti
 /* ------------------------------------------------ what they can do about it --------------------------------------- */
 
 const isPerson = ({ kind }: Actor): boolean => kind === 'persona' || kind === 'public_figure';
+/** The same deal is being written as a contract, or lies there to be signed: shaken on as well, it would be owed twice. */
+const onPaper = (actorId: Id): boolean =>
+  pendingTasks('deals.draft').some(({ payload }) => payload.actorId === actorId) ||
+  agreementsWith(actorId).some(
+    ({ status, handshake, offeredAt }) =>
+      !handshake && (status === 'offered' || (status === 'signed' && clock.now() - offeredAt < 14 * DAY))
+  );
 /** Nobody at Nvidia shakes on something, and nobody at a festival with a website. A baker does, and a singer may. */
 const shakesHands = (actor: Actor): boolean =>
   isPerson(actor) || (!orgOf(actor) && !actor.website && actor.reach <= 20_000);
@@ -367,7 +375,12 @@ function partnerPowers(actor: Actor): Power[] {
       id: 'shake_hands',
       when: 'talk',
       what: 'settle it with a handshake, without papers or lawyers, the way private people and small businesses do. It binds both of you. Only when the player has already said yes, in this conversation, to exactly these terms; as long as they have not, say your terms and wait for their yes. When they accept what you asked for, this is the moment: something that comes first, like money on Monday, is one of the terms and no reason to put it off. text: who does what, how often and by when, with every amount, on both sides.',
-      allow: ({ text }) => ((text?.trim().length ?? 0) < 20 ? 'say what exactly was agreed' : true),
+      allow: ({ text }) =>
+        onPaper(actor.id)
+          ? 'have put this into a contract already; one of the two is enough'
+          : (text?.trim().length ?? 0) < 20
+            ? 'say what exactly was agreed'
+            : true,
       run: ({ text = '' }, moment) => {
         schedule(
           'deals.handshake',
@@ -527,7 +540,7 @@ async function shake(
   at: Ms
 ): Promise<void> {
   const actor = getActor(actorId);
-  if (!actor?.simulatable) return;
+  if (!actor?.simulatable || onPaper(actorId)) return;
   const means = meansOf(actor, companyId);
   const write = (problems: string[]) =>
     brain.json({
@@ -561,7 +574,7 @@ async function shake(
     read = readTerms(note, means);
   }
   const { terms: duties } = read;
-  if (!note.agreed || !duties.obligations.length) return;
+  if (!note.agreed || !duties.obligations.length || onPaper(actorId)) return;
   const names = { player: partyName(companyId), them: actor.name };
   const now = Math.max(at, clock.now() - DAY);
   const agreement = offerAgreement({

@@ -42,6 +42,8 @@ export interface BrandsService {
    * who govern answer on their own as soon as somebody turns to them.
    */
   hears(handle: string): boolean;
+  /** Well-known companies whose name or handle starts like this, for a field in which one is picked. */
+  named(start: string): { handle: string; name: string }[];
   /** Everything free that was promised to this account on X, the newest first. */
   gifts(accountId: Id): BrandGift[];
 }

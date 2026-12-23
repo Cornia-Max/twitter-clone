@@ -73,12 +73,27 @@ const remember = (one: AppFeature, text: string, at: Ms, open = false): void => 
 /* -------------------------------------------------- taking it on -------------------------------------------------- */
 
 const SPOT_WORDS: Record<Spot, string> = {
-  menu: 'a mode in the plus menu beside the message box, on or off',
+  menu: 'a switch right beside the message box, on or off: it stands in the plus menu there',
   answer: 'a button below every answer that does something with it',
   switch: 'a switch in the settings for everybody who wants it',
   page: 'a page of its own in the side bar: a small tool that runs there, keeps its data and can ask the assistant',
   always: 'the assistant simply does it for everybody, nothing to press'
 };
+/** Under these names the engineers know the places: whoever asks for "a switch" need not mean the settings. */
+const PLACES: Record<string, Spot> = {
+  menu: 'menu',
+  answer: 'answer',
+  settings: 'switch',
+  switch: 'switch',
+  page: 'page',
+  always: 'always'
+};
+const placeOf = (text: string): Spot | undefined =>
+  Object.entries(PLACES).find(([name]) => text.trim().toLowerCase().startsWith(name))?.[1];
+const placesOffered = Object.entries(PLACES)
+  .filter(([name]) => name !== 'switch')
+  .map(([name, spot]) => `${name} (${SPOT_WORDS[spot]})`)
+  .join(', ');
 
 interface Wanted {
   name: string;
@@ -89,7 +104,7 @@ interface Wanted {
 /** 'Exam mode | menu | asks questions until … | breaks the long answers' */
 export function readWanted(text = ''): Wanted | null {
   const [name = '', spot = '', what = '', ...rest] = text.split('|').map((part) => part.trim());
-  const at = (Object.keys(SPOTS) as Spot[]).find((key) => spot.toLowerCase().startsWith(key));
+  const at = placeOf(spot);
   return name && at && what
     ? {
         name: oneLine(name).replace(/["“”]/g, '').slice(0, 40),
@@ -372,12 +387,16 @@ export function drop(id: string, why = '', at: Ms = clock.now()): void {
   tryService('hq')?.moveMood(one.by.id, -0.08);
 }
 
-function again(id: string, what: string, days: number, at: Ms): void {
+export function again(id: string, wish: string, days: number, at: Ms): void {
   const one = featureById(id);
   if (!one || one.stage === 'dropped') return;
+  const [, place = '', rest] = /^\s*(\w+)\s*[:|]\s*([\s\S]*)$/.exec(wish) ?? [];
+  const spot = PLACES[place.toLowerCase()];
+  const what = spot ? rest.trim() || `It moves: ${SPOTS[spot].toLowerCase()}` : wish;
   editFeature(id, (f) => {
     f.what = `${f.what} Changed: ${oneLine(what)}`.slice(-900);
     f.stage = 'building';
+    if (spot) f.spot = spot;
     f.startedAt = at;
     f.days = clamp(days, 0.25, 60);
     f.dueAt = at + f.days * DAY;
@@ -420,13 +439,7 @@ function builderPowers(actor: Actor): Power[] {
       id: 'build_feature',
       when: 'talk',
       weight: 0.4,
-      what: `take on something new the boss wants in the ${name} app and really build it. This is the only way anything new gets into the app; at_computer, propose_plan and do_it_now cannot do it. Use it in the answer in which you agree, once it is clear what is wanted; if the order is vague ask one good question first, if you think it is a mistake say so first, if it would harm people refuse. text: "NAME | PLACE | WHAT | PRICE". NAME: what it is called in the app, 1 to 3 words. PLACE is one of: ${Object.entries(
-        SPOT_WORDS
-      )
-        .map(([key, words]) => `${key} (${words})`)
-        .join(
-          ', '
-        )}. WHAT: exactly what it does for a user, one to three sentences. PRICE: what it takes or breaks, your honest words. amount: working days, honest: 2 to 5 for something small, 6 to 15 for a page of its own or anything delicate. Out of reach for everybody here: video, live calls, cameras, other companies' services, other people's data; say so and offer what comes closest.${state ? ` In the app or on the way: ${state}.` : ''}`,
+      what: `take on something new the boss wants in the ${name} app and really build it. This is the only way anything new gets into the app; at_computer, propose_plan and do_it_now cannot do it. Use it in the answer in which you agree, once it is clear what is wanted; if the order is vague ask one good question first, if you think it is a mistake say so first, if it would harm people refuse. text: "NAME | PLACE | WHAT | PRICE". NAME: what it is called in the app, 1 to 3 words. PLACE is where the boss wants it, one of: ${placesOffered}. What you say about the place in your answer has to be the same. WHAT: exactly what it does for a user, one to three sentences. PRICE: what it takes or breaks, your honest words. amount: working days, honest: 2 to 5 for something small, 6 to 15 for a page of its own or anything delicate. Out of reach for everybody here: video, live calls, cameras, other companies' services, other people's data; say so and offer what comes closest.${state ? ` In the app or on the way: ${state}.` : ''}`,
       allow: ({ text, amount }) => {
         const wanted = readWanted(text);
         if (!wanted) return 'text has to be "NAME | PLACE | WHAT | PRICE" with one of the places';
@@ -447,7 +460,13 @@ function builderPowers(actor: Actor): Power[] {
       id: 'change_feature',
       when: 'talk',
       weight: 0.3,
-      what: `change something new in the app that is on the way or out already, let it out now, or take it out. text: "NAME | what shall be different", "NAME | release now" or "NAME | take out". amount: working days for a change. NAME is one of: ${all.map((one) => one.name).join(', ')}`,
+      what: `change something new in the app that is on the way or out already, let it out now, or take it out. text: "NAME | what shall be different", "NAME | release now" or "NAME | take out". When it moves to another place, the new one comes first: "NAME | menu: ...", with the places ${Object.keys(
+        PLACES
+      )
+        .filter((one) => one !== 'switch')
+        .join(
+          ', '
+        )}. amount: working days for a change. NAME is one of: ${all.map((one) => one.name).join(', ')}`,
       allow: ({ text }) =>
         !named(text)
           ? 'text has to begin with the name of one of them'

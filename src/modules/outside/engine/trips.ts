@@ -130,6 +130,8 @@ function depart(option: TravelOption, from: Place, to: Place, extra: Partial<Tri
     s.indoors = false;
     s.outSince = now;
     s.encounter = null;
+    // A room they have already left does not travel along.
+    if (s.scene?.status === 'over') s.scene = null;
   });
   if (option.durationMs <= 0) return arrive(trip.id, now);
   schedule('outside.arrive', { tripId: trip.id }, { at: trip.arriveAt, key: ARRIVAL });

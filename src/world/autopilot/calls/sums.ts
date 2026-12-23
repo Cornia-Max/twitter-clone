@@ -175,8 +175,10 @@ export function spokenDigits(text: string): string {
       ),
       (_, name: string, a: string, b?: string) => {
         const first = ONES.indexOf(a.toLowerCase());
-        const value = first >= 0 ? first : (TENS.indexOf(a.toLowerCase()) + 2) * 10;
-        return `${name} ${value + (b ? ONES.indexOf(b.toLowerCase()) : 0)}`;
+        const second = b ? ONES.indexOf(b.toLowerCase()) : undefined;
+        // "two two" is 22, "twenty two" as well.
+        if (first >= 0) return `${name} ${first}${second ?? ''}`;
+        return `${name} ${(TENS.indexOf(a.toLowerCase()) + 2) * 10 + (second ?? 0)}`;
       }
     );
 }

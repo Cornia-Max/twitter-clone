@@ -10,7 +10,7 @@ import { deliverEmail, notify } from '@/world/comms';
 import { isLinkService, ownHost } from '@/world/desks';
 import { playerName } from '@/world/player';
 import { brands } from './state';
-import type { Actor } from '@/contracts/actors';
+import type { Actor, TranscriptLine } from '@/contracts/actors';
 import type { Id, Ms } from '@/contracts/common';
 import type { Power } from '@/world/powers';
 import type { Gift } from './state';
@@ -74,11 +74,39 @@ export function giftPowers(actor: Actor): Power[] {
       when: 'talk',
       what: gift.amends
         ? `really send the player something to put things right (${gift.what}): a replacement of the same thing, or a new one. Only when they told you what is wrong with it and where to send it, and you believe them. text: what exactly is sent, a comma, and the address they gave.`
-        : `really send what you offered (${gift.what}) to the player. As soon as they said where to; an address, or a place somebody can find, is enough. ${gift.kind === 'food' ? 'It is at their door within the hour.' : 'It arrives in two to four days.'} text: what exactly is sent, a comma, and the address they gave.`,
+        : `really send what you offered (${gift.what}) to the player. As soon as they said where to; an address, or a place somebody can find, is enough. You do this yourself and at once, no colleague confirms it. ${gift.kind === 'food' ? 'It is at their door within the hour.' : 'It arrives in two to four days.'} text: what exactly is sent, a comma, and the address they gave.`,
       allow: ({ text }) => ((text?.trim().length ?? 0) < 12 ? 'say what is sent and to which address' : true),
       run: ({ text = '' }, moment) => send(actor, gift, text.trim(), Math.max(clock.now(), moment?.at ?? 0))
     }
   ];
+}
+
+/** A house number, a street, a place one lives or works at: enough for a courier. */
+const ADDRESS =
+  /\b\d{1,5}[a-z]?,? +(?:[a-z]\.? +)?\p{L}{3,}|\p{L}{3,}(?:stra(?:ss|ß)e|str\.|weg|platz|gasse) *\d|\b(?:street|avenue|road|lane|drive|boulevard|blvd|apartment|apt|suite|dorm|hotel|campus|rue|calle|via|avenida)\b/iu;
+const YES =
+  /\b(?:yes|yeah|yep|yup|sure|please|gladly|absolutely|deal|love|want|take (?:it|them)|thanks?|thank you|let'?s|send|ok|okay|ja|gerne|danke|s[ií]|oui|gracias|merci)\b/iu;
+
+/**
+ * They said where to, or yes, and the answer talks about it without anything being sent: "the team will confirm". Then
+ * the present would never come, so they answer again.
+ */
+export function unsent(
+  actorId: Id,
+  answer: string[],
+  does: string[],
+  transcript: TranscriptLine[]
+): string | undefined {
+  const gift = giftOf(actorId);
+  // What puts a complaint right may still depend on a photo or a receipt.
+  if (!gift || gift.amends || !answer.length || does.includes('send_present')) return undefined;
+  const said = transcript
+    .filter(({ from, at }) => from === 'player' && at >= gift.at)
+    .map(({ text }) => text);
+  const settled =
+    gift.kind === 'credits' ? YES.test(said.at(-1) ?? '') : said.some((text) => ADDRESS.test(text));
+  if (!settled) return undefined;
+  return `send_present: they have not used it, so nothing was sent, though the player ${gift.kind === 'credits' ? 'wants it' : 'said where to'}. There is nobody else who confirms, checks or sends ${gift.what}: it only comes when send_present is used together with this very answer, which then says that it is coming.`;
 }
 
 function giveCredits(actor: Actor, gift: Gift, text: string, at: Ms): string {

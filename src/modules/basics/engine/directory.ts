@@ -8,6 +8,7 @@ import { activeEmployees } from '@/world/company';
 import { persona, personaId } from '@/world/personas';
 import { seats } from '@/world/seats';
 import { getPlayer } from '@/world/player';
+import { calls } from './calls/state';
 import { contactsState } from './contacts-state';
 import { companyLine, isNumber, kindOfNumber, numberKey, prettyNumber, storedNumber } from './numbers';
 import type { Actor } from '@/contracts/actors';
@@ -133,6 +134,12 @@ export function partyAt(number: string): Party {
     return { key: `desk:${domain}`, kind: 'business', desk, actorId: actorOfDomain(domain)?.id, number };
   const actor = actorAt(number);
   if (actor) return partyOfActor(actor);
+  // Whoever rang from another line than their own (a desk, a second phone) is reached there, too.
+  const rang = calls
+    .get()
+    .log.find((e) => e.direction === 'in' && e.actorId && numberKey(e.number) === numberKey(number));
+  const caller = rang?.actorId ? getActor(rang.actorId) : undefined;
+  if (caller) return { ...partyOfActor(caller), number };
   return {
     key: `number:${numberKey(number)}`,
     kind: inService(number) ? 'stranger' : 'nobody',

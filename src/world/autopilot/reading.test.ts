@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { goodLimits, judge } from './limits';
-import { agreedTo, backsOut, commits, declines, isLegal, leaks, unproven } from './reading';
+import {
+  agreedTo,
+  backsOut,
+  closesNothing,
+  commits,
+  declines,
+  defers,
+  isLegal,
+  leaks,
+  promisesMail,
+  unproven
+} from './reading';
 import type { Judged } from './limits';
 
 /* Limits that hit what the player wants are as bad as none: both sides of every rule stand here. */
@@ -171,6 +182,31 @@ describe('keeps its word', () => {
   ])('leaves the rest alone: %s', (text) => expect(backsOut(text)).toBe(false));
 });
 
+describe('a yes that is none', () => {
+  it.each([
+    'I cannot close the order on this call, and I will not confirm it for Alex.',
+    'Nothing is agreed on this call, please send the terms.',
+    'Alex has to sign it first.'
+  ])('%s', (text) => expect(closesNothing(text)).toBe(true));
+  it.each([
+    'Yes, $3,400 for the year, and you get it in writing today.',
+    'We close the order today.',
+    'You have to pay first.'
+  ])('is one: %s', (text) => expect(closesNothing(text)).toBe(false));
+});
+
+describe('a mail that was promised', () => {
+  it.each([
+    'I will send you the quote and the delivery time by email today.',
+    "Fine, I'll put it in writing today.",
+    'The price stands, and we will email you the terms.'
+  ])('%s', (text) => expect(promisesMail(text)).toBe(true));
+  it.each(['Send it in writing, please.', 'I will put it in the calendar.', 'We sent you a mail.'])(
+    'none: %s',
+    (text) => expect(promisesMail(text)).toBe(false)
+  );
+});
+
 describe('who says yes', () => {
   it.each([
     '$4,200 is over what I can agree, so Alex has to decide it.',
@@ -182,4 +218,18 @@ describe('who says yes', () => {
     'it does: %s',
     (text) => expect(commits(text)).toBe(true)
   );
+});
+
+describe('leaves it to somebody else', () => {
+  it.each([
+    'A loan is for Alex to decide, so you will have an answer by Sunday, 11:00 AM.',
+    'Alex decides that.',
+    "I'll pass it on to Alex.",
+    "That is Alex's decision."
+  ])('does: %s', (text) => expect(defers(text)).toBe(true));
+  it.each([
+    'We take the loan at 6 percent, please send the papers.',
+    'No, we pass on the loan.',
+    'I decide that, and it is a no.'
+  ])('does not: %s', (text) => expect(defers(text)).toBe(false));
 });

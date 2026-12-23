@@ -409,8 +409,14 @@ const lacking = (asked: Asked): string =>
       .flatMap((need) => piecesOf(asked, need))
       .filter(({ state }) => state === 'cannot')
       .map(({ id }) => id),
-    playerSites().length ? '' : 'website'
+    playerSites().length ? '' : 'website',
+    // A draft from the day the company was filed still says that the papers are on their way.
+    companyStamp(asked)
   ].join();
+function companyStamp(asked: Asked): string {
+  const company = asked.companyId ? companyById(asked.companyId) : undefined;
+  return company ? `${company.status}:${company.ein ? 'ein' : ''}:${bankOf(company) ? 'bank' : ''}` : '';
+}
 
 /* ------------------------------------------------- what it takes -------------------------------------------------- */
 

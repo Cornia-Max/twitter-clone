@@ -3,6 +3,7 @@ import { mail } from '@/world/comms';
 import { findActor, getActor, rememberActor } from '@/world/actors';
 import { activeEmployees } from '@/world/company';
 import { actorOfDomain, deskFor } from '@/world/desks';
+import { buyerAt } from '@/world/fans';
 import { findOrg, orgActor } from '@/world/orgs';
 import { persona } from '@/world/personas';
 import { inventedOwner } from '@/world/sites';
@@ -115,7 +116,10 @@ export async function whoIsAt(address: string, writtenBy?: string): Promise<Reci
   if (desk) return { kind: 'desk', desk };
   if (isUnattended(address)) return { kind: 'void' };
   const person =
-    (writtenBy ? getActor(writtenBy) : undefined) ?? findActor('email', address) ?? correspondent(address);
+    (writtenBy ? getActor(writtenBy) : undefined) ??
+    buyerAt(address)?.person ??
+    findActor('email', address) ??
+    correspondent(address);
   if (person) return { kind: 'actor', actor: person };
   const invented = inventedOwner(domainOf(address));
   if (invented) return atInventedDomain(address, invented);

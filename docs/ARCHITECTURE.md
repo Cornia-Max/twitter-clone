@@ -386,8 +386,13 @@ between one person and a name (fan, hurt, left, back, closer, with the reason) a
 themselves. Whoever writes a card of an invented person into a prompt puts `standMark(actor)` from `@/world/fans` into it
 (`actorCard` does it already): on the way out the mark becomes how that person stands, if the question is about a known name,
 and disappears otherwise. An app where fans may speak up joins with `addFanPlace`. A company of the player's own starts with
-nobody: only people who have really paid or had to do with it can become fans of it. Who governs has as many supporters as
+nobody: only people who have really paid or had to do with it can become fans of it. Whoever is in politics, in office or not, has as many supporters as
 opponents, by the same words for every party and country.
+
+A mood never turns a supporter into a critic: what somebody does may leave the heart as it was, and only a reason that has to
+do with the name itself (a price, a promise, an answer) changes it and stays in the journal. After skipped days
+`fans/life.ts` asks once for several of them, each deed counted from its own day. `setBuyerAt` lets a mail to a customer of
+the player's company reach that customer, with what they bought; paying alone makes nobody a fan.
 
 ### The head of a well-known place
 

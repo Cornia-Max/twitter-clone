@@ -27,7 +27,8 @@ import {
   textOf,
   voiceOf
 } from './real';
-import { threadsOf } from './state';
+import { openRepoOf, repoSlug } from './repos';
+import { allRepos, findRepo, fullNameOf, github, threadsOf } from './state';
 import { addEvent, setLabels, setState } from './threads';
 import type { Actor } from '@/contracts/actors';
 import type { Ms, Unsubscribe } from '@/contracts/common';
@@ -35,7 +36,7 @@ import type { Line } from '@/world/orders';
 import type { Power } from '@/world/powers';
 import type { ApiIssue, ApiRelease } from '../data/api';
 import type { OrgChange } from './changes';
-import type { Person, RepoRole } from './types';
+import type { Person, RepoRecord, RepoRole } from './types';
 
 /*
  * The organisation of a company the player runs on GitHub, in the hands of the people who work there: what its head can do
@@ -221,7 +222,7 @@ async function release(house: House, text: string): Promise<string> {
   const made = await asWritten(() =>
     brain.json({
       task: 'github.house',
-      lane: 'react',
+      lane: 'live',
       system: WRITER,
       schema: Notes,
       maxTokens: 2500,
@@ -306,7 +307,7 @@ async function conversations(house: House, text: string): Promise<string> {
         const said = await asWritten(() =>
           brain.json({
             task: 'github.house',
-            lane: 'react',
+            lane: 'live',
             system: WRITER,
             schema: Said,
             maxTokens: 900,
@@ -359,6 +360,62 @@ async function conversations(house: House, text: string): Promise<string> {
   return report(house.actor.name, 'GitHub', lines.flat());
 }
 
+/* -------------------------------------------------------- new ------------------------------------------------------- */
+
+const Readme = z.object({
+  description: z.string().describe('the line under the name, under 120 characters'),
+  readme: z.string().describe('the whole README.md, Markdown')
+});
+
+const licenseNamed = (text: string): string | undefined =>
+  /apache/i.test(text)
+    ? 'apache-2.0'
+    : /\bgpl/i.test(text)
+      ? 'gpl-3.0'
+      : /\bmit\b/i.test(text)
+        ? 'mit'
+        : /\bbsd/i.test(text)
+          ? 'bsd-3-clause'
+          : undefined;
+
+/** What was put online here, and is not among the real ones. */
+export const madeHere = (login: string): RepoRecord[] =>
+  allRepos().filter(({ owner, removal }) => owner.toLowerCase() === login.toLowerCase() && !removal);
+
+async function open(house: House, text: string): Promise<string> {
+  const wish = fields(text, ['description', 'license', 'readme', 'back']);
+  const name = repoSlug(wish.head.split('\n')[0].replace(/["'`]/g, '').split('/').at(-1)!.trim());
+  if (!name) return no('it was not said what the repository is called');
+  const full = `${house.login}/${name}`;
+  const there = findRepo(full);
+  if (wish.back !== undefined) {
+    if (!there || !madeHere(house.login).includes(there)) return no(`${full} was not opened here`);
+    github.set((s) => void delete s.repos[there.key]);
+    return `${house.actor.name} took the repository ${full} off GitHub again.`;
+  }
+  await Promise.all(house.logins.map(reposOf));
+  if (there || itemsOf([house.login]).some(({ id }) => id.toLowerCase() === full.toLowerCase()))
+    return no(`${linkOf(full)} exists already`);
+  const said = await asWritten(() =>
+    brain.json({
+      task: 'github.house',
+      lane: 'live',
+      system: WRITER,
+      schema: Readme,
+      maxTokens: 1500,
+      prompt: `${about(house)}\nA new public repository is opened: ${full}\n<order>\n${text}\n</order>\nWrite its first README. It says what this is and what will be found here, as far as the order says so. No code, no command, no file and no link that is not in the order: nothing else lies in the repository yet, and the README says that plainly where a reader would look for it.`
+    })
+  );
+  if (typeof said === 'string') return no(said);
+  const repo = await openRepoOf(house.person, {
+    name,
+    description: (wish.description || said.description).slice(0, 350),
+    readme: said.readme,
+    license: licenseNamed(wish.license ?? '')
+  });
+  return `${house.actor.name} opened the public repository ${fullNameOf(repo)} on GitHub with a README: ${repo.description} ${linkOf(fullNameOf(repo))}`;
+}
+
 /* ------------------------------------------------------- powers ----------------------------------------------------- */
 
 const line = ({ id, downloads, state, createdAt }: Item): string =>
@@ -395,12 +452,13 @@ export function housePowers(actor: Actor): Power[] {
     allow: ({ text }) => (text?.trim() ? true : 'needs a text'),
     ...rest
   });
+  const mine = madeHere(login);
   const names =
     'names of repositories, or "most starred repository", "the oldest repository", "all from 2023"';
   return [
     power({
       id: 'gh_settings',
-      what: `settings of repositories of ${login} on GitHub, also to take such a change back. text: first line ${names}; then on lines of their own what changes: "visibility: private" or "public", "archived: yes" or "no", "name: new-name", "description:", "website:", "topics: a, b", "issues: on" or "off". They have ${plural(items.length, 'repository', 'repositories')}: ${shown(items).map(line).join('; ') || 'not read yet'}${items.length > 13 ? '; and others, which are found by name' : ''}`,
+      what: `settings of repositories of ${login} on GitHub, also to take such a change back. text: first line ${names}; then on lines of their own what changes: "visibility: private" or "public", "archived: yes" or "no", "name: new-name", "description:", "website:", "topics: a, b", "issues: on" or "off". ${items.length ? `They have ${plural(items.length, 'repository', 'repositories')}: ${shown(items).map(line).join('; ')}` : 'GitHub does not say at the moment which ones there are: one that is named in the order counts as being there, and what is meant for GitHub is not done at another place instead'}${items.length > 13 ? '; and others, which are found by name' : ''}`,
       run: async ({ text = '' }) => {
         const { head, ...wish } = fields(text, SETTINGS);
         const list = await found(house, head);
@@ -424,6 +482,11 @@ export function housePowers(actor: Actor): Power[] {
         for (const { id } of list) deleteReal(id);
         return `${actor.name} deleted ${list.map(({ id, downloads }) => `${id} (${plural(downloads, 'star')})`).join(', ')} from GitHub: ${list.map(({ id }) => linkOf(id)).join(' , ')} no longer opens, and nobody can clone it.`;
       }
+    }),
+    power({
+      id: 'gh_new',
+      what: `open a new public repository of ${login} on GitHub, with a README. Code that does not exist yet does not come with it. text: first line its name; then "description:", "license: MIT or Apache 2.0", "readme: what it should say", as far as they were given. "back: yes" takes one off again that was opened this way${mine.length ? `: ${mine.map(({ name }) => name).join(', ')}` : ''}`,
+      run: ({ text = '' }) => open(house, text)
     }),
     power({
       id: 'gh_file',

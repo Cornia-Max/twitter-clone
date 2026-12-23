@@ -229,7 +229,7 @@ export function LiveCallScreen({ close }: { close: () => void }): React.JSX.Elem
         {call.waiting && !over && (
           <div className='mx-auto flex w-full max-w-[640px] items-center gap-3 bg-[#d7e3ff] px-5 py-2.5 text-[#0b1c3d] dark:bg-[#1d2f55] dark:text-[#dbe6ff]'>
             <p className='min-w-0 flex-1 text-[15px] leading-5'>
-              <span className='font-semibold'>{call.waiting.who}</span> is ringing
+              <span className='font-semibold'>{call.waiting.who}</span> is waiting
               {call.waiting.about && `: ${call.waiting.about}`}
             </p>
             <button

@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { brain, BrainError } from '@/brain';
+import { clock } from '@/kernel/clock';
+import { pendingTasks, runDueTasks } from '@/kernel/scheduler';
 import { provide } from '@/kernel/services';
 import { offerFront } from '@/world/console-sections';
 import { holdings } from '@/world/holdings';
-import { front, sayFront, settleFront, takeBackFront } from './front';
+import { front, sayFront, settleFront, startFront, takeBackFront } from './front';
 import { hq } from './state';
 import type { Firm } from './state';
 
@@ -96,9 +98,51 @@ describe('changing the public face by saying so', () => {
     vi.spyOn(brain, 'json').mockRejectedValueOnce(new BrainError('budget', 'used up'));
     await sayFront(ID, 'again');
     expect(front.get().items[0].note).toContain('budget');
-    front.set((s) => void (s.items[0].state = 'busy'));
+    front.set((s) => void Object.assign(s.items[0], { state: 'busy', resumed: 3 }));
     settleFront();
     expect(states()[0]).toBe('failed');
+  });
+
+  it('goes on after the phone was closed in the middle, does nothing twice and can still take it back', async () => {
+    const both = { jobs: [job('website', 'Make the main button orange'), job('welcome', 'Hi')] };
+    let close = (): void => {};
+    change.mockImplementationOnce(() => new Promise((_, stop) => (close = () => stop(new Error('closed')))));
+    const cut = say('orange, and say hi', both).catch(() => {});
+    await vi.waitFor(() => expect(change).toHaveBeenCalled());
+    expect(welcome).toBe('Hi');
+    const saved = structuredClone(front.get().items);
+    close();
+    await cut;
+    front.set((s) => void (s.items = saved));
+    const stop = startFront();
+    expect(pendingTasks('hq.front')).toHaveLength(1);
+    vi.spyOn(brain, 'json').mockResolvedValueOnce(
+      plan({ jobs: [job('website', 'Make the main button orange'), job('welcome', 'Hi again')] }) as never
+    );
+    runDueTasks(clock.now() + 1000);
+    await vi.waitFor(() => expect(states()).toEqual(['done']));
+    expect(welcome).toBe('Hi');
+    takeBackFront(front.get().items[0].id);
+    expect(welcome).toBe('Hello');
+    for (const end of stop) end();
+  });
+
+  it('leaves alone what stands there already when only something else was meant', async () => {
+    await say('orange, and say hi', {
+      jobs: [job('website', 'Make the main button orange'), job('welcome', 'Hi')]
+    });
+    await say('now blue', {
+      instead: true,
+      jobs: [job('website', 'Make the main button blue'), job('welcome', 'Hi')]
+    });
+    expect(front.get().items[0].pieces.map(({ kind }) => kind)).toEqual(['site']);
+    takeBackFront(front.get().items[0].id);
+    expect(welcome).toBe('Hi');
+    await say('say hi', { jobs: [job('welcome', 'Hi')] });
+    expect(front.get().items[0]).toMatchObject({
+      state: 'failed',
+      note: 'It stands there like that already.'
+    });
   });
 
   it('does nothing at a place that was only written down as a label', async () => {

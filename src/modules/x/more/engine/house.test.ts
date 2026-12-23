@@ -118,6 +118,8 @@ it('pins, changes the pinned post and takes it off', async () => {
   expect(account().pinnedPostId).toBe(prices.id);
   await order('pin_on_x', { text: 'DeepSeek-V4 is here' });
   expect(account().pinnedPostId).toBe(v4.id);
+  await order('pin_on_x', { text: prices.text, amount: 0 });
+  expect(account().pinnedPostId).toBe(prices.id);
   await order('pin_on_x', { amount: 0 });
   expect(account().pinnedPostId).toBeUndefined();
 });

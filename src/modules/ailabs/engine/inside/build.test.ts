@@ -5,7 +5,17 @@ import { runDueTasks, unfinishedTasks } from '@/kernel/scheduler';
 import { holdings } from '@/world/holdings';
 import { headlines } from '@/world/headlines';
 import { sites } from '@/world/sites';
-import { drop, hold, notesUrl, readWanted, releaseNow, startBuilding, takeOn, tryEarly } from './build';
+import {
+  again,
+  drop,
+  hold,
+  notesUrl,
+  readWanted,
+  releaseNow,
+  startBuilding,
+  takeOn,
+  tryEarly
+} from './build';
 import { featureById, featureLines, features, inApp } from './features';
 
 const built = {
@@ -57,6 +67,7 @@ describe('something new for the app', () => {
 
   it('reads what an engineer writes down, and nothing half', () => {
     expect(WANTED).toMatchObject({ name: 'Exam mode', spot: 'menu', price: 'long answers get shorter' });
+    expect(readWanted('Exam mode | settings | asks')).toMatchObject({ spot: 'switch' });
     expect(readWanted('Exam mode | somewhere | asks')).toBeNull();
     expect(readWanted('just do it')).toBeNull();
     expect(readWanted()).toBeNull();
@@ -102,5 +113,15 @@ describe('something new for the app', () => {
     hold(id, false);
     await pass(0.01);
     expect(featureById(id)?.stage).toBe('out');
+  });
+
+  it('moves to where the head wants it, and only then', async () => {
+    const id = takeOn('anthropic', 'hq:kim', { ...WANTED, spot: 'switch' }, 4);
+    again(id, 'answers: shorter ones', 1, now);
+    expect(featureById(id)?.spot).toBe('switch');
+    again(id, 'menu: beside the message box, as agreed', 1, now);
+    expect(featureById(id)).toMatchObject({ spot: 'menu', stage: 'building' });
+    await pass(2);
+    expect(featureById(id)?.stage).toBe('preview');
   });
 });

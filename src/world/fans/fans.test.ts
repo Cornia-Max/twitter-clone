@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { brain } from '@/brain';
 import { bus } from '@/kernel/bus';
 import { clock, DAY } from '@/kernel/clock';
-import { pendingTasks } from '@/kernel/scheduler';
+import { pendingTasks, schedule } from '@/kernel/scheduler';
 import { slices } from '@/kernel/slice';
 import { fastForward } from '@/kernel/world';
 import { rememberActor } from '../actors';
+import { companies } from '../company';
 import { employerActor } from '../employers';
 import { bondLine, stanceOf } from '../fame';
 import { holdings } from '../holdings';
@@ -14,7 +15,7 @@ import { seats } from '../seats';
 import { secrets } from '../settings';
 import { knowingTheName } from './door';
 import { startFanLife, step } from './life';
-import { setRegulars } from './who';
+import { setBuyers, setRegulars } from './who';
 import { openMarks, standMark } from './mark';
 import { bondOf, campOf, editCamp, fans, forgetTheIdle, moodOf } from './state';
 import { mentions } from './words';
@@ -110,6 +111,9 @@ describe('what happens to a name', () => {
     expect(step(undefined, 'hurt', 'critic')).toBe('same');
     expect(step(undefined, 'closer', 'user')).toBe('same');
     expect(step(undefined, 'same', undefined)).toBe('same');
+    // A company that starts out: won by a reason, by nothing else.
+    expect(step(undefined, 'fan', undefined)).toBe('fan');
+    expect(step(undefined, 'fan', undefined, false)).toBe('same');
     begin();
     const user = people.find((one) => stanceOf(one, FAME) === 'user')!;
     const bond = { since: 0, why: 'the limit in the middle of a draft', did: [] };
@@ -179,6 +183,42 @@ describe('what people do by themselves', () => {
     const days = [...asked, campOf(ID)!.askedAt!].map((at) => (at - start) / DAY);
     expect(asked.length).toBeGreaterThanOrEqual(3);
     for (let i = 1; i < days.length; i++) expect(days[i] - days[i - 1]).toBeGreaterThan(1);
+  });
+
+  it('wins people for an own small company by what it did for them, not by what it announces', async () => {
+    begin();
+    seats.set((s) => void (s.byId = {}));
+    secrets.set((s) => void (s.anthropicKey = 'test'));
+    const [helped, waiting] = people;
+    const firm = {
+      id: 'co_tides',
+      name: 'Saltwick Tides',
+      status: 'incorporated',
+      description: 'Tide charts'
+    };
+    companies.set((s) => void Object.assign(s, { items: { [firm.id]: firm }, currentId: firm.id }));
+    setBuyers(() => [helped, waiting].map((person) => ({ person, story: 'Paid $4.00.' })));
+    let it_did = '';
+    const json = vi.spyOn(brain, 'json').mockImplementation((async ({ prompt }: { prompt: string }) => {
+      const who = /(p\d)[^:\n]*: /.exec(prompt.slice(prompt.indexOf(`${helped.name},`) - 12))?.[1];
+      const nothing = { where: 'nowhere', subject: '', text: '', hours: 0 };
+      return { people: [{ who, it_did, heart: 'fan', ...nothing }] };
+    }) as never);
+    const stop = startFanLife();
+    const ask = async (why: 'time' | 'news', reason: string): Promise<string | undefined> => {
+      it_did = reason;
+      schedule('fans.look', { nameId: firm.id, why }, { in: 0, key: `test:${reason}` });
+      await fastForward(DAY / 4);
+      return bondOf(firm.id, helped.id)?.heart;
+    };
+    expect(await ask('time', `${helped.name.split(' ')[0]} thinks the chart is fine`)).not.toBe('fan');
+    expect(await ask('news', 'said sorry to everybody')).not.toBe('fan');
+    expect(await ask('time', 'rang the harbour office about two lines that did not match')).toBe('fan');
+    expect(bondOf(firm.id, helped.id)?.why).toContain('harbour office');
+    expect(bondOf(firm.id, waiting.id)).toBeUndefined();
+    for (const one of stop) one();
+    json.mockRestore();
+    secrets.set((s) => void (s.anthropicKey = ''));
   });
 
   it('forgets whoever was written down for doing nothing', () => {

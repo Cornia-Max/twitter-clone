@@ -323,7 +323,7 @@ async function profile(house: House, text: string): Promise<string> {
       brief: `${wish.picture}\nA square profile picture for the page of the organisation on Hugging Face.`,
       by: house.actor,
       task: 'huggingface.art',
-      lane: 'react'
+      lane: 'live'
     }).catch(() => null);
     if (art) patch.avatarUrl = art.url;
     else lines.push({ what: 'change the picture', error: 'nobody could draw it just now' });
@@ -415,7 +415,7 @@ async function publish(house: House, text: string): Promise<string> {
   const made = await asWritten(() =>
     brain.json({
       task: 'huggingface.house',
-      lane: 'react',
+      lane: 'live',
       system: WRITER,
       schema: Published,
       maxTokens: 6000,
@@ -565,7 +565,7 @@ async function conversations(house: House, text: string): Promise<string> {
       const said = await asWritten(() =>
         brain.json({
           task: 'huggingface.house',
-          lane: 'react',
+          lane: 'live',
           system: WRITER,
           schema: Said,
           maxTokens: 900,
@@ -696,7 +696,7 @@ async function article(house: House, text: string): Promise<string> {
   const made = await asWritten(() =>
     brain.json({
       task: 'huggingface.house',
-      lane: 'react',
+      lane: 'live',
       system: WRITER,
       schema: Article,
       maxTokens: 3500,

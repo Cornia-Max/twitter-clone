@@ -30,7 +30,7 @@ export function AskCard({ ask }: { ask: Ask }): React.JSX.Element {
       <p className='pt-2.5 text-[15.5px] leading-[22px]'>
         <b className='font-semibold'>
           I would: {ask.choices[0].label}
-          {ask.cents > 0 && ` (${money(ask.cents)})`}.
+          {ask.cents > 0 && !ask.choices[0].label.includes('$') && ` (${money(ask.cents)})`}.
         </b>{' '}
         {ask.why}
       </p>

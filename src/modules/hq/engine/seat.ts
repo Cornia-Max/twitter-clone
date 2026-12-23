@@ -116,7 +116,7 @@ const APPOINT = `The board of an organisation that really exists has just put a 
 members: five people who sit on this board. They are invented: never the name, or a name close to it, of a real person. They fit the organisation: who really has a say in one like this (founders' camp, investors, a parent company, a foundation, the staff, members of a club, the state), its country, its trade. Each has an own interest that will collide with the others' and one day with the new head's. city: where such a person lives, mostly near the offices of the organisation; where the new head lives has nothing to do with it.
 trust: 0 to 100, how far each backs this appointment today. Not everybody voted for it.
 view: what each honestly thinks of the choice, in their own words, one sentence.
-title: what the top job is called at this organisation, only the job.
+title: what the top job is called at this organisation, only the job as it stands on the door: "Chief Executive Officer", "President". Not the name of the letter or of the decision.
 salaryUsd: what the head of an organisation of this kind, size and country is really paid in a year. A corner shop pays a corner shop's wage.
 sharePercent: part of the whole promised over four years, as usual for its size: hundredths of a percent at a giant, several percent at a start-up, 0 for clubs, public bodies, foundations and subsidiaries without shares of their own.
 goals: three things the board will measure them by, concrete and checkable for this organisation, with a date. Never about training a model or measuring one.
@@ -180,7 +180,11 @@ async function appoint(companyId: Id, at: Ms): Promise<void> {
   if (!activeSeat(companyId)) return;
   // Only what stands on the door: 'Chief Executive Officer', without the company and the day.
   const title =
-    answer.title.split(/[,(]/)[0].replace(` of ${actor.name}`, '').trim() ||
+    answer.title
+      .split(/[,(]/)[0]
+      .replace(` of ${actor.name}`, '')
+      .replace(/^\s*(?:appointment|election|office|position|post|role)\s+(?:of|as)\s+(?:the\s+)?/i, '')
+      .trim() ||
     facts.head?.title ||
     'Chief Executive Officer';
   const board = answer.members

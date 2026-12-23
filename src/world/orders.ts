@@ -218,7 +218,7 @@ export async function rework(input: {
   const made = await asWritten(() =>
     brain.json({
       task: input.task,
-      lane: 'react',
+      lane: 'live',
       system: input.system,
       schema: Edits,
       maxTokens: 7000,

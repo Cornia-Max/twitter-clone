@@ -1,4 +1,5 @@
 import { clock, DAY, HOUR } from '@/kernel/clock';
+import { oneLine } from '@/brain/quote';
 import { createSlice } from '@/kernel/slice';
 import type { Id, Ms } from '@/contracts/common';
 
@@ -89,6 +90,24 @@ export const onPhoneWith = (actorId?: Id): boolean =>
   phoneTalks
     .get()
     .talks.some((t) => t.actorId === actorId && t.state !== 'done' && clock.now() - t.at < HOUR);
+/** What was said with them on the phone lately, short: whoever writes to them has to know it, with its sums. */
+export function calledLately(actorId?: Id): string | undefined {
+  const talk =
+    actorId &&
+    phoneTalks
+      .get()
+      .talks.find(
+        (t) => t.actorId === actorId && t.state === 'done' && !!t.title && clock.now() - t.at < 14 * DAY
+      );
+  if (!talk) return undefined;
+  const lines = talk.lines
+    .slice(-8)
+    .map(
+      ({ by, text }) => `${by === 'them' ? 'They' : by === 'line' ? 'Recording' : 'You'}: ${oneLine(text)}`
+    )
+    .join('\n');
+  return `${oneLine(`${talk.title}. ${talk.result ?? ''}`)}\n${lines.slice(-1600)}`;
+}
 export const talkOf = (id: Id): PhoneTalk | undefined => phoneTalks.get().talks.find((t) => t.id === id);
 export const changeTalk = (id: Id, change: Partial<PhoneTalk>): void =>
   phoneTalks.set((s) => {

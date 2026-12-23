@@ -1,3 +1,4 @@
+import { calledLately } from './calls/state';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { Act, Area, Matter, Pilot, Source, Undo } from './types';
 
@@ -49,13 +50,20 @@ export async function matters(pilot: Pilot, only?: Id): Promise<Matter[]> {
   ).flat();
   // A post that names the company is found by its console and by the player's own account.
   const posts = new Set(all.filter(({ id }) => !id.startsWith('talk:')).map(({ path }) => path));
+  const seen = new Set<Id>();
   return all
+    .filter(({ id }) => !seen.has(id) && seen.add(id))
     .filter(({ id, path }) => (only ? id === only : !(id.startsWith('talk:x:') && posts.has(path))))
     .map((matter) => {
       const more = [...sources.values()].flatMap((s) => s.more?.(matter, pilot) ?? []);
       // Whoever has paid the company is a customer, wherever they write.
       const area = more.some((a) => a.area === 'customers') ? 'customers' : matter.area;
-      return { ...matter, area, acts: [...matter.acts, ...more] };
+      // What was agreed on the phone counts in writing, too.
+      const said = matter.id.startsWith('call:') ? undefined : calledLately(matter.actorId);
+      const facts = said
+        ? `${matter.facts}\n<your_last_call_with_them>\n${said}\n</your_last_call_with_them>`
+        : matter.facts;
+      return { ...matter, facts, area, acts: [...matter.acts, ...more] };
     });
 }
 export const matterOf = async (pilot: Pilot, id: Id): Promise<Matter | undefined> =>

@@ -1,4 +1,4 @@
-import { DAY, MINUTE, SECOND } from '@/kernel/clock';
+import { clock, DAY, MINUTE, SECOND } from '@/kernel/clock';
 import { bus } from '@/kernel/bus';
 import { createSlice } from '@/kernel/slice';
 import { secrets, settings } from '@/world/settings';
@@ -7,6 +7,7 @@ import { informed } from './knowledge';
 import { costUsd, DEFAULT_MODEL, priceOf } from './models';
 import { WORLD_RULES } from './rules';
 import { mask } from '@/world/hands/doors';
+import { fillIn, inWords, isAboutTheForm, jsonIn, shapeOf } from './format';
 import { clean, recase, turnsOf } from './wire';
 import type { Anthropic } from '@anthropic-ai/sdk';
 import type { z } from 'zod';
@@ -134,6 +135,12 @@ async function api(key: string): Promise<Anthropic> {
   return client.api;
 }
 
+/** The limit for the month, set by the account or by its tier. It looks like being too fast, but waiting does not help. */
+const isCapped = (error: unknown): boolean =>
+  error instanceof Error &&
+  /usage limits?\b|usage threshold|spend(?:ing)? (?:limit|cap)/i.test(error.message);
+
+const NOT_REACHED = 'Could not reach Anthropic.';
 function toProblem(error: unknown): BrainError {
   if (error instanceof BrainError) return error;
   const kinds = sdk?.Anthropic;
@@ -141,20 +148,23 @@ function toProblem(error: unknown): BrainError {
   if (error instanceof kinds.APIUserAbortError) return new BrainError('aborted', 'Canceled');
   if (error instanceof kinds.AuthenticationError || error instanceof kinds.PermissionDeniedError)
     return new BrainError('bad_key', 'Anthropic rejected this API key.');
+  if (isCapped(error))
+    return new BrainError(
+      'no_credit',
+      'Your Anthropic account has reached its spending limit. Raise it in the Claude Console, or wait until it starts over.'
+    );
   if (error instanceof kinds.RateLimitError)
     return new BrainError(
       'rate_limited',
       'Anthropic is rate limiting this key. The world will pick up again shortly.'
     );
-  if (error instanceof kinds.APIConnectionError)
-    return new BrainError('network', 'Could not reach Anthropic.');
+  if (error instanceof kinds.APIConnectionError) return new BrainError('network', NOT_REACHED);
   if (error instanceof kinds.APIError) {
     if (error.status === 402 || /credit balance/i.test(error.message))
       return new BrainError('no_credit', 'Your Anthropic account is out of credit.');
     // The request itself is unacceptable: sending it again changes nothing. Limits of the account come as 400 too, but end.
     const hopeless =
-      (error.status === 400 || error.status === 413) &&
-      !/usage limit|organization|workspace/i.test(error.message);
+      (error.status === 400 || error.status === 413) && !/organization|workspace/i.test(error.message);
     return new BrainError(hopeless ? 'refused' : 'network', error.message);
   }
   return new BrainError('bad_output', error instanceof Error ? error.message : String(error));
@@ -198,8 +208,11 @@ export async function connectClaude(key: string): Promise<BrainModel> {
 /* ------------------------------------------------- queue & budget ------------------------------------------------ */
 
 const WEIGHT: Record<Lane, number> = { live: 0, react: 1, ambient: 2 };
-const MAX_PARALLEL = 5;
-const AMBIENT_LIMIT = 2;
+/** Even the smallest account may ask Haiku 4,000 questions a minute, so this is about the browser and the wallet. */
+const MAX_PARALLEL = 12;
+const AMBIENT_LIMIT = 3;
+/** Always free, so the player never waits behind the crowd. */
+const KEPT_FREE = 2;
 /** What a question can run into that has nothing to do with the question: asked a little later it works. */
 type Passing = 'busy' | 'too_fast';
 /** How often it is then asked again. The background gives up its turn instead. */
@@ -224,7 +237,7 @@ interface Waiting extends Running {
 const queue: Waiting[] = [];
 const running = new Set<Running>();
 let pausedUntil = 0;
-/** New keys may ask little at once. Shrinks with every refusal for being too fast, and grows again while all goes well. */
+/** Halved with every refusal for being too fast, and grows again while all goes well. */
 let parallel = MAX_PARALLEL;
 let inARow = 0;
 /** After a refusal the background stays silent for a while, so that what the player waits for gets through. */
@@ -239,12 +252,13 @@ function hasSlot({ lane, long }: Running): boolean {
   if (lane === 'live') return true;
   if (lane === 'ambient' && Date.now() < ambientFrom) return false;
   const crowd = [...running].filter((call) => call.lane !== 'live');
-  // One place is always free, so the player never waits behind the crowd.
-  if (crowd.length >= Math.max(1, parallel - 1)) return false;
+  if (crowd.length >= Math.max(1, parallel - KEPT_FREE)) return false;
   if (lane !== 'ambient') return true;
+  // While days are being skipped everybody lives through them now, and the clock waits only so long for who still thinks.
+  const [most, mostLong] = clock.speed() ? [AMBIENT_LIMIT, 1] : [parallel, 3];
   const background = crowd.filter((call) => call.lane === 'ambient');
   // One long job at a time, so that everybody else's life goes on next to it.
-  return background.length < AMBIENT_LIMIT && !(long && background.some((call) => call.long));
+  return background.length < most && !(long && background.filter((call) => call.long).length >= mostLong);
 }
 
 /** The rest of the budget may already be promised to running calls. Whether it is really gone shows when they are done. */
@@ -403,7 +417,7 @@ async function enqueue<T>(
 function passing(error: unknown): Passing | null {
   const kinds = sdk?.Anthropic;
   if (!kinds || error instanceof kinds.APIUserAbortError) return null;
-  if (error instanceof kinds.RateLimitError) return 'too_fast';
+  if (error instanceof kinds.RateLimitError) return isCapped(error) ? null : 'too_fast';
   if (error instanceof kinds.APIConnectionError) return 'busy';
   return error instanceof kinds.APIError && (error.status ?? 0) >= 500 ? 'busy' : null;
 }
@@ -420,7 +434,7 @@ function slowDown(trouble: Passing, tries: number, seconds = Math.min(60, 4 * 2 
   pausedUntil = Math.max(pausedUntil, now + Math.min(seconds, 90) * SECOND);
   if (trouble === 'busy') return;
   inARow = 0;
-  parallel = Math.max(2, parallel - 1);
+  parallel = Math.max(2, Math.floor(parallel / 2));
   ambientFrom = Math.max(ambientFrom, pausedUntil + MINUTE);
   setTimeout(pump, ambientFrom - now + 50);
 }
@@ -532,10 +546,7 @@ async function ask(
     }
     // The SDK has a limit of its own for a stream that has gone silent.
     if (gaveUp || error instanceof kinds.APIConnectionTimeoutError)
-      throw new BrainError(
-        'network',
-        startedAt ? 'Claude took too long to answer.' : 'Could not reach Anthropic.'
-      );
+      throw new BrainError('network', startedAt ? 'Claude took too long to answer.' : NOT_REACHED);
     // The SDK passes a connection that breaks in the middle on as an error without a kind.
     if (startedAt !== undefined && !(error instanceof kinds.APIError))
       throw new BrainError('network', 'The connection to Anthropic was lost.');
@@ -569,33 +580,58 @@ async function json<S extends z.ZodType>(
   return enqueue(request, async (send, params) => {
     const { zodOutputFormat } = await loadSdk();
     const { type, schema } = zodOutputFormat(request.schema);
+    const shape = shapeOf(schema);
+    let wrong = '';
     for (let attempt = 0; ; attempt++) {
       let soFar = '';
-      const message = await send(
-        {
-          ...params,
-          max_tokens: params.max_tokens * (attempt + 1),
-          output_config: { ...params.output_config, format: { type, schema } }
-        },
-        request.onText && ((delta) => request.onText?.((soFar += delta)))
-      );
-      check(message);
+      const plain = unheld.has(shape);
+      const wanted: Params = {
+        ...params,
+        max_tokens: params.max_tokens * (attempt + 1),
+        ...(plain
+          ? { messages: inWords(params.messages, schema, wrong) }
+          : { output_config: { ...params.output_config, format: { type, schema } } })
+      };
+      let message: Anthropic.Message;
       try {
-        const answer: unknown = JSON.parse(textOf(message));
-        const first = request.schema.safeParse(answer);
-        if (first.success) return first.data as z.infer<S>;
-        if (recase(answer, first.error.issues)) return request.schema.parse(answer) as z.infer<S>;
-        throw first.error;
+        message = await send(wanted, request.onText && ((delta) => request.onText?.((soFar += delta))));
       } catch (error) {
+        // Working out a big form can take them minutes: a new one that nobody begins to answer is asked for in words too.
+        const stuck = error instanceof BrainError && error.message === NOT_REACHED && !held.has(shape);
+        if (plain || !(stuck || isAboutTheForm(error))) throw error;
+        // Turned down before Claude began, so it was not billed and does not count as an attempt.
+        unheld.add(shape);
+        attempt--;
+        continue;
+      }
+      check(message);
+      if (message.stop_reason === 'schema_enforcement_failed') unheld.add(shape);
+      else if (!plain) held.add(shape);
+      try {
+        return read(request.schema, jsonIn(textOf(message)));
+      } catch (error) {
+        wrong = error instanceof Error ? error.message : 'invalid answer';
         // Cut off or malformed: one retry with twice the room.
         if (attempt || (soFar && request.onText))
-          throw new BrainError(
-            'bad_output',
-            `${request.task}: ${error instanceof Error ? error.message : 'invalid answer'}`
-          );
+          throw new BrainError('bad_output', `${request.task}: ${wrong}`);
       }
     }
   });
+}
+
+/** Forms Anthropic holds Claude to, by how they are built, and those it does not: they are asked for in words. */
+const held = new Set<string>();
+const unheld = new Set<string>();
+
+/** The answer, once small slips are put right. */
+function read<S extends z.ZodType>(schema: S, answer: unknown): z.infer<S> {
+  const first = schema.safeParse(answer);
+  if (first.success) return first.data as z.infer<S>;
+  const filled = fillIn(answer, first.error.issues);
+  const second = filled ? schema.safeParse(answer) : first;
+  if (second.success) return second.data as z.infer<S>;
+  if (recase(answer, second.error.issues)) return schema.parse(answer) as z.infer<S>;
+  throw second.error;
 }
 
 /** Plain text, streamed when `onDelta` is given. */

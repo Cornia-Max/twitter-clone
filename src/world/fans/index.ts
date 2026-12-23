@@ -12,7 +12,7 @@ import type { Unsubscribe } from '@/contracts/common';
 export { standMark } from './mark';
 export { addFanPlace, setSpoke, setTalk } from './places';
 export { mentions } from './words';
-export { comeUnder, followersOf, ledBy, setBuyers, setRegulars } from './who';
+export { buyerAt, comeUnder, followersOf, ledBy, setBuyerAt, setBuyers, setRegulars } from './who';
 
 export function startFans(): Unsubscribe[] {
   openMarks(true);

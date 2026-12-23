@@ -4,7 +4,7 @@ import { runDueTasks } from '@/kernel/scheduler';
 import { provide } from '@/kernel/services';
 import { accountsState, createAccount } from '@/world/accounts';
 import { actorCard, actors, converse, getActor, rememberActor } from '@/world/actors';
-import { agreements } from '@/world/agreements';
+import { agreements, offerAgreement } from '@/world/agreements';
 import { deliverEmail, mail } from '@/world/comms';
 import { openAccount } from '@/world/money';
 import { partners as talks, talkWith } from '@/world/partners';
@@ -354,6 +354,24 @@ describe('partners', () => {
       youOwe: { text: 'Bring the first lunch orders' },
       theyOwe: { text: 'Give ten percent off lunch orders' }
     });
+  });
+
+  it('does not shake on what lies there as a contract already', async () => {
+    await partners.propose({ actorId: baker.id, way: 'email', text: 'Partners?' });
+    const shake = () => powersOf(getActor(baker.id)!, 'talk').find(({ id }) => id === 'shake_hands')!;
+    const deal = { text: 'Alex posts once, Pat pays 130 dollars for it' };
+    expect(shake().allow!(deal)).toBe(true);
+    offerAgreement({
+      kind: 'sponsorship',
+      title: 'One post',
+      counterpartyId: baker.id,
+      counterpartyName: baker.name,
+      sentBy: 'counterparty',
+      text: 'One post for $130.',
+      obligations: [],
+      owner: 'deals'
+    });
+    expect(shake().allow!(deal)).toContain('already');
   });
 
   it('offers a handshake to people and small shops only, and nothing without a proposal', async () => {
