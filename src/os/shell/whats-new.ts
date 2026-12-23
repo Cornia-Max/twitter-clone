@@ -42,6 +42,30 @@ export interface WhatsNew {
 
 export const WHATS_NEW: WhatsNew[] = [
   {
+    id: 'anthropic-has-fans',
+    at: '2026-12-23T02:15Z',
+    title: 'Famous companies have fans',
+    text: 'People know Anthropic and use Claude every day. They cheer, joke, moan about limits or swear by a rival, and nobody asks it to prove who it is.',
+    app: 'x',
+    open: { label: 'Open X', app: 'x', path: '/AnthropicAI' }
+  },
+  {
+    id: 'test-sites-follow',
+    at: '2026-12-23T02:15Z',
+    title: 'New models show up on the test sites',
+    text: 'When a lab releases a model, Artificial Analysis and Arena test it in their own time and list it between the real ones. If you run the lab, Products says where it stands. LiveBench, SWE-bench and Terminal-Bench now open with their full tables.',
+    app: 'chrome',
+    open: { label: 'Open Artificial Analysis', url: 'https://artificialanalysis.ai/leaderboards/models' }
+  },
+  {
+    id: 'papers-in-every-country',
+    at: '2026-12-23T02:15Z',
+    title: 'Papers for companies outside the US',
+    text: 'Legal said there were none ready. Now the certificate and the tax number are there, and Gmail attaches them.',
+    app: 'company',
+    open: { label: 'Open Legal', app: 'company', path: '/legal' }
+  },
+  {
     id: 'autopilot-decides',
     at: '2026-12-23T01:00Z',
     title: 'Autopilot decides by itself',

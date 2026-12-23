@@ -395,7 +395,7 @@ function onHeadline(headline: Headline): void {
     actorId: headline.actorId,
     announce:
       headline.about === 'rival' &&
-      ['model_release', 'product_launch', 'outage', 'funding'].includes(headline.kind),
+      ['model_release', 'product_launch', 'outage', 'funding', 'research'].includes(headline.kind),
     url: headline.url
   });
 }

@@ -125,7 +125,15 @@ export interface LocalityService {
   townHall(place: GeoPlace): LocalOffice;
   bank(place: GeoPlace): LocalOffice;
   /** A power cut in the street where the player lives. */
-  cutHome(input: { cause: string; hours: number; at?: Ms; line?: boolean; stolen?: boolean }): void;
+  cutHome(input: {
+    cause: string;
+    hours: number;
+    at?: Ms;
+    line?: boolean;
+    stolen?: boolean;
+    /** How many homes, where somebody knows it already. */
+    homes?: number;
+  }): void;
   home(): GeoPlace | undefined;
   /** A bill from the city that can be paid and goes to collections when it is not: a penalty, or an ambulance ride. */
   levy(input: {

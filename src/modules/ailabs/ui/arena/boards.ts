@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import { mirror } from '@/mirror';
 import { useNow } from '@/kernel/clock';
-import { ENOUGH_VOTES, placeOf } from '../../engine/race/board';
+import { ENOUGH_VOTES, onArena, placeOf } from '../../engine/race/board';
 import { LICENSES } from '../../engine/inside/open';
 import { nameKey } from '../../engine/race/names';
 import { allModels, race } from '../../engine/race/state';
+import { newsAbout } from '../../engine/race/artificial-analysis';
+import { tests } from '../../engine/tests/state';
+import { FIRM_AFTER } from '../../engine/tests/when';
 import type { ArenaBoard, ArenaBoardId, DataCredit } from '@/contracts/mirror';
 import type { LabModel } from '@/contracts/race';
 
@@ -35,6 +38,10 @@ export interface Row {
   rank: number;
   /** Set for models that exist in this world alone. */
   sim?: LabModel;
+  /** Too few votes so far to rely on its place. */
+  preliminary?: boolean;
+  /** What its maker says about it. */
+  url?: string;
 }
 
 /** Categories of the text board in which this world's own models are voted on as well. */
@@ -53,6 +60,7 @@ export function useBoard(
   const [loaded, setLoaded] = useState<{ key: string; data: ArenaBoard | null }>();
   const now = useNow(60_000);
   const { sims } = race.use((s) => ({ sims: s.sims, changes: s.changes }));
+  tests.use((s) => ({ found: s.found, due: s.due }));
   const key = `${board}/${category}`;
   useEffect(() => {
     let alive = true;
@@ -75,7 +83,7 @@ export function useBoard(
   };
   const own: Omit<Row, 'rank'>[] = mine
     ? sims
-        .filter((model) => !model.retiredAt)
+        .filter((model) => !model.retiredAt && onArena(model))
         .map((model) => placeOf(model, mine, now))
         .filter(({ votes }) => votes >= ENOUGH_VOTES * (mine === 'overall' ? 1 : 0.3))
         .map(({ model, elo, low, high, votes }) => ({
@@ -87,10 +95,12 @@ export function useBoard(
           low,
           high,
           votes,
-          sim: model
+          sim: model,
+          preliminary: now - model.releasedAt < FIRM_AFTER,
+          url: newsAbout(model)
         }))
     : [];
-  const all = [
+  const all: Omit<Row, 'rank'>[] = [
     ...(data?.rows ?? []).map((row) => ({
       ...row,
       licence: termsOf(row.name) ?? row.licence,
@@ -99,8 +109,13 @@ export function useBoard(
     ...own
   ].sort((a, b) => b.rating - a.rating);
   return {
-    // As Arena counts: one more than the number of models that are better beyond doubt.
-    rows: all.map((row) => ({ ...row, rank: 1 + all.filter((other) => other.low > row.high).length })),
+    // As Arena counts: one more than the number of models that are better beyond doubt. Few votes leave everything in
+    // doubt, so a preliminary rating would come first almost always: it gets the place its points give it.
+    rows: all.map((row) => ({
+      ...row,
+      rank:
+        1 + all.filter((other) => (row.preliminary ? other.rating > row.rating : other.low > row.high)).length
+    })),
     credit: data?.credit,
     publishedAt: data?.publishedAt,
     categories: data?.categories ?? [],

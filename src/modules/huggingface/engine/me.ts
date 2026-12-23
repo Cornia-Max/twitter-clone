@@ -58,7 +58,7 @@ export const me = (): (SimAccount & { username: string }) | null => {
   const account = currentAccount(SERVICE);
   return account?.username ? (account as SimAccount & { username: string }) : null;
 };
-/** Why Hugging Face locked the account, if it did: nothing is published or changed until that is settled. */
+/** Why Hugging Face locked the account, if it did: no new repositories and no discussions, but what is there can be put right. */
 export const lockOf = (account: SimAccount | null = me()): string | undefined =>
   account?.restriction && account.restriction.kind !== 'limited' ? account.restriction.reason : undefined;
 export const LOCKED = '403 Forbidden: Your account has been locked. Write to website@huggingface.co.';

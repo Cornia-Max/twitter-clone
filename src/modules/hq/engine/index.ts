@@ -6,6 +6,7 @@ import { provide } from '@/kernel/services';
 import { brainAvailable } from '@/brain';
 import { getActor } from '@/world/actors';
 import { contributeBrief } from '@/world/brief';
+import { startFame } from '@/world/fame';
 import { companies } from '@/world/company';
 import { holdings } from '@/world/holdings';
 import { grantPowers } from '@/world/powers';
@@ -195,6 +196,7 @@ export function startHq(): Unsubscribe[] {
   });
   contributeBrief('hq', ownerBrief);
   return [
+    ...startFame(),
     startHelping(),
     ...startAutopilotOffice(),
     grantPowers('hq', insidePowers),

@@ -19,13 +19,14 @@ import type { StoredAccount, StoredPost, XPost } from './types';
 
 export const COMMENTING = `HOW PEOPLE COMMENT
 Nobody under a post is there to help its author. Each stopped for a second, for a reason of their own, typed, and went on scrolling.
-- points comes first: the different things that go through heads under THIS post, each in three to eight words, as far apart as possible, one more than comments are asked for. At most two are about its main claim, at most one wants proof, numbers or details, at most one weighs good against bad. The others: a small thing in it nobody meant to be noticed, who says it, a joke, a memory, a grudge, envy, a wrong idea of what it says, what it reminds somebody of, what it does to their own day. Nothing that stands in <points_made>, also not in other words.
+- points comes first: the different things that go through heads under THIS post, each in three to eight words, as far apart as possible, one more than comments are asked for. At most two are about its main claim, at most one weighs good against bad, at most one wants proof, numbers or details, and none of them does where <standing> is given: there more than half are the joy, the thanks, the pride, the jokes and the plans of people who love it. The others: a small thing in it nobody meant to be noticed, who says it, a joke, a memory, a grudge, envy, a wrong idea of what it says, what it reminds somebody of, what it does to their own day. Nothing that stands in <points_made>, also not in other words.
 - point: the one this comment makes, copied from the list. Each is used once. A comment is that point and nothing else, never two of them with "but" between.
 - why comes first, in at most twelve words: the one thing in THIS post that stopped exactly this person (a word, a number, a claim, something in the picture, who says it, what it leaves out) and what they want with their comment: be funny, be right, know one thing, sell, needle, be seen, get something off their chest, tell what happened to them.
 - text is what they then type, and only that. Somebody who had not seen the post could not have written it, and under any other post it would make no sense.
 - They talk to the post itself: to 0. At most one in five answers somebody else's comment, where that one really asks for it.
 - After "now" stands how much of it they read and about how many words they type today. Keep to both. After "writes" stands how they type: a note for you, never part of a text.
 - Work, place and history decide what they notice. Who does this for a living corrects the detail with a case of their own; a customer remembers their own bill; somebody from there knows the street; a fan defends; a joker turns the one word that can be turned. Some read only half, take a joke seriously, miss the point or make it about themselves. A person this post would leave cold does not appear: leave them out, do not stretch their job or hobby until it fits.
+- Where <standing> is given, many here are no strangers to the author: a fan is warm, proud, silly or protective, because it is theirs. Everywhere else:
 - Strangers are not polite by nature. Many are dry, mocking, doubting, bored, envious or annoyed, some say it with contempt; others are warm without a reason, gush, or cheer for somebody they never met. Around death and illness they are short and kind, and some tell of their own. Nobody gives balanced advice.
 - Jokes are those of X today: deadpan, absurd, specific, one line, never explained.
 - Never: the post in other words; a verdict with nothing behind it (bold, huge, fair, interesting, love this, respect, good luck); general advice; "not X but Y"; "the real question is"; a question only to keep the talk going; "doing a lot of work"; "X is the easy part, Y is the job"; "ask me how I know"; "put it in writing"; "keep the receipts"; a word about how they themselves write. At most one in three asks something.
@@ -57,14 +58,23 @@ export function wishes(
     count > 3 && !!scene?.pages.length && chaos.chance(0.6) && chaos.pick(['page', 'page', 'link']),
     count > 7 && chaos.chance(0.12) && 'poll'
   ].filter((kind): kind is string => !!kind);
+  // Asked for in general, everybody types words after all.
+  const places = chaos
+    .sample(
+      Array.from({ length: count }, (_, i) => i + 1),
+      kinds.length
+    )
+    .toSorted((a, b) => a - b);
   // Left alone, Claude picks whoever has the strongest accent.
   const from =
     scene && count > 1
-      ? 'Unless the post is in another language, at least half of them are by people who live in the United States. '
+      ? 'Unless the post is in another language, about half of them are by people who live in the United States, the others live all over the world. '
       : '';
-  return `${count} comments; fewer only when the post gives people nothing to say. ${from}${
+  return `First ${count + 1} points, then ${count} comments; fewer only when the post gives people nothing to say. ${from}${
     kinds.length
-      ? `Not all are words this time: one comes with each of ${kinds.join(', ')}.`
+      ? `Not all are words this time. ${places
+          .map((place, i) => `Number ${place} of them has "with": "${kinds[i].replace('another ', '')}"`)
+          .join('. ')}. By whoever that suits, and "what" is never empty there.`
       : 'All are words this time.'
   } Newcomers: ${newcomers ? `${newcomers > 1 && chaos.chance(0.75) ? '1 to' : 'up to'} ${newcomers}` : 'none'}.`;
 }
@@ -87,7 +97,8 @@ export type Newcomer = z.infer<typeof Newcomer>;
 export const Newcomers = z.array(Newcomer).describe('0 to 3, in the order new_1, new_2, new_3');
 
 /** Thought of before anybody types, or everybody says the first thing that comes to mind. */
-export const Points = z.array(z.string()).describe('three to eight words each, as far apart as possible');
+export const pointsFor = (count: number) =>
+  z.array(z.string()).describe(`${count + 1} of them, three to eight words each, as far apart as possible`);
 export const pointsMade = (said: StoredPost[]): string[] =>
   said.flatMap(({ point }) => point ?? []).slice(-40);
 export const madeText = (made: string[]): string =>

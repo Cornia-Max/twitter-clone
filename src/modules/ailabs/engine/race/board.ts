@@ -2,6 +2,7 @@ import { clock, DAY } from '@/kernel/clock';
 import { indexOf } from './capability';
 import { measured, votesAfter } from './elo';
 import { arenaStrength } from './reality';
+import { tests } from '../tests/state';
 import { allModels, race } from './state';
 import type { LabModel, RaceService } from '@/contracts/race';
 import type { Ms } from '@/contracts/common';
@@ -57,6 +58,12 @@ const all = (value: number): LabModel['capability'] => ({
 /** Fewer votes than this and a model is not listed yet, as on the real list. */
 export const ENOUGH_VOTES = 600;
 
+/** Arena puts a model on its list some time after its release: votes have to come in first. */
+export const onArena = ({ id }: LabModel): boolean => {
+  const { due, found } = tests.get();
+  return due[id]?.arena === undefined || !!found[id]?.arena;
+};
+
 /** Published ratings untouched, plus the models of this world with votes of their own. */
 export function leaderboard(category: Category = 'overall'): Placed[] {
   const { arena, arenaLists, sims } = race.get();
@@ -68,6 +75,7 @@ export function leaderboard(category: Category = 'overall'): Placed[] {
       return model ? [{ model, elo: rating, low, high, votes }] : [];
     }),
     ...sims
+      .filter(onArena)
       .map((model) => placeOf(byId.get(model.id) ?? model, category))
       .filter(({ votes }) => votes >= ENOUGH_VOTES * (category === 'overall' ? 1 : 0.3))
   ]

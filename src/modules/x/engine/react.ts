@@ -20,7 +20,7 @@ import {
   madeText,
   Newcomers,
   onePointEach,
-  Points,
+  pointsFor,
   pointsMade,
   sceneOf,
   sceneText,
@@ -85,7 +85,7 @@ export function launchPost(post: StoredPost): void {
 /* ------------------------------------------------------- judge ---------------------------------------------------- */
 
 const JUDGE_SYSTEM = `You decide how X reacts to one post by the player. You get the post, who posted it, where it was posted, and people who might scroll past it.
-Judge honestly, as a crowd of busy strangers would. Typical posts score 2 to 4 out of 10; 8 and above is what people screenshot. Bragging, vagueness, engagement bait and ads without substance score low on quality.
+Judge honestly, as a crowd of busy strangers would, or as the crowd in <standing> where one is given. Typical posts score 2 to 4 out of 10; 8 and above is what people screenshot. Bragging, vagueness, engagement bait and ads without substance score low on quality.
 - quality: is it good (funny, true, useful, beautiful, moving, news). hook: would a stranger stop scrolling. controversy: would people argue. usefulness: would people save it. spam: how much it looks like spam, a scam or a bulk ad.
 - mood: how people feel about the player after reading it, -10 hostile to 10 delighted.
 - rule and severity: which X rule it breaks, if any. Rude opinions, swearing, criticism, jokes and self-promotion break nothing.
@@ -140,7 +140,7 @@ async function judge(postId: Id, at: Ms): Promise<void> {
     severity: z.number().describe('0 to 3: 0 fine, 1 borderline, 2 clear violation, 3 severe'),
     misleading: z.boolean(),
     note: z.string().nullable(),
-    points: Points,
+    points: pointsFor(room),
     newcomers: Newcomers,
     replies: z
       .array(z.object({ ...commentFields(handles), kind: z.enum(['reply', 'quote']), feeling: z.number() }))
@@ -168,11 +168,12 @@ async function judge(postId: Id, at: Ms): Promise<void> {
 <author>
 ${playerLine(author)}
 </author>
+${audience.standing}
 ${sceneText(scene, at)}
 <situation>
 ${situation}
 ${quoted ? `It quotes: ${postLine(quoted, { limit: 400 })}` : ''}
-Who can reply: ${post.whoCanReply}. ${wishes(room, strangers, scene)}
+Who can reply: ${post.whoCanReply}. ${wishes(room, strangers, scene)} ${audience.fans(room)}
 </situation>
 <post>
 ${postLine(post, { limit: 4000 })}

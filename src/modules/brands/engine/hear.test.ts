@@ -172,6 +172,28 @@ describe('an offer', () => {
     expect(talkWith(wendys.id)?.view?.text).toContain('no other burger chain');
   });
 
+  it('never comes while the player has the switch for brand deals off', async () => {
+    provide('x.offers', { open: () => false });
+    say([reply('Wendys', 'that is bold. check your DMs')], offer);
+    for (let i = 1; i < 12; i++) {
+      write(`hey @Wendys ${'burger '.repeat(i)}`);
+      await hear(post.id, clock.now());
+    }
+    provide('x.offers', { open: () => true });
+    expect(came.length).toBeGreaterThan(0);
+    expect(brands.get().offers).toHaveLength(0);
+  });
+
+  it('that nobody was asked for is not announced in public either', async () => {
+    provide('x.offers', { open: () => false });
+    say([reply('Wendys', 'bold of you. check your DMs')], offer);
+    write('hey @Wendys sponsor my smoke alarm');
+    await hear(post.id, clock.now());
+    provide('x.offers', { open: () => true });
+    expect(came.map(({ text }) => text)).toEqual(['bold of you.']);
+    expect(strangers).toHaveLength(0);
+  });
+
   it('is taken back when nobody answers for a week', async () => {
     await untilOffered(offer);
     const { openedAt } = talkWith(wendys.id)!;

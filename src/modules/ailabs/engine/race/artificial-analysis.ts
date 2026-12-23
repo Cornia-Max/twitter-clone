@@ -1,24 +1,15 @@
 import { DAY, MINUTE } from '@/kernel/clock';
 import { clamp } from '@/kernel/rng';
-import { onTask, waitedFor } from '@/kernel/scheduler';
 import { mirror } from '@/mirror';
-import { findOrg, orgActor } from '@/world/orgs';
-import { pagesOn, saveSiteChange, sites, undoSiteChange } from '@/world/sites';
+import { pagesOn, sites, undoSiteChange } from '@/world/sites';
 import { indexOf } from './capability';
 import { ratingLine } from './elo';
 import { labEntry } from './labs';
 import { nameKey } from './names';
-import { modelById, race } from './state';
-import type { Ms, Unsubscribe } from '@/contracts/common';
+import { race } from './state';
+import type { Ms } from '@/contracts/common';
 import type { LabModel } from '@/contracts/race';
 import type { PageEdit } from '@/contracts/sites';
-
-declare module '@/kernel/scheduler' {
-  interface TaskMap {
-    /** Artificial Analysis has tested a model of this world, and its site shows it from now on. */
-    'ailabs.listed': { modelId: string; at: Ms };
-  }
-}
 
 /* artificialanalysis.ai: the player finds the real page there, with the models of this world among the real ones. */
 
@@ -52,7 +43,8 @@ export const MAKERS: Record<string, Maker> = {
   cohere: known('Cohere', 'cohere.svg', '#d18ee2'),
   amazon: known('Amazon', 'amazon.svg', '#ff9900'),
   tencent: known('Tencent', 'tencent-hy.svg', '#5cb9ff'),
-  xiaomi: known('Xiaomi', 'xiaomi.svg', '#ff6900')
+  xiaomi: known('Xiaomi', 'xiaomi.svg', '#ff6900'),
+  perplexity: known('Perplexity', 'perplexity.svg', '#1b818e')
 };
 
 /** What Artificial Analysis found out about a model of this world, in the site's own units. */
@@ -212,23 +204,34 @@ export async function realResults(): Promise<
 }
 
 /** '1M', '400k' */
-const sizeOf = (tokens: number): string =>
+export const sizeOf = (tokens: number): string =>
   tokens >= 999_500 ? `${Math.round(tokens / 1e6)}M` : `${Math.round(tokens / 1000)}k`;
 
-/** Puts a model that Artificial Analysis has tested into its charts, its leaderboard and its changelog. False: not now. */
-async function publishOnSite(model: LabModel, at: Ms): Promise<boolean> {
-  const org = findOrg('artificialanalysis.ai');
-  const lab = labEntry(model.labId);
-  const maker = MAKERS[model.labId];
-  if (!org || !lab || !maker) return true;
+/** What the site's own rows say, read once for all the models that are tested around the same time. */
+let rowsRead: { at: Ms; rows: ReturnType<typeof realResults> } | undefined;
+function rowsNow(): ReturnType<typeof realResults> {
+  const now = Date.now();
+  if (!rowsRead || now - rowsRead.at > 10 * MINUTE) {
+    const rows = realResults();
+    rowsRead = { at: now, rows };
+    // Without a network nothing was read, and the next one asks again.
+    rows.catch(() => (rowsRead = undefined));
+  }
+  return rowsRead.rows;
+}
 
+/** What Artificial Analysis measures, and the place it takes among the real ones. Null: not now. */
+export async function evaluate(
+  model: LabModel
+): Promise<(Pick<Evaluation, 'index' | 'cost' | 'minutes'> & { place: number }) | null> {
   const real = new Map(race.get().real.map((known) => [nameKey(known.name), known]));
-  const rows = (await realResults()).flatMap((row) => {
+  const all = await rowsNow();
+  const rows = all.flatMap((row) => {
     const known = real.get(nameKey(row.name));
     return known ? [{ ...row, known }] : [];
   });
   // With nothing to compare it with, any number would be out of the blue.
-  if (rows.length < 8) return false;
+  if (rows.length < 8) return null;
   const line = ratingLine(
     rows.map(({ index, known }) => ({ index: indexOf(known.capability), rating: index }))
   );
@@ -239,39 +242,19 @@ async function publishOnSite(model: LabModel, at: Ms): Promise<boolean> {
     .filter(({ known, cost, minutes }) => known.labId === model.labId && cost && minutes)
     .sort((a, b) => Math.abs(a.index - index) - Math.abs(b.index - index))[0];
   const dearer = like?.known.outputPerMUsd ? model.outputPerMUsd / like.known.outputPerMUsd : 1;
-  const news = pagesOn(lab.domain).find(({ title, body }) => `${title} ${body}`.includes(model.name));
-
-  pagesWith({
-    name: model.name,
-    maker,
-    url: news?.url ?? `https://${lab.domain}`,
-    index,
-    cost: like?.cost && like.cost * dearer,
-    minutes: like?.minutes,
-    context: sizeOf(model.contextLength),
-    at
-  }).forEach((page, i) =>
-    saveSiteChange({
-      ...page,
-      id: `aa:${model.id}:${i}`,
-      host: org.domain,
-      byId: orgActor(org).id,
-      at,
-      summary: `${model.name} was tested and stands beside the other models.`
-    })
-  );
-  return true;
+  // The table names a model once for every level of effort.
+  const better = new Set(all.filter((row) => row.index > index).map(({ name }) => nameKey(name)));
+  return { index, cost: like?.cost && like.cost * dearer, minutes: like?.minutes, place: better.size + 1 };
 }
 
-export const startListing = (): Unsubscribe =>
-  onTask('ailabs.listed', async ({ modelId, at }, task) => {
-    const model = modelById(modelId);
-    if (!model || waitedFor(task) > 3 * DAY) return;
-    const done = await publishOnSite(model, at).catch(() => false);
-    if (!done) return { retryIn: 40 * MINUTE };
-  });
+/** The lab's own page about a model, or its home page as long as there is none. */
+export function newsAbout(model: LabModel): string {
+  const domain = labEntry(model.labId)?.domain ?? 'artificialanalysis.ai';
+  const news = pagesOn(domain).find(({ title, body }) => `${title} ${body}`.includes(model.name));
+  return news?.url ?? `https://${domain}`;
+}
 
-/** Takes it off again, for example when reality has a model of that name by now. */
+/** Takes off what an earlier version put there, one change for every model. */
 export function takeOffSite(modelId: string): void {
   for (const { id } of sites.get().changes) if (id.startsWith(`aa:${modelId}:`)) undoSiteChange(id);
 }

@@ -15,7 +15,6 @@ import { startOpening } from './inside/open';
 import { startLaunches } from './inside/launch';
 import { startLineup } from './inside/lineup';
 import { startPeople } from './people';
-import { startListing } from './race/artificial-analysis';
 import { indexOf } from './race/capability';
 import { startKnowledge } from './race/known';
 import { labEntry } from './race/labs';
@@ -26,6 +25,7 @@ import { raceService } from './race/service';
 import { liveModels } from './race/state';
 import { startHeld } from './held';
 import { announceTrouble, incidentsAt, outagesSince, PAGES, startStatus, troubleAt } from './status';
+import { startTests, tidyLists } from './tests';
 import type { ModuleDef } from '@/contracts/module';
 import type { Unsubscribe } from '@/contracts/common';
 
@@ -79,7 +79,7 @@ export function start(): () => void {
   const stops = [
     startReleases(),
     watchNewcomers(),
-    startListing(),
+    ...startTests(),
     startPlans(),
     startLaunches(),
     startLineup(),
@@ -101,10 +101,12 @@ export const ticks: ModuleDef['ticks'] = [
     run: () => {
       void lookAtReality().then(planAll);
       announceTrouble();
+      tidyLists();
     }
   }
 ];
 export const catchUp: ModuleDef['catchUp'] = () => {
   void lookAtReality().then(planAll);
   announceTrouble();
+  tidyLists();
 };

@@ -7,6 +7,7 @@ import { clamp, hash } from '@/kernel/rng';
 import { onTask, pendingTasks, schedule } from '@/kernel/scheduler';
 import { getActor, rememberActor } from '@/world/actors';
 import { worldBrief } from '@/world/brief';
+import { knownFor } from '@/world/fame';
 import { recall } from '@/world/journal';
 import { usd } from '@/world/money';
 import { personaAvatar } from '@/world/personas';
@@ -383,6 +384,12 @@ export function startMonths(firm: Firm): void {
 
 const LIMIT = 45 * DAY;
 
+/** The first sentence, never cut off in the middle of a word. */
+function inShort(text: string): string {
+  const first = /^.{20,}?[.!?](?=\s|$)/.exec(oneLine(text))?.[0] ?? oneLine(text);
+  return first.length < 180 ? first.replace(/\.$/, '') : `${first.slice(0, 170).replace(/\s+\S*$/, '')} ...`;
+}
+
 /** What anybody in the world may know: which companies the player runs, and that people talk about how they do it. */
 export function ownerBrief(): string {
   return Object.values(hq.get().firms)
@@ -391,7 +398,8 @@ export function ownerBrief(): string {
     .map((f) => {
       const banned = casesOf(f.id).filter((c) => /ban/i.test(c.decision ?? '')).length;
       const public_ = [
-        `${activeSeat(f.id) ? `${playerName()} is ${activeSeat(f.id)!.title} of ${f.name}, appointed by its board` : `${playerName()} owns and runs ${f.name}`} (${oneLine(f.about.description).slice(0, 120)})`,
+        `${activeSeat(f.id) ? `${playerName()} is ${activeSeat(f.id)!.title} of ${f.name}, appointed by its board` : `${playerName()} owns and runs ${f.name}`} (${inShort(f.about.description)})`,
+        knownFor(f.id, f.name),
         f.windDownAt && `it closes on ${new Date(f.windDownAt).toDateString()}`,
         f.policy[0]?.by === playerName() &&
           clock.now() - f.policy[0].at < LIMIT &&

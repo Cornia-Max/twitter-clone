@@ -72,7 +72,7 @@ const LINES: Line[] = [
     id: 'cars',
     draws:
       /\b(new car|my car|road trip|electric (car|truck|vehicle)|\bevs?\b|pickup truck|test drive|parallel park\w*|gas prices|traffic jam|driver'?s licen[sc]e)\b/i,
-    who: 'Tesla:cybertruck/model y/model 3, Ford:f-150/mustang/bronco, Chevrolet:chevy/silverado/corvette, Toyota:corolla/prius/hilux/land cruiser, Honda:honda civic, BMWUSA=BMW, MercedesBenzUSA=Mercedes-Benz:mercedes, Audi, VW=Volkswagen, Porsche, Rivian, LucidMotors=Lucid Motors, Jeep:wrangler, SubaruOfAmerica=Subaru, Hyundai, Kia, volvocars=Volvo, NissanUSA=Nissan'
+    who: 'Tesla:cybertruck/model y/model 3, Ford:f-150/mustang/bronco, Chevrolet:chevy/silverado/corvette, Toyota:corolla/prius/hilux/land cruiser, Honda:honda civic, BMWUSA=BMW, MercedesBenzUSA=Mercedes-Benz:mercedes, Audi, VW=Volkswagen, Porsche, Rivian, LucidMotors=Lucid Motors, Jeep:wrangler, SubaruOfAmerica=Subaru, Hyundai, Kia, NissanUSA=Nissan'
   },
   {
     id: 'films, music and streaming',
@@ -99,7 +99,7 @@ const LINES: Line[] = [
     id: 'shops',
     draws:
       /\b(online shopping|black friday|christmas (shopping|gifts?)|impulse (buy|purchase)|new apartment|furniture|moving (house|day)|home office setup|package (arrived|is late|got lost))\b/i,
-    who: "amazon=Amazon, Walmart, Target, Costco=Costco:kirkland, BestBuy=Best Buy, HomeDepot=The Home Depot:home depot, Lowes=Lowe's:lowes, IKEAUSA=IKEA USA:ikea, eBay, Etsy, Wayfair, Aldi_US=ALDI:aldi, LidlGB=Lidl, sephora=SEPHORA, ultabeauty=Ulta Beauty, LEGO_Group=LEGO:lego/legos, Wayfair, GameStop, scrubdaddy=Scrub Daddy, dyson=Dyson, TonkaBeans=Tonka"
+    who: "amazon=Amazon, Walmart, Target, BestBuy=Best Buy, HomeDepot=The Home Depot:home depot, Lowes=Lowe's:lowes, IKEAUSA=IKEA USA:ikea, eBay, Etsy, Wayfair, LidlGB=Lidl, sephora=SEPHORA, ultabeauty=Ulta Beauty, LEGO_Group=LEGO:lego/legos, Wayfair, GameStop, scrubdaddy=Scrub Daddy, dyson=Dyson"
   },
   {
     id: 'travel and delivery',

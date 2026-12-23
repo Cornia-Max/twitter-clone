@@ -8,6 +8,7 @@ import { slices } from '@/kernel/slice';
 import { startLocal } from '@/modules/local/engine';
 import { settleIn } from '@/modules/local/engine/dwelling';
 import { cutOff, followPower } from '@/modules/local/engine/power';
+import { local } from '@/modules/local/engine/state';
 import { notifications, sms } from '@/world/comms';
 import { createAccount } from '@/world/accounts';
 import { player } from '@/world/player';
@@ -124,6 +125,7 @@ async function moveInto(home: GeoPlace): Promise<void> {
   });
   await createAccount({ service: 'google', displayName: 'Alex Rivera', email: 'alex@gmail.com' });
   await settleIn();
+  local.set((s) => void (s.town = { place: s.dwelling?.id ?? '', people: [], at: clock.now() }));
   await flush();
 }
 const deliver = (title: string, priceCents = 1000_00): void =>
@@ -284,6 +286,7 @@ describe('no power', () => {
     expect(cutOff()).toContain('electricity');
     followPower();
     expect(nodes[0].status).toBe('stopped');
+    await away(3 * HOUR);
     expect(phoneAt(1)).toBeLessThan(0.93);
     deliver(SAFETY[8].title);
     expect(startGenerator(true).ok).toBe(true);

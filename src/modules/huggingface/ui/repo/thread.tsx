@@ -475,7 +475,8 @@ export function Confirm(): React.JSX.Element {
     <Notice tone='yellow'>
       {locked ? (
         <>
-          Your account is locked. {locked} Answer the mail Hugging Face sent you to have it looked at again.
+          Your account is locked: no new repositories and no discussions, but you can still correct or delete
+          what is there. {locked} Answer the mail Hugging Face sent you to have it looked at again.
         </>
       ) : (
         <>

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { adapt } from './adapters';
+import { adapt, fill } from './adapters';
 import { absolute, absoluteCss, wakeStyles } from './css';
 import { hasDoctype, lowerCaseAttributes, openDocument, tagsIn } from './dom';
 import { dressed } from './fonts';
@@ -425,9 +425,10 @@ export async function page(input: string, theme?: string): Promise<PageSnapshot 
       };
     }
 
-    const html = response.text();
+    let html = response.text();
     if (FORBIDDEN.has(response.status) || (CHALLENGE.test(html.slice(0, 60_000)) && html.length < 60_000))
       return fail(url, 'forbidden');
+    html = await fill(html, url);
     if (isShell(html)) return fail(url, 'needs-js', shellPreview(html, url));
     const shown = mirrorHtml(html, url, nonce);
     return { nonce, html: await dressed(shown, openDocument(shown), fontsAnnounced(html, url)) };

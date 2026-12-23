@@ -198,7 +198,7 @@ export async function hear(postId: Id, at: Ms, lastTry = false): Promise<boolean
         .join('\n\n')}\n</guests>`,
       room
         ? `<offer>\nOne of ${room.handles.map((one) => `@${one}`).join(', ')} may make an offer. The opening sum for a paid post is exactly ${usd(room.budget.openingCents)}.\n</offer>`
-        : '<offer>\nNobody makes an offer this time.\n</offer>'
+        : '<offer>\nNobody makes an offer this time: offer is null, and no post promises a message, money, a sponsorship or anything free.\n</offer>'
     ]
       .filter(Boolean)
       .join('\n')
@@ -207,16 +207,23 @@ export async function hear(postId: Id, at: Ms, lastTry = false): Promise<boolean
 
   // In the past when the world was closed; otherwise from this moment on.
   const start = clock.now() - at < 5 * MINUTE ? clock.now() : at;
-  const out = play(x, { post, author, here, moves: answer.moves, start });
+  const { offer } = answer;
+  const maker = offer && here.find(({ handle }) => same(handle, offer.who));
+  const allowed = !!maker && !!room?.handles.some((handle) => same(handle, maker.handle));
+  // An offer nobody was asked for does not happen, so what announces it is not said either.
+  const moves = answer.moves.map((move) =>
+    offer && !allowed && same(move.who, offer.who)
+      ? { ...move, text: withoutPromise(move.text), remembers: '' }
+      : move
+  );
+  const out = play(x, { post, author, here, moves, start });
   brands.set((s) => {
     s.heard[postId] = at;
     for (const { why, handle } of here)
       if ((why === 'passing' || why === 'rival') && out.has(handle.toLowerCase()))
         s.moments.push({ at, handle: listenerOf(handle)?.handle ?? handle });
   });
-  const { offer } = answer;
-  const maker = offer && here.find(({ handle }) => same(handle, offer.who));
-  if (offer && maker && room?.handles.some((handle) => same(handle, offer.who)))
+  if (offer && maker && room && allowed)
     makeOffer(
       offer,
       { actor: maker.actor, handle: maker.handle, account: author, budget: room.budget },
@@ -231,6 +238,13 @@ const isCompany = ({ actor, listener }: Present): boolean =>
 
 const same = (a: string, b: string): boolean =>
   a.replace(/^@/, '').toLowerCase() === b.replace(/^@/, '').toLowerCase();
+
+/** "Bold. Check your DMs." without the second sentence. */
+const withoutPromise = (text: string): string =>
+  (text.match(/[^.!?\n]+[.!?]*/g) ?? [])
+    .filter((sentence) => !/\b(dms?|inbox|direct messages?|message you)\b/i.test(sentence))
+    .join('')
+    .trim();
 
 /** What they post, without the name X already shows above it. */
 const clean = (text: string): string =>

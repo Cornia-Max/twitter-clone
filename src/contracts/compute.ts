@@ -1128,7 +1128,8 @@ export interface DatacenterService {
   }): { ok: true; order: WorkOrder } | { ok: false; message: string };
   /** Takes a node out of service and back into stock. */
   uninstall(machineId: Id): { ok: boolean; message?: string };
-  power(machineId: Id, action: 'on' | 'off' | 'cycle'): { ok: boolean; message?: string };
+  /** `why`: what the server's page says when it was not the player who switched it off. */
+  power(machineId: Id, action: 'on' | 'off' | 'cycle', why?: string): { ok: boolean; message?: string };
   /** The line to a place is dead, or back with `null`. What stands there runs on. */
   reach?(siteId: Id, problem: string | null): void;
   /** Somebody carried it away, disks and all. It only stops answering until `writeOff`. */

@@ -24,9 +24,15 @@ export interface BrandsService {
   hears(handle: string): boolean;
 }
 
+/** The switch "Open to brand deals" on the Partnerships page of X. */
+export interface OffersDoor {
+  open(accountId: Id): boolean;
+}
+
 declare module '@/kernel/services' {
   interface Services {
     brands: BrandsService;
+    'x.offers': OffersDoor;
   }
 }
 declare module '@/kernel/bus' {

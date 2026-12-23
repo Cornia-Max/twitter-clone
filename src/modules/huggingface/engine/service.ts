@@ -267,6 +267,7 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
     return made.ok ? { ok: true, repo: toHubRepo(made.repo) } : made;
   },
   uploadFolder: async (input) => {
+    if (input.createPr && lockOf(who())) return { ok: false, error: LOCKED };
     const real =
       input.createPr || findRepo(input.type, input.repoId)
         ? null
@@ -306,6 +307,7 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
   },
   commit: async (input) => {
     const { repoId, type, createPr } = input;
+    if (createPr && lockOf(who())) return { ok: false, error: LOCKED };
     const repo = findRepo(type, repoId);
     // A real repo of a company the player runs takes commits too; they are true in this world only.
     const real = repo || createPr ? null : await realTarget(type, repoId);
@@ -369,6 +371,7 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
   openDiscussion: async ({ repoId, type, title, text }) => {
     const repo = findRepo(type, repoId);
     if (repo && !canSee(repo, who())) return { ok: false, error: '404 Repository not found' };
+    if (lockOf(who())) return { ok: false, error: LOCKED };
     if (repo?.discussionsOff)
       return { ok: false, error: '403 Discussions are disabled for this repository.' };
     const taken = repo ? null : await getHub<ApiDiscussionPage>(`${apiOf(type, repoId)}/discussions`);
@@ -386,6 +389,7 @@ const hubFor = (who: () => ReturnType<typeof me>): HubService => ({
     const thread = threadsAt(repoId, type).find((entry) => entry.num === num);
     if (!thread) return NO_THREAD;
     if (thread.locked) return { ok: false, error: '403 This discussion is locked.' };
+    if (lockOf(who())) return { ok: false, error: LOCKED };
     addEvent(thread.id, { kind: 'comment', author: asPerson(who()), text });
     awaitAnswer(thread.id);
     return { ok: true };
@@ -417,9 +421,7 @@ function hubWith(token: string | null, volume?: string): HubService {
     !token || !verify(token)
       ? '401 Client Error: Unauthorized. Invalid username or password.'
       : canWrite(record!)
-        ? lockOf(accountNamed(record!.owner))
-          ? LOCKED
-          : null
+        ? null
         : '403 Forbidden: Forbidden: you must use a write token to upload to a repository..\nMake sure your token has the correct permissions.';
   const tellCommit = (
     { repoId, type, branch }: { repoId: string; type: RepoType; branch?: string },

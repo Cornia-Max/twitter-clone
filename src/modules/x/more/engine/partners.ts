@@ -4,6 +4,7 @@ import { bus } from '@/kernel/bus';
 import { clock, DAY, HOUR, MINUTE } from '@/kernel/clock';
 import { chaos, clamp, hash, rng } from '@/kernel/rng';
 import { schedule } from '@/kernel/scheduler';
+import { provide } from '@/kernel/services';
 import { createSlice } from '@/kernel/slice';
 import { newId } from '@/kernel/ids';
 import { mirror } from '@/mirror';
@@ -359,10 +360,13 @@ export const setOffersOpen = (open: boolean, accountId = myId()): void => {
   if (accountId) partners.set((s) => void (s.closed[accountId] = !open));
 };
 
-export const startPartners = (): Unsubscribe[] => [
-  onClaudeTask('x.brands', ({ accountId }, at) =>
-    brandWrites(accountId, Math.max(at, clock.now() - 6 * HOUR))
-  ),
-  bus.on('x.posted', labelPaid),
-  bus.on('brand.offered', noteOffer)
-];
+export function startPartners(): Unsubscribe[] {
+  provide('x.offers', { open: (accountId) => !partners.get().closed[accountId] });
+  return [
+    onClaudeTask('x.brands', ({ accountId }, at) =>
+      brandWrites(accountId, Math.max(at, clock.now() - 6 * HOUR))
+    ),
+    bus.on('x.posted', labelPaid),
+    bus.on('brand.offered', noteOffer)
+  ];
+}

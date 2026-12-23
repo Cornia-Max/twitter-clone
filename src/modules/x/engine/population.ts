@@ -162,9 +162,11 @@ export function pickCast(options: {
   preferFamiliar?: boolean;
   /** Who can not have been there stays away. */
   suits?: (actor: Actor) => boolean;
+  /** How much more or less likely somebody is to see it than others, about -2 to 2. */
+  pull?: (actor: Actor) => number;
   random: Rng;
 }): Actor[] {
-  const { text, count, random, suits = () => true } = options;
+  const { text, count, random, suits = () => true, pull = () => 0 } = options;
   const { people, topics } = regulars();
   const subject = topicScores(text);
   const first = topicOf(text);
@@ -194,7 +196,10 @@ export function pickCast(options: {
       const main = first && theirs.includes(first) ? 1.5 : 0;
       const familiar = options.preferFamiliar ? clamp(p.relation.familiarity / 30, 0, 1.2) : 0;
       const room = nearby.has(p.id) && p.relation.familiarity < 15 ? -3 : 0;
-      return { p, score: overlap + main + familiar + room + p.traits.activity + random.next() * 2.2 };
+      return {
+        p,
+        score: overlap + main + familiar + room + pull(p) + p.traits.activity + random.next() * 2.2
+      };
     })
     .sort((a, b) => b.score - a.score)
     .map(({ p }) => p);

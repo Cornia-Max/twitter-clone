@@ -57,6 +57,7 @@ export function offerRoom(
   turn: number,
   now = clock.now()
 ): { handles: string[]; budget: Budget } | null {
+  if (tryService('x.offers')?.open(account.id) === false) return null;
   const recent = brands.get().offers.filter((one) => now - one.at < 7 * DAY);
   // Two or three a week for somebody unknown, more for somebody everybody reads.
   if (recent.length >= 3 + Math.floor(Math.log10(account.followers + 1))) return null;

@@ -6,10 +6,12 @@ import { chaos, clamp } from '@/kernel/rng';
 import { mirror } from '@/mirror';
 import { actors } from '@/world/actors';
 import { inHomeTime, worldBrief } from '@/world/brief';
+import { fameOf, fameText, fansAmong, pullOf, stanceLine } from '@/world/fame';
 import { headlines } from '@/world/headlines';
 import { overlap } from '@/world/journal';
 import { secrets } from '@/world/settings';
 import { accountById, accountOfActor, actorOfAccount, audienceOf, joinedAt } from './accounts';
+import { speaksFor } from './audience';
 import { troubleText } from './brain-trouble';
 import {
   commentFields,
@@ -19,7 +21,7 @@ import {
   madeText,
   Newcomers,
   onePointEach,
-  Points,
+  pointsFor,
   pointsMade,
   select,
   settle,
@@ -193,6 +195,12 @@ async function writeReplies(post: StoredPost, { wanted, round, quotes }: Bunch):
     ours && !quotes ? 1 : 0
   );
   const then = past ? Math.min(clock.now(), post.createdAt + DAY) : clock.now();
+  // Under a comment people talk to whoever wrote it; how they stand to the name at the top still shows.
+  const top = accountById((above[0] ?? post).authorId);
+  const fame = await fameOf(
+    (author && speaksFor(author, post.text)) ?? (top && speaksFor(top, above[0]?.text)),
+    'live'
+  );
   const cast = [
     ...pickCast({
       text: `${above.at(-1)?.text ?? ''} ${post.text} ${post.card?.title ?? ''}`,
@@ -200,6 +208,7 @@ async function writeReplies(post: StoredPost, { wanted, round, quotes }: Bunch):
       include: [...host, ...talking, ...back],
       exclude: [...spoke, ...heard].filter((id) => !talking.includes(id) && !back.includes(id)),
       suits: (actor) => actor.real || joinedAt(actor) < then,
+      pull: fame && ((actor) => pullOf(actor, fame)),
       random: chaos
     }),
     ...(past ? [] : plausibleGuests(post))
@@ -207,7 +216,7 @@ async function writeReplies(post: StoredPost, { wanted, round, quotes }: Bunch):
   if (!cast.length) return 0;
   const people = new Map(cast.map((actor) => [accountOfActor(actor).handle, actor]));
   const Replies = z.object({
-    points: Points,
+    points: pointsFor(wanted),
     newcomers: Newcomers,
     replies: z
       .array(z.object(commentFields([...people.keys()])))
@@ -226,6 +235,7 @@ ${above.map((p) => `(above it) ${postLine(p, { limit: 300 })}`).join('\n')}
 ${postLine(post, { numbers: !old, limit: 1500 })}
 Posted ${old ? `on ${inHomeTime(post.createdAt, { dateStyle: 'long' })}, a few hours` : describeAge(clock.now() - post.createdAt)} ago.${author?.bio ? ` Author: ${author.bio.replace(/\s+/g, ' ').slice(0, 160)}` : ''}
 </post>
+${fame ? fameText(fame, post.id) : ''}
 <already_said>
 ${real.map((r) => `(no number, do not answer) ${postLine(r, { limit: 120 })}`).join('\n')}
 ${older.map((r) => `(no number${elsewhere.includes(r) ? ', elsewhere in this conversation' : ''}) ${postLine(r, { limit: 110 })}`).join('\n')}
@@ -233,10 +243,10 @@ ${existing.map((r, i) => `${i + 1}. ${postLine(r, { limit: 200 })}`).join('\n')}
 </already_said>
 ${madeText(made)}
 <people>
-${[...people].map(([handle, actor]) => `${castLine(actor, handle, { stranger: !takesPart })}${actor.real ? '' : inPassing(chaos)}`).join('\n')}
+${[...people].map(([handle, actor]) => `${castLine(actor, handle, { stranger: !takesPart })}${actor.real ? '' : `${fame ? stanceLine(actor, fame, 0, post.id) : ''}${inPassing(chaos)}`}`).join('\n')}
 </people>
 <situation>
-Your first comment has number ${existing.length + 1}. ${wishes(wanted, past || round || !chaos.chance(0.5) ? 0 : 1)}${quotes ? ` ${ALL_QUOTES}` : ` ${facing(post)}`}
+Your first comment has number ${existing.length + 1}. ${wishes(wanted, past || round || !chaos.chance(0.5) ? 0 : 1)} ${fame && !above.length ? fansAmong(wanted, cast, fame) : ''}${quotes ? ` ${ALL_QUOTES}` : ` ${facing(post)}`}
 </situation>`,
     schema: Replies
   });

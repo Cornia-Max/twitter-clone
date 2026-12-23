@@ -52,7 +52,7 @@ export function Partnerships(): React.JSX.Element | null {
         <p className='text-(--x-dim)'>What one post of yours is worth to a brand</p>
         <p className='mt-1 text-[31px] leading-10 font-extrabold'>
           {worth.views > 400
-            ? `$${compact(worth.low / 100)} – $${compact(worth.high / 100)}`
+            ? `$${compact(Math.round(worth.low / 100))} – $${compact(Math.round(worth.high / 100))}`
             : 'Not much yet'}
         </p>
         <p className='text-(--x-dim)'>
@@ -159,7 +159,10 @@ function Deal({ deal: { agreement, duty } }: { deal: PostDeal }): React.JSX.Elem
   return (
     <Card>
       <div className='flex items-start justify-between gap-2'>
-        <b>{agreement.counterpartyName}</b>
+        <span className='flex items-center gap-1'>
+          <b>{agreement.counterpartyName}</b>
+          <SimMark provenance='simulated' />
+        </span>
         <span
           className={cn(
             'rounded-full px-2 py-0.5 text-[13px] font-bold',

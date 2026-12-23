@@ -67,7 +67,8 @@ export const ORGS: Org[] = [
     `artificialanalysis.ai|ArtificialAnlys|Artificial Analysis|US
      epoch.ai|EpochAIResearch|Epoch AI|US
      metr.org|METR_Evals|METR|US
-     arcprize.org|arcprize|ARC Prize|US`
+     arcprize.org|arcprize|ARC Prize|US
+     arena.ai|arena|Arena.ai|US`
   ),
   ...table(
     'chips',

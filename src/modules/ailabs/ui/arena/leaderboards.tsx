@@ -107,6 +107,15 @@ function Card({
   );
 }
 
+const Preliminary = (): React.JSX.Element => (
+  <span
+    className='shrink-0 rounded border border-(--line) px-1 text-[11px] leading-4 text-(--soft)'
+    title='Too few votes so far to rely on its place'
+  >
+    Preliminary
+  </span>
+);
+
 const Nothing = ({ state }: { state: 'loading' | 'ready' | 'offline' }): React.JSX.Element => (
   <div className='grid min-h-40 place-items-center p-6 text-center text-(--soft)'>
     {state === 'loading' ? <Spinner size={20} /> : 'The published leaderboard cannot be reached right now.'}
@@ -289,10 +298,26 @@ function Table({
                     <Logo lab={row.lab} />
                     <span className='min-w-0'>
                       <span className='flex items-center gap-2'>
-                        <span className='truncate font-medium'>{row.name}</span>
+                        {row.url ? (
+                          <button
+                            type='button'
+                            onClick={() => openUrl(row.url!)}
+                            className={cn(
+                              'cursor-pointer truncate rounded-sm text-left font-medium hover:underline',
+                              RING
+                            )}
+                          >
+                            {row.name}
+                          </button>
+                        ) : (
+                          <span className='truncate font-medium'>{row.name}</span>
+                        )}
                         {row.sim && <SimMark provenance='simulated' />}
                       </span>
-                      <span className='block truncate text-xs text-(--soft)'>{labName(row.lab)}</span>
+                      <span className='flex items-center gap-2 text-xs text-(--soft)'>
+                        <span className='truncate'>{labName(row.lab)}</span>
+                        {row.preliminary && <Preliminary />}
+                      </span>
                     </span>
                   </span>
                 </td>

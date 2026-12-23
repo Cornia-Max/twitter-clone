@@ -16,6 +16,8 @@ declare module '@/kernel/bus' {
   interface WorldEvents {
     /** The browser found that nothing of a change fits the real page any more, because that was rebuilt. */
     'site.outdated': { changeId: Id };
+    /** The browser has laid a change over the real page, and it is to be seen there. */
+    'site.fits': { changeId: Id };
   }
 }
 
@@ -220,6 +222,13 @@ export function publishPage(input: Omit<SitePage, 'publishedAt'> & { publishedAt
   sites.set((s) => void (s.pages[keyOf(page.url)] = page));
   bus.emit('site.changed', { host, page });
   return page;
+}
+
+/** A page of theirs that is gone again. */
+export function removePage(url: string): void {
+  if (!pageAt(url)) return;
+  sites.set((s) => void delete s.pages[keyOf(url)]);
+  bus.emit('site.changed', { host: placeOf(url).host });
 }
 
 /** What stands in for the front page of a real site that cannot be shown. */

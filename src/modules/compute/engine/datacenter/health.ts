@@ -21,7 +21,7 @@ declare module '../sim' {
   }
 }
 
-export function power(machineId: Id, action: 'on' | 'off' | 'cycle'): Result {
+export function power(machineId: Id, action: 'on' | 'off' | 'cycle', why = 'Powered off by you'): Result {
   sync();
   const node = nodeById(machineId);
   if (!node) return { ok: false, message: 'Server not found.' };
@@ -34,7 +34,7 @@ export function power(machineId: Id, action: 'on' | 'off' | 'cycle'): Result {
       core.set((s) => void (s.meta[machineId].resume = 'stopped'));
       return { ok: true };
     }
-    setStatus(machineId, 'stopped', 'Powered off by you');
+    setStatus(machineId, 'stopped', why);
     return { ok: true };
   }
   const hang = openWork(machineId).find((w) => w.component === 'firmware');

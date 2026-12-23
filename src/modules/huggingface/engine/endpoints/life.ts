@@ -261,7 +261,7 @@ export async function create(
       .replace(/[^a-z0-9]/g, '')
       .slice(0, 16)}.${place}.endpoints.huggingface.cloud`,
     task: input.task || model.task,
-    kind: model.kind === 'computes' ? 'computes' : 'played',
+    kind: model.kind === 'played' ? 'played' : 'computes',
     bytes: model.bytes,
     head: model.head,
     createdAt: at,
@@ -328,7 +328,7 @@ export async function wake(id: Id, why: 'resume' | 'call' | 'update'): Promise<D
   change(id, {
     bytes: found.model.bytes,
     head: found.model.head,
-    kind: found.model.kind === 'computes' ? 'computes' : 'played'
+    kind: found.model.kind === 'played' ? 'played' : 'computes'
   });
   const trouble = troubleWith(endpointOf(id) ?? now, found.model);
   if (trouble) failNow(id, trouble);

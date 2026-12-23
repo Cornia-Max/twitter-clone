@@ -1,6 +1,9 @@
 import { stopWaiting } from '../waiting';
 import { widgetScript } from '../widgets';
 import { artificialAnalysis } from './artificial-analysis';
+import { fillLiveBench, liveBench } from './livebench';
+import { sweBench } from './swe-bench';
+import { terminalBench } from './terminal-bench';
 
 /**
  * Some sites leave to their scripts what would be there without them just as well: a chart of numbers that stand in the
@@ -9,11 +12,31 @@ import { artificialAnalysis } from './artificial-analysis';
  */
 type Adapter = (document: Document, url: URL) => string;
 
-const ADAPTERS: Record<string, Adapter> = { 'artificialanalysis.ai': artificialAnalysis };
+const ADAPTERS: Record<string, Adapter> = {
+  'artificialanalysis.ai': artificialAnalysis,
+  'swebench.com': sweBench,
+  'livebench.ai': liveBench,
+  'tbench.ai': terminalBench
+};
+/** A page that arrives empty and fetches what it shows: the same public files are fetched here and put into it. */
+const FILLED: Record<string, (html: string, url: string) => Promise<string | undefined>> = {
+  'livebench.ai': fillLiveBench
+};
+const siteOf = (url: string): string => new URL(url).hostname.replace(/^www\./, '');
+
+export async function fill(html: string, url: string): Promise<string> {
+  try {
+    return (await FILLED[siteOf(url)]?.(html, url)) ?? html;
+  } catch (error) {
+    // The site has changed: its page is still worth showing the way it arrived.
+    console.warn(`[mirror] filling ${url}:`, error);
+    return html;
+  }
+}
 
 export function adapt(document: Document, url: string): string {
   const address = new URL(url);
-  const adapter = ADAPTERS[address.hostname.replace(/^www\./, '')];
+  const adapter = ADAPTERS[siteOf(url)];
   try {
     if (adapter) return adapter(document, address);
   } catch (error) {

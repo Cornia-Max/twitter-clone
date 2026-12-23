@@ -24,7 +24,7 @@ import type { HazardItem } from '@/contracts/mirror';
 
 declare module '@/kernel/scheduler' {
   interface TaskMap {
-    'local.outage': { cause: string; hours: number; line?: boolean; stolen?: boolean };
+    'local.outage': { cause: string; hours: number; line?: boolean; stolen?: boolean; homes?: number };
     'local.crew': { outageId: Id };
     'local.powerBack': { outageId: Id };
   }
@@ -82,10 +82,10 @@ export function followPower(): void {
       const running = nodes.filter(
         ({ id, status }) => status !== 'stopped' && status !== 'terminated' && !dark.includes(id)
       );
-      for (const { id } of running) center.power(id, 'off');
+      for (const { id } of running) center.power(id, 'off', 'No power at home');
       // Somebody pressed the button although nothing comes out of the wall.
       for (const { id, status } of nodes)
-        if (dark.includes(id) && status !== 'stopped') center.power(id, 'off');
+        if (dark.includes(id) && status !== 'stopped') center.power(id, 'off', 'No power at home');
       if (running.length) local.set((s) => void s.dark.push(...running.map(({ id }) => id)));
     } else if ((!dead || carried) && dark.length) {
       for (const { id, status } of nodes)
@@ -124,7 +124,7 @@ const CAUSES = [
   'a failed switch at the substation'
 ];
 
-onTask('local.outage', ({ cause, hours, line, stolen }, { at }) => {
+onTask('local.outage', ({ cause, hours, line, stolen, homes }, { at }) => {
   const account = homeAccount(line ? 'internet' : 'electricity');
   if (!account || (line ? lineOutage() : outage())) return;
   const r = rng(`outage:${at}`);
@@ -140,7 +140,7 @@ onTask('local.outage', ({ cause, hours, line, stolen }, { at }) => {
   local.set((s) => void s.outages.push(entry));
   schedule('local.powerBack', { outageId: entry.id }, { at: at + hours * HOUR });
   if (account.status === 'active')
-    (line ? notices.lineDown : notices.outage)(account, cause, entry.expectedAt, at + 9 * MINUTE);
+    (line ? notices.lineDown : notices.outage)(account, cause, entry.expectedAt, at + 9 * MINUTE, homes);
   // A cable cannot be switched back on: a crew has to pull a new one, and says so when it is there.
   if (stolen && hours > 3)
     schedule('local.crew', { outageId: entry.id }, { at: at + hours * r.float(0.45, 0.65) * HOUR });
@@ -331,10 +331,10 @@ provide('locality', {
   },
   townHall: (place) => officeOf(hallAt(place)),
   bank: (place) => officeOf(businessBankAt(place)),
-  cutHome: ({ cause, hours, at, line, stolen }) =>
+  cutHome: ({ cause, hours, at, line, stolen, homes }) =>
     void schedule(
       'local.outage',
-      { cause, hours, line, stolen },
+      { cause, hours, line, stolen, homes },
       { at: at ?? clock.now(), key: line ? 'local:line' : 'local:street' }
     ),
   home: () => local.get().dwelling?.place,

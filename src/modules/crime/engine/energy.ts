@@ -169,7 +169,7 @@ export function phoneAt(real: number, at: Ms = clock.now()): number | undefined 
   const { phone } = crime.get();
   if (!phone) return undefined;
   const hours = Math.max(0, at - phone.from) / HOUR;
-  if (!phone.up) return Math.max(0.02, phone.level - hours * PER_HOUR);
+  if (!phone.up) return Math.min(real, Math.max(0.02, phone.level - hours * PER_HOUR));
   const level = phone.level + hours * 0.6;
   return level >= real ? undefined : level;
 }
@@ -235,7 +235,7 @@ function followPhone(at: Ms): void {
   const dark = Boolean(outageNow()) && (tryService('local')?.cutOff().includes('electricity') ?? false);
   const { phone } = crime.get();
   if (dark && (!phone || phone.up)) {
-    const level = phoneAt(1, at) ?? rng(`phone:${Math.floor(at / HOUR)}`).float(0.55, 0.92);
+    const level = phoneAt(1, at) ?? 1;
     crime.set((s) => void (s.phone = { from: at, level, up: false }));
   } else if (!dark && phone && !phone.up)
     crime.set((s) => void (s.phone = { from: at, level: phoneAt(1, at) ?? 1, up: true }));

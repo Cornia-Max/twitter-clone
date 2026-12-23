@@ -146,9 +146,18 @@ export function Wants({
 }
 
 /** "J$30,500", with what it is in dollars on the second line. */
-export const Both = ({ cents, currency }: { cents: number; currency: string }): React.JSX.Element => (
+export const Both = ({
+  cents,
+  currency,
+  units = unitsOf(cents, currency)
+}: {
+  cents: number;
+  /** As the sheet has it: whole cents of a dollar cannot say every sum of another currency. */
+  units?: number;
+  currency: string;
+}): React.JSX.Element => (
   <>
-    {local(unitsOf(cents, currency), currency)}
+    {local(units, currency)}
     {currency !== 'USD' && <span className={cn('block text-[13px]', QUIET)}>{usd(cents)}</span>}
   </>
 );

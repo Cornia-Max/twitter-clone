@@ -71,6 +71,9 @@ const dayOf = (at: Ms, now: Ms): string => {
     day: 'numeric'
   });
 };
+/** In the middle of a sentence. */
+const dayIn = (at: Ms, now: Ms): string =>
+  dayOf(at, now).replace(/^(Today|Yesterday)$/, (day) => day.toLowerCase());
 const hourOf = (at: Ms): number => {
   const [h, m] = new Date(at)
     .toLocaleTimeString('sv-SE', { timeZone: zone(), hour: '2-digit', minute: '2-digit' })
@@ -225,10 +228,15 @@ const Tile = ({
 
 const police = (): void => void tryService('emergency')?.openDialler();
 
-/** The last thing that needs somebody: it stands on top until the door is repaired. */
+/** The last thing that needs somebody, first of all where something is gone: it counts until the door is repaired. */
+const troubleAtHome = (thefts: Theft[]): Theft | undefined => {
+  const open = thefts.filter(({ target, broken, knownAt }) => target === 'home' && broken && knownAt);
+  return open.findLast(({ outcome }) => outcome === 'taken') ?? open.at(-1);
+};
+
 function Trouble({ go }: { go: (to: string) => void }): React.JSX.Element | null {
   const thefts = crime.use((s) => s.thefts);
-  const theft = thefts.findLast(({ target, broken, knownAt }) => target === 'home' && broken && knownAt);
+  const theft = troubleAtHome(thefts);
   if (!theft) return null;
   return (
     <section className='rounded-[24px] bg-[#f9dedc] p-5 text-[#410e0b] dark:bg-[#601410] dark:text-[#f9dedc]'>
@@ -433,7 +441,7 @@ function Camera({ path, navigate, back }: SurfaceProps): React.JSX.Element {
           <View gear={one} at={event ? event.at : now} event={event} />
         )}
         <div className='absolute top-3 right-3 left-3 flex justify-between gap-2'>
-          {!problem && <Badge live={!event} text={event ? event.text : 'Live'} />}
+          {!problem && <Badge live={!event} text={event ? 'Recorded' : 'Live'} />}
           {!problem && <Badge text={clockOf(shown, true)} />}
         </div>
       </div>
@@ -469,6 +477,7 @@ function PowerPage({ back }: SurfaceProps): React.JSX.Element {
   const outage = local?.outage();
   const line = local?.lineOutage?.();
   const batteries = gear.filter(({ kind }) => kind === 'ups' || kind === 'station');
+  const dark = power.off && !power.on;
   const second = gear.find(({ kind }) => kind === 'satellite' || kind === 'backup-line');
   const share = power.capacityWh ? power.wh / power.capacityWh : 0;
   const company = local?.provider('electricity');
@@ -484,7 +493,7 @@ function PowerPage({ back }: SurfaceProps): React.JSX.Element {
           title={outage ? 'No power from the street' : 'Power from the street'}
           text={
             outage
-              ? `Since ${clockOf(outage.startedAt)}: ${outage.cause}. ${company?.name ?? 'The company'} expects it back ${dayOf(outage.expectedAt, now).toLowerCase()}, ${clockOf(outage.expectedAt)}.`
+              ? `Since ${clockOf(outage.startedAt)}: ${outage.cause}. ${company?.name ?? 'The company'} expects it back ${dayIn(outage.expectedAt, now)}, ${clockOf(outage.expectedAt)}.`
               : (company?.name ?? 'On')
           }
           onClick={company && (() => openUrl(company.website))}
@@ -494,7 +503,7 @@ function PowerPage({ back }: SurfaceProps): React.JSX.Element {
           title={line ? 'The internet line is dead' : 'Internet line'}
           text={
             line
-              ? `Since ${clockOf(line.startedAt)}: ${line.cause}. ${net?.name ?? 'The company'} expects it back ${dayOf(line.expectedAt, now).toLowerCase()}, ${clockOf(line.expectedAt)}.${second ? ` ${nameOf(second)} has taken over.` : ''}`
+              ? `Since ${clockOf(line.startedAt)}: ${line.cause}. ${net?.name ?? 'The company'} expects it back ${dayIn(line.expectedAt, now)}, ${clockOf(line.expectedAt)}.${second && !dark ? ` ${nameOf(second)} has taken over.` : ''}`
               : (net?.name ?? 'On')
           }
           onClick={net && (() => openUrl(net.website))}
@@ -625,7 +634,7 @@ function PowerPage({ back }: SurfaceProps): React.JSX.Element {
           <Row
             icon={<SatelliteDish size={22} />}
             title={nameOf(second)}
-            text={line ? 'In use now' : 'Takes over when the line is dead'}
+            text={dark ? 'Off, there is no power' : line ? 'In use now' : 'Takes over when the line is dead'}
           />
         ) : (
           <Row
@@ -644,7 +653,7 @@ function SecurityPage({ back }: SurfaceProps): React.JSX.Element {
   const now = useNow(MINUTE);
   const { gear, thefts, service } = crime.use();
   const place = homePlace();
-  const theft = thefts.findLast(({ target, broken, knownAt }) => target === 'home' && broken && knownAt);
+  const theft = troubleAtHome(thefts);
   const reports = tryService('emergency')?.reports() ?? [];
   const insurer = tryService('local')?.insurer?.();
   const has = (kind: GearKind): boolean => gear.some((one) => one.kind === kind);
@@ -672,7 +681,8 @@ function SecurityPage({ back }: SurfaceProps): React.JSX.Element {
                   ? 'There was no policy for your things at home'
                   : `List what is gone${theft.taken.length ? `: ${usd(theft.taken.reduce((sum, { valueCents }) => sum + valueCents, 0))} when new` : ''}`,
                 label: insurer?.insured ? 'Claim' : 'Look',
-                run: () => insurer && openUrl(insurer.website)
+                run: () =>
+                  insurer && openUrl(`${insurer.website}/account/${insurer.insured ? 'support' : 'policy'}`)
               },
               {
                 title: 'Repair the door',

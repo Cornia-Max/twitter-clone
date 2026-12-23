@@ -8,9 +8,9 @@ import { LANGUAGES, LIBRARIES, LICENSES, TASKS } from '../../data/facets';
 import { cardProblems, readCard, setMeta } from '../../engine/card';
 import { filePathProblem } from '../../engine/names';
 import { isText } from '../../engine/inspect';
-import { mayPost } from '../../engine/account';
+import { isConfirmed } from '../../engine/account';
 import { awaitAnswer } from '../../engine/community';
-import { asPerson, useMe } from '../../engine/me';
+import { asPerson, LOCKED, lockOf, useMe } from '../../engine/me';
 import { commit } from '../../engine/repos';
 import { openPull } from '../../engine/pulls';
 import { threadPath } from '../../engine/threads';
@@ -63,6 +63,7 @@ async function propose(
   change: Pick<Parameters<typeof openPull>[0], 'title' | 'body' | 'add'>,
   navigate: (path: string, options?: { replace?: boolean }) => void
 ): Promise<string | null> {
+  if (lockOf()) return LOCKED;
   const opened = await openPull({ ...change, repoId: repo.id, type: repo.type, author: asPerson() });
   if (!opened.ok) return opened.error;
   awaitAnswer(opened.thread.id);
@@ -85,7 +86,7 @@ export function EditFile({
   const file = useTextOf(repo.type, repo.id, path, repo);
   const known = repo.record?.files.find((entry) => entry.path === path);
   if (!me) return <SignIn repo={repo} />;
-  if (!mayPost(me))
+  if (!isConfirmed(me))
     return (
       <section className={cn(wrap, 'flex-1 py-10')}>
         <Confirm />
@@ -589,7 +590,7 @@ export function UploadFiles({ repo, dir }: { repo: RepoView; dir: string }): Rea
   const [asPull, setAsPull] = useState(!repo.writable);
   if (!me) return <SignIn repo={repo} />;
   if (!repo.record || repo.past) return <NotFound />;
-  if (!mayPost(me))
+  if (!isConfirmed(me))
     return (
       <section className={cn(wrap, 'flex-1 py-10')}>
         <Confirm />

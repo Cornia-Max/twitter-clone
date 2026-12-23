@@ -207,8 +207,11 @@ function View({
             return;
           }
           for (const id of new Set(results.map(({ group }) => group)))
-            if (id && results.every(({ group, ok }) => group !== id || !ok))
-              bus.emit('site.outdated', { changeId: id });
+            if (id)
+              bus.emit(
+                results.every(({ group, ok }) => group !== id || !ok) ? 'site.outdated' : 'site.fits',
+                { changeId: id }
+              );
           return;
         }
         case 'mirror:inspected':

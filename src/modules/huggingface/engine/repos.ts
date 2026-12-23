@@ -328,7 +328,6 @@ export function commit(key: RepoKey, input: CommitInput): Promise<Outcome<{ sha:
     const repo = onBranch(main, input.branch);
     if (!repo) return no(`404 Client Error: Invalid rev id: ${input.branch}`);
     if (repo.disabled) return no('403 Forbidden: Access to this repository is disabled.');
-    if ((!input.author || input.author.provenance === 'player') && lockOf()) return no(LOCKED);
     const add = input.add ?? [];
     for (const { path } of add) {
       const problem = filePathProblem(path);

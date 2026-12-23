@@ -369,9 +369,9 @@ export function collections(account: Account, bill: LocalBill, at: Ms): void {
 
 /* ------------------------------------------------------- the grid ------------------------------------------------- */
 
-export function outage(account: Account, cause: string, expectedAt: Ms, at: Ms): void {
+export function outage(account: Account, cause: string, expectedAt: Ms, at: Ms, homes?: number): void {
   const { short } = providerOf(account) as Provider;
-  const affected = rng(`${account.id}:${at}`).int(4, 260) * 10;
+  const affected = homes ?? rng(`${account.id}:${at}`).int(4, 260) * 10;
   text(
     account,
     `${short}: There is a power outage in your area affecting about ${affected.toLocaleString('en-US')} customers. Cause: ${cause}. Estimated restoration: ${day(expectedAt)}, ${clockTime(expectedAt)}.`,
@@ -385,10 +385,10 @@ export const outageOver = (account: Account, at: Ms): void =>
     at
   );
 /** The company behind the internet line, about the line of the whole street. */
-export const lineDown = (account: Account, cause: string, expectedAt: Ms, at: Ms): void =>
+export const lineDown = (account: Account, cause: string, expectedAt: Ms, at: Ms, homes?: number): void =>
   text(
     account,
-    `${providerOf(account)?.short}: Internet and home phone are down in your area. Cause: ${cause}. We expect to have you back ${day(expectedAt)}, ${clockTime(expectedAt)}. Your mobile service is not affected.`,
+    `${providerOf(account)?.short}: Internet and home phone are down in your area${homes ? `, about ${homes} homes` : ''}. Cause: ${cause}. We expect to have you back ${day(expectedAt)}, ${clockTime(expectedAt)}. Your mobile service is not affected.`,
     at
   );
 export const lineBack = (account: Account, at: Ms): void =>

@@ -129,7 +129,7 @@ function facts(): string {
         .slice(0, 12)
         .map(
           (r) =>
-            `${r.type} ${r.id} (${r.private ? 'private' : 'public'}, ${totalAt(r.growth, 'downloads', now)} downloads, ${likesOf(r)} likes, ${bytes(r.files.reduce((n, f) => n + f.size, 0))})`
+            `${r.type} ${r.id} (${r.disabled ? 'disabled' : r.private ? 'private' : 'public, open'}, ${totalAt(r.growth, 'downloads', now)} downloads, ${likesOf(r)} likes, ${bytes(r.files.reduce((n, f) => n + f.size, 0))})`
         )
         .join('; ') || 'none'
     }.`,
@@ -306,6 +306,6 @@ export const startGrants = (): Unsubscribe[] => [
     domains: ['huggingface.co', 'hf.co'],
     state: facts,
     asksFor:
-      'There is no application: anybody signs up with a mail address and publishes. A trouble with one repository is settled about that repository. "frozen" locks the whole account, so that nothing can be published or changed with it, and is for repeated or serious breaches of the content policy. The team is small and wants cases closed: a disabled repository that its owner gives up is deleted, and once nothing contested is left the account is opened again, with a warning on file.'
+      'There is no application: anybody signs up with a mail address and publishes. A trouble with one repository is settled about that repository. "frozen" locks the account: no new repositories and no discussions, while the owner can still correct and delete what is there. It is for repeated or serious breaches of the content policy. The team is small and wants cases closed: a disabled repository that its owner gives up is deleted, and once nothing contested is left the account is opened again, with a warning on file.'
   })
 ];

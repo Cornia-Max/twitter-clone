@@ -77,7 +77,7 @@ export function Create({
   }, []);
 
   const office = register();
-  const costs: { label: string; cents: number; note?: string }[] = sheet
+  const costs: { label: string; cents: number; units?: number; note?: string }[] = sheet
     ? costsOf(draft, sheet)
     : (office?.cost('formation', kind) ?? []);
   const total = costs.reduce((sum, { cents }) => sum + cents, 0);
@@ -232,7 +232,10 @@ export function Create({
             </div>
             {sheet && (
               <>
-                <p className={cn('mt-3 px-1 text-[14px] leading-5', QUIET)}>{sheet.who}</p>
+                <p className={cn('mt-3 px-1 text-[14px] leading-5', QUIET)}>
+                  {sheet.who}
+                  {sheet.worked && ' Worked out by Claude, not checked by anybody.'}
+                </p>
                 <Forms sheet={sheet} draft={draft} edit={edit} />
                 <Wants sheet={sheet} draft={draft} edit={edit} />
               </>
@@ -289,14 +292,14 @@ export function Create({
               }}
             />
             <dl className='mt-4 space-y-1.5 text-[14px]'>
-              {costs.map(({ label, cents, note }) => (
+              {costs.map(({ label, cents, note, units }) => (
                 <div key={label} className='flex items-baseline justify-between gap-6'>
                   <dt>
                     {label}
                     {note && <span className={cn('block text-[13px] leading-[18px]', QUIET)}>{note}</span>}
                   </dt>
                   <dd className='text-right tabular-nums'>
-                    {sheet ? <Both cents={cents} currency={sheet.currency} /> : usd(cents)}
+                    {sheet ? <Both cents={cents} units={units} currency={sheet.currency} /> : usd(cents)}
                   </dd>
                 </div>
               ))}
@@ -305,7 +308,9 @@ export function Create({
               {sheet &&
                 `It exists ${daysOf(draft, sheet) >= 1 ? `in about ${daysText(daysOf(draft, sheet))}` : 'the same day'}. After that, every year: ${sheet.duties
                   .map(({ title, fee }) => `${title}${fee ? `, ${local(fee, sheet.currency)}` : ''}`)
-                  .join('; ')}. ${sheet.profit.text} goes to the ${sheet.taxOffice}. `}
+                  .join(
+                    '; '
+                  )}. Tax on the profit: ${sheet.profit.text.replace(/\.$/, '')}, to ${sheet.taxOffice}. `}
               {!sheet &&
                 office &&
                 `Every year after that: ${office

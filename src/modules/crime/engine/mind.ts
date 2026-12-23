@@ -10,14 +10,14 @@ const VISIT = `You decide one night of a burglary in a life simulation: who the 
 If <outcome> says they leave with nothing, takes is empty and the rest tells how it looks after somebody who tried.
 
 - name: an ordinary full name as people have it in that country, invented.
-- who: one or two sentences: their life, and what brought them to this door tonight. Only the world knows this.
+- who: one or two sentences: their life, and what brought them to this door tonight. Only the world knows this, and it knows it: never "unknown".
 - voice: how they talk and text, a few words.
 - takes: ids from <there>. Nothing that is not there.
 - found: what the owner sees when they come in afterwards, one or two plain sentences.
 - traces: what is left that could lead to them (a shoe print, a dropped glove, a car somebody noticed), or "nothing". One sentence.
 - face: seen, partly or covered, as a camera or a witness would have it.
 - moments: two to four moments as a camera at that place would show them, minutes after they arrive, each a short factual caption without judgement ("Person at the door", "Two people carry something to a car"). No name in them.
-- neighbour_words: the text message the neighbour in <neighbour> writes to the owner the next morning, in their own voice, short. They know only what one sees or heard from outside.
+- neighbour_words: the text message the neighbour in <neighbour> writes to the owner the next morning, in their own voice, short, straight to the owner ("you"). They know only what one sees or hears from outside.
 Write in English. Short.
 
 ${LIMITS}`;
@@ -64,15 +64,15 @@ export const thinkLater = (prompt: string): Promise<LaterAnswer> =>
 
 const STREET = `Somebody stole cable in a street in a life simulation, and the homes there have no power or no internet. You write what people there say in the hours after it. Each is a person with a life and things to do, not a commentator: food in the freezer, a child's homework, a shop that cannot take cards, anger at the company, a joke, a rumour that may be wrong.
 
-- texts: one or two of the people in <neighbours>, by number, who write to the player now, with minutes after it began (10 to 240). A text message between neighbours: short, no greeting formula, asks or tells something concrete.
-- post: what a stranger who lives there posts on X from the phone, and the name they go by. Short, lower case if that is how they write, no hashtags.
+- texts: one or two of the people in <neighbours>, by number, who write to the player now, with minutes after it began (10 to 240). A text message between neighbours: short, no greeting formula, asks or tells the player ("you") something concrete, not another neighbour. Where only the internet is gone the power is there: nothing in a fridge spoils.
+- post: what a stranger who lives there posts on X from the phone, with their ordinary first and last name and what they do for a living. Short, lower case if that is how they write, no hashtags.
 Different voices. English, with local words where people there use them.
 
 ${LIMITS}`;
 
 const StreetSchema = z.object({
   texts: z.array(z.object({ who: z.number(), minutes: z.number(), text: z.string() })),
-  post: z.object({ name: z.string(), text: z.string() })
+  post: z.object({ name: z.string(), job: z.string(), text: z.string() })
 });
 export type StreetAnswer = z.infer<typeof StreetSchema>;
 export const thinkStreet = (prompt: string): Promise<StreetAnswer> =>

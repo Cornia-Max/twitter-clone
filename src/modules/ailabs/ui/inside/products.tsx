@@ -12,6 +12,7 @@ import { FIELD, Main, Outline, Switch, TextLink } from '../chat/kit';
 import { Body, Invented, Labelled, Modal, Part, useLab } from './kit';
 import { OpenWeights } from './open';
 import { Requests } from './requests';
+import { TestSites } from './tests';
 import type { Change } from '../../engine/inside/change';
 import type { Feature } from '../../engine/chat/rules';
 
@@ -313,6 +314,7 @@ export function Products(): React.JSX.Element {
                       </TextLink>
                     )}
                   </div>
+                  <TestSites modelId={model.id} />
                 </li>
               );
             })}

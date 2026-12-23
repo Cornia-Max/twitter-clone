@@ -287,11 +287,14 @@ async function happen(input: {
   }
   watched(theft);
   const seenBy = tells();
-  const date = new Date(at).toLocaleDateString('sv-SE', { timeZone: place.timezone });
+  const morning = (ms: Ms): Ms =>
+    atHome(new Date(ms).toLocaleDateString('sv-SE', { timeZone: place.timezone }), 6, 40);
+  // The next morning: what happens in the evening is not found before it happened.
+  const light = morning(at) > at + minutes * MINUTE ? morning(at) : morning(at + DAY);
   schedule(
     'crime.known',
     { theftId: id, how: seenBy ? 'camera' : 'neighbour' },
-    { at: seenBy ? at + minutes * MINUTE : atHome(date, 6, 40) + rng(id).float(0, 100) * MINUTE }
+    { at: seenBy ? at + minutes * MINUTE : light + rng(id).float(0, 100) * MINUTE }
   );
 }
 

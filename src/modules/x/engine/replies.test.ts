@@ -6,6 +6,7 @@ import { mirror } from '@/mirror';
 import { noteAbout, rememberActor } from '@/world/actors';
 import { secrets } from '@/world/settings';
 import { accountById, accountOfActor, joinedAt, saveProfile, voiceFrom } from './accounts';
+import { ambient } from './ambient';
 import { beatsOf, moveFollowers } from './consequences';
 import { onePointEach, samePoint } from './crowd';
 import { allPeople, castLine } from './population';
@@ -19,7 +20,7 @@ import {
   writtenPost
 } from './posts';
 import { createPost } from './publish';
-import { accounts, posts, xNotifications } from './state';
+import { accounts, life, posts, xNotifications } from './state';
 import { closeTestWorld, handlesIn, openTestWorld, pass, profile, verdict, world } from './test-world';
 import { delayOf, enliven, showMore, showQuotes } from './threads';
 import type { MirrorXPost } from '@/contracts/mirror';
@@ -45,7 +46,7 @@ function listen(): string[] {
       kind: 'reply',
       feeling: 0
     }));
-    return verdict({ replies: written, comments: written });
+    return verdict({ replies: written, comments: written, posts: [] });
   };
   return prompts;
 }
@@ -235,6 +236,19 @@ describe('what a person writes', () => {
     const voice = voiceFrom(profile({ latest }), 'public_figure');
     expect(voice).toContain('moon');
     expect(voice).not.toContain('Falcon');
+  });
+});
+
+describe('the hours the player was away', () => {
+  it('are filled by people who do not know yet what the player did afterwards', async () => {
+    const prompts = listen();
+    life.set((s) => void (s.lastAmbientAt = clock.now()));
+    clock.advance(9 * HOUR);
+    createPost({ text: 'zebraphone costs 900 dollars from today' });
+    prompts.length = 0;
+    await ambient(clock.now());
+    expect(prompts.length).toBeGreaterThan(0);
+    expect(prompts.join('\n')).not.toMatch(/zebraphone/);
   });
 });
 

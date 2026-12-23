@@ -19,6 +19,18 @@ export const world = {
 };
 let stops: Unsubscribe[] = [];
 
+/** How people stand to the big names, whoever is asked about. */
+const KNOWN = {
+  known: 'everybody',
+  settled: ['what it makes', 'that it is one of the largest'],
+  fans: ['what they built with it last night'],
+  users: ['the limits'],
+  rivals: ['the other one'],
+  critics: ['the price'],
+  jokes: [],
+  shares: { fans: 45, users: 25, rivals: 10, critics: 10, others: 10 }
+};
+
 const blank = slices.exportAll();
 
 interface TestWorld {
@@ -36,7 +48,7 @@ export async function openTestWorld(saved?: Record<string, unknown>): Promise<vo
   secrets.set((s) => void (s.anthropicKey = 'sk-ant-test'));
   world.answer = () => verdict();
   vi.spyOn(brainApi.brain, 'json').mockImplementation((async (request: { task: string; prompt: string }) =>
-    world.answer(request)) as typeof brainApi.brain.json);
+    request.task === 'world.fame' ? KNOWN : world.answer(request)) as typeof brainApi.brain.json);
   if (!saved) populate();
   stops = startX();
   if (!saved) await createAccount({ service: 'x', displayName: 'Alex', username: 'alex_builds' });

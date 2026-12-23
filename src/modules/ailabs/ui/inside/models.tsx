@@ -13,6 +13,7 @@ import { askTeams, teamsKey } from '../../engine/inside/teams';
 import { modelById, race } from '../../engine/race/state';
 import { Main, Outline, RING, TextLink } from '../chat/kit';
 import { Body, Invented, longDay, Part, Said, useLab, Waiting } from './kit';
+import { TestSites } from './tests';
 import type { InternalModel } from '../../engine/inside/state';
 
 /** Opens a chat with it where the lab has an app of its own, else the page made for it. */
@@ -157,6 +158,7 @@ export function ModelPage({ model }: { model: InternalModel }): React.JSX.Elemen
           </Outline>
         </div>
       )}
+      {out && <TestSites modelId={out.id} />}
       <Part title='What it is like'>
         <dl className='grid gap-3 py-4 text-[15px] leading-[23px] @lg/app:grid-cols-[120px_1fr]'>
           <dt className='text-(--soft)'>Better at</dt>

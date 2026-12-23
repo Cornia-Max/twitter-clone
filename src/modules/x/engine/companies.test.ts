@@ -89,6 +89,12 @@ it('posts as the company, marked as a simulation, and the crowd knows who that i
   expect(post.provenance).toBe('simulated');
   await pass(5 * MINUTE);
   expect(asked).toContain('the official account of DeepSeek, a company the player runs');
+  // Everybody has heard of it: some believe in it, nobody wants to see proof.
+  expect(asked).toContain('Everybody here knows DeepSeek and takes for granted: what it makes');
+  expect(asked).toMatch(
+    /; FAN of DeepSeek, (jubilant|grateful|scheming|veteran|jesting|ravenous|on guard|ribbing); now: /
+  );
+  expect(asked).toMatch(/At least \d+ of them (?:is by a FAN|are by FANS)/);
   expect(social.post(post.id)!.metrics.views).toBeGreaterThan(1000);
   expect(accountById(post.authorId)!.posts).toBe(301);
 });

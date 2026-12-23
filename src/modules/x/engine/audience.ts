@@ -1,12 +1,17 @@
 import { chaos } from '@/kernel/rng';
 import { getActor } from '@/world/actors';
+import { currentCompany } from '@/world/company';
+import { fameOf, fameText, fansAmong, pullOf, stanceLine } from '@/world/fame';
+import { seats } from '@/world/seats';
 import { accountById, accountOfActor, actorOfAccount, findAccount } from './accounts';
 import { circleOf } from './circles';
 import { castLine, inPassing, peopleKnown, personOf, pickCast } from './population';
 import { ancestorsOf, mentionsIn, storedPost } from './posts';
+import { sentiment } from './reputation';
 import { isMine, life, relationsOf } from './state';
 import type { Actor } from '@/contracts/actors';
 import type { Id } from '@/contracts/common';
+import type { Lane } from '@/brain';
 import type { StoredAccount, StoredPost } from './types';
 
 /* Who comes across one of the player's posts, and who of them may answer it. */
@@ -16,6 +21,10 @@ export interface Audience {
   people: Map<string, Actor>;
   /** One line each, for the prompt. */
   lines: string;
+  /** What everybody here knows of the author and how they stand to them, when that is a well-known name. */
+  standing: string;
+  /** How many of so many comments are by people who believe in them. */
+  fans(count: number): string;
   mayReply(actor: Actor): boolean;
 }
 
@@ -26,10 +35,24 @@ const watching = (blocked: Record<Id, unknown>, without: Set<Id>): Id[] =>
     chaos.pick([0, 1, 1, 2])
   );
 
+/**
+ * The organisation an account speaks for. Whoever was put at the head of a well-known one is met as that on their own
+ * account too, unless they have a company of their own and this is about something else.
+ */
+export function speaksFor(author: StoredAccount, text = ''): Actor | undefined {
+  if (!author.isPlayer) return actorOfAccount(author);
+  if (author.companyId) return getActor(author.companyId);
+  const led = Object.values(seats.get().byId)
+    .filter(({ status }) => status === 'active')
+    .toSorted((a, b) => b.since - a.since);
+  const named = led.find(({ name }) => text.toLowerCase().includes(name.toLowerCase()));
+  return getActor((named ?? (currentCompany() ? undefined : led[0]))?.companyId ?? '');
+}
+
 export async function audienceOfPost(
   post: StoredPost,
   author: StoredAccount,
-  options: { count: number; without?: Id[] }
+  options: { count: number; without?: Id[]; lane?: Lane }
 ): Promise<Audience> {
   const own = relationsOf(author.id);
   const above = ancestorsOf(post);
@@ -54,7 +77,8 @@ export async function audienceOfPost(
     if (post.whoCanReply === 'verified') return account.verified !== 'none';
     return mentionsIn(post.text).includes(account.handle.toLowerCase());
   };
-  await peopleKnown();
+  const [fame] = await Promise.all([fameOf(speaksFor(author, post.text), options.lane), peopleKnown()]);
+  const mood = sentiment();
   // What is protected or said in a community is only read there.
   const circle = author.protected ? Object.keys(own.followers) : circleOf(post.communityId)?.ids;
   const cast = (
@@ -70,6 +94,7 @@ export async function audienceOfPost(
           ),
           exclude: [...Object.keys(own.blocked), ...without],
           preferFamiliar: true,
+          pull: fame && ((actor) => pullOf(actor, fame, mood)),
           random: chaos
         })
   ).slice(0, options.count + 2);
@@ -77,10 +102,14 @@ export async function audienceOfPost(
   const lines = [...people]
     .map(
       ([handle, actor]) =>
-        `${castLine(actor, handle)}${inPassing(chaos)}${own.followers[actor.id] ? '; FOLLOWS the player' : ''}${addressed.includes(actor.id) ? '; ADDRESSED by this post' : ''}${mayReply(actor) ? '' : '; CAN NOT REPLY, may quote'}`
+        `${castLine(actor, handle)}${fame ? stanceLine(actor, fame, mood, post.id) : ''}${inPassing(chaos)}${own.followers[actor.id] ? '; FOLLOWS the player' : ''}${addressed.includes(actor.id) ? '; ADDRESSED by this post' : ''}${mayReply(actor) ? '' : '; CAN NOT REPLY, may quote'}`
     )
     .join('\n');
-  return { people, lines, mayReply };
+  return {
+    ...{ people, lines, mayReply },
+    standing: fame ? fameText(fame, post.id) : '',
+    fans: (count) => (fame ? fansAmong(count, cast, fame, mood) : '')
+  };
 }
 
 /** Whoever stepped out of the crowd with something in mind comes back for the next posts. */

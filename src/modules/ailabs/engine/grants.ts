@@ -16,6 +16,7 @@ import { namedModel } from './race/names';
 import { decide, nextUp, plan, priceTag, resultsOf } from './race/releases';
 import { addResults, changeModel, liveModels, race } from './race/state';
 import { incidentsOf, noteOn, PAGES } from './status';
+import { siteOfHost } from './tests/sites';
 import type { AbilityArgs, Actor } from '@/contracts/actors';
 import type { Id, Unsubscribe } from '@/contracts/common';
 import type { LabModel } from '@/contracts/race';
@@ -217,7 +218,9 @@ export const SUPPORT = {
 
 /** Nobody's friend: they run the tests themselves, and get slightly other numbers than the maker did. */
 function testerPowers(actor: Actor): Power[] {
-  if (actor.kind !== 'org' || findOrg(actor.name)?.sector !== 'evaluator') return [];
+  const org = actor.kind === 'org' ? findOrg(actor.name) : undefined;
+  // Those whose site lists models have a calendar and powers of their own: tests/desk.ts.
+  if (org?.sector !== 'evaluator' || siteOfHost(org.domain)) return [];
   const now = clock.now();
   const untested = race
     .get()
@@ -252,8 +255,6 @@ function testerPowers(actor: Actor): Power[] {
             return `${test} ${score}%${claim ? ` (${lab?.name} says ${claim.score}%)` : ''}`;
           })
           .join(', ');
-        if (findOrg(actor.name)?.domain === 'artificialanalysis.ai')
-          schedule('ailabs.listed', { modelId: model.id, at }, { at: now, key: `ailabs.listed:${model.id}` });
         const stronger = liveModels().filter(
           (other) => indexOf(other.capability) > indexOf(model.capability)
         ).length;

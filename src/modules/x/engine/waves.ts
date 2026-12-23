@@ -19,7 +19,7 @@ import {
   madeText,
   Newcomers,
   onePointEach,
-  Points,
+  pointsFor,
   pointsMade,
   sceneOf,
   sceneText,
@@ -126,6 +126,7 @@ export async function writeCrowd(postId: Id, order: CrowdOrder): Promise<number>
   const older = [...elsewhere.slice(-20), ...said.slice(0, -14), ...quotes].slice(-40);
   const made = pointsMade([...elsewhere, ...said, ...quotes]);
   const audience = await audienceOfPost(post, author, {
+    lane,
     count: Math.min(26, order.count + 8),
     without: (onlyQuotes ? quotes : said).map((p) => p.authorId).filter((id) => !isMine(id))
   });
@@ -144,7 +145,7 @@ export async function writeCrowd(postId: Id, order: CrowdOrder): Promise<number>
   });
   const age = at - post.createdAt;
   const Comments = z.object({
-    points: Points,
+    points: pointsFor(order.count),
     newcomers: Newcomers,
     comments: z
       .array(
@@ -164,6 +165,7 @@ export async function writeCrowd(postId: Id, order: CrowdOrder): Promise<number>
 <author>
 ${playerLine(author)}
 </author>
+${audience.standing}
 ${sceneText(scene, at)}
 <post>
 ${above.map((p) => `(above it) ${postLine(p, { limit: 300 })}`).join('\n')}
@@ -180,7 +182,7 @@ ${audience.lines}
 </people>
 <situation>
 The post is ${describeAge(age)} old.${order.because ? ` ${order.because}` : age > 3 * DAY ? ' Who comes now found it by searching, through a profile or a link, and knows how it went on.' : age > 4 * HOUR ? ' Who comes now slept, worked, or got it from somebody who shared it.' : ''}
-Who can reply: ${post.whoCanReply}. ${wishes(order.count, strangers, scene)}
+Who can reply: ${post.whoCanReply}. ${wishes(order.count, strangers, scene)} ${audience.fans(order.count)}
 Your first comment has number ${existing.length + 1}.${onlyQuotes ? ` ${ALL_QUOTES}` : ''}${onlyQuotes ? '' : ` ${facing(post)}`}
 </situation>${facts ? `\n${facts}` : ''}`,
     schema: Comments
