@@ -3,7 +3,7 @@ import { bus } from '@/kernel/bus';
 import { forgetHosts, getHost } from '../../host/host';
 import { testShell, testTerminal } from '../../harness';
 import { aptSize } from './apt';
-import { BOOTSTRAP, distance, termuxRepo } from './repo';
+import { BOOTSTRAP, distance, pythonPackages, termuxRepo } from './repo';
 
 const phone = (answers: string[] = []): ReturnType<typeof testShell> =>
   testShell({ volume: 'phone', answers });
@@ -78,6 +78,33 @@ describe('pkg', () => {
     expect((await $('htop')).err).toContain('pkg install htop');
     expect((await $('pkg uninstall bash')).err).toContain('essential packages will be removed');
   });
+
+  it('brings the packages of Python into Python', async () => {
+    const { $ } = phone();
+    await $('pkg install -y python');
+    expect((await $('pip list')).out).not.toContain('numpy');
+    await $('pkg install -y python-scipy');
+    expect((await $('pip list')).out).toMatch(/^numpy +\d+\.\d+\.\d+\n/m);
+    expect((await $('pip list')).out).toMatch(/^scipy +\d+\.\d+\.\d+\n/m);
+    expect((await $('pip install numpy')).out).toContain('Requirement already satisfied: numpy');
+    await $('pip uninstall -y numpy');
+    expect((await $('pip list')).out).not.toContain('numpy');
+    await $('apt reinstall -y python-numpy');
+    expect((await $('pip list')).out).toContain('numpy');
+    await $('pkg uninstall -y python-numpy');
+    expect((await $('pip list')).out).not.toMatch(/numpy|scipy/);
+  });
+  it('knows which of them are called otherwise', () =>
+    expect(
+      pythonPackages({
+        'python-crc32c': '2.9.post0+really2.8',
+        'python-rpds-py': '2026.11.1',
+        matplotlib: '3.11.2-2',
+        'python-numpy-static': '2.5.5',
+        'python-tkinter': '9.1.0-1',
+        python: '3.14.11'
+      })
+    ).toEqual({ crc32c: '2.8', 'rpds-py': '2026.11.1', matplotlib: '3.11.2' }));
 
   it('refuses names nobody knows', async () =>
     expect((await phone().$('pkg install no-such-thing')).err).toBe(

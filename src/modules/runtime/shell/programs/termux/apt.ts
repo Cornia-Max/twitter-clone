@@ -2,7 +2,7 @@ import { clock, HOUR, MINUTE } from '@/kernel/clock';
 import { hash } from '@/kernel/rng';
 import { isOnline } from '@/os/api';
 import { Fatal, options } from '../../host/proc';
-import { BOOTSTRAP, installedNames, installedVersion, termuxRepo } from './repo';
+import { BOOTSTRAP, installedNames, installedVersion, pythonPackages, termuxRepo } from './repo';
 import type { TermuxPackage } from './repo';
 import type { Proc, Program } from '../../host/proc';
 
@@ -279,6 +279,9 @@ async function install(
       await p.sleep(20);
       p.host.update((r) => {
         r.packages[entry.name] = entry.version;
+        // What "pip uninstall" took away is back.
+        for (const dist of Object.keys(pythonPackages({ [entry.name]: entry.version })))
+          if (r.pip[dist] === '') delete r.pip[dist];
         if (wanted.includes(entry) && !r.manual?.includes(entry.name)) (r.manual ??= []).push(entry.name);
       });
       await afterInstall(p, entry.name);

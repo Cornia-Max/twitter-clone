@@ -17,7 +17,7 @@ import { isBase, loadCommands, packagesWith } from './commands';
 import { APT, COMMAND_PACKAGE, PIP_COMMANDS, PREINSTALLED, TOOL_COMMANDS } from './packages';
 import { loadSettings } from './settings';
 import { seedFiles, systemFiles } from './system-files';
-import { BOOTSTRAP, commandNotFound, packageOf } from '../programs/termux/repo';
+import { BOOTSTRAP, commandNotFound, packageOf, pythonPackages } from '../programs/termux/repo';
 import type { GpuSku, Machine } from '@/contracts/compute';
 import type { Id, Ms } from '@/contracts/common';
 import type { Daemon, HostRecord } from './state';
@@ -453,17 +453,22 @@ export class Host {
         else list[normalizeDist(name)] = version;
     });
   }
+  /** On the phone "pkg install python-numpy" brings numpy, not pip. */
+  private packaged(): Record<string, string> {
+    return this.kind === 'phone' ? pythonPackages(this.record.packages) : {};
+  }
   /** Installed by the player, oldest first; the rest came with the image. */
   addedPip(root?: string | null): string[] {
     const at = this.venv(root);
-    return Object.keys((at ? this.record.venvs?.[at] : null) ?? this.record.pip);
+    if (at) return Object.keys(this.record.venvs![at]);
+    return [...new Set([...Object.keys(this.packaged()), ...Object.keys(this.record.pip)])];
   }
   pipPackages(root?: string | null): Record<string, string> {
     const at = this.venv(root);
     if (at) return { ...this.record.venvs?.[at] };
     const base =
       this.kind === 'phone'
-        ? BASE_PIP.phone
+        ? { ...BASE_PIP.phone, ...this.packaged() }
         : this.kind === 'owned' && !this.personal && (!this.machine?.vm || this.record.server)
           ? BASE_PIP.minimal
           : this.kind === 'notebook' || this.personal

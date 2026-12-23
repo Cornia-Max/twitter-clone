@@ -139,6 +139,20 @@ const COMMAND_PACKAGES: Record<string, string> = {
 /** undefined: part of the bootstrap. */
 export const packageOf = (command: string): string | undefined => COMMAND_PACKAGES[command];
 
+/** Called otherwise than "python-" and the name on PyPI, or nothing that Python can import. */
+const IN_PYTHON: Readonly<Record<string, string>> = {
+  ...{ matplotlib: 'matplotlib', manim: 'manim', 'python-xlib': 'python-xlib', 'python-apt': 'python-apt' },
+  ...{ 'python-tkinter': '', 'python-ensurepip-wheels': '', 'python-xcbgen': '', 'python-pipcl': '' }
+};
+/** What installed packages of Termux bring into Python: name on PyPI and version. */
+export const pythonPackages = (installed: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(installed).flatMap(([name, version]) => {
+      const known = IN_PYTHON[name] ?? (name.endsWith('-static') ? '' : /^python-(.+)$/.exec(name)?.[1]);
+      return known ? [[known, version.replace(/^(\d+:|.*\+really)/, '').replace(/-\d+$/, '')]] : [];
+    })
+  );
+
 export const installedVersion = (host: Host, name: string): string | undefined =>
   host.record.packages[name] ?? BOOTSTRAP[name];
 
